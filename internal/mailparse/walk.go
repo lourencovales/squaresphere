@@ -1,0 +1,268 @@
+package mailparse
+
+import (
+	"errors"
+	"io"
+	"mime"
+	"mime/multipart"
+	"slices"
+	"strings"
+)
+
+// maxPartDepth bounds how deep the multipart tree may nest. A message nested
+// past this limit is left unexpanded and reported as a part error instead of
+// risking unbounded recursion (or a stack overflow) on a hostile message.
+const maxPartDepth = 20
+
+// errMaxPartDepth reports a multipart tree that nests past maxPartDepth.
+var errMaxPartDepth = errors.New("multipart nesting exceeds the depth limit")
+
+// errNoBoundary reports a multipart part whose Content-Type carried no usable
+// boundary, so its body cannot be split.
+var errNoBoundary = errors.New("multipart part has no boundary parameter")
+
+// walker carries the per-part size cap through the recursive walk.
+type walker struct {
+	limit int64
+}
+
+// walkResult is the accumulated result of walking one part and its descendants.
+// It carries the selected bodies (first text/plain and the renderable HTML) plus
+// every attachment and decode failure found below the part.
+type walkResult struct {
+	plain      string
+	plainSet   bool
+	plainTrunc bool
+
+	html      string
+	htmlSet   bool
+	htmlTrunc bool
+
+	attachments []Attachment
+	cid         map[string]string
+	errs        []PartError
+}
+
+// apply copies the walked result onto the message model.
+func (r walkResult) apply(m *Message) {
+	m.Plain = r.plain
+	m.PlainTruncated = r.plainTrunc
+	m.HTML = r.html
+	m.HTMLTruncated = r.htmlTrunc
+	m.Attachments = r.attachments
+	if len(r.cid) > 0 {
+		m.InlineCID = r.cid
+	}
+	m.Errors = r.errs
+	m.Truncated = r.plainTrunc || r.htmlTrunc
+}
+
+// merge folds a descendant result into r. The first text/plain wins everywhere;
+// HTML is the first renderable part everywhere except multipart/alternative,
+// where the last renderable sibling wins (RFC 2046's "last part you can
+// render", used only when no text/plain sibling exists).
+func (r *walkResult) merge(sub walkResult, subtype string) {
+	if !r.plainSet && sub.plainSet {
+		r.plain, r.plainSet, r.plainTrunc = sub.plain, true, sub.plainTrunc
+	}
+	if subtype == "alternative" {
+		if sub.htmlSet {
+			r.html, r.htmlSet, r.htmlTrunc = sub.html, true, sub.htmlTrunc
+		}
+	} else if !r.htmlSet && sub.htmlSet {
+		r.html, r.htmlSet, r.htmlTrunc = sub.html, true, sub.htmlTrunc
+	}
+	r.attachments = append(r.attachments, sub.attachments...)
+	if len(sub.cid) > 0 {
+		if r.cid == nil {
+			r.cid = map[string]string{}
+		}
+		for id, section := range sub.cid {
+			r.cid[id] = section
+		}
+	}
+	r.errs = append(r.errs, sub.errs...)
+}
+
+// walk classifies one part, recursing into multipart bodies and reading leaf
+// parts. path is the IMAP part path, empty at the message root so a root leaf
+// is section 1 and the children of a root multipart are 1..n.
+func (w *walker) walk(header headerGetter, body io.Reader, path []int, depth int) walkResult {
+	if depth > maxPartDepth {
+		drain(body)
+		return walkResult{errs: []PartError{{Section: slices.Clone(path), Err: errMaxPartDepth}}}
+	}
+
+	mediaType, params := contentTypeOf(header)
+	if strings.HasPrefix(mediaType, "multipart/") {
+		return w.walkMultipart(mediaType, params, body, path, depth)
+	}
+	return w.walkLeaf(header, mediaType, params, body, path)
+}
+
+// walkMultipart splits one multipart body on its boundary and walks each child
+// in order, preserving the nesting so parts are classified per container.
+func (w *walker) walkMultipart(mediaType string, params map[string]string, body io.Reader, path []int, depth int) walkResult {
+	boundary := params["boundary"]
+	if boundary == "" {
+		drain(body)
+		return walkResult{errs: []PartError{{Section: slices.Clone(path), Err: errNoBoundary}}}
+	}
+
+	subtype := strings.TrimPrefix(mediaType, "multipart/")
+	mr := multipart.NewReader(body, boundary)
+	var res walkResult
+	for index := 1; ; index++ {
+		part, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			res.errs = append(res.errs, PartError{Section: slices.Clone(path), Err: err})
+			break
+		}
+		child := append(slices.Clone(path), index)
+		res.merge(w.walk(part.Header, part, child, depth+1), subtype)
+	}
+	return res
+}
+
+// walkLeaf classifies a non-multipart part: an inline text/plain or text/html
+// part becomes a body, everything else becomes an attachment. A message/rfc822
+// part is captured as an opaque attachment and its body drained — we deliberately
+// do not recurse into an embedded message, so a nested-message bomb costs one
+// bounded read instead of unbounded work, and an embedded message never leaks
+// into the outer body.
+func (w *walker) walkLeaf(header headerGetter, mediaType string, params map[string]string, body io.Reader, path []int) walkResult {
+	if len(path) == 0 {
+		path = []int{1}
+	}
+	disposition, _ := parseMediaValue(header.Get("Content-Disposition"))
+	inline := disposition == "inline" || (disposition != "attachment" && strings.HasPrefix(mediaType, "text/"))
+	contentID := cleanContentID(header.Get("Content-ID"))
+
+	var res walkResult
+	switch {
+	case inline && mediaType == "text/plain":
+		text, truncated, err := w.readText(body, header.Get("Content-Transfer-Encoding"), params["charset"])
+		res.plain, res.plainSet, res.plainTrunc = text, true, truncated
+		if err != nil {
+			res.errs = append(res.errs, PartError{Section: slices.Clone(path), Err: err})
+		}
+	case inline && mediaType == "text/html":
+		text, truncated, err := w.readText(body, header.Get("Content-Transfer-Encoding"), params["charset"])
+		res.html, res.htmlSet, res.htmlTrunc = text, true, truncated
+		if err != nil {
+			res.errs = append(res.errs, PartError{Section: slices.Clone(path), Err: err})
+		}
+	default:
+		res.attachments = append(res.attachments, Attachment{
+			Section:     slices.Clone(path),
+			Filename:    filenameOf(header),
+			ContentType: mediaType,
+			Disposition: disposition,
+			Inline:      inline,
+			ContentID:   contentID,
+		})
+		if contentID != "" {
+			res.cid = map[string]string{contentID: sectionLabel(path)}
+		}
+		if _, err := io.Copy(io.Discard, body); err != nil {
+			res.errs = append(res.errs, PartError{Section: slices.Clone(path), Err: err})
+		}
+	}
+	return res
+}
+
+// readText reads one leaf text part within the size cap, undoes its transfer
+// encoding leniently and resolves its charset. The error is advisory: the
+// decoded prefix is always returned.
+func (w *walker) readText(body io.Reader, encoding, charsetName string) (string, bool, error) {
+	raw, truncated, rerr := readBytesBounded(body, w.limit)
+	decoded, derr := decodeTransfer(encoding, raw)
+	return decodeCharset(decoded, charsetName), truncated, errors.Join(rerr, derr)
+}
+
+// drain consumes a part body whose bytes are not needed, so the enclosing
+// multipart reader can advance to the next boundary.
+func drain(r io.Reader) {
+	_, _ = io.Copy(io.Discard, r)
+}
+
+// headerGetter is the read-only view of a part header shared by net/mail's
+// message header and mime/multipart's part header.
+type headerGetter interface {
+	Get(key string) string
+}
+
+// contentTypeOf returns a part's media type (defaulting to text/plain) and its
+// parameters.
+func contentTypeOf(header headerGetter) (string, map[string]string) {
+	mediaType, params := parseMediaValue(header.Get("Content-Type"))
+	if mediaType == "" {
+		return "text/plain", params
+	}
+	return mediaType, params
+}
+
+// parseMediaValue splits a Content-Type or Content-Disposition value into its
+// lowercased type and parameters. An absent value yields ("", nil) — callers
+// that need the RFC 5322 text/plain default apply it themselves. When
+// mime.ParseMediaType rejects a malformed value, the leading token is kept and
+// the parameters are scanned best-effort, so a broken header still yields a
+// usable boundary, charset or filename.
+func parseMediaValue(value string) (string, map[string]string) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", nil
+	}
+	mediaType, params, err := mime.ParseMediaType(value)
+	if err == nil {
+		return strings.ToLower(mediaType), params
+	}
+
+	// Malformed: keep the leading token and recover the parameters by hand.
+	head, rest, _ := strings.Cut(value, ";")
+	return strings.ToLower(strings.TrimSpace(head)), scanParams(rest)
+}
+
+// scanParams is a best-effort parser for the parameters of a Content-Type or
+// Content-Disposition value that mime.ParseMediaType could not read. It returns
+// nil when there are none; quoted values are unquoted.
+func scanParams(s string) map[string]string {
+	var params map[string]string
+	for field := range strings.SplitSeq(s, ";") {
+		key, value, ok := strings.Cut(field, "=")
+		if !ok {
+			continue
+		}
+		key = strings.ToLower(strings.TrimSpace(key))
+		value = strings.Trim(strings.TrimSpace(value), `"`)
+		if key == "" || value == "" {
+			continue
+		}
+		if params == nil {
+			params = map[string]string{}
+		}
+		if _, exists := params[key]; !exists {
+			params[key] = value
+		}
+	}
+	return params
+}
+
+// filenameOf returns the part's decoded filename: Content-Disposition's
+// filename first, then Content-Type's name parameter.
+func filenameOf(header headerGetter) string {
+	if _, params := parseMediaValue(header.Get("Content-Disposition")); params != nil {
+		if name := params["filename"]; name != "" {
+			return decodeWords(name)
+		}
+	}
+	if _, params := parseMediaValue(header.Get("Content-Type")); params != nil {
+		if name := params["name"]; name != "" {
+			return decodeWords(name)
+		}
+	}
+	return ""
+}
