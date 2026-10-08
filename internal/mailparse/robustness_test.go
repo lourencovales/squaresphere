@@ -140,6 +140,56 @@ func TestParseRFC2047MalformedHeaders(t *testing.T) {
 	}
 }
 
+// TestParseAdjacentEncodedWords proves RFC 2047's whitespace rule: two encoded
+// words separated only by whitespace decode as one word with the separating
+// whitespace removed, not as "a b".
+func TestParseAdjacentEncodedWords(t *testing.T) {
+	raw := message([]string{
+		"Subject: =?utf-8?Q?a?= =?utf-8?Q?b?=",
+		"Content-Type: text/plain; charset=utf-8",
+	}, "body\r\n")
+
+	m, err := mailparse.Parse(strings.NewReader(raw), mailparse.Options{})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if want := "ab"; m.Header.Subject != want {
+		t.Errorf("Subject = %q, want %q (adjacent encoded words join with no space)", m.Header.Subject, want)
+	}
+}
+
+// TestParseMalformedContentTypeDefaultsToPlain proves a present-but-invalid
+// Content-Type is handled like the absent header rather than dropping the body:
+// the lenient splitter keeps the leading token and the RFC 5322 text/plain
+// default still applies. It is deliberately distinct from the absent case in
+// TestParseMIMEDefaults — here the header is present and unparseable.
+func TestParseMalformedContentTypeDefaultsToPlain(t *testing.T) {
+	tests := []struct {
+		name string
+		ct   string
+	}{
+		{name: "only parameters", ct: "Content-Type: ;;;"},
+		{name: "trailing bare parameter", ct: "Content-Type: text/plain; charset"},
+		{name: "double semicolon", ct: "Content-Type: text/plain;; charset=utf-8"},
+		{name: "empty charset value", ct: "Content-Type: text/plain; charset="},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw := message([]string{"Subject: malformed content-type", tt.ct}, "body survives\r\n")
+			m, err := mailparse.Parse(strings.NewReader(raw), mailparse.Options{})
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if m.Plain != "body survives\r\n" {
+				t.Errorf("Plain = %q, want the body captured under the text/plain default", m.Plain)
+			}
+			if m.HTML != "" {
+				t.Errorf("HTML = %q, want empty", m.HTML)
+			}
+		})
+	}
+}
+
 // TestParseRawLatin1Header proves a header that carries 8-bit bytes without any
 // encoded word is repaired to UTF-8 rather than passed through invalid.
 func TestParseRawLatin1Header(t *testing.T) {

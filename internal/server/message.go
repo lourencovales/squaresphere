@@ -207,6 +207,10 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 		return view
 	}
 	if s.messages != nil {
+		// The neighbour rows come from the same cached page the user came from,
+		// so this can cold-sync the folder on the first hit. That is accepted
+		// behaviour: messagePage bounds the sync with coldSyncTimeout, so a huge
+		// first folder cannot hang the request.
 		pageData := s.messagePage(ctx, user, folder, page)
 		view.HasPrev, view.HasNext, view.PrevURL, view.NextURL = neighborLinks(pageData.Messages, folder, page, uid)
 	}
