@@ -11,11 +11,17 @@ import (
 )
 
 // fakeMailboxConn is a MailboxConn whose fetches are recorded so the pagination
-// windows sync asks for can be asserted without a server.
+// windows sync asks for can be asserted without a server, and whose incremental
+// fetch is canned so each ladder branch can be driven.
 type fakeMailboxConn struct {
 	selectData *goimap.SelectData
 	uids       []goimap.UID
 	fetched    [][]goimap.UID
+
+	// changedSince records the mod-sequence each CONDSTORE fetch was bound by,
+	// and changed is the canned response such a fetch returns.
+	changedSince []uint64
+	changed      []imap.FetchedMessage
 }
 
 func (f *fakeMailboxConn) Select(context.Context, string) (*goimap.SelectData, error) {
@@ -33,9 +39,15 @@ func (f *fakeMailboxConn) FetchListMetadata(uids []goimap.UID) ([]imap.FetchedMe
 	return out, nil
 }
 
-// fakeEnvelopeWriter records the envelope rows written.
+func (f *fakeMailboxConn) FetchChangedListMetadata(since uint64) ([]imap.FetchedMessage, error) {
+	f.changedSince = append(f.changedSince, since)
+	return f.changed, nil
+}
+
+// fakeEnvelopeWriter records the envelope rows written and the wipes sync ran.
 type fakeEnvelopeWriter struct {
 	records []imap.EnvelopeRecord
+	wipes   int
 }
 
 func (f *fakeEnvelopeWriter) Upsert(_ context.Context, record imap.EnvelopeRecord) error {
@@ -43,14 +55,31 @@ func (f *fakeEnvelopeWriter) Upsert(_ context.Context, record imap.EnvelopeRecor
 	return nil
 }
 
-// fakeIndexWriter records the last mailbox index written.
+func (f *fakeEnvelopeWriter) DeleteMailbox(_ context.Context, _ int64, _ string) (int64, error) {
+	f.wipes++
+	f.records = nil
+	return 0, nil
+}
+
+// fakeIndexWriter records the last mailbox index written and serves a preset
+// index to Get, so the ladder can be exercised branch by branch.
 type fakeIndexWriter struct {
 	state *imap.MailboxState
+	// stored is what Get returns; nil means the mailbox has no index yet.
+	stored *imap.MailboxState
 }
 
 func (f *fakeIndexWriter) Update(_ context.Context, state imap.MailboxState) error {
 	f.state = &state
+	f.stored = &state
 	return nil
+}
+
+func (f *fakeIndexWriter) Get(_ context.Context, _ int64, _ string) (imap.MailboxState, error) {
+	if f.stored == nil {
+		return imap.MailboxState{}, imap.ErrNotIndexed
+	}
+	return *f.stored, nil
 }
 
 // TestSyncerPagesWithLookahead proves sync fetches pageSize+1 UIDs per page to
