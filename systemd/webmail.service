@@ -1,0 +1,41 @@
+# systemd unit for the webmail server.
+#
+# Install to /etc/systemd/system/webmail.service. The binaries are expected at
+# /usr/local/bin/webmail and /usr/local/bin/webmail-migrate; the configuration
+# file and secrets live in /etc/webmail/webmail.env (chmod 600, owned by root).
+# See docs/deployment.md for the full runbook.
+[Unit]
+Description=Webmail (self-hosted IMAP/SMTP webmail)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=webmail
+Group=webmail
+# WEBMAIL_CONFIG, WEBMAIL_SESSION_ENCRYPTION_KEY, WEBMAIL_POSTGRES_DSN, ...
+EnvironmentFile=/etc/webmail/webmail.env
+# Migrations are idempotent, so applying them on every start is safe and keeps
+# the schema current after a binary upgrade; a failed migration aborts the start.
+ExecStartPre=/usr/local/bin/webmail-migrate
+ExecStart=/usr/local/bin/webmail
+Restart=on-failure
+RestartSec=5s
+
+# Hardening. The process only needs the network and the environment file.
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

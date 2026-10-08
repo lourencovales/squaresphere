@@ -19,6 +19,7 @@ Environment overrides are applied last and always win. Names are
 | --- | --- | --- | --- |
 | `listen_addr` | `WEBMAIL_SERVER_LISTEN_ADDR` | `:8080` | HTTP listen address. |
 | `base_url` | `WEBMAIL_SERVER_BASE_URL` | `http://localhost:8080` | Absolute public URL; must include scheme and host. |
+| `trusted_proxies` | `WEBMAIL_SERVER_TRUSTED_PROXIES` | `[]` | Comma-separated CIDR networks (or bare IPs, treated as `/32`/`/128`) whose `X-Forwarded-For` is trusted when deriving the client IP for login rate limiting. Empty means the transport peer is always used; only list a reverse proxy you control. |
 | `tls.enabled` | `WEBMAIL_SERVER_TLS_ENABLED` | `false` | Enable listener TLS. |
 | `tls.cert_file` | `WEBMAIL_SERVER_TLS_CERT_FILE` | — | Required when `tls.enabled` is true. |
 | `tls.key_file` | `WEBMAIL_SERVER_TLS_KEY_FILE` | — | Required when `tls.enabled` is true. |
@@ -61,7 +62,9 @@ Server-side session and password vault (see `docs/adr/0003-session-password-vaul
 | Key | Env | Default | Notes |
 | --- | --- | --- | --- |
 | `cookie_name` | `WEBMAIL_SESSION_COOKIE_NAME` | `webmail_session` | Session cookie name. |
-| `ttl` | `WEBMAIL_SESSION_TTL` | `24h` | Session lifetime. |
+| `ttl` | `WEBMAIL_SESSION_TTL` | `24h` | Absolute session lifetime. |
+| `idle_ttl` | `WEBMAIL_SESSION_IDLE_TTL` | `12h` | Idle expiry; a session unused for this long is dropped. |
+| `max_per_user` | `WEBMAIL_SESSION_MAX_PER_USER` | `5` | Concurrent sessions allowed per user; ≥ 1. |
 | `key_id` | `WEBMAIL_SESSION_KEY_ID` | `dev` | Identifier recorded alongside vault ciphertext, so the key can be rotated later. |
 | `encryption_key` | `WEBMAIL_SESSION_ENCRYPTION_KEY` | — (required) | base64 of exactly 32 bytes (AES-256). Never commit a real key. |
 
@@ -75,4 +78,5 @@ missing key, non-base64 text, or a decoded length other than 32 bytes.
 | --- | --- | --- | --- |
 | `max_message_size` | `WEBMAIL_LIMITS_MAX_MESSAGE_SIZE` | `26214400` (25 MiB) | Largest message fetched or sent, in bytes. |
 | `max_attachments` | `WEBMAIL_LIMITS_MAX_ATTACHMENTS` | `50` | Maximum attachments per message. |
+| `max_recipients` | `WEBMAIL_LIMITS_MAX_RECIPIENTS` | `100` | Maximum envelope recipients per send; ≥ 1. |
 | `page_size` | `WEBMAIL_LIMITS_PAGE_SIZE` | `50` | Messages per list page (fetched as `page_size + 1` to detect more pages). |
