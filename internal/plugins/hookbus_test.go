@@ -194,3 +194,40 @@ func TestConcurrentRegisterAndDispatch(t *testing.T) {
 		t.Log("no handler observed a dispatch during the race window")
 	}
 }
+
+// TestHandlerMutatesRegistryDuringDispatch pins the documented re-entrancy
+// guarantee: a handler running inside a dispatch may register a new handler on
+// the same bus and unregister itself, without deadlocking. Handlers run outside
+// the bus lock, so the mutation takes effect for the *next* dispatch while the
+// dispatch in progress keeps the snapshot it started with.
+func TestHandlerMutatesRegistryDuringDispatch(t *testing.T) {
+	b := NewBus()
+
+	var removeFirst func()
+	removeFirst, err := Register(b, "test.reentrant", func(_ context.Context, args *testArgs) Outcome {
+		args.Calls = append(args.Calls, "first")
+		if _, err := Register(b, "test.reentrant", func(_ context.Context, args *testArgs) Outcome {
+			args.Calls = append(args.Calls, "second")
+			return Outcome{}
+		}); err != nil {
+			t.Errorf("Register during dispatch: %v", err)
+		}
+		removeFirst()
+		return Outcome{}
+	})
+	if err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	first := testArgs{}
+	Dispatch(b, t.Context(), "test.reentrant", &first)
+	if want := []string{"first"}; !slices.Equal(first.Calls, want) {
+		t.Errorf("first dispatch calls = %v, want %v (snapshot taken at start)", first.Calls, want)
+	}
+
+	second := testArgs{}
+	Dispatch(b, t.Context(), "test.reentrant", &second)
+	if want := []string{"second"}; !slices.Equal(second.Calls, want) {
+		t.Errorf("second dispatch calls = %v, want %v (mid-dispatch registration must persist)", second.Calls, want)
+	}
+}

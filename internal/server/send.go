@@ -121,7 +121,13 @@ func (s *Server) handleComposeSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.From = sendArgs.From
-	out.Recipients = sendArgs.Recipients
+	out.Recipients = normalizeRecipients(sendArgs.Recipients)
+	if len(out.Recipients) == 0 {
+		// The hook removed every recipient; nothing is left to send.
+		page.Error = "Could not prepare the message."
+		s.renderCompose(w, r, "compose-status", page)
+		return
+	}
 
 	// The error may echo the mail server's status text, which never carries the
 	// password; the password itself is not logged.
@@ -186,6 +192,29 @@ type messageSendArgs struct {
 	Recipients []string
 	Subject    string
 	Size       int
+}
+
+// normalizeRecipients trims blanks and deduplicates bare addresses
+// case-insensitively, the same rules envelopeRecipients applies to composed
+// mail. The message.send hook may rewrite the recipient list, so it is re-run
+// after the hook: a hook cannot slip a blank or duplicate RCPT TO past the
+// validation the built-in envelope already performed.
+func normalizeRecipients(addrs []string) []string {
+	seen := make(map[string]bool, len(addrs))
+	out := make([]string, 0, len(addrs))
+	for _, raw := range addrs {
+		addr := strings.TrimSpace(raw)
+		if addr == "" {
+			continue
+		}
+		key := strings.ToLower(addr)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, addr)
+	}
+	return out
 }
 
 // outgoingMessage converts the compose model into one SMTP transaction. The

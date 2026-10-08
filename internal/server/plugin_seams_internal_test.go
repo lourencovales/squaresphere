@@ -8,6 +8,7 @@ import (
 
 	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
 	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
+	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
 )
 
 // These tests prove each retrofitted seam actually consults its hook: the hook
@@ -60,6 +61,70 @@ func TestMessageRenderHookAbortSuppressesHTML(t *testing.T) {
 	}
 	if strings.Contains(body, "original body") {
 		t.Errorf("Abort still rendered the body:\n%s", body)
+	}
+}
+
+// TestMessageRenderHookAbortFallsBackToPlain pins the hook's Abort contract: an
+// Abort suppresses the HTML frame, and when the message also carries a plain
+// part that plain body is shown rather than an empty view.
+func TestMessageRenderHookAbortFallsBackToPlain(t *testing.T) {
+	src := &fakeMessageSource{opened: &OpenedMessage{UID: 1, Message: &mailparse.Message{
+		Header: mailparse.Header{Subject: "hooked"},
+		Plain:  "plain body",
+		HTML:   "<p>html body</p>",
+	}}}
+	s := messageViewServer(t, &fakeMessageStore{}, src)
+
+	if _, err := plugins.Register(s.hooks, plugins.HookMessageRender, func(_ context.Context, _ *messageRenderArgs) plugins.Outcome {
+		return plugins.Outcome{Abort: true}
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	// Force the HTML path so Abort is what decides the displayed body, even
+	// though a plain part exists.
+	user := &AuthUser{ID: 7, Username: "test1@example.test", Password: "s3cret", BodyPreference: bodyHTML}
+	view := s.messageViewPolicy(t.Context(), user, "INBOX", 1, 1, sanitize.RemoteAsk, "http://example.com")
+
+	if view.Body != "plain body" {
+		t.Errorf("body after Abort = %q, want the plain part %q", view.Body, "plain body")
+	}
+	if view.HTMLBody != "" {
+		t.Errorf("Abort produced an HTML frame: %q", view.HTMLBody)
+	}
+}
+
+// TestMessageRenderHookRewriteBypassesCache pins the cache-key folding that
+// keeps a hook rewrite from serving the cached original: a first open caches
+// the sanitized body, and after a hook rewrites the body the second open must
+// render the rewrite, never the cached original.
+func TestMessageRenderHookRewriteBypassesCache(t *testing.T) {
+	const realBody = `<p>original body</p>`
+	const rewritten = `<p>hooked body</p>`
+	src := &fakeMessageSource{opened: &OpenedMessage{UID: 1, Message: &mailparse.Message{
+		Header: mailparse.Header{Subject: "hooked"},
+		HTML:   realBody,
+	}}}
+	s := messageViewServer(t, &fakeMessageStore{}, src)
+
+	first := renderMessageView(t, s, "/mail/message?folder=INBOX&page=1&uid=1")
+	if !strings.Contains(first, "original body") {
+		t.Fatalf("first render missing the original body:\n%s", first)
+	}
+
+	if _, err := plugins.Register(s.hooks, plugins.HookMessageRender, func(_ context.Context, args *messageRenderArgs) plugins.Outcome {
+		args.HTML = rewritten
+		return plugins.Outcome{}
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	second := renderMessageView(t, s, "/mail/message?folder=INBOX&page=1&uid=1")
+	if !strings.Contains(second, "hooked body") {
+		t.Errorf("hook rewrite was not rendered:\n%s", second)
+	}
+	if strings.Contains(second, "original body") {
+		t.Errorf("cached unhooked body was served for the rewritten body:\n%s", second)
 	}
 }
 
@@ -117,6 +182,69 @@ func TestComposeSendHookCanAddRecipient(t *testing.T) {
 	}
 	if !slices.Contains(sender.msg.Recipients, "archive@example.org") {
 		t.Errorf("envelope recipients = %v, want the hook's added recipient", sender.msg.Recipients)
+	}
+}
+
+func TestComposeSendHookRecipientsAreRenormalized(t *testing.T) {
+	sender := &fakeSender{}
+	s := sendTestServer(t, sender)
+
+	if _, err := plugins.Register(s.hooks, plugins.HookMessageSend, func(_ context.Context, args *messageSendArgs) plugins.Outcome {
+		// A hook may rewrite the recipient list; blanks and duplicates it
+		// injects must not reach RCPT TO.
+		args.Recipients = []string{"bob@example.com", " bob@example.com ", "", "carol@example.com"}
+		return plugins.Outcome{}
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	rec := postSend(t, s, map[string]string{
+		"csrf_token":  "csrf-1",
+		"to":          "Bob <bob@example.com>",
+		"subject":     "Hi",
+		"body":        "Hello there",
+		"body_format": "text",
+	}, true)
+
+	if rec.Code != 200 {
+		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	if sender.calls != 1 {
+		t.Fatalf("Send calls = %d, want 1", sender.calls)
+	}
+	want := []string{"bob@example.com", "carol@example.com"}
+	if !slices.Equal(sender.msg.Recipients, want) {
+		t.Errorf("envelope recipients = %v, want %v", sender.msg.Recipients, want)
+	}
+}
+
+// TestComposeSendHookRemovingAllRecipientsCancelsSend proves a hook that
+// rewrites the recipient list down to nothing is rejected after
+// re-normalization, rather than transmitting an envelope with no RCPT TO.
+func TestComposeSendHookRemovingAllRecipientsCancelsSend(t *testing.T) {
+	sender := &fakeSender{}
+	s := sendTestServer(t, sender)
+
+	if _, err := plugins.Register(s.hooks, plugins.HookMessageSend, func(_ context.Context, args *messageSendArgs) plugins.Outcome {
+		args.Recipients = []string{"  ", ""}
+		return plugins.Outcome{}
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	rec := postSend(t, s, map[string]string{
+		"csrf_token":  "csrf-1",
+		"to":          "Bob <bob@example.com>",
+		"subject":     "Hi",
+		"body":        "Hello there",
+		"body_format": "text",
+	}, true)
+
+	if rec.Code != 200 {
+		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	if sender.calls != 0 {
+		t.Fatalf("Send calls = %d, want 0 when no recipient remains", sender.calls)
 	}
 }
 

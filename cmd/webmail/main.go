@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 
 	"git.assilvestrar.club/lourenco/webmail"
@@ -33,6 +34,17 @@ const configEnv = "WEBMAIL_CONFIG"
 
 // startupTimeout bounds the database connection check performed at startup.
 const startupTimeout = 10 * time.Second
+
+// maintenanceInterval is how often the background sweeper removes expired
+// sessions and long-stale failed-login windows. It is far longer than the
+// rate-limit window, so it never contends with an in-force lockout.
+const maintenanceInterval = time.Hour
+
+// staleFailureRetention is how long an expired rate-limit window is kept before
+// the sweeper may delete it. Retaining a full day keeps a window that has
+// rolled over but could still be read by a clock-skewed node, while bounding
+// the table's growth.
+const staleFailureRetention = 24 * time.Hour
 
 func main() {
 	cfg, err := config.Load(os.Getenv(configEnv))
@@ -99,6 +111,8 @@ func main() {
 		MaxRecipients:  cfg.Limits.MaxRecipients,
 	})
 
+	sessions := session.New(st.Pool())
+
 	srv := server.New(slog.Default(), renderer, webmail.Static(),
 		server.WithFolders(server.NewPoolFolderSource(registry)),
 		server.WithDraftSaver(server.NewPoolDraftSaver(registry)),
@@ -115,7 +129,7 @@ func main() {
 		)),
 		server.WithComposeLimits(cfg.Limits.MaxMessageSize, cfg.Limits.MaxAttachments),
 		server.WithAuth(server.AuthConfig{
-			Sessions:   session.New(st.Pool()),
+			Sessions:   sessions,
 			Vault:      vault,
 			Auth:       auth.New(imap.Config{Host: cfg.IMAP.Host, Port: cfg.IMAP.Port}),
 			Users:      st,
@@ -139,6 +153,11 @@ func main() {
 		// in-memory sanitize.RenderCache, so a restart does not re-sanitize.
 		server.WithRenderStore(cache.NewRenderRepository(st.Pool())),
 	)
+	// Background maintenance: expired sessions and long-stale failed-login
+	// windows are swept periodically so neither table grows without bound.
+	stopMaintenance := startMaintenance(st, sessions, slog.Default())
+	defer stopMaintenance()
+
 	httpSrv := &http.Server{
 		Addr:              cfg.Server.ListenAddr,
 		Handler:           srv.Handler(),
@@ -154,5 +173,51 @@ func main() {
 	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		slog.Error("http server stopped", "error", err)
 		os.Exit(1)
+	}
+}
+
+// startMaintenance sweeps expired sessions and long-stale failed-login windows
+// in the background, returning a stop function the caller defers. Every sweep
+// is bounded: expired sessions go in one indexed DELETE, and stale rate-limit
+// windows are drained in bounded batches, so maintenance never becomes one
+// large, lock-heavy statement. A sweep error is logged and the loop continues,
+// so a transient database failure cannot take the server down.
+func startMaintenance(st *store.Store, sessions *session.Repository, logger *slog.Logger) (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		ticker := time.NewTicker(maintenanceInterval)
+		defer ticker.Stop()
+		sweep(ctx, st, sessions, logger)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				sweep(ctx, st, sessions, logger)
+			}
+		}
+	})
+	return func() {
+		cancel()
+		wg.Wait()
+	}
+}
+
+// sweep runs one bounded maintenance pass.
+func sweep(ctx context.Context, st *store.Store, sessions *session.Repository, logger *slog.Logger) {
+	if _, err := sessions.PurgeExpired(ctx); err != nil {
+		logger.Error("maintenance: purge expired sessions", "error", err)
+	}
+	cutoff := time.Now().Add(-staleFailureRetention)
+	for {
+		n, err := st.PurgeStaleFailures(ctx, cutoff, store.DefaultStaleFailureBatch)
+		if err != nil {
+			logger.Error("maintenance: purge stale failure counters", "error", err)
+			return
+		}
+		if n < store.DefaultStaleFailureBatch {
+			return
+		}
 	}
 }

@@ -29,11 +29,18 @@ type MessageOpenQuery struct {
 }
 
 // OpenedMessage is the handler-facing result of opening one message: the UID,
-// the flag bitmask the fetch reported, and the parsed model the view renders.
+// the flag bitmask the fetch reported, the mailbox's UIDVALIDITY at open time,
+// and the parsed model the view renders. UIDVALIDITY is part of the render
+// cache identity: a mailbox recreated with a new UIDVALIDITY must not serve a
+// body cached for the same UID under the old one (ADR-0002).
 type OpenedMessage struct {
 	UID     uint32
 	Flags   int32
 	Message *mailparse.Message
+
+	// UIDValidity is the mailbox's UIDVALIDITY at open time, part of the render
+	// cache identity (ADR-0002).
+	UIDValidity uint32
 }
 
 // MessageSource is the narrow seam the message-view handler opens one message
@@ -271,17 +278,20 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 		view.Error = "This message could not be loaded."
 		return view
 	}
-	s.applyMessage(ctx, &view, opened.Message, folder, uid, policy, origin, user.BodyPreference == bodyHTML, user.Location, renderCacheKey(user.ID, folder, uid, policy, origin), renderCacheKeyPersisted(user.ID, folder, uid, policy))
+	s.applyMessage(ctx, &view, opened.Message, folder, uid, policy, origin, user.BodyPreference == bodyHTML, user.Location, renderCacheKey(user.ID, folder, uid, opened.UIDValidity, policy, origin), renderCacheKeyPersisted(user.ID, folder, uid, policy))
 	return view
 }
 
 // renderCacheKey builds the render-cache key for one message under one policy
-// and frame origin. The key includes the message identity (user, folder, UID),
-// the remote-image policy, and the frame origin/CSP, so a body rendered for one
-// of them is never served for another. The sanitize version is not in the key:
-// RenderCache stamps each entry with it and invalidates on a bump.
-func renderCacheKey(userID int64, folder string, uid uint32, policy sanitize.RemotePolicy, origin string) string {
-	identity := strconv.FormatInt(userID, 10) + "\x00" + folder + "\x00" + strconv.FormatUint(uint64(uid), 10)
+// and frame origin. The key includes the message identity (user, folder, UID,
+// UIDVALIDITY), the remote-image policy, and the frame origin/CSP, so a body
+// rendered for one of them is never served for another. UIDVALIDITY guards
+// against a folder being recreated and a UID reassigned to a different message.
+// The sanitize version is not in the key: RenderCache stamps each entry with it
+// and invalidates on a bump.
+func renderCacheKey(userID int64, folder string, uid, uidValidity uint32, policy sanitize.RemotePolicy, origin string) string {
+	identity := strconv.FormatInt(userID, 10) + "\x00" + folder + "\x00" +
+		strconv.FormatUint(uint64(uid), 10) + "\x00" + strconv.FormatUint(uint64(uidValidity), 10)
 	return sanitize.RenderCacheKeyWithOrigin(identity, policy, origin)
 }
 
@@ -379,6 +389,10 @@ type messageRenderArgs struct {
 func (s *Server) renderHTMLBody(ctx context.Context, view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string, cacheKey string, persistedKey cache.RenderKey) {
 	args := messageRenderArgs{Folder: folder, UID: uid, HTML: m.HTML}
 	if out := plugins.Dispatch(s.hooks, ctx, plugins.HookMessageRender, &args); out.Abort {
+		// Abort suppresses the HTML frame. When the message also carries a
+		// plain part, show that instead of an empty body; with no plain part
+		// the body is left empty, matching the hook contract.
+		view.Body = m.Plain
 		return
 	}
 	hooked := args.HTML != m.HTML

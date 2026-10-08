@@ -42,9 +42,10 @@ func (s *PoolMessageSource) OpenMessage(ctx context.Context, q MessageOpenQuery)
 		return nil, err
 	}
 	return &OpenedMessage{
-		UID:     uint32(opened.UID),
-		Flags:   opened.Flags,
-		Message: opened.Message,
+		UID:         uint32(opened.UID),
+		Flags:       opened.Flags,
+		UIDValidity: lease.UIDValidity(),
+		Message:     opened.Message,
 	}, nil
 }
 
