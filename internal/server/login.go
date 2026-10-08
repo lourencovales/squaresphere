@@ -200,6 +200,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		s.logger.ErrorContext(r.Context(), "logout: delete session",
 			"request_id", RequestID(r.Context()), "error", err)
 	}
+	s.closeUserPool(r, user.Username)
 	s.clearSessionCookie(w)
 
 	if web.IsHTMX(r) {
@@ -208,6 +209,18 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+
+// closeUserPool releases the departing user's connection pool. A failure is
+// logged but does not block the logout: the session row is already gone.
+func (s *Server) closeUserPool(r *http.Request, username string) {
+	if s.auth.Pools == nil {
+		return
+	}
+	if err := s.auth.Pools.CloseUser(username); err != nil {
+		s.logger.ErrorContext(r.Context(), "logout: close user pool",
+			"request_id", RequestID(r.Context()), "error", err)
+	}
 }
 
 // loginError re-renders the login form with an error message and status. It
