@@ -19,7 +19,7 @@ The subject is `marketingEmail` in `bench_test.go`: a 600px table layout with
 inline styles, a remote hero image, a tracking pixel, two `cid:` inline images
 and links. It is deliberately the heaviest realistic message, not a best case.
 
-```
+```sh
 go test ./internal/sanitize/ -run '^$' -bench 'BenchmarkRender' -benchmem -benchtime=2s -count=3
 ```
 
@@ -67,3 +67,166 @@ the ~0.19ms sanitize from that first open; measure it against the deployed
 Postgres before treating its latency as free. Its correctness (round-trip,
 version invalidation, per-user/UID keying, unsynced-mailbox miss) is covered by
 `internal/cache/rendercache_test.go`.
+
+## Envelope pagination on a 10k-message mailbox (blueprint 3.3 / 8.3)
+
+Blueprint 8.3 caps the message-list page at **warm p95 < 50ms** and
+**cold p95 < 500ms on 10k messages over loopback**. The benchmarks live in
+`internal/cache/bench_test.go`:
+
+- `BenchmarkEnvelopePageWarm` — a page of 50 envelopes plus the lookahead row
+  (`List(limit=51, offset)`), against a fully populated 10k-row mailbox, across
+  four offsets (top page and deepest page). This is the read every later list
+  does.
+- `BenchmarkEnvelopeColdPage` — the cache-population a cold first visit pays
+  before it can render: clearing the mailbox and writing all 10k envelope rows
+  **one `Upsert` at a time, the same calls the sync path makes**, then reading
+  page 1. The IMAP fetch that produces those rows is *not* included; see the
+  caveat below.
+
+They need the dev Postgres (`WEBMAIL_POSTGRES_DSN`); without it they skip, like
+the cache tests.
+
+```sh
+go test ./internal/cache/ -run '^$' -bench 'BenchmarkEnvelopePageWarm' -benchmem -benchtime=2s -count=3
+go test ./internal/cache/ -run '^$' -bench 'BenchmarkEnvelopeColdPage' -benchmem -benchtime=1x -count=3
+```
+
+Machine: AMD Ryzen 5 3600 (6 cores / 12 threads, `GOMAXPROCS=12`), linux/amd64,
+Go 1.27.1, Postgres 17 in the same VM on `127.0.0.1:55432` with stock
+dev settings (autocommit, `synchronous_commit=on`). Recorded 2026-10-08.
+
+| Benchmark | ns/op | p50-ms | p95-ms | B/op | allocs/op |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `BenchmarkEnvelopePageWarm` | 2,010,000 – 2,053,000 | 2.10 – 2.14 | 2.37 – 2.45 | 33,415 | 329 |
+| `BenchmarkEnvelopeColdPage` | 18,429,000,000 – 19,522,000,000 | 18,430 – 19,522 | 18,430 – 19,522 | 6,620,016 | 179,476 |
+
+The percentile metrics are printed by the benchmarks themselves (`p50-ms`,
+`p95-ms`) and are computed over the iterations in one run, so the cold numbers
+are one sample each (`-benchtime=1x`): a p95 needs many samples and one cold
+sample costs ~19s.
+
+**Result.** A warm page is **~2.1ms p50 / ~2.4ms p95**, roughly 20× under the
+50ms target, and flat across the offsets measured.
+
+**The cold target is not met, and the reason is the cache-population path.** The
+database half alone — 10k single-row `Upsert`s, exactly what
+`Syncer.coldSync` issues — is **~18–20s**, because each row is its own
+autocommit transaction and pays a WAL flush. That is a genuine finding, not a
+benchmark artifact: the production cold sync does one `Upsert` per message, so a
+10k-message first visit is dominated by 10k round trips *before* the IMAP fetch
+is even counted. The 500ms target assumes either a mailbox small enough to sync
+inside it or a batched/transactional write path that does not exist yet. The
+IMAP half was unmeasurable in the VM (no live server); on the real remote server
+it would add to, never subtract from, this number.
+
+### Tuning knobs these exercise
+
+- **Cache population batching (the big one).** The cold number is dominated by
+  one round trip and one WAL flush per envelope. Batching the cold sync's writes
+  (multi-row `INSERT`/`COPY`, or one transaction per page) removes the per-row
+  fsync; this is the knob that would move the cold page.
+- **`Postgres.MaxConns` / `MinConns`.** The read path issues one
+  `index.Get` + one `envelopes.List` per page; the pool only matters once
+  concurrent sessions contend. `imap.pool_size` bounds IMAP connections
+  separately.
+- **`limits.page_size`.** The default 50 sizes one `List`; a larger page reads
+  more rows in the same round trip, a smaller page trades round trips for rows.
+- **Envelope index.** `envelope_cache_date_idx`
+  `(user_id, mailbox, uidvalidity, internaldate DESC)` serves the `ORDER BY
+  internaldate DESC, uid DESC`; the 10k table is small enough that the plan
+  stays clean.
+- **`-benchtime` / `-count`.** Warm uses `-benchtime=2s -count=3` for a stable
+  p95; cold uses `-benchtime=1x` because a single sample costs ~19s.
+
+## Full open path — fetch + parse + sanitize (blueprint 8.3)
+
+Blueprint 8.3 names the "full open path (fetch+parse+sanitize)". The benchmark
+lives in `internal/server/bench_internal_test.go`:
+
+- `BenchmarkMessageOpen` drives `handleMailMessage` with a fake `MessageSource`
+  that parses the same raw header/part bytes a UID FETCH returns, so the
+  handler really parses (`mailparse`), sanitizes and remote-rewrites the HTML,
+  wraps it in the sandboxed frame document, and renders the message template.
+  The UID advances each iteration so the render cache misses and the sanitize
+  is genuinely re-run. Only the IMAP socket is faked.
+
+```sh
+go test ./internal/server/ -run '^$' -bench 'BenchmarkMessageOpen' -benchmem -benchtime=2s -count=3
+```
+
+| Benchmark | ns/op | p50-ms | p95-ms | B/op | allocs/op |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `BenchmarkMessageOpen` | 281,541 – 289,345 | 0.248 – 0.251 | 0.505 – 0.539 | 144,425 | 1,411 |
+
+**Result.** A full HTML-only open costs **~0.28ms** (p95 ~0.53ms), against no
+explicit target but well inside one frame budget. It is dominated by the two
+`golang.org/x/net/html` parses (sanitize policy and remote rewrite) plus the
+bluemonday pass, the same allocations the sanitize benchmark reports; the MIME
+parse is a small share of the 1,411 allocations. A repeated open of the same
+message is served by the render cache instead (see the sanitize section).
+
+## IDLE wake-to-UI latency (blueprint 8.3) — proxy only
+
+True IDLE wake-to-UI latency needs a live IMAP server (the IDLE notification)
+and a browser (the network and paint). Neither exists in the VM, so this is the
+**closest measurable equivalent**: the server-side portion from the update bus
+publishing a mailbox-change event to the long-poll handler writing its
+out-of-band swap response.
+
+`BenchmarkIdleWakeToSwap` in `internal/server/bench_internal_test.go` subscribes
+a real `WatcherManager` + `internal/updates` bus, publishes one `KindNew` event,
+and measures until `handleMailUpdates` has re-synced the folder, rebuilt the
+folder tree and message list, and rendered the OOB swap fragment to a recorder.
+
+```sh
+go test ./internal/server/ -run '^$' -bench 'BenchmarkIdleWakeToSwap' -benchmem -benchtime=2s -count=3
+```
+
+| Benchmark | ns/op | p50-ms | p95-ms | B/op | allocs/op |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `BenchmarkIdleWakeToSwap` | 799,822 – 811,068 | 0.739 – 0.743 | 1.099 – 1.137 | 244,815 | 3,936 |
+
+**Result.** The server-side wake costs **~0.80ms** (p95 ~1.1ms) for a 50-row
+page. **This is a floor, not the end-to-end number:** it excludes the IMAP IDLE
+detection inside the watcher, the watcher goroutine scheduling, the network
+round trip to the browser, and the browser paint. The end-to-end figure must be
+measured against a live mail server and a browser before it is quoted; the
+value here only rules the *server* work in or out as a bottleneck (it is not
+one).
+
+### Tuning knobs these exercise
+
+- **`WatcherManager` idle timeout / watcher lifetime.** `IdleTimeout` (default
+  `30s`) keeps the watched connection alive across page navigations; a negative
+  value stops it immediately. It does not change the measured wake, only how
+often the IDLE connection is rebuilt.
+- **Page size and folder tree size.** The swap rebuilds the whole tree and one
+  `page_size`-row list; a larger `limits.page_size` or a deep folder tree grows
+  the render.
+- **`internal/updates` subscriber buffer.** `DefaultSubscribeBuffer` (16)
+  keeps the bus non-blocking for a slow consumer; it bounds dropped events, not
+  latency.
+
+## Tuning knobs (all paths)
+
+The knobs the numbers above exercise, and the server-side knobs from the
+deployment docs that are not benchmarked here because they are Dovecot's:
+
+| Knob | Where | Effect |
+| --- | --- | --- |
+| `imap.pool_size` | webmail config | IMAP connections per pooled user; keep ≤ Dovecot's `mail_max_userip_connections`. |
+| `limits.page_size` | webmail config | Rows one list page / one OOB swap renders; default 50. |
+| `postgres.max_conns` / `min_conns` | webmail config | Cache-read concurrency; one `Get` + one `List` per page. |
+| `session.ttl` / `session.idle_ttl` | webmail config | Session and vault lifetime, not the cache. |
+| `sanitize.NewRenderCache(maxEntries)` | code (`defaultRenderCacheEntries` = 256) | Bounds the L1 render cache; a miss re-sanitizes (~0.19ms). |
+| `sanitize.SanitizeVersion` | code | Bumps invalidate every cached render; not a size knob. |
+| `mail_max_userip_connections` | Dovecot | Cap on concurrent IMAP connections per user/IP; must cover `imap.pool_size` + the IDLE watcher. |
+| `imap_idle_notify_interval` | Dovecot | How often Dovecot sends IDLE keep-alives/notifications; longer means fewer wake-ups, more latency in the proxy above. |
+| `mail_always_cache_fields` | Dovecot | `imap.envelope imap.bodystructure` makes the batched list/open FETCHes cheaper. |
+| mailbox format | Dovecot | sdbox vs maildir: sdbox batches better for the multi-message FETCH pattern. |
+
+The envelope cache has **no TTL or GC in v0.1**: rows are durable per
+UIDVALIDITY and removed by wipe/expunge, so there is no cache-expiry knob to
+tune. Adding a TTL is future work.
+

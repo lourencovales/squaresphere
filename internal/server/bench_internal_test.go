@@ -1,0 +1,233 @@
+// Server-side benchmarks for the two blueprint 8.3 paths that are not covered
+// by the cache and sanitize benchmarks: the full message-open path
+// (fetch+parse+sanitize+render) and the IDLE wake-to-UI swap. See
+// docs/benchmarks.md for the recorded numbers and the caveats.
+//
+// The open benchmark replaces only the IMAP socket: a fake MessageSource hands
+// the handler the same raw header and part bytes a UID FETCH would, and the
+// handler parses and renders them for real. The wake benchmark replaces the
+// IMAP IDLE watcher with the updates bus and measures the server side of the
+// wake, from the event being published to the OOB swap response being written;
+// the browser round trip is excluded and is the real latency the numbers here
+// are a floor for.
+package server
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"testing"
+	"time"
+
+	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
+	"git.assilvestrar.club/lourenco/webmail/internal/updates"
+	"git.assilvestrar.club/lourenco/webmail/internal/web"
+)
+
+// benchHTMLBody is the HTML part of a representative marketing message: a table
+// layout, inline styles, a remote hero image and tracking pixel, and a cid:
+// inline image. It mirrors internal/sanitize's marketingEmail so the open path
+// and the sanitize-only benchmarks describe the same message.
+const benchHTMLBody = `<!doctype html>
+<html><head><title>Spring sale</title></head>
+<body style="margin:0;padding:0;background:#f4f4f4">
+<table width="600" cellpadding="0" cellspacing="0" style="width:600px;margin:0 auto;background:#ffffff">
+<tr><td><img src="https://cdn.example.com/hero.png" width="600" height="240" alt="Spring sale"></td></tr>
+<tr><td style="padding:24px;font-family:Helvetica,Arial,sans-serif;color:#222222">
+<h1 style="font-size:28px;margin:0 0 16px 0">Everything must go</h1>
+<p style="font-size:16px;line-height:1.5;margin:0 0 16px 0">
+Our annual clearance is here. Save up to 50% across the whole store, on
+brands you already love and a few you are about to. Offer ends Sunday.</p>
+<table width="100%" cellpadding="0" cellspacing="0"><tr>
+<td width="50%" style="padding:8px"><img src="cid:product-a@example.com" width="260" alt="Product A"></td>
+<td width="50%" style="padding:8px"><img src="cid:product-b@example.com" width="260" alt="Product B"></td>
+</tr></table>
+<p style="font-size:13px;color:#888888">
+You are receiving this because you signed up. <a href="https://shop.example.com/unsubscribe">Unsubscribe</a>.</p>
+</td></tr>
+</table>
+<img src="https://track.example.com/open.gif" width="1" height="1" alt="">
+</body></html>`
+
+// benchOpenInput is the raw material an IMAP open fetch would hand the parser:
+// a decoded-header block plus the inline HTML part and BODYSTRUCTURE-derived
+// attachment and cid metadata.
+var benchOpenInput = mailparse.Input{
+	Header: []byte("Subject: Spring sale\r\n" +
+		"From: Store <sale@shop.example.com>\r\n" +
+		"To: bob@example.test\r\n" +
+		"Date: Mon, 06 Oct 2026 09:00:00 +0000\r\n" +
+		"MIME-Version: 1.0\r\n" +
+		"Content-Type: text/html; charset=utf-8\r\n" +
+		"Content-Transfer-Encoding: 8bit\r\n\r\n"),
+	Parts: []mailparse.TextPart{{
+		Section:   []int{1},
+		MediaType: "text/html",
+		Charset:   "utf-8",
+		Encoding:  "8bit",
+		Bytes:     []byte(benchHTMLBody),
+	}},
+	Attachments: []mailparse.Attachment{{
+		Section:     []int{2},
+		Filename:    "product-a.png",
+		ContentType: "image/png",
+		Inline:      true,
+		Size:        20480,
+		ContentID:   "product-a@example.com",
+	}},
+	InlineCID: map[string]string{"product-a@example.com": "2"},
+}
+
+// benchMessageSource is the MessageSource seam stand-in for the open
+// benchmark: it parses benchOpenInput on every open, exactly as the production
+// source parses the fetched bytes, and returns the request's UID.
+type benchMessageSource struct {
+	input mailparse.Input
+}
+
+func (s *benchMessageSource) OpenMessage(_ context.Context, q MessageOpenQuery) (*OpenedMessage, error) {
+	msg, err := mailparse.Open(s.input)
+	if err != nil {
+		return nil, err
+	}
+	return &OpenedMessage{UID: q.UID, Flags: 1, Message: msg}, nil
+}
+
+// BenchmarkMessageOpen measures the full open path minus the IMAP socket: the
+// handler parses the fetched bytes, sanitizes and remote-rewrites the HTML,
+// wraps it in the sandboxed frame document, and renders the message template.
+// The UID advances each iteration so the render cache misses and the sanitize
+// is genuinely re-run, which is what "full open path" means.
+func BenchmarkMessageOpen(b *testing.B) {
+	src := &benchMessageSource{input: benchOpenInput}
+	s := benchViewServer(b, &fakeMessageStore{}, src)
+	durations := make([]time.Duration, 0, b.N)
+	for i := 0; b.Loop(); i++ {
+		req := benchViewRequest(fmt.Sprintf("/mail/message?folder=INBOX&page=1&uid=%d", i+1))
+		rec := httptest.NewRecorder()
+		start := time.Now()
+		s.handleMailMessage(rec, req)
+		elapsed := time.Since(start)
+		if rec.Code != http.StatusOK {
+			b.Fatalf("open status = %d, want 200", rec.Code)
+		}
+		durations = append(durations, elapsed)
+	}
+	reportLatency(b, durations)
+}
+
+// BenchmarkIdleWakeToSwap measures the server side of an IDLE wake: from the
+// update bus publishing a mailbox-change event to the long-poll handler writing
+// the OOB swap response (folder tree plus message list). The browser round trip
+// and the IMAP IDLE notification that precedes the publish are excluded — both
+// need a live server — so this is a floor for the wake-to-UI latency, not the
+// end-to-end number.
+func BenchmarkIdleWakeToSwap(b *testing.B) {
+	store := &fakeMessageStore{rows: benchMailRows(50)}
+	src := &fakeFolderSource{folders: []*FolderNode{{Name: "INBOX", Unread: 2}}}
+	factory := liveBusFactory()
+	mgr := NewWatcherManager(factory.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
+	b.Cleanup(mgr.Close)
+	s := benchRealtimeServer(b, store, src, mgr)
+
+	durations := make([]time.Duration, 0, b.N)
+	for b.Loop() {
+		rec := httptest.NewRecorder()
+		done := make(chan struct{})
+		go func() {
+			s.handleMailUpdates(rec, benchUpdatesRequest())
+			close(done)
+		}()
+		var bus *updates.Bus
+		select {
+		case bus = <-factory.started:
+		case <-time.After(5 * time.Second):
+			b.Fatal("handler never subscribed to the update bus")
+		}
+		start := time.Now()
+		bus.Publish(updates.Event{Mailbox: "INBOX", Kind: updates.KindNew, NumMessages: 3})
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			b.Fatal("handler did not answer the event")
+		}
+		durations = append(durations, time.Since(start))
+		if rec.Code != http.StatusOK {
+			b.Fatalf("realtime status = %d, want 200", rec.Code)
+		}
+	}
+	reportLatency(b, durations)
+}
+
+// benchMailRows builds n list rows with distinct UIDs for the fake store.
+func benchMailRows(n int) []MailMessage {
+	rows := make([]MailMessage, n)
+	for i := range rows {
+		rows[i] = MailMessage{UID: uint32(i + 1), Subject: fmt.Sprintf("Message %d", i+1), Size: int64(4096 + i)}
+	}
+	return rows
+}
+
+// benchViewServer builds the real templates over the fake message store and
+// source the open benchmark drives.
+func benchViewServer(b *testing.B, store MessageStore, src MessageSource) *Server {
+	b.Helper()
+	ren, err := web.New(webmail.Templates())
+	if err != nil {
+		b.Fatalf("web.New: %v", err)
+	}
+	return New(benchLogger(), ren, nil, WithMessages(store), WithMessageSource(src))
+}
+
+// benchRealtimeServer builds the real templates over the fake seams and the
+// watcher manager, as the wake benchmark's long poll sees them.
+func benchRealtimeServer(b *testing.B, store MessageStore, src FolderSource, mgr *WatcherManager) *Server {
+	b.Helper()
+	ren, err := web.New(webmail.Templates())
+	if err != nil {
+		b.Fatalf("web.New: %v", err)
+	}
+	return New(benchLogger(), ren, nil, WithMessages(store), WithFolders(src), WithRealtime(mgr))
+}
+
+// benchLogger keeps diagnostics out of the benchmark output.
+func benchLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+// benchViewRequest builds an authenticated GET request, as requireAuth leaves
+// it. It mirrors messageRequest without needing a *testing.T.
+func benchViewRequest(target string) *http.Request {
+	ctx := context.WithValue(context.Background(), authUserKey{}, &AuthUser{
+		ID:       7,
+		Username: "test1@example.test",
+		Password: "s3cret",
+	})
+	return httptest.NewRequest(http.MethodGet, target, nil).WithContext(ctx)
+}
+
+// benchUpdatesRequest builds the authenticated long-poll request for INBOX.
+func benchUpdatesRequest() *http.Request {
+	return benchViewRequest("/mail/updates?folder=INBOX&page=1")
+}
+
+// reportLatency records the p50 and p95 of the measured per-iteration durations
+// as benchmark metrics, because a latency target is a percentile rather than a
+// mean. The values are already per iteration, so ReportMetric must not scale
+// them.
+func reportLatency(b *testing.B, durations []time.Duration) {
+	if len(durations) == 0 {
+		return
+	}
+	sorted := append([]time.Duration(nil), durations...)
+	slices.Sort(sorted)
+	percentile := func(p float64) float64 {
+		i := int(p/100*float64(len(sorted)-1) + 0.5)
+		return float64(sorted[i]) / float64(time.Millisecond)
+	}
+	b.ReportMetric(percentile(50), "p50-ms")
+	b.ReportMetric(percentile(95), "p95-ms")
+}

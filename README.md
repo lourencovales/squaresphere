@@ -69,3 +69,25 @@ development defaults plus `WEBMAIL_*` environment overrides. The session
 encryption key is required and should be supplied via
 `WEBMAIL_SESSION_ENCRYPTION_KEY` (`openssl rand -base64 32`). See
 `docs/configuration.md` for every key and its environment override.
+
+## Performance tuning
+
+Measured numbers, the method, and the hardware caveat live in
+`docs/benchmarks.md`; deployment-side Dovecot tuning is in
+`docs/deployment.md`. The knobs that move those numbers:
+
+| Knob | Default | Effect / measured |
+| --- | --- | --- |
+| `imap.pool_size` | `3` | IMAP connections per pooled user; keep it ≤ Dovecot's `mail_max_userip_connections` (which must also cover the per-user IDLE watcher). |
+| `limits.page_size` | `50` | Rows one message-list page and one OOB realtime swap render. A warm 50-row page lists in ~2.1ms (p95 ~2.4ms) over a 10k-message cache. |
+| `postgres.max_conns` / `postgres.min_conns` | `10` / `1` | Cache-read concurrency (one index `Get` + one envelope `List` per page). |
+| `session.ttl` / `session.idle_ttl` | `24h` / `12h` | Session and password-vault lifetime; unrelated to the envelope cache. |
+| Render cache size | `256` entries | Bounds the in-memory sanitized-body LRU (`sanitize.NewRenderCache`); a miss re-sanitizes a marketing email in ~0.19ms. |
+| `mail_max_userip_connections` | Dovecot | Cap on concurrent IMAP connections per user/IP; size it to `imap.pool_size` + one watcher per open user. |
+| `imap_idle_notify_interval` | Dovecot | How often IDLE keep-alives/notifications fire; longer means fewer wake-ups and more latency in the realtime path. |
+| `mail_always_cache_fields` | Dovecot | Set to `imap.envelope imap.bodystructure` so the batched list/open FETCHes do not re-derive fields. |
+| mailbox format | sdbox vs maildir | sdbox batches multi-message FETCHes better than maildir. |
+
+The envelope cache has no TTL in v0.1 — rows are durable per UIDVALIDITY and
+removed by wipe/expunge — so there is no cache-expiry knob to tune yet.
+

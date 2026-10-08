@@ -17,7 +17,7 @@ import (
 // testPool returns a pool whose connections resolve unqualified names to a
 // private schema on the dev database, freshly migrated. Tests skip when the
 // dev DSN is absent so the suite stays green without Postgres.
-func testPool(t *testing.T) *pgxpool.Pool {
+func testPool(t testing.TB) *pgxpool.Pool {
 	t.Helper()
 	dsn := os.Getenv("WEBMAIL_POSTGRES_DSN")
 	if dsn == "" {
@@ -61,7 +61,7 @@ func testPool(t *testing.T) *pgxpool.Pool {
 }
 
 // createUser inserts a user and returns its id.
-func createUser(t *testing.T, pool *pgxpool.Pool, username string) int64 {
+func createUser(t testing.TB, pool *pgxpool.Pool, username string) int64 {
 	t.Helper()
 	var id int64
 	if err := pool.QueryRow(t.Context(),
