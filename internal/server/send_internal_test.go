@@ -1,0 +1,359 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
+	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"github.com/emersion/go-message"
+)
+
+// fakeSender is the Sender seam stand-in: it records the account and the
+// transaction the handler built.
+type fakeSender struct {
+	calls int
+	user  string
+	pass  string
+	msg   *smtp.Message
+	err   error
+}
+
+func (f *fakeSender) Send(_ context.Context, username, password string, msg *smtp.Message) error {
+	f.calls++
+	f.user, f.pass = username, password
+	f.msg = msg
+	return f.err
+}
+
+// sendTestServer builds the real templates over the send seam.
+func sendTestServer(t *testing.T, sender Sender) *Server {
+	t.Helper()
+	ren, err := web.New(webmail.Templates())
+	if err != nil {
+		t.Fatalf("web.New: %v", err)
+	}
+	opts := []Option{WithDraftSaver(&fakeDraftSaver{}), WithComposeLimits(1<<20, 2)}
+	if sender != nil {
+		opts = append(opts, WithSender(sender))
+	}
+	return New(slog.New(slog.NewTextHandler(io.Discard, nil)), ren, nil, opts...)
+}
+
+// postSend encodes the compose form and posts it to /compose/send.
+func postSend(t *testing.T, s *Server, fields map[string]string, htmx bool) *httptest.ResponseRecorder {
+	t.Helper()
+	body, contentType := composeMultipart(t, fields, nil)
+	req := composeRequest(http.MethodPost, "/compose/send", body)
+	req.Header.Set("Content-Type", contentType)
+	if htmx {
+		req.Header.Set("HX-Request", "true")
+	}
+	rec := httptest.NewRecorder()
+	s.handleComposeSend(rec, req)
+	return rec
+}
+
+// TestComposeSendBuildsEnvelopeWithoutBcc drives the happy path: the handler
+// builds the message from the form, the envelope carries To+Cc+Bcc, and the
+// transmitted bytes carry no Bcc header (nor the draft marker).
+func TestComposeSendBuildsEnvelopeWithoutBcc(t *testing.T) {
+	sender := &fakeSender{}
+	s := sendTestServer(t, sender)
+
+	rec := postSend(t, s, map[string]string{
+		"csrf_token":  "csrf-1",
+		"to":          "Bob <bob@example.com>",
+		"cc":          "Carol <carol@example.com>",
+		"bcc":         "Dan <dan@example.com>",
+		"subject":     "Hi",
+		"body":        "Hello there",
+		"body_format": "text",
+	}, true)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "Message sent") {
+		t.Errorf("status fragment does not confirm the send:\n%s", rec.Body.String())
+	}
+	if sender.calls != 1 {
+		t.Fatalf("Send calls = %d, want 1", sender.calls)
+	}
+	if sender.user != "alice@example.org" || sender.pass != "s3cret" {
+		t.Errorf("Send got (%q, %q), want the session identity", sender.user, sender.pass)
+	}
+	if sender.msg.From != "alice@example.org" {
+		t.Errorf("envelope MAIL FROM = %q, want alice@example.org", sender.msg.From)
+	}
+	wantRcpt := []string{"bob@example.com", "carol@example.com", "dan@example.com"}
+	if !equalStrings(sender.msg.Recipients, wantRcpt) {
+		t.Errorf("envelope RCPT TO = %v, want %v", sender.msg.Recipients, wantRcpt)
+	}
+
+	e := mustReadMessage(t, sender.msg.Data)
+	if got := e.Header.Get("Bcc"); got != "" {
+		t.Errorf("transmitted message carries a Bcc header %q, want none", got)
+	}
+	if got := e.Header.Get("X-Webmail-Draft"); got != "" {
+		t.Errorf("transmitted message carries the draft marker %q, want none", got)
+	}
+	if got := e.Header.Get("Message-ID"); !strings.HasPrefix(got, "<") || !strings.HasSuffix(got, "@example.org>") {
+		t.Errorf("Message-ID = %q, want <...@example.org>", got)
+	}
+	if got := e.Header.Get("Date"); got == "" {
+		t.Error("transmitted message has no Date header")
+	}
+	if got, _ := e.Header.Text("Subject"); got != "Hi" {
+		t.Errorf("Subject = %q, want Hi", got)
+	}
+	for _, want := range []string{"bob@example.com", "carol@example.com"} {
+		if !headerContains(e.Header.Get("To")+" "+e.Header.Get("Cc"), want) {
+			t.Errorf("visible recipients do not include %s", want)
+		}
+	}
+	if strings.Contains(e.Header.Get("To")+e.Header.Get("Cc"), "dan@example.com") {
+		t.Errorf("Bcc recipient leaked into the visible headers: To=%q Cc=%q", e.Header.Get("To"), e.Header.Get("Cc"))
+	}
+	if !bytes.Contains(sender.msg.Data, []byte("Hello there")) {
+		t.Error("transmitted message does not contain the body")
+	}
+}
+
+// TestComposeSendKeepsThreadingHeaders proves the reply's hidden threading
+// fields survive into the sent message.
+func TestComposeSendKeepsThreadingHeaders(t *testing.T) {
+	sender := &fakeSender{}
+	s := sendTestServer(t, sender)
+
+	postSend(t, s, map[string]string{
+		"csrf_token":  "csrf-1",
+		"to":          "bob@example.com",
+		"subject":     "Re: Hi",
+		"body":        "reply",
+		"body_format": "text",
+		"in_reply_to": "<orig@example.com>",
+		"references":  "<root@example.com> <orig@example.com>",
+	}, true)
+
+	e := mustReadMessage(t, sender.msg.Data)
+	if got := e.Header.Get("In-Reply-To"); got != "<orig@example.com>" {
+		t.Errorf("In-Reply-To = %q, want <orig@example.com>", got)
+	}
+	if got := e.Header.Get("References"); got != "<root@example.com> <orig@example.com>" {
+		t.Errorf("References = %q, want the original chain", got)
+	}
+}
+
+// TestComposeSendHeaderInjectionNeutralized proves a CR/LF payload in a header
+// value cannot introduce a new field in the transmitted message.
+func TestComposeSendHeaderInjectionNeutralized(t *testing.T) {
+	sender := &fakeSender{}
+	s := sendTestServer(t, sender)
+
+	postSend(t, s, map[string]string{
+		"csrf_token":  "csrf-1",
+		"to":          "bob@example.com",
+		"subject":     "hi\r\nX-Injected: yes",
+		"body":        "text",
+		"body_format": "text",
+	}, true)
+
+	if bytes.Contains(sender.msg.Data, []byte("\r\nX-Injected:")) {
+		t.Fatalf("header injection escaped into the message:\n%s", sender.msg.Data)
+	}
+	if bytes.Contains(sender.msg.Data, []byte("Bcc:")) {
+		t.Fatalf("message carries a Bcc header:\n%s", sender.msg.Data)
+	}
+}
+
+// TestComposeSendAuthFailureKeepsContent proves a rejected password yields an
+// actionable status and the user's typed content survives a non-htmx round trip.
+func TestComposeSendAuthFailureKeepsContent(t *testing.T) {
+	sender := &fakeSender{err: smtp.ErrAuth}
+	s := sendTestServer(t, sender)
+
+	rec := postSend(t, s, map[string]string{
+		"csrf_token":  "csrf-1",
+		"to":          "bob@example.com",
+		"subject":     "Kept subject",
+		"body":        "Kept body",
+		"body_format": "text",
+	}, false)
+
+	got := rec.Body.String()
+	if !strings.Contains(got, "Sign out and sign in again") {
+		t.Errorf("failure does not explain the auth failure:\n%s", got)
+	}
+	if !strings.Contains(got, "Kept subject") || !strings.Contains(got, "Kept body") {
+		t.Errorf("failure lost the compose content:\n%s", got)
+	}
+	if strings.Contains(got, "s3cret") {
+		t.Errorf("failure response leaked the password:\n%s", got)
+	}
+}
+
+// TestComposeSendFailureRendersStatusOnly proves an htmx failure swaps only the
+// status region, so the browser never loses the form.
+func TestComposeSendFailureRendersStatusOnly(t *testing.T) {
+	sender := &fakeSender{err: errors.New("network unreachable")}
+	s := sendTestServer(t, sender)
+
+	rec := postSend(t, s, map[string]string{
+		"csrf_token":  "csrf-1",
+		"to":          "bob@example.com",
+		"subject":     "Hi",
+		"body":        "text",
+		"body_format": "text",
+	}, true)
+
+	got := rec.Body.String()
+	if !strings.Contains(got, "Sending failed. Your message was kept") {
+		t.Errorf("failure fragment missing the retry guidance:\n%s", got)
+	}
+	if strings.Contains(got, "<form") {
+		t.Errorf("failure fragment contains the form, so htmx would replace it:\n%s", got)
+	}
+}
+
+// TestComposeSendRecipientRejectionNamesRecipient proves a relay-denied
+// recipient is reported by address with the server's reason.
+func TestComposeSendRecipientRejectionNamesRecipient(t *testing.T) {
+	sender := &fakeSender{err: &smtp.RecipientError{
+		Recipient: "carol@example.com",
+		Code:      550,
+		Message:   "Relay access denied",
+	}}
+	s := sendTestServer(t, sender)
+
+	rec := postSend(t, s, map[string]string{
+		"csrf_token":  "csrf-1",
+		"to":          "bob@example.com",
+		"cc":          "carol@example.com",
+		"subject":     "Hi",
+		"body":        "text",
+		"body_format": "text",
+	}, true)
+
+	got := rec.Body.String()
+	if !strings.Contains(got, "carol@example.com") || !strings.Contains(got, "Relay access denied") {
+		t.Errorf("recipient rejection is not actionable:\n%s", got)
+	}
+}
+
+// TestComposeSendLimitErrors proves the size and recipient caps map to
+// user-facing sentences.
+func TestComposeSendLimitErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"too large", smtp.ErrTooLarge, "too large"},
+		{"too many recipients", smtp.ErrTooManyRecipients, "Too many recipients"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := sendTestServer(t, &fakeSender{err: tt.err})
+			rec := postSend(t, s, map[string]string{
+				"csrf_token":  "csrf-1",
+				"to":          "bob@example.com",
+				"subject":     "Hi",
+				"body":        "text",
+				"body_format": "text",
+			}, true)
+			if !strings.Contains(rec.Body.String(), tt.want) {
+				t.Errorf("body missing %q:\n%s", tt.want, rec.Body.String())
+			}
+		})
+	}
+}
+
+// TestComposeSendUnavailable proves a server without the transport explains
+// itself rather than panicking.
+func TestComposeSendUnavailable(t *testing.T) {
+	s := sendTestServer(t, nil)
+
+	rec := postSend(t, s, map[string]string{
+		"csrf_token":  "csrf-1",
+		"to":          "bob@example.com",
+		"subject":     "Hi",
+		"body":        "text",
+		"body_format": "text",
+	}, true)
+
+	if !strings.Contains(rec.Body.String(), "Sending is unavailable") {
+		t.Errorf("body does not explain the missing transport:\n%s", rec.Body.String())
+	}
+}
+
+// TestComposeSendValidatesBeforeSending proves invalid input never reaches the
+// transport.
+func TestComposeSendValidatesBeforeSending(t *testing.T) {
+	sender := &fakeSender{}
+	s := sendTestServer(t, sender)
+
+	rec := postSend(t, s, map[string]string{
+		"csrf_token":  "csrf-1",
+		"body":        "text",
+		"body_format": "text",
+	}, true)
+
+	if !strings.Contains(rec.Body.String(), "at least one recipient") {
+		t.Errorf("body missing the validation error:\n%s", rec.Body.String())
+	}
+	if sender.calls != 0 {
+		t.Errorf("Send called %d times on invalid input, want 0", sender.calls)
+	}
+}
+
+// TestComposeSendRejectsBadCSRF proves the send route is CSRF-guarded.
+func TestComposeSendRejectsBadCSRF(t *testing.T) {
+	sender := &fakeSender{}
+	s := sendTestServer(t, sender)
+
+	rec := postSend(t, s, map[string]string{
+		"csrf_token":  "wrong",
+		"to":          "bob@example.com",
+		"subject":     "Hi",
+		"body":        "text",
+		"body_format": "text",
+	}, true)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+	if sender.calls != 0 {
+		t.Errorf("Send called %d times with a bad CSRF token, want 0", sender.calls)
+	}
+}
+
+// mustReadMessage parses raw or fails the test.
+func mustReadMessage(t *testing.T, raw []byte) *message.Entity {
+	t.Helper()
+	e, err := message.Read(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("message.Read: %v", err)
+	}
+	return e
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}

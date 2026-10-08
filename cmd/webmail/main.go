@@ -22,6 +22,7 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 	"git.assilvestrar.club/lourenco/webmail/internal/server"
 	"git.assilvestrar.club/lourenco/webmail/internal/session"
+	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
@@ -86,6 +87,17 @@ func main() {
 	)
 	defer realtimeWatchers.Close()
 
+	// The SMTP submission transport the compose send route drives, using each
+	// user's session password.
+	smtpTransport := smtp.NewClient(smtp.Config{
+		Host:           cfg.SMTP.Host,
+		Port:           cfg.SMTP.Port,
+		StartTLS:       cfg.SMTP.StartTLS,
+		DialTimeout:    cfg.SMTP.DialTimeout.Std(),
+		Timeout:        cfg.SMTP.Timeout.Std(),
+		MaxMessageSize: cfg.Limits.MaxMessageSize,
+	})
+
 	srv := server.New(slog.Default(), renderer, webmail.Static(),
 		server.WithFolders(server.NewPoolFolderSource(registry)),
 		server.WithDraftSaver(server.NewPoolDraftSaver(registry)),
@@ -113,6 +125,7 @@ func main() {
 		}),
 		server.WithPartSource(server.NewPoolPartSource(registry)),
 		server.WithRealtime(realtimeWatchers),
+		server.WithSender(smtpTransport),
 	)
 	httpSrv := &http.Server{
 		Addr:              cfg.Server.ListenAddr,
