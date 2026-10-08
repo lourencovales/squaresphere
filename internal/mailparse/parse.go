@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"net/mail"
 	"slices"
 	"strconv"
@@ -13,13 +12,8 @@ import (
 	"time"
 
 	"github.com/emersion/go-message"
-	"github.com/emersion/go-message/charset"
 	gomail "github.com/emersion/go-message/mail"
 )
-
-// wordDecoder decodes RFC 2047 encoded words in headers, using go-message's
-// charset collection so legacy charsets (ISO-8859-1, Windows-1252) decode.
-var wordDecoder = &mime.WordDecoder{CharsetReader: charset.Reader}
 
 // Parse reads a complete RFC 822 message from r with a streaming walk and
 // returns its model. Parts are visited in document order; the body of the first
@@ -36,7 +30,7 @@ func Parse(r io.Reader, opts Options) (*Message, error) {
 	defer mr.Close()
 
 	m := &Message{Header: headerFromGetter(mr.Header.Get), InlineCID: map[string]string{}}
-	if err != nil {
+	if err != nil && !message.IsUnknownCharset(err) && !message.IsUnknownEncoding(err) {
 		m.Errors = append(m.Errors, PartError{Err: err})
 	}
 
@@ -63,6 +57,7 @@ func Parse(r io.Reader, opts Options) (*Message, error) {
 		switch {
 		case inline && strings.EqualFold(mediaType, "text/plain"):
 			text, truncated, rerr := readBounded(part.Body, limit)
+			text = repairUTF8(text)
 			if !plainSet {
 				m.Plain, plainSet = text, true
 			}
@@ -72,6 +67,7 @@ func Parse(r io.Reader, opts Options) (*Message, error) {
 			}
 		case inline && strings.EqualFold(mediaType, "text/html"):
 			text, truncated, rerr := readBounded(part.Body, limit)
+			text = repairUTF8(text)
 			if !htmlSet {
 				m.HTML, htmlSet = text, true
 			}
@@ -122,7 +118,12 @@ func Open(in Input) (*Message, error) {
 	for _, p := range in.Parts {
 		text, decodedTrunc, perr := decodeTextPart(p, limit)
 		truncated := p.Truncated || decodedTrunc
-		switch strings.ToLower(p.MediaType) {
+		// RFC 5322 defaults a part with no Content-Type to text/plain.
+		mediaType := strings.ToLower(p.MediaType)
+		if mediaType == "" {
+			mediaType = "text/plain"
+		}
+		switch mediaType {
 		case "text/plain":
 			if !plainSet {
 				m.Plain, plainSet = text, true
@@ -178,7 +179,7 @@ func decodeTextPart(p TextPart, limit int64) (string, bool, error) {
 	if rerr == nil {
 		rerr = err
 	}
-	return text, truncated, rerr
+	return repairUTF8(text), truncated, rerr
 }
 
 // readBounded reads at most limit bytes from r, reporting whether more remained.
@@ -232,17 +233,19 @@ func headerFromGetter(get func(string) string) Header {
 	}
 }
 
-// decodeWords decodes RFC 2047 encoded words, falling back to the raw value
-// when the encoding is malformed rather than dropping the header.
+// decodeWords decodes RFC 2047 encoded words through the charset fallback
+// chain, keeping a structurally malformed word verbatim rather than dropping
+// the header. Non-encoded bytes are repaired to UTF-8, so a Latin-1 header with
+// no encoded words still renders.
 func decodeWords(s string) string {
 	if s == "" {
 		return ""
 	}
 	decoded, err := wordDecoder.DecodeHeader(s)
 	if err != nil {
-		return s
+		decoded = s
 	}
-	return decoded
+	return repairUTF8(decoded)
 }
 
 // parseAddresses parses and decodes one address header, returning nil when the
@@ -259,7 +262,7 @@ func parseAddresses(raw string) []Address {
 	out := make([]Address, 0, len(addrs))
 	for _, a := range addrs {
 		mailbox, host, _ := strings.Cut(a.Address, "@")
-		out = append(out, Address{Name: a.Name, Mailbox: mailbox, Host: host})
+		out = append(out, Address{Name: repairUTF8(a.Name), Mailbox: mailbox, Host: host})
 	}
 	return out
 }
@@ -328,11 +331,11 @@ func filename(h interface{ Get(string) string }) string {
 	}
 	if _, params, err := ct.ContentDisposition(); err == nil {
 		if name := params["filename"]; name != "" {
-			return name
+			return decodeWords(name)
 		}
 	}
 	if _, params, _ := ct.ContentType(); params != nil {
-		return params["name"]
+		return decodeWords(params["name"])
 	}
 	return ""
 }
