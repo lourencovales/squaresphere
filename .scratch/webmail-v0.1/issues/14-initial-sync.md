@@ -2,7 +2,7 @@
 
 **What to build:** Opening a mailbox for the first time fetches only list metadata and writes it to the cache, page by page.
 
-**Blocked by:** 13 Mailbox index and envelope cache repositories
+**Blocked by:** 13 Mailbox index and envelope cache repositories, 44 Per-user IMAP pool registry (connection owner)
 
 **Status:** ready-for-agent
 

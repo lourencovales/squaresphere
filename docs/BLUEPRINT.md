@@ -170,6 +170,22 @@ internal/imap/idle.go: per-user goroutine holding the idle connection; SELECT th
 
 **File targets:** `internal/imap/idle.go`, `internal/updates/bus.go`, `internal/imap/idle_test.go`
 
+### 2.5 Per-user connection pool registry
+
+**Depends on:** 2.2
+
+A concurrency-safe registry owning one imap.Pool per user: lazy create on first use, reuse across requests, CloseUser on logout, idle eviction. Implements the folder-source seam introduced by ticket 12 so production /mail lists real folders; also used by initial sync. Without this, pools are built per request and ticket 10's reuse is wasted.
+
+**Acceptance criteria:**
+
+- no double-create race across concurrent requests; one pool per user
+- pool reused across requests (dial-count assertion)
+- CloseUser closes and removes a user's pool and is called on logout
+- idle eviction closes unused pools but never one that is checked out
+- implements the ticket 12 folder-source seam; usable by ticket 14
+
+**File targets:** `internal/imap/registry.go`, `internal/imap/registry_test.go`
+
 ### Verification Gates
 
 - Unit + integration tests pass (auth round-trip, pool reuse, IDLE event)
