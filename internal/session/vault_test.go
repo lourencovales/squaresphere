@@ -164,6 +164,40 @@ func TestVaultDecryptRejectsMismatchedKeyIDKeepsKeyMaterialIdentity(t *testing.T
 	}
 }
 
+// TestVaultDecryptRejectsRewrittenEnvelopeKeyID rewrites the key id embedded in
+// the ciphertext envelope in place to a different id of the same length, and
+// presents that same id as the session row's key id, so the row still matches
+// both the vault and the rewritten envelope. The version/key-id header is
+// authenticated as GCM additional data, so Decrypt must fail closed rather than
+// open the seal under the relabeled header.
+func TestVaultDecryptRejectsRewrittenEnvelopeKeyID(t *testing.T) {
+	cfg := testSessionConfig(t, "old0")
+	sealer, err := NewVault(cfg)
+	if err != nil {
+		t.Fatalf("NewVault: %v", err)
+	}
+	ct, _, err := sealer.Encrypt("hunter2")
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+
+	mod := slices.Clone(ct)
+	copy(mod[2:6], "new0") // same length as "old0", different id
+
+	cfg.KeyID = "new0" // same key material, row id now matches the rewrite
+	opener, err := NewVault(cfg)
+	if err != nil {
+		t.Fatalf("NewVault(relabeled): %v", err)
+	}
+	got, err := opener.Decrypt(mod, "new0")
+	if !errors.Is(err, ErrDecrypt) {
+		t.Fatalf("Decrypt with rewritten embedded key id = %v, want ErrDecrypt", err)
+	}
+	if got != "" {
+		t.Errorf("Decrypt with rewritten embedded key id returned %q, want empty", got)
+	}
+}
+
 func TestVaultDecryptRejectsWrongKeyMaterial(t *testing.T) {
 	a := newTestVault(t, "dev")
 	b := newTestVault(t, "dev") // same key id, different random key

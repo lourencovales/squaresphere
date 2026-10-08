@@ -4,7 +4,8 @@
 # Usage: scripts/reset-mail.sh <test1|test2|test3>
 #
 # Credentials are read only from /home/claude/webmail-dev/dev.env (sourced, never
-# echoed). Only messages carrying X-Webmail-Corpus: v1 are expunged, so any other
+# echoed). These scripts target the dedicated dev accounts only. Only messages
+# carrying BOTH X-Webmail-Corpus: v1 and X-Corpus-Case are expunged, so any other
 # mail in the account is left untouched; the operation is idempotent.
 set -euo pipefail
 
@@ -44,15 +45,27 @@ conn = imaplib.IMAP4_SSL(host, port)
 try:
     conn.login(user, password)
     conn.select("INBOX")
-    typ, data = conn.search(None, "HEADER", "X-Webmail-Corpus", "v1")
+    # Require both corpus headers: the marker value is matched by substring, so
+    # a message carrying only one of them must not be treated as a fixture.
+    # Every X-Corpus-Case value contains a hyphen (the server rejects an empty
+    # search string), so this requires a real case header.
+    typ, data = conn.search(
+        None,
+        "HEADER", "X-Webmail-Corpus", "v1",
+        "HEADER", "X-Corpus-Case", "-",
+    )
     nums = data[0].split() if typ == "OK" and data and data[0] else []
 
     if not nums:
         print(f"{account}: no fixture messages to reset")
         raise SystemExit(0)
 
-    conn.store(",".join(n.decode() for n in nums), "+FLAGS", "\\Deleted")
-    conn.expunge()
+    typ, _ = conn.store(",".join(n.decode() for n in nums), "+FLAGS", "\\Deleted")
+    if typ != "OK":
+        raise SystemExit(f"{account}: STORE of \\Deleted flag failed: {typ}")
+    typ, _ = conn.expunge()
+    if typ != "OK":
+        raise SystemExit(f"{account}: EXPUNGE failed: {typ}")
     print(f"{account}: expunged {len(nums)} fixture messages")
 finally:
     try:

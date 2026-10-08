@@ -5,9 +5,10 @@
 # Usage: scripts/seed-mail.sh <test1|test2|test3>
 #
 # Credentials are read only from /home/claude/webmail-dev/dev.env (sourced, never
-# echoed). Seeding is scoped to the named account, so parallel test lanes never
-# collide. Re-running when the full corpus is already present is a no-op; a
-# partial corpus is refused rather than duplicated.
+# echoed). These scripts target the dedicated dev accounts only. Seeding is
+# scoped to the named account, so parallel test lanes never collide. Re-running
+# when the full corpus is already present is a no-op; a partial corpus is
+# refused rather than duplicated.
 set -euo pipefail
 
 account="${1:-}"
@@ -57,7 +58,15 @@ conn = imaplib.IMAP4_SSL(host, port)
 try:
     conn.login(user, password)
     conn.select("INBOX")
-    typ, data = conn.search(None, "HEADER", "X-Webmail-Corpus", "v1")
+    # Require both corpus headers: the marker value is matched by substring, so
+    # a message carrying only one of them must not be counted as a fixture.
+    # Every X-Corpus-Case value contains a hyphen (the server rejects an empty
+    # search string), so this requires a real case header.
+    typ, data = conn.search(
+        None,
+        "HEADER", "X-Webmail-Corpus", "v1",
+        "HEADER", "X-Corpus-Case", "-",
+    )
     existing = data[0].split() if typ == "OK" and data and data[0] else []
 
     if len(existing) == len(files):
