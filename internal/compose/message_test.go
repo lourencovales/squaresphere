@@ -299,3 +299,117 @@ func TestWriteStripsAttachmentFilenameInjection(t *testing.T) {
 		t.Errorf("filename = %q, want CRLF stripped", params["filename"])
 	}
 }
+
+func TestWriteStripsAttachmentContentTypeInjection(t *testing.T) {
+	// A quoted parameter value can carry CR/LF through mime.ParseMediaType;
+	// the writer must strip it before re-emitting the Content-Type header.
+	e := build(t, &compose.Message{
+		From:    []*mail.Address{mustAddress(t, "alice@example.com")},
+		To:      []*mail.Address{mustAddress(t, "bob@example.com")},
+		Subject: "hi",
+		Date:    fixedDate,
+		Text:    "body",
+		Attachments: []compose.Attachment{{
+			Filename:    "a.txt",
+			ContentType: "text/plain; x=\"a\r\nX-Injected: 1\"",
+			Data:        []byte("data"),
+		}},
+	})
+
+	if got := e.Header.Get("X-Injected"); got != "" {
+		t.Fatalf("injected header present: %q", got)
+	}
+
+	mr := e.MultipartReader()
+	_ = nextPart(t, mr) // body
+	att := nextPart(t, mr)
+	mt, params, err := att.Header.ContentType()
+	if err != nil {
+		t.Fatalf("ContentType: %v", err)
+	}
+	if mt != "text/plain" {
+		t.Errorf("attachment type = %q, want text/plain", mt)
+	}
+	if params["x"] != "aX-Injected: 1" {
+		t.Errorf("param x = %q, want the CRLF stripped", params["x"])
+	}
+}
+
+func TestWriteStripsDisplayNameInjection(t *testing.T) {
+	// mail.Address.Name is emitted in a header phrase; a CRLF there would
+	// terminate the To field and inject a new one.
+	e := build(t, &compose.Message{
+		From: []*mail.Address{mustAddress(t, "alice@example.com")},
+		To: []*mail.Address{{
+			Name:    "Evil\r\nX-Injected: yes",
+			Address: "eve@example.com",
+		}},
+		Subject: "hi",
+		Date:    fixedDate,
+		Text:    "body",
+	})
+
+	if got := e.Header.Get("X-Injected"); got != "" {
+		t.Fatalf("injected header present: %q", got)
+	}
+	if e.Header.Get("To") == "" {
+		t.Fatal("To header missing")
+	}
+}
+
+func TestWriteStripsNULInHeader(t *testing.T) {
+	var buf bytes.Buffer
+	msg := &compose.Message{
+		From:    []*mail.Address{mustAddress(t, "alice@example.com")},
+		To:      []*mail.Address{mustAddress(t, "bob@example.com")},
+		Subject: "Hello\x00World",
+		Date:    fixedDate,
+		Text:    "body",
+	}
+	if err := compose.Write(&buf, msg); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	raw := buf.Bytes()
+	if bytes.IndexByte(raw, 0) >= 0 {
+		t.Fatalf("written message contains a NUL byte:\n%q", raw)
+	}
+	e, err := message.Read(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("message.Read: %v\nraw:\n%s", err, raw)
+	}
+	if got, err := e.Header.Text("Subject"); err != nil || got != "HelloWorld" {
+		t.Errorf("Subject = %q (err %v), want the NUL stripped", got, err)
+	}
+}
+
+func TestWriteAttachmentOnlyOmitsBodyPart(t *testing.T) {
+	payload := []byte("data")
+	e := build(t, &compose.Message{
+		From:    []*mail.Address{mustAddress(t, "alice@example.com")},
+		To:      []*mail.Address{mustAddress(t, "bob@example.com")},
+		Subject: "attachment only",
+		Date:    fixedDate,
+		Attachments: []compose.Attachment{{
+			Filename: "report.pdf",
+			Data:     payload,
+		}},
+	})
+
+	if got := mediaType(t, e); got != "multipart/mixed" {
+		t.Fatalf("top media type = %q, want multipart/mixed", got)
+	}
+	mr := e.MultipartReader()
+	if mr == nil {
+		t.Fatal("no multipart reader")
+	}
+	part := nextPart(t, mr)
+	if got := mediaType(t, part); got != "application/pdf" {
+		t.Errorf("first part type = %q, want application/pdf (the attachment, no body part)", got)
+	}
+	if got := readBody(t, part); got != string(payload) {
+		t.Errorf("first part body = %q, want the attachment payload", got)
+	}
+	if _, err := mr.NextPart(); err != io.EOF {
+		t.Errorf("expected exactly one part, got err %v", err)
+	}
+}

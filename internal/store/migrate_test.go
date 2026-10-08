@@ -5,24 +5,28 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// testStore returns a Store whose connections resolve unqualified names to a
-// private, freshly created schema, so tests never touch the shared dev
-// database's public tables and can run alongside other worktrees.
-func testStore(t *testing.T) *Store {
+// testSchema creates a private schema on the dev database and returns its DSN
+// and name. The schema is dropped on cleanup, so tests never touch the shared
+// public tables and can run alongside other worktrees.
+func testSchema(t *testing.T) (dsn, schema string) {
 	t.Helper()
-	dsn := os.Getenv("WEBMAIL_POSTGRES_DSN")
+	dsn = os.Getenv("WEBMAIL_POSTGRES_DSN")
 	if dsn == "" {
 		t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping Postgres-backed store tests")
 	}
 	ctx := t.Context()
-	schema := fmt.Sprintf("store_test_%d", time.Now().UnixNano())
+	schema = fmt.Sprintf("store_test_%d", time.Now().UnixNano())
 
 	admin, err := pgxpool.New(ctx, dsn)
 	if err != nil {
@@ -33,25 +37,7 @@ func testStore(t *testing.T) *Store {
 		t.Fatalf("create schema %s: %v", schema, err)
 	}
 
-	cfg, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("parse dsn: %v", err)
-	}
-	cfg.ConnConfig.RuntimeParams["search_path"] = schema
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("connect test pool: %v", err)
-	}
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		admin.Close()
-		t.Fatalf("ping test pool: %v", err)
-	}
-
 	t.Cleanup(func() {
-		pool.Close()
 		dropCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if _, err := admin.Exec(dropCtx, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
@@ -59,7 +45,36 @@ func testStore(t *testing.T) *Store {
 		}
 		admin.Close()
 	})
-	return New(pool)
+	return dsn, schema
+}
+
+// testPool opens a pool whose connections resolve unqualified names to schema.
+func testPool(t *testing.T, dsn, schema string) *pgxpool.Pool {
+	t.Helper()
+	ctx := t.Context()
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatalf("parse dsn: %v", err)
+	}
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatalf("connect test pool: %v", err)
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		t.Fatalf("ping test pool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+// testStore returns a Store whose connections resolve unqualified names to a
+// private, freshly created schema.
+func testStore(t *testing.T) *Store {
+	t.Helper()
+	dsn, schema := testSchema(t)
+	return New(testPool(t, dsn, schema))
 }
 
 // tableExists reports whether table exists in the schema the pool resolves to.
@@ -87,6 +102,53 @@ func TestLoadMigrationsOrdered(t *testing.T) {
 	}
 	if ms[0].version != 1 || ms[0].name != "init" {
 		t.Fatalf("first migration = %04d_%s, want 0001_init", ms[0].version, ms[0].name)
+	}
+}
+
+func TestLoadMigrationsFromOrdersByVersion(t *testing.T) {
+	fsys := fstest.MapFS{
+		"0002_second.sql": {Data: []byte("select 2;")},
+		"0001_init.sql":   {Data: []byte("select 1;")},
+		"0010_tenth.sql":  {Data: []byte("select 10;")},
+	}
+	ms, err := loadMigrationsFrom(fsys)
+	if err != nil {
+		t.Fatalf("loadMigrationsFrom: %v", err)
+	}
+	var gotVersions []int64
+	for _, m := range ms {
+		gotVersions = append(gotVersions, m.version)
+	}
+	if want := []int64{1, 2, 10}; !slices.Equal(gotVersions, want) {
+		t.Errorf("versions = %v, want %v in ascending order", gotVersions, want)
+	}
+}
+
+func TestLoadMigrationsFromRejectsMalformedFilename(t *testing.T) {
+	fsys := fstest.MapFS{
+		"0001_init.sql": {Data: []byte("select 1;")},
+		"init.sql":      {Data: []byte("select 2;")},
+	}
+	_, err := loadMigrationsFrom(fsys)
+	if err == nil {
+		t.Fatal("loadMigrationsFrom: want an error for a malformed filename, got nil")
+	}
+	if !strings.Contains(err.Error(), "init.sql") {
+		t.Errorf("error = %v, want it to name the offending file", err)
+	}
+}
+
+func TestLoadMigrationsFromRejectsDuplicateVersion(t *testing.T) {
+	fsys := fstest.MapFS{
+		"0001_init.sql":  {Data: []byte("select 1;")},
+		"0001_other.sql": {Data: []byte("select 2;")},
+	}
+	_, err := loadMigrationsFrom(fsys)
+	if err == nil {
+		t.Fatal("loadMigrationsFrom: want an error for a duplicate version, got nil")
+	}
+	if !strings.Contains(err.Error(), "duplicate") {
+		t.Errorf("error = %v, want it to name the duplicate version", err)
 	}
 }
 
@@ -178,6 +240,37 @@ func TestMailboxIndexKeyedByUserAndMailbox(t *testing.T) {
 	_, err := st.pool.Exec(ctx, insert, userID, "INBOX")
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "23505" {
 		t.Fatalf("duplicate (user_id, mailbox) error = %v, want unique violation", err)
+	}
+}
+
+func TestMigrateConcurrentRunnersApplyOnce(t *testing.T) {
+	dsn, schema := testSchema(t)
+	first := New(testPool(t, dsn, schema))
+	second := New(testPool(t, dsn, schema))
+	ctx := t.Context()
+
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	wg.Go(func() { errs[0] = first.Migrate(ctx) })
+	wg.Go(func() { errs[1] = second.Migrate(ctx) })
+	wg.Wait()
+
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("migrate on runner %d: %v", i, err)
+		}
+	}
+
+	ms, err := loadMigrations()
+	if err != nil {
+		t.Fatalf("loadMigrations: %v", err)
+	}
+	var applied int
+	if err := first.pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&applied); err != nil {
+		t.Fatalf("count schema_migrations: %v", err)
+	}
+	if applied != len(ms) {
+		t.Errorf("schema_migrations rows = %d, want %d (a migration was applied twice or not at all)", applied, len(ms))
 	}
 }
 

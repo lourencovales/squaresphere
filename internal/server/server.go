@@ -31,13 +31,14 @@ func New(logger *slog.Logger, renderer *web.Renderer, static fs.FS) *Server {
 	return s
 }
 
-// Handler returns the mux wrapped in the baseline middleware chain: panic
-// recovery outermost, then logging with request ids, then security headers.
+// Handler returns the mux wrapped in the baseline middleware chain: logging
+// (which assigns the request id) outermost, then panic recovery, which logs
+// that id, then security headers.
 func (s *Server) Handler() http.Handler {
 	return Chain(
 		s.mux,
-		Recover(s.logger, s.render),
 		Logging(s.logger),
+		Recover(s.logger, s.render),
 		SecurityHeaders,
 	)
 }

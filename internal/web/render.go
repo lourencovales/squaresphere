@@ -44,9 +44,9 @@ func New(templatesFS fs.FS) (*Renderer, error) {
 }
 
 // IsHTMX reports whether r is an htmx request and so expects a fragment rather
-// than a full page.
+// than a full page. htmx sends the header with the exact value "true".
 func IsHTMX(r *http.Request) bool {
-	return r.Header.Get(htmxHeader) != ""
+	return r.Header.Get(htmxHeader) == "true"
 }
 
 // Render writes the template named name with status 200. For an htmx request

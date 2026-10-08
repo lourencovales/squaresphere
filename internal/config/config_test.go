@@ -27,7 +27,33 @@ func setRequiredKey(t *testing.T) {
 	t.Setenv("WEBMAIL_SESSION_ENCRYPTION_KEY", devKey)
 }
 
+// clearWebmailEnv removes every WEBMAIL_* variable from the process
+// environment for the duration of the test, then restores it. Without this, a
+// developer's sourced dev.env (see docs/dev-environment.md) leaks into Load
+// and makes these tests order- and machine-dependent.
+func clearWebmailEnv(t *testing.T) {
+	t.Helper()
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if !strings.HasPrefix(name, "WEBMAIL_") {
+			continue
+		}
+		old, had := os.LookupEnv(name)
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatalf("unset %s: %v", name, err)
+		}
+		t.Cleanup(func() {
+			if had {
+				os.Setenv(name, old) //nolint:errcheck // restoring ambient state; best effort
+			} else {
+				os.Unsetenv(name) //nolint:errcheck // restoring ambient state; best effort
+			}
+		})
+	}
+}
+
 func TestLoadDefaults(t *testing.T) {
+	clearWebmailEnv(t)
 	setRequiredKey(t)
 
 	cfg, err := config.Load("")
@@ -53,6 +79,7 @@ func TestLoadDefaults(t *testing.T) {
 }
 
 func TestLoadFileValues(t *testing.T) {
+	clearWebmailEnv(t)
 	setRequiredKey(t)
 
 	path := writeConfig(t, `
@@ -123,6 +150,7 @@ page_size = 25
 }
 
 func TestLoadEnvOverridesFile(t *testing.T) {
+	clearWebmailEnv(t)
 	t.Setenv("WEBMAIL_SERVER_LISTEN_ADDR", ":7777")
 	t.Setenv("WEBMAIL_IMAP_HOST", "env-imap.test")
 	t.Setenv("WEBMAIL_IMAP_POOL_SIZE", "7")
@@ -172,6 +200,7 @@ page_size = 25
 }
 
 func TestLoadMissingFile(t *testing.T) {
+	clearWebmailEnv(t)
 	setRequiredKey(t)
 
 	_, err := config.Load(filepath.Join(t.TempDir(), "does-not-exist.toml"))
@@ -184,6 +213,7 @@ func TestLoadMissingFile(t *testing.T) {
 }
 
 func TestLoadRejectsUnknownKey(t *testing.T) {
+	clearWebmailEnv(t)
 	setRequiredKey(t)
 
 	path := writeConfig(t, `
@@ -201,6 +231,7 @@ lstien_addr = ":8080"
 }
 
 func TestLoadInvalidConfig(t *testing.T) {
+	clearWebmailEnv(t)
 	tests := []struct {
 		name    string
 		body    string
@@ -311,5 +342,27 @@ func TestLoadInvalidConfig(t *testing.T) {
 				t.Errorf("error = %v, want it to contain %q", err, tc.wantSub)
 			}
 		})
+	}
+}
+
+// TestLoadIgnoresAmbientEnv is the regression guard for tests reading a live
+// WEBMAIL_* environment: a value set before a test runs must not leak into it.
+func TestLoadIgnoresAmbientEnv(t *testing.T) {
+	// Simulate a variable present in the process environment, as when a
+	// developer sources dev.env, then let the test isolate itself.
+	os.Setenv("WEBMAIL_IMAP_HOST", "ambient.example.test") //nolint:errcheck // test setup
+	clearWebmailEnv(t)
+
+	setRequiredKey(t)
+
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.IMAP.Host != "localhost" {
+		t.Errorf("imap.host = %q, want the default: ambient WEBMAIL_IMAP_HOST leaked in", cfg.IMAP.Host)
+	}
+	if cfg.IMAP.Port != 993 {
+		t.Errorf("imap.port = %d, want the default 993", cfg.IMAP.Port)
 	}
 }
