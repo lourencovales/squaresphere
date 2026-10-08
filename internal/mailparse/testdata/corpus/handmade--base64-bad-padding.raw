@@ -1,0 +1,17 @@
+Subject: lenient base64
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="b64"
+
+--b64
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+
+QmFzZTY0IGJvZHk
+--b64
+Content-Type: application/octet-stream
+Content-Disposition: attachment; filename=bad.bin
+Content-Transfer-Encoding: base64
+
+*not-base64*@@
+ trailing
+--b64--

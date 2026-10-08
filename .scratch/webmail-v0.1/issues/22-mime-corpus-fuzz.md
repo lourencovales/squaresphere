@@ -4,8 +4,8 @@
 
 **Blocked by:** 21 MIME robustness: multipart, transfer encodings, header safety
 
-**Status:** ready-for-agent
+**Status:** in-review
 
-- [ ] corpus from enmime testdata/mail + testdata/low-quality runs green through the parser
-- [ ] fuzz test on header values finds no CR/LF leak
-- [ ] parse errors collected per part, never fatal to the whole message
+- [x] corpus from enmime testdata/mail + testdata/low-quality runs green through the parser
+- [x] fuzz test on header values finds no CR/LF leak
+- [x] parse errors collected per part, never fatal to the whole message

@@ -1,0 +1,16 @@
+Subject: several broken parts
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="multi"
+
+--multi
+Content-Type: multipart/related
+
+unsplittable related body
+--multi
+Content-Type: text/plain; charset=utf-8
+
+still readable
+--multi
+Content-Type: multipart/alternative; boundary=missing-end
+
+--multi--
