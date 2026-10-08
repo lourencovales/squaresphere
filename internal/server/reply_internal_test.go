@@ -112,6 +112,35 @@ func TestComposeReplyPrefillsAndThreads(t *testing.T) {
 	}
 }
 
+// TestComposeReplyUsesReplyToAndReferences proves the prefill honours the
+// decoded Reply-To (reply recipient) and the full References chain (threading),
+// not the From address and the original Message-ID alone.
+func TestComposeReplyUsesReplyToAndReferences(t *testing.T) {
+	orig := replyOriginal()
+	orig.Message.Header.ReplyTo = []mailparse.Address{{Name: "Support", Mailbox: "support", Host: "example.test"}}
+	orig.Message.Header.References = []string{"root@example.test", "mid@example.test"}
+	s := replyTestServer(t, &fakeDraftSaver{}, &fakeMessageSource{opened: orig})
+
+	rec := httptest.NewRecorder()
+	s.handleComposeReply(rec, composeRequest(http.MethodGet, "/compose/reply?folder=INBOX&uid=42", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("handleComposeReply status = %d, want 200", rec.Code)
+	}
+	form := rec.Body.String()
+	for _, want := range []string{
+		`name="to" type="text" autocomplete="off" value="&#34;Support&#34; &lt;support@example.test&gt;"`,
+		`name="in_reply_to" value="&lt;orig-1@example.test&gt;"`,
+		`name="references" value="&lt;root@example.test&gt; &lt;mid@example.test&gt; &lt;orig-1@example.test&gt;"`,
+	} {
+		if !strings.Contains(form, want) {
+			t.Errorf("reply form missing %q:\n%s", want, form)
+		}
+	}
+	if strings.Contains(form, `autocomplete="off" value="&#34;Bob&#34;`) {
+		t.Errorf("reply To kept the From address instead of the Reply-To:\n%s", form)
+	}
+}
+
 // TestComposeReplyAllCopiesCcMinusSelf pins the reply-all prefill: the original
 // Cc is copied, the original To (the account itself) is not.
 func TestComposeReplyAllCopiesCcMinusSelf(t *testing.T) {

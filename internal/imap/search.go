@@ -12,6 +12,7 @@ package imap
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -19,6 +20,17 @@ import (
 	goimap "github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 )
+
+// maxSearchResults bounds how many matches the non-SORT fallback will consider
+// before it refuses the search. The SORT path windows the UID list before the
+// FETCH, so it needs no ceiling; without SORT the client orders a whole result
+// set by UID, and a pathological mailbox could otherwise make it work on an
+// unbounded set.
+const maxSearchResults = 10_000
+
+// ErrSearchResultTooLarge reports that a non-SORT search matched more messages
+// than the fallback will consider. The caller can narrow the criteria.
+var ErrSearchResultTooLarge = errors.New("imap: search matched too many messages")
 
 // SearchCriteria is the message-search criteria the IMAP fallback sends,
 // mirroring the fields the search UI exposes. A zero-value field is unset.
@@ -43,6 +55,13 @@ type SearchCriteria struct {
 	NotFlags int32
 	// Body matches a substring of the message body; empty is unset.
 	Body string
+
+	// Offset is the zero-based index of the first match to return after
+	// newest-first ordering. It applies only when Limit is positive.
+	Offset int
+	// Limit caps how many matches are returned. Zero returns every match,
+	// newest first, so a caller that does not page keeps the unbounded result.
+	Limit int
 }
 
 // flagSearchOrder pairs a cache flag bit with its IMAP flag in a fixed order, so
@@ -99,9 +118,11 @@ func appendFlagCriteria(dst *[]goimap.Flag, mask int32) {
 // messages' list metadata, newest internal date first (a message with no
 // INTERNALDATE sorts last, with the UID breaking ties). When the server
 // advertises SORT it asks the server to sort by ARRIVAL, reversed; otherwise it
-// issues a plain SEARCH and sorts the fetched metadata client-side, so the
-// result order is the same either way. No message body is fetched beyond the
-// header fields a list renders.
+// issues a plain SEARCH and orders the UID set by UID descending, so the result
+// order is newest first either way. The UID list is windowed to
+// [Offset, Offset+Limit) before the FETCH when Limit is positive, so only one
+// page's metadata is transferred. No message body is fetched beyond the header
+// fields a list renders.
 func (c *Conn) SearchMessages(criteria SearchCriteria) ([]FetchedMessage, error) {
 	want := criteria.searchCriteria()
 	sortable, err := c.supportsSort()
@@ -114,6 +135,17 @@ func (c *Conn) SearchMessages(criteria SearchCriteria) ([]FetchedMessage, error)
 		uids, err = c.searchSortedUIDs(want)
 	} else {
 		uids, err = c.searchUIDs(want)
+		if err == nil {
+			// A server without SORT reports matches in ascending UID order, so
+			// the newest match is the highest UID: reverse into a newest-first
+			// approximation before windowing. UID order approximates arrival
+			// order, which is the best the fallback can do without fetching every
+			// match's date.
+			slices.SortFunc(uids, func(a, b goimap.UID) int { return cmp.Compare(b, a) })
+			if len(uids) > maxSearchResults {
+				return nil, fmt.Errorf("imap: search messages: %w", ErrSearchResultTooLarge)
+			}
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("imap: search messages: %w", err)
@@ -122,14 +154,42 @@ func (c *Conn) SearchMessages(criteria SearchCriteria) ([]FetchedMessage, error)
 		return nil, nil
 	}
 
+	// Window before the FETCH, so a large result set only transfers one page's
+	// metadata instead of fetching every matching UID.
+	uids = windowSearchUIDs(uids, criteria.Limit, criteria.Offset)
+	if len(uids) == 0 {
+		return nil, nil
+	}
+
 	msgs, err := c.FetchListMetadata(uids)
 	if err != nil {
 		return nil, fmt.Errorf("imap: search messages: %w", err)
 	}
-	if !sortable {
-		sortNewestFirst(msgs)
-	}
+	// A batched FETCH is answered in ascending UID order, not the order the UID
+	// set was sent, so the result is re-ordered newest-first here rather than
+	// trusting the reply order.
+	sortNewestFirst(msgs)
 	return msgs, nil
+}
+
+// windowSearchUIDs returns the [offset, offset+limit) window of a newest-first
+// UID list. A non-positive limit means no window: every UID is returned, so an
+// unpaged caller keeps the whole result set.
+func windowSearchUIDs(uids []goimap.UID, limit, offset int) []goimap.UID {
+	if limit <= 0 {
+		return uids
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	if offset >= len(uids) {
+		return nil
+	}
+	uids = uids[offset:]
+	if limit < len(uids) {
+		uids = uids[:limit]
+	}
+	return uids
 }
 
 // searchSortedUIDs issues UID SORT by ARRIVAL, reversed, so the server returns

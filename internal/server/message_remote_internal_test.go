@@ -281,6 +281,39 @@ func TestPartHandlerServesInlineBytes(t *testing.T) {
 	}
 }
 
+// TestPartHandlerRefusesActiveContent proves the inline/cid endpoint only
+// renders image/* inline: a part declaring text/html or application/javascript
+// is demoted to an octet-stream attachment instead of executing on our origin.
+func TestPartHandlerRefusesActiveContent(t *testing.T) {
+	tests := []struct {
+		name        string
+		contentType string
+	}{
+		{name: "html", contentType: "text/html"},
+		{name: "javascript", contentType: "application/javascript"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parts := &fakePartSource{data: &PartData{ContentType: tt.contentType, Bytes: []byte("<b>active</b>")}}
+			s := remoteServer(t, &fakeMessageSource{}, parts)
+
+			rec := httptest.NewRecorder()
+			s.handleMailPart(rec, authedRequest(t, http.MethodGet,
+				"/mail/message/part?folder=INBOX&uid=7&section=2", "", remoteUser("")))
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("handleMailPart status = %d, want 200", rec.Code)
+			}
+			if got := rec.Header().Get("Content-Type"); got != "application/octet-stream" {
+				t.Errorf("Content-Type = %q, want application/octet-stream", got)
+			}
+			if got := rec.Header().Get("Content-Disposition"); !strings.HasPrefix(got, "attachment;") {
+				t.Errorf("Content-Disposition = %q, want an attachment", got)
+			}
+		})
+	}
+}
+
 // TestPartHandlerUnwiredFailsClosed proves the handler returns 501 — never a
 // panic — when no PartSource is wired (ticket 23 provides the adapter).
 func TestPartHandlerUnwiredFailsClosed(t *testing.T) {

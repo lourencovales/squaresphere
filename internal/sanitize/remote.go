@@ -76,12 +76,19 @@ func resolveRemote(doc string, inlineCID map[string]string, policy RemotePolicy,
 	}
 	blocked := false
 	walk(root, func(n *html.Node) {
-		if n.Type != html.ElementNode || n.DataAtom != atom.Img {
+		if n.Type != html.ElementNode {
 			return
 		}
-		if rewriteImg(n, inlineCID, policy, part) {
-			blocked = true
+		if n.DataAtom == atom.Img {
+			if rewriteImg(n, inlineCID, policy, part) {
+				blocked = true
+			}
+			return
 		}
+		// cid: is allowed at the URL-scheme layer (see cidPolicy), which applies
+		// to every URL attribute rather than per element, so a cid reference on
+		// any other element must be stripped here.
+		stripCIDReference(n)
 	})
 	out, err := render(root)
 	if err != nil {
@@ -126,6 +133,21 @@ func rewriteImg(n *html.Node, inlineCID map[string]string, policy RemotePolicy, 
 		return true
 	}
 	return false
+}
+
+// stripCIDReference removes every cid: URL from a non-image element's
+// attributes. An inline cid reference is only meaningful on an <img src>, which
+// rewriteImg owns, so this keeps a cid: anchor (or any other cid: URL) from
+// surviving sanitization.
+func stripCIDReference(n *html.Node) {
+	kept := n.Attr[:0]
+	for _, a := range n.Attr {
+		if hasScheme(a.Val, "cid") {
+			continue
+		}
+		kept = append(kept, a)
+	}
+	n.Attr = kept
 }
 
 // blockImg replaces an image's src with the placeholder and records the

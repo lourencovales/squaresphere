@@ -32,8 +32,11 @@ func TestAttachmentHandlerServesDownload(t *testing.T) {
 	if got := rec.Body.String(); got != "%PDF-1.4" {
 		t.Errorf("body = %q, want the part bytes", got)
 	}
-	if got := rec.Header().Get("Content-Type"); got != "application/pdf" {
-		t.Errorf("Content-Type = %q, want application/pdf", got)
+	// A download is always served as an octet-stream attachment, never with the
+	// part's declared type, so a text/html or application/javascript part cannot
+	// render.
+	if got := rec.Header().Get("Content-Type"); got != "application/octet-stream" {
+		t.Errorf("Content-Type = %q, want application/octet-stream", got)
 	}
 	disposition := rec.Header().Get("Content-Disposition")
 	if !strings.HasPrefix(disposition, "attachment;") {
@@ -50,6 +53,31 @@ func TestAttachmentHandlerServesDownload(t *testing.T) {
 	}
 	if parts.last.Mailbox != "INBOX" || parts.last.UID != 7 || parts.last.Section != "2" {
 		t.Errorf("part query = %+v, want INBOX/7/2", parts.last)
+	}
+}
+
+// TestAttachmentHandlerForcesOctetStream proves the download handler overrides
+// a dangerous declared type with an octet-stream attachment.
+func TestAttachmentHandlerForcesOctetStream(t *testing.T) {
+	parts := &fakePartSource{data: &PartData{
+		ContentType: "application/javascript",
+		Filename:    "evil.js",
+		Bytes:       []byte("alert(1)"),
+	}}
+	s := remoteServer(t, &fakeMessageSource{}, parts)
+
+	rec := httptest.NewRecorder()
+	s.handleMailAttachment(rec, authedRequest(t, http.MethodGet,
+		"/mail/message/attachment?folder=INBOX&uid=7&section=2", "", remoteUser("")))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("handleMailAttachment status = %d, want 200", rec.Code)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "application/octet-stream" {
+		t.Errorf("Content-Type = %q, want application/octet-stream", got)
+	}
+	if got := rec.Header().Get("Content-Disposition"); !strings.HasPrefix(got, "attachment;") {
+		t.Errorf("Content-Disposition = %q, want an attachment", got)
 	}
 }
 

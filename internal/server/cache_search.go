@@ -68,7 +68,12 @@ func (s *CachedSearchStore) searchServer(ctx context.Context, q SearchQuery, lim
 			return SearchResults{}, err
 		}
 	}
-	found, err := lease.SearchMessages(q.criteria())
+	criteria := q.criteria()
+	// Pass the page window to the IMAP fallback so it windows the UID list
+	// before fetching: only one page's metadata crosses the wire.
+	criteria.Limit = limit
+	criteria.Offset = offset
+	found, err := lease.SearchMessages(criteria)
 	if err != nil {
 		return SearchResults{}, err
 	}
@@ -92,7 +97,7 @@ func (s *CachedSearchStore) searchServer(ctx context.Context, q SearchQuery, lim
 	if err != nil {
 		return SearchResults{}, err
 	}
-	return SearchResults{Messages: pageOf(msgs, limit, offset), Source: SearchSourceServer}, nil
+	return SearchResults{Messages: msgs, Source: SearchSourceServer}, nil
 }
 
 // filter maps q's criteria to the cache's SearchFilter.

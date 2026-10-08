@@ -26,7 +26,9 @@ var emailPolicy = buildEmailPolicy()
 // cidPolicy is the email policy plus the cid: URL scheme. Inline image
 // references must survive sanitization so RenderBody can resolve them to
 // internal part URLs; the public Policy() deliberately still strips cid:,
-// matching the ticket-24 scheme allowlist.
+// matching the ticket-24 scheme allowlist. bluemonday applies a URL scheme to
+// every URL attribute, not per element, so RenderBody strips cid: from every
+// element except <img src> after sanitizing (see stripCIDReference).
 var cidPolicy = buildEmailPolicy("cid")
 
 // Policy returns the built email sanitization policy. Callers must treat it as

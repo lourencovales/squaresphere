@@ -3,9 +3,11 @@ package imap_test
 import (
 	"bufio"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,6 +34,9 @@ type fakeSearchServer struct {
 	result   []goimap.UID
 	messages map[goimap.UID]searchMessage
 
+	listener  net.Listener
+	startOnce sync.Once
+
 	mu       sync.Mutex
 	commands []string
 }
@@ -55,16 +60,7 @@ func newFakeSearchServer(t *testing.T) *fakeSearchServer {
 		t.Fatalf("listen: %v", err)
 	}
 	tlsLn := tls.NewListener(ln, selfSignedTLSConfig(t))
-	f := &fakeSearchServer{messages: map[goimap.UID]searchMessage{}}
-	go func() {
-		for {
-			conn, err := tlsLn.Accept()
-			if err != nil {
-				return // listener closed at cleanup
-			}
-			go f.serve(conn)
-		}
-	}()
+	f := &fakeSearchServer{listener: tlsLn, messages: map[goimap.UID]searchMessage{}}
 	t.Cleanup(func() { tlsLn.Close() })
 
 	host, portStr, err := net.SplitHostPort(ln.Addr().String())
@@ -77,6 +73,24 @@ func newFakeSearchServer(t *testing.T) *fakeSearchServer {
 	}
 	f.host, f.port = host, port
 	return f
+}
+
+// start begins serving connections. It must run after the test has configured
+// the server (capabilities, result, messages), so those writes happen-before
+// the serving goroutines that read them — the -race detector has no other
+// happens-before edge across the socket.
+func (f *fakeSearchServer) start() {
+	f.startOnce.Do(func() {
+		go func() {
+			for {
+				conn, err := f.listener.Accept()
+				if err != nil {
+					return // listener closed at cleanup
+				}
+				go f.serve(conn)
+			}
+		}()
+	})
 }
 
 // config returns the connection configuration pointing at the fake server.
@@ -166,16 +180,20 @@ func (f *fakeSearchServer) serveUID(conn net.Conn, tag, rest string) {
 	}
 }
 
-// serveFetch answers a UID FETCH with one FETCH response per requested UID, in
-// the order the search result holds them so the SORT path's server ordering is
-// preserved exactly.
+// serveFetch answers a UID FETCH with one FETCH response per requested UID. A
+// real server replies in ascending UID order regardless of the order the UID
+// set was sent, so the fake does too — that is what makes the sort path's
+// re-ordering observable.
 func (f *fakeSearchServer) serveFetch(conn net.Conn, tag, afterUID string) {
 	requested := parseUIDSet(afterUID)
+	uids := make([]goimap.UID, 0, len(requested))
+	for uid := range requested {
+		uids = append(uids, uid)
+	}
+	slices.Sort(uids)
+
 	var b strings.Builder
-	for _, uid := range f.result {
-		if _, ok := requested[uid]; !ok {
-			continue
-		}
+	for _, uid := range uids {
 		f.mu.Lock()
 		msg, ok := f.messages[uid]
 		f.mu.Unlock()
@@ -254,6 +272,7 @@ func parseUIDSet(afterUID string) map[goimap.UID]struct{} {
 // searchTestConn returns a selected connection against the fake server.
 func searchTestConn(t *testing.T, srv *fakeSearchServer) *imap.Conn {
 	t.Helper()
+	srv.start()
 	p, err := imap.NewPool(srv.config(), "alice", "s3cret", imap.PoolOptions{MaxConns: 1})
 	if err != nil {
 		t.Fatalf("NewPool: %v", err)
@@ -350,6 +369,98 @@ func TestSearchMessagesClientSortsWithoutSort(t *testing.T) {
 	if !strings.Contains(searchCmd, "RETURN (ALL)") {
 		t.Errorf("SEARCH command %q did not request RETURN (ALL) from an ESEARCH server", searchCmd)
 	}
+}
+
+// TestSearchMessagesWindowsBeforeFetch proves the fallback FETCHes only the
+// requested page, not every matching UID: with a large result set and a small
+// limit the FETCH carries exactly the window's UIDs.
+func TestSearchMessagesWindowsBeforeFetch(t *testing.T) {
+	srv := newFakeSearchServer(t)
+	srv.sortable = true
+	srv.esearch = true
+	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	// 60 matches, newest first: UID 60 down to 1.
+	for uid := 60; uid >= 1; uid-- {
+		srv.result = append(srv.result, goimap.UID(uid))
+		srv.messages[goimap.UID(uid)] = searchMessage{
+			subject: fmt.Sprintf("m%d", uid),
+			date:    base.Add(time.Duration(uid) * time.Minute),
+		}
+	}
+	c := searchTestConn(t, srv)
+
+	msgs, err := c.SearchMessages(imap.SearchCriteria{Subject: "report", Limit: 5, Offset: 10})
+	if err != nil {
+		t.Fatalf("SearchMessages: %v", err)
+	}
+	if got, want := searchUIDs(msgs), []goimap.UID{50, 49, 48, 47, 46}; !equalUIDs(got, want) {
+		t.Errorf("window uids = %v, want %v", got, want)
+	}
+	fetched := fetchUIDSet(t, srv)
+	if len(fetched) != 5 {
+		t.Fatalf("FETCHed %d UIDs, want only the 5-UID window: %v", len(fetched), fetched)
+	}
+	for _, uid := range []goimap.UID{60, 55, 51, 45, 1} {
+		if _, ok := fetched[uid]; ok {
+			t.Errorf("FETCH included out-of-window UID %d", uid)
+		}
+	}
+}
+
+// TestSearchMessagesWithoutSortWindowsNewestUIDs proves the non-SORT fallback
+// approximates newest-first by UID and also fetches only the window.
+func TestSearchMessagesWithoutSortWindowsNewestUIDs(t *testing.T) {
+	srv := newFakeSearchServer(t)
+	srv.esearch = true
+	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	// SEARCH reports ascending UID; UID 60 is the newest by approximation.
+	for uid := 1; uid <= 60; uid++ {
+		srv.result = append(srv.result, goimap.UID(uid))
+		srv.messages[goimap.UID(uid)] = searchMessage{
+			subject: fmt.Sprintf("m%d", uid),
+			date:    base.Add(time.Duration(uid) * time.Minute),
+		}
+	}
+	c := searchTestConn(t, srv)
+
+	msgs, err := c.SearchMessages(imap.SearchCriteria{Subject: "report", Limit: 3, Offset: 2})
+	if err != nil {
+		t.Fatalf("SearchMessages: %v", err)
+	}
+	if got, want := searchUIDs(msgs), []goimap.UID{58, 57, 56}; !equalUIDs(got, want) {
+		t.Errorf("window uids = %v, want newest-first window %v", got, want)
+	}
+	if fetched := fetchUIDSet(t, srv); len(fetched) != 3 {
+		t.Errorf("FETCHed %d UIDs, want only the 3-UID window: %v", len(fetched), fetched)
+	}
+}
+
+// TestSearchMessagesWithoutSortRefusesHugeResult proves the non-SORT fallback
+// bounds the result set it will consider rather than iterating forever.
+func TestSearchMessagesWithoutSortRefusesHugeResult(t *testing.T) {
+	srv := newFakeSearchServer(t)
+	srv.esearch = true
+	for uid := 1; uid <= 10_001; uid++ {
+		srv.result = append(srv.result, goimap.UID(uid))
+	}
+	c := searchTestConn(t, srv)
+
+	_, err := c.SearchMessages(imap.SearchCriteria{Subject: "report"})
+	if !errors.Is(err, imap.ErrSearchResultTooLarge) {
+		t.Fatalf("SearchMessages error = %v, want ErrSearchResultTooLarge", err)
+	}
+}
+
+// fetchUIDSet returns the set of UIDs named by the last recorded UID FETCH.
+func fetchUIDSet(t *testing.T, srv *fakeSearchServer) map[goimap.UID]struct{} {
+	t.Helper()
+	for _, cmd := range srv.recordedCommands() {
+		if _, rest, ok := strings.Cut(cmd, "UID "); ok && strings.HasPrefix(rest, "FETCH") {
+			return parseUIDSet(rest)
+		}
+	}
+	t.Fatalf("no UID FETCH recorded; commands: %v", srv.recordedCommands())
+	return nil
 }
 
 // TestSearchMessagesSendsCriteria proves every criterion reaches the server as a

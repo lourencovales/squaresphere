@@ -1,6 +1,9 @@
 package mailparse
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestSanitizeHeaderValue covers the CR/LF-injection guard: every CR and LF is
 // removed, a run collapses to one space, and a clean value is untouched.
@@ -71,6 +74,35 @@ func TestParseMediaValue(t *testing.T) {
 				t.Errorf("parseMediaValue(%q) params = %v, want a param %q", tt.value, params, tt.wantParam)
 			}
 		})
+	}
+}
+
+// crHeaderGetter is a headerGetter whose values may carry raw CR/LF, as a
+// malformed part header can after unfolding. net/mail rejects such a header, so
+// only the parser's own header view can be exercised directly.
+type crHeaderGetter map[string]string
+
+func (h crHeaderGetter) Get(key string) string { return h[key] }
+
+// TestWalkLeafSanitizesAttachmentMetadata proves a bare CR in a malformed part
+// header cannot survive into an attachment's Content-Type or Disposition.
+func TestWalkLeafSanitizesAttachmentMetadata(t *testing.T) {
+	h := crHeaderGetter{
+		"Content-Type":        "application/octet-stream\rX-Injected: 1",
+		"Content-Disposition": "attachment\rX-Injected: 2",
+	}
+
+	res := (&walker{limit: DefaultMaxPartBytes}).walk(h, strings.NewReader("bytes"), []int{2}, 1)
+
+	if len(res.attachments) != 1 {
+		t.Fatalf("attachments = %d, want 1", len(res.attachments))
+	}
+	a := res.attachments[0]
+	if containsNewline(a.ContentType) {
+		t.Errorf("ContentType = %q, still carries a newline", a.ContentType)
+	}
+	if containsNewline(a.Disposition) {
+		t.Errorf("Disposition = %q, still carries a newline", a.Disposition)
 	}
 }
 
