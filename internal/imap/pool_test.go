@@ -24,7 +24,7 @@ func TestPoolReusesConnection(t *testing.T) {
 	p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 2})
 
 	first := acquire(t, p)
-	if _, err := first.Select("INBOX"); err != nil {
+	if _, err := first.Select(t.Context(), "INBOX"); err != nil {
 		t.Fatalf("Select: %v", err)
 	}
 	firstClient := first.Client()
@@ -76,7 +76,7 @@ func TestPoolCapsConcurrentConnections(t *testing.T) {
 			clients[c.Client()] = true
 			mu.Unlock()
 
-			if _, err := c.Select("INBOX"); err != nil {
+			if _, err := c.Select(ctx, "INBOX"); err != nil {
 				errs <- err
 			}
 			// Hold briefly so checkouts genuinely overlap.
@@ -190,11 +190,33 @@ func TestConnSelectBounded(t *testing.T) {
 	srv.setStallSelect(true)
 
 	start := time.Now()
-	if _, err := c.Select("INBOX"); err == nil {
+	if _, err := c.Select(t.Context(), "INBOX"); err == nil {
 		t.Fatal("Select against a stalled server error = nil, want a timeout error")
 	}
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Errorf("Select took %v; want it bounded by the command timeout", elapsed)
+	}
+	c.Release()
+}
+
+// TestConnSelectHonoursContext proves the ctx parameter on Select is real, not
+// decorative: a caller whose context is already done returns immediately rather
+// than waiting out the (much longer) command timeout.
+func TestConnSelectHonoursContext(t *testing.T) {
+	srv := newFakeServer(t)
+	p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 1, CommandTimeout: 5 * time.Second})
+	c := acquire(t, p)
+	srv.setStallSelect(true)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	start := time.Now()
+	if _, err := c.Select(ctx, "INBOX"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Select with a cancelled context error = %v, want context.Canceled", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("Select took %v; want it to return as soon as ctx is done", elapsed)
 	}
 	c.Release()
 }
@@ -208,7 +230,7 @@ func TestPoolFallsBackToFreshDialOnReviveFailure(t *testing.T) {
 	p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 1, CommandTimeout: time.Second})
 
 	first := acquire(t, p)
-	if _, err := first.Select("INBOX"); err != nil {
+	if _, err := first.Select(t.Context(), "INBOX"); err != nil {
 		t.Fatalf("Select: %v", err)
 	}
 	first.Release()
@@ -241,7 +263,7 @@ func TestPoolReconnectsDroppedConnection(t *testing.T) {
 	p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 1})
 
 	first := acquire(t, p)
-	if _, err := first.Select("INBOX"); err != nil {
+	if _, err := first.Select(t.Context(), "INBOX"); err != nil {
 		t.Fatalf("Select: %v", err)
 	}
 	staleClient := first.Client()
@@ -276,7 +298,7 @@ func TestPoolSignalsUIDValidityChange(t *testing.T) {
 	p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 1})
 
 	first := acquire(t, p)
-	if _, err := first.Select("INBOX"); err != nil {
+	if _, err := first.Select(t.Context(), "INBOX"); err != nil {
 		t.Fatalf("Select: %v", err)
 	}
 	first.Release()

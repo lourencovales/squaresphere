@@ -134,11 +134,12 @@ func (c *Conn) Client() *Client { return c.client }
 
 // Select selects a mailbox and records its UIDVALIDITY so a later reconnect can
 // restore the same mailbox and report whether the UIDVALIDITY changed. The wait
-// is bounded by the pool's command timeout, and the connection is closed if the
-// server stalls, so Select never hangs on an unresponsive server.
-func (c *Conn) Select(mailbox string) (*imap.SelectData, error) {
+// is bounded by ctx and by the pool's command timeout (whichever ends first),
+// and the connection is closed if the server stalls, so Select never hangs on an
+// unresponsive server and honours a caller that gives up.
+func (c *Conn) Select(ctx context.Context, mailbox string) (*imap.SelectData, error) {
 	var data *imap.SelectData
-	err := boundedWait(context.Background(), c.pool.commandTimeout, c.client, func() error {
+	err := boundedWait(ctx, c.pool.commandTimeout, c.client, func() error {
 		var serr error
 		data, serr = c.client.c.Select(mailbox, nil).Wait()
 		return serr

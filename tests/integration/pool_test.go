@@ -38,7 +38,7 @@ func TestPoolReusesConnectionAgainstServer(t *testing.T) {
 	p := newServerPool(t)
 
 	first := acquireServerConn(t, p)
-	data, err := first.Select("INBOX")
+	data, err := first.Select(t.Context(), "INBOX")
 	if err != nil {
 		t.Fatalf("SELECT INBOX: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestPoolConcurrencyStaysWithinCap(t *testing.T) {
 			clients[c.Client()] = true
 			mu.Unlock()
 
-			if _, err := c.Select("INBOX"); err != nil {
+			if _, err := c.Select(ctx, "INBOX"); err != nil {
 				errs <- err
 			}
 			time.Sleep(50 * time.Millisecond)
@@ -122,7 +122,7 @@ func TestPoolReconnectsDroppedConnectionAgainstServer(t *testing.T) {
 	p := newServerPool(t)
 
 	first := acquireServerConn(t, p)
-	data, err := first.Select("INBOX")
+	data, err := first.Select(t.Context(), "INBOX")
 	if err != nil {
 		t.Fatalf("SELECT INBOX: %v", err)
 	}

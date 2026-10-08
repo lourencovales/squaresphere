@@ -62,8 +62,10 @@ ON CONFLICT (user_id, mailbox, uidvalidity, uid) DO UPDATE SET
 
 // List returns up to limit envelopes for (userID, mailbox, uidValidity) in the
 // order message lists page through them: newest internal date first, with the
-// UID breaking ties so the order is total and stable across pages. offset
-// skips that many leading rows. limit must be at least 1.
+// UID breaking ties so the order is total and stable across pages. Rows with no
+// INTERNALDATE (SQL NULL) sort after every dated row, since "newest first" says
+// nothing useful about them. offset skips that many leading rows. limit must be
+// at least 1.
 func (r *EnvelopeRepository) List(ctx context.Context, userID int64, mailbox string, uidValidity uint32, limit, offset int) ([]Envelope, error) {
 	if limit < 1 {
 		return nil, fmt.Errorf("list envelopes %d/%q: limit must be at least 1, got %d", userID, mailbox, limit)
@@ -75,7 +77,7 @@ func (r *EnvelopeRepository) List(ctx context.Context, userID int64, mailbox str
 SELECT user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate
 FROM envelope_cache
 WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3
-ORDER BY internaldate DESC, uid DESC
+ORDER BY internaldate DESC NULLS LAST, uid DESC
 LIMIT $4 OFFSET $5`
 	rows, err := r.pool.Query(ctx, query, userID, mailbox, uidValidity, limit, offset)
 	if err != nil {
@@ -86,11 +88,18 @@ LIMIT $4 OFFSET $5`
 	var out []Envelope
 	for rows.Next() {
 		var e Envelope
+		// internaldate is nullable, and pgx cannot scan SQL NULL into a plain
+		// time.Time, so scan through a pointer and leave the field zero when the
+		// row has no INTERNALDATE.
+		var internalDate *time.Time
 		if err := rows.Scan(
 			&e.UserID, &e.Mailbox, &e.UIDValidity, &e.UID, &e.Flags, &e.Envelope,
-			&e.ModSeq, &e.Size, &e.InternalDate,
+			&e.ModSeq, &e.Size, &internalDate,
 		); err != nil {
 			return nil, fmt.Errorf("scan envelope %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+		}
+		if internalDate != nil {
+			e.InternalDate = *internalDate
 		}
 		out = append(out, e)
 	}
@@ -125,7 +134,10 @@ func (r *EnvelopeRepository) DeleteMailbox(ctx context.Context, userID int64, ma
 }
 
 // nullableTime returns t as a SQL NULL when it is the zero time, so a message
-// with no reported INTERNALDATE stores NULL rather than year 1.
+// with no reported INTERNALDATE stores NULL rather than year 1. It is kept
+// (not redundant): pgx v5 encodes a zero time.Time as the literal timestamp
+// 0001-01-01, not NULL, so removing this would put a bogus date in an undated
+// row and break the NULLS LAST ordering's assumption that "no date" is NULL.
 func nullableTime(t time.Time) any {
 	if t.IsZero() {
 		return nil

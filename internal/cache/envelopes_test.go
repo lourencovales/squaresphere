@@ -1,8 +1,11 @@
 package cache
 
 import (
+	"errors"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // envelopeFor builds an envelope row with distinct field values so a
@@ -172,6 +175,126 @@ func TestEnvelopeRepositoryListOrdersNewestFirst(t *testing.T) {
 	for i, want := range wantUIDs {
 		if got[i].UID != want {
 			t.Errorf("row %d uid = %d, want %d", i, got[i].UID, want)
+		}
+	}
+}
+
+// TestEnvelopeRepositoryNullInternalDateRoundTrip pins the SQL NULL
+// representation of a zero InternalDate: a message with no reported
+// INTERNALDATE must round-trip as the zero time rather than failing to scan or
+// materializing a bogus year-1 timestamp.
+func TestEnvelopeRepositoryNullInternalDateRoundTrip(t *testing.T) {
+	pool := testPool(t)
+	repo := NewEnvelopeRepository(pool)
+	ctx := t.Context()
+	userID := createUser(t, pool, "alice")
+
+	if err := repo.Upsert(ctx, envelopeFor(userID, "INBOX", 1000, 10, time.Time{})); err != nil {
+		t.Fatalf("upsert zero internaldate: %v", err)
+	}
+
+	got, err := repo.List(ctx, userID, "INBOX", 1000, 10, 0)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("list returned %d rows, want 1", len(got))
+	}
+	if !got[0].InternalDate.IsZero() {
+		t.Errorf("internaldate = %v, want the zero time", got[0].InternalDate)
+	}
+
+	// The column really holds SQL NULL, not a stored epoch or year-1 value.
+	var isNull bool
+	if err := pool.QueryRow(ctx,
+		`SELECT internaldate IS NULL FROM envelope_cache WHERE user_id = $1 AND uid = $2`,
+		userID, 10).Scan(&isNull); err != nil {
+		t.Fatalf("read internaldate nullness: %v", err)
+	}
+	if !isNull {
+		t.Error("internaldate column is not NULL for a zero InternalDate")
+	}
+}
+
+// TestEnvelopeRepositoryUpsertNilEnvelopeFails documents the failure mode for a
+// message whose decoded headers were never encoded: a nil envelope is sent as
+// SQL NULL and the jsonb NOT NULL column rejects the row. Callers must supply
+// at least an empty document, never a nil byte slice.
+func TestEnvelopeRepositoryUpsertNilEnvelopeFails(t *testing.T) {
+	pool := testPool(t)
+	repo := NewEnvelopeRepository(pool)
+	ctx := t.Context()
+	userID := createUser(t, pool, "alice")
+
+	e := envelopeFor(userID, "INBOX", 1000, 10, time.Now())
+	e.Envelope = nil
+	err := repo.Upsert(ctx, e)
+	if err == nil {
+		t.Fatal("upsert with a nil envelope error = nil, want a not-null violation")
+	}
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "23502" {
+		t.Errorf("upsert nil envelope error = %v, want SQLSTATE 23502 not-null violation", err)
+	}
+}
+
+// TestEnvelopeRepositoryListRejectsBadPaging covers the paging guards: a limit
+// below 1 and a negative offset must fail before touching the database rather
+// than silently returning a surprising page.
+func TestEnvelopeRepositoryListRejectsBadPaging(t *testing.T) {
+	pool := testPool(t)
+	repo := NewEnvelopeRepository(pool)
+	ctx := t.Context()
+	userID := createUser(t, pool, "alice")
+
+	for _, tc := range []struct {
+		name   string
+		limit  int
+		offset int
+	}{
+		{"zero limit", 0, 0},
+		{"negative limit", -1, 0},
+		{"negative offset", 10, -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := repo.List(ctx, userID, "INBOX", 1000, tc.limit, tc.offset); err == nil {
+				t.Errorf("List(limit=%d, offset=%d) error = nil, want a validation error", tc.limit, tc.offset)
+			}
+		})
+	}
+}
+
+// TestEnvelopeRepositoryListPlacesUndatedLast proves the newest-first order is
+// not a lie for rows with no INTERNALDATE: with NULLS LAST they sort after every
+// dated row instead of Postgres's default NULLS FIRST for DESC.
+func TestEnvelopeRepositoryListPlacesUndatedLast(t *testing.T) {
+	pool := testPool(t)
+	repo := NewEnvelopeRepository(pool)
+	ctx := t.Context()
+	userID := createUser(t, pool, "alice")
+	base := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+	rows := []Envelope{
+		envelopeFor(userID, "INBOX", 1000, 10, time.Time{}), // undated
+		envelopeFor(userID, "INBOX", 1000, 11, base),        // dated
+		envelopeFor(userID, "INBOX", 1000, 12, base.Add(time.Hour)),
+	}
+	for _, e := range rows {
+		if err := repo.Upsert(ctx, e); err != nil {
+			t.Fatalf("upsert uid %d: %v", e.UID, err)
+		}
+	}
+
+	got, err := repo.List(ctx, userID, "INBOX", 1000, 10, 0)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	wantUIDs := []uint32{12, 11, 10}
+	if len(got) != len(wantUIDs) {
+		t.Fatalf("list returned %d rows, want %d", len(got), len(wantUIDs))
+	}
+	for i, want := range wantUIDs {
+		if got[i].UID != want {
+			t.Errorf("row %d uid = %d, want %d (undated rows must sort last)", i, got[i].UID, want)
 		}
 	}
 }

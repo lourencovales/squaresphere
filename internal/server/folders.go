@@ -55,6 +55,13 @@ func (n *FolderNode) AriaCurrent() string {
 // defaultFolder is the folder selected when a request names none.
 const defaultFolder = "INBOX"
 
+// maxFolderDepth is the deepest tree level markSelected walks and the
+// folder-list template renders (a top-level folder is depth 0). IMAP
+// hierarchies are only a handful of levels deep, so this cap sits far above any
+// real tree; it exists solely so a pathologically deep or accidentally cyclic
+// tree cannot overflow the stack during the walk or the template render.
+const maxFolderDepth = 32
+
 // WithFolders supplies the folder source. A server built without it renders an
 // empty folder tree, so the mail page still works before the production source
 // is wired.
@@ -75,15 +82,42 @@ func (s *Server) folderTree(ctx context.Context, user *AuthUser, current string)
 			"request_id", RequestID(ctx), "error", err)
 		return nil
 	}
-	markSelected(nodes, current)
+	if !markSelected(nodes, current) {
+		// ?folder= named no folder in the tree (typo, stale link, or a folder
+		// below the depth cap): fall back to INBOX rather than leaving the
+		// tree with nothing highlighted.
+		_ = markSelected(nodes, defaultFolder)
+	}
 	return nodes
 }
 
 // markSelected sets Selected on the node whose name matches current, walking
-// the whole tree so a nested folder is highlighted too.
-func markSelected(nodes []*FolderNode, current string) {
+// the whole tree so a nested folder is highlighted too. It returns whether any
+// node matched, so a request naming no existing folder can fall back to
+// defaultFolder instead of leaving nothing selected. Children below
+// maxFolderDepth are dropped, which also bounds the folder-list template's
+// recursion.
+func markSelected(nodes []*FolderNode, current string) bool {
+	return markSelectedDepth(nodes, current, 0)
+}
+
+// markSelectedDepth is markSelected tracking how deep into the tree it is. A
+// node at the cap is not descended into: its Children are cleared so neither
+// this walk nor the template can recurse past maxFolderDepth levels.
+func markSelectedDepth(nodes []*FolderNode, current string, depth int) bool {
+	matched := false
 	for _, n := range nodes {
-		n.Selected = n.Name == current
-		markSelected(n.Children, current)
+		if n.Name == current {
+			n.Selected = true
+			matched = true
+		}
+		if depth >= maxFolderDepth-1 {
+			n.Children = nil
+			continue
+		}
+		if markSelectedDepth(n.Children, current, depth+1) {
+			matched = true
+		}
 	}
+	return matched
 }
