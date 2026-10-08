@@ -1,0 +1,157 @@
+// Package imap is the webmail's IMAP access layer. It wraps the go-imap/v2
+// client with the connection lifecycle the application needs: an implicit-TLS
+// dial to the configured server, LOGIN, and a graceful logout or close. It also
+// installs the MIME word decoder and the unilateral-data hook point that later
+// sync and realtime code build on.
+package imap
+
+import (
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"mime"
+	"net"
+	"strconv"
+	"time"
+
+	"github.com/emersion/go-imap/v2"
+	"github.com/emersion/go-imap/v2/imapclient"
+	"github.com/emersion/go-message/charset"
+)
+
+// DefaultPort is the implicit-TLS IMAP port. The provided mail server has port
+// 143 (plain/STARTTLS) closed, so the wrapper dials TLS on this port unless
+// Config.Port overrides it.
+const DefaultPort = 993
+
+// dialTimeout bounds the TCP connect and TLS handshake when Config.Dialer is nil.
+const dialTimeout = 10 * time.Second
+
+// ErrDial reports that the connection to the IMAP server could not be
+// established: an unknown host, a refused port, or a failed TLS handshake. The
+// wrapped error carries the underlying transport detail.
+var ErrDial = errors.New("imap: cannot reach server")
+
+// ErrAuth reports that the server rejected the supplied credentials. The
+// wrapped error carries the server's status response.
+var ErrAuth = errors.New("imap: authentication failed")
+
+// Config describes the server a Client connects to. It deliberately carries no
+// credentials: Login takes them per connection, so a pool can hold several
+// connections for one account without duplicating secrets in configuration.
+type Config struct {
+	// Host is the IMAP server hostname, e.g. "mail.example.org". Required.
+	Host string
+	// Port is the implicit-TLS port; DefaultPort is used when zero.
+	Port int
+	// TLSConfig overrides the TLS settings. When nil, or when its ServerName is
+	// empty, the host is verified against the system roots.
+	TLSConfig *tls.Config
+	// Dialer overrides the network dialer; a dialer with a 10s timeout is used
+	// when nil.
+	Dialer *net.Dialer
+	// UnilateralDataHandler is the hook point for unsolicited server updates
+	// (EXISTS/EXPUNGE/FETCH). The client invokes it on an arbitrary goroutine and
+	// blocks that goroutine while it runs, so slow work must be buffered, e.g.
+	// handed to a channel. A nil handler ignores unsolicited data.
+	UnilateralDataHandler *imapclient.UnilateralDataHandler
+}
+
+// Client is a single IMAP connection created by Dial.
+type Client struct {
+	c    *imapclient.Client
+	addr string
+}
+
+// Dial opens an implicit-TLS connection to cfg.Host:cfg.Port and reads the
+// server greeting. It does not authenticate; call Login next.
+func Dial(cfg Config) (*Client, error) {
+	if cfg.Host == "" {
+		return nil, fmt.Errorf("%w: host is empty", ErrDial)
+	}
+	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.port()))
+
+	c, err := imapclient.DialTLS(addr, &imapclient.Options{
+		TLSConfig:             cfg.tlsConfig(),
+		Dialer:                cfg.dialer(),
+		WordDecoder:           WordDecoder(),
+		UnilateralDataHandler: cfg.UnilateralDataHandler,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrDial, addr, err)
+	}
+	return &Client{c: c, addr: addr}, nil
+}
+
+// Login authenticates the connection with the IMAP LOGIN command. On failure it
+// closes the connection and returns an error matching ErrAuth when the server
+// rejected the LOGIN, or ErrDial when the connection failed mid-command.
+func (c *Client) Login(username, password string) error {
+	if err := c.c.Login(username, password).Wait(); err != nil {
+		_ = c.Close()
+		if _, ok := errors.AsType[*imap.Error](err); ok {
+			return fmt.Errorf("%w: %s: %w", ErrAuth, c.addr, err)
+		}
+		return fmt.Errorf("%w: %s: %w", ErrDial, c.addr, err)
+	}
+	return nil
+}
+
+// Logout sends LOGOUT and closes the connection. The Client must not be reused
+// afterwards. A failure to tear down the socket after the server accepted
+// LOGOUT (for example a server that closes its side first) is not reported: the
+// session has already ended.
+func (c *Client) Logout() error {
+	if err := c.c.Logout().Wait(); err != nil {
+		_ = c.Close()
+		return fmt.Errorf("imap: logout %s: %w", c.addr, err)
+	}
+	_ = c.Close()
+	return nil
+}
+
+// Close closes the connection immediately, without a LOGOUT. It is safe to call
+// after Logout or after a failed Login.
+func (c *Client) Close() error {
+	if err := c.c.Close(); err != nil {
+		return fmt.Errorf("imap: close %s: %w", c.addr, err)
+	}
+	return nil
+}
+
+// WordDecoder returns the RFC 2047 decoder installed on every connection. It is
+// wired to go-message's charset collection, so encoded words in legacy charsets
+// (ISO-8859-1, Windows-1252, etc.) decode instead of returning an error.
+func WordDecoder() *mime.WordDecoder {
+	return &mime.WordDecoder{CharsetReader: charset.Reader}
+}
+
+// port returns the configured port, defaulting to DefaultPort.
+func (cfg Config) port() int {
+	if cfg.Port != 0 {
+		return cfg.Port
+	}
+	return DefaultPort
+}
+
+// dialer returns the configured dialer, defaulting to one with a dial timeout.
+func (cfg Config) dialer() *net.Dialer {
+	if cfg.Dialer != nil {
+		return cfg.Dialer
+	}
+	return &net.Dialer{Timeout: dialTimeout}
+}
+
+// tlsConfig returns a copy of the configured TLS settings with ServerName
+// defaulted to the host, so certificate verification works without the caller
+// having to set it.
+func (cfg Config) tlsConfig() *tls.Config {
+	if cfg.TLSConfig == nil {
+		return &tls.Config{ServerName: cfg.Host}
+	}
+	clone := cfg.TLSConfig.Clone()
+	if clone.ServerName == "" {
+		clone.ServerName = cfg.Host
+	}
+	return clone
+}
