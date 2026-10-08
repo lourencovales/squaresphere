@@ -72,6 +72,12 @@ type MessageView struct {
 	PrevURL string
 	NextURL string
 	BackURL string
+
+	// ReplyURL, ReplyAllURL and ForwardURL open the compose form prefilled
+	// from this message.
+	ReplyURL    string
+	ReplyAllURL string
+	ForwardURL  string
 }
 
 // MessageURL is the link from a list row to the message view for uid, carrying
@@ -122,6 +128,11 @@ func (s *Server) handleMailMessage(w http.ResponseWriter, r *http.Request) {
 // page the user came from, so no extra IMAP work is done just for navigation.
 func (s *Server) messageView(ctx context.Context, user *AuthUser, folder string, page int, uid uint32) MessageView {
 	view := MessageView{Folder: folder, Page: page, UID: uid, BackURL: listURL(folder, page)}
+	if uid != 0 {
+		view.ReplyURL = composePrefillURL("reply", folder, uid)
+		view.ReplyAllURL = composePrefillURL("reply-all", folder, uid)
+		view.ForwardURL = composePrefillURL("forward", folder, uid)
+	}
 	if uid == 0 {
 		view.Error = "That message could not be found."
 		return view

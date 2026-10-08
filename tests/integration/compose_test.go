@@ -123,6 +123,7 @@ func newComposeTestServer(t *testing.T, host string, port int) *composeTestServe
 	srv := server.New(slog.New(slog.NewTextHandler(io.Discard, nil)), renderer, webmail.Static(),
 		server.WithFolders(server.NewPoolFolderSource(registry)),
 		server.WithDraftSaver(server.NewPoolDraftSaver(registry)),
+		server.WithMessageSource(server.NewPoolMessageSource(registry)),
 		server.WithAuth(server.AuthConfig{
 			Sessions:   session.New(pool),
 			Vault:      vault,
@@ -183,7 +184,7 @@ func (s *composeTestServer) postDraft(t *testing.T, fields map[string]string) *h
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	// Deterministic field order keeps the request reproducible.
-	for _, name := range []string{"csrf_token", "to", "cc", "bcc", "subject", "body", "body_format"} {
+	for _, name := range []string{"csrf_token", "to", "cc", "bcc", "subject", "body", "body_format", "in_reply_to", "references"} {
 		if value, ok := fields[name]; ok {
 			if err := mw.WriteField(name, value); err != nil {
 				t.Fatalf("write field %s: %v", name, err)

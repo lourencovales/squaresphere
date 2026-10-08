@@ -38,6 +38,11 @@ type composePage struct {
 	Status    string
 
 	MaxMessageSize int64
+
+	// InReplyTo and References carry a reply's threading headers back to the
+	// draft build through hidden form fields.
+	InReplyTo  string
+	References string
 }
 
 // MaxSizeLabel renders the message-size cap as whole megabytes for the form's
@@ -175,6 +180,16 @@ func (s *Server) buildMessage(user *AuthUser, r *http.Request) (*compose.Message
 		// The marker lets the draft store find and replace this draft on the
 		// next save instead of accumulating copies.
 		Headers: []compose.HeaderField{{Key: imap.DraftMarkerHeader, Value: user.Username}},
+	}
+	// A reply carries its threading headers through hidden form fields; the
+	// writer strips CR/LF from them like any other header value.
+	for _, f := range []struct{ key, field string }{
+		{"In-Reply-To", "in_reply_to"},
+		{"References", "references"},
+	} {
+		if v := strings.TrimSpace(r.PostFormValue(f.field)); v != "" {
+			msg.Headers = append(msg.Headers, compose.HeaderField{Key: f.key, Value: v})
+		}
 	}
 	if page.HTML {
 		msg.HTML = page.Body
