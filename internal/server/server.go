@@ -17,15 +17,29 @@ type Server struct {
 	logger *slog.Logger
 	render *web.Renderer
 	mux    *http.ServeMux
+	auth   AuthConfig
+}
+
+// Option configures optional Server dependencies.
+type Option func(*Server)
+
+// WithAuth supplies the login/logout dependencies. A server built without it
+// still serves the unauthenticated pages; the guarded routes have nothing to
+// authenticate against.
+func WithAuth(cfg AuthConfig) Option {
+	return func(s *Server) { s.auth = cfg }
 }
 
 // New builds the server and registers its routes. static is the vendored asset
 // tree served under /static/; pass nil to disable static serving in tests.
-func New(logger *slog.Logger, renderer *web.Renderer, static fs.FS) *Server {
+func New(logger *slog.Logger, renderer *web.Renderer, static fs.FS, opts ...Option) *Server {
 	s := &Server{
 		logger: logger,
 		render: renderer,
 		mux:    http.NewServeMux(),
+	}
+	for _, opt := range opts {
+		opt(s)
 	}
 	s.routes(static)
 	return s

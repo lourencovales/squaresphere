@@ -2,10 +2,13 @@
 //
 // It loads and validates the configuration at startup so that a bad
 // configuration fails fast, before any listener or connection is opened, then
-// serves the HTTP surface. IMAP/SMTP wiring is added by later tickets.
+// wires the login dependencies (Postgres pool, session repository, password
+// vault, IMAP authenticator) and serves the HTTP surface. Further IMAP/SMTP
+// wiring is added by later tickets.
 package main
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -13,14 +16,21 @@ import (
 	"time"
 
 	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/webmail/internal/auth"
 	"git.assilvestrar.club/lourenco/webmail/internal/config"
+	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 	"git.assilvestrar.club/lourenco/webmail/internal/server"
+	"git.assilvestrar.club/lourenco/webmail/internal/session"
+	"git.assilvestrar.club/lourenco/webmail/internal/store"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
 // configEnv names the environment variable that points at the TOML config
 // file. An empty value means "defaults plus environment overrides only".
 const configEnv = "WEBMAIL_CONFIG"
+
+// startupTimeout bounds the database connection check performed at startup.
+const startupTimeout = 10 * time.Second
 
 func main() {
 	cfg, err := config.Load(os.Getenv(configEnv))
@@ -35,7 +45,34 @@ func main() {
 		os.Exit(1)
 	}
 
-	srv := server.New(slog.Default(), renderer, webmail.Static())
+	vault, err := session.NewVault(cfg.Session)
+	if err != nil {
+		slog.Error("failed to build session password vault", "error", err)
+		os.Exit(1)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), startupTimeout)
+	defer cancel()
+	st, err := store.OpenWithConfig(ctx, store.Config{
+		DSN:      cfg.Postgres.DSN,
+		MaxConns: cfg.Postgres.MaxConns,
+		MinConns: cfg.Postgres.MinConns,
+	})
+	if err != nil {
+		slog.Error("failed to open database", "error", err)
+		os.Exit(1)
+	}
+	defer st.Close()
+
+	srv := server.New(slog.Default(), renderer, webmail.Static(), server.WithAuth(server.AuthConfig{
+		Sessions:   session.New(st.Pool()),
+		Vault:      vault,
+		Auth:       auth.New(imap.Config{Host: cfg.IMAP.Host, Port: cfg.IMAP.Port}),
+		Users:      st,
+		Failures:   st,
+		CookieName: cfg.Session.CookieName,
+		TTL:        cfg.Session.TTL.Std(),
+	}))
 	httpSrv := &http.Server{
 		Addr:              cfg.Server.ListenAddr,
 		Handler:           srv.Handler(),
