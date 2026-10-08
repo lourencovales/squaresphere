@@ -20,7 +20,7 @@ import (
 )
 
 // attachmentMailbox is a scratch mailbox this test owns.
-const attachmentMailbox = "AttachmentDownloadTest"
+var attachmentMailbox = scratchName("AttachmentDownloadTest")
 
 // attachmentPDF and attachmentPNG are the decoded payloads the test expects to
 // get back from the server.

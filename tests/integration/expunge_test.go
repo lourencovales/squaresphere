@@ -21,7 +21,7 @@ import (
 
 // expungeMailbox is a scratch mailbox this test creates and removes, so it never
 // depends on INBOX being empty nor disturbs another lane.
-const expungeMailbox = "ExpungeTest"
+var expungeMailbox = scratchName("ExpungeTest")
 
 // TestDeleteExpungesAndDropsCacheRow proves a deleted message leaves both the
 // mailbox and the envelope cache: after UID EXPUNGE the server reports one fewer

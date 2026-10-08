@@ -24,7 +24,7 @@ import (
 )
 
 // idleMailbox is a scratch mailbox this test creates and removes.
-const idleMailbox = "IdleTest"
+var idleMailbox = scratchName("IdleTest")
 
 // TestIdleWatcherPublishesNewMail proves an external append reaches a subscriber
 // through the IDLE watcher and the update bus.

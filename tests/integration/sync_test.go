@@ -30,16 +30,9 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
 )
 
-// syncEnvPath is the shared, uncommitted dev/test environment file. Only the
-// path is referenced here; credential values never enter the repository.
-const syncEnvPath = "/home/claude/webmail-dev/dev.env"
-
-// syncAccountSuffix is the provisioned test account lane this test owns.
-const syncAccountSuffix = "2"
-
 // syncMailbox is a scratch mailbox the test creates and removes, so it never
 // depends on INBOX being empty nor disturbs another lane.
-const syncMailbox = "SyncPageTest"
+var syncMailbox = scratchName("SyncPageTest")
 
 // syncMessageCount seeds more than two pages at syncPageSize.
 const (
@@ -237,93 +230,19 @@ func syncSeedMailbox(t *testing.T, c *imapclient.Client, mailbox string, base ti
 	return uids
 }
 
-// syncRemoveMailbox deletes the named scratch mailbox after expunging its
-// messages, opening its own connection so it still runs if the test connection
-// is gone.
+// syncRemoveMailbox deletes the named scratch mailbox via the suite's shared
+// cleanup.
 func syncRemoveMailbox(t *testing.T, host string, port int, user, pass, mailbox string) {
 	t.Helper()
-	c, err := imapclient.DialTLS(net.JoinHostPort(host, strconv.Itoa(port)), &imapclient.Options{
-		TLSConfig: &tls.Config{ServerName: host},
-		Dialer:    &net.Dialer{Timeout: 10 * time.Second},
-	})
-	if err != nil {
-		t.Logf("cleanup dial: %v", err)
-		return
-	}
-	defer func() { _ = c.Close() }()
-	if err := c.Login(user, pass).Wait(); err != nil {
-		t.Logf("cleanup login: %v", err)
-		return
-	}
-	if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-		// The mailbox is already gone; that is a successful cleanup.
-		t.Logf("cleanup select %q: %v", mailbox, err)
-		return
-	}
-	var all goimap.UIDSet
-	all.AddRange(1, 0) // 1:* — every message
-	if _, err := c.Store(all, &goimap.StoreFlags{Op: goimap.StoreFlagsAdd, Silent: true, Flags: []goimap.Flag{goimap.FlagDeleted}}, nil).Collect(); err != nil {
-		t.Logf("cleanup store deleted: %v", err)
-	}
-	if _, err := c.UIDExpunge(all).Collect(); err != nil {
-		t.Logf("cleanup expunge: %v", err)
-	}
-	if err := c.Unselect().Wait(); err != nil {
-		t.Logf("cleanup unselect: %v", err)
-	}
-	if err := c.Delete(mailbox).Wait(); err != nil {
-		t.Logf("cleanup delete %q: %v", mailbox, err)
-	}
+	removeMailbox(t, host, port, user, pass, mailbox)
 }
 
-// syncAccountEnv loads the shared dev environment and returns the IMAP host,
-// port and the test2 lane's credentials, skipping when the file is absent.
+// syncAccountEnv returns the IMAP host, port and the test2 lane's credentials
+// through the suite's single lane resolver, skipping when the file is absent.
 func syncAccountEnv(t *testing.T) (host string, port int, user, pass string) {
 	t.Helper()
-	syncLoadEnv(t)
-
-	host = os.Getenv("WEBMAIL_IMAP_HOST")
-	if host == "" {
-		t.Skip("WEBMAIL_IMAP_HOST not set")
-	}
-	p, err := strconv.Atoi(os.Getenv("WEBMAIL_IMAP_PORT"))
-	if err != nil {
-		t.Fatalf("WEBMAIL_IMAP_PORT: %v", err)
-	}
-	user = os.Getenv("WEBMAIL_TEST" + syncAccountSuffix + "_USER")
-	pass = os.Getenv("WEBMAIL_TEST" + syncAccountSuffix + "_PASS")
-	if user == "" || pass == "" {
-		t.Fatalf("dev environment is missing credentials for test%s", syncAccountSuffix)
-	}
-	return host, p, user, pass
-}
-
-// syncLoadEnv loads the shared dev environment, setting only variables the
-// caller has not already supplied. It skips the test when the file is absent.
-func syncLoadEnv(t *testing.T) {
-	t.Helper()
-	if os.Getenv("WEBMAIL_TEST1_USER") != "" {
-		return
-	}
-	data, err := os.ReadFile(syncEnvPath)
-	if err != nil {
-		t.Skipf("dev environment unavailable: %v (see docs/dev-environment.md)", err)
-	}
-	for line := range strings.SplitSeq(string(data), "\n") {
-		assignment, ok := strings.CutPrefix(strings.TrimSpace(line), "export ")
-		if !ok {
-			continue
-		}
-		name, value, ok := strings.Cut(assignment, "=")
-		if !ok {
-			continue
-		}
-		name = strings.TrimSpace(name)
-		value = strings.Trim(strings.TrimSpace(value), `"'`)
-		if _, exists := os.LookupEnv(name); !exists {
-			t.Setenv(name, value)
-		}
-	}
+	acct := accountFor(t, lane2)
+	return acct.host, acct.port, acct.user, acct.pass
 }
 
 // syncTestPool returns a pool resolving unqualified names to a freshly migrated

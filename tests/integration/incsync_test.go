@@ -23,7 +23,7 @@ import (
 
 // incSyncMailbox is a scratch mailbox this test creates and removes, so it
 // never depends on INBOX being empty nor disturbs another lane.
-const incSyncMailbox = "IncSyncTest"
+var incSyncMailbox = scratchName("IncSyncTest")
 
 // incSyncSeeded is the number of messages the cold sync caches. It is large
 // enough that a full re-fetch would be visibly more than the two-message delta.
