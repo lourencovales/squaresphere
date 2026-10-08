@@ -1,0 +1,46 @@
+# Webmail configuration example.
+#
+# Copy to config.toml and point WEBMAIL_CONFIG at it. Every value here is a
+# development default; override anything with a WEBMAIL_* environment variable
+# (see docs/configuration.md). Unknown keys are rejected at startup.
+
+[server]
+listen_addr = ":8080"
+base_url = "http://localhost:8080"
+
+[server.tls]
+enabled = false
+cert_file = ""
+key_file = ""
+
+[imap]
+host = "localhost"
+port = 993
+# implicit, starttls, or none
+tls_mode = "implicit"
+pool_size = 3
+
+[smtp]
+host = "localhost"
+port = 587
+starttls = true
+timeout = "30s"
+dial_timeout = "10s"
+
+[postgres]
+dsn = "postgres://webmail:webmail@localhost:5432/webmail?sslmode=disable"
+max_conns = 10
+min_conns = 1
+
+[session]
+cookie_name = "webmail_session"
+ttl = "24h"
+key_id = "dev"
+# Required, and best supplied via WEBMAIL_SESSION_ENCRYPTION_KEY rather than
+# this file. Generate one with: openssl rand -base64 32
+encryption_key = ""
+
+[limits]
+max_message_size = 26214400
+max_attachments = 50
+page_size = 50

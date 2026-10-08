@@ -1,0 +1,422 @@
+// Package config loads the webmail configuration from a TOML file and applies
+// WEBMAIL_* environment overrides on top, then validates the result. Loading is
+// fail-fast: an unreadable file, an unknown key, an unparseable value, or an
+// invalid combination returns an actionable error so the process exits at
+// startup instead of failing on first use.
+package config
+
+import (
+	"bytes"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strconv"
+	"time"
+
+	toml "github.com/pelletier/go-toml/v2"
+)
+
+// envPrefix is prepended to every environment override name, e.g.
+// WEBMAIL_SERVER_LISTEN_ADDR overrides server.listen_addr.
+const envPrefix = "WEBMAIL_"
+
+// Duration is a time.Duration that decodes from a TOML string such as "24h" or
+// "90m". Use Std to obtain the standard library value.
+type Duration time.Duration
+
+// UnmarshalText implements encoding.TextUnmarshaler for TOML decoding.
+func (d *Duration) UnmarshalText(b []byte) error {
+	v, err := time.ParseDuration(string(b))
+	if err != nil {
+		return err
+	}
+	*d = Duration(v)
+	return nil
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (d Duration) MarshalText() ([]byte, error) {
+	return []byte(time.Duration(d).String()), nil
+}
+
+// Std returns the value as a time.Duration.
+func (d Duration) Std() time.Duration { return time.Duration(d) }
+
+// String returns the duration in Go's canonical string form.
+func (d Duration) String() string { return time.Duration(d).String() }
+
+// Config is the fully validated webmail configuration.
+type Config struct {
+	Server   Server   `toml:"server"`
+	IMAP     IMAP     `toml:"imap"`
+	SMTP     SMTP     `toml:"smtp"`
+	Postgres Postgres `toml:"postgres"`
+	Session  Session  `toml:"session"`
+	Limits   Limits   `toml:"limits"`
+}
+
+// Server configures the HTTP listener.
+type Server struct {
+	ListenAddr string `toml:"listen_addr"`
+	BaseURL    string `toml:"base_url"`
+	TLS        TLS    `toml:"tls"`
+}
+
+// TLS configures the HTTP listener's TLS termination. It is disabled by default
+// (dev), where a reverse proxy is expected to terminate TLS.
+type TLS struct {
+	Enabled  bool   `toml:"enabled"`
+	CertFile string `toml:"cert_file"`
+	KeyFile  string `toml:"key_file"`
+}
+
+// IMAP configures the default IMAP server the webmail connects to.
+type IMAP struct {
+	Host     string `toml:"host"`
+	Port     int    `toml:"port"`
+	TLSMode  string `toml:"tls_mode"` // implicit, starttls, or none
+	PoolSize int    `toml:"pool_size"`
+}
+
+// SMTP configures the submission server used to send mail.
+type SMTP struct {
+	Host        string   `toml:"host"`
+	Port        int      `toml:"port"`
+	StartTLS    bool     `toml:"starttls"`
+	Timeout     Duration `toml:"timeout"`
+	DialTimeout Duration `toml:"dial_timeout"`
+}
+
+// Postgres configures the connection pool to the envelope/session database.
+type Postgres struct {
+	DSN      string `toml:"dsn"`
+	MaxConns int32  `toml:"max_conns"`
+	MinConns int32  `toml:"min_conns"`
+}
+
+// Session configures the server-side session cookie and password vault.
+type Session struct {
+	CookieName    string   `toml:"cookie_name"`
+	TTL           Duration `toml:"ttl"`
+	KeyID         string   `toml:"key_id"`
+	EncryptionKey string   `toml:"encryption_key"` // base64-encoded 32 bytes
+}
+
+// Key returns the AES-256 key bytes for the password vault.
+func (s Session) Key() ([]byte, error) {
+	key, err := base64.StdEncoding.DecodeString(s.EncryptionKey)
+	if err != nil {
+		return nil, fmt.Errorf("session.encryption_key is not valid base64: %w", err)
+	}
+	return key, nil
+}
+
+// Limits bounds resource use per request.
+type Limits struct {
+	MaxMessageSize int64 `toml:"max_message_size"` // bytes
+	MaxAttachments int   `toml:"max_attachments"`  // count
+	PageSize       int   `toml:"page_size"`        // messages per list page
+}
+
+// Defaults returns the development defaults, applied before any file or
+// environment value overrides them.
+func Defaults() Config {
+	return Config{
+		Server: Server{
+			ListenAddr: ":8080",
+			BaseURL:    "http://localhost:8080",
+		},
+		IMAP: IMAP{
+			Host:     "localhost",
+			Port:     993,
+			TLSMode:  "implicit",
+			PoolSize: 3,
+		},
+		SMTP: SMTP{
+			Host:        "localhost",
+			Port:        587,
+			StartTLS:    true,
+			Timeout:     Duration(30 * time.Second),
+			DialTimeout: Duration(10 * time.Second),
+		},
+		Postgres: Postgres{
+			DSN:      "postgres://webmail:webmail@localhost:5432/webmail?sslmode=disable",
+			MaxConns: 10,
+			MinConns: 1,
+		},
+		Session: Session{
+			CookieName: "webmail_session",
+			TTL:        Duration(24 * time.Hour),
+			KeyID:      "dev",
+		},
+		Limits: Limits{
+			MaxMessageSize: 25 << 20, // 25 MiB
+			MaxAttachments: 50,
+			PageSize:       50,
+		},
+	}
+}
+
+// Load builds a configuration from defaults, then the TOML file at path (if
+// non-empty), then WEBMAIL_* environment overrides, and validates the result.
+// An empty path skips the file. Unknown keys in the file are rejected.
+func Load(path string) (*Config, error) {
+	cfg := Defaults()
+
+	if path != "" {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("read config file %s: %w", path, err)
+		}
+		dec := toml.NewDecoder(bytes.NewReader(data))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&cfg); err != nil {
+			// go-toml's DecodeError and StrictMissingError both render the
+			// offending source line, which names the key and value.
+			var detail fmt.Stringer
+			if errors.As(err, &detail) {
+				return nil, fmt.Errorf("parse config file %s:\n%s", path, detail.String())
+			}
+			return nil, fmt.Errorf("parse config file %s: %w", path, err)
+		}
+	}
+
+	if err := applyEnv(&cfg); err != nil {
+		return nil, err
+	}
+
+	if err := cfg.validate(); err != nil {
+		return nil, fmt.Errorf("invalid config: %w", err)
+	}
+	return &cfg, nil
+}
+
+// envBool parses a boolean environment override.
+func envBool(name string, target *bool) error {
+	raw, ok := os.LookupEnv(name)
+	if !ok {
+		return nil
+	}
+	v, err := strconv.ParseBool(raw)
+	if err != nil {
+		return fmt.Errorf("environment variable %s: %q is not a valid boolean", name, raw)
+	}
+	*target = v
+	return nil
+}
+
+// envInt parses an integer environment override.
+func envInt(name string, target *int) error {
+	raw, ok := os.LookupEnv(name)
+	if !ok {
+		return nil
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil {
+		return fmt.Errorf("environment variable %s: %q is not a valid integer", name, raw)
+	}
+	*target = v
+	return nil
+}
+
+// envInt64 parses an int64 environment override.
+func envInt64(name string, target *int64) error {
+	raw, ok := os.LookupEnv(name)
+	if !ok {
+		return nil
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return fmt.Errorf("environment variable %s: %q is not a valid integer", name, raw)
+	}
+	*target = v
+	return nil
+}
+
+// envInt32 parses an int32 environment override.
+func envInt32(name string, target *int32) error {
+	raw, ok := os.LookupEnv(name)
+	if !ok {
+		return nil
+	}
+	v, err := strconv.ParseInt(raw, 10, 32)
+	if err != nil {
+		return fmt.Errorf("environment variable %s: %q is not a valid integer", name, raw)
+	}
+	*target = int32(v)
+	return nil
+}
+
+// envString sets a string environment override when present.
+func envString(name string, target *string) {
+	if v, ok := os.LookupEnv(name); ok {
+		*target = v
+	}
+}
+
+// envDuration parses a duration environment override.
+func envDuration(name string, target *Duration) error {
+	raw, ok := os.LookupEnv(name)
+	if !ok {
+		return nil
+	}
+	v, err := time.ParseDuration(raw)
+	if err != nil {
+		return fmt.Errorf("environment variable %s: %q is not a valid duration", name, raw)
+	}
+	*target = Duration(v)
+	return nil
+}
+
+// applyEnv overlays WEBMAIL_* environment variables onto cfg.
+func applyEnv(cfg *Config) error {
+	envString("WEBMAIL_SERVER_LISTEN_ADDR", &cfg.Server.ListenAddr)
+	envString("WEBMAIL_SERVER_BASE_URL", &cfg.Server.BaseURL)
+	if err := envBool("WEBMAIL_SERVER_TLS_ENABLED", &cfg.Server.TLS.Enabled); err != nil {
+		return err
+	}
+	envString("WEBMAIL_SERVER_TLS_CERT_FILE", &cfg.Server.TLS.CertFile)
+	envString("WEBMAIL_SERVER_TLS_KEY_FILE", &cfg.Server.TLS.KeyFile)
+
+	envString("WEBMAIL_IMAP_HOST", &cfg.IMAP.Host)
+	if err := envInt("WEBMAIL_IMAP_PORT", &cfg.IMAP.Port); err != nil {
+		return err
+	}
+	envString("WEBMAIL_IMAP_TLS_MODE", &cfg.IMAP.TLSMode)
+	if err := envInt("WEBMAIL_IMAP_POOL_SIZE", &cfg.IMAP.PoolSize); err != nil {
+		return err
+	}
+
+	envString("WEBMAIL_SMTP_HOST", &cfg.SMTP.Host)
+	if err := envInt("WEBMAIL_SMTP_PORT", &cfg.SMTP.Port); err != nil {
+		return err
+	}
+	if err := envBool("WEBMAIL_SMTP_STARTTLS", &cfg.SMTP.StartTLS); err != nil {
+		return err
+	}
+	if err := envDuration("WEBMAIL_SMTP_TIMEOUT", &cfg.SMTP.Timeout); err != nil {
+		return err
+	}
+	if err := envDuration("WEBMAIL_SMTP_DIAL_TIMEOUT", &cfg.SMTP.DialTimeout); err != nil {
+		return err
+	}
+
+	envString("WEBMAIL_POSTGRES_DSN", &cfg.Postgres.DSN)
+	if err := envInt32("WEBMAIL_POSTGRES_MAX_CONNS", &cfg.Postgres.MaxConns); err != nil {
+		return err
+	}
+	if err := envInt32("WEBMAIL_POSTGRES_MIN_CONNS", &cfg.Postgres.MinConns); err != nil {
+		return err
+	}
+
+	envString("WEBMAIL_SESSION_COOKIE_NAME", &cfg.Session.CookieName)
+	if err := envDuration("WEBMAIL_SESSION_TTL", &cfg.Session.TTL); err != nil {
+		return err
+	}
+	envString("WEBMAIL_SESSION_KEY_ID", &cfg.Session.KeyID)
+	envString("WEBMAIL_SESSION_ENCRYPTION_KEY", &cfg.Session.EncryptionKey)
+
+	if err := envInt64("WEBMAIL_LIMITS_MAX_MESSAGE_SIZE", &cfg.Limits.MaxMessageSize); err != nil {
+		return err
+	}
+	if err := envInt("WEBMAIL_LIMITS_MAX_ATTACHMENTS", &cfg.Limits.MaxAttachments); err != nil {
+		return err
+	}
+	if err := envInt("WEBMAIL_LIMITS_PAGE_SIZE", &cfg.Limits.PageSize); err != nil {
+		return err
+	}
+	return nil
+}
+
+// validate checks every section and joins all problems into one error so the
+// operator can fix them in a single pass.
+func (c *Config) validate() error {
+	var errs []error
+
+	if c.Server.ListenAddr == "" {
+		errs = append(errs, errors.New("server.listen_addr must not be empty"))
+	}
+	if u, err := url.Parse(c.Server.BaseURL); err != nil || u.Scheme == "" || u.Host == "" {
+		errs = append(errs, fmt.Errorf("server.base_url %q must be an absolute URL like https://mail.example.com", c.Server.BaseURL))
+	}
+	if c.Server.TLS.Enabled {
+		if c.Server.TLS.CertFile == "" {
+			errs = append(errs, errors.New("server.tls.cert_file is required when server.tls.enabled is true"))
+		}
+		if c.Server.TLS.KeyFile == "" {
+			errs = append(errs, errors.New("server.tls.key_file is required when server.tls.enabled is true"))
+		}
+	}
+
+	if c.IMAP.Host == "" {
+		errs = append(errs, errors.New("imap.host must not be empty"))
+	}
+	if c.IMAP.Port < 1 || c.IMAP.Port > 65535 {
+		errs = append(errs, fmt.Errorf("imap.port %d must be between 1 and 65535", c.IMAP.Port))
+	}
+	switch c.IMAP.TLSMode {
+	case "implicit", "starttls", "none":
+	default:
+		errs = append(errs, fmt.Errorf("imap.tls_mode %q must be one of implicit, starttls, none", c.IMAP.TLSMode))
+	}
+	if c.IMAP.PoolSize < 1 {
+		errs = append(errs, fmt.Errorf("imap.pool_size %d must be at least 1", c.IMAP.PoolSize))
+	}
+
+	if c.SMTP.Host == "" {
+		errs = append(errs, errors.New("smtp.host must not be empty"))
+	}
+	if c.SMTP.Port < 1 || c.SMTP.Port > 65535 {
+		errs = append(errs, fmt.Errorf("smtp.port %d must be between 1 and 65535", c.SMTP.Port))
+	}
+	if c.SMTP.Timeout.Std() <= 0 {
+		errs = append(errs, errors.New("smtp.timeout must be positive"))
+	}
+	if c.SMTP.DialTimeout.Std() <= 0 {
+		errs = append(errs, errors.New("smtp.dial_timeout must be positive"))
+	}
+
+	if c.Postgres.DSN == "" {
+		errs = append(errs, errors.New("postgres.dsn must not be empty"))
+	}
+	if c.Postgres.MaxConns < 1 {
+		errs = append(errs, fmt.Errorf("postgres.max_conns %d must be at least 1", c.Postgres.MaxConns))
+	}
+	if c.Postgres.MinConns < 0 {
+		errs = append(errs, fmt.Errorf("postgres.min_conns %d must not be negative", c.Postgres.MinConns))
+	}
+	if c.Postgres.MinConns > c.Postgres.MaxConns {
+		errs = append(errs, fmt.Errorf("postgres.min_conns %d must not exceed postgres.max_conns %d", c.Postgres.MinConns, c.Postgres.MaxConns))
+	}
+
+	if c.Session.CookieName == "" {
+		errs = append(errs, errors.New("session.cookie_name must not be empty"))
+	}
+	if c.Session.TTL.Std() <= 0 {
+		errs = append(errs, errors.New("session.ttl must be positive"))
+	}
+	if c.Session.KeyID == "" {
+		errs = append(errs, errors.New("session.key_id must not be empty"))
+	}
+	if c.Session.EncryptionKey == "" {
+		errs = append(errs, errors.New("session.encryption_key is required; set WEBMAIL_SESSION_ENCRYPTION_KEY (generate one with `openssl rand -base64 32`)"))
+	} else if key, err := c.Session.Key(); err != nil {
+		errs = append(errs, err)
+	} else if len(key) != 32 {
+		errs = append(errs, fmt.Errorf("session.encryption_key must decode to 32 bytes (AES-256), got %d", len(key)))
+	}
+
+	if c.Limits.MaxMessageSize <= 0 {
+		errs = append(errs, errors.New("limits.max_message_size must be positive"))
+	}
+	if c.Limits.MaxAttachments < 0 {
+		errs = append(errs, fmt.Errorf("limits.max_attachments %d must not be negative", c.Limits.MaxAttachments))
+	}
+	if c.Limits.PageSize < 1 {
+		errs = append(errs, fmt.Errorf("limits.page_size %d must be at least 1", c.Limits.PageSize))
+	}
+
+	return errors.Join(errs...)
+}

@@ -1,0 +1,315 @@
+package config_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/example/webmail/internal/config"
+)
+
+// devKey is a valid base64-encoded 32-byte AES-256 key used across tests.
+const devKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+
+func writeConfig(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	return path
+}
+
+func setRequiredKey(t *testing.T) {
+	t.Helper()
+	t.Setenv("WEBMAIL_SESSION_ENCRYPTION_KEY", devKey)
+}
+
+func TestLoadDefaults(t *testing.T) {
+	setRequiredKey(t)
+
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	if cfg.Server.ListenAddr != ":8080" {
+		t.Errorf("server.listen_addr = %q, want :8080", cfg.Server.ListenAddr)
+	}
+	if cfg.IMAP.Port != 993 || cfg.IMAP.TLSMode != "implicit" || cfg.IMAP.PoolSize != 3 {
+		t.Errorf("imap defaults = %+v", cfg.IMAP)
+	}
+	if cfg.SMTP.Port != 587 || !cfg.SMTP.StartTLS {
+		t.Errorf("smtp defaults = %+v", cfg.SMTP)
+	}
+	if cfg.Session.CookieName != "webmail_session" || cfg.Session.TTL.Std() != 24*time.Hour {
+		t.Errorf("session defaults = %+v", cfg.Session)
+	}
+	if cfg.Limits.PageSize != 50 {
+		t.Errorf("limits.page_size = %d, want 50", cfg.Limits.PageSize)
+	}
+}
+
+func TestLoadFileValues(t *testing.T) {
+	setRequiredKey(t)
+
+	path := writeConfig(t, `
+[server]
+listen_addr = "127.0.0.1:9000"
+base_url = "https://mail.example.test"
+[server.tls]
+enabled = true
+cert_file = "/etc/webmail/cert.pem"
+key_file = "/etc/webmail/key.pem"
+
+[imap]
+host = "imap.example.test"
+port = 143
+tls_mode = "starttls"
+pool_size = 5
+
+[smtp]
+host = "smtp.example.test"
+port = 25
+starttls = false
+timeout = "45s"
+dial_timeout = "15s"
+
+[postgres]
+dsn = "postgres://u:p@db:5432/w?sslmode=require"
+max_conns = 20
+min_conns = 4
+
+[session]
+cookie_name = "wm"
+ttl = "2h"
+key_id = "2026-01"
+encryption_key = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY="
+
+[limits]
+max_message_size = 10485760
+max_attachments = 10
+page_size = 25
+`)
+
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	if cfg.Server.ListenAddr != "127.0.0.1:9000" {
+		t.Errorf("server.listen_addr = %q", cfg.Server.ListenAddr)
+	}
+	if !cfg.Server.TLS.Enabled || cfg.Server.TLS.CertFile != "/etc/webmail/cert.pem" {
+		t.Errorf("server.tls = %+v", cfg.Server.TLS)
+	}
+	if cfg.IMAP.Host != "imap.example.test" || cfg.IMAP.Port != 143 || cfg.IMAP.TLSMode != "starttls" || cfg.IMAP.PoolSize != 5 {
+		t.Errorf("imap = %+v", cfg.IMAP)
+	}
+	if cfg.SMTP.Port != 25 || cfg.SMTP.StartTLS || cfg.SMTP.Timeout.Std() != 45*time.Second || cfg.SMTP.DialTimeout.Std() != 15*time.Second {
+		t.Errorf("smtp = %+v", cfg.SMTP)
+	}
+	if cfg.Postgres.MaxConns != 20 || cfg.Postgres.MinConns != 4 {
+		t.Errorf("postgres = %+v", cfg.Postgres)
+	}
+	if cfg.Session.CookieName != "wm" || cfg.Session.TTL.Std() != 2*time.Hour || cfg.Session.KeyID != "2026-01" {
+		t.Errorf("session = %+v", cfg.Session)
+	}
+	if cfg.Limits.MaxMessageSize != 10485760 || cfg.Limits.MaxAttachments != 10 || cfg.Limits.PageSize != 25 {
+		t.Errorf("limits = %+v", cfg.Limits)
+	}
+}
+
+func TestLoadEnvOverridesFile(t *testing.T) {
+	t.Setenv("WEBMAIL_SERVER_LISTEN_ADDR", ":7777")
+	t.Setenv("WEBMAIL_IMAP_HOST", "env-imap.test")
+	t.Setenv("WEBMAIL_IMAP_POOL_SIZE", "7")
+	t.Setenv("WEBMAIL_SMTP_STARTTLS", "false")
+	t.Setenv("WEBMAIL_SESSION_TTL", "90m")
+	t.Setenv("WEBMAIL_SESSION_ENCRYPTION_KEY", devKey)
+	t.Setenv("WEBMAIL_LIMITS_PAGE_SIZE", "100")
+
+	path := writeConfig(t, `
+[server]
+listen_addr = "127.0.0.1:9000"
+
+[imap]
+host = "file-imap.test"
+pool_size = 5
+
+[smtp]
+starttls = true
+
+[session]
+ttl = "1h"
+
+[limits]
+page_size = 25
+`)
+
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	if cfg.Server.ListenAddr != ":7777" {
+		t.Errorf("listen_addr = %q, want env override", cfg.Server.ListenAddr)
+	}
+	if cfg.IMAP.Host != "env-imap.test" || cfg.IMAP.PoolSize != 7 {
+		t.Errorf("imap = %+v, want env overrides", cfg.IMAP)
+	}
+	if cfg.SMTP.StartTLS {
+		t.Errorf("smtp.starttls = true, want env override false")
+	}
+	if cfg.Session.TTL.Std() != 90*time.Minute {
+		t.Errorf("session.ttl = %v, want 90m", cfg.Session.TTL.Std())
+	}
+	if cfg.Limits.PageSize != 100 {
+		t.Errorf("limits.page_size = %d, want 100", cfg.Limits.PageSize)
+	}
+}
+
+func TestLoadMissingFile(t *testing.T) {
+	setRequiredKey(t)
+
+	_, err := config.Load(filepath.Join(t.TempDir(), "does-not-exist.toml"))
+	if err == nil {
+		t.Fatal("Load: want error for missing file, got nil")
+	}
+	if !strings.Contains(err.Error(), "does-not-exist.toml") {
+		t.Errorf("error = %v, want it to name the missing file", err)
+	}
+}
+
+func TestLoadRejectsUnknownKey(t *testing.T) {
+	setRequiredKey(t)
+
+	path := writeConfig(t, `
+[server]
+lstien_addr = ":8080"
+`)
+
+	_, err := config.Load(path)
+	if err == nil {
+		t.Fatal("Load: want error for unknown key, got nil")
+	}
+	if !strings.Contains(err.Error(), "lstien_addr") {
+		t.Errorf("error = %v, want it to name the unknown key", err)
+	}
+}
+
+func TestLoadInvalidConfig(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    string
+		env     map[string]string
+		wantSub string
+	}{
+		{
+			name:    "missing encryption key",
+			body:    "[session]\ncookie_name = \"wm\"\n",
+			env:     map[string]string{"WEBMAIL_SESSION_ENCRYPTION_KEY": ""},
+			wantSub: "encryption_key",
+		},
+		{
+			name:    "encryption key wrong length",
+			body:    "[session]\nencryption_key = \"c2hvcnQ=\"\n",
+			wantSub: "32 bytes",
+		},
+		{
+			name:    "encryption key not base64",
+			body:    "[session]\nencryption_key = \"not base64!!\"\n",
+			wantSub: "base64",
+		},
+		{
+			name:    "bad tls mode",
+			body:    "[imap]\ntls_mode = \"ssl\"\n",
+			wantSub: "tls_mode",
+		},
+		{
+			name:    "port out of range",
+			body:    "[imap]\nport = 70000\n",
+			wantSub: "port",
+		},
+		{
+			name:    "pool size too small",
+			body:    "[imap]\npool_size = 0\n",
+			wantSub: "pool_size",
+		},
+		{
+			name:    "negative page size",
+			body:    "[limits]\npage_size = -1\n",
+			wantSub: "page_size",
+		},
+		{
+			name:    "zero message size",
+			body:    "[limits]\nmax_message_size = 0\n",
+			wantSub: "max_message_size",
+		},
+		{
+			name:    "bad base url",
+			body:    "[server]\nbase_url = \"://nope\"\n",
+			wantSub: "base_url",
+		},
+		{
+			name:    "tls enabled without cert",
+			body:    "[server.tls]\nenabled = true\n",
+			wantSub: "cert_file",
+		},
+		{
+			name:    "min conns exceeds max",
+			body:    "[postgres]\nmax_conns = 2\nmin_conns = 5\n",
+			wantSub: "min_conns",
+		},
+		{
+			name:    "bad duration",
+			body:    "[session]\nttl = \"forever\"\n",
+			wantSub: "ttl",
+		},
+		{
+			name:    "invalid env bool",
+			body:    "",
+			env:     map[string]string{"WEBMAIL_SMTP_STARTTLS": "maybe"},
+			wantSub: "WEBMAIL_SMTP_STARTTLS",
+		},
+		{
+			name:    "invalid env int",
+			body:    "",
+			env:     map[string]string{"WEBMAIL_IMAP_PORT": "not-a-number"},
+			wantSub: "WEBMAIL_IMAP_PORT",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// A valid key is present unless the case under test supplies its own
+			// session.encryption_key; cases that test the missing/invalid key
+			// must not inherit this default.
+			if tc.env == nil {
+				tc.env = map[string]string{}
+			}
+			_, hasKeyEnv := tc.env["WEBMAIL_SESSION_ENCRYPTION_KEY"]
+			if !hasKeyEnv && !strings.Contains(tc.body, "encryption_key") {
+				tc.env["WEBMAIL_SESSION_ENCRYPTION_KEY"] = devKey
+			}
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+
+			path := ""
+			if tc.body != "" {
+				path = writeConfig(t, tc.body)
+			}
+
+			_, err := config.Load(path)
+			if err == nil {
+				t.Fatalf("Load: want error containing %q, got nil", tc.wantSub)
+			}
+			if !strings.Contains(err.Error(), tc.wantSub) {
+				t.Errorf("error = %v, want it to contain %q", err, tc.wantSub)
+			}
+		})
+	}
+}
