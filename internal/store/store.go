@@ -17,9 +17,35 @@ type Store struct {
 	pool *pgxpool.Pool
 }
 
+// Config holds the Postgres connection settings
+// from config.Postgres.
+// A zero MaxConns or MinConns leaves pgx's default for that setting.
+type Config struct {
+	DSN      string
+	MaxConns int32
+	MinConns int32
+}
+
 // Open creates a pool for dsn and verifies connectivity before returning.
+// It is OpenWithConfig with the connection limits left at their defaults.
 func Open(ctx context.Context, dsn string) (*Store, error) {
-	pool, err := pgxpool.New(ctx, dsn)
+	return OpenWithConfig(ctx, Config{DSN: dsn})
+}
+
+// OpenWithConfig creates a pool from cfg, applies the connection limits, and
+// verifies connectivity before returning.
+func OpenWithConfig(ctx context.Context, cfg Config) (*Store, error) {
+	poolCfg, err := pgxpool.ParseConfig(cfg.DSN)
+	if err != nil {
+		return nil, fmt.Errorf("parse postgres dsn: %w", err)
+	}
+	if cfg.MaxConns > 0 {
+		poolCfg.MaxConns = cfg.MaxConns
+	}
+	if cfg.MinConns > 0 {
+		poolCfg.MinConns = cfg.MinConns
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		return nil, fmt.Errorf("open postgres pool: %w", err)
 	}
@@ -35,6 +61,13 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 // supply a pool with a private search_path.
 func New(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool}
+}
+
+// Pool returns the underlying connection pool so other persistence packages
+// (internal/session, internal/cache) can run their own queries. The caller
+// borrows the pool and must not close it.
+func (s *Store) Pool() *pgxpool.Pool {
+	return s.pool
 }
 
 // Close releases the underlying pool.

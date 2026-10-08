@@ -176,6 +176,7 @@ func TestSessionColumns(t *testing.T) {
 		"key_id":             "text",
 		"user_id":            "bigint",
 		"expires_at":         "timestamp with time zone",
+		"last_seen":          "timestamp with time zone",
 	}
 	for column, typ := range want {
 		var got string
