@@ -4,8 +4,8 @@
 
 **Blocked by:** 14 Initial sync and paginated envelope fetch
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] list columns (from/subject/date/size/flags) render from cached envelopes; unread and flagged states visible
-- [ ] pagination controls drive htmx requests; empty and loading states handled
-- [ ] warm-cache page renders with zero IMAP fetch (assertion in test)
+- [x] list columns (from/subject/date/size/flags) render from cached envelopes; unread and flagged states visible
+- [x] pagination controls drive htmx requests; empty and loading states handled
+- [x] warm-cache page renders with zero IMAP fetch (assertion in test)

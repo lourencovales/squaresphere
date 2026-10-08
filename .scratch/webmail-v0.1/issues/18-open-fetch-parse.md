@@ -4,8 +4,8 @@
 
 **Blocked by:** 16 Incremental sync: CHANGEDSINCE and flags
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] one UID FETCH (BODY.PEEK[HEADER] + the text part from BODYSTRUCTURE + FLAGS) with a partial-slice cap (~1MB) and truncation flag
-- [ ] go-message CreateReader streaming walk; message model with decoded headers, plain body, raw html body, attachments meta, inline cid map, truncation and mime errors
-- [ ] no whole-message buffering beyond the config limit; integration test opens corpus messages
+- [x] one UID FETCH (BODY.PEEK[HEADER] + the text part from BODYSTRUCTURE + FLAGS) with a partial-slice cap (~1MB) and truncation flag
+- [x] go-message CreateReader streaming walk; message model with decoded headers, plain body, raw html body, attachments meta, inline cid map, truncation and mime errors
+- [x] no whole-message buffering beyond the config limit; integration test opens corpus messages

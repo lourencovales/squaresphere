@@ -4,8 +4,8 @@
 
 **Blocked by:** 14 Initial sync and paginated envelope fetch
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] CONDSTORE CHANGEDSINCE fetches changed flags; ladder: HIGHESTMODSEQ unchanged -> valid, UIDNEXT+EXISTS append-only -> patch, else rebuild; UIDVALIDITY change wipes the mailbox cache
-- [ ] flag changes reflected in cache and list
-- [ ] unit tests cover every ladder branch; integration test covers an append plus a flag change
+- [x] CONDSTORE CHANGEDSINCE fetches changed flags; ladder: HIGHESTMODSEQ unchanged -> valid, UIDNEXT+EXISTS append-only -> patch, else rebuild; UIDVALIDITY change wipes the mailbox cache
+- [x] flag changes reflected in cache and list
+- [x] unit tests cover every ladder branch; integration test covers an append plus a flag change
