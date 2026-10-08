@@ -4,7 +4,7 @@
 
 **Blocked by:** 21 MIME robustness: multipart, transfer encodings, header safety
 
-**Status:** in-review
+**Status:** done
 
 - [x] attachment model (filename via RFC 2231/2047/legacy name=, content-type, size, inline vs attachment disposition)
 - [x] streaming download with per-file and total size caps and truncation handling; cid: mapped to part URLs for inline images

@@ -4,7 +4,7 @@
 
 **Blocked by:** 34 Realtime UI updates, 35 Search over cached envelopes with IMAP fallback
 
-**Status:** in-review
+**Status:** done
 
 - [x] keyboard navigation (j/k, o/enter, r, d, f, s) dispatching htmx events, documented
 - [x] settings page (page size, html/plain default, image policy, timezone) persisted in Postgres and honored
