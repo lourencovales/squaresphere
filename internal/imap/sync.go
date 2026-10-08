@@ -195,12 +195,11 @@ func (s *Syncer) Sync(ctx context.Context, conn MailboxConn, userID int64, mailb
 
 	// Rebuild and wipe both re-list the whole mailbox; they differ only in why.
 	// Wipe is reached from a UIDVALIDITY change, rebuild from bookkeeping that
-	// cannot be patched. Both clear the cache first so stale rows never survive,
-	// including any cached under the old UIDVALIDITY.
-	if hasIndex {
-		if _, err := s.envelopes.DeleteMailbox(ctx, userID, mailbox); err != nil {
-			return SyncResult{}, fmt.Errorf("imap: sync %q: wipe cache: %w", mailbox, err)
-		}
+	// cannot be patched. Both clear the cache first so stale rows never survive:
+	// not rows cached under the old UIDVALIDITY, and not rows a prior cold sync
+	// left behind if it crashed before recording its index row.
+	if _, err := s.envelopes.DeleteMailbox(ctx, userID, mailbox); err != nil {
+		return SyncResult{}, fmt.Errorf("imap: sync %q: wipe cache: %w", mailbox, err)
 	}
 	return s.coldSync(ctx, conn, userID, mailbox, pageSize, sel, branch)
 }

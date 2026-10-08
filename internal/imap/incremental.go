@@ -22,7 +22,9 @@ import (
 //   - anything else                -> BranchRebuild
 //
 // A cached HIGHESTMODSEQ of zero means the prior sync could not track mod
-// sequences (no CONDSTORE), so the ladder cannot patch and rebuilds.
+// sequences (no CONDSTORE), so the ladder cannot patch and rebuilds. A fresh
+// HIGHESTMODSEQ of zero likewise means the server cannot track mod sequences
+// now, so the patch rung is skipped even when the cached value is non-zero.
 func chooseBranch(prev MailboxState, sel *goimap.SelectData) SyncBranch {
 	if sel.UIDValidity != prev.UIDValidity {
 		return BranchWipe
@@ -30,7 +32,7 @@ func chooseBranch(prev MailboxState, sel *goimap.SelectData) SyncBranch {
 	if prev.HighestModSeq != 0 && sel.HighestModSeq == prev.HighestModSeq {
 		return BranchValid
 	}
-	if prev.HighestModSeq != 0 && appendOnly(prev, sel) {
+	if prev.HighestModSeq != 0 && sel.HighestModSeq != 0 && appendOnly(prev, sel) {
 		return BranchPatch
 	}
 	return BranchRebuild

@@ -29,6 +29,10 @@ type fakeMessageStore struct {
 	lastQuery  MessageQuery
 	lastLimit  int
 	lastOffset int
+
+	// syncHadDeadline records whether the handler gave the cold sync a bounded
+	// context, so a test can prove a huge first folder cannot hang the request.
+	syncHadDeadline bool
 }
 
 func (f *fakeMessageStore) ListMessages(_ context.Context, q MessageQuery, limit, offset int) ([]MailMessage, error) {
@@ -40,9 +44,12 @@ func (f *fakeMessageStore) ListMessages(_ context.Context, q MessageQuery, limit
 	return f.rows, f.listErr
 }
 
-func (f *fakeMessageStore) SyncFolder(_ context.Context, q MessageQuery) error {
+func (f *fakeMessageStore) SyncFolder(ctx context.Context, q MessageQuery) error {
 	f.syncCalls++
 	f.lastQuery = q
+	if _, ok := ctx.Deadline(); ok {
+		f.syncHadDeadline = true
+	}
 	if f.syncErr != nil {
 		return f.syncErr
 	}
@@ -164,6 +171,22 @@ func TestMessageListColdCacheSyncsThenRenders(t *testing.T) {
 	}
 }
 
+// TestMessageListColdSyncUsesBoundedContext proves the handler bounds the cold
+// sync with a deadline, so a huge first folder cannot hang the request.
+func TestMessageListColdSyncUsesBoundedContext(t *testing.T) {
+	store := &fakeMessageStore{unsynced: true, rows: []MailMessage{{UID: 9}}}
+	s := messageTestServer(t, store)
+
+	renderMessages(t, s, "/mail/messages?folder=INBOX")
+
+	if store.syncCalls != 1 {
+		t.Fatalf("cold cache triggered %d sync(s), want 1", store.syncCalls)
+	}
+	if !store.syncHadDeadline {
+		t.Error("cold sync context has no deadline; a huge first folder could hang the request")
+	}
+}
+
 // TestMessageListColdSyncFailureRendersError keeps a failed sync from failing
 // the page.
 func TestMessageListColdSyncFailureRendersError(t *testing.T) {
@@ -272,6 +295,23 @@ func TestMessageListQueryPassedToStore(t *testing.T) {
 	}
 	if want := 2 * defaultMessagePageSize; store.lastOffset != want {
 		t.Errorf("store offset = %d, want %d", store.lastOffset, want)
+	}
+}
+
+// TestMessageListClampsOverflowingPage proves a huge page value is clamped so
+// Offset cannot overflow negative and render an error page instead of an empty
+// one.
+func TestMessageListClampsOverflowingPage(t *testing.T) {
+	store := &fakeMessageStore{}
+	s := messageTestServer(t, store)
+
+	renderMessages(t, s, "/mail/messages?folder=INBOX&page=9000000000000000000")
+
+	if store.lastQuery.Page != maxMessagePage {
+		t.Errorf("page = %d, want clamped to %d", store.lastQuery.Page, maxMessagePage)
+	}
+	if store.lastOffset < 0 {
+		t.Errorf("offset = %d, want a non-negative row the store accepts", store.lastOffset)
 	}
 }
 
