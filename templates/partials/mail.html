@@ -8,6 +8,18 @@
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <button type="submit">Sign out</button>
 </form>
+<form class="mail-search" method="get" action="/mail/search" hx-get="/mail/search" hx-target="#mail-pane" hx-swap="innerHTML" role="search">
+<input type="hidden" name="folder" value="{{.Selected}}">
+<label>Subject <input type="search" name="subject"></label>
+<label>From <input type="search" name="from"></label>
+<label>To <input type="search" name="to"></label>
+<label>Body <input type="search" name="text"></label>
+<label>Since <input type="date" name="since"></label>
+<label>Before <input type="date" name="before"></label>
+<label><input type="checkbox" name="unread" value="1"> Unread</label>
+<label><input type="checkbox" name="flagged" value="1"> Flagged</label>
+<button type="submit">Search</button>
+</form>
 </header>
 <div class="mail-body">
 <aside class="folder-pane">

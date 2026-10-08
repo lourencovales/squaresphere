@@ -30,6 +30,7 @@ type Server struct {
 	drafts   DraftSaver
 	messages MessageStore
 	opener   MessageSource
+	search   SearchStore
 
 	maxMessageSize int64
 	maxAttachments int

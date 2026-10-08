@@ -6,6 +6,6 @@
 
 **Status:** ready-for-agent
 
-- [ ] server-side SEARCH over cached envelopes (subject/from/to/date/flag) with results paginated
-- [ ] IMAP SEARCH/ESEARCH fallback when the cache can't answer; client-side sort fallback if SORT is unavailable
-- [ ] integration test: search finds a known corpus message both warm and cold
+- [x] server-side SEARCH over cached envelopes (subject/from/to/date/flag) with results paginated
+- [x] IMAP SEARCH/ESEARCH fallback when the cache can't answer; client-side sort fallback if SORT is unavailable
+- [x] integration test: search finds a known corpus message both warm and cold
