@@ -101,7 +101,12 @@ func parentFolderName(name string, delim rune) string {
 }
 
 // folderSpecialUse prefers the server's SPECIAL-USE attribute and falls back to
-// the mailbox name when none is present.
+// the mailbox name when none is present. The fallback is deliberate even on a
+// SPECIAL-USE server: a server that advertises the capability may still leave a
+// mailbox untagged (RFC 6154 tags are optional per mailbox), so a user folder
+// literally named "Trash" on such a server is classified as Trash by name. The
+// name-based role is the more useful default for the app than treating a
+// conventionally-named folder as an ordinary one.
 func folderSpecialUse(d *imap.ListData) SpecialUse {
 	if use, ok := specialUseFromAttrs(d.Attrs); ok {
 		return use

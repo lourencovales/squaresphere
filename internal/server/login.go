@@ -18,8 +18,9 @@ import (
 
 // CSRF uses two tokens with one shape. On the unauthenticated login form a
 // double-submit cookie pairs the hidden field with a cookie the attacker cannot
-// read or set; the validated value is then copied into the session row, where
-// it guards authenticated mutations such as logout.
+// read or set; that value guards the login form only. The session CSRF token is
+// freshly minted at login and stored in the session row, and is what guards
+// authenticated mutations such as logout.
 const (
 	csrfFormField  = "csrf_token"
 	csrfCookieName = "webmail_csrf"
