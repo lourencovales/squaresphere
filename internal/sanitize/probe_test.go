@@ -1,0 +1,226 @@
+package sanitize
+
+import "testing"
+
+// TestHostileProbes feeds the sanitizer the bypass corpus that production
+// webmail sanitizers have failed against (docs/research/01-html-sanitization.md
+// §1.5, §3.1, §4.1): SVG feImage, SMIL animate, unquoted url() injection,
+// script-scheme URLs, CSS var()/env()/image-set() indirection and fixed/sticky/
+// absolute overlays. Each case asserts the unsafe construct is gone and that
+// the message text around it survives.
+func TestHostileProbes(t *testing.T) {
+	tests := []struct {
+		name      string
+		in        string
+		forbidden []string
+		wanted    []string
+	}{
+		{
+			name:      "svg feImage remote load",
+			in:        `<p>hello</p><svg><feImage href="http://evil.example/pixel.png"/></svg>`,
+			forbidden: []string{"feImage", "href", "evil.example", "<svg"},
+			wanted:    []string{"hello"},
+		},
+		{
+			name:      "svg image remote load",
+			in:        `<svg><image href="http://evil.example/pixel.png" width="1" height="1"/></svg>`,
+			forbidden: []string{"<image", "href", "evil.example"},
+		},
+		{
+			name:      "svg onload",
+			in:        `<svg onload="alert(1)"><circle r="1"/></svg>`,
+			forbidden: []string{"<svg", "onload", "alert(1)"},
+		},
+		{
+			name:      "smil animate href",
+			in:        `<p>x</p><svg><animate attributeName="href" values="http://evil.example/p"/></svg>`,
+			forbidden: []string{"<animate", "attributeName", "values=", "evil.example"},
+			wanted:    []string{"x"},
+		},
+		{
+			name:      "smil animate direct",
+			in:        `<animate attributeName="href" values="http://evil.example/p"/>tail`,
+			forbidden: []string{"<animate", "attributeName", "values=", "evil.example"},
+			wanted:    []string{"tail"},
+		},
+		{
+			name:      "unquoted url body background",
+			in:        `<body background=url(http://evil.example/t.gif)>visible</body>`,
+			forbidden: []string{"background", "url(", "evil.example"},
+			wanted:    []string{"visible"},
+		},
+		{
+			name:      "unquoted url inline style",
+			in:        `<div style="background:url(http://evil.example/t.gif)">visible</div>`,
+			forbidden: []string{"url(", "evil.example", "background"},
+			wanted:    []string{"visible"},
+		},
+		{
+			name:      "uppercase url scheme",
+			in:        `<div style="background:URL('http://evil.example/t.gif')">visible</div>`,
+			forbidden: []string{"url(", "URL(", "evil.example", "background"},
+			wanted:    []string{"visible"},
+		},
+		{
+			name:      "javascript href",
+			in:        `<a href="javascript:alert(1)">click</a>`,
+			forbidden: []string{"javascript", "href=", "alert(1)"},
+			wanted:    []string{"click"},
+		},
+		{
+			name:      "entity-encoded javascript href",
+			in:        `<a href="&#106;avascript:alert(1)">click</a>`,
+			forbidden: []string{"javascript", "href=", "alert(1)"},
+			wanted:    []string{"click"},
+		},
+		{
+			name:      "data href",
+			in:        `<a href="data:text/html;base64,PHNjcmlwdD4=">click</a>`,
+			forbidden: []string{"data:", "base64", "href="},
+			wanted:    []string{"click"},
+		},
+		{
+			name:      "vbscript href",
+			in:        `<a href="vbscript:msgbox(1)">click</a>`,
+			forbidden: []string{"vbscript", "href=", "msgbox"},
+			wanted:    []string{"click"},
+		},
+		{
+			name:      "javascript image src",
+			in:        `<img src="javascript:alert(1)" alt="a">`,
+			forbidden: []string{"javascript", "src=", "alert(1)"},
+			wanted:    []string{`alt="a"`},
+		},
+		{
+			name:      "protocol-relative href",
+			in:        `<a href="//evil.example/">click</a>`,
+			forbidden: []string{"href=", "evil.example"},
+			wanted:    []string{"click"},
+		},
+		{
+			name:      "data image src",
+			in:        `<img src="data:image/png;base64,iVBORw0KGgo=" alt="a">`,
+			forbidden: []string{"data:", "base64", "src="},
+			wanted:    []string{`alt="a"`},
+		},
+		{
+			name:      "css image-set indirection",
+			in:        `<div style="background-image:image-set('http://evil.example/a.png' 1x)">visible</div>`,
+			forbidden: []string{"image-set", "background-image", "evil.example"},
+			wanted:    []string{"visible"},
+		},
+		{
+			name:      "css var wrapper with url fallback",
+			in:        `<div style="background:var(--x,url(http://evil.example/a.png))">visible</div>`,
+			forbidden: []string{"var(", "url(", "evil.example", "background"},
+			wanted:    []string{"visible"},
+		},
+		{
+			name:      "css env wrapper",
+			in:        `<div style="padding:env(safe-area-inset-top)">visible</div>`,
+			forbidden: []string{"env(", "padding"},
+			wanted:    []string{"visible"},
+		},
+		{
+			name:      "css custom property wrapper",
+			in:        `<div style="--bg:url(http://evil.example/a.png)">visible</div>`,
+			forbidden: []string{"--bg", "url(", "evil.example"},
+			wanted:    []string{"visible"},
+		},
+		{
+			name:      "position fixed overlay",
+			in:        `<div style="position:fixed;top:0;left:0;width:100%;height:100%">login</div>`,
+			forbidden: []string{"fixed", "position"},
+			wanted:    []string{"login"},
+		},
+		{
+			name:      "position sticky overlay",
+			in:        `<div style="position:sticky;top:0">login</div>`,
+			forbidden: []string{"sticky", "position"},
+			wanted:    []string{"login"},
+		},
+		{
+			name:      "position absolute overlay",
+			in:        `<div style="position:absolute;top:0">login</div>`,
+			forbidden: []string{"absolute", "position"},
+			wanted:    []string{"login"},
+		},
+		{
+			name:      "unquoted url td background attribute",
+			in:        `<table><tr><td background=url(http://evil.example/t.gif)>cell</td></tr></table>`,
+			forbidden: []string{"background", "url(", "evil.example"},
+			wanted:    []string{"cell"},
+		},
+		{
+			name:      "event handler attribute",
+			in:        `<img src="https://example.com/a.png" onerror="alert(1)" alt="a">`,
+			forbidden: []string{"onerror", "alert(1)"},
+			wanted:    []string{`src="https://example.com/a.png"`, `alt="a"`},
+		},
+		{
+			name:      "uppercase position fixed",
+			in:        `<div style="POSITION:FIXED;top:0">login</div>`,
+			forbidden: []string{"fixed", "FIXED", "position", "POSITION"},
+			wanted:    []string{"login"},
+		},
+		{
+			name:      "unclosed style element",
+			in:        `<style>body{background:url(http://evil.example/bg.png)}<p>after</p>`,
+			forbidden: []string{"<style", "url(", "evil.example"},
+		},
+		{
+			name:      "math element with javascript link",
+			in:        `<math><mtext><a href="javascript:alert(1)">x</a></mtext></math>tail`,
+			forbidden: []string{"<math", "<mtext", "javascript", "href=", "alert(1)"},
+			wanted:    []string{"tail"},
+		},
+		{
+			name:      "style block with url",
+			in:        `<style>body{background:url(http://evil.example/bg.png)}</style><p>body text</p>`,
+			forbidden: []string{"<style", "url(", "evil.example", "background"},
+			wanted:    []string{"body text"},
+		},
+		{
+			name:      "srcset and ping",
+			in:        `<img src="https://example.com/a.png" srcset="http://evil.example/x.png 2x" alt="a"><a href="https://example.com/" ping="http://evil.example/p">x</a>`,
+			forbidden: []string{"srcset", "ping=", "evil.example"},
+			wanted:    []string{`src="https://example.com/a.png"`, `alt="a"`},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out := sanitize(t, tt.in)
+			assertNotContains(t, out, tt.forbidden...)
+			assertContains(t, out, tt.wanted...)
+		})
+	}
+}
+
+// TestBenignProbeSurvives is the control: the benign content in every probe
+// above must still render after sanitization.
+func TestBenignProbeSurvives(t *testing.T) {
+	const in = `<html><head><title>Newsletter</title></head><body>
+<table width="600" cellpadding="0" cellspacing="0" border="0">
+  <tr><td style="color:#222;font-family:Arial,sans-serif;padding:8px">Hello, subscriber</td></tr>
+</table>
+<p>Read <a href="https://example.com/article">the article</a> or reply to
+<a href="mailto:news@example.com">news@example.com</a>.</p>
+<img src="https://example.com/hero.png" alt="Hero" width="600" height="300">
+<center><font size="2" face="Arial" color="#888888">Unsubscribe</font></center>
+</body></html>`
+
+	out := sanitize(t, in)
+
+	assertContains(t, out,
+		"Hello, subscriber",
+		`href="https://example.com/article"`,
+		`href="mailto:news@example.com"`,
+		`src="https://example.com/hero.png"`,
+		`alt="Hero"`,
+		"color: #222",
+		"font-family: Arial,sans-serif",
+		"padding: 8px",
+		"Unsubscribe",
+	)
+}
