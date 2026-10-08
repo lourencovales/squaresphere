@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -154,6 +155,84 @@ func TestFolderSelectionHighlightsNamedFolder(t *testing.T) {
 		if !strings.Contains(body[idx:], `href="/mail?folder=Sent.Old"`) {
 			t.Errorf("the highlighted link is not Sent.Old:\n%s", body)
 		}
+	}
+}
+
+// TestFolderSelectionFallsBackToInboxForUnknownFolder covers a ?folder= value
+// that matches no folder: previously nothing was highlighted, so the tree read
+// as if no folder were selected. It must fall back to INBOX.
+func TestFolderSelectionFallsBackToInboxForUnknownFolder(t *testing.T) {
+	src := &fakeFolderSource{folders: []*FolderNode{
+		{Name: "INBOX"},
+		{Name: "Sent"},
+	}}
+	s := folderTestServer(t, src)
+
+	body := renderMail(t, s, "/mail?folder=NoSuchFolder", false)
+
+	if got := strings.Count(body, `class="folder-link selected"`); got != 1 {
+		t.Fatalf("selected link count = %d, want 1 (fall back to INBOX):\n%s", got, body)
+	}
+	idx := strings.Index(body, `class="folder-link selected"`)
+	if !strings.Contains(body[idx:], `>INBOX<`) {
+		t.Errorf("fallback selection is not INBOX:\n%s", body)
+	}
+}
+
+// TestFolderTreeDepthCapDropsPathologicalDepth guards the recursion bound: a
+// synthetic tree far deeper than any real IMAP hierarchy must render only
+// maxFolderDepth levels and must not overflow the stack in markSelected or the
+// folder-list template.
+func TestFolderTreeDepthCapDropsPathologicalDepth(t *testing.T) {
+	root := &FolderNode{Name: "INBOX"}
+	cur := root
+	for i := 1; i < 200; i++ {
+		child := &FolderNode{Name: "INBOX." + strconv.Itoa(i)}
+		cur.Children = []*FolderNode{child}
+		cur = child
+	}
+	s := folderTestServer(t, &fakeFolderSource{folders: []*FolderNode{root}})
+
+	body := renderMail(t, s, "/mail", false)
+
+	if got := strings.Count(body, `class="folder-item"`); got != maxFolderDepth {
+		t.Errorf("rendered folder-item count = %d, want the maxFolderDepth cap of %d", got, maxFolderDepth)
+	}
+	if !strings.Contains(body, `>INBOX.`+strconv.Itoa(maxFolderDepth-1)+`<`) {
+		t.Errorf("deepest in-cap folder INBOX.%d is missing:\n%s", maxFolderDepth-1, body)
+	}
+	if strings.Contains(body, `>INBOX.`+strconv.Itoa(maxFolderDepth)+`<`) {
+		t.Errorf("folder beyond the depth cap INBOX.%d was rendered", maxFolderDepth)
+	}
+}
+
+// TestFolderNamesRenderEscaped pins html/template escaping for hostile folder
+// names: a name that looks like a tag or attribute-breaking markup must come
+// out escaped, never as live markup.
+func TestFolderNamesRenderEscaped(t *testing.T) {
+	const (
+		scriptName = `<script>alert(1)</script>`
+		imgName    = `"><img src=x onerror=alert(1)>`
+	)
+	src := &fakeFolderSource{folders: []*FolderNode{
+		{Name: scriptName},
+		{Name: imgName},
+	}}
+	s := folderTestServer(t, src)
+
+	body := renderMail(t, s, "/mail", false)
+
+	if strings.Contains(body, scriptName) {
+		t.Errorf("folder name rendered as raw script:\n%s", body)
+	}
+	if !strings.Contains(body, "&lt;script&gt;alert(1)&lt;/script&gt;") {
+		t.Errorf("folder name is not HTML-escaped:\n%s", body)
+	}
+	if strings.Contains(body, imgName) {
+		t.Errorf("folder name rendered as raw attribute-breaking markup:\n%s", body)
+	}
+	if !strings.Contains(body, "&lt;img src=x onerror=alert(1)&gt;") {
+		t.Errorf("folder name markup is not escaped:\n%s", body)
 	}
 }
 
