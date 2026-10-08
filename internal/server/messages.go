@@ -16,10 +16,17 @@ import (
 // cold-syncing the folder once and listing again.
 var ErrFolderNotSynced = errors.New("server: folder not synced")
 
-// defaultMessagePageSize is how many messages one list page shows. It matches
-// the cold-sync page size so the first sync fills exactly the pages the list
-// asks for.
+// defaultMessagePageSize is how many messages one list page shows.
 const defaultMessagePageSize = 50
+
+// coldSyncTimeout bounds one cold sync, which walks every UID in the folder, so
+// a huge first folder cannot hang a single list request unboundedly.
+const coldSyncTimeout = 60 * time.Second
+
+// maxMessagePage bounds the requested page so Offset cannot overflow into a
+// negative row number that the store rejects and the page renders as an error
+// instead of an empty page.
+const maxMessagePage = 10_000
 
 // MessageQuery identifies one page of one folder for one account. Password is
 // held in memory only and must never be logged.
@@ -114,7 +121,7 @@ func pageNumber(r *http.Request) int {
 	if err != nil || n < 1 {
 		return 1
 	}
-	return n
+	return min(n, maxMessagePage)
 }
 
 // handleMailMessages renders just the message-list fragment: the target of the
@@ -155,7 +162,9 @@ func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string,
 	}
 	rows, err := s.messages.ListMessages(ctx, q, q.Limit(), q.Offset())
 	if errors.Is(err, ErrFolderNotSynced) {
-		if err := s.messages.SyncFolder(ctx, q); err != nil {
+		syncCtx, cancel := context.WithTimeout(ctx, coldSyncTimeout)
+		defer cancel()
+		if err := s.messages.SyncFolder(syncCtx, q); err != nil {
 			s.logger.ErrorContext(ctx, "message list: cold sync",
 				"request_id", RequestID(ctx), "user", user.Username, "folder", folder, "error", err)
 			out.Error = "This folder could not be loaded."

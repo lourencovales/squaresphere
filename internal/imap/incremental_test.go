@@ -23,8 +23,7 @@ func syncedIndex() imap.MailboxState {
 }
 
 // TestSyncFirstSyncRebuilds proves a mailbox with no index row is a cold
-// rebuild: nothing is wiped (there is nothing to wipe) and every message is
-// fetched.
+// rebuild: the cache is defensively wiped and every message is fetched.
 func TestSyncFirstSyncRebuilds(t *testing.T) {
 	conn := &fakeMailboxConn{
 		selectData: &goimap.SelectData{UIDValidity: 1000, UIDNext: 3, NumMessages: 2, HighestModSeq: 9},
@@ -40,14 +39,42 @@ func TestSyncFirstSyncRebuilds(t *testing.T) {
 	if result.Branch != imap.BranchRebuild {
 		t.Errorf("branch = %v, want rebuild", result.Branch)
 	}
-	if env.wipes != 0 {
-		t.Errorf("wipes = %d, want 0 (nothing cached to wipe)", env.wipes)
+	if env.wipes != 1 {
+		t.Errorf("wipes = %d, want 1 (a rebuild clears rows even without an index row)", env.wipes)
 	}
 	if len(env.records) != 2 {
 		t.Errorf("wrote %d records, want 2", len(env.records))
 	}
 	if len(conn.changedSince) != 0 {
 		t.Errorf("CONDSTORE fetches = %v, want none on a cold sync", conn.changedSince)
+	}
+}
+
+// TestSyncRebuildWipesRowsLeftByCrashedSync proves a rebuild with no index row
+// still clears the cache, so rows a prior cold sync left behind when it crashed
+// before recording its index row cannot survive a shrink.
+func TestSyncRebuildWipesRowsLeftByCrashedSync(t *testing.T) {
+	conn := &fakeMailboxConn{
+		selectData: &goimap.SelectData{UIDValidity: 1000, UIDNext: 3, NumMessages: 2, HighestModSeq: 9},
+		uids:       []goimap.UID{2, 1},
+	}
+	env := &fakeEnvelopeWriter{records: []imap.EnvelopeRecord{{UID: 99}, {UID: 98}, {UID: 97}}}
+	idx := new(fakeIndexWriter) // no index row: the prior sync crashed before recording it
+
+	if _, err := imap.NewSyncer(env, idx).Sync(t.Context(), conn, 7, "INBOX", 50); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if env.wipes != 1 {
+		t.Errorf("wipes = %d, want 1 so stale rows from the crashed sync are cleared", env.wipes)
+	}
+	wantUIDs := []uint32{2, 1}
+	if len(env.records) != len(wantUIDs) {
+		t.Fatalf("records = %+v, want just the %d fresh rows", env.records, len(wantUIDs))
+	}
+	for i, want := range wantUIDs {
+		if env.records[i].UID != want {
+			t.Errorf("record %d uid = %d, want %d", i, env.records[i].UID, want)
+		}
 	}
 }
 
@@ -213,6 +240,55 @@ func TestSyncRebuildsWithoutModSeqTracking(t *testing.T) {
 	}
 	if len(conn.changedSince) != 0 {
 		t.Errorf("CONDSTORE fetches = %v, want none", conn.changedSince)
+	}
+}
+
+// TestSyncRebuildsWhenSelectHasNoModSeq proves a NOMODSEQ server cannot take the
+// patch branch: the fresh SELECT reports HIGHESTMODSEQ 0 even though the cached
+// value is non-zero, so the ladder rebuilds rather than issuing CHANGEDSINCE
+// against a server that cannot answer it.
+func TestSyncRebuildsWhenSelectHasNoModSeq(t *testing.T) {
+	prev := syncedIndex()
+	conn := &fakeMailboxConn{
+		selectData: &goimap.SelectData{UIDValidity: 1000, UIDNext: 12, NumMessages: 6, HighestModSeq: 0},
+		uids:       []goimap.UID{11, 10, 9, 8, 7, 6},
+	}
+	env := new(fakeEnvelopeWriter)
+	idx := &fakeIndexWriter{stored: &prev}
+
+	result, err := imap.NewSyncer(env, idx).Sync(t.Context(), conn, 7, "INBOX", 50)
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if result.Branch != imap.BranchRebuild {
+		t.Fatalf("branch = %v, want rebuild (no modseq to patch against)", result.Branch)
+	}
+	if len(conn.changedSince) != 0 {
+		t.Errorf("CONDSTORE fetches = %v, want none", conn.changedSince)
+	}
+}
+
+// TestSyncRebuildsWhenUIDNextGoesBackwards proves a UIDNEXT that went backwards
+// is not append-only, so the ladder rebuilds rather than patching: the delta
+// cannot account for a mailbox whose UID space moved backwards.
+func TestSyncRebuildsWhenUIDNextGoesBackwards(t *testing.T) {
+	prev := syncedIndex()
+	conn := &fakeMailboxConn{
+		selectData: &goimap.SelectData{UIDValidity: 1000, UIDNext: 9, NumMessages: 5, HighestModSeq: 50},
+		uids:       []goimap.UID{8, 7, 6, 5, 4},
+	}
+	env := new(fakeEnvelopeWriter)
+	idx := &fakeIndexWriter{stored: &prev}
+
+	result, err := imap.NewSyncer(env, idx).Sync(t.Context(), conn, 7, "INBOX", 50)
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if result.Branch != imap.BranchRebuild {
+		t.Fatalf("branch = %v, want rebuild (UIDNEXT moved backwards)", result.Branch)
+	}
+	if len(conn.changedSince) != 0 {
+		t.Errorf("CONDSTORE fetches = %v, want none on a rebuild", conn.changedSince)
 	}
 }
 
