@@ -47,6 +47,10 @@ type Server struct {
 	// sender submits composed messages over SMTP. A nil sender answers the send
 	// route with "sending is unavailable".
 	sender Sender
+
+	// sent files the \Sent copy and clears the saved draft after a successful
+	// send. A nil filer still sends mail but files no copy.
+	sent SentFiler
 }
 
 // Option configures optional Server dependencies.

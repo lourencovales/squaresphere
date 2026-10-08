@@ -24,6 +24,13 @@ type Sender interface {
 	Send(ctx context.Context, username, password string, msg *smtp.Message) error
 }
 
+// SentFiler files a successfully sent message in the account's \Sent folder and
+// clears the saved draft. It is a seam: handler tests substitute a fake, and the
+// production PoolSentFiler files through the per-user connection registry.
+type SentFiler interface {
+	FileSent(ctx context.Context, username, password string, raw []byte) error
+}
+
 // Compile-time proof the SMTP transport satisfies the seam.
 var _ Sender = (*smtp.Client)(nil)
 
@@ -32,6 +39,13 @@ var _ Sender = (*smtp.Client)(nil)
 // status instead of failing.
 func WithSender(sender Sender) Option {
 	return func(s *Server) { s.sender = sender }
+}
+
+// WithSentFiler supplies the sent-copy filer the send handler drives after a
+// successful SMTP transaction. A server built without it still sends mail but
+// files no \Sent copy and clears no draft.
+func WithSentFiler(f SentFiler) Option {
+	return func(s *Server) { s.sent = f }
 }
 
 // handleComposeSend validates the submitted message, builds the SMTP envelope
@@ -89,7 +103,17 @@ func (s *Server) handleComposeSend(w http.ResponseWriter, r *http.Request) {
 		s.renderCompose(w, r, "compose-status", page)
 		return
 	}
+
+	// The message is sent. File the \Sent copy and clear the saved draft; a
+	// failure here is reported but never re-sends or discards the message.
 	page.Status = "Message sent."
+	if s.sent != nil {
+		if err := s.sent.FileSent(r.Context(), user.Username, user.Password, out.Data); err != nil {
+			s.logger.ErrorContext(r.Context(), "compose: file sent copy",
+				"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
+			page.Status = "Message sent, but it could not be filed in Sent."
+		}
+	}
 	s.renderCompose(w, r, "compose-status", page)
 }
 

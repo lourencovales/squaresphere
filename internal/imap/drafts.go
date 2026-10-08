@@ -29,7 +29,7 @@ const DraftMarkerHeader = "X-Webmail-Draft"
 // ambiguity but must be persisted between saves; the app stores no such state,
 // so it is deliberately deferred.
 func (c *Conn) ReplaceDraft(ctx context.Context, raw []byte, marker string) error {
-	folder, ok := c.draftsFolder()
+	folder, ok := c.specialUseFolder(SpecialUseDrafts)
 	if !ok {
 		return fmt.Errorf("imap: no \\Drafts folder discovered")
 	}
@@ -42,14 +42,31 @@ func (c *Conn) ReplaceDraft(ctx context.Context, raw []byte, marker string) erro
 	return c.appendDraft(folder, raw)
 }
 
-// draftsFolder lists the account's mailboxes and returns the name of the one
-// with the \Drafts special-use role.
-func (c *Conn) draftsFolder() (string, bool) {
+// DeleteDraft selects the account's \Drafts special-use folder and expunges
+// every message carrying DraftMarkerHeader == marker, without appending a
+// replacement. It is the send path's counterpart to ReplaceDraft: once the
+// message has been sent, the saved draft must go. An account with no \Drafts
+// folder has no draft to clear, so it is not an error.
+func (c *Conn) DeleteDraft(ctx context.Context, marker string) error {
+	folder, ok := c.specialUseFolder(SpecialUseDrafts)
+	if !ok {
+		return nil
+	}
+	if _, err := c.Select(ctx, folder); err != nil {
+		return fmt.Errorf("imap: select drafts %q: %w", folder, err)
+	}
+	return c.deleteMarkedDrafts(marker)
+}
+
+// specialUseFolder lists the account's mailboxes and returns the name of the
+// one with the given special-use role, resolved through LIST discovery (the
+// server's SPECIAL-USE attributes, else the name heuristics).
+func (c *Conn) specialUseFolder(use SpecialUse) (string, bool) {
 	folders, err := c.client.ListFolders()
 	if err != nil {
 		return "", false
 	}
-	return findSpecialUseFolder(folders, SpecialUseDrafts)
+	return findSpecialUseFolder(folders, use)
 }
 
 // findSpecialUseFolder returns the full name of the first folder with the given
@@ -105,8 +122,17 @@ func (c *Conn) deleteMarkedDrafts(marker string) error {
 
 // appendDraft APPENDs raw to folder with the \Draft flag.
 func (c *Conn) appendDraft(folder string, raw []byte) error {
-	if err := c.runCommand(func() error {
-		cmd := c.client.c.Append(folder, int64(len(raw)), &imap.AppendOptions{Flags: []imap.Flag{imap.FlagDraft}})
+	if err := c.appendTo(folder, raw, imap.FlagDraft); err != nil {
+		return fmt.Errorf("imap: append draft to %q: %w", folder, err)
+	}
+	return nil
+}
+
+// appendTo APPENDs raw to folder with flags. The exchange runs under the pool's
+// command timeout so a stalled server cannot hang the caller.
+func (c *Conn) appendTo(folder string, raw []byte, flags ...imap.Flag) error {
+	return c.runCommand(func() error {
+		cmd := c.client.c.Append(folder, int64(len(raw)), &imap.AppendOptions{Flags: flags})
 		if _, err := cmd.Write(raw); err != nil {
 			_ = cmd.Close()
 			return err
@@ -116,10 +142,7 @@ func (c *Conn) appendDraft(folder string, raw []byte) error {
 		}
 		_, err := cmd.Wait()
 		return err
-	}); err != nil {
-		return fmt.Errorf("imap: append draft to %q: %w", folder, err)
-	}
-	return nil
+	})
 }
 
 // runCommand runs fn, a blocking IMAP exchange, under the pool's command

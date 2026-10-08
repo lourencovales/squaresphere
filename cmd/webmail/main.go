@@ -126,6 +126,7 @@ func main() {
 		server.WithPartSource(server.NewPoolPartSource(registry)),
 		server.WithRealtime(realtimeWatchers),
 		server.WithSender(smtpTransport),
+		server.WithSentFiler(server.NewPoolSentFiler(registry)),
 	)
 	httpSrv := &http.Server{
 		Addr:              cfg.Server.ListenAddr,
