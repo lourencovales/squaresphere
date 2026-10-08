@@ -1,0 +1,295 @@
+package imap_test
+
+import (
+	"bufio"
+	"crypto/tls"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+)
+
+func TestListFoldersBuildsNestedTree(t *testing.T) {
+	srv := newListingServer(t, listingConfig{
+		delim: "/",
+		mailboxes: []fakeMailbox{
+			{name: "INBOX"},
+			{name: "Archive", attrs: []string{`\HasChildren`}},
+			{name: "Archive/2025", attrs: []string{`\HasChildren`}},
+			{name: "Archive/2025/Q1"},
+		},
+	})
+
+	roots := listFolders(t, srv)
+	assertFolderNames(t, "roots", roots, "INBOX", "Archive")
+
+	archive := findFolder(t, roots, "Archive")
+	if archive.Delimiter != '/' {
+		t.Errorf("Archive delimiter = %q, want '/'", archive.Delimiter)
+	}
+	if got := folderNames(archive.Children); !equalStrings(got, "Archive/2025") {
+		t.Fatalf("Archive children = %v, want [Archive/2025]", got)
+	}
+	year := archive.Children[0]
+	if got := folderNames(year.Children); !equalStrings(got, "Archive/2025/Q1") {
+		t.Errorf("Archive/2025 children = %v, want [Archive/2025/Q1]", got)
+	}
+	if len(year.Children[0].Children) != 0 {
+		t.Errorf("Archive/2025/Q1 children = %v, want none", folderNames(year.Children[0].Children))
+	}
+}
+
+func TestListFoldersHonoursNonSlashDelimiter(t *testing.T) {
+	srv := newListingServer(t, listingConfig{
+		delim: ".",
+		mailboxes: []fakeMailbox{
+			{name: "INBOX"},
+			{name: "INBOX.Work", attrs: []string{`\HasChildren`}},
+			{name: "INBOX.Work.Reports"},
+		},
+	})
+
+	roots := listFolders(t, srv)
+	assertFolderNames(t, "roots", roots, "INBOX")
+
+	inbox := roots[0]
+	if inbox.Delimiter != '.' {
+		t.Fatalf("INBOX delimiter = %q, want '.'", inbox.Delimiter)
+	}
+	if got := folderNames(inbox.Children); !equalStrings(got, "INBOX.Work") {
+		t.Fatalf("INBOX children = %v, want [INBOX.Work]", got)
+	}
+	work := inbox.Children[0]
+	if got := folderNames(work.Children); !equalStrings(got, "INBOX.Work.Reports") {
+		t.Errorf("INBOX.Work children = %v, want [INBOX.Work.Reports]", got)
+	}
+}
+
+func TestListFoldersReadsSpecialUseAttributes(t *testing.T) {
+	srv := newListingServer(t, listingConfig{
+		delim:               "/",
+		advertiseSpecialUse: true,
+		mailboxes: []fakeMailbox{
+			{name: "INBOX"},
+			{name: "Gesendet", attrs: []string{`\Sent`}},
+			{name: "Entwürfe", attrs: []string{`\Drafts`}},
+			{name: "Papierkorb", attrs: []string{`\Trash`}},
+			{name: "Spamverdacht", attrs: []string{`\Junk`}},
+		},
+	})
+
+	roots := listFolders(t, srv)
+	assertSpecialUse(t, roots, "Gesendet", imap.SpecialUseSent)
+	assertSpecialUse(t, roots, "Entwürfe", imap.SpecialUseDrafts)
+	assertSpecialUse(t, roots, "Papierkorb", imap.SpecialUseTrash)
+	assertSpecialUse(t, roots, "Spamverdacht", imap.SpecialUseJunk)
+	assertSpecialUse(t, roots, "INBOX", imap.SpecialUseNone)
+
+	if got := srv.listCommand(); !strings.Contains(got, "RETURN (SPECIAL-USE)") {
+		t.Errorf("LIST command = %q, want it to request RETURN (SPECIAL-USE) from a SPECIAL-USE server", got)
+	}
+}
+
+func TestListFoldersFallsBackToNamesWithoutSpecialUse(t *testing.T) {
+	srv := newListingServer(t, listingConfig{
+		delim: "/",
+		mailboxes: []fakeMailbox{
+			{name: "INBOX"},
+			{name: "Sent"},
+			{name: "Drafts"},
+			{name: "Trash"},
+			{name: "Junk"},
+		},
+	})
+
+	roots := listFolders(t, srv)
+	assertSpecialUse(t, roots, "Sent", imap.SpecialUseSent)
+	assertSpecialUse(t, roots, "Drafts", imap.SpecialUseDrafts)
+	assertSpecialUse(t, roots, "Trash", imap.SpecialUseTrash)
+	assertSpecialUse(t, roots, "Junk", imap.SpecialUseJunk)
+	assertSpecialUse(t, roots, "INBOX", imap.SpecialUseNone)
+
+	if got := srv.listCommand(); strings.Contains(got, "RETURN") {
+		t.Errorf("LIST command = %q, want no RETURN option against a server without SPECIAL-USE", got)
+	}
+}
+
+// listingConfig configures the fake LIST server.
+type listingConfig struct {
+	delim               string
+	advertiseSpecialUse bool
+	mailboxes           []fakeMailbox
+}
+
+// fakeMailbox is one mailbox the fake server reports, with optional attributes.
+type fakeMailbox struct {
+	name  string
+	attrs []string
+}
+
+// listingServer is a minimal implicit-TLS IMAP server that answers CAPABILITY,
+// LOGIN, LIST and LOGOUT for the folder-discovery tests. It records the raw LIST
+// command so a test can assert whether SPECIAL-USE was requested.
+type listingServer struct {
+	host string
+	port int
+
+	mu      sync.Mutex
+	listCmd string
+}
+
+func newListingServer(t *testing.T, cfg listingConfig) *listingServer {
+	t.Helper()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	tlsLn := tls.NewListener(ln, selfSignedTLSConfig(t))
+	s := &listingServer{}
+	go func() {
+		for {
+			conn, err := tlsLn.Accept()
+			if err != nil {
+				return // listener closed at cleanup
+			}
+			go s.serve(conn, cfg)
+		}
+	}()
+	t.Cleanup(func() { tlsLn.Close() })
+
+	host, portStr, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		t.Fatalf("split addr: %v", err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		t.Fatalf("parse port: %v", err)
+	}
+	s.host, s.port = host, port
+	return s
+}
+
+func (s *listingServer) config() imap.Config {
+	return imap.Config{
+		Host:      s.host,
+		Port:      s.port,
+		TLSConfig: &tls.Config{InsecureSkipVerify: true},
+	}
+}
+
+func (s *listingServer) listCommand() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.listCmd
+}
+
+func (s *listingServer) serve(conn net.Conn, cfg listingConfig) {
+	defer conn.Close()
+
+	if _, err := conn.Write([]byte("* OK [CAPABILITY IMAP4rev1] fake ready\r\n")); err != nil {
+		return
+	}
+	br := bufio.NewReader(conn)
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			return
+		}
+		tag, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
+		command, _, _ := strings.Cut(rest, " ")
+
+		switch strings.ToUpper(command) {
+		case "CAPABILITY":
+			if cfg.advertiseSpecialUse {
+				fmt.Fprintf(conn, "* CAPABILITY IMAP4rev1 LIST-EXTENDED SPECIAL-USE\r\n%s OK CAPABILITY completed\r\n", tag)
+			} else {
+				fmt.Fprintf(conn, "* CAPABILITY IMAP4rev1\r\n%s OK CAPABILITY completed\r\n", tag)
+			}
+		case "LOGIN":
+			fmt.Fprintf(conn, "%s OK LOGIN completed\r\n", tag)
+		case "LIST":
+			s.mu.Lock()
+			s.listCmd = strings.TrimSpace(line)
+			s.mu.Unlock()
+			for _, mbox := range cfg.mailboxes {
+				fmt.Fprintf(conn, "* LIST (%s) %q %q\r\n", strings.Join(mbox.attrs, " "), cfg.delim, mbox.name)
+			}
+			fmt.Fprintf(conn, "%s OK LIST completed\r\n", tag)
+		case "LOGOUT":
+			fmt.Fprintf(conn, "* BYE Logging out\r\n%s OK LOGOUT completed\r\n", tag)
+			return
+		default:
+			fmt.Fprintf(conn, "%s OK completed\r\n", tag)
+		}
+	}
+}
+
+// listFolders dials the fake server, logs in and runs ListFolders.
+func listFolders(t *testing.T, srv *listingServer) []*imap.Folder {
+	t.Helper()
+	c, err := imap.Dial(srv.config())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer c.Close()
+	if err := c.Login("alice", "s3cret"); err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	roots, err := c.ListFolders()
+	if err != nil {
+		t.Fatalf("ListFolders: %v", err)
+	}
+	return roots
+}
+
+// findFolder returns the top-level folder with the given name.
+func findFolder(t *testing.T, roots []*imap.Folder, name string) *imap.Folder {
+	t.Helper()
+	for _, f := range roots {
+		if f.Name == name {
+			return f
+		}
+	}
+	t.Fatalf("folder %q not found among roots %v", name, folderNames(roots))
+	return nil
+}
+
+func assertFolderNames(t *testing.T, what string, folders []*imap.Folder, want ...string) {
+	t.Helper()
+	if got := folderNames(folders); !equalStrings(got, want...) {
+		t.Errorf("%s = %v, want %v", what, got, want)
+	}
+}
+
+func assertSpecialUse(t *testing.T, roots []*imap.Folder, name string, want imap.SpecialUse) {
+	t.Helper()
+	f := findFolder(t, roots, name)
+	if f.SpecialUse != want {
+		t.Errorf("%s special use = %d, want %d", name, f.SpecialUse, want)
+	}
+}
+
+func folderNames(folders []*imap.Folder) []string {
+	names := make([]string, 0, len(folders))
+	for _, f := range folders {
+		names = append(names, f.Name)
+	}
+	return names
+}
+
+func equalStrings(got []string, want ...string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
+}

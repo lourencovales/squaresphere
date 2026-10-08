@@ -1,0 +1,158 @@
+package imap
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/emersion/go-imap/v2"
+)
+
+// SpecialUse is a mailbox's well-known role from RFC 6154. It is reported by the
+// server's SPECIAL-USE attributes, or inferred from the mailbox name when the
+// server does not advertise SPECIAL-USE.
+type SpecialUse uint8
+
+const (
+	// SpecialUseNone marks a folder with no recognized special-use role.
+	SpecialUseNone SpecialUse = iota
+	// SpecialUseSent is the folder holding sent messages.
+	SpecialUseSent
+	// SpecialUseDrafts is the folder holding drafts.
+	SpecialUseDrafts
+	// SpecialUseTrash is the folder holding deleted messages.
+	SpecialUseTrash
+	// SpecialUseJunk is the folder holding spam.
+	SpecialUseJunk
+)
+
+// Folder is one mailbox discovered by Client.ListFolders. The hierarchy is
+// derived from each folder's Name and Delimiter, so a server with a non-slash
+// delimiter nests identically.
+type Folder struct {
+	// Name is the mailbox's full name as the server reports it, e.g. "INBOX.Work".
+	Name string
+	// Delimiter is the hierarchy delimiter the server reports for this mailbox,
+	// or 0 when the server reports no hierarchy (NIL).
+	Delimiter rune
+	// SpecialUse is the folder's RFC 6154 role, or SpecialUseNone when the
+	// server reports none and the name matches no known role.
+	SpecialUse SpecialUse
+	// Children are the folders nested directly beneath this one, in the order
+	// the server reported them.
+	Children []*Folder
+}
+
+// ListFolders issues IMAP LIST and returns the account's top-level mailboxes,
+// each carrying its nested Children. Servers advertising SPECIAL-USE are asked
+// to return the special-use attributes; servers that do not are relied on for
+// name-based inference instead. The returned tree preserves the server's order.
+func (c *Client) ListFolders() ([]*Folder, error) {
+	opts := &imap.ListOptions{}
+	if caps, err := c.c.Capability().Wait(); err == nil && caps.Has(imap.CapSpecialUse) {
+		opts.ReturnSpecialUse = true
+	}
+	data, err := c.c.List("", "*", opts).Collect()
+	if err != nil {
+		return nil, fmt.Errorf("imap: list mailboxes: %w", err)
+	}
+	return buildFolderTree(data), nil
+}
+
+// buildFolderTree links the flat LIST response into a tree using each mailbox's
+// delimiter. A mailbox whose parent is absent from the response is a root, so an
+// incomplete listing is never dropped.
+func buildFolderTree(data []*imap.ListData) []*Folder {
+	byName := make(map[string]*Folder, len(data))
+	folders := make([]*Folder, 0, len(data))
+	for _, d := range data {
+		f := &Folder{
+			Name:       d.Mailbox,
+			Delimiter:  d.Delim,
+			SpecialUse: folderSpecialUse(d),
+		}
+		folders = append(folders, f)
+		byName[d.Mailbox] = f
+	}
+
+	var roots []*Folder
+	for _, f := range folders {
+		parent := parentFolderName(f.Name, f.Delimiter)
+		p, ok := byName[parent]
+		if parent == "" || !ok || p == f {
+			roots = append(roots, f)
+			continue
+		}
+		p.Children = append(p.Children, f)
+	}
+	return roots
+}
+
+// parentFolderName returns the full name of a mailbox's parent, or "" when the
+// mailbox is top-level or the server reports no hierarchy.
+func parentFolderName(name string, delim rune) string {
+	if delim == 0 {
+		return ""
+	}
+	idx := strings.LastIndexFunc(name, func(r rune) bool { return r == delim })
+	if idx <= 0 {
+		return ""
+	}
+	return name[:idx]
+}
+
+// folderSpecialUse prefers the server's SPECIAL-USE attribute and falls back to
+// the mailbox name when none is present.
+func folderSpecialUse(d *imap.ListData) SpecialUse {
+	if use, ok := specialUseFromAttrs(d.Attrs); ok {
+		return use
+	}
+	return specialUseFromName(d.Mailbox, d.Delim)
+}
+
+// specialUseFromAttrs maps the RFC 6154 attributes to their roles.
+func specialUseFromAttrs(attrs []imap.MailboxAttr) (SpecialUse, bool) {
+	for _, attr := range attrs {
+		switch attr {
+		case imap.MailboxAttrSent:
+			return SpecialUseSent, true
+		case imap.MailboxAttrDrafts:
+			return SpecialUseDrafts, true
+		case imap.MailboxAttrTrash:
+			return SpecialUseTrash, true
+		case imap.MailboxAttrJunk:
+			return SpecialUseJunk, true
+		}
+	}
+	return SpecialUseNone, false
+}
+
+// specialUseNames maps case-insensitive leaf names to a role. It is the
+// fallback for servers that do not advertise SPECIAL-USE.
+var specialUseNames = map[string]SpecialUse{
+	"sent":             SpecialUseSent,
+	"sent items":       SpecialUseSent,
+	"sent messages":    SpecialUseSent,
+	"sent mail":        SpecialUseSent,
+	"drafts":           SpecialUseDrafts,
+	"draft":            SpecialUseDrafts,
+	"trash":            SpecialUseTrash,
+	"deleted":          SpecialUseTrash,
+	"deleted items":    SpecialUseTrash,
+	"deleted messages": SpecialUseTrash,
+	"junk":             SpecialUseJunk,
+	"spam":             SpecialUseJunk,
+	"junk e-mail":      SpecialUseJunk,
+	"junk email":       SpecialUseJunk,
+	"bulk mail":        SpecialUseJunk,
+}
+
+// specialUseFromName infers a role from a mailbox's leaf name.
+func specialUseFromName(name string, delim rune) SpecialUse {
+	leaf := name
+	if delim != 0 {
+		if idx := strings.LastIndexFunc(name, func(r rune) bool { return r == delim }); idx >= 0 {
+			leaf = name[idx+1:]
+		}
+	}
+	return specialUseNames[strings.ToLower(strings.TrimSpace(leaf))]
+}
