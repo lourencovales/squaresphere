@@ -1,0 +1,4 @@
+# Pi harness state — installed skills and subagent run artifacts.
+# Not project source; the durable research notes are vendored in docs/research/.
+.pi/
+.pi-subagents/

@@ -1,0 +1,47 @@
+# Blueprint Review
+
+> **Superseded (historical).** Every BLOCKER/SHOULD-FIX/NIT below was applied in `docs/blueprint.json` (the plan of record) and confirmed in the grilling session: CSP scopes resolved (5.4/8.1), `HX-Request` fixed (1.4), 6.4 deps completed, 8.4 reframed as introduce-and-retrofit, seed users pinned (1.5), `internal/message` dropped (1.1), send test target added (6.4), and the MIME selection rule settled in ADR-0008. Kept for history only; do not action.
+
+Repo confirmed: only `docs/` + subagent artifacts exist — `go.mod`, `internal/`, and git are all absent. This is a pure plan review with no implementation to verify.
+
+## Review
+
+### BLOCKERS
+
+None found. The blueprint's locked decisions (go-imap/v2, Postgres-only envelope cache, AES-GCM server-side session vault, no plugins in v1 + hook-bus seams, the full library stack) are all honored, and every research-checked factual claim tracks the briefs (see "Correct" below). I found no claim the blueprint treats as fact that the briefs flag as uncertain (QRESYNC merge status, SORT client support) — both are explicitly framed as unresolved-with-fallback.
+
+### SHOULD-FIX
+
+1. **CSP inconsistency between Phase 5 and Phase 8** — task 5.4 specifies parent/iframe CSP `default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'`, while task 8.1 specifies global headers CSP `default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'`. Two differences: `default-src 'none'` vs `'self'`, and `style-src 'unsafe-inline'` vs `'self' 'unsafe-inline'`. If these are meant to be the same global policy they contradict each other; if they are two distinct scopes (message-render context vs whole-app), the blueprint never says so. A developer implementing 5.4 strictly (`default-src 'none'`) would break the app's own stylesheet/script loading. Relates to BLUEPRINT phase 5/8 and research brief 1 (Cross-cutting defense-in-depth finding; SnappyMail `img-src 'self' data:` reference). **Resolve scope or converge the policy.**
+
+2. **Wrong htmx request header name in task 1.4** — acceptance criterion reads "htmx partial rendering works (X-HX-Request returns fragment only, else full page)". htmx sends the header `HX-Request: true` (no `X-` prefix); tasks 2.4, 3.5, 7.1, 8.4 all reference `HX-Trigger`/`HX-Request` correctly. Only 1.4 has the typo. Implemented literally, the fragment-detection branch would never fire. Relates to research brief 4 finding 5.7 (htmx `HX-Request` dual-response). **Fix `X-HX-Request` → `HX-Request` in task 1.4.**
+
+3. **Missing dependency: 6.4 does not list 2.3 (session password vault)** — task 6.4 deps are `[6.3, 2.2]`, but SMTP send uses `AUTH PLAIN/LOGIN with the session password` (Phase 6 description); the decrypted password is produced by the vault in 2.3 and loaded by the auth-guard middleware (1.4). Phase ordering guarantees 2.3 is complete before Phase 6 starts, so it is not runtime-breaking, but the task-level dependency graph is incomplete (the orchestrator may not surface that 6.4 reads from the vault). Also 6.4's APPEND to `\Sent` needs special-use folder resolution from 3.1, which is only transitively present via 6.3→6.2→6.1→4.4→…→3.1. **Add 2.3 (and arguably 3.1) to 6.4's explicit deps for clarity.**
+
+4. **Plugin-bus sequencing contradicts its own creation timeline (task 8.4)** — 8.4's description states the typed hook bus is "already used by sanitize/compose", and the Phase 8 summary repeats "typed hook bus used internally: message.render, message.send, folder.list". But `internal/plugins/hookbus.go` is only a file target of 8.4, and phases 5 (sanitize) / 6 (compose) have no hook-bus file targets. The internal/plugins directory *is* reserved since 1.1, so creation earlier is feasible, but the current plan creates the bus at the very end and then claims it's "already used". Acceptance criterion "hook bus is used by >=3 real seams" implies editing sanitize.render / compose.writer, but those files aren't in 8.4 file_targets. Relates to research brief 4 findings 5.1/5.6/5.8 (bus built first, loader swapped later). **Either move hookbus.go creation into an earlier phase (e.g. 1.4 or a dedicated 2.x) and wire seams during 5/6, or reframe 8.4 as "introduce bus + retrofit seams" and list the sanitize/compose edits as file targets.**
+
+5. **Dev-stack seed username not pinned to the Phase 1 verification command** — Phase 1 gate 2 runs `doveadm auth test user1@example.test secret`, but task 1.5's description only says "auth for 2 test users" without naming them. If the seed script (scripts/seed-mail.sh / import-corpus.sh) creates different usernames (e.g. `user1` without domain, or `testuser`), the gate fails on a naming mismatch unrelated to functionality. **Pin the exact seeded identity(ies) in 1.5's acceptance criteria and reuse them in the gate command.**
+
+### NITS
+
+1. **`internal/message` package is reserved but unused** — task 1.1 lists `internal/{config,server,session,auth,imap,cache,mailparse,sanitize,message,compose,smtp,web,plugins}`. No task has `internal/message/*` as a file target; the message model lives in `internal/mailparse/model.go` (4.1) and the view handler in `internal/web/handlers/message.go` (4.4). Either drop `message` from the layout or assign it the message model to avoid a dead/ambiguous package.
+
+2. **`TestSendRoundTrip` not in 6.4 file_targets** — the Phase 6 verification gate runs `go test ./tests/integration/ -run TestSendRoundTrip`, and 6.4's acceptance criteria imply an integration send test, but `tests/integration/*` is not listed in 6.4's file_targets (the dir is created in 1.1 and populated by 8.2). Minor — make the test file an explicit 6.4 target so the gate's test actually lands in Phase 6.
+
+3. **multipart/alternative selection phrasing (4.1)** — task 4.1 says "pick best text part per RFC 2046 (last-renderable; prefer text/plain per user preference)". "Last-renderable" (RFC 2046: display the last part you can render) and "prefer text/plain" (enmime: take first plain found) are subtly different selection rules; research brief 2 finding 4.2 explicitly warns "take plain whenever it exists, never trust text/plain is first." The blueprint conflates both. Practical impact is small (user-pref-gated), but the wording should pick one rule and cite it.
+
+4. **Cross-cutting concerns not in scope but unmentioned** — app-UI i18n (only plugin i18n is discussed, brief 4 finding 5.6), Prometheus/structured metrics (only `slog` + request-id in 1.4; nothing in Phase 8), and session-encryption-key rotation (1.2 / 8.1 cover secrets-from-env + nonce handling, but not key rotation). None block v1; flag them as explicit v1-deferred in docs so they aren't silently forgotten.
+
+5. **8.1 Security hardening is broad** — it bundles login rate-limit *re-implementation* (2.3 already adds failed-login limiting; 8.1 lists "Rate limit login" again), session hardening, all headers, CSRF double-submit, SSRF doc, AES-GCM nonce, log redaction, and a suite of attack tests. Consider splitting (rate-limit already partly in 2.3, headers baseline already in 1.4) to keep the single task tractable and avoid duplicate work.
+
+6. **Positive (no action needed)** — research uncertainties are handled honestly: Phase 2's note and task 3.4's "monitor go-imap PR #757; else UID SEARCH 1:last and diff" correctly treat QRESYNC client support as unmerged-with-fallback (brief 0 finding 1 / Gaps); brief 5 referenced the older closed PR #423 while brief 0 cites the live #757, and the blueprint correctly follows brief 0. SORT client support (brief 0 Gaps: "end-to-end example not verified") is used with a `UID SEARCH ALL + client sort` fallback in 3.3.
+
+### Dependency / ordering check (internal consistency)
+Traced the full task graph (1.1→1.2/1.3/1.5, 1.4←{1.2,1.3}, 2.1←{1.4,1.5}, 2.2←2.1, 2.3←{1.4,2.1}, 2.4←2.2, 3.x linear, 4.x←3.4, 5.x linear, 6.1←4.4 … 6.4←{6.3,2.2}, 7.x, 8.x). No cycles. All intra-phase deps are within their own phase or earlier phases, so phase-sequential execution is sound. The update bus (internal/updates) created in 2.4 is only consumed in 7.1 — so it is *not* needed earlier; the "is the bus needed earlier?" concern resolves to no. The one brittleness is item SHOULD-FIX #3 (6.4 silently relies on 2.3's vault via phase ordering rather than via the explicit dep list).
+
+### Verdict
+The blueprint is **ready to start Phase 1**. Phase 1 tasks (1.1–1.5) have no blockers, the library/version claims are factually correct against the research briefs, and the cache/sanitization/MIME/IMAP architectures all track their briefs. Fix in this order, none of which blocks beginning 1.1:
+1. Task 1.4 header-name typo (`X-HX-Request` → `HX-Request`) — touches Phase 1 directly, fix before implementing 1.4.
+2. Pin seeded dev usernames in 1.5 to match the Phase 1 gate command — fix with 1.5.
+3. Resolve the 5.4-vs-8.1 CSP scope (define it as app-global vs message-iframe-context) — addressable any time before Phase 5.
+4. Add 2.3 to 6.4's explicit deps; reframe 8.4's hook-bus creation vs its "already used by sanitize/compose" claim and add the sanitize/compose edit targets — addressable before Phases 6/8.
