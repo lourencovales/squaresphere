@@ -10,3 +10,5 @@
 - [ ] headers verified strict (two-scope CSP, HSTS, X-Frame-Options, Referrer-Policy, Permissions-Policy); body/size limits everywhere; CSRF double-submit
 - [ ] part-number and filename inputs validated against traversal; secrets from env, AES-GCM nonce handling audited, logs redacted (test)
 - [ ] attack tests: XSS probes, auth bypass, path traversal, decompression/size bombs
+
+- [ ] **Proxied client IP (from ticket 09 review):** `internal/server/login.go` `clientIP` uses `r.RemoteAddr` only, so behind a reverse proxy every client shares the proxy address and per-IP rate-limit windows accumulate globally. Honor a trusted `X-Forwarded-For` / PROXY-protocol configuration when enforcing login rate limits.

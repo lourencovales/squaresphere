@@ -4,8 +4,8 @@
 
 **Blocked by:** 03 Dev environment: provided mail server and local Postgres
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] wrapper dials 993 TLS, sends LOGIN, and closes; surfaces friendly errors for bad host or credentials
-- [ ] WordDecoder wired to go-message/charset; UnilateralDataHandler hook point defined
-- [ ] integration test authenticates against the provided mail server for the three test accounts
+- [x] wrapper dials 993 TLS, sends LOGIN, and closes; surfaces friendly errors for bad host or credentials
+- [x] WordDecoder wired to go-message/charset; UnilateralDataHandler hook point defined
+- [x] integration test authenticates against the provided mail server for the three test accounts

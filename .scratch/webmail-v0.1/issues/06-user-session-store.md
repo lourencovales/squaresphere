@@ -4,8 +4,8 @@
 
 **Blocked by:** 05 Postgres schema, migrations, and migration runner
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] store scaffolding with connection-pool config and context-aware queries
-- [ ] session repository: create, load by id, touch last_seen, delete, purge expired, cap sessions per user
-- [ ] unit tests against dev Postgres pass
+- [x] store scaffolding with connection-pool config and context-aware queries
+- [x] session repository: create, load by id, touch last_seen, delete, purge expired, cap sessions per user
+- [x] unit tests against dev Postgres pass
