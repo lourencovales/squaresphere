@@ -10,9 +10,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	toml "github.com/pelletier/go-toml/v2"
@@ -62,6 +64,37 @@ type Server struct {
 	ListenAddr string `toml:"listen_addr"`
 	BaseURL    string `toml:"base_url"`
 	TLS        TLS    `toml:"tls"`
+	// TrustedProxies are the reverse-proxy networks (CIDR, or a bare IP meaning
+	// a single host) whose X-Forwarded-For is trusted when deriving the client
+	// IP for rate limiting. Empty means the transport peer is always used.
+	TrustedProxies []string `toml:"trusted_proxies"`
+}
+
+// TrustedProxyPrefixes parses TrustedProxies into networks. An unparseable
+// entry is skipped; Load validates every entry up front, so a value that
+// reaches a running server parses cleanly. A bare IP becomes a /32 or /128.
+func (s Server) TrustedProxyPrefixes() []netip.Prefix {
+	prefixes := make([]netip.Prefix, 0, len(s.TrustedProxies))
+	for _, raw := range s.TrustedProxies {
+		if p, err := parseTrustedProxy(raw); err == nil {
+			prefixes = append(prefixes, p)
+		}
+	}
+	return prefixes
+}
+
+// parseTrustedProxy parses one trusted-proxy entry as a CIDR network, or a
+// single address in CIDR form (host bits are masked).
+func parseTrustedProxy(raw string) (netip.Prefix, error) {
+	raw = strings.TrimSpace(raw)
+	if p, err := netip.ParsePrefix(raw); err == nil {
+		return p.Masked(), nil
+	}
+	addr, err := netip.ParseAddr(raw)
+	if err != nil {
+		return netip.Prefix{}, fmt.Errorf("trusted proxy %q is not an IP or CIDR: %w", raw, err)
+	}
+	return netip.PrefixFrom(addr, addr.BitLen()), nil
 }
 
 // TLS configures the HTTP listener's TLS termination. It is disabled by default
@@ -100,6 +133,8 @@ type Postgres struct {
 type Session struct {
 	CookieName    string   `toml:"cookie_name"`
 	TTL           Duration `toml:"ttl"`
+	IdleTTL       Duration `toml:"idle_ttl"`
+	MaxPerUser    int      `toml:"max_per_user"`
 	KeyID         string   `toml:"key_id"`
 	EncryptionKey string   `toml:"encryption_key"` // base64-encoded 32 bytes
 }
@@ -149,6 +184,8 @@ func Defaults() Config {
 		Session: Session{
 			CookieName: "webmail_session",
 			TTL:        Duration(24 * time.Hour),
+			IdleTTL:    Duration(12 * time.Hour),
+			MaxPerUser: 5,
 			KeyID:      "dev",
 		},
 		Limits: Limits{
@@ -256,6 +293,23 @@ func envString(name string, target *string) {
 	}
 }
 
+// envCSV sets a comma-separated list environment override when present. Each
+// element is trimmed and empty elements are dropped, so an unset variable and
+// an empty value both leave the list empty.
+func envCSV(name string, target *[]string) {
+	raw, ok := os.LookupEnv(name)
+	if !ok {
+		return
+	}
+	var values []string
+	for part := range strings.SplitSeq(raw, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			values = append(values, part)
+		}
+	}
+	*target = values
+}
+
 // envDuration parses a duration environment override.
 func envDuration(name string, target *Duration) error {
 	raw, ok := os.LookupEnv(name)
@@ -274,6 +328,7 @@ func envDuration(name string, target *Duration) error {
 func applyEnv(cfg *Config) error {
 	envString("WEBMAIL_SERVER_LISTEN_ADDR", &cfg.Server.ListenAddr)
 	envString("WEBMAIL_SERVER_BASE_URL", &cfg.Server.BaseURL)
+	envCSV("WEBMAIL_SERVER_TRUSTED_PROXIES", &cfg.Server.TrustedProxies)
 	if err := envBool("WEBMAIL_SERVER_TLS_ENABLED", &cfg.Server.TLS.Enabled); err != nil {
 		return err
 	}
@@ -313,6 +368,12 @@ func applyEnv(cfg *Config) error {
 
 	envString("WEBMAIL_SESSION_COOKIE_NAME", &cfg.Session.CookieName)
 	if err := envDuration("WEBMAIL_SESSION_TTL", &cfg.Session.TTL); err != nil {
+		return err
+	}
+	if err := envDuration("WEBMAIL_SESSION_IDLE_TTL", &cfg.Session.IdleTTL); err != nil {
+		return err
+	}
+	if err := envInt("WEBMAIL_SESSION_MAX_PER_USER", &cfg.Session.MaxPerUser); err != nil {
 		return err
 	}
 	envString("WEBMAIL_SESSION_KEY_ID", &cfg.Session.KeyID)
@@ -396,6 +457,17 @@ func (c *Config) validate() error {
 	}
 	if c.Session.TTL.Std() <= 0 {
 		errs = append(errs, errors.New("session.ttl must be positive"))
+	}
+	if c.Session.IdleTTL.Std() <= 0 {
+		errs = append(errs, errors.New("session.idle_ttl must be positive"))
+	}
+	if c.Session.MaxPerUser < 1 {
+		errs = append(errs, fmt.Errorf("session.max_per_user %d must be at least 1", c.Session.MaxPerUser))
+	}
+	for _, raw := range c.Server.TrustedProxies {
+		if _, err := parseTrustedProxy(raw); err != nil {
+			errs = append(errs, fmt.Errorf("server.trusted_proxies: %w", err))
+		}
 	}
 	if c.Session.KeyID == "" {
 		errs = append(errs, errors.New("session.key_id must not be empty"))

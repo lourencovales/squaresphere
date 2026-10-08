@@ -1,8 +1,10 @@
 package config_test
 
 import (
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -364,5 +366,46 @@ func TestLoadIgnoresAmbientEnv(t *testing.T) {
 	}
 	if cfg.IMAP.Port != 993 {
 		t.Errorf("imap.port = %d, want the default 993", cfg.IMAP.Port)
+	}
+}
+
+// TestLoadSessionHardeningAndTrustedProxies proves the hardening knobs load and
+// that trusted proxies parse into networks (a bare IP becoming a host route).
+func TestLoadSessionHardeningAndTrustedProxies(t *testing.T) {
+	clearWebmailEnv(t)
+	setRequiredKey(t)
+	t.Setenv("WEBMAIL_SESSION_IDLE_TTL", "45m")
+	t.Setenv("WEBMAIL_SESSION_MAX_PER_USER", "2")
+	t.Setenv("WEBMAIL_SERVER_TRUSTED_PROXIES", "10.0.0.0/8, 192.0.2.9")
+
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := cfg.Session.IdleTTL.Std(); got != 45*time.Minute {
+		t.Errorf("session.idle_ttl = %v, want 45m", got)
+	}
+	if got := cfg.Session.MaxPerUser; got != 2 {
+		t.Errorf("session.max_per_user = %d, want 2", got)
+	}
+	want := []netip.Prefix{
+		netip.MustParsePrefix("10.0.0.0/8"),
+		netip.MustParsePrefix("192.0.2.9/32"),
+	}
+	if got := cfg.Server.TrustedProxyPrefixes(); !slices.Equal(got, want) {
+		t.Errorf("trusted proxies = %v, want %v", got, want)
+	}
+}
+
+// TestLoadRejectsBadTrustedProxy proves a malformed trusted-proxy entry fails
+// startup rather than silently disabling proxy awareness.
+func TestLoadRejectsBadTrustedProxy(t *testing.T) {
+	clearWebmailEnv(t)
+	setRequiredKey(t)
+	t.Setenv("WEBMAIL_SERVER_TRUSTED_PROXIES", "not-an-ip")
+
+	_, err := config.Load("")
+	if err == nil || !strings.Contains(err.Error(), "trusted") {
+		t.Fatalf("Load error = %v, want a trusted-proxy validation error", err)
 	}
 }

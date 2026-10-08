@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
@@ -60,11 +61,67 @@ type AuthConfig struct {
 	CookieName string
 	TTL        time.Duration
 	RateWindow time.Duration
+
+	// LockoutThreshold is the number of failed logins from one client in a
+	// rate-limit window that locks that client out for the rest of the window.
+	// Zero uses defaultLockoutThreshold.
+	LockoutThreshold int
+	// IdleTTL expires a session that has gone unused for this long, in addition
+	// to the absolute TTL. Zero uses defaultIdleTTL.
+	IdleTTL time.Duration
+	// MaxSessionsPerUser caps concurrent sessions per account, evicting the
+	// least recently seen. Zero uses defaultMaxSessionsPerUser.
+	MaxSessionsPerUser int
+	// TrustedProxies are the reverse-proxy networks whose X-Forwarded-For is
+	// trusted when deriving the client IP for rate limiting. Empty means the
+	// transport peer address is always used.
+	TrustedProxies []netip.Prefix
 }
 
 // defaultRateWindow is the fixed login rate-limit window used when
 // AuthConfig.RateWindow is zero.
 const defaultRateWindow = 15 * time.Minute
+
+// defaultLockoutThreshold is the failed-login count within one rate window that
+// triggers a temporary lockout. Because the window is fixed, the lockout is
+// bounded: the counter resets when the window rolls over.
+const defaultLockoutThreshold = 5
+
+// defaultIdleTTL is the inactivity span after which a session expires even
+// before its absolute TTL.
+const defaultIdleTTL = 12 * time.Hour
+
+// defaultMaxSessionsPerUser is the concurrent-session cap applied after a login
+// when AuthConfig.MaxSessionsPerUser is zero.
+const defaultMaxSessionsPerUser = 5
+
+// FailureReader reports how many failures have been recorded for key in the
+// window beginning at windowStart. It is an optional extension of
+// FailureCounter: a counter that does not implement it enforces no lockout.
+type FailureReader interface {
+	FailureCount(ctx context.Context, key string, windowStart time.Time) (int, error)
+}
+
+// FailureResetter clears every failure window recorded for key. It is an
+// optional extension of FailureCounter: a successful login clears the client's
+// earlier failures so they cannot accumulate toward a lockout.
+type FailureResetter interface {
+	ClearFailures(ctx context.Context, key string) error
+}
+
+// SessionToucher records session activity so idle expiry can be enforced. It is
+// an optional extension of SessionStore: a store that does not implement it
+// leaves idle expiry unable to observe activity.
+type SessionToucher interface {
+	Touch(ctx context.Context, id string) error
+}
+
+// SessionCapper enforces a per-user concurrent-session cap. It is an optional
+// extension of SessionStore: a store that does not implement it runs without a
+// concurrent-session cap.
+type SessionCapper interface {
+	CapSessionsPerUser(ctx context.Context, userID int64, max int) (int64, error)
+}
 
 // AuthUser is the authenticated identity the guard loaded from the session:
 // the user, the decrypted IMAP/SMTP password, and the session's CSRF token.
@@ -131,7 +188,14 @@ func (s *Server) loadUser(r *http.Request) (*AuthUser, bool) {
 	if err != nil {
 		return nil, false
 	}
-	if !sess.ExpiresAt.After(time.Now()) {
+	now := time.Now()
+	if !sess.ExpiresAt.After(now) {
+		_ = c.Sessions.Delete(ctx, cookie.Value)
+		return nil, false
+	}
+	// Idle expiry is enforced on top of the absolute TTL: a session left unused
+	// for idleTTL dies even before it would otherwise expire.
+	if idle := s.idleTTL(); idle > 0 && now.Sub(sess.LastSeen) > idle {
 		_ = c.Sessions.Delete(ctx, cookie.Value)
 		return nil, false
 	}
@@ -153,6 +217,19 @@ func (s *Server) loadUser(r *http.Request) (*AuthUser, bool) {
 		SessionID: sess.ID,
 		CSRFToken: sess.CSRFToken,
 	}
+	s.touchSession(ctx, sess.ID)
 	s.applyUserSettings(ctx, authUser)
 	return authUser, true
+}
+
+// touchSession advances the session's last-seen time so idle expiry measures
+// inactivity rather than absolute age. A store without Touch is a no-op.
+func (s *Server) touchSession(ctx context.Context, id string) {
+	toucher, ok := s.auth.Sessions.(SessionToucher)
+	if !ok {
+		return
+	}
+	if err := toucher.Touch(ctx, id); err != nil {
+		s.logger.ErrorContext(ctx, "auth: touch session", "error", err)
+	}
 }

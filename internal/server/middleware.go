@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime/debug"
+	"strconv"
 	"time"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
@@ -146,14 +147,42 @@ func Logging(logger *slog.Logger) Middleware {
 // scopes stay distinct.
 const csp = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'"
 
+// hstsMaxAge is the Strict-Transport-Security max-age, one year. The header is
+// sent on every response; browsers apply it only over TLS, and a
+// TLS-terminating reverse proxy still delivers it over TLS to the browser.
+const hstsMaxAge = 31536000
+
+// permissionsPolicy disables browser features the app never uses, so a
+// compromised frame cannot reach them.
+const permissionsPolicy = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+
 // SecurityHeaders sets the baseline security response headers on every
-// response.
+// response. X-Frame-Options is DENY: no app page may be framed, and the
+// sandboxed message frame is an srcdoc document that is not affected by the
+// parent response's frame policy.
 func SecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", csp)
 		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Permissions-Policy", permissionsPolicy)
+		h.Set("Strict-Transport-Security", "max-age="+strconv.Itoa(hstsMaxAge)+"; includeSubDomains")
 		next.ServeHTTP(w, r)
 	})
+}
+
+// BodyLimit caps every request body at limit bytes. Handlers that read past the
+// cap observe an *http.MaxBytesError from their read, so a hostile client
+// cannot stream an unbounded body at any route.
+func BodyLimit(limit int64) Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Body != nil {
+				r.Body = http.MaxBytesReader(w, r.Body, limit)
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }

@@ -73,3 +73,40 @@ func TestIncrementFailureConcurrentCallsSum(t *testing.T) {
 		t.Errorf("count = %d, want %d", count, calls)
 	}
 }
+
+// TestFailureCountAndClear pins the read/reset halves the login lockout builds
+// on: a window's count is reported, an unknown window reads zero, and clearing
+// removes every window for the key.
+func TestFailureCountAndClear(t *testing.T) {
+	st := testStore(t)
+	ctx := t.Context()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	const key = "login:ip:203.0.113.7"
+
+	if got, err := st.FailureCount(ctx, key, testWindowStart); err != nil || got != 0 {
+		t.Fatalf("FailureCount on empty window = (%d, %v), want (0, nil)", got, err)
+	}
+	for range 3 {
+		if _, err := st.IncrementFailure(ctx, key, testWindowStart); err != nil {
+			t.Fatalf("IncrementFailure: %v", err)
+		}
+	}
+	if _, err := st.IncrementFailure(ctx, key, testWindowStart.Add(time.Hour)); err != nil {
+		t.Fatalf("IncrementFailure next window: %v", err)
+	}
+
+	if got, err := st.FailureCount(ctx, key, testWindowStart); err != nil || got != 3 {
+		t.Errorf("FailureCount = (%d, %v), want (3, nil)", got, err)
+	}
+
+	if err := st.ClearFailures(ctx, key); err != nil {
+		t.Fatalf("ClearFailures: %v", err)
+	}
+	for _, start := range []time.Time{testWindowStart, testWindowStart.Add(time.Hour)} {
+		if got, err := st.FailureCount(ctx, key, start); err != nil || got != 0 {
+			t.Errorf("FailureCount after clear = (%d, %v), want (0, nil)", got, err)
+		}
+	}
+}
