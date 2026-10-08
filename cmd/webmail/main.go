@@ -17,6 +17,7 @@ import (
 
 	"git.assilvestrar.club/lourenco/webmail"
 	"git.assilvestrar.club/lourenco/webmail/internal/auth"
+	"git.assilvestrar.club/lourenco/webmail/internal/cache"
 	"git.assilvestrar.club/lourenco/webmail/internal/config"
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 	"git.assilvestrar.club/lourenco/webmail/internal/server"
@@ -77,6 +78,11 @@ func main() {
 	srv := server.New(slog.Default(), renderer, webmail.Static(),
 		server.WithFolders(server.NewPoolFolderSource(registry)),
 		server.WithDraftSaver(server.NewPoolDraftSaver(registry)),
+		server.WithMessages(server.NewCachedMessageStore(
+			registry,
+			cache.NewIndexRepository(st.Pool()),
+			cache.NewEnvelopeRepository(st.Pool()),
+		)),
 		server.WithComposeLimits(cfg.Limits.MaxMessageSize, cfg.Limits.MaxAttachments),
 		server.WithAuth(server.AuthConfig{
 			Sessions:   session.New(st.Pool()),

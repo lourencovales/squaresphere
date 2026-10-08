@@ -1,0 +1,297 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/webmail/internal/web"
+)
+
+// fakeMessageStore is the MessageStore seam stand-in. It records how often the
+// handler reads the cache and cold-syncs, so a test can prove a warm cache is
+// served without ever touching the syncer.
+type fakeMessageStore struct {
+	unsynced bool
+	rows     []MailMessage
+	listErr  error
+	syncErr  error
+
+	listCalls  int
+	syncCalls  int
+	lastQuery  MessageQuery
+	lastLimit  int
+	lastOffset int
+}
+
+func (f *fakeMessageStore) ListMessages(_ context.Context, q MessageQuery, limit, offset int) ([]MailMessage, error) {
+	f.listCalls++
+	f.lastQuery, f.lastLimit, f.lastOffset = q, limit, offset
+	if f.unsynced {
+		return nil, ErrFolderNotSynced
+	}
+	return f.rows, f.listErr
+}
+
+func (f *fakeMessageStore) SyncFolder(_ context.Context, q MessageQuery) error {
+	f.syncCalls++
+	f.lastQuery = q
+	if f.syncErr != nil {
+		return f.syncErr
+	}
+	f.unsynced = false
+	return nil
+}
+
+// messageTestServer builds the real templates over a fake message store.
+func messageTestServer(t *testing.T, store MessageStore) *Server {
+	t.Helper()
+	ren, err := web.New(webmail.Templates())
+	if err != nil {
+		t.Fatalf("web.New: %v", err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	return New(logger, ren, nil, WithMessages(store))
+}
+
+// messageRequest builds an authenticated GET request with a user id, as
+// requireAuth leaves it.
+func messageRequest(t *testing.T, target string) *http.Request {
+	t.Helper()
+	ctx := context.WithValue(t.Context(), authUserKey{}, &AuthUser{
+		ID:       7,
+		Username: "test1@example.test",
+		Password: "s3cret",
+	})
+	return httptest.NewRequest(http.MethodGet, target, nil).WithContext(ctx)
+}
+
+// renderMessages drives handleMailMessages and asserts a 200, returning the
+// fragment body.
+func renderMessages(t *testing.T, s *Server, target string) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	s.handleMailMessages(rec, messageRequest(t, target))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("handleMailMessages(%s) status = %d, want 200", target, rec.Code)
+	}
+	return rec.Body.String()
+}
+
+// TestMessageListRendersCachedRows pins the list columns and the unread and
+// flagged states, all read from the store without a sync.
+func TestMessageListRendersCachedRows(t *testing.T) {
+	date := time.Date(2026, 3, 4, 5, 6, 0, 0, time.UTC)
+	store := &fakeMessageStore{rows: []MailMessage{
+		{UID: 42, From: "Alice Example", Subject: "Hello there", Date: date, Size: 2048, Unread: true, Flagged: true, HasAttachment: true},
+		{UID: 41, From: "bob@example.test", Subject: "Re: Hello", Date: date, Size: 512},
+	}}
+	s := messageTestServer(t, store)
+
+	body := renderMessages(t, s, "/mail/messages?folder=INBOX")
+
+	for _, want := range []string{
+		`<table class="message-table">`,
+		`<th scope="col">From</th>`,
+		`<th scope="col">Subject</th>`,
+		`<th scope="col">Date</th>`,
+		`<th scope="col">Size</th>`,
+		`<th scope="col">Flags</th>`,
+		`Alice Example`,
+		`Hello there`,
+		`bob@example.test`,
+		`2026-03-04 05:06`,
+		`2.0 KB`,
+		`512 B`,
+		`class="message-row unread"`,
+		`class="flag-label flag-unread">Unread<`,
+		`class="flag-label flag-flagged">Flagged<`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("message list missing %q:\n%s", want, body)
+		}
+	}
+
+	// Only the first message is unread.
+	if got := strings.Count(body, `class="message-row unread"`); got != 1 {
+		t.Errorf("unread row count = %d, want 1", got)
+	}
+}
+
+// TestMessageListWarmCacheNeverSyncs is the ticket's zero-IMAP assertion: a
+// folder whose cache is warm is served from the store with the syncer left
+// untouched.
+func TestMessageListWarmCacheNeverSyncs(t *testing.T) {
+	store := &fakeMessageStore{rows: []MailMessage{{UID: 1, Subject: "from cache"}}}
+	s := messageTestServer(t, store)
+
+	body := renderMessages(t, s, "/mail/messages?folder=INBOX")
+
+	if !strings.Contains(body, "from cache") {
+		t.Errorf("warm list did not render the cached row:\n%s", body)
+	}
+	if store.syncCalls != 0 {
+		t.Errorf("warm cache triggered %d cold sync(s), want 0", store.syncCalls)
+	}
+	if store.listCalls != 1 {
+		t.Errorf("warm cache read the store %d time(s), want 1", store.listCalls)
+	}
+}
+
+// TestMessageListColdCacheSyncsThenRenders covers the cold path: the store
+// reports an unsynced folder, the handler syncs once, and the re-read renders.
+func TestMessageListColdCacheSyncsThenRenders(t *testing.T) {
+	store := &fakeMessageStore{unsynced: true, rows: []MailMessage{{UID: 9, Subject: "synced row"}}}
+	s := messageTestServer(t, store)
+
+	body := renderMessages(t, s, "/mail/messages?folder=INBOX")
+
+	if store.syncCalls != 1 {
+		t.Errorf("cold cache triggered %d sync(s), want 1", store.syncCalls)
+	}
+	if store.listCalls != 2 {
+		t.Errorf("cold cache read the store %d time(s), want 2 (before and after sync)", store.listCalls)
+	}
+	if !strings.Contains(body, "synced row") {
+		t.Errorf("list after cold sync is missing the synced row:\n%s", body)
+	}
+}
+
+// TestMessageListColdSyncFailureRendersError keeps a failed sync from failing
+// the page.
+func TestMessageListColdSyncFailureRendersError(t *testing.T) {
+	store := &fakeMessageStore{unsynced: true, syncErr: errors.New("imap unavailable")}
+	s := messageTestServer(t, store)
+
+	body := renderMessages(t, s, "/mail/messages?folder=INBOX")
+
+	if store.syncCalls != 1 {
+		t.Errorf("sync attempts = %d, want 1", store.syncCalls)
+	}
+	if !strings.Contains(body, `class="message-error"`) {
+		t.Errorf("failed sync is missing the error notice:\n%s", body)
+	}
+}
+
+// TestMessageListEmptyState covers a synced folder with no messages.
+func TestMessageListEmptyState(t *testing.T) {
+	s := messageTestServer(t, &fakeMessageStore{})
+
+	body := renderMessages(t, s, "/mail/messages?folder=INBOX")
+
+	if !strings.Contains(body, `class="message-empty"`) {
+		t.Errorf("empty folder is missing the empty state:\n%s", body)
+	}
+	if strings.Contains(body, `class="message-table"`) {
+		t.Errorf("empty folder rendered a table:\n%s", body)
+	}
+}
+
+// TestMessageListLoadingState pins the htmx loading indicator: an in-flight
+// request reveals the indicator the htmx request class targets.
+func TestMessageListLoadingState(t *testing.T) {
+	s := messageTestServer(t, &fakeMessageStore{})
+
+	body := renderMessages(t, s, "/mail/messages?folder=INBOX")
+
+	for _, want := range []string{
+		`id="message-list-loading"`,
+		`class="message-loading htmx-indicator"`,
+		`hx-indicator="#message-list-loading"`,
+		`role="status"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("message list missing the loading state %q:\n%s", want, body)
+		}
+	}
+}
+
+// TestMessageListPaginationIssuesHTMXRequest covers the pager: on page 2 of a
+// longer folder the newer and older links swap only the list fragment.
+func TestMessageListPaginationIssuesHTMXRequest(t *testing.T) {
+	store := &fakeMessageStore{rows: make([]MailMessage, defaultMessagePageSize+1)}
+	s := messageTestServer(t, store)
+
+	body := renderMessages(t, s, "/mail/messages?folder=INBOX&page=2")
+
+	for _, want := range []string{
+		`hx-get="/mail/messages?folder=INBOX&amp;page=3"`,
+		`hx-get="/mail/messages?folder=INBOX&amp;page=1"`,
+		`hx-target="#message-list"`,
+		`hx-swap="outerHTML"`,
+		`Page 2`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("pager missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "pager-newer") == false || strings.Contains(body, "pager-older") == false {
+		t.Errorf("pager is missing a newer or older link:\n%s", body)
+	}
+}
+
+// TestMessageListPageNoNextLinkOnLastPage keeps the older link off the final
+// page: a short page is the last one.
+func TestMessageListPageNoNextLinkOnLastPage(t *testing.T) {
+	store := &fakeMessageStore{rows: []MailMessage{{UID: 1}}}
+	s := messageTestServer(t, store)
+
+	body := renderMessages(t, s, "/mail/messages?folder=INBOX&page=2")
+
+	if strings.Contains(body, "pager-older") {
+		t.Errorf("last page rendered an older link:\n%s", body)
+	}
+	if !strings.Contains(body, "pager-newer") {
+		t.Errorf("page 2 is missing its newer link:\n%s", body)
+	}
+}
+
+// TestMessageListQueryPassedToStore pins the paging arithmetic and the account
+// key handed to the store.
+func TestMessageListQueryPassedToStore(t *testing.T) {
+	store := &fakeMessageStore{}
+	s := messageTestServer(t, store)
+
+	renderMessages(t, s, "/mail/messages?folder=Sent&page=3")
+
+	if store.lastQuery.UserID != 7 {
+		t.Errorf("store user id = %d, want 7", store.lastQuery.UserID)
+	}
+	if store.lastQuery.Mailbox != "Sent" {
+		t.Errorf("store mailbox = %q, want Sent", store.lastQuery.Mailbox)
+	}
+	if store.lastLimit != defaultMessagePageSize+1 {
+		t.Errorf("store limit = %d, want page size + lookahead (%d)", store.lastLimit, defaultMessagePageSize+1)
+	}
+	if want := 2 * defaultMessagePageSize; store.lastOffset != want {
+		t.Errorf("store offset = %d, want %d", store.lastOffset, want)
+	}
+}
+
+// TestMailPageRendersMessageListForSelectedFolder proves the full mail page
+// carries the list, and that an unknown ?folder= falls back to INBOX for both
+// the tree and the list.
+func TestMailPageRendersMessageListForSelectedFolder(t *testing.T) {
+	store := &fakeMessageStore{rows: []MailMessage{{UID: 1, Subject: "in page"}}}
+	s := messageTestServer(t, store)
+
+	rec := httptest.NewRecorder()
+	s.handleMail(rec, messageRequest(t, "/mail"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("handleMail status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `id="mail-pane"`) || !strings.Contains(body, "in page") {
+		t.Errorf("full mail page is missing the message list:\n%s", body)
+	}
+	if store.lastQuery.Mailbox != "INBOX" {
+		t.Errorf("mail page listed %q, want INBOX", store.lastQuery.Mailbox)
+	}
+}

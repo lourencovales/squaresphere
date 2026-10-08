@@ -40,11 +40,13 @@ type loginPage struct {
 }
 
 // mailPage is the mailbox view model: the authenticated identity, the CSRF
-// token the logout form posts, and the folder tree the sidebar renders.
+// token the logout form posts, the folder tree the sidebar renders, and the
+// message list for the selected folder.
 type mailPage struct {
 	Username  string
 	CSRFToken string
 	Folders   []*FolderNode
+	Messages  MessagePage
 }
 
 // handleLogin renders the login form.
@@ -173,10 +175,14 @@ func (s *Server) handleMail(w http.ResponseWriter, r *http.Request) {
 	if current == "" {
 		current = defaultFolder
 	}
+	// folderTree returns the folder actually selected (it falls back to INBOX
+	// for an unknown name), so the list and the highlighted tree agree.
+	folders, selected := s.folderTree(r.Context(), user, current)
 	if err := s.render.Render(w, r, "mail", mailPage{
 		Username:  user.Username,
 		CSRFToken: user.CSRFToken,
-		Folders:   s.folderTree(r.Context(), user, current),
+		Folders:   folders,
+		Messages:  s.messagePage(r.Context(), user, selected, pageNumber(r)),
 	}); err != nil {
 		s.logger.ErrorContext(r.Context(), "render mail page",
 			"request_id", RequestID(r.Context()), "error", err)

@@ -22,12 +22,13 @@ type DraftSaver interface {
 
 // Server owns the route table and the dependencies handlers render with.
 type Server struct {
-	logger  *slog.Logger
-	render  *web.Renderer
-	mux     *http.ServeMux
-	auth    AuthConfig
-	folders FolderSource
-	drafts  DraftSaver
+	logger   *slog.Logger
+	render   *web.Renderer
+	mux      *http.ServeMux
+	auth     AuthConfig
+	folders  FolderSource
+	drafts   DraftSaver
+	messages MessageStore
 
 	maxMessageSize int64
 	maxAttachments int
