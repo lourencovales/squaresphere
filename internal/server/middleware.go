@@ -1,0 +1,159 @@
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"log/slog"
+	"net/http"
+	"runtime/debug"
+	"time"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/web"
+)
+
+// Middleware wraps an HTTP handler with a single cross-cutting behaviour.
+type Middleware func(http.Handler) http.Handler
+
+// Chain applies middleware so the first entry is the outermost wrapper, i.e.
+// the first to see a request and the last to see a response.
+func Chain(h http.Handler, middleware ...Middleware) http.Handler {
+	for i := len(middleware) - 1; i >= 0; i-- {
+		h = middleware[i](h)
+	}
+	return h
+}
+
+// responseWriter records the status code and whether the header was sent, so
+// logging and panic recovery can act on the outcome.
+type responseWriter struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+}
+
+func (w *responseWriter) WriteHeader(status int) {
+	if w.wroteHeader {
+		return
+	}
+	w.wroteHeader = true
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *responseWriter) Write(b []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer for flush,
+// hijack, and deadline control through the wrapper.
+func (w *responseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// requestIDKey is the context key under which Logging stores the request id.
+type requestIDKey struct{}
+
+// RequestID returns the request id Logging attached to ctx, or "" when none is
+// present (e.g. the context of a handler invoked outside the chain).
+func RequestID(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
+}
+
+// newRequestID returns a random 128-bit hex id.
+func newRequestID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		// crypto/rand failing is effectively impossible; fall back to a
+		// timestamp so the chain never breaks.
+		return time.Now().UTC().Format("20060102150405.000000000")
+	}
+	return hex.EncodeToString(b[:])
+}
+
+// Recover catches panics from downstream handlers and turns them into a 500.
+// It is htmx-aware: htmx requests get a fragment, other requests the full
+// error page. A panic before any header is written renders the error page; a
+// panic after the header is sent is only logged, since the response cannot be
+// changed.
+func Recover(logger *slog.Logger, renderer *web.Renderer) Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rw := &responseWriter{ResponseWriter: w}
+			defer func() {
+				rec := recover()
+				if rec == nil {
+					return
+				}
+				if rec == http.ErrAbortHandler {
+					// A deliberate abort; let net/http handle it.
+					panic(rec)
+				}
+				logger.ErrorContext(r.Context(), "recovered panic",
+					"request_id", RequestID(r.Context()),
+					"method", r.Method,
+					"path", r.URL.Path,
+					"panic", rec,
+					"stack", string(debug.Stack()),
+				)
+				if rw.wroteHeader {
+					return
+				}
+				if err := renderer.RenderStatus(rw, r, http.StatusInternalServerError, "error", nil); err != nil {
+					logger.ErrorContext(r.Context(), "render error page",
+						"request_id", RequestID(r.Context()), "error", err)
+					http.Error(rw, "internal server error", http.StatusInternalServerError)
+				}
+			}()
+			next.ServeHTTP(rw, r)
+		})
+	}
+}
+
+// Logging assigns each request a random id, exposes it via X-Request-Id and the
+// request context, and logs the request once it completes.
+func Logging(logger *slog.Logger) Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			id := newRequestID()
+			r = r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id))
+			w.Header().Set("X-Request-Id", id)
+
+			rw := &responseWriter{ResponseWriter: w}
+			start := time.Now()
+			next.ServeHTTP(rw, r)
+
+			status := rw.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			logger.InfoContext(r.Context(), "http request",
+				"request_id", id,
+				"method", r.Method,
+				"path", r.URL.Path,
+				"status", status,
+				"duration", time.Since(start),
+				"remote_addr", r.RemoteAddr,
+			)
+		})
+	}
+}
+
+// csp is the app-global Content-Security-Policy for the outer document. The
+// sandboxed message iframe has its own stricter policy; per ADR-0005 the two
+// scopes stay distinct.
+const csp = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'"
+
+// SecurityHeaders sets the baseline security response headers on every
+// response.
+func SecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", csp)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
+}

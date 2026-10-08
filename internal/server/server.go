@@ -1,0 +1,43 @@
+// Package server wires the HTTP surface: the stdlib method+path mux, the
+// baseline middleware chain, and the handlers that render pages through
+// internal/web. Later tickets add the routes; this ticket establishes the
+// server, the middleware chain, and the placeholder entry page.
+package server
+
+import (
+	"io/fs"
+	"log/slog"
+	"net/http"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/web"
+)
+
+// Server owns the route table and the dependencies handlers render with.
+type Server struct {
+	logger *slog.Logger
+	render *web.Renderer
+	mux    *http.ServeMux
+}
+
+// New builds the server and registers its routes. static is the vendored asset
+// tree served under /static/; pass nil to disable static serving in tests.
+func New(logger *slog.Logger, renderer *web.Renderer, static fs.FS) *Server {
+	s := &Server{
+		logger: logger,
+		render: renderer,
+		mux:    http.NewServeMux(),
+	}
+	s.routes(static)
+	return s
+}
+
+// Handler returns the mux wrapped in the baseline middleware chain: panic
+// recovery outermost, then logging with request ids, then security headers.
+func (s *Server) Handler() http.Handler {
+	return Chain(
+		s.mux,
+		Recover(s.logger, s.render),
+		Logging(s.logger),
+		SecurityHeaders,
+	)
+}
