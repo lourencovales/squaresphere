@@ -1,0 +1,9 @@
+From: First <first@webmail.test>
+From: Second <second@webmail.test>
+To: a@webmail.test,
+ b@webmail.test
+Subject: =?utf-8?Q?caf=C3=A9?=
+Subject: overridden
+Content-Type: text/plain; charset=utf-8
+
+Duplicated and folded headers.
