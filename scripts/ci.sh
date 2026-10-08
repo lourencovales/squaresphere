@@ -36,8 +36,17 @@ go build ./...
 echo "==> go vet ./..."
 go vet ./...
 
-echo "==> go test ./... -race"
-go test ./... -race -count=1
+# The coverage profile is written outside the repo by default so a CI run does
+# not dirty the working tree; set COVERAGE_OUT to keep the report.
+coverage_out="${COVERAGE_OUT:-${TMPDIR:-/tmp}/webmail-coverage.out}"
+
+echo "==> go test ./... -race (with coverage)"
+go test ./... -race -count=1 -covermode=atomic -coverprofile="$coverage_out"
+
+echo "==> coverage report ($coverage_out)"
+# `go test` above printed the per-package statement totals; this is the
+# whole-module total, and docs/coverage.md records the expected picture.
+go tool cover -func="$coverage_out" | tail -n 1
 
 echo "==> integration suite (tests/integration)"
 go test ./tests/integration/ -count=1 -v
