@@ -2,15 +2,15 @@ package server
 
 import (
 	"context"
+	"html/template"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/jaytaylor/html2text"
-
 	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
+	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
 )
 
 // MessageOpenQuery identifies one message to open for one account. Password is
@@ -72,6 +72,20 @@ type MessageView struct {
 	PrevURL string
 	NextURL string
 	BackURL string
+
+	// HTMLBody is the sanitized, remote-content-processed HTML body, set only
+	// when the message has no plain part (ADR-0008 prefers plain). It is trusted
+	// because RenderBody sanitizes the untrusted part.
+	HTMLBody template.HTML
+	// RemoteBlocked reports that remote images were blocked and a click-to-load
+	// banner should be offered. RemoteNever reports that they are blocked for
+	// good and no banner should be shown.
+	RemoteBlocked bool
+	RemoteNever   bool
+	// RemoteURL is the click-to-load endpoint for this message.
+	RemoteURL string
+	// CSRFToken guards the click-to-load POST.
+	CSRFToken string
 }
 
 // MessageURL is the link from a list row to the message view for uid, carrying
@@ -117,11 +131,66 @@ func (s *Server) handleMailMessage(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// WithRemotePolicy sets the server-wide default remote-image policy used when
+// the user has no per-user preference. The zero value selects RemoteAsk.
+func WithRemotePolicy(policy sanitize.RemotePolicy) Option {
+	return func(s *Server) { s.remotePolicy = policy }
+}
+
+// remotePolicyFor resolves the remote-image policy for one user: their own
+// preference when set, otherwise the server default, otherwise block-and-ask.
+func (s *Server) remotePolicyFor(user *AuthUser) sanitize.RemotePolicy {
+	if user != nil && user.RemotePolicy != "" {
+		return user.RemotePolicy
+	}
+	if s.remotePolicy != "" {
+		return s.remotePolicy
+	}
+	return sanitize.RemoteAsk
+}
+
+// handleMailLoadImages re-renders one message with remote images allowed for
+// this view: the click-to-load path. It is a POST, guarded by CSRF, so a link
+// prefetch or an <img> cannot trigger it. It refuses when the user's standing
+// policy is never, so a hand-crafted POST cannot override a hard block.
+func (s *Server) handleMailLoadImages(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	if !validCSRF(r, user.CSRFToken) {
+		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		return
+	}
+	if s.remotePolicyFor(user) == sanitize.RemoteNever {
+		http.Error(w, "remote images are disabled", http.StatusForbidden)
+		return
+	}
+	folder := strings.TrimSpace(r.URL.Query().Get("folder"))
+	if folder == "" {
+		folder = defaultFolder
+	}
+	uid, _ := strconv.ParseUint(strings.TrimSpace(r.URL.Query().Get("uid")), 10, 32)
+	view := s.messageViewPolicy(r.Context(), user, folder, pageNumber(r), uint32(uid), sanitize.RemoteAllow)
+	if err := s.render.Render(w, r, "message", view); err != nil {
+		s.logger.ErrorContext(r.Context(), "render message view",
+			"request_id", RequestID(r.Context()), "error", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+	}
+}
+
 // messageView builds the view model for one message. The message is opened
 // through the MessageSource seam; the neighbours come from the same cached list
 // page the user came from, so no extra IMAP work is done just for navigation.
 func (s *Server) messageView(ctx context.Context, user *AuthUser, folder string, page int, uid uint32) MessageView {
-	view := MessageView{Folder: folder, Page: page, UID: uid, BackURL: listURL(folder, page)}
+	return s.messageViewPolicy(ctx, user, folder, page, uid, s.remotePolicyFor(user))
+}
+
+// messageViewPolicy is messageView with an explicit remote-image policy, used
+// by the click-to-load endpoint to re-render with images allowed.
+func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder string, page int, uid uint32, policy sanitize.RemotePolicy) MessageView {
+	view := MessageView{Folder: folder, Page: page, UID: uid, BackURL: listURL(folder, page), CSRFToken: user.CSRFToken}
 	if uid == 0 {
 		view.Error = "That message could not be found."
 		return view
@@ -153,7 +222,7 @@ func (s *Server) messageView(ctx context.Context, user *AuthUser, folder string,
 		view.Error = "This message could not be loaded."
 		return view
 	}
-	applyMessage(&view, opened.Message)
+	applyMessage(&view, opened.Message, folder, page, uid, policy)
 	return view
 }
 
@@ -178,36 +247,52 @@ func neighborLinks(rows []MailMessage, folder string, page int, uid uint32) (has
 
 // applyMessage copies the parsed model into the view, surfacing truncation and
 // per-part parse errors instead of swallowing them.
-func applyMessage(view *MessageView, m *mailparse.Message) {
+func applyMessage(view *MessageView, m *mailparse.Message, folder string, page int, uid uint32, policy sanitize.RemotePolicy) {
 	view.Subject = m.Header.Subject
 	view.From = addressList(m.Header.From)
 	view.To = addressList(m.Header.To)
 	view.Cc = addressList(m.Header.Cc)
 	view.Date = dateLabel(m.Header.Date)
-	view.Body = messageBody(m)
+	applyBody(view, m, folder, page, uid, policy)
 	view.Truncated = m.Truncated
 	for _, e := range m.Errors {
 		view.ParseErrors = append(view.ParseErrors, e.Error())
 	}
 }
 
-// messageBody selects the body to show: the decoded plain part when present,
-// otherwise a plaintext rendering of the raw HTML part. ADR-0008 makes plain
-// the preference whenever a message carries both.
-func messageBody(m *mailparse.Message) string {
+// applyBody selects the body to show: the decoded plain part when present,
+// otherwise the sanitized, remote-content-processed HTML part. ADR-0008 makes
+// plain the preference whenever a message carries both. Remote images are
+// blocked per policy and cid references resolve to same-origin part URLs.
+func applyBody(view *MessageView, m *mailparse.Message, folder string, page int, uid uint32, policy sanitize.RemotePolicy) {
 	if m.Plain != "" {
-		return m.Plain
+		view.Body = m.Plain
+		return
 	}
 	if m.HTML == "" {
-		return ""
+		return
 	}
-	text, err := html2text.FromString(m.HTML)
-	if err != nil {
-		// html2text only fails on a malformed document; the escaped raw HTML is
-		// still safer to show than dropping the body.
-		return m.HTML
+	body, remoteBlocked := sanitize.RenderBody(m.HTML, m.InlineCID, policy, func(section string) string {
+		return partURL(folder, uid, section)
+	})
+	view.HTMLBody = template.HTML(body) // #nosec G203 -- RenderBody sanitizes the untrusted HTML.
+	if !remoteBlocked {
+		return
 	}
-	return text
+	switch policy {
+	case sanitize.RemoteNever:
+		view.RemoteNever = true
+	default:
+		view.RemoteBlocked = true
+		view.RemoteURL = loadImagesURL(folder, page, uid)
+	}
+}
+
+// loadImagesURL is the click-to-load endpoint for one message.
+func loadImagesURL(folder string, page int, uid uint32) string {
+	return "/mail/message/images?folder=" + url.QueryEscape(folder) +
+		"&page=" + strconv.Itoa(page) +
+		"&uid=" + strconv.FormatUint(uint64(uid), 10)
 }
 
 // dateLabel renders the decoded message date, or an empty string when the

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
 	"git.assilvestrar.club/lourenco/webmail/internal/session"
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
 )
@@ -74,6 +75,10 @@ type AuthUser struct {
 	Password  string
 	SessionID string
 	CSRFToken string
+
+	// RemotePolicy is the user's remote-image preference. The empty value
+	// defers to the server default (ask); no settings store populates it yet.
+	RemotePolicy sanitize.RemotePolicy
 }
 
 type authUserKey struct{}

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
@@ -33,6 +34,11 @@ type Server struct {
 
 	maxMessageSize int64
 	maxAttachments int
+
+	// parts serves inline cid images; remotePolicy is the server-wide default
+	// when the user has no per-user preference.
+	parts        PartSource
+	remotePolicy sanitize.RemotePolicy
 }
 
 // Option configures optional Server dependencies.
