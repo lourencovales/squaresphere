@@ -38,6 +38,22 @@ func (s *PoolFolderSource) ListFolders(ctx context.Context, username, password s
 // Compile-time proof the adapter satisfies the seam.
 var _ FolderSource = (*PoolFolderSource)(nil)
 
+// Quota returns the account's STORAGE quota through the pooled connection the
+// folder listing uses, so the folder pane can show it without a second source
+// to wire. It implements the optional QuotaSource extension of FolderSource.
+func (s *PoolFolderSource) Quota(ctx context.Context, username, password string) (imap.Quota, error) {
+	lease, err := s.registry.Acquire(ctx, username, password)
+	if err != nil {
+		return imap.Quota{}, err
+	}
+	defer lease.Release()
+
+	return lease.Client().QuotaRoot(defaultFolder)
+}
+
+// Compile-time proof the adapter also satisfies the quota extension.
+var _ QuotaSource = (*PoolFolderSource)(nil)
+
 // folderNodes converts the IMAP folder model into the render model, preserving
 // nesting and special-use roles. Unread stays 0 until a STATUS-backed source
 // supplies counts.
