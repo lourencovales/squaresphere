@@ -1,0 +1,24 @@
+{{define "message"}}
+<article class="message-view" id="message-view" aria-labelledby="message-subject">
+<header class="message-headers">
+<h2 class="message-subject" id="message-subject">{{.Subject}}</h2>
+<dl class="message-meta">
+<dt class="message-meta-label">From</dt><dd class="message-meta-value">{{.From}}</dd>
+<dt class="message-meta-label">To</dt><dd class="message-meta-value">{{.To}}</dd>
+{{if .Cc}}<dt class="message-meta-label">Cc</dt><dd class="message-meta-value">{{.Cc}}</dd>{{end}}
+{{if .Date}}<dt class="message-meta-label">Date</dt><dd class="message-meta-value">{{.Date}}</dd>{{end}}
+</dl>
+</header>
+{{if .Error}}<p class="message-error" role="alert">{{.Error}}</p>
+{{else}}
+{{if .Truncated}}<p class="message-notice message-truncated" role="status">Only part of this message could be downloaded; the body below is truncated.</p>{{end}}
+{{range .ParseErrors}}<p class="message-notice message-parse-error" role="alert">A part of this message could not be decoded: {{.}}</p>{{end}}
+<pre class="message-body">{{.Body}}</pre>
+{{end}}
+<nav class="message-nav" aria-label="Message navigation">
+{{if .HasPrev}}<a class="message-prev" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Previous</a>{{end}}
+{{if .HasNext}}<a class="message-next" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Next</a>{{end}}
+<a class="message-back" href="{{.BackURL}}" hx-get="{{.BackURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Back to list</a>
+</nav>
+</article>
+{{end}}
