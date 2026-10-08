@@ -4,7 +4,7 @@
 
 **Blocked by:** 18 Message open fetch and streaming parse
 
-**Status:** in-review
+**Status:** done
 
 - [x] charset fallback chain (declared -> utf-8-valid check -> windows-1252) applied to headers and bodies
 - [x] RFC 2047 encoded-words (including malformed) decoded in From/To/Subject/filenames
