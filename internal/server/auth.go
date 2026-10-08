@@ -39,6 +39,14 @@ type FailureCounter interface {
 	IncrementFailure(ctx context.Context, key string, windowStart time.Time) (int, error)
 }
 
+// PoolCloser releases a user's per-connection resources when their session
+// ends. It is a seam so handler tests need no IMAP server, and so production
+// logout can drop the user's connection pool without the server package
+// depending on the registry's concrete type.
+type PoolCloser interface {
+	CloseUser(username string) error
+}
+
 // AuthConfig wires the login/logout dependencies into the Server. A zero
 // Sessions/Vault/Auth/Users leaves the authentication routes inert.
 type AuthConfig struct {
@@ -47,6 +55,7 @@ type AuthConfig struct {
 	Auth       Authenticator
 	Users      UserStore
 	Failures   FailureCounter
+	Pools      PoolCloser
 	CookieName string
 	TTL        time.Duration
 	RateWindow time.Duration

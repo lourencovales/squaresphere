@@ -64,15 +64,28 @@ func main() {
 	}
 	defer st.Close()
 
-	srv := server.New(slog.Default(), renderer, webmail.Static(), server.WithAuth(server.AuthConfig{
-		Sessions:   session.New(st.Pool()),
-		Vault:      vault,
-		Auth:       auth.New(imap.Config{Host: cfg.IMAP.Host, Port: cfg.IMAP.Port}),
-		Users:      st,
-		Failures:   st,
-		CookieName: cfg.Session.CookieName,
-		TTL:        cfg.Session.TTL.Std(),
-	}))
+	registry, err := imap.NewRegistry(
+		imap.Config{Host: cfg.IMAP.Host, Port: cfg.IMAP.Port},
+		imap.RegistryOptions{Pool: imap.PoolOptions{MaxConns: cfg.IMAP.PoolSize}},
+	)
+	if err != nil {
+		slog.Error("failed to build connection registry", "error", err)
+		os.Exit(1)
+	}
+	defer registry.Close()
+
+	srv := server.New(slog.Default(), renderer, webmail.Static(),
+		server.WithFolders(server.NewPoolFolderSource(registry)),
+		server.WithAuth(server.AuthConfig{
+			Sessions:   session.New(st.Pool()),
+			Vault:      vault,
+			Auth:       auth.New(imap.Config{Host: cfg.IMAP.Host, Port: cfg.IMAP.Port}),
+			Users:      st,
+			Failures:   st,
+			Pools:      registry,
+			CookieName: cfg.Session.CookieName,
+			TTL:        cfg.Session.TTL.Std(),
+		}))
 	httpSrv := &http.Server{
 		Addr:              cfg.Server.ListenAddr,
 		Handler:           srv.Handler(),
