@@ -4,8 +4,8 @@
 
 **Blocked by:** 34 Realtime UI updates, 35 Search over cached envelopes with IMAP fallback
 
-**Status:** ready-for-agent
+**Status:** in-review
 
-- [ ] keyboard navigation (j/k, o/enter, r, d, f, s) dispatching htmx events, documented
-- [ ] settings page (page size, html/plain default, image policy, timezone) persisted in Postgres and honored
-- [ ] light/dark theme via CSS variables + prefers-color-scheme; responsive three-pane layout; loading/error/empty states; a11y landmarks/aria/focus
+- [x] keyboard navigation (j/k, o/enter, r, d, f, s) dispatching htmx events, documented
+- [x] settings page (page size, html/plain default, image policy, timezone) persisted in Postgres and honored
+- [x] light/dark theme via CSS variables + prefers-color-scheme; responsive three-pane layout; loading/error/empty states; a11y landmarks/aria/focus
