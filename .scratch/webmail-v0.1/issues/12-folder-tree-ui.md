@@ -4,8 +4,8 @@
 
 **Blocked by:** 11 Folder model and LIST discovery
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] folder tree renders from the folder model with unread and selected states
-- [ ] current folder is highlighted; selecting a folder issues an htmx request
-- [ ] partial and full-page rendering both work (HX-Request)
+- [x] folder tree renders from the folder model with unread and selected states
+- [x] current folder is highlighted; selecting a folder issues an htmx request
+- [x] partial and full-page rendering both work (HX-Request)

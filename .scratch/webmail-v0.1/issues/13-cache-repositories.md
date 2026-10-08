@@ -4,8 +4,8 @@
 
 **Blocked by:** 06 Store scaffolding and user/session repositories, 11 Folder model and LIST discovery
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] mailbox index repo: get/update UIDVALIDITY, UIDNEXT, HIGHESTMODSEQ, EXISTS per (user, mailbox)
-- [ ] envelope cache repo: upsert/list/delete rows keyed (user_id, mailbox, uidvalidity, uid); never keyed on sequence numbers
-- [ ] repo tests pass against dev Postgres
+- [x] mailbox index repo: get/update UIDVALIDITY, UIDNEXT, HIGHESTMODSEQ, EXISTS per (user, mailbox)
+- [x] envelope cache repo: upsert/list/delete rows keyed (user_id, mailbox, uidvalidity, uid); never keyed on sequence numbers
+- [x] repo tests pass against dev Postgres
