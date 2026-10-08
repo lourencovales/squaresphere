@@ -1,4 +1,4 @@
 {{define "message-body"}}
-{{if .HTMLBody}}<iframe class="message-body message-html" title="Message body" sandbox="" srcdoc="{{.SRCDoc}}" data-message-frame></iframe>
+{{if .SRCDoc}}<iframe class="message-body message-html" title="Message body" sandbox="" srcdoc="{{.SRCDoc}}" data-message-frame></iframe>
 {{else}}<pre class="message-body">{{.Body}}</pre>{{end}}
 {{end}}

@@ -171,6 +171,29 @@ func TestDownloadPartRejectsBadSection(t *testing.T) {
 	}
 }
 
+// TestDownloadPartSurfacesDecodeError proves a corrupt transfer encoding is
+// reported on the returned part (review-23) instead of being swallowed: the
+// lenient decoder still yields whatever bytes it can, but the error is surfaced
+// so a caller can flag the part as damaged.
+func TestDownloadPartSurfacesDecodeError(t *testing.T) {
+	srv := newFakeOpenServer(t)
+	corrupt := []byte("@@@not-base64@@@")
+	srv.sections["2"] = corrupt
+	c := openTestConn(t, srv)
+
+	bs := &goimap.BodyStructureMultiPart{Subtype: "mixed", Children: []goimap.BodyStructure{
+		plainPart(1),
+		attachmentPart("application", "pdf", "report.pdf", "base64", uint32(len(corrupt))),
+	}}
+	part, err := c.DownloadPart(t.Context(), 7, "2", imap.PartOptions{BodyStructure: bs})
+	if err != nil {
+		t.Fatalf("DownloadPart: %v", err)
+	}
+	if part.DecodeError == nil {
+		t.Fatal("DecodeError = nil, want the malformed-base64 error surfaced")
+	}
+}
+
 // TestDownloadPartMissingPart proves a section with no matching body-structure
 // part is an error, not an empty download.
 func TestDownloadPartMissingPart(t *testing.T) {

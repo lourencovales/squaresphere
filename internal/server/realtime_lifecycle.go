@@ -86,6 +86,13 @@ type WatcherManager struct {
 // realtimeUser is one user's live watcher state: their private bus, the
 // watcher publishing to it, the mailbox it watches, and how many browser
 // sessions are subscribed.
+//
+// Known limitation (review-34, deliberately deferred): a watcher is keyed by
+// username alone, so a user who watches two mailboxes at once shares a single
+// watcher that is re-pointed at whichever mailbox was selected most recently;
+// the older page then sees changes only for the re-pointed mailbox. Keying by
+// user+mailbox is a design change tracked separately and is not implemented
+// here.
 type realtimeUser struct {
 	username  string
 	mailbox   string
@@ -146,9 +153,11 @@ func (m *WatcherManager) Acquire(username, password, mailbox string) (*updates.S
 		if u.refs > 0 {
 			u.refs--
 		}
-		if created {
-			u.bus.Close()
-			delete(m.users, username)
+		if u.refs == 0 {
+			// No session is left and the watcher never came up. Reap the entry
+			// (now or after the grace period) instead of stranding it and its
+			// open bus in the map with no timer to stop them.
+			m.scheduleStopLocked(u)
 		}
 		m.mu.Unlock()
 		return nil, nil, err
@@ -195,11 +204,20 @@ func (m *WatcherManager) release(username string) {
 	if u.refs > 0 {
 		return
 	}
+	m.scheduleStopLocked(u)
+}
+
+// scheduleStopLocked stops u's watcher once its refs have reached zero:
+// immediately when the grace period is disabled, otherwise after the idle
+// timeout so a page navigation can re-subscribe without churning the IDLE
+// connection. The caller must hold m.mu.
+func (m *WatcherManager) scheduleStopLocked(u *realtimeUser) {
 	if m.idleTimeout < 0 {
 		m.stopUserLocked(u)
 		return
 	}
 	if u.idleTimer == nil {
+		username := u.username
 		u.idleTimer = time.AfterFunc(m.idleTimeout, func() { m.expire(username) })
 	}
 }

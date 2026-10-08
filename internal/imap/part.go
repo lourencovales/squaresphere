@@ -72,6 +72,12 @@ type DownloadedPart struct {
 	// Truncated reports that the stored part exceeded the byte cap, so Bytes
 	// holds only the cap.
 	Truncated bool
+	// DecodeError reports a problem undoing the part's transfer encoding (for
+	// example malformed base64). The decoded bytes are still returned because
+	// the decoder is lenient, so a caller can surface this as a per-part warning
+	// instead of presenting partial content as complete. Nil when the part
+	// decoded cleanly.
+	DecodeError error
 }
 
 // DownloadPart fetches and transfer-decodes one message part. It issues at most
@@ -105,7 +111,7 @@ func (c *Conn) DownloadPart(ctx context.Context, uid goimap.UID, section string,
 	if err != nil {
 		return nil, err
 	}
-	decoded, _ := mailparse.DecodeContent(info.encoding, raw)
+	decoded, decodeErr := mailparse.DecodeContent(info.encoding, raw)
 
 	return &DownloadedPart{
 		Section:     path,
@@ -116,6 +122,7 @@ func (c *Conn) DownloadPart(ctx context.Context, uid goimap.UID, section string,
 		Size:        info.size,
 		Bytes:       decoded,
 		Truncated:   truncated,
+		DecodeError: decodeErr,
 	}, nil
 }
 
