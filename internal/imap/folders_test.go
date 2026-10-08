@@ -119,6 +119,32 @@ func TestListFoldersFallsBackToNamesWithoutSpecialUse(t *testing.T) {
 	}
 }
 
+// TestListFoldersClassifiesUntaggedMailboxByNameOnSpecialUseServer pins the
+// documented fallback: a server that advertises SPECIAL-USE may still leave a
+// mailbox untagged (RFC 6154 tags are optional per mailbox), so an untagged
+// "Trash" is still classified by name rather than treated as an ordinary
+// folder.
+func TestListFoldersClassifiesUntaggedMailboxByNameOnSpecialUseServer(t *testing.T) {
+	srv := newListingServer(t, listingConfig{
+		delim:               "/",
+		advertiseSpecialUse: true,
+		mailboxes: []fakeMailbox{
+			{name: "INBOX"},
+			{name: "Gesendet", attrs: []string{`\Sent`}},
+			{name: "Trash"}, // advertised capability, but this mailbox is untagged
+		},
+	})
+
+	roots := listFolders(t, srv)
+	assertSpecialUse(t, roots, "Gesendet", imap.SpecialUseSent)
+	assertSpecialUse(t, roots, "Trash", imap.SpecialUseTrash)
+	assertSpecialUse(t, roots, "INBOX", imap.SpecialUseNone)
+
+	if got := srv.listCommand(); !strings.Contains(got, "RETURN (SPECIAL-USE)") {
+		t.Errorf("LIST command = %q, want it to request RETURN (SPECIAL-USE)", got)
+	}
+}
+
 func TestListFoldersReturnsErrorWhenListIsRejected(t *testing.T) {
 	for _, status := range []string{"NO", "BAD"} {
 		t.Run(status, func(t *testing.T) {

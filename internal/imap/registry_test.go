@@ -81,6 +81,80 @@ func TestRegistryConcurrentAcquireCreatesOnePool(t *testing.T) {
 	}
 }
 
+// TestRegistryLeaseReleaseIsIdempotent proves a second Release is a safe no-op.
+// Without the released guard the connection is pushed onto the pool's free list
+// twice and the registry's inUse count is decremented twice, so two later
+// Acquires hand the same connection out.
+func TestRegistryLeaseReleaseIsIdempotent(t *testing.T) {
+	srv := newFakeServer(t)
+	r := newTestRegistry(t, srv, imap.RegistryOptions{Pool: imap.PoolOptions{MaxConns: 2}})
+
+	lease := acquireLease(t, r, "alice")
+	lease.Release()
+
+	// The second Release must return promptly as a no-op. Without the guard it
+	// blocks on the pool's semaphore (after double-pushing the connection onto the
+	// free list), so run it under a timeout rather than hanging the suite.
+	released := make(chan struct{})
+	go func() {
+		lease.Release()
+		close(released)
+	}()
+	select {
+	case <-released:
+	case <-time.After(time.Second):
+		t.Fatal("second Release blocked; it is not a safe no-op")
+	}
+
+	first := acquireLease(t, r, "alice")
+	second := acquireLease(t, r, "alice")
+	defer first.Release()
+	defer second.Release()
+
+	if first.Client() == second.Client() {
+		t.Error("double Release handed the same connection out twice")
+	}
+	if dials, _, _ := srv.stats(); dials != 2 {
+		t.Errorf("dials = %d, want 2 (one pooled connection reused, one fresh dial)", dials)
+	}
+}
+
+// TestRegistryAcquireErrorRebalancesInUse proves a failed pool Acquire still
+// balances the registry's inUse count: the failed pool becomes eligible for idle
+// eviction instead of being pinned forever, and the registry stays usable.
+func TestRegistryAcquireErrorRebalancesInUse(t *testing.T) {
+	srv := newFakeServer(t)
+	r := newTestRegistry(t, srv, imap.RegistryOptions{
+		Pool: imap.PoolOptions{
+			MaxConns:       1,
+			CommandTimeout: 50 * time.Millisecond,
+		},
+		IdleTimeout:   40 * time.Millisecond,
+		SweepInterval: 10 * time.Millisecond,
+	})
+
+	// Stall LOGIN so the first Acquire's fresh dial fails inside the pool.
+	srv.setStallLogin(true)
+	if _, err := r.Acquire(t.Context(), "alice", "s3cret"); err == nil {
+		t.Fatal("Acquire against a stalled LOGIN = nil error, want a failure")
+	}
+	srv.setStallLogin(false)
+
+	// The registry is still usable after the failed Acquire.
+	lease := acquireLease(t, r, "alice")
+	lease.Release()
+
+	// The failed Acquire left inUse at zero, so the idle pool is evicted rather
+	// than pinned. A leaked count would keep the pool alive and its pooled
+	// connection would be reused without a dial.
+	time.Sleep(300 * time.Millisecond)
+	fresh := acquireLease(t, r, "alice")
+	fresh.Release()
+	if dials, _, _ := srv.stats(); dials != 3 {
+		t.Errorf("dials = %d, want 3 (the failed-Acquire pool was not evicted; inUse leaked)", dials)
+	}
+}
+
 // TestRegistryCloseUserClosesAndRemovesPool proves CloseUser drops the user's
 // pool so the next request builds a fresh one, and is safe to call twice.
 func TestRegistryCloseUserClosesAndRemovesPool(t *testing.T) {

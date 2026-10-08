@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -100,10 +101,16 @@ type Lease struct {
 
 	registry *Registry
 	entry    *entry
+	released atomic.Bool
 }
 
-// Release returns the connection to the user's pool.
+// Release returns the connection to the user's pool. It is idempotent: a second
+// call is a no-op, so a double Release cannot return the connection twice or
+// unbalance the registry's inUse count.
 func (l *Lease) Release() {
+	if !l.released.CompareAndSwap(false, true) {
+		return
+	}
 	l.Conn.Release()
 	l.registry.release(l.entry)
 }
