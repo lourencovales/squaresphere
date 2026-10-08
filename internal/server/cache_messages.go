@@ -75,7 +75,13 @@ func (w envelopeWriter) Upsert(ctx context.Context, r imap.EnvelopeRecord) error
 	})
 }
 
-// indexWriter adapts the ticket-13 index repository to the Syncer's IndexWriter
+// DeleteMailbox drops every cached envelope for a mailbox, so a rebuild or a
+// UIDVALIDITY change cannot leave rows keyed to a stale UIDVALIDITY.
+func (w envelopeWriter) DeleteMailbox(ctx context.Context, userID int64, mailbox string) (int64, error) {
+	return w.repo.DeleteMailbox(ctx, userID, mailbox)
+}
+
+// indexWriter adapts the ticket-13 index repository to the Syncer's IndexStore
 // seam.
 type indexWriter struct{ repo *cache.IndexRepository }
 
@@ -89,6 +95,26 @@ func (w indexWriter) Update(ctx context.Context, s imap.MailboxState) error {
 		HighestModSeq: s.HighestModSeq,
 		Exists:        s.Exists,
 	})
+}
+
+// Get reads a mailbox's sync bookkeeping, mapping the cache's not-found to the
+// Syncer's ErrNotIndexed so a first sync is treated as cold.
+func (w indexWriter) Get(ctx context.Context, userID int64, mailbox string) (imap.MailboxState, error) {
+	s, err := w.repo.Get(ctx, userID, mailbox)
+	if errors.Is(err, cache.ErrNotFound) {
+		return imap.MailboxState{}, imap.ErrNotIndexed
+	}
+	if err != nil {
+		return imap.MailboxState{}, err
+	}
+	return imap.MailboxState{
+		UserID:        s.UserID,
+		Mailbox:       s.Mailbox,
+		UIDValidity:   s.UIDValidity,
+		UIDNext:       s.UIDNext,
+		HighestModSeq: s.HighestModSeq,
+		Exists:        s.Exists,
+	}, nil
 }
 
 // mailMessages decodes cached envelope rows into list rows. A row's stored
