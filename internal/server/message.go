@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"git.assilvestrar.club/lourenco/webmail/internal/cache"
 	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
 	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
 	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
@@ -270,7 +271,7 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 		view.Error = "This message could not be loaded."
 		return view
 	}
-	s.applyMessage(ctx, &view, opened.Message, folder, uid, policy, origin, user.BodyPreference == bodyHTML, user.Location, renderCacheKey(user.ID, folder, uid, policy, origin))
+	s.applyMessage(ctx, &view, opened.Message, folder, uid, policy, origin, user.BodyPreference == bodyHTML, user.Location, renderCacheKey(user.ID, folder, uid, policy, origin), renderCacheKeyPersisted(user.ID, folder, uid, policy))
 	return view
 }
 
@@ -282,6 +283,23 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 func renderCacheKey(userID int64, folder string, uid uint32, policy sanitize.RemotePolicy, origin string) string {
 	identity := strconv.FormatInt(userID, 10) + "\x00" + folder + "\x00" + strconv.FormatUint(uint64(uid), 10)
 	return sanitize.RenderCacheKeyWithOrigin(identity, policy, origin)
+}
+
+// renderCacheKeyPersisted builds the persisted (second-level) cache key for one
+// message. It carries the message identity, the sanitize policy version and the
+// remote-image decision. The frame origin is deliberately excluded: it shapes
+// only the message-scope CSP wrapper (MessageDocument), not the cached body
+// itself, so one persisted body serves every origin. Presence of remote images
+// is folded into images_allowed, the blueprint 5.5 key dimension; RemoteAsk and
+// RemoteNever render the same blocked body, so both map to false.
+func renderCacheKeyPersisted(userID int64, folder string, uid uint32, policy sanitize.RemotePolicy) cache.RenderKey {
+	return cache.RenderKey{
+		UserID:          userID,
+		Mailbox:         folder,
+		UID:             uid,
+		SanitizeVersion: sanitize.SanitizeVersion,
+		ImagesAllowed:   policy == sanitize.RemoteAllow,
+	}
 }
 
 // neighborLinks finds uid in rows (ordered newest first) and returns the links
@@ -306,14 +324,15 @@ func neighborLinks(rows []MailMessage, folder string, page int, uid uint32) (has
 // applyMessage copies the parsed model into the view, surfacing truncation and
 // per-part parse errors instead of swallowing them. preferHTML forces the HTML
 // part when the user asked for it (ADR-0008). loc localizes the rendered date.
-// cacheKey memoizes the sanitized HTML body through the render cache.
-func (s *Server) applyMessage(ctx context.Context, view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string, preferHTML bool, loc *time.Location, cacheKey string) {
+// cacheKey memoizes the sanitized HTML body through the render cache; persistedKey
+// is its Postgres second-level counterpart.
+func (s *Server) applyMessage(ctx context.Context, view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string, preferHTML bool, loc *time.Location, cacheKey string, persistedKey cache.RenderKey) {
 	view.Subject = m.Header.Subject
 	view.From = addressList(m.Header.From)
 	view.To = addressList(m.Header.To)
 	view.Cc = addressList(m.Header.Cc)
 	view.Date = dateLabel(m.Header.Date, loc)
-	s.applyBody(ctx, view, m, folder, uid, policy, origin, preferHTML, cacheKey)
+	s.applyBody(ctx, view, m, folder, uid, policy, origin, preferHTML, cacheKey, persistedKey)
 	applyAttachments(view, m.Attachments, folder, uid)
 	view.Truncated = m.Truncated
 	for _, e := range m.Errors {
@@ -325,8 +344,9 @@ func (s *Server) applyMessage(ctx context.Context, view *MessageView, m *mailpar
 // otherwise the sanitized, remote-content-processed HTML part. ADR-0008 makes
 // plain the preference whenever a message carries both, unless the user's
 // setting forces HTML. Remote images are blocked per policy and cid references
-// resolve to same-origin part URLs. cacheKey memoizes the HTML body.
-func (s *Server) applyBody(ctx context.Context, view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string, preferHTML bool, cacheKey string) {
+// resolve to same-origin part URLs. cacheKey memoizes the HTML body in memory;
+// persistedKey is the same render in the Postgres second-level cache.
+func (s *Server) applyBody(ctx context.Context, view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string, preferHTML bool, cacheKey string, persistedKey cache.RenderKey) {
 	if m.Plain != "" && !(preferHTML && m.HTML != "") {
 		view.Body = m.Plain
 		return
@@ -334,7 +354,7 @@ func (s *Server) applyBody(ctx context.Context, view *MessageView, m *mailparse.
 	if m.HTML == "" {
 		return
 	}
-	s.renderHTMLBody(ctx, view, m, folder, uid, policy, origin, cacheKey)
+	s.renderHTMLBody(ctx, view, m, folder, uid, policy, origin, cacheKey, persistedKey)
 }
 
 // messageRenderArgs is the typed argument for the message.render hook. It
@@ -353,19 +373,29 @@ type messageRenderArgs struct {
 // through the render cache and wraps it in the sandboxed frame's own document,
 // recording whether remote images were blocked. The hook runs first so it can
 // rewrite the body; a rewritten body is folded into the cache key so a cached
-// entry for the original body is never served.
-func (s *Server) renderHTMLBody(ctx context.Context, view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string, cacheKey string) {
+// entry for the original body is never served. A rewritten body is kept in the
+// in-memory cache only: it is not the message's canonical render, so persisting
+// it would let a later un-hooked open read the hook's output.
+func (s *Server) renderHTMLBody(ctx context.Context, view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string, cacheKey string, persistedKey cache.RenderKey) {
 	args := messageRenderArgs{Folder: folder, UID: uid, HTML: m.HTML}
 	if out := plugins.Dispatch(s.hooks, ctx, plugins.HookMessageRender, &args); out.Abort {
 		return
 	}
-	if args.HTML != m.HTML {
+	hooked := args.HTML != m.HTML
+	if hooked {
 		sum := sha256.Sum256([]byte(args.HTML))
 		cacheKey += ":" + hex.EncodeToString(sum[:8])
 	}
-	body, remoteBlocked := s.renders.Render(cacheKey, args.HTML, m.InlineCID, policy, func(section string) string {
+	part := func(section string) string {
 		return partURL(folder, uid, section)
-	})
+	}
+	var body string
+	var remoteBlocked bool
+	if hooked {
+		body, remoteBlocked = s.renders.Render(cacheKey, args.HTML, m.InlineCID, policy, part)
+	} else {
+		body, remoteBlocked = s.renderCached(ctx, cacheKey, persistedKey, args.HTML, m.InlineCID, policy, part)
+	}
 	// Wrap the sanitized body in the sandboxed frame's own document, which
 	// marks external links for the parent's leave-confirmation and carries the
 	// message-scope CSP. It operates on already-sanitized HTML, so javascript:
@@ -382,6 +412,38 @@ func (s *Server) renderHTMLBody(ctx context.Context, view *MessageView, m *mailp
 		view.RemoteBlocked = true
 		view.RemoteURL = loadImagesURL(folder, pageOfMessage(view), uid)
 	}
+}
+
+// renderCached returns the sanitized body for doc, consulting the in-memory
+// render cache (L1) and then the persisted render cache (L2) before
+// re-sanitizing. A hit at either level is promoted into L1, so the next open is
+// served from memory. A miss is sanitized once and written back to both levels;
+// a store error is logged and treated as a miss, so a broken cache never fails
+// a message view.
+func (s *Server) renderCached(ctx context.Context, cacheKey string, persistedKey cache.RenderKey, doc string, inlineCID map[string]string, policy sanitize.RemotePolicy, part func(section string) string) (string, bool) {
+	if e, ok := s.renders.Get(cacheKey); ok {
+		return e.Body, e.Blocked
+	}
+	if s.renderStore != nil {
+		e, ok, err := s.renderStore.Get(ctx, persistedKey)
+		switch {
+		case err != nil:
+			s.logger.WarnContext(ctx, "render cache: read persisted render",
+				"request_id", RequestID(ctx), "error", err)
+		case ok:
+			s.renders.Put(cacheKey, sanitize.RenderEntry{Body: e.Body, Blocked: e.Blocked})
+			return e.Body, e.Blocked
+		}
+	}
+	body, blocked := sanitize.RenderBody(doc, inlineCID, policy, part)
+	s.renders.Put(cacheKey, sanitize.RenderEntry{Body: body, Blocked: blocked})
+	if s.renderStore != nil {
+		if err := s.renderStore.Put(ctx, persistedKey, cache.RenderEntry{Body: body, Blocked: blocked}); err != nil {
+			s.logger.WarnContext(ctx, "render cache: persist render",
+				"request_id", RequestID(ctx), "error", err)
+		}
+	}
+	return body, blocked
 }
 
 // pageOfMessage returns the page the opened message belongs to, defaulting to

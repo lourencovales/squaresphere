@@ -135,6 +135,9 @@ func main() {
 		// Per-user UI preferences (ticket 37): the Postgres-backed store read
 		// and written by the /settings handlers.
 		server.WithSettings(st),
+		// Persisted render cache (ticket 45): the second level behind the
+		// in-memory sanitize.RenderCache, so a restart does not re-sanitize.
+		server.WithRenderStore(cache.NewRenderRepository(st.Pool())),
 	)
 	httpSrv := &http.Server{
 		Addr:              cfg.Server.ListenAddr,

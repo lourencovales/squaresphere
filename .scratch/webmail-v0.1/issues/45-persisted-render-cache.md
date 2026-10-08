@@ -4,8 +4,8 @@
 
 **Blocked by:** 27 Sanitizer probes and cache
 
-**Status:** ready-for-agent
+**Status:** in-review
 
-- [ ] wire the in-memory `RenderCache` into the server render path (`applyBody`), with a key that includes remote-image policy and CSP origin
-- [ ] add the persisted `message_render` cache in `internal/cache/rendercache.go` with version invalidation and a migration
-- [ ] add the sanitize-throughput benchmark to `docs/benchmarks.md` (or note the deferral in an ADR)
+- [x] wire the in-memory `RenderCache` into the server render path (`applyBody`), with a key that includes remote-image policy and CSP origin
+- [x] add the persisted `message_render` cache in `internal/cache/rendercache.go` with version invalidation and a migration
+- [x] add the sanitize-throughput benchmark to `docs/benchmarks.md` (or note the deferral in an ADR)
