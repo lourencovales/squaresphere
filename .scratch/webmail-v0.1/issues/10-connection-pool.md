@@ -4,8 +4,8 @@
 
 **Blocked by:** 09 Login/logout flow, auth guard, CSRF
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] pool caps at 2-3 connections per user (well under the server's per-IP connection limit); acquire/release with context timeouts
-- [ ] reconnect re-SELECTs the mailbox and re-checks UIDVALIDITY before reuse
-- [ ] concurrency test and reconnect test pass against the provided mail server
+- [x] pool caps at 2-3 connections per user (well under the server's per-IP connection limit); acquire/release with context timeouts
+- [x] reconnect re-SELECTs the mailbox and re-checks UIDVALIDITY before reuse
+- [x] concurrency test and reconnect test pass against the provided mail server
