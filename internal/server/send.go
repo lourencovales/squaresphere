@@ -1,0 +1,199 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/mail"
+	"strings"
+	"time"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/compose"
+	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
+)
+
+// Sender transmits one composed message using the authenticated user's
+// password. It is a seam: handler tests substitute a fake and the production
+// implementation is *smtp.Client.
+type Sender interface {
+	Send(ctx context.Context, username, password string, msg *smtp.Message) error
+}
+
+// Compile-time proof the SMTP transport satisfies the seam.
+var _ Sender = (*smtp.Client)(nil)
+
+// WithSender supplies the SMTP transport the send handler drives. A server
+// built without it answers the send route with a "sending is unavailable"
+// status instead of failing.
+func WithSender(sender Sender) Option {
+	return func(s *Server) { s.sender = sender }
+}
+
+// handleComposeSend validates the submitted message, builds the SMTP envelope
+// and message bytes, and submits them through the Sender. On any failure the
+// status fragment carries an actionable error while the form content the user
+// typed is retained: an htmx request swaps only the status region, a plain form
+// post gets the fields back.
+func (s *Server) handleComposeSend(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+
+	// Cap the whole request before parsing so an oversized upload cannot
+	// exhaust memory. The message cap plus overhead is the hard ceiling.
+	r.Body = http.MaxBytesReader(w, r.Body, s.messageSizeLimit()+composeOverhead)
+	if err := r.ParseMultipartForm(s.messageSizeLimit()); err != nil {
+		s.renderCompose(w, r, "compose-status", composePage{Error: composeRequestError(err)})
+		return
+	}
+
+	if !validCSRF(r, user.CSRFToken) {
+		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		return
+	}
+	if s.sender == nil {
+		s.logger.ErrorContext(r.Context(), "compose: sender is not configured",
+			"request_id", RequestID(r.Context()))
+		s.renderCompose(w, r, "compose-status", composePage{Error: "Sending is unavailable."})
+		return
+	}
+
+	msg, page := s.buildMessage(user, r)
+	if page.Error != "" {
+		s.renderCompose(w, r, "compose-status", page)
+		return
+	}
+
+	out, err := outgoingMessage(user, msg)
+	if err != nil {
+		s.logger.ErrorContext(r.Context(), "compose: build outgoing message",
+			"request_id", RequestID(r.Context()), "error", err)
+		page.Error = "Could not prepare the message."
+		s.renderCompose(w, r, "compose-status", page)
+		return
+	}
+
+	// The error may echo the mail server's status text, which never carries the
+	// password; the password itself is not logged.
+	if err := s.sender.Send(r.Context(), user.Username, user.Password, out); err != nil {
+		s.logger.ErrorContext(r.Context(), "compose: send",
+			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
+		page.Error = sendErrorMessage(err, s.messageSizeLimit())
+		s.renderCompose(w, r, "compose-status", page)
+		return
+	}
+	page.Status = "Message sent."
+	s.renderCompose(w, r, "compose-status", page)
+}
+
+// outgoingMessage converts the compose model into one SMTP transaction. The
+// envelope recipients are To + Cc + Bcc, deduplicated; the transmitted message
+// drops the Bcc header and the draft bookkeeping marker and carries a
+// Message-ID, so the Bcc recipients stay invisible to everyone who receives it.
+func outgoingMessage(user *AuthUser, msg *compose.Message) (*smtp.Message, error) {
+	from := user.Username
+	if len(msg.From) > 0 && msg.From[0] != nil && msg.From[0].Address != "" {
+		from = msg.From[0].Address
+	}
+	recipients := envelopeRecipients(msg.To, msg.Cc, msg.Bcc)
+	if len(recipients) == 0 {
+		return nil, errors.New("no recipients")
+	}
+
+	sent := *msg
+	sent.Bcc = nil
+	sent.Headers = outgoingHeaders(msg.Headers, from)
+
+	var buf bytes.Buffer
+	if err := compose.Write(&buf, &sent); err != nil {
+		return nil, err
+	}
+	return &smtp.Message{From: from, Recipients: recipients, Data: buf.Bytes()}, nil
+}
+
+// outgoingHeaders copies the caller's extra fields without the draft marker and
+// appends a Message-ID unless one is already present.
+func outgoingHeaders(headers []compose.HeaderField, from string) []compose.HeaderField {
+	out := make([]compose.HeaderField, 0, len(headers)+1)
+	hasMessageID := false
+	for _, f := range headers {
+		if strings.EqualFold(f.Key, imap.DraftMarkerHeader) {
+			continue
+		}
+		if strings.EqualFold(f.Key, "Message-ID") {
+			hasMessageID = true
+		}
+		out = append(out, f)
+	}
+	if !hasMessageID {
+		out = append(out, compose.HeaderField{Key: "Message-ID", Value: newMessageID(from)})
+	}
+	return out
+}
+
+// envelopeRecipients collects the RCPT TO addresses from To, Cc, and Bcc,
+// dropping blanks and duplicates by bare address, case-insensitively.
+func envelopeRecipients(groups ...[]*mail.Address) []string {
+	seen := make(map[string]bool)
+	var out []string
+	for _, group := range groups {
+		for _, a := range group {
+			if a == nil {
+				continue
+			}
+			addr := strings.TrimSpace(a.Address)
+			if addr == "" {
+				continue
+			}
+			key := strings.ToLower(addr)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, addr)
+		}
+	}
+	return out
+}
+
+// newMessageID returns a unique RFC 5322 Message-ID in the sender's domain. A
+// failure from crypto/rand (which does not happen on supported platforms) falls
+// back to a timestamp so a send still carries an identifier.
+func newMessageID(from string) string {
+	domain := "localhost"
+	if _, d, ok := strings.Cut(from, "@"); ok && d != "" {
+		domain = d
+	}
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("<%d@%s>", time.Now().UnixNano(), domain)
+	}
+	return "<" + hex.EncodeToString(b[:]) + "@" + domain + ">"
+}
+
+// sendErrorMessage maps a send failure to a user-facing sentence. The message
+// never contains the password.
+func sendErrorMessage(err error, maxSize int64) string {
+	switch {
+	case errors.Is(err, smtp.ErrAuth):
+		return "The mail server rejected the saved password. Sign out and sign in again, then retry."
+	case errors.Is(err, smtp.ErrTooManyRecipients):
+		return "Too many recipients. Remove some and try again."
+	case errors.Is(err, smtp.ErrTooLarge):
+		return fmt.Sprintf("The message is too large (limit %d MB).", maxSize>>20)
+	}
+	if rerr, ok := errors.AsType[*smtp.RecipientError](err); ok {
+		if msg := strings.TrimSpace(rerr.Message); msg != "" {
+			return fmt.Sprintf("The recipient %s was rejected: %s", rerr.Recipient, msg)
+		}
+		return fmt.Sprintf("The recipient %s was rejected. Check the address and try again.", rerr.Recipient)
+	}
+	return "Sending failed. Your message was kept — please try again."
+}

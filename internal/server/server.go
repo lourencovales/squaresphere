@@ -43,6 +43,10 @@ type Server struct {
 
 	// realtime owns the per-user IDLE watchers the long-poll endpoint drives.
 	realtime *WatcherManager
+
+	// sender submits composed messages over SMTP. A nil sender answers the send
+	// route with "sending is unavailable".
+	sender Sender
 }
 
 // Option configures optional Server dependencies.
