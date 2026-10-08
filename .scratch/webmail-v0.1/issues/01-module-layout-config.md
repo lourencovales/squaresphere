@@ -4,9 +4,9 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] go.mod pins go-imap/v2 (>= v2.0.0-beta.8), go-smtp, go-message (+ charset), pgx/v5, bluemonday, html2text, go-sasl; `go build ./...` and `go vet ./...` pass
-- [ ] layout matches the blueprint (cmd/webmail, internal/{config,server,session,auth,imap,cache,mailparse,sanitize,compose,smtp,web,plugins}, migrations, templates/partials, static, tests/integration); no internal/message package
-- [ ] config loads TOML with env overrides for server, imap, smtp, postgres, session (encryption key + key id), limits; invalid config fails fast with an actionable error
-- [ ] config doc example committed; `go test ./internal/config` passes
+- [x] go.mod pins go-imap/v2 (>= v2.0.0-beta.8), go-smtp, go-message (+ charset), pgx/v5, bluemonday, html2text, go-sasl; `go build ./...` and `go vet ./...` pass
+- [x] layout matches the blueprint (cmd/webmail, internal/{config,server,session,auth,imap,cache,mailparse,sanitize,compose,smtp,web,plugins}, migrations, templates/partials, static, tests/integration); no internal/message package
+- [x] config loads TOML with env overrides for server, imap, smtp, postgres, session (encryption key + key id), limits; invalid config fails fast with an actionable error
+- [x] config doc example committed; `go test ./internal/config` passes

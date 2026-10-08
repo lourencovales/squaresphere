@@ -1,4 +1,4 @@
-module github.com/example/webmail
+module git.assilvestrar.club/lourenco/webmail
 
 go 1.27.1
 

@@ -9,7 +9,7 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/example/webmail/internal/config"
+	"git.assilvestrar.club/lourenco/webmail/internal/config"
 )
 
 // configEnv names the environment variable that points at the TOML config

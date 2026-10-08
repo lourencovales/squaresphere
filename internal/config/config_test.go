@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/example/webmail/internal/config"
+	"git.assilvestrar.club/lourenco/webmail/internal/config"
 )
 
 // devKey is a valid base64-encoded 32-byte AES-256 key used across tests.
