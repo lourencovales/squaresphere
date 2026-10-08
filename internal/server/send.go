@@ -14,6 +14,7 @@ import (
 
 	"git.assilvestrar.club/lourenco/webmail/internal/compose"
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
 	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
 )
 
@@ -94,6 +95,23 @@ func (s *Server) handleComposeSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The message.send hook runs once the envelope and message bytes are built
+	// and before the SMTP transaction. It may adjust the envelope (for example
+	// add an archival recipient) or Abort to cancel the send.
+	sendArgs := messageSendArgs{
+		From:       out.From,
+		Recipients: out.Recipients,
+		Subject:    msg.Subject,
+		Size:       len(out.Data),
+	}
+	if hookOut := plugins.Dispatch(s.hooks, r.Context(), plugins.HookMessageSend, &sendArgs); hookOut.Abort {
+		page.Error = "Sending was blocked."
+		s.renderCompose(w, r, "compose-status", page)
+		return
+	}
+	out.From = sendArgs.From
+	out.Recipients = sendArgs.Recipients
+
 	// The error may echo the mail server's status text, which never carries the
 	// password; the password itself is not logged.
 	if err := s.sender.Send(r.Context(), user.Username, user.Password, out); err != nil {
@@ -115,6 +133,16 @@ func (s *Server) handleComposeSend(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.renderCompose(w, r, "compose-status", page)
+}
+
+// messageSendArgs is the typed argument for the message.send hook: the outgoing
+// envelope after composition. A hook may rewrite From or Recipients, or Abort
+// to cancel the send. Subject and Size are read-only context.
+type messageSendArgs struct {
+	From       string
+	Recipients []string
+	Subject    string
+	Size       int
 }
 
 // outgoingMessage converts the compose model into one SMTP transaction. The
