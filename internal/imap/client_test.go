@@ -120,6 +120,24 @@ func TestUnilateralDataHandlerReceivesExists(t *testing.T) {
 	}
 }
 
+// TestDialRequiresTLS13 pins the wrapper's TLS floor. A server that speaks only
+// up to TLS 1.2 must be refused: the wrapper sets MinVersion to 1.3, so a revert
+// to Go's default would negotiate 1.2 against this server and connect.
+func TestDialRequiresTLS13(t *testing.T) {
+	serverTLS := selfSignedTLSConfig(t)
+	serverTLS.MaxVersion = tls.VersionTLS12
+	host, port := startFakeIMAPServerWithTLS(t, serverTLS, "alice", "s3cret", "")
+
+	_, err := imap.Dial(imap.Config{
+		Host:      host,
+		Port:      port,
+		TLSConfig: &tls.Config{InsecureSkipVerify: true},
+	})
+	if !errors.Is(err, imap.ErrDial) {
+		t.Fatalf("Dial(server limited to TLS 1.2) error = %v, want errors.Is(err, imap.ErrDial)", err)
+	}
+}
+
 func TestLoginBadCredentials(t *testing.T) {
 	host, port := startFakeIMAP(t, "alice", "s3cret")
 
@@ -156,6 +174,13 @@ func startFakeIMAP(t *testing.T, wantUser, wantPass string) (string, int) {
 // adds nothing.
 func startFakeIMAPServer(t *testing.T, wantUser, wantPass, loginUntagged string) (string, int) {
 	t.Helper()
+	return startFakeIMAPServerWithTLS(t, selfSignedTLSConfig(t), wantUser, wantPass, loginUntagged)
+}
+
+// startFakeIMAPServerWithTLS is startFakeIMAPServer with an explicit server TLS
+// config, so a test can constrain the versions the fake server accepts.
+func startFakeIMAPServerWithTLS(t *testing.T, serverTLS *tls.Config, wantUser, wantPass, loginUntagged string) (string, int) {
+	t.Helper()
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -163,7 +188,7 @@ func startFakeIMAPServer(t *testing.T, wantUser, wantPass, loginUntagged string)
 	}
 	t.Cleanup(func() { ln.Close() })
 
-	tlsLn := tls.NewListener(ln, selfSignedTLSConfig(t))
+	tlsLn := tls.NewListener(ln, serverTLS)
 	go func() {
 		for {
 			conn, err := tlsLn.Accept()

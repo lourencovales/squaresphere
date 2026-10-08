@@ -132,12 +132,19 @@ func (s *Server) createSession(r *http.Request, username, password string) (sess
 	if err != nil {
 		return session.Session{}, err
 	}
+	// The session CSRF token is freshly random, not the pre-login double-submit
+	// cookie value: a cookie an attacker could fixate on the login request must
+	// not become the token that later guards authenticated mutations.
+	csrfToken, err := randomToken(32)
+	if err != nil {
+		return session.Session{}, err
+	}
 	sess := session.Session{
 		ID:                id,
 		UserID:            userID,
 		EncryptedPassword: ciphertext,
 		KeyID:             keyID,
-		CSRFToken:         csrfCookieValue(r),
+		CSRFToken:         csrfToken,
 		UserAgent:         r.UserAgent(),
 		ExpiresAt:         time.Now().Add(s.sessionTTL()),
 	}
@@ -173,7 +180,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil || !validCSRF(r, user.CSRFToken) {
-		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
 	if err := s.auth.Sessions.Delete(r.Context(), user.SessionID); err != nil {

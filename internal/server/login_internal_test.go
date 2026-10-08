@@ -282,8 +282,37 @@ func TestLoginPostSuccessCreatesSessionAndRedirects(t *testing.T) {
 	if stored.UserID != 1 {
 		t.Errorf("user id = %d, want 1", stored.UserID)
 	}
-	if stored.CSRFToken != token {
-		t.Errorf("session CSRF token = %q, want the validated %q", stored.CSRFToken, token)
+	if stored.CSRFToken == "" {
+		t.Error("session CSRF token is empty, want a fresh token")
+	}
+}
+
+// TestLoginSessionCSRFTokenDiffersFromCookie proves the session's CSRF token is
+// minted fresh at login rather than copied from the pre-login double-submit
+// cookie, which an attacker could have fixated on the request.
+func TestLoginSessionCSRFTokenDiffersFromCookie(t *testing.T) {
+	f := newLoginFixture(t)
+	token, cookie := f.csrfToken(t)
+
+	rec := f.post(t, "/login", url.Values{
+		"csrf_token": {token},
+		"username":   {"alice@example.org"},
+		"password":   {"s3cret"},
+	}, cookie)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303", rec.Code)
+	}
+
+	sess := cookieNamed(t, rec, "webmail_session")
+	stored, err := f.sessions.Get(t.Context(), sess.Value)
+	if err != nil {
+		t.Fatalf("stored session: %v", err)
+	}
+	if stored.CSRFToken == token {
+		t.Errorf("session CSRF token = the pre-login cookie value %q, want a fresh token", token)
+	}
+	if stored.CSRFToken == "" {
+		t.Error("session CSRF token is empty, want a fresh token")
 	}
 }
 
@@ -372,8 +401,11 @@ func TestLogoutRejectsMissingCSRF(t *testing.T) {
 	rec := f.post(t, "/logout", url.Values{},
 		&http.Cookie{Name: "webmail_session", Value: "sid-3"},
 	)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403", rec.Code)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303", rec.Code)
+	}
+	if loc := rec.Header().Get("Location"); loc != "/login" {
+		t.Errorf("Location = %q, want /login", loc)
 	}
 	if f.sessions.count() != 1 {
 		t.Errorf("session row was destroyed despite a missing CSRF token")
