@@ -127,6 +127,112 @@ func TestPoolAcquireHonoursContextWhenExhausted(t *testing.T) {
 	}
 }
 
+// TestPoolAcquireWakesOnRelease proves an Acquire blocked on the semaphore wakes
+// and succeeds when another goroutine returns its connection, not only when its
+// context expires.
+func TestPoolAcquireWakesOnRelease(t *testing.T) {
+	srv := newFakeServer(t)
+	p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 1})
+
+	held := acquire(t, p)
+
+	type result struct {
+		conn *imap.Conn
+		err  error
+	}
+	acquired := make(chan result, 1)
+	go func() {
+		c, err := p.Acquire(t.Context())
+		acquired <- result{c, err}
+	}()
+
+	// Let the waiter block on the exhausted semaphore before releasing.
+	time.Sleep(50 * time.Millisecond)
+	held.Release()
+
+	select {
+	case r := <-acquired:
+		if r.err != nil {
+			t.Fatalf("Acquire after Release: %v", r.err)
+		}
+		r.conn.Release()
+	case <-time.After(2 * time.Second):
+		t.Fatal("Acquire did not wake when the held connection was released")
+	}
+}
+
+// TestPoolAcquireBoundsStalledLogin proves a server that completes the TLS
+// handshake but never answers LOGIN cannot hang Acquire: the bounded wait
+// returns an error instead of blocking forever while holding a semaphore token.
+func TestPoolAcquireBoundsStalledLogin(t *testing.T) {
+	srv := newFakeServer(t)
+	srv.setStallLogin(true)
+	p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 1, CommandTimeout: 150 * time.Millisecond})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+
+	start := time.Now()
+	if _, err := p.Acquire(ctx); err == nil {
+		t.Fatal("Acquire against a server that never answers LOGIN error = nil, want a timeout error")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("Acquire took %v; want it bounded by the command timeout", elapsed)
+	}
+}
+
+// TestConnSelectBounded proves the caller-driven SELECT is bounded too: a
+// server that accepts SELECT but never answers cannot hang the caller.
+func TestConnSelectBounded(t *testing.T) {
+	srv := newFakeServer(t)
+	p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 1, CommandTimeout: 150 * time.Millisecond})
+	c := acquire(t, p)
+	srv.setStallSelect(true)
+
+	start := time.Now()
+	if _, err := c.Select("INBOX"); err == nil {
+		t.Fatal("Select against a stalled server error = nil, want a timeout error")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("Select took %v; want it bounded by the command timeout", elapsed)
+	}
+	c.Release()
+}
+
+// TestPoolFallsBackToFreshDialOnReviveFailure proves that when reviving a
+// pooled connection fails (here the re-SELECT after reconnect is rejected), the
+// pool discards the stale connection and falls back to a fresh dial rather than
+// failing the whole Acquire.
+func TestPoolFallsBackToFreshDialOnReviveFailure(t *testing.T) {
+	srv := newFakeServer(t)
+	p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 1, CommandTimeout: time.Second})
+
+	first := acquire(t, p)
+	if _, err := first.Select("INBOX"); err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+	first.Release()
+
+	srv.setSelectFails(true)
+	srv.dropAll()
+
+	revived, err := p.Acquire(t.Context())
+	if err != nil {
+		t.Fatalf("Acquire after revive failure error = %v, want a fresh-dial fallback", err)
+	}
+	defer revived.Release()
+
+	if got := revived.Client().SelectedMailbox(); got != "" {
+		t.Errorf("fallback connection selected mailbox = %q, want none (fresh dial)", got)
+	}
+	if revived.UIDValidityChanged() {
+		t.Error("UIDValidityChanged = true for a fresh connection with no prior mailbox")
+	}
+	if dials, logins, _ := srv.stats(); dials != 3 || logins != 3 {
+		t.Errorf("stats = dials %d logins %d, want 3/3 (initial, failed revive, fresh fallback)", dials, logins)
+	}
+}
+
 // TestPoolReconnectsDroppedConnection proves a connection the server dropped is
 // re-dialled, re-authenticated and re-SELECTed rather than returned as valid.
 func TestPoolReconnectsDroppedConnection(t *testing.T) {
@@ -277,6 +383,9 @@ type fakeServer struct {
 	dials       int
 	logins      int
 	selects     int
+	stallLogin  bool
+	stallSelect bool
+	failSelect  bool
 	conns       map[net.Conn]struct{}
 }
 
@@ -331,6 +440,28 @@ func (f *fakeServer) setUIDValidity(v uint32) {
 	f.uidValidity = v
 }
 
+// setStallLogin makes the server accept LOGIN but never answer it, so the client
+// blocks until its bounded wait expires.
+func (f *fakeServer) setStallLogin(stall bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stallLogin = stall
+}
+
+// setStallSelect makes the server accept SELECT but never answer it.
+func (f *fakeServer) setStallSelect(stall bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stallSelect = stall
+}
+
+// setSelectFails makes the server reject SELECT with NO.
+func (f *fakeServer) setSelectFails(fail bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failSelect = fail
+}
+
 // dropAll closes every live connection, simulating the server dropping them.
 func (f *fakeServer) dropAll() {
 	f.mu.Lock()
@@ -376,13 +507,27 @@ func (f *fakeServer) serve(conn net.Conn) {
 		case "LOGIN":
 			f.mu.Lock()
 			f.logins++
+			stall := f.stallLogin
 			f.mu.Unlock()
+			if stall {
+				// Never answer; the next ReadString blocks, stalling the client.
+				break
+			}
 			fmt.Fprintf(conn, "%s OK LOGIN completed\r\n", tag)
 		case "SELECT":
 			f.mu.Lock()
 			f.selects++
+			stall := f.stallSelect
+			fail := f.failSelect
 			v := f.uidValidity
 			f.mu.Unlock()
+			if stall {
+				break
+			}
+			if fail {
+				fmt.Fprintf(conn, "%s NO SELECT failed\r\n", tag)
+				break
+			}
 			fmt.Fprintf(conn, "* 0 EXISTS\r\n* OK [UIDVALIDITY %d] UIDs valid\r\n* OK [UIDNEXT 1] Predicted next UID\r\n%s OK [READ-WRITE] SELECT completed\r\n", v, tag)
 		case "NOOP":
 			fmt.Fprintf(conn, "%s OK NOOP completed\r\n", tag)
