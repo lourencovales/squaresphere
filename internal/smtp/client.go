@@ -38,6 +38,12 @@ const (
 // ErrAuth reports that the submission server rejected the session credentials.
 var ErrAuth = errors.New("smtp: authentication failed")
 
+// ErrInsecureAuth reports that authentication was refused because the
+// connection is not protected by TLS. Sending the password as an AUTH PLAIN or
+// AUTH LOGIN exchange over a plaintext connection would expose it to anyone on
+// the path, so the client refuses instead.
+var ErrInsecureAuth = errors.New("smtp: refusing to authenticate over an unencrypted connection")
+
 // ErrTooLarge reports that the message exceeds the configured or server-advertised
 // size limit.
 var ErrTooLarge = errors.New("smtp: message exceeds the size limit")
@@ -45,6 +51,25 @@ var ErrTooLarge = errors.New("smtp: message exceeds the size limit")
 // ErrTooManyRecipients reports that the envelope carries more recipients than
 // allowed.
 var ErrTooManyRecipients = errors.New("smtp: too many recipients")
+
+// TooManyRecipientsError reports an envelope that carried more recipients than
+// the effective cap. It unwraps to ErrTooManyRecipients, so errors.Is keeps
+// working, and carries the cap so the HTTP layer can name it in the user-facing
+// message.
+type TooManyRecipientsError struct {
+	// Count is the number of envelope recipients the caller supplied.
+	Count int
+	// Limit is the effective recipient cap that Count exceeded.
+	Limit int
+}
+
+// Error renders the violation, naming both the count and the cap.
+func (e *TooManyRecipientsError) Error() string {
+	return fmt.Sprintf("%s: %d recipients, limit %d", ErrTooManyRecipients, e.Count, e.Limit)
+}
+
+// Unwrap exposes the sentinel so errors.Is(err, ErrTooManyRecipients) holds.
+func (e *TooManyRecipientsError) Unwrap() error { return ErrTooManyRecipients }
 
 // RecipientError reports one recipient the server refused at RCPT TO, for
 // example a relay-denied destination. Recipient is the address as submitted.
@@ -121,7 +146,7 @@ func (c *Client) Send(ctx context.Context, username, password string, msg *Messa
 
 	maxRecipients := cmp.Or(c.cfg.MaxRecipients, DefaultMaxRecipients)
 	if len(msg.Recipients) > maxRecipients {
-		return fmt.Errorf("%w: %d recipients, limit %d", ErrTooManyRecipients, len(msg.Recipients), maxRecipients)
+		return &TooManyRecipientsError{Count: len(msg.Recipients), Limit: maxRecipients}
 	}
 	maxSize := cmp.Or(c.cfg.MaxMessageSize, DefaultMaxMessageSize)
 	if int64(len(msg.Data)) > maxSize {
@@ -228,9 +253,14 @@ func (c *Client) tlsConfig() *tls.Config {
 }
 
 // authenticate logs in with AUTH PLAIN, falling back to LOGIN when the server
-// does not advertise PLAIN. A permanent rejection stops the fallback: the
-// credentials are wrong, not the mechanism.
+// does not advertise PLAIN. It first refuses to proceed unless the connection
+// is TLS-protected, so the password is never sent in cleartext. A permanent
+// rejection stops the fallback: the credentials are wrong, not the mechanism.
 func (c *Client) authenticate(client *gosmtp.Client, username, password string) error {
+	if _, ok := client.TLSConnectionState(); !ok {
+		return ErrInsecureAuth
+	}
+
 	attempts := []struct {
 		mech string
 		sasl sasl.Client

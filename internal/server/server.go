@@ -41,6 +41,11 @@ type Server struct {
 	parts        PartSource
 	remotePolicy sanitize.RemotePolicy
 
+	// renders memoizes sanitized message bodies, keyed by message identity,
+	// remote-image policy and frame origin, so a repeated open does not
+	// re-sanitize. It is never nil: New supplies a bounded default.
+	renders *sanitize.RenderCache
+
 	// realtime owns the per-user IDLE watchers the long-poll endpoint drives.
 	realtime *WatcherManager
 
@@ -74,13 +79,25 @@ func WithRealtime(m *WatcherManager) Option {
 	return func(s *Server) { s.realtime = m }
 }
 
+// WithRenderCache supplies the sanitized-body cache the message view renders
+// through. A server built without it uses a bounded default cache; a nil cache
+// is ignored.
+func WithRenderCache(cache *sanitize.RenderCache) Option {
+	return func(s *Server) {
+		if cache != nil {
+			s.renders = cache
+		}
+	}
+}
+
 // New builds the server and registers its routes. static is the vendored asset
 // tree served under /static/; pass nil to disable static serving in tests.
 func New(logger *slog.Logger, renderer *web.Renderer, static fs.FS, opts ...Option) *Server {
 	s := &Server{
-		logger: logger,
-		render: renderer,
-		mux:    http.NewServeMux(),
+		logger:  logger,
+		render:  renderer,
+		mux:     http.NewServeMux(),
+		renders: sanitize.NewRenderCache(0),
 	}
 	for _, opt := range opts {
 		opt(s)

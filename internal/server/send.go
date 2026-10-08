@@ -209,6 +209,9 @@ func sendErrorMessage(err error, maxSize int64) string {
 	case errors.Is(err, smtp.ErrAuth):
 		return "The mail server rejected the saved password. Sign out and sign in again, then retry."
 	case errors.Is(err, smtp.ErrTooManyRecipients):
+		if over, ok := errors.AsType[*smtp.TooManyRecipientsError](err); ok {
+			return fmt.Sprintf("Too many recipients (limit %d). Remove some and try again.", over.Limit)
+		}
 		return "Too many recipients. Remove some and try again."
 	case errors.Is(err, smtp.ErrTooLarge):
 		return fmt.Sprintf("The message is too large (limit %d MB).", maxSize>>20)

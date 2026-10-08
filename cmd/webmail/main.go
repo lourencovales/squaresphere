@@ -96,6 +96,7 @@ func main() {
 		DialTimeout:    cfg.SMTP.DialTimeout.Std(),
 		Timeout:        cfg.SMTP.Timeout.Std(),
 		MaxMessageSize: cfg.Limits.MaxMessageSize,
+		MaxRecipients:  cfg.Limits.MaxRecipients,
 	})
 
 	srv := server.New(slog.Default(), renderer, webmail.Static(),

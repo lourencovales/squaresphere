@@ -267,8 +267,18 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 		view.Error = "This message could not be loaded."
 		return view
 	}
-	applyMessage(&view, opened.Message, folder, uid, policy, origin, user.BodyPreference == bodyHTML, user.Location)
+	applyMessage(&view, opened.Message, folder, uid, policy, origin, user.BodyPreference == bodyHTML, user.Location, s.renders, renderCacheKey(user.ID, folder, uid, policy, origin))
 	return view
+}
+
+// renderCacheKey builds the render-cache key for one message under one policy
+// and frame origin. The key includes the message identity (user, folder, UID),
+// the remote-image policy, and the frame origin/CSP, so a body rendered for one
+// of them is never served for another. The sanitize version is not in the key:
+// RenderCache stamps each entry with it and invalidates on a bump.
+func renderCacheKey(userID int64, folder string, uid uint32, policy sanitize.RemotePolicy, origin string) string {
+	identity := strconv.FormatInt(userID, 10) + "\x00" + folder + "\x00" + strconv.FormatUint(uint64(uid), 10)
+	return sanitize.RenderCacheKeyWithOrigin(identity, policy, origin)
 }
 
 // neighborLinks finds uid in rows (ordered newest first) and returns the links
@@ -293,13 +303,14 @@ func neighborLinks(rows []MailMessage, folder string, page int, uid uint32) (has
 // applyMessage copies the parsed model into the view, surfacing truncation and
 // per-part parse errors instead of swallowing them. preferHTML forces the HTML
 // part when the user asked for it (ADR-0008). loc localizes the rendered date.
-func applyMessage(view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string, preferHTML bool, loc *time.Location) {
+// renders memoizes the sanitized HTML body under cacheKey.
+func applyMessage(view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string, preferHTML bool, loc *time.Location, renders *sanitize.RenderCache, cacheKey string) {
 	view.Subject = m.Header.Subject
 	view.From = addressList(m.Header.From)
 	view.To = addressList(m.Header.To)
 	view.Cc = addressList(m.Header.Cc)
 	view.Date = dateLabel(m.Header.Date, loc)
-	applyBody(view, m, folder, uid, policy, origin, preferHTML)
+	applyBody(view, m, folder, uid, policy, origin, preferHTML, renders, cacheKey)
 	applyAttachments(view, m.Attachments, folder, uid)
 	view.Truncated = m.Truncated
 	for _, e := range m.Errors {
@@ -311,8 +322,9 @@ func applyMessage(view *MessageView, m *mailparse.Message, folder string, uid ui
 // otherwise the sanitized, remote-content-processed HTML part. ADR-0008 makes
 // plain the preference whenever a message carries both, unless the user's
 // setting forces HTML. Remote images are blocked per policy and cid references
-// resolve to same-origin part URLs.
-func applyBody(view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string, preferHTML bool) {
+// resolve to same-origin part URLs. renders memoizes the HTML body under
+// cacheKey.
+func applyBody(view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string, preferHTML bool, renders *sanitize.RenderCache, cacheKey string) {
 	if m.Plain != "" && !(preferHTML && m.HTML != "") {
 		view.Body = m.Plain
 		return
@@ -320,13 +332,15 @@ func applyBody(view *MessageView, m *mailparse.Message, folder string, uid uint3
 	if m.HTML == "" {
 		return
 	}
-	renderHTMLBody(view, m, folder, uid, policy, origin)
+	renderHTMLBody(view, m, folder, uid, policy, origin, renders, cacheKey)
 }
 
-// renderHTMLBody sanitizes the HTML part, wraps it in the sandboxed frame's own
-// document, and records whether remote images were blocked.
-func renderHTMLBody(view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string) {
-	body, remoteBlocked := sanitize.RenderBody(m.HTML, m.InlineCID, policy, func(section string) string {
+// renderHTMLBody sanitizes the HTML part through the render cache, wraps it in
+// the sandboxed frame's own document, and records whether remote images were
+// blocked. cacheKey identifies the message, policy and origin, so a repeat open
+// is served from the cache instead of re-sanitizing.
+func renderHTMLBody(view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string, renders *sanitize.RenderCache, cacheKey string) {
+	body, remoteBlocked := renders.Render(cacheKey, m.HTML, m.InlineCID, policy, func(section string) string {
 		return partURL(folder, uid, section)
 	})
 	// Wrap the sanitized body in the sandboxed frame's own document, which

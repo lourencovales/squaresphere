@@ -352,8 +352,40 @@ func TestSendEnforcesRecipientLimit(t *testing.T) {
 	if !errors.Is(err, smtp.ErrTooManyRecipients) {
 		t.Fatalf("Send error = %v, want ErrTooManyRecipients", err)
 	}
+	// The typed error must name both the supplied count and the effective cap,
+	// so the HTTP layer can render a message with the limit in it.
+	over, ok := errors.AsType[*smtp.TooManyRecipientsError](err)
+	if !ok {
+		t.Fatalf("Send error = %v, want *smtp.TooManyRecipientsError", err)
+	}
+	if over.Count != 3 || over.Limit != 2 {
+		t.Errorf("TooManyRecipientsError = %+v, want Count 3, Limit 2", over)
+	}
 	if len(be.accepted()) != 0 {
 		t.Errorf("server accepted a transaction with too many recipients")
+	}
+}
+
+// TestSendRefusesPlaintextAuth proves the client never sends the password over
+// an unencrypted connection: with StartTLS disabled, Send fails with
+// ErrInsecureAuth before any AUTH exchange.
+func TestSendRefusesPlaintextAuth(t *testing.T) {
+	be := &fakeBackend{user: "alice@example.com", pass: "s3cret", mechanisms: []string{"PLAIN", "LOGIN"}}
+	addr, clientTLS := startFakeServer(t, be)
+
+	// StartTLS off leaves the connection plaintext even though the fake server
+	// offers STARTTLS.
+	client := newTestClient(addr, clientTLS, func(c *smtp.Config) { c.StartTLS = false })
+
+	err := client.Send(t.Context(), be.user, be.pass, sampleMessage())
+	if !errors.Is(err, smtp.ErrInsecureAuth) {
+		t.Fatalf("Send error = %v, want ErrInsecureAuth", err)
+	}
+	if be.authUser != "" || be.authPass != "" {
+		t.Errorf("server saw credentials over a plaintext connection: (%q, %q)", be.authUser, be.authPass)
+	}
+	if len(be.accepted()) != 0 {
+		t.Errorf("server accepted a transaction over a plaintext connection")
 	}
 }
 

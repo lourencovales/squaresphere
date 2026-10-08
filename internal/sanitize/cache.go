@@ -126,10 +126,20 @@ func (c *RenderCache) remove(el *list.Element) {
 
 // RenderCacheKey builds the cache key for one message under one remote-content
 // policy. The message identity must be stable and unique (for example
-// mailbox/uidvalidity/uid); policy is included so a body rendered with remote
-// images blocked is never served after the reader allows images. The
+// user/mailbox/uidvalidity/uid); policy is included so a body rendered with
+// remote images blocked is never served after the reader allows images. The
 // SanitizeVersion is deliberately not part of the key: the cache stamps each
-// entry with it and invalidates on a bump.
+// entry with it and invalidates on a bump. When the output also depends on the
+// frame origin or CSP, use RenderCacheKeyWithOrigin.
 func RenderCacheKey(messageID string, policy RemotePolicy) string {
 	return messageID + "\x00" + string(policy)
+}
+
+// RenderCacheKeyWithOrigin builds the cache key for one message under one
+// remote-content policy and one frame origin. origin is the request scheme+host
+// baked into the message-scope CSP (MessageScopeCSP), so a body rendered for one
+// origin is never served to a request from another. It composes RenderCacheKey
+// with the origin so the version-stamped entry keying stays in one place.
+func RenderCacheKeyWithOrigin(messageID string, policy RemotePolicy, origin string) string {
+	return RenderCacheKey(messageID, policy) + "\x00" + origin
 }

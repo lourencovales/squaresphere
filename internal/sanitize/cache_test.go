@@ -132,6 +132,22 @@ func TestRenderCacheKeySeparatesPolicy(t *testing.T) {
 	}
 }
 
+// TestRenderCacheKeyWithOriginSeparatesOrigin pins the origin component: the
+// same message under the same policy but a different frame origin must not
+// collide, because the CSP baked into the rendered document differs.
+func TestRenderCacheKeyWithOriginSeparatesOrigin(t *testing.T) {
+	same := RenderCacheKeyWithOrigin("m", RemoteAsk, "http://a.test")
+	if same != RenderCacheKeyWithOrigin("m", RemoteAsk, "http://a.test") {
+		t.Error("RenderCacheKeyWithOrigin is not stable for identical inputs")
+	}
+	if same == RenderCacheKeyWithOrigin("m", RemoteAsk, "https://b.test") {
+		t.Error("RenderCacheKeyWithOrigin collides across frame origins")
+	}
+	if same == RenderCacheKeyWithOrigin("m", RemoteAllow, "http://a.test") {
+		t.Error("RenderCacheKeyWithOrigin collides across remote-content policies")
+	}
+}
+
 // TestRenderCacheConcurrent exercises the cache from many goroutines so the
 // race detector can flag an unsynchronized map or list.
 func TestRenderCacheConcurrent(t *testing.T) {

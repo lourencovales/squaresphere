@@ -297,6 +297,25 @@ func TestComposeSendLimitErrors(t *testing.T) {
 	}
 }
 
+// TestComposeSendRecipientLimitNamesTheCap proves the user-facing message names
+// the configured recipient cap when the transport reports it.
+func TestComposeSendRecipientLimitNamesTheCap(t *testing.T) {
+	s := sendTestServer(t, &fakeSender{err: &smtp.TooManyRecipientsError{Count: 3, Limit: 2}})
+
+	rec := postSend(t, s, map[string]string{
+		"csrf_token":  "csrf-1",
+		"to":          "bob@example.com",
+		"subject":     "Hi",
+		"body":        "text",
+		"body_format": "text",
+	}, true)
+
+	got := rec.Body.String()
+	if !strings.Contains(got, "Too many recipients (limit 2)") {
+		t.Errorf("recipient cap message does not name the limit:\n%s", got)
+	}
+}
+
 // TestComposeSendFilesSentCopy proves that after a 250 the handler hands the
 // transmitted bytes to the sent-copy filer, so the message is APPENDed to the
 // account's \Sent folder (and the draft cleared) on the success path only.

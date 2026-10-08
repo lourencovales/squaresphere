@@ -43,4 +43,5 @@ encryption_key = ""
 [limits]
 max_message_size = 26214400
 max_attachments = 50
+max_recipients = 100
 page_size = 50
