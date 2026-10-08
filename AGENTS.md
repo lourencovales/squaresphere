@@ -11,3 +11,10 @@ Five canonical roles, label strings equal to their names. See `docs/agents/triag
 ### Domain docs
 
 Single-context: `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+## Working agreements
+
+- **Independent review is required.** Every implemented ticket is reviewed by the `reviewer` subagent — a *different model* from the implementer — before it counts as done. Implementers may be any model; the reviewer must be the `reviewer` agent with fresh context, reviewing the change against the ticket's acceptance criteria. Findings are addressed by a follow-up `worker` pass, then re-verified.
+- **The plan of record is authoritative.** `docs/blueprint.json` is canonical; `docs/BLUEPRINT.md` is generated from it by `scripts/render-blueprint.py`. Work status lives in `.scratch/webmail-v0.1/issues/`.
+- **Secrets never enter the repo.** Dev credentials live in `/home/claude/webmail-dev/dev.env` (outside the repo, chmod 600). Reference it; never copy values into committed files.
+- **Every change ships with tests.** Drive work with the `tdd` skill; `go build ./...`, `go vet ./...`, and `go test ./...` must pass before a ticket is called done.
