@@ -92,14 +92,45 @@ func TestQuotaRootErrorsWhenCommandRejected(t *testing.T) {
 	}
 }
 
+// TestQuotaRootResolvesStorageFromALaterRoot pins the multi-root scan: when the
+// first quota root the server names carries no STORAGE resource, the loop must
+// keep looking and resolve the STORAGE reported by a later root.
+func TestQuotaRootResolvesStorageFromALaterRoot(t *testing.T) {
+	srv := newQuotaServer(t, quotaConfig{
+		advertiseQuota: true,
+		quotaRoots:     []string{"root-a", "root-b"},
+		quotaLines: []string{
+			`* QUOTA "root-a" (MESSAGE 3 100)`,
+			`* QUOTA "root-b" (STORAGE 4096 8192)`,
+		},
+	})
+
+	q, err := dialQuota(t, srv).QuotaRoot("INBOX")
+	if err != nil {
+		t.Fatalf("QuotaRoot: %v", err)
+	}
+	if !q.Available {
+		t.Fatal("QuotaRoot Available = false, want the STORAGE entry of the later root")
+	}
+	if q.Used != 4096 || q.Limit != 8192 {
+		t.Errorf("QuotaRoot used/limit = %d/%d, want 4096/8192", q.Used, q.Limit)
+	}
+}
+
 // quotaConfig configures the fake QUOTA server.
 type quotaConfig struct {
 	// advertiseQuota adds QUOTA to the advertised capabilities.
 	advertiseQuota bool
 	// quotaErr, when set, is the status ("NO" or "BAD") GETQUOTAROOT returns.
 	quotaErr string
+	// quotaRoots lists the quota roots named in the untagged QUOTAROOT
+	// response. Empty means the single root "".
+	quotaRoots []string
 	// quotaLine is the untagged QUOTA response sent after QUOTAROOT.
 	quotaLine string
+	// quotaLines lists several untagged QUOTA responses sent in order, for a
+	// server that reports more than one quota root.
+	quotaLines []string
 }
 
 // quotaServer is a minimal implicit-TLS IMAP server that answers CAPABILITY,
@@ -191,7 +222,18 @@ func (s *quotaServer) serve(conn net.Conn, cfg quotaConfig) {
 				fmt.Fprintf(conn, "%s %s GETQUOTAROOT failed\r\n", tag, cfg.quotaErr)
 				continue
 			}
-			fmt.Fprintf(conn, "* QUOTAROOT INBOX \"\"\r\n")
+			roots := cfg.quotaRoots
+			if len(roots) == 0 {
+				roots = []string{""}
+			}
+			quoted := make([]string, len(roots))
+			for i, root := range roots {
+				quoted[i] = strconv.Quote(root)
+			}
+			fmt.Fprintf(conn, "* QUOTAROOT INBOX %s\r\n", strings.Join(quoted, " "))
+			for _, line := range cfg.quotaLines {
+				fmt.Fprintf(conn, "%s\r\n", line)
+			}
 			if cfg.quotaLine != "" {
 				fmt.Fprintf(conn, "%s\r\n", cfg.quotaLine)
 			}

@@ -117,6 +117,7 @@ func (s Session) Key() ([]byte, error) {
 type Limits struct {
 	MaxMessageSize int64 `toml:"max_message_size"` // bytes
 	MaxAttachments int   `toml:"max_attachments"`  // count
+	MaxRecipients  int   `toml:"max_recipients"`   // envelope recipients per send
 	PageSize       int   `toml:"page_size"`        // messages per list page
 }
 
@@ -154,6 +155,7 @@ func Defaults() Config {
 		Limits: Limits{
 			MaxMessageSize: 25 << 20, // 25 MiB
 			MaxAttachments: 50,
+			MaxRecipients:  100,
 			PageSize:       50,
 		},
 	}
@@ -324,6 +326,9 @@ func applyEnv(cfg *Config) error {
 	if err := envInt("WEBMAIL_LIMITS_MAX_ATTACHMENTS", &cfg.Limits.MaxAttachments); err != nil {
 		return err
 	}
+	if err := envInt("WEBMAIL_LIMITS_MAX_RECIPIENTS", &cfg.Limits.MaxRecipients); err != nil {
+		return err
+	}
 	if err := envInt("WEBMAIL_LIMITS_PAGE_SIZE", &cfg.Limits.PageSize); err != nil {
 		return err
 	}
@@ -413,6 +418,9 @@ func (c *Config) validate() error {
 	}
 	if c.Limits.MaxAttachments < 0 {
 		errs = append(errs, fmt.Errorf("limits.max_attachments %d must not be negative", c.Limits.MaxAttachments))
+	}
+	if c.Limits.MaxRecipients < 1 {
+		errs = append(errs, fmt.Errorf("limits.max_recipients %d must be at least 1", c.Limits.MaxRecipients))
 	}
 	if c.Limits.PageSize < 1 {
 		errs = append(errs, fmt.Errorf("limits.page_size %d must be at least 1", c.Limits.PageSize))

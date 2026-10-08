@@ -108,6 +108,47 @@ func remoteSrcAttr(out, url string) bool {
 	return strings.Contains(frameDoc(out), ` src="`+url+`"`)
 }
 
+// TestMessageViewServesSecondRenderFromCache proves applyBody routes through the
+// render cache: a pre-seeded entry keyed to the message, remote-image policy and
+// frame origin is served instead of the message's real body, while a different
+// policy or origin misses and re-renders.
+func TestMessageViewServesSecondRenderFromCache(t *testing.T) {
+	const real = `<p>the real body</p>`
+	const sentinel = `<p>cached sentinel</p>`
+	const folder = "INBOX"
+	const uid = uint32(1)
+	const origin = "http://example.com"
+
+	user := remoteUser("")
+	cache := sanitize.NewRenderCache(4)
+	// Seed the entry a first render of this message would have stored.
+	cache.Put(renderCacheKey(user.ID, folder, uid, sanitize.RemoteAsk, origin), sanitize.RenderEntry{Body: sentinel})
+
+	s := remoteServer(t, htmlOnlySource(real), nil, WithRenderCache(cache))
+
+	// Same identity, policy and origin: the cached body is served verbatim.
+	hit := s.messageViewPolicy(t.Context(), user, folder, 1, uid, sanitize.RemoteAsk, origin)
+	if !strings.Contains(string(hit.HTMLBody), "cached sentinel") {
+		t.Errorf("identical render did not come from the cache:\n%s", hit.HTMLBody)
+	}
+	if strings.Contains(string(hit.HTMLBody), "the real body") {
+		t.Errorf("identical render re-sanitized instead of using the cache:\n%s", hit.HTMLBody)
+	}
+
+	// A different remote-image policy is a different key, so it re-renders.
+	allow := s.messageViewPolicy(t.Context(), user, folder, 1, uid, sanitize.RemoteAllow, origin)
+	if !strings.Contains(string(allow.HTMLBody), "the real body") {
+		t.Errorf("different policy did not miss the cache:\n%s", allow.HTMLBody)
+	}
+
+	// A different frame origin is a different key too: the CSP is baked into
+	// the rendered document, so it must not be shared across origins.
+	other := s.messageViewPolicy(t.Context(), user, folder, 1, uid, sanitize.RemoteAsk, "https://other.test")
+	if !strings.Contains(string(other.HTMLBody), "the real body") {
+		t.Errorf("different origin did not miss the cache:\n%s", other.HTMLBody)
+	}
+}
+
 // TestMessageViewBlocksRemoteImagesUnderAsk proves the default policy rewrites a
 // remote image to the placeholder, remembers the original URL, and offers the
 // click-to-load banner.

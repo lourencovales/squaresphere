@@ -76,6 +76,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Limits.PageSize != 50 {
 		t.Errorf("limits.page_size = %d, want 50", cfg.Limits.PageSize)
 	}
+	if cfg.Limits.MaxRecipients != 100 {
+		t.Errorf("limits.max_recipients = %d, want 100", cfg.Limits.MaxRecipients)
+	}
 }
 
 func TestLoadFileValues(t *testing.T) {
@@ -118,6 +121,7 @@ encryption_key = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY="
 [limits]
 max_message_size = 10485760
 max_attachments = 10
+max_recipients = 25
 page_size = 25
 `)
 
@@ -144,7 +148,7 @@ page_size = 25
 	if cfg.Session.CookieName != "wm" || cfg.Session.TTL.Std() != 2*time.Hour || cfg.Session.KeyID != "2026-01" {
 		t.Errorf("session = %+v", cfg.Session)
 	}
-	if cfg.Limits.MaxMessageSize != 10485760 || cfg.Limits.MaxAttachments != 10 || cfg.Limits.PageSize != 25 {
+	if cfg.Limits.MaxMessageSize != 10485760 || cfg.Limits.MaxAttachments != 10 || cfg.Limits.MaxRecipients != 25 || cfg.Limits.PageSize != 25 {
 		t.Errorf("limits = %+v", cfg.Limits)
 	}
 }
