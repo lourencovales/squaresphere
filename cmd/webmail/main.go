@@ -99,7 +99,8 @@ func main() {
 			Pools:      registry,
 			CookieName: cfg.Session.CookieName,
 			TTL:        cfg.Session.TTL.Std(),
-		}))
+		}),
+		server.WithPartSource(server.NewPoolPartSource(registry)))
 	httpSrv := &http.Server{
 		Addr:              cfg.Server.ListenAddr,
 		Handler:           srv.Handler(),

@@ -12,6 +12,15 @@ import (
 // caller can surface it as a per-part warning.
 var errMalformedBase64 = errors.New("malformed base64")
 
+// DecodeContent undoes one part's Content-Transfer-Encoding, returning the
+// decoded bytes. It is the exported entry point to the same lenient decoder the
+// message walk uses, so a download and a rendered body agree on the bytes. The
+// error is advisory: malformed base64 is filtered down to whatever decodes and
+// an unknown encoding leaves the bytes untouched.
+func DecodeContent(encoding string, raw []byte) ([]byte, error) {
+	return decodeTransfer(encoding, raw)
+}
+
 // decodeTransfer undoes one part's Content-Transfer-Encoding. It is total:
 // malformed base64 is filtered down to whatever decodes, quoted-printable never
 // fails, and an unknown encoding leaves the bytes untouched. The returned error

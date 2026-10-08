@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"mime"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -25,6 +26,15 @@ type PartQuery struct {
 type PartData struct {
 	ContentType string
 	Bytes       []byte
+
+	// Filename is the decoded display filename for a download; it is served
+	// with an RFC 2231 Content-Disposition. Empty when the part had none.
+	Filename string
+	// Size is the part's stored size when the source knows it, else 0.
+	Size int64
+	// Truncated reports that the part exceeded the download cap, so Bytes holds
+	// only the capped prefix.
+	Truncated bool
 }
 
 // PartSource is the narrow seam the inline-part handler serves bytes through.
@@ -63,6 +73,20 @@ func partURL(folder string, uid uint32, section string) string {
 // origin. It fails closed: with no PartSource wired it answers 501, and an
 // unknown or invalid section answers 404/400, so it never panics.
 func (s *Server) handleMailPart(w http.ResponseWriter, r *http.Request) {
+	s.servePart(w, r, false)
+}
+
+// handleMailAttachment serves one MIME part as a download: the same fetch as
+// handleMailPart, but written with a Content-Disposition attachment header so
+// the browser saves it instead of rendering it same-origin. It fails closed the
+// same way.
+func (s *Server) handleMailAttachment(w http.ResponseWriter, r *http.Request) {
+	s.servePart(w, r, true)
+}
+
+// servePart resolves one part through the PartSource seam. download selects the
+// Content-Disposition attachment response instead of the inline one.
+func (s *Server) servePart(w http.ResponseWriter, r *http.Request, download bool) {
 	user, ok := UserFromContext(r.Context())
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -71,7 +95,7 @@ func (s *Server) handleMailPart(w http.ResponseWriter, r *http.Request) {
 	if s.parts == nil {
 		s.logger.ErrorContext(r.Context(), "part view: no part source is configured",
 			"request_id", RequestID(r.Context()))
-		http.Error(w, "Inline images are unavailable.", http.StatusNotImplemented)
+		http.Error(w, "This part is unavailable.", http.StatusNotImplemented)
 		return
 	}
 
@@ -113,5 +137,23 @@ func (s *Server) handleMailPart(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=3600")
+	if download {
+		s.setDownloadHeaders(w, data)
+	}
 	_, _ = w.Write(data.Bytes)
+}
+
+// setDownloadHeaders marks the response as a download and names the file with an
+// RFC 2231 Content-Disposition, so a non-ASCII filename survives intact and a
+// hostile type cannot render inline from our origin.
+func (s *Server) setDownloadHeaders(w http.ResponseWriter, data *PartData) {
+	name := data.Filename
+	if name == "" {
+		name = "attachment"
+	}
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	w.Header().Set("Content-Length", strconv.Itoa(len(data.Bytes)))
+	if data.Truncated {
+		w.Header().Set("X-Part-Truncated", "true")
+	}
 }

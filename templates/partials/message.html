@@ -16,6 +16,7 @@
 {{template "remote-content-banner" .}}
 {{if .HTMLBody}}<div class="message-body message-html">{{.HTMLBody}}</div>
 {{else}}<pre class="message-body">{{.Body}}</pre>{{end}}
+{{template "attachment-list" .}}
 {{end}}
 <nav class="message-actions" aria-label="Message actions">
 <a class="message-reply" href="{{.ReplyURL}}">Reply</a>

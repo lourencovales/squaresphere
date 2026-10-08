@@ -221,8 +221,10 @@ func attachmentMetadata(bs goimap.BodyStructure) ([]mailparse.Attachment, map[st
 		}
 		mediaType := p.MediaType()
 		disp := ""
+		var dispParams map[string]string
 		if d := p.Disposition(); d != nil {
 			disp = d.Value
+			dispParams = d.Params
 		}
 		if (mediaType == "text/plain" || mediaType == "text/html") && !strings.EqualFold(disp, "attachment") {
 			return true // inline body text, not an attachment
@@ -231,7 +233,7 @@ func attachmentMetadata(bs goimap.BodyStructure) ([]mailparse.Attachment, map[st
 		section := slices.Clone(path)
 		attachments = append(attachments, mailparse.Attachment{
 			Section:     section,
-			Filename:    p.Filename(),
+			Filename:    mailparse.DecodeFilename(dispParams, p.Params),
 			ContentType: mediaType,
 			Size:        int64(p.Size),
 			Disposition: disp,
