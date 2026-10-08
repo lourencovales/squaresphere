@@ -83,6 +83,7 @@ func main() {
 			cache.NewIndexRepository(st.Pool()),
 			cache.NewEnvelopeRepository(st.Pool()),
 		)),
+		server.WithMessageSource(server.NewPoolMessageSource(registry)),
 		server.WithComposeLimits(cfg.Limits.MaxMessageSize, cfg.Limits.MaxAttachments),
 		server.WithAuth(server.AuthConfig{
 			Sessions:   session.New(st.Pool()),

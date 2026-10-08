@@ -29,6 +29,7 @@ type Server struct {
 	folders  FolderSource
 	drafts   DraftSaver
 	messages MessageStore
+	opener   MessageSource
 
 	maxMessageSize int64
 	maxAttachments int

@@ -18,6 +18,7 @@ func (s *Server) routes(static fs.FS) {
 	s.mux.HandleFunc("POST /login", s.handleLoginPost)
 	s.mux.Handle("GET /mail", s.requireAuth(http.HandlerFunc(s.handleMail)))
 	s.mux.Handle("GET /mail/messages", s.requireAuth(http.HandlerFunc(s.handleMailMessages)))
+	s.mux.Handle("GET /mail/message", s.requireAuth(http.HandlerFunc(s.handleMailMessage)))
 	s.mux.Handle("GET /compose", s.requireAuth(http.HandlerFunc(s.handleCompose)))
 	s.mux.Handle("POST /compose/draft", s.requireAuth(http.HandlerFunc(s.handleComposeDraft)))
 	s.mux.Handle("POST /logout", s.requireAuth(http.HandlerFunc(s.handleLogout)))

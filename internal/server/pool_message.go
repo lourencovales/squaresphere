@@ -1,0 +1,52 @@
+package server
+
+import (
+	"context"
+
+	goimap "github.com/emersion/go-imap/v2"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+)
+
+// PoolMessageSource is the production MessageSource: it opens a message on the
+// user's pooled connection, selecting the requested mailbox first when the
+// borrowed connection has a different one selected.
+type PoolMessageSource struct {
+	registry *imap.Registry
+}
+
+// NewPoolMessageSource adapts the connection registry to the MessageSource
+// seam. The registry owns pool lifetime; the source only borrows a connection
+// for each open.
+func NewPoolMessageSource(registry *imap.Registry) *PoolMessageSource {
+	return &PoolMessageSource{registry: registry}
+}
+
+// OpenMessage borrows the user's pooled connection, selects q's mailbox when it
+// is not already selected, and fetches and parses the message. The connection
+// is released even when the open fails.
+func (s *PoolMessageSource) OpenMessage(ctx context.Context, q MessageOpenQuery) (*OpenedMessage, error) {
+	lease, err := s.registry.Acquire(ctx, q.Username, q.Password)
+	if err != nil {
+		return nil, err
+	}
+	defer lease.Release()
+
+	if lease.Mailbox() != q.Mailbox {
+		if _, err := lease.Select(ctx, q.Mailbox); err != nil {
+			return nil, err
+		}
+	}
+	opened, err := lease.OpenMessage(ctx, goimap.UID(q.UID), imap.OpenOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return &OpenedMessage{
+		UID:     uint32(opened.UID),
+		Flags:   opened.Flags,
+		Message: opened.Message,
+	}, nil
+}
+
+// Compile-time proof the adapter satisfies the seam.
+var _ MessageSource = (*PoolMessageSource)(nil)

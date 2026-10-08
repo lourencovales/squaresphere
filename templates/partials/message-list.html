@@ -10,7 +10,7 @@
 <tbody>
 {{range .Messages}}<tr class="message-row{{if .Unread}} unread{{end}}">
 <td class="message-from">{{.From}}</td>
-<td class="message-subject">{{if .Flagged}}<span class="message-flag" title="Flagged">Flagged</span> {{end}}{{if .HasAttachment}}<span class="message-attachment" title="Has attachment">Attachment</span> {{end}}{{.Subject}}</td>
+<td class="message-subject"><a class="message-link" href="{{$.MessageURL .UID}}" hx-get="{{$.MessageURL .UID}}" hx-target="#mail-pane" hx-swap="innerHTML">{{if .Flagged}}<span class="message-flag" title="Flagged">Flagged</span> {{end}}{{if .HasAttachment}}<span class="message-attachment" title="Has attachment">Attachment</span> {{end}}{{.Subject}}</a></td>
 <td class="message-date">{{.DateLabel}}</td>
 <td class="message-size">{{.SizeLabel}}</td>
 <td class="message-flags">{{if .Unread}}<span class="flag-label flag-unread">Unread</span>{{end}}{{if .Flagged}}<span class="flag-label flag-flagged">Flagged</span>{{end}}</td>
