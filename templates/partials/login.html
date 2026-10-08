@@ -1,7 +1,14 @@
 {{define "login"}}
-<section class="login" aria-labelledby="login-title">
+<section id="login" class="login" aria-labelledby="login-title">
 <h1 id="login-title">Sign in to Webmail</h1>
-<p>Authentication is not implemented yet. This placeholder page is wired so the
-server, layout, and htmx baseline can be exercised (ticket 09 adds login).</p>
+{{if .Error}}<p id="login-error" class="error" role="alert">{{.Error}}</p>{{end}}
+<form method="post" action="/login" hx-post="/login" hx-target="#login" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label for="username">Email address</label>
+<input id="username" name="username" type="email" autocomplete="username" required value="{{.Username}}">
+<label for="password">Password</label>
+<input id="password" name="password" type="password" autocomplete="current-password" required>
+<button type="submit">Sign in</button>
+</form>
 </section>
 {{end}}

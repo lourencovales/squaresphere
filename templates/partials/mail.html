@@ -1,0 +1,13 @@
+{{define "mail"}}
+<section class="mail" aria-labelledby="mail-title">
+<header class="mail-toolbar">
+<h1 id="mail-title">Webmail</h1>
+<span class="identity">Signed in as {{.Username}}</span>
+<form method="post" action="/logout" hx-post="/logout" hx-target="#main" hx-swap="innerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<button type="submit">Sign out</button>
+</form>
+</header>
+<p class="placeholder">Your mailbox will appear here.</p>
+</section>
+{{end}}
