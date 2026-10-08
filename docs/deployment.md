@@ -1,0 +1,433 @@
+# Deployment
+
+This is the operator runbook for running the webmail against an existing
+postfix + dovecot + postgres stack. The webmail is a pure protocol client: it
+reads mail over IMAP and submits mail over SMTP, and it keeps its own
+sessions/cache schema in a Postgres database that is **separate from** the mail
+server's auth database. Nothing here requires changing your mail storage or
+Dovecot/Postfix auth setup beyond the connection budget described below.
+
+Everything below is exercised by the same gate CI runs:
+
+```sh
+./scripts/ci.sh   # gofmt, build, vet, race tests, integration suite
+```
+
+## 1. Build
+
+The module targets Go 1.27. From a clean checkout:
+
+```sh
+go build -o /usr/local/bin/webmail ./cmd/webmail
+go build -o /usr/local/bin/webmail-migrate ./cmd/migrate
+```
+
+`cmd/webmail` is the server; `cmd/migrate` applies pending Postgres migrations
+and exits. The frontend assets (htmx, CSS, JS, templates) are embedded in the
+server binary, so there is no asset-copy step and no npm build.
+
+To verify a checkout before installing, the one-command gate is:
+
+```sh
+./scripts/ci.sh
+```
+
+It runs `gofmt -l .`, `go build ./...`, `go vet ./...`, the full unit suite
+under `-race` with a coverage profile, and the integration suite. Without the
+dev mail stack and dev Postgres it still passes (those tests skip), so it is
+safe to run anywhere.
+
+## 2. Postgres setup
+
+Create a dedicated role and database; the webmail owns its own schema and needs
+no access to the mail server's auth tables.
+
+```sh
+sudo -u postgres psql -v ON_ERROR_STOP=1 <<'SQL'
+CREATE ROLE webmail LOGIN PASSWORD 'change-me';
+CREATE DATABASE webmail OWNER webmail;
+SQL
+```
+
+Then apply the migrations. They live in `migrations/` (embedded in the
+`webmail-migrate` binary), are applied in ascending version order, and are
+idempotent — the runner records applied versions in a `schema_migrations` table
+and skips them on later runs.
+
+```sh
+WEBMAIL_POSTGRES_DSN='postgres://webmail:change-me@127.0.0.1:5432/webmail?sslmode=disable' \
+  /usr/local/bin/webmail-migrate
+```
+
+The migration flag is `-dsn`, and it defaults to `$WEBMAIL_POSTGRES_DSN`, so the
+two forms are equivalent:
+
+```sh
+/usr/local/bin/webmail-migrate -dsn 'postgres://...'
+```
+
+The schema created by `migrations/0001_init.sql` … `0004_message_render.sql`
+covers `users`, `sessions` (the encrypted password vault), `mailbox_index`, the
+`envelope_cache`, login rate-limit counters, per-user settings, and the
+persisted `message_render` cache. The server does **not** run migrations itself,
+so always run `webmail-migrate` before starting a new binary (the provided
+systemd unit does this in `ExecStartPre`).
+
+## 3. Configuration
+
+Configuration is one TOML file (path in `WEBMAIL_CONFIG`) plus `WEBMAIL_*`
+environment overrides, which always win. Loading is strict: an unknown key, an
+unreadable file, an unparseable value, or an invalid combination aborts startup
+with an error naming the setting. Start from `config.example.toml`.
+
+The **only required value** is `session.encryption_key`. It must be base64 of
+exactly 32 bytes (AES-256) and is best supplied via the environment rather than
+the file:
+
+```sh
+openssl rand -base64 32   # → WEBMAIL_SESSION_ENCRYPTION_KEY
+```
+
+Secrets (`session.encryption_key`, and the Postgres password inside
+`postgres.dsn`) must never be committed. In production put them in
+`/etc/webmail/webmail.env` (chmod 600, owned by root) and point the unit's
+`EnvironmentFile` at it; only non-secret defaults belong in the TOML file.
+
+### Production values
+
+| Setting | Production guidance |
+| --- | --- |
+| `server.listen_addr` | `127.0.0.1:8080` behind a reverse proxy, or `:443` with TLS enabled. |
+| `server.base_url` | The absolute public URL, e.g. `https://mail.example.com` (scheme + host required). |
+| `server.tls.enabled` / `cert_file` / `key_file` | Set all three for direct TLS; leave off behind nginx/caddy. |
+| `server.trusted_proxies` | The proxy network(s) whose `X-Forwarded-For` is trusted for per-IP login rate limiting, e.g. `["127.0.0.1/32", "::1/128"]`. Empty means the transport peer is always used. |
+| `imap.*` / `smtp.*` | Your Dovecot IMAP (993) and Postfix submission (587) endpoints. |
+| `postgres.dsn` | The DSN from step 2. |
+| `session.encryption_key` | Required; see above. |
+| `session.key_id` | A label recorded with each vault ciphertext (e.g. `prod-2026-01`); reserved so the key can be rotated later without a blind re-encrypt. |
+
+### Full reference
+
+Every key below exists in `internal/config/config.go`; the environment override
+is `WEBMAIL_` + section + field in `SCREAMING_SNAKE_CASE`, applied after the
+file.
+
+`[server]`
+
+| Key | Env | Default | Notes |
+| --- | --- | --- | --- |
+| `listen_addr` | `WEBMAIL_SERVER_LISTEN_ADDR` | `:8080` | HTTP listen address. |
+| `base_url` | `WEBMAIL_SERVER_BASE_URL` | `http://localhost:8080` | Absolute public URL. |
+| `trusted_proxies` | `WEBMAIL_SERVER_TRUSTED_PROXIES` | `[]` | Comma-separated CIDR/IP list trusted for `X-Forwarded-For`. |
+| `tls.enabled` | `WEBMAIL_SERVER_TLS_ENABLED` | `false` | Enable listener TLS. |
+| `tls.cert_file` | `WEBMAIL_SERVER_TLS_CERT_FILE` | — | Required when TLS is enabled. |
+| `tls.key_file` | `WEBMAIL_SERVER_TLS_KEY_FILE` | — | Required when TLS is enabled. |
+
+`[imap]`
+
+| Key | Env | Default | Notes |
+| --- | --- | --- | --- |
+| `host` | `WEBMAIL_IMAP_HOST` | `localhost` | IMAP host. |
+| `port` | `WEBMAIL_IMAP_PORT` | `993` | 1–65535. |
+| `tls_mode` | `WEBMAIL_IMAP_TLS_MODE` | `implicit` | `implicit`, `starttls`, or `none`. |
+| `pool_size` | `WEBMAIL_IMAP_POOL_SIZE` | `3` | Connections per user; must stay under Dovecot's `mail_max_userip_connections`. |
+
+`[smtp]`
+
+| Key | Env | Default | Notes |
+| --- | --- | --- | --- |
+| `host` | `WEBMAIL_SMTP_HOST` | `localhost` | Submission host. |
+| `port` | `WEBMAIL_SMTP_PORT` | `587` | 1–65535. |
+| `starttls` | `WEBMAIL_SMTP_STARTTLS` | `true` | Require STARTTLS. |
+| `timeout` | `WEBMAIL_SMTP_TIMEOUT` | `30s` | Overall command timeout. |
+| `dial_timeout` | `WEBMAIL_SMTP_DIAL_TIMEOUT` | `10s` | Connection timeout. |
+
+`[postgres]`
+
+| Key | Env | Default | Notes |
+| --- | --- | --- | --- |
+| `dsn` | `WEBMAIL_POSTGRES_DSN` | local dev DSN | libpq/pgx connection string. |
+| `max_conns` | `WEBMAIL_POSTGRES_MAX_CONNS` | `10` | Pool maximum, ≥ 1. |
+| `min_conns` | `WEBMAIL_POSTGRES_MIN_CONNS` | `1` | Pool minimum, ≥ 0 and ≤ `max_conns`. |
+
+`[session]`
+
+| Key | Env | Default | Notes |
+| --- | --- | --- | --- |
+| `cookie_name` | `WEBMAIL_SESSION_COOKIE_NAME` | `webmail_session` | Session cookie name. |
+| `ttl` | `WEBMAIL_SESSION_TTL` | `24h` | Absolute session lifetime. |
+| `idle_ttl` | `WEBMAIL_SESSION_IDLE_TTL` | `12h` | Idle expiry; a session unused for this long is dropped. |
+| `max_per_user` | `WEBMAIL_SESSION_MAX_PER_USER` | `5` | Concurrent sessions allowed per user; ≥ 1. |
+| `key_id` | `WEBMAIL_SESSION_KEY_ID` | `dev` | Vault key label; must not be empty. |
+| `encryption_key` | `WEBMAIL_SESSION_ENCRYPTION_KEY` | — (required) | base64 of exactly 32 bytes (AES-256). |
+
+`[limits]`
+
+| Key | Env | Default | Notes |
+| --- | --- | --- | --- |
+| `max_message_size` | `WEBMAIL_LIMITS_MAX_MESSAGE_SIZE` | `26214400` (25 MiB) | Largest message fetched or sent, in bytes. |
+| `max_attachments` | `WEBMAIL_LIMITS_MAX_ATTACHMENTS` | `50` | Maximum attachments per message. |
+| `max_recipients` | `WEBMAIL_LIMITS_MAX_RECIPIENTS` | `100` | Maximum envelope recipients per send; ≥ 1. |
+| `page_size` | `WEBMAIL_LIMITS_PAGE_SIZE` | `50` | Messages per list page (fetched as `page_size + 1`). |
+
+`docs/configuration.md` is the same reference with per-key validation notes.
+
+## 4. systemd
+
+`systemd/webmail.service` is a ready unit (also shown here so this doc is
+self-contained):
+
+```ini
+[Unit]
+Description=Webmail (self-hosted IMAP/SMTP webmail)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=webmail
+Group=webmail
+EnvironmentFile=/etc/webmail/webmail.env
+ExecStartPre=/usr/local/bin/webmail-migrate
+ExecStart=/usr/local/bin/webmail
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Install and start:
+
+```sh
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin webmail
+sudo install -d -m 0750 -o root -g webmail /etc/webmail
+sudo install -m 0600 -o root -g webmail /dev/null /etc/webmail/webmail.env   # then edit it
+sudo install -m 0644 systemd/webmail.service /etc/systemd/system/webmail.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now webmail
+systemctl status webmail
+journalctl -u webmail -f
+```
+
+`/etc/webmail/webmail.env` holds only the overrides you need, for example:
+
+```sh
+WEBMAIL_CONFIG=/etc/webmail/config.toml
+WEBMAIL_SERVER_LISTEN_ADDR=127.0.0.1:8080
+WEBMAIL_SERVER_BASE_URL=https://mail.example.com
+WEBMAIL_SERVER_TRUSTED_PROXIES=127.0.0.1/32
+WEBMAIL_SESSION_ENCRYPTION_KEY=<openssl rand -base64 32>
+WEBMAIL_POSTGRES_DSN=postgres://webmail:***@127.0.0.1:5432/webmail?sslmode=disable
+```
+
+### TLS termination
+
+Two supported shapes:
+
+- **Behind nginx/caddy (recommended).** Leave `server.tls` off, bind to
+  `127.0.0.1:8080`, set `server.base_url` to the public HTTPS URL, and set
+  `server.trusted_proxies` to the proxy's address so login rate limiting sees
+  the real client IP. Caddy needs nothing beyond `reverse_proxy 127.0.0.1:8080`
+  for a public hostname; nginx needs the usual `proxy_set_header Host`,
+  `X-Forwarded-For`, and `X-Forwarded-Proto https` (the message iframe CSP
+  derives its origin from `X-Forwarded-Proto`, so this must be correct).
+- **Direct TLS.** Set `server.tls.enabled = true` with `tls.cert_file` and
+  `tls.key_file`, and `listen_addr` on the public interface.
+
+## 5. Dovecot notes
+
+The webmail connects as a normal IMAP user with the credentials the user typed
+at login; no master user or extra Dovecot auth configuration is required. The
+following settings matter for a webmail workload.
+
+### Connection budget
+
+The webmail opens up to `imap.pool_size` connections per user (default 3) plus
+**one IDLE watcher** per user, plus transient workers. Dovecot's per-user,
+per-IP cap is `mail_max_userip_connections` (default 10), so the default budget
+fits, but raise the cap if you raise `imap.pool_size`. Size it to
+`imap.pool_size + 1` with headroom for transient connections:
+
+```conf
+# dovecot: 20-imap.conf (or conf.d/10-mail.conf)
+imap {
+  mail_max_userip_connections = 10
+  imap_idle_notify_interval = 2 mins
+}
+```
+
+`imap_idle_notify_interval` is how often Dovecot sends IDLE notifications /
+keep-alives. Longer means fewer wake-ups but more latency before the UI sees
+new mail; the default (2 mins) is fine.
+
+### Realtime and NOTIFY
+
+The realtime UI is driven by IMAP `IDLE` on one connection per user. Dovecot may
+also advertise the `NOTIFY` extension (RFC 5465), which **requires the mailbox
+list index**:
+
+```conf
+mailbox_list_index = yes
+```
+
+Without it, Dovecot does not offer `NOTIFY`, and the watcher falls back to
+IDLE-only behaviour (which is all v0.1 uses anyway, but enabling the list index
+also speeds up `STATUS`/`SELECT`).
+
+### Special-use folders
+
+The webmail discovers special-use folders via
+`LIST (SPECIAL-USE) RETURN (SPECIAL-USE)` and falls back to name heuristics, but
+for a correct Sent/Drafts/Trash/Junk mapping the mailboxes should be declared:
+
+```conf
+# dovecot 2.4 mailbox defaults, or explicit mailbox blocks
+namespace inbox {
+  mailbox Sent   { special_use = \Sent; auto = subscribe }
+  mailbox Drafts { special_use = \Drafts; auto = subscribe }
+  mailbox Trash  { special_use = \Trash; auto = subscribe }
+  mailbox Junk   { special_use = \Junk; auto = subscribe }
+}
+```
+
+Without the flags the client still works, but "save to Sent after sending" and
+the folder badges rely on the special-use mapping.
+
+### List/bodystructure caching
+
+Because the webmail renders message lists from a Postgres envelope cache and
+only re-derives fields when the cache is invalid, the batched `FETCH`es go out
+less often. Telling Dovecot to persist the fields it can re-serve cheaply still
+helps:
+
+```conf
+mail_always_cache_fields = imap.envelope imap.bodystructure
+```
+
+Mailbox format (`maildir` vs `sdbox`) is invisible to the client over IMAP, but
+`sdbox` batches multi-message `FETCH`es better; there is no webmail setting for
+this, it is a Dovecot-side choice.
+
+## 6. Postfix submission verification
+
+The webmail submits through the same account it reads with, over STARTTLS on
+587, and authenticates with `AUTH PLAIN`/`LOGIN`. Verify the submission service
+independently before blaming the webmail.
+
+Advertised ESMTP features on 587 (note `250-STARTTLS` and that `AUTH` appears
+only after `STARTTLS`):
+
+```sh
+openssl s_client -starttls smtp -crlf -connect mail.example.com:587 -quiet
+# EHLO example.com
+# → 250-mail.example.com
+# → 250-STARTTLS
+# → 250-AUTH PLAIN LOGIN
+# → 250 8BITMIME
+```
+
+End-to-end authentication and a relay-allowed destination:
+
+```sh
+openssl s_client -starttls smtp -crlf -connect mail.example.com:587 -quiet
+# EHLO example.com
+# AUTH PLAIN <base64(\0user\0password)>
+# → 235 2.7.0 Authentication successful
+# MAIL FROM:<user@example.com>
+# RCPT TO:<someone@elsewhere.example>
+# → 250 2.1.5 Ok
+# DATA ... .
+```
+
+The relevant Postfix policy (chrooted Dovecot SASL over `private/auth`):
+
+```conf
+submission inet n - y - - smtpd
+  -o smtpd_tls_security_level=encrypt
+  -o smtpd_sasl_auth_enable=yes
+  -o smtpd_sasl_type=dovecot
+  -o smtpd_sasl_path=private/auth
+  -o smtpd_sasl_security_options=noanonymous
+  -o smtpd_sasl_local_domain=$myhostname
+  -o smtpd_relay_restrictions=permit_mynetworks,permit_sasl_authenticated,reject_unauth_destination
+  -o smtpd_sender_login_maps=pgsql:/etc/postfix/pgsql-virtual.cf
+  -o smtpd_sender_restrictions=reject_sender_login_mismatch
+```
+
+Two failure modes worth knowing:
+
+- `235 Authentication successful` followed by a relay/AUTH rejection is a
+  **policy** problem (`smtpd_relay_restrictions`, `smtpd_sender_login_maps`),
+  not an auth problem.
+- A webmail send that hangs at dial is usually the network path to 587 being
+  blocked or STARTTLS not offered; check `250-STARTTLS` above.
+
+## 7. Backup
+
+The only stateful component on the webmail side is the Postgres database
+(sessions, settings, and the envelope/render caches — the mail itself lives in
+Dovecot). Back it up with `pg_dump`:
+
+```sh
+# custom format, compressed, restorable with pg_restore
+pg_dump --format=custom --no-owner \
+  'postgres://webmail:***@127.0.0.1:5432/webmail?sslmode=disable' \
+  > webmail-$(date +%F).dump
+
+# plain SQL, restorable with psql
+pg_dump 'postgres://...' > webmail-$(date +%F).sql
+```
+
+Restore into a fresh database (create it and the role first, as in step 2):
+
+```sh
+pg_restore --clean --if-exists --no-owner -d 'postgres://webmail:***@.../webmail' webmail-2026-01-01.dump
+# or: psql 'postgres://...' < webmail-2026-01-01.sql
+```
+
+Restoring an **older** dump stamps its `schema_migrations` rows, so run
+`webmail-migrate` after the restore to re-apply any migrations newer than the
+dump. The caches are rebuildable: if you only care about sessions/settings, a
+dump is complete, but a lost cache is re-populated from IMAP on the next visit,
+so a pure cache backup is not necessary.
+
+## 8. Upgrade path
+
+1. Build the new binaries (step 1) or drop the release binaries in place.
+2. Run migrations: `/usr/local/bin/webmail-migrate` (or let the unit's
+   `ExecStartPre` do it).
+3. `sudo systemctl restart webmail`.
+
+Migrations are forward-only and idempotent. Rolling back the binary does not
+roll back the schema, so a downgrade needs a schema that the older binary can
+still read; keep the previous binaries and a pre-upgrade `pg_dump` for that
+case. Because sessions and caches live in Postgres, a restart does not log users
+out (their vault ciphertext is intact) and does not re-sync mailboxes.
+
+Ships-ahead notes: the v0.1 feature set and its known limitations are recorded
+in `docs/release-notes-v0.1.md`.
+
+## 9. Optional: migrating from Roundcube
+
+There is no import tool in v0.1 — the data models differ (Roundcube's unified
+`users`/`cache_*` tables versus this app's per-user cache keyed on
+`(user_id, mailbox, uidvalidity, uid)`). In practice a migration only needs the
+mail itself, which already lives in Dovecot, so the simplest path is to point
+the webmail at the same Dovecot and Postfix and let users log in; the envelope
+cache rebuilds itself on first visit (see the cold-sync caveat in
+`docs/benchmarks.md`). Roundcube contacts/identities do not carry over, since
+v0.1 has no address book.

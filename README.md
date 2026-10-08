@@ -4,6 +4,65 @@ A self-hosted IMAP/SMTP webmail client in Go + htmx, built to sit on an existing
 postfix + dovecot + postgres mail stack. The plan of record is
 `docs/BLUEPRINT.md` (rendered from `docs/blueprint.json`); architecture
 decisions live in `docs/adr/` and domain vocabulary in `GLOSSARY.md`.
+Deployment is documented in [`docs/deployment.md`](docs/deployment.md); what
+shipped in this release and its known limitations are in
+[`docs/release-notes-v0.1.md`](docs/release-notes-v0.1.md).
+
+## Quickstart
+
+Prerequisites: Go 1.27 and a Postgres database. To read and send mail you also
+need an IMAP account and an SMTP submission account (usually the same
+credential).
+
+```sh
+go build -o webmail ./cmd/webmail
+go build -o webmail-migrate ./cmd/migrate
+
+# Create the schema (the DSN can also come from WEBMAIL_POSTGRES_DSN).
+./webmail-migrate -dsn 'postgres://webmail:webmail@127.0.0.1:5432/webmail?sslmode=disable'
+
+# Point the process at your mail server and a fresh vault key.
+export WEBMAIL_SESSION_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+export WEBMAIL_IMAP_HOST=mail.example.com
+export WEBMAIL_SMTP_HOST=mail.example.com
+export WEBMAIL_POSTGRES_DSN='postgres://webmail:webmail@127.0.0.1:5432/webmail?sslmode=disable'
+
+./webmail
+```
+
+Open <http://localhost:8080> and log in with your IMAP credentials.
+`config.example.toml` lists every knob and `docs/configuration.md` documents
+them all; the production runbook (systemd, TLS, Dovecot/Postfix notes, backup,
+upgrades) is `docs/deployment.md`.
+
+## Feature matrix
+
+How v0.1 compares with a Roundcube-class deployment. "Partial" means the
+feature works but with a documented limitation.
+
+| Capability | Webmail v0.1 | Roundcube |
+| --- | --- | --- |
+| IMAP login, server-side sessions, encrypted password vault | Yes | Yes |
+| Folder tree with special-use mapping and unread/status badges | Yes | Yes |
+| Paginated, server-sorted message list with a Postgres envelope cache | Yes | Yes |
+| HTML rendering with sanitization, sandboxed iframe, remote-image blocking | Yes | Yes |
+| Plain-text fallback and charset decoding | Yes | Yes |
+| Attachments (view metadata and download) | Yes | Yes |
+| Compose, reply, reply-all, forward, drafts, send (587 STARTTLS), save-to-Sent | Yes | Yes |
+| Search over cached envelopes with IMAP fallback | Yes | Yes |
+| Realtime new-mail updates | Yes (per-user IDLE + long poll) | Yes |
+| Quota display | Partial (`QUOTA` absent on the reference server → graceful unavailable) | Yes |
+| Keyboard shortcuts | Partial (`j` `k` `o`/Enter `r` `f` `?`; delete/star planned) | Yes |
+| Per-user settings, light/dark theme, responsive layout | Yes | Yes |
+| Address book / contacts, identities / aliases | No | Yes |
+| Sieve / filter editing (ManageSieve) | No | Yes |
+| OpenPGP / S/MIME | No | Via plugins |
+| Plugin loading | No (compile-time seams + hook bus only) | Yes |
+| Application-UI internationalisation, spell check | No | Yes |
+
+Known limitations, including the cold-sync population cost and the per-user
+(not per-mailbox) IDLE watcher, are recorded in
+[`docs/release-notes-v0.1.md`](docs/release-notes-v0.1.md).
 
 ## Library stack
 
