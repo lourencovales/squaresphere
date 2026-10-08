@@ -119,6 +119,16 @@ func (c *Client) Close() error {
 	return nil
 }
 
+// SelectedMailbox returns the name of the mailbox the connection currently has
+// selected, or "" when none is selected. It reports the server-confirmed state,
+// so it verifies that a reconnect re-SELECTed the mailbox.
+func (c *Client) SelectedMailbox() string {
+	if mbox := c.c.Mailbox(); mbox != nil {
+		return mbox.Name
+	}
+	return ""
+}
+
 // WordDecoder returns the RFC 2047 decoder installed on every connection. It is
 // wired to go-message's charset collection, so encoded words in legacy charsets
 // (ISO-8859-1, Windows-1252, etc.) decode instead of returning an error.

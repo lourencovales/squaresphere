@@ -1,0 +1,396 @@
+package imap_test
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+)
+
+// TestPoolReusesConnection proves that a released connection is handed back out
+// instead of dialling and logging in again, so HTTP requests share one session.
+func TestPoolReusesConnection(t *testing.T) {
+	srv := newFakeServer(t)
+	p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 2})
+
+	first := acquire(t, p)
+	if _, err := first.Select("INBOX"); err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+	firstClient := first.Client()
+	first.Release()
+
+	second := acquire(t, p)
+	secondClient := second.Client()
+	second.Release()
+
+	if firstClient != secondClient {
+		t.Errorf("second Acquire returned a different connection; want the pooled one reused")
+	}
+	if dials, logins, _ := srv.stats(); dials != 1 || logins != 1 {
+		t.Errorf("after two Acquires stats = dials %d logins %d, want 1 and 1 (no new LOGIN per request)", dials, logins)
+	}
+}
+
+// TestPoolCapsConcurrentConnections proves the pool never opens more than the
+// configured cap, even when far more callers contend for connections.
+func TestPoolCapsConcurrentConnections(t *testing.T) {
+	srv := newFakeServer(t)
+	const maxConns = 2
+	p := newTestPool(t, srv, imap.PoolOptions{MaxConns: maxConns})
+
+	ctx := t.Context()
+	var (
+		wg          sync.WaitGroup
+		inFlight    atomic.Int32
+		maxObserved atomic.Int32
+		mu          sync.Mutex
+		clients     = map[*imap.Client]bool{}
+		errs        = make(chan error, 12)
+	)
+	for range 12 {
+		wg.Go(func() {
+			c, err := p.Acquire(ctx)
+			if err != nil {
+				errs <- err
+				return
+			}
+			now := inFlight.Add(1)
+			for {
+				peak := maxObserved.Load()
+				if now <= peak || maxObserved.CompareAndSwap(peak, now) {
+					break
+				}
+			}
+			mu.Lock()
+			clients[c.Client()] = true
+			mu.Unlock()
+
+			if _, err := c.Select("INBOX"); err != nil {
+				errs <- err
+			}
+			// Hold briefly so checkouts genuinely overlap.
+			time.Sleep(20 * time.Millisecond)
+
+			inFlight.Add(-1)
+			c.Release()
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Errorf("concurrent Acquire: %v", err)
+	}
+
+	if got := maxObserved.Load(); got > maxConns {
+		t.Errorf("max concurrent checkouts = %d, want <= %d", got, maxConns)
+	}
+	if got := len(clients); got > maxConns {
+		t.Errorf("pool opened %d distinct connections, want <= %d", got, maxConns)
+	}
+	if dials, _, _ := srv.stats(); dials > maxConns {
+		t.Errorf("server saw %d dials, want <= %d", dials, maxConns)
+	}
+}
+
+// TestPoolAcquireHonoursContextWhenExhausted proves Acquire waits for a free
+// connection and returns the context error when the cap is held and ctx ends.
+func TestPoolAcquireHonoursContextWhenExhausted(t *testing.T) {
+	srv := newFakeServer(t)
+	p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 1})
+
+	held := acquire(t, p)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := p.Acquire(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Acquire with exhausted pool error = %v, want context.DeadlineExceeded", err)
+	}
+
+	held.Release()
+
+	// The slot freed by Release is immediately reusable.
+	reused := acquire(t, p)
+	reused.Release()
+	if dials, _, _ := srv.stats(); dials != 1 {
+		t.Errorf("dials = %d after reuse, want 1", dials)
+	}
+}
+
+// TestPoolReconnectsDroppedConnection proves a connection the server dropped is
+// re-dialled, re-authenticated and re-SELECTed rather than returned as valid.
+func TestPoolReconnectsDroppedConnection(t *testing.T) {
+	srv := newFakeServer(t)
+	srv.setUIDValidity(1000)
+	p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 1})
+
+	first := acquire(t, p)
+	if _, err := first.Select("INBOX"); err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+	staleClient := first.Client()
+	first.Release()
+
+	srv.dropAll()
+
+	revived := acquire(t, p)
+	defer revived.Release()
+	if revived.Client() == staleClient {
+		t.Error("Acquire handed back the dropped connection")
+	}
+	if got := revived.Client().SelectedMailbox(); got != "INBOX" {
+		t.Errorf("reconnected connection selected mailbox = %q, want INBOX (re-SELECT)", got)
+	}
+	if got := revived.UIDValidity(); got != 1000 {
+		t.Errorf("UIDValidity = %d, want 1000", got)
+	}
+	if revived.UIDValidityChanged() {
+		t.Error("UIDValidityChanged = true for an unchanged UIDVALIDITY")
+	}
+	if dials, logins, selects := srv.stats(); dials != 2 || logins != 2 || selects != 2 {
+		t.Errorf("after reconnect stats = dials %d logins %d selects %d, want 2/2/2", dials, logins, selects)
+	}
+}
+
+// TestPoolSignalsUIDValidityChange proves that a reconnect which finds a
+// different UIDVALIDITY reports it so the caller can wipe its cache.
+func TestPoolSignalsUIDValidityChange(t *testing.T) {
+	srv := newFakeServer(t)
+	srv.setUIDValidity(1000)
+	p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 1})
+
+	first := acquire(t, p)
+	if _, err := first.Select("INBOX"); err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+	first.Release()
+
+	srv.setUIDValidity(2000)
+	srv.dropAll()
+
+	revived := acquire(t, p)
+	defer revived.Release()
+	if !revived.UIDValidityChanged() {
+		t.Error("UIDValidityChanged = false, want true after the server rotated UIDVALIDITY")
+	}
+	if got := revived.UIDValidity(); got != 2000 {
+		t.Errorf("UIDValidity = %d, want 2000", got)
+	}
+}
+
+// TestPoolIdleTimeoutClosesConnection proves a connection left idle beyond the
+// timeout is discarded instead of reused.
+func TestPoolIdleTimeoutClosesConnection(t *testing.T) {
+	srv := newFakeServer(t)
+	p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 1, IdleTimeout: 40 * time.Millisecond})
+
+	first := acquire(t, p)
+	firstClient := first.Client()
+	first.Release()
+
+	time.Sleep(120 * time.Millisecond)
+
+	second := acquire(t, p)
+	second.Release()
+	if second.Client() == firstClient {
+		t.Error("Acquire reused a connection past the idle timeout")
+	}
+	if dials, _, _ := srv.stats(); dials != 2 {
+		t.Errorf("dials = %d, want 2 after the idle connection expired", dials)
+	}
+}
+
+// TestPoolClosed covers Acquire and Release after Close.
+func TestPoolClosed(t *testing.T) {
+	srv := newFakeServer(t)
+	p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 1})
+
+	held := acquire(t, p)
+	if err := p.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatalf("second Close should be a no-op, got %v", err)
+	}
+	if _, err := p.Acquire(t.Context()); !errors.Is(err, imap.ErrPoolClosed) {
+		t.Fatalf("Acquire after Close error = %v, want ErrPoolClosed", err)
+	}
+	held.Release() // must not panic or leak the connection
+}
+
+// TestNewPoolRejectsOversizedCap proves the pool refuses a cap above the
+// hard ceiling rather than silently exceeding the server limit.
+func TestNewPoolRejectsOversizedCap(t *testing.T) {
+	srv := newFakeServer(t)
+	if _, err := imap.NewPool(srv.config(), "alice", "s3cret", imap.PoolOptions{MaxConns: 4}); err == nil {
+		t.Error("NewPool(MaxConns: 4) error = nil, want an out-of-range error")
+	}
+	if _, err := imap.NewPool(srv.config(), "alice", "s3cret", imap.PoolOptions{}); err != nil {
+		t.Errorf("NewPool(zero options) error = %v, want nil using the default cap", err)
+	}
+}
+
+// newTestPool builds a pool against the fake server and closes it at cleanup.
+func newTestPool(t *testing.T, srv *fakeServer, opts imap.PoolOptions) *imap.Pool {
+	t.Helper()
+	p, err := imap.NewPool(srv.config(), "alice", "s3cret", opts)
+	if err != nil {
+		t.Fatalf("NewPool: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := p.Close(); err != nil {
+			t.Logf("pool close: %v", err)
+		}
+	})
+	return p
+}
+
+// acquire checks out a connection, failing the test on error.
+func acquire(t *testing.T, p *imap.Pool) *imap.Conn {
+	t.Helper()
+	c, err := p.Acquire(t.Context())
+	if err != nil {
+		t.Fatalf("Acquire: %v", err)
+	}
+	return c
+}
+
+// fakeServer is a minimal implicit-TLS IMAP server for the pool tests. It
+// answers LOGIN, SELECT (with a settable UIDVALIDITY), NOOP and LOGOUT, and
+// counts dials, logins and selects so tests can assert reuse.
+type fakeServer struct {
+	host string
+	port int
+
+	mu          sync.Mutex
+	uidValidity uint32
+	dials       int
+	logins      int
+	selects     int
+	conns       map[net.Conn]struct{}
+}
+
+func newFakeServer(t *testing.T) *fakeServer {
+	t.Helper()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	tlsLn := tls.NewListener(ln, selfSignedTLSConfig(t))
+	f := &fakeServer{uidValidity: 1, conns: map[net.Conn]struct{}{}}
+	go func() {
+		for {
+			conn, err := tlsLn.Accept()
+			if err != nil {
+				return // listener closed at cleanup
+			}
+			f.mu.Lock()
+			f.dials++
+			f.conns[conn] = struct{}{}
+			f.mu.Unlock()
+			go f.serve(conn)
+		}
+	}()
+	t.Cleanup(func() { tlsLn.Close() })
+
+	host, portStr, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		t.Fatalf("split addr: %v", err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		t.Fatalf("parse port: %v", err)
+	}
+	f.host, f.port = host, port
+	return f
+}
+
+// config returns the Conn configuration pointing at the fake server.
+func (f *fakeServer) config() imap.Config {
+	return imap.Config{
+		Host:      f.host,
+		Port:      f.port,
+		TLSConfig: &tls.Config{InsecureSkipVerify: true},
+	}
+}
+
+func (f *fakeServer) setUIDValidity(v uint32) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.uidValidity = v
+}
+
+// dropAll closes every live connection, simulating the server dropping them.
+func (f *fakeServer) dropAll() {
+	f.mu.Lock()
+	conns := make([]net.Conn, 0, len(f.conns))
+	for conn := range f.conns {
+		conns = append(conns, conn)
+	}
+	f.mu.Unlock()
+	for _, conn := range conns {
+		_ = conn.Close()
+	}
+}
+
+func (f *fakeServer) stats() (dials, logins, selects int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.dials, f.logins, f.selects
+}
+
+func (f *fakeServer) serve(conn net.Conn) {
+	defer func() {
+		f.mu.Lock()
+		delete(f.conns, conn)
+		f.mu.Unlock()
+		_ = conn.Close()
+	}()
+
+	if _, err := conn.Write([]byte("* OK [CAPABILITY IMAP4rev1] fake ready\r\n")); err != nil {
+		return
+	}
+	br := bufio.NewReader(conn)
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			return
+		}
+		tag, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
+		command, _, _ := strings.Cut(rest, " ")
+
+		switch strings.ToUpper(command) {
+		case "CAPABILITY":
+			fmt.Fprintf(conn, "* CAPABILITY IMAP4rev1\r\n%s OK CAPABILITY completed\r\n", tag)
+		case "LOGIN":
+			f.mu.Lock()
+			f.logins++
+			f.mu.Unlock()
+			fmt.Fprintf(conn, "%s OK LOGIN completed\r\n", tag)
+		case "SELECT":
+			f.mu.Lock()
+			f.selects++
+			v := f.uidValidity
+			f.mu.Unlock()
+			fmt.Fprintf(conn, "* 0 EXISTS\r\n* OK [UIDVALIDITY %d] UIDs valid\r\n* OK [UIDNEXT 1] Predicted next UID\r\n%s OK [READ-WRITE] SELECT completed\r\n", v, tag)
+		case "NOOP":
+			fmt.Fprintf(conn, "%s OK NOOP completed\r\n", tag)
+		case "LOGOUT":
+			fmt.Fprintf(conn, "* BYE Logging out\r\n%s OK LOGOUT completed\r\n", tag)
+			return
+		default:
+			fmt.Fprintf(conn, "%s OK completed\r\n", tag)
+		}
+	}
+}

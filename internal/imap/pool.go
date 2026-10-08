@@ -1,0 +1,339 @@
+package imap
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/emersion/go-imap/v2"
+)
+
+const (
+	// DefaultPoolMaxConns bounds how many authenticated connections a Pool holds
+	// for one account. Dovecot's default mail_max_userip_connections is 10, so a
+	// cap of 3 leaves ample headroom for the webmail and any other clients that
+	// share the source IP.
+	DefaultPoolMaxConns = 3
+
+	// maxPoolMaxConns is the hard ceiling NewPool accepts. Staying well under the
+	// server's per-IP connection limit is the point of the pool, so an oversized
+	// cap is rejected rather than silently clamped.
+	maxPoolMaxConns = 3
+
+	// DefaultPoolIdleTimeout closes a connection that has sat unused this long.
+	DefaultPoolIdleTimeout = 5 * time.Minute
+
+	// defaultProbeTimeout bounds the liveness NOOP a Pool sends before handing a
+	// reused connection back out.
+	defaultProbeTimeout = 5 * time.Second
+)
+
+// ErrPoolClosed reports that Acquire was called on a closed Pool.
+var ErrPoolClosed = errors.New("imap: pool is closed")
+
+// PoolOptions tune a Pool. The zero value is usable.
+type PoolOptions struct {
+	// MaxConns is the hard cap on authenticated connections, 1 through 3. Zero
+	// selects DefaultPoolMaxConns; a larger value is rejected so the pool cannot
+	// exceed the server's per-IP connection limit.
+	MaxConns int
+	// IdleTimeout closes a connection idle for longer than this. Zero selects
+	// DefaultPoolIdleTimeout; a negative value disables idle reaping.
+	IdleTimeout time.Duration
+	// ProbeTimeout bounds the liveness probe sent to a reused connection. Zero
+	// selects a sensible default.
+	ProbeTimeout time.Duration
+}
+
+// Pool is a bounded set of authenticated IMAP connections for a single account.
+// Acquire checks a connection out, Release returns it, and connections are
+// reused across calls instead of logging in again per request. A Pool is safe
+// for concurrent use.
+type Pool struct {
+	cfg      Config
+	username string
+	password string
+
+	idleTTL      time.Duration
+	probeTimeout time.Duration
+
+	// sem holds one token per connection currently checked out, so Acquire
+	// blocks (and honours its context) once max connections are in use.
+	sem chan struct{}
+	// done is closed by Close, waking Acquire waiters.
+	done chan struct{}
+
+	mu     sync.Mutex
+	free   []*Conn
+	closed bool
+}
+
+// NewPool returns an idle Pool for one account. No connection is opened until
+// the first Acquire. The credentials are kept so a dropped connection can be
+// re-dialled and re-authenticated without the caller re-supplying them.
+func NewPool(cfg Config, username, password string, opts PoolOptions) (*Pool, error) {
+	maxConns := opts.MaxConns
+	if maxConns == 0 {
+		maxConns = DefaultPoolMaxConns
+	}
+	if maxConns < 1 || maxConns > maxPoolMaxConns {
+		return nil, fmt.Errorf("imap: pool max connections %d out of range 1..%d", maxConns, maxPoolMaxConns)
+	}
+	idleTTL := opts.IdleTimeout
+	if idleTTL == 0 {
+		idleTTL = DefaultPoolIdleTimeout
+	}
+	probe := opts.ProbeTimeout
+	if probe == 0 {
+		probe = defaultProbeTimeout
+	}
+	return &Pool{
+		cfg:          cfg,
+		username:     username,
+		password:     password,
+		idleTTL:      idleTTL,
+		probeTimeout: probe,
+		sem:          make(chan struct{}, maxConns),
+		done:         make(chan struct{}),
+	}, nil
+}
+
+// Conn is an authenticated IMAP connection checked out of a Pool. It must be
+// returned with Release once the caller is done; after Release it must not be
+// used again.
+type Conn struct {
+	pool   *Pool
+	client *Client
+
+	mailbox     string
+	uidValidity uint32
+	changed     bool
+	idleSince   time.Time
+}
+
+// Client returns the underlying connection for issuing IMAP commands. The
+// caller borrows it until Release and must not close it directly.
+func (c *Conn) Client() *Client { return c.client }
+
+// Select selects a mailbox and records its UIDVALIDITY so a later reconnect can
+// restore the same mailbox and report whether the UIDVALIDITY changed.
+func (c *Conn) Select(mailbox string) (*imap.SelectData, error) {
+	data, err := c.client.c.Select(mailbox, nil).Wait()
+	if err != nil {
+		return nil, err
+	}
+	c.mailbox = mailbox
+	c.uidValidity = data.UIDValidity
+	return data, nil
+}
+
+// Mailbox returns the mailbox this connection last selected, or "" when none.
+func (c *Conn) Mailbox() string { return c.mailbox }
+
+// UIDValidity returns the UIDVALIDITY of the last selected mailbox, or 0.
+func (c *Conn) UIDValidity() uint32 { return c.uidValidity }
+
+// UIDValidityChanged reports whether the most recent Acquire had to reconnect
+// and found the mailbox's UIDVALIDITY different from the value recorded when
+// the connection was released. When true, any cache keyed to the old
+// UIDVALIDITY must be wiped. It describes the most recent Acquire only.
+func (c *Conn) UIDValidityChanged() bool { return c.changed }
+
+// Release returns the connection to its Pool. The connection is not usable
+// afterwards.
+func (c *Conn) Release() { c.pool.release(c) }
+
+// Acquire checks a connection out of the pool, blocking until one is free, a new
+// one can be opened, or ctx is done. A reused connection is liveness-probed; a
+// stale one is reconnected, re-SELECTed and its UIDVALIDITY re-checked before it
+// is returned, so a dropped connection is never handed to the caller.
+func (p *Pool) Acquire(ctx context.Context) (*Conn, error) {
+	select {
+	case <-p.done:
+		return nil, ErrPoolClosed
+	default:
+	}
+
+	select {
+	case <-ctx.Done():
+		return nil, fmt.Errorf("imap: acquire connection: %w", ctx.Err())
+	case <-p.done:
+		return nil, ErrPoolClosed
+	case p.sem <- struct{}{}:
+	}
+
+	c, err := p.checkout(ctx)
+	if err != nil {
+		<-p.sem
+		return nil, err
+	}
+	return c, nil
+}
+
+// Close discards the idle connections and marks the pool closed. Connections
+// currently checked out are closed when they are released. Close is idempotent.
+func (p *Pool) Close() error {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return nil
+	}
+	p.closed = true
+	free := p.free
+	p.free = nil
+	close(p.done)
+	p.mu.Unlock()
+
+	var errs []error
+	for _, c := range free {
+		if err := c.client.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// checkout returns a usable connection, preferring a pooled one over a new dial.
+func (p *Pool) checkout(ctx context.Context) (*Conn, error) {
+	c, err := p.takeFree(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if c != nil {
+		return c, nil
+	}
+
+	client, err := p.dial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &Conn{pool: p, client: client}, nil
+}
+
+// takeFree pops a connection from the idle list, dropping any that outlived the
+// idle timeout, and revives it. It returns (nil, nil) when no connection is
+// available, so the caller dials a fresh one.
+func (p *Pool) takeFree(ctx context.Context) (*Conn, error) {
+	now := time.Now()
+
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return nil, ErrPoolClosed
+	}
+	free := p.free
+	p.free = nil
+	var expired []*Client
+	for _, c := range free {
+		if p.idleTTL > 0 && now.Sub(c.idleSince) > p.idleTTL {
+			expired = append(expired, c.client)
+			continue
+		}
+		p.free = append(p.free, c)
+	}
+	var c *Conn
+	if n := len(p.free); n > 0 {
+		c = p.free[n-1]
+		p.free = p.free[:n-1]
+	}
+	p.mu.Unlock()
+
+	for _, client := range expired {
+		_ = client.Close()
+	}
+
+	if c == nil {
+		return nil, nil
+	}
+	if err := p.revive(ctx, c); err != nil {
+		_ = c.client.Close()
+		return nil, err
+	}
+	return c, nil
+}
+
+// revive verifies a pooled connection is still alive and, when it is not,
+// reconnects, re-auths, re-SELECTs the last mailbox and re-checks UIDVALIDITY.
+// A stale connection never survives revive.
+func (p *Pool) revive(ctx context.Context, c *Conn) error {
+	if err := p.probeConn(ctx, c.client); err == nil {
+		c.changed = false
+		return nil
+	}
+
+	client, err := p.dial(ctx)
+	if err != nil {
+		return err
+	}
+	if c.mailbox != "" {
+		data, err := client.c.Select(c.mailbox, nil).Wait()
+		if err != nil {
+			_ = client.Close()
+			return fmt.Errorf("imap: re-select %q after reconnect: %w", c.mailbox, err)
+		}
+		c.changed = data.UIDValidity != c.uidValidity
+		c.uidValidity = data.UIDValidity
+	} else {
+		c.changed = false
+	}
+
+	_ = c.client.Close()
+	c.client = client
+	return nil
+}
+
+// probeConn sends NOOP to confirm a connection is healthy, bounding the wait
+// with the pool's probe timeout. On timeout it closes the connection, because
+// the in-flight read cannot be cancelled any other way.
+func (p *Pool) probeConn(ctx context.Context, c *Client) error {
+	probeCtx, cancel := context.WithTimeout(ctx, p.probeTimeout)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() { done <- c.c.Noop().Wait() }()
+
+	select {
+	case err := <-done:
+		return err
+	case <-probeCtx.Done():
+		_ = c.c.Close()
+		return probeCtx.Err()
+	}
+}
+
+// dial opens and authenticates a fresh connection. The dialer's timeout is not
+// context-aware, so ctx is only checked before dialling.
+func (p *Pool) dial(ctx context.Context) (*Client, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("imap: dial connection: %w", err)
+	}
+	client, err := Dial(p.cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := client.Login(p.username, p.password); err != nil {
+		return nil, err
+	}
+	return client, nil
+}
+
+// release returns a connection to the idle list, or closes it when the pool is
+// closed.
+func (p *Pool) release(c *Conn) {
+	c.changed = false
+	c.idleSince = time.Now()
+
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		_ = c.client.Close()
+		<-p.sem
+		return
+	}
+	p.free = append(p.free, c)
+	p.mu.Unlock()
+
+	<-p.sem
+}
