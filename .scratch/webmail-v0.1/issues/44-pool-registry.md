@@ -4,14 +4,14 @@
 
 **Blocked by:** 10 Bounded per-user connection pool
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Registry keyed by user, safe under concurrent access from multiple requests, with no double-create race
-- [ ] Pool created lazily on first use and reused thereafter (proven by a dial-count assertion)
-- [ ] `CloseUser` closes and removes a user's pool; invoked on logout
-- [ ] Idle eviction closes pools unused beyond a configured timeout, without closing one that is checked out
-- [ ] Implements the folder-source seam introduced by ticket 12, so production `/mail` renders real folders
-- [ ] Unit tests with a fake dialer plus an integration test against the provided server; no credential values committed
-- [ ] Usable by ticket 14 (initial sync), which needs the same per-user connection owner
+- [x] Registry keyed by user, safe under concurrent access from multiple requests, with no double-create race
+- [x] Pool created lazily on first use and reused thereafter (proven by a dial-count assertion)
+- [x] `CloseUser` closes and removes a user's pool; invoked on logout
+- [x] Idle eviction closes pools unused beyond a configured timeout, without closing one that is checked out
+- [x] Implements the folder-source seam introduced by ticket 12, so production `/mail` renders real folders
+- [x] Unit tests with a fake dialer plus an integration test against the provided server; no credential values committed
+- [x] Usable by ticket 14 (initial sync), which needs the same per-user connection owner
 
 **Note:** discovered while implementing ticket 12. Ticket 10 delivered `imap.Pool`, but nothing owns pool lifetime — ticket 12 cannot supply a production folder source without it. Added to phase 2 of the plan of record as task 2.5.
