@@ -4,8 +4,8 @@
 
 **Blocked by:** 01 Module, project layout, and config
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] multipart/alternative text+html construction with go-message writer; RFC 2047 subject encoding; attachment MIME
-- [ ] CR/LF stripped or rejected on every header value (CVE-2024-6923 class); unit tests assert injection attempts cannot escape headers
-- [ ] writer round-trip test: parsed output equals the intended structure
+- [x] multipart/alternative text+html construction with go-message writer; RFC 2047 subject encoding; attachment MIME
+- [x] CR/LF stripped or rejected on every header value (CVE-2024-6923 class); unit tests assert injection attempts cannot escape headers
+- [x] writer round-trip test: parsed output equals the intended structure

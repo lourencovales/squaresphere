@@ -4,9 +4,9 @@
 
 **Blocked by:** 01 Module, project layout, and config
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] stdlib mux (Go 1.22 method+path routing) serves a base layout; htmx is vendored (no CDN) and served locally
-- [ ] render helper returns a fragment when HX-Request is present and the full layout otherwise
-- [ ] middleware present: panic recovery (htmx-aware), slog logging + request id, baseline security headers (CSP, X-Content-Type-Options, Referrer-Policy)
-- [ ] `go test ./internal/server/...` passes and go vet is clean
+- [x] stdlib mux (Go 1.22 method+path routing) serves a base layout; htmx is vendored (no CDN) and served locally
+- [x] render helper returns a fragment when HX-Request is present and the full layout otherwise
+- [x] middleware present: panic recovery (htmx-aware), slog logging + request id, baseline security headers (CSP, X-Content-Type-Options, Referrer-Policy)
+- [x] `go test ./internal/server/...` passes and go vet is clean
