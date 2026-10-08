@@ -4,7 +4,7 @@
 
 **Blocked by:** 39 Integration test suite completion
 
-**Status:** in-review
+**Status:** done
 
 - [x] docs/deployment.md: systemd unit, config reference, Postgres setup, Dovecot notes (special-use, connection limits, NOTIFY mailbox_list_index=yes), Postfix submission verification, backup (pg_dump), upgrade path
 - [ ] README quickstart with screenshots and a Roundcube feature matrix

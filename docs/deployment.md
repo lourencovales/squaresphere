@@ -270,6 +270,10 @@ imap {
 }
 ```
 
+Dovecot ≤ 2.3 uses the older `protocol imap { … }` block in
+`conf.d/20-imap.conf` instead: `protocol imap { mail_max_userip_connections = 10 }`
+(the `imap { … }` settings block is 2.4+ syntax).
+
 `imap_idle_notify_interval` is how often Dovecot sends IDLE notifications /
 keep-alives. Longer means fewer wake-ups but more latency before the UI sees
 new mail; the default (2 mins) is fine.
