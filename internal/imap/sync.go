@@ -344,16 +344,27 @@ func (c *Conn) uidSearchAll() ([]goimap.UID, error) {
 // FetchListMetadata issues one batched UID FETCH for uids and returns each
 // message's decoded list metadata. It fetches BODY.PEEK[HEADER.FIELDS (...)]
 // plus BODYSTRUCTURE, FLAGS, INTERNALDATE and RFC822.SIZE — never a body — so a
-// list never transfers message content.
+// list never transfers message content. When the server advertises CONDSTORE it
+// also fetches MODSEQ, so each envelope row carries a real mod-sequence for the
+// incremental ladder; without CONDSTORE the option is left off (the server
+// would reject it) and the row keeps a zero modseq, which the ladder treats as
+// untrackable and rebuilds from.
 func (c *Conn) FetchListMetadata(uids []goimap.UID) ([]FetchedMessage, error) {
 	if len(uids) == 0 {
 		return nil, nil
 	}
 
+	opts := listMetadataOptions()
+	condStore, err := c.supportsCondStore()
+	if err != nil {
+		return nil, fmt.Errorf("imap: fetch list metadata: %w", err)
+	}
+	opts.ModSeq = condStore
+
 	var bufs []*imapclient.FetchMessageBuffer
-	err := c.runBounded(func() error {
+	err = c.runBounded(func() error {
 		var serr error
-		bufs, serr = c.client.c.Fetch(goimap.UIDSetNum(uids...), listMetadataOptions()).Collect()
+		bufs, serr = c.client.c.Fetch(goimap.UIDSetNum(uids...), opts).Collect()
 		return serr
 	})
 	if err != nil {

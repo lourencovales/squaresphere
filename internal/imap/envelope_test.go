@@ -91,6 +91,27 @@ func TestFlagsBitmask(t *testing.T) {
 	}
 }
 
+// inlinePart builds a single part carrying Content-Disposition: inline, the
+// shape an HTML body's embedded image takes under multipart/related.
+func inlinePart(typ, subtype string) *goimap.BodyStructureSinglePart {
+	return &goimap.BodyStructureSinglePart{
+		Type: typ, Subtype: subtype,
+		Extended: &goimap.BodyStructureSinglePartExt{
+			Disposition: &goimap.BodyStructureDisposition{Value: "inline"},
+		},
+	}
+}
+
+// attachmentPart builds a single part carrying Content-Disposition: attachment.
+func attachmentPart(typ, subtype string) *goimap.BodyStructureSinglePart {
+	return &goimap.BodyStructureSinglePart{
+		Type: typ, Subtype: subtype,
+		Extended: &goimap.BodyStructureSinglePartExt{
+			Disposition: &goimap.BodyStructureDisposition{Value: "attachment"},
+		},
+	}
+}
+
 // TestHasAttachment covers the BODYSTRUCTURE verdict: a plain text leaf is not
 // an attachment, an attachment disposition is, and a non-text leaf is.
 func TestHasAttachment(t *testing.T) {
@@ -128,6 +149,29 @@ func TestHasAttachment(t *testing.T) {
 			bs: &goimap.BodyStructureMultiPart{Subtype: "mixed", Children: []goimap.BodyStructure{
 				&goimap.BodyStructureSinglePart{Type: "text", Subtype: "plain"},
 				&goimap.BodyStructureSinglePart{Type: "image", Subtype: "png"},
+			}},
+			want: true,
+		},
+		{
+			name: "inline image under multipart related",
+			bs: &goimap.BodyStructureMultiPart{Subtype: "related", Children: []goimap.BodyStructure{
+				&goimap.BodyStructureSinglePart{Type: "text", Subtype: "html"},
+				inlinePart("image", "png"),
+			}},
+		},
+		{
+			name: "real attachment under multipart related",
+			bs: &goimap.BodyStructureMultiPart{Subtype: "related", Children: []goimap.BodyStructure{
+				&goimap.BodyStructureSinglePart{Type: "text", Subtype: "html"},
+				attachmentPart("application", "pdf"),
+			}},
+			want: true,
+		},
+		{
+			name: "inline image under multipart mixed is still an attachment",
+			bs: &goimap.BodyStructureMultiPart{Subtype: "mixed", Children: []goimap.BodyStructure{
+				&goimap.BodyStructureSinglePart{Type: "text", Subtype: "plain"},
+				inlinePart("image", "png"),
 			}},
 			want: true,
 		},
