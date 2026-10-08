@@ -6,6 +6,6 @@
 
 **Status:** ready-for-agent
 
-- [ ] multipart/alternative selects text/plain when present, else last-renderable (ADR-0008); multipart/related and nesting handled
-- [ ] lenient base64/quoted-printable (bad padding, invalid chars, soft breaks, overlong lines) never fatal
-- [ ] folded/duplicate headers normalized; every header value CR/LF-sanitized before storage/rendering; message/rfc822 recursion handled
+- [x] multipart/alternative selects text/plain when present, else last-renderable (ADR-0008); multipart/related and nesting handled
+- [x] lenient base64/quoted-printable (bad padding, invalid chars, soft breaks, overlong lines) never fatal
+- [x] folded/duplicate headers normalized; every header value CR/LF-sanitized before storage/rendering; message/rfc822 recursion handled
