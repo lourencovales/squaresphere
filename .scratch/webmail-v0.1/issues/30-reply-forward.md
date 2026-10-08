@@ -4,7 +4,7 @@
 
 **Blocked by:** 29 Compose UI and draft save, 19 Message view UI (text)
 
-**Status:** ready-for-agent
+**Status:** in-review
 
 - [x] reply/forward prefill recipients, subject (Re:/Fwd:), and quoted body
 - [x] References and In-Reply-To set correctly for threading; quoted text marked per plain/html

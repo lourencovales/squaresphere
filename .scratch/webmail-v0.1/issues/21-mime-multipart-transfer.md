@@ -4,7 +4,7 @@
 
 **Blocked by:** 20 MIME robustness: charset, RFC 2047, content-type defaults
 
-**Status:** ready-for-agent
+**Status:** in-review
 
 - [x] multipart/alternative selects text/plain when present, else last-renderable (ADR-0008); multipart/related and nesting handled
 - [x] lenient base64/quoted-printable (bad padding, invalid chars, soft breaks, overlong lines) never fatal
