@@ -4,7 +4,7 @@
 
 **Blocked by:** 38 Security hardening pass
 
-**Status:** in-review
+**Status:** done
 
 - [x] integration tests cover auth round-trip, pool reuse, IDLE event, cold/warm list, search, send round-trip, attachment download, sanitizer probes
 - [x] tests run against the provided mail server and local Postgres and pass consistently (no flakes)
