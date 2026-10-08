@@ -15,6 +15,11 @@
 {{range .ParseErrors}}<p class="message-notice message-parse-error" role="alert">A part of this message could not be decoded: {{.}}</p>{{end}}
 <pre class="message-body">{{.Body}}</pre>
 {{end}}
+<nav class="message-actions" aria-label="Message actions">
+<a class="message-reply" href="{{.ReplyURL}}">Reply</a>
+<a class="message-reply-all" href="{{.ReplyAllURL}}">Reply all</a>
+<a class="message-forward" href="{{.ForwardURL}}">Forward</a>
+</nav>
 <nav class="message-nav" aria-label="Message navigation">
 {{if .HasPrev}}<a class="message-prev" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Previous</a>{{end}}
 {{if .HasNext}}<a class="message-next" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Next</a>{{end}}

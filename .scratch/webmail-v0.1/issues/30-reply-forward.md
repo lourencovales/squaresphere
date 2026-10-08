@@ -6,6 +6,6 @@
 
 **Status:** ready-for-agent
 
-- [ ] reply/forward prefill recipients, subject (Re:/Fwd:), and quoted body
-- [ ] References and In-Reply-To set correctly for threading; quoted text marked per plain/html
-- [ ] integration test asserts the built reply headers
+- [x] reply/forward prefill recipients, subject (Re:/Fwd:), and quoted body
+- [x] References and In-Reply-To set correctly for threading; quoted text marked per plain/html
+- [x] integration test asserts the built reply headers
