@@ -1,0 +1,7 @@
+From: attacker@webmail.test
+References: <one@webmail.test><two@webmail.test>
+ <three@webmail.test>
+Subject: References injection
+Content-Type: text/plain; charset=utf-8
+
+References injection body.

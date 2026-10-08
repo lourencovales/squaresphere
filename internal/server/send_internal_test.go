@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"git.assilvestrar.club/lourenco/webmail"
@@ -68,8 +70,8 @@ func (f *fakeSentFiler) FileSent(_ context.Context, username, password string, r
 	return f.err
 }
 
-// postSend encodes the compose form and posts it to /compose/send.
-func postSend(t *testing.T, s *Server, fields map[string]string, htmx bool) *httptest.ResponseRecorder {
+// sendRequest encodes the compose form and builds a POST to /compose/send.
+func sendRequest(t *testing.T, fields map[string]string, htmx bool) *http.Request {
 	t.Helper()
 	body, contentType := composeMultipart(t, fields, nil)
 	req := composeRequest(http.MethodPost, "/compose/send", body)
@@ -77,8 +79,14 @@ func postSend(t *testing.T, s *Server, fields map[string]string, htmx bool) *htt
 	if htmx {
 		req.Header.Set("HX-Request", "true")
 	}
+	return req
+}
+
+// postSend encodes the compose form and posts it to /compose/send.
+func postSend(t *testing.T, s *Server, fields map[string]string, htmx bool) *httptest.ResponseRecorder {
+	t.Helper()
 	rec := httptest.NewRecorder()
-	s.handleComposeSend(rec, req)
+	s.handleComposeSend(rec, sendRequest(t, fields, htmx))
 	return rec
 }
 
@@ -115,7 +123,7 @@ func TestComposeSendBuildsEnvelopeWithoutBcc(t *testing.T) {
 		t.Errorf("envelope MAIL FROM = %q, want alice@example.org", sender.msg.From)
 	}
 	wantRcpt := []string{"bob@example.com", "carol@example.com", "dan@example.com"}
-	if !equalStrings(sender.msg.Recipients, wantRcpt) {
+	if !slices.Equal(sender.msg.Recipients, wantRcpt) {
 		t.Errorf("envelope RCPT TO = %v, want %v", sender.msg.Recipients, wantRcpt)
 	}
 
@@ -482,14 +490,68 @@ func mustReadMessage(t *testing.T, raw []byte) *message.Entity {
 	return e
 }
 
-func equalStrings(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
+// blockingSender holds each Send call until released, so a test can keep one
+// send in flight and check what a concurrent duplicate does.
+type blockingSender struct {
+	entered chan struct{}
+	release chan struct{}
+	calls   atomic.Int32
+}
+
+func (b *blockingSender) Send(_ context.Context, _, _ string, _ *smtp.Message) error {
+	b.calls.Add(1)
+	b.entered <- struct{}{}
+	<-b.release
+	return nil
+}
+
+// TestComposeSendSuppressesConcurrentDuplicate proves a second send that races
+// the first for the same account is not transmitted: while the first holds the
+// SMTP transaction the duplicate is rejected, and the slot is released once the
+// first finishes so a later send still goes through.
+func TestComposeSendSuppressesConcurrentDuplicate(t *testing.T) {
+	sender := &blockingSender{entered: make(chan struct{}, 1), release: make(chan struct{})}
+	s := sendTestServer(t, sender)
+	fields := map[string]string{
+		"csrf_token":  "csrf-1",
+		"to":          "bob@example.com",
+		"subject":     "Hi",
+		"body":        "Hello there",
+		"body_format": "text",
 	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
+
+	// Hold the first send inside Send. The request is built here (so test
+	// failures stay on the test goroutine) and only served in the goroutine.
+	firstReq := sendRequest(t, fields, true)
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		rec := httptest.NewRecorder()
+		s.handleComposeSend(rec, firstReq)
+		first <- rec
+	}()
+	<-sender.entered
+
+	// A second concurrent send for the same account must not transmit.
+	dup := postSend(t, s, fields, true)
+	if got := dup.Body.String(); !strings.Contains(got, "already in progress") {
+		t.Errorf("duplicate status = %q, want an in-progress notice", got)
 	}
-	return true
+	if got := sender.calls.Load(); got != 1 {
+		t.Fatalf("Send calls while first is in flight = %d, want 1", got)
+	}
+
+	// Release the first and let it finish; the slot must free up.
+	close(sender.release)
+	if rec := <-first; rec.Code != http.StatusOK {
+		t.Fatalf("first send status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+
+	// A later send on the same server, now that the first has finished,
+	// transmits normally — proving the gate released the slot.
+	if rec := postSend(t, s, fields, true); rec.Code != http.StatusOK {
+		t.Fatalf("sequential send status = %d, want 200", rec.Code)
+	}
+	if got := sender.calls.Load(); got != 2 {
+		t.Errorf("Send calls after the first finished = %d, want 2", got)
+	}
 }

@@ -204,10 +204,12 @@ func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string,
 }
 
 // messagePageSize returns the page size for user's message list: their stored
-// preference when set, otherwise the application default.
+// preference clamped to the accepted range when set, otherwise the application
+// default. The clamp hardens against a value that reached the store without
+// passing the settings form's validation.
 func messagePageSize(user *AuthUser) int {
 	if user != nil && user.PageSize > 0 {
-		return user.PageSize
+		return min(user.PageSize, maxSettingsPageSize)
 	}
 	return defaultMessagePageSize
 }

@@ -48,6 +48,7 @@ func (s *PoolPartSource) OpenPart(ctx context.Context, q PartQuery) (*PartData, 
 		Size:        part.Size,
 		Bytes:       part.Bytes,
 		Truncated:   part.Truncated,
+		DecodeError: part.DecodeError,
 	}, nil
 }
 

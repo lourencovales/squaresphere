@@ -35,6 +35,13 @@ type PartData struct {
 	// Truncated reports that the part exceeded the download cap, so Bytes holds
 	// only the capped prefix.
 	Truncated bool
+
+	// DecodeError reports a problem undoing the part's transfer encoding (for
+	// example malformed base64). Bytes still holds whatever the lenient decoder
+	// recovered, so the part is served; a non-nil error means the caller should
+	// flag the content as damaged rather than complete. Nil when the part
+	// decoded cleanly.
+	DecodeError error
 }
 
 // PartSource is the narrow seam the inline-part handler serves bytes through.
@@ -128,6 +135,14 @@ func (s *Server) servePart(w http.ResponseWriter, r *http.Request, download bool
 	if data == nil || len(data.Bytes) == 0 {
 		http.Error(w, "Part not found.", http.StatusNotFound)
 		return
+	}
+	// A lenient decode still yields usable bytes for a damaged part, so serve
+	// them but report the damage rather than presenting partial content as
+	// complete.
+	if data.DecodeError != nil {
+		s.logger.WarnContext(r.Context(), "part view: part did not decode cleanly",
+			"request_id", RequestID(r.Context()), "user", user.Username,
+			"folder", folder, "uid", uid, "section", section, "error", data.DecodeError)
 	}
 
 	contentType := safePartContentType(data.ContentType)

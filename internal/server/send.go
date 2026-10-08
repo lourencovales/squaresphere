@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/mail"
 	"strings"
+	"sync"
 	"time"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/compose"
@@ -80,6 +81,16 @@ func (s *Server) handleComposeSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A send already in flight for this account owns the SMTP transaction, so a
+	// second request (a double-click or a retry racing the first) must not
+	// transmit the same message again. The gate is released when the handler
+	// returns, so a later send still goes through.
+	if !s.sendGate.begin(user.Username) {
+		s.renderCompose(w, r, "compose-status", composePage{Status: "A send is already in progress."})
+		return
+	}
+	defer s.sendGate.end(user.Username)
+
 	msg, page := s.buildMessage(user, r)
 	if page.Error != "" {
 		s.renderCompose(w, r, "compose-status", page)
@@ -133,6 +144,38 @@ func (s *Server) handleComposeSend(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.renderCompose(w, r, "compose-status", page)
+}
+
+// sendGate suppresses a duplicate send for one account while the first is still
+// in flight. A per-user entry mirrors PoolDraftSaver's per-user locks, so the
+// same serialization reasoning applies without a second connection holder.
+// Entries are removed when the send finishes, unlike the draft locks, because
+// only in-flight state matters here.
+type sendGate struct {
+	mu   sync.Mutex
+	busy map[string]bool
+}
+
+// begin claims username's send slot, reporting false when a send for that
+// account is already in flight. The caller must not transmit on false.
+func (g *sendGate) begin(username string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.busy == nil {
+		g.busy = make(map[string]bool)
+	}
+	if g.busy[username] {
+		return false
+	}
+	g.busy[username] = true
+	return true
+}
+
+// end releases username's send slot.
+func (g *sendGate) end(username string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.busy, username)
 }
 
 // messageSendArgs is the typed argument for the message.send hook: the outgoing

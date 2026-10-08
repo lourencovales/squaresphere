@@ -335,3 +335,15 @@ func TestMailPageRendersMessageListForSelectedFolder(t *testing.T) {
 		t.Errorf("mail page listed %q, want INBOX", store.lastQuery.Mailbox)
 	}
 }
+
+// TestMessagePageSizeClampsStoredValue proves a stored page size outside the
+// accepted range is clamped before it reaches the store, so a value that
+// bypassed the settings form cannot drive an unbounded list (review-37).
+func TestMessagePageSizeClampsStoredValue(t *testing.T) {
+	if got := messagePageSize(&AuthUser{PageSize: maxSettingsPageSize + 100}); got != maxSettingsPageSize {
+		t.Errorf("messagePageSize(over max) = %d, want clamped to %d", got, maxSettingsPageSize)
+	}
+	if got := messagePageSize(&AuthUser{}); got != defaultMessagePageSize {
+		t.Errorf("messagePageSize(unset) = %d, want the default %d", got, defaultMessagePageSize)
+	}
+}
