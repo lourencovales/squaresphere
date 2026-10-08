@@ -1,0 +1,148 @@
+package imap_test
+
+import (
+	"context"
+	"slices"
+	"testing"
+
+	goimap "github.com/emersion/go-imap/v2"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+)
+
+// fakeMailboxConn is a MailboxConn whose fetches are recorded so the pagination
+// windows sync asks for can be asserted without a server.
+type fakeMailboxConn struct {
+	selectData *goimap.SelectData
+	uids       []goimap.UID
+	fetched    [][]goimap.UID
+}
+
+func (f *fakeMailboxConn) Select(string) (*goimap.SelectData, error) { return f.selectData, nil }
+
+func (f *fakeMailboxConn) ListUIDs() ([]goimap.UID, error) { return f.uids, nil }
+
+func (f *fakeMailboxConn) FetchListMetadata(uids []goimap.UID) ([]imap.FetchedMessage, error) {
+	f.fetched = append(f.fetched, slices.Clone(uids))
+	out := make([]imap.FetchedMessage, 0, len(uids))
+	for _, uid := range uids {
+		out = append(out, imap.FetchedMessage{UID: uid, Envelope: []byte(`{"subject":"m"}`)})
+	}
+	return out, nil
+}
+
+// fakeEnvelopeWriter records the envelope rows written.
+type fakeEnvelopeWriter struct {
+	records []imap.EnvelopeRecord
+}
+
+func (f *fakeEnvelopeWriter) Upsert(_ context.Context, record imap.EnvelopeRecord) error {
+	f.records = append(f.records, record)
+	return nil
+}
+
+// fakeIndexWriter records the last mailbox index written.
+type fakeIndexWriter struct {
+	state *imap.MailboxState
+}
+
+func (f *fakeIndexWriter) Update(_ context.Context, state imap.MailboxState) error {
+	f.state = &state
+	return nil
+}
+
+// TestSyncerPagesWithLookahead proves sync fetches pageSize+1 UIDs per page to
+// detect the next page, writes every message once, and records the mailbox
+// index. With 5 messages and page size 2 the windows are [u0..u2], [u2..u4] and
+// [u4].
+func TestSyncerPagesWithLookahead(t *testing.T) {
+	uids := []goimap.UID{10, 9, 8, 7, 6}
+	conn := &fakeMailboxConn{
+		selectData: &goimap.SelectData{UIDValidity: 1000, UIDNext: 11, NumMessages: 5, HighestModSeq: 42},
+		uids:       uids,
+	}
+	env := new(fakeEnvelopeWriter)
+	idx := new(fakeIndexWriter)
+
+	result, err := imap.NewSyncer(env, idx).Sync(t.Context(), conn, 7, "INBOX", 2)
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+
+	if result.UIDValidity != 1000 || result.Exists != 5 || result.Cached != 5 {
+		t.Errorf("result = %+v, want uidvalidity 1000, exists 5, cached 5", result)
+	}
+
+	wantFetches := [][]goimap.UID{{10, 9, 8}, {8, 7, 6}, {6}}
+	if len(conn.fetched) != len(wantFetches) {
+		t.Fatalf("fetch calls = %v, want %v", conn.fetched, wantFetches)
+	}
+	for i, want := range wantFetches {
+		if !slices.Equal(conn.fetched[i], want) {
+			t.Errorf("fetch %d = %v, want %v", i, conn.fetched[i], want)
+		}
+	}
+
+	wantUIDs := []uint32{10, 9, 8, 7, 6}
+	if len(env.records) != len(wantUIDs) {
+		t.Fatalf("wrote %d records, want %d", len(env.records), len(wantUIDs))
+	}
+	for i, want := range wantUIDs {
+		if env.records[i].UID != want {
+			t.Errorf("record %d uid = %d, want %d", i, env.records[i].UID, want)
+		}
+		if env.records[i].UserID != 7 || env.records[i].Mailbox != "INBOX" || env.records[i].UIDValidity != 1000 {
+			t.Errorf("record %d key = %+v, want user 7/INBOX/1000", i, env.records[i])
+		}
+	}
+
+	if idx.state == nil {
+		t.Fatal("mailbox index was not written")
+	}
+	want := imap.MailboxState{UserID: 7, Mailbox: "INBOX", UIDValidity: 1000, UIDNext: 11, HighestModSeq: 42, Exists: 5}
+	if *idx.state != want {
+		t.Errorf("index = %+v, want %+v", *idx.state, want)
+	}
+}
+
+// TestSyncerDefaultsPageSize proves a non-positive page size falls back to the
+// default and the whole mailbox still syncs in one window when it fits.
+func TestSyncerDefaultsPageSize(t *testing.T) {
+	conn := &fakeMailboxConn{
+		selectData: &goimap.SelectData{UIDValidity: 5, NumMessages: 3},
+		uids:       []goimap.UID{3, 2, 1},
+	}
+	env := new(fakeEnvelopeWriter)
+	idx := new(fakeIndexWriter)
+
+	if _, err := imap.NewSyncer(env, idx).Sync(t.Context(), conn, 1, "INBOX", 0); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if len(conn.fetched) != 1 || !slices.Equal(conn.fetched[0], []goimap.UID{3, 2, 1}) {
+		t.Errorf("fetches = %v, want a single window of all uids", conn.fetched)
+	}
+	if len(env.records) != 3 {
+		t.Errorf("wrote %d records, want 3", len(env.records))
+	}
+}
+
+// TestSyncerEmptyMailbox proves a mailbox with no messages writes no envelopes
+// but still records the index, so a later reconnect has a valid baseline.
+func TestSyncerEmptyMailbox(t *testing.T) {
+	conn := &fakeMailboxConn{
+		selectData: &goimap.SelectData{UIDValidity: 9, UIDNext: 1, NumMessages: 0},
+	}
+	env := new(fakeEnvelopeWriter)
+	idx := new(fakeIndexWriter)
+
+	result, err := imap.NewSyncer(env, idx).Sync(t.Context(), conn, 2, "INBOX", 10)
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if result.Cached != 0 || len(env.records) != 0 {
+		t.Errorf("cached %d records, want 0", result.Cached)
+	}
+	if idx.state == nil || idx.state.UIDValidity != 9 {
+		t.Errorf("index = %+v, want uidvalidity 9 recorded", idx.state)
+	}
+}
