@@ -333,3 +333,201 @@ func TestWatcherManagerEmptyMailboxRejected(t *testing.T) {
 		t.Fatalf("watcher count = %d, want 0", got)
 	}
 }
+
+// TestWatcherManagerFactoryErrorRearsIdleTimer covers the refs->0 failure path
+// (review-34): a re-subscribe to a new mailbox stops the old watcher, the
+// factory then fails, and no session is left. The entry must not be stranded in
+// the map with an open bus and no timer, so the grace timer is re-armed.
+func TestWatcherManagerFactoryErrorRearsIdleTimer(t *testing.T) {
+	var calls atomic.Int32
+	factory := func(_, _, mailbox string, _ *updates.Bus) (Watcher, error) {
+		if calls.Add(1) == 1 {
+			return &fakeWatcher{mailbox: mailbox}, nil
+		}
+		return nil, errors.New("dial failed")
+	}
+	m := NewWatcherManager(factory, WatcherManagerOptions{IdleTimeout: time.Hour, Logger: discardLogger()})
+	t.Cleanup(m.Close)
+
+	if _, rel, err := m.Acquire("alice", "pw", "INBOX"); err != nil {
+		t.Fatalf("Acquire INBOX: %v", err)
+	} else {
+		rel() // arms the grace timer, keeping the entry in the map
+	}
+
+	if _, _, err := m.Acquire("alice", "pw", "Sent"); err == nil {
+		t.Fatal("Acquire Sent succeeded despite a factory error")
+	}
+
+	m.mu.Lock()
+	u := m.users["alice"]
+	armed := u != nil && u.idleTimer != nil
+	watcherNil := u != nil && u.watcher == nil
+	m.mu.Unlock()
+	if u == nil {
+		t.Fatal("user entry dropped on factory error; want it retained and scheduled")
+	}
+	if !watcherNil {
+		t.Error("watcher not cleared after the factory failure")
+	}
+	if !armed {
+		t.Fatal("idle timer not re-armed after factory error with refs==0; entry and bus stranded")
+	}
+}
+
+// TestWatcherManagerIdleTimeoutRearmsOnResubscribe covers the timeout re-arm
+// path (review-34): after the last session leaves, the grace timer is armed;
+// re-subscribing before it fires cancels the pending stop and keeps the same
+// watcher running.
+func TestWatcherManagerIdleTimeoutRearmsOnResubscribe(t *testing.T) {
+	f := &fakeWatcherFactory{}
+	m := NewWatcherManager(f.new, WatcherManagerOptions{IdleTimeout: 50 * time.Millisecond, Logger: discardLogger()})
+	t.Cleanup(m.Close)
+
+	_, rel1, err := m.Acquire("alice", "pw", "INBOX")
+	if err != nil {
+		t.Fatalf("Acquire #1: %v", err)
+	}
+	rel1()
+
+	_, rel2, err := m.Acquire("alice", "pw", "INBOX")
+	if err != nil {
+		t.Fatalf("Acquire #2: %v", err)
+	}
+	defer rel2()
+
+	if got := f.count(); got != 1 {
+		t.Fatalf("watcher count = %d, want 1 (reused, not restarted)", got)
+	}
+	if got := f.watcher(0).stopped.Load(); got != 0 {
+		t.Fatalf("watcher stopped = %d right after re-subscribe, want 0", got)
+	}
+	// Wait past the original grace window: the cancelled timer must not fire.
+	time.Sleep(150 * time.Millisecond)
+	if got := f.watcher(0).stopped.Load(); got != 0 {
+		t.Fatalf("watcher stopped = %d despite the re-subscribe, want 0", got)
+	}
+	if !watcherRunning(m, f.watcher(0)) {
+		t.Fatal("re-subscribed entry unarmed or watcher gone")
+	}
+}
+
+// TestWatcherManagerIdleTimeoutExpiresWatcher covers the grace-period expire
+// path (review-34): no re-subscribe, so the timer fires, the watcher stops, its
+// goroutine exits, and the user entry is reaped.
+func TestWatcherManagerIdleTimeoutExpiresWatcher(t *testing.T) {
+	f := &fakeWatcherFactory{}
+	m := NewWatcherManager(f.new, WatcherManagerOptions{IdleTimeout: 20 * time.Millisecond, Logger: discardLogger()})
+	t.Cleanup(m.Close)
+
+	_, rel, err := m.Acquire("alice", "pw", "INBOX")
+	if err != nil {
+		t.Fatalf("Acquire: %v", err)
+	}
+	rel()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		m.mu.Lock()
+		_, still := m.users["alice"]
+		m.mu.Unlock()
+		if f.watcher(0).stopped.Load() == 1 && !still {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("watcher not reaped after grace period (stopped=%d, entry=%v)",
+				f.watcher(0).stopped.Load(), still)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !f.watcher(0).closed() {
+		t.Fatal("watcher goroutine still running after grace-period expire (leak)")
+	}
+}
+
+// TestWatcherManagerClientDisconnectKeepsWatcherForRemainingSession covers the
+// client-disconnect path (review-34): when one of two sessions disconnects the
+// watcher stays live and the remaining session still receives events; the last
+// disconnect is what arms the grace timer rather than stopping the watcher.
+func TestWatcherManagerClientDisconnectKeepsWatcherForRemainingSession(t *testing.T) {
+	f := &fakeWatcherFactory{}
+	m := NewWatcherManager(f.new, WatcherManagerOptions{IdleTimeout: time.Hour, Logger: discardLogger()})
+	t.Cleanup(m.Close)
+
+	_, rel1, err := m.Acquire("alice", "pw", "INBOX")
+	if err != nil {
+		t.Fatalf("Acquire #1: %v", err)
+	}
+	sub2, rel2, err := m.Acquire("alice", "pw", "INBOX")
+	if err != nil {
+		t.Fatalf("Acquire #2: %v", err)
+	}
+	w := f.watcher(0)
+
+	rel1() // session 1 disconnects
+	if got := w.stopped.Load(); got != 0 {
+		t.Fatalf("watcher stopped = %d while a session remains, want 0", got)
+	}
+	f.bus(0).Publish(updates.Event{Mailbox: "INBOX", Kind: updates.KindNew, NumMessages: 1})
+	select {
+	case ev := <-sub2.Events():
+		if ev.NumMessages != 1 {
+			t.Errorf("remaining session event = %+v, want the published event", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("remaining session never received the event after the other disconnected")
+	}
+
+	rel2() // last session disconnects: grace timer armed, watcher not yet stopped
+	if got := w.stopped.Load(); got != 0 {
+		t.Fatalf("watcher stopped = %d immediately after last disconnect, want 0 (grace)", got)
+	}
+}
+
+// TestWatcherManagerIsolatesUsers covers cross-user isolation (review-34): each
+// user gets a private bus, so publishing on alice's bus never reaches bob's
+// subscription.
+func TestWatcherManagerIsolatesUsers(t *testing.T) {
+	f := &fakeWatcherFactory{}
+	m := NewWatcherManager(f.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
+	t.Cleanup(m.Close)
+
+	alice, relA, err := m.Acquire("alice", "pw", "INBOX")
+	if err != nil {
+		t.Fatalf("Acquire alice: %v", err)
+	}
+	defer relA()
+	bob, relB, err := m.Acquire("bob", "pw", "INBOX")
+	if err != nil {
+		t.Fatalf("Acquire bob: %v", err)
+	}
+	defer relB()
+
+	if f.bus(0) == f.bus(1) {
+		t.Fatal("users share one bus; isolation is impossible")
+	}
+	f.bus(0).Publish(updates.Event{Mailbox: "INBOX", Kind: updates.KindNew, NumMessages: 3})
+
+	select {
+	case ev := <-alice.Events():
+		if ev.NumMessages != 3 {
+			t.Errorf("alice event = %+v, want the published message count", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("alice never received her own event")
+	}
+	select {
+	case ev := <-bob.Events():
+		t.Fatalf("bob received alice's event: %+v", ev)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// watcherRunning reports whether the manager still holds alice's entry with the
+// given watcher and no pending stop timer.
+func watcherRunning(m *WatcherManager, w *fakeWatcher) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u := m.users["alice"]
+	return u != nil && u.watcher == w && u.idleTimer == nil
+}

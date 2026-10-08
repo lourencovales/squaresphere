@@ -38,7 +38,7 @@ func (s *PoolPartSource) OpenPart(ctx context.Context, q PartQuery) (*PartData, 
 			return nil, err
 		}
 	}
-	part, err := lease.DownloadPart(ctx, goimap.UID(q.UID), q.Section, imap.PartOptions{})
+	part, err := lease.DownloadPart(ctx, goimap.UID(q.UID), q.Section, s.partOptions())
 	if err != nil {
 		return nil, err
 	}
@@ -49,6 +49,14 @@ func (s *PoolPartSource) OpenPart(ctx context.Context, q PartQuery) (*PartData, 
 		Bytes:       part.Bytes,
 		Truncated:   part.Truncated,
 	}, nil
+}
+
+// partOptions returns the options every production part download uses. It sets
+// MaxTotalBytes explicitly (to the same default as the per-file cap) so one
+// request cannot stream unbounded bytes: the imap total-cap field has a real
+// production caller rather than being a dead option.
+func (s *PoolPartSource) partOptions() imap.PartOptions {
+	return imap.PartOptions{MaxTotalBytes: imap.DefaultPartBytes}
 }
 
 // Compile-time proof the adapter satisfies the seam.

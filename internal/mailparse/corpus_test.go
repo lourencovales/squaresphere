@@ -158,6 +158,9 @@ func assertNoHeaderLineBreak(t *testing.T, m *mailparse.Message) {
 		check("ReplyTo.Mailbox", addr.Mailbox)
 		check("ReplyTo.Host", addr.Host)
 	}
+	for _, ref := range m.Header.References {
+		check("References", ref)
+	}
 	for _, a := range m.Attachments {
 		check("Attachment.Filename", a.Filename)
 		check("Attachment.ContentType", a.ContentType)
