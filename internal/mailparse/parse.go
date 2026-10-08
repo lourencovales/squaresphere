@@ -40,7 +40,7 @@ func Open(in Input) (*Message, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Message{Header: hdr, Attachments: in.Attachments, InlineCID: in.InlineCID}
+	m := &Message{Header: hdr, Attachments: sanitizeAttachments(in.Attachments), InlineCID: sanitizeInlineCID(in.InlineCID)}
 	if m.InlineCID == nil {
 		m.InlineCID = map[string]string{}
 	}
@@ -72,6 +72,39 @@ func Open(in Input) (*Message, error) {
 	}
 	m.Truncated = m.PlainTruncated || m.HTMLTruncated
 	return m, nil
+}
+
+// sanitizeAttachments returns a copy of the caller-supplied attachment metadata
+// with every string field CR/LF-sanitized. The metadata is derived from
+// BODYSTRUCTURE by the caller, so it has not passed the header decoder; this is
+// the last gate before it reaches the model.
+func sanitizeAttachments(in []Attachment) []Attachment {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]Attachment, len(in))
+	for i, a := range in {
+		out[i] = a
+		out[i].Filename = sanitizeHeaderValue(a.Filename)
+		out[i].ContentType = sanitizeHeaderValue(a.ContentType)
+		out[i].Disposition = sanitizeHeaderValue(a.Disposition)
+		out[i].ContentID = sanitizeHeaderValue(a.ContentID)
+	}
+	return out
+}
+
+// sanitizeInlineCID returns a copy of the caller-supplied cid map with every
+// Content-ID and section label CR/LF-sanitized, for the same reason as
+// sanitizeAttachments.
+func sanitizeInlineCID(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return in
+	}
+	out := make(map[string]string, len(in))
+	for id, section := range in {
+		out[sanitizeHeaderValue(id)] = sanitizeHeaderValue(section)
+	}
+	return out
 }
 
 // decodeTextPart decodes one fetched text part. The part's transfer encoding is

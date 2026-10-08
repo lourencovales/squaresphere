@@ -130,17 +130,33 @@ func (s *Server) servePart(w http.ResponseWriter, r *http.Request, download bool
 		return
 	}
 
-	contentType := data.ContentType
-	if contentType == "" {
-		contentType = "application/octet-stream"
-	}
+	contentType := safePartContentType(data.ContentType)
+	// The inline endpoint renders only an image part inline. Any other declared
+	// type — notably text/html or application/javascript — is served as an
+	// octet-stream attachment instead, so a message part can never execute on
+	// the webmail's own origin. A download is always an attachment.
+	inline := !download && strings.HasPrefix(contentType, "image/")
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=3600")
-	if download {
+	if !inline {
 		s.setDownloadHeaders(w, data)
 	}
 	_, _ = w.Write(data.Bytes)
+}
+
+// safePartContentType maps a part's declared content type to the type we are
+// willing to write. Only an image/* type keeps its own type; every other
+// declared type (notably text/html and application/javascript) falls back to
+// application/octet-stream, so a message part can never render active content
+// on the webmail's own origin. The caller pairs a non-image part with an
+// attachment Content-Disposition.
+func safePartContentType(declared string) string {
+	ct := strings.TrimSpace(declared)
+	if strings.HasPrefix(strings.ToLower(ct), "image/") {
+		return ct
+	}
+	return "application/octet-stream"
 }
 
 // setDownloadHeaders marks the response as a download and names the file with an

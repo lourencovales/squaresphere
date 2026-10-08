@@ -114,6 +114,8 @@ type Input struct {
 	// Parts are the fetched inline text parts, in fetch order.
 	Parts []TextPart
 	// Attachments and InlineCID are derived from BODYSTRUCTURE by the caller.
+	// Their string fields may carry raw header bytes, so Open CR/LF-sanitizes a
+	// copy of each before storing it in the model; the caller need not sanitize.
 	Attachments []Attachment
 	InlineCID   map[string]string
 	// MaxPartBytes caps each body read. Zero selects DefaultMaxPartBytes.

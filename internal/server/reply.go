@@ -100,19 +100,21 @@ func applyComposePrefill(page *composePage, self string, m *mailparse.Message, a
 	}
 }
 
-// replyTarget converts the parsed model into the builder's input. Reply-To and
-// the prior References chain are zero until mailparse.Header carries them; the
-// builder already honours both when supplied.
+// replyTarget converts the parsed model into the builder's input, carrying the
+// Reply-To and the prior References chain mailparse has decoded so the builder
+// honours them.
 func replyTarget(m *mailparse.Message) compose.ReplyTarget {
 	return compose.ReplyTarget{
-		From:      toMailAddresses(m.Header.From),
-		To:        toMailAddresses(m.Header.To),
-		Cc:        toMailAddresses(m.Header.Cc),
-		Subject:   m.Header.Subject,
-		Date:      m.Header.Date,
-		MessageID: m.Header.MessageID,
-		Text:      m.Plain,
-		HTML:      m.HTML,
+		From:       toMailAddresses(m.Header.From),
+		ReplyTo:    toMailAddresses(m.Header.ReplyTo),
+		To:         toMailAddresses(m.Header.To),
+		Cc:         toMailAddresses(m.Header.Cc),
+		Subject:    m.Header.Subject,
+		Date:       m.Header.Date,
+		MessageID:  m.Header.MessageID,
+		References: m.Header.References,
+		Text:       m.Plain,
+		HTML:       m.HTML,
 	}
 }
 

@@ -83,6 +83,23 @@ func TestRenderBodyResolvesCIDToInternalURL(t *testing.T) {
 	assertNoRemoteLoad(t, out)
 }
 
+// TestRenderBodyStripsCIDFromNonImages proves the cid: scheme is confined to
+// <img src>: a cid: anchor must not survive sanitization, while the image is
+// still resolved.
+func TestRenderBodyStripsCIDFromNonImages(t *testing.T) {
+	const in = `<a href="cid:logo@example">click</a><img src="cid:logo@example" alt="inline">`
+	inline := map[string]string{"logo@example": "2"}
+
+	out, _ := RenderBody(in, inline, RemoteAsk, partURL)
+
+	if strings.Contains(out, `href="cid:`) || strings.Contains(out, "cid:logo@example") {
+		t.Errorf("a cid: reference survived on a non-image element:\n%s", out)
+	}
+	if !strings.Contains(out, `src="/mail/message/part?folder=INBOX&amp;uid=7&amp;section=2"`) {
+		t.Errorf("the inline image did not resolve:\n%s", out)
+	}
+}
+
 // TestRenderBodyUnknownCIDIsBlocked keeps a dangling cid from rendering a
 // broken or, worse, a remote image.
 func TestRenderBodyUnknownCIDIsBlocked(t *testing.T) {

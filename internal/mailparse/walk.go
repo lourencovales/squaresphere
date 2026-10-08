@@ -159,8 +159,8 @@ func (w *walker) walkLeaf(header headerGetter, mediaType string, params map[stri
 		res.attachments = append(res.attachments, Attachment{
 			Section:     slices.Clone(path),
 			Filename:    filenameOf(header),
-			ContentType: mediaType,
-			Disposition: disposition,
+			ContentType: sanitizeHeaderValue(mediaType),
+			Disposition: sanitizeHeaderValue(disposition),
 			Inline:      inline,
 			ContentID:   contentID,
 		})

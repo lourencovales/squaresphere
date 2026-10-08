@@ -228,6 +228,47 @@ func TestOpenBuildsModelFromFetchedParts(t *testing.T) {
 	}
 }
 
+// TestOpenSanitizesCallerMetadata proves Open CR/LF-sanitizes the
+// BODYSTRUCTURE-derived attachment metadata and cid map it is handed, so a raw
+// header byte cannot reach the model.
+func TestOpenSanitizesCallerMetadata(t *testing.T) {
+	in := mailparse.Input{
+		Header: []byte("Subject: x\r\n\r\n"),
+		Attachments: []mailparse.Attachment{{
+			Section:     []int{2},
+			Filename:    "bad\rname.txt",
+			ContentType: "application/octet-stream\rX-Injected: 1",
+			Disposition: "attachment\rX-Injected: 2",
+			ContentID:   "cid\rX",
+		}},
+		InlineCID: map[string]string{"cid\rX": "2\rX"},
+	}
+
+	m, err := mailparse.Open(in)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if len(m.Attachments) != 1 {
+		t.Fatalf("Attachments = %d, want 1", len(m.Attachments))
+	}
+	a := m.Attachments[0]
+	for name, got := range map[string]string{
+		"Filename":    a.Filename,
+		"ContentType": a.ContentType,
+		"Disposition": a.Disposition,
+		"ContentID":   a.ContentID,
+	} {
+		if strings.ContainsAny(got, "\r\n") {
+			t.Errorf("%s = %q, still carries a newline", name, got)
+		}
+	}
+	for id, section := range m.InlineCID {
+		if strings.ContainsAny(id+section, "\r\n") {
+			t.Errorf("InlineCID entry %q -> %q still carries a newline", id, section)
+		}
+	}
+}
+
 // TestOpenDecodesBase64AndFlagsTruncation proves a fetched part is transfer
 // decoded and that a part capped on the wire is reported truncated.
 func TestOpenDecodesBase64AndFlagsTruncation(t *testing.T) {
