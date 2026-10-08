@@ -4,7 +4,7 @@
 
 **Blocked by:** 24 HTML sanitization: bluemonday + CSS policy
 
-**Status:** in-review
+**Status:** done
 
 - [x] remote images replaced with a blocked_src placeholder; click-to-load re-renders with images allowed
 - [x] cid: references resolve to internal part URLs (not the network)

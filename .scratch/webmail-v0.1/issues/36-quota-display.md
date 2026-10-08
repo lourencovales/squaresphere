@@ -4,7 +4,7 @@
 
 **Blocked by:** 12 Folder tree UI
 
-**Status:** in-review
+**Status:** done
 
 - [x] GETQUOTAROOT parsed and displayed (used/limit) in the folder pane
 - [x] graceful 'unavailable' state when the server doesn't advertise QUOTA
