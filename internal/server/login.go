@@ -212,6 +212,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 			"request_id", RequestID(r.Context()), "error", err)
 	}
 	s.closeUserPool(r, user.Username)
+	s.stopUserWatcher(user.Username)
 	s.clearSessionCookie(w)
 
 	if web.IsHTMX(r) {
@@ -231,6 +232,15 @@ func (s *Server) closeUserPool(r *http.Request, username string) {
 	if err := s.auth.Pools.CloseUser(username); err != nil {
 		s.logger.ErrorContext(r.Context(), "logout: close user pool",
 			"request_id", RequestID(r.Context()), "error", err)
+	}
+}
+
+// stopUserWatcher stops the departing user's IDLE watcher, ending their update
+// bus and releasing the watcher's connection. It is a no-op when no watcher
+// lifecycle is wired.
+func (s *Server) stopUserWatcher(username string) {
+	if s.realtime != nil {
+		s.realtime.StopUser(username)
 	}
 }
 

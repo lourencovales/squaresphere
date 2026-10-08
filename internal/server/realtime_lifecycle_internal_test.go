@@ -1,0 +1,335 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/updates"
+)
+
+// fakeWatcher is the Watcher seam stand-in: Start launches a goroutine that
+// lives until Stop, so a test can prove the manager really stops the watcher
+// and leaves no goroutine behind.
+type fakeWatcher struct {
+	mailbox string
+
+	started atomic.Int32
+	stopped atomic.Int32
+
+	mu       sync.Mutex
+	cancel   context.CancelFunc
+	done     chan struct{}
+	stopOnce sync.Once
+}
+
+func (f *fakeWatcher) Start(ctx context.Context) {
+	ctx, cancel := context.WithCancel(ctx)
+	f.mu.Lock()
+	f.cancel = cancel
+	f.done = make(chan struct{})
+	f.mu.Unlock()
+	f.started.Add(1)
+	go func() {
+		defer close(f.done)
+		<-ctx.Done()
+	}()
+}
+
+func (f *fakeWatcher) Stop() error {
+	f.stopOnce.Do(func() {
+		f.mu.Lock()
+		cancel, done := f.cancel, f.done
+		f.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		if done != nil {
+			<-done
+		}
+		f.stopped.Add(1)
+	})
+	return nil
+}
+
+// closed reports whether the watcher's goroutine has exited, which proves Stop
+// did not leak it.
+func (f *fakeWatcher) closed() bool {
+	f.mu.Lock()
+	done := f.done
+	f.mu.Unlock()
+	if done == nil {
+		return false
+	}
+	select {
+	case <-done:
+		return true
+	default:
+		return false
+	}
+}
+
+// fakeWatcherFactory records every watcher it builds, and optionally signals
+// the bus to a test as soon as one is created.
+type fakeWatcherFactory struct {
+	err     error
+	started chan *updates.Bus
+
+	mu        sync.Mutex
+	watchers  []*fakeWatcher
+	mailboxes []string
+	buses     []*updates.Bus
+}
+
+func (f *fakeWatcherFactory) new(_, _, mailbox string, bus *updates.Bus) (Watcher, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	w := &fakeWatcher{mailbox: mailbox}
+	f.mu.Lock()
+	f.watchers = append(f.watchers, w)
+	f.mailboxes = append(f.mailboxes, mailbox)
+	f.buses = append(f.buses, bus)
+	f.mu.Unlock()
+	if f.started != nil {
+		select {
+		case f.started <- bus:
+		default:
+		}
+	}
+	return w, nil
+}
+
+func (f *fakeWatcherFactory) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.watchers)
+}
+
+func (f *fakeWatcherFactory) watcher(i int) *fakeWatcher {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.watchers[i]
+}
+
+func (f *fakeWatcherFactory) bus(i int) *updates.Bus {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.buses[i]
+}
+
+// discardLogger keeps lifecycle diagnostics out of the test output.
+func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+// TestWatcherManagerSharesOneWatcherPerUser proves the first subscribe starts
+// the user's watcher, a second subscribe reuses it (one watcher, one bus), and
+// both sessions receive the same published event.
+func TestWatcherManagerSharesOneWatcherPerUser(t *testing.T) {
+	f := &fakeWatcherFactory{}
+	m := NewWatcherManager(f.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
+	t.Cleanup(m.Close)
+
+	sub1, rel1, err := m.Acquire("alice", "pw", "INBOX")
+	if err != nil {
+		t.Fatalf("Acquire #1: %v", err)
+	}
+	sub2, rel2, err := m.Acquire("alice", "pw", "INBOX")
+	if err != nil {
+		t.Fatalf("Acquire #2: %v", err)
+	}
+	if got := f.count(); got != 1 {
+		t.Fatalf("watcher count = %d, want 1 (one per user)", got)
+	}
+
+	f.bus(0).Publish(updates.Event{Mailbox: "INBOX", Kind: updates.KindNew, NumMessages: 3})
+	for i, sub := range []*updates.Subscription{sub1, sub2} {
+		select {
+		case ev := <-sub.Events():
+			if ev.Mailbox != "INBOX" || ev.Kind != updates.KindNew {
+				t.Errorf("session %d event = %+v, want INBOX/new", i, ev)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("session %d never received the event", i)
+		}
+	}
+	rel1()
+	rel2()
+}
+
+// TestWatcherManagerStopsAfterLastSession proves the watcher outlives a single
+// unsubscribe but is stopped, with no goroutine left behind, once the last
+// session releases it.
+func TestWatcherManagerStopsAfterLastSession(t *testing.T) {
+	f := &fakeWatcherFactory{}
+	m := NewWatcherManager(f.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
+	t.Cleanup(m.Close)
+
+	if _, _, err := m.Acquire("alice", "pw", "INBOX"); err != nil {
+		t.Fatalf("Acquire #1: %v", err)
+	}
+	_, rel2, err := m.Acquire("alice", "pw", "INBOX")
+	if err != nil {
+		t.Fatalf("Acquire #2: %v", err)
+	}
+	w := f.watcher(0)
+
+	rel2() // only one of two sessions released
+	if got := w.stopped.Load(); got != 0 {
+		t.Fatalf("watcher stopped after first release (stopped=%d), want still running", got)
+	}
+	// The first session is still subscribed; release it through the manager by
+	// stopping the user, then assert proof via a second clean user.
+	m.StopUser("alice")
+	if got := w.stopped.Load(); got != 1 {
+		t.Fatalf("watcher stopped = %d after StopUser, want 1", got)
+	}
+	if !w.closed() {
+		t.Fatal("watcher goroutine still running after stop (leak)")
+	}
+}
+
+// TestWatcherManagerReleasesStopsWatcher covers release-to-zero with no grace:
+// the watcher stops as soon as the last session is gone.
+func TestWatcherManagerReleasesStopsWatcher(t *testing.T) {
+	f := &fakeWatcherFactory{}
+	m := NewWatcherManager(f.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
+	t.Cleanup(m.Close)
+
+	_, rel, err := m.Acquire("alice", "pw", "INBOX")
+	if err != nil {
+		t.Fatalf("Acquire: %v", err)
+	}
+	rel()
+	w := f.watcher(0)
+	if got := w.stopped.Load(); got != 1 {
+		t.Fatalf("watcher stopped = %d, want 1", got)
+	}
+	if !w.closed() {
+		t.Fatal("watcher goroutine still running after last release (leak)")
+	}
+}
+
+// TestWatcherManagerRestartsWatcherOnMailboxChange proves a user keeps exactly
+// one watcher but it is re-pointed at the newly selected mailbox.
+func TestWatcherManagerRestartsWatcherOnMailboxChange(t *testing.T) {
+	f := &fakeWatcherFactory{}
+	m := NewWatcherManager(f.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
+	t.Cleanup(m.Close)
+
+	if _, _, err := m.Acquire("alice", "pw", "INBOX"); err != nil {
+		t.Fatalf("Acquire INBOX: %v", err)
+	}
+	if _, _, err := m.Acquire("alice", "pw", "Sent"); err != nil {
+		t.Fatalf("Acquire Sent: %v", err)
+	}
+	if got := f.count(); got != 2 {
+		t.Fatalf("watcher count = %d, want 2 (restarted, never two at once)", got)
+	}
+	if got := f.watcher(0).stopped.Load(); got != 1 {
+		t.Fatalf("old watcher stopped = %d, want 1", got)
+	}
+	if !f.watcher(0).closed() {
+		t.Fatal("old watcher goroutine still running after mailbox change (leak)")
+	}
+	if f.bus(0) != f.bus(1) {
+		t.Fatal("mailbox change created a new bus; subscribers would be orphaned")
+	}
+}
+
+// TestWatcherManagerStopUserClosesSubscriptions proves logout stops the watcher
+// and closes every open session's channel, and that a later subscribe rebuilds
+// the watcher.
+func TestWatcherManagerStopUserClosesSubscriptions(t *testing.T) {
+	f := &fakeWatcherFactory{}
+	m := NewWatcherManager(f.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
+	t.Cleanup(m.Close)
+
+	sub, rel, err := m.Acquire("alice", "pw", "INBOX")
+	if err != nil {
+		t.Fatalf("Acquire: %v", err)
+	}
+	m.StopUser("alice")
+
+	if got := f.watcher(0).stopped.Load(); got != 1 {
+		t.Fatalf("watcher stopped = %d after StopUser, want 1", got)
+	}
+	if _, ok := <-sub.Events(); ok {
+		t.Fatal("subscription still open after StopUser")
+	}
+	rel() // must be idempotent and not panic after the bus closed
+
+	if _, rel2, err := m.Acquire("alice", "pw", "INBOX"); err != nil {
+		t.Fatalf("Acquire after StopUser: %v", err)
+	} else {
+		rel2()
+	}
+	if got := f.count(); got != 2 {
+		t.Fatalf("watcher count = %d, want 2 (rebuilt after logout)", got)
+	}
+}
+
+// TestWatcherManagerCloseStopsEveryWatcher proves shutdown releases every
+// user's watcher and that Acquire afterwards is refused.
+func TestWatcherManagerCloseStopsEveryWatcher(t *testing.T) {
+	f := &fakeWatcherFactory{}
+	m := NewWatcherManager(f.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
+
+	if _, _, err := m.Acquire("alice", "pw", "INBOX"); err != nil {
+		t.Fatalf("Acquire alice: %v", err)
+	}
+	if _, _, err := m.Acquire("bob", "pw", "INBOX"); err != nil {
+		t.Fatalf("Acquire bob: %v", err)
+	}
+	m.Close()
+
+	for i := range f.count() {
+		if got := f.watcher(i).stopped.Load(); got != 1 {
+			t.Errorf("watcher %d stopped = %d, want 1", i, got)
+		}
+		if !f.watcher(i).closed() {
+			t.Errorf("watcher %d goroutine still running (leak)", i)
+		}
+	}
+	if _, _, err := m.Acquire("alice", "pw", "INBOX"); !errors.Is(err, ErrRealtimeClosed) {
+		t.Fatalf("Acquire after Close error = %v, want ErrRealtimeClosed", err)
+	}
+	m.Close() // idempotent
+}
+
+// TestWatcherManagerFactoryErrorLeavesNoUser proves a failed watcher build
+// leaves no half-created user behind.
+func TestWatcherManagerFactoryErrorLeavesNoUser(t *testing.T) {
+	f := &fakeWatcherFactory{err: errors.New("dial failed")}
+	m := NewWatcherManager(f.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
+	t.Cleanup(m.Close)
+
+	if _, _, err := m.Acquire("alice", "pw", "INBOX"); err == nil {
+		t.Fatal("Acquire succeeded despite a factory error")
+	}
+	m.mu.Lock()
+	users := len(m.users)
+	m.mu.Unlock()
+	if users != 0 {
+		t.Fatalf("users = %d after factory error, want 0", users)
+	}
+}
+
+// TestWatcherManagerEmptyMailboxRejected proves an empty mailbox is refused
+// before any watcher is built.
+func TestWatcherManagerEmptyMailboxRejected(t *testing.T) {
+	f := &fakeWatcherFactory{}
+	m := NewWatcherManager(f.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
+	t.Cleanup(m.Close)
+
+	if _, _, err := m.Acquire("alice", "pw", ""); err == nil {
+		t.Fatal("Acquire with an empty mailbox succeeded")
+	}
+	if got := f.count(); got != 0 {
+		t.Fatalf("watcher count = %d, want 0", got)
+	}
+}

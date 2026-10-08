@@ -115,6 +115,13 @@ func (p MessagePage) MessageURL(uid uint32) string {
 	return messageURL(p.Folder, p.Page, uid)
 }
 
+// UpdatesURL is the realtime long-poll endpoint for the folder page this
+// message list is showing, so the mail page subscribes to the mailbox it is
+// displaying.
+func (p MessagePage) UpdatesURL() string {
+	return "/mail/updates?folder=" + url.QueryEscape(p.Folder) + "&page=" + strconv.Itoa(p.Page)
+}
+
 // messageURL builds the message-view URL for one folder, page and UID.
 func messageURL(folder string, page int, uid uint32) string {
 	return "/mail/message?folder=" + url.QueryEscape(folder) +

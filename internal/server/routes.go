@@ -29,6 +29,7 @@ func (s *Server) routes(static fs.FS) {
 	s.mux.Handle("POST /logout", s.requireAuth(http.HandlerFunc(s.handleLogout)))
 	s.mux.Handle("GET /mail/search", s.requireAuth(http.HandlerFunc(s.handleMailSearch)))
 	s.mux.Handle("GET /mail/message/attachment", s.requireAuth(http.HandlerFunc(s.handleMailAttachment)))
+	s.mux.Handle("GET /mail/updates", s.requireAuth(http.HandlerFunc(s.handleMailUpdates)))
 }
 
 // handleIndex redirects the site root to the entry page.

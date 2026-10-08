@@ -14,3 +14,11 @@ document.body.addEventListener("htmx:afterRequest", function () {
   bar.hidden = true;
   bar.value = 0;
 });
+
+// While a compose form is open it owns the message pane, so tell the realtime
+// long poll to hold its swaps (X-Webmail-Composing) and leave the draft alone.
+document.body.addEventListener("htmx:configRequest", function (event) {
+  if (document.getElementById("compose")) {
+    event.detail.headers["X-Webmail-Composing"] = "1";
+  }
+});
