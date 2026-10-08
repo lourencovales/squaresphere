@@ -13,3 +13,4 @@ Implementation tickets are one file per slice under `issues/`, numbered in depen
 ## Review gate
 
 Every implemented ticket is independently reviewed by the `reviewer` subagent (a different model) against its acceptance criteria before it is considered done; findings are fixed by a follow-up `worker` pass and re-verified. See the "Working agreements" section in `AGENTS.md`.
+All Go code follows the `use-modern-go` skill for the module's target version (Go 1.27). See the "Working agreements" section in `AGENTS.md`.
