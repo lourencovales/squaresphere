@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
 	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
@@ -55,6 +56,11 @@ type Server struct {
 	// settings persists per-user UI preferences (ticket 37). Nil serves the
 	// built-in defaults and refuses saves.
 	settings SettingsStore
+
+	// hooks is the typed hook bus the plugin seams dispatch through
+	// (ADR-0004). It is always non-nil: New builds one so a seam never has to
+	// nil-check.
+	hooks *plugins.Bus
 }
 
 // Option configures optional Server dependencies.
@@ -81,6 +87,7 @@ func New(logger *slog.Logger, renderer *web.Renderer, static fs.FS, opts ...Opti
 		logger: logger,
 		render: renderer,
 		mux:    http.NewServeMux(),
+		hooks:  plugins.NewBus(),
 	}
 	for _, opt := range opts {
 		opt(s)

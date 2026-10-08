@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
+	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
 	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
 )
 
@@ -267,7 +268,7 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 		view.Error = "This message could not be loaded."
 		return view
 	}
-	applyMessage(&view, opened.Message, folder, uid, policy, origin, user.BodyPreference == bodyHTML, user.Location)
+	s.applyMessage(ctx, &view, opened.Message, folder, uid, policy, origin, user.BodyPreference == bodyHTML, user.Location)
 	return view
 }
 
@@ -293,13 +294,13 @@ func neighborLinks(rows []MailMessage, folder string, page int, uid uint32) (has
 // applyMessage copies the parsed model into the view, surfacing truncation and
 // per-part parse errors instead of swallowing them. preferHTML forces the HTML
 // part when the user asked for it (ADR-0008). loc localizes the rendered date.
-func applyMessage(view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string, preferHTML bool, loc *time.Location) {
+func (s *Server) applyMessage(ctx context.Context, view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string, preferHTML bool, loc *time.Location) {
 	view.Subject = m.Header.Subject
 	view.From = addressList(m.Header.From)
 	view.To = addressList(m.Header.To)
 	view.Cc = addressList(m.Header.Cc)
 	view.Date = dateLabel(m.Header.Date, loc)
-	applyBody(view, m, folder, uid, policy, origin, preferHTML)
+	s.applyBody(ctx, view, m, folder, uid, policy, origin, preferHTML)
 	applyAttachments(view, m.Attachments, folder, uid)
 	view.Truncated = m.Truncated
 	for _, e := range m.Errors {
@@ -312,7 +313,7 @@ func applyMessage(view *MessageView, m *mailparse.Message, folder string, uid ui
 // plain the preference whenever a message carries both, unless the user's
 // setting forces HTML. Remote images are blocked per policy and cid references
 // resolve to same-origin part URLs.
-func applyBody(view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string, preferHTML bool) {
+func (s *Server) applyBody(ctx context.Context, view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string, preferHTML bool) {
 	if m.Plain != "" && !(preferHTML && m.HTML != "") {
 		view.Body = m.Plain
 		return
@@ -320,13 +321,30 @@ func applyBody(view *MessageView, m *mailparse.Message, folder string, uid uint3
 	if m.HTML == "" {
 		return
 	}
-	renderHTMLBody(view, m, folder, uid, policy, origin)
+	s.renderHTMLBody(ctx, view, m, folder, uid, policy, origin)
+}
+
+// messageRenderArgs is the typed argument for the message.render hook. It
+// carries the raw, not-yet-sanitized HTML body so a hook can rewrite it; the
+// sanitizer and the sandboxed message iframe's CSP remain the security
+// boundary, so a hook is exactly as trusted as the rest of the server.
+// Returning Abort suppresses the HTML render, leaving the plain part as the
+// only body.
+type messageRenderArgs struct {
+	Folder string
+	UID    uint32
+	HTML   string
 }
 
 // renderHTMLBody sanitizes the HTML part, wraps it in the sandboxed frame's own
-// document, and records whether remote images were blocked.
-func renderHTMLBody(view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string) {
-	body, remoteBlocked := sanitize.RenderBody(m.HTML, m.InlineCID, policy, func(section string) string {
+// document, and records whether remote images were blocked. The message.render
+// hook runs first, so a hook can rewrite the body before it is sanitized.
+func (s *Server) renderHTMLBody(ctx context.Context, view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string) {
+	args := messageRenderArgs{Folder: folder, UID: uid, HTML: m.HTML}
+	if out := plugins.Dispatch(s.hooks, ctx, plugins.HookMessageRender, &args); out.Abort {
+		return
+	}
+	body, remoteBlocked := sanitize.RenderBody(args.HTML, m.InlineCID, policy, func(section string) string {
 		return partURL(folder, uid, section)
 	})
 	// Wrap the sanitized body in the sandboxed frame's own document, which

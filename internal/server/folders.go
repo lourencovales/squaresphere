@@ -5,6 +5,7 @@ import (
 	"net/url"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
 )
 
 // FolderSource lists the mailboxes for one authenticated account, as the tree
@@ -50,6 +51,13 @@ func (n *FolderNode) AriaCurrent() string {
 		return "page"
 	}
 	return "false"
+}
+
+// folderListArgs is the typed argument for the folder.list hook: the rendered
+// folder tree. A hook may filter, reorder or annotate nodes; Abort suppresses
+// the tree.
+type folderListArgs struct {
+	Folders []*FolderNode
 }
 
 // defaultFolder is the folder selected when a request names none.
@@ -99,6 +107,14 @@ func (s *Server) folderTree(ctx context.Context, user *AuthUser, current string)
 			"request_id", RequestID(ctx), "error", err)
 		return nil, current
 	}
+	// The folder.list hook runs after the source lists the tree and before it
+	// is marked selected, so a hook can filter or annotate folders. Abort
+	// suppresses the tree and leaves the caller on current.
+	listArgs := folderListArgs{Folders: nodes}
+	if out := plugins.Dispatch(s.hooks, ctx, plugins.HookFolderList, &listArgs); out.Abort {
+		return nil, current
+	}
+	nodes = listArgs.Folders
 	if markSelected(nodes, current) {
 		return nodes, current
 	}
