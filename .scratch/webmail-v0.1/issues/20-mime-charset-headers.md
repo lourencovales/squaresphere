@@ -4,8 +4,8 @@
 
 **Blocked by:** 18 Message open fetch and streaming parse
 
-**Status:** in-review
+**Status:** done
 
-- [ ] charset fallback chain (declared -> utf-8-valid check -> windows-1252) applied to headers and bodies
-- [ ] RFC 2047 encoded-words (including malformed) decoded in From/To/Subject/filenames
-- [ ] missing Content-Type/CTE default to text/plain US-ASCII per RFC 5322; unit tests per case
+- [x] charset fallback chain (declared -> utf-8-valid check -> windows-1252) applied to headers and bodies
+- [x] RFC 2047 encoded-words (including malformed) decoded in From/To/Subject/filenames
+- [x] missing Content-Type/CTE default to text/plain US-ASCII per RFC 5322; unit tests per case

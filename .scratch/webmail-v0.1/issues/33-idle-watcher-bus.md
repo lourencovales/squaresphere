@@ -4,8 +4,8 @@
 
 **Blocked by:** 10 Bounded per-user connection pool with reconnect, 16 Incremental sync: CHANGEDSINCE and flags
 
-**Status:** in-review
+**Status:** done
 
-- [ ] one IDLE connection per user (within the pool budget), issuing IDLE and re-issuing on NOTIFY/expiry; re-SELECT + UIDVALIDITY recheck on reconnect
-- [ ] change events published to the update bus (in-process pub/sub) with mailbox + change kind
-- [ ] integration test receives an IDLE event after an external append
+- [x] one IDLE connection per user (within the pool budget), issuing IDLE and re-issuing on NOTIFY/expiry; re-SELECT + UIDVALIDITY recheck on reconnect
+- [x] change events published to the update bus (in-process pub/sub) with mailbox + change kind
+- [x] integration test receives an IDLE event after an external append

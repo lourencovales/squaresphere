@@ -4,8 +4,8 @@
 
 **Blocked by:** 18 Message open fetch and streaming parse
 
-**Status:** in-review
+**Status:** done
 
-- [ ] message view renders decoded headers and the plain body (or plaintext fallback), with prev/next navigation
-- [ ] truncation and parse errors surfaced, not swallowed
-- [ ] manual smoke against corpus messages passes
+- [x] message view renders decoded headers and the plain body (or plaintext fallback), with prev/next navigation
+- [x] truncation and parse errors surfaced, not swallowed
+- [x] manual smoke against corpus messages passes

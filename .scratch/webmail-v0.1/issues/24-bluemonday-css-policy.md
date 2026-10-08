@@ -4,8 +4,8 @@
 
 **Blocked by:** 18 Message open fetch and streaming parse
 
-**Status:** in-review
+**Status:** done
 
-- [ ] bluemonday custom email policy: email-safe elements/attributes; URL schemes http/https/mailto; RequireParseableURLs; no <style> element
-- [ ] inline style attributes filtered by a property allowlist forbidding url()/image-set()/var()/env() wrappers and position:fixed/sticky/absolute
-- [ ] probe messages for SVG feImage, SMIL animate, and unquoted url() injection produce safe output
+- [x] bluemonday custom email policy: email-safe elements/attributes; URL schemes http/https/mailto; RequireParseableURLs; no <style> element
+- [x] inline style attributes filtered by a property allowlist forbidding url()/image-set()/var()/env() wrappers and position:fixed/sticky/absolute
+- [x] probe messages for SVG feImage, SMIL animate, and unquoted url() injection produce safe output
