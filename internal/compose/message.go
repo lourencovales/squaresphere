@@ -28,12 +28,24 @@ type Message struct {
 	From        []*mail.Address
 	To          []*mail.Address
 	Cc          []*mail.Address
+	Bcc         []*mail.Address
 	ReplyTo     []*mail.Address
 	Subject     string
 	Date        time.Time
 	Text        string
 	HTML        string
 	Attachments []Attachment
+	// Headers are additional top-level fields written verbatim, e.g. the
+	// marker the draft store searches for. Keys and values are sanitized the
+	// same way as the standard fields.
+	Headers []HeaderField
+}
+
+// HeaderField is one additional top-level header field, written after the
+// standard headers and sanitized the same way.
+type HeaderField struct {
+	Key   string
+	Value string
 }
 
 // Attachment is a file attached to a message.
@@ -123,12 +135,20 @@ func header(msg *Message) gomail.Header {
 	h.SetAddressList("From", sanitizeAddresses(msg.From))
 	h.SetAddressList("To", sanitizeAddresses(msg.To))
 	h.SetAddressList("Cc", sanitizeAddresses(msg.Cc))
+	h.SetAddressList("Bcc", sanitizeAddresses(msg.Bcc))
 	h.SetAddressList("Reply-To", sanitizeAddresses(msg.ReplyTo))
 	h.SetSubject(sanitizeHeaderValue(msg.Subject))
 	if msg.Date.IsZero() {
 		h.SetDate(time.Now())
 	} else {
 		h.SetDate(msg.Date)
+	}
+	for _, f := range msg.Headers {
+		key := sanitizeHeaderValue(f.Key)
+		if key == "" {
+			continue
+		}
+		h.Set(key, sanitizeHeaderValue(f.Value))
 	}
 	return h
 }

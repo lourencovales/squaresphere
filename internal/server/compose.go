@@ -1,0 +1,265 @@
+package server
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/mail"
+	"strings"
+	"time"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/compose"
+	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/web"
+)
+
+// defaultMaxMessageSize bounds a composed message when no limit is configured.
+const defaultMaxMessageSize int64 = 25 << 20
+
+// composeOverhead is the allowance above the message-size cap for the form
+// fields and multipart framing, so a message right at the cap is not rejected
+// by the request-body limit.
+const composeOverhead int64 = 1 << 20
+
+// composePage is the compose form's view model. The field values are carried
+// back into the status fragment on a failed save, though the form itself is not
+// swapped, so what the user typed survives a failed or interrupted save.
+type composePage struct {
+	CSRFToken string
+	To        string
+	Cc        string
+	Bcc       string
+	Subject   string
+	Body      string
+	HTML      bool
+	Error     string
+	Status    string
+
+	MaxMessageSize int64
+}
+
+// MaxSizeLabel renders the message-size cap as whole megabytes for the form's
+// hint text.
+func (p composePage) MaxSizeLabel() string {
+	return fmt.Sprintf("%d MB", p.MaxMessageSize>>20)
+}
+
+// messageSizeLimit returns the configured message cap, falling back to the
+// default.
+func (s *Server) messageSizeLimit() int64 {
+	if s.maxMessageSize > 0 {
+		return s.maxMessageSize
+	}
+	return defaultMaxMessageSize
+}
+
+// handleCompose renders an empty compose form.
+func (s *Server) handleCompose(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	s.renderCompose(w, r, "compose", composePage{
+		CSRFToken:      user.CSRFToken,
+		MaxMessageSize: s.messageSizeLimit(),
+	})
+}
+
+// handleComposeDraft validates the submitted message, writes it with the
+// ticket-28 MIME writer, and saves it as the account's draft. For an htmx
+// request only the status region is replaced, so a failure never discards the
+// form; a plain form post gets the full form back instead.
+func (s *Server) handleComposeDraft(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+
+	// Cap the whole request before parsing so an oversized upload cannot
+	// exhaust memory. The message cap plus overhead is the hard ceiling.
+	r.Body = http.MaxBytesReader(w, r.Body, s.messageSizeLimit()+composeOverhead)
+	if err := r.ParseMultipartForm(s.messageSizeLimit()); err != nil {
+		s.renderCompose(w, r, "compose-status", composePage{Error: composeRequestError(err)})
+		return
+	}
+
+	if !validCSRF(r, user.CSRFToken) {
+		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		return
+	}
+	if s.drafts == nil {
+		s.logger.ErrorContext(r.Context(), "compose: draft store is not configured",
+			"request_id", RequestID(r.Context()))
+		s.renderCompose(w, r, "compose-status", composePage{Error: "Saving drafts is unavailable."})
+		return
+	}
+
+	msg, page := s.buildMessage(user, r)
+	if page.Error != "" {
+		s.renderCompose(w, r, "compose-status", page)
+		return
+	}
+
+	var buf bytes.Buffer
+	if err := compose.Write(&buf, msg); err != nil {
+		s.logger.ErrorContext(r.Context(), "compose: write message",
+			"request_id", RequestID(r.Context()), "error", err)
+		page.Error = "Could not prepare the message."
+		s.renderCompose(w, r, "compose-status", page)
+		return
+	}
+
+	if err := s.drafts.SaveDraft(r.Context(), user.Username, user.Password, buf.Bytes()); err != nil {
+		// The error may echo the mail server's status text, which never carries
+		// the password; the password itself is not logged.
+		s.logger.ErrorContext(r.Context(), "compose: save draft",
+			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
+		page.Error = "Could not save the draft. Your message was kept — please try again."
+		s.renderCompose(w, r, "compose-status", page)
+		return
+	}
+	page.Status = "Draft saved."
+	s.renderCompose(w, r, "compose-status", page)
+}
+
+// buildMessage parses and validates the compose form into a Message. On a
+// validation failure it returns the page error to render; the Message is nil.
+func (s *Server) buildMessage(user *AuthUser, r *http.Request) (*compose.Message, composePage) {
+	page := composePage{
+		CSRFToken: user.CSRFToken,
+		To:        strings.TrimSpace(r.PostFormValue("to")),
+		Cc:        strings.TrimSpace(r.PostFormValue("cc")),
+		Bcc:       strings.TrimSpace(r.PostFormValue("bcc")),
+		Subject:   r.PostFormValue("subject"),
+		Body:      r.PostFormValue("body"),
+		HTML:      r.PostFormValue("body_format") == "html",
+	}
+
+	to, err := parseRecipients("to", page.To)
+	if err != nil {
+		page.Error = err.Error()
+		return nil, page
+	}
+	if len(to) == 0 {
+		page.Error = "Add at least one recipient."
+		return nil, page
+	}
+	cc, err := parseRecipients("cc", page.Cc)
+	if err != nil {
+		page.Error = err.Error()
+		return nil, page
+	}
+	bcc, err := parseRecipients("bcc", page.Bcc)
+	if err != nil {
+		page.Error = err.Error()
+		return nil, page
+	}
+	attachments, err := s.readAttachments(r)
+	if err != nil {
+		page.Error = err.Error()
+		return nil, page
+	}
+
+	msg := &compose.Message{
+		From:        []*mail.Address{{Address: user.Username}},
+		To:          to,
+		Cc:          cc,
+		Bcc:         bcc,
+		Subject:     page.Subject,
+		Date:        time.Now(),
+		Attachments: attachments,
+		// The marker lets the draft store find and replace this draft on the
+		// next save instead of accumulating copies.
+		Headers: []compose.HeaderField{{Key: imap.DraftMarkerHeader, Value: user.Username}},
+	}
+	if page.HTML {
+		msg.HTML = page.Body
+	} else {
+		msg.Text = page.Body
+	}
+	return msg, page
+}
+
+// parseRecipients parses one comma-separated address field. It returns an empty
+// list for an empty field.
+func parseRecipients(field, value string) ([]*mail.Address, error) {
+	if value == "" {
+		return nil, nil
+	}
+	addrs, err := mail.ParseAddressList(value)
+	if err != nil {
+		return nil, fmt.Errorf("The %s address is not valid.", field)
+	}
+	return addrs, nil
+}
+
+// readAttachments reads the uploaded files. It enforces both the attachment
+// count and the combined size cap before the message is built.
+func (s *Server) readAttachments(r *http.Request) ([]compose.Attachment, error) {
+	if r.MultipartForm == nil {
+		return nil, nil
+	}
+	files := r.MultipartForm.File["attachments"]
+	if len(files) == 0 {
+		return nil, nil
+	}
+	if s.maxAttachments > 0 && len(files) > s.maxAttachments {
+		return nil, fmt.Errorf("Too many attachments (limit %d).", s.maxAttachments)
+	}
+
+	limit := s.messageSizeLimit()
+	var total int64
+	attachments := make([]compose.Attachment, 0, len(files))
+	for _, fh := range files {
+		if fh.Size > limit-total {
+			return nil, fmt.Errorf("The attachments are too large (limit %d MB).", limit>>20)
+		}
+		f, err := fh.Open()
+		if err != nil {
+			return nil, fmt.Errorf("Could not read attachment %q.", fh.Filename)
+		}
+		data, err := io.ReadAll(io.LimitReader(f, limit-total+1))
+		_ = f.Close()
+		if err != nil {
+			return nil, fmt.Errorf("Could not read attachment %q.", fh.Filename)
+		}
+		total += int64(len(data))
+		if total > limit {
+			return nil, fmt.Errorf("The attachments are too large (limit %d MB).", limit>>20)
+		}
+		attachments = append(attachments, compose.Attachment{
+			Filename:    fh.Filename,
+			ContentType: fh.Header.Get("Content-Type"),
+			Data:        data,
+		})
+	}
+	return attachments, nil
+}
+
+// renderCompose renders the named compose template, logging a render failure.
+// A non-htmx request asking for the status fragment gets the full form instead,
+// so a no-JS submit still returns a usable page; the fragment only serves htmx's
+// status-region swap.
+func (s *Server) renderCompose(w http.ResponseWriter, r *http.Request, name string, page composePage) {
+	if name == "compose-status" && !web.IsHTMX(r) {
+		name = "compose"
+	}
+	if err := s.render.Render(w, r, name, page); err != nil {
+		s.logger.ErrorContext(r.Context(), "render compose",
+			"request_id", RequestID(r.Context()), "error", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+	}
+}
+
+// composeRequestError turns a body-limit or parse failure into a form message.
+func composeRequestError(err error) string {
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		return fmt.Sprintf("The message is too large (limit %d MB).", maxErr.Limit>>20)
+	}
+	return "The form could not be read. Please try again."
+}
