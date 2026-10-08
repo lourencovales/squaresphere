@@ -4,7 +4,7 @@
 
 **Blocked by:** 25 Remote content blocking and cid resolution
 
-**Status:** in-review
+**Status:** done
 
 - [x] iframe srcdoc with sandbox="" (no allow-scripts/allow-same-origin/allow-forms); auto-fit height
 - [x] message iframe CSP default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; parent app CSP from the global policy; the two scopes stay distinct (ADR-0005)
