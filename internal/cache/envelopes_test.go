@@ -1,0 +1,335 @@
+package cache
+
+import (
+	"testing"
+	"time"
+)
+
+// envelopeFor builds an envelope row with distinct field values so a
+// round-trip can prove each column survives.
+func envelopeFor(userID int64, mailbox string, uidValidity, uid uint32, internalDate time.Time) Envelope {
+	return Envelope{
+		UserID:       userID,
+		Mailbox:      mailbox,
+		UIDValidity:  uidValidity,
+		UID:          uid,
+		Flags:        9, // seen|flagged
+		Envelope:     []byte(`{"subject":"hello","from":"alice@example.test"}`),
+		ModSeq:       123456789,
+		Size:         4096,
+		InternalDate: internalDate,
+	}
+}
+
+// TestEnvelopeRepositoryUpsertAndList stores two messages and lists them back
+// with every field intact.
+func TestEnvelopeRepositoryUpsertAndList(t *testing.T) {
+	pool := testPool(t)
+	repo := NewEnvelopeRepository(pool)
+	ctx := t.Context()
+	userID := createUser(t, pool, "alice")
+
+	older := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	newer := older.Add(time.Hour)
+	for _, e := range []Envelope{
+		envelopeFor(userID, "INBOX", 1000, 10, older),
+		envelopeFor(userID, "INBOX", 1000, 11, newer),
+	} {
+		if err := repo.Upsert(ctx, e); err != nil {
+			t.Fatalf("upsert uid %d: %v", e.UID, err)
+		}
+	}
+
+	got, err := repo.List(ctx, userID, "INBOX", 1000, 10, 0)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("list returned %d rows, want 2", len(got))
+	}
+	single, err := repo.List(ctx, userID, "INBOX", 1000, 1, 0)
+	if err != nil {
+		t.Fatalf("list single: %v", err)
+	}
+	if len(single) != 1 {
+		t.Fatalf("list single returned %d rows, want 1", len(single))
+	}
+	if single[0].UID != 11 {
+		t.Errorf("newest uid = %d, want 11", single[0].UID)
+	}
+	if single[0].Flags != 9 {
+		t.Errorf("flags = %d, want 9", single[0].Flags)
+	}
+	if single[0].ModSeq != 123456789 {
+		t.Errorf("modseq = %d, want 123456789", single[0].ModSeq)
+	}
+	if single[0].Size != 4096 {
+		t.Errorf("size = %d, want 4096", single[0].Size)
+	}
+	if !single[0].InternalDate.Equal(newer) {
+		t.Errorf("internaldate = %v, want %v", single[0].InternalDate, newer)
+	}
+	assertSameJSON(t, single[0].Envelope, []byte(`{"subject":"hello","from":"alice@example.test"}`))
+}
+
+// TestEnvelopeRepositoryUpsertOverwritesCompositeKey proves the
+// (user_id, mailbox, uidvalidity, uid) key is unique: a repeated upsert
+// updates the existing row.
+func TestEnvelopeRepositoryUpsertOverwritesCompositeKey(t *testing.T) {
+	pool := testPool(t)
+	repo := NewEnvelopeRepository(pool)
+	ctx := t.Context()
+	userID := createUser(t, pool, "alice")
+	when := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+	first := envelopeFor(userID, "INBOX", 1000, 10, when)
+	if err := repo.Upsert(ctx, first); err != nil {
+		t.Fatalf("first upsert: %v", err)
+	}
+	second := first
+	second.Envelope = []byte(`{"subject":"updated"}`)
+	second.Flags = 1
+	second.ModSeq = 2
+	second.Size = 99
+	if err := repo.Upsert(ctx, second); err != nil {
+		t.Fatalf("second upsert: %v", err)
+	}
+
+	got, err := repo.List(ctx, userID, "INBOX", 1000, 10, 0)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("list returned %d rows, want 1 (upsert must overwrite, not duplicate)", len(got))
+	}
+	if got[0].Flags != 1 || got[0].ModSeq != 2 || got[0].Size != 99 {
+		t.Errorf("row = %+v, want the second upsert's values", got[0])
+	}
+	assertSameJSON(t, got[0].Envelope, []byte(`{"subject":"updated"}`))
+}
+
+// TestEnvelopeRepositoryListIsUIDValidityScoped proves rows cached under a
+// stale UIDVALIDITY are never served for the current one, even when the bare
+// UID collides.
+func TestEnvelopeRepositoryListIsUIDValidityScoped(t *testing.T) {
+	pool := testPool(t)
+	repo := NewEnvelopeRepository(pool)
+	ctx := t.Context()
+	userID := createUser(t, pool, "alice")
+	when := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+	stale := envelopeFor(userID, "INBOX", 1000, 10, when)
+	stale.Envelope = []byte(`{"subject":"stale"}`)
+	if err := repo.Upsert(ctx, stale); err != nil {
+		t.Fatalf("upsert stale: %v", err)
+	}
+	current := envelopeFor(userID, "INBOX", 2000, 10, when)
+	current.Envelope = []byte(`{"subject":"current"}`)
+	if err := repo.Upsert(ctx, current); err != nil {
+		t.Fatalf("upsert current: %v", err)
+	}
+
+	got, err := repo.List(ctx, userID, "INBOX", 2000, 10, 0)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("list returned %d rows, want 1 (only the matching uidvalidity)", len(got))
+	}
+	assertSameJSON(t, got[0].Envelope, []byte(`{"subject":"current"}`))
+}
+
+// TestEnvelopeRepositoryListOrdersNewestFirst covers pagination ordering:
+// internaldate descending, then UID descending to break date ties.
+func TestEnvelopeRepositoryListOrdersNewestFirst(t *testing.T) {
+	pool := testPool(t)
+	repo := NewEnvelopeRepository(pool)
+	ctx := t.Context()
+	userID := createUser(t, pool, "alice")
+	base := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+	// uid 10 is the newest by date; uid 11 and 12 share the oldest date, so
+	// uid 12 must sort before uid 11.
+	rows := []Envelope{
+		envelopeFor(userID, "INBOX", 1000, 11, base),
+		envelopeFor(userID, "INBOX", 1000, 12, base),
+		envelopeFor(userID, "INBOX", 1000, 10, base.Add(time.Hour)),
+	}
+	for _, e := range rows {
+		if err := repo.Upsert(ctx, e); err != nil {
+			t.Fatalf("upsert uid %d: %v", e.UID, err)
+		}
+	}
+
+	got, err := repo.List(ctx, userID, "INBOX", 1000, 10, 0)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	wantUIDs := []uint32{10, 12, 11}
+	if len(got) != len(wantUIDs) {
+		t.Fatalf("list returned %d rows, want %d", len(got), len(wantUIDs))
+	}
+	for i, want := range wantUIDs {
+		if got[i].UID != want {
+			t.Errorf("row %d uid = %d, want %d", i, got[i].UID, want)
+		}
+	}
+}
+
+// TestEnvelopeRepositoryListPaginates walks pages with limit/offset and shows
+// pages do not overlap.
+func TestEnvelopeRepositoryListPaginates(t *testing.T) {
+	pool := testPool(t)
+	repo := NewEnvelopeRepository(pool)
+	ctx := t.Context()
+	userID := createUser(t, pool, "alice")
+	base := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+	for uid := range uint32(5) {
+		e := envelopeFor(userID, "INBOX", 1000, 100+uid, base.Add(time.Duration(uid)*time.Minute))
+		if err := repo.Upsert(ctx, e); err != nil {
+			t.Fatalf("upsert uid %d: %v", e.UID, err)
+		}
+	}
+
+	page1, err := repo.List(ctx, userID, "INBOX", 1000, 2, 0)
+	if err != nil {
+		t.Fatalf("list page 1: %v", err)
+	}
+	page2, err := repo.List(ctx, userID, "INBOX", 1000, 2, 2)
+	if err != nil {
+		t.Fatalf("list page 2: %v", err)
+	}
+	if len(page1) != 2 || len(page2) != 2 {
+		t.Fatalf("page sizes = %d, %d, want 2, 2", len(page1), len(page2))
+	}
+	// Newest first: uids 104, 103 on page 1; 102, 101 on page 2.
+	wantUIDs := []uint32{104, 103, 102, 101}
+	got := append(page1, page2...)
+	for i, want := range wantUIDs {
+		if got[i].UID != want {
+			t.Errorf("row %d uid = %d, want %d", i, got[i].UID, want)
+		}
+	}
+}
+
+// TestEnvelopeRepositoryListScopesByUserAndMailbox keeps one mailbox's list
+// from leaking another user's or mailbox's rows.
+func TestEnvelopeRepositoryListScopesByUserAndMailbox(t *testing.T) {
+	pool := testPool(t)
+	repo := NewEnvelopeRepository(pool)
+	ctx := t.Context()
+	alice := createUser(t, pool, "alice")
+	bob := createUser(t, pool, "bob")
+	when := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+	rows := []Envelope{
+		{UserID: alice, Mailbox: "INBOX", UIDValidity: 1000, UID: 10, Envelope: []byte(`{}`), Size: 1, InternalDate: when},
+		{UserID: alice, Mailbox: "Sent", UIDValidity: 1000, UID: 11, Envelope: []byte(`{}`), Size: 1, InternalDate: when},
+		{UserID: bob, Mailbox: "INBOX", UIDValidity: 1000, UID: 12, Envelope: []byte(`{}`), Size: 1, InternalDate: when},
+	}
+	for _, e := range rows {
+		if err := repo.Upsert(ctx, e); err != nil {
+			t.Fatalf("upsert: %v", err)
+		}
+	}
+
+	got, err := repo.List(ctx, alice, "INBOX", 1000, 10, 0)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got) != 1 || got[0].UID != 10 {
+		t.Fatalf("list = %+v, want only alice/INBOX uid 10", got)
+	}
+}
+
+// TestEnvelopeRepositoryDeleteRemovesKeyedRow deletes exactly one
+// (user, mailbox, uidvalidity, uid) row and leaves its neighbours.
+func TestEnvelopeRepositoryDeleteRemovesKeyedRow(t *testing.T) {
+	pool := testPool(t)
+	repo := NewEnvelopeRepository(pool)
+	ctx := t.Context()
+	userID := createUser(t, pool, "alice")
+	when := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+	for uid := range uint32(3) {
+		if err := repo.Upsert(ctx, envelopeFor(userID, "INBOX", 1000, 10+uid, when)); err != nil {
+			t.Fatalf("upsert uid %d: %v", 10+uid, err)
+		}
+	}
+
+	if err := repo.Delete(ctx, userID, "INBOX", 1000, 11); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	got, err := repo.List(ctx, userID, "INBOX", 1000, 10, 0)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("list returned %d rows, want 2", len(got))
+	}
+	for _, e := range got {
+		if e.UID == 11 {
+			t.Errorf("uid 11 still present after delete")
+		}
+	}
+
+	// Deleting a missing row is not an error: expunge and wipe can race.
+	if err := repo.Delete(ctx, userID, "INBOX", 1000, 11); err != nil {
+		t.Fatalf("second delete = %v, want nil (idempotent)", err)
+	}
+}
+
+// TestEnvelopeRepositoryDeleteMailboxWipesAllUIDValidities covers the
+// UIDVALIDITY-change wipe: every row for the mailbox goes, across all
+// UIDVALIDITY values, while other mailboxes and users are untouched.
+func TestEnvelopeRepositoryDeleteMailboxWipesAllUIDValidities(t *testing.T) {
+	pool := testPool(t)
+	repo := NewEnvelopeRepository(pool)
+	ctx := t.Context()
+	alice := createUser(t, pool, "alice")
+	bob := createUser(t, pool, "bob")
+	when := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+	rows := []Envelope{
+		envelopeFor(alice, "INBOX", 1000, 10, when),
+		envelopeFor(alice, "INBOX", 1000, 11, when),
+		envelopeFor(alice, "INBOX", 2000, 10, when),
+		envelopeFor(alice, "Sent", 1000, 10, when),
+		envelopeFor(bob, "INBOX", 1000, 10, when),
+	}
+	for _, e := range rows {
+		if err := repo.Upsert(ctx, e); err != nil {
+			t.Fatalf("upsert: %v", err)
+		}
+	}
+
+	n, err := repo.DeleteMailbox(ctx, alice, "INBOX")
+	if err != nil {
+		t.Fatalf("delete mailbox: %v", err)
+	}
+	if n != 3 {
+		t.Errorf("deleted %d rows, want 3", n)
+	}
+
+	remaining := []struct {
+		userID   int64
+		mailbox  string
+		validity uint32
+		want     int
+	}{
+		{alice, "INBOX", 1000, 0},
+		{alice, "INBOX", 2000, 0},
+		{alice, "Sent", 1000, 1},
+		{bob, "INBOX", 1000, 1},
+	}
+	for _, tc := range remaining {
+		got, err := repo.List(ctx, tc.userID, tc.mailbox, tc.validity, 10, 0)
+		if err != nil {
+			t.Fatalf("list %d/%s/%d: %v", tc.userID, tc.mailbox, tc.validity, err)
+		}
+		if len(got) != tc.want {
+			t.Errorf("list %d/%s/%d returned %d rows, want %d", tc.userID, tc.mailbox, tc.validity, len(got), tc.want)
+		}
+	}
+}

@@ -1,0 +1,87 @@
+// Package cache is the Postgres cache layer that makes message lists fast: the
+// per-mailbox sync bookkeeping in mailbox_index and the per-message list
+// metadata in envelope_cache.
+//
+// Envelope rows are keyed by (user_id, mailbox, uidvalidity, uid) — never by
+// IMAP sequence numbers, which are session-scoped and reshuffle on every
+// EXPUNGE (RFC 2683, ADR-0002). Queries are unqualified so they resolve
+// through the connection's search_path, which lets tests run against a private
+// schema. Each repository borrows a pool owned by internal/store and never
+// closes it.
+package cache
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// ErrNotFound reports that a cache row does not exist. The Get methods return
+// it.
+var ErrNotFound = errors.New("cache row not found")
+
+// MailboxState is one mailbox_index row: the per-mailbox sync bookkeeping the
+// validation ladder compares against a fresh IMAP STATUS. The field widths
+// match IMAP's wire types — UIDVALIDITY, UIDNEXT and EXISTS are 32-bit, while
+// HIGHESTMODSEQ (RFC 7162) is 64-bit.
+type MailboxState struct {
+	UserID        int64
+	Mailbox       string
+	UIDValidity   uint32
+	UIDNext       uint32
+	HighestModSeq uint64
+	Exists        uint32
+}
+
+// IndexRepository reads and writes the mailbox_index table.
+type IndexRepository struct {
+	pool *pgxpool.Pool
+}
+
+// NewIndexRepository returns an IndexRepository backed by pool.
+func NewIndexRepository(pool *pgxpool.Pool) *IndexRepository {
+	return &IndexRepository{pool: pool}
+}
+
+// Get loads the mailbox index for (userID, mailbox). An unsynced mailbox
+// returns ErrNotFound.
+func (r *IndexRepository) Get(ctx context.Context, userID int64, mailbox string) (MailboxState, error) {
+	const query = `
+SELECT user_id, mailbox, uidvalidity, uidnext, highestmodseq, exists_count
+FROM mailbox_index WHERE user_id = $1 AND mailbox = $2`
+	var s MailboxState
+	err := r.pool.QueryRow(ctx, query, userID, mailbox).Scan(
+		&s.UserID, &s.Mailbox, &s.UIDValidity, &s.UIDNext, &s.HighestModSeq, &s.Exists,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MailboxState{}, ErrNotFound
+	}
+	if err != nil {
+		return MailboxState{}, fmt.Errorf("get mailbox index %d/%q: %w", userID, mailbox, err)
+	}
+	return s, nil
+}
+
+// Update writes the mailbox index for s, inserting it when the mailbox has not
+// been synced yet and replacing the sync values when it has. Columns owned by
+// later sync stages (uid_list, sort_field, valid) are left at their defaults
+// or untouched.
+func (r *IndexRepository) Update(ctx context.Context, s MailboxState) error {
+	const query = `
+INSERT INTO mailbox_index (user_id, mailbox, uidvalidity, uidnext, highestmodseq, exists_count)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (user_id, mailbox) DO UPDATE SET
+	uidvalidity   = EXCLUDED.uidvalidity,
+	uidnext       = EXCLUDED.uidnext,
+	highestmodseq = EXCLUDED.highestmodseq,
+	exists_count  = EXCLUDED.exists_count`
+	if _, err := r.pool.Exec(ctx, query,
+		s.UserID, s.Mailbox, s.UIDValidity, s.UIDNext, s.HighestModSeq, s.Exists,
+	); err != nil {
+		return fmt.Errorf("update mailbox index %d/%q: %w", s.UserID, s.Mailbox, err)
+	}
+	return nil
+}
