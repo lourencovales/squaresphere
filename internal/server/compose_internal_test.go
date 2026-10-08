@@ -1,0 +1,354 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"github.com/emersion/go-message"
+)
+
+// fakeDraftSaver is the DraftSaver seam stand-in: it records the account it was
+// asked for and the raw message.
+type fakeDraftSaver struct {
+	calls int
+	user  string
+	pass  string
+	raw   []byte
+	err   error
+}
+
+func (f *fakeDraftSaver) SaveDraft(_ context.Context, username, password string, raw []byte) error {
+	f.calls++
+	f.user, f.pass = username, password
+	f.raw = append([]byte(nil), raw...)
+	return f.err
+}
+
+// composeTestServer builds the real templates over the draft seam with a small
+// message cap so the oversize tests stay cheap.
+func composeTestServer(t *testing.T, saver DraftSaver) *Server {
+	t.Helper()
+	ren, err := web.New(webmail.Templates())
+	if err != nil {
+		t.Fatalf("web.New: %v", err)
+	}
+	return New(slog.New(slog.NewTextHandler(io.Discard, nil)), ren, nil,
+		WithDraftSaver(saver), WithComposeLimits(1<<20, 2))
+}
+
+// composeRequest builds an authenticated request, as requireAuth leaves it.
+func composeRequest(method, target string, body io.Reader) *http.Request {
+	req := httptest.NewRequest(method, target, body)
+	ctx := context.WithValue(req.Context(), authUserKey{}, &AuthUser{
+		Username:  "alice@example.org",
+		Password:  "s3cret",
+		CSRFToken: "csrf-1",
+	})
+	return req.WithContext(ctx)
+}
+
+// composeMultipart encodes the form fields and optional attachments.
+func composeMultipart(t *testing.T, fields map[string]string, files map[string][]byte) (*bytes.Buffer, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for name, value := range fields {
+		if err := mw.WriteField(name, value); err != nil {
+			t.Fatalf("write field %s: %v", name, err)
+		}
+	}
+	for name, data := range files {
+		part, err := mw.CreateFormFile("attachments", name)
+		if err != nil {
+			t.Fatalf("create file part %s: %v", name, err)
+		}
+		if _, err := part.Write(data); err != nil {
+			t.Fatalf("write file %s: %v", name, err)
+		}
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("close multipart writer: %v", err)
+	}
+	return &buf, mw.FormDataContentType()
+}
+
+func TestComposeFormRendersFields(t *testing.T) {
+	s := composeTestServer(t, &fakeDraftSaver{})
+
+	rec := httptest.NewRecorder()
+	s.handleCompose(rec, composeRequest(http.MethodGet, "/compose", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("handleCompose status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`id="compose"`,
+		`name="to"`, `name="cc"`, `name="bcc"`, `name="subject"`,
+		`name="body"`, `name="body_format"`, `name="attachments"`,
+		`enctype="multipart/form-data"`,
+		`id="upload-progress"`,
+		`name="csrf_token" value="csrf-1"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("compose form missing %q:\n%s", want, body)
+		}
+	}
+}
+
+func TestComposeRequiresAuth(t *testing.T) {
+	s := composeTestServer(t, &fakeDraftSaver{})
+
+	rec := httptest.NewRecorder()
+	s.handleCompose(rec, httptest.NewRequest(http.MethodGet, "/compose", nil))
+
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("unauthenticated handleCompose status = %d, want 303", rec.Code)
+	}
+	if loc := rec.Header().Get("Location"); loc != "/login" {
+		t.Errorf("Location = %q, want /login", loc)
+	}
+}
+
+// TestComposeDraftSavesMarkedMessage drives the happy path: the handler writes
+// the submitted message with the MIME writer, stamps the draft marker, and
+// hands the raw bytes to the seam with the session credentials.
+func TestComposeDraftSavesMarkedMessage(t *testing.T) {
+	saver := &fakeDraftSaver{}
+	s := composeTestServer(t, saver)
+
+	body, contentType := composeMultipart(t, map[string]string{
+		"csrf_token":  "csrf-1",
+		"to":          "Bob <bob@example.com>",
+		"cc":          "Carol <carol@example.com>",
+		"bcc":         "Dan <dan@example.com>",
+		"subject":     "Hi",
+		"body":        "<p>Hello</p>",
+		"body_format": "html",
+	}, nil)
+	req := composeRequest(http.MethodPost, "/compose/draft", body)
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("HX-Request", "true")
+
+	rec := httptest.NewRecorder()
+	s.handleComposeDraft(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("handleComposeDraft status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	if saver.calls != 1 {
+		t.Fatalf("SaveDraft calls = %d, want 1", saver.calls)
+	}
+	if saver.user != "alice@example.org" || saver.pass != "s3cret" {
+		t.Errorf("SaveDraft got (%q, %q), want the session identity", saver.user, saver.pass)
+	}
+	if !strings.Contains(rec.Body.String(), "Draft saved") {
+		t.Errorf("status fragment does not confirm the save:\n%s", rec.Body.String())
+	}
+
+	e, err := message.Read(bytes.NewReader(saver.raw))
+	if err != nil {
+		t.Fatalf("message.Read saved draft: %v", err)
+	}
+	if mt, _, err := e.Header.ContentType(); err != nil || mt != "text/html" {
+		t.Errorf("saved draft content type = %q (err %v), want text/html", mt, err)
+	}
+	if got, _ := e.Header.Text("Subject"); got != "Hi" {
+		t.Errorf("saved subject = %q, want Hi", got)
+	}
+	if got := e.Header.Get("X-Webmail-Draft"); got != "alice@example.org" {
+		t.Errorf("draft marker = %q, want alice@example.org", got)
+	}
+	for _, want := range []string{"bob@example.com", "carol@example.com", "dan@example.com"} {
+		if !headerContains(e.Header.Get("To")+" "+e.Header.Get("Cc")+" "+e.Header.Get("Bcc"), want) {
+			t.Errorf("saved recipients do not include %s", want)
+		}
+	}
+}
+
+// TestComposeDraftNonHTMXReturnsForm pins the no-JS fallback: a non-htmx submit
+// gets the full form back (with the status), not the bare status fragment.
+func TestComposeDraftNonHTMXReturnsForm(t *testing.T) {
+	s := composeTestServer(t, &fakeDraftSaver{})
+
+	body, contentType := composeMultipart(t, map[string]string{
+		"csrf_token": "csrf-1",
+		"to":         "bob@example.com",
+		"subject":    "Hi",
+		"body":       "text",
+	}, nil)
+	req := composeRequest(http.MethodPost, "/compose/draft", body)
+	req.Header.Set("Content-Type", contentType)
+
+	rec := httptest.NewRecorder()
+	s.handleComposeDraft(rec, req)
+
+	got := rec.Body.String()
+	if !strings.Contains(got, "Draft saved") || !strings.Contains(got, "<form") {
+		t.Errorf("non-htmx submit did not return the form with a status:\n%s", got)
+	}
+}
+
+// TestComposeDraftFailureRendersStatusOnly proves a failed save responds with
+// the status fragment, not the form, so the user's content is never replaced.
+func TestComposeDraftFailureRendersStatusOnly(t *testing.T) {
+	saver := &fakeDraftSaver{err: errors.New("imap: server unavailable")}
+	s := composeTestServer(t, saver)
+
+	body, contentType := composeMultipart(t, map[string]string{
+		"csrf_token": "csrf-1",
+		"to":         "bob@example.com",
+		"subject":    "Hi",
+		"body":       "text",
+	}, nil)
+	req := composeRequest(http.MethodPost, "/compose/draft", body)
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("HX-Request", "true")
+
+	rec := httptest.NewRecorder()
+	s.handleComposeDraft(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	got := rec.Body.String()
+	if !strings.Contains(got, "Could not save the draft") {
+		t.Errorf("failure fragment missing the error:\n%s", got)
+	}
+	if strings.Contains(got, "<form") {
+		t.Errorf("failure fragment contains the form, so htmx would replace it:\n%s", got)
+	}
+}
+
+func TestComposeDraftValidation(t *testing.T) {
+	tests := []struct {
+		name   string
+		fields map[string]string
+		want   string
+	}{
+		{
+			name:   "no recipient",
+			fields: map[string]string{"csrf_token": "csrf-1", "body": "text"},
+			want:   "at least one recipient",
+		},
+		{
+			name:   "invalid recipient",
+			fields: map[string]string{"csrf_token": "csrf-1", "to": "not-an-address", "body": "text"},
+			want:   "not valid",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			saver := &fakeDraftSaver{}
+			s := composeTestServer(t, saver)
+			body, contentType := composeMultipart(t, tt.fields, nil)
+			req := composeRequest(http.MethodPost, "/compose/draft", body)
+			req.Header.Set("Content-Type", contentType)
+			req.Header.Set("HX-Request", "true")
+
+			rec := httptest.NewRecorder()
+			s.handleComposeDraft(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			if !strings.Contains(rec.Body.String(), tt.want) {
+				t.Errorf("body missing %q:\n%s", tt.want, rec.Body.String())
+			}
+			if saver.calls != 0 {
+				t.Errorf("SaveDraft called %d times on invalid input, want 0", saver.calls)
+			}
+		})
+	}
+}
+
+func TestComposeDraftRejectsOversizedAttachment(t *testing.T) {
+	saver := &fakeDraftSaver{}
+	s := composeTestServer(t, saver)
+
+	body, contentType := composeMultipart(t, map[string]string{
+		"csrf_token": "csrf-1",
+		"to":         "bob@example.com",
+		"body":       "text",
+	}, map[string][]byte{"big.bin": bytes.Repeat([]byte("x"), 3<<20)})
+	req := composeRequest(http.MethodPost, "/compose/draft", body)
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("HX-Request", "true")
+
+	rec := httptest.NewRecorder()
+	s.handleComposeDraft(rec, req)
+
+	if !strings.Contains(rec.Body.String(), "too large") {
+		t.Errorf("oversized upload missing the size error:\n%s", rec.Body.String())
+	}
+	if saver.calls != 0 {
+		t.Errorf("SaveDraft called %d times for an oversized upload, want 0", saver.calls)
+	}
+}
+
+func TestComposeDraftRejectsTooManyAttachments(t *testing.T) {
+	saver := &fakeDraftSaver{}
+	s := composeTestServer(t, saver)
+
+	body, contentType := composeMultipart(t, map[string]string{
+		"csrf_token": "csrf-1",
+		"to":         "bob@example.com",
+		"body":       "text",
+	}, map[string][]byte{
+		"a.txt": []byte("a"),
+		"b.txt": []byte("b"),
+		"c.txt": []byte("c"),
+	})
+	req := composeRequest(http.MethodPost, "/compose/draft", body)
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("HX-Request", "true")
+
+	rec := httptest.NewRecorder()
+	s.handleComposeDraft(rec, req)
+
+	if !strings.Contains(rec.Body.String(), "Too many attachments") {
+		t.Errorf("over-count upload missing the count error:\n%s", rec.Body.String())
+	}
+	if saver.calls != 0 {
+		t.Errorf("SaveDraft called %d times for too many attachments, want 0", saver.calls)
+	}
+}
+
+func TestComposeDraftRejectsBadCSRF(t *testing.T) {
+	saver := &fakeDraftSaver{}
+	s := composeTestServer(t, saver)
+
+	body, contentType := composeMultipart(t, map[string]string{
+		"csrf_token": "wrong",
+		"to":         "bob@example.com",
+		"body":       "text",
+	}, nil)
+	req := composeRequest(http.MethodPost, "/compose/draft", body)
+	req.Header.Set("Content-Type", contentType)
+
+	rec := httptest.NewRecorder()
+	s.handleComposeDraft(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+	if saver.calls != 0 {
+		t.Errorf("SaveDraft called %d times with a bad CSRF token, want 0", saver.calls)
+	}
+}
+
+// headerContains reports whether the joined header value contains want, keeping
+// the multi-recipient assertion readable.
+func headerContains(haystack, want string) bool {
+	return strings.Contains(haystack, want)
+}

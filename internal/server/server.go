@@ -5,12 +5,20 @@
 package server
 
 import (
+	"context"
 	"io/fs"
 	"log/slog"
 	"net/http"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
+
+// DraftSaver saves a composed message as the account's one draft, replacing any
+// previous draft. It is a seam: handler tests substitute a fake, and the
+// production PoolDraftSaver saves through the per-user connection registry.
+type DraftSaver interface {
+	SaveDraft(ctx context.Context, username, password string, raw []byte) error
+}
 
 // Server owns the route table and the dependencies handlers render with.
 type Server struct {
@@ -19,6 +27,10 @@ type Server struct {
 	mux     *http.ServeMux
 	auth    AuthConfig
 	folders FolderSource
+	drafts  DraftSaver
+
+	maxMessageSize int64
+	maxAttachments int
 }
 
 // Option configures optional Server dependencies.

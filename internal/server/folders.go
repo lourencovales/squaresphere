@@ -69,6 +69,21 @@ func WithFolders(src FolderSource) Option {
 	return func(s *Server) { s.folders = src }
 }
 
+// WithDraftSaver supplies the compose draft store. A server built without it
+// renders the compose form but cannot save a draft.
+func WithDraftSaver(saver DraftSaver) Option {
+	return func(s *Server) { s.drafts = saver }
+}
+
+// WithComposeLimits sets the compose caps: the maximum total message size in
+// bytes and the maximum number of attachments. Zero selects defaults.
+func WithComposeLimits(maxMessageSize int64, maxAttachments int) Option {
+	return func(s *Server) {
+		s.maxMessageSize = maxMessageSize
+		s.maxAttachments = maxAttachments
+	}
+}
+
 // folderTree lists the authenticated user's folders and marks current as
 // selected. A source error is logged and yields an empty tree rather than
 // failing the page.

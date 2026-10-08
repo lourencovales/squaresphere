@@ -76,6 +76,8 @@ func main() {
 
 	srv := server.New(slog.Default(), renderer, webmail.Static(),
 		server.WithFolders(server.NewPoolFolderSource(registry)),
+		server.WithDraftSaver(server.NewPoolDraftSaver(registry)),
+		server.WithComposeLimits(cfg.Limits.MaxMessageSize, cfg.Limits.MaxAttachments),
 		server.WithAuth(server.AuthConfig{
 			Sessions:   session.New(st.Pool()),
 			Vault:      vault,
