@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,11 +32,11 @@ func TestListFoldersBuildsNestedTree(t *testing.T) {
 	if archive.Delimiter != '/' {
 		t.Errorf("Archive delimiter = %q, want '/'", archive.Delimiter)
 	}
-	if got := folderNames(archive.Children); !equalStrings(got, "Archive/2025") {
+	if got := folderNames(archive.Children); !slices.Equal(got, []string{"Archive/2025"}) {
 		t.Fatalf("Archive children = %v, want [Archive/2025]", got)
 	}
 	year := archive.Children[0]
-	if got := folderNames(year.Children); !equalStrings(got, "Archive/2025/Q1") {
+	if got := folderNames(year.Children); !slices.Equal(got, []string{"Archive/2025/Q1"}) {
 		t.Errorf("Archive/2025 children = %v, want [Archive/2025/Q1]", got)
 	}
 	if len(year.Children[0].Children) != 0 {
@@ -60,11 +61,11 @@ func TestListFoldersHonoursNonSlashDelimiter(t *testing.T) {
 	if inbox.Delimiter != '.' {
 		t.Fatalf("INBOX delimiter = %q, want '.'", inbox.Delimiter)
 	}
-	if got := folderNames(inbox.Children); !equalStrings(got, "INBOX.Work") {
+	if got := folderNames(inbox.Children); !slices.Equal(got, []string{"INBOX.Work"}) {
 		t.Fatalf("INBOX children = %v, want [INBOX.Work]", got)
 	}
 	work := inbox.Children[0]
-	if got := folderNames(work.Children); !equalStrings(got, "INBOX.Work.Reports") {
+	if got := folderNames(work.Children); !slices.Equal(got, []string{"INBOX.Work.Reports"}) {
 		t.Errorf("INBOX.Work children = %v, want [INBOX.Work.Reports]", got)
 	}
 }
@@ -118,11 +119,37 @@ func TestListFoldersFallsBackToNamesWithoutSpecialUse(t *testing.T) {
 	}
 }
 
+func TestListFoldersReturnsErrorWhenListIsRejected(t *testing.T) {
+	for _, status := range []string{"NO", "BAD"} {
+		t.Run(status, func(t *testing.T) {
+			srv := newListingServer(t, listingConfig{
+				delim:     "/",
+				listErr:   status,
+				mailboxes: []fakeMailbox{{name: "INBOX"}},
+			})
+
+			folders, err := dialLogin(t, srv).ListFolders()
+			if err == nil {
+				t.Fatalf("ListFolders = %v, want an error when the server rejects LIST", folders)
+			}
+			if folders != nil {
+				t.Errorf("ListFolders returned %v alongside the error, want no folders", folders)
+			}
+			if !strings.Contains(err.Error(), "list mailboxes") {
+				t.Errorf("error = %v, want it wrapped with the list-mailboxes context", err)
+			}
+		})
+	}
+}
+
 // listingConfig configures the fake LIST server.
 type listingConfig struct {
 	delim               string
 	advertiseSpecialUse bool
-	mailboxes           []fakeMailbox
+	// listErr, when set, is the status ("NO" or "BAD") the fake server returns
+	// to LIST instead of a mailbox listing.
+	listErr   string
+	mailboxes []fakeMailbox
 }
 
 // fakeMailbox is one mailbox the fake server reports, with optional attributes.
@@ -216,6 +243,10 @@ func (s *listingServer) serve(conn net.Conn, cfg listingConfig) {
 			s.mu.Lock()
 			s.listCmd = strings.TrimSpace(line)
 			s.mu.Unlock()
+			if cfg.listErr != "" {
+				fmt.Fprintf(conn, "%s %s LIST failed\r\n", tag, cfg.listErr)
+				continue
+			}
 			for _, mbox := range cfg.mailboxes {
 				fmt.Fprintf(conn, "* LIST (%s) %q %q\r\n", strings.Join(mbox.attrs, " "), cfg.delim, mbox.name)
 			}
@@ -229,17 +260,24 @@ func (s *listingServer) serve(conn net.Conn, cfg listingConfig) {
 	}
 }
 
-// listFolders dials the fake server, logs in and runs ListFolders.
-func listFolders(t *testing.T, srv *listingServer) []*imap.Folder {
+// dialLogin dials the fake server and authenticates, returning the ready client.
+func dialLogin(t *testing.T, srv *listingServer) *imap.Client {
 	t.Helper()
 	c, err := imap.Dial(srv.config())
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
-	defer c.Close()
+	t.Cleanup(func() { c.Close() })
 	if err := c.Login("alice", "s3cret"); err != nil {
 		t.Fatalf("Login: %v", err)
 	}
+	return c
+}
+
+// listFolders dials the fake server, logs in and runs ListFolders.
+func listFolders(t *testing.T, srv *listingServer) []*imap.Folder {
+	t.Helper()
+	c := dialLogin(t, srv)
 	roots, err := c.ListFolders()
 	if err != nil {
 		t.Fatalf("ListFolders: %v", err)
@@ -261,7 +299,7 @@ func findFolder(t *testing.T, roots []*imap.Folder, name string) *imap.Folder {
 
 func assertFolderNames(t *testing.T, what string, folders []*imap.Folder, want ...string) {
 	t.Helper()
-	if got := folderNames(folders); !equalStrings(got, want...) {
+	if got := folderNames(folders); !slices.Equal(got, want) {
 		t.Errorf("%s = %v, want %v", what, got, want)
 	}
 }
@@ -275,21 +313,11 @@ func assertSpecialUse(t *testing.T, roots []*imap.Folder, name string, want imap
 }
 
 func folderNames(folders []*imap.Folder) []string {
-	names := make([]string, 0, len(folders))
-	for _, f := range folders {
-		names = append(names, f.Name)
-	}
-	return names
-}
-
-func equalStrings(got []string, want ...string) bool {
-	if len(got) != len(want) {
-		return false
-	}
-	for i := range got {
-		if got[i] != want[i] {
-			return false
+	return slices.Collect(func(yield func(string) bool) {
+		for _, f := range folders {
+			if !yield(f.Name) {
+				return
+			}
 		}
-	}
-	return true
+	})
 }
