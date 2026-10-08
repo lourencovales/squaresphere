@@ -59,6 +59,7 @@ var corpusCases = map[string]corpusCase{
 	"handmade--multipart-no-boundary.raw":    {partErrors: true},
 	"handmade--nested-depth-bomb.raw":        {partErrors: true},
 	"handmade--qp-overlong-line.raw":         {plainContains: "tail line"},
+	"handmade--references-injection.raw":     {plainContains: "References injection body."},
 	"handmade--rfc822-attachment.raw":        {attachments: 1, plainContains: "See the forwarded message."},
 }
 
@@ -107,6 +108,33 @@ func TestParseCorpus(t *testing.T) {
 			}
 			assertNoHeaderLineBreak(t, m)
 		})
+	}
+}
+
+// TestParseCorpusReferencesSanitized pins the References CR/LF guard
+// (review-13): no corpus file carried a References header before, so the check
+// in assertNoHeaderLineBreak never ran. This fixture carries a bare CR inside
+// the value plus a folded continuation, and the parsed identifiers must be free
+// of any line break.
+func TestParseCorpusReferencesSanitized(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "corpus", "handmade--references-injection.raw"))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	if !bytes.ContainsRune(raw, '\r') {
+		t.Fatal("fixture no longer carries an adversarial CR; the guard would be vacuous")
+	}
+	m, err := mailparse.Parse(bytes.NewReader(raw), mailparse.Options{})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(m.Header.References) == 0 {
+		t.Fatal("References is empty; the fixture does not exercise the guard")
+	}
+	for _, ref := range m.Header.References {
+		if strings.ContainsAny(ref, "\r\n") {
+			t.Errorf("References entry carries a line break: %q", ref)
+		}
 	}
 }
 

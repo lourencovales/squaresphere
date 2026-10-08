@@ -58,6 +58,10 @@ type Server struct {
 	// send. A nil filer still sends mail but files no copy.
 	sent SentFiler
 
+	// sendGate suppresses a duplicate send for an account while one is already
+	// in flight, so a double-click cannot transmit the same message twice.
+	sendGate sendGate
+
 	// settings persists per-user UI preferences (ticket 37). Nil serves the
 	// built-in defaults and refuses saves.
 	settings SettingsStore

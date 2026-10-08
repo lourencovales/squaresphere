@@ -185,18 +185,49 @@ func TestSearchQueryPassedToStore(t *testing.T) {
 	if !q.Unread || !q.Flagged {
 		t.Errorf("store flags = unread %v flagged %v, want both true", q.Unread, q.Flagged)
 	}
-	if store.lastLimit != defaultSearchPageSize+1 {
-		t.Errorf("store limit = %d, want page size + lookahead (%d)", store.lastLimit, defaultSearchPageSize+1)
+	if store.lastLimit != defaultMessagePageSize+1 {
+		t.Errorf("store limit = %d, want page size + lookahead (%d)", store.lastLimit, defaultMessagePageSize+1)
 	}
-	if want := 2 * defaultSearchPageSize; store.lastOffset != want {
+	if want := 2 * defaultMessagePageSize; store.lastOffset != want {
 		t.Errorf("store offset = %d, want %d", store.lastOffset, want)
+	}
+}
+
+// TestSearchHonorsStoredPageSizeAndTimezone proves search reads the same stored
+// preferences as the message list: the page window is the user's page size and
+// result dates render in their timezone (review-37).
+func TestSearchHonorsStoredPageSizeAndTimezone(t *testing.T) {
+	loc, err := time.LoadLocation("Europe/Lisbon")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+	date := time.Date(2026, 7, 4, 8, 30, 0, 0, time.UTC)
+	store := &fakeSearchStore{result: SearchResults{
+		Messages: []MailMessage{{UID: 9, Subject: "Quarterly report", Date: date}},
+	}}
+	s := searchTestServer(t, store)
+
+	user := &AuthUser{ID: 7, Username: "test1@example.test", Password: "s3cret", PageSize: 10, Location: loc}
+	req := httptest.NewRequest(http.MethodGet, "/mail/search?subject=report", nil).
+		WithContext(context.WithValue(t.Context(), authUserKey{}, user))
+	rec := httptest.NewRecorder()
+	s.handleMailSearch(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("handleMailSearch status = %d, want 200", rec.Code)
+	}
+	if store.lastLimit != 11 {
+		t.Errorf("store limit = %d, want stored page size + lookahead (11)", store.lastLimit)
+	}
+	if want := "2026-07-04 09:30"; !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("search date not localized to the user's timezone; want %q:\n%s", want, rec.Body.String())
 	}
 }
 
 // TestSearchPaginationCarriesCriteria proves the pager rebuilds the query, so
 // page 2 does not silently drop the criteria.
 func TestSearchPaginationCarriesCriteria(t *testing.T) {
-	store := &fakeSearchStore{result: SearchResults{Messages: make([]MailMessage, defaultSearchPageSize+1)}}
+	store := &fakeSearchStore{result: SearchResults{Messages: make([]MailMessage, defaultMessagePageSize+1)}}
 	s := searchTestServer(t, store)
 
 	body := renderSearch(t, s, "/mail/search?folder=Sent&subject=report&page=2")

@@ -9,11 +9,6 @@ import (
 	"time"
 )
 
-// defaultSearchPageSize is how many search results one page shows. It matches
-// the message list's page size so a search result page and a folder page look
-// the same.
-const defaultSearchPageSize = 50
-
 // searchDateLayout is the date format the search form's date inputs submit.
 const searchDateLayout = "2006-01-02"
 
@@ -266,7 +261,7 @@ func (s *Server) searchPage(ctx context.Context, user *AuthUser, q SearchQuery, 
 		return out
 	}
 
-	q.Page, q.PageSize = page, defaultSearchPageSize
+	q.Page, q.PageSize = page, messagePageSize(user)
 	res, err := s.search.Search(ctx, q, q.Limit(), q.Offset())
 	if err != nil {
 		s.logger.ErrorContext(ctx, "search: read results",
@@ -276,6 +271,11 @@ func (s *Server) searchPage(ctx context.Context, user *AuthUser, q SearchQuery, 
 	}
 
 	msgs := res.Messages
+	if user != nil && user.Location != nil {
+		for i := range msgs {
+			msgs[i].Location = user.Location
+		}
+	}
 	if len(msgs) > q.PageSize {
 		out.HasNext = true
 		msgs = msgs[:q.PageSize]

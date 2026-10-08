@@ -62,6 +62,29 @@ func TestAppCSSDefinesLightDarkThemes(t *testing.T) {
 	}
 }
 
+// TestComposeScriptGuardsAgainstDoubleSubmit proves the compose script carries
+// the in-flight guards: a successful send marks the form so a queued draft
+// autosave cannot fire afterwards and re-save the sent message, and a draft
+// request from an already-sent form is prevented.
+func TestComposeScriptGuardsAgainstDoubleSubmit(t *testing.T) {
+	rec := get(t, "/static/compose.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`"htmx:beforeRequest"`,
+		`"/compose/draft"`,
+		`"/compose/send"`,
+		`form.dataset.sent`,
+		`event.preventDefault()`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("compose.js missing %q", want)
+		}
+	}
+}
+
 // TestKeyboardScriptBindsShortcuts proves the script targets the server-rendered
 // markers and binds every key the help documents. The behaviour itself needs a
 // live browser; this pins the wiring that a browser relies on.
