@@ -12,7 +12,6 @@ package integration
 import (
 	"crypto/tls"
 	"net"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -24,15 +23,8 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 )
 
-// openEnvPath is the shared, uncommitted dev/test environment file. Only the
-// path is referenced here; credential values never enter the repository.
-const openEnvPath = "/home/claude/webmail-dev/dev.env"
-
-// openAccountSuffix is the provisioned test account lane this test owns.
-const openAccountSuffix = "3"
-
 // openMailbox is a scratch mailbox the test creates and removes.
-const openMailbox = "OpenParseTest"
+var openMailbox = scratchName("OpenParseTest")
 
 // openHugeBodyBytes is the size of the oversized body appended for the
 // truncation assertion; it is well above the cap the test opens it with.
@@ -109,54 +101,13 @@ func TestOpenMessageFetchAndParse(t *testing.T) {
 	})
 }
 
-// openAccountEnv loads the shared dev environment and returns the IMAP host,
-// port and the test3 lane's credentials, skipping when the file is absent.
+// openAccountEnv returns the IMAP host, port and the test3 lane's credentials
+// through the suite's single lane resolver, skipping when the environment file
+// is absent.
 func openAccountEnv(t *testing.T) (host string, port int, user, pass string) {
 	t.Helper()
-	openLoadEnv(t)
-
-	host = os.Getenv("WEBMAIL_IMAP_HOST")
-	if host == "" {
-		t.Skip("WEBMAIL_IMAP_HOST not set")
-	}
-	p, err := strconv.Atoi(os.Getenv("WEBMAIL_IMAP_PORT"))
-	if err != nil {
-		t.Fatalf("WEBMAIL_IMAP_PORT: %v", err)
-	}
-	user = os.Getenv("WEBMAIL_TEST" + openAccountSuffix + "_USER")
-	pass = os.Getenv("WEBMAIL_TEST" + openAccountSuffix + "_PASS")
-	if user == "" || pass == "" {
-		t.Fatalf("dev environment is missing credentials for test%s", openAccountSuffix)
-	}
-	return host, p, user, pass
-}
-
-// openLoadEnv loads the shared dev environment, setting only variables the
-// caller has not already supplied. It skips the test when the file is absent.
-func openLoadEnv(t *testing.T) {
-	t.Helper()
-	if os.Getenv("WEBMAIL_TEST1_USER") != "" {
-		return
-	}
-	data, err := os.ReadFile(openEnvPath)
-	if err != nil {
-		t.Skipf("dev environment unavailable: %v (see docs/dev-environment.md)", err)
-	}
-	for line := range strings.SplitSeq(string(data), "\n") {
-		assignment, ok := strings.CutPrefix(strings.TrimSpace(line), "export ")
-		if !ok {
-			continue
-		}
-		name, value, ok := strings.Cut(assignment, "=")
-		if !ok {
-			continue
-		}
-		name = strings.TrimSpace(name)
-		value = strings.Trim(strings.TrimSpace(value), `"'`)
-		if _, exists := os.LookupEnv(name); !exists {
-			t.Setenv(name, value)
-		}
-	}
+	acct := accountFor(t, lane3)
+	return acct.host, acct.port, acct.user, acct.pass
 }
 
 // openDial opens an implicit-TLS IMAP connection and logs in.
@@ -253,39 +204,9 @@ func openHugeMessage(size int) string {
 	return strings.Join(headers, "\r\n") + "\r\n\r\n" + strings.Repeat("x", size)
 }
 
-// openRemoveMailbox expunges the scratch mailbox's messages and deletes it,
-// opening its own connection so it still runs if the test connection is gone.
+// openRemoveMailbox expunges the scratch mailbox's messages and deletes it via
+// the suite's shared cleanup.
 func openRemoveMailbox(t *testing.T, host string, port int, user, pass, mailbox string) {
 	t.Helper()
-	c, err := imapclient.DialTLS(net.JoinHostPort(host, strconv.Itoa(port)), &imapclient.Options{
-		TLSConfig: &tls.Config{ServerName: host},
-		Dialer:    &net.Dialer{Timeout: 10 * time.Second},
-	})
-	if err != nil {
-		t.Logf("cleanup dial: %v", err)
-		return
-	}
-	defer func() { _ = c.Close() }()
-	if err := c.Login(user, pass).Wait(); err != nil {
-		t.Logf("cleanup login: %v", err)
-		return
-	}
-	if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-		t.Logf("cleanup select %q (already gone?): %v", mailbox, err)
-		return
-	}
-	var all goimap.UIDSet
-	all.AddRange(1, 0) // 1:* — every message
-	if _, err := c.Store(all, &goimap.StoreFlags{Op: goimap.StoreFlagsAdd, Silent: true, Flags: []goimap.Flag{goimap.FlagDeleted}}, nil).Collect(); err != nil {
-		t.Logf("cleanup store deleted: %v", err)
-	}
-	if _, err := c.UIDExpunge(all).Collect(); err != nil {
-		t.Logf("cleanup expunge: %v", err)
-	}
-	if err := c.Unselect().Wait(); err != nil {
-		t.Logf("cleanup unselect: %v", err)
-	}
-	if err := c.Delete(mailbox).Wait(); err != nil {
-		t.Logf("cleanup delete %q: %v", mailbox, err)
-	}
+	removeMailbox(t, host, port, user, pass, mailbox)
 }

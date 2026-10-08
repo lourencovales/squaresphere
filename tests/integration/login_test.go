@@ -37,36 +37,11 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
-// loginEnvPath is the shared, uncommitted dev environment file. Only the path
-// is referenced; credential values never enter the repository.
-const loginEnvPath = "/home/claude/webmail-dev/dev.env"
-
-// loadLoginEnv loads the dev environment, setting only variables the caller has
-// not already supplied. It skips the test when the file is absent.
+// loadLoginEnv loads the dev environment through the suite's single loader,
+// skipping the test when the file is absent.
 func loadLoginEnv(t *testing.T) {
 	t.Helper()
-	if os.Getenv("WEBMAIL_TEST1_USER") != "" {
-		return
-	}
-	data, err := os.ReadFile(loginEnvPath)
-	if err != nil {
-		t.Skipf("dev environment unavailable: %v (see docs/dev-environment.md)", err)
-	}
-	for line := range strings.SplitSeq(string(data), "\n") {
-		assignment, ok := strings.CutPrefix(strings.TrimSpace(line), "export ")
-		if !ok {
-			continue
-		}
-		name, value, ok := strings.Cut(assignment, "=")
-		if !ok {
-			continue
-		}
-		name = strings.TrimSpace(name)
-		value = strings.Trim(strings.TrimSpace(value), `"'`)
-		if _, exists := os.LookupEnv(name); !exists {
-			t.Setenv(name, value)
-		}
-	}
+	loadDevEnv(t)
 }
 
 // loginServer is the running webmail wired to the real mail server and a

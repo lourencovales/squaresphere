@@ -121,9 +121,8 @@ func TestFixtureCorpusSeedAndReset(t *testing.T) {
 	}
 }
 
-// loadFixturesEnv loads the shared dev environment, setting only variables the
-// caller has not already supplied. It skips when the file or the tools the
-// scripts need are unavailable.
+// loadFixturesEnv loads the shared dev environment through the suite's single
+// loader. It skips when the file or the tools the scripts need are unavailable.
 func loadFixturesEnv(t *testing.T) {
 	t.Helper()
 	for _, tool := range []string{"bash", "python3"} {
@@ -131,28 +130,7 @@ func loadFixturesEnv(t *testing.T) {
 			t.Skipf("%s unavailable: %v", tool, err)
 		}
 	}
-	if os.Getenv("WEBMAIL_TEST1_USER") != "" {
-		return
-	}
-	data, err := os.ReadFile(fixturesEnvPath)
-	if err != nil {
-		t.Skipf("dev environment unavailable: %v (see docs/dev-environment.md)", err)
-	}
-	for line := range strings.SplitSeq(string(data), "\n") {
-		assignment, ok := strings.CutPrefix(strings.TrimSpace(line), "export ")
-		if !ok {
-			continue
-		}
-		name, value, ok := strings.Cut(assignment, "=")
-		if !ok {
-			continue
-		}
-		name = strings.TrimSpace(name)
-		value = strings.Trim(strings.TrimSpace(value), `"'`)
-		if _, exists := os.LookupEnv(name); !exists {
-			t.Setenv(name, value)
-		}
-	}
+	loadDevEnv(t)
 }
 
 // fixturesRequireEnv returns the named variable, failing when it is empty.

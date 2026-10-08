@@ -1,0 +1,75 @@
+# Integration tests
+
+These tests run against the real dev stack — the provided IMAP/SMTP server and
+the local Postgres cluster — not mocks. They are what proves the webmail works
+end to end: auth, the pool, IDLE delivery, sync, search, send, attachment
+download and sanitization.
+
+## What they need
+
+- The shared dev environment file `/home/claude/webmail-dev/dev.env`
+  (chmod 600, never committed). It holds `WEBMAIL_IMAP_*`, `WEBMAIL_SMTP_*`,
+  `WEBMAIL_TEST{1,2,3}_*` and `WEBMAIL_POSTGRES_DSN`.
+- The provided mail server (`mail.assilvestrar.club`, IMAP 993 / SMTP 587).
+- The local Postgres cluster. Start it with:
+
+  ```sh
+  pg_ctl -D /home/claude/webmail-pg/data -l /home/claude/webmail-pg/postgres.log -o "-p 55432 -k /tmp" start
+  ```
+
+When `dev.env` (or the DSN) is absent, every test skips cleanly, so a plain
+`go test ./...` stays green on a machine without those services.
+
+## How to run
+
+One command, with the environment sourced:
+
+```sh
+set -a; . /home/claude/webmail-dev/dev.env; set +a
+go test ./tests/integration/ -count=1
+```
+
+`-count=1` disables the test cache so the suite actually re-runs. To run the
+whole CI gate (gofmt + build + vet + `-race` unit tests + this suite):
+
+```sh
+./scripts/ci.sh
+```
+
+## Lanes
+
+The server provisions three accounts (`test1`, `test2`, `test3`). A test takes
+one **lane** so its APPEND/DELETE/IDLE traffic cannot disturb a sibling:
+
+| Lane | Account | Owned by |
+| --- | --- | --- |
+| 1 | `test1` | fixture corpus seed/reset, folder discovery, quota |
+| 2 | `test2` | cold sync, incremental sync, expunge, IDLE |
+| 3 | `test3` | open/parse, attachments, search, send, compose, reply, sanitizer |
+
+`accountFor(t, laneN)` (`harness_test.go`) is the single lane resolver; tests
+that need scratch state create a named mailbox with `scratchMailbox`, whose
+cleanup runs over its own connection so it survives a test that lost its client.
+
+## Flow coverage
+
+| Flow | Test |
+| --- | --- |
+| auth round-trip | `TestLoginLogoutFlow`, `TestLoginWrongPasswordIsGenericAndCountsFailure` |
+| pool reuse | `TestPoolReusesConnectionAgainstServer`, `TestRegistryReusesConnectionAcrossRequests` |
+| IDLE event | `TestIdleWatcherPublishesNewMail` |
+| cold/warm list | `TestInitialSyncPaginates` (cold), `TestSearchWarmCacheAndFallback` (warm) |
+| search | `TestSearchWarmCacheAndFallback` |
+| send round-trip | `TestSendRoundTrip` |
+| attachment download | `TestDownloadRealAttachment` |
+| sanitizer probes | `TestSanitizeProbesThroughFetch`, `TestSanitizeRemoteImageBlocked` |
+
+## Wall clock and flakes
+
+The full suite runs in roughly 40–60 s against the live server (dominated by
+`TestFixtureCorpusSeedAndReset` and `TestInitialSyncPaginates`), or ~2 min under
+`ci.sh` because the `-race` gate re-runs everything. There are no `t.Parallel`
+tests; the only ordering dependency is that each test cleans up its own scratch
+mailbox, which the shared cleanup and per-test unique mailbox names guarantee.
+If a test does flake, capture `-run <Test> -count=10 -v` output and check for a
+mailbox left behind by an earlier failed run.

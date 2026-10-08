@@ -15,7 +15,6 @@ import (
 	"context"
 	"os"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -23,10 +22,6 @@ import (
 
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 )
-
-// poolEnvPath is the shared, uncommitted dev/test environment file. Only the
-// path is referenced here; credential values never enter the repository.
-const poolEnvPath = "/home/claude/webmail-dev/dev.env"
 
 // poolAccount is the test account the pool tests use. It is a dedicated lane so
 // the fixture tests (test1/test2) and the wrapper test never contend with it.
@@ -150,32 +145,11 @@ func TestPoolReconnectsDroppedConnectionAgainstServer(t *testing.T) {
 	}
 }
 
-// loadPoolEnv loads the shared dev environment, setting only variables the
-// caller has not already supplied. It skips the test when the file is absent.
+// loadPoolEnv loads the shared dev environment through the suite's single
+// loader, skipping the test when the file is absent.
 func loadPoolEnv(t *testing.T) {
 	t.Helper()
-	if os.Getenv("WEBMAIL_TEST1_USER") != "" {
-		return
-	}
-	data, err := os.ReadFile(poolEnvPath)
-	if err != nil {
-		t.Skipf("dev environment unavailable: %v (see docs/dev-environment.md)", err)
-	}
-	for line := range strings.SplitSeq(string(data), "\n") {
-		assignment, ok := strings.CutPrefix(strings.TrimSpace(line), "export ")
-		if !ok {
-			continue
-		}
-		name, value, ok := strings.Cut(assignment, "=")
-		if !ok {
-			continue
-		}
-		name = strings.TrimSpace(name)
-		value = strings.Trim(strings.TrimSpace(value), `"'`)
-		if _, exists := os.LookupEnv(name); !exists {
-			t.Setenv(name, value)
-		}
-	}
+	loadDevEnv(t)
 }
 
 // newServerPool builds a pool against the provided server for the poolAccount

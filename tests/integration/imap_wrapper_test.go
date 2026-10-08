@@ -5,42 +5,18 @@ import (
 	"net"
 	"os"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 )
 
-// loadWrapperEnv loads the shared dev environment for the wrapper test, setting
-// only variables the caller has not already supplied. It skips the test when the
-// file is absent, so `go test ./...` stays green on a machine without the dev
-// services. It parses the file directly rather than sharing dev_env_test.go's
-// loader so this file stays self-contained.
+// loadWrapperEnv loads the shared dev environment through the suite's single
+// loader, skipping when the file is absent so `go test ./...` stays green on a
+// machine without the dev services.
 func loadWrapperEnv(t *testing.T) {
 	t.Helper()
-	if os.Getenv("WEBMAIL_TEST1_USER") != "" {
-		return
-	}
-	data, err := os.ReadFile(devEnvPath)
-	if err != nil {
-		t.Skipf("dev environment unavailable: %v (see docs/dev-environment.md)", err)
-	}
-	for line := range strings.SplitSeq(string(data), "\n") {
-		assignment, ok := strings.CutPrefix(strings.TrimSpace(line), "export ")
-		if !ok {
-			continue
-		}
-		name, value, ok := strings.Cut(assignment, "=")
-		if !ok {
-			continue
-		}
-		name = strings.TrimSpace(name)
-		value = strings.Trim(strings.TrimSpace(value), `"'`)
-		if _, exists := os.LookupEnv(name); !exists {
-			t.Setenv(name, value)
-		}
-	}
+	loadDevEnv(t)
 }
 
 // TestIMAPWrapperLogsInAllTestAccounts drives internal/imap against the provided
