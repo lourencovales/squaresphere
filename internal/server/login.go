@@ -47,6 +47,9 @@ type mailPage struct {
 	CSRFToken string
 	Folders   []*FolderNode
 	Messages  MessagePage
+	// Selected is the folder the list is showing, so the toolbar search form
+	// scopes its query to the folder the user is in.
+	Selected string
 }
 
 // handleLogin renders the login form.
@@ -183,6 +186,7 @@ func (s *Server) handleMail(w http.ResponseWriter, r *http.Request) {
 		CSRFToken: user.CSRFToken,
 		Folders:   folders,
 		Messages:  s.messagePage(r.Context(), user, selected, pageNumber(r)),
+		Selected:  selected,
 	}); err != nil {
 		s.logger.ErrorContext(r.Context(), "render mail page",
 			"request_id", RequestID(r.Context()), "error", err)

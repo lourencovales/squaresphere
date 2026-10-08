@@ -22,6 +22,7 @@ func (s *Server) routes(static fs.FS) {
 	s.mux.Handle("GET /compose", s.requireAuth(http.HandlerFunc(s.handleCompose)))
 	s.mux.Handle("POST /compose/draft", s.requireAuth(http.HandlerFunc(s.handleComposeDraft)))
 	s.mux.Handle("POST /logout", s.requireAuth(http.HandlerFunc(s.handleLogout)))
+	s.mux.Handle("GET /mail/search", s.requireAuth(http.HandlerFunc(s.handleMailSearch)))
 }
 
 // handleIndex redirects the site root to the entry page.
