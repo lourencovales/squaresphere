@@ -51,6 +51,13 @@ type Header struct {
 	Cc        []Address
 	Date      time.Time
 	MessageID string
+	// ReplyTo is the decoded Reply-To address list, when the message carries
+	// one. It is nil otherwise.
+	ReplyTo []Address
+	// References lists the bare message identifiers of the References header,
+	// oldest first, matching the envelope cache's threading vocabulary. It is
+	// nil when the header is absent.
+	References []string
 }
 
 // Address is one decoded message address.

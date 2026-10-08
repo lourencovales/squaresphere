@@ -438,6 +438,51 @@ func TestParseMessageIDAndDate(t *testing.T) {
 	}
 }
 
+// TestParseReplyToAndReferences proves the additive threading headers are
+// populated: Reply-To decodes as an address list and References yields bare
+// message identifiers, sanitized against CR/LF like every other header value.
+func TestParseReplyToAndReferences(t *testing.T) {
+	raw := message([]string{
+		"From: Dev Fixture <fixture@webmail.test>",
+		"Reply-To: =?utf-8?Q?Support=0D=0ATeam?= <support@webmail.test>",
+		"References: <first@webmail.test>\t<second@webmail.test>",
+		"Subject: threading",
+		"Content-Type: text/plain; charset=utf-8",
+	}, "body\r\n")
+
+	m, err := mailparse.Parse(strings.NewReader(raw), mailparse.Options{})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(m.Header.ReplyTo) != 1 {
+		t.Fatalf("ReplyTo = %+v, want 1 address", m.Header.ReplyTo)
+	}
+	if strings.ContainsAny(m.Header.ReplyTo[0].Name, "\r\n") {
+		t.Errorf("ReplyTo.Name = %q, want no CR/LF", m.Header.ReplyTo[0].Name)
+	}
+	if m.Header.ReplyTo[0].Mailbox != "support" {
+		t.Errorf("ReplyTo = %+v, want the support mailbox", m.Header.ReplyTo)
+	}
+	if got := strings.Join(m.Header.References, ","); got != "first@webmail.test,second@webmail.test" {
+		t.Errorf("References = %v, want the two bare ids", m.Header.References)
+	}
+}
+
+// TestParseNoReplyToOrReferences proves the additive fields stay nil when the
+// headers are absent.
+func TestParseNoReplyToOrReferences(t *testing.T) {
+	m, err := mailparse.Parse(strings.NewReader(message([]string{
+		"Subject: bare",
+		"Content-Type: text/plain; charset=utf-8",
+	}, "body\r\n")), mailparse.Options{})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if m.Header.ReplyTo != nil || m.Header.References != nil {
+		t.Errorf("ReplyTo = %v, References = %v, want nil", m.Header.ReplyTo, m.Header.References)
+	}
+}
+
 // errStrings renders the collected part errors for assertions.
 func errStrings(m *mailparse.Message) []string {
 	out := make([]string, len(m.Errors))

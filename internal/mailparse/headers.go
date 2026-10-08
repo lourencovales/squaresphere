@@ -40,12 +40,14 @@ func sanitizeHeaderValue(s string) string {
 // split them across headers is not truncated.
 func headerFromMailHeader(h mail.Header) Header {
 	return Header{
-		Subject:   decodeWords(firstHeader(h, "Subject")),
-		From:      parseAddresses(firstHeader(h, "From")),
-		To:        parseAddresses(joinHeader(h, "To")),
-		Cc:        parseAddresses(joinHeader(h, "Cc")),
-		Date:      parseDate(firstHeader(h, "Date")),
-		MessageID: firstMessageID(firstHeader(h, "Message-ID")),
+		Subject:    decodeWords(firstHeader(h, "Subject")),
+		From:       parseAddresses(firstHeader(h, "From")),
+		To:         parseAddresses(joinHeader(h, "To")),
+		Cc:         parseAddresses(joinHeader(h, "Cc")),
+		Date:       parseDate(firstHeader(h, "Date")),
+		MessageID:  firstMessageID(firstHeader(h, "Message-ID")),
+		ReplyTo:    parseAddresses(joinHeader(h, "Reply-To")),
+		References: messageIDs(firstHeader(h, "References")),
 	}
 }
 
@@ -121,6 +123,21 @@ func firstMessageID(s string) string {
 		}
 	}
 	return s
+}
+
+// messageIDs splits a References or Message-ID value into bare message
+// identifiers, matching the envelope cache's threading vocabulary. The value is
+// CR/LF-sanitized first so a crafted header cannot carry a newline through.
+func messageIDs(s string) []string {
+	s = sanitizeHeaderValue(strings.TrimSpace(s))
+	if s == "" {
+		return nil
+	}
+	var ids []string
+	for id := range strings.FieldsSeq(s) {
+		ids = append(ids, firstMessageID(id))
+	}
+	return ids
 }
 
 // cleanContentID strips the angle brackets RFC 2392 requires around a
