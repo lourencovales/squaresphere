@@ -41,6 +41,8 @@
 </p>
 <progress id="upload-progress" max="100" value="0" hidden></progress>
 <button type="submit">Save draft</button>
+<button type="submit" formaction="/compose/send"
+        hx-post="/compose/send" hx-target="#compose-status" hx-swap="innerHTML">Send</button>
 </form>
 <div id="compose-status" class="compose-status" role="status">{{template "compose-status" .}}</div>
 </section>

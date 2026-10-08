@@ -34,18 +34,38 @@ func (f *fakeSender) Send(_ context.Context, username, password string, msg *smt
 	return f.err
 }
 
-// sendTestServer builds the real templates over the send seam.
-func sendTestServer(t *testing.T, sender Sender) *Server {
+// sendTestServer builds the real templates over the send seam. Extra options
+// (e.g. WithSentFiler) are applied last so a test can substitute the sent-copy
+// filer.
+func sendTestServer(t *testing.T, sender Sender, opts ...Option) *Server {
 	t.Helper()
 	ren, err := web.New(webmail.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}
-	opts := []Option{WithDraftSaver(&fakeDraftSaver{}), WithComposeLimits(1<<20, 2)}
+	base := []Option{WithDraftSaver(&fakeDraftSaver{}), WithComposeLimits(1<<20, 2)}
 	if sender != nil {
-		opts = append(opts, WithSender(sender))
+		base = append(base, WithSender(sender))
 	}
-	return New(slog.New(slog.NewTextHandler(io.Discard, nil)), ren, nil, opts...)
+	base = append(base, opts...)
+	return New(slog.New(slog.NewTextHandler(io.Discard, nil)), ren, nil, base...)
+}
+
+// fakeSentFiler is the SentFiler seam stand-in: it records the account and the
+// raw message the handler filed.
+type fakeSentFiler struct {
+	calls int
+	user  string
+	pass  string
+	raw   []byte
+	err   error
+}
+
+func (f *fakeSentFiler) FileSent(_ context.Context, username, password string, raw []byte) error {
+	f.calls++
+	f.user, f.pass = username, password
+	f.raw = raw
+	return f.err
 }
 
 // postSend encodes the compose form and posts it to /compose/send.
@@ -274,6 +294,103 @@ func TestComposeSendLimitErrors(t *testing.T) {
 				t.Errorf("body missing %q:\n%s", tt.want, rec.Body.String())
 			}
 		})
+	}
+}
+
+// TestComposeSendFilesSentCopy proves that after a 250 the handler hands the
+// transmitted bytes to the sent-copy filer, so the message is APPENDed to the
+// account's \Sent folder (and the draft cleared) on the success path only.
+func TestComposeSendFilesSentCopy(t *testing.T) {
+	sender := &fakeSender{}
+	sent := &fakeSentFiler{}
+	s := sendTestServer(t, sender, WithSentFiler(sent))
+
+	rec := postSend(t, s, map[string]string{
+		"csrf_token":  "csrf-1",
+		"to":          "Bob <bob@example.com>",
+		"bcc":         "Dan <dan@example.com>",
+		"subject":     "Sent copy",
+		"body":        "Filed body",
+		"body_format": "text",
+	}, true)
+
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Message sent") {
+		t.Fatalf("status = %d body %q, want a sent confirmation", rec.Code, rec.Body.String())
+	}
+	if sent.calls != 1 {
+		t.Fatalf("FileSent calls = %d, want 1", sent.calls)
+	}
+	if sent.user != "alice@example.org" || sent.pass != "s3cret" {
+		t.Errorf("FileSent got (%q, %q), want the session identity", sent.user, sent.pass)
+	}
+	if !bytes.Equal(sent.raw, sender.msg.Data) {
+		t.Errorf("FileSent raw differs from the transmitted message")
+	}
+	e := mustReadMessage(t, sent.raw)
+	if got := e.Header.Get("Bcc"); got != "" {
+		t.Errorf("filed copy carries a Bcc header %q, want none", got)
+	}
+	if !bytes.Contains(sent.raw, []byte("Filed body")) {
+		t.Error("filed copy does not contain the body")
+	}
+}
+
+// TestComposeSendFailureKeepsDraft proves a failed SMTP transaction never
+// reaches the sent-copy filer: nothing is filed and the saved draft survives
+// for a retry, with the typed content still rendered.
+func TestComposeSendFailureKeepsDraft(t *testing.T) {
+	sender := &fakeSender{err: errors.New("network unreachable")}
+	sent := &fakeSentFiler{}
+	s := sendTestServer(t, sender, WithSentFiler(sent))
+
+	rec := postSend(t, s, map[string]string{
+		"csrf_token":  "csrf-1",
+		"to":          "bob@example.com",
+		"subject":     "Kept subject",
+		"body":        "Kept body",
+		"body_format": "text",
+	}, false)
+
+	if sent.calls != 0 {
+		t.Errorf("FileSent called %d times after a failed send, want 0 (draft kept)", sent.calls)
+	}
+	got := rec.Body.String()
+	if !strings.Contains(got, "Sending failed. Your message was kept") {
+		t.Errorf("failure does not explain the retry path:\n%s", got)
+	}
+	if !strings.Contains(got, "Kept subject") || !strings.Contains(got, "Kept body") {
+		t.Errorf("failure lost the compose content:\n%s", got)
+	}
+}
+
+// TestComposeSendSentCopyFailureIsRecoverable proves a failed \Sent filing is
+// reported without discarding the message or the compose content, and the
+// message is not re-sent.
+func TestComposeSendSentCopyFailureIsRecoverable(t *testing.T) {
+	sender := &fakeSender{}
+	sent := &fakeSentFiler{err: errors.New("no \\Sent folder discovered")}
+	s := sendTestServer(t, sender, WithSentFiler(sent))
+
+	rec := postSend(t, s, map[string]string{
+		"csrf_token":  "csrf-1",
+		"to":          "bob@example.com",
+		"subject":     "Kept subject",
+		"body":        "Kept body",
+		"body_format": "text",
+	}, false)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	if sender.calls != 1 {
+		t.Errorf("Send calls = %d, want 1 (a filing failure must not resend)", sender.calls)
+	}
+	got := rec.Body.String()
+	if !strings.Contains(got, "could not be filed in Sent") {
+		t.Errorf("filing failure is not reported:\n%s", got)
+	}
+	if !strings.Contains(got, "Kept subject") || !strings.Contains(got, "Kept body") {
+		t.Errorf("filing failure lost the compose content:\n%s", got)
 	}
 }
 
