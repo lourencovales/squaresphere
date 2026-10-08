@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"git.assilvestrar.club/lourenco/webmail/internal/cache"
 	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
 	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
@@ -46,6 +47,11 @@ type Server struct {
 	// remote-image policy and frame origin, so a repeated open does not
 	// re-sanitize. It is never nil: New supplies a bounded default.
 	renders *sanitize.RenderCache
+
+	// renderStore is the persisted, second-level render cache: a cold renders
+	// (after a restart) is filled from it before re-sanitizing. Nil disables
+	// the second level, leaving only the in-memory cache.
+	renderStore RenderStore
 
 	// realtime owns the per-user IDLE watchers the long-poll endpoint drives.
 	realtime *WatcherManager
@@ -94,6 +100,23 @@ func WithRenderCache(cache *sanitize.RenderCache) Option {
 			s.renders = cache
 		}
 	}
+}
+
+// RenderStore is the persisted render-cache seam: the Postgres message_render
+// table that survives a restart. It is the second level behind the in-memory
+// sanitize.RenderCache, so a cold first level is filled from it instead of
+// re-sanitizing. A nil store disables the second level.
+type RenderStore interface {
+	// Get returns the persisted render for key, reporting ok=false on a miss.
+	Get(ctx context.Context, key cache.RenderKey) (cache.RenderEntry, bool, error)
+	// Put stores e under key, replacing any render already cached for it.
+	Put(ctx context.Context, key cache.RenderKey, e cache.RenderEntry) error
+}
+
+// WithRenderStore supplies the persisted render cache consulted behind the
+// in-memory one. A server built without it uses only the in-memory cache.
+func WithRenderStore(store RenderStore) Option {
+	return func(s *Server) { s.renderStore = store }
 }
 
 // New builds the server and registers its routes. static is the vendored asset
