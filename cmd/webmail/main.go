@@ -75,6 +75,17 @@ func main() {
 	}
 	defer registry.Close()
 
+	// The realtime UI's per-user IDLE watchers, driven by the /mail/updates
+	// long poll; one watcher watches each user's selected mailbox.
+	realtimeWatchers := server.NewWatcherManager(
+		server.NewIMAPWatcherFactory(
+			imap.Config{Host: cfg.IMAP.Host, Port: cfg.IMAP.Port},
+			imap.WatcherOptions{},
+		),
+		server.WatcherManagerOptions{Logger: slog.Default()},
+	)
+	defer realtimeWatchers.Close()
+
 	srv := server.New(slog.Default(), renderer, webmail.Static(),
 		server.WithFolders(server.NewPoolFolderSource(registry)),
 		server.WithDraftSaver(server.NewPoolDraftSaver(registry)),
@@ -99,7 +110,9 @@ func main() {
 			Pools:      registry,
 			CookieName: cfg.Session.CookieName,
 			TTL:        cfg.Session.TTL.Std(),
-		}))
+		}),
+		server.WithRealtime(realtimeWatchers),
+	)
 	httpSrv := &http.Server{
 		Addr:              cfg.Server.ListenAddr,
 		Handler:           srv.Handler(),

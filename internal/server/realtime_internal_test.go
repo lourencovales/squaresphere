@@ -1,0 +1,198 @@
+package server
+
+import (
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/webmail/internal/updates"
+	"git.assilvestrar.club/lourenco/webmail/internal/web"
+)
+
+// realtimeTestServer builds the real templates over the fake seams and the
+// watcher manager, as an authenticated long poll sees them.
+func realtimeTestServer(t *testing.T, store MessageStore, src FolderSource, mgr *WatcherManager) *Server {
+	t.Helper()
+	ren, err := web.New(webmail.Templates())
+	if err != nil {
+		t.Fatalf("web.New: %v", err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	opts := []Option{WithMessages(store)}
+	if src != nil {
+		opts = append(opts, WithFolders(src))
+	}
+	if mgr != nil {
+		opts = append(opts, WithRealtime(mgr))
+	}
+	return New(logger, ren, nil, opts...)
+}
+
+// liveBusFactory is a fakeWatcherFactory whose started channel the test reads
+// to learn the user's bus, so it can publish an event.
+func liveBusFactory() *fakeWatcherFactory {
+	return &fakeWatcherFactory{started: make(chan *updates.Bus, 1)}
+}
+
+// awaitEvent runs handleMailUpdates in the background, waits for the watcher to
+// subscribe, publishes one event, and returns once the handler has answered.
+func awaitEvent(t *testing.T, s *Server, req *http.Request, factory *fakeWatcherFactory, evs ...updates.Event) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		s.handleMailUpdates(rec, req)
+		close(done)
+	}()
+
+	var bus *updates.Bus
+	select {
+	case bus = <-factory.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler never subscribed to the update bus")
+	}
+	for _, ev := range evs {
+		bus.Publish(ev)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("handler did not answer the event")
+	}
+	return rec
+}
+
+// TestRealtimeRendersOOBRefreshForMatchingEvent proves one bus event for the
+// selected mailbox re-syncs the folder and renders OOB swaps that refresh both
+// the message list and the folder badges, with the poller re-armed.
+func TestRealtimeRendersOOBRefreshForMatchingEvent(t *testing.T) {
+	store := &fakeMessageStore{rows: []MailMessage{{UID: 1, Subject: "live update"}}}
+	src := &fakeFolderSource{folders: []*FolderNode{{Name: "INBOX", Unread: 2}}}
+	factory := liveBusFactory()
+	mgr := NewWatcherManager(factory.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
+	t.Cleanup(mgr.Close)
+	s := realtimeTestServer(t, store, src, mgr)
+
+	req := messageRequest(t, "/mail/updates?folder=INBOX&page=1")
+	req.Header.Set("HX-Request", "true")
+	rec := awaitEvent(t, s, req, factory, updates.Event{Mailbox: "INBOX", Kind: updates.KindNew, NumMessages: 3})
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`id="realtime"`,
+		`hx-trigger="load"`,
+		`hx-get="/mail/updates?folder=INBOX&amp;page=1"`,
+		`hx-swap-oob="true"`,
+		`id="message-list"`,
+		`id="folder-list"`,
+		`live update`,
+		`class="unread-badge">2<`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("realtime swap missing %q:\n%s", want, body)
+		}
+	}
+	if store.syncCalls != 1 {
+		t.Errorf("sync calls = %d, want 1 (the event must re-sync the folder)", store.syncCalls)
+	}
+}
+
+// TestRealtimeIgnoresOtherMailboxEvents proves an event for a mailbox the page
+// is not showing does not answer the poll: the handler waits for its own
+// mailbox, so the response still targets INBOX after a Sent event.
+func TestRealtimeIgnoresOtherMailboxEvents(t *testing.T) {
+	store := &fakeMessageStore{rows: []MailMessage{{UID: 1, Subject: "inbox row"}}}
+	src := &fakeFolderSource{folders: []*FolderNode{{Name: "INBOX"}, {Name: "Sent"}}}
+	factory := liveBusFactory()
+	mgr := NewWatcherManager(factory.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
+	t.Cleanup(mgr.Close)
+	s := realtimeTestServer(t, store, src, mgr)
+
+	req := messageRequest(t, "/mail/updates?folder=INBOX&page=1")
+	req.Header.Set("HX-Request", "true")
+	rec := awaitEvent(t, s, req, factory,
+		updates.Event{Mailbox: "Sent", Kind: updates.KindNew},
+		updates.Event{Mailbox: "INBOX", Kind: updates.KindNew},
+	)
+
+	body := rec.Body.String()
+	if !strings.Contains(body, `hx-get="/mail/updates?folder=INBOX&amp;page=1"`) {
+		t.Errorf("response did not stay scoped to INBOX:\n%s", body)
+	}
+	if !strings.Contains(body, "inbox row") {
+		t.Errorf("response did not render the INBOX list:\n%s", body)
+	}
+}
+
+// TestRealtimeComposeInProgressIsNotClobbered proves a request made while a
+// compose form owns the message pane gets no OOB swaps: only the poller is
+// re-armed, so the in-progress draft is left untouched.
+func TestRealtimeComposeInProgressIsNotClobbered(t *testing.T) {
+	store := &fakeMessageStore{rows: []MailMessage{{UID: 1, Subject: "live update"}}}
+	src := &fakeFolderSource{folders: []*FolderNode{{Name: "INBOX", Unread: 2}}}
+	factory := liveBusFactory()
+	mgr := NewWatcherManager(factory.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
+	t.Cleanup(mgr.Close)
+	s := realtimeTestServer(t, store, src, mgr)
+
+	req := messageRequest(t, "/mail/updates?folder=INBOX&page=1")
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set(composingHeader, "1")
+	rec := awaitEvent(t, s, req, factory, updates.Event{Mailbox: "INBOX", Kind: updates.KindNew})
+
+	body := rec.Body.String()
+	if !strings.Contains(body, `id="realtime"`) || !strings.Contains(body, `hx-trigger="load"`) {
+		t.Errorf("compose poll did not re-arm the poller:\n%s", body)
+	}
+	if strings.Contains(body, "hx-swap-oob") {
+		t.Errorf("compose poll emitted OOB swaps that could clobber the draft:\n%s", body)
+	}
+	if strings.Contains(body, "live update") || strings.Contains(body, "unread-badge") {
+		t.Errorf("compose poll included refreshed pane content:\n%s", body)
+	}
+	if store.syncCalls != 0 {
+		t.Errorf("sync calls = %d while composing, want 0", store.syncCalls)
+	}
+}
+
+// TestRealtimeWithoutManagerReturnsNoContent proves a server with no realtime
+// lifecycle wired degrades cleanly instead of looping.
+func TestRealtimeWithoutManagerReturnsNoContent(t *testing.T) {
+	s := realtimeTestServer(t, &fakeMessageStore{}, nil, nil)
+	req := messageRequest(t, "/mail/updates?folder=INBOX&page=1")
+	req.Header.Set("HX-Request", "true")
+	rec := httptest.NewRecorder()
+	s.handleMailUpdates(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", rec.Code)
+	}
+}
+
+// TestMailPageRendersRealtimePoller proves the mail page carries the poller,
+// scoped to the selected folder and page, so a browser subscribes on load.
+func TestMailPageRendersRealtimePoller(t *testing.T) {
+	store := &fakeMessageStore{rows: []MailMessage{{UID: 1, Subject: "hello"}}}
+	src := &fakeFolderSource{folders: []*FolderNode{{Name: "INBOX"}}}
+	s := realtimeTestServer(t, store, src, nil)
+
+	body := renderMessages(t, s, "/mail/messages?folder=INBOX") // warm path: no poller here
+	if strings.Contains(body, `id="realtime"`) {
+		t.Errorf("message-list fragment must not carry the poller:\n%s", body)
+	}
+
+	mail := renderMail(t, s, "/mail?folder=INBOX", true)
+	if !strings.Contains(mail, `id="realtime"`) {
+		t.Errorf("mail page missing the realtime poller:\n%s", mail)
+	}
+	if !strings.Contains(mail, `hx-get="/mail/updates?folder=INBOX&amp;page=1"`) {
+		t.Errorf("mail page poller not scoped to the folder/page:\n%s", mail)
+	}
+}

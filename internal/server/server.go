@@ -40,6 +40,9 @@ type Server struct {
 	// when the user has no per-user preference.
 	parts        PartSource
 	remotePolicy sanitize.RemotePolicy
+
+	// realtime owns the per-user IDLE watchers the long-poll endpoint drives.
+	realtime *WatcherManager
 }
 
 // Option configures optional Server dependencies.
@@ -50,6 +53,13 @@ type Option func(*Server)
 // authenticate against.
 func WithAuth(cfg AuthConfig) Option {
 	return func(s *Server) { s.auth = cfg }
+}
+
+// WithRealtime supplies the per-user IDLE watcher lifecycle the long-poll
+// endpoint subscribes through. A server built without it serves no realtime
+// updates; the poll endpoint then answers 204.
+func WithRealtime(m *WatcherManager) Option {
+	return func(s *Server) { s.realtime = m }
 }
 
 // New builds the server and registers its routes. static is the vendored asset

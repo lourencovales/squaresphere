@@ -1,5 +1,10 @@
 {{define "message-list"}}
 <div class="message-list" id="message-list" hx-indicator="#message-list-loading">
+{{template "message-list-body" .}}
+</div>
+{{end}}
+
+{{define "message-list-body"}}
 <p class="message-loading htmx-indicator" id="message-list-loading" role="status">Loading messages…</p>
 {{if .Error}}<p class="message-error" role="alert">{{.Error}}</p>
 {{else if .Empty}}<p class="message-empty">No messages in this folder.</p>
@@ -18,7 +23,7 @@
 {{end}}</tbody>
 </table>
 {{template "message-pager" .}}
-{{end}}</div>
+{{end}}
 {{end}}
 
 {{define "message-pager"}}
