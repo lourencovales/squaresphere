@@ -4,7 +4,7 @@
 
 **Blocked by:** 18 Message open fetch and streaming parse
 
-**Status:** done
+**Status:** in-review
 
 - [x] message view renders decoded headers and the plain body (or plaintext fallback), with prev/next navigation
 - [x] truncation and parse errors surfaced, not swallowed

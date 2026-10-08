@@ -20,6 +20,7 @@ var wordDecoder = &mime.WordDecoder{CharsetReader: chainCharsetReader}
 // UTF-8, then windows-1252 for whatever remains. It is total — unknown charsets
 // and undecodable bytes degrade to windows-1252 instead of an error.
 func decodeCharset(b []byte, declared string) string {
+	// A declared charset that decodes successfully wins over the UTF-8-validity fallback (declared-first chain, per spec): mojibake of an already-valid UTF-8 body is by design.
 	if decl := strings.TrimSpace(declared); decl != "" && !byteCompatibleCharset(decl) {
 		if s, ok := charsetToUTF8(b, decl); ok {
 			return s

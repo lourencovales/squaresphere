@@ -133,6 +133,45 @@ func TestMessageViewHTMLFallbackSanitized(t *testing.T) {
 	}
 }
 
+// TestMessageViewMalformedHTMLStaysClean re-scopes review-19's FIX 1: the
+// original html2text error fallback is gone (ticket 25 replaced it with
+// sanitize.RenderBody), so this covers the same concern on the current path. A
+// malformed HTML-only message must still render through the sanitizer with no
+// raw or unsafe tag surviving — the fragment is clean, not escaped markup.
+func TestMessageViewMalformedHTMLStaysClean(t *testing.T) {
+	src := &fakeMessageSource{opened: &OpenedMessage{UID: 1, Message: &mailparse.Message{
+		Header: mailparse.Header{Subject: "Malformed HTML"},
+		// Unclosed tags, a stray end tag and a javascript: URL: the shapes that
+		// made the old html2text parser error out before ticket 25.
+		HTML: `<p>Broken <b>bold</b></span>` +
+			`<script>alert(1)</script>` +
+			`<img src=x onerror="alert(2)">` +
+			`<a href="javascript:alert(3)">link`,
+	}}}
+	s := messageViewServer(t, &fakeMessageStore{}, src)
+
+	body := renderMessageView(t, s, "/mail/message?folder=INBOX&uid=1")
+
+	// The app layout carries its own scripts, so scope the raw-tag check to the
+	// rendered message body itself.
+	start := strings.Index(body, `class="message-body`)
+	if start < 0 {
+		t.Fatalf("message body missing:\n%s", body)
+	}
+	frag := body[start:]
+
+	for _, raw := range []string{"<script", "alert(1)", "alert(2)", "alert(3)", "onerror", "javascript:"} {
+		if strings.Contains(frag, raw) {
+			t.Errorf("malformed HTML leaked %q:\n%s", raw, frag)
+		}
+	}
+	for _, want := range []string{"Broken", "bold", "link"} {
+		if !strings.Contains(frag, want) {
+			t.Errorf("malformed HTML dropped %q:\n%s", want, frag)
+		}
+	}
+}
+
 // TestMessageViewPrefersPlainOverHTML pins ADR-0008: when both bodies exist the
 // decoded plain part is shown.
 func TestMessageViewPrefersPlainOverHTML(t *testing.T) {

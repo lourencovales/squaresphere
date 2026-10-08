@@ -1,7 +1,10 @@
 package imap_test
 
 import (
+	"context"
+	"log/slog"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -156,6 +159,131 @@ func TestWatcherStopBeforeStart(t *testing.T) {
 	}
 	if dials, _, _ := srv.stats(); dials != 0 {
 		t.Errorf("dials = %d, want 0: Stop before Start must not dial", dials)
+	}
+}
+
+// TestWatcherStartAfterStopExits proves a Start after Stop cannot spin an
+// endless retry: the pool is already closed, so run observes ErrPoolClosed and
+// returns without dialling or leaving a goroutine behind.
+func TestWatcherStartAfterStopExits(t *testing.T) {
+	srv := newFakeServer(t)
+	bus := updates.NewBus()
+	defer bus.Close()
+
+	w, err := imap.NewWatcher(srv.config(), "alice", "s3cret", "INBOX", bus, imap.WatcherOptions{
+		BackoffMin: 10 * time.Millisecond,
+		BackoffMax: time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewWatcher: %v", err)
+	}
+	if err := w.Stop(); err != nil {
+		t.Fatalf("Stop before Start: %v", err)
+	}
+
+	baseline := runtime.NumGoroutine()
+	w.Start(t.Context())
+
+	deadline := time.Now().Add(3 * time.Second)
+	for runtime.NumGoroutine() > baseline && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := runtime.NumGoroutine(); got > baseline {
+		t.Errorf("goroutines = %d after Start-after-Stop, want <= %d: the watcher retry loop survived", got, baseline)
+	}
+	if dials, _, _ := srv.stats(); dials != 0 {
+		t.Errorf("dials = %d after Start-after-Stop, want 0: a closed pool must not be dialled", dials)
+	}
+}
+
+// recordingHandler captures the backoff values the watcher logs on each
+// reconnect, so a test can assert how the backoff evolved.
+type recordingHandler struct {
+	mu       sync.Mutex
+	backoffs []time.Duration
+}
+
+func (h *recordingHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *recordingHandler) Handle(_ context.Context, r slog.Record) error {
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "backoff" {
+			h.mu.Lock()
+			h.backoffs = append(h.backoffs, a.Value.Duration())
+			h.mu.Unlock()
+		}
+		return true
+	})
+	return nil
+}
+
+func (h *recordingHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *recordingHandler) WithGroup(string) slog.Handler      { return h }
+
+// last returns the most recently logged backoff.
+func (h *recordingHandler) last() (time.Duration, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.backoffs) == 0 {
+		return 0, false
+	}
+	return h.backoffs[len(h.backoffs)-1], true
+}
+
+// TestWatcherResetsBackoffAfterHealthySession proves the backoff returns to the
+// minimum once an IDLE run has survived its re-issue interval, so a drop after
+// a long healthy session retries at the minimum rather than inheriting the max
+// backoff grown by earlier rapid drops.
+func TestWatcherResetsBackoffAfterHealthySession(t *testing.T) {
+	srv := newFakeServer(t)
+	bus := updates.NewBus()
+	defer bus.Close()
+
+	const minBackoff = 10 * time.Millisecond
+	rec := &recordingHandler{}
+	w, err := imap.NewWatcher(srv.config(), "alice", "s3cret", "INBOX", bus, imap.WatcherOptions{
+		IdleReissue: 20 * time.Millisecond,
+		BackoffMin:  minBackoff,
+		BackoffMax:  time.Second,
+		Logger:      slog.New(rec),
+	})
+	if err != nil {
+		t.Fatalf("NewWatcher: %v", err)
+	}
+	w.Start(t.Context())
+	t.Cleanup(func() {
+		if err := w.Stop(); err != nil {
+			t.Logf("watcher stop: %v", err)
+		}
+	})
+	waitFor(t, 2*time.Second, func() bool { return srv.idleConnections() >= 1 }, "watcher did not issue IDLE")
+
+	// Grow the backoff with rapid drops: each reconnect doubles it.
+	for range 5 {
+		before, _, _ := srv.stats()
+		srv.dropAll()
+		waitFor(t, 3*time.Second, func() bool {
+			dials, _, _ := srv.stats()
+			return dials > before && srv.idleConnections() >= 1
+		}, "watcher did not reconnect")
+	}
+
+	// Let this reconnect survive a re-issue before dropping it again.
+	time.Sleep(3 * 20 * time.Millisecond)
+
+	before, _, _ := srv.stats()
+	srv.dropAll()
+	waitFor(t, 3*time.Second, func() bool {
+		dials, _, _ := srv.stats()
+		return dials > before && srv.idleConnections() >= 1
+	}, "watcher did not reconnect after the healthy session")
+
+	got, ok := rec.last()
+	if !ok {
+		t.Fatal("no reconnect backoff was logged")
+	}
+	if got != minBackoff {
+		t.Errorf("backoff after a healthy session = %v, want %v (reset after surviving the IDLE interval)", got, minBackoff)
 	}
 }
 

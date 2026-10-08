@@ -152,16 +152,25 @@ func (w *Watcher) Stop() error {
 	return w.pool.Close()
 }
 
-// run reconnects with exponential backoff until the watcher is stopped.
+// run reconnects with exponential backoff until the watcher is stopped or its
+// pool is closed. A closed pool cannot recover, so it exits rather than
+// retrying forever; a watch that survived an IDLE re-issue resets the backoff,
+// so a drop after a long healthy session retries at the minimum.
 func (w *Watcher) run(ctx context.Context) {
 	backoff := w.backoffMin
 	for {
-		err := w.watch(ctx)
+		reissued, err := w.watch(ctx)
 		if ctx.Err() != nil {
 			return
 		}
 		if err == nil {
 			return
+		}
+		if errors.Is(err, ErrPoolClosed) {
+			return
+		}
+		if reissued {
+			backoff = w.backoffMin
 		}
 		w.logger.Warn("imap: idle watcher reconnecting",
 			"mailbox", w.mailbox, "error", err, "backoff", backoff)
@@ -173,27 +182,32 @@ func (w *Watcher) run(ctx context.Context) {
 }
 
 // watch holds the connection and loops IDLE until it drops or the watcher is
-// stopped. It returns nil only when stopped; otherwise the connection error, so
-// run applies the backoff.
-func (w *Watcher) watch(ctx context.Context) error {
+// stopped. It reports whether any IDLE run survived its re-issue interval, and
+// otherwise the connection error, so run can reset its backoff and retry.
+func (w *Watcher) watch(ctx context.Context) (bool, error) {
 	conn, err := w.pool.Acquire(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil
+			return false, nil
 		}
-		return err
+		return false, err
 	}
 	defer conn.Release()
 
 	if err := w.ensureSelected(ctx, conn); err != nil {
-		return err
+		return false, err
 	}
+	reissued := false
 	for {
-		if err := w.idle(ctx, conn); err != nil {
-			return err
+		ok, err := w.idle(ctx, conn)
+		if err != nil {
+			return reissued, err
+		}
+		if ok {
+			reissued = true
 		}
 		if ctx.Err() != nil {
-			return nil
+			return reissued, nil
 		}
 	}
 }
@@ -215,13 +229,13 @@ func (w *Watcher) ensureSelected(ctx context.Context, conn *Conn) error {
 	return nil
 }
 
-// idle issues IDLE on conn and returns when the re-issue timer fires (so the
-// caller loops and re-issues), the watcher is stopped (nil), or the connection
-// drops (the error).
-func (w *Watcher) idle(ctx context.Context, conn *Conn) error {
+// idle issues IDLE on conn and returns when the re-issue timer fires (reissued
+// true, so the caller loops and re-issues), the watcher is stopped (false, nil),
+// or the connection drops (false, the error).
+func (w *Watcher) idle(ctx context.Context, conn *Conn) (bool, error) {
 	cmd, err := conn.Client().idle()
 	if err != nil {
-		return fmt.Errorf("imap: watcher idle %q: %w", w.mailbox, err)
+		return false, fmt.Errorf("imap: watcher idle %q: %w", w.mailbox, err)
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
@@ -233,21 +247,21 @@ func (w *Watcher) idle(ctx context.Context, conn *Conn) error {
 	case <-ctx.Done():
 		_ = cmd.Close()
 		_ = <-done
-		return nil
+		return false, nil
 	case <-timer.C:
 		if err := cmd.Close(); err != nil {
 			_ = <-done
-			return fmt.Errorf("imap: watcher end idle %q: %w", w.mailbox, err)
+			return false, fmt.Errorf("imap: watcher end idle %q: %w", w.mailbox, err)
 		}
 		if err := <-done; err != nil {
-			return fmt.Errorf("imap: watcher idle %q: %w", w.mailbox, err)
+			return false, fmt.Errorf("imap: watcher idle %q: %w", w.mailbox, err)
 		}
-		return nil
+		return true, nil
 	case err := <-done:
 		if ctx.Err() != nil || err == nil {
-			return nil
+			return false, nil
 		}
-		return fmt.Errorf("imap: watcher idle %q: %w", w.mailbox, err)
+		return false, fmt.Errorf("imap: watcher idle %q: %w", w.mailbox, err)
 	}
 }
 

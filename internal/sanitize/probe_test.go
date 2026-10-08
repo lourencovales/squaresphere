@@ -175,6 +175,11 @@ func TestHostileProbes(t *testing.T) {
 			wanted:    []string{"tail"},
 		},
 		{
+			name:      "meta refresh redirect",
+			in:        `<meta http-equiv="refresh" content="0;url=https://evil.example/">`,
+			forbidden: []string{"meta", "http-equiv", "refresh", "evil.example"},
+		},
+		{
 			name:      "style block with url",
 			in:        `<style>body{background:url(http://evil.example/bg.png)}</style><p>body text</p>`,
 			forbidden: []string{"<style", "url(", "evil.example", "background"},
@@ -195,6 +200,23 @@ func TestHostileProbes(t *testing.T) {
 			assertContains(t, out, tt.wanted...)
 		})
 	}
+}
+
+// TestSVGDescendantSurvivalDocumentedGap pins the known descendant-survival
+// gap: bluemonday strips the disallowed <svg> container but keeps its allowed
+// <img> child, so the remote image element survives sanitization. This is
+// accepted for now because ticket 26's sandboxed render is the authoritative
+// boundary — its iframe CSP (default-src 'none'; img-src 'self' data:) blocks
+// the load, and the message view also rewrites remote images through
+// sanitize.RenderBody. The assertion records current output so any policy
+// change shows up as a visible test diff; it does not mean the markup is safe.
+func TestSVGDescendantSurvivalDocumentedGap(t *testing.T) {
+	const in = `<svg><img src="https://evil.example/t.png"></svg>`
+
+	out := sanitize(t, in)
+
+	assertNotContains(t, out, "<svg")
+	assertContains(t, out, `<img src="https://evil.example/t.png">`)
 }
 
 // TestBenignProbeSurvives is the control: the benign content in every probe
