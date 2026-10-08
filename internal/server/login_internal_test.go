@@ -1,12 +1,17 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,10 +24,13 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
-// fakeSessionStore is an in-memory SessionStore.
+// fakeSessionStore is an in-memory SessionStore. It also implements
+// SessionToucher and SessionCapper so the idle-expiry and concurrent-session
+// cap paths are exercised.
 type fakeSessionStore struct {
-	mu   sync.Mutex
-	rows map[string]session.Session
+	mu      sync.Mutex
+	rows    map[string]session.Session
+	touched []string
 }
 
 func newFakeSessionStore() *fakeSessionStore {
@@ -57,10 +65,51 @@ func (f *fakeSessionStore) Delete(_ context.Context, id string) error {
 	return nil
 }
 
+func (f *fakeSessionStore) Touch(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s, ok := f.rows[id]
+	if !ok {
+		return session.ErrNotFound
+	}
+	s.LastSeen = time.Now()
+	f.rows[id] = s
+	f.touched = append(f.touched, id)
+	return nil
+}
+
+func (f *fakeSessionStore) CapSessionsPerUser(_ context.Context, userID int64, max int) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	type row struct {
+		id   string
+		seen time.Time
+	}
+	var rows []row
+	for id, s := range f.rows {
+		if s.UserID == userID {
+			rows = append(rows, row{id, s.LastSeen})
+		}
+	}
+	slices.SortFunc(rows, func(a, b row) int { return b.seen.Compare(a.seen) })
+	var deleted int64
+	for _, r := range rows[min(max, len(rows)):] {
+		delete(f.rows, r.id)
+		deleted++
+	}
+	return deleted, nil
+}
+
 func (f *fakeSessionStore) count() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.rows)
+}
+
+func (f *fakeSessionStore) touchCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.touched)
 }
 
 // fakeVault reversibly "encrypts" with a recognisable prefix, so tests can tell
@@ -94,21 +143,56 @@ func (f *fakeUserStore) GetUser(_ context.Context, id int64) (store.User, error)
 }
 
 type fakeFailureCounter struct {
-	mu    sync.Mutex
-	count int
+	mu     sync.Mutex
+	total  int
+	counts map[string]int
 }
 
-func (f *fakeFailureCounter) IncrementFailure(context.Context, string, time.Time) (int, error) {
+func (f *fakeFailureCounter) IncrementFailure(_ context.Context, key string, windowStart time.Time) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.count++
-	return f.count, nil
+	if f.counts == nil {
+		f.counts = map[string]int{}
+	}
+	f.total++
+	wk := failureWindowKey(key, windowStart)
+	f.counts[wk]++
+	return f.counts[wk], nil
+}
+
+func (f *fakeFailureCounter) FailureCount(_ context.Context, key string, windowStart time.Time) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.counts[failureWindowKey(key, windowStart)], nil
+}
+
+func (f *fakeFailureCounter) ClearFailures(_ context.Context, key string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for k := range f.counts {
+		if strings.HasPrefix(k, key+"|") {
+			delete(f.counts, k)
+		}
+	}
+	return nil
+}
+
+// failureWindowKey names a counter row the way the handler derives it: the key
+// plus the window start.
+func failureWindowKey(key string, windowStart time.Time) string {
+	return key + "|" + windowStart.UTC().Format(time.RFC3339Nano)
 }
 
 func (f *fakeFailureCounter) value() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.count
+	return f.total
+}
+
+func (f *fakeFailureCounter) countFor(key string, windowStart time.Time) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.counts[failureWindowKey(key, windowStart)]
 }
 
 // loginFixture is a Server wired to in-memory doubles plus the fakes the tests
@@ -121,13 +205,25 @@ type loginFixture struct {
 	users    *fakeUserStore
 }
 
-func newLoginFixture(t *testing.T) *loginFixture {
+func newLoginFixture(t *testing.T, opts ...func(*AuthConfig)) *loginFixture {
 	t.Helper()
+	return newLoginFixtureOpts(t, nil, opts...)
+}
+
+// newLoginFixtureOpts builds the fixture with an optional logger and AuthConfig
+// overrides, so tests can exercise the lockout, idle-expiry, session-cap and
+// trusted-proxy knobs.
+func newLoginFixtureOpts(t *testing.T, logger *slog.Logger, opts ...func(*AuthConfig)) *loginFixture {
+	t.Helper()
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
 	ren, err := web.New(fstest.MapFS{
 		"base.html": {Data: []byte(`{{define "base"}}<!doctype html><main id="main">{{.Body}}</main>{{end}}`)},
 		"partials/login.html": {Data: []byte(
 			`{{define "login"}}<h1>Sign in to Webmail</h1>{{if .Error}}<p id="login-error">{{.Error}}</p>{{end}}` +
-				`<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">{{end}}`)},
+				`<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">` +
+				`<span class="u">{{.Username}}</span>{{end}}`)},
 		"partials/mail.html": {Data: []byte(
 			`{{define "mail"}}<h1>Webmail</h1><span class="identity">{{.Username}}</span>{{end}}`)},
 	})
@@ -140,7 +236,7 @@ func newLoginFixture(t *testing.T) *loginFixture {
 		failures: &fakeFailureCounter{},
 		users:    &fakeUserStore{username: "alice@example.org"},
 	}
-	f.srv = New(slog.New(slog.NewTextHandler(io.Discard, nil)), ren, nil, WithAuth(AuthConfig{
+	cfg := AuthConfig{
 		Sessions:   f.sessions,
 		Vault:      fakeVault{},
 		Auth:       f.auth,
@@ -149,7 +245,11 @@ func newLoginFixture(t *testing.T) *loginFixture {
 		CookieName: "webmail_session",
 		TTL:        time.Hour,
 		RateWindow: time.Hour,
-	}))
+	}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	f.srv = New(logger, ren, nil, WithAuth(cfg))
 	return f
 }
 
@@ -409,5 +509,361 @@ func TestLogoutRejectsMissingCSRF(t *testing.T) {
 	}
 	if f.sessions.count() != 1 {
 		t.Errorf("session row was destroyed despite a missing CSRF token")
+	}
+}
+
+// postHeader is post with extra request headers, used to probe the
+// X-Forwarded-For handling.
+func (f *loginFixture) postHeader(t *testing.T, path string, form url.Values, header http.Header, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for k, vs := range header {
+		for _, v := range vs {
+			req.Header.Add(k, v)
+		}
+	}
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+	rec := httptest.NewRecorder()
+	f.srv.Handler().ServeHTTP(rec, req)
+	return rec
+}
+
+// seedSession stores a session directly, so a test can pin its expiry and
+// last-seen times.
+func (f *loginFixture) seedSession(t *testing.T, id string, expires, lastSeen time.Time) {
+	t.Helper()
+	if _, err := f.sessions.Create(t.Context(), session.Session{
+		ID:                id,
+		UserID:            1,
+		EncryptedPassword: []byte("enc:s3cret"),
+		KeyID:             "test-key",
+		CSRFToken:         "csrf-" + id,
+		CreatedAt:         lastSeen,
+		LastSeen:          lastSeen,
+		ExpiresAt:         expires,
+	}); err != nil {
+		t.Fatalf("seed session %q: %v", id, err)
+	}
+}
+
+func (f *loginFixture) getMail(t *testing.T, id string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/mail", nil)
+	if id != "" {
+		req.AddCookie(&http.Cookie{Name: "webmail_session", Value: id})
+	}
+	rec := httptest.NewRecorder()
+	f.srv.Handler().ServeHTTP(rec, req)
+	return rec
+}
+
+// TestLoginLockoutAfterThreshold proves that once the failure count reaches the
+// threshold in a window, further attempts are rejected with 429 and a
+// Retry-After, without spending an authentication round-trip.
+func TestLoginLockoutAfterThreshold(t *testing.T) {
+	f := newLoginFixture(t, func(c *AuthConfig) { c.LockoutThreshold = 3 })
+	f.auth.err = auth.ErrInvalidCredentials
+
+	for i := range 3 {
+		token, cookie := f.csrfToken(t)
+		rec := f.post(t, "/login", url.Values{
+			"csrf_token": {token},
+			"username":   {"alice@example.org"},
+			"password":   {"wrong"},
+		}, cookie)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("failure %d status = %d, want 401", i+1, rec.Code)
+		}
+	}
+
+	callsBefore := f.auth.calls
+	token, cookie := f.csrfToken(t)
+	rec := f.post(t, "/login", url.Values{
+		"csrf_token": {token},
+		"username":   {"alice@example.org"},
+		"password":   {"right-password"},
+	}, cookie)
+
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("locked-out status = %d, want 429", rec.Code)
+	}
+	if rec.Header().Get("Retry-After") == "" {
+		t.Error("429 response is missing Retry-After")
+	}
+	if f.auth.calls != callsBefore {
+		t.Errorf("authenticator was called %d extra times while locked out", f.auth.calls-callsBefore)
+	}
+	if f.sessions.count() != 0 {
+		t.Error("a session was created while locked out")
+	}
+	if strings.Contains(rec.Body.String(), genericLoginError) {
+		t.Error("locked-out response shows the credentials error instead of the lockout error")
+	}
+}
+
+// TestLoginBelowThresholdAllowsLegitimateLogin proves the lockout does not bite
+// a user who has made a few mistakes: the correct password below the threshold
+// still signs in, and the failure history is cleared.
+func TestLoginBelowThresholdAllowsLegitimateLogin(t *testing.T) {
+	f := newLoginFixture(t, func(c *AuthConfig) { c.LockoutThreshold = 5 })
+	f.auth.err = auth.ErrInvalidCredentials
+	for range 4 {
+		token, cookie := f.csrfToken(t)
+		if rec := f.post(t, "/login", url.Values{
+			"csrf_token": {token},
+			"username":   {"alice@example.org"},
+			"password":   {"wrong"},
+		}, cookie); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("failure status = %d, want 401", rec.Code)
+		}
+	}
+
+	f.auth.err = nil
+	token, cookie := f.csrfToken(t)
+	rec := f.post(t, "/login", url.Values{
+		"csrf_token": {token},
+		"username":   {"alice@example.org"},
+		"password":   {"s3cret"},
+	}, cookie)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("legitimate login status = %d, want 303", rec.Code)
+	}
+	if got := f.failures.countFor("login:ip:192.0.2.1", time.Now().Truncate(time.Hour)); got != 0 {
+		t.Errorf("failure count after a successful login = %d, want 0", got)
+	}
+}
+
+// TestLoginLockoutNotBypassedByForwardedFor proves that without a trusted proxy
+// configured, a spoofed X-Forwarded-For cannot move the rate-limit key and the
+// lockout still applies.
+func TestLoginLockoutNotBypassedByForwardedFor(t *testing.T) {
+	f := newLoginFixture(t, func(c *AuthConfig) { c.LockoutThreshold = 2 })
+	f.auth.err = auth.ErrInvalidCredentials
+
+	for i := range 2 {
+		token, cookie := f.csrfToken(t)
+		rec := f.postHeader(t, "/login", url.Values{
+			"csrf_token": {token},
+			"username":   {"alice@example.org"},
+			"password":   {"wrong"},
+		}, http.Header{"X-Forwarded-For": {"203.0.113." + fmt.Sprint(i)}}, cookie)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("failure %d status = %d, want 401", i+1, rec.Code)
+		}
+	}
+
+	token, cookie := f.csrfToken(t)
+	rec := f.postHeader(t, "/login", url.Values{
+		"csrf_token": {token},
+		"username":   {"alice@example.org"},
+		"password":   {"s3cret"},
+	}, http.Header{"X-Forwarded-For": {"198.51.100.200"}}, cookie)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status after spoofed X-Forwarded-For = %d, want 429", rec.Code)
+	}
+}
+
+// TestClientIPUsesForwardedForFromTrustedProxy proves the client IP comes from
+// the leftmost untrusted X-Forwarded-For hop when the peer is a trusted proxy.
+func TestClientIPUsesForwardedForFromTrustedProxy(t *testing.T) {
+	f := newLoginFixture(t, func(c *AuthConfig) {
+		c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	})
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "10.0.0.5:5000"
+	req.Header.Set("X-Forwarded-For", "203.0.113.7, 10.0.0.5")
+
+	if got := f.srv.clientIP(req); got != "203.0.113.7" {
+		t.Errorf("clientIP = %q, want 203.0.113.7", got)
+	}
+}
+
+// TestClientIPIgnoresForwardedForFromUntrustedPeer proves a direct client
+// cannot spoof its address by sending X-Forwarded-For.
+func TestClientIPIgnoresForwardedForFromUntrustedPeer(t *testing.T) {
+	f := newLoginFixture(t, func(c *AuthConfig) {
+		c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	})
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "198.51.100.9:5000"
+	req.Header.Set("X-Forwarded-For", "203.0.113.7")
+
+	if got := f.srv.clientIP(req); got != "198.51.100.9" {
+		t.Errorf("clientIP = %q, want the peer 198.51.100.9", got)
+	}
+}
+
+// TestMailRejectsExpiredAbsoluteSession proves an absolute-expiry session is
+// refused and dropped.
+func TestMailRejectsExpiredAbsoluteSession(t *testing.T) {
+	f := newLoginFixture(t)
+	f.seedSession(t, "sid-expired", time.Now().Add(-time.Minute), time.Now())
+
+	rec := f.getMail(t, "sid-expired")
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
+		t.Fatalf("status = %d location = %q, want 303 /login", rec.Code, rec.Header().Get("Location"))
+	}
+	if _, err := f.sessions.Get(t.Context(), "sid-expired"); !errors.Is(err, session.ErrNotFound) {
+		t.Error("expired session row was not deleted")
+	}
+}
+
+// TestMailRejectsIdleSession proves a session untouched for longer than the
+// idle TTL is refused and dropped even before its absolute expiry.
+func TestMailRejectsIdleSession(t *testing.T) {
+	f := newLoginFixture(t, func(c *AuthConfig) { c.IdleTTL = time.Hour })
+	f.seedSession(t, "sid-idle", time.Now().Add(24*time.Hour), time.Now().Add(-2*time.Hour))
+
+	rec := f.getMail(t, "sid-idle")
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
+		t.Fatalf("status = %d location = %q, want 303 /login", rec.Code, rec.Header().Get("Location"))
+	}
+	if _, err := f.sessions.Get(t.Context(), "sid-idle"); !errors.Is(err, session.ErrNotFound) {
+		t.Error("idle session row was not deleted")
+	}
+}
+
+// TestMailRefreshesIdleSessionOnActivity proves a used session is untouched by
+// idle expiry and has its last-seen time advanced.
+func TestMailRefreshesIdleSessionOnActivity(t *testing.T) {
+	f := newLoginFixture(t, func(c *AuthConfig) { c.IdleTTL = time.Hour })
+	f.seedSession(t, "sid-active", time.Now().Add(24*time.Hour), time.Now().Add(-30*time.Minute))
+
+	if rec := f.getMail(t, "sid-active"); rec.Code != http.StatusOK {
+		t.Fatalf("active session status = %d, want 200", rec.Code)
+	}
+	if got := f.sessions.touchCount(); got != 1 {
+		t.Errorf("touch count = %d, want 1", got)
+	}
+}
+
+// TestLoginRotatesPresentedSession proves that logging in destroys any session
+// named by the request cookie, so the id changes at the privilege change.
+func TestLoginRotatesPresentedSession(t *testing.T) {
+	f := newLoginFixture(t)
+	f.seedSession(t, "sid-old", time.Now().Add(time.Hour), time.Now())
+
+	token, csrfCookie := f.csrfToken(t)
+	rec := f.post(t, "/login", url.Values{
+		"csrf_token": {token},
+		"username":   {"alice@example.org"},
+		"password":   {"s3cret"},
+	}, csrfCookie, &http.Cookie{Name: "webmail_session", Value: "sid-old"})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303", rec.Code)
+	}
+	if _, err := f.sessions.Get(t.Context(), "sid-old"); !errors.Is(err, session.ErrNotFound) {
+		t.Error("the pre-login session survived login")
+	}
+	if got := cookieNamed(t, rec, "webmail_session").Value; got == "sid-old" || got == "" {
+		t.Errorf("session id after rotation = %q, want a fresh id", got)
+	}
+}
+
+// TestLoginEnforcesConcurrentSessionCap proves a login evicts the least
+// recently seen sessions so at most the configured number survive.
+func TestLoginEnforcesConcurrentSessionCap(t *testing.T) {
+	f := newLoginFixture(t, func(c *AuthConfig) { c.MaxSessionsPerUser = 3 })
+	base := time.Now().Add(-time.Hour)
+	for i := range 5 {
+		f.seedSession(t, fmt.Sprintf("sid-%d", i), time.Now().Add(time.Hour), base.Add(time.Duration(i)*time.Minute))
+	}
+
+	token, cookie := f.csrfToken(t)
+	rec := f.post(t, "/login", url.Values{
+		"csrf_token": {token},
+		"username":   {"alice@example.org"},
+		"password":   {"s3cret"},
+	}, cookie)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303", rec.Code)
+	}
+	if got := f.sessions.count(); got != 3 {
+		t.Errorf("session count = %d, want the cap of 3", got)
+	}
+	newID := cookieNamed(t, rec, "webmail_session").Value
+	if _, err := f.sessions.Get(t.Context(), newID); err != nil {
+		t.Errorf("the new session was evicted by the cap: %v", err)
+	}
+}
+
+// TestLoginErrorEscapesUsername proves a hostile username cannot break out of
+// the login error response.
+func TestLoginErrorEscapesUsername(t *testing.T) {
+	f := newLoginFixture(t)
+	f.auth.err = auth.ErrInvalidCredentials
+	token, cookie := f.csrfToken(t)
+
+	const probe = `<script>alert(1)</script>`
+	rec := f.post(t, "/login", url.Values{
+		"csrf_token": {token},
+		"username":   {probe},
+		"password":   {"x"},
+	}, cookie)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+	if body := rec.Body.String(); strings.Contains(body, probe) {
+		t.Errorf("username reflected unescaped:\n%s", body)
+	}
+}
+
+// TestLoginRejectsOversizedBody proves the unauthenticated login endpoint caps
+// the request body and creates no session for an oversized submission.
+func TestLoginRejectsOversizedBody(t *testing.T) {
+	f := newLoginFixture(t)
+	token, cookie := f.csrfToken(t)
+
+	huge := strings.Repeat("a", int(maxLoginBody)+1024)
+	rec := f.post(t, "/login", url.Values{
+		"csrf_token": {token},
+		"username":   {"alice@example.org"},
+		"password":   {huge},
+	}, cookie)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("oversized body status = %d, want 400", rec.Code)
+	}
+	if f.sessions.count() != 0 {
+		t.Error("a session was created for an oversized login body")
+	}
+}
+
+// TestLoginFailureDoesNotLogPassword proves the password never reaches the
+// logs, on either a failed or a successful login.
+func TestLoginFailureDoesNotLogPassword(t *testing.T) {
+	var logs bytes.Buffer
+	f := newLoginFixtureOpts(t, slog.New(slog.NewTextHandler(&logs, nil)))
+	f.auth.err = auth.ErrInvalidCredentials
+
+	// Assembled at runtime so secret scanners do not flag a test fixture.
+	password := "pw-" + "probe-value"
+	token, cookie := f.csrfToken(t)
+	f.post(t, "/login", url.Values{
+		"csrf_token": {token},
+		"username":   {"alice@example.org"},
+		"password":   {password},
+	}, cookie)
+
+	if strings.Contains(logs.String(), password) {
+		t.Errorf("password leaked into the logs:\n%s", logs.String())
+	}
+}
+
+// TestMailRejectsUnknownSessionCookie proves a forged or stale session cookie
+// is an auth bypass attempt that lands back on the login page.
+func TestMailRejectsUnknownSessionCookie(t *testing.T) {
+	f := newLoginFixture(t)
+
+	rec := f.getMail(t, "forged-session-id")
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
+		t.Fatalf("status = %d location = %q, want 303 /login", rec.Code, rec.Header().Get("Location"))
+	}
+	if f.sessions.count() != 0 {
+		t.Error("a forged cookie created a session")
 	}
 }

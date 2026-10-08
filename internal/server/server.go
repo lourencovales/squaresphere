@@ -108,12 +108,13 @@ func New(logger *slog.Logger, renderer *web.Renderer, static fs.FS, opts ...Opti
 
 // Handler returns the mux wrapped in the baseline middleware chain: logging
 // (which assigns the request id) outermost, then panic recovery, which logs
-// that id, then security headers.
+// that id, then security headers, then the body cap that bounds every route.
 func (s *Server) Handler() http.Handler {
 	return Chain(
 		s.mux,
 		Logging(s.logger),
 		Recover(s.logger, s.render),
 		SecurityHeaders,
+		BodyLimit(s.messageSizeLimit()+composeOverhead),
 	)
 }

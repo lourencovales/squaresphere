@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -148,5 +149,51 @@ func TestSecurityHeadersSetBaseline(t *testing.T) {
 		if got := rec.Header().Get(header); got != value {
 			t.Errorf("%s = %q, want %q", header, got, value)
 		}
+	}
+}
+
+// TestSecurityHeadersStrictSet proves the stricter headers the hardening pass
+// adds are present: no framing, a long HSTS max-age, a restrictive
+// Permissions-Policy, and no-referrer.
+func TestSecurityHeadersStrictSet(t *testing.T) {
+	h := server.Chain(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
+		server.SecurityHeaders,
+	)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	if got := rec.Header().Get("X-Frame-Options"); got != "DENY" {
+		t.Errorf("X-Frame-Options = %q, want DENY", got)
+	}
+	if got := rec.Header().Get("Strict-Transport-Security"); !strings.Contains(got, "max-age=31536000") {
+		t.Errorf("Strict-Transport-Security = %q, want a one-year max-age", got)
+	}
+	if got := rec.Header().Get("Permissions-Policy"); got == "" {
+		t.Error("Permissions-Policy header missing")
+	}
+	if got := rec.Header().Get("Referrer-Policy"); got != "no-referrer" {
+		t.Errorf("Referrer-Policy = %q, want no-referrer", got)
+	}
+}
+
+// TestBodyLimitRejectsOversizedBody proves the body cap turns a read past the
+// limit into *http.MaxBytesError rather than buffering the whole body.
+func TestBodyLimitRejectsOversizedBody(t *testing.T) {
+	var readErr error
+	h := server.Chain(
+		http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			_, readErr = io.ReadAll(r.Body)
+		}),
+		server.BodyLimit(8),
+	)
+
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("0123456789"))
+	h.ServeHTTP(httptest.NewRecorder(), req)
+
+	var maxErr *http.MaxBytesError
+	if !errors.As(readErr, &maxErr) {
+		t.Fatalf("read error = %v, want *http.MaxBytesError", readErr)
 	}
 }

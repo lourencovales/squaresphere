@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -8,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +33,15 @@ const (
 // deliberately identical for an unknown account and a wrong password so the
 // form cannot be used to enumerate users.
 const genericLoginError = "Incorrect email address or password."
+
+// lockoutError is shown once a client has failed too many times in the current
+// window. It names no account, so it cannot be used to enumerate users.
+const lockoutError = "Too many failed sign-in attempts. Please wait and try again."
+
+// maxLoginBody caps the login form body. A login form is a few hundred bytes;
+// the cap stops a hostile client from streaming an unbounded body at the
+// unauthenticated endpoint.
+const maxLoginBody int64 = 64 << 10
 
 // loginPage is the login template's view model.
 type loginPage struct {
@@ -74,11 +85,15 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleLoginPost validates CSRF, authenticates over IMAP, creates the session,
-// and redirects to /mail. A rejected LOGIN shows one generic error and advances
-// the rate-limit counter; an unreachable server shows a distinct message, since
-// that says nothing about the account.
+// handleLoginPost validates CSRF, enforces the failed-login lockout,
+// authenticates over IMAP, creates the session, and redirects to /mail. A
+// rejected LOGIN shows one generic error and advances the rate-limit counter; a
+// client past the threshold sees 429 with Retry-After instead; an unreachable
+// server shows a distinct message, since that says nothing about the account.
 func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
+	// Cap the body before parsing: the login endpoint is unauthenticated, so an
+	// unbounded body is cheap to send and expensive to buffer.
+	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBody)
 	if err := r.ParseForm(); err != nil {
 		s.loginError(w, r, http.StatusBadRequest, "Invalid request.", "")
 		return
@@ -91,6 +106,14 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	}
 	if !validCSRF(r, csrfCookieValue(r)) {
 		s.loginError(w, r, http.StatusForbidden, "Your session expired. Please try again.", "")
+		return
+	}
+
+	// Enforce the failed-login lockout before touching the mail server, so a
+	// locked-out client cannot keep spending IMAP connections.
+	if retryAfter, locked := s.loginLockedOut(r); locked {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		s.loginError(w, r, http.StatusTooManyRequests, lockoutError, "")
 		return
 	}
 
@@ -112,6 +135,13 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		s.loginError(w, r, http.StatusBadGateway, "Cannot reach the mail server. Please try again.", username)
 		return
 	}
+
+	// A successful login clears the client's earlier failures and rotates the
+	// session id: any cookie presented at login is destroyed before the new
+	// session is minted, so the id that guarded the anonymous form never guards
+	// the authenticated session.
+	s.clearFailures(r)
+	s.rotateSession(r)
 
 	sess, err := s.createSession(r, username, password)
 	if err != nil {
@@ -162,12 +192,34 @@ func (s *Server) createSession(r *http.Request, username, password string) (sess
 		UserAgent:         r.UserAgent(),
 		ExpiresAt:         time.Now().Add(s.sessionTTL()),
 	}
-	if ip := clientIP(r); ip != "" {
+	if ip := s.clientIP(r); ip != "" {
 		if addr, err := netip.ParseAddr(ip); err == nil {
 			sess.IP = addr
 		}
 	}
-	return s.auth.Sessions.Create(ctx, sess)
+	sess, err = s.auth.Sessions.Create(ctx, sess)
+	if err != nil {
+		return session.Session{}, err
+	}
+	s.capUserSessions(ctx, userID)
+	return sess, nil
+}
+
+// capUserSessions enforces the per-user concurrent-session cap after a new
+// session is stored, evicting the least recently seen extras. A failure is
+// logged but does not fail the login: the new session is already valid.
+func (s *Server) capUserSessions(ctx context.Context, userID int64) {
+	capper, ok := s.auth.Sessions.(SessionCapper)
+	if !ok {
+		return
+	}
+	max := s.maxSessionsPerUser()
+	if max < 1 {
+		return
+	}
+	if _, err := capper.CapSessionsPerUser(ctx, userID, max); err != nil {
+		s.logger.ErrorContext(ctx, "login: cap sessions per user", "error", err)
+	}
 }
 
 // handleMail renders the mailbox page for an authenticated user, with the
@@ -277,10 +329,69 @@ func (s *Server) recordFailure(r *http.Request) {
 	if s.auth.Failures == nil {
 		return
 	}
-	key := "login:ip:" + clientIP(r)
 	windowStart := time.Now().Truncate(s.rateWindow())
-	if _, err := s.auth.Failures.IncrementFailure(r.Context(), key, windowStart); err != nil {
+	if _, err := s.auth.Failures.IncrementFailure(r.Context(), s.failureKey(r), windowStart); err != nil {
 		s.logger.ErrorContext(r.Context(), "login: record failure",
+			"request_id", RequestID(r.Context()), "error", err)
+	}
+}
+
+// failureKey names the fixed-window counter a client's failures accumulate in.
+func (s *Server) failureKey(r *http.Request) string {
+	return "login:ip:" + s.clientIP(r)
+}
+
+// loginLockedOut reports whether the client has reached the failure threshold
+// in the current fixed window, and how many seconds remain in that window. The
+// count is keyed by client IP, so a locked-out client recovers when the window
+// rolls over and a successful login from another client is unaffected.
+func (s *Server) loginLockedOut(r *http.Request) (retryAfter int, locked bool) {
+	reader, ok := s.auth.Failures.(FailureReader)
+	if !ok {
+		return 0, false
+	}
+	window := s.rateWindow()
+	start := time.Now().Truncate(window)
+	count, err := reader.FailureCount(r.Context(), s.failureKey(r), start)
+	if err != nil {
+		s.logger.ErrorContext(r.Context(), "login: read failure counter",
+			"request_id", RequestID(r.Context()), "error", err)
+		return 0, false
+	}
+	if count < s.lockoutThreshold() {
+		return 0, false
+	}
+	remaining := int(time.Until(start.Add(window)).Seconds())
+	if remaining < 1 {
+		remaining = 1
+	}
+	return remaining, true
+}
+
+// clearFailures drops the client's failure history after a successful login, so
+// a legitimate user who mistyped a few times is not pushed toward a lockout.
+func (s *Server) clearFailures(r *http.Request) {
+	resetter, ok := s.auth.Failures.(FailureResetter)
+	if !ok {
+		return
+	}
+	if err := resetter.ClearFailures(r.Context(), s.failureKey(r)); err != nil {
+		s.logger.ErrorContext(r.Context(), "login: clear failure counter",
+			"request_id", RequestID(r.Context()), "error", err)
+	}
+}
+
+// rotateSession destroys any session named by the request cookie before a new
+// one is minted. The session id therefore changes at every privilege change
+// (anonymous to authenticated), so no pre-login cookie can be fixed on the
+// authenticated session.
+func (s *Server) rotateSession(r *http.Request) {
+	c, err := r.Cookie(s.cookieName())
+	if err != nil || c.Value == "" {
+		return
+	}
+	if err := s.auth.Sessions.Delete(r.Context(), c.Value); err != nil {
+		s.logger.ErrorContext(r.Context(), "login: rotate session",
 			"request_id", RequestID(r.Context()), "error", err)
 	}
 }
@@ -305,6 +416,30 @@ func (s *Server) rateWindow() time.Duration {
 		return s.auth.RateWindow
 	}
 	return defaultRateWindow
+}
+
+// lockoutThreshold returns the configured failed-login lockout threshold.
+func (s *Server) lockoutThreshold() int {
+	if s.auth.LockoutThreshold > 0 {
+		return s.auth.LockoutThreshold
+	}
+	return defaultLockoutThreshold
+}
+
+// idleTTL returns the configured idle-session lifetime.
+func (s *Server) idleTTL() time.Duration {
+	if s.auth.IdleTTL > 0 {
+		return s.auth.IdleTTL
+	}
+	return defaultIdleTTL
+}
+
+// maxSessionsPerUser returns the configured concurrent-session cap.
+func (s *Server) maxSessionsPerUser() int {
+	if s.auth.MaxSessionsPerUser > 0 {
+		return s.auth.MaxSessionsPerUser
+	}
+	return defaultMaxSessionsPerUser
 }
 
 // cookieName returns the session cookie's configured name.
@@ -392,6 +527,52 @@ func clientIP(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// clientIP returns the address login rate limiting keys on. A direct request
+// uses the transport peer address. Behind a configured trusted proxy the
+// leftmost untrusted address in X-Forwarded-For is used, so per-IP windows stay
+// per client instead of accumulating on the proxy. The header is honoured only
+// when the immediate peer is itself a trusted proxy, so a client cannot spoof
+// its address by sending the header directly.
+func (s *Server) clientIP(r *http.Request) string {
+	peer := clientIP(r)
+	if len(s.auth.TrustedProxies) == 0 || !ipInPrefixes(peer, s.auth.TrustedProxies) {
+		return peer
+	}
+	xff := r.Header.Get("X-Forwarded-For")
+	if xff == "" {
+		return peer
+	}
+	parts := strings.Split(xff, ",")
+	// Walk right to left, skipping our own trusted hops, and return the first
+	// address that is not a trusted proxy: that is the client's own address.
+	for i := len(parts) - 1; i >= 0; i-- {
+		addr := strings.TrimSpace(parts[i])
+		if addr == "" {
+			continue
+		}
+		if !ipInPrefixes(addr, s.auth.TrustedProxies) {
+			return addr
+		}
+	}
+	// Every element is a trusted hop; the leftmost is the original client.
+	return strings.TrimSpace(parts[0])
+}
+
+// ipInPrefixes reports whether ip, a host string without a port, parses and
+// falls in one of prefixes.
+func ipInPrefixes(ip string, prefixes []netip.Prefix) bool {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return false
+	}
+	for _, p := range prefixes {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 // randomToken returns n random bytes as an unpadded base64url string.

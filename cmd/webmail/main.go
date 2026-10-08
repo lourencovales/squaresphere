@@ -123,6 +123,10 @@ func main() {
 			Pools:      registry,
 			CookieName: cfg.Session.CookieName,
 			TTL:        cfg.Session.TTL.Std(),
+
+			IdleTTL:            cfg.Session.IdleTTL.Std(),
+			MaxSessionsPerUser: cfg.Session.MaxPerUser,
+			TrustedProxies:     cfg.Server.TrustedProxyPrefixes(),
 		}),
 		server.WithPartSource(server.NewPoolPartSource(registry)),
 		server.WithRealtime(realtimeWatchers),

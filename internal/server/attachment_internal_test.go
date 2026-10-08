@@ -126,3 +126,46 @@ func TestMessageViewListsAttachments(t *testing.T) {
 		}
 	}
 }
+
+// TestPartHandlerRejectsTraversalSection proves the inline-part path validates
+// the section label against traversal before reaching the fetch seam.
+func TestPartHandlerRejectsTraversalSection(t *testing.T) {
+	parts := &fakePartSource{data: &PartData{Bytes: []byte("x")}}
+	s := remoteServer(t, &fakeMessageSource{}, parts)
+
+	rec := httptest.NewRecorder()
+	s.handleMailPart(rec, authedRequest(t, http.MethodGet,
+		"/mail/message/part?folder=INBOX&uid=7&section=../../etc/passwd", "", remoteUser("")))
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("traversal section status = %d, want 400", rec.Code)
+	}
+	if parts.calls != 0 {
+		t.Errorf("traversal section reached the fetch seam %d times, want 0", parts.calls)
+	}
+}
+
+// TestAttachmentFilenameCannotInjectHeaders proves a hostile filename cannot
+// break out of the Content-Disposition header.
+func TestAttachmentFilenameCannotInjectHeaders(t *testing.T) {
+	parts := &fakePartSource{data: &PartData{
+		ContentType: "application/pdf",
+		Filename:    "a\"\r\nX-Evil: 1",
+		Bytes:       []byte("x"),
+	}}
+	s := remoteServer(t, &fakeMessageSource{}, parts)
+
+	rec := httptest.NewRecorder()
+	s.handleMailAttachment(rec, authedRequest(t, http.MethodGet,
+		"/mail/message/attachment?folder=INBOX&uid=7&section=2", "", remoteUser("")))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if disp := rec.Header().Get("Content-Disposition"); strings.ContainsAny(disp, "\r\n") {
+		t.Errorf("Content-Disposition contains a raw newline: %q", disp)
+	}
+	if rec.Header().Get("X-Evil") != "" {
+		t.Error("hostile filename injected an X-Evil header")
+	}
+}

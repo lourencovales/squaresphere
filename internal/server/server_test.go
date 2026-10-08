@@ -86,7 +86,10 @@ func TestPageCarriesSecurityHeaders(t *testing.T) {
 	rec := httptest.NewRecorder()
 	newHandler(t).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/login", nil))
 
-	for _, header := range []string{"Content-Security-Policy", "X-Content-Type-Options", "Referrer-Policy"} {
+	for _, header := range []string{
+		"Content-Security-Policy", "X-Content-Type-Options", "X-Frame-Options",
+		"Referrer-Policy", "Permissions-Policy", "Strict-Transport-Security",
+	} {
 		if rec.Header().Get(header) == "" {
 			t.Errorf("%s header missing on page response", header)
 		}
