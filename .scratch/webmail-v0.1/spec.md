@@ -1,0 +1,11 @@
+# Spec: Webmail v0.1
+
+The spec for this effort is the **plan of record**: `docs/blueprint.json` (read `docs/BLUEPRINT.md` for the rendered version). It carries the objective, the 8 phases, per-task acceptance criteria, file targets, dependencies, and runnable verification gates.
+
+Supporting decisions are recorded as ADRs in `docs/adr/` and the domain vocabulary in `GLOSSARY.md`. Primary-source research for the plan is in `docs/research/`.
+
+## Tickets
+
+Implementation tickets are one file per slice under `issues/`, numbered in dependency order. Any ticket whose `Blocked by` tickets are all complete is on the frontier and can be worked in parallel.
+
+**Non-blocking for the v0.1 tag:** `41` (plugin seams), `42` (benchmarks) may trail the tag; `37` (UX polish) is likewise non-blocking. Everything else up to `40` gates the tag.
