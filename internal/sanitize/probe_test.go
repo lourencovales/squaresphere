@@ -191,6 +191,102 @@ func TestHostileProbes(t *testing.T) {
 			forbidden: []string{"srcset", "ping=", "evil.example"},
 			wanted:    []string{`src="https://example.com/a.png"`, `alt="a"`},
 		},
+		{
+			// An email must not be able to inject its own http-equiv meta: a
+			// CSP one could try to widen the frame policy, a refresh one could
+			// navigate away. Both are stripped outright.
+			name:      "meta http-equiv csp override",
+			in:        `<meta http-equiv="Content-Security-Policy" content="default-src * 'unsafe-inline'">`,
+			forbidden: []string{"meta", "http-equiv", "content-security-policy", "default-src"},
+		},
+		{
+			name:      "meta refresh to javascript",
+			in:        `<meta http-equiv="refresh" content="0;url=javascript:alert(1)">`,
+			forbidden: []string{"meta", "http-equiv", "refresh", "javascript", "alert(1)"},
+		},
+		{
+			name:      "mXSS noscript title breakout",
+			in:        `<noscript><p title="</noscript><img src=x onerror=alert(1)>">`,
+			forbidden: []string{"<img", "onerror", "alert(1)", "src=x"},
+		},
+		{
+			name:      "mXSS form math mglyph",
+			in:        `<form><math><mtext></form><form><mglyph><style></math><img src onerror=alert(1)>`,
+			forbidden: []string{"<img", "onerror", "alert(1)", "<style", "<mglyph"},
+		},
+		{
+			name:      "template with event handler",
+			in:        `<template><img src=x onerror=alert(1)></template>`,
+			forbidden: []string{"template", "<img", "onerror", "alert(1)"},
+		},
+		{
+			name:      "iframe srcdoc script",
+			in:        `<iframe srcdoc="<script>alert(1)</script>"></iframe>`,
+			forbidden: []string{"iframe", "srcdoc", "<script", "alert(1)"},
+		},
+		{
+			name:      "base href rewrite",
+			in:        `<base href="https://evil.example/">`,
+			forbidden: []string{"<base", "evil.example"},
+		},
+		{
+			name:      "tab-obfuscated javascript href",
+			in:        "<a href=\"jav&#x09;ascript:alert(1)\">click</a>",
+			forbidden: []string{"javascript", "alert(1)", "href="},
+			wanted:    []string{"click"},
+		},
+		{
+			name:      "css escape url in background",
+			in:        `<div style="background:u\72l(http://evil.example/x)">visible</div>`,
+			forbidden: []string{"url(", "evil.example", "background", `u\72l`},
+			wanted:    []string{"visible"},
+		},
+		{
+			name:      "css cursor url primitive",
+			in:        `<div style="cursor:url(http://evil.example/x),auto">visible</div>`,
+			forbidden: []string{"cursor", "url(", "evil.example"},
+			wanted:    []string{"visible"},
+		},
+		{
+			name:      "css list-style-image url primitive",
+			in:        `<div style="list-style-image:url(http://evil.example/x)">visible</div>`,
+			forbidden: []string{"list-style-image", "url(", "evil.example"},
+			wanted:    []string{"visible"},
+		},
+		{
+			name:      "css mask-image url primitive",
+			in:        `<div style="mask-image:url(http://evil.example/x)">visible</div>`,
+			forbidden: []string{"mask-image", "url(", "evil.example"},
+			wanted:    []string{"visible"},
+		},
+		{
+			name:      "css border-image-source url primitive",
+			in:        `<img src="https://example.com/a.png" style="border-image-source:url(http://evil.example/x)" alt="a">`,
+			forbidden: []string{"border-image-source", "url(", "evil.example"},
+			wanted:    []string{`src="https://example.com/a.png"`, `alt="a"`},
+		},
+		{
+			name:      "css at-import inside style",
+			in:        `<div style="color:red;@import url(http://evil.example/x)">visible</div>`,
+			forbidden: []string{"@import", "url(", "evil.example"},
+			wanted:    []string{"visible"},
+		},
+		{
+			name:      "css expression legacy loader",
+			in:        `<div style="width:expression(alert(1))">visible</div>`,
+			forbidden: []string{"expression", "alert(1)"},
+			wanted:    []string{"visible"},
+		},
+		{
+			name:      "svg foreignObject event handler",
+			in:        `<svg><foreignObject><body><img src=x onerror=alert(1)></body></foreignObject></svg>`,
+			forbidden: []string{"<svg", "foreignobject", "<img", "onerror", "alert(1)"},
+		},
+		{
+			name:      "math annotation-xml html handler",
+			in:        `<math><annotation-xml encoding="text/html"><img src=x onerror=alert(1)></annotation-xml></math>`,
+			forbidden: []string{"<math", "annotation-xml", "<img", "onerror", "alert(1)"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -217,6 +313,23 @@ func TestSVGDescendantSurvivalDocumentedGap(t *testing.T) {
 
 	assertNotContains(t, out, "<svg")
 	assertContains(t, out, `<img src="https://evil.example/t.png">`)
+}
+
+// TestSVGDescendantSurvivalBlockedByRenderBody closes the loop on the gap
+// above: the render path, not the raw policy, is what the message view uses, and
+// under the default RemoteAsk policy RenderBody rewrites the surviving remote
+// image to the same-origin placeholder, so the stripped-wrapper element can no
+// longer load anything.
+func TestSVGDescendantSurvivalBlockedByRenderBody(t *testing.T) {
+	const in = `<svg><img src="https://evil.example/t.png"></svg>`
+
+	out, blocked := RenderBody(in, nil, RemoteAsk, nil)
+
+	if !blocked {
+		t.Error("remote image inside the stripped <svg> wrapper was not reported blocked")
+	}
+	assertNotContains(t, out, `<img src="https://evil.example/t.png"`)
+	assertContains(t, out, BlockedPlaceholder)
 }
 
 // TestBenignProbeSurvives is the control: the benign content in every probe
