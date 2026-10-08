@@ -1,0 +1,91 @@
+// Message-document rendering for the sandboxed message iframe: the wrapper
+// document that carries the message-scope CSP, and the external-link marker the
+// parent uses to warn before the user leaves.
+package sanitize
+
+import (
+	"strings"
+
+	xhtml "golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
+)
+
+// MessageScopeCSP builds the Content-Security-Policy for the sandboxed message
+// iframe's srcdoc document. ADR-0005 names this scope as
+// "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'", but a
+// frame with sandbox="" (no allow-same-origin) has an opaque origin, and the
+// 'self' token never matches an opaque origin — it would block this app's own
+// same-origin /mail/message/part inline-image URLs. We therefore name the
+// request's own origin explicitly instead of the token.
+//
+// origin is "scheme://host". When it is empty the policy allows data: images
+// only; it is never widened to https:, http: or a wildcard.
+func MessageScopeCSP(origin string) string {
+	img := "data:"
+	if origin != "" {
+		img = origin + " data:"
+	}
+	return "default-src 'none'; img-src " + img + "; style-src 'unsafe-inline'"
+}
+
+// MessageDocument prepares an already-sanitized message body for the sandboxed
+// srcdoc iframe. It adds a data-external="true" marker to every http(s) link so
+// the parent can warn before the user leaves, and inserts csp as a meta
+// http-equiv policy in the document head. RenderBody already returns a complete
+// document, so this renders the same document with the meta added rather than
+// nesting a second <html>/<head>/<body>.
+//
+// The body is trusted (it has passed through the sanitizer); the only scheme it
+// could carry is an allowed one, so javascript: never reaches this far. On a
+// parse failure the document is returned unchanged rather than dropped.
+func MessageDocument(sanitizedBody, csp string) string {
+	root, err := xhtml.Parse(strings.NewReader(sanitizedBody))
+	if err != nil {
+		return sanitizedBody
+	}
+	walk(root, markExternalLinks)
+	insertCSPMeta(root, csp)
+	out, err := render(root)
+	if err != nil {
+		return sanitizedBody
+	}
+	return "<!doctype html>" + out
+}
+
+// markExternalLinks adds the data-external marker to one anchor node when its
+// href is an absolute http or https URL. It never rewrites the href, so it
+// cannot reintroduce a scheme the sanitizer removed.
+func markExternalLinks(n *xhtml.Node) {
+	if n.Type != xhtml.ElementNode || n.DataAtom != atom.A {
+		return
+	}
+	href, ok := attr(n, "href")
+	if ok && isRemote(href) {
+		setAttr(n, "data-external", "true")
+	}
+}
+
+// insertCSPMeta prepends the message-scope policy to the document head. The
+// html parser always creates a head for a parsed document, so this is a no-op
+// only for a document the parser could not build.
+func insertCSPMeta(root *xhtml.Node, csp string) {
+	var head *xhtml.Node
+	walk(root, func(n *xhtml.Node) {
+		if head == nil && n.Type == xhtml.ElementNode && n.DataAtom == atom.Head {
+			head = n
+		}
+	})
+	if head == nil {
+		return
+	}
+	head.InsertBefore(&xhtml.Node{
+		Type:     xhtml.ElementNode,
+		Data:     "meta",
+		DataAtom: atom.Meta,
+		Attr: []xhtml.Attribute{
+			{Key: "charset", Val: "utf-8"},
+			{Key: "http-equiv", Val: "Content-Security-Policy"},
+			{Key: "content", Val: csp},
+		},
+	}, head.FirstChild)
+}

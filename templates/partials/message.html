@@ -14,8 +14,7 @@
 {{if .Truncated}}<p class="message-notice message-truncated" role="status">Only part of this message could be downloaded; the body below is truncated.</p>{{end}}
 {{range .ParseErrors}}<p class="message-notice message-parse-error" role="alert">A part of this message could not be decoded: {{.}}</p>{{end}}
 {{template "remote-content-banner" .}}
-{{if .HTMLBody}}<div class="message-body message-html">{{.HTMLBody}}</div>
-{{else}}<pre class="message-body">{{.Body}}</pre>{{end}}
+{{template "message-body" .}}
 {{template "attachment-list" .}}
 {{end}}
 <nav class="message-actions" aria-label="Message actions">

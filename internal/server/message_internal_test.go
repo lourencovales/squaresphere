@@ -123,12 +123,13 @@ func TestMessageViewHTMLFallbackSanitized(t *testing.T) {
 
 	body := renderMessageView(t, s, "/mail/message?folder=INBOX&uid=1")
 
+	frame := frameDoc(body)
 	for _, want := range []string{"Hello", "world", "second line", "<b>HTML</b>"} {
-		if !strings.Contains(body, want) {
+		if !strings.Contains(frame, want) {
 			t.Errorf("HTML fallback missing %q:\n%s", want, body)
 		}
 	}
-	if strings.Contains(body, "alert(1)") {
+	if strings.Contains(frame, "script") || strings.Contains(frame, "alert(1)") {
 		t.Errorf("HTML fallback leaked script content:\n%s", body)
 	}
 }
