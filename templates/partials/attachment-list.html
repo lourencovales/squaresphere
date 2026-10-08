@@ -1,0 +1,15 @@
+{{define "attachment-list"}}
+{{if .Attachments}}
+<section class="message-attachments" aria-label="Attachments">
+<h3 class="message-attachments-heading">Attachments</h3>
+<ul class="attachment-list">
+{{range .Attachments}}
+<li class="attachment-item{{if .Inline}} attachment-inline{{end}}">
+<a class="attachment-link" href="{{.URL}}" download>{{.Filename}}</a>
+<span class="attachment-meta">{{.ContentType}}{{if .Size}} · {{.Size}}{{end}}</span>
+</li>
+{{end}}
+</ul>
+</section>
+{{end}}
+{{end}}

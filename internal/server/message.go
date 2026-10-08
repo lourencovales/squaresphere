@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"html/template"
+	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -92,6 +93,20 @@ type MessageView struct {
 	RemoteURL string
 	// CSRFToken guards the click-to-load POST.
 	CSRFToken string
+
+	// Attachments lists the message's non-body parts with a download link each.
+	Attachments []AttachmentView
+}
+
+// AttachmentView is one rendered attachment row: its display name, media type,
+// human size and same-origin download URL. Inline parts (for example a cid:
+// image) are listed too, so every part is reachable.
+type AttachmentView struct {
+	Filename    string
+	ContentType string
+	Size        string
+	Inline      bool
+	URL         string
 }
 
 // MessageURL is the link from a list row to the message view for uid, carrying
@@ -269,6 +284,7 @@ func applyMessage(view *MessageView, m *mailparse.Message, folder string, page i
 	view.Cc = addressList(m.Header.Cc)
 	view.Date = dateLabel(m.Header.Date)
 	applyBody(view, m, folder, page, uid, policy)
+	applyAttachments(view, m.Attachments, folder, uid)
 	view.Truncated = m.Truncated
 	for _, e := range m.Errors {
 		view.ParseErrors = append(view.ParseErrors, e.Error())
@@ -301,6 +317,60 @@ func applyBody(view *MessageView, m *mailparse.Message, folder string, page int,
 		view.RemoteBlocked = true
 		view.RemoteURL = loadImagesURL(folder, page, uid)
 	}
+}
+
+// applyAttachments copies the parsed attachments into the view, giving each a
+// same-origin download URL. A part with no section cannot be addressed and is
+// skipped rather than rendered as a dead link.
+func applyAttachments(view *MessageView, attachments []mailparse.Attachment, folder string, uid uint32) {
+	for _, att := range attachments {
+		section := sectionPath(att.Section)
+		if section == "" {
+			continue
+		}
+		name := att.Filename
+		if name == "" {
+			name = fallbackFilename(att.ContentType)
+		}
+		view.Attachments = append(view.Attachments, AttachmentView{
+			Filename:    name,
+			ContentType: att.ContentType,
+			Size:        humanSize(att.Size),
+			Inline:      att.Inline,
+			URL:         attachmentURL(folder, uid, section),
+		})
+	}
+}
+
+// attachmentURL builds the same-origin download link for one part of a message.
+func attachmentURL(folder string, uid uint32, section string) string {
+	v := url.Values{}
+	v.Set("folder", folder)
+	v.Set("uid", strconv.FormatUint(uint64(uid), 10))
+	v.Set("section", section)
+	return "/mail/message/attachment?" + v.Encode()
+}
+
+// sectionPath renders an IMAP part path as its dotted label, e.g. [1, 3] ->
+// "1.3". It returns "" for a part with no path.
+func sectionPath(path []int) string {
+	if len(path) == 0 {
+		return ""
+	}
+	labels := make([]string, len(path))
+	for i, n := range path {
+		labels[i] = strconv.Itoa(n)
+	}
+	return strings.Join(labels, ".")
+}
+
+// fallbackFilename names a part that carried no filename, guessing an extension
+// from its media type so the download still opens usably.
+func fallbackFilename(contentType string) string {
+	if exts, err := mime.ExtensionsByType(contentType); err == nil && len(exts) > 0 {
+		return "attachment" + exts[0]
+	}
+	return "attachment"
 }
 
 // loadImagesURL is the click-to-load endpoint for one message.
