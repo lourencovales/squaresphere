@@ -92,6 +92,13 @@ type MessageView struct {
 	RemoteURL string
 	// CSRFToken guards the click-to-load POST.
 	CSRFToken string
+
+	// SRCDoc is the complete document for the sandboxed message iframe: the
+	// sanitized body wrapped with the message-scope CSP (ADR-0005). It is a
+	// plain string, not template.HTML, so html/template escapes it as attribute
+	// text for the iframe's srcdoc attribute; the browser decodes it back to the
+	// document to render.
+	SRCDoc string
 }
 
 // MessageURL is the link from a list row to the message view for uid, carrying
@@ -129,7 +136,7 @@ func (s *Server) handleMailMessage(w http.ResponseWriter, r *http.Request) {
 	// ParseUint bounds the value to uint32, so a huge or negative ?uid= is
 	// treated as absent rather than wrapping.
 	uid, _ := strconv.ParseUint(strings.TrimSpace(r.URL.Query().Get("uid")), 10, 32)
-	view := s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid))
+	view := s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), requestOrigin(r))
 	if err := s.render.Render(w, r, "message", view); err != nil {
 		s.logger.ErrorContext(r.Context(), "render message view",
 			"request_id", RequestID(r.Context()), "error", err)
@@ -178,7 +185,7 @@ func (s *Server) handleMailLoadImages(w http.ResponseWriter, r *http.Request) {
 		folder = defaultFolder
 	}
 	uid, _ := strconv.ParseUint(strings.TrimSpace(r.URL.Query().Get("uid")), 10, 32)
-	view := s.messageViewPolicy(r.Context(), user, folder, pageNumber(r), uint32(uid), sanitize.RemoteAllow)
+	view := s.messageViewPolicy(r.Context(), user, folder, pageNumber(r), uint32(uid), sanitize.RemoteAllow, requestOrigin(r))
 	if err := s.render.Render(w, r, "message", view); err != nil {
 		s.logger.ErrorContext(r.Context(), "render message view",
 			"request_id", RequestID(r.Context()), "error", err)
@@ -189,13 +196,14 @@ func (s *Server) handleMailLoadImages(w http.ResponseWriter, r *http.Request) {
 // messageView builds the view model for one message. The message is opened
 // through the MessageSource seam; the neighbours come from the same cached list
 // page the user came from, so no extra IMAP work is done just for navigation.
-func (s *Server) messageView(ctx context.Context, user *AuthUser, folder string, page int, uid uint32) MessageView {
-	return s.messageViewPolicy(ctx, user, folder, page, uid, s.remotePolicyFor(user))
+func (s *Server) messageView(ctx context.Context, user *AuthUser, folder string, page int, uid uint32, origin string) MessageView {
+	return s.messageViewPolicy(ctx, user, folder, page, uid, s.remotePolicyFor(user), origin)
 }
 
 // messageViewPolicy is messageView with an explicit remote-image policy, used
-// by the click-to-load endpoint to re-render with images allowed.
-func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder string, page int, uid uint32, policy sanitize.RemotePolicy) MessageView {
+// by the click-to-load endpoint to re-render with images allowed. origin is the
+// request's scheme+host, used to build the message-frame CSP.
+func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder string, page int, uid uint32, policy sanitize.RemotePolicy, origin string) MessageView {
 	view := MessageView{Folder: folder, Page: page, UID: uid, BackURL: listURL(folder, page), CSRFToken: user.CSRFToken}
 	if uid != 0 {
 		view.ReplyURL = composePrefillURL("reply", folder, uid)
@@ -233,7 +241,7 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 		view.Error = "This message could not be loaded."
 		return view
 	}
-	applyMessage(&view, opened.Message, folder, page, uid, policy)
+	applyMessage(&view, opened.Message, folder, page, uid, policy, origin)
 	return view
 }
 
@@ -258,13 +266,13 @@ func neighborLinks(rows []MailMessage, folder string, page int, uid uint32) (has
 
 // applyMessage copies the parsed model into the view, surfacing truncation and
 // per-part parse errors instead of swallowing them.
-func applyMessage(view *MessageView, m *mailparse.Message, folder string, page int, uid uint32, policy sanitize.RemotePolicy) {
+func applyMessage(view *MessageView, m *mailparse.Message, folder string, page int, uid uint32, policy sanitize.RemotePolicy, origin string) {
 	view.Subject = m.Header.Subject
 	view.From = addressList(m.Header.From)
 	view.To = addressList(m.Header.To)
 	view.Cc = addressList(m.Header.Cc)
 	view.Date = dateLabel(m.Header.Date)
-	applyBody(view, m, folder, page, uid, policy)
+	applyBody(view, m, folder, page, uid, policy, origin)
 	view.Truncated = m.Truncated
 	for _, e := range m.Errors {
 		view.ParseErrors = append(view.ParseErrors, e.Error())
@@ -275,7 +283,7 @@ func applyMessage(view *MessageView, m *mailparse.Message, folder string, page i
 // otherwise the sanitized, remote-content-processed HTML part. ADR-0008 makes
 // plain the preference whenever a message carries both. Remote images are
 // blocked per policy and cid references resolve to same-origin part URLs.
-func applyBody(view *MessageView, m *mailparse.Message, folder string, page int, uid uint32, policy sanitize.RemotePolicy) {
+func applyBody(view *MessageView, m *mailparse.Message, folder string, page int, uid uint32, policy sanitize.RemotePolicy, origin string) {
 	if m.Plain != "" {
 		view.Body = m.Plain
 		return
@@ -286,7 +294,12 @@ func applyBody(view *MessageView, m *mailparse.Message, folder string, page int,
 	body, remoteBlocked := sanitize.RenderBody(m.HTML, m.InlineCID, policy, func(section string) string {
 		return partURL(folder, uid, section)
 	})
+	// Wrap the sanitized body in the sandboxed frame's own document, which
+	// marks external links for the parent's leave-confirmation and carries the
+	// message-scope CSP. It operates on already-sanitized HTML, so javascript:
+	// has already been removed.
 	view.HTMLBody = template.HTML(body) // #nosec G203 -- RenderBody sanitizes the untrusted HTML.
+	view.SRCDoc = sanitize.MessageDocument(body, sanitize.MessageScopeCSP(origin))
 	if !remoteBlocked {
 		return
 	}
@@ -304,6 +317,23 @@ func loadImagesURL(folder string, page int, uid uint32) string {
 	return "/mail/message/images?folder=" + url.QueryEscape(folder) +
 		"&page=" + strconv.Itoa(page) +
 		"&uid=" + strconv.FormatUint(uint64(uid), 10)
+}
+
+// requestOrigin returns the request's own scheme and host as "scheme://host".
+// The sandboxed message frame has an opaque origin, so its CSP cannot use the
+// 'self' token and must name this origin explicitly. X-Forwarded-Proto is
+// honored (for a TLS-terminating proxy) but only http and https are accepted,
+// and the host always comes from the request, so a spoofed header can never
+// point the policy at a different host.
+func requestOrigin(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	if proto := r.Header.Get("X-Forwarded-Proto"); proto == "http" || proto == "https" {
+		scheme = proto
+	}
+	return scheme + "://" + r.Host
 }
 
 // dateLabel renders the decoded message date, or an empty string when the

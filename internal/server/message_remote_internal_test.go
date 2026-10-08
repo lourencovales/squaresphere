@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -83,10 +84,28 @@ func renderMessage(t *testing.T, s *Server, target string, user *AuthUser) strin
 	return rec.Body.String()
 }
 
-// remoteSrcAttr reports whether out carries a remote img src load path, not
-// merely the value inside the inert data-blocked-src attribute.
+// frameDoc returns the unescaped srcdoc document of the message iframe — the
+// sandboxed frame where the sanitized body lives — or "" when the fragment has
+// no message iframe. The outer template escapes the srcdoc attribute value, so
+// one unescape recovers the document the browser renders.
+func frameDoc(out string) string {
+	const marker = `srcdoc="`
+	i := strings.Index(out, marker)
+	if i < 0 {
+		return ""
+	}
+	rest := out[i+len(marker):]
+	j := strings.IndexByte(rest, '"')
+	if j < 0 {
+		return ""
+	}
+	return html.UnescapeString(rest[:j])
+}
+
+// remoteSrcAttr reports whether the message frame carries a remote img src load
+// path, not merely the value inside the inert data-blocked-src attribute.
 func remoteSrcAttr(out, url string) bool {
-	return strings.Contains(out, ` src="`+url+`"`)
+	return strings.Contains(frameDoc(out), ` src="`+url+`"`)
 }
 
 // TestMessageViewBlocksRemoteImagesUnderAsk proves the default policy rewrites a
@@ -101,9 +120,16 @@ func TestMessageViewBlocksRemoteImagesUnderAsk(t *testing.T) {
 	if remoteSrcAttr(body, "https://tracker.example/p.gif") {
 		t.Errorf("remote image kept its load path:\n%s", body)
 	}
+	frame := frameDoc(body)
 	for _, want := range []string{
 		`src="/static/blocked.svg"`,
 		`data-blocked-src="https://tracker.example/p.gif"`,
+	} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("blocked frame missing %q:\n%s", want, body)
+		}
+	}
+	for _, want := range []string{
 		`class="message-notice remote-content"`,
 		`hx-post="/mail/message/images?folder=INBOX&amp;page=1&amp;uid=1"`,
 		`name="csrf_token" value="csrf-token"`,
@@ -173,7 +199,7 @@ func TestMessageViewResolvesCIDToInternalPartURL(t *testing.T) {
 	body := renderMessage(t, s, "/mail/message?folder=INBOX&uid=1", remoteUser(""))
 
 	want := `src="/mail/message/part?folder=INBOX&amp;section=2&amp;uid=1"`
-	if !strings.Contains(body, want) {
+	if !strings.Contains(frameDoc(body), want) {
 		t.Errorf("cid did not resolve to the internal part URL %q:\n%s", want, body)
 	}
 	if strings.Contains(body, "Load images") {
