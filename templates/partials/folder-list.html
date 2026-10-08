@@ -1,0 +1,17 @@
+{{define "folder-list"}}
+{{if .}}<ul class="folder-list">
+{{range .}}{{template "folder-node" .}}{{end}}
+</ul>{{else}}<p class="folder-empty">No folders</p>{{end}}
+{{end}}
+
+{{define "folder-node"}}
+<li class="folder-item">
+<a class="{{.Class}}" href="{{.Href}}" hx-get="{{.Href}}" hx-target="#main" hx-swap="innerHTML" aria-current="{{.AriaCurrent}}" data-special-use="{{.SpecialUse}}">
+<span class="folder-name">{{.Name}}</span>
+{{if gt .Unread 0}}<span class="unread-badge">{{.Unread}}</span>{{end}}
+</a>
+{{if .Children}}<ul class="folder-children">
+{{range .Children}}{{template "folder-node" .}}{{end}}
+</ul>{{end}}
+</li>
+{{end}}

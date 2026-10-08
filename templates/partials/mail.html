@@ -8,6 +8,14 @@
 <button type="submit">Sign out</button>
 </form>
 </header>
+<div class="mail-body">
+<aside class="folder-pane">
+<h2 class="folder-heading">Folders</h2>
+{{template "folder-list" .Folders}}
+</aside>
+<section class="mail-pane">
 <p class="placeholder">Your mailbox will appear here.</p>
+</section>
+</div>
 </section>
 {{end}}

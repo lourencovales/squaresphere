@@ -14,10 +14,11 @@ import (
 
 // Server owns the route table and the dependencies handlers render with.
 type Server struct {
-	logger *slog.Logger
-	render *web.Renderer
-	mux    *http.ServeMux
-	auth   AuthConfig
+	logger  *slog.Logger
+	render  *web.Renderer
+	mux     *http.ServeMux
+	auth    AuthConfig
+	folders FolderSource
 }
 
 // Option configures optional Server dependencies.

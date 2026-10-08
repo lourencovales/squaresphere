@@ -1,0 +1,219 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/web"
+)
+
+// fakeFolderSource is the FolderSource seam stand-in: it records the account it
+// was asked about and returns a fixed tree.
+type fakeFolderSource struct {
+	folders []*FolderNode
+	err     error
+
+	user string
+	pass string
+}
+
+func (f *fakeFolderSource) ListFolders(_ context.Context, username, password string) ([]*FolderNode, error) {
+	f.user, f.pass = username, password
+	return f.folders, f.err
+}
+
+// folderTestServer builds the real templates over a fake folder source. A nil
+// source builds the server without one, as production is until the registry
+// ticket wires it.
+func folderTestServer(t *testing.T, src FolderSource) *Server {
+	t.Helper()
+	ren, err := web.New(webmail.Templates())
+	if err != nil {
+		t.Fatalf("web.New: %v", err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if src == nil {
+		return New(logger, ren, nil)
+	}
+	return New(logger, ren, nil, WithFolders(src))
+}
+
+// folderRequest builds an authenticated GET request, as requireAuth leaves it.
+func folderRequest(t *testing.T, target string) *http.Request {
+	t.Helper()
+	ctx := context.WithValue(t.Context(), authUserKey{}, &AuthUser{
+		Username: "test1@example.test",
+		Password: "s3cret",
+	})
+	return httptest.NewRequest(http.MethodGet, target, nil).WithContext(ctx)
+}
+
+// renderMail drives handleMail and asserts a 200, returning the body.
+func renderMail(t *testing.T, s *Server, target string, htmx bool) string {
+	t.Helper()
+	req := folderRequest(t, target)
+	if htmx {
+		req.Header.Set("HX-Request", "true")
+	}
+	rec := httptest.NewRecorder()
+	s.handleMail(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("handleMail(%s) status = %d, want 200", target, rec.Code)
+	}
+	return rec.Body.String()
+}
+
+// TestFolderTreeRendersNestedTreeWithUnreadAndSelection covers the render from
+// the folder model: nesting, unread badges, the default selection, and the
+// account credentials handed to the seam.
+func TestFolderTreeRendersNestedTreeWithUnreadAndSelection(t *testing.T) {
+	src := &fakeFolderSource{folders: []*FolderNode{
+		{Name: "INBOX", Unread: 3, Children: []*FolderNode{
+			{Name: "INBOX.Work", Unread: 1},
+		}},
+		{Name: "Sent", SpecialUse: imap.SpecialUseSent},
+	}}
+	s := folderTestServer(t, src)
+
+	body := renderMail(t, s, "/mail", false)
+
+	for _, want := range []string{
+		`class="folder-list"`,
+		`>INBOX<`,
+		`>INBOX.Work<`,
+		`>Sent<`,
+		`class="unread-badge">3<`,
+		`class="unread-badge">1<`,
+		`class="folder-children"`,
+		`data-special-use="1"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("mail page missing %q:\n%s", want, body)
+		}
+	}
+
+	// The child is nested in a children list that follows its parent.
+	parent := strings.Index(body, `>INBOX<`)
+	children := strings.Index(body, `class="folder-children"`)
+	child := strings.Index(body, `>INBOX.Work<`)
+	if !(parent >= 0 && parent < children && children < child) {
+		t.Errorf("INBOX.Work is not nested under INBOX (parent=%d children=%d child=%d)", parent, children, child)
+	}
+
+	// INBOX is highlighted by default, and only it.
+	if !strings.Contains(body, `class="folder-link selected"`) {
+		t.Errorf("default folder is not highlighted:\n%s", body)
+	}
+	if got := strings.Count(body, `aria-current="page"`); got != 1 {
+		t.Errorf("aria-current=page count = %d, want 1", got)
+	}
+
+	// The seam received the authenticated account's credentials.
+	if src.user != "test1@example.test" || src.pass != "s3cret" {
+		t.Errorf("ListFolders got (%q, %q), want the session identity", src.user, src.pass)
+	}
+}
+
+// TestFolderSelectionHighlightsNamedFolder covers selecting a folder through
+// the existing /mail route and the htmx request markup the link carries.
+func TestFolderSelectionHighlightsNamedFolder(t *testing.T) {
+	src := &fakeFolderSource{folders: []*FolderNode{
+		{Name: "INBOX"},
+		{Name: "Sent", Children: []*FolderNode{{Name: "Sent.Old"}}},
+	}}
+	s := folderTestServer(t, src)
+
+	body := renderMail(t, s, "/mail?folder=Sent.Old", false)
+
+	if !strings.Contains(body, `href="/mail?folder=Sent.Old"`) {
+		t.Errorf("selected folder link has the wrong href:\n%s", body)
+	}
+	if !strings.Contains(body, `hx-get="/mail?folder=Sent.Old"`) {
+		t.Errorf("folder link does not issue an htmx request:\n%s", body)
+	}
+	if !strings.Contains(body, `hx-target="#main"`) {
+		t.Errorf("folder link does not target the mail pane:\n%s", body)
+	}
+
+	// Exactly one folder is current, and it is the nested one.
+	if got := strings.Count(body, `class="folder-link selected"`); got != 1 {
+		t.Errorf("selected link count = %d, want 1:\n%s", got, body)
+	}
+	if got := strings.Count(body, `aria-current="page"`); got != 1 {
+		t.Errorf("aria-current=page count = %d, want 1", got)
+	}
+	if idx := strings.Index(body, `class="folder-link selected"`); idx >= 0 {
+		if !strings.Contains(body[idx:], `href="/mail?folder=Sent.Old"`) {
+			t.Errorf("the highlighted link is not Sent.Old:\n%s", body)
+		}
+	}
+}
+
+// TestFolderTreePartialVersusFullPage pins the render helper's HX-Request
+// behaviour: a fragment for htmx, the layout otherwise.
+func TestFolderTreePartialVersusFullPage(t *testing.T) {
+	src := &fakeFolderSource{folders: []*FolderNode{{Name: "INBOX"}}}
+	s := folderTestServer(t, src)
+
+	full := renderMail(t, s, "/mail", false)
+	if !strings.Contains(full, "<!doctype html>") {
+		t.Errorf("non-htmx response is not a full page:\n%s", full)
+	}
+	if !strings.Contains(full, `class="folder-list"`) {
+		t.Errorf("full page is missing the folder tree:\n%s", full)
+	}
+
+	fragment := renderMail(t, s, "/mail", true)
+	if strings.Contains(fragment, "<!doctype html>") {
+		t.Errorf("htmx response is a full page, want a fragment:\n%s", fragment)
+	}
+	if !strings.Contains(fragment, `class="folder-list"`) {
+		t.Errorf("htmx fragment is missing the folder tree:\n%s", fragment)
+	}
+}
+
+// TestFolderTreeEmptyState covers an account with no folders.
+func TestFolderTreeEmptyState(t *testing.T) {
+	s := folderTestServer(t, &fakeFolderSource{})
+
+	body := renderMail(t, s, "/mail", false)
+
+	if !strings.Contains(body, "No folders") {
+		t.Errorf("empty tree is missing the empty state:\n%s", body)
+	}
+	if strings.Contains(body, `class="folder-item"`) {
+		t.Errorf("empty tree rendered folder items:\n%s", body)
+	}
+}
+
+// TestMailWithoutFolderSourceRendersEmptyTree keeps the mail page working
+// before the production source is wired.
+func TestMailWithoutFolderSourceRendersEmptyTree(t *testing.T) {
+	s := folderTestServer(t, nil)
+
+	body := renderMail(t, s, "/mail", false)
+
+	if !strings.Contains(body, "No folders") {
+		t.Errorf("mail without a folder source is missing the empty state:\n%s", body)
+	}
+}
+
+// TestFolderSourceErrorRendersEmptyTree keeps a source failure from failing the
+// page.
+func TestFolderSourceErrorRendersEmptyTree(t *testing.T) {
+	s := folderTestServer(t, &fakeFolderSource{err: errors.New("imap unavailable")})
+
+	body := renderMail(t, s, "/mail", false)
+
+	if !strings.Contains(body, "No folders") {
+		t.Errorf("failed folder listing is missing the empty state:\n%s", body)
+	}
+}
