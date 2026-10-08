@@ -21,7 +21,13 @@ import (
 
 // emailPolicy is built once. A built bluemonday policy is safe for concurrent
 // Sanitize calls, so every render path can share this value.
-var emailPolicy = newEmailPolicy()
+var emailPolicy = buildEmailPolicy()
+
+// cidPolicy is the email policy plus the cid: URL scheme. Inline image
+// references must survive sanitization so RenderBody can resolve them to
+// internal part URLs; the public Policy() deliberately still strips cid:,
+// matching the ticket-24 scheme allowlist.
+var cidPolicy = buildEmailPolicy("cid")
 
 // Policy returns the built email sanitization policy. Callers must treat it as
 // read-only; a caller that needs different rules must build its own policy.
@@ -36,8 +42,10 @@ var (
 	tableCellAlign = regexp.MustCompile(`(?i)^(left|center|right)$`)
 )
 
-// newEmailPolicy builds the custom email policy from a UGC base.
-func newEmailPolicy() *bluemonday.Policy {
+// buildEmailPolicy builds the custom email policy from a UGC base. extraSchemes
+// adds URL schemes beyond the http/https/mailto allowlist (the cid: scheme, for
+// the inline-image render path).
+func buildEmailPolicy(extraSchemes ...string) *bluemonday.Policy {
 	p := bluemonday.UGCPolicy()
 
 	// Email arrives as a standalone document, so allow the document structure
@@ -71,6 +79,9 @@ func newEmailPolicy() *bluemonday.Policy {
 	p.RequireParseableURLs(true)
 	p.AllowRelativeURLs(false)
 	p.AllowURLSchemes("http", "https", "mailto")
+	for _, scheme := range extraSchemes {
+		p.AllowURLSchemes(scheme)
+	}
 	p.RequireNoFollowOnLinks(true)
 	p.RequireNoReferrerOnLinks(true)
 	p.AddTargetBlankToFullyQualifiedLinks(true)

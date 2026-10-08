@@ -4,8 +4,13 @@
 
 **Blocked by:** 24 HTML sanitization: bluemonday + CSS policy
 
-**Status:** ready-for-agent
+**Status:** in-review
 
-- [ ] remote images replaced with a blocked_src placeholder; click-to-load re-renders with images allowed
-- [ ] cid: references resolve to internal part URLs (not the network)
-- [ ] per-user image policy (allow/ask/never) honored
+- [x] remote images replaced with a blocked_src placeholder; click-to-load re-renders with images allowed
+- [x] cid: references resolve to internal part URLs (not the network)
+- [x] per-user image policy (allow/ask/never) honored
+
+Deferral: live cid rendering needs ticket 23's IMAP part-fetch adapter plus server
+wiring (`server.WithPartSource`); until then the part handler fails closed with 501.
+This ticket ships the PartSource seam, the part-serving handler, cid rewriting and
+the remote-content policy.

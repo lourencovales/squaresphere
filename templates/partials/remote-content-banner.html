@@ -1,0 +1,10 @@
+{{define "remote-content-banner"}}
+{{if .RemoteNever}}<p class="message-notice remote-content-never" role="status">Remote images are blocked by your settings.</p>
+{{else if .RemoteBlocked}}<div class="message-notice remote-content" role="status">
+<span class="remote-content-text">Remote images in this message are blocked.</span>
+<form class="remote-content-form" hx-post="{{.RemoteURL}}" hx-target="#mail-pane" hx-swap="innerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<button type="submit" class="remote-content-load">Load images</button>
+</form>
+</div>{{end}}
+{{end}}

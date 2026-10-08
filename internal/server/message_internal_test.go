@@ -111,24 +111,25 @@ func TestMessageViewRendersHeadersAndPlainBody(t *testing.T) {
 	}
 }
 
-// TestMessageViewPlaintextFallback covers the fallback: a message that carries
-// only HTML shows its converted text, never the raw markup.
-func TestMessageViewPlaintextFallback(t *testing.T) {
+// TestMessageViewHTMLFallbackSanitized covers the fallback: a message that
+// carries only HTML renders it sanitized rather than as converted text. Remote
+// content is rewritten by policy; this input carries none.
+func TestMessageViewHTMLFallbackSanitized(t *testing.T) {
 	src := &fakeMessageSource{opened: &OpenedMessage{UID: 1, Message: &mailparse.Message{
 		Header: mailparse.Header{Subject: "HTML only"},
-		HTML:   "<p>Hello <b>HTML</b> world</p><br>second line",
+		HTML:   `<p>Hello <b>HTML</b> world</p><br>second line<script>alert(1)</script>`,
 	}}}
 	s := messageViewServer(t, &fakeMessageStore{}, src)
 
 	body := renderMessageView(t, s, "/mail/message?folder=INBOX&uid=1")
 
-	for _, want := range []string{"Hello", "world", "second line"} {
+	for _, want := range []string{"Hello", "world", "second line", "<b>HTML</b>"} {
 		if !strings.Contains(body, want) {
-			t.Errorf("plaintext fallback missing %q:\n%s", want, body)
+			t.Errorf("HTML fallback missing %q:\n%s", want, body)
 		}
 	}
-	if strings.Contains(body, "<b>") || strings.Contains(body, "<p>") {
-		t.Errorf("plaintext fallback leaked raw markup:\n%s", body)
+	if strings.Contains(body, "alert(1)") {
+		t.Errorf("HTML fallback leaked script content:\n%s", body)
 	}
 }
 
