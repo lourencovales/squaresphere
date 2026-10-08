@@ -122,7 +122,7 @@ func TestMessageViewServesSecondRenderFromCache(t *testing.T) {
 	user := remoteUser("")
 	cache := sanitize.NewRenderCache(4)
 	// Seed the entry a first render of this message would have stored.
-	cache.Put(renderCacheKey(user.ID, folder, uid, sanitize.RemoteAsk, origin), sanitize.RenderEntry{Body: sentinel})
+	cache.Put(renderCacheKey(user.ID, folder, uid, 0, sanitize.RemoteAsk, origin), sanitize.RenderEntry{Body: sentinel})
 
 	s := remoteServer(t, htmlOnlySource(real), nil, WithRenderCache(cache))
 
@@ -146,6 +146,34 @@ func TestMessageViewServesSecondRenderFromCache(t *testing.T) {
 	other := s.messageViewPolicy(t.Context(), user, folder, 1, uid, sanitize.RemoteAsk, "https://other.test")
 	if !strings.Contains(string(other.HTMLBody), "the real body") {
 		t.Errorf("different origin did not miss the cache:\n%s", other.HTMLBody)
+	}
+}
+
+// TestMessageViewUIDValidityChangeMissesCache proves UIDVALIDITY is part of the
+// in-memory render key: a body cached under the folder's old UIDVALIDITY is not
+// served after the folder is recreated with a new one, even for the same UID.
+func TestMessageViewUIDValidityChangeMissesCache(t *testing.T) {
+	const real = `<p>recreated folder body</p>`
+	const sentinel = `<p>stale sentinel</p>`
+	const folder = "INBOX"
+	const uid = uint32(1)
+	const origin = "http://example.com"
+
+	user := remoteUser("")
+	cache := sanitize.NewRenderCache(4)
+	// A render cached under the folder's old UIDVALIDITY.
+	cache.Put(renderCacheKey(user.ID, folder, uid, 1000, sanitize.RemoteAsk, origin), sanitize.RenderEntry{Body: sentinel})
+
+	src := htmlOnlySource(real)
+	src.opened.UIDValidity = 2000 // the folder was recreated
+	s := remoteServer(t, src, nil, WithRenderCache(cache))
+
+	view := s.messageViewPolicy(t.Context(), user, folder, 1, uid, sanitize.RemoteAsk, origin)
+	if strings.Contains(string(view.HTMLBody), "stale sentinel") {
+		t.Errorf("a render from the old UIDVALIDITY was served for the new folder:\n%s", view.HTMLBody)
+	}
+	if !strings.Contains(string(view.HTMLBody), "recreated folder body") {
+		t.Errorf("the new UIDVALIDITY did not re-render the body:\n%s", view.HTMLBody)
 	}
 }
 

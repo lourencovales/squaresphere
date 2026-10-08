@@ -1,6 +1,7 @@
 package store
 
 import (
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -108,5 +109,86 @@ func TestFailureCountAndClear(t *testing.T) {
 		if got, err := st.FailureCount(ctx, key, start); err != nil || got != 0 {
 			t.Errorf("FailureCount after clear = (%d, %v), want (0, nil)", got, err)
 		}
+	}
+}
+
+// TestPurgeStaleFailuresKeepsActiveLockout pins the cleanup's boundary: a row
+// whose window has long expired is removed, while a row in the window still
+// enforcing a lockout survives even though older rows are being swept.
+func TestPurgeStaleFailuresKeepsActiveLockout(t *testing.T) {
+	st := testStore(t)
+	ctx := t.Context()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	now := time.Now()
+	// A lockout that is in force: the window containing now.
+	activeWindow := now.Truncate(time.Hour)
+	// A window that expired long before the cutoff below.
+	staleWindow := activeWindow.Add(-48 * time.Hour)
+
+	if _, err := st.IncrementFailure(ctx, "login:ip:192.0.2.10", activeWindow); err != nil {
+		t.Fatalf("IncrementFailure active: %v", err)
+	}
+	if _, err := st.IncrementFailure(ctx, "login:ip:192.0.2.11", staleWindow); err != nil {
+		t.Fatalf("IncrementFailure stale: %v", err)
+	}
+
+	// Retain one day, so the active window is inside retention and the stale
+	// window is not.
+	deleted, err := st.PurgeStaleFailures(ctx, now.Add(-24*time.Hour), 100)
+	if err != nil {
+		t.Fatalf("PurgeStaleFailures: %v", err)
+	}
+	if deleted != 1 {
+		t.Errorf("deleted = %d, want 1 (only the expired window)", deleted)
+	}
+
+	if got, err := st.FailureCount(ctx, "login:ip:192.0.2.10", activeWindow); err != nil || got != 1 {
+		t.Errorf("active lockout counter = (%d, %v), want (1, nil) after purge", got, err)
+	}
+	if got, err := st.FailureCount(ctx, "login:ip:192.0.2.11", staleWindow); err != nil || got != 0 {
+		t.Errorf("stale counter = (%d, %v), want (0, nil) after purge", got, err)
+	}
+}
+
+// TestPurgeStaleFailuresIsBounded proves one call deletes at most limit rows,
+// so cleanup can never become an unbounded, lock-heavy delete.
+func TestPurgeStaleFailuresIsBounded(t *testing.T) {
+	st := testStore(t)
+	ctx := t.Context()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	now := time.Now()
+	staleWindow := now.Add(-48 * time.Hour)
+	for i := range 5 {
+		key := "login:ip:198.51.100." + strconv.Itoa(i)
+		if _, err := st.IncrementFailure(ctx, key, staleWindow); err != nil {
+			t.Fatalf("IncrementFailure %s: %v", key, err)
+		}
+	}
+
+	deleted, err := st.PurgeStaleFailures(ctx, now.Add(-24*time.Hour), 2)
+	if err != nil {
+		t.Fatalf("PurgeStaleFailures: %v", err)
+	}
+	if deleted != 2 {
+		t.Errorf("first bounded delete = %d, want 2", deleted)
+	}
+
+	// Repeating in a loop drains the backlog without a single unbounded delete.
+	total := deleted
+	for deleted == 2 {
+		deleted, err = st.PurgeStaleFailures(ctx, now.Add(-24*time.Hour), 2)
+		if err != nil {
+			t.Fatalf("PurgeStaleFailures repeat: %v", err)
+		}
+		total += deleted
+	}
+	if total != 5 {
+		t.Errorf("drained %d rows, want 5", total)
 	}
 }

@@ -631,7 +631,7 @@ func TestLoginBelowThresholdAllowsLegitimateLogin(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("legitimate login status = %d, want 303", rec.Code)
 	}
-	if got := f.failures.countFor("login:ip:192.0.2.1", time.Now().Truncate(time.Hour)); got != 0 {
+	if got := f.failures.countFor("login:ip:192.0.2.1|user:alice@example.org", time.Now().Truncate(time.Hour)); got != 0 {
 		t.Errorf("failure count after a successful login = %d, want 0", got)
 	}
 }
@@ -668,6 +668,46 @@ func TestLoginLockoutNotBypassedByForwardedFor(t *testing.T) {
 
 // TestClientIPUsesForwardedForFromTrustedProxy proves the client IP comes from
 // the leftmost untrusted X-Forwarded-For hop when the peer is a trusted proxy.
+// TestLoginLockoutScopedToUsername proves the failure key folds in the
+// submitted username: an attacker who can spoof X-Forwarded-For from inside a
+// trusted-proxy network cannot lock out a victim's address for an unrelated
+// username, and a different username from the same address stays unaffected.
+func TestLoginLockoutScopedToUsername(t *testing.T) {
+	f := newLoginFixture(t, func(c *AuthConfig) {
+		c.LockoutThreshold = 2
+		c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	})
+	f.auth.err = auth.ErrInvalidCredentials
+
+	post := func(username string) int {
+		token, cookie := f.csrfToken(t)
+		req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(url.Values{
+			"csrf_token": {token},
+			"username":   {username},
+			"password":   {"wrong"},
+		}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.RemoteAddr = "10.0.0.9:5555"
+		req.Header.Set("X-Forwarded-For", "203.0.113.50")
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		f.srv.Handler().ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	for range 2 {
+		if code := post("victim@example.org"); code != http.StatusUnauthorized {
+			t.Fatalf("victim failure status = %d, want 401", code)
+		}
+	}
+	if code := post("other@example.org"); code == http.StatusTooManyRequests {
+		t.Error("a different username from the same address was locked out")
+	}
+	if code := post("victim@example.org"); code != http.StatusTooManyRequests {
+		t.Errorf("victim status after threshold = %d, want 429", code)
+	}
+}
+
 func TestClientIPUsesForwardedForFromTrustedProxy(t *testing.T) {
 	f := newLoginFixture(t, func(c *AuthConfig) {
 		c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}

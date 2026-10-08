@@ -109,16 +109,20 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	username := strings.TrimSpace(r.PostFormValue("username"))
+	password := r.PostFormValue("password")
+
 	// Enforce the failed-login lockout before touching the mail server, so a
-	// locked-out client cannot keep spending IMAP connections.
-	if retryAfter, locked := s.loginLockedOut(r); locked {
+	// locked-out client cannot keep spending IMAP connections. The key includes
+	// the submitted username (see failureKey), so an attacker inside a trusted
+	// proxy network cannot weaponize the limiter by spoofing X-Forwarded-For for
+	// a victim's address alone.
+	if retryAfter, locked := s.loginLockedOut(r, username); locked {
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 		s.loginError(w, r, http.StatusTooManyRequests, lockoutError, "")
 		return
 	}
 
-	username := strings.TrimSpace(r.PostFormValue("username"))
-	password := r.PostFormValue("password")
 	if username == "" || password == "" {
 		s.loginError(w, r, http.StatusBadRequest, genericLoginError, username)
 		return
@@ -126,7 +130,7 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 
 	if err := s.auth.Auth.Authenticate(r.Context(), username, password); err != nil {
 		if errors.Is(err, auth.ErrInvalidCredentials) {
-			s.recordFailure(r)
+			s.recordFailure(r, username)
 			s.loginError(w, r, http.StatusUnauthorized, genericLoginError, username)
 			return
 		}
@@ -140,7 +144,7 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	// session id: any cookie presented at login is destroyed before the new
 	// session is minted, so the id that guarded the anonymous form never guards
 	// the authenticated session.
-	s.clearFailures(r)
+	s.clearFailures(r, username)
 	s.rotateSession(r)
 
 	sess, err := s.createSession(r, username, password)
@@ -323,36 +327,43 @@ func (s *Server) loginError(w http.ResponseWriter, r *http.Request, status int, 
 	}
 }
 
-// recordFailure advances the fixed-window counter for the client's address. A
-// failure to record must not turn a rejected login into a server error.
-func (s *Server) recordFailure(r *http.Request) {
+// recordFailure advances the fixed-window counter for the client's address and
+// username. A failure to record must not turn a rejected login into a server
+// error.
+func (s *Server) recordFailure(r *http.Request, username string) {
 	if s.auth.Failures == nil {
 		return
 	}
 	windowStart := time.Now().Truncate(s.rateWindow())
-	if _, err := s.auth.Failures.IncrementFailure(r.Context(), s.failureKey(r), windowStart); err != nil {
+	if _, err := s.auth.Failures.IncrementFailure(r.Context(), s.failureKey(r, username), windowStart); err != nil {
 		s.logger.ErrorContext(r.Context(), "login: record failure",
 			"request_id", RequestID(r.Context()), "error", err)
 	}
 }
 
 // failureKey names the fixed-window counter a client's failures accumulate in.
-func (s *Server) failureKey(r *http.Request) string {
-	return "login:ip:" + s.clientIP(r)
+// It combines the client address with the submitted username, so an attacker
+// who can spoof X-Forwarded-For (a host inside a configured trusted-proxy
+// network) cannot key the limiter on a victim's address alone: they must also
+// know the username being targeted. The username is folded in lower-cased and
+// trimmed so case or whitespace cannot split one client's windows.
+func (s *Server) failureKey(r *http.Request, username string) string {
+	return "login:ip:" + s.clientIP(r) + "|user:" + strings.ToLower(strings.TrimSpace(username))
 }
 
 // loginLockedOut reports whether the client has reached the failure threshold
 // in the current fixed window, and how many seconds remain in that window. The
-// count is keyed by client IP, so a locked-out client recovers when the window
-// rolls over and a successful login from another client is unaffected.
-func (s *Server) loginLockedOut(r *http.Request) (retryAfter int, locked bool) {
+// count is keyed by client IP and username, so a locked-out client recovers when
+// the window rolls over and a successful login from another client is
+// unaffected.
+func (s *Server) loginLockedOut(r *http.Request, username string) (retryAfter int, locked bool) {
 	reader, ok := s.auth.Failures.(FailureReader)
 	if !ok {
 		return 0, false
 	}
 	window := s.rateWindow()
 	start := time.Now().Truncate(window)
-	count, err := reader.FailureCount(r.Context(), s.failureKey(r), start)
+	count, err := reader.FailureCount(r.Context(), s.failureKey(r, username), start)
 	if err != nil {
 		s.logger.ErrorContext(r.Context(), "login: read failure counter",
 			"request_id", RequestID(r.Context()), "error", err)
@@ -370,12 +381,12 @@ func (s *Server) loginLockedOut(r *http.Request) (retryAfter int, locked bool) {
 
 // clearFailures drops the client's failure history after a successful login, so
 // a legitimate user who mistyped a few times is not pushed toward a lockout.
-func (s *Server) clearFailures(r *http.Request) {
+func (s *Server) clearFailures(r *http.Request, username string) {
 	resetter, ok := s.auth.Failures.(FailureResetter)
 	if !ok {
 		return
 	}
-	if err := resetter.ClearFailures(r.Context(), s.failureKey(r)); err != nil {
+	if err := resetter.ClearFailures(r.Context(), s.failureKey(r, username)); err != nil {
 		s.logger.ErrorContext(r.Context(), "login: clear failure counter",
 			"request_id", RequestID(r.Context()), "error", err)
 	}

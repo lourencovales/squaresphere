@@ -50,3 +50,35 @@ func (s *Store) ClearFailures(ctx context.Context, key string) error {
 	}
 	return nil
 }
+
+// DefaultStaleFailureBatch bounds one PurgeStaleFailures call when the caller
+// passes a non-positive limit.
+const DefaultStaleFailureBatch = 1000
+
+// PurgeStaleFailures deletes up to limit rate_limit rows whose window began
+// before cutoff and returns the number deleted. The LIMIT keeps each call's
+// lock footprint and write volume bounded, so a sweep is never one
+// table-wide, lock-heavy operation: the caller repeats until the returned
+// count is below limit. Only windows that began before cutoff are eligible, so
+// passing a cutoff newer than the current window never removes a counter that
+// is still enforcing a lockout.
+func (s *Store) PurgeStaleFailures(ctx context.Context, cutoff time.Time, limit int) (int64, error) {
+	if limit <= 0 {
+		limit = DefaultStaleFailureBatch
+	}
+	// The subquery walks the window_start index with the LIMIT, so each call
+	// touches at most limit rows and the ctid delete never scans the table.
+	const query = `
+DELETE FROM rate_limit
+WHERE ctid IN (
+	SELECT ctid FROM rate_limit
+	WHERE window_start < $1
+	ORDER BY window_start
+	LIMIT $2
+)`
+	tag, err := s.pool.Exec(ctx, query, cutoff, limit)
+	if err != nil {
+		return 0, fmt.Errorf("purge stale failure counters before %s: %w", cutoff.UTC().Format(time.RFC3339), err)
+	}
+	return tag.RowsAffected(), nil
+}

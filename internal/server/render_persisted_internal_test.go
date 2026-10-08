@@ -81,7 +81,7 @@ func TestMessageViewConsultsPersistedCacheOnColdL1(t *testing.T) {
 	if len(store.gets) != 1 {
 		t.Errorf("persisted Get calls after promotion = %d, want 1", len(store.gets))
 	}
-	if _, ok := s.renders.Get(renderCacheKey(user.ID, folder, uid, sanitize.RemoteAsk, origin)); !ok {
+	if _, ok := s.renders.Get(renderCacheKey(user.ID, folder, uid, 0, sanitize.RemoteAsk, origin)); !ok {
 		t.Error("persisted hit was not promoted into the in-memory cache")
 	}
 }

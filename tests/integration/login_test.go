@@ -309,10 +309,11 @@ func TestLoginWrongPasswordIsGenericAndCountsFailure(t *testing.T) {
 		t.Errorf("body = %q, want the generic credential error", body)
 	}
 
+	// The failure key combines the client address and the submitted username
+	// (see server.failureKey), so match on the address prefix.
 	var count int
 	err := srv.pool.QueryRow(t.Context(),
-		`SELECT count FROM rate_limit WHERE key = $1 ORDER BY window_start DESC LIMIT 1`,
-		"login:ip:127.0.0.1").Scan(&count)
+		`SELECT count FROM rate_limit WHERE key LIKE 'login:ip:127.0.0.1|user:%' ORDER BY window_start DESC LIMIT 1`).Scan(&count)
 	if err != nil {
 		t.Fatalf("read rate_limit counter: %v", err)
 	}
