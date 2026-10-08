@@ -50,6 +50,9 @@ type mailPage struct {
 	// Selected is the folder the list is showing, so the toolbar search form
 	// scopes its query to the folder the user is in.
 	Selected string
+	// Quota is the account's storage quota shown in the folder pane, or the
+	// unavailable state when the server does not report one.
+	Quota QuotaView
 }
 
 // handleLogin renders the login form.
@@ -187,6 +190,7 @@ func (s *Server) handleMail(w http.ResponseWriter, r *http.Request) {
 		Folders:   folders,
 		Messages:  s.messagePage(r.Context(), user, selected, pageNumber(r)),
 		Selected:  selected,
+		Quota:     s.quotaView(r.Context(), user),
 	}); err != nil {
 		s.logger.ErrorContext(r.Context(), "render mail page",
 			"request_id", RequestID(r.Context()), "error", err)
