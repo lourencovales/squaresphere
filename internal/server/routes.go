@@ -31,6 +31,11 @@ func (s *Server) routes(static fs.FS) {
 	s.mux.Handle("GET /mail/message/attachment", s.requireAuth(http.HandlerFunc(s.handleMailAttachment)))
 	s.mux.Handle("GET /mail/updates", s.requireAuth(http.HandlerFunc(s.handleMailUpdates)))
 	s.mux.Handle("POST /compose/send", s.requireAuth(http.HandlerFunc(s.handleComposeSend)))
+
+	// Ticket 37: per-user preferences and the keyboard-shortcut help surface.
+	s.mux.Handle("GET /settings", s.requireAuth(http.HandlerFunc(s.handleSettings)))
+	s.mux.Handle("POST /settings", s.requireAuth(http.HandlerFunc(s.handleSettingsPost)))
+	s.mux.Handle("GET /help", s.requireAuth(http.HandlerFunc(s.handleHelp)))
 }
 
 // handleIndex redirects the site root to the entry page.

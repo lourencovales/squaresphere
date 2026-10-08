@@ -1,0 +1,9 @@
+{{define "keyboard-shortcuts"}}
+<table class="shortcut-table">
+<caption class="visually-hidden">Keyboard shortcuts</caption>
+<thead><tr><th scope="col">Keys</th><th scope="col">Action</th></tr></thead>
+<tbody>
+{{range .}}<tr><th scope="row" class="shortcut-keys"><kbd>{{.Keys}}</kbd></th><td class="shortcut-action">{{.Action}}</td></tr>
+{{end}}</tbody>
+</table>
+{{end}}

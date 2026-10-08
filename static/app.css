@@ -1,0 +1,302 @@
+/* Application styles for the htmx-first UI.
+ *
+ * Theme: every colour flows from custom properties on :root, redefined under
+ * prefers-color-scheme: dark. `color-scheme` (set in the meta tag) makes form
+ * controls and scrollbars follow the same choice. No JavaScript is needed to
+ * pick a theme, and the app CSP (style-src 'self' 'unsafe-inline') allows this
+ * file to load from /static/.
+ *
+ * Layout: .mail-body is a three-pane grid on wide screens (folders | list |
+ * message) and collapses to a single scrolling column on narrow screens. */
+
+:root {
+  color-scheme: light dark;
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --surface-muted: #eef0f4;
+  --text: #1b1f24;
+  --text-muted: #5a6472;
+  --border: #d6dae0;
+  --accent: #2354a8;
+  --accent-contrast: #ffffff;
+  --selected: #dbe6fb;
+  --danger: #a4232a;
+  --focus: #b45309;
+  --radius: 6px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171b;
+    --surface: #1d2127;
+    --surface-muted: #262b33;
+    --text: #e8eaed;
+    --text-muted: #a3acba;
+    --border: #3a4048;
+    --accent: #7aa5ee;
+    --accent-contrast: #10131a;
+    --selected: #2a3a58;
+    --danger: #f0a0a5;
+    --focus: #f0b866;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+a {
+  color: var(--accent);
+}
+
+/* A visible focus ring on every interactive element, so keyboard users can
+ * always see where they are. */
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+#main:focus {
+  outline: none;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+}
+
+.skip-link:focus {
+  left: 0.5rem;
+  top: 0.5rem;
+  z-index: 10;
+  background: var(--surface);
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.mail {
+  padding: 0.75rem;
+}
+
+.mail-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  padding: 0.5rem 0.75rem;
+  margin-bottom: 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.mail-toolbar h1 {
+  font-size: 1.1rem;
+  margin: 0;
+}
+
+.mail-toolbar-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.mail-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  align-items: end;
+}
+
+.mail-search label {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.mail-search input[type="search"],
+.mail-search input[type="date"] {
+  min-width: 8rem;
+}
+
+/* Three-pane layout: folders, message list, opened message. On wide screens
+ * the panes sit side by side; narrow screens stack them. */
+.mail-body {
+  display: grid;
+  grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: start;
+}
+
+.folder-pane,
+.mail-pane {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.5rem;
+  min-width: 0;
+}
+
+.folder-list,
+.folder-children {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.folder-children {
+  padding-left: 0.75rem;
+}
+
+.folder-link {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.25rem 0.4rem;
+  border-radius: var(--radius);
+  text-decoration: none;
+  color: var(--text);
+}
+
+.folder-link:hover {
+  background: var(--surface-muted);
+}
+
+.folder-link.selected {
+  background: var(--selected);
+  font-weight: 600;
+}
+
+.unread-badge {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border-radius: 999px;
+  padding: 0 0.4rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.message-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.message-table th,
+.message-table td {
+  text-align: left;
+  padding: 0.3rem 0.4rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.message-row.selected,
+.message-row[aria-selected="true"] {
+  background: var(--selected);
+}
+
+.message-row.unread .message-subject {
+  font-weight: 700;
+}
+
+.message-link {
+  text-decoration: none;
+}
+
+.message-loading,
+.message-empty,
+.folder-empty,
+.search-empty {
+  color: var(--text-muted);
+}
+
+.message-error,
+.search-error,
+.settings-error {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.settings-saved {
+  color: var(--accent);
+}
+
+.htmx-indicator {
+  display: none;
+}
+
+.htmx-request .htmx-indicator,
+.htmx-request.htmx-indicator {
+  display: block;
+}
+
+/* Keyboard shortcut help, shared by the mail sidebar and the /help page. */
+.keyboard-help {
+  margin-top: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.shortcut-table {
+  border-collapse: collapse;
+  margin-top: 0.5rem;
+}
+
+.shortcut-table th,
+.shortcut-table td {
+  text-align: left;
+  padding: 0.25rem 0.75rem 0.25rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+kbd {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.05rem 0.35rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85em;
+}
+
+.settings-form {
+  max-width: 30rem;
+}
+
+.settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0 0 0.75rem;
+}
+
+@media (max-width: 48rem) {
+  .mail-body {
+    grid-template-columns: 1fr;
+  }
+
+  .message-table .message-size,
+  .message-table .message-flags {
+    display: none;
+  }
+}

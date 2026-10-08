@@ -53,6 +53,9 @@ type mailPage struct {
 	// Quota is the account's storage quota shown in the folder pane, or the
 	// unavailable state when the server does not report one.
 	Quota QuotaView
+	// Shortcuts documents the keyboard bindings the mail page also exposes
+	// inline (ticket 37).
+	Shortcuts []shortcut
 }
 
 // handleLogin renders the login form.
@@ -191,6 +194,7 @@ func (s *Server) handleMail(w http.ResponseWriter, r *http.Request) {
 		Messages:  s.messagePage(r.Context(), user, selected, pageNumber(r)),
 		Selected:  selected,
 		Quota:     s.quotaView(r.Context(), user),
+		Shortcuts: keyboardShortcuts,
 	}); err != nil {
 		s.logger.ErrorContext(r.Context(), "render mail page",
 			"request_id", RequestID(r.Context()), "error", err)

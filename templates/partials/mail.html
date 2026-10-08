@@ -2,7 +2,11 @@
 <section class="mail" aria-labelledby="mail-title">
 <header class="mail-toolbar">
 <h1 id="mail-title">Webmail</h1>
+<nav class="mail-toolbar-actions" aria-label="Mail actions">
 <button type="button" hx-get="/compose" hx-target="#mail-pane" hx-swap="innerHTML">Compose</button>
+<a class="mail-settings" href="/settings" hx-get="/settings" hx-target="#mail-pane" hx-swap="innerHTML">Settings</a>
+<a class="mail-help" href="/help" hx-get="/help" hx-target="#mail-pane" hx-swap="innerHTML">Keyboard shortcuts</a>
+</nav>
 <span class="identity">Signed in as {{.Username}}</span>
 <form method="post" action="/logout" hx-post="/logout" hx-target="#main" hx-swap="innerHTML">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -22,7 +26,7 @@
 </form>
 </header>
 <div class="mail-body">
-<aside class="folder-pane">
+<aside class="folder-pane" aria-label="Mail folders">
 <h2 class="folder-heading">Folders</h2>
 {{template "folder-list" .Folders}}
 <div class="folder-quota" id="folder-quota">
@@ -31,10 +35,14 @@
 {{else}}<span class="quota-unavailable">Quota unavailable</span>{{end}}
 </div>
 </aside>
-<section class="mail-pane" id="mail-pane">
+<section class="mail-pane" id="mail-pane" aria-label="Message list">
 {{template "message-list" .Messages}}
 </section>
 </div>
 {{template "realtime" .Messages}}
+<details class="keyboard-help">
+<summary>Keyboard shortcuts</summary>
+{{template "keyboard-shortcuts" .Shortcuts}}
+</details>
 </section>
 {{end}}

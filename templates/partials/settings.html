@@ -1,0 +1,46 @@
+{{define "settings"}}
+<section class="settings" aria-labelledby="settings-title">
+<h1 id="settings-title">Settings</h1>
+{{if .Saved}}<p class="settings-saved" role="status">Settings saved.</p>{{end}}
+{{if .Error}}<p class="settings-error" role="alert">{{.Error}}</p>{{end}}
+<form class="settings-form" method="post" action="/settings" hx-post="/settings" hx-target="closest .settings" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<p class="settings-field">
+<label for="settings-page-size">Messages per page</label>
+<input id="settings-page-size" name="page_size" type="number" min="1" max="500" step="1" value="{{.PageSize}}" required>
+</p>
+<p class="settings-field">
+<label for="settings-body">Message body</label>
+<select id="settings-body" name="body_preference">
+{{if eq .BodyPreference "html"}}<option value="plain">Plain text first</option>
+<option value="html" selected>HTML when available</option>{{else}}<option value="plain" selected>Plain text first</option>
+<option value="html">HTML when available</option>{{end}}
+</select>
+</p>
+<p class="settings-field">
+<label for="settings-remote">Remote images</label>
+<select id="settings-remote" name="remote_policy">
+{{if eq .RemotePolicy "ask"}}<option value="">Use server default</option>
+<option value="ask" selected>Ask before loading</option>
+<option value="allow">Always load</option>
+<option value="never">Never load</option>{{else if eq .RemotePolicy "allow"}}<option value="">Use server default</option>
+<option value="ask">Ask before loading</option>
+<option value="allow" selected>Always load</option>
+<option value="never">Never load</option>{{else if eq .RemotePolicy "never"}}<option value="">Use server default</option>
+<option value="ask">Ask before loading</option>
+<option value="allow">Always load</option>
+<option value="never" selected>Never load</option>{{else}}<option value="" selected>Use server default</option>
+<option value="ask">Ask before loading</option>
+<option value="allow">Always load</option>
+<option value="never">Never load</option>{{end}}
+</select>
+</p>
+<p class="settings-field">
+<label for="settings-timezone">Timezone</label>
+<input id="settings-timezone" name="timezone" list="settings-timezones" value="{{.Timezone}}" placeholder="UTC" autocomplete="off">
+<datalist id="settings-timezones">{{range .Timezones}}<option value="{{.}}"></option>{{end}}</datalist>
+</p>
+<button type="submit" class="settings-save">Save settings</button>
+</form>
+</section>
+{{end}}

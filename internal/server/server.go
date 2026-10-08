@@ -47,6 +47,10 @@ type Server struct {
 	// sender submits composed messages over SMTP. A nil sender answers the send
 	// route with "sending is unavailable".
 	sender Sender
+
+	// settings persists per-user UI preferences (ticket 37). Nil serves the
+	// built-in defaults and refuses saves.
+	settings SettingsStore
 }
 
 // Option configures optional Server dependencies.
