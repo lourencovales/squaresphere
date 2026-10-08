@@ -144,14 +144,16 @@ func (cfg Config) dialer() *net.Dialer {
 
 // tlsConfig returns a copy of the configured TLS settings with ServerName
 // defaulted to the host, so certificate verification works without the caller
-// having to set it.
+// having to set it. MinVersion is pinned to TLS 1.3 on both branches so a
+// future change to Go's default cannot weaken this connection.
 func (cfg Config) tlsConfig() *tls.Config {
 	if cfg.TLSConfig == nil {
-		return &tls.Config{ServerName: cfg.Host}
+		return &tls.Config{ServerName: cfg.Host, MinVersion: tls.VersionTLS13}
 	}
 	clone := cfg.TLSConfig.Clone()
 	if clone.ServerName == "" {
 		clone.ServerName = cfg.Host
 	}
+	clone.MinVersion = tls.VersionTLS13
 	return clone
 }

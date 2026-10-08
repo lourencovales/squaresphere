@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -133,6 +135,44 @@ func TestCreateAndGetRoundTrip(t *testing.T) {
 	}
 }
 
+func TestCreateTruncatesLongUserAgent(t *testing.T) {
+	repo, pool := testRepo(t)
+	ctx := t.Context()
+	userID := createUser(t, pool, "alice")
+
+	cases := []struct {
+		name string
+		ua   string
+	}{
+		{"ascii", strings.Repeat("a", 4096)},
+		// 3-byte runes: the byte cap lands mid-rune, so the cut must be pulled
+		// back to keep the stored text valid UTF-8.
+		{"multibyte", strings.Repeat("€", 1000)},
+	}
+	for i, tc := range cases {
+		id := fmt.Sprintf("sid-ua-%d", i)
+		s := newSession(userID, id)
+		s.UserAgent = tc.ua
+		created, err := repo.Create(ctx, s)
+		if err != nil {
+			t.Fatalf("%s: create: %v", tc.name, err)
+		}
+		if len(created.UserAgent) > maxUserAgentLen {
+			t.Errorf("%s: created user_agent length = %d, want <= %d", tc.name, len(created.UserAgent), maxUserAgentLen)
+		}
+		if !utf8.ValidString(created.UserAgent) {
+			t.Errorf("%s: created user_agent is not valid UTF-8", tc.name)
+		}
+		got, err := repo.Get(ctx, id)
+		if err != nil {
+			t.Fatalf("%s: get: %v", tc.name, err)
+		}
+		if got.UserAgent != created.UserAgent {
+			t.Errorf("%s: stored user_agent = %q, want %q", tc.name, got.UserAgent, created.UserAgent)
+		}
+	}
+}
+
 func TestCreateStoresNullIPForZeroAddress(t *testing.T) {
 	repo, pool := testRepo(t)
 	ctx := t.Context()
@@ -157,6 +197,32 @@ func TestGetUnknownSessionIsNotFound(t *testing.T) {
 	_, err := repo.Get(t.Context(), "does-not-exist")
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("get unknown = %v, want ErrNotFound", err)
+	}
+}
+
+func TestGetExpiredSessionIsNotFound(t *testing.T) {
+	repo, pool := testRepo(t)
+	ctx := t.Context()
+	userID := createUser(t, pool, "alice")
+
+	expired := newSession(userID, "sid-expired-get")
+	expired.ExpiresAt = time.Now().Add(-time.Minute)
+	if _, err := repo.Create(ctx, expired); err != nil {
+		t.Fatalf("create expired: %v", err)
+	}
+
+	// The row still exists; only Get's expiry gate must hide it, so a request
+	// racing PurgeExpired cannot use a dead session.
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM sessions WHERE id = $1`, "sid-expired-get").Scan(&count); err != nil {
+		t.Fatalf("count expired row: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("expired session row count = %d, want 1 (purge has not run)", count)
+	}
+
+	if _, err := repo.Get(ctx, "sid-expired-get"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("get expired = %v, want ErrNotFound", err)
 	}
 }
 
@@ -287,5 +353,102 @@ func TestCapSessionsPerUserRejectsNonPositiveMax(t *testing.T) {
 	repo := New(nil)
 	if _, err := repo.CapSessionsPerUser(t.Context(), 1, 0); err == nil {
 		t.Fatal("cap with max=0: want an error, got nil")
+	}
+}
+
+func TestCapSessionsPerUserDeletesAllAboveCap(t *testing.T) {
+	repo, pool := testRepo(t)
+	ctx := t.Context()
+	alice := createUser(t, pool, "alice")
+
+	// Four sessions, oldest to newest by last_seen.
+	ids := []string{"sid-1", "sid-2", "sid-3", "sid-4"}
+	for i, id := range ids {
+		if _, err := repo.Create(ctx, newSession(alice, id)); err != nil {
+			t.Fatalf("create %s: %v", id, err)
+		}
+		if _, err := pool.Exec(ctx,
+			`UPDATE sessions SET last_seen = $2 WHERE id = $1`, id, time.Now().Add(time.Duration(i-4)*time.Hour)); err != nil {
+			t.Fatalf("age %s: %v", id, err)
+		}
+	}
+
+	n, err := repo.CapSessionsPerUser(ctx, alice, 2)
+	if err != nil {
+		t.Fatalf("cap: %v", err)
+	}
+	if n != 2 {
+		t.Errorf("capped %d sessions, want 2", n)
+	}
+	for _, id := range []string{"sid-1", "sid-2"} {
+		if _, err := repo.Get(ctx, id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("get %s = %v, want ErrNotFound (evicted)", id, err)
+		}
+	}
+	for _, id := range []string{"sid-3", "sid-4"} {
+		if _, err := repo.Get(ctx, id); err != nil {
+			t.Errorf("get %s = %v, want nil (kept)", id, err)
+		}
+	}
+}
+
+func TestCapSessionsPerUserBreaksTiesByID(t *testing.T) {
+	repo, pool := testRepo(t)
+	ctx := t.Context()
+	alice := createUser(t, pool, "alice")
+
+	// Equal last_seen and created_at leave the id as the only tiebreaker;
+	// ORDER BY ... id DESC keeps the greatest ids, so sid-a is the evictee.
+	sameSeen := time.Now().Add(-time.Hour).Truncate(time.Microsecond)
+	sameCreated := time.Now().Add(-2 * time.Hour).Truncate(time.Microsecond)
+	for _, id := range []string{"sid-a", "sid-b", "sid-c"} {
+		if _, err := repo.Create(ctx, newSession(alice, id)); err != nil {
+			t.Fatalf("create %s: %v", id, err)
+		}
+		if _, err := pool.Exec(ctx,
+			`UPDATE sessions SET last_seen = $2, created_at = $3 WHERE id = $1`, id, sameSeen, sameCreated); err != nil {
+			t.Fatalf("tie %s: %v", id, err)
+		}
+	}
+
+	n, err := repo.CapSessionsPerUser(ctx, alice, 2)
+	if err != nil {
+		t.Fatalf("cap: %v", err)
+	}
+	if n != 1 {
+		t.Errorf("capped %d sessions, want 1", n)
+	}
+	if _, err := repo.Get(ctx, "sid-a"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("get sid-a = %v, want ErrNotFound (lowest id evicted)", err)
+	}
+	for _, id := range []string{"sid-b", "sid-c"} {
+		if _, err := repo.Get(ctx, id); err != nil {
+			t.Errorf("get %s = %v, want nil (kept)", id, err)
+		}
+	}
+}
+
+func TestCapSessionsPerUserAtCapIsNoOp(t *testing.T) {
+	repo, pool := testRepo(t)
+	ctx := t.Context()
+	alice := createUser(t, pool, "alice")
+
+	for _, id := range []string{"sid-x", "sid-y"} {
+		if _, err := repo.Create(ctx, newSession(alice, id)); err != nil {
+			t.Fatalf("create %s: %v", id, err)
+		}
+	}
+
+	n, err := repo.CapSessionsPerUser(ctx, alice, 2)
+	if err != nil {
+		t.Fatalf("cap: %v", err)
+	}
+	if n != 0 {
+		t.Errorf("capped %d sessions, want 0 (already at cap)", n)
+	}
+	for _, id := range []string{"sid-x", "sid-y"} {
+		if _, err := repo.Get(ctx, id); err != nil {
+			t.Errorf("get %s = %v, want nil (kept)", id, err)
+		}
 	}
 }

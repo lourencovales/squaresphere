@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/emersion/go-imap/v2/imapclient"
+
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 )
 
@@ -78,6 +80,46 @@ func TestLoginAndLogout(t *testing.T) {
 	}
 }
 
+func TestUnilateralDataHandlerReceivesExists(t *testing.T) {
+	fired := make(chan uint32, 1)
+	handler := &imapclient.UnilateralDataHandler{
+		Mailbox: func(data *imapclient.UnilateralDataMailbox) {
+			if data.NumMessages != nil {
+				select {
+				case fired <- *data.NumMessages:
+				default:
+				}
+			}
+		},
+	}
+
+	// The fake server emits an untagged EXISTS right before completing LOGIN,
+	// the same shape as a real server reporting mailbox growth.
+	host, port := startFakeIMAPServer(t, "alice", "s3cret", "* 42 EXISTS")
+	c, err := imap.Dial(imap.Config{
+		Host:                  host,
+		Port:                  port,
+		TLSConfig:             &tls.Config{InsecureSkipVerify: true},
+		UnilateralDataHandler: handler,
+	})
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer c.Close()
+	if err := c.Login("alice", "s3cret"); err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+
+	select {
+	case n := <-fired:
+		if n != 42 {
+			t.Errorf("handler NumMessages = %d, want 42", n)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("UnilateralDataHandler.Mailbox was not invoked for the untagged EXISTS")
+	}
+}
+
 func TestLoginBadCredentials(t *testing.T) {
 	host, port := startFakeIMAP(t, "alice", "s3cret")
 
@@ -105,6 +147,14 @@ func TestLoginBadCredentials(t *testing.T) {
 // LOGIN (accepting wantUser/wantPass), CAPABILITY and LOGOUT. It serves
 // connections until the test ends.
 func startFakeIMAP(t *testing.T, wantUser, wantPass string) (string, int) {
+	return startFakeIMAPServer(t, wantUser, wantPass, "")
+}
+
+// startFakeIMAPServer is startFakeIMAP with an extra untagged response written
+// immediately before the successful LOGIN completion, so a test can drive the
+// unilateral-data handler with a real unsolicited update. An empty loginUntagged
+// adds nothing.
+func startFakeIMAPServer(t *testing.T, wantUser, wantPass, loginUntagged string) (string, int) {
 	t.Helper()
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -120,7 +170,7 @@ func startFakeIMAP(t *testing.T, wantUser, wantPass string) (string, int) {
 			if err != nil {
 				return // listener closed at test cleanup
 			}
-			go serveFakeIMAP(conn, wantUser, wantPass)
+			go serveFakeIMAP(conn, wantUser, wantPass, loginUntagged)
 		}
 	}()
 
@@ -137,7 +187,7 @@ func startFakeIMAP(t *testing.T, wantUser, wantPass string) (string, int) {
 
 // serveFakeIMAP answers one connection's commands. It follows the tag the
 // client sent so both success and failure command completions are well formed.
-func serveFakeIMAP(conn net.Conn, wantUser, wantPass string) {
+func serveFakeIMAP(conn net.Conn, wantUser, wantPass, loginUntagged string) {
 	defer conn.Close()
 
 	if _, err := conn.Write([]byte("* OK [CAPABILITY IMAP4rev1] fake ready\r\n")); err != nil {
@@ -159,7 +209,10 @@ func serveFakeIMAP(conn net.Conn, wantUser, wantPass string) {
 		case "LOGIN":
 			user, pass := parseLoginArgs(args)
 			if user == wantUser && pass == wantPass {
-				reply = fmt.Sprintf("%s OK LOGIN completed\r\n", tag)
+				if loginUntagged != "" {
+					reply = loginUntagged + "\r\n"
+				}
+				reply += fmt.Sprintf("%s OK LOGIN completed\r\n", tag)
 			} else {
 				reply = fmt.Sprintf("%s NO [AUTHENTICATIONFAILED] Authentication failed\r\n", tag)
 			}

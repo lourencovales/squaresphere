@@ -13,10 +13,16 @@ import (
 	"fmt"
 	"net/netip"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// maxUserAgentLen caps the untrusted User-Agent header stored on a session.
+// Browsers send at most a few hundred bytes; the cap keeps a hostile client
+// from bloating the sessions table.
+const maxUserAgentLen = 512
 
 // ErrNotFound reports that a session row does not exist. Get and Touch return
 // it; Delete does not, so logging out is idempotent.
@@ -54,6 +60,7 @@ func (r *Repository) Create(ctx context.Context, s Session) (Session, error) {
 INSERT INTO sessions (id, user_id, encrypted_password, key_id, csrf_token, ip, user_agent, expires_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING created_at, last_seen`
+	s.UserAgent = truncateUserAgent(s.UserAgent)
 	if err := r.pool.QueryRow(ctx, query,
 		s.ID, s.UserID, s.EncryptedPassword, s.KeyID, s.CSRFToken, s.IP, s.UserAgent, s.ExpiresAt,
 	).Scan(&s.CreatedAt, &s.LastSeen); err != nil {
@@ -62,11 +69,27 @@ RETURNING created_at, last_seen`
 	return s, nil
 }
 
-// Get loads the session with the given id. An unknown id returns ErrNotFound.
+// truncateUserAgent returns ua shortened to at most maxUserAgentLen bytes. A
+// cut is pulled back to a rune boundary so a multi-byte character is not split
+// into invalid UTF-8 that Postgres would reject.
+func truncateUserAgent(ua string) string {
+	if len(ua) <= maxUserAgentLen {
+		return ua
+	}
+	ua = ua[:maxUserAgentLen]
+	for len(ua) > 0 && !utf8.ValidString(ua) {
+		ua = ua[:len(ua)-1]
+	}
+	return ua
+}
+
+// Get loads the unexpired session with the given id. An unknown id, or one
+// whose expires_at has passed, returns ErrNotFound. The expiry check is part
+// of the query so a request racing PurgeExpired cannot use a dead session.
 func (r *Repository) Get(ctx context.Context, id string) (Session, error) {
 	const query = `
 SELECT id, user_id, encrypted_password, key_id, csrf_token, ip, user_agent, created_at, last_seen, expires_at
-FROM sessions WHERE id = $1`
+FROM sessions WHERE id = $1 AND expires_at > now()`
 	var s Session
 	err := r.pool.QueryRow(ctx, query, id).Scan(
 		&s.ID, &s.UserID, &s.EncryptedPassword, &s.KeyID, &s.CSRFToken,
