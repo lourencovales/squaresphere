@@ -6,6 +6,6 @@
 
 **Status:** ready-for-agent
 
-- [ ] pool caps at 2-3 connections per user (well under Dovecot's mail_max_userip_connections=10); acquire/release with context timeouts
+- [ ] pool caps at 2-3 connections per user (well under the server's per-IP connection limit); acquire/release with context timeouts
 - [ ] reconnect re-SELECTs the mailbox and re-checks UIDVALIDITY before reuse
-- [ ] concurrency test and reconnect test pass against dev Dovecot
+- [ ] concurrency test and reconnect test pass against the provided mail server

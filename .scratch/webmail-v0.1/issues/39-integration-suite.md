@@ -7,5 +7,5 @@
 **Status:** ready-for-agent
 
 - [ ] integration tests cover auth round-trip, pool reuse, IDLE event, cold/warm list, search, send round-trip, attachment download, sanitizer probes
-- [ ] tests run against docker dovecot/postfix/postgres and pass consistently (no flakes)
+- [ ] tests run against the provided mail server and local Postgres and pass consistently (no flakes)
 - [ ] CI target runs vet, race tests, and integration

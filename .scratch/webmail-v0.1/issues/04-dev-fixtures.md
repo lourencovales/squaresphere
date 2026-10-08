@@ -1,11 +1,12 @@
-# 04: Dev fixtures: seeded users and message corpus
+# 04: Dev fixtures: seed corpus into provided accounts
 
-**What to build:** The dev stack seeds exactly two users and a corpus of MIME-shaped messages, so every parsing and list test has stable material.
+**What to build:** Each provided account can be seeded with a deterministic message corpus by IMAP APPEND and reset again, so parsing and list tests have stable material.
 
-**Blocked by:** 03 Dev mail stack (compose)
+**Blocked by:** 03 Dev environment: provided mail server and local Postgres
 
 **Status:** ready-for-agent
 
-- [ ] seeds exactly user1@example.test and user2@example.test, password 'secret' (matching the Phase 1 gate)
-- [ ] corpus of ~50 messages in INBOX covering multipart/alternative, malformed base64, RFC 2047 subjects, missing charset, message/rfc822 attachment, html-only, empty body
-- [ ] idempotent seed/reset scripts (scripts/seed-mail.sh, scripts/import-corpus.sh); corpus visible in the seeded INBOX
+- [ ] scripts/seed-mail.sh APPENDs a ~50-message corpus into INBOX for a named account, covering multipart/alternative, malformed base64, RFC 2047 subjects, missing charset, message/rfc822 attachment, html-only, and empty body
+- [ ] idempotent reset (expunge the seeded messages) so tests re-run cleanly; an already-seeded corpus is not duplicated
+- [ ] one account per parallel lane: seeding test1 does not touch test2 or test3
+- [ ] verified against the provided server (INBOX count matches the seeded corpus)

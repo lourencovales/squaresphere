@@ -10,7 +10,7 @@ Build a self-hosted webmail client in Go + htmx (Roundcube-class feature set) th
 
 ## Phase 1: Foundation: scaffolding, config, Postgres schema, HTTP skeleton
 
-Greenfield Go module + htmx. Project layout, config, Postgres migrations (users, sessions, envelope caches), HTTP server with middleware, htmx baseline, and a docker-compose dev mail stack (postfix+dovecot+postgres) so integration tests can run against a real Dovecot. Library decisions locked in: go-imap/v2 (module github.com/emersion/go-imap/v2, pin a recent commit >= v2.0.0-beta.8; do NOT use v1 or go-mail/mail which is an archived gomail fork), go-smtp v0.24+, go-message v0.18.2 + blank-import charset, go-sasl, bluemonday, jaytaylor/html2text, jackc/pgx/v5, stdlib net/http (Go 1.22+ routing) + html/template partials.
+Greenfield Go module + htmx. Project layout, config, Postgres migrations (users, sessions, envelope caches), HTTP server with middleware, htmx baseline, and the dev environment (the provided IMAP/SMTP server plus a local Postgres cluster) so integration tests run against real services. Library decisions locked in: go-imap/v2 (module github.com/emersion/go-imap/v2, pin a recent commit >= v2.0.0-beta.8; do NOT use v1 or go-mail/mail which is an archived gomail fork), go-smtp v0.24+, go-message v0.18.2 + blank-import charset, go-sasl, bluemonday, jaytaylor/html2text, jackc/pgx/v5, stdlib net/http (Go 1.22+ routing) + html/template partials.
 
 ### Tasks
 
@@ -72,20 +72,21 @@ internal/server: stdlib mux method+path routing; middleware chain (recover htmx-
 
 **File targets:** `internal/server/server.go`, `internal/server/middleware.go`, `internal/server/routes.go`, `internal/web/render.go`, `internal/web/handlers/login.go`, `templates/base.html`, `templates/partials/login.html`, `static/htmx.min.js`
 
-### 1.5 Dev mail stack (docker-compose) and test fixtures
+### 1.5 Dev environment: provided mail server and local Postgres
 
 **Depends on:** 1.1
 
-docker-compose.yml: dovecot (IMAP 993/143, auth for 2 test users, maildir, special-use folders Sent/Drafts/Trash/Junk), postfix (submission 587, dovecot SASL socket, relay permit_sasl_authenticated), postgres. Seed script delivers a ~50-message corpus into INBOX (multipart/alternative, malformed base64, RFC 2047 subjects, missing charset, message/rfc822 attachment, html-only, empty body) - reuse enmime testdata/mail + testdata/low-quality as seed source. Dovecot debug logging for integration tests. Seed exactly two users: user1@example.test and user2@example.test, both with password 'secret' (matching the Phase 1 verification gate).
+Dev environment uses the PROVIDED mail server (mail.assilvestrar.club): IMAP 993 implicit TLS, SMTP submission 587 STARTTLS, three accounts (test1/test2/test3@assilvestrar.club) whose IMAP and SMTP passwords match. Credentials come from a gitignored env file OUTSIDE the repo (/home/claude/webmail-dev/dev.env) and are never committed. INBOX is empty on all three, so the corpus is seeded by IMAP APPEND; special-use \Sent \Drafts \Trash \Junk exist. Local Postgres (cluster /home/claude/webmail-pg/data, port 55432, database webmail) replaces the docker-compose stack. Server CAPABILITY includes IDLE CONDSTORE QRESYNC SORT ESEARCH UIDPLUS MOVE SPECIAL-USE NAMESPACE NOTIFY; QUOTA is ABSENT. No docker, no docker-compose. Use one account per parallel lane so IDLE/EXPUNGE in one lane cannot disturb another.
 
 **Acceptance criteria:**
 
-- docker compose up brings postfix+dovecot+postgres healthy
-- doveadm auth test passes for seeded users (user1@example.test and user2@example.test, password 'secret')
-- corpus messages appear in seeded INBOX with distinct MIME shapes
-- README dev-section documents bring-up and reset
+- IMAP 993 and SMTP 587 authenticate for all three accounts; credentials read from the shared env file and never committed
+- capability probe recorded (IDLE, CONDSTORE, QRESYNC, SORT, ESEARCH, UIDPLUS, MOVE, SPECIAL-USE, NAMESPACE, NOTIFY present; QUOTA absent)
+- local Postgres cluster running on 127.0.0.1:55432 with database webmail; start/stop documented
+- docs/dev-environment.md documents the server, accounts, and Postgres with no secrets
+- no docker or docker-compose appears anywhere in the build or tests
 
-**File targets:** `docker-compose.yml`, `docker/dovecot/`, `docker/postfix/`, `scripts/seed-mail.sh`, `scripts/import-corpus.sh`
+**File targets:** `docs/dev-environment.md`, `scripts/seed-mail.sh`, `scripts/import-corpus.sh`
 
 ### Verification Gates
 
@@ -93,9 +94,9 @@ docker-compose.yml: dovecot (IMAP 993/143, auth for 2 test users, maildir, speci
   ```sh
   cd /home/claude/webmail && go vet ./... && go test ./...
   ```
-- Dev stack boots and doveadm auth test passes
+- Provided mail server authenticates all three test accounts and local Postgres is reachable
   ```sh
-  cd /home/claude/webmail && docker compose up -d && docker compose exec dovecot doveadm auth test user1@example.test secret
+  set -a; . /home/claude/webmail-dev/dev.env; set +a; psql "$WEBMAIL_POSTGRES_DSN" -tAc "select 1"
   ```
 - go vet ./... and go build ./... pass
 
@@ -115,7 +116,7 @@ internal/imap/client.go: wrapper around imapclient.Client - dial (implicit TLS 9
 
 **Acceptance criteria:**
 
-- wrapper connects+logs in against dev Dovecot with SASL PLAIN
+- wrapper connects+logs in against the provided mail server with SASL PLAIN
 - capability negotiation surfaces IDLE/CONDSTORE/QRESYNC/MOVE/SORT/SPECIAL-USE/UIDPLUS/QUOTA/COMPRESS presence
 - unsolicited FETCH/EXISTS/EXPUNGE events flow through a channel without deadlocking
 - logout is clean (no lingering connections)
@@ -130,7 +131,7 @@ internal/imap/pool.go: per-account pool holding 1 command connection + 1 idle-wa
 
 **Acceptance criteria:**
 
-- pool reuses connections across requests (verified by doveadm imap log: no LOGIN per request)
+- pool reuses connections across requests (verified by connection-count assertion: no LOGIN per request)
 - broken connection transparently reconnects and re-SELECTs
 - pool never exceeds configured cap (concurrency test)
 - UIDVALIDITY change on reconnect triggers cache-invalidation signal
@@ -145,7 +146,7 @@ internal/auth: Authenticate(user, pass) - dial IMAP, LOGIN, close (fast fail wit
 
 **Acceptance criteria:**
 
-- login succeeds with valid creds against dev Dovecot and creates session row with encrypted password
+- login succeeds with valid creds against the provided mail server and creates session row with encrypted password
 - wrong password returns generic error and increments rate-limit counter
 - CSRF protects login/logout
 - logout invalidates session server-side
@@ -193,7 +194,7 @@ internal/imap/folders.go: LIST with NAMESPACE for prefix/separator; parse SPECIA
 
 **Acceptance criteria:**
 
-- folder list matches dev Dovecot (INBOX, Sent, Drafts, Trash, Junk, Archive + a created subfolder)
+- folder list matches the provided mail server (INBOX, Sent, Drafts, Trash, Junk, Archive + a created subfolder)
 - special-use flags correctly identified (\Sent etc.)
 - unread counts correct via STATUS
 - folder tree renders nested children
@@ -270,7 +271,7 @@ htmx message list: rows with sender, subject (thread-arrow for replies), date, s
   cd /home/claude/webmail && go test ./internal/cache/... ./internal/imap/... -count=1
   ```
 - Integration: cold-sync 200 messages, second page, warm-cache zero-fetch assertion
-- Manual smoke: folder list + message list render in browser against dev stack
+- Manual smoke: folder list + message list render in browser against dev environment
   ```sh
   cd /home/claude/webmail && go run ./cmd/webmail
   ```
@@ -512,11 +513,11 @@ internal/compose/reply.go: reply -> quoted body (attribution line + '>' quoted t
 
 **Depends on:** 6.3, 2.2, 2.3, 3.1
 
-internal/smtp/client.go on go-smtp: DialStartTLS(host:587), AUTH PLAIN (fallback LOGIN) with session password, EHLO, Mail(from) with SIZE, Rcpt(all), Data streaming writer; timeouts; 4xx/5xx mapped to friendly per-recipient errors. Sent copy: after 250, APPEND to \Sent via IMAP. Failure UX: toast with server message, keep compose content, retry. Integration: send round-trip through dev postfix->dovecot (Sent copy + recipient INBOX), size-limit rejection handled. Uses the decrypted session password from the vault (2.3) and resolves \Sent via special-use discovery (3.1).
+internal/smtp/client.go on go-smtp: DialStartTLS(host:587), AUTH PLAIN (fallback LOGIN) with session password, EHLO, Mail(from) with SIZE, Rcpt(all), Data streaming writer; timeouts; 4xx/5xx mapped to friendly per-recipient errors. Sent copy: after 250, APPEND to \Sent via IMAP. Failure UX: toast with server message, keep compose content, retry. Integration: send round-trip through the provided mail server (Sent copy + recipient INBOX), size-limit rejection handled. Uses the decrypted session password from the vault (2.3) and resolves \Sent via special-use discovery (3.1).
 
 **Acceptance criteria:**
 
-- send round-trip succeeds against dev stack: message in recipient INBOX + Sent copy
+- send round-trip succeeds against dev environment: message in recipient INBOX + Sent copy
 - AUTH failure and relay-denied produce actionable errors
 - network failure mid-send does not lose compose content
 - Sent APPEND uses \Sent special-use folder
@@ -530,7 +531,7 @@ internal/smtp/client.go on go-smtp: DialStartTLS(host:587), AUTH PLAIN (fallback
   ```sh
   cd /home/claude/webmail && go test ./internal/compose/... ./internal/smtp/... -count=1
   ```
-- End-to-end send round-trip via docker postfix+dovecot
+- End-to-end send round-trip via the provided mail server
   ```sh
   cd /home/claude/webmail && go test ./tests/integration/ -run TestSendRoundTrip -count=1
   ```
@@ -584,7 +585,7 @@ GETQUOTAROOT INBOX (go-imap v2 GetQuotaRoot) + STATUS; quota partial (used/total
 
 **Acceptance criteria:**
 
-- quota bar renders from GETQUOTAROOT against dev Dovecot
+- quota bar renders from GETQUOTAROOT against the provided mail server
 - quota cached with TTL, refresh button
 - no crash when QUOTA unsupported
 
@@ -618,7 +619,7 @@ Keyboard navigation (j/k select, o/enter open, r reply, d delete, f flag, s sear
 
 ## Phase 8: Hardening, testing, deployment, and plugin architecture notes
 
-Security hardening (login rate limiting, session hygiene, headers, input limits), the full test pyramid (unit + integration against docker dovecot/postfix + benchmarks), deployment docs (systemd, config, dovecot tuning for webmail workloads, nginx optional), and - per 'no plugins in v1' - the plugin-ready seams plus a design doc for a Roundcube-like plugin system (typed hook bus introduced in 8.4 and retrofitted into the message.render / message.send / folder.list seams; plugin manifest; server-rendered partial slots; compile-time registration now, gRPC/WASM loaders as documented future). Also a short datastar vs htmx note.
+Security hardening (login rate limiting, session hygiene, headers, input limits), the full test pyramid (unit + integration against the provided mail server + benchmarks), deployment docs (systemd, config, dovecot tuning for webmail workloads, nginx optional), and - per 'no plugins in v1' - the plugin-ready seams plus a design doc for a Roundcube-like plugin system (typed hook bus introduced in 8.4 and retrofitted into the message.render / message.send / folder.list seams; plugin manifest; server-rendered partial slots; compile-time registration now, gRPC/WASM loaders as documented future). Also a short datastar vs htmx note.
 
 ### Tasks
 
@@ -643,12 +644,12 @@ Complete and audit, don't rebuild: failed-login rate limiting is already in 2.3 
 
 **Depends on:** 8.1
 
-Unit: cache ladder, sanitizer, MIME corpus, header injection fuzz, writer round-trip, pool concurrency. Integration (tests/integration, docker): login/auth, folder discovery, cold+warm sync, incremental sync with concurrent second client, IDLE event, send round-trip, draft save/load, flag ops, UIDVALIDITY rotation simulation, quota. scripts/ci.sh: docker compose up, migrate, go vet, go test ./... -race, integration. Coverage report.
+Unit: cache ladder, sanitizer, MIME corpus, header injection fuzz, writer round-trip, pool concurrency. Integration (tests/integration, provided server + local Postgres): login/auth, folder discovery, cold+warm sync, incremental sync with concurrent second client, IDLE event, send round-trip, draft save/load, flag ops, UIDVALIDITY rotation simulation, quota. scripts/ci.sh: docker compose up, migrate, go vet, go test ./... -race, integration. Coverage report.
 
 **Acceptance criteria:**
 
 - go test ./... -race passes
-- integration suite green against docker stack
+- integration suite green against the provided mail server and local Postgres
 - UIDVALIDITY rotation test proves cache wipe
 - CI script reproducible from clean checkout
 - coverage report generated (docs/coverage.md)

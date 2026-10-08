@@ -8,4 +8,4 @@
 
 - [ ] go-smtp DialStartTLS(host:587), AUTH PLAIN with LOGIN fallback, EHLO, MAIL with SIZE, RCPT, DATA streaming; timeouts respected
 - [ ] AUTH failure and relay-denied mapped to actionable per-recipient errors; network failure mid-send doesn't lose compose content
-- [ ] end-to-end send round-trip through dev postfix to dovecot: message lands in the recipient INBOX
+- [ ] end-to-end send round-trip through the provided mail server: message lands in the recipient account's INBOX

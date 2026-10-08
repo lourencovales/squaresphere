@@ -8,4 +8,4 @@
 
 - [ ] GETQUOTAROOT parsed and displayed (used/limit) in the folder pane
 - [ ] graceful 'unavailable' state when the server doesn't advertise QUOTA
-- [ ] integration test against dev Dovecot
+- [ ] integration test against the provided mail server (QUOTA is absent there, so exercise the graceful-unavailable path)
