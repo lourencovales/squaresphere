@@ -4,9 +4,9 @@
 
 **Blocked by:** 02 HTTP server, middleware, and htmx baseline, 06 Store scaffolding and user/session repositories, 07 IMAP client wrapper on go-imap/v2, 08 Session password vault (AES-GCM, key id)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] POST /login validates CSRF, authenticates over IMAP, creates a session with the encrypted password, and redirects to /mail
-- [ ] wrong credentials return a generic error and increment the rate-limit counter; session cookie is HttpOnly/Secure/SameSite=Lax
-- [ ] auth-guard middleware loads the user and decrypted password into the request context; unauthenticated /mail redirects to /login
-- [ ] POST /logout destroys the session server-side; integration test covers login to logout against the provided mail server
+- [x] POST /login validates CSRF, authenticates over IMAP, creates a session with the encrypted password, and redirects to /mail
+- [x] wrong credentials return a generic error and increment the rate-limit counter; session cookie is HttpOnly/Secure/SameSite=Lax
+- [x] auth-guard middleware loads the user and decrypted password into the request context; unauthenticated /mail redirects to /login
+- [x] POST /logout destroys the session server-side; integration test covers login to logout against the provided mail server

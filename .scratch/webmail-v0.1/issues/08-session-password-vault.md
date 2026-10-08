@@ -4,8 +4,8 @@
 
 **Blocked by:** 06 Store scaffolding and user/session repositories
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] AES-GCM encrypt/decrypt round-trip with a random nonce per record
-- [ ] ciphertext records the key id used; config supplies the current key and its id
-- [ ] no plaintext password in the sessions row; vault unit tests pass
+- [x] AES-GCM encrypt/decrypt round-trip with a random nonce per record
+- [x] ciphertext records the key id used; config supplies the current key and its id
+- [x] no plaintext password in the sessions row; vault unit tests pass
