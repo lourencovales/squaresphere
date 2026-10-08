@@ -1,0 +1,194 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// ErrFolderNotSynced reports that a folder has no mailbox-index row, so its
+// envelope cache has never been populated. The list handler responds by
+// cold-syncing the folder once and listing again.
+var ErrFolderNotSynced = errors.New("server: folder not synced")
+
+// defaultMessagePageSize is how many messages one list page shows. It matches
+// the cold-sync page size so the first sync fills exactly the pages the list
+// asks for.
+const defaultMessagePageSize = 50
+
+// MessageQuery identifies one page of one folder for one account. Password is
+// held in memory only and must never be logged.
+type MessageQuery struct {
+	UserID   int64
+	Username string
+	Password string
+	Mailbox  string
+	Page     int
+	PageSize int
+}
+
+// Limit is how many rows the store reads for the page: one page plus a
+// lookahead row, which proves another page follows.
+func (q MessageQuery) Limit() int { return q.PageSize + 1 }
+
+// Offset is the zero-based row the page starts at.
+func (q MessageQuery) Offset() int { return (q.Page - 1) * q.PageSize }
+
+// MailMessage is the render model for one message-list row.
+type MailMessage struct {
+	UID           uint32
+	From          string
+	Subject       string
+	Date          time.Time
+	Size          int64
+	Unread        bool
+	Flagged       bool
+	HasAttachment bool
+}
+
+// DateLabel renders the message date, or an empty string when it has none.
+func (m MailMessage) DateLabel() string {
+	if m.Date.IsZero() {
+		return ""
+	}
+	return m.Date.Format("2006-01-02 15:04")
+}
+
+// SizeLabel renders the message size in binary units.
+func (m MailMessage) SizeLabel() string {
+	return humanSize(m.Size)
+}
+
+// MessagePage is the render model for one page of a folder's message list.
+type MessagePage struct {
+	Folder   string
+	Messages []MailMessage
+	Page     int
+	HasPrev  bool
+	HasNext  bool
+	Error    string
+}
+
+// Empty reports whether the folder has no messages to show. An error page is
+// not empty, so the error notice wins over the empty state.
+func (p MessagePage) Empty() bool { return len(p.Messages) == 0 && p.Error == "" }
+
+// PrevURL and NextURL are the pagination links. They point at the list
+// fragment route so an htmx click swaps only the list.
+func (p MessagePage) PrevURL() string { return p.pageURL(p.Page - 1) }
+func (p MessagePage) NextURL() string { return p.pageURL(p.Page + 1) }
+
+func (p MessagePage) pageURL(page int) string {
+	return "/mail/messages?folder=" + url.QueryEscape(p.Folder) + "&page=" + strconv.Itoa(page)
+}
+
+// MessageStore is the narrow seam the list handler reads the envelope cache
+// through. ListMessages serves a synced folder; SyncFolder cold-syncs one that
+// has never been seen. Keeping both operations on one seam lets the handler
+// stay free of Postgres and IMAP, and lets a test fake prove a warm cache is
+// served without ever touching the syncer.
+type MessageStore interface {
+	// ListMessages returns up to limit cached rows for q's folder, newest
+	// first, starting at offset. It returns ErrFolderNotSynced when the folder
+	// has no mailbox-index row.
+	ListMessages(ctx context.Context, q MessageQuery, limit, offset int) ([]MailMessage, error)
+	// SyncFolder cold-syncs q's folder, populating the envelope cache.
+	SyncFolder(ctx context.Context, q MessageQuery) error
+}
+
+// WithMessages supplies the message store. A server built without it renders an
+// empty list, so the mail page works before the cache is wired.
+func WithMessages(store MessageStore) Option {
+	return func(s *Server) { s.messages = store }
+}
+
+// pageNumber reads the 1-based page from the query, defaulting to 1 and never
+// returning less than 1, so ?page=0 or ?page=-1 still shows the first page.
+func pageNumber(r *http.Request) int {
+	n, err := strconv.Atoi(r.URL.Query().Get("page"))
+	if err != nil || n < 1 {
+		return 1
+	}
+	return n
+}
+
+// handleMailMessages renders just the message-list fragment: the target of the
+// pagination controls' htmx requests.
+func (s *Server) handleMailMessages(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	folder := strings.TrimSpace(r.URL.Query().Get("folder"))
+	if folder == "" {
+		folder = defaultFolder
+	}
+	page := s.messagePage(r.Context(), user, folder, pageNumber(r))
+	if err := s.render.Render(w, r, "message-list", page); err != nil {
+		s.logger.ErrorContext(r.Context(), "render message list",
+			"request_id", RequestID(r.Context()), "error", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+	}
+}
+
+// messagePage lists one page of folder for user, cold-syncing the folder once
+// when it has never been cached. A store or sync failure is logged and rendered
+// as an error notice rather than failing the mail page.
+func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string, page int) MessagePage {
+	out := MessagePage{Folder: folder, Page: page}
+	if s.messages == nil {
+		return out
+	}
+	q := MessageQuery{
+		UserID:   user.ID,
+		Username: user.Username,
+		Password: user.Password,
+		Mailbox:  folder,
+		Page:     page,
+		PageSize: defaultMessagePageSize,
+	}
+	rows, err := s.messages.ListMessages(ctx, q, q.Limit(), q.Offset())
+	if errors.Is(err, ErrFolderNotSynced) {
+		if err := s.messages.SyncFolder(ctx, q); err != nil {
+			s.logger.ErrorContext(ctx, "message list: cold sync",
+				"request_id", RequestID(ctx), "user", user.Username, "folder", folder, "error", err)
+			out.Error = "This folder could not be loaded."
+			return out
+		}
+		rows, err = s.messages.ListMessages(ctx, q, q.Limit(), q.Offset())
+	}
+	if err != nil {
+		s.logger.ErrorContext(ctx, "message list: read cache",
+			"request_id", RequestID(ctx), "user", user.Username, "folder", folder, "error", err)
+		out.Error = "This folder could not be loaded."
+		return out
+	}
+	if len(rows) > q.PageSize {
+		out.HasNext = true
+		rows = rows[:q.PageSize]
+	}
+	out.HasPrev = page > 1
+	out.Messages = rows
+	return out
+}
+
+// humanSize renders a byte count in binary units, one decimal place above a
+// kilobyte.
+func humanSize(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return strconv.FormatInt(n, 10) + " B"
+	}
+	div, exp := int64(unit), 0
+	for v := n / unit; v >= unit; v /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGT"[exp])
+}

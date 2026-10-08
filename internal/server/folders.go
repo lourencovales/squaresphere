@@ -85,25 +85,30 @@ func WithComposeLimits(maxMessageSize int64, maxAttachments int) Option {
 }
 
 // folderTree lists the authenticated user's folders and marks current as
-// selected. A source error is logged and yields an empty tree rather than
-// failing the page.
-func (s *Server) folderTree(ctx context.Context, user *AuthUser, current string) []*FolderNode {
+// selected, returning the render tree and the effective selected folder name.
+// A source error is logged and yields an empty tree rather than failing the
+// page; the effective name then stays current so the caller can still scope the
+// message list.
+func (s *Server) folderTree(ctx context.Context, user *AuthUser, current string) ([]*FolderNode, string) {
 	if s.folders == nil {
-		return nil
+		return nil, current
 	}
 	nodes, err := s.folders.ListFolders(ctx, user.Username, user.Password)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "list folders",
 			"request_id", RequestID(ctx), "error", err)
-		return nil
+		return nil, current
 	}
-	if !markSelected(nodes, current) {
-		// ?folder= named no folder in the tree (typo, stale link, or a folder
-		// below the depth cap): fall back to INBOX rather than leaving the
-		// tree with nothing highlighted.
-		_ = markSelected(nodes, defaultFolder)
+	if markSelected(nodes, current) {
+		return nodes, current
 	}
-	return nodes
+	// ?folder= named no folder in the tree (typo, stale link, or a folder
+	// below the depth cap): fall back to INBOX rather than leaving the
+	// tree with nothing highlighted, and list that folder instead.
+	if markSelected(nodes, defaultFolder) {
+		return nodes, defaultFolder
+	}
+	return nodes, current
 }
 
 // markSelected sets Selected on the node whose name matches current, walking
