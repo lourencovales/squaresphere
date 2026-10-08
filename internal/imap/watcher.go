@@ -1,0 +1,300 @@
+// This file implements the IDLE watcher: one goroutine per user that holds a
+// single IMAP connection, SELECTs the watched mailbox, issues IDLE and re-issues
+// it before the server's 30-minute cutoff, and publishes the server's
+// unsolicited mailbox changes onto the update bus. A dropped connection is
+// re-dialled, re-SELECTed and its UIDVALIDITY re-checked before IDLE resumes.
+//
+// The watcher owns its connection as a one-connection Pool, so the IDLE socket
+// is bounded like any other connection and is closed on Stop. It wraps the
+// frozen Config/Pool interfaces: installing the UnilateralDataHandler is what
+// makes the connection report changes, and that handler must be per-connection
+// (it is closed over the watched mailbox), which is why the watcher builds its
+// own pool rather than sharing the request pool's handler-less connections.
+package imap
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/emersion/go-imap/v2/imapclient"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/updates"
+)
+
+const (
+	// DefaultIdleReissue is how long the watcher lets one IDLE run before it
+	// ends the command and issues it again. It stays under RFC 2177's 30-minute
+	// window, and under the go-imap client's own 28-minute restart, so the
+	// watcher — not the library — owns the re-issue.
+	DefaultIdleReissue = 29 * time.Minute
+
+	// defaultWatcherBackoffMin and defaultWatcherBackoffMax bound the
+	// exponential reconnect backoff.
+	defaultWatcherBackoffMin = time.Second
+	defaultWatcherBackoffMax = 30 * time.Second
+)
+
+// WatcherOptions tune a Watcher. The zero value is usable.
+type WatcherOptions struct {
+	// IdleReissue is how long to hold one IDLE before re-issuing it. Zero
+	// selects DefaultIdleReissue.
+	IdleReissue time.Duration
+	// BackoffMin and BackoffMax bound the reconnect backoff. Zero selects
+	// defaults; BackoffMax below BackoffMin is raised to BackoffMin.
+	BackoffMin time.Duration
+	BackoffMax time.Duration
+	// CommandTimeout bounds LOGIN and SELECT on the watcher's connection. Zero
+	// selects the pool default.
+	CommandTimeout time.Duration
+	// Logger receives reconnect diagnostics. Nil selects slog.Default().
+	Logger *slog.Logger
+}
+
+// Watcher holds one IDLE connection for a user's mailbox and publishes the
+// changes it observes. Create one with NewWatcher, run it with Start, and stop
+// it with Stop; Stop releases the connection so nothing leaks.
+type Watcher struct {
+	mailbox     string
+	bus         *updates.Bus
+	idleReissue time.Duration
+	backoffMin  time.Duration
+	backoffMax  time.Duration
+	logger      *slog.Logger
+
+	pool *Pool
+
+	startOnce sync.Once
+	stopOnce  sync.Once
+	cancel    context.CancelFunc
+	wg        sync.WaitGroup
+}
+
+// NewWatcher returns a Watcher for mailbox on the account username/password at
+// cfg, publishing changes to bus. cfg.UnilateralDataHandler is replaced with the
+// watcher's own handler. The watcher holds one connection, dialled lazily on
+// Start; Stop closes it.
+func NewWatcher(cfg Config, username, password, mailbox string, bus *updates.Bus, opts WatcherOptions) (*Watcher, error) {
+	if mailbox == "" {
+		return nil, errors.New("imap: watcher mailbox is empty")
+	}
+	if bus == nil {
+		return nil, errors.New("imap: watcher bus is nil")
+	}
+	idleReissue := opts.IdleReissue
+	if idleReissue <= 0 {
+		idleReissue = DefaultIdleReissue
+	}
+	backoffMin := opts.BackoffMin
+	if backoffMin <= 0 {
+		backoffMin = defaultWatcherBackoffMin
+	}
+	backoffMax := opts.BackoffMax
+	if backoffMax < backoffMin {
+		backoffMax = backoffMin
+	}
+
+	w := &Watcher{
+		mailbox:     mailbox,
+		bus:         bus,
+		idleReissue: idleReissue,
+		backoffMin:  backoffMin,
+		backoffMax:  backoffMax,
+		logger:      cmp.Or(opts.Logger, slog.Default()),
+	}
+	cfg.UnilateralDataHandler = w.handler()
+
+	// A one-connection pool: the IDLE socket is one connection of the account's
+	// budget, and the pool re-dials, re-SELECTs and re-checks UIDVALIDITY when it
+	// is dropped.
+	pool, err := NewPool(cfg, username, password, PoolOptions{
+		MaxConns:       1,
+		CommandTimeout: opts.CommandTimeout,
+	})
+	if err != nil {
+		return nil, err
+	}
+	w.pool = pool
+	return w, nil
+}
+
+// Mailbox returns the mailbox the watcher watches.
+func (w *Watcher) Mailbox() string { return w.mailbox }
+
+// Start launches the watcher goroutine. It returns immediately and is a no-op
+// after the first call. The watcher runs until Stop is called or ctx is
+// cancelled.
+func (w *Watcher) Start(ctx context.Context) {
+	w.startOnce.Do(func() {
+		ctx, w.cancel = context.WithCancel(ctx)
+		w.wg.Add(1)
+		go func() {
+			defer w.wg.Done()
+			w.run(ctx)
+		}()
+	})
+}
+
+// Stop stops the watcher, waits for its goroutine to finish, and closes its
+// connection. It is idempotent and safe to call when the watcher was never
+// started.
+func (w *Watcher) Stop() error {
+	w.stopOnce.Do(func() {
+		if w.cancel != nil {
+			w.cancel()
+		}
+		w.wg.Wait()
+	})
+	return w.pool.Close()
+}
+
+// run reconnects with exponential backoff until the watcher is stopped.
+func (w *Watcher) run(ctx context.Context) {
+	backoff := w.backoffMin
+	for {
+		err := w.watch(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil {
+			return
+		}
+		w.logger.Warn("imap: idle watcher reconnecting",
+			"mailbox", w.mailbox, "error", err, "backoff", backoff)
+		if !sleepCtx(ctx, backoff) {
+			return
+		}
+		backoff = min(backoff*2, w.backoffMax)
+	}
+}
+
+// watch holds the connection and loops IDLE until it drops or the watcher is
+// stopped. It returns nil only when stopped; otherwise the connection error, so
+// run applies the backoff.
+func (w *Watcher) watch(ctx context.Context) error {
+	conn, err := w.pool.Acquire(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return err
+	}
+	defer conn.Release()
+
+	if err := w.ensureSelected(ctx, conn); err != nil {
+		return err
+	}
+	for {
+		if err := w.idle(ctx, conn); err != nil {
+			return err
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+	}
+}
+
+// ensureSelected makes sure the mailbox is selected and re-checks its
+// UIDVALIDITY after a reconnect. The pool re-SELECTs the last mailbox when it
+// revives a dropped connection, so no redundant SELECT is issued; a rotation is
+// published as a reset so the consumer discards its cache.
+func (w *Watcher) ensureSelected(ctx context.Context, conn *Conn) error {
+	if conn.Mailbox() != w.mailbox {
+		if _, err := conn.Select(ctx, w.mailbox); err != nil {
+			return fmt.Errorf("imap: watcher select %q: %w", w.mailbox, err)
+		}
+		return nil
+	}
+	if conn.UIDValidityChanged() {
+		w.bus.Publish(updates.Event{Mailbox: w.mailbox, Kind: updates.KindReset})
+	}
+	return nil
+}
+
+// idle issues IDLE on conn and returns when the re-issue timer fires (so the
+// caller loops and re-issues), the watcher is stopped (nil), or the connection
+// drops (the error).
+func (w *Watcher) idle(ctx context.Context, conn *Conn) error {
+	cmd, err := conn.Client().idle()
+	if err != nil {
+		return fmt.Errorf("imap: watcher idle %q: %w", w.mailbox, err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+
+	timer := time.NewTimer(w.idleReissue)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		_ = cmd.Close()
+		_ = <-done
+		return nil
+	case <-timer.C:
+		if err := cmd.Close(); err != nil {
+			_ = <-done
+			return fmt.Errorf("imap: watcher end idle %q: %w", w.mailbox, err)
+		}
+		if err := <-done; err != nil {
+			return fmt.Errorf("imap: watcher idle %q: %w", w.mailbox, err)
+		}
+		return nil
+	case err := <-done:
+		if ctx.Err() != nil || err == nil {
+			return nil
+		}
+		return fmt.Errorf("imap: watcher idle %q: %w", w.mailbox, err)
+	}
+}
+
+// handler builds the unsolicited-data hook the watcher's connection reports
+// through. Each callback only publishes to the (non-blocking) bus, so it never
+// stalls the client's reader.
+func (w *Watcher) handler() *imapclient.UnilateralDataHandler {
+	return &imapclient.UnilateralDataHandler{
+		Mailbox: w.onMailbox,
+		Expunge: w.onExpunge,
+		Fetch:   w.onFetch,
+	}
+}
+
+// onMailbox reports a mailbox status change; the untagged EXISTS response.
+func (w *Watcher) onMailbox(data *imapclient.UnilateralDataMailbox) {
+	var num uint32
+	if data.NumMessages != nil {
+		num = *data.NumMessages
+	}
+	w.bus.Publish(updates.Event{Mailbox: w.mailbox, Kind: updates.KindNew, NumMessages: num})
+}
+
+// onExpunge reports that a message was expunged.
+func (w *Watcher) onExpunge(seqNum uint32) {
+	w.bus.Publish(updates.Event{Mailbox: w.mailbox, Kind: updates.KindExpunge, SeqNum: seqNum})
+}
+
+// onFetch reports an unsolicited FETCH, i.e. a flag change.
+func (w *Watcher) onFetch(msg *imapclient.FetchMessageData) {
+	w.bus.Publish(updates.Event{Mailbox: w.mailbox, Kind: updates.KindFlags, SeqNum: msg.SeqNum})
+}
+
+// idle starts IDLE on the connection. It is unexported so the watcher, not a
+// caller, owns the IDLE lifecycle.
+func (c *Client) idle() (*imapclient.IdleCommand, error) {
+	return c.c.Idle()
+}
+
+// sleepCtx sleeps for d, returning false if ctx ends first.
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}

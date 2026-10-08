@@ -405,10 +405,12 @@ type fakeServer struct {
 	dials       int
 	logins      int
 	selects     int
+	idles       int
 	stallLogin  bool
 	stallSelect bool
 	failSelect  bool
 	conns       map[net.Conn]struct{}
+	idleConns   map[net.Conn]struct{}
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -419,7 +421,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 		t.Fatalf("listen: %v", err)
 	}
 	tlsLn := tls.NewListener(ln, selfSignedTLSConfig(t))
-	f := &fakeServer{uidValidity: 1, conns: map[net.Conn]struct{}{}}
+	f := &fakeServer{uidValidity: 1, conns: map[net.Conn]struct{}{}, idleConns: map[net.Conn]struct{}{}}
 	go func() {
 		for {
 			conn, err := tlsLn.Accept()
@@ -497,10 +499,49 @@ func (f *fakeServer) dropAll() {
 	}
 }
 
+// stats returns the counters tests assert against: connections accepted,
+// logins, selects and IDLEs.
 func (f *fakeServer) stats() (dials, logins, selects int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.dials, f.logins, f.selects
+}
+
+// idleCount reports how many IDLE commands the server has answered. A watcher
+// that re-issues IDLE drives this up.
+func (f *fakeServer) idleCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.idles
+}
+
+// idleConnections reports how many connections are currently idling, so a test
+// can wait until the watcher has issued IDLE before pushing a change.
+func (f *fakeServer) idleConnections() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.idleConns)
+}
+
+// pushIdle writes an untagged response (EXISTS/EXPUNGE/FETCH) to every
+// currently-idling connection, simulating a server pushing a mailbox change.
+func (f *fakeServer) pushIdle(line string) {
+	f.mu.Lock()
+	conns := make([]net.Conn, 0, len(f.idleConns))
+	for conn := range f.idleConns {
+		conns = append(conns, conn)
+	}
+	f.mu.Unlock()
+	for _, conn := range conns {
+		_, _ = fmt.Fprint(conn, line)
+	}
+}
+
+// endIdle deregisters a connection that has left IDLE.
+func (f *fakeServer) endIdle(conn net.Conn) {
+	f.mu.Lock()
+	delete(f.idleConns, conn)
+	f.mu.Unlock()
 }
 
 func (f *fakeServer) serve(conn net.Conn) {
@@ -553,6 +594,24 @@ func (f *fakeServer) serve(conn net.Conn) {
 			fmt.Fprintf(conn, "* 0 EXISTS\r\n* OK [UIDVALIDITY %d] UIDs valid\r\n* OK [UIDNEXT 1] Predicted next UID\r\n%s OK [READ-WRITE] SELECT completed\r\n", v, tag)
 		case "NOOP":
 			fmt.Fprintf(conn, "%s OK NOOP completed\r\n", tag)
+		case "IDLE":
+			f.mu.Lock()
+			f.idles++
+			f.idleConns[conn] = struct{}{}
+			f.mu.Unlock()
+			fmt.Fprintf(conn, "+ idling\r\n")
+			for {
+				line, err := br.ReadString('\n')
+				if err != nil {
+					f.endIdle(conn)
+					return
+				}
+				if strings.EqualFold(strings.TrimSpace(line), "DONE") {
+					fmt.Fprintf(conn, "%s OK IDLE terminated\r\n", tag)
+					break
+				}
+			}
+			f.endIdle(conn)
 		case "LOGOUT":
 			fmt.Fprintf(conn, "* BYE Logging out\r\n%s OK LOGOUT completed\r\n", tag)
 			return
