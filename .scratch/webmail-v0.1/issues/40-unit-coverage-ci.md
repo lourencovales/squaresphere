@@ -4,7 +4,7 @@
 
 **Blocked by:** 39 Integration test suite completion
 
-**Status:** in-review
+**Status:** done
 
 - [x] unit tests cover cache ladder, sanitizer, MIME corpus, header-injection fuzz, writer round-trip, pool concurrency
 - [x] full suite passes with -race; go vet clean; CI green on a clean checkout

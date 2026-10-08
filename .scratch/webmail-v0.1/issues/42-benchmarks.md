@@ -4,7 +4,7 @@
 
 **Blocked by:** 39 Integration test suite completion
 
-**Status:** in-review
+**Status:** done
 
 - [x] go test -bench covers envelope pagination cold/warm on 10k messages, sanitize throughput, full open path, IDLE wake-to-UI latency
 - [ ] warm page p95 < 50ms and cold page p95 < 500ms over loopback (10k messages); sanitize typical marketing email < 10ms

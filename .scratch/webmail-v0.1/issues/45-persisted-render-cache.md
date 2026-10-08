@@ -4,7 +4,7 @@
 
 **Blocked by:** 27 Sanitizer probes and cache
 
-**Status:** in-review
+**Status:** done
 
 - [x] wire the in-memory `RenderCache` into the server render path (`applyBody`), with a key that includes remote-image policy and CSP origin
 - [x] add the persisted `message_render` cache in `internal/cache/rendercache.go` with version invalidation and a migration

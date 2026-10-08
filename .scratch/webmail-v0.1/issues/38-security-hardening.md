@@ -4,7 +4,7 @@
 
 **Blocked by:** 26 Sandboxed render, two-scope CSP, link interception, 29 Compose UI and draft save, 31 SMTP send path, 32 Sent copy and send failure UX, 34 Realtime UI updates
 
-**Status:** in-review
+**Status:** done
 
 - [x] failed-login rate limiting hardened (limits/backoff) building on 2.3; session hygiene (absolute+idle expiry, rotation on privilege change, concurrent-session cap)
 - [x] headers verified strict (two-scope CSP, HSTS, X-Frame-Options, Referrer-Policy, Permissions-Policy); body/size limits everywhere; CSRF double-submit
