@@ -28,6 +28,11 @@ const (
 	// defaultProbeTimeout bounds the liveness NOOP a Pool sends before handing a
 	// reused connection back out.
 	defaultProbeTimeout = 5 * time.Second
+
+	// defaultCommandTimeout bounds a single caller-visible command exchange
+	// (LOGIN, SELECT) so a server that accepts the connection but never answers
+	// cannot hang the caller indefinitely.
+	defaultCommandTimeout = 30 * time.Second
 )
 
 // ErrPoolClosed reports that Acquire was called on a closed Pool.
@@ -45,6 +50,10 @@ type PoolOptions struct {
 	// ProbeTimeout bounds the liveness probe sent to a reused connection. Zero
 	// selects a sensible default.
 	ProbeTimeout time.Duration
+	// CommandTimeout bounds a single command the pool issues on the caller's
+	// behalf (LOGIN, the revive re-SELECT, and Conn.Select), so a stalled server
+	// cannot hang Acquire or Select. Zero selects a sensible default.
+	CommandTimeout time.Duration
 }
 
 // Pool is a bounded set of authenticated IMAP connections for a single account.
@@ -56,8 +65,9 @@ type Pool struct {
 	username string
 	password string
 
-	idleTTL      time.Duration
-	probeTimeout time.Duration
+	idleTTL        time.Duration
+	probeTimeout   time.Duration
+	commandTimeout time.Duration
 
 	// sem holds one token per connection currently checked out, so Acquire
 	// blocks (and honours its context) once max connections are in use.
@@ -89,14 +99,19 @@ func NewPool(cfg Config, username, password string, opts PoolOptions) (*Pool, er
 	if probe == 0 {
 		probe = defaultProbeTimeout
 	}
+	command := opts.CommandTimeout
+	if command == 0 {
+		command = defaultCommandTimeout
+	}
 	return &Pool{
-		cfg:          cfg,
-		username:     username,
-		password:     password,
-		idleTTL:      idleTTL,
-		probeTimeout: probe,
-		sem:          make(chan struct{}, maxConns),
-		done:         make(chan struct{}),
+		cfg:            cfg,
+		username:       username,
+		password:       password,
+		idleTTL:        idleTTL,
+		probeTimeout:   probe,
+		commandTimeout: command,
+		sem:            make(chan struct{}, maxConns),
+		done:           make(chan struct{}),
 	}, nil
 }
 
@@ -118,9 +133,16 @@ type Conn struct {
 func (c *Conn) Client() *Client { return c.client }
 
 // Select selects a mailbox and records its UIDVALIDITY so a later reconnect can
-// restore the same mailbox and report whether the UIDVALIDITY changed.
+// restore the same mailbox and report whether the UIDVALIDITY changed. The wait
+// is bounded by the pool's command timeout, and the connection is closed if the
+// server stalls, so Select never hangs on an unresponsive server.
 func (c *Conn) Select(mailbox string) (*imap.SelectData, error) {
-	data, err := c.client.c.Select(mailbox, nil).Wait()
+	var data *imap.SelectData
+	err := boundedWait(context.Background(), c.pool.commandTimeout, c.client, func() error {
+		var serr error
+		data, serr = c.client.c.Select(mailbox, nil).Wait()
+		return serr
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -248,8 +270,11 @@ func (p *Pool) takeFree(ctx context.Context) (*Conn, error) {
 		return nil, nil
 	}
 	if err := p.revive(ctx, c); err != nil {
+		// A failed revive means the stale connection is unusable. Discard it and
+		// let checkout fall back to a fresh dial, which satisfies a caller that
+		// does not need the old mailbox rather than failing the whole Acquire.
 		_ = c.client.Close()
-		return nil, err
+		return nil, nil
 	}
 	return c, nil
 }
@@ -268,7 +293,12 @@ func (p *Pool) revive(ctx context.Context, c *Conn) error {
 		return err
 	}
 	if c.mailbox != "" {
-		data, err := client.c.Select(c.mailbox, nil).Wait()
+		var data *imap.SelectData
+		err := boundedWait(ctx, p.commandTimeout, client, func() error {
+			var serr error
+			data, serr = client.c.Select(c.mailbox, nil).Wait()
+			return serr
+		})
 		if err != nil {
 			_ = client.Close()
 			return fmt.Errorf("imap: re-select %q after reconnect: %w", c.mailbox, err)
@@ -288,23 +318,35 @@ func (p *Pool) revive(ctx context.Context, c *Conn) error {
 // with the pool's probe timeout. On timeout it closes the connection, because
 // the in-flight read cannot be cancelled any other way.
 func (p *Pool) probeConn(ctx context.Context, c *Client) error {
-	probeCtx, cancel := context.WithTimeout(ctx, p.probeTimeout)
+	return boundedWait(ctx, p.probeTimeout, c, func() error { return c.c.Noop().Wait() })
+}
+
+// boundedWait runs fn, which blocks on a server reply, and returns as soon as fn
+// finishes or ctx is done. The wait is capped by timeout, so a server that
+// accepts the connection but never answers cannot hang the caller. IMAP replies
+// cannot be cancelled in flight, so on timeout the client is closed to unblock
+// the pending read; fn's goroutine then finishes and sends on the buffered
+// channel, which never blocks.
+func boundedWait(ctx context.Context, timeout time.Duration, client *Client, fn func() error) error {
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	done := make(chan error, 1)
-	go func() { done <- c.c.Noop().Wait() }()
+	go func() { done <- fn() }()
 
 	select {
 	case err := <-done:
 		return err
-	case <-probeCtx.Done():
-		_ = c.c.Close()
-		return probeCtx.Err()
+	case <-waitCtx.Done():
+		_ = client.Close()
+		return waitCtx.Err()
 	}
 }
 
 // dial opens and authenticates a fresh connection. The dialer's timeout is not
-// context-aware, so ctx is only checked before dialling.
+// context-aware, so ctx is only checked before dialling, and the LOGIN reply is
+// bounded by ctx (capped by the pool's command timeout) so a server that stalls
+// the LOGIN cannot hang Acquire.
 func (p *Pool) dial(ctx context.Context) (*Client, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("imap: dial connection: %w", err)
@@ -313,7 +355,9 @@ func (p *Pool) dial(ctx context.Context) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := client.Login(p.username, p.password); err != nil {
+	if err := boundedWait(ctx, p.commandTimeout, client, func() error {
+		return client.Login(p.username, p.password)
+	}); err != nil {
 		return nil, err
 	}
 	return client, nil
