@@ -17,12 +17,12 @@ const DraftMarkerHeader = "X-Webmail-Draft"
 // the \Drafts mailbox through SPECIAL-USE discovery, deletes any message
 // carrying marker in DraftMarkerHeader, then appends raw with the \Draft flag.
 // The connection is left with \Drafts selected.
-func (c *Conn) ReplaceDraft(raw []byte, marker string) error {
+func (c *Conn) ReplaceDraft(ctx context.Context, raw []byte, marker string) error {
 	folder, ok := c.draftsFolder()
 	if !ok {
 		return fmt.Errorf("imap: no \\Drafts folder discovered")
 	}
-	if _, err := c.Select(folder); err != nil {
+	if _, err := c.Select(ctx, folder); err != nil {
 		return fmt.Errorf("imap: select drafts %q: %w", folder, err)
 	}
 	if err := c.deleteMarkedDrafts(marker); err != nil {

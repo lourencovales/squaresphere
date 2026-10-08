@@ -25,7 +25,7 @@ func (s *PoolDraftSaver) SaveDraft(ctx context.Context, username, password strin
 		return err
 	}
 	defer lease.Release()
-	return lease.ReplaceDraft(raw, username)
+	return lease.ReplaceDraft(ctx, raw, username)
 }
 
 // Compile-time proof the adapter satisfies the seam.

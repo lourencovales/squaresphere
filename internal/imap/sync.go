@@ -74,7 +74,7 @@ type IndexWriter interface {
 // Lease) that listing a mailbox and paging its metadata needs. It is an
 // interface so sync can be unit-tested without a server.
 type MailboxConn interface {
-	Select(mailbox string) (*goimap.SelectData, error)
+	Select(ctx context.Context, mailbox string) (*goimap.SelectData, error)
 	ListUIDs() ([]goimap.UID, error)
 	FetchListMetadata(uids []goimap.UID) ([]FetchedMessage, error)
 }
@@ -114,7 +114,7 @@ func (s *Syncer) Sync(ctx context.Context, conn MailboxConn, userID int64, mailb
 		pageSize = DefaultSyncPageSize
 	}
 
-	sel, err := conn.Select(mailbox)
+	sel, err := conn.Select(ctx, mailbox)
 	if err != nil {
 		return SyncResult{}, fmt.Errorf("imap: sync %q: select: %w", mailbox, err)
 	}

@@ -18,7 +18,9 @@ type fakeMailboxConn struct {
 	fetched    [][]goimap.UID
 }
 
-func (f *fakeMailboxConn) Select(string) (*goimap.SelectData, error) { return f.selectData, nil }
+func (f *fakeMailboxConn) Select(context.Context, string) (*goimap.SelectData, error) {
+	return f.selectData, nil
+}
 
 func (f *fakeMailboxConn) ListUIDs() ([]goimap.UID, error) { return f.uids, nil }
 
