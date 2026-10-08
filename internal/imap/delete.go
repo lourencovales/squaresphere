@@ -1,0 +1,215 @@
+// This file implements deleting messages: mark them \Deleted, expunge them, and
+// drop their envelope-cache rows. A server advertising UIDPLUS gets UID EXPUNGE,
+// which limits the expunge to exactly the requested messages; a server without
+// it gets plain EXPUNGE plus a pair of UID SEARCH 1:* calls whose diff recovers
+// the UIDs that vanished, so a concurrent \Deleted is cleaned up too.
+//
+// Every command addresses messages by UID and every cache row is removed by UID,
+// never by sequence number, which is session-scoped and reshuffles on EXPUNGE
+// (ADR-0002). The cache is reached only through the narrow EnvelopeDeleter seam,
+// so this package keeps no database dependency.
+package imap
+
+import (
+	"context"
+	"fmt"
+
+	goimap "github.com/emersion/go-imap/v2"
+)
+
+// EnvelopeDeleter removes one cached envelope row keyed by
+// (userID, mailbox, uidValidity, uid). internal/cache's EnvelopeRepository.Delete
+// is the production store; the caller adapts it to this narrow seam.
+type EnvelopeDeleter interface {
+	Delete(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32) error
+}
+
+// ExpungePath names the mechanism a Delete used, so a caller and its tests can
+// tell the UIDPLUS path from the fallback one.
+type ExpungePath int
+
+const (
+	// ExpungeUIDPlus used UID EXPUNGE (RFC 4315): only the requested UIDs were
+	// expunged, so exactly those UIDs left the cache.
+	ExpungeUIDPlus ExpungePath = iota
+	// ExpungeFallback used plain EXPUNGE and recovered the vanished UIDs by
+	// diffing UID SEARCH 1:* results, for servers without UIDPLUS.
+	ExpungeFallback
+)
+
+// String renders the path for logs and test failures.
+func (p ExpungePath) String() string {
+	switch p {
+	case ExpungeUIDPlus:
+		return "uidplus"
+	case ExpungeFallback:
+		return "fallback"
+	default:
+		return fmt.Sprintf("ExpungePath(%d)", int(p))
+	}
+}
+
+// DeleteResult reports a completed delete: the path it took and the UIDs that
+// were expunged, whose cache rows were removed.
+type DeleteResult struct {
+	Path     ExpungePath
+	Expunged []goimap.UID
+}
+
+// DeleteConn is the connection subset deleting needs: select the mailbox, probe
+// for UIDPLUS, mark and expunge by UID, and list the surviving UIDs. It is an
+// interface so the flow can be unit-tested, and *Conn implements it.
+type DeleteConn interface {
+	Select(ctx context.Context, mailbox string) (*goimap.SelectData, error)
+	UIDValidity() uint32
+	SupportsUIDPlus() (bool, error)
+	MarkDeleted(set goimap.UIDSet) error
+	ExpungeUIDs(set goimap.UIDSet) error
+	ExpungeAll() error
+	SearchUIDs() ([]goimap.UID, error)
+}
+
+// Deleter deletes messages through the injected cache seam.
+type Deleter struct {
+	envelopes EnvelopeDeleter
+}
+
+// NewDeleter returns a Deleter that removes envelope-cache rows through
+// envelopes.
+func NewDeleter(envelopes EnvelopeDeleter) *Deleter {
+	return &Deleter{envelopes: envelopes}
+}
+
+// Delete marks uids \Deleted in mailbox, expunges them, and removes their
+// envelope-cache rows. It prefers UID EXPUNGE when the server advertises
+// UIDPLUS; otherwise it expunges and diffs UID SEARCH 1:* before and after to
+// learn which UIDs actually vanished. The mailbox is selected by this call;
+// deleting nothing is a no-op. conn is borrowed and never released.
+func (d *Deleter) Delete(ctx context.Context, conn DeleteConn, userID int64, mailbox string, uids []goimap.UID) (DeleteResult, error) {
+	if len(uids) == 0 {
+		return DeleteResult{}, nil
+	}
+	if _, err := conn.Select(ctx, mailbox); err != nil {
+		return DeleteResult{}, fmt.Errorf("imap: delete %q: select: %w", mailbox, err)
+	}
+	uidPlus, err := conn.SupportsUIDPlus()
+	if err != nil {
+		return DeleteResult{}, fmt.Errorf("imap: delete %q: capability: %w", mailbox, err)
+	}
+
+	// The fallback cannot name the expunged messages, so capture the UID list
+	// before the expunge and diff it against the list afterwards. UID EXPUNGE
+	// names them directly, so it needs no snapshot.
+	var before []goimap.UID
+	if !uidPlus {
+		if before, err = conn.SearchUIDs(); err != nil {
+			return DeleteResult{}, fmt.Errorf("imap: delete %q: search uids: %w", mailbox, err)
+		}
+	}
+
+	set := goimap.UIDSetNum(uids...)
+	if err := conn.MarkDeleted(set); err != nil {
+		return DeleteResult{}, fmt.Errorf("imap: delete %q: mark deleted: %w", mailbox, err)
+	}
+
+	result := DeleteResult{Path: ExpungeUIDPlus}
+	if uidPlus {
+		if err := conn.ExpungeUIDs(set); err != nil {
+			return DeleteResult{}, fmt.Errorf("imap: delete %q: uid expunge: %w", mailbox, err)
+		}
+		result.Expunged = uids
+	} else {
+		if err := conn.ExpungeAll(); err != nil {
+			return DeleteResult{}, fmt.Errorf("imap: delete %q: expunge: %w", mailbox, err)
+		}
+		after, err := conn.SearchUIDs()
+		if err != nil {
+			return DeleteResult{}, fmt.Errorf("imap: delete %q: search surviving uids: %w", mailbox, err)
+		}
+		result.Path = ExpungeFallback
+		result.Expunged = vanishedUIDs(before, after)
+	}
+
+	uidValidity := conn.UIDValidity()
+	for _, uid := range result.Expunged {
+		if err := d.envelopes.Delete(ctx, userID, mailbox, uidValidity, uint32(uid)); err != nil {
+			return DeleteResult{}, fmt.Errorf("imap: delete %q: drop cached uid %d: %w", mailbox, uid, err)
+		}
+	}
+	return result, nil
+}
+
+// vanishedUIDs returns the UIDs of before that are absent from after, in before
+// order — the messages an expunge removed.
+func vanishedUIDs(before, after []goimap.UID) []goimap.UID {
+	remaining := make(map[goimap.UID]struct{}, len(after))
+	for _, uid := range after {
+		remaining[uid] = struct{}{}
+	}
+	out := make([]goimap.UID, 0, len(before))
+	for _, uid := range before {
+		if _, ok := remaining[uid]; !ok {
+			out = append(out, uid)
+		}
+	}
+	return out
+}
+
+// SupportsUIDPlus reports whether the server advertises the UIDPLUS extension,
+// which provides UID EXPUNGE.
+func (c *Conn) SupportsUIDPlus() (bool, error) {
+	caps, err := c.client.c.Capability().Wait()
+	if err != nil {
+		return false, fmt.Errorf("imap: capability: %w", err)
+	}
+	return caps.Has(goimap.CapUIDPlus), nil
+}
+
+// MarkDeleted adds \Deleted to the messages in set, a UID set. It is the STORE
+// half of every delete and never touches a sequence number.
+func (c *Conn) MarkDeleted(set goimap.UIDSet) error {
+	return boundedWait(context.Background(), c.pool.commandTimeout, c.client, func() error {
+		return c.client.c.Store(set, &goimap.StoreFlags{
+			Op:     goimap.StoreFlagsAdd,
+			Flags:  []goimap.Flag{goimap.FlagDeleted},
+			Silent: true,
+		}, nil).Close()
+	})
+}
+
+// ExpungeUIDs issues UID EXPUNGE for set, removing only the messages in set that
+// are \Deleted. It requires UIDPLUS (or IMAP4rev2).
+func (c *Conn) ExpungeUIDs(set goimap.UIDSet) error {
+	return boundedWait(context.Background(), c.pool.commandTimeout, c.client, func() error {
+		return c.client.c.UIDExpunge(set).Close()
+	})
+}
+
+// ExpungeAll issues plain EXPUNGE, removing every \Deleted message in the
+// selected mailbox. It is the fallback when UIDPLUS is unavailable.
+func (c *Conn) ExpungeAll() error {
+	return boundedWait(context.Background(), c.pool.commandTimeout, c.client, func() error {
+		return c.client.c.Expunge().Close()
+	})
+}
+
+// SearchUIDs returns every message's UID in the selected mailbox, ascending, as
+// UID SEARCH 1:* reports them. The fallback delete diffs two calls to recover
+// the UIDs an expunge removed.
+func (c *Conn) SearchUIDs() ([]goimap.UID, error) {
+	var uids []goimap.UID
+	err := boundedWait(context.Background(), c.pool.commandTimeout, c.client, func() error {
+		var set goimap.SeqSet
+		set.AddRange(1, 0) // 1:* — every message
+		data, err := c.client.c.UIDSearch(&goimap.SearchCriteria{SeqNum: []goimap.SeqSet{set}}, nil).Wait()
+		if err != nil {
+			return err
+		}
+		uids = data.AllUIDs()
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("imap: search uids: %w", err)
+	}
+	return uids, nil
+}
