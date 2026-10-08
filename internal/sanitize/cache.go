@@ -1,0 +1,135 @@
+// Render cache: a bounded, version-keyed memo of sanitized message bodies so a
+// repeated open does not re-sanitize the same message.
+package sanitize
+
+import (
+	"container/list"
+	"sync"
+)
+
+// SanitizeVersion identifies the sanitization policy generation that produced a
+// cached render: policy.go's element/attribute/URL allowlist, css.go's inline
+// style allowlist, and remote.go's image rewrite. It is the "sanitization
+// policy version" the render cache is keyed by. Bump it whenever any of those
+// change so a body from an older policy is never served from the cache.
+const SanitizeVersion = 1
+
+// RenderEntry is one cached render: the sanitized body and whether remote
+// images were blocked for it, matching RenderBody's two results.
+type RenderEntry struct {
+	Body    string
+	Blocked bool
+}
+
+// defaultRenderCacheEntries bounds a cache given a non-positive size.
+const defaultRenderCacheEntries = 256
+
+// RenderCache is a bounded, concurrency-safe, least-recently-used cache of
+// sanitized message bodies. Every entry is stamped with the SanitizeVersion
+// that produced it: when the version changes a stale entry is treated as a miss
+// and dropped, so a policy bump invalidates cached renders without a full
+// flush. The LRU bound keeps memory from growing without limit; the
+// least-recently-used entry is evicted once maxEntries is reached.
+//
+// The zero value is not usable; construct one with NewRenderCache.
+type RenderCache struct {
+	mu      sync.Mutex
+	version int
+	max     int
+	order   *list.List
+	entries map[string]*list.Element
+}
+
+// renderCacheEntry is one node of the recency list.
+type renderCacheEntry struct {
+	key     string
+	version int
+	value   RenderEntry
+}
+
+// NewRenderCache returns a cache holding at most maxEntries renders. A
+// non-positive maxEntries selects defaultRenderCacheEntries.
+func NewRenderCache(maxEntries int) *RenderCache {
+	if maxEntries <= 0 {
+		maxEntries = defaultRenderCacheEntries
+	}
+	return &RenderCache{
+		version: SanitizeVersion,
+		max:     maxEntries,
+		order:   list.New(),
+		entries: make(map[string]*list.Element),
+	}
+}
+
+// Get returns the render cached under key. A stale entry, one stamped by an
+// older SanitizeVersion, is reported as a miss and evicted.
+func (c *RenderCache) Get(key string) (RenderEntry, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	el, ok := c.entries[key]
+	if !ok {
+		return RenderEntry{}, false
+	}
+	entry := el.Value.(*renderCacheEntry)
+	if entry.version != c.version {
+		c.remove(el)
+		return RenderEntry{}, false
+	}
+	c.order.MoveToFront(el)
+	return entry.value, true
+}
+
+// Put stores e under key, evicting the least-recently-used entry when the cache
+// is at its bound. The entry is stamped with the current SanitizeVersion.
+func (c *RenderCache) Put(key string, e RenderEntry) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.entries[key]; ok {
+		entry := el.Value.(*renderCacheEntry)
+		entry.value = e
+		entry.version = c.version
+		c.order.MoveToFront(el)
+		return
+	}
+	el := c.order.PushFront(&renderCacheEntry{key: key, version: c.version, value: e})
+	c.entries[key] = el
+	if c.order.Len() > c.max {
+		c.remove(c.order.Back())
+	}
+}
+
+// Render returns the cached body for key, or sanitizes doc through RenderBody
+// and caches the result. A hit never re-sanitizes: the cached body and blocked
+// flag are returned unchanged. The reported blocked flag has the same meaning
+// as RenderBody's.
+func (c *RenderCache) Render(key, doc string, inlineCID map[string]string, policy RemotePolicy, part func(section string) string) (string, bool) {
+	if entry, ok := c.Get(key); ok {
+		return entry.Body, entry.Blocked
+	}
+	body, blocked := RenderBody(doc, inlineCID, policy, part)
+	c.Put(key, RenderEntry{Body: body, Blocked: blocked})
+	return body, blocked
+}
+
+// Len reports the number of entries currently cached.
+func (c *RenderCache) Len() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.order.Len()
+}
+
+// remove drops el from both the recency list and the lookup map.
+func (c *RenderCache) remove(el *list.Element) {
+	c.order.Remove(el)
+	delete(c.entries, el.Value.(*renderCacheEntry).key)
+}
+
+// RenderCacheKey builds the cache key for one message under one remote-content
+// policy. The message identity must be stable and unique (for example
+// mailbox/uidvalidity/uid); policy is included so a body rendered with remote
+// images blocked is never served after the reader allows images. The
+// SanitizeVersion is deliberately not part of the key: the cache stamps each
+// entry with it and invalidates on a bump.
+func RenderCacheKey(messageID string, policy RemotePolicy) string {
+	return messageID + "\x00" + string(policy)
+}
