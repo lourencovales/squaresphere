@@ -267,7 +267,7 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 		view.Error = "This message could not be loaded."
 		return view
 	}
-	applyMessage(&view, opened.Message, folder, page, uid, policy, origin)
+	applyMessage(&view, opened.Message, folder, uid, policy, origin, user.BodyPreference == bodyHTML, user.Location)
 	return view
 }
 
@@ -291,14 +291,15 @@ func neighborLinks(rows []MailMessage, folder string, page int, uid uint32) (has
 }
 
 // applyMessage copies the parsed model into the view, surfacing truncation and
-// per-part parse errors instead of swallowing them.
-func applyMessage(view *MessageView, m *mailparse.Message, folder string, page int, uid uint32, policy sanitize.RemotePolicy, origin string) {
+// per-part parse errors instead of swallowing them. preferHTML forces the HTML
+// part when the user asked for it (ADR-0008). loc localizes the rendered date.
+func applyMessage(view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string, preferHTML bool, loc *time.Location) {
 	view.Subject = m.Header.Subject
 	view.From = addressList(m.Header.From)
 	view.To = addressList(m.Header.To)
 	view.Cc = addressList(m.Header.Cc)
-	view.Date = dateLabel(m.Header.Date)
-	applyBody(view, m, folder, page, uid, policy, origin)
+	view.Date = dateLabel(m.Header.Date, loc)
+	applyBody(view, m, folder, uid, policy, origin, preferHTML)
 	applyAttachments(view, m.Attachments, folder, uid)
 	view.Truncated = m.Truncated
 	for _, e := range m.Errors {
@@ -308,16 +309,23 @@ func applyMessage(view *MessageView, m *mailparse.Message, folder string, page i
 
 // applyBody selects the body to show: the decoded plain part when present,
 // otherwise the sanitized, remote-content-processed HTML part. ADR-0008 makes
-// plain the preference whenever a message carries both. Remote images are
-// blocked per policy and cid references resolve to same-origin part URLs.
-func applyBody(view *MessageView, m *mailparse.Message, folder string, page int, uid uint32, policy sanitize.RemotePolicy, origin string) {
-	if m.Plain != "" {
+// plain the preference whenever a message carries both, unless the user's
+// setting forces HTML. Remote images are blocked per policy and cid references
+// resolve to same-origin part URLs.
+func applyBody(view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string, preferHTML bool) {
+	if m.Plain != "" && !(preferHTML && m.HTML != "") {
 		view.Body = m.Plain
 		return
 	}
 	if m.HTML == "" {
 		return
 	}
+	renderHTMLBody(view, m, folder, uid, policy, origin)
+}
+
+// renderHTMLBody sanitizes the HTML part, wraps it in the sandboxed frame's own
+// document, and records whether remote images were blocked.
+func renderHTMLBody(view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string) {
 	body, remoteBlocked := sanitize.RenderBody(m.HTML, m.InlineCID, policy, func(section string) string {
 		return partURL(folder, uid, section)
 	})
@@ -335,8 +343,17 @@ func applyBody(view *MessageView, m *mailparse.Message, folder string, page int,
 		view.RemoteNever = true
 	default:
 		view.RemoteBlocked = true
-		view.RemoteURL = loadImagesURL(folder, page, uid)
+		view.RemoteURL = loadImagesURL(folder, pageOfMessage(view), uid)
 	}
+}
+
+// pageOfMessage returns the page the opened message belongs to, defaulting to
+// the first page so a missing page never yields a page=0 link.
+func pageOfMessage(view *MessageView) int {
+	if view.Page < 1 {
+		return 1
+	}
+	return view.Page
 }
 
 // applyAttachments copies the parsed attachments into the view, giving each a
@@ -418,10 +435,14 @@ func requestOrigin(r *http.Request) string {
 }
 
 // dateLabel renders the decoded message date, or an empty string when the
-// header carried no usable date.
-func dateLabel(d time.Time) string {
+// header carried no usable date. A non-nil loc renders it in the user's
+// timezone.
+func dateLabel(d time.Time, loc *time.Location) string {
 	if d.IsZero() {
 		return ""
+	}
+	if loc != nil {
+		d = d.In(loc)
 	}
 	return d.Format("2006-01-02 15:04")
 }

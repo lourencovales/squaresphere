@@ -37,6 +37,9 @@ type MessageQuery struct {
 	Mailbox  string
 	Page     int
 	PageSize int
+	// Location localizes the rendered dates; nil means UTC. It does not change
+	// the cache query, only how the rows are labelled.
+	Location *time.Location
 }
 
 // Limit is how many rows the store reads for the page: one page plus a
@@ -56,12 +59,19 @@ type MailMessage struct {
 	Unread        bool
 	Flagged       bool
 	HasAttachment bool
+
+	// Location is the timezone DateLabel renders in; nil means UTC.
+	Location *time.Location
 }
 
-// DateLabel renders the message date, or an empty string when it has none.
+// DateLabel renders the message date, or an empty string when it has none. A
+// non-nil Location renders it in the user's timezone (ticket 37).
 func (m MailMessage) DateLabel() string {
 	if m.Date.IsZero() {
 		return ""
+	}
+	if m.Location != nil {
+		return m.Date.In(m.Location).Format("2006-01-02 15:04")
 	}
 	return m.Date.Format("2006-01-02 15:04")
 }
@@ -158,7 +168,8 @@ func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string,
 		Password: user.Password,
 		Mailbox:  folder,
 		Page:     page,
-		PageSize: defaultMessagePageSize,
+		PageSize: messagePageSize(user),
+		Location: user.Location,
 	}
 	rows, err := s.messages.ListMessages(ctx, q, q.Limit(), q.Offset())
 	if errors.Is(err, ErrFolderNotSynced) {
@@ -178,6 +189,11 @@ func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string,
 		out.Error = "This folder could not be loaded."
 		return out
 	}
+	if q.Location != nil {
+		for i := range rows {
+			rows[i].Location = q.Location
+		}
+	}
 	if len(rows) > q.PageSize {
 		out.HasNext = true
 		rows = rows[:q.PageSize]
@@ -185,6 +201,15 @@ func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string,
 	out.HasPrev = page > 1
 	out.Messages = rows
 	return out
+}
+
+// messagePageSize returns the page size for user's message list: their stored
+// preference when set, otherwise the application default.
+func messagePageSize(user *AuthUser) int {
+	if user != nil && user.PageSize > 0 {
+		return user.PageSize
+	}
+	return defaultMessagePageSize
 }
 
 // humanSize renders a byte count in binary units, one decimal place above a

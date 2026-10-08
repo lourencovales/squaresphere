@@ -127,6 +127,9 @@ func main() {
 		server.WithRealtime(realtimeWatchers),
 		server.WithSender(smtpTransport),
 		server.WithSentFiler(server.NewPoolSentFiler(registry)),
+		// Per-user UI preferences (ticket 37): the Postgres-backed store read
+		// and written by the /settings handlers.
+		server.WithSettings(st),
 	)
 	httpSrv := &http.Server{
 		Addr:              cfg.Server.ListenAddr,

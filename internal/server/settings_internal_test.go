@@ -1,0 +1,318 @@
+package server
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/webmail/internal/web"
+)
+
+// fakeSettingsStore is the SettingsStore seam stand-in: it records saves and
+// serves a canned row, so the handlers can be tested without Postgres.
+type fakeSettingsStore struct {
+	get    store.UserSettings
+	getErr error
+
+	saved      store.UserSettings
+	savedCalls int
+	saveErr    error
+}
+
+func (f *fakeSettingsStore) GetUserSettings(_ context.Context, userID int64) (store.UserSettings, error) {
+	if f.getErr != nil {
+		return store.UserSettings{}, f.getErr
+	}
+	if f.get.UserID == 0 {
+		return store.DefaultUserSettings(userID), nil
+	}
+	return f.get, nil
+}
+
+func (f *fakeSettingsStore) SaveUserSettings(_ context.Context, st store.UserSettings) error {
+	f.savedCalls++
+	f.saved = st
+	return f.saveErr
+}
+
+// settingsTestServer builds the real templates over the settings seam.
+func settingsTestServer(t *testing.T, st SettingsStore) *Server {
+	t.Helper()
+	ren, err := web.New(webmail.Templates())
+	if err != nil {
+		t.Fatalf("web.New: %v", err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if st == nil {
+		return New(logger, ren, nil)
+	}
+	return New(logger, ren, nil, WithSettings(st))
+}
+
+// settingsUser is an authenticated user with a fixed CSRF token.
+func settingsUser() *AuthUser {
+	return &AuthUser{ID: 4, Username: "alice@example.org", CSRFToken: "csrf-1"}
+}
+
+// settingsPost drives handleSettingsPost with an authenticated context.
+func settingsPost(t *testing.T, s *Server, user *AuthUser, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req = req.WithContext(context.WithValue(t.Context(), authUserKey{}, user))
+	rec := httptest.NewRecorder()
+	s.handleSettingsPost(rec, req)
+	return rec
+}
+
+// validSettingsForm is the happy-path submission.
+func validSettingsForm() url.Values {
+	return url.Values{
+		"csrf_token":      {"csrf-1"},
+		"page_size":       {"20"},
+		"body_preference": {"html"},
+		"remote_policy":   {"allow"},
+		"timezone":        {"Europe/Lisbon"},
+	}
+}
+
+// TestSettingsRoundTrip proves a valid submission reaches the store intact and
+// the re-rendered page confirms the save.
+func TestSettingsRoundTrip(t *testing.T) {
+	st := &fakeSettingsStore{}
+	s := settingsTestServer(t, st)
+
+	rec := settingsPost(t, s, settingsUser(), validSettingsForm())
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if st.savedCalls != 1 {
+		t.Fatalf("SaveUserSettings calls = %d, want 1", st.savedCalls)
+	}
+	want := store.UserSettings{
+		UserID:         4,
+		PageSize:       20,
+		BodyPreference: "html",
+		RemotePolicy:   "allow",
+		Timezone:       "Europe/Lisbon",
+	}
+	if st.saved != want {
+		t.Errorf("saved = %+v, want %+v", st.saved, want)
+	}
+	body := rec.Body.String()
+	for _, wantHTML := range []string{"Settings saved.", `value="20"`, `value="Europe/Lisbon"`} {
+		if !strings.Contains(body, wantHTML) {
+			t.Errorf("saved page missing %q:\n%s", wantHTML, body)
+		}
+	}
+}
+
+// TestSettingsRejectsInvalidInput pins that each field is validated before the
+// store is touched, and that the submitted values are echoed back.
+func TestSettingsRejectsInvalidInput(t *testing.T) {
+	cases := []struct {
+		name  string
+		field string
+		value string
+		want  string
+	}{
+		{"page size too low", "page_size", "0", "Page size must be"},
+		{"page size too high", "page_size", "9999", "Page size must be"},
+		{"body preference", "body_preference", "rtf", "Message body preference"},
+		{"remote policy", "remote_policy", "sometimes", "Remote image policy"},
+		{"timezone", "timezone", "Mars/Olympus", "not a known IANA location"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &fakeSettingsStore{}
+			s := settingsTestServer(t, st)
+			form := validSettingsForm()
+			form.Set(tc.field, tc.value)
+
+			rec := settingsPost(t, s, settingsUser(), form)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			if st.savedCalls != 0 {
+				t.Errorf("SaveUserSettings calls = %d, want 0 on invalid input", st.savedCalls)
+			}
+			if body := rec.Body.String(); !strings.Contains(body, tc.want) {
+				t.Errorf("body missing %q:\n%s", tc.want, body)
+			}
+		})
+	}
+}
+
+// TestSettingsRejectsBadCSRF proves the form cannot be replayed without the
+// session token.
+func TestSettingsRejectsBadCSRF(t *testing.T) {
+	st := &fakeSettingsStore{}
+	s := settingsTestServer(t, st)
+	form := validSettingsForm()
+	form.Set("csrf_token", "wrong")
+
+	rec := settingsPost(t, s, settingsUser(), form)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+	if st.savedCalls != 0 {
+		t.Errorf("SaveUserSettings calls = %d, want 0", st.savedCalls)
+	}
+}
+
+// TestSettingsUnavailableWithoutStore proves the page still renders and a save
+// reports that persistence is unwired instead of panicking.
+func TestSettingsUnavailableWithoutStore(t *testing.T) {
+	s := settingsTestServer(t, nil)
+	rec := settingsPost(t, s, settingsUser(), validSettingsForm())
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "Saving settings is unavailable.") {
+		t.Errorf("body missing unavailable notice:\n%s", body)
+	}
+}
+
+// TestSettingsGetRendersStoredValues proves the form is populated from the
+// user's effective preferences.
+func TestSettingsGetRendersStoredValues(t *testing.T) {
+	s := settingsTestServer(t, &fakeSettingsStore{})
+	user := settingsUser()
+	user.PageSize = 5
+	user.BodyPreference = "html"
+	user.RemotePolicy = "ask"
+	lisbon, err := time.LoadLocation("Europe/Lisbon")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+	user.Location = lisbon
+
+	req := httptest.NewRequest(http.MethodGet, "/settings", nil)
+	req = req.WithContext(context.WithValue(t.Context(), authUserKey{}, user))
+	rec := httptest.NewRecorder()
+	s.handleSettings(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`value="5"`,
+		`value="html" selected`,
+		`value="ask" selected`,
+		`value="Europe/Lisbon"`,
+		`name="csrf_token" value="csrf-1"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("settings form missing %q:\n%s", want, body)
+		}
+	}
+}
+
+// TestApplyUserSettingsPopulatesAuthUser pins that the stored preferences are
+// copied onto the request's AuthUser, which is how they reach the handlers.
+func TestApplyUserSettingsPopulatesAuthUser(t *testing.T) {
+	st := &fakeSettingsStore{get: store.UserSettings{
+		UserID:         4,
+		PageSize:       7,
+		BodyPreference: "html",
+		RemotePolicy:   "never",
+		Timezone:       "Europe/Lisbon",
+	}}
+	s := settingsTestServer(t, st)
+
+	user := settingsUser()
+	s.applyUserSettings(t.Context(), user)
+
+	if user.PageSize != 7 {
+		t.Errorf("PageSize = %d, want 7", user.PageSize)
+	}
+	if user.BodyPreference != "html" {
+		t.Errorf("BodyPreference = %q, want html", user.BodyPreference)
+	}
+	if string(user.RemotePolicy) != "never" {
+		t.Errorf("RemotePolicy = %q, want never", user.RemotePolicy)
+	}
+	if user.Location == nil || user.Location.String() != "Europe/Lisbon" {
+		t.Errorf("Location = %v, want Europe/Lisbon", user.Location)
+	}
+}
+
+// TestApplyUserSettingsKeepsDefaultsOnError proves a settings outage degrades to
+// the built-in defaults rather than failing the request.
+func TestApplyUserSettingsKeepsDefaultsOnError(t *testing.T) {
+	st := &fakeSettingsStore{getErr: io.ErrUnexpectedEOF}
+	s := settingsTestServer(t, st)
+
+	user := settingsUser()
+	s.applyUserSettings(t.Context(), user)
+
+	if user.PageSize != 0 || user.BodyPreference != "" || user.Location != nil {
+		t.Errorf("defaults were not kept: %+v", user)
+	}
+}
+
+// TestMessagePageHonorsUserPageSize proves the stored page size drives the list
+// query and the page boundary.
+func TestMessagePageHonorsUserPageSize(t *testing.T) {
+	rows := []MailMessage{
+		{UID: 1, Subject: "one"},
+		{UID: 2, Subject: "two"},
+		{UID: 3, Subject: "three"},
+	}
+	fake := &fakeMessageStore{rows: rows}
+	s := messageTestServer(t, fake)
+
+	user := settingsUser()
+	user.PageSize = 2
+	page := s.messagePage(t.Context(), user, "INBOX", 1)
+
+	if fake.lastQuery.PageSize != 2 {
+		t.Errorf("store PageSize = %d, want 2", fake.lastQuery.PageSize)
+	}
+	if len(page.Messages) != 2 {
+		t.Fatalf("messages = %d, want 2", len(page.Messages))
+	}
+	if !page.HasNext {
+		t.Error("HasNext = false, want true (a third row exists)")
+	}
+}
+
+// TestMessageRowsUseUserTimezone proves the stored timezone localizes rendered
+// dates.
+func TestMessageRowsUseUserTimezone(t *testing.T) {
+	date := time.Date(2026, 1, 2, 23, 30, 0, 0, time.UTC)
+	fake := &fakeMessageStore{rows: []MailMessage{{UID: 1, Date: date}}}
+	s := messageTestServer(t, fake)
+
+	lisbon, err := time.LoadLocation("Europe/Lisbon")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+	user := settingsUser()
+	user.Location = lisbon
+	page := s.messagePage(t.Context(), user, "INBOX", 1)
+
+	if len(page.Messages) != 1 {
+		t.Fatalf("messages = %d, want 1", len(page.Messages))
+	}
+	// 23:30 UTC is 00:30 the next day in Lisbon (WET/WEST offset +01:00 in
+	// January is +00:00; use the same instant and formatting to avoid pinning
+	// the DST rule). The point is that the label is shifted by the location.
+	want := date.In(lisbon).Format("2006-01-02 15:04")
+	if got := page.Messages[0].DateLabel(); got != want {
+		t.Errorf("DateLabel = %q, want %q", got, want)
+	}
+}

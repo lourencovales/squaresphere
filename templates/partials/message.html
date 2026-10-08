@@ -18,9 +18,9 @@
 {{template "attachment-list" .}}
 {{end}}
 <nav class="message-actions" aria-label="Message actions">
-<a class="message-reply" href="{{.ReplyURL}}">Reply</a>
+<a class="message-reply" href="{{.ReplyURL}}" data-shortcut-action="reply">Reply</a>
 <a class="message-reply-all" href="{{.ReplyAllURL}}">Reply all</a>
-<a class="message-forward" href="{{.ForwardURL}}">Forward</a>
+<a class="message-forward" href="{{.ForwardURL}}" data-shortcut-action="forward">Forward</a>
 </nav>
 <nav class="message-nav" aria-label="Message navigation">
 {{if .HasPrev}}<a class="message-prev" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Previous</a>{{end}}

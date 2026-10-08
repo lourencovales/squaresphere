@@ -77,8 +77,17 @@ type AuthUser struct {
 	CSRFToken string
 
 	// RemotePolicy is the user's remote-image preference. The empty value
-	// defers to the server default (ask); no settings store populates it yet.
+	// defers to the server default (ask).
 	RemotePolicy sanitize.RemotePolicy
+
+	// PageSize is the user's preferred message-list page size; zero uses the
+	// server default.
+	PageSize int
+	// BodyPreference is "html" to force HTML rendering when a message carries a
+	// renderable HTML part; anything else follows ADR-0008's plain preference.
+	BodyPreference string
+	// Location is the user's timezone for rendering dates; nil means UTC.
+	Location *time.Location
 }
 
 type authUserKey struct{}
@@ -137,11 +146,13 @@ func (s *Server) loadUser(r *http.Request) (*AuthUser, bool) {
 	if err != nil {
 		return nil, false
 	}
-	return &AuthUser{
+	authUser := &AuthUser{
 		ID:        u.ID,
 		Username:  u.Username,
 		Password:  password,
 		SessionID: sess.ID,
 		CSRFToken: sess.CSRFToken,
-	}, true
+	}
+	s.applyUserSettings(ctx, authUser)
+	return authUser, true
 }

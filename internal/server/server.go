@@ -51,6 +51,10 @@ type Server struct {
 	// sent files the \Sent copy and clears the saved draft after a successful
 	// send. A nil filer still sends mail but files no copy.
 	sent SentFiler
+
+	// settings persists per-user UI preferences (ticket 37). Nil serves the
+	// built-in defaults and refuses saves.
+	settings SettingsStore
 }
 
 // Option configures optional Server dependencies.
