@@ -133,15 +133,22 @@ type Conn struct {
 func (c *Conn) Client() *Client { return c.client }
 
 // Select selects a mailbox and records its UIDVALIDITY so a later reconnect can
-// restore the same mailbox and report whether the UIDVALIDITY changed. The wait
-// is bounded by ctx and by the pool's command timeout (whichever ends first),
-// and the connection is closed if the server stalls, so Select never hangs on an
-// unresponsive server and honours a caller that gives up.
+// restore the same mailbox and report whether the UIDVALIDITY changed. When the
+// server advertises CONDSTORE the SELECT carries the CONDSTORE parameter, so
+// the reply reports HIGHESTMODSEQ and CHANGEDSINCE fetches are permitted — the
+// incremental sync ladder depends on both. The wait is bounded by ctx and by
+// the pool's command timeout (whichever ends first), and the connection is
+// closed if the server stalls, so Select never hangs on an unresponsive server
+// and honours a caller that gives up.
 func (c *Conn) Select(ctx context.Context, mailbox string) (*imap.SelectData, error) {
+	condStore, err := c.supportsCondStore()
+	if err != nil {
+		return nil, err
+	}
 	var data *imap.SelectData
-	err := boundedWait(ctx, c.pool.commandTimeout, c.client, func() error {
+	err = boundedWait(ctx, c.pool.commandTimeout, c.client, func() error {
 		var serr error
-		data, serr = c.client.c.Select(mailbox, nil).Wait()
+		data, serr = c.client.c.Select(mailbox, &imap.SelectOptions{CondStore: condStore}).Wait()
 		return serr
 	})
 	if err != nil {
@@ -150,6 +157,16 @@ func (c *Conn) Select(ctx context.Context, mailbox string) (*imap.SelectData, er
 	c.mailbox = mailbox
 	c.uidValidity = data.UIDValidity
 	return data, nil
+}
+
+// supportsCondStore reports whether the server advertises CONDSTORE, so SELECT
+// can request it. Without it the sync ladder cannot patch and rebuilds.
+func (c *Conn) supportsCondStore() (bool, error) {
+	caps, err := c.client.c.Capability().Wait()
+	if err != nil {
+		return false, fmt.Errorf("imap: capability: %w", err)
+	}
+	return caps.Has(imap.CapCondStore), nil
 }
 
 // Mailbox returns the mailbox this connection last selected, or "" when none.

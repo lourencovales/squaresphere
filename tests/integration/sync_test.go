@@ -11,6 +11,7 @@ package integration
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -57,8 +58,8 @@ func TestInitialSyncPaginates(t *testing.T) {
 
 	client := syncDial(t, host, port, user, pass)
 	base := time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC)
-	uids := syncSeedMailbox(t, client, base, syncMessageCount)
-	t.Cleanup(func() { syncRemoveMailbox(t, host, port, user, pass) })
+	uids := syncSeedMailbox(t, client, syncMailbox, base, syncMessageCount)
+	t.Cleanup(func() { syncRemoveMailbox(t, host, port, user, pass, syncMailbox) })
 
 	registry, err := imap.NewRegistry(imap.Config{Host: host, Port: port}, imap.RegistryOptions{
 		Pool: imap.PoolOptions{MaxConns: 1},
@@ -155,9 +156,34 @@ func (s syncEnvelopeStore) Upsert(ctx context.Context, record imap.EnvelopeRecor
 	})
 }
 
-// syncIndexStore adapts cache.IndexRepository to imap.IndexWriter.
+// DeleteMailbox adapts cache.EnvelopeRepository.DeleteMailbox to the seam.
+func (s syncEnvelopeStore) DeleteMailbox(ctx context.Context, userID int64, mailbox string) (int64, error) {
+	return s.repo.DeleteMailbox(ctx, userID, mailbox)
+}
+
+// syncIndexStore adapts cache.IndexRepository to imap.IndexStore.
 type syncIndexStore struct {
 	repo *cache.IndexRepository
+}
+
+// Get adapts cache.IndexRepository.Get, translating the cache's not-found
+// sentinel into the syncer's so a fresh mailbox is a cold sync.
+func (s syncIndexStore) Get(ctx context.Context, userID int64, mailbox string) (imap.MailboxState, error) {
+	state, err := s.repo.Get(ctx, userID, mailbox)
+	if errors.Is(err, cache.ErrNotFound) {
+		return imap.MailboxState{}, imap.ErrNotIndexed
+	}
+	if err != nil {
+		return imap.MailboxState{}, err
+	}
+	return imap.MailboxState{
+		UserID:        state.UserID,
+		Mailbox:       state.Mailbox,
+		UIDValidity:   state.UIDValidity,
+		UIDNext:       state.UIDNext,
+		HighestModSeq: state.HighestModSeq,
+		Exists:        state.Exists,
+	}, nil
 }
 
 func (s syncIndexStore) Update(ctx context.Context, state imap.MailboxState) error {
@@ -171,15 +197,16 @@ func (s syncIndexStore) Update(ctx context.Context, state imap.MailboxState) err
 	})
 }
 
-// syncSeedMailbox recreates the scratch mailbox and APPENDs count messages with
-// strictly increasing internal dates, returning their UIDs in append order.
-func syncSeedMailbox(t *testing.T, c *imapclient.Client, base time.Time, count int) []goimap.UID {
+// syncSeedMailbox recreates the named scratch mailbox and APPENDs count
+// messages with strictly increasing internal dates, returning their UIDs in
+// append order.
+func syncSeedMailbox(t *testing.T, c *imapclient.Client, mailbox string, base time.Time, count int) []goimap.UID {
 	t.Helper()
-	if err := c.Delete(syncMailbox).Wait(); err != nil {
-		t.Logf("delete pre-existing %q: %v", syncMailbox, err)
+	if err := c.Delete(mailbox).Wait(); err != nil {
+		t.Logf("delete pre-existing %q: %v", mailbox, err)
 	}
-	if err := c.Create(syncMailbox, nil).Wait(); err != nil {
-		t.Fatalf("create %q: %v", syncMailbox, err)
+	if err := c.Create(mailbox, nil).Wait(); err != nil {
+		t.Fatalf("create %q: %v", mailbox, err)
 	}
 
 	uids := make([]goimap.UID, 0, count)
@@ -194,7 +221,7 @@ func syncSeedMailbox(t *testing.T, c *imapclient.Client, base time.Time, count i
 				"body %d\r\n",
 			i, i, i, base.Add(time.Duration(i)*time.Minute).Format(time.RFC1123Z), i, i)
 
-		cmd := c.Append(syncMailbox, int64(len(raw)), &goimap.AppendOptions{Time: base.Add(time.Duration(i) * time.Minute)})
+		cmd := c.Append(mailbox, int64(len(raw)), &goimap.AppendOptions{Time: base.Add(time.Duration(i) * time.Minute)})
 		if _, err := cmd.Write(raw); err != nil {
 			t.Fatalf("append %d: %v", i, err)
 		}
@@ -210,9 +237,10 @@ func syncSeedMailbox(t *testing.T, c *imapclient.Client, base time.Time, count i
 	return uids
 }
 
-// syncRemoveMailbox deletes the scratch mailbox after expunging its messages,
-// opening its own connection so it still runs if the test connection is gone.
-func syncRemoveMailbox(t *testing.T, host string, port int, user, pass string) {
+// syncRemoveMailbox deletes the named scratch mailbox after expunging its
+// messages, opening its own connection so it still runs if the test connection
+// is gone.
+func syncRemoveMailbox(t *testing.T, host string, port int, user, pass, mailbox string) {
 	t.Helper()
 	c, err := imapclient.DialTLS(net.JoinHostPort(host, strconv.Itoa(port)), &imapclient.Options{
 		TLSConfig: &tls.Config{ServerName: host},
@@ -227,9 +255,9 @@ func syncRemoveMailbox(t *testing.T, host string, port int, user, pass string) {
 		t.Logf("cleanup login: %v", err)
 		return
 	}
-	if _, err := c.Select(syncMailbox, nil).Wait(); err != nil {
+	if _, err := c.Select(mailbox, nil).Wait(); err != nil {
 		// The mailbox is already gone; that is a successful cleanup.
-		t.Logf("cleanup select %q: %v", syncMailbox, err)
+		t.Logf("cleanup select %q: %v", mailbox, err)
 		return
 	}
 	var all goimap.UIDSet
@@ -243,8 +271,8 @@ func syncRemoveMailbox(t *testing.T, host string, port int, user, pass string) {
 	if err := c.Unselect().Wait(); err != nil {
 		t.Logf("cleanup unselect: %v", err)
 	}
-	if err := c.Delete(syncMailbox).Wait(); err != nil {
-		t.Logf("cleanup delete %q: %v", syncMailbox, err)
+	if err := c.Delete(mailbox).Wait(); err != nil {
+		t.Logf("cleanup delete %q: %v", mailbox, err)
 	}
 }
 
