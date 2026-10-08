@@ -4,7 +4,7 @@
 
 **Blocked by:** 26 Sandboxed render, two-scope CSP, link interception, 32 Sent copy and send failure UX, 34 Realtime UI updates, 37 UX polish: keyboard, settings, themes, a11y
 
-**Status:** in-review
+**Status:** done
 
 - [x] internal/plugins hook bus with typed args + abort/break semantics, unit tested
 - [x] bus used by >=3 real seams (message.render, message.send, folder.list) with the earlier call sites retrofitted

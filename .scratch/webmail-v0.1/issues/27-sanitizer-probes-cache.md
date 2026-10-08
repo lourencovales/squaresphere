@@ -4,7 +4,7 @@
 
 **Blocked by:** 26 Sandboxed render, two-scope CSP, link interception
 
-**Status:** in-review
+**Status:** done
 
 - [x] probe suite (XSS/mXSS/CSS-bypass) passes; no probe survives with executable markup
 - [x] render cache keyed by message + sanitization policy version; invalidation on policy bump

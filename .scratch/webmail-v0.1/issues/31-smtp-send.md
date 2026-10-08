@@ -4,7 +4,7 @@
 
 **Blocked by:** 30 Reply/forward: quoting and threading, 09 Login/logout flow, auth guard, CSRF
 
-**Status:** in-review
+**Status:** done
 
 - [x] go-smtp DialStartTLS(host:587), AUTH PLAIN with LOGIN fallback, EHLO, MAIL with SIZE, RCPT, DATA streaming; timeouts respected
 - [x] AUTH failure and relay-denied mapped to actionable per-recipient errors; network failure mid-send doesn't lose compose content
