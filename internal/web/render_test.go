@@ -65,6 +65,25 @@ func TestRenderReturnsFragmentForHTMXRequest(t *testing.T) {
 	}
 }
 
+func TestRenderIgnoresNonTrueHTMXHeader(t *testing.T) {
+	ren := newRenderer(t)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/login", nil)
+	req.Header.Set("HX-Request", "false")
+
+	if err := ren.Render(rec, req, "greeting", "world"); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+
+	body := rec.Body.String()
+	if !strings.Contains(body, "<!doctype html>") {
+		t.Errorf("HX-Request: false did not get the full layout: %q", body)
+	}
+	if !strings.Contains(body, "<p>hello world</p>") {
+		t.Errorf("full page is missing the fragment: %q", body)
+	}
+}
+
 func TestRenderStatusUsesGivenStatus(t *testing.T) {
 	ren := newRenderer(t)
 	rec := httptest.NewRecorder()
@@ -94,9 +113,17 @@ func TestIsHTMXDetectsHeader(t *testing.T) {
 		t.Error("IsHTMX(request without HX-Request) = true, want false")
 	}
 
+	for _, value := range []string{"false", "", "yes"} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Header.Set("HX-Request", value)
+		if web.IsHTMX(r) {
+			t.Errorf("IsHTMX(HX-Request: %q) = true, want false", value)
+		}
+	}
+
 	htmx := httptest.NewRequest(http.MethodGet, "/", nil)
 	htmx.Header.Set("HX-Request", "true")
 	if !web.IsHTMX(htmx) {
-		t.Error("IsHTMX(request with HX-Request) = false, want true")
+		t.Error("IsHTMX(request with HX-Request: true) = false, want true")
 	}
 }

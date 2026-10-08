@@ -36,11 +36,16 @@ type migration struct {
 // migrationFile matches embedded migration filenames such as 0001_init.sql.
 var migrationFile = regexp.MustCompile(`^(\d+)_([a-zA-Z0-9_-]+)\.sql$`)
 
-// loadMigrations reads and parses every embedded migration, returning them in
-// ascending version order. A malformed filename or duplicate version is an
-// error: silently skipping either would apply an incomplete schema.
+// loadMigrations reads and parses the embedded migrations.
 func loadMigrations() ([]migration, error) {
-	entries, err := fs.ReadDir(migrations.FS, ".")
+	return loadMigrationsFrom(migrations.FS)
+}
+
+// loadMigrationsFrom reads and parses every migration in fsys, returning them
+// in ascending version order. A malformed filename or duplicate version is an
+// error: silently skipping either would apply an incomplete schema.
+func loadMigrationsFrom(fsys fs.FS) ([]migration, error) {
+	entries, err := fs.ReadDir(fsys, ".")
 	if err != nil {
 		return nil, fmt.Errorf("read embedded migrations: %w", err)
 	}
@@ -57,7 +62,7 @@ func loadMigrations() ([]migration, error) {
 		if err != nil {
 			return nil, fmt.Errorf("migration %q: invalid version: %w", entry.Name(), err)
 		}
-		body, err := fs.ReadFile(migrations.FS, entry.Name())
+		body, err := fs.ReadFile(fsys, entry.Name())
 		if err != nil {
 			return nil, fmt.Errorf("read migration %q: %w", entry.Name(), err)
 		}

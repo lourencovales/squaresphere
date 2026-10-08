@@ -93,7 +93,7 @@ func Write(w io.Writer, msg *Message) error {
 		if err := iw.Close(); err != nil {
 			return fmt.Errorf("close alternative body: %w", err)
 		}
-	} else {
+	} else if msg.Text != "" || msg.HTML != "" {
 		wc, err := mw.CreateSingleInline(inlineHeader(singleContentType(msg)))
 		if err != nil {
 			return fmt.Errorf("create body part: %w", err)
@@ -102,6 +102,8 @@ func Write(w io.Writer, msg *Message) error {
 			return err
 		}
 	}
+	// With no text and no HTML there is no body part: an attachment-only
+	// message must not carry an empty text/plain part.
 
 	for _, att := range msg.Attachments {
 		if err := writeAttachment(mw, att); err != nil {
@@ -210,13 +212,23 @@ func attachmentHeader(att Attachment) gomail.AttachmentHeader {
 
 	name := sanitizeHeaderValue(att.Filename)
 
-	contentType := att.ContentType
+	// The content type is caller-supplied, so it carries the same header
+	// injection risk as the filename: mime.ParseMediaType accepts CR/LF
+	// inside quoted parameter values and SetContentType re-emits them.
+	// Strip CR/LF/NUL from the raw value before parsing and from every parsed
+	// parameter value before it reaches the writer.
+	contentType := sanitizeHeaderValue(att.ContentType)
 	if contentType == "" {
 		contentType = mime.TypeByExtension(filepath.Ext(name))
 	}
 	mediaType, params, err := mime.ParseMediaType(contentType)
 	if err != nil || mediaType == "" {
 		mediaType, params = "application/octet-stream", nil
+	} else {
+		mediaType = sanitizeHeaderValue(mediaType)
+		for k, v := range params {
+			params[k] = sanitizeHeaderValue(v)
+		}
 	}
 	h.SetContentType(mediaType, params)
 
