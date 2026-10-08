@@ -38,10 +38,12 @@ type loginPage struct {
 	Error     string
 }
 
-// mailPage is the placeholder mailbox view model.
+// mailPage is the mailbox view model: the authenticated identity, the CSRF
+// token the logout form posts, and the folder tree the sidebar renders.
 type mailPage struct {
 	Username  string
 	CSRFToken string
+	Folders   []*FolderNode
 }
 
 // handleLogin renders the login form.
@@ -156,14 +158,25 @@ func (s *Server) createSession(r *http.Request, username, password string) (sess
 	return s.auth.Sessions.Create(ctx, sess)
 }
 
-// handleMail renders the placeholder mailbox page for an authenticated user.
+// handleMail renders the mailbox page for an authenticated user, with the
+// folder tree and the folder named by ?folder= highlighted (INBOX by default).
+// Selecting a folder is just another GET /mail, so it rides the same
+// auth-guarded route and htmx's HX-Request decides fragment versus full page.
 func (s *Server) handleMail(w http.ResponseWriter, r *http.Request) {
 	user, ok := UserFromContext(r.Context())
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	if err := s.render.Render(w, r, "mail", mailPage{Username: user.Username, CSRFToken: user.CSRFToken}); err != nil {
+	current := strings.TrimSpace(r.URL.Query().Get("folder"))
+	if current == "" {
+		current = defaultFolder
+	}
+	if err := s.render.Render(w, r, "mail", mailPage{
+		Username:  user.Username,
+		CSRFToken: user.CSRFToken,
+		Folders:   s.folderTree(r.Context(), user, current),
+	}); err != nil {
 		s.logger.ErrorContext(r.Context(), "render mail page",
 			"request_id", RequestID(r.Context()), "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
