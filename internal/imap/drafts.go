@@ -17,6 +17,17 @@ const DraftMarkerHeader = "X-Webmail-Draft"
 // the \Drafts mailbox through SPECIAL-USE discovery, deletes any message
 // carrying marker in DraftMarkerHeader, then appends raw with the \Draft flag.
 // The connection is left with \Drafts selected.
+//
+// Scoping and residual risk: the marker is a plain account name, so it is not
+// secret. A message that arrived by mail and was later moved into \Drafts
+// carrying this header could be matched and expunged. Two properties keep that
+// narrow: a message cannot enter \Drafts without a user action (mail is
+// delivered to INBOX, not \Drafts), and both the search and the expunge are
+// confined to the selected \Drafts mailbox — the transaction never touches
+// INBOX or any other mailbox. Inbound mail therefore cannot be hit without the
+// user moving it into \Drafts first. A per-save nonce would remove the
+// ambiguity but must be persisted between saves; the app stores no such state,
+// so it is deliberately deferred.
 func (c *Conn) ReplaceDraft(ctx context.Context, raw []byte, marker string) error {
 	folder, ok := c.draftsFolder()
 	if !ok {

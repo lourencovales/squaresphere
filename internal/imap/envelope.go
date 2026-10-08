@@ -166,33 +166,43 @@ func messageIDs(s string) []string {
 
 // hasAttachment reports whether a body structure has an attachment anywhere in
 // its tree: an explicit attachment disposition, or a leaf part that is not
-// inline text. This is the BODYSTRUCTURE-derived has_attachment verdict stored
-// in the flag bitmask.
+// inline body content. An image embedded by an HTML body (Content-Disposition:
+// inline under a multipart/related container) is body content, not an
+// attachment, so a message with inline images does not show a paperclip. This
+// is the BODYSTRUCTURE-derived has_attachment verdict stored in the flag
+// bitmask.
 func hasAttachment(bs goimap.BodyStructure) bool {
-	if bs == nil {
+	return hasAttachmentPart(bs, "")
+}
+
+// hasAttachmentPart reports whether part carries an attachment, given the
+// subtype of its parent multipart container ("" at the root). A non-text leaf is
+// an attachment unless it is inline under a multipart/related parent.
+func hasAttachmentPart(part goimap.BodyStructure, parentSubtype string) bool {
+	switch p := part.(type) {
+	case *goimap.BodyStructureMultiPart:
+		for _, child := range p.Children {
+			if hasAttachmentPart(child, p.Subtype) {
+				return true
+			}
+		}
 		return false
-	}
-	found := false
-	bs.Walk(func(_ []int, part goimap.BodyStructure) bool {
-		if found {
-			return false
-		}
-		p, ok := part.(*goimap.BodyStructureSinglePart)
-		if !ok {
-			return true // a multipart container: keep walking its children
-		}
-		if disp := p.Disposition(); disp != nil && strings.EqualFold(disp.Value, "attachment") {
-			found = true
-			return false
+	case *goimap.BodyStructureSinglePart:
+		if disp := p.Disposition(); disp != nil {
+			if strings.EqualFold(disp.Value, "attachment") {
+				return true
+			}
+			if strings.EqualFold(disp.Value, "inline") && strings.EqualFold(parentSubtype, "related") {
+				return false
+			}
 		}
 		switch p.MediaType() {
 		case "text/plain", "text/html":
-			// Inline body text is not an attachment.
-		default:
-			found = true
 			return false
+		default:
+			return true
 		}
-		return true
-	})
-	return found
+	default:
+		return false
+	}
 }
