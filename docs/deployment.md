@@ -257,10 +257,11 @@ following settings matter for a webmail workload.
 ### Connection budget
 
 The webmail opens up to `imap.pool_size` connections per user (default 3) plus
-**one IDLE watcher** per user, plus transient workers. Dovecot's per-user,
-per-IP cap is `mail_max_userip_connections` (default 10), so the default budget
-fits, but raise the cap if you raise `imap.pool_size`. Size it to
-`imap.pool_size + 1` with headroom for transient connections:
+**up to two IDLE watchers** per user (INBOX plus the folder the browser is
+viewing), plus transient workers. Dovecot's per-user, per-IP cap is
+`mail_max_userip_connections` (default 10), so the default budget fits, but
+raise the cap if you raise `imap.pool_size`. Size it to
+`imap.pool_size + 2` with headroom for transient connections:
 
 ```conf
 # dovecot: 20-imap.conf (or conf.d/10-mail.conf)
@@ -280,9 +281,10 @@ new mail; the default (2 mins) is fine.
 
 ### Realtime and NOTIFY
 
-The realtime UI is driven by IMAP `IDLE` on one connection per user. Dovecot may
-also advertise the `NOTIFY` extension (RFC 5465), which **requires the mailbox
-list index**:
+The realtime UI is driven by IMAP `IDLE`, with a live watcher on INBOX plus the
+folder the browser is viewing (at most two per user); other folders update on
+the next fetch. Dovecot may also advertise the `NOTIFY` extension (RFC 5465),
+which **requires the mailbox list index**:
 
 ```conf
 mailbox_list_index = yes

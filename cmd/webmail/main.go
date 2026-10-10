@@ -105,13 +105,18 @@ func main() {
 	defer registry.Close()
 
 	// The realtime UI's per-user IDLE watchers, driven by the /mail/updates
-	// long poll; one watcher watches each user's selected mailbox.
+	// long poll. Each user holds a live watcher on INBOX plus the folder the
+	// browser currently views, capped so the user's IDLE connections stay inside
+	// the connection budget.
 	realtimeWatchers := server.NewWatcherManager(
 		server.NewIMAPWatcherFactory(
 			imap.Config{Host: cfg.IMAP.Host, Port: cfg.IMAP.Port},
 			imap.WatcherOptions{},
 		),
-		server.WatcherManagerOptions{Logger: slog.Default()},
+		server.WatcherManagerOptions{
+			MaxWatchersPerUser: server.DefaultMaxWatchersPerUser,
+			Logger:             slog.Default(),
+		},
 	)
 	defer realtimeWatchers.Close()
 
