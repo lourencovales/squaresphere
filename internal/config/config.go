@@ -137,6 +137,18 @@ type Session struct {
 	MaxPerUser    int      `toml:"max_per_user"`
 	KeyID         string   `toml:"key_id"`
 	EncryptionKey string   `toml:"encryption_key"` // base64-encoded 32 bytes
+
+	// RetiredKeys are decryption-only vault keys kept after a rotation until
+	// every session row has been re-encrypted under the active key. The vault
+	// never seals under a retired key, so a rotation interrupted partway still
+	// leaves every row readable.
+	RetiredKeys []RetiredKey `toml:"retired_keys"`
+}
+
+// RetiredKey is a decryption-only vault key left behind by a past rotation.
+type RetiredKey struct {
+	KeyID         string `toml:"key_id"`
+	EncryptionKey string `toml:"encryption_key"` // base64-encoded 32 bytes
 }
 
 // Key returns the AES-256 key bytes for the password vault.
@@ -144,6 +156,15 @@ func (s Session) Key() ([]byte, error) {
 	key, err := base64.StdEncoding.DecodeString(s.EncryptionKey)
 	if err != nil {
 		return nil, fmt.Errorf("session.encryption_key is not valid base64: %w", err)
+	}
+	return key, nil
+}
+
+// Key returns the AES-256 key bytes for a retired vault key.
+func (r RetiredKey) Key() ([]byte, error) {
+	key, err := base64.StdEncoding.DecodeString(r.EncryptionKey)
+	if err != nil {
+		return nil, fmt.Errorf("session.retired_keys key_id %q encryption_key is not valid base64: %w", r.KeyID, err)
 	}
 	return key, nil
 }
@@ -326,6 +347,32 @@ func envDuration(name string, target *Duration) error {
 	return nil
 }
 
+// envRetiredKeys parses a comma-separated list of key_id:base64key pairs into
+// retired vault keys. Standard base64 never contains a colon, so the first
+// colon separates the id from the key material.
+func envRetiredKeys(name string, target *[]RetiredKey) error {
+	raw, ok := os.LookupEnv(name)
+	if !ok {
+		return nil
+	}
+	var keys []RetiredKey
+	for part := range strings.SplitSeq(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		id, key, ok := strings.Cut(part, ":")
+		id = strings.TrimSpace(id)
+		key = strings.TrimSpace(key)
+		if !ok || id == "" || key == "" {
+			return fmt.Errorf("environment variable %s: %q is not a key_id:base64key pair", name, part)
+		}
+		keys = append(keys, RetiredKey{KeyID: id, EncryptionKey: key})
+	}
+	*target = keys
+	return nil
+}
+
 // applyEnv overlays WEBMAIL_* environment variables onto cfg.
 func applyEnv(cfg *Config) error {
 	envString("WEBMAIL_SERVER_LISTEN_ADDR", &cfg.Server.ListenAddr)
@@ -380,6 +427,9 @@ func applyEnv(cfg *Config) error {
 	}
 	envString("WEBMAIL_SESSION_KEY_ID", &cfg.Session.KeyID)
 	envString("WEBMAIL_SESSION_ENCRYPTION_KEY", &cfg.Session.EncryptionKey)
+	if err := envRetiredKeys("WEBMAIL_SESSION_RETIRED_KEYS", &cfg.Session.RetiredKeys); err != nil {
+		return err
+	}
 
 	if err := envInt64("WEBMAIL_LIMITS_MAX_MESSAGE_SIZE", &cfg.Limits.MaxMessageSize); err != nil {
 		return err
@@ -483,6 +533,27 @@ func (c *Config) validate() error {
 		errs = append(errs, err)
 	} else if len(key) != 32 {
 		errs = append(errs, fmt.Errorf("session.encryption_key must decode to 32 bytes (AES-256), got %d", len(key)))
+	}
+	seenRetired := make(map[string]bool, len(c.Session.RetiredKeys))
+	for i, rk := range c.Session.RetiredKeys {
+		if rk.KeyID == "" {
+			errs = append(errs, fmt.Errorf("session.retired_keys[%d].key_id must not be empty", i))
+			continue
+		}
+		if rk.KeyID == c.Session.KeyID {
+			errs = append(errs, fmt.Errorf("session.retired_keys[%d].key_id %q duplicates session.key_id", i, rk.KeyID))
+		}
+		if seenRetired[rk.KeyID] {
+			errs = append(errs, fmt.Errorf("session.retired_keys[%d].key_id %q is duplicated", i, rk.KeyID))
+		}
+		seenRetired[rk.KeyID] = true
+		if rk.EncryptionKey == "" {
+			errs = append(errs, fmt.Errorf("session.retired_keys[%d].encryption_key is required", i))
+		} else if key, err := rk.Key(); err != nil {
+			errs = append(errs, err)
+		} else if len(key) != 32 {
+			errs = append(errs, fmt.Errorf("session.retired_keys[%d].encryption_key must decode to 32 bytes (AES-256), got %d", i, len(key)))
+		}
 	}
 
 	if c.Limits.MaxMessageSize <= 0 {

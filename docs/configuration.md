@@ -67,10 +67,50 @@ Server-side session and password vault (see `docs/adr/0003-session-password-vaul
 | `max_per_user` | `WEBMAIL_SESSION_MAX_PER_USER` | `5` | Concurrent sessions allowed per user; ≥ 1. |
 | `key_id` | `WEBMAIL_SESSION_KEY_ID` | `dev` | Identifier recorded alongside vault ciphertext, so the key can be rotated later. |
 | `encryption_key` | `WEBMAIL_SESSION_ENCRYPTION_KEY` | — (required) | base64 of exactly 32 bytes (AES-256). Never commit a real key. |
+| `[[session.retired_keys]]` | `WEBMAIL_SESSION_RETIRED_KEYS` | — | Decryption-only keys kept after a rotation; each entry has `key_id` and `encryption_key`. |
 
 Generate a key with `openssl rand -base64 32`. Because the value is a secret,
 prefer `WEBMAIL_SESSION_ENCRYPTION_KEY` over the file. Validation rejects a
 missing key, non-base64 text, or a decoded length other than 32 bytes.
+
+`retired_keys` is an array of tables in the file:
+
+```toml
+[session]
+key_id = "2026-07"
+encryption_key = "<new active key>"
+
+[[session.retired_keys]]
+key_id = "2026-01"
+encryption_key = "<previous key>"
+```
+
+The environment form is a comma-separated list of `key_id:base64key` pairs:
+
+```
+WEBMAIL_SESSION_RETIRED_KEYS="2026-01:<base64 key>,2025-10:<base64 key>"
+```
+
+Each retired key id must be non-empty, distinct from the active `key_id` and
+from the other retired ids, and decode to 32 bytes.
+
+### Rotating the session encryption key
+
+`webmail-rotate-key` re-encrypts every session vault row under the active key.
+Run it against a **stopped or quiesced server**:
+
+1. Generate the new key: `openssl rand -base64 32`.
+2. Stop the webmail server.
+3. Set `session.key_id` to a new label and `session.encryption_key` to the new
+   key, and move the old key and its label into `[[session.retired_keys]]`.
+4. Run `webmail-rotate-key` (it reads the same `WEBMAIL_CONFIG` as the server).
+   It logs the number of rows re-encrypted and exits non-zero on any failure.
+5. Start the server. It opens rows under the active key and any retired key.
+6. Once rotation has succeeded, remove the retired entry and restart.
+
+The vault never seals under a retired key, only opens with it, so a rotation
+interrupted partway leaves every row readable. The command skips rows already
+under the active key, so a failed or interrupted run can simply be repeated.
 
 ## `[limits]`
 

@@ -48,37 +48,81 @@ var ErrUnknownKeyID = errors.New("session: ciphertext uses an unknown vault key 
 // partial or garbage plaintext with this error.
 var ErrDecrypt = errors.New("session: password vault decryption failed")
 
-// Vault encrypts and decrypts session passwords with the configured key.
+// Vault encrypts and decrypts session passwords with the configured active
+// key. Retired keys are held decryption-only, so a rotation that has not yet
+// re-encrypted every row still leaves that row readable.
 type Vault struct {
-	keyID string
-	aead  cipher.AEAD
+	keyID   string
+	aead    cipher.AEAD
+	retired map[string]cipher.AEAD
 }
 
-// NewVault builds a Vault from the session key id and base64 AES-256 key. It
-// rejects an empty or over-long key id and a key that is not 32 bytes.
+// NewVault builds a Vault from the session key id and base64 AES-256 key, plus
+// any retired decryption-only keys. It rejects an empty or over-long key id, a
+// key that is not 32 bytes, and a retired key that duplicates the active or
+// another retired key id.
 func NewVault(cfg config.Session) (*Vault, error) {
-	if cfg.KeyID == "" {
-		return nil, errors.New("session: vault key id must not be empty")
-	}
-	if len(cfg.KeyID) > keyIDMaxLen {
-		return nil, fmt.Errorf("session: vault key id is %d bytes, want at most %d", len(cfg.KeyID), keyIDMaxLen)
+	if err := validateKeyID(cfg.KeyID); err != nil {
+		return nil, err
 	}
 	key, err := cfg.Key()
 	if err != nil {
 		return nil, err
 	}
+	aead, err := newAEAD(cfg.KeyID, key)
+	if err != nil {
+		return nil, err
+	}
+
+	retired := make(map[string]cipher.AEAD, len(cfg.RetiredKeys))
+	for _, rk := range cfg.RetiredKeys {
+		if err := validateKeyID(rk.KeyID); err != nil {
+			return nil, fmt.Errorf("session: retired key: %w", err)
+		}
+		if rk.KeyID == cfg.KeyID {
+			return nil, fmt.Errorf("session: retired key id %q duplicates the active key id", rk.KeyID)
+		}
+		if _, dup := retired[rk.KeyID]; dup {
+			return nil, fmt.Errorf("session: retired key id %q is duplicated", rk.KeyID)
+		}
+		key, err := rk.Key()
+		if err != nil {
+			return nil, err
+		}
+		aead, err := newAEAD(rk.KeyID, key)
+		if err != nil {
+			return nil, err
+		}
+		retired[rk.KeyID] = aead
+	}
+	return &Vault{keyID: cfg.KeyID, aead: aead, retired: retired}, nil
+}
+
+// validateKeyID rejects an empty or over-long vault key id.
+func validateKeyID(keyID string) error {
+	if keyID == "" {
+		return errors.New("session: vault key id must not be empty")
+	}
+	if len(keyID) > keyIDMaxLen {
+		return fmt.Errorf("session: vault key id is %d bytes, want at most %d", len(keyID), keyIDMaxLen)
+	}
+	return nil
+}
+
+// newAEAD builds the AES-256-GCM cipher for a key id and its 32-byte key.
+func newAEAD(keyID string, key []byte) (cipher.AEAD, error) {
 	if len(key) != aes256KeyLen {
-		return nil, fmt.Errorf("session: vault key is %d bytes, want %d (AES-256)", len(key), aes256KeyLen)
+		return nil, fmt.Errorf("session: vault key for %q is %d bytes, want %d (AES-256)", keyID, len(key), aes256KeyLen)
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
-		return nil, fmt.Errorf("session: vault key: %w", err)
+		return nil, fmt.Errorf("session: vault key for %q: %w", keyID, err)
 	}
 	aead, err := cipher.NewGCM(block)
 	if err != nil {
-		return nil, fmt.Errorf("session: vault cipher: %w", err)
+		return nil, fmt.Errorf("session: vault cipher for %q: %w", keyID, err)
 	}
-	return &Vault{keyID: cfg.KeyID, aead: aead}, nil
+	return aead, nil
 }
 
 // KeyID returns the key id the vault seals with, for storing in
@@ -103,12 +147,15 @@ func (v *Vault) Encrypt(password string) (ciphertext []byte, keyID string, err e
 }
 
 // Decrypt opens a ciphertext produced by Encrypt, given the key id recorded in
-// the session row. It fails with ErrUnknownKeyID when that key id is not the
-// vault's configured one, and with ErrDecrypt when the ciphertext is malformed
-// or fails authentication. On any error the returned password is empty.
+// the session row. It opens with the active key or, for a row written before a
+// rotation, with the retired key of that id. It fails with ErrUnknownKeyID when
+// the key id is neither active nor retired, and with ErrDecrypt when the
+// ciphertext is malformed or fails authentication. On any error the returned
+// password is empty.
 func (v *Vault) Decrypt(ciphertext []byte, keyID string) (string, error) {
-	if keyID != v.keyID {
-		return "", fmt.Errorf("%w: got %q, have %q", ErrUnknownKeyID, keyID, v.keyID)
+	aead, ok := v.cipherFor(keyID)
+	if !ok {
+		return "", fmt.Errorf("%w: got %q, active %q with %d retired", ErrUnknownKeyID, keyID, v.keyID, len(v.retired))
 	}
 	header, embedded, nonce, sealed, err := splitEnvelope(ciphertext)
 	if err != nil {
@@ -117,11 +164,21 @@ func (v *Vault) Decrypt(ciphertext []byte, keyID string) (string, error) {
 	if embedded != keyID {
 		return "", fmt.Errorf("%w: envelope names key id %q, row has %q", ErrDecrypt, embedded, keyID)
 	}
-	plain, err := v.aead.Open(nil, nonce, sealed, header)
+	plain, err := aead.Open(nil, nonce, sealed, header)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrDecrypt, err)
 	}
 	return string(plain), nil
+}
+
+// cipherFor returns the AEAD for keyID: the active key, a retired key, or
+// false when the id is unknown.
+func (v *Vault) cipherFor(keyID string) (cipher.AEAD, bool) {
+	if keyID == v.keyID {
+		return v.aead, true
+	}
+	aead, ok := v.retired[keyID]
+	return aead, ok
 }
 
 // encodeHeader builds the version + length-prefixed key id used as the envelope
