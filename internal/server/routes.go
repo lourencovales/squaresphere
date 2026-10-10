@@ -48,6 +48,16 @@ func (s *Server) routes(static fs.FS) {
 	s.mux.Handle("GET /contacts/edit", s.requireAuth(http.HandlerFunc(s.handleContactEdit)))
 	s.mux.Handle("POST /contacts/save", s.requireAuth(http.HandlerFunc(s.handleContactSave)))
 	s.mux.Handle("POST /contacts/delete", s.requireAuth(http.HandlerFunc(s.handleContactDelete)))
+
+	// Ticket 21: ManageSieve filter editing. Every write is requireAuth + CSRF,
+	// like the other mutation routes.
+	s.mux.Handle("GET /filters", s.requireAuth(http.HandlerFunc(s.handleFilters)))
+	s.mux.Handle("GET /filters/script", s.requireAuth(http.HandlerFunc(s.handleFilterScript)))
+	s.mux.Handle("POST /filters/save", s.requireAuth(http.HandlerFunc(s.handleFilterSave)))
+	s.mux.Handle("POST /filters/check", s.requireAuth(http.HandlerFunc(s.handleFilterCheck)))
+	s.mux.Handle("POST /filters/activate", s.requireAuth(http.HandlerFunc(s.handleFilterActivate)))
+	s.mux.Handle("POST /filters/delete", s.requireAuth(http.HandlerFunc(s.handleFilterDelete)))
+	s.mux.Handle("POST /filters/build", s.requireAuth(http.HandlerFunc(s.handleFilterBuild)))
 }
 
 // handleIndex redirects the site root to the entry page.

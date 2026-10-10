@@ -12,6 +12,7 @@ require (
 	github.com/jackc/pgx/v5 v5.11.0
 	github.com/jaytaylor/html2text v0.0.0-20260303211410-1a4bdc82ecec
 	github.com/microcosm-cc/bluemonday v1.0.27
+	github.com/migadu/go-managesieve v0.1.3
 	github.com/pelletier/go-toml/v2 v2.2.3
 	golang.org/x/net v0.26.0
 )

@@ -6,6 +6,14 @@ body, so each released version needs a heading in exactly that form.
 
 ## [Unreleased]
 
+- ManageSieve (RFC 5804) filter editing: a client wrapper (TLS dial, SASL
+  PLAIN/LOGIN, LISTSCRIPTS/GETSCRIPT/PUTSCRIPT/SETACTIVE/CHECKSCRIPT/DELETESCRIPT,
+  reconnect handling) and a `[managesieve]` config section. The `/filters` page
+  offers both a rules builder and a raw Sieve editor in one view; compile
+  failures are surfaced, never silently dropped. All writes are `requireAuth` +
+  CSRF. Tested against an in-process ManageSieve fake; the dev-server integration
+  test skips when 4190 does not answer.
+
 ## [v0.1] - 2026-10-08
 
 First tagged release. A self-hosted, single-binary IMAP/SMTP webmail in Go +

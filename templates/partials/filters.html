@@ -1,0 +1,103 @@
+{{define "filters"}}
+<section class="filters" id="filters" aria-labelledby="filters-title">
+<h1 id="filters-title">Filters</h1>
+<p class="filters-hint">Sieve rules decide where incoming mail is filed. The rules builder covers the common cases; the raw editor is always available for anything else.</p>
+
+{{if not .Available}}
+<p class="filters-unavailable" role="status">Filter editing is unavailable: no ManageSieve server is configured.</p>
+{{else}}
+{{if .Error}}<p class="filters-error" role="alert">{{.Error}}</p>{{end}}
+{{if .Notice}}<p class="filters-notice" role="status">{{.Notice}}</p>{{end}}
+{{if .Warnings}}<p class="filters-warning" role="status">Server warnings: {{.Warnings}}</p>{{end}}
+
+<fieldset class="filters-scripts">
+<legend>Scripts</legend>
+<form class="filters-picker" method="get" action="/filters">
+<label for="filters-script-select">Open script</label>
+<select id="filters-script-select" name="script" hx-get="/filters/script" hx-target="#filters" hx-swap="outerHTML" hx-trigger="change">
+{{range .Scripts}}{{if .Selected}}<option value="{{.Name}}" selected>{{.Name}}{{if .Active}} (active){{end}}</option>{{else}}<option value="{{.Name}}">{{.Name}}{{if .Active}} (active){{end}}</option>{{end}}{{end}}
+{{if not .Scripts}}<option value="">(no scripts yet)</option>{{end}}
+</select>
+<noscript><button type="submit">Open</button></noscript>
+</form>
+<form class="filters-activate" method="post" action="/filters/activate" hx-post="/filters/activate" hx-target="#filters" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="name" value="{{.Selected}}">
+{{if .Selected}}<button type="submit">Activate</button>{{else}}<button type="submit" disabled>Activate</button>{{end}}
+</form>
+<form class="filters-delete" method="post" action="/filters/delete" hx-post="/filters/delete" hx-target="#filters" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="name" value="{{.Selected}}">
+{{if .Selected}}<button type="submit">Delete</button>{{else}}<button type="submit" disabled>Delete</button>{{end}}
+</form>
+</fieldset>
+
+<form class="filters-form" method="post" action="/filters/save" hx-post="/filters/save" hx-target="#filters" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="rule_count" value="{{len .Rules}}">
+
+<fieldset class="filters-editor">
+<legend>Raw Sieve</legend>
+<p class="filters-field">
+<label for="filters-name">Script name</label>
+<input id="filters-name" name="name" value="{{.Selected}}" placeholder="vacation" autocomplete="off" required>
+</p>
+<textarea id="filters-content" name="content" rows="18" spellcheck="false" aria-label="Sieve script">{{.Script}}</textarea>
+<p class="filters-cap">Server SIEVE: {{range $i, $e := .Extensions}}{{if $i}}, {{end}}{{$e}}{{else}}none advertised{{end}}</p>
+</fieldset>
+
+<fieldset class="filters-builder">
+<legend>Rules builder</legend>
+<p class="filters-hint">The builder generates Sieve for the baseline conditions and actions below. Use <em>Generate Sieve</em> to place the result in the editor above, then review and save.</p>
+{{range $i, $r := .Rules}}
+<fieldset class="filters-rule">
+<legend>Rule {{$i}}</legend>
+<p class="filters-row">
+<span class="filters-when">If</span>
+<select name="field_{{$i}}" aria-label="Match field">
+{{if eq $r.Field "all"}}<option value="all" selected>all messages</option>{{else}}<option value="all">all messages</option>{{end}}
+{{if eq $r.Field "header"}}<option value="header" selected>header</option>{{else}}<option value="header">header</option>{{end}}
+{{if eq $r.Field "from"}}<option value="from" selected>from</option>{{else}}<option value="from">from</option>{{end}}
+{{if eq $r.Field "to"}}<option value="to" selected>to</option>{{else}}<option value="to">to</option>{{end}}
+{{if eq $r.Field "subject"}}<option value="subject" selected>subject</option>{{else}}<option value="subject">subject</option>{{end}}
+{{if eq $r.Field "size"}}<option value="size" selected>size</option>{{else}}<option value="size">size</option>{{end}}
+</select>
+<select name="op_{{$i}}" aria-label="Match operator">
+{{if eq $r.Op "contains"}}<option value="contains" selected>contains</option>{{else}}<option value="contains">contains</option>{{end}}
+{{if eq $r.Op "is"}}<option value="is" selected>is</option>{{else}}<option value="is">is</option>{{end}}
+{{if eq $r.Op "matches"}}<option value="matches" selected>matches</option>{{else}}<option value="matches">matches</option>{{end}}
+{{if eq $r.Op "over"}}<option value="over" selected>is over</option>{{else}}<option value="over">is over</option>{{end}}
+{{if eq $r.Op "under"}}<option value="under" selected>is under</option>{{else}}<option value="under">is under</option>{{end}}
+</select>
+<input name="key_{{$i}}" value="{{$r.Key}}" size="12" placeholder="header name" aria-label="Header name">
+<input name="value_{{$i}}" value="{{$r.Value}}" size="14" placeholder="value" aria-label="Match value">
+</p>
+<p class="filters-row">
+<span class="filters-then">Then</span>
+<select name="action_{{$i}}" aria-label="Action">
+{{if eq $r.Action "move"}}<option value="move" selected>move to folder</option>{{else}}<option value="move">move to folder</option>{{end}}
+{{if eq $r.Action "markread"}}<option value="markread" selected>mark as read</option>{{else}}<option value="markread">mark as read</option>{{end}}
+{{if eq $r.Action "redirect"}}<option value="redirect" selected>redirect to</option>{{else}}<option value="redirect">redirect to</option>{{end}}
+{{if eq $r.Action "discard"}}<option value="discard" selected>discard</option>{{else}}<option value="discard">discard</option>{{end}}
+{{if eq $r.Action "keep"}}<option value="keep" selected>keep in inbox</option>{{else}}<option value="keep">keep in inbox</option>{{end}}
+{{if eq $r.Action "vacation"}}<option value="vacation" selected>vacation reply</option>{{else}}<option value="vacation">vacation reply</option>{{end}}
+</select>
+<input name="target_{{$i}}" value="{{$r.Target}}" size="16" placeholder="folder / address / subject" aria-label="Action target">
+<input name="message_{{$i}}" value="{{$r.Message}}" size="20" placeholder="vacation message" aria-label="Vacation message">
+<label class="filters-stop">{{if $r.Stop}}<input type="checkbox" name="stop_{{$i}}" value="1" checked>{{else}}<input type="checkbox" name="stop_{{$i}}" value="1">{{end}} stop processing</label>
+</p>
+</fieldset>
+{{end}}
+<button type="submit" name="builder_action" value="add" formaction="/filters/build" hx-post="/filters/build">Add rule</button>
+<button type="submit" name="builder_action" value="generate" formaction="/filters/build" hx-post="/filters/build">Generate Sieve</button>
+</fieldset>
+
+<p class="filters-actions">
+<button type="submit" class="filters-save">Check &amp; save</button>
+<button type="submit" formaction="/filters/check" hx-post="/filters/check">Check</button>
+<a href="/filters?script={{.Selected}}" hx-get="/filters/script?script={{.Selected}}" hx-target="#filters" hx-swap="outerHTML">Revert</a>
+</p>
+</form>
+{{end}}
+</section>
+{{end}}

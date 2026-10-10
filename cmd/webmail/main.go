@@ -23,6 +23,7 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/cache"
 	"git.assilvestrar.club/lourenco/webmail/internal/config"
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/managesieve"
 	"git.assilvestrar.club/lourenco/webmail/internal/server"
 	"git.assilvestrar.club/lourenco/webmail/internal/session"
 	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
@@ -105,6 +106,16 @@ func main() {
 	}
 	defer registry.Close()
 
+	// The ManageSieve connection manager backs the filter editor (ticket 21).
+	// Each connection authenticates with the session password; the manager
+	// caches one per account and reconnects a dead one.
+	sieveManager := managesieve.NewManager(managesieve.Config{
+		Host:    cfg.ManageSieve.Host,
+		Port:    cfg.ManageSieve.Port,
+		TLSMode: cfg.ManageSieve.TLSMode,
+	})
+	defer sieveManager.Close()
+
 	// The realtime UI's per-user IDLE watchers, driven by the /mail/updates
 	// long poll. Each user holds a live watcher on INBOX plus the folder the
 	// browser currently views, capped so the user's IDLE connections stay inside
@@ -185,6 +196,9 @@ func main() {
 		// page edits and compose/reply select a From from. SMTP still
 		// authenticates with the session password.
 		server.WithIdentities(st),
+		// ManageSieve filter editing (ticket 21): the per-user script store
+		// over the ManageSieve connection manager.
+		server.WithFilters(server.NewPoolFilterStore(sieveManager)),
 		// Persisted render cache (ticket 45): the second level behind the
 		// in-memory sanitize.RenderCache, so a restart does not re-sanitize.
 		server.WithRenderStore(cache.NewRenderRepository(st.Pool())),
