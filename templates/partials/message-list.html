@@ -7,8 +7,8 @@
 {{define "message-list-body"}}
 <p class="message-loading htmx-indicator" id="message-list-loading" role="status">Loading messages…</p>
 {{if .Error}}<p class="message-error" role="alert">{{.Error}}</p>
-{{else if .Empty}}<p class="message-empty">No messages in this folder.</p>
-{{else}}<table class="message-table">
+{{else}}{{if .Syncing}}<p class="message-syncing" role="status">{{.SyncingLabel}}</p>{{end}}
+{{if .Messages}}<table class="message-table">
 <thead>
 <tr><th scope="col">From</th><th scope="col">Subject</th><th scope="col">Date</th><th scope="col">Size</th><th scope="col">Flags</th></tr>
 </thead>
@@ -22,8 +22,8 @@
 </tr>
 {{end}}</tbody>
 </table>
-{{template "message-pager" .}}
-{{end}}
+{{template "message-pager" .}}{{end}}
+{{if .Empty}}<p class="message-empty">No messages in this folder.</p>{{end}}{{end}}
 {{end}}
 
 {{define "message-pager"}}

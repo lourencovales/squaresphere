@@ -149,6 +149,24 @@ func (s syncEnvelopeStore) Upsert(ctx context.Context, record imap.EnvelopeRecor
 	})
 }
 
+func (s syncEnvelopeStore) UpsertBatch(ctx context.Context, records []imap.EnvelopeRecord) error {
+	batch := make([]cache.Envelope, 0, len(records))
+	for _, record := range records {
+		batch = append(batch, cache.Envelope{
+			UserID:       record.UserID,
+			Mailbox:      record.Mailbox,
+			UIDValidity:  record.UIDValidity,
+			UID:          record.UID,
+			Flags:        record.Flags,
+			Envelope:     record.Envelope,
+			ModSeq:       record.ModSeq,
+			Size:         record.Size,
+			InternalDate: record.InternalDate,
+		})
+	}
+	return s.repo.UpsertBatch(ctx, batch)
+}
+
 // DeleteMailbox adapts cache.EnvelopeRepository.DeleteMailbox to the seam.
 func (s syncEnvelopeStore) DeleteMailbox(ctx context.Context, userID int64, mailbox string) (int64, error) {
 	return s.repo.DeleteMailbox(ctx, userID, mailbox)

@@ -29,6 +29,12 @@ func chooseBranch(prev MailboxState, sel *goimap.SelectData) SyncBranch {
 	if sel.UIDValidity != prev.UIDValidity {
 		return BranchWipe
 	}
+	if prev.Syncing {
+		// A prior progressive cold sync never finished, so the cache is partial;
+		// rebuild it rather than trusting a valid/patch rung against half a
+		// mailbox.
+		return BranchRebuild
+	}
 	if prev.HighestModSeq != 0 && sel.HighestModSeq == prev.HighestModSeq {
 		return BranchValid
 	}

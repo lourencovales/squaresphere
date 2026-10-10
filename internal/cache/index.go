@@ -34,6 +34,11 @@ type MailboxState struct {
 	UIDNext       uint32
 	HighestModSeq uint64
 	Exists        uint32
+	// Syncing is true while a progressive cold sync is still filling older
+	// pages. A syncing mailbox has a partial cache: it is neither unsynced nor
+	// complete, so a list serves it with a progress signal and the sync is
+	// restarted if the worker died.
+	Syncing bool
 }
 
 // IndexRepository reads and writes the mailbox_index table.
@@ -50,11 +55,11 @@ func NewIndexRepository(pool *pgxpool.Pool) *IndexRepository {
 // returns ErrNotFound.
 func (r *IndexRepository) Get(ctx context.Context, userID int64, mailbox string) (MailboxState, error) {
 	const query = `
-SELECT user_id, mailbox, uidvalidity, uidnext, highestmodseq, exists_count
+SELECT user_id, mailbox, uidvalidity, uidnext, highestmodseq, exists_count, syncing
 FROM mailbox_index WHERE user_id = $1 AND mailbox = $2`
 	var s MailboxState
 	err := r.pool.QueryRow(ctx, query, userID, mailbox).Scan(
-		&s.UserID, &s.Mailbox, &s.UIDValidity, &s.UIDNext, &s.HighestModSeq, &s.Exists,
+		&s.UserID, &s.Mailbox, &s.UIDValidity, &s.UIDNext, &s.HighestModSeq, &s.Exists, &s.Syncing,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return MailboxState{}, ErrNotFound
@@ -71,15 +76,16 @@ FROM mailbox_index WHERE user_id = $1 AND mailbox = $2`
 // or untouched.
 func (r *IndexRepository) Update(ctx context.Context, s MailboxState) error {
 	const query = `
-INSERT INTO mailbox_index (user_id, mailbox, uidvalidity, uidnext, highestmodseq, exists_count)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO mailbox_index (user_id, mailbox, uidvalidity, uidnext, highestmodseq, exists_count, syncing)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (user_id, mailbox) DO UPDATE SET
 	uidvalidity   = EXCLUDED.uidvalidity,
 	uidnext       = EXCLUDED.uidnext,
 	highestmodseq = EXCLUDED.highestmodseq,
-	exists_count  = EXCLUDED.exists_count`
+	exists_count  = EXCLUDED.exists_count,
+	syncing       = EXCLUDED.syncing`
 	if _, err := r.pool.Exec(ctx, query,
-		s.UserID, s.Mailbox, s.UIDValidity, s.UIDNext, s.HighestModSeq, s.Exists,
+		s.UserID, s.Mailbox, s.UIDValidity, s.UIDNext, s.HighestModSeq, s.Exists, s.Syncing,
 	); err != nil {
 		return fmt.Errorf("update mailbox index %d/%q: %w", s.UserID, s.Mailbox, err)
 	}

@@ -27,6 +27,10 @@ const benchMailboxSize = 10_000
 // MessageQuery.Limit for a default 50-row page.
 const benchPageLimit = 51
 
+// benchSyncPageSize matches imap.DefaultSyncPageSize, the number of envelopes a
+// cold sync batches into one transaction.
+const benchSyncPageSize = 50
+
 // BenchmarkEnvelopePageWarm measures a page of 50 envelopes (limit 51 with the
 // lookahead) served from a fully populated 10k-row mailbox across four offsets,
 // so the measurement covers the top page and the deepest page the UI can ask
@@ -80,6 +84,79 @@ func BenchmarkEnvelopeColdPage(b *testing.B) {
 		for i := range rows {
 			if err := repo.Upsert(ctx, rows[i]); err != nil {
 				b.Fatalf("upsert uid %d: %v", rows[i].UID, err)
+			}
+		}
+		page, err := repo.List(ctx, userID, "INBOX", uidValidity, benchPageLimit, 0)
+		if err != nil {
+			b.Fatalf("list first page: %v", err)
+		}
+		if len(page) == 0 {
+			b.Fatal("cold first page returned no rows")
+		}
+		durations = append(durations, time.Since(start))
+	}
+	reportLatency(b, durations)
+}
+
+// BenchmarkEnvelopeBatchFirstPage measures the database half of
+// time-to-first-page after progressive sync: clear the mailbox, write only the
+// newest page in one transaction (what StartColdSync does before page 1 can
+// paint), and read page 1. The IMAP fetch that produces the rows is not part of
+// this benchmark and cannot be measured in the VM without a live server.
+func BenchmarkEnvelopeBatchFirstPage(b *testing.B) {
+	pool := testPool(b)
+	userID := createUser(b, pool, "bench-first-page")
+	const uidValidity = 4002
+	rows := benchEnvelopes(userID, "INBOX", uidValidity, benchMailboxSize)
+	// Newest page: benchEnvelopes ascends by UID, and ListUIDs is newest-first,
+	// so the head of the sync's page order is the tail of this slice.
+	newest := rows[len(rows)-benchSyncPageSize:]
+
+	repo := NewEnvelopeRepository(pool)
+	ctx := b.Context()
+	durations := make([]time.Duration, 0, b.N)
+	for b.Loop() {
+		start := time.Now()
+		if _, err := repo.DeleteMailbox(ctx, userID, "INBOX"); err != nil {
+			b.Fatalf("clear mailbox: %v", err)
+		}
+		if err := repo.UpsertBatch(ctx, newest); err != nil {
+			b.Fatalf("write newest page: %v", err)
+		}
+		page, err := repo.List(ctx, userID, "INBOX", uidValidity, benchPageLimit, 0)
+		if err != nil {
+			b.Fatalf("list first page: %v", err)
+		}
+		if len(page) != benchSyncPageSize {
+			b.Fatalf("first page has %d rows, want %d", len(page), benchSyncPageSize)
+		}
+		durations = append(durations, time.Since(start))
+	}
+	reportLatency(b, durations)
+}
+
+// BenchmarkEnvelopeBatchColdPage measures full mailbox population through the
+// batched write path: clear the mailbox and write all 10k rows one page (50
+// rows) per transaction, then read page 1. It is the replacement for
+// BenchmarkEnvelopeColdPage's per-row Upsert baseline, and isolates the write
+// cost from the IMAP fetch that produces the rows.
+func BenchmarkEnvelopeBatchColdPage(b *testing.B) {
+	pool := testPool(b)
+	userID := createUser(b, pool, "bench-batch-cold")
+	const uidValidity = 4003
+	rows := benchEnvelopes(userID, "INBOX", uidValidity, benchMailboxSize)
+
+	repo := NewEnvelopeRepository(pool)
+	ctx := b.Context()
+	durations := make([]time.Duration, 0, b.N)
+	for b.Loop() {
+		start := time.Now()
+		if _, err := repo.DeleteMailbox(ctx, userID, "INBOX"); err != nil {
+			b.Fatalf("clear mailbox: %v", err)
+		}
+		for i := 0; i < len(rows); i += benchSyncPageSize {
+			if err := repo.UpsertBatch(ctx, rows[i:min(i+benchSyncPageSize, len(rows))]); err != nil {
+				b.Fatalf("upsert page at %d: %v", i, err)
 			}
 		}
 		page, err := repo.List(ctx, userID, "INBOX", uidValidity, benchPageLimit, 0)

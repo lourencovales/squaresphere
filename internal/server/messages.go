@@ -89,11 +89,26 @@ type MessagePage struct {
 	HasPrev  bool
 	HasNext  bool
 	Error    string
+
+	// Syncing reports that older pages are still being fetched, so the list
+	// shows progress rather than a phantom empty state. Cached and Exists are N
+	// and M for the "Syncing… N of M" label: rows cached so far of the server's
+	// EXISTS count.
+	Syncing bool
+	Cached  int
+	Exists  int
 }
 
-// Empty reports whether the folder has no messages to show. An error page is
-// not empty, so the error notice wins over the empty state.
-func (p MessagePage) Empty() bool { return len(p.Messages) == 0 && p.Error == "" }
+// Empty reports whether the folder has no messages to show. An error page and
+// a still-syncing page are not empty: the error and progress notices win over
+// the empty state, so a cold folder never flashes "no messages".
+func (p MessagePage) Empty() bool { return len(p.Messages) == 0 && p.Error == "" && !p.Syncing }
+
+// SyncingLabel is the honest progress line shown while a cold folder is still
+// being populated: how many messages are cached of how many the server holds.
+func (p MessagePage) SyncingLabel() string {
+	return fmt.Sprintf("Syncing… %d of %d", p.Cached, p.Exists)
+}
 
 // PrevURL and NextURL are the pagination links. They point at the list
 // fragment route so an htmx click swaps only the list.
@@ -104,17 +119,32 @@ func (p MessagePage) pageURL(page int) string {
 	return "/mail/messages?folder=" + url.QueryEscape(p.Folder) + "&page=" + strconv.Itoa(page)
 }
 
+// CachedPage is one page of a folder's cached message list plus the folder's
+// sync progress. While a cold folder is being populated, Syncing is true and
+// Cached/Exists back the "Syncing… N of M" label; once complete, Cached equals
+// Exists.
+type CachedPage struct {
+	Messages []MailMessage
+	Syncing  bool
+	Cached   int
+	Exists   int
+}
+
 // MessageStore is the narrow seam the list handler reads the envelope cache
-// through. ListMessages serves a synced folder; SyncFolder cold-syncs one that
-// has never been seen. Keeping both operations on one seam lets the handler
-// stay free of Postgres and IMAP, and lets a test fake prove a warm cache is
-// served without ever touching the syncer.
+// through. ListMessages serves a synced (or still-syncing) folder; SyncFolder
+// brings a folder up to date, progressively on a cold one. Keeping both
+// operations on one seam lets the handler stay free of Postgres and IMAP, and
+// lets a test fake prove a warm cache is served without ever touching the
+// syncer.
 type MessageStore interface {
 	// ListMessages returns up to limit cached rows for q's folder, newest
-	// first, starting at offset. It returns ErrFolderNotSynced when the folder
-	// has no mailbox-index row.
-	ListMessages(ctx context.Context, q MessageQuery, limit, offset int) ([]MailMessage, error)
-	// SyncFolder cold-syncs q's folder, populating the envelope cache.
+	// first, starting at offset, plus the folder's sync progress. It returns
+	// ErrFolderNotSynced only when the folder has no mailbox-index row at all; a
+	// folder that is still syncing returns its partial rows.
+	ListMessages(ctx context.Context, q MessageQuery, limit, offset int) (CachedPage, error)
+	// SyncFolder brings q's folder up to date: the incremental ladder on a
+	// complete folder, or a progressive cold sync on an unsynced or still-
+	// syncing one.
 	SyncFolder(ctx context.Context, q MessageQuery) error
 }
 
@@ -171,17 +201,22 @@ func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string,
 		PageSize: messagePageSize(user),
 		Location: user.Location,
 	}
-	rows, err := s.messages.ListMessages(ctx, q, q.Limit(), q.Offset())
-	if errors.Is(err, ErrFolderNotSynced) {
+	cached, err := s.messages.ListMessages(ctx, q, q.Limit(), q.Offset())
+	if errors.Is(err, ErrFolderNotSynced) || (err == nil && cached.Syncing) {
+		// Cold folder, or one whose background fill is still running (possibly
+		// after a crash). SyncFolder writes page 1 and returns; the older pages
+		// continue on a detached worker, so this request is not held for the
+		// whole mailbox.
 		syncCtx, cancel := context.WithTimeout(ctx, coldSyncTimeout)
-		defer cancel()
-		if err := s.messages.SyncFolder(syncCtx, q); err != nil {
+		err = s.messages.SyncFolder(syncCtx, q)
+		cancel()
+		if err != nil {
 			s.logger.ErrorContext(ctx, "message list: cold sync",
 				"request_id", RequestID(ctx), "user", user.Username, "folder", folder, "error", err)
 			out.Error = "This folder could not be loaded."
 			return out
 		}
-		rows, err = s.messages.ListMessages(ctx, q, q.Limit(), q.Offset())
+		cached, err = s.messages.ListMessages(ctx, q, q.Limit(), q.Offset())
 	}
 	if err != nil {
 		s.logger.ErrorContext(ctx, "message list: read cache",
@@ -189,6 +224,7 @@ func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string,
 		out.Error = "This folder could not be loaded."
 		return out
 	}
+	rows := cached.Messages
 	if q.Location != nil {
 		for i := range rows {
 			rows[i].Location = q.Location
@@ -200,6 +236,9 @@ func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string,
 	}
 	out.HasPrev = page > 1
 	out.Messages = rows
+	out.Syncing = cached.Syncing
+	out.Cached = cached.Cached
+	out.Exists = cached.Exists
 	return out
 }
 

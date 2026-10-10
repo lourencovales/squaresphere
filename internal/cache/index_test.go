@@ -112,3 +112,39 @@ func TestIndexRepositoryGetUnknownIsNotFound(t *testing.T) {
 		t.Fatalf("get unknown = %v, want ErrNotFound", err)
 	}
 }
+
+// TestIndexRepositorySyncingRoundTrip proves the progressive-sync marker is
+// persisted and cleared, so a list can tell a partial cache from a complete one.
+func TestIndexRepositorySyncingRoundTrip(t *testing.T) {
+	pool := testPool(t)
+	repo := NewIndexRepository(pool)
+	ctx := t.Context()
+	userID := createUser(t, pool, "syncing")
+
+	syncing := MailboxState{
+		UserID: userID, Mailbox: "INBOX", UIDValidity: 1000,
+		UIDNext: 10, HighestModSeq: 5, Exists: 9, Syncing: true,
+	}
+	if err := repo.Update(ctx, syncing); err != nil {
+		t.Fatalf("update syncing: %v", err)
+	}
+	got, err := repo.Get(ctx, userID, "INBOX")
+	if err != nil {
+		t.Fatalf("get syncing: %v", err)
+	}
+	if got != syncing {
+		t.Errorf("got %+v, want the syncing state %+v", got, syncing)
+	}
+
+	syncing.Syncing = false
+	if err := repo.Update(ctx, syncing); err != nil {
+		t.Fatalf("update complete: %v", err)
+	}
+	got, err = repo.Get(ctx, userID, "INBOX")
+	if err != nil {
+		t.Fatalf("get complete: %v", err)
+	}
+	if got.Syncing {
+		t.Errorf("got %+v, want syncing cleared", got)
+	}
+}

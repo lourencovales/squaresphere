@@ -204,6 +204,24 @@ func (s searchEnvelopeStore) Upsert(ctx context.Context, record imap.EnvelopeRec
 	})
 }
 
+func (s searchEnvelopeStore) UpsertBatch(ctx context.Context, records []imap.EnvelopeRecord) error {
+	batch := make([]cache.Envelope, 0, len(records))
+	for _, record := range records {
+		batch = append(batch, cache.Envelope{
+			UserID:       record.UserID,
+			Mailbox:      record.Mailbox,
+			UIDValidity:  record.UIDValidity,
+			UID:          record.UID,
+			Flags:        record.Flags,
+			Envelope:     record.Envelope,
+			ModSeq:       record.ModSeq,
+			Size:         record.Size,
+			InternalDate: record.InternalDate,
+		})
+	}
+	return s.repo.UpsertBatch(ctx, batch)
+}
+
 func (s searchEnvelopeStore) DeleteMailbox(ctx context.Context, userID int64, mailbox string) (int64, error) {
 	return s.repo.DeleteMailbox(ctx, userID, mailbox)
 }

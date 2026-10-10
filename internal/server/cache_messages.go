@@ -5,55 +5,153 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/cache"
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 )
 
+// backgroundSyncTimeout bounds the detached worker that fills a cold folder's
+// older pages after page 1 has painted. It is generous because it is not tied
+// to any request: a huge mailbox may legitimately take minutes, and each IMAP
+// command inside it is separately bounded by the pool's command timeout.
+const backgroundSyncTimeout = 10 * time.Minute
+
 // CachedMessageStore is the production MessageStore: it reads the ticket-13
-// envelope cache and cold-syncs a folder through the ticket-14 Syncer over the
-// ticket-44 connection registry.
+// envelope cache and syncs a folder through the ticket-14 Syncer over the
+// ticket-44 connection registry. A cold folder is populated progressively:
+// the newest page is written on the request, then a single detached worker
+// fills older pages while concurrent requests share it through flight.
 type CachedMessageStore struct {
 	registry  *imap.Registry
 	index     *cache.IndexRepository
 	envelopes *cache.EnvelopeRepository
+	flight    *singleFlight
 }
 
 // NewCachedMessageStore wires the connection registry and the cache
 // repositories into the MessageStore seam.
 func NewCachedMessageStore(registry *imap.Registry, index *cache.IndexRepository, envelopes *cache.EnvelopeRepository) *CachedMessageStore {
-	return &CachedMessageStore{registry: registry, index: index, envelopes: envelopes}
+	return &CachedMessageStore{
+		registry:  registry,
+		index:     index,
+		envelopes: envelopes,
+		flight:    newSingleFlight(),
+	}
 }
 
-// ListMessages reads one page of cached envelope rows for q's folder. It
-// reports ErrFolderNotSynced when the folder has no mailbox-index row, so the
-// handler can decide to cold-sync once.
-func (s *CachedMessageStore) ListMessages(ctx context.Context, q MessageQuery, limit, offset int) ([]MailMessage, error) {
+// syncer builds the Syncer for one sync operation, adapting the concrete cache
+// repositories to its narrow seams.
+func (s *CachedMessageStore) syncer() *imap.Syncer {
+	return imap.NewSyncer(envelopeWriter{repo: s.envelopes}, indexWriter{repo: s.index})
+}
+
+// ListMessages reads one page of cached envelope rows for q's folder together
+// with the folder's sync progress. It reports ErrFolderNotSynced only when the
+// folder has no mailbox-index row at all; a folder that is still syncing returns
+// its partial rows with Syncing set, so the handler renders a progress signal
+// rather than a phantom empty state.
+func (s *CachedMessageStore) ListMessages(ctx context.Context, q MessageQuery, limit, offset int) (CachedPage, error) {
 	state, err := s.index.Get(ctx, q.UserID, q.Mailbox)
 	if errors.Is(err, cache.ErrNotFound) {
-		return nil, ErrFolderNotSynced
+		return CachedPage{}, ErrFolderNotSynced
 	}
 	if err != nil {
-		return nil, err
+		return CachedPage{}, err
 	}
 	rows, err := s.envelopes.List(ctx, q.UserID, q.Mailbox, state.UIDValidity, limit, offset)
 	if err != nil {
-		return nil, err
+		return CachedPage{}, err
 	}
-	return mailMessages(rows)
+	msgs, err := mailMessages(rows)
+	if err != nil {
+		return CachedPage{}, err
+	}
+	page := CachedPage{Messages: msgs, Syncing: state.Syncing, Exists: int(state.Exists)}
+	if state.Syncing {
+		cached, err := s.envelopes.Count(ctx, q.UserID, q.Mailbox, state.UIDValidity)
+		if err != nil {
+			return CachedPage{}, err
+		}
+		page.Cached = cached
+	} else {
+		// A complete folder caches exactly the server's message count.
+		page.Cached = int(state.Exists)
+	}
+	return page, nil
 }
 
-// SyncFolder cold-syncs q's folder on a pooled connection, populating the
-// envelope cache and the mailbox index.
+// SyncFolder brings q's folder up to date. A complete folder takes the
+// incremental ladder (valid/patch/rebuild) on this request's context; a folder
+// that is unsynced or still syncing is populated progressively, newest page
+// first, with older pages filled by one detached background worker that
+// concurrent requests share.
 func (s *CachedMessageStore) SyncFolder(ctx context.Context, q MessageQuery) error {
+	state, err := s.index.Get(ctx, q.UserID, q.Mailbox)
+	switch {
+	case err == nil && !state.Syncing:
+		return s.incrementalSync(ctx, q)
+	case err == nil, errors.Is(err, cache.ErrNotFound):
+		// A syncing mailbox has a partial cache; a missing row has none. Both
+		// are populated progressively.
+	default:
+		return err
+	}
+
+	var cs *imap.ColdSync
+	key := syncKey{userID: q.UserID, mailbox: q.Mailbox}
+	return s.flight.do(ctx, key,
+		func(ctx context.Context) error {
+			var err error
+			cs, err = s.beginColdSync(ctx, q)
+			return err
+		},
+		func() { s.fillColdSync(ctx, q, cs) },
+	)
+}
+
+// incrementalSync runs the validation ladder on a complete folder on the
+// request's context.
+func (s *CachedMessageStore) incrementalSync(ctx context.Context, q MessageQuery) error {
 	lease, err := s.registry.Acquire(ctx, q.Username, q.Password)
 	if err != nil {
 		return err
 	}
 	defer lease.Release()
-	syncer := imap.NewSyncer(envelopeWriter{repo: s.envelopes}, indexWriter{repo: s.index})
-	_, err = syncer.Sync(ctx, lease, q.UserID, q.Mailbox, imap.DefaultSyncPageSize)
+	_, err = s.syncer().Sync(ctx, lease, q.UserID, q.Mailbox, imap.DefaultSyncPageSize)
 	return err
+}
+
+// beginColdSync writes q's newest page and returns the handle the background
+// worker advances. It runs on the request's bounded context so page 1 cannot
+// hang the request.
+func (s *CachedMessageStore) beginColdSync(ctx context.Context, q MessageQuery) (*imap.ColdSync, error) {
+	lease, err := s.registry.Acquire(ctx, q.Username, q.Password)
+	if err != nil {
+		return nil, err
+	}
+	defer lease.Release()
+	return s.syncer().StartColdSync(ctx, lease, q.UserID, q.Mailbox, imap.DefaultSyncPageSize, imap.BranchRebuild)
+}
+
+// fillColdSync writes the older pages of cs on a context detached from the
+// request, so the worker keeps going after the response that started it. A
+// failure leaves the mailbox marked syncing, so the next list request restarts
+// it.
+func (s *CachedMessageStore) fillColdSync(ctx context.Context, q MessageQuery, cs *imap.ColdSync) {
+	bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), backgroundSyncTimeout)
+	defer cancel()
+	lease, err := s.registry.Acquire(bg, q.Username, q.Password)
+	if err != nil {
+		return
+	}
+	defer lease.Release()
+	syncer := s.syncer()
+	for {
+		if _, done, err := syncer.FillColdSync(bg, lease, cs); err != nil || done {
+			return
+		}
+	}
 }
 
 // envelopeWriter adapts the ticket-13 envelope repository to the Syncer's
@@ -75,6 +173,25 @@ func (w envelopeWriter) Upsert(ctx context.Context, r imap.EnvelopeRecord) error
 	})
 }
 
+// UpsertBatch stores a whole fetched page in one transaction.
+func (w envelopeWriter) UpsertBatch(ctx context.Context, records []imap.EnvelopeRecord) error {
+	batch := make([]cache.Envelope, 0, len(records))
+	for _, r := range records {
+		batch = append(batch, cache.Envelope{
+			UserID:       r.UserID,
+			Mailbox:      r.Mailbox,
+			UIDValidity:  r.UIDValidity,
+			UID:          r.UID,
+			Flags:        r.Flags,
+			Envelope:     r.Envelope,
+			ModSeq:       r.ModSeq,
+			Size:         r.Size,
+			InternalDate: r.InternalDate,
+		})
+	}
+	return w.repo.UpsertBatch(ctx, batch)
+}
+
 // DeleteMailbox drops every cached envelope for a mailbox, so a rebuild or a
 // UIDVALIDITY change cannot leave rows keyed to a stale UIDVALIDITY.
 func (w envelopeWriter) DeleteMailbox(ctx context.Context, userID int64, mailbox string) (int64, error) {
@@ -94,6 +211,7 @@ func (w indexWriter) Update(ctx context.Context, s imap.MailboxState) error {
 		UIDNext:       s.UIDNext,
 		HighestModSeq: s.HighestModSeq,
 		Exists:        s.Exists,
+		Syncing:       s.Syncing,
 	})
 }
 
@@ -114,6 +232,7 @@ func (w indexWriter) Get(ctx context.Context, userID int64, mailbox string) (ima
 		UIDNext:       s.UIDNext,
 		HighestModSeq: s.HighestModSeq,
 		Exists:        s.Exists,
+		Syncing:       s.Syncing,
 	}, nil
 }
 

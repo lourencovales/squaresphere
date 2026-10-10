@@ -60,6 +60,42 @@ ON CONFLICT (user_id, mailbox, uidvalidity, uid) DO UPDATE SET
 	return nil
 }
 
+// UpsertBatch stores every envelope in records in one transaction, issuing the
+// same per-row INSERT ... ON CONFLICT as Upsert. A cold sync writes one page per
+// call, so this replaces one autocommit transaction and WAL flush per message
+// with one commit per page. An empty batch is a no-op.
+func (r *EnvelopeRepository) UpsertBatch(ctx context.Context, records []Envelope) error {
+	if len(records) == 0 {
+		return nil
+	}
+	const query = `
+INSERT INTO envelope_cache (user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+ON CONFLICT (user_id, mailbox, uidvalidity, uid) DO UPDATE SET
+	flags        = EXCLUDED.flags,
+	envelope     = EXCLUDED.envelope,
+	modseq       = EXCLUDED.modseq,
+	size         = EXCLUDED.size,
+	internaldate = EXCLUDED.internaldate`
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin upsert batch: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // best-effort; Commit below is authoritative
+	for _, e := range records {
+		if _, err := tx.Exec(ctx, query,
+			e.UserID, e.Mailbox, e.UIDValidity, e.UID, e.Flags, e.Envelope,
+			e.ModSeq, e.Size, nullableTime(e.InternalDate),
+		); err != nil {
+			return fmt.Errorf("upsert envelope %d/%q/%d/%d: %w", e.UserID, e.Mailbox, e.UIDValidity, e.UID, err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit upsert batch: %w", err)
+	}
+	return nil
+}
+
 // List returns up to limit envelopes for (userID, mailbox, uidValidity) in the
 // order message lists page through them: newest internal date first, with the
 // UID breaking ties so the order is total and stable across pages. Rows with no
@@ -107,6 +143,18 @@ LIMIT $4 OFFSET $5`
 		return nil, fmt.Errorf("list envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
 	}
 	return out, nil
+}
+
+// Count returns the number of envelope rows cached for (userID, mailbox,
+// uidValidity). A progressive cold sync reads it to report how many of the
+// server's messages are cached so far (the N of "Syncing… N of M").
+func (r *EnvelopeRepository) Count(ctx context.Context, userID int64, mailbox string, uidValidity uint32) (int, error) {
+	const query = `SELECT count(*) FROM envelope_cache WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3`
+	var n int
+	if err := r.pool.QueryRow(ctx, query, userID, mailbox, uidValidity).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	return n, nil
 }
 
 // Delete removes the envelope keyed by (userID, mailbox, uidValidity, uid). It

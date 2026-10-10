@@ -2,6 +2,7 @@ package cache
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -454,5 +455,77 @@ func TestEnvelopeRepositoryDeleteMailboxWipesAllUIDValidities(t *testing.T) {
 		if len(got) != tc.want {
 			t.Errorf("list %d/%s/%d returned %d rows, want %d", tc.userID, tc.mailbox, tc.validity, len(got), tc.want)
 		}
+	}
+}
+
+// TestEnvelopeRepositoryUpsertBatch proves a whole page is written in one
+// transaction: every row lands, a conflicting key is replaced rather than
+// duplicated, and an empty batch is a no-op.
+func TestEnvelopeRepositoryUpsertBatch(t *testing.T) {
+	pool := testPool(t)
+	repo := NewEnvelopeRepository(pool)
+	ctx := t.Context()
+	userID := createUser(t, pool, "batch")
+
+	base := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	rows := []Envelope{
+		envelopeFor(userID, "INBOX", 1000, 1, base),
+		envelopeFor(userID, "INBOX", 1000, 2, base.Add(time.Minute)),
+		envelopeFor(userID, "INBOX", 1000, 3, base.Add(2*time.Minute)),
+	}
+	if err := repo.UpsertBatch(ctx, rows); err != nil {
+		t.Fatalf("UpsertBatch: %v", err)
+	}
+	if n, err := repo.Count(ctx, userID, "INBOX", 1000); err != nil || n != 3 {
+		t.Fatalf("count = %d, %v, want 3, nil", n, err)
+	}
+
+	// A second batch with a conflicting UID replaces that row's metadata.
+	updated := envelopeFor(userID, "INBOX", 1000, 2, base.Add(time.Minute))
+	updated.Envelope = []byte(`{"subject":"updated"}`)
+	if err := repo.UpsertBatch(ctx, []Envelope{updated}); err != nil {
+		t.Fatalf("UpsertBatch update: %v", err)
+	}
+	if n, err := repo.Count(ctx, userID, "INBOX", 1000); err != nil || n != 3 {
+		t.Fatalf("count after update = %d, %v, want 3, nil (no duplicate)", n, err)
+	}
+	// List is newest-first: uid 3, then uid 2.
+	got, err := repo.List(ctx, userID, "INBOX", 1000, 3, 0)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got) != 3 || got[1].UID != 2 || !strings.Contains(string(got[1].Envelope), "updated") {
+		t.Errorf("row 1 = %+v, want uid 2 with the updated envelope", got)
+	}
+
+	if err := repo.UpsertBatch(ctx, nil); err != nil {
+		t.Fatalf("UpsertBatch(nil) = %v, want nil", err)
+	}
+}
+
+// TestEnvelopeRepositoryCount proves Count scopes by uidvalidity, so a partial
+// sync can report how many of a mailbox's messages are cached.
+func TestEnvelopeRepositoryCount(t *testing.T) {
+	pool := testPool(t)
+	repo := NewEnvelopeRepository(pool)
+	ctx := t.Context()
+	userID := createUser(t, pool, "counter")
+
+	if n, err := repo.Count(ctx, userID, "INBOX", 1000); err != nil || n != 0 {
+		t.Fatalf("empty count = %d, %v, want 0, nil", n, err)
+	}
+	base := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := repo.UpsertBatch(ctx, []Envelope{
+		envelopeFor(userID, "INBOX", 1000, 1, base),
+		envelopeFor(userID, "INBOX", 1000, 2, base.Add(time.Minute)),
+		envelopeFor(userID, "INBOX", 2000, 3, base.Add(2*time.Minute)),
+	}); err != nil {
+		t.Fatalf("UpsertBatch: %v", err)
+	}
+	if n, err := repo.Count(ctx, userID, "INBOX", 1000); err != nil || n != 2 {
+		t.Errorf("count(1000) = %d, %v, want 2, nil", n, err)
+	}
+	if n, err := repo.Count(ctx, userID, "INBOX", 2000); err != nil || n != 1 {
+		t.Errorf("count(2000) = %d, %v, want 1, nil", n, err)
 	}
 }
