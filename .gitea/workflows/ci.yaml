@@ -19,13 +19,13 @@ name: CI
 
 on:
   push:
-    branches: [main, v0.2]
+    branches: [main, v0.2, v0.3]
     paths-ignore: &noncode
       - '**.md'
       - '.scratch/**'
       - 'docs/**'
   pull_request:
-    branches: [main, v0.2]
+    branches: [main, v0.2, v0.3]
     paths-ignore: *noncode
 
 jobs:

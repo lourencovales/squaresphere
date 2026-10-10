@@ -1,0 +1,38 @@
+# Map: Webmail v0.3
+
+**Label:** wayfinder:map
+
+## Destination
+
+v0.3 adds a **calendar**: an **agenda/upcoming** view of events, full **create/edit/delete**, and **timezone-aware recurrence** with single-occurrence vs whole-series edits — all through **CalDAV** against the existing Radicale server, reusing the address book's discovery (ticket 25) and the session credentials. It ships as tag `v0.3`.
+
+## Notes
+
+- **Domain:** self-hosted IMAP/SMTP webmail in Go + htmx on postfix + dovecot + postgres, with DAV served by Radicale (`dav.assilvestrar.club`). Read `GLOSSARY.md` and `docs/adr/`.
+- **Skills every session consults:** `use-modern-go` (Go 1.27), `tdd`; plus by ticket type — `research`, `grilling` + `domain-modeling`, or `prototype`.
+- **Reference APIs:** `github.com/emersion/go-webdav` v0.7.0 **`caldav`** package (client + server) and `github.com/emersion/go-ical` — already in the module graph via go-webdav.
+- **Work branch:** `v0.3`, forked from `v0.2`. CI/release run through the v0.2 Gitea workflow (`ci.yaml` + tag-only `release.yaml`); add `v0.3` to the CI branch filters.
+- **Standing:** every implemented ticket gets an independent `reviewer` pass (different model, fresh context) before it counts done; findings fixed by a `worker` pass and re-verified.
+- **Effort override:** design tickets are grilled in one batch; implementation fans out as isolated lanes (one writer per managed worktree, sequential merges, a `reviewer` per lane).
+- **Parallel lanes vs the shared dev stack:** lane workers run `go test -short ./...`; integration runs once, serially, after merges.
+- **Secrets never enter the repo.** Dev credentials live in `/home/claude/webmail-dev/dev.env`; `[caldav]` reuses the session mail password.
+- **Plan of record:** `docs/blueprint.json`, rendered to `docs/BLUEPRINT.md`.
+
+## Decisions so far
+
+<!-- empty: charted, nothing resolved yet -->
+
+## Not yet specified
+
+- Whether month/week/day views follow the agenda view (deferred; the user chose agenda only for v0.3).
+- How a new event's `VTIMEZONE` is generated and stored for a non-UTC local time.
+- Whether multiple calendars get per-calendar colours and a visibility toggle, or one default calendar.
+- Whether a local Postgres mirror of events is worth it, or every view is a live CalDAV query (ticket 03 decides).
+- Whether reminders can piggyback on the existing realtime/IDLE plumbing later.
+
+## Out of scope
+
+- **Event invitations / RSVP (iTIP/iMIP)** — its own effort; roughly a release by itself.
+- **Shared calendars / permissions** — per-calendar ACLs across users.
+- **Alarms / notifications (VALARM)** — reminders and push.
+- **Offline / PWA** — calendar data caching.
