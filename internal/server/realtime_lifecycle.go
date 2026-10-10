@@ -1,13 +1,24 @@
-// This file implements the per-user IDLE watcher lifecycle behind the realtime
-// UI: it owns at most one ticket-33 imap.Watcher per user, starts it when the
-// first browser session subscribes, shares the watcher across that user's open
-// sessions by reference counting, and stops it on logout or once the last
-// session has been gone for the grace period.
+// This file implements the IDLE watcher lifecycle behind the realtime UI: it
+// owns a bounded set of imap.Watchers per user, keyed by user+mailbox, starts
+// them when the first browser session subscribes, shares each watcher across
+// that user's open sessions by reference counting, and stops them on logout or
+// once the last session has been gone for the grace period.
+//
+// The manager follows the ticket-07 per-mailbox policy: a live watcher runs on
+// INBOX plus the folder the browser currently views, capped at
+// DefaultMaxWatchersPerUser (2) per user. INBOX is pinned, so a change there is
+// pushed even while another folder is selected; switching folders establishes
+// the selected folder's watcher and evicts the least recently used non-INBOX
+// watcher when the cap is reached. A folder beyond the cap is not live and
+// updates on the next fetch. The cap — not the folder count — bounds each
+// user's IDLE connections, so they stay inside the pool registry's connection
+// budget.
 //
 // The manager wraps the frozen imap.Watcher and internal/updates bus rather
-// than changing them: a WatcherFactory builds a watcher against the user's
-// selected mailbox, and each user gets a private bus so one user's mailbox
-// events can never reach another's subscribers.
+// than changing them: a WatcherFactory builds a watcher against one mailbox,
+// and each user gets a private bus so one user's mailbox events can never reach
+// another's subscribers. Every watcher for a user publishes to that one bus;
+// the long-poll handler filters by the mailbox it is showing.
 package server
 
 import (
@@ -22,17 +33,24 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/updates"
 )
 
-// DefaultRealtimeIdleTimeout is how long a user's watcher is kept after their
+// DefaultRealtimeIdleTimeout is how long a user's watchers are kept after their
 // last browser session unsubscribes, so navigating between pages does not stop
-// and restart the IDLE connection.
+// and restart the IDLE connections.
 const DefaultRealtimeIdleTimeout = 30 * time.Second
+
+// DefaultMaxWatchersPerUser caps the live IDLE watchers one user holds. The
+// ticket-07 policy watches INBOX plus the folder the browser currently views,
+// so the cap is 2: INBOX is pinned and the selected-folder watcher takes the
+// other slot. The cap, not the folder count, bounds the user's IDLE connections
+// and so keeps them inside the pool registry's budget.
+const DefaultMaxWatchersPerUser = 2
 
 // ErrRealtimeClosed reports that Acquire was called on a closed WatcherManager.
 var ErrRealtimeClosed = errors.New("server: realtime manager is closed")
 
-// Watcher is the IDLE watcher lifecycle the manager drives, one per user. The
-// ticket-33 *imap.Watcher implements it; keeping it an interface lets a test
-// substitute a fake and assert start/stop without a mail server.
+// Watcher is the IDLE watcher lifecycle the manager drives, one per watched
+// mailbox. The ticket-33 *imap.Watcher implements it; keeping it an interface
+// lets a test substitute a fake and assert start/stop without a mail server.
 type Watcher interface {
 	// Start launches the watcher's goroutine and is a no-op after the first
 	// call.
@@ -56,21 +74,25 @@ func NewIMAPWatcherFactory(cfg imap.Config, opts imap.WatcherOptions) WatcherFac
 
 // WatcherManagerOptions tune a WatcherManager. The zero value is usable.
 type WatcherManagerOptions struct {
-	// IdleTimeout is how long a user's watcher is kept after the last browser
+	// IdleTimeout is how long a user's watchers are kept after the last browser
 	// session unsubscribes. Zero selects DefaultRealtimeIdleTimeout; a negative
-	// value stops the watcher immediately on the last unsubscribe.
+	// value stops them immediately on the last unsubscribe.
 	IdleTimeout time.Duration
+	// MaxWatchersPerUser caps the user's live watchers. Zero or a negative value
+	// selects DefaultMaxWatchersPerUser.
+	MaxWatchersPerUser int
 	// Logger receives lifecycle diagnostics. Nil selects slog.Default().
 	Logger *slog.Logger
 }
 
-// WatcherManager owns one IDLE watcher and one update bus per user. A watcher
-// is started on the user's first subscription and shared by every later one;
-// StopUser drops it on logout and Close drops them all. It is safe for
-// concurrent use.
+// WatcherManager owns a bounded set of IDLE watchers and one update bus per
+// user. Each watcher is keyed by user+mailbox, started on the first
+// subscription to that mailbox, and shared by every later one. StopUser drops
+// them on logout and Close drops them all. It is safe for concurrent use.
 type WatcherManager struct {
 	factory     WatcherFactory
 	idleTimeout time.Duration
+	maxWatchers int
 	logger      *slog.Logger
 
 	ctx    context.Context
@@ -84,22 +106,27 @@ type WatcherManager struct {
 }
 
 // realtimeUser is one user's live watcher state: their private bus, the
-// watcher publishing to it, the mailbox it watches, and how many browser
+// watchers keyed by mailbox, the LRU stamp of each, and how many browser
 // sessions are subscribed.
-//
-// Known limitation (review-34, deliberately deferred): a watcher is keyed by
-// username alone, so a user who watches two mailboxes at once shares a single
-// watcher that is re-pointed at whichever mailbox was selected most recently;
-// the older page then sees changes only for the re-pointed mailbox. Keying by
-// user+mailbox is a design change tracked separately and is not implemented
-// here.
 type realtimeUser struct {
-	username  string
-	mailbox   string
-	bus       *updates.Bus
-	watcher   Watcher
+	username string
+	bus      *updates.Bus
+	watchers map[string]*watcherEntry
+
+	// useSeq stamps LRU order: each touch bumps it, so the entry with the
+	// smallest seq is the least recently used and is evicted first.
+	useSeq uint64
+	// refs is the number of live browser sessions subscribed to this user's
+	// bus, across all mailboxes. When it drops to zero the grace timer arms.
 	refs      int
 	idleTimer *time.Timer
+}
+
+// watcherEntry is one live watcher plus the LRU stamp used to pick an eviction
+// victim.
+type watcherEntry struct {
+	watcher Watcher
+	seq     uint64
 }
 
 // NewWatcherManager returns a WatcherManager that builds watchers with factory.
@@ -108,10 +135,15 @@ func NewWatcherManager(factory WatcherFactory, opts WatcherManagerOptions) *Watc
 	if idle == 0 {
 		idle = DefaultRealtimeIdleTimeout
 	}
+	maxWatchers := opts.MaxWatchersPerUser
+	if maxWatchers <= 0 {
+		maxWatchers = DefaultMaxWatchersPerUser
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &WatcherManager{
 		factory:     factory,
 		idleTimeout: idle,
+		maxWatchers: maxWatchers,
 		logger:      cmp.Or(opts.Logger, slog.Default()),
 		ctx:         ctx,
 		cancel:      cancel,
@@ -120,11 +152,12 @@ func NewWatcherManager(factory WatcherFactory, opts WatcherManagerOptions) *Watc
 }
 
 // Acquire subscribes one browser session to the user's mailbox events. It
-// starts the user's watcher on the first call, reusing it while the mailbox is
-// unchanged; a different mailbox stops the old watcher and starts one for the
-// new mailbox. The returned Subscription is closed by Unsubscribe, StopUser or
+// starts the user's INBOX watcher and the watcher for the requested mailbox on
+// the first call for each, reusing a live watcher when one already exists, and
+// evicting the least recently used non-INBOX watcher when the user's cap is
+// reached. The returned Subscription is closed by Unsubscribe, StopUser or
 // Close, and the returned release function must be called once the session
-// ends. Only one watcher runs per user at a time.
+// ends. The user's live watchers are bounded by MaxWatchersPerUser.
 func (m *WatcherManager) Acquire(username, password, mailbox string) (*updates.Subscription, func(), error) {
 	if mailbox == "" {
 		return nil, nil, errors.New("server: realtime mailbox is empty")
@@ -135,20 +168,23 @@ func (m *WatcherManager) Acquire(username, password, mailbox string) (*updates.S
 		return nil, nil, ErrRealtimeClosed
 	}
 	u := m.users[username]
-	created := u == nil
-	if created {
-		u = &realtimeUser{username: username, bus: updates.NewBus()}
+	if u == nil {
+		u = &realtimeUser{
+			username: username,
+			bus:      updates.NewBus(),
+			watchers: make(map[string]*watcherEntry),
+		}
 		m.users[username] = u
 	}
 	if u.idleTimer != nil {
 		u.idleTimer.Stop()
 		u.idleTimer = nil
 	}
-	// Subscribe before the watcher is built, so an event published the moment
-	// the watcher starts is queued for this session rather than dropped.
+	// Subscribe before the watchers are built, so an event published the moment
+	// one starts is queued for this session rather than dropped.
 	u.refs++
 	sub := u.bus.Subscribe(0)
-	if err := m.startWatcherLocked(u, password, mailbox); err != nil {
+	if err := m.ensureWatchedLocked(u, password, mailbox); err != nil {
 		sub.Unsubscribe()
 		if u.refs > 0 {
 			u.refs--
@@ -166,31 +202,92 @@ func (m *WatcherManager) Acquire(username, password, mailbox string) (*updates.S
 	return sub, func() { m.release(username) }, nil
 }
 
-// startWatcherLocked ensures u's watcher watches mailbox, stopping any watcher
-// for a different mailbox first. The caller must hold m.mu.
-func (m *WatcherManager) startWatcherLocked(u *realtimeUser, password, mailbox string) error {
-	if u.watcher != nil && u.mailbox == mailbox {
+// ensureWatchedLocked makes sure the user has a live watcher for mailbox. It
+// first ensures the pinned INBOX watcher, then the requested mailbox, so a
+// change in INBOX is pushed even while another folder is selected. The caller
+// must hold m.mu.
+func (m *WatcherManager) ensureWatchedLocked(u *realtimeUser, password, mailbox string) error {
+	if err := m.watchLocked(u, password, defaultFolder); err != nil {
+		return err
+	}
+	if mailbox == defaultFolder {
 		return nil
 	}
-	if u.watcher != nil {
-		if err := u.watcher.Stop(); err != nil {
-			m.logger.Warn("realtime: stop previous watcher", "user", u.username, "error", err)
-		}
-		u.watcher = nil
+	return m.watchLocked(u, password, mailbox)
+}
+
+// watchLocked starts a watcher for mailbox if none is live, evicting the least
+// recently used non-INBOX watcher when the user is at the cap. A folder that
+// cannot be made live within the cap is left unwatched — it updates on the next
+// fetch. The caller must hold m.mu.
+func (m *WatcherManager) watchLocked(u *realtimeUser, password, mailbox string) error {
+	if e, ok := u.watchers[mailbox]; ok {
+		m.touchLocked(u, e)
+		return nil
+	}
+	if len(u.watchers) >= m.maxWatchers {
+		m.evictLRULocked(u)
+	}
+	if len(u.watchers) >= m.maxWatchers {
+		// The cap is already filled by the pinned INBOX watcher (a cap of 1), so
+		// this folder stays unwatched.
+		return nil
 	}
 	w, err := m.factory(u.username, password, mailbox, u.bus)
 	if err != nil {
 		return err
 	}
-	u.watcher = w
-	u.mailbox = mailbox
+	e := &watcherEntry{watcher: w}
+	u.watchers[mailbox] = e
+	m.touchLocked(u, e)
 	w.Start(m.ctx)
 	return nil
 }
 
+// touchLocked marks an entry as the most recently used. The caller must hold
+// m.mu.
+func (m *WatcherManager) touchLocked(u *realtimeUser, e *watcherEntry) {
+	u.useSeq++
+	e.seq = u.useSeq
+}
+
+// evictLRULocked stops and forgets the least recently used non-INBOX watcher.
+// INBOX is pinned and is never the victim. The caller must hold m.mu.
+func (m *WatcherManager) evictLRULocked(u *realtimeUser) {
+	var victim string
+	var victimSeq uint64
+	for mailbox, e := range u.watchers {
+		if mailbox == defaultFolder {
+			continue
+		}
+		if victim == "" || e.seq < victimSeq {
+			victim, victimSeq = mailbox, e.seq
+		}
+	}
+	if victim == "" {
+		return
+	}
+	m.stopWatcherLocked(u, victim)
+}
+
+// stopWatcherLocked stops and forgets one mailbox's watcher. The caller must
+// hold m.mu.
+func (m *WatcherManager) stopWatcherLocked(u *realtimeUser, mailbox string) {
+	e := u.watchers[mailbox]
+	if e == nil {
+		return
+	}
+	delete(u.watchers, mailbox)
+	if err := e.watcher.Stop(); err != nil {
+		m.logger.Warn("realtime: stop watcher",
+			"user", u.username, "mailbox", mailbox, "error", err)
+	}
+}
+
 // release ends one browser session's subscription. The last release either
-// stops the watcher immediately or schedules that stop after the grace period,
-// so a page navigation can re-subscribe without churning the IDLE connection.
+// stops the user's watchers immediately or schedules that stop after the grace
+// period, so a page navigation can re-subscribe without churning the IDLE
+// connections.
 func (m *WatcherManager) release(username string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -207,10 +304,10 @@ func (m *WatcherManager) release(username string) {
 	m.scheduleStopLocked(u)
 }
 
-// scheduleStopLocked stops u's watcher once its refs have reached zero:
+// scheduleStopLocked stops u's watchers once its refs have reached zero:
 // immediately when the grace period is disabled, otherwise after the idle
 // timeout so a page navigation can re-subscribe without churning the IDLE
-// connection. The caller must hold m.mu.
+// connections. The caller must hold m.mu.
 func (m *WatcherManager) scheduleStopLocked(u *realtimeUser) {
 	if m.idleTimeout < 0 {
 		m.stopUserLocked(u)
@@ -222,7 +319,7 @@ func (m *WatcherManager) scheduleStopLocked(u *realtimeUser) {
 	}
 }
 
-// expire stops a user's watcher after the grace period, unless a session
+// expire stops a user's watchers after the grace period, unless a session
 // subscribed again in the meantime.
 func (m *WatcherManager) expire(username string) {
 	m.mu.Lock()
@@ -235,7 +332,7 @@ func (m *WatcherManager) expire(username string) {
 	m.stopUserLocked(u)
 }
 
-// StopUser stops a user's watcher and closes their bus, ending every open
+// StopUser stops a user's watchers and closes their bus, ending every open
 // browser session's subscription. It is called on logout, and is a no-op for a
 // user with no watcher.
 func (m *WatcherManager) StopUser(username string) {
@@ -247,18 +344,15 @@ func (m *WatcherManager) StopUser(username string) {
 	}
 }
 
-// stopUserLocked stops u's watcher, closes its bus and forgets the user. The
-// caller must hold m.mu.
+// stopUserLocked stops every one of u's watchers, closes its bus and forgets
+// the user. The caller must hold m.mu.
 func (m *WatcherManager) stopUserLocked(u *realtimeUser) {
 	if u.idleTimer != nil {
 		u.idleTimer.Stop()
 		u.idleTimer = nil
 	}
-	if u.watcher != nil {
-		if err := u.watcher.Stop(); err != nil {
-			m.logger.Warn("realtime: stop watcher", "user", u.username, "error", err)
-		}
-		u.watcher = nil
+	for mailbox := range u.watchers {
+		m.stopWatcherLocked(u, mailbox)
 	}
 	u.bus.Close()
 	delete(m.users, u.username)

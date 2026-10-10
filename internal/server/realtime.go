@@ -99,7 +99,7 @@ func (s *Server) handleMailUpdates(w http.ResponseWriter, r *http.Request) {
 			return
 		case ev, ok := <-sub.Events():
 			if !ok {
-				// The user's watcher stopped (logout or expiry): re-arm so the
+				// The user's watchers stopped (logout or expiry): re-arm so the
 				// next poll rebuilds it while the session is still active.
 				s.renderRealtime(w, r, "realtime", target)
 				return

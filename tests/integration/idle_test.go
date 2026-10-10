@@ -20,11 +20,16 @@ import (
 	"github.com/emersion/go-imap/v2/imapclient"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/server"
 	"git.assilvestrar.club/lourenco/webmail/internal/updates"
 )
 
 // idleMailbox is a scratch mailbox this test creates and removes.
 var idleMailbox = scratchName("IdleTest")
+
+// idleSecondMailbox is a second scratch mailbox the manager watches alongside
+// INBOX, to prove per-user+mailbox watchers.
+var idleSecondMailbox = scratchName("IdleSecondTest")
 
 // TestIdleWatcherPublishesNewMail proves an external append reaches a subscriber
 // through the IDLE watcher and the update bus.
@@ -72,6 +77,57 @@ func TestIdleWatcherPublishesNewMail(t *testing.T) {
 		case <-time.After(time.Second):
 			if time.Now().After(deadline) {
 				t.Fatal("watcher never published a new-mail event after an external append")
+			}
+		}
+	}
+}
+
+// TestWatcherManagerPublishesFromSecondMailbox proves the per-user+mailbox
+// manager runs a live watcher for a second mailbox alongside INBOX, so an
+// external append to that second mailbox reaches the subscriber live rather
+// than only on the next fetch.
+func TestWatcherManagerPublishesFromSecondMailbox(t *testing.T) {
+	host, port, user, pass := syncAccountEnv(t)
+
+	seed := syncDial(t, host, port, user, pass)
+	syncSeedMailbox(t, seed, idleSecondMailbox, time.Now(), 0)
+	t.Cleanup(func() { syncRemoveMailbox(t, host, port, user, pass, idleSecondMailbox) })
+
+	mgr := server.NewWatcherManager(
+		server.NewIMAPWatcherFactory(imap.Config{Host: host, Port: port}, imap.WatcherOptions{
+			BackoffMin: 50 * time.Millisecond,
+			BackoffMax: 500 * time.Millisecond,
+		}),
+		server.WatcherManagerOptions{IdleTimeout: -1},
+	)
+	t.Cleanup(mgr.Close)
+
+	if _, _, err := mgr.Acquire(user, pass, "INBOX"); err != nil {
+		t.Fatalf("Acquire INBOX: %v", err)
+	}
+	sub, _, err := mgr.Acquire(user, pass, idleSecondMailbox)
+	if err != nil {
+		t.Fatalf("Acquire %s: %v", idleSecondMailbox, err)
+	}
+
+	// IDLE on the second mailbox is established asynchronously; APPEND and
+	// re-APPEND until the manager reports the change.
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		appendIdleMessage(t, seed, idleSecondMailbox, time.Now())
+
+		select {
+		case got := <-sub.Events():
+			if got.Mailbox != idleSecondMailbox {
+				continue // an INBOX watcher event; keep waiting for the second mailbox
+			}
+			if got.Kind != updates.KindNew {
+				t.Fatalf("event kind = %q, want %q", got.Kind, updates.KindNew)
+			}
+			return
+		case <-time.After(time.Second):
+			if time.Now().After(deadline) {
+				t.Fatal("manager never published an event from the second watched mailbox")
 			}
 		}
 	}
