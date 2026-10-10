@@ -1,0 +1,875 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	ical "github.com/emersion/go-ical"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
+	"git.assilvestrar.club/lourenco/webmail/internal/store"
+)
+
+// CalendarStore is the per-user calendar the agenda reads and the event CRUD
+// handlers write through. It is an alias of internal/calendar.Store so a
+// handler-test fake and the production CalDAV client are interchangeable at the
+// same seam, mirroring ContactStore.
+type CalendarStore = calendar.Store
+
+// CalendarStoreFactory builds a per-user CalendarStore from the session's mail
+// credentials, so the calendar needs no second credential. It is a seam so
+// handler tests need no CalDAV server; production wires internal/calendar.Factory.
+type CalendarStoreFactory interface {
+	ForUser(username, password string) CalendarStore
+}
+
+// CalendarActions is the write subset of CalendarStore the event CRUD handlers
+// depend on. *calendar.client (through the factory) and the handler-test fake
+// both satisfy it, so the mutations are typed separately from the agenda read.
+type CalendarActions interface {
+	GetObject(ctx context.Context, path string) (calendar.Object, error)
+	PutObject(ctx context.Context, path string, cal *ical.Calendar) (calendar.Object, error)
+	DeleteObject(ctx context.Context, path string) error
+}
+
+// WithCalendar supplies the calendar factory. A server built without it renders
+// the calendar as unavailable and offers no event CRUD.
+func WithCalendar(f CalendarStoreFactory) Option {
+	return func(s *Server) { s.calendar = f }
+}
+
+// CalendarPrefStore persists the per-user calendar legend preferences (which
+// calendars are hidden and their colours). It is additive to the Server's
+// dependencies: a server built without it keeps every calendar visible with its
+// deterministic palette colour and refuses visibility changes.
+type CalendarPrefStore interface {
+	GetCalendarPrefs(ctx context.Context, userID int64) ([]store.CalendarPref, error)
+	SaveCalendarPrefs(ctx context.Context, userID int64, prefs []store.CalendarPref) error
+}
+
+// WithCalendarPrefs supplies the calendar preference store. A server built
+// without it serves the built-in visibility defaults.
+func WithCalendarPrefs(p CalendarPrefStore) Option {
+	return func(s *Server) { s.calendarPrefs = p }
+}
+
+// agendaWindowDays is the agenda's default window length: today plus the next
+// 30 days, matching the prototype's "Next 30 days".
+const agendaWindowDays = 30
+
+// calendarPalette assigns each calendar a deterministic colour by its index in
+// the discovered list. Per-user preferences override it once a user has saved a
+// colour for a calendar.
+var calendarPalette = []string{
+	"#3b82f6", // blue
+	"#10b981", // green
+	"#f59e0b", // amber
+	"#ef4444", // red
+	"#8b5cf6", // violet
+	"#06b6d4", // cyan
+	"#ec4899", // pink
+	"#84cc16", // lime
+}
+
+// repeatOption is one choice in the event form's Repeats select. Value is the
+// RRULE the choice writes ("" means no recurrence).
+type repeatOption struct {
+	Value string
+	Label string
+}
+
+// repeatOptions are the recurrence choices ticket 09 offers; the recurrence
+// scope prompt and "this and future" are ticket 10's concern.
+var repeatOptions = []repeatOption{
+	{Value: "", Label: "does not repeat"},
+	{Value: "FREQ=DAILY", Label: "daily"},
+	{Value: "FREQ=WEEKLY", Label: "weekly"},
+	{Value: "FREQ=MONTHLY", Label: "monthly"},
+	{Value: "FREQ=YEARLY", Label: "yearly"},
+}
+
+// calendarLegend is one calendar's row in the agenda legend.
+type calendarLegend struct {
+	Path    string
+	Name    string
+	Color   string
+	Visible bool
+}
+
+// agendaEvent is one occurrence as the agenda list renders it.
+type agendaEvent struct {
+	TimeLabel string
+	Title     string
+	Location  string
+	Color     string
+	Recurring bool
+	EditURL   string
+}
+
+// agendaDay is one day's group of occurrences. key is the day's midnight in the
+// location the day was computed in; it is unexported because it is only used to
+// group and sort, never rendered.
+type agendaDay struct {
+	key    time.Time
+	Label  string
+	Events []agendaEvent
+}
+
+// agendaEntry is one occurrence paired with the day it sorts and groups under.
+type agendaEntry struct {
+	day   time.Time
+	start time.Time
+	view  agendaEvent
+}
+
+// eventForm is the create/edit form's values, echoed back on a rejected
+// submission so nothing typed is lost.
+type eventForm struct {
+	Path     string // CalDAV resource path; empty for a new event
+	UID      string
+	Calendar string // CalDAV collection path
+	Title    string
+	AllDay   bool
+	From     string // "2006-01-02T15:04", or "2006-01-02" for an all-day event
+	To       string
+	Repeats  string // an RRULE, or "" for no recurrence
+	Timezone string
+	Location string
+	Notes    string
+}
+
+// agendaPage is the calendar view model, shared by the agenda page and the
+// event form.
+type agendaPage struct {
+	CSRFToken   string
+	WindowLabel string
+	Days        []agendaDay
+	Calendars   []calendarLegend
+
+	// Form holds the event being created or edited; FormOpen shows it.
+	Form     eventForm
+	FormOpen bool
+
+	Timezones []string
+	Repeats   []repeatOption
+
+	// Error is a load or persistence failure; Warning reports events that could
+	// not be parsed and were skipped (ticket 08's Parse contract) without
+	// blanking the view.
+	Error       string
+	Warning     string
+	Notice      string
+	Unavailable bool
+}
+
+// handleCalendar renders the agenda for the default window.
+func (s *Server) handleCalendar(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	page := s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, false)
+	s.renderCalendar(w, r, page)
+}
+
+// handleCalendarNew renders the agenda with an empty event form.
+func (s *Server) handleCalendarNew(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	page := s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, true)
+	s.renderCalendar(w, r, page)
+}
+
+// handleCalendarEvent loads one event into the form and renders the agenda with
+// that form filled in.
+func (s *Server) handleCalendarEvent(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	form := eventForm{
+		Path:     r.URL.Query().Get("path"),
+		Calendar: r.URL.Query().Get("calendar"),
+		Timezone: defaultTimezone(user),
+	}
+	page := s.calendarView(r.Context(), user, form, true)
+	if page.Unavailable || page.Error != "" {
+		s.renderCalendar(w, r, page)
+		return
+	}
+	actions, ok := s.calendarActions(user)
+	if !ok {
+		page.Error = "The calendar is unavailable."
+		s.renderCalendar(w, r, page)
+		return
+	}
+	object, err := actions.GetObject(r.Context(), form.Path)
+	if err != nil {
+		s.logger.ErrorContext(r.Context(), "calendar: load event",
+			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
+		page.Error = "That event could not be loaded."
+		s.renderCalendar(w, r, page)
+		return
+	}
+	name := calendarNameForPath(page.Calendars, form.Calendar)
+	events, parseErr := calendar.ParseCalendar(object.Data, name)
+	if parseErr != nil {
+		page.Warning = "Some events could not be read and are hidden."
+	}
+	event, ok := masterEvent(events)
+	if !ok {
+		page.Error = "That event could not be loaded."
+		s.renderCalendar(w, r, page)
+		return
+	}
+	page.Form = eventFormFromEvent(form, event)
+	page.Notice = ""
+	s.renderCalendar(w, r, page)
+}
+
+// handleCalendarSave creates a new event or updates the one named by the form's
+// path, then re-renders the agenda so the list and form agree.
+func (s *Server) handleCalendarSave(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	if err := r.ParseForm(); err != nil || !validCSRF(r, user.CSRFToken) {
+		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		return
+	}
+	form := eventFormFromRequest(r)
+	page := s.calendarView(r.Context(), user, form, true)
+	if page.Unavailable {
+		s.renderCalendar(w, r, page)
+		return
+	}
+	actions, ok := s.calendarActions(user)
+	if !ok {
+		page.Error = "The calendar is unavailable."
+		s.renderCalendar(w, r, page)
+		return
+	}
+	if err := s.saveEvent(r.Context(), user, actions, form, page.Calendars); err != nil {
+		page.Error = err.Error()
+		s.renderCalendar(w, r, page)
+		return
+	}
+	page.Form = eventForm{Timezone: defaultTimezone(user)}
+	page.Notice = "Event saved."
+	s.renderCalendar(w, r, page)
+}
+
+// handleCalendarDelete removes the event named by the form's path.
+func (s *Server) handleCalendarDelete(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	if err := r.ParseForm(); err != nil || !validCSRF(r, user.CSRFToken) {
+		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		return
+	}
+	page := s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, true)
+	if page.Unavailable {
+		s.renderCalendar(w, r, page)
+		return
+	}
+	path := strings.TrimSpace(r.FormValue("path"))
+	if path == "" {
+		page.Error = "No event was selected."
+		s.renderCalendar(w, r, page)
+		return
+	}
+	actions, ok := s.calendarActions(user)
+	if !ok {
+		page.Error = "The calendar is unavailable."
+		s.renderCalendar(w, r, page)
+		return
+	}
+	if err := actions.DeleteObject(r.Context(), path); err != nil {
+		s.logger.ErrorContext(r.Context(), "calendar: delete event",
+			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
+		page.Error = "The event could not be deleted. Please try again."
+		s.renderCalendar(w, r, page)
+		return
+	}
+	page.FormOpen = false
+	page.Notice = "Event deleted."
+	s.renderCalendar(w, r, page)
+}
+
+// handleCalendarVisibility persists a legend toggle: it records the calendar's
+// colour and whether its events are hidden, then re-renders the agenda.
+func (s *Server) handleCalendarVisibility(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	if err := r.ParseForm(); err != nil || !validCSRF(r, user.CSRFToken) {
+		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		return
+	}
+	if _, ok := s.calendarStore(user); !ok {
+		page := s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, false)
+		s.renderCalendar(w, r, page)
+		return
+	}
+	path := strings.TrimSpace(r.FormValue("calendar_path"))
+	if path == "" || s.calendarPrefs == nil {
+		page := s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, false)
+		page.Error = "Calendar preferences could not be saved."
+		s.renderCalendar(w, r, page)
+		return
+	}
+	pref := store.CalendarPref{
+		CalendarPath: path,
+		Color:        strings.TrimSpace(r.FormValue("color")),
+		Visible:      r.FormValue("visible") == "1",
+	}
+	if err := s.mergeCalendarPref(r.Context(), user.ID, pref); err != nil {
+		s.logger.ErrorContext(r.Context(), "calendar: save visibility",
+			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
+		page := s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, false)
+		page.Error = "Calendar preferences could not be saved."
+		s.renderCalendar(w, r, page)
+		return
+	}
+	s.renderCalendar(w, r, s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, false))
+}
+
+// calendarView builds the agenda: it loads the calendars, the user's
+// preferences, and every visible calendar's events over the window, expands
+// recurrences, and groups the occurrences by day.
+func (s *Server) calendarView(ctx context.Context, user *AuthUser, form eventForm, formOpen bool) agendaPage {
+	viewer := user.Location
+	if viewer == nil {
+		viewer = time.UTC
+	}
+	page := agendaPage{
+		CSRFToken:   user.CSRFToken,
+		WindowLabel: "Next 30 days",
+		Form:        form,
+		FormOpen:    formOpen,
+		Timezones:   commonTimezones,
+		Repeats:     repeatOptions,
+	}
+	calStore, ok := s.calendarStore(user)
+	if !ok {
+		page.Unavailable = true
+		page.Error = "The calendar is unavailable."
+		return page
+	}
+	calendars, err := calStore.ListCalendars(ctx)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "calendar: list calendars",
+			"request_id", RequestID(ctx), "user", user.Username, "error", err)
+		page.Error = "Calendars could not be loaded. Please try again."
+		return page
+	}
+	prefs := s.calendarPrefsByPath(ctx, user.ID)
+	legend, colors := legendFor(calendars, prefs)
+	page.Calendars = legend
+	if page.Form.Calendar == "" && len(calendars) > 0 {
+		page.Form.Calendar = calendars[0].Path
+	}
+
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, viewer)
+	from, to := today, today.AddDate(0, 0, agendaWindowDays)
+
+	var entries []agendaEntry
+	warned := false
+	for i, cal := range calendars {
+		if !visible(prefs, cal.Path) {
+			continue
+		}
+		objects, err := calStore.QueryObjects(ctx, cal.Path, from, to)
+		if err != nil {
+			s.logger.ErrorContext(ctx, "calendar: query objects",
+				"request_id", RequestID(ctx), "user", user.Username, "calendar", cal.Path, "error", err)
+			page.Error = "Some calendars could not be loaded. Please try again."
+			continue
+		}
+		for _, object := range objects {
+			// Ticket 08's Parse contract: use the events even when err != nil,
+			// surfacing the failure as a warning rather than blanking the view.
+			events, parseErr := calendar.ParseCalendar(object.Data, cal.Name)
+			if parseErr != nil {
+				warned = true
+			}
+			if len(events) == 0 {
+				continue
+			}
+			occurrences, expandErr := calendar.Expand(events, from, to, viewer)
+			if expandErr != nil {
+				s.logger.ErrorContext(ctx, "calendar: expand recurrence",
+					"request_id", RequestID(ctx), "user", user.Username, "object", object.Path, "error", expandErr)
+				warned = true
+				continue
+			}
+			editURL := "/calendar/event?path=" + url.QueryEscape(object.Path) + "&calendar=" + url.QueryEscape(cal.Path)
+			for _, occurrence := range occurrences {
+				day := occurrenceDay(occurrence, viewer)
+				entries = append(entries, agendaEntry{
+					day:   day,
+					start: occurrence.Start,
+					view: agendaEvent{
+						TimeLabel: timeLabel(occurrence),
+						Title:     occurrenceTitle(occurrence),
+						Location:  occurrence.Location,
+						Color:     colors[i],
+						Recurring: !occurrence.RecurrenceID.IsZero(),
+						EditURL:   editURL,
+					},
+				})
+			}
+		}
+	}
+	page.Days = groupDays(entries, today)
+	if warned {
+		page.Warning = "Some events could not be read and are hidden."
+	}
+	return page
+}
+
+// saveEvent validates form and writes it as an event. Creating picks a fresh
+// UID and derives the resource path; editing reads the resource, replaces the
+// master VEVENT and re-encodes the resource so RECURRENCE-ID overrides survive.
+func (s *Server) saveEvent(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, calendars []calendarLegend) error {
+	name := calendarNameForPath(calendars, form.Calendar)
+	if name == "" {
+		return fmt.Errorf("Choose a calendar.")
+	}
+	if strings.TrimSpace(form.Title) == "" {
+		return fmt.Errorf("Add a title.")
+	}
+	location, err := calendar.ResolveTimezone(form.Timezone)
+	if err != nil {
+		return fmt.Errorf("That timezone is not a known IANA location.")
+	}
+	start, end, err := parseFormWindow(form, location)
+	if err != nil {
+		return err
+	}
+
+	var events []calendar.Event
+	uid := form.UID
+	path := form.Path
+	if path == "" {
+		uid = newCalendarUID()
+		path = strings.TrimSuffix(form.Calendar, "/") + "/" + url.PathEscape(uid) + ".ics"
+	} else {
+		object, err := actions.GetObject(ctx, path)
+		if err != nil {
+			s.logger.ErrorContext(ctx, "calendar: load event for update",
+				"request_id", RequestID(ctx), "user", user.Username, "error", err)
+			return fmt.Errorf("The event could not be saved. Please try again.")
+		}
+		existing, parseErr := calendar.ParseCalendar(object.Data, name)
+		if parseErr != nil {
+			s.logger.WarnContext(ctx, "calendar: parsing event for update",
+				"request_id", RequestID(ctx), "user", user.Username, "error", parseErr)
+		}
+		if uid == "" {
+			if master, ok := masterEvent(existing); ok {
+				uid = master.UID
+			}
+		}
+		events = replaceMaster(existing, uid)
+	}
+
+	event := calendar.Event{
+		UID:         uid,
+		Summary:     strings.TrimSpace(form.Title),
+		Description: strings.TrimSpace(form.Notes),
+		Location:    strings.TrimSpace(form.Location),
+		Start:       start,
+		End:         end,
+		AllDay:      form.AllDay,
+		Calendar:    name,
+		TZID:        form.Timezone,
+		RRule:       form.Repeats,
+	}
+	events = append(events, event)
+
+	cal, err := encodeCalendar(events)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "calendar: encode event",
+			"request_id", RequestID(ctx), "user", user.Username, "error", err)
+		return fmt.Errorf("The event could not be saved. Please try again.")
+	}
+	if _, err := actions.PutObject(ctx, path, cal); err != nil {
+		s.logger.ErrorContext(ctx, "calendar: put event",
+			"request_id", RequestID(ctx), "user", user.Username, "error", err)
+		return fmt.Errorf("The event could not be saved. Please try again.")
+	}
+	return nil
+}
+
+// calendarStore resolves the user's calendar store, or reports false when no
+// factory is configured.
+func (s *Server) calendarStore(user *AuthUser) (CalendarStore, bool) {
+	if s.calendar == nil {
+		return nil, false
+	}
+	return s.calendar.ForUser(user.Username, user.Password), true
+}
+
+// calendarActions resolves the user's calendar write seam.
+func (s *Server) calendarActions(user *AuthUser) (CalendarActions, bool) {
+	calStore, ok := s.calendarStore(user)
+	if !ok {
+		return nil, false
+	}
+	return calStore, true
+}
+
+// calendarPrefsByPath loads the user's calendar preferences keyed by collection
+// path. A missing store or a load failure yields no preferences, so the agenda
+// degrades to the defaults instead of failing.
+func (s *Server) calendarPrefsByPath(ctx context.Context, userID int64) map[string]store.CalendarPref {
+	if s.calendarPrefs == nil {
+		return nil
+	}
+	prefs, err := s.calendarPrefs.GetCalendarPrefs(ctx, userID)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "calendar: load preferences",
+			"request_id", RequestID(ctx), "error", err)
+		return nil
+	}
+	byPath := make(map[string]store.CalendarPref, len(prefs))
+	for _, p := range prefs {
+		byPath[p.CalendarPath] = p
+	}
+	return byPath
+}
+
+// mergeCalendarPref upserts one preference and saves the full set, since the
+// store replaces every row for the user.
+func (s *Server) mergeCalendarPref(ctx context.Context, userID int64, pref store.CalendarPref) error {
+	existing, err := s.calendarPrefs.GetCalendarPrefs(ctx, userID)
+	if err != nil {
+		return err
+	}
+	merged := make([]store.CalendarPref, 0, len(existing)+1)
+	replaced := false
+	for _, p := range existing {
+		if p.CalendarPath == pref.CalendarPath {
+			merged = append(merged, pref)
+			replaced = true
+			continue
+		}
+		merged = append(merged, p)
+	}
+	if !replaced {
+		merged = append(merged, pref)
+	}
+	return s.calendarPrefs.SaveCalendarPrefs(ctx, userID, merged)
+}
+
+// renderCalendar renders the calendar template, logging a render failure rather
+// than emitting a half-written response.
+func (s *Server) renderCalendar(w http.ResponseWriter, r *http.Request, page agendaPage) {
+	if err := s.render.Render(w, r, "calendar", page); err != nil {
+		s.logger.ErrorContext(r.Context(), "render calendar",
+			"request_id", RequestID(r.Context()), "error", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+	}
+}
+
+// legendFor builds the legend rows and the per-calendar colours the agenda
+// draws with, applying the user's saved colour and visibility over the
+// deterministic palette.
+func legendFor(calendars []calendar.Calendar, prefs map[string]store.CalendarPref) ([]calendarLegend, []string) {
+	legend := make([]calendarLegend, 0, len(calendars))
+	colors := make([]string, 0, len(calendars))
+	for i, cal := range calendars {
+		color := paletteColor(i)
+		visible := true
+		if pref, ok := prefs[cal.Path]; ok {
+			if pref.Color != "" {
+				color = pref.Color
+			}
+			visible = pref.Visible
+		}
+		legend = append(legend, calendarLegend{
+			Path:    cal.Path,
+			Name:    displayCalendarName(cal, i),
+			Color:   color,
+			Visible: visible,
+		})
+		colors = append(colors, color)
+	}
+	return legend, colors
+}
+
+// visible reports whether a calendar's events are shown. A calendar with no
+// saved preference is visible.
+func visible(prefs map[string]store.CalendarPref, path string) bool {
+	pref, ok := prefs[path]
+	if !ok {
+		return true
+	}
+	return pref.Visible
+}
+
+// paletteColor returns the deterministic colour for the calendar at index i.
+func paletteColor(i int) string {
+	return calendarPalette[i%len(calendarPalette)]
+}
+
+// displayCalendarName is a calendar's display name, falling back to the last
+// path segment (then a generic label) so a legend row is never blank.
+func displayCalendarName(cal calendar.Calendar, index int) string {
+	if strings.TrimSpace(cal.Name) != "" {
+		return cal.Name
+	}
+	if segment := lastPathSegment(cal.Path); segment != "" {
+		return segment
+	}
+	return fmt.Sprintf("Calendar %d", index+1)
+}
+
+// lastPathSegment returns the final non-empty path segment of a collection
+// path.
+func lastPathSegment(path string) string {
+	trimmed := strings.TrimSuffix(path, "/")
+	if i := strings.LastIndex(trimmed, "/"); i >= 0 {
+		return trimmed[i+1:]
+	}
+	return trimmed
+}
+
+// calendarNameForPath maps a collection path to its discovered display name.
+func calendarNameForPath(calendars []calendarLegend, path string) string {
+	for _, cal := range calendars {
+		if cal.Path == path {
+			return cal.Name
+		}
+	}
+	return ""
+}
+
+func occurrenceTitle(occurrence calendar.Occurrence) string {
+	if strings.TrimSpace(occurrence.Summary) == "" {
+		return "(no title)"
+	}
+	return occurrence.Summary
+}
+
+// timeLabel renders an occurrence's time for the agenda row: "All day" for an
+// all-day event, "HH:MM–HH:MM" for a timed one, or a single time when the event
+// has no positive duration.
+func timeLabel(occurrence calendar.Occurrence) string {
+	if occurrence.AllDay {
+		return "All day"
+	}
+	start := occurrence.Start.Format("15:04")
+	if occurrence.End.IsZero() || !occurrence.End.After(occurrence.Start) {
+		return start
+	}
+	return start + "–" + occurrence.End.Format("15:04")
+}
+
+// occurrenceDay is the midnight of the day an occurrence groups under. Timed
+// events use the viewer's location; all-day events keep their authored date so
+// the day does not shift across a timezone boundary.
+func occurrenceDay(occurrence calendar.Occurrence, viewer *time.Location) time.Time {
+	t := occurrence.Start
+	if !occurrence.AllDay {
+		t = t.In(viewer)
+	}
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
+}
+
+// groupDays sorts entries by day and start and groups them into the agenda's
+// day sections.
+func groupDays(entries []agendaEntry, today time.Time) []agendaDay {
+	slices.SortStableFunc(entries, func(a, b agendaEntry) int {
+		if !a.day.Equal(b.day) {
+			return a.day.Compare(b.day)
+		}
+		return a.start.Compare(b.start)
+	})
+	var days []agendaDay
+	for _, entry := range entries {
+		if len(days) == 0 || !days[len(days)-1].key.Equal(entry.day) {
+			days = append(days, agendaDay{key: entry.day, Label: dayLabel(entry.day, today)})
+		}
+		days[len(days)-1].Events = append(days[len(days)-1].Events, entry.view)
+	}
+	return days
+}
+
+// dayLabel names a day section, prefixing "Today"/"Tomorrow" when it matches.
+func dayLabel(day, today time.Time) string {
+	label := day.Format("Mon 2 Jan")
+	switch {
+	case sameDate(day, today):
+		return "Today, " + label
+	case sameDate(day, today.AddDate(0, 0, 1)):
+		return "Tomorrow, " + label
+	}
+	return label
+}
+
+// sameDate reports whether two times fall on the same calendar date, ignoring
+// location.
+func sameDate(a, b time.Time) bool {
+	ay, am, ad := a.Date()
+	by, bm, bd := b.Date()
+	return ay == by && am == bm && ad == bd
+}
+
+// defaultTimezone is the location name the event form starts with: the user's
+// saved timezone, or UTC.
+func defaultTimezone(user *AuthUser) string {
+	name := locationName(user.Location)
+	if name == "" {
+		return "UTC"
+	}
+	return name
+}
+
+// eventFormFromRequest echoes the submitted event form for re-rendering.
+func eventFormFromRequest(r *http.Request) eventForm {
+	return eventForm{
+		Path:     strings.TrimSpace(r.FormValue("path")),
+		UID:      strings.TrimSpace(r.FormValue("uid")),
+		Calendar: strings.TrimSpace(r.FormValue("calendar")),
+		Title:    strings.TrimSpace(r.FormValue("title")),
+		AllDay:   r.FormValue("all_day") == "1",
+		From:     strings.TrimSpace(r.FormValue("from")),
+		To:       strings.TrimSpace(r.FormValue("to")),
+		Repeats:  strings.TrimSpace(r.FormValue("repeats")),
+		Timezone: strings.TrimSpace(r.FormValue("timezone")),
+		Location: strings.TrimSpace(r.FormValue("location")),
+		Notes:    strings.TrimSpace(r.FormValue("notes")),
+	}
+}
+
+// eventFormFromEvent fills the edit form from a stored event.
+func eventFormFromEvent(form eventForm, event calendar.Event) eventForm {
+	form.UID = event.UID
+	form.Title = event.Summary
+	form.AllDay = event.AllDay
+	form.Location = event.Location
+	form.Notes = event.Description
+	form.Repeats = event.RRule
+	if event.TZID != "" {
+		form.Timezone = event.TZID
+	}
+	if event.AllDay {
+		form.From = event.Start.Format("2006-01-02")
+		form.To = event.End.Format("2006-01-02")
+		return form
+	}
+	form.From = event.Start.Format("2006-01-02T15:04")
+	form.To = event.End.Format("2006-01-02T15:04")
+	return form
+}
+
+// masterEvent returns a resource's master VEVENT (the one with no
+// RECURRENCE-ID), which is what the edit form edits. A resource with only
+// overrides yields the first event.
+func masterEvent(events []calendar.Event) (calendar.Event, bool) {
+	for _, event := range events {
+		if event.RecurrenceID.IsZero() {
+			return event, true
+		}
+	}
+	if len(events) > 0 {
+		return events[0], true
+	}
+	return calendar.Event{}, false
+}
+
+// replaceMaster drops the master with the given UID from a resource's events,
+// keeping its overrides; the edited event is appended by the caller.
+func replaceMaster(events []calendar.Event, uid string) []calendar.Event {
+	out := make([]calendar.Event, 0, len(events))
+	for _, event := range events {
+		if event.RecurrenceID.IsZero() && (uid == "" || event.UID == uid) {
+			continue
+		}
+		out = append(out, event)
+	}
+	return out
+}
+
+// parseFormWindow parses the form's from/to fields into the absolute instants
+// to store. All-day events use date midnights in UTC; timed events are parsed
+// in the chosen timezone.
+func parseFormWindow(form eventForm, location *time.Location) (time.Time, time.Time, error) {
+	if form.AllDay {
+		start, err := time.ParseInLocation("2006-01-02", form.From, time.UTC)
+		if err != nil {
+			return time.Time{}, time.Time{}, fmt.Errorf("Enter a valid start date.")
+		}
+		end := start.AddDate(0, 0, 1)
+		if form.To != "" {
+			end, err = time.ParseInLocation("2006-01-02", form.To, time.UTC)
+			if err != nil {
+				return time.Time{}, time.Time{}, fmt.Errorf("Enter a valid end date.")
+			}
+		}
+		if !end.After(start) {
+			return time.Time{}, time.Time{}, fmt.Errorf("The end must be after the start.")
+		}
+		return start, end, nil
+	}
+	start, err := time.ParseInLocation("2006-01-02T15:04", form.From, location)
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("Enter a valid start time.")
+	}
+	end, err := time.ParseInLocation("2006-01-02T15:04", form.To, location)
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("Enter a valid end time.")
+	}
+	if !end.After(start) {
+		return time.Time{}, time.Time{}, fmt.Errorf("The end must be after the start.")
+	}
+	return start, end, nil
+}
+
+// encodeCalendar serialises events into an iCalendar resource the CalDAV client
+// can PUT. It goes through calendar.Encode so the store's serialiser is the one
+// exercised, then decodes the result into the library type the store takes.
+func encodeCalendar(events []calendar.Event) (*ical.Calendar, error) {
+	data, err := calendar.Encode(events)
+	if err != nil {
+		return nil, err
+	}
+	cal, err := ical.NewDecoder(bytes.NewReader(data)).Decode()
+	if err != nil {
+		return nil, fmt.Errorf("calendar: decode encoded events: %w", err)
+	}
+	return cal, nil
+}
+
+// newCalendarUID returns a random event UID. A failure of crypto/rand falls
+// back to a clock-derived UID so an event stays creatable.
+func newCalendarUID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("webmail-%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b[:]) + "@webmail"
+}

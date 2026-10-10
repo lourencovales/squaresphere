@@ -1,0 +1,536 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	ical "github.com/emersion/go-ical"
+
+	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
+	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/webmail/internal/web"
+)
+
+// fakeCalendar is the CalendarStore/CalendarActions seam stand-in: an in-memory
+// CalDAV store that records writes, so the handlers are tested without a CalDAV
+// server.
+type fakeCalendar struct {
+	calendars []calendar.Calendar
+	objects   map[string][]calendar.Object // keyed by collection path
+
+	listErr   error
+	queryErr  error
+	getErr    error
+	putErr    error
+	deleteErr error
+
+	queryPaths []string
+	put        []putCall
+	deleted    []string
+}
+
+type putCall struct {
+	path string
+	cal  *ical.Calendar
+}
+
+func newFakeCalendar() *fakeCalendar {
+	return &fakeCalendar{objects: make(map[string][]calendar.Object)}
+}
+
+func (f *fakeCalendar) ListCalendars(context.Context) ([]calendar.Calendar, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return f.calendars, nil
+}
+
+func (f *fakeCalendar) QueryObjects(_ context.Context, calendarPath string, _, _ time.Time) ([]calendar.Object, error) {
+	f.queryPaths = append(f.queryPaths, calendarPath)
+	if f.queryErr != nil {
+		return nil, f.queryErr
+	}
+	return f.objects[calendarPath], nil
+}
+
+func (f *fakeCalendar) GetObject(_ context.Context, path string) (calendar.Object, error) {
+	if f.getErr != nil {
+		return calendar.Object{}, f.getErr
+	}
+	for _, objects := range f.objects {
+		for _, object := range objects {
+			if object.Path == path {
+				return object, nil
+			}
+		}
+	}
+	return calendar.Object{}, errors.New("object not found")
+}
+
+func (f *fakeCalendar) PutObject(_ context.Context, path string, cal *ical.Calendar) (calendar.Object, error) {
+	if f.putErr != nil {
+		return calendar.Object{}, f.putErr
+	}
+	f.put = append(f.put, putCall{path: path, cal: cal})
+	return calendar.Object{Path: path, Data: cal}, nil
+}
+
+func (f *fakeCalendar) DeleteObject(_ context.Context, path string) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
+	f.deleted = append(f.deleted, path)
+	return nil
+}
+
+// fakeCalendarFactory records the credentials it was handed and returns one
+// fake store, so a test can assert the session password reached the seam.
+type fakeCalendarFactory struct {
+	store    *fakeCalendar
+	username string
+	password string
+}
+
+func (f *fakeCalendarFactory) ForUser(username, password string) CalendarStore {
+	f.username = username
+	f.password = password
+	return f.store
+}
+
+// fakeCalendarPrefs is the CalendarPrefStore seam stand-in.
+type fakeCalendarPrefs struct {
+	prefs     []store.CalendarPref
+	getErr    error
+	saveErr   error
+	saved     []store.CalendarPref
+	saveCalls int
+}
+
+func (f *fakeCalendarPrefs) GetCalendarPrefs(context.Context, int64) ([]store.CalendarPref, error) {
+	if f.getErr != nil {
+		return nil, f.getErr
+	}
+	return f.prefs, nil
+}
+
+func (f *fakeCalendarPrefs) SaveCalendarPrefs(_ context.Context, _ int64, prefs []store.CalendarPref) error {
+	if f.saveErr != nil {
+		return f.saveErr
+	}
+	f.saveCalls++
+	f.saved = prefs
+	f.prefs = prefs
+	return nil
+}
+
+// calendarTestServer builds the real templates over the calendar seams. Nil
+// factories leave the corresponding seam unwired.
+func calendarTestServer(t *testing.T, f CalendarStoreFactory, prefs CalendarPrefStore) *Server {
+	t.Helper()
+	ren, err := web.New(webmail.Templates())
+	if err != nil {
+		t.Fatalf("web.New: %v", err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	var opts []Option
+	if f != nil {
+		opts = append(opts, WithCalendar(f))
+	}
+	if prefs != nil {
+		opts = append(opts, WithCalendarPrefs(prefs))
+	}
+	return New(logger, ren, nil, opts...)
+}
+
+// calendarUser is an authenticated user with a fixed CSRF token and UTC
+// viewing location.
+func calendarUser() *AuthUser {
+	return &AuthUser{ID: 9, Username: "alice@example.org", Password: "s3cret", CSRFToken: "csrf-1"}
+}
+
+// calendarRequest drives a handler with the authenticated user in context.
+func calendarRequest(t *testing.T, method, target string, form url.Values, user *AuthUser, handler http.HandlerFunc) *httptest.ResponseRecorder {
+	t.Helper()
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+	req := httptest.NewRequest(method, target, body)
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	req = req.WithContext(context.WithValue(t.Context(), authUserKey{}, user))
+	rec := httptest.NewRecorder()
+	handler(rec, req)
+	return rec
+}
+
+// icsEvent wraps one VEVENT (plus optional extra properties) in a VCALENDAR.
+func icsEvent(uid, summary string, start, end time.Time, extra string) string {
+	var b strings.Builder
+	b.WriteString("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\n")
+	b.WriteString("BEGIN:VEVENT\r\n")
+	fmt.Fprintf(&b, "UID:%s\r\n", uid)
+	fmt.Fprintf(&b, "DTSTAMP:%s\r\n", time.Now().UTC().Format("20060102T150405Z"))
+	fmt.Fprintf(&b, "DTSTART:%s\r\n", start.UTC().Format("20060102T150405Z"))
+	fmt.Fprintf(&b, "DTEND:%s\r\n", end.UTC().Format("20060102T150405Z"))
+	fmt.Fprintf(&b, "SUMMARY:%s\r\n", summary)
+	b.WriteString(extra)
+	b.WriteString("END:VEVENT\r\nEND:VCALENDAR\r\n")
+	return b.String()
+}
+
+// mustObject decodes an iCalendar document into the store's object type.
+func mustObject(t *testing.T, path, ics string) calendar.Object {
+	t.Helper()
+	cal, err := ical.NewDecoder(strings.NewReader(ics)).Decode()
+	if err != nil {
+		t.Fatalf("decode ics: %v", err)
+	}
+	return calendar.Object{Path: path, Data: cal}
+}
+
+// workCalendar and personalCalendar are the two calendars the fixtures use.
+func workCalendar() calendar.Calendar { return calendar.Calendar{Path: "/cal/work", Name: "Work"} }
+func personalCalendar() calendar.Calendar {
+	return calendar.Calendar{Path: "/cal/home", Name: "Personal"}
+}
+
+// withinWindow returns a start time inside the default 30-day agenda window,
+// anchored well clear of the current minute so the day grouping is stable.
+func withinWindow(daysFromNow int, hour int) time.Time {
+	now := time.Now().UTC()
+	day := time.Date(now.Year(), now.Month(), now.Day(), hour, 0, 0, 0, time.UTC).AddDate(0, 0, daysFromNow)
+	return day
+}
+
+func TestCalendarAgendaGroupsEventsByDay(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	first := withinWindow(1, 9)
+	// Two events on different days, built as one two-VEVENT resource.
+	multi := icsEvent("a", "Standup", first, first.Add(time.Hour), "")
+	multi = strings.TrimSuffix(multi, "END:VCALENDAR\r\n") + "BEGIN:VEVENT\r\nUID:b\r\nDTSTART:" +
+		first.Add(25*time.Hour).UTC().Format("20060102T150405Z") + "\r\nDTEND:" +
+		first.Add(26*time.Hour).UTC().Format("20060102T150405Z") + "\r\nSUMMARY:Dentist\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/a.ics", multi)}
+
+	factory := &fakeCalendarFactory{store: fc}
+	s := calendarTestServer(t, factory, nil)
+
+	rec := calendarRequest(t, http.MethodGet, "/calendar", nil, calendarUser(), s.handleCalendar)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"Standup", "Dentist", "Tomorrow,", "09:00", "10:00"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("agenda missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Count(body, `class="calendar-day"`) != 2 {
+		t.Errorf("expected two day sections:\n%s", body)
+	}
+	if factory.username != "alice@example.org" || factory.password != "s3cret" {
+		t.Errorf("factory got (%q, %q), want the session credentials", factory.username, factory.password)
+	}
+}
+
+func TestCalendarAgendaExpandsRecurrencesWithMarker(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/r.ics",
+		icsEvent("r", "Standup", start, start.Add(30*time.Minute), "RRULE:FREQ=DAILY;COUNT=3\r\n"))}
+
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+	rec := calendarRequest(t, http.MethodGet, "/calendar", nil, calendarUser(), s.handleCalendar)
+	body := rec.Body.String()
+	if !strings.Contains(body, "recur") {
+		t.Errorf("agenda missing the recurrence marker:\n%s", body)
+	}
+	if got := strings.Count(body, "Standup"); got != 3 {
+		t.Errorf("expanded %d occurrences, want 3:\n%s", got, body)
+	}
+}
+
+func TestCalendarAgendaEmptyState(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodGet, "/calendar", nil, calendarUser(), s.handleCalendar)
+	if !strings.Contains(rec.Body.String(), "No events in the next 30 days.") {
+		t.Errorf("agenda missing the empty state:\n%s", rec.Body.String())
+	}
+}
+
+func TestCalendarAgendaLegendShowsCalendars(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar(), personalCalendar()}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodGet, "/calendar", nil, calendarUser(), s.handleCalendar)
+	body := rec.Body.String()
+	for _, want := range []string{"Work", "Personal", `class="calendar-legend"`, `style="--dot: #3b82f6"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("legend missing %q:\n%s", want, body)
+		}
+	}
+}
+
+func TestCalendarAgendaSurfacesParseWarningAndKeepsEvents(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	good := icsEvent("good", "Visible", start, start.Add(time.Hour), "")
+	broken := "BEGIN:VEVENT\r\nUID:broken\r\nSUMMARY:Broken\r\nEND:VEVENT\r\n"
+	doc := strings.TrimSuffix(good, "END:VCALENDAR\r\n") + broken + "END:VCALENDAR\r\n"
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/m.ics", doc)}
+
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+	rec := calendarRequest(t, http.MethodGet, "/calendar", nil, calendarUser(), s.handleCalendar)
+	body := rec.Body.String()
+	if !strings.Contains(body, "could not be read") {
+		t.Errorf("agenda missing the parse warning:\n%s", body)
+	}
+	if !strings.Contains(body, "Visible") {
+		t.Errorf("agenda blanked the view despite parseable events:\n%s", body)
+	}
+}
+
+func TestCalendarUnavailableWithoutFactory(t *testing.T) {
+	s := calendarTestServer(t, nil, nil)
+	rec := calendarRequest(t, http.MethodGet, "/calendar", nil, calendarUser(), s.handleCalendar)
+	if !strings.Contains(rec.Body.String(), "The calendar is unavailable.") {
+		t.Errorf("unwired calendar should say unavailable:\n%s", rec.Body.String())
+	}
+}
+
+func TestCalendarCreateSavesEvent(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Dentist"},
+		"from":       {"2026-05-01T09:00"},
+		"to":         {"2026-05-01T10:00"},
+		"timezone":   {"Europe/Lisbon"},
+		"location":   {"Clinic"},
+		"notes":      {"Bring card"},
+	}, calendarUser(), s.handleCalendarSave)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if len(fc.put) != 1 {
+		t.Fatalf("put called %d times, want 1", len(fc.put))
+	}
+	if !strings.HasPrefix(fc.put[0].path, "/cal/work/") || !strings.HasSuffix(fc.put[0].path, ".ics") {
+		t.Errorf("put path = %q, want a resource under /cal/work/", fc.put[0].path)
+	}
+	if !strings.Contains(rec.Body.String(), "Event saved.") {
+		t.Errorf("response missing the saved notice:\n%s", rec.Body.String())
+	}
+}
+
+func TestCalendarCreateRejectsMissingTitle(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"calendar":   {"/cal/work"},
+		"from":       {"2026-05-01T09:00"},
+		"to":         {"2026-05-01T10:00"},
+	}, calendarUser(), s.handleCalendarSave)
+
+	if len(fc.put) != 0 {
+		t.Errorf("put called %d times, want 0", len(fc.put))
+	}
+	if !strings.Contains(rec.Body.String(), "Add a title.") {
+		t.Errorf("response missing the validation message:\n%s", rec.Body.String())
+	}
+}
+
+func TestCalendarCreateRejectsBadWindow(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Backwards"},
+		"from":       {"2026-05-01T10:00"},
+		"to":         {"2026-05-01T09:00"},
+	}, calendarUser(), s.handleCalendarSave)
+
+	if len(fc.put) != 0 {
+		t.Errorf("put called %d times, want 0", len(fc.put))
+	}
+	if !strings.Contains(rec.Body.String(), "The end must be after the start.") {
+		t.Errorf("response missing the window validation message:\n%s", rec.Body.String())
+	}
+}
+
+func TestCalendarEditUpdatesTheResource(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+		icsEvent("e-uid", "Original", start, start.Add(time.Hour), ""))}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"path":       {"/cal/work/e.ics"},
+		"uid":        {"e-uid"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Renamed"},
+		"from":       {"2026-05-01T09:00"},
+		"to":         {"2026-05-01T10:00"},
+	}, calendarUser(), s.handleCalendarSave)
+
+	if len(fc.put) != 1 {
+		t.Fatalf("put called %d times, want 1", len(fc.put))
+	}
+	if fc.put[0].path != "/cal/work/e.ics" {
+		t.Errorf("put path = %q, want the existing resource", fc.put[0].path)
+	}
+	if !strings.Contains(rec.Body.String(), "Event saved.") {
+		t.Errorf("response missing the saved notice:\n%s", rec.Body.String())
+	}
+}
+
+func TestCalendarDeleteRemovesTheEvent(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/delete", url.Values{
+		"csrf_token": {"csrf-1"},
+		"path":       {"/cal/work/e.ics"},
+	}, calendarUser(), s.handleCalendarDelete)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if len(fc.deleted) != 1 || fc.deleted[0] != "/cal/work/e.ics" {
+		t.Fatalf("deleted = %v, want [/cal/work/e.ics]", fc.deleted)
+	}
+	if !strings.Contains(rec.Body.String(), "Event deleted.") {
+		t.Errorf("response missing the deleted notice:\n%s", rec.Body.String())
+	}
+}
+
+func TestCalendarSaveRejectsBadCSRF(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"wrong"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Mallory"},
+		"from":       {"2026-05-01T09:00"},
+		"to":         {"2026-05-01T10:00"},
+	}, calendarUser(), s.handleCalendarSave)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+	if len(fc.put) != 0 {
+		t.Errorf("put called %d times despite bad CSRF", len(fc.put))
+	}
+}
+
+func TestCalendarDeleteRejectsBadCSRF(t *testing.T) {
+	fc := newFakeCalendar()
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/delete", url.Values{
+		"csrf_token": {"wrong"},
+		"path":       {"/cal/work/e.ics"},
+	}, calendarUser(), s.handleCalendarDelete)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+	if len(fc.deleted) != 0 {
+		t.Errorf("deleted %v despite bad CSRF", fc.deleted)
+	}
+}
+
+func TestCalendarVisibilityPersistsAndHidesEvents(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar(), personalCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/home"] = []calendar.Object{mustObject(t, "/cal/home/p.ics",
+		icsEvent("p", "Birthday", start, start.Add(time.Hour), ""))}
+	prefs := &fakeCalendarPrefs{}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, prefs)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/visibility", url.Values{
+		"csrf_token":    {"csrf-1"},
+		"calendar_path": {"/cal/home"},
+		"color":         {"#10b981"},
+		"visible":       {"0"},
+	}, calendarUser(), s.handleCalendarVisibility)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if prefs.saveCalls != 1 {
+		t.Fatalf("SaveCalendarPrefs calls = %d, want 1", prefs.saveCalls)
+	}
+	if len(prefs.saved) != 1 || prefs.saved[0].Visible || prefs.saved[0].CalendarPath != "/cal/home" {
+		t.Fatalf("saved prefs = %+v", prefs.saved)
+	}
+	// A hidden calendar is not queried and its events do not render.
+	if len(fc.queryPaths) != 1 || fc.queryPaths[0] != "/cal/work" {
+		t.Errorf("queried %v, want only the visible calendar", fc.queryPaths)
+	}
+	if strings.Contains(rec.Body.String(), "Birthday") {
+		t.Errorf("hidden calendar's events still rendered:\n%s", rec.Body.String())
+	}
+}
+
+func TestCalendarEditLoadsTheForm(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+		icsEvent("e-uid", "Standup", start, start.Add(time.Hour), ""))}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodGet, "/calendar/event?path=%2Fcal%2Fwork%2Fe.ics&calendar=%2Fcal%2Fwork",
+		nil, calendarUser(), s.handleCalendarEvent)
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if !strings.Contains(body, `name="path" value="/cal/work/e.ics"`) {
+		t.Errorf("edit form missing the resource path:\n%s", body)
+	}
+	if !strings.Contains(body, `value="Standup"`) {
+		t.Errorf("edit form missing the event title:\n%s", body)
+	}
+	if !strings.Contains(body, "/calendar/delete") {
+		t.Errorf("edit form missing the delete control:\n%s", body)
+	}
+}

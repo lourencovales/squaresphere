@@ -79,6 +79,12 @@ type Server struct {
 	// contacts builds per-user CardDAV address books (ticket 16). Nil serves
 	// the contacts page as unavailable and offers no compose autocomplete.
 	contacts ContactStoreFactory
+	// calendar builds per-user CalDAV calendars (ticket 09). Nil serves the
+	// calendar as unavailable and offers no event CRUD.
+	calendar CalendarStoreFactory
+	// calendarPrefs persists the per-user calendar legend visibility and colour
+	// (ticket 09). Nil keeps every calendar visible with its palette colour.
+	calendarPrefs CalendarPrefStore
 	// identities persists the per-user send-as identities (tickets 17, 18). Nil
 	// offers only the session account's own address and refuses edits.
 	identities IdentityStore

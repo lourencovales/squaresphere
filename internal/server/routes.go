@@ -49,6 +49,15 @@ func (s *Server) routes(static fs.FS) {
 	s.mux.Handle("POST /contacts/save", s.requireAuth(http.HandlerFunc(s.handleContactSave)))
 	s.mux.Handle("POST /contacts/delete", s.requireAuth(http.HandlerFunc(s.handleContactDelete)))
 
+	// Ticket 09: the CalDAV-backed agenda and its event CRUD. Every write is
+	// requireAuth + CSRF, like the other mutation routes.
+	s.mux.Handle("GET /calendar", s.requireAuth(http.HandlerFunc(s.handleCalendar)))
+	s.mux.Handle("GET /calendar/new", s.requireAuth(http.HandlerFunc(s.handleCalendarNew)))
+	s.mux.Handle("GET /calendar/event", s.requireAuth(http.HandlerFunc(s.handleCalendarEvent)))
+	s.mux.Handle("POST /calendar/save", s.requireAuth(http.HandlerFunc(s.handleCalendarSave)))
+	s.mux.Handle("POST /calendar/delete", s.requireAuth(http.HandlerFunc(s.handleCalendarDelete)))
+	s.mux.Handle("POST /calendar/visibility", s.requireAuth(http.HandlerFunc(s.handleCalendarVisibility)))
+
 	// Ticket 21: ManageSieve filter editing. Every write is requireAuth + CSRF,
 	// like the other mutation routes.
 	s.mux.Handle("GET /filters", s.requireAuth(http.HandlerFunc(s.handleFilters)))
