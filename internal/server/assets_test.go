@@ -113,3 +113,23 @@ func TestKeyboardScriptBindsShortcuts(t *testing.T) {
 		}
 	}
 }
+
+// TestKeyboardScriptSuppressesWhileTyping proves the keydown handler bails out
+// while a text field is focused, so d/s cannot fire during composition.
+func TestKeyboardScriptSuppressesWhileTyping(t *testing.T) {
+	rec := get(t, "/static/keyboard.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`isTyping(event.target)`,
+		`el.tagName === "INPUT"`,
+		`el.tagName === "TEXTAREA"`,
+		`el.isContentEditable`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("keyboard.js missing typing-suppression marker %q", want)
+		}
+	}
+}

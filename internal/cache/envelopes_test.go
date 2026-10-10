@@ -529,3 +529,47 @@ func TestEnvelopeRepositoryCount(t *testing.T) {
 		t.Errorf("count(2000) = %d, %v, want 1, nil", n, err)
 	}
 }
+
+// TestEnvelopeRepositorySetFlag proves SetFlag flips exactly one flag bit: it
+// clears \Flagged (bit 8) while leaving \Seen (bit 1), then sets it again, and
+// a missing row is not an error because the IMAP STORE already ran.
+func TestEnvelopeRepositorySetFlag(t *testing.T) {
+	pool := testPool(t)
+	repo := NewEnvelopeRepository(pool)
+	ctx := t.Context()
+	userID := createUser(t, pool, "flag")
+
+	// envelopeFor seeds Flags = 9 (seen|flagged).
+	if err := repo.Upsert(ctx, envelopeFor(userID, "INBOX", 1000, 10, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC))); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	const flagged int32 = 8
+
+	if err := repo.SetFlag(ctx, userID, "INBOX", 1000, 10, flagged, false); err != nil {
+		t.Fatalf("SetFlag clear: %v", err)
+	}
+	rows, err := repo.List(ctx, userID, "INBOX", 1000, 1, 0)
+	if err != nil {
+		t.Fatalf("list after clear: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Flags != 1 {
+		t.Fatalf("flags after clear = %+v, want seen only (1)", rows)
+	}
+
+	if err := repo.SetFlag(ctx, userID, "INBOX", 1000, 10, flagged, true); err != nil {
+		t.Fatalf("SetFlag set: %v", err)
+	}
+	rows, err = repo.List(ctx, userID, "INBOX", 1000, 1, 0)
+	if err != nil {
+		t.Fatalf("list after set: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Flags != 9 {
+		t.Fatalf("flags after set = %+v, want seen|flagged (9)", rows)
+	}
+
+	// A concurrently expunged row is not a cache error: the STORE is the
+	// authority and the missing update is a no-op.
+	if err := repo.SetFlag(ctx, userID, "INBOX", 1000, 999, flagged, true); err != nil {
+		t.Fatalf("SetFlag missing row: %v", err)
+	}
+}

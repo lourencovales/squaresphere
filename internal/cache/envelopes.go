@@ -157,6 +157,22 @@ func (r *EnvelopeRepository) Count(ctx context.Context, userID int64, mailbox st
 	return n, nil
 }
 
+// SetFlag sets or clears the bits in flag on the envelope keyed by
+// (userID, mailbox, uidValidity, uid). A missing row is not an error: the
+// message may have been expunged concurrently, and the authoritative IMAP
+// STORE has already happened. The update is a single bitwise expression, so a
+// concurrent flag change on another bit is preserved.
+func (r *EnvelopeRepository) SetFlag(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, flag int32, on bool) error {
+	const query = `
+UPDATE envelope_cache
+SET flags = CASE WHEN $5 THEN flags | $6 ELSE flags & ~$6 END
+WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3 AND uid = $4`
+	if _, err := r.pool.Exec(ctx, query, userID, mailbox, uidValidity, uid, on, flag); err != nil {
+		return fmt.Errorf("set envelope flag %d/%q/%d/%d: %w", userID, mailbox, uidValidity, uid, err)
+	}
+	return nil
+}
+
 // Delete removes the envelope keyed by (userID, mailbox, uidValidity, uid). It
 // is idempotent: a row that is already gone is not an error, so an expunge and
 // a wipe may race safely.

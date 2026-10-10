@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	goimap "github.com/emersion/go-imap/v2"
+
 	"git.assilvestrar.club/lourenco/webmail/internal/cache"
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 )
@@ -287,5 +289,32 @@ func addressLabel(addrs []imap.Address) string {
 	}
 }
 
-// Compile-time proof the adapter satisfies the seam.
+// DeleteMessage expunges one message on the user's pooled connection through
+// the internal/imap Deleter, which marks it \Deleted, issues UID EXPUNGE (or
+// the search-diff fallback) and drops its envelope-cache row. The list reads
+// that same cache, so the deleted row is gone on the next render.
+func (s *CachedMessageStore) DeleteMessage(ctx context.Context, q MessageOpenQuery) error {
+	lease, err := s.registry.Acquire(ctx, q.Username, q.Password)
+	if err != nil {
+		return err
+	}
+	defer lease.Release()
+	_, err = imap.NewDeleter(s.envelopes).Delete(ctx, lease, q.UserID, q.Mailbox, []goimap.UID{goimap.UID(q.UID)})
+	return err
+}
+
+// SetFlagged sets or clears \Flagged on one message through the internal/imap
+// Flagger, which issues UID STORE and updates the cached flag bit so the list
+// reflects the star without a resync.
+func (s *CachedMessageStore) SetFlagged(ctx context.Context, q MessageOpenQuery, flagged bool) error {
+	lease, err := s.registry.Acquire(ctx, q.Username, q.Password)
+	if err != nil {
+		return err
+	}
+	defer lease.Release()
+	return imap.NewFlagger(s.envelopes).SetFlagged(ctx, lease, q.UserID, q.Mailbox, q.UID, flagged)
+}
+
+// Compile-time proof the adapter satisfies the seams.
 var _ MessageStore = (*CachedMessageStore)(nil)
+var _ MessageActions = (*CachedMessageStore)(nil)

@@ -80,9 +80,13 @@ These are recorded in the documents that own them; none is a silent omission.
 - **The IDLE watcher is per user, not per mailbox.** At most one watcher runs per
   user, re-pointed at whichever folder was selected most recently; realtime
   changes in other folders are not pushed live (they appear on the next fetch).
-- **Delete and star keyboard shortcuts (`d`, `s`) are planned, not implemented.**
-  The help surface marks them as planned; both actions are reachable through the
-  existing message actions.
+- **Delete and star actions are not implemented in v0.1.** No on-screen delete
+  or star control is rendered, so neither action is reachable: the `d`/`s`
+  shortcuts in `static/keyboard.js` bind to `[data-shortcut-action="delete"]`
+  and `[data-shortcut-action="flag"]` controls that v0.1 never renders and are
+  therefore no-ops. (Corrected 2026-10-10: an earlier draft of these notes
+  wrongly claimed both actions were reachable through the existing message
+  actions. They ship in v0.2.)
 
 ## Explicitly deferred past v0.1
 
