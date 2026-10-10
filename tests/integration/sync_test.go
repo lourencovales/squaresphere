@@ -194,6 +194,7 @@ func (s syncIndexStore) Get(ctx context.Context, userID int64, mailbox string) (
 		UIDNext:       state.UIDNext,
 		HighestModSeq: state.HighestModSeq,
 		Exists:        state.Exists,
+		Syncing:       state.Syncing,
 	}, nil
 }
 
@@ -205,6 +206,7 @@ func (s syncIndexStore) Update(ctx context.Context, state imap.MailboxState) err
 		UIDNext:       state.UIDNext,
 		HighestModSeq: state.HighestModSeq,
 		Exists:        state.Exists,
+		Syncing:       state.Syncing,
 	})
 }
 

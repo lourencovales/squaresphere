@@ -19,33 +19,78 @@ import (
 // command inside it is separately bounded by the pool's command timeout.
 const backgroundSyncTimeout = 10 * time.Minute
 
+// mailboxLease is a pooled connection checked out for one account: the
+// MailboxConn, DeleteConn and FlagConn surfaces the store drives plus the
+// Release that returns it to the pool. *imap.Lease satisfies it; the store
+// holds the interface so its progressive sync can be exercised without a live
+// server.
+type mailboxLease interface {
+	imap.MailboxConn
+	imap.DeleteConn
+	imap.FlagConn
+	Release()
+}
+
+// leaseAcquirer checks out the pooled connection for one account. It is the
+// registry seam; registryAcquirer adapts the concrete Registry to it.
+type leaseAcquirer interface {
+	Acquire(ctx context.Context, username, password string) (mailboxLease, error)
+}
+
+// registryAcquirer adapts the concrete connection Registry to leaseAcquirer.
+type registryAcquirer struct{ registry *imap.Registry }
+
+// Acquire checks out a lease and widens it to the mailboxLease the store holds.
+func (a registryAcquirer) Acquire(ctx context.Context, username, password string) (mailboxLease, error) {
+	lease, err := a.registry.Acquire(ctx, username, password)
+	if err != nil {
+		return nil, err
+	}
+	return lease, nil
+}
+
+// mailboxIndex is the mailbox_index read/write seam the store reads sync state
+// through and the Syncer records bookkeeping through. *cache.IndexRepository
+// satisfies it; the store holds the interface so a test can drive a cold folder
+// without Postgres.
+type mailboxIndex interface {
+	Get(ctx context.Context, userID int64, mailbox string) (cache.MailboxState, error)
+	Update(ctx context.Context, state cache.MailboxState) error
+}
+
+// folderSyncer is the sync command surface the store drives over one lease.
+// *imap.Syncer satisfies it; a test injects a fake to observe that the
+// background fill is detached from the request context and shared by
+// single flight.
+type folderSyncer interface {
+	Sync(ctx context.Context, conn imap.MailboxConn, userID int64, mailbox string, pageSize int) (imap.SyncResult, error)
+	StartColdSync(ctx context.Context, conn imap.MailboxConn, userID int64, mailbox string, pageSize int, branch imap.SyncBranch) (*imap.ColdSync, error)
+	FillColdSync(ctx context.Context, conn imap.MailboxConn, cs *imap.ColdSync) (int, bool, error)
+}
+
 // CachedMessageStore is the production MessageStore: it reads the ticket-13
 // envelope cache and syncs a folder through the ticket-14 Syncer over the
 // ticket-44 connection registry. A cold folder is populated progressively:
 // the newest page is written on the request, then a single detached worker
 // fills older pages while concurrent requests share it through flight.
 type CachedMessageStore struct {
-	registry  *imap.Registry
-	index     *cache.IndexRepository
+	leases    leaseAcquirer
+	index     mailboxIndex
 	envelopes *cache.EnvelopeRepository
 	flight    *singleFlight
+	syncer    folderSyncer
 }
 
 // NewCachedMessageStore wires the connection registry and the cache
 // repositories into the MessageStore seam.
 func NewCachedMessageStore(registry *imap.Registry, index *cache.IndexRepository, envelopes *cache.EnvelopeRepository) *CachedMessageStore {
 	return &CachedMessageStore{
-		registry:  registry,
+		leases:    registryAcquirer{registry: registry},
 		index:     index,
 		envelopes: envelopes,
 		flight:    newSingleFlight(),
+		syncer:    imap.NewSyncer(envelopeWriter{repo: envelopes}, indexWriter{repo: index}),
 	}
-}
-
-// syncer builds the Syncer for one sync operation, adapting the concrete cache
-// repositories to its narrow seams.
-func (s *CachedMessageStore) syncer() *imap.Syncer {
-	return imap.NewSyncer(envelopeWriter{repo: s.envelopes}, indexWriter{repo: s.index})
 }
 
 // ListMessages reads one page of cached envelope rows for q's folder together
@@ -115,12 +160,12 @@ func (s *CachedMessageStore) SyncFolder(ctx context.Context, q MessageQuery) err
 // incrementalSync runs the validation ladder on a complete folder on the
 // request's context.
 func (s *CachedMessageStore) incrementalSync(ctx context.Context, q MessageQuery) error {
-	lease, err := s.registry.Acquire(ctx, q.Username, q.Password)
+	lease, err := s.leases.Acquire(ctx, q.Username, q.Password)
 	if err != nil {
 		return err
 	}
 	defer lease.Release()
-	_, err = s.syncer().Sync(ctx, lease, q.UserID, q.Mailbox, imap.DefaultSyncPageSize)
+	_, err = s.syncer.Sync(ctx, lease, q.UserID, q.Mailbox, imap.DefaultSyncPageSize)
 	return err
 }
 
@@ -128,12 +173,12 @@ func (s *CachedMessageStore) incrementalSync(ctx context.Context, q MessageQuery
 // worker advances. It runs on the request's bounded context so page 1 cannot
 // hang the request.
 func (s *CachedMessageStore) beginColdSync(ctx context.Context, q MessageQuery) (*imap.ColdSync, error) {
-	lease, err := s.registry.Acquire(ctx, q.Username, q.Password)
+	lease, err := s.leases.Acquire(ctx, q.Username, q.Password)
 	if err != nil {
 		return nil, err
 	}
 	defer lease.Release()
-	return s.syncer().StartColdSync(ctx, lease, q.UserID, q.Mailbox, imap.DefaultSyncPageSize, imap.BranchRebuild)
+	return s.syncer.StartColdSync(ctx, lease, q.UserID, q.Mailbox, imap.DefaultSyncPageSize, imap.BranchRebuild)
 }
 
 // fillColdSync writes the older pages of cs on a context detached from the
@@ -143,14 +188,13 @@ func (s *CachedMessageStore) beginColdSync(ctx context.Context, q MessageQuery) 
 func (s *CachedMessageStore) fillColdSync(ctx context.Context, q MessageQuery, cs *imap.ColdSync) {
 	bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), backgroundSyncTimeout)
 	defer cancel()
-	lease, err := s.registry.Acquire(bg, q.Username, q.Password)
+	lease, err := s.leases.Acquire(bg, q.Username, q.Password)
 	if err != nil {
 		return
 	}
 	defer lease.Release()
-	syncer := s.syncer()
 	for {
-		if _, done, err := syncer.FillColdSync(bg, lease, cs); err != nil || done {
+		if _, done, err := s.syncer.FillColdSync(bg, lease, cs); err != nil || done {
 			return
 		}
 	}
@@ -294,7 +338,7 @@ func addressLabel(addrs []imap.Address) string {
 // the search-diff fallback) and drops its envelope-cache row. The list reads
 // that same cache, so the deleted row is gone on the next render.
 func (s *CachedMessageStore) DeleteMessage(ctx context.Context, q MessageOpenQuery) error {
-	lease, err := s.registry.Acquire(ctx, q.Username, q.Password)
+	lease, err := s.leases.Acquire(ctx, q.Username, q.Password)
 	if err != nil {
 		return err
 	}
@@ -307,7 +351,7 @@ func (s *CachedMessageStore) DeleteMessage(ctx context.Context, q MessageOpenQue
 // Flagger, which issues UID STORE and updates the cached flag bit so the list
 // reflects the star without a resync.
 func (s *CachedMessageStore) SetFlagged(ctx context.Context, q MessageOpenQuery, flagged bool) error {
-	lease, err := s.registry.Acquire(ctx, q.Username, q.Password)
+	lease, err := s.leases.Acquire(ctx, q.Username, q.Password)
 	if err != nil {
 		return err
 	}
