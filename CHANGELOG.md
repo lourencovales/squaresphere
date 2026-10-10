@@ -6,6 +6,10 @@ body, so each released version needs a heading in exactly that form.
 
 ## [Unreleased]
 
+## [v0.0.0-dryrun] - dry run
+
+Throwaway section used only to exercise the release workflow. Not a real release.
+
 ## [v0.1] - 2026-10-08
 
 First tagged release. A self-hosted, single-binary IMAP/SMTP webmail in Go +
