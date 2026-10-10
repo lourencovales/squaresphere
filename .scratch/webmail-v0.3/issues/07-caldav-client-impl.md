@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** 01, 02, 05
-**Status:** open
+**Status:** resolved
 
 **What to build:** an `internal/calendar` client wrapping `go-webdav/caldav`, mirroring `internal/addressbook`:
 
@@ -13,3 +13,7 @@
 - Tests with a fake CalDAV server over httptest (discovery, create-if-missing, query, get/put/delete).
 
 Drive with the `tdd` skill. `gofmt -l .` empty, `go build/vet ./...`, `go test -short ./...`.
+
+## Resolution (2026-10-10)
+
+Implemented on `24fc7fe`, merged to `v0.3` (`bd60aad`); review P2s fixed in `4f32b3a8`. New `internal/calendar` client (discovery reuse, list/create-if-missing via Extended MKCOL, `calendar-query` window, get/put/delete), `[caldav]` config, and a shared `internal/dav` package the address book now delegates to. Review: **OK with notes**; P2s fixed (dead code, `[caldav]` example, inverted-window rejection, URL-helper hoisting) and `internal/dav` now has direct tests. `go mod tidy` fixed a duplicate `rrule-go` require (review P1).
