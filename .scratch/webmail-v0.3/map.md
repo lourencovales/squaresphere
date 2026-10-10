@@ -22,6 +22,9 @@ v0.3 adds a **calendar**: an **agenda/upcoming** view of events, full **create/e
 
 - [go-webdav caldav + go-ical API](issues/01-gowebdav-caldav-ical-research.md): `caldav.Client` gives the six methods + `RemoveAll`/`Copy`/`Move`; `go-ical` + transitive `rrule-go` v1.8.2 expand `RRULE`/`RDATE`/`EXDATE` in a window with **no new dependency**, but `RECURRENCE-ID` overrides, `THISANDFUTURE`, and `TZID` resolution are ours to implement.
 - [Radicale calendar semantics](issues/02-radicale-calendar-semantics.md): Extended MKCOL creates calendars like the address-book flow; `calendar-query` time-range is honoured server-side (incl. recurrence); component-set is not enforced; items are re-serialised (not byte-verbatim); **`THISANDFUTURE` is unsupported**.
+- [Event read strategy](issues/03-event-read-strategy.md): **live** CalDAV `calendar-query` per agenda render — no local mirror.
+- [Recurrence and timezone model](issues/04-recurrence-timezone-model.md): edit a single occurrence (`RECURRENCE-ID`) or the whole series; "this and future" is out. Keep `TZID` as authored and convert on display; new events default to the user's timezone.
+- [Calendar discovery and multiplicity](issues/05-calendar-discovery-multiplicity.md): **multiple calendars** with names/colours/visibility; discovery reuses ticket 25's wrapper; create a default via Extended MKCOL when none exist.
 
 ## Not yet specified
 

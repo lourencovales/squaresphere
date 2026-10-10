@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calendar agenda — prototype (ticket 06)</title>
+<style>
+  :root { color-scheme: light dark; --a:#3b82f6; --b:#10b981; --c:#f59e0b; }
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; padding: 1.5rem; max-width: 860px; }
+  h1 { font-size: 1.15rem; margin: 0 0 .25rem; }
+  p.note { color: #666; margin: 0 0 1rem; }
+  .legend { display: flex; gap: .9rem; flex-wrap: wrap; margin-bottom: 1rem; font-size: 13px; }
+  .legend label { display: flex; align-items: center; gap: .35rem; }
+  .dot { width: .7rem; height: .7rem; border-radius: 50%; display: inline-block; }
+  .dot.a { background: var(--a); } .dot.b { background: var(--b); } .dot.c { background: var(--c); }
+  h2.day { font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; color: #666;
+           border-bottom: 1px solid #8883; padding-bottom: .2rem; margin: 1.2rem 0 .4rem; }
+  ul.events { list-style: none; margin: 0; padding: 0; }
+  li.ev { display: flex; gap: .6rem; align-items: baseline; padding: .35rem .2rem; border-radius: 6px; }
+  li.ev:hover { background: #8881; }
+  li.ev .time { flex: 0 0 7.5rem; color: #555; font-variant-numeric: tabular-nums; }
+  li.ev .title { flex: 1; }
+  li.ev .where { color: #666; font-size: 13px; }
+  li.ev.recur::after { content: "↻"; color: #888; }
+  .toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: .5rem; }
+  .toolbar button { padding: .4rem .8rem; border-radius: 6px; border: 1px solid #8888; cursor: pointer; }
+  .toolbar .new { background: var(--a); color: #fff; border-color: var(--a); }
+  fieldset { border: 1px solid #8884; border-radius: 8px; margin: 0 0 .9rem; padding: .8rem; }
+  legend { padding: 0 .4rem; font-weight: 600; }
+  .row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-bottom: .5rem; }
+  select, input[type=text], input[type=datetime-local], textarea { padding: .3rem; }
+  .actions { display: flex; gap: .5rem; }
+  .actions button { padding: .45rem .9rem; border-radius: 6px; border: 1px solid #8888; cursor: pointer; }
+  .primary { background: var(--a); color: #fff; border-color: var(--a); }
+  .scope { background: #f59e0b22; border: 1px solid #f59e0b66; border-radius: 8px; padding: .6rem .8rem; margin-bottom: .9rem; }
+</style>
+</head>
+<body>
+<h1>Calendar — agenda view (prototype, ticket 06)</h1>
+<p class="note">Throwaway static mock, no backend. Agenda-only per v0.3; month/week/day are out. React to the layout and the recurrence-scope prompt.</p>
+
+<div class="legend">
+  <label><input type="checkbox" checked> <span class="dot a"></span> Personal</label>
+  <label><input type="checkbox" checked> <span class="dot b"></span> Work</label>
+  <label><input type="checkbox" checked> <span class="dot c"></span> Birthdays</label>
+</div>
+
+<div class="toolbar">
+  <strong>Next 30 days</strong>
+  <button class="new" onclick="document.getElementById('form').hidden=false">+ New event</button>
+</div>
+
+<h2 class="day">Today, Fri 10 Oct</h2>
+<ul class="events">
+  <li class="ev"><span class="time">09:30–10:00</span><span class="dot b"></span><span class="title">Standup</span><span class="where">Meet</span></li>
+  <li class="ev recur"><span class="time">19:00</span><span class="dot c"></span><span class="title">Ana's birthday</span></li>
+</ul>
+
+<h2 class="day">Mon 13 Oct</h2>
+<ul class="events">
+  <li class="ev"><span class="time">14:00–15:00</span><span class="dot a"></span><span class="title">Dentist</span><span class="where">Clinic</span></li>
+</ul>
+
+<h2 class="day">Wed 15 Oct</h2>
+<ul class="events">
+  <li class="ev recur"><span class="time">09:30–10:00</span><span class="dot b"></span><span class="title">Standup</span><span class="where">Meet</span></li>
+</ul>
+
+<hr style="margin:2rem 0; border:none; border-top:1px dashed #8886">
+<p class="note">Empty state when the window has nothing: “No events in the next 30 days.” with the New event button.</p>
+
+<div id="form" hidden>
+  <h2 class="day">Event</h2>
+  <div class="scope">
+    <strong>Recurring event.</strong> Apply this change to
+    <select><option>this occurrence only</option><option>the whole series</option></select>
+    <span style="color:#666">(“this and future” is out — Radicale has no THISANDFUTURE)</span>
+  </div>
+  <fieldset>
+    <legend>Details</legend>
+    <div class="row"><label>Title <input type="text" value="Standup" size="30"></label>
+      <label>Calendar <select><option>Work</option><option>Personal</option><option>Birthdays</option></select></label></div>
+    <div class="row"><label><input type="checkbox"> All day</label>
+      <label>From <input type="datetime-local" value="2026-10-13T09:30"></label>
+      <label>To <input type="datetime-local" value="2026-10-13T10:00"></label></div>
+    <div class="row"><label>Repeats <select><option>does not repeat</option><option>daily</option><option selected>weekly on Mon</option><option>monthly</option><option>yearly</option></select></label>
+      <label>Timezone <select><option>Europe/Lisbon</option><option>UTC</option></select></label></div>
+    <div class="row"><label>Location <input type="text" value="Meet" size="24"></label></div>
+    <div class="row"><label>Notes<br><textarea rows="3" cols="60"></textarea></label></div>
+  </fieldset>
+  <div class="actions">
+    <button class="primary">Save</button><button>Delete</button><button onclick="document.getElementById('form').hidden=true">Cancel</button>
+  </div>
+</div>
+</body>
+</html>

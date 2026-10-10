@@ -2,7 +2,7 @@
 
 **Type:** grilling
 **Blocked by:** 01
-**Status:** open
+**Status:** resolved
 
 ## Question
 
@@ -13,3 +13,9 @@ Define how recurring, timezone-bearing events are modelled and edited.
 - How occurrence expansion interacts with the agenda window (ticket 03) and DST boundaries.
 
 Decide and record. Feeds tickets 08 and 10.
+
+## Answer (2026-10-10)
+
+**Recurrence edits:** single occurrence (write a `RECURRENCE-ID` override) or the whole series (rewrite the master); the UI asks which. **"This and future" is out** — Radicale has no `THISANDFUTURE` (ticket 02).
+
+**Timezones:** keep each event's `TZID`/`VTIMEZONE` as authored; resolve IANA names via `time/tzdata` and convert to the viewer's timezone for display; a new event defaults to the user's settings timezone (browser-detected fallback). Expansion uses `go-ical` + `rrule-go` between the window bounds (ticket 01).
