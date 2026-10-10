@@ -1,0 +1,60 @@
+# Hermetic fake tier
+
+`go test ./...` runs this package with no external services: it starts an
+in-process IMAP server and an in-process SMTP submission server, both on
+loopback TLS, and drives the webmail's real client code paths against them. It
+is the CI replacement for the parts of `tests/integration` that hosted CI cannot
+run — the `linux-amd64` runner is Host mode with no Docker, so `services:` is
+unavailable and `tests/integration` skips when `dev.env` is absent.
+
+This package is deliberately separate from `tests/integration`: it never reads
+`/home/claude/webmail-dev/dev.env`, so it always runs, even on a machine with no
+dev stack.
+
+## Harness
+
+| File | What it is |
+| --- | --- |
+| `fakeimap_test.go` | `startFakeIMAP`: a `go-imap/v2` `imapserver` + `imapmemserver` over implicit TLS, advertising `IMAP4rev1`, `UIDPLUS` and `IDLE`, with the standard mailboxes seeded. |
+| `fakesmtp_test.go` | `startFakeSMTP`: a ~60-line `emersion/go-smtp` in-memory backend with STARTTLS and AUTH (PLAIN, LOGIN), recording every accepted transaction. |
+| `fakeenv_test.go` | Per-test self-signed TLS, and the in-memory `EnvelopeWriter` / `IndexStore` / `EnvelopeDeleter` seams that stand in for the Postgres repositories. |
+
+Tests dial `internal/imap` with `fake.config()`, exactly as they would a real
+server, so the wrapper, pool, registry, watcher, syncer, deleter, searcher,
+drafts/Sent append and part download all execute their production paths. The
+SMTP test points `internal/smtp` at `startFakeSMTP` and inspects the recorded
+envelope and DATA.
+
+## Covered here (runs in CI)
+
+| Flow | Fake-tier test |
+| --- | --- |
+| auth round-trip, rejected password | `TestAuthLoginLogout`, `TestAuthWrongPasswordIsErrAuth` |
+| pool reuse, concurrent cap, registry reuse | `TestPoolReusesConnection`, `TestPoolCapsConcurrentConnections`, `TestRegistryReusesPoolAcrossAcquires` |
+| IDLE delivery through the update bus | `TestIdleWatcherPublishesNewMail` |
+| cold initial sync (multi-page, newest-first) | `TestInitialSyncPaginates` |
+| deletes via UID EXPUNGE (UIDPLUS) | `TestDeleteExpungesAndDropsCacheRow` |
+| search by subject / from / flag / body | `TestSearchMessages` |
+| drafts replace+delete, Sent append | `TestReplaceDraftReplacesAndDeletes`, `TestReplaceDraftAppendsOne`, `TestAppendSent` |
+| open + attachment/inline part download | `TestOpenAndDownloadParts` |
+| HTML sanitization through the fetch path | `TestSanitizeProbesThroughFetch` |
+| SMTP submission over STARTTLS + AUTH | `TestSendSubmissionRoundTrip`, `TestSendWrongPasswordIsErrAuth` |
+
+## Not covered here — stays in the real-stack pre-release suite
+
+The fake cannot serve these, so `tests/integration` (against the provided mail
+server) remains the gate for them:
+
+- **CONDSTORE `CHANGEDSINCE`** — `imapmemserver` does not implement CONDSTORE, so
+  the incremental-sync patch ladder (`BranchValid` / `BranchPatch`) cannot be
+  faked; a reopen against the fake always rebuilds. Covered by
+  `tests/integration/incsync_test.go` and `sync_modseq_test.go`.
+- **QUOTA** — absent from `imapserver` entirely. Covered by
+  `tests/integration/quota_test.go`.
+- **true `LIST (SPECIAL-USE)` discovery** — `imapmemserver` discards
+  `CreateOptions.SpecialUse`, so the fake has no tagged mailboxes and the client
+  falls back to name heuristics. The fake deliberately omits the SPECIAL-USE
+  capability; real attribute discovery is covered by
+  `tests/integration/folders_test.go`.
+- **HTTP + Postgres end-to-end** — login/session, compose and the server's
+  Postgres-backed flows are not in this tier; they stay in the real-stack suite.
