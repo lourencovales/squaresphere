@@ -61,7 +61,7 @@
 <label>Reply-To <input name="reply_to" type="email" value="{{.ReplyTo}}" placeholder="optional"></label>
 </p>
 <button type="submit">Save identity</button>
-<button type="submit" formaction="/settings/identities/delete" hx-post="/settings/identities/delete">Delete</button>
+<button type="submit" formaction="/settings/identities/delete" hx-post="/settings/identities/delete" hx-target="closest .settings" hx-swap="outerHTML">Delete</button>
 </form>
 {{end}}
 <form class="identity-form identity-new" method="post" action="/settings/identities" hx-post="/settings/identities" hx-target="closest .settings" hx-swap="outerHTML">

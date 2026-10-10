@@ -215,11 +215,13 @@ func (c *client) mergeWrite(contact Contact, uid, fallbackPath string, object *g
 	return written
 }
 
-// addressBook resolves the resource path of the user's address book, caching it
-// for the Factory's lifetime. Discovery can find no book, or the server may not
+// addressBook resolves the resource path of the user's address book, caching a
+// successful discovery. Discovery can find no book, or the server may not
 // expose principal discovery at all, so the configured endpoint is used as a
 // fallback — a deployment that points carddav.url directly at a collection
-// still works.
+// still works. A failed discovery is not cached: the failure may be transient,
+// and caching the fallback would pin the address book to the wrong path for the
+// cache's lifetime instead of retrying discovery on the next request.
 func (c *client) addressBook(ctx context.Context) (string, error) {
 	if c.initErr != nil {
 		return "", c.initErr
@@ -231,8 +233,10 @@ func (c *client) addressBook(ctx context.Context) (string, error) {
 	if err != nil {
 		// The endpoint path is the fallback: a deployment that points
 		// carddav.url straight at a collection, or a server without principal
-		// discovery, is queried directly.
-		book = endpointPath(c.factory.endpoint)
+		// discovery, is queried directly. The path is returned but not cached,
+		// so the next request retries discovery rather than reusing the
+		// fallback for the process lifetime.
+		return endpointPath(c.factory.endpoint), nil
 	}
 	c.factory.cache.storePath(c.username, book)
 	return book, nil

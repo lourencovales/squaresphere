@@ -24,6 +24,9 @@ type fakeBackend struct {
 	// principalErr, when set, makes user-principal discovery fail so the
 	// endpoint-path fallback is exercised.
 	principalErr error
+	// queryPaths records the address book path of every REPORT so a test can
+	// prove which book a List resolved.
+	queryPaths []string
 }
 
 func newFakeBackend() *fakeBackend {
@@ -31,10 +34,20 @@ func newFakeBackend() *fakeBackend {
 }
 
 func (b *fakeBackend) CurrentUserPrincipal(context.Context) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.principalErr != nil {
 		return "", b.principalErr
 	}
 	return "/test/", nil
+}
+
+// setPrincipalErr arms or clears the discovery failure. Guarded because a
+// request in flight may be reading it.
+func (b *fakeBackend) setPrincipalErr(err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.principalErr = err
 }
 
 func (*fakeBackend) AddressBookHomeSetPath(context.Context) (string, error) {
@@ -81,11 +94,23 @@ func (b *fakeBackend) ListAddressObjects(ctx context.Context, path string, req *
 func (b *fakeBackend) QueryAddressObjects(_ context.Context, path string, _ *gocarddav.AddressBookQuery) ([]gocarddav.AddressObject, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.queryPaths = append(b.queryPaths, path)
 	var out []gocarddav.AddressObject
 	for objectPath, card := range b.objects {
 		out = append(out, gocarddav.AddressObject{Path: objectPath, ETag: etag(card), Card: card})
 	}
 	return out, nil
+}
+
+// lastQueryPath returns the address book path of the most recent REPORT, or ""
+// when no query has run.
+func (b *fakeBackend) lastQueryPath() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.queryPaths) == 0 {
+		return ""
+	}
+	return b.queryPaths[len(b.queryPaths)-1]
 }
 
 func (b *fakeBackend) PutAddressObject(_ context.Context, path string, card vcard.Card, _ *gocarddav.PutAddressObjectOptions) (*gocarddav.AddressObject, error) {
@@ -328,7 +353,7 @@ func TestUpdateWithoutUIDPreservesTheStoredUID(t *testing.T) {
 
 func TestListFallsBackToEndpointWhenDiscoveryFails(t *testing.T) {
 	backend := newFakeBackend()
-	backend.principalErr = errors.New("no principal discovery")
+	backend.setPrincipalErr(errors.New("no principal discovery"))
 	card := vcard.Card{}
 	card.SetValue(vcard.FieldVersion, "4.0")
 	card.SetValue(vcard.FieldUID, "uid-1")
@@ -344,6 +369,43 @@ func TestListFallsBackToEndpointWhenDiscoveryFails(t *testing.T) {
 	}
 	if len(contacts) != 1 {
 		t.Fatalf("List returned %d contacts, want 1", len(contacts))
+	}
+}
+
+// TestListRetriesDiscoveryAfterTransientFailure proves a discovery failure does
+// not pin the fallback path in the cache: the fallback is served for that call
+// but left uncached, so once discovery recovers the next List resolves and
+// queries the real address book rather than the endpoint fallback.
+func TestListRetriesDiscoveryAfterTransientFailure(t *testing.T) {
+	backend := newFakeBackend()
+	backend.setPrincipalErr(errors.New("temporary discovery failure"))
+	card := vcard.Card{}
+	card.SetValue(vcard.FieldVersion, "4.0")
+	card.SetValue(vcard.FieldUID, "uid-1")
+	card.SetValue(vcard.FieldFormattedName, "Alice")
+	backend.seed(t, "/test/contacts/book/uid-1.vcf", card)
+
+	fs := startFakeServer(t, backend)
+	factory := NewFactory(fs.URL)
+	store := factory.ForUser("alice", "s3cret")
+
+	if _, err := store.List(t.Context()); err != nil {
+		t.Fatalf("List with discovery down: %v", err)
+	}
+	if _, ok := factory.cache.path("alice"); ok {
+		t.Fatal("a failed discovery cached the fallback path")
+	}
+
+	// Discovery recovers. The read cache is dropped so the next List resolves
+	// the address book again; a cached fallback would query the endpoint path
+	// rather than the discovered book.
+	backend.setPrincipalErr(nil)
+	factory.cache.invalidate("alice")
+	if _, err := store.List(t.Context()); err != nil {
+		t.Fatalf("List after recovery: %v", err)
+	}
+	if got := backend.lastQueryPath(); got != "/test/contacts/book" {
+		t.Errorf("List after recovery queried %q, want the discovered book /test/contacts/book", got)
 	}
 }
 
