@@ -1,0 +1,207 @@
+package calendar
+
+import (
+	"fmt"
+	"sort"
+	"time"
+
+	rrule "github.com/teambition/rrule-go"
+)
+
+// Expand returns every occurrence of events that overlaps the window
+// [from, to), with display times converted to the viewer's location. Events are
+// grouped by UID: one master (zero RecurrenceID) plus any RECURRENCE-ID
+// overrides. The window is applied against absolute instants, so it is
+// unaffected by the authored timezone.
+//
+// Expand does not mutate events; a caller renders, and edits, from the returned
+// Occurrence values and the original Event.
+func Expand(events []Event, from, to time.Time, viewer *time.Location) ([]Occurrence, error) {
+	if !from.Before(to) {
+		return nil, fmt.Errorf("calendar: window start %s is not before end %s", from, to)
+	}
+	groups, order := groupByUID(events)
+
+	var occs []Occurrence
+	for _, uid := range order {
+		master, overrides := splitMasterOverrides(groups[uid])
+		if master == nil {
+			// Overrides without a master: treat each as a standalone
+			// instance so a dangling override is still visible.
+			for _, ov := range overrides {
+				if occ, ok := occurrenceFor(ov, ov.Start, ov.End, viewer, false, from, to); ok {
+					occs = append(occs, occ)
+				}
+			}
+			continue
+		}
+		groupOccs, err := expandGroup(uid, *master, overrides, from, to, viewer)
+		if err != nil {
+			return nil, err
+		}
+		occs = append(occs, groupOccs...)
+	}
+
+	sort.SliceStable(occs, func(i, j int) bool {
+		if !occs[i].Start.Equal(occs[j].Start) {
+			return occs[i].Start.Before(occs[j].Start)
+		}
+		return occs[i].UID < occs[j].UID
+	})
+	return occs, nil
+}
+
+func groupByUID(events []Event) (map[string][]Event, []string) {
+	groups := make(map[string][]Event, len(events))
+	var order []string
+	for _, e := range events {
+		if _, ok := groups[e.UID]; !ok {
+			order = append(order, e.UID)
+		}
+		groups[e.UID] = append(groups[e.UID], e)
+	}
+	return groups, order
+}
+
+// splitMasterOverrides partitions a UID's events into the single master and its
+// RECURRENCE-ID overrides.
+func splitMasterOverrides(events []Event) (*Event, []Event) {
+	var master *Event
+	var overrides []Event
+	for i := range events {
+		if events[i].RecurrenceID.IsZero() && master == nil {
+			master = &events[i]
+			continue
+		}
+		overrides = append(overrides, events[i])
+	}
+	return master, overrides
+}
+
+func expandGroup(uid string, master Event, overrides []Event, from, to time.Time, viewer *time.Location) ([]Occurrence, error) {
+	recurring := master.RRule != "" || len(master.RDates) > 0
+	byRecurrenceID := make(map[int64]Event, len(overrides))
+	for _, ov := range overrides {
+		byRecurrenceID[ov.RecurrenceID.Unix()] = ov
+	}
+
+	// Instance starts of the master over the window (widened by the master's
+	// duration so an occurrence that started before the window is still seen).
+	var starts []time.Time
+	duration := master.End.Sub(master.Start)
+	if !recurring {
+		starts = append(starts, master.Start)
+	} else {
+		set, err := master.recurrenceSet()
+		if err != nil {
+			return nil, fmt.Errorf("calendar: event %q: %w", uid, err)
+		}
+		starts = set.Between(from.Add(-duration), to, true)
+	}
+
+	consumed := make(map[int64]bool, len(overrides))
+	var occs []Occurrence
+	for _, start := range starts {
+		key := start.Unix()
+		if ov, ok := byRecurrenceID[key]; ok {
+			consumed[key] = true
+			if occ, ok := occurrenceFor(ov, ov.Start, ov.End, viewer, true, from, to); ok {
+				occs = append(occs, occ)
+			}
+			continue
+		}
+		occ, ok := occurrenceFor(master, start, start.Add(duration), viewer, recurring, from, to)
+		if !ok {
+			continue
+		}
+		occs = append(occs, occ)
+	}
+
+	// Overrides whose master instance fell outside the generated window (for
+	// example an occurrence moved from later in the series) still belong in the
+	// window if they now fall inside it.
+	for _, ov := range overrides {
+		if consumed[ov.RecurrenceID.Unix()] {
+			continue
+		}
+		if occ, ok := occurrenceFor(ov, ov.Start, ov.End, viewer, true, from, to); ok {
+			occs = append(occs, occ)
+		}
+	}
+
+	return occs, nil
+}
+
+// occurrenceFor builds the display occurrence for (event, start, end). A
+// cancelled instance produces no occurrence. The window check is an overlap
+// test, so an event that begins before the window but ends inside it is kept.
+func occurrenceFor(e Event, start, end time.Time, viewer *time.Location, recurring bool, from, to time.Time) (Occurrence, bool) {
+	if e.Cancelled {
+		return Occurrence{}, false
+	}
+	if !overlaps(start, end, from, to) {
+		return Occurrence{}, false
+	}
+	displayStart, displayEnd := start, end
+	if !e.AllDay {
+		displayStart = ViewerTime(start, viewer)
+		displayEnd = ViewerTime(end, viewer)
+	}
+	recurrenceID := e.RecurrenceID
+	if recurrenceID.IsZero() && recurring {
+		recurrenceID = start
+	}
+	return Occurrence{
+		UID:          e.UID,
+		Summary:      e.Summary,
+		Description:  e.Description,
+		Location:     e.Location,
+		Calendar:     e.Calendar,
+		AllDay:       e.AllDay,
+		TZID:         e.TZID,
+		Start:        displayStart,
+		End:          displayEnd,
+		RecurrenceID: recurrenceID,
+	}, true
+}
+
+// overlaps reports whether [start, end) intersects [from, to). A zero-length
+// event is treated as a point in time.
+func overlaps(start, end, from, to time.Time) bool {
+	if !end.After(start) {
+		return !start.Before(from) && start.Before(to)
+	}
+	return start.Before(to) && end.After(from)
+}
+
+// recurrenceSet builds the rrule.Set for a master event: its RRULE (if any),
+// DTSTART, RDATEs and EXDATEs. The rule's UNTIL is parsed in DTSTART's location
+// so a local-time UNTIL (no trailing Z) lands on the intended wall clock.
+func (e Event) recurrenceSet() (*rrule.Set, error) {
+	loc := e.Start.Location()
+	var set rrule.Set
+	set.DTStart(e.Start)
+	if e.RRule != "" {
+		opt, err := rrule.StrToROptionInLocation(e.RRule, loc)
+		if err != nil {
+			return nil, fmt.Errorf("parse RRULE %q: %w", e.RRule, err)
+		}
+		opt.Dtstart = e.Start
+		rule, err := rrule.NewRRule(*opt)
+		if err != nil {
+			return nil, fmt.Errorf("build RRULE %q: %w", e.RRule, err)
+		}
+		set.RRule(rule)
+	} else {
+		// DTSTART is always the first instance of the set, even when the
+		// series is defined only by RDATEs.
+		set.RDate(e.Start)
+	}
+	for _, t := range e.RDates {
+		set.RDate(t)
+	}
+	for _, t := range e.ExDates {
+		set.ExDate(t)
+	}
+	return &set, nil
+}
