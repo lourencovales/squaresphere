@@ -1,0 +1,96 @@
+{{define "calendar"}}
+<section class="calendar" id="calendar" aria-labelledby="calendar-title">
+<h1 id="calendar-title">Calendar</h1>
+{{if .Error}}<p class="calendar-error" role="alert">{{.Error}}</p>{{end}}
+{{if .Warning}}<p class="calendar-warning" role="status">{{.Warning}}</p>{{end}}
+{{if .Notice}}<p class="calendar-notice" role="status">{{.Notice}}</p>{{end}}
+{{if .Calendars}}
+<div class="calendar-legend" aria-label="Calendars">
+{{range .Calendars}}
+<form class="calendar-legend-item" method="post" action="/calendar/visibility"
+      hx-post="/calendar/visibility" hx-target="#calendar" hx-swap="outerHTML" hx-trigger="change">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<input type="hidden" name="calendar_path" value="{{.Path}}">
+<input type="hidden" name="color" value="{{.Color}}">
+<label><input type="checkbox" name="visible" value="1" {{if .Visible}}checked{{end}}>
+<span class="dot" style="--dot: {{.Color}}"></span> {{.Name}}</label>
+</form>
+{{end}}
+</div>
+{{end}}
+{{if .Unavailable}}
+<p class="calendar-unavailable">The calendar is unavailable.</p>
+{{else}}
+<div class="calendar-toolbar">
+<strong>{{.WindowLabel}}</strong>
+<button type="button" class="new" hx-get="/calendar/new" hx-target="#calendar" hx-swap="outerHTML">+ New event</button>
+</div>
+{{if .FormOpen}}{{template "calendar-form" .}}{{end}}
+{{if .Days}}
+{{range .Days}}
+<h2 class="calendar-day">{{.Label}}</h2>
+<ul class="calendar-events">
+{{range .Events}}
+<li class="calendar-event{{if .Recurring}} recur{{end}}">
+<span class="time">{{.TimeLabel}}</span>
+<span class="dot" style="--dot: {{.Color}}"></span>
+<a class="title" href="{{.EditURL}}" hx-get="{{.EditURL}}" hx-target="#calendar" hx-swap="outerHTML">{{.Title}}</a>
+{{if .Location}}<span class="where">{{.Location}}</span>{{end}}
+{{if .Recurring}}<span class="recur-marker" title="Repeats">&#8635;</span>{{end}}
+</li>
+{{end}}
+</ul>
+{{end}}
+{{else}}<p class="calendar-empty">No events in the next 30 days.</p>
+{{end}}
+{{end}}
+</section>
+{{end}}
+
+{{define "calendar-form"}}
+<form class="calendar-form" method="post" action="/calendar/save"
+      hx-post="/calendar/save" hx-target="#calendar" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="path" value="{{.Form.Path}}">
+<input type="hidden" name="uid" value="{{.Form.UID}}">
+<fieldset>
+<legend>Event</legend>
+<p class="calendar-field">
+<label for="event-title">Title</label>
+<input id="event-title" type="text" name="title" value="{{.Form.Title}}" size="30">
+</p>
+<p class="calendar-field">
+<label for="event-calendar">Calendar</label>
+<select id="event-calendar" name="calendar">
+{{range .Calendars}}<option value="{{.Path}}" {{if eq .Path $.Form.Calendar}}selected{{end}}>{{.Name}}</option>{{end}}
+</select>
+</p>
+<p class="calendar-field">
+<label><input type="checkbox" name="all_day" value="1" {{if .Form.AllDay}}checked{{end}}> All day</label>
+<label>From <input type="datetime-local" name="from" value="{{.Form.From}}"></label>
+<label>To <input type="datetime-local" name="to" value="{{.Form.To}}"></label>
+</p>
+<p class="calendar-field">
+<label>Repeats
+<select name="repeats">
+{{range .Repeats}}<option value="{{.Value}}" {{if eq .Value $.Form.Repeats}}selected{{end}}>{{.Label}}</option>{{end}}
+</select>
+</label>
+<label>Timezone <input list="calendar-timezones" name="timezone" value="{{.Form.Timezone}}"></label>
+<datalist id="calendar-timezones">{{range .Timezones}}<option value="{{.}}"></option>{{end}}</datalist>
+</p>
+<p class="calendar-field">
+<label>Location <input type="text" name="location" value="{{.Form.Location}}" size="24"></label>
+</p>
+<p class="calendar-field">
+<label>Notes <textarea name="notes" rows="3" cols="60">{{.Form.Notes}}</textarea></label>
+</p>
+</fieldset>
+<div class="actions">
+<button type="submit" class="primary">{{if .Form.Path}}Save changes{{else}}Create event{{end}}</button>
+{{if .Form.Path}}<button type="submit" class="danger" formaction="/calendar/delete"
+        hx-post="/calendar/delete" hx-target="#calendar" hx-swap="outerHTML">Delete</button>{{end}}
+<button type="button" hx-get="/calendar" hx-target="#calendar" hx-swap="outerHTML">Cancel</button>
+</div>
+</form>
+{{end}}

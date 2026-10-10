@@ -21,6 +21,7 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/addressbook"
 	"git.assilvestrar.club/lourenco/webmail/internal/auth"
 	"git.assilvestrar.club/lourenco/webmail/internal/cache"
+	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
 	"git.assilvestrar.club/lourenco/webmail/internal/config"
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 	"git.assilvestrar.club/lourenco/webmail/internal/managesieve"
@@ -193,6 +194,14 @@ func main() {
 		// with the session's mail password, never a second credential.
 		server.WithContacts(addressbook.NewFactory(cfg.CardDAV.URL).
 			WithAddressBookName(cfg.CardDAV.AddressBookName)),
+		// The agenda and event CRUD's CalDAV calendar (ticket 09). CalDAV is
+		// the source of truth; requests authenticate with the session's mail
+		// password, never a second credential.
+		server.WithCalendar(calendar.NewFactory(cfg.CalDAV.URL).
+			WithCalendarName(cfg.CalDAV.CalendarName)),
+		// Per-user calendar visibility and colour (ticket 09), persisted in
+		// the same Postgres store as the other preferences.
+		server.WithCalendarPrefs(st),
 		// Per-user send-as identities (tickets 17, 18): the store the settings
 		// page edits and compose/reply select a From from. SMTP still
 		// authenticates with the session password.

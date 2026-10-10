@@ -49,6 +49,66 @@ FROM user_settings WHERE user_id = $1`
 	return st, nil
 }
 
+// CalendarPref is one calendar's per-user display preference: the colour the
+// agenda draws it in and whether its events show at all. CalendarPath is the
+// CalDAV collection path, a calendar's stable identity.
+type CalendarPref struct {
+	CalendarPath string
+	Color        string
+	Visible      bool
+}
+
+// GetCalendarPrefs returns userID's calendar display preferences. A user with
+// no rows gets an empty slice (every calendar visible, palette colour).
+func (s *Store) GetCalendarPrefs(ctx context.Context, userID int64) ([]CalendarPref, error) {
+	const query = `
+SELECT calendar_path, color, visible
+FROM calendar_prefs WHERE user_id = $1 ORDER BY calendar_path`
+	rows, err := s.pool.Query(ctx, query, userID)
+	if err != nil {
+		return nil, fmt.Errorf("get calendar prefs %d: %w", userID, err)
+	}
+	defer rows.Close()
+	var prefs []CalendarPref
+	for rows.Next() {
+		var p CalendarPref
+		if err := rows.Scan(&p.CalendarPath, &p.Color, &p.Visible); err != nil {
+			return nil, fmt.Errorf("get calendar prefs %d: %w", userID, err)
+		}
+		prefs = append(prefs, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("get calendar prefs %d: %w", userID, err)
+	}
+	return prefs, nil
+}
+
+// SaveCalendarPrefs replaces every preference row for userID with prefs, so a
+// calendar removed from the list leaves no row behind. An empty slice clears
+// the user's preferences.
+func (s *Store) SaveCalendarPrefs(ctx context.Context, userID int64, prefs []CalendarPref) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("save calendar prefs %d: %w", userID, err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // rollback after commit is a no-op
+	if _, err := tx.Exec(ctx, `DELETE FROM calendar_prefs WHERE user_id = $1`, userID); err != nil {
+		return fmt.Errorf("save calendar prefs %d: %w", userID, err)
+	}
+	const insert = `
+INSERT INTO calendar_prefs (user_id, calendar_path, color, visible, updated_at)
+VALUES ($1, $2, $3, $4, now())`
+	for _, p := range prefs {
+		if _, err := tx.Exec(ctx, insert, userID, p.CalendarPath, p.Color, p.Visible); err != nil {
+			return fmt.Errorf("save calendar prefs %d: %w", userID, err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("save calendar prefs %d: %w", userID, err)
+	}
+	return nil
+}
+
 // SaveUserSettings upserts st. The primary key is the user id, so a second save
 // replaces the row instead of accumulating history.
 func (s *Store) SaveUserSettings(ctx context.Context, st UserSettings) error {
