@@ -20,7 +20,8 @@ v0.3 adds a **calendar**: an **agenda/upcoming** view of events, full **create/e
 
 ## Decisions so far
 
-<!-- empty: charted, nothing resolved yet -->
+- [go-webdav caldav + go-ical API](issues/01-gowebdav-caldav-ical-research.md): `caldav.Client` gives the six methods + `RemoveAll`/`Copy`/`Move`; `go-ical` + transitive `rrule-go` v1.8.2 expand `RRULE`/`RDATE`/`EXDATE` in a window with **no new dependency**, but `RECURRENCE-ID` overrides, `THISANDFUTURE`, and `TZID` resolution are ours to implement.
+- [Radicale calendar semantics](issues/02-radicale-calendar-semantics.md): Extended MKCOL creates calendars like the address-book flow; `calendar-query` time-range is honoured server-side (incl. recurrence); component-set is not enforced; items are re-serialised (not byte-verbatim); **`THISANDFUTURE` is unsupported**.
 
 ## Not yet specified
 
