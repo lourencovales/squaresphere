@@ -14,6 +14,7 @@ v0.2 closes the v0.1 debt ledger: cold sync becomes fast (batched Upsert + progr
 - **Reference CI:** hivedav at `git.assilvestrar.club/lourenco/hivedav` — `.gitea/workflows/ci.yaml` + `Makefile`. Mirror its `test → build → release-on-tag` shape, folding webmail's own gofmt/build/vet/race/integration steps in.
 - **Standing:** every implementation ticket gets an independent `reviewer` pass (different model, fresh context) before it counts done; findings are fixed by a `worker` pass and re-verified (see `AGENTS.md`).
 - **This map carries execution** (implementation tickets with `Status:` lines), like v0.1. A `Type: grilling` ticket resolves before the implementation ticket it feeds.
+- **Effort override (2026-10-10):** the wayfinder one-ticket-per-session default is lifted here. Design tickets are grilled in one batch; once decided, implementation is fanned out as isolated lanes — one writer per managed worktree, sequential merges, a fresh `reviewer` per lane.
 - **Secrets never enter the repo.** Dev credentials stay in `/home/claude/webmail-dev/dev.env` (chmod 600).
 - **Plan of record:** `docs/blueprint.json`, rendered to `docs/BLUEPRINT.md` by `scripts/render-blueprint.py`.
 - **Research output** lands in `docs/research/` (v0.1 convention). Hivedav-style throwaway `research/*` branches are not used: the repo has no remote until ticket 02.
@@ -25,7 +26,11 @@ v0.2 closes the v0.1 debt ledger: cold sync becomes fast (batched Upsert + progr
 - [CHANGELOG and tag-triggered release](issues/03-changelog-tag-release.md): version injection + `-version` flag, `CHANGELOG.md`, and a tag-only filter-free `.gitea/workflows/release.yaml`. Dry run passed end-to-end (release body matched; binary reported the tag) and caught that `GITEA_REF_NAME` does not exist.
 - [go-imap/v2 QRESYNC upstream status](issues/04-qresync-upstream-status.md): no upstream client QRESYNC; latest release is `beta.8` (the repo pin); ADR 0007 deferral stands, a fork implements it out-of-tree.
 - [Batched sync and progressive first paint (design)](issues/05-sync-batch-progressive-design.md): cold sync writes one transaction per fetched page (additive `UpsertBatch` seam); first paint is newest-page-first with a background fill on a request-independent context; the mailbox index gains a sync-state marker plus a per-user+mailbox single-flight coordinator; the gate becomes time-to-first-page p95 < 500ms with measured full-population throughput.
+- [Per-user+mailbox IDLE policy](issues/07-idle-per-mailbox-design.md): live watcher on INBOX + the currently selected folder, cap 2 per user; manager keyed per user+mailbox with LRU eviction.
+- [Session key rotation](issues/11-key-rotation-design.md): offline `webmail-rotate-key` re-encrypts all vault rows under a new key id, with a read-side keyring for retired keys; the vault stays (master-user/OAuth2 deferred).
 - [Address book protocol and client options](issues/14-addressbook-research.md): `emersion/go-webdav/carddav` is a maintained read+write Go CardDAV client; JMAP Contacts is RFC 9610 / JSContact RFC 9553+9982; recommendation is a local Postgres table for v0.2 with CardDAV as a later sync source.
+- [Address book design](issues/15-addressbook-design.md): **CardDAV is the source of truth** — `emersion/go-webdav/carddav` client against `dav.assilvestrar.club/radicale/` (Radicale), reusing the vault password; optional read cache for autocomplete; no local contacts store.
+- [Identities and aliases](issues/17-identities-design.md): per-user send-as identities (display name + From + optional Reply-To) in Postgres; SMTP uses the session credential; no second mailbox.
 - [ManageSieve client library and server support](issues/19-managesieve-research.md): `migadu/go-managesieve` (MIT, Go 1.25) is the best-maintained client/server; the reference server's 4190 listener + LMTP delivery are still unverified and gating.
 
 ## Not yet specified
@@ -36,6 +41,8 @@ v0.2 closes the v0.1 debt ledger: cold sync becomes fast (batched Upsert + progr
 - Whether progressive first paint redefines the cold-sync benchmark gate (ticket 05 settles it).
 
 ## Out of scope
+
+- **Dovecot master-user and OAuth2 credential models** — deferred to a later effort (operator decision 2026-10-10); the session password vault (ADR-0003) stays for v0.2.
 
 - **Plugin loader** (ADR 0004) — a platform effort; it returns as its own destination, not a debt line.
 - **Application-UI internationalisation** — primary user is a single English-speaking self-hoster.
