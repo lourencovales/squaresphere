@@ -66,10 +66,11 @@ two forms are equivalent:
 /usr/local/bin/webmail-migrate -dsn 'postgres://...'
 ```
 
-The schema created by `migrations/0001_init.sql` … `0004_message_render.sql`
-covers `users`, `sessions` (the encrypted password vault), `mailbox_index`, the
-`envelope_cache`, login rate-limit counters, per-user settings, and the
-persisted `message_render` cache. The server does **not** run migrations itself,
+The schema created by `migrations/0001_init.sql` … `0006_identities.sql`
+covers `users`, `sessions` (the encrypted password vault), `mailbox_index`
+(with the v0.2 `syncing` marker), the `envelope_cache`, login rate-limit
+counters, per-user settings, the persisted `message_render` cache, and the v0.2
+`identities` table. The server does **not** run migrations itself,
 so always run `webmail-migrate` before starting a new binary (the provided
 systemd unit does this in `ExecStartPre`).
 
@@ -104,13 +105,19 @@ Secrets (`session.encryption_key`, and the Postgres password inside
 | `imap.*` / `smtp.*` | Your Dovecot IMAP (993) and Postfix submission (587) endpoints. |
 | `postgres.dsn` | The DSN from step 2. |
 | `session.encryption_key` | Required; see above. |
-| `session.key_id` | A label recorded with each vault ciphertext (e.g. `prod-2026-01`); reserved so the key can be rotated later without a blind re-encrypt. |
+| `session.key_id` | A label recorded with each vault ciphertext (e.g. `prod-2026-01`). Rotation is now supported: see the keyring + `webmail-rotate-key` procedure in `docs/configuration.md`. |
 
 ### Full reference
 
 Every key below exists in `internal/config/config.go`; the environment override
 is `WEBMAIL_` + section + field in `SCREAMING_SNAKE_CASE`, applied after the
 file.
+
+v0.2 adds `[carddav]` (`url`, default `https://dav.assilvestrar.club/radicale/`,
+env `WEBMAIL_CARDDAV_URL`) and `[managesieve]` (`host`, `port` default 4190,
+`tls_mode`, mirroring `[imap]`), plus `[[session.retired_keys]]` (decrypt-only
+keys kept during a rotation). See `docs/configuration.md` for the full tables
+and the rotation procedure.
 
 `[server]`
 
