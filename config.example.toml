@@ -50,3 +50,8 @@ max_message_size = 26214400
 max_attachments = 50
 max_recipients = 100
 page_size = 50
+
+[carddav]
+# CardDAV address book endpoint. Contacts live on this server; the webmail
+# authenticates with each user's mail username/password (no second credential).
+url = "https://dav.assilvestrar.club/radicale/"

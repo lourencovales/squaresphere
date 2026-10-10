@@ -43,6 +43,10 @@ type composePage struct {
 	// draft build through hidden form fields.
 	InReplyTo  string
 	References string
+
+	// Suggestions populate the recipient fields' datalist so the browser
+	// autocompletes from the user's address book (ticket 16).
+	Suggestions []contactSuggestion
 }
 
 // MaxSizeLabel renders the message-size cap as whole megabytes for the form's
@@ -262,6 +266,11 @@ func (s *Server) readAttachments(r *http.Request) ([]compose.Attachment, error) 
 func (s *Server) renderCompose(w http.ResponseWriter, r *http.Request, name string, page composePage) {
 	if name == "compose-status" && !web.IsHTMX(r) {
 		name = "compose"
+	}
+	if name == "compose" && len(page.Suggestions) == 0 {
+		if user, ok := UserFromContext(r.Context()); ok {
+			page.Suggestions = s.contactSuggestions(r.Context(), user)
+		}
 	}
 	if err := s.render.Render(w, r, name, page); err != nil {
 		s.logger.ErrorContext(r.Context(), "render compose",

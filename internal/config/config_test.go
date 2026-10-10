@@ -81,6 +81,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Limits.MaxRecipients != 100 {
 		t.Errorf("limits.max_recipients = %d, want 100", cfg.Limits.MaxRecipients)
 	}
+	if cfg.CardDAV.URL != "https://dav.assilvestrar.club/radicale/" {
+		t.Errorf("carddav.url = %q, want the Radicale default", cfg.CardDAV.URL)
+	}
 }
 
 func TestLoadFileValues(t *testing.T) {
@@ -125,6 +128,9 @@ max_message_size = 10485760
 max_attachments = 10
 max_recipients = 25
 page_size = 25
+
+[carddav]
+url = "https://dav.example.test/radicale/"
 `)
 
 	cfg, err := config.Load(path)
@@ -153,6 +159,9 @@ page_size = 25
 	if cfg.Limits.MaxMessageSize != 10485760 || cfg.Limits.MaxAttachments != 10 || cfg.Limits.MaxRecipients != 25 || cfg.Limits.PageSize != 25 {
 		t.Errorf("limits = %+v", cfg.Limits)
 	}
+	if cfg.CardDAV.URL != "https://dav.example.test/radicale/" {
+		t.Errorf("carddav.url = %q, want file value", cfg.CardDAV.URL)
+	}
 }
 
 func TestLoadEnvOverridesFile(t *testing.T) {
@@ -164,6 +173,7 @@ func TestLoadEnvOverridesFile(t *testing.T) {
 	t.Setenv("WEBMAIL_SESSION_TTL", "90m")
 	t.Setenv("WEBMAIL_SESSION_ENCRYPTION_KEY", devKey)
 	t.Setenv("WEBMAIL_LIMITS_PAGE_SIZE", "100")
+	t.Setenv("WEBMAIL_CARDDAV_URL", "https://env-dav.test/radicale/")
 
 	path := writeConfig(t, `
 [server]
@@ -202,6 +212,9 @@ page_size = 25
 	}
 	if cfg.Limits.PageSize != 100 {
 		t.Errorf("limits.page_size = %d, want 100", cfg.Limits.PageSize)
+	}
+	if cfg.CardDAV.URL != "https://env-dav.test/radicale/" {
+		t.Errorf("carddav.url = %q, want env override", cfg.CardDAV.URL)
 	}
 }
 
@@ -294,6 +307,11 @@ func TestLoadInvalidConfig(t *testing.T) {
 			name:    "tls enabled without cert",
 			body:    "[server.tls]\nenabled = true\n",
 			wantSub: "cert_file",
+		},
+		{
+			name:    "bad carddav url",
+			body:    "[carddav]\nurl = \"://nope\"\n",
+			wantSub: "carddav.url",
 		},
 		{
 			name:    "min conns exceeds max",

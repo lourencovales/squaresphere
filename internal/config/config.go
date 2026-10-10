@@ -57,6 +57,7 @@ type Config struct {
 	Postgres Postgres `toml:"postgres"`
 	Session  Session  `toml:"session"`
 	Limits   Limits   `toml:"limits"`
+	CardDAV  CardDAV  `toml:"carddav"`
 }
 
 // Server configures the HTTP listener.
@@ -169,6 +170,13 @@ func (r RetiredKey) Key() ([]byte, error) {
 	return key, nil
 }
 
+// CardDAV configures the address book's CardDAV endpoint. The address book is
+// a CardDAV client, not a local store: contacts live on the server and the
+// session's mail credentials authenticate every request.
+type CardDAV struct {
+	URL string `toml:"url"`
+}
+
 // Limits bounds resource use per request.
 type Limits struct {
 	MaxMessageSize int64 `toml:"max_message_size"` // bytes
@@ -215,6 +223,9 @@ func Defaults() Config {
 			MaxAttachments: 50,
 			MaxRecipients:  100,
 			PageSize:       50,
+		},
+		CardDAV: CardDAV{
+			URL: "https://dav.assilvestrar.club/radicale/",
 		},
 	}
 }
@@ -443,6 +454,8 @@ func applyEnv(cfg *Config) error {
 	if err := envInt("WEBMAIL_LIMITS_PAGE_SIZE", &cfg.Limits.PageSize); err != nil {
 		return err
 	}
+
+	envString("WEBMAIL_CARDDAV_URL", &cfg.CardDAV.URL)
 	return nil
 }
 
@@ -567,6 +580,10 @@ func (c *Config) validate() error {
 	}
 	if c.Limits.PageSize < 1 {
 		errs = append(errs, fmt.Errorf("limits.page_size %d must be at least 1", c.Limits.PageSize))
+	}
+
+	if u, err := url.Parse(c.CardDAV.URL); err != nil || u.Scheme == "" || u.Host == "" {
+		errs = append(errs, fmt.Errorf("carddav.url %q must be an absolute URL like https://dav.example.com/radicale/", c.CardDAV.URL))
 	}
 
 	return errors.Join(errs...)

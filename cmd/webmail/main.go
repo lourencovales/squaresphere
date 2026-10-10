@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/webmail/internal/addressbook"
 	"git.assilvestrar.club/lourenco/webmail/internal/auth"
 	"git.assilvestrar.club/lourenco/webmail/internal/cache"
 	"git.assilvestrar.club/lourenco/webmail/internal/config"
@@ -176,6 +177,10 @@ func main() {
 		// Per-user UI preferences (ticket 37): the Postgres-backed store read
 		// and written by the /settings handlers.
 		server.WithSettings(st),
+		// The Compose autocomplete and contacts page's CardDAV address book
+		// (ticket 16). CardDAV is the source of truth; requests authenticate
+		// with the session's mail password, never a second credential.
+		server.WithContacts(addressbook.NewFactory(cfg.CardDAV.URL)),
 		// Persisted render cache (ticket 45): the second level behind the
 		// in-memory sanitize.RenderCache, so a restart does not re-sanitize.
 		server.WithRenderStore(cache.NewRenderRepository(st.Pool())),
