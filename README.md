@@ -68,12 +68,13 @@ feature works but with a documented limitation.
 | Plugin loading | No (compile-time seams + hook bus only) | Yes |
 | Application-UI internationalisation, spell check | No | Yes |
 
-Known limitations, including the accepted calendar limitations (series edits
+The accepted calendar limitations (series edits
 do not carry authored `EXDATE`/`RDATE`/`STATUS`, "this and future" is out,
-agenda-only, and no invites/sharing/alarms/offline) and the v0.2 deferred live
-QUOTA and ManageSieve verification, the CardDAV/nginx edge fix, and the multi-tab
-IDLE cap-2 behaviour, are recorded in
-[`docs/release-notes-v0.3.md`](docs/release-notes-v0.3.md).
+agenda-only, and no invites/sharing/alarms/offline) are recorded in
+[`docs/release-notes-v0.3.md`](docs/release-notes-v0.3.md); the v0.2 deferrals
+(live QUOTA and ManageSieve verification, the CardDAV/nginx edge fix, the
+multi-tab cap-2 IDLE behaviour) remain in
+[`docs/release-notes-v0.2.md`](docs/release-notes-v0.2.md).
 
 ## Library stack
 
