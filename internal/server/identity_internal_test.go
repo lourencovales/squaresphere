@@ -14,6 +14,8 @@ import (
 	"git.assilvestrar.club/lourenco/webmail"
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // fakeIdentityStore is the IdentityStore seam stand-in: it keeps an in-memory
@@ -327,6 +329,54 @@ func TestIdentitySettingsDelete(t *testing.T) {
 	}
 	if body := rec.Body.String(); strings.Contains(body, "alias@example.org") {
 		t.Errorf("deleted identity still rendered:\n%s", body)
+	}
+}
+
+// TestIdentitySettingsDeleteRejectsMissingID proves a delete whose identity_id
+// is absent or unparseable is rejected before the store is touched, rather than
+// deleting nothing and reporting success.
+func TestIdentitySettingsDeleteRejectsMissingID(t *testing.T) {
+	for _, id := range []string{"", "0", "garbled"} {
+		t.Run("id="+id, func(t *testing.T) {
+			ids := &fakeIdentityStore{nextID: 1, rows: []store.Identity{{ID: 1, UserID: 4, Address: "alias@example.org"}}}
+			s := identityTestServer(t, ids)
+
+			rec := identitySettingsPost(t, s, settingsUser(), "/settings/identities/delete", url.Values{
+				"csrf_token":  {"csrf-1"},
+				"identity_id": {id},
+			})
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			if len(ids.deletes) != 0 {
+				t.Errorf("DeleteIdentity calls = %+v, want none for a missing id", ids.deletes)
+			}
+			if body := rec.Body.String(); strings.Contains(body, "Identity saved.") {
+				t.Errorf("missing id reported success:\n%s", body)
+			}
+		})
+	}
+}
+
+// TestIdentitySettingsSaveReportsDuplicateAddress proves a Postgres unique
+// violation (SQLSTATE 23505) on save is reported as a duplicate identity, not a
+// generic failure.
+func TestIdentitySettingsSaveReportsDuplicateAddress(t *testing.T) {
+	ids := &fakeIdentityStore{saveErr: &pgconn.PgError{Code: "23505", Message: "duplicate key value"}}
+	s := identityTestServer(t, ids)
+
+	rec := identitySettingsPost(t, s, settingsUser(), "/settings/identities", identitySavedForm("0"))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "You already have an identity for that address.") {
+		t.Errorf("body missing the duplicate-address message:\n%s", body)
+	}
+	if strings.Contains(body, "Your identity could not be saved.") {
+		t.Errorf("duplicate address fell through to the generic error:\n%s", body)
 	}
 }
 

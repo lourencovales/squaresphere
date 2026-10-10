@@ -2,12 +2,15 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/mail"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
@@ -297,6 +300,10 @@ func (s *Server) handleIdentitySave(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		s.logger.ErrorContext(r.Context(), "save identity",
 			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
+		if isUniqueViolation(err) {
+			s.renderIdentityError(w, r, user, draft, "You already have an identity for that address.")
+			return
+		}
 		s.renderIdentityError(w, r, user, draft, "Your identity could not be saved. Please try again.")
 		return
 	}
@@ -317,7 +324,11 @@ func (s *Server) handleIdentityDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid CSRF token", http.StatusForbidden)
 		return
 	}
-	id, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("identity_id")), 10, 64)
+	id, err := strconv.ParseInt(strings.TrimSpace(r.FormValue("identity_id")), 10, 64)
+	if err != nil || id == 0 {
+		s.renderIdentityError(w, r, user, identitySubmission{}, "That identity could not be identified. Please reload the page and try again.")
+		return
+	}
 	if s.identities == nil {
 		s.renderIdentityError(w, r, user, identitySubmission{}, "Saving identities is unavailable.")
 		return
@@ -341,6 +352,14 @@ func (s *Server) renderIdentityError(w http.ResponseWriter, r *http.Request, use
 	applyIdentityDraft(&view, s.identityStoreRows(r.Context(), user), draft)
 	view.IdentityError = message
 	s.renderSettings(w, r, view, http.StatusOK)
+}
+
+// isUniqueViolation reports whether err is a Postgres unique-constraint
+// violation (SQLSTATE 23505), so a duplicate identity address can be reported
+// as such instead of a generic save failure.
+func isUniqueViolation(err error) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && pgErr.Code == "23505"
 }
 
 // parseIdentitySubmission validates one identity form post. The address is

@@ -1,0 +1,39 @@
+package integration
+
+import (
+	"os"
+	"testing"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/addressbook"
+	"git.assilvestrar.club/lourenco/webmail/internal/config"
+)
+
+// TestCardDAVListSmoke probes the real CardDAV deployment named by
+// WEBMAIL_CARDDAV_URL (or the config default when unset) with the test1
+// account. It is the only check that runs go-webdav against the actual Radicale
+// server rather than the in-process fake, so it surfaces an interop break the
+// unit tests cannot. A List error is reported as a failure with the suspected
+// cause spelled out: go-webdav v0.7 sends an empty <C:filter test="anyof"/>,
+// which an RFC-strict server may reject.
+//
+// It skips with the rest of the suite when dev.env is absent (loadDevEnv).
+func TestCardDAVListSmoke(t *testing.T) {
+	loadDevEnv(t)
+	endpoint := os.Getenv("WEBMAIL_CARDDAV_URL")
+	if endpoint == "" {
+		endpoint = config.Defaults().CardDAV.URL
+	}
+	user := requireEnv(t, "WEBMAIL_TEST1_USER")
+	pass := requireEnv(t, "WEBMAIL_TEST1_PASS")
+
+	store := addressbook.NewFactory(endpoint).ForUser(user, pass)
+	contacts, err := store.List(t.Context())
+	if err != nil {
+		t.Fatalf("CardDAV List against %s failed: %v\n"+
+			"If the server is RFC-strict about CardDAV REPORT filters, go-webdav v0.7's "+
+			"empty <C:filter test=\"anyof\"/> is rejected; the concrete workaround is to "+
+			"query with a prop-filter (e.g. on FN) or fall back to PROPFIND + GET per resource.",
+			endpoint, err)
+	}
+	t.Logf("CardDAV List against %s succeeded: %d contacts", endpoint, len(contacts))
+}

@@ -14,13 +14,13 @@ import (
 const defaultCacheTTL = 30 * time.Second
 
 // cache is the Factory's shared read cache plus the discovered address book
-// paths, both keyed by username.
+// paths, both keyed by username and both expiring after ttl.
 type cache struct {
 	ttl time.Duration
 
 	mu       sync.Mutex
 	contacts map[string]cacheEntry
-	paths    map[string]string
+	paths    map[string]pathEntry
 }
 
 // cacheEntry is one user's cached contact list and the instant it goes stale.
@@ -29,22 +29,34 @@ type cacheEntry struct {
 	expires  time.Time
 }
 
+// pathEntry is one user's discovered address book path and the instant it goes
+// stale.
+type pathEntry struct {
+	path    string
+	expires time.Time
+}
+
 // newCache returns an empty cache with the given TTL.
 func newCache(ttl time.Duration) *cache {
 	return &cache{
 		ttl:      ttl,
 		contacts: make(map[string]cacheEntry),
-		paths:    make(map[string]string),
+		paths:    make(map[string]pathEntry),
 	}
 }
 
 // contactsFor returns the cached list when fresh, as a copy, so a caller
-// cannot mutate the cache.
+// cannot mutate the cache. An expired entry is pruned so the map stays bounded
+// rather than accumulating one entry per user forever.
 func (c *cache) contactsFor(username string) ([]Contact, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	entry, ok := c.contacts[username]
-	if !ok || time.Now().After(entry.expires) {
+	if !ok {
+		return nil, false
+	}
+	if time.Now().After(entry.expires) {
+		delete(c.contacts, username)
 		return nil, false
 	}
 	return slices.Clone(entry.contacts), true
@@ -67,17 +79,26 @@ func (c *cache) invalidate(username string) {
 	delete(c.contacts, username)
 }
 
-// path returns the discovered address book path for the user.
+// path returns the discovered address book path for the user. An expired entry
+// is pruned so the map stays bounded rather than accumulating one entry per
+// user forever; the next resolution re-runs discovery.
 func (c *cache) path(username string) (string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	p, ok := c.paths[username]
-	return p, ok
+	entry, ok := c.paths[username]
+	if !ok {
+		return "", false
+	}
+	if time.Now().After(entry.expires) {
+		delete(c.paths, username)
+		return "", false
+	}
+	return entry.path, true
 }
 
 // storePath records the discovered address book path for the user.
 func (c *cache) storePath(username, path string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.paths[username] = path
+	c.paths[username] = pathEntry{path: path, expires: time.Now().Add(c.ttl)}
 }
