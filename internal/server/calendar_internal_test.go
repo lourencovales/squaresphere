@@ -35,6 +35,7 @@ type fakeCalendar struct {
 	deleteErr error
 
 	queryPaths []string
+	windows    []queryWindow
 	put        []putCall
 	deleted    []string
 }
@@ -42,6 +43,14 @@ type fakeCalendar struct {
 type putCall struct {
 	path string
 	cal  *ical.Calendar
+}
+
+// queryWindow records a QueryObjects call so a test can assert the live agenda
+// range the view asked for.
+type queryWindow struct {
+	path string
+	from time.Time
+	to   time.Time
 }
 
 func newFakeCalendar() *fakeCalendar {
@@ -55,8 +64,9 @@ func (f *fakeCalendar) ListCalendars(context.Context) ([]calendar.Calendar, erro
 	return f.calendars, nil
 }
 
-func (f *fakeCalendar) QueryObjects(_ context.Context, calendarPath string, _, _ time.Time) ([]calendar.Object, error) {
+func (f *fakeCalendar) QueryObjects(_ context.Context, calendarPath string, from, to time.Time) ([]calendar.Object, error) {
 	f.queryPaths = append(f.queryPaths, calendarPath)
+	f.windows = append(f.windows, queryWindow{path: calendarPath, from: from, to: to})
 	if f.queryErr != nil {
 		return nil, f.queryErr
 	}
@@ -82,7 +92,30 @@ func (f *fakeCalendar) PutObject(_ context.Context, path string, cal *ical.Calen
 		return calendar.Object{}, f.putErr
 	}
 	f.put = append(f.put, putCall{path: path, cal: cal})
-	return calendar.Object{Path: path, Data: cal}, nil
+	object := calendar.Object{Path: path, Data: cal}
+	// Keep the in-memory store consistent with the write so a re-rendered
+	// agenda reflects the mutation, mirroring the real CalDAV server.
+	for _, c := range f.calendars {
+		collection := strings.TrimSuffix(c.Path, "/")
+		if path != collection && !strings.HasPrefix(path, collection+"/") {
+			continue
+		}
+		objects := f.objects[c.Path]
+		replaced := false
+		for i := range objects {
+			if objects[i].Path == path {
+				objects[i] = object
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			objects = append(objects, object)
+		}
+		f.objects[c.Path] = objects
+		break
+	}
+	return object, nil
 }
 
 func (f *fakeCalendar) DeleteObject(_ context.Context, path string) error {
@@ -90,6 +123,19 @@ func (f *fakeCalendar) DeleteObject(_ context.Context, path string) error {
 		return f.deleteErr
 	}
 	f.deleted = append(f.deleted, path)
+	for collection, objects := range f.objects {
+		kept := objects[:0]
+		for _, object := range objects {
+			if object.Path != path {
+				kept = append(kept, object)
+			}
+		}
+		if len(kept) == 0 {
+			delete(f.objects, collection)
+			continue
+		}
+		f.objects[collection] = kept
+	}
 	return nil
 }
 
@@ -175,10 +221,10 @@ func calendarRequest(t *testing.T, method, target string, form url.Values, user 
 	return rec
 }
 
-// icsEvent wraps one VEVENT (plus optional extra properties) in a VCALENDAR.
-func icsEvent(uid, summary string, start, end time.Time, extra string) string {
+// icsVEvent builds one VEVENT component block, so a fixture can combine
+// several events (a master and its overrides) into one resource.
+func icsVEvent(uid, summary string, start, end time.Time, extra string) string {
 	var b strings.Builder
-	b.WriteString("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\n")
 	b.WriteString("BEGIN:VEVENT\r\n")
 	fmt.Fprintf(&b, "UID:%s\r\n", uid)
 	fmt.Fprintf(&b, "DTSTAMP:%s\r\n", time.Now().UTC().Format("20060102T150405Z"))
@@ -186,8 +232,38 @@ func icsEvent(uid, summary string, start, end time.Time, extra string) string {
 	fmt.Fprintf(&b, "DTEND:%s\r\n", end.UTC().Format("20060102T150405Z"))
 	fmt.Fprintf(&b, "SUMMARY:%s\r\n", summary)
 	b.WriteString(extra)
-	b.WriteString("END:VEVENT\r\nEND:VCALENDAR\r\n")
+	b.WriteString("END:VEVENT\r\n")
 	return b.String()
+}
+
+// icsEvent wraps one VEVENT (plus optional extra properties) in a VCALENDAR.
+func icsEvent(uid, summary string, start, end time.Time, extra string) string {
+	return "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\n" +
+		icsVEvent(uid, summary, start, end, extra) + "END:VCALENDAR\r\n"
+}
+
+// icsAllDayEvent builds a one-resource all-day VEVENT with DATE values.
+func icsAllDayEvent(uid, summary, start, end string) string {
+	return "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\n" +
+		"BEGIN:VEVENT\r\n" +
+		"UID:" + uid + "\r\n" +
+		"DTSTAMP:" + time.Now().UTC().Format("20060102T150405Z") + "\r\n" +
+		"DTSTART;VALUE=DATE:" + start + "\r\n" +
+		"DTEND;VALUE=DATE:" + end + "\r\n" +
+		"SUMMARY:" + summary + "\r\n" +
+		"END:VEVENT\r\n" +
+		"END:VCALENDAR\r\n"
+}
+
+// vevents returns the VEVENT components of a decoded calendar.
+func vevents(cal *ical.Calendar) []*ical.Component {
+	var out []*ical.Component
+	for _, comp := range cal.Children {
+		if comp.Name == ical.CompEvent {
+			out = append(out, comp)
+		}
+	}
+	return out
 }
 
 // mustObject decodes an iCalendar document into the store's object type.
@@ -532,5 +608,262 @@ func TestCalendarEditLoadsTheForm(t *testing.T) {
 	}
 	if !strings.Contains(body, "/calendar/delete") {
 		t.Errorf("edit form missing the delete control:\n%s", body)
+	}
+}
+
+func TestCalendarEditKeepsOverrides(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	overrideStart := start.Add(24 * time.Hour)
+	doc := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\n" +
+		icsVEvent("series", "Series", start, start.Add(time.Hour), "RRULE:FREQ=DAILY;COUNT=3\r\n") +
+		icsVEvent("series", "Override", overrideStart, overrideStart.Add(time.Hour),
+			"RECURRENCE-ID:"+overrideStart.UTC().Format("20060102T150405Z")+"\r\n") +
+		"END:VCALENDAR\r\n"
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/s.ics", doc)}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"path":       {"/cal/work/s.ics"},
+		"uid":        {"series"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Renamed"},
+		"from":       {start.Format("2006-01-02T15:04")},
+		"to":         {start.Add(time.Hour).Format("2006-01-02T15:04")},
+		"timezone":   {"UTC"},
+		"repeats":    {"FREQ=DAILY;COUNT=3"},
+	}, calendarUser(), s.handleCalendarSave)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if len(fc.put) != 1 {
+		t.Fatalf("put called %d times, want 1", len(fc.put))
+	}
+	comps := vevents(fc.put[0].cal)
+	if len(comps) != 2 {
+		t.Fatalf("encoded %d VEVENTs, want the master and its override", len(comps))
+	}
+	masters, overrides := 0, 0
+	for _, comp := range comps {
+		if comp.Props.Get(ical.PropRecurrenceID) != nil {
+			overrides++
+			continue
+		}
+		masters++
+		if got := comp.Props.Get(ical.PropSummary).Value; got != "Renamed" {
+			t.Errorf("master SUMMARY = %q, want Renamed", got)
+		}
+	}
+	if masters != 1 || overrides != 1 {
+		t.Errorf("encoded master/override counts = %d/%d, want 1/1", masters, overrides)
+	}
+}
+
+func TestReplaceMasterKeepsOverrides(t *testing.T) {
+	overrideTime := withinWindow(2, 9)
+	events := []calendar.Event{
+		{UID: "s", Summary: "Master"},
+		{UID: "s", Summary: "Override", RecurrenceID: overrideTime},
+		{UID: "other", Summary: "Other"},
+	}
+	got := replaceMaster(events, "s")
+	if len(got) != 2 {
+		t.Fatalf("replaceMaster returned %d events, want 2", len(got))
+	}
+	if got[0].Summary != "Override" || !got[0].RecurrenceID.Equal(overrideTime) {
+		t.Errorf("first kept event = %+v, want the override", got[0])
+	}
+	if got[1].UID != "other" {
+		t.Errorf("second kept event = %+v, want the unrelated event", got[1])
+	}
+}
+
+func TestMasterEventPrefersTheMaster(t *testing.T) {
+	override := calendar.Event{UID: "s", Summary: "Override", RecurrenceID: withinWindow(2, 9)}
+	master := calendar.Event{UID: "s", Summary: "Master"}
+	got, ok := masterEvent([]calendar.Event{override, master})
+	if !ok || got.Summary != "Master" {
+		t.Fatalf("masterEvent = %+v, %v; want the master", got, ok)
+	}
+	if _, ok := masterEvent(nil); ok {
+		t.Error("masterEvent(nil) reported an event")
+	}
+}
+
+func TestCalendarAgendaQueriesTheLiveWindow(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodGet, "/calendar", nil, calendarUser(), s.handleCalendar)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+
+	if len(fc.windows) != 1 {
+		t.Fatalf("QueryObjects called %d times, want 1", len(fc.windows))
+	}
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	got := fc.windows[0]
+	if !got.from.Equal(today) {
+		t.Errorf("query from = %s, want today's midnight %s", got.from, today)
+	}
+	if want := today.AddDate(0, 0, agendaWindowDays); !got.to.Equal(want) {
+		t.Errorf("query to = %s, want %s", got.to, want)
+	}
+}
+
+func TestCalendarSaveRendersPostMutationAgenda(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	start := withinWindow(1, 9)
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Dentist"},
+		"from":       {start.Format("2006-01-02T15:04")},
+		"to":         {start.Add(time.Hour).Format("2006-01-02T15:04")},
+		"timezone":   {"UTC"},
+	}, calendarUser(), s.handleCalendarSave)
+
+	body := rec.Body.String()
+	if !strings.Contains(body, "Event saved.") {
+		t.Fatalf("response missing the saved notice:\n%s", body)
+	}
+	if !strings.Contains(body, "Dentist") {
+		t.Errorf("save rendered the pre-mutation agenda; new event missing:\n%s", body)
+	}
+}
+
+func TestCalendarDeleteRendersPostMutationAgenda(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+		icsEvent("e-uid", "Standup", start, start.Add(time.Hour), ""))}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/delete", url.Values{
+		"csrf_token": {"csrf-1"},
+		"path":       {"/cal/work/e.ics"},
+	}, calendarUser(), s.handleCalendarDelete)
+
+	body := rec.Body.String()
+	if !strings.Contains(body, "Event deleted.") {
+		t.Fatalf("response missing the deleted notice:\n%s", body)
+	}
+	if strings.Contains(body, "Standup") {
+		t.Errorf("delete rendered the pre-mutation agenda; deleted event still present:\n%s", body)
+	}
+}
+
+func TestCalendarCreateRejectsUnknownRepeat(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Injected"},
+		"from":       {"2026-05-01T09:00"},
+		"to":         {"2026-05-01T10:00"},
+		"repeats":    {"FREQ=DAILY\r\nX-INJECTED:1"},
+	}, calendarUser(), s.handleCalendarSave)
+
+	if len(fc.put) != 0 {
+		t.Errorf("put called %d times, want 0 for an unknown RRULE", len(fc.put))
+	}
+	if !strings.Contains(rec.Body.String(), "Choose a valid repeat option.") {
+		t.Errorf("response missing the repeat validation message:\n%s", rec.Body.String())
+	}
+}
+
+func TestCalendarCreateAcceptsOfferedRepeat(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Weekly"},
+		"from":       {"2026-05-01T09:00"},
+		"to":         {"2026-05-01T10:00"},
+		"timezone":   {"UTC"},
+		"repeats":    {"FREQ=WEEKLY"},
+	}, calendarUser(), s.handleCalendarSave)
+
+	if rec.Code != http.StatusOK || len(fc.put) != 1 {
+		t.Fatalf("offered repeat rejected: code=%d puts=%d\n%s", rec.Code, len(fc.put), rec.Body.String())
+	}
+	comps := vevents(fc.put[0].cal)
+	if len(comps) != 1 || comps[0].Props.Get(ical.PropRecurrenceRule).Value != "FREQ=WEEKLY" {
+		t.Errorf("encoded VEVENTs = %+v, want RRULE FREQ=WEEKLY", comps)
+	}
+}
+
+func TestCalendarEditShowsAuthoredRepeatOption(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/r.ics",
+		icsEvent("r", "Standup", start, start.Add(time.Hour), "RRULE:FREQ=DAILY;COUNT=3\r\n"))}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodGet, "/calendar/event?path=%2Fcal%2Fwork%2Fr.ics&calendar=%2Fcal%2Fwork",
+		nil, calendarUser(), s.handleCalendarEvent)
+	if !strings.Contains(rec.Body.String(), `value="FREQ=DAILY;COUNT=3" selected`) {
+		t.Errorf("edit form did not keep the authored RRULE as a selected option:\n%s", rec.Body.String())
+	}
+}
+
+func TestCalendarAllDayEventRoundTrips(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/h.ics",
+		icsAllDayEvent("h-uid", "Holiday", "20260501", "20260502"))}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodGet, "/calendar/event?path=%2Fcal%2Fwork%2Fh.ics&calendar=%2Fcal%2Fwork",
+		nil, calendarUser(), s.handleCalendarEvent)
+	body := rec.Body.String()
+	if !strings.Contains(body, `type="date" name="from" value="2026-05-01"`) {
+		t.Errorf("all-day edit form did not render a date input:\n%s", body)
+	}
+	if strings.Contains(body, `type="datetime-local" name="from"`) {
+		t.Errorf("all-day edit form still uses datetime-local:\n%s", body)
+	}
+
+	rec = calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"path":       {"/cal/work/h.ics"},
+		"uid":        {"h-uid"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Holiday"},
+		"all_day":    {"1"},
+		"from":       {"2026-05-01"},
+		"to":         {"2026-05-02"},
+		"timezone":   {"UTC"},
+	}, calendarUser(), s.handleCalendarSave)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Event saved.") {
+		t.Fatalf("all-day save failed: code=%d\n%s", rec.Code, rec.Body.String())
+	}
+	if len(fc.put) != 1 {
+		t.Fatalf("put called %d times, want 1", len(fc.put))
+	}
+	comps := vevents(fc.put[0].cal)
+	if len(comps) != 1 {
+		t.Fatalf("encoded %d VEVENTs, want 1", len(comps))
+	}
+	startProp := comps[0].Props.Get(ical.PropDateTimeStart)
+	if startProp == nil || startProp.ValueType() != ical.ValueDate || startProp.Value != "20260501" {
+		t.Errorf("encoded DTSTART = %+v, want a DATE 20260501", startProp)
 	}
 }

@@ -96,6 +96,30 @@ var repeatOptions = []repeatOption{
 	{Value: "FREQ=YEARLY", Label: "yearly"},
 }
 
+// repeatChoices is the form's Recurrence select: the offered options plus, when
+// editing, the event's authored rule as a selected option. The authored rule is
+// kept so an event imported or written with a richer RRULE round-trips instead
+// of silently losing its series; ticket 10 replaces this with the recurrence
+// editor.
+func repeatChoices(authored string) []repeatOption {
+	if authored == "" || slices.ContainsFunc(repeatOptions, func(o repeatOption) bool { return o.Value == authored }) {
+		return repeatOptions
+	}
+	return append(slices.Clone(repeatOptions), repeatOption{Value: authored, Label: authored + " (current)"})
+}
+
+// repeatAllowed reports whether a submitted repeats value may be written. An
+// empty value clears the recurrence; an edit may keep the event's authored
+// rule (which repeatChoices surfaces as an option); everything else must be one
+// of the form's offers. RRULE is written raw, so this allowlist is what keeps
+// arbitrary text, including CR/LF, out of the stored resource.
+func repeatAllowed(value, authored string) bool {
+	if value == "" || value == authored {
+		return true
+	}
+	return slices.ContainsFunc(repeatOptions, func(o repeatOption) bool { return o.Value == value })
+}
+
 // calendarLegend is one calendar's row in the agenda legend.
 type calendarLegend struct {
 	Path    string
@@ -236,6 +260,7 @@ func (s *Server) handleCalendarEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page.Form = eventFormFromEvent(form, event)
+	page.Repeats = repeatChoices(page.Form.Repeats)
 	page.Notice = ""
 	s.renderCalendar(w, r, page)
 }
@@ -269,9 +294,11 @@ func (s *Server) handleCalendarSave(w http.ResponseWriter, r *http.Request) {
 		s.renderCalendar(w, r, page)
 		return
 	}
-	page.Form = eventForm{Timezone: defaultTimezone(user)}
-	page.Notice = "Event saved."
-	s.renderCalendar(w, r, page)
+	// Rebuild the agenda after the write so the rendered list reflects the
+	// mutation; the pre-built page above is only the validation/error echo.
+	saved := s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, false)
+	saved.Notice = "Event saved."
+	s.renderCalendar(w, r, saved)
 }
 
 // handleCalendarDelete removes the event named by the form's path.
@@ -309,9 +336,11 @@ func (s *Server) handleCalendarDelete(w http.ResponseWriter, r *http.Request) {
 		s.renderCalendar(w, r, page)
 		return
 	}
-	page.FormOpen = false
-	page.Notice = "Event deleted."
-	s.renderCalendar(w, r, page)
+	// Rebuild the agenda after the write so the deleted event is gone from the
+	// rendered list; the pre-built page above is only the validation/error echo.
+	deleted := s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, false)
+	deleted.Notice = "Event deleted."
+	s.renderCalendar(w, r, deleted)
 }
 
 // handleCalendarVisibility persists a legend toggle: it records the calendar's
@@ -368,7 +397,7 @@ func (s *Server) calendarView(ctx context.Context, user *AuthUser, form eventFor
 		Form:        form,
 		FormOpen:    formOpen,
 		Timezones:   commonTimezones,
-		Repeats:     repeatOptions,
+		Repeats:     repeatChoices(form.Repeats),
 	}
 	calStore, ok := s.calendarStore(user)
 	if !ok {
@@ -472,6 +501,7 @@ func (s *Server) saveEvent(ctx context.Context, user *AuthUser, actions Calendar
 	var events []calendar.Event
 	uid := form.UID
 	path := form.Path
+	authoredRepeat := ""
 	if path == "" {
 		uid = newCalendarUID()
 		path = strings.TrimSuffix(form.Calendar, "/") + "/" + url.PathEscape(uid) + ".ics"
@@ -487,12 +517,19 @@ func (s *Server) saveEvent(ctx context.Context, user *AuthUser, actions Calendar
 			s.logger.WarnContext(ctx, "calendar: parsing event for update",
 				"request_id", RequestID(ctx), "user", user.Username, "error", parseErr)
 		}
-		if uid == "" {
-			if master, ok := masterEvent(existing); ok {
+		if master, ok := masterEvent(existing); ok {
+			if uid == "" {
 				uid = master.UID
 			}
+			authoredRepeat = master.RRule
 		}
 		events = replaceMaster(existing, uid)
+	}
+
+	// RRULE is written raw, so only the form's offers (or the edited event's
+	// authored rule, kept as a form option) may be stored.
+	if !repeatAllowed(form.Repeats, authoredRepeat) {
+		return fmt.Errorf("Choose a valid repeat option.")
 	}
 
 	event := calendar.Event{

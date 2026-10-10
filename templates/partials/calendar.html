@@ -67,8 +67,8 @@
 </p>
 <p class="calendar-field">
 <label><input type="checkbox" name="all_day" value="1" {{if .Form.AllDay}}checked{{end}}> All day</label>
-<label>From <input type="datetime-local" name="from" value="{{.Form.From}}"></label>
-<label>To <input type="datetime-local" name="to" value="{{.Form.To}}"></label>
+<label>From <input type="{{if .Form.AllDay}}date{{else}}datetime-local{{end}}" name="from" value="{{.Form.From}}"></label>
+<label>To <input type="{{if .Form.AllDay}}date{{else}}datetime-local{{end}}" name="to" value="{{.Form.To}}"></label>
 </p>
 <p class="calendar-field">
 <label>Repeats
