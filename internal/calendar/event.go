@@ -1,0 +1,387 @@
+package calendar
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/emersion/go-ical"
+)
+
+// productID identifies the encoder in the VCALENDAR PRODID property.
+const productID = "-//git.assilvestrar.club//webmail//EN"
+
+// Event is one VEVENT from a calendar resource. Times are kept in the location
+// they were authored in: Start/End carry the resolved TZID location (or UTC),
+// and TZID records the authored name verbatim. AllDay events use DATE values
+// and their times are date midnights in UTC.
+//
+// An event with a non-zero RecurrenceID is an override: a single instance of a
+// series, identified by the original start it replaces. The master event has a
+// zero RecurrenceID and carries RRule/RDates/ExDates.
+type Event struct {
+	UID          string
+	Summary      string
+	Description  string
+	Location     string
+	Start        time.Time
+	End          time.Time
+	AllDay       bool
+	Calendar     string
+	TZID         string
+	RRule        string
+	RDates       []time.Time
+	ExDates      []time.Time
+	RecurrenceID time.Time
+	Cancelled    bool
+
+	// source retains the resource the event was parsed from so that
+	// VTIMEZONE components (and unmodelled VEVENT properties) survive a
+	// parse/encode round-trip. It is nil for a newly built event.
+	source *ical.Calendar
+	raw    *ical.Component
+}
+
+// Occurrence is a single concrete instance of a series, ready for display.
+// Start and End are in the viewer's location, except for all-day events, which
+// keep their authored date midnights so the date is not shifted. RecurrenceID
+// is the original start a caller would use to write an override; it is zero for
+// a non-recurring event.
+type Occurrence struct {
+	UID          string
+	Summary      string
+	Description  string
+	Location     string
+	Calendar     string
+	AllDay       bool
+	TZID         string
+	Start        time.Time
+	End          time.Time
+	RecurrenceID time.Time
+}
+
+// Parse decodes an iCalendar VCALENDAR and returns its VEVENTs in document
+// order, tagging each with calendarName. Overrides (VEVENTs with a
+// RECURRENCE-ID) are returned as separate events sharing the master's UID.
+func Parse(ics []byte, calendarName string) ([]Event, error) {
+	cal, err := ical.NewDecoder(bytes.NewReader(ics)).Decode()
+	if err != nil {
+		return nil, fmt.Errorf("calendar: decode: %w", err)
+	}
+	return ParseCalendar(cal, calendarName)
+}
+
+// ParseCalendar decodes the VEVENTs of an already-parsed iCalendar calendar.
+func ParseCalendar(cal *ical.Calendar, calendarName string) ([]Event, error) {
+	var events []Event
+	for _, comp := range cal.Children {
+		if comp.Name != ical.CompEvent {
+			continue
+		}
+		ev, err := parseEvent(comp, calendarName)
+		if err != nil {
+			return nil, err
+		}
+		ev.source = cal
+		events = append(events, ev)
+	}
+	return events, nil
+}
+
+func parseEvent(comp *ical.Component, calendarName string) (Event, error) {
+	ev := Event{
+		Calendar: calendarName,
+		raw:      comp,
+	}
+	props := comp.Props
+
+	for _, field := range []struct {
+		name string
+		dst  *string
+	}{
+		{ical.PropUID, &ev.UID},
+		{ical.PropSummary, &ev.Summary},
+		{ical.PropDescription, &ev.Description},
+		{ical.PropLocation, &ev.Location},
+	} {
+		value, err := props.Text(field.name)
+		if err != nil {
+			return Event{}, fmt.Errorf("calendar: VEVENT %q: %s: %w", ev.UID, field.name, err)
+		}
+		*field.dst = value
+	}
+
+	startProp := props.Get(ical.PropDateTimeStart)
+	if startProp == nil {
+		return Event{}, fmt.Errorf("calendar: VEVENT %q: missing DTSTART", ev.UID)
+	}
+	allDay := startProp.ValueType() == ical.ValueDate
+	start, tzid, err := parseDateTimeProp(startProp)
+	if err != nil {
+		return Event{}, fmt.Errorf("calendar: VEVENT %q: DTSTART: %w", ev.UID, err)
+	}
+	ev.Start = start
+	ev.AllDay = allDay
+	ev.TZID = tzid
+
+	end, err := parseEventEnd(comp, start, allDay)
+	if err != nil {
+		return Event{}, fmt.Errorf("calendar: VEVENT %q: DTEND: %w", ev.UID, err)
+	}
+	ev.End = end
+
+	// RRULE's value type is RECUR, not TEXT, so read it raw rather than via
+	// Props.Text (which enforces a text value type).
+	if prop := props.Get(ical.PropRecurrenceRule); prop != nil {
+		ev.RRule = prop.Value
+	}
+
+	if ev.RDates, err = parseDateList(props, ical.PropRecurrenceDates, start.Location()); err != nil {
+		return Event{}, fmt.Errorf("calendar: VEVENT %q: RDATE: %w", ev.UID, err)
+	}
+	if ev.ExDates, err = parseDateList(props, ical.PropExceptionDates, start.Location()); err != nil {
+		return Event{}, fmt.Errorf("calendar: VEVENT %q: EXDATE: %w", ev.UID, err)
+	}
+
+	if idProp := props.Get(ical.PropRecurrenceID); idProp != nil {
+		id, _, err := parseDateTimeProp(idProp)
+		if err != nil {
+			return Event{}, fmt.Errorf("calendar: VEVENT %q: RECURRENCE-ID: %w", ev.UID, err)
+		}
+		ev.RecurrenceID = id
+	}
+
+	status, err := props.Text(ical.PropStatus)
+	if err != nil {
+		return Event{}, fmt.Errorf("calendar: VEVENT %q: STATUS: %w", ev.UID, err)
+	}
+	if strings.EqualFold(status, string(ical.EventCancelled)) {
+		ev.Cancelled = true
+	}
+
+	return ev, nil
+}
+
+// parseEventEnd resolves DTEND, falling back to DTSTART+DURATION, then to a
+// one-day span for all-day events without an end.
+func parseEventEnd(comp *ical.Component, start time.Time, allDay bool) (time.Time, error) {
+	if endProp := comp.Props.Get(ical.PropDateTimeEnd); endProp != nil {
+		end, _, err := parseDateTimeProp(endProp)
+		if err != nil {
+			return time.Time{}, err
+		}
+		return end, nil
+	}
+	if durProp := comp.Props.Get(ical.PropDuration); durProp != nil {
+		dur, err := durProp.Duration()
+		if err != nil {
+			return time.Time{}, err
+		}
+		return start.Add(dur), nil
+	}
+	if allDay {
+		return start.AddDate(0, 0, 1), nil
+	}
+	return start, nil
+}
+
+// parseDateTimeProp parses a single date-time/date property, resolving its TZID
+// parameter. It returns the authored TZID alongside the value.
+func parseDateTimeProp(prop *ical.Prop) (time.Time, string, error) {
+	tzid := prop.Params.Get(ical.PropTimezoneID)
+	loc, err := ResolveTimezone(tzid)
+	if err != nil {
+		return time.Time{}, "", err
+	}
+	t, err := prop.DateTime(loc)
+	if err != nil {
+		return time.Time{}, "", err
+	}
+	return t, tzid, nil
+}
+
+// parseDateList parses every value of a possibly comma-separated RDATE/EXDATE
+// property, expressed in defaultLoc when the property carries no TZID.
+func parseDateList(props ical.Props, name string, defaultLoc *time.Location) ([]time.Time, error) {
+	var out []time.Time
+	for _, prop := range props.Values(name) {
+		for value := range strings.SplitSeq(prop.Value, ",") {
+			value = strings.TrimSpace(value)
+			if value == "" {
+				continue
+			}
+			single := prop
+			single.Value = value
+			loc := defaultLoc
+			if tzid := prop.Params.Get(ical.PropTimezoneID); tzid != "" {
+				resolved, err := ResolveTimezone(tzid)
+				if err != nil {
+					return nil, err
+				}
+				loc = resolved
+			}
+			t, err := single.DateTime(loc)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+// Encode serialises events into an iCalendar VCALENDAR. A master and its
+// overrides (sharing a UID) should be encoded together as one resource.
+func Encode(events []Event) ([]byte, error) {
+	if len(events) == 0 {
+		return nil, errors.New("calendar: no events to encode")
+	}
+	cal := ical.NewCalendar()
+	cal.Props.SetText(ical.PropVersion, "2.0")
+	cal.Props.SetText(ical.PropProductID, productID)
+
+	seenTZID := map[string]bool{}
+	for i := range events {
+		for _, tz := range events[i].timezones() {
+			tzid := tz.Props.Get(ical.PropTimezoneID)
+			if tzid == nil || seenTZID[tzid.Value] {
+				continue
+			}
+			seenTZID[tzid.Value] = true
+			cal.Children = append(cal.Children, cloneComponent(tz))
+		}
+	}
+	for i := range events {
+		comp, err := events[i].component()
+		if err != nil {
+			return nil, err
+		}
+		cal.Children = append(cal.Children, comp)
+	}
+
+	var buf bytes.Buffer
+	if err := ical.NewEncoder(&buf).Encode(cal); err != nil {
+		return nil, fmt.Errorf("calendar: encode: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
+// Encode serialises a single event (a master or an override) on its own.
+func (e Event) Encode() ([]byte, error) {
+	return Encode([]Event{e})
+}
+
+// timezones returns the VTIMEZONE components of the resource this event came
+// from, so they can be carried into an encoded calendar.
+func (e Event) timezones() []*ical.Component {
+	if e.source == nil {
+		return nil
+	}
+	var out []*ical.Component
+	for _, child := range e.source.Children {
+		if child.Name == ical.CompTimezone {
+			out = append(out, child)
+		}
+	}
+	return out
+}
+
+// component builds the VEVENT to encode, starting from the parsed component so
+// unmodelled properties survive, then overwriting the modelled ones.
+func (e Event) component() (*ical.Component, error) {
+	if e.UID == "" {
+		return nil, errors.New("calendar: event has no UID")
+	}
+	var comp *ical.Component
+	if e.raw != nil {
+		comp = cloneComponent(e.raw)
+	} else {
+		comp = ical.NewComponent(ical.CompEvent)
+	}
+	props := comp.Props
+
+	props.SetText(ical.PropUID, e.UID)
+	if props.Get(ical.PropDateTimeStamp) == nil {
+		props.SetDateTime(ical.PropDateTimeStamp, time.Now().UTC())
+	}
+	setOrDelText(props, ical.PropSummary, e.Summary)
+	setOrDelText(props, ical.PropDescription, e.Description)
+	setOrDelText(props, ical.PropLocation, e.Location)
+
+	props.Set(dateTimeProp(ical.PropDateTimeStart, e.Start, e.AllDay))
+	props.Set(dateTimeProp(ical.PropDateTimeEnd, e.End, e.AllDay))
+	props.Del(ical.PropDuration)
+
+	if e.RRule != "" {
+		// RRULE is a RECUR value, not TEXT: assign it raw so its
+		// separators are not escaped.
+		prop := ical.NewProp(ical.PropRecurrenceRule)
+		prop.Value = e.RRule
+		props.Set(prop)
+	} else {
+		props.Del(ical.PropRecurrenceRule)
+	}
+	props.Del(ical.PropRecurrenceDates)
+	for _, t := range e.RDates {
+		props.Add(dateTimeProp(ical.PropRecurrenceDates, t, e.AllDay))
+	}
+	props.Del(ical.PropExceptionDates)
+	for _, t := range e.ExDates {
+		props.Add(dateTimeProp(ical.PropExceptionDates, t, e.AllDay))
+	}
+
+	if e.RecurrenceID.IsZero() {
+		props.Del(ical.PropRecurrenceID)
+	} else {
+		props.Set(dateTimeProp(ical.PropRecurrenceID, e.RecurrenceID, e.AllDay))
+	}
+
+	if e.Cancelled {
+		props.SetText(ical.PropStatus, string(ical.EventCancelled))
+	}
+	return comp, nil
+}
+
+func setOrDelText(props ical.Props, name, value string) {
+	if value == "" {
+		props.Del(name)
+		return
+	}
+	props.SetText(name, value)
+}
+
+func dateTimeProp(name string, t time.Time, allDay bool) *ical.Prop {
+	prop := ical.NewProp(name)
+	if allDay {
+		prop.SetDate(t)
+	} else {
+		prop.SetDateTime(t)
+	}
+	return prop
+}
+
+// cloneComponent deep-copies a component so an encoded resource never aliases
+// the parsed source.
+func cloneComponent(c *ical.Component) *ical.Component {
+	if c == nil {
+		return nil
+	}
+	out := &ical.Component{Name: c.Name, Props: make(ical.Props, len(c.Props))}
+	for name, props := range c.Props {
+		copied := make([]ical.Prop, len(props))
+		for i, p := range props {
+			np := ical.Prop{Name: p.Name, Value: p.Value, Params: make(ical.Params, len(p.Params))}
+			for k, v := range p.Params {
+				np.Params[k] = append([]string(nil), v...)
+			}
+			copied[i] = np
+		}
+		out.Props[name] = copied
+	}
+	for _, child := range c.Children {
+		out.Children = append(out.Children, cloneComponent(child))
+	}
+	return out
+}
