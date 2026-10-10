@@ -15,6 +15,7 @@ v0.3 adds a **calendar**: an **agenda/upcoming** view of events, full **create/e
 - **Standing:** every implemented ticket gets an independent `reviewer` pass (different model, fresh context) before it counts done; findings fixed by a `worker` pass and re-verified.
 - **Effort override:** design tickets are grilled in one batch; implementation fans out as isolated lanes (one writer per managed worktree, sequential merges, a `reviewer` per lane).
 - **Parallel lanes vs the shared dev stack:** lane workers run `go test -short ./...`; integration runs once, serially, after merges.
+- **Before launching worktree lanes, confirm `git status --porcelain` is empty.** Never issue an edit and the commit that captures it in the same tool batch — the commit can run before the edit lands and leave the tree dirty, which fails worktree admission.
 - **Secrets never enter the repo.** Dev credentials live in `/home/claude/webmail-dev/dev.env`; `[caldav]` reuses the session mail password.
 - **Plan of record:** `docs/blueprint.json`, rendered to `docs/BLUEPRINT.md`.
 
