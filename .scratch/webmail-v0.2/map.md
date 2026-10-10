@@ -1,0 +1,40 @@
+# Map: Webmail v0.2
+
+**Label:** wayfinder:map
+
+## Destination
+
+v0.2 closes the v0.1 debt ledger: cold sync becomes fast (batched Upsert + progressive first paint), the IDLE watcher is keyed per user+mailbox, `QUOTA` is exercised against a live QUOTA-capable server, delete/star keyboard shortcuts ship, session-key rotation is implemented, and CI proves the client's protocol paths hermetically through in-process fakes (ticket 23), with the real-stack integration suite retained as the pre-release gate. It adds three named features — **address book**, **identities/aliases**, and **ManageSieve filter editing**. It runs its CI on `git.assilvestrar.club`, mirroring hivedav's workflow, and ships as tag `v0.2`.
+
+## Notes
+
+- **CI runner is Host mode, no Docker.** `services:` is unavailable, so the hosted workflow runs gofmt/build/vet/race only; hermetic protocol coverage is ticket 23 (in-process fakes), and the real-stack integration suite is the pre-release gate.
+- **Domain:** self-hosted IMAP/SMTP webmail in Go + htmx on postfix + dovecot + postgres. Read `GLOSSARY.md` and the `docs/adr/` touching the area before starting.
+- **Skills every session consults:** `use-modern-go` (module targets Go 1.27), `tdd`; plus by ticket type — `research`, `grilling` + `domain-modeling`, or `prototype`.
+- **Reference CI:** hivedav at `git.assilvestrar.club/lourenco/hivedav` — `.gitea/workflows/ci.yaml` + `Makefile`. Mirror its `test → build → release-on-tag` shape, folding webmail's own gofmt/build/vet/race/integration steps in.
+- **Standing:** every implementation ticket gets an independent `reviewer` pass (different model, fresh context) before it counts done; findings are fixed by a `worker` pass and re-verified (see `AGENTS.md`).
+- **This map carries execution** (implementation tickets with `Status:` lines), like v0.1. A `Type: grilling` ticket resolves before the implementation ticket it feeds.
+- **Secrets never enter the repo.** Dev credentials stay in `/home/claude/webmail-dev/dev.env` (chmod 600).
+- **Plan of record:** `docs/blueprint.json`, rendered to `docs/BLUEPRINT.md` by `scripts/render-blueprint.py`.
+- **Research output** lands in `docs/research/` (v0.1 convention). Hivedav-style throwaway `research/*` branches are not used: the repo has no remote until ticket 02.
+
+## Decisions so far
+
+- [Gitea runner service capability and hivedav action pinning](issues/01-gitea-runner-service-capability.md): hivedav pins verified (`checkout@v1` + `REPO_SECRET`; `release@05a2a1fb…` + `RELEASE_SECRET`); runner 3.x supports `services:` when a Docker daemon is present — the runner's own mode is still to check in ticket 02.
+- [go-imap/v2 QRESYNC upstream status](issues/04-qresync-upstream-status.md): no upstream client QRESYNC; latest release is `beta.8` (the repo pin); ADR 0007 deferral stands, a fork implements it out-of-tree.
+- [Address book protocol and client options](issues/14-addressbook-research.md): `emersion/go-webdav/carddav` is a maintained read+write Go CardDAV client; JMAP Contacts is RFC 9610 / JSContact RFC 9553+9982; recommendation is a local Postgres table for v0.2 with CardDAV as a later sync source.
+- [ManageSieve client library and server support](issues/19-managesieve-research.md): `migadu/go-managesieve` (MIT, Go 1.25) is the best-maintained client/server; the reference server's 4190 listener + LMTP delivery are still unverified and gating.
+
+## Not yet specified
+
+- Whether the address book feeds compose autocomplete, and whether that ships in v0.2 or next.
+- Whether identities/aliases change the save-to-Sent path, and whether an identity carries its own SMTP credentials.
+- The dev-stack reset story now that migrations may break without an upgrade path.
+- Whether progressive first paint redefines the cold-sync benchmark gate (ticket 05 settles it).
+
+## Out of scope
+
+- **Plugin loader** (ADR 0004) — a platform effort; it returns as its own destination, not a debt line.
+- **Application-UI internationalisation** — primary user is a single English-speaking self-hoster.
+- **Live-browser E2E smoke** — a new capability, not a v0.1 debt line.
+- **Prometheus / structured metrics** beyond `slog` + request IDs — an ops nicety.

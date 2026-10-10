@@ -1,0 +1,55 @@
+# Webmail CI — mirrors hivedav's Gitea Actions workflow shape
+# (`test -> build -> release-on-tag`), folding in webmail's own
+# gofmt / build / vet / race+coverage steps.
+#
+# Local one-command equivalent: ./scripts/ci.sh
+#
+# The `linux-amd64` runner is Host mode with no Docker daemon, so `services:`
+# is unavailable. The real-stack integration suite (tests/integration) therefore
+# does NOT run here — it stays the pre-release gate against the dev stack. CI
+# proves protocol logic hermetically instead, via in-process fakes (ticket 23),
+# which `go test ./...` picks up automatically once written. Releases
+# (CHANGELOG + binaries) are ticket 03.
+name: CI
+
+on:
+  push:
+    branches: [main, v0.2]
+    tags: ['v*']
+  pull_request:
+    branches: [main, v0.2]
+
+jobs:
+  test:
+    runs-on: linux-amd64
+    steps:
+      - uses: lourenco/actions/checkout@v1
+        with:
+          token: ${{ secrets.REPO_SECRET }}
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "not gofmt-clean:"; echo "$unformatted"; exit 1
+          fi
+      - name: build
+        run: go build ./...
+      - name: vet
+        run: go vet ./...
+      - name: unit tests (race + coverage)
+        run: |
+          go test ./... -race -count=1 -covermode=atomic \
+            -coverprofile=/tmp/webmail-coverage.out
+      - name: coverage total
+        run: go tool cover -func=/tmp/webmail-coverage.out | tail -n 1
+
+  build:
+    runs-on: linux-amd64
+    needs: test
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    steps:
+      - uses: lourenco/actions/checkout@v1
+        with:
+          token: ${{ secrets.REPO_SECRET }}
+      - name: build
+        run: go build ./...
