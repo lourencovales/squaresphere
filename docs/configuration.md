@@ -85,7 +85,7 @@ key_id = "2026-01"
 encryption_key = "<previous key>"
 ```
 
-The environment form is a comma-separated list of `key_id:base64key` pairs:
+The environment form is a comma-separated list of `key_id:base64key` pairs. Because the list is comma-separated, a `key_id` containing a comma cannot be expressed here — use the TOML file form for such ids:
 
 ```
 WEBMAIL_SESSION_RETIRED_KEYS="2026-01:<base64 key>,2025-10:<base64 key>"
