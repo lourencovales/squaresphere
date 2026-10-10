@@ -58,6 +58,11 @@ type MailboxState struct {
 	UIDNext       uint32
 	HighestModSeq uint64
 	Exists        uint32
+	// Syncing is true while a progressive cold sync is still filling older
+	// pages. A syncing mailbox has a partial cache: a reopen rebuilds it rather
+	// than trusting the ladder's valid/patch rungs, and a list serves it with a
+	// progress signal rather than the not-yet-synced sentinel.
+	Syncing bool
 }
 
 // EnvelopeWriter persists message list metadata. internal/cache's
@@ -65,6 +70,11 @@ type MailboxState struct {
 // narrow seam.
 type EnvelopeWriter interface {
 	Upsert(ctx context.Context, record EnvelopeRecord) error
+	// UpsertBatch persists a whole fetched page in one transaction, issuing the
+	// same per-row conflict handling as Upsert. Cold sync uses it so the cost of
+	// populating a mailbox is one commit per page, not one per message. An empty
+	// slice is a no-op.
+	UpsertBatch(ctx context.Context, records []EnvelopeRecord) error
 	// DeleteMailbox removes every cached envelope for (userID, mailbox) and
 	// returns the number deleted. Sync calls it before a rebuild and after a
 	// UIDVALIDITY change, so a row never outlives the UIDVALIDITY it was keyed
@@ -193,62 +203,177 @@ func (s *Syncer) Sync(ctx context.Context, conn MailboxConn, userID int64, mailb
 		return s.patch(ctx, conn, userID, mailbox, sel, prev)
 	}
 
-	// Rebuild and wipe both re-list the whole mailbox; they differ only in why.
-	// Wipe is reached from a UIDVALIDITY change, rebuild from bookkeeping that
-	// cannot be patched. Both clear the cache first so stale rows never survive:
+	// Rebuild and wipe both re-fetch the whole mailbox; they differ only in
+	// why. startColdSync clears the cache first so stale rows never survive:
 	// not rows cached under the old UIDVALIDITY, and not rows a prior cold sync
 	// left behind if it crashed before recording its index row.
-	if _, err := s.envelopes.DeleteMailbox(ctx, userID, mailbox); err != nil {
-		return SyncResult{}, fmt.Errorf("imap: sync %q: wipe cache: %w", mailbox, err)
-	}
-	return s.coldSync(ctx, conn, userID, mailbox, pageSize, sel, branch)
-}
-
-// coldSync re-fetches every message's list metadata in pages of pageSize and
-// records the mailbox index, taking sel as the already-fetched SELECT data.
-func (s *Syncer) coldSync(ctx context.Context, conn MailboxConn, userID int64, mailbox string, pageSize int, sel *goimap.SelectData, branch SyncBranch) (SyncResult, error) {
-	uids, err := conn.ListUIDs()
+	cs, err := s.startColdSync(ctx, conn, userID, mailbox, pageSize, branch, sel)
 	if err != nil {
-		return SyncResult{}, fmt.Errorf("imap: sync %q: list uids: %w", mailbox, err)
+		return SyncResult{}, err
 	}
-
-	result := SyncResult{UIDValidity: sel.UIDValidity, Exists: sel.NumMessages, Branch: branch}
-	for start := 0; start < len(uids); start += pageSize {
-		if err := ctx.Err(); err != nil {
+	for !cs.complete {
+		if _, _, err := s.FillColdSync(ctx, conn, cs); err != nil {
 			return SyncResult{}, err
 		}
-		pageUIDs := uids[start:min(start+pageSize, len(uids))]
-		hasNext := start+pageSize < len(uids)
-		// Fetch one past the page: a lookahead UID proves another page follows.
-		window := pageUIDs
-		if hasNext {
-			window = uids[start : start+pageSize+1]
+	}
+	return SyncResult{UIDValidity: cs.uidValidity, Exists: cs.exists, Cached: cs.cached, Branch: cs.branch}, nil
+}
+
+// ColdSync is a progressive cold sync of one mailbox. StartColdSync writes the
+// newest page and returns a ColdSync positioned before the remaining, older
+// pages, which FillColdSync writes one at a time. It lets a list render page 1
+// from a partial cache before the whole mailbox is populated, while a
+// background worker finishes the rest.
+type ColdSync struct {
+	userID        int64
+	mailbox       string
+	branch        SyncBranch
+	uidValidity   uint32
+	uidNext       uint32
+	highestModSeq uint64
+	exists        uint32
+	uids          []goimap.UID
+	pageSize      int
+	nextStart     int
+	cached        int
+	complete      bool
+}
+
+// Done reports whether every page has been written and the mailbox index is
+// marked complete.
+func (cs *ColdSync) Done() bool { return cs.complete }
+
+// Exists is the message count the server reported when the cold sync started.
+func (cs *ColdSync) Exists() uint32 { return cs.exists }
+
+// Cached is the number of envelope rows this cold sync has written so far.
+func (cs *ColdSync) Cached() int { return cs.cached }
+
+// StartColdSync begins a progressive cold sync: it wipes any cached rows for
+// mailbox, records the mailbox as syncing, then fetches and batch-writes the
+// newest page (ListUIDs is newest-first, so this is its head). It returns a
+// ColdSync to advance through the older pages with FillColdSync; when the whole
+// mailbox fits one page, the returned ColdSync is already Done.
+//
+// A mailbox left "syncing" by a crashed worker is rebuilt from the start.
+func (s *Syncer) StartColdSync(ctx context.Context, conn MailboxConn, userID int64, mailbox string, pageSize int, branch SyncBranch) (*ColdSync, error) {
+	sel, err := conn.Select(ctx, mailbox)
+	if err != nil {
+		return nil, fmt.Errorf("imap: sync %q: select: %w", mailbox, err)
+	}
+	return s.startColdSync(ctx, conn, userID, mailbox, pageSize, branch, sel)
+}
+
+// startColdSync is StartColdSync taking SELECT data the caller already fetched,
+// so the synchronous ladder does not issue a second SELECT.
+func (s *Syncer) startColdSync(ctx context.Context, conn MailboxConn, userID int64, mailbox string, pageSize int, branch SyncBranch, sel *goimap.SelectData) (*ColdSync, error) {
+	if pageSize <= 0 {
+		pageSize = DefaultSyncPageSize
+	}
+	if _, err := s.envelopes.DeleteMailbox(ctx, userID, mailbox); err != nil {
+		return nil, fmt.Errorf("imap: sync %q: wipe cache: %w", mailbox, err)
+	}
+	uids, err := conn.ListUIDs()
+	if err != nil {
+		return nil, fmt.Errorf("imap: sync %q: list uids: %w", mailbox, err)
+	}
+	cs := &ColdSync{
+		userID:        userID,
+		mailbox:       mailbox,
+		branch:        branch,
+		uidValidity:   sel.UIDValidity,
+		uidNext:       uint32(sel.UIDNext),
+		highestModSeq: sel.HighestModSeq,
+		exists:        sel.NumMessages,
+		uids:          uids,
+		pageSize:      pageSize,
+	}
+	// Record the mailbox as syncing before writing rows, so a concurrent reader
+	// sees a partial cache (and a progress signal) rather than no index at all.
+	if err := s.index.Update(ctx, cs.state(true)); err != nil {
+		return nil, fmt.Errorf("imap: sync %q: mark syncing: %w", mailbox, err)
+	}
+	if _, _, err := s.writeNextPage(ctx, conn, cs); err != nil {
+		return nil, err
+	}
+	return cs, nil
+}
+
+// FillColdSync writes the next older page of cs and reports whether the whole
+// mailbox is now populated. conn may be a different connection from the one
+// StartColdSync used, so the caller can run the fill on a detached background
+// lease. On the final page it marks the mailbox index complete.
+func (s *Syncer) FillColdSync(ctx context.Context, conn MailboxConn, cs *ColdSync) (int, bool, error) {
+	if cs.complete {
+		return 0, true, nil
+	}
+	return s.writeNextPage(ctx, conn, cs)
+}
+
+// writeNextPage fetches and batch-writes the page of uids at cs.nextStart,
+// advancing the cursor. When the mailbox is exhausted it records the index as
+// complete and marks cs done.
+func (s *Syncer) writeNextPage(ctx context.Context, conn MailboxConn, cs *ColdSync) (int, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, false, err
+	}
+	if cs.nextStart >= len(cs.uids) {
+		if err := s.index.Update(ctx, cs.state(false)); err != nil {
+			return 0, false, fmt.Errorf("imap: sync %q: complete index: %w", cs.mailbox, err)
 		}
-		fetched, err := conn.FetchListMetadata(window)
-		if err != nil {
-			return SyncResult{}, fmt.Errorf("imap: sync %q: fetch uids %d..%d: %w", mailbox, window[0], window[len(window)-1], err)
-		}
-		// The server answers in ascending UID order, not the requested order, so
-		// write exactly the page's UIDs and ignore the lookahead's row.
-		pageSet := goimap.UIDSetNum(pageUIDs...)
-		for _, m := range fetched {
-			if !pageSet.Contains(m.UID) {
-				continue
-			}
-			if err := s.envelopes.Upsert(ctx, envelopeRecord(userID, mailbox, sel.UIDValidity, m)); err != nil {
-				return SyncResult{}, fmt.Errorf("imap: sync %q: cache uid %d: %w", mailbox, m.UID, err)
-			}
-			result.Cached++
-		}
-		if !hasNext {
-			break // no lookahead UID: this was the final page
-		}
+		cs.complete = true
+		return 0, true, nil
 	}
 
-	if err := s.index.Update(ctx, stateFrom(userID, mailbox, sel)); err != nil {
-		return SyncResult{}, fmt.Errorf("imap: sync %q: update index: %w", mailbox, err)
+	end := min(cs.nextStart+cs.pageSize, len(cs.uids))
+	pageUIDs := cs.uids[cs.nextStart:end]
+	hasNext := end < len(cs.uids)
+	// Fetch one past the page: a lookahead UID proves another page follows.
+	window := pageUIDs
+	if hasNext {
+		window = cs.uids[cs.nextStart : end+1]
 	}
-	return result, nil
+	fetched, err := conn.FetchListMetadata(window)
+	if err != nil {
+		return 0, false, fmt.Errorf("imap: sync %q: fetch uids %d..%d: %w", cs.mailbox, window[0], window[len(window)-1], err)
+	}
+	// The server answers in ascending UID order, not the requested order, so
+	// write exactly the page's UIDs and ignore the lookahead's row.
+	pageSet := goimap.UIDSetNum(pageUIDs...)
+	records := make([]EnvelopeRecord, 0, len(pageUIDs))
+	for _, m := range fetched {
+		if !pageSet.Contains(m.UID) {
+			continue
+		}
+		records = append(records, envelopeRecord(cs.userID, cs.mailbox, cs.uidValidity, m))
+	}
+	if err := s.envelopes.UpsertBatch(ctx, records); err != nil {
+		return 0, false, fmt.Errorf("imap: sync %q: cache uids %d..%d: %w", cs.mailbox, pageUIDs[0], pageUIDs[len(pageUIDs)-1], err)
+	}
+	cs.cached += len(records)
+	cs.nextStart = end
+	if hasNext {
+		return len(records), false, nil
+	}
+	if err := s.index.Update(ctx, cs.state(false)); err != nil {
+		return 0, false, fmt.Errorf("imap: sync %q: complete index: %w", cs.mailbox, err)
+	}
+	cs.complete = true
+	return len(records), true, nil
+}
+
+// state maps the cold sync's captured SELECT data to an index row, with the
+// syncing marker set for as long as older pages remain.
+func (cs *ColdSync) state(syncing bool) MailboxState {
+	return MailboxState{
+		UserID:        cs.userID,
+		Mailbox:       cs.mailbox,
+		UIDValidity:   cs.uidValidity,
+		UIDNext:       cs.uidNext,
+		HighestModSeq: cs.highestModSeq,
+		Exists:        cs.exists,
+		Syncing:       syncing,
+	}
 }
 
 // envelopeRecord maps one fetched message to the cache row sync writes.

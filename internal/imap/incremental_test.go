@@ -319,3 +319,34 @@ func TestSyncWipeBranchOnUIDValidityChange(t *testing.T) {
 		t.Errorf("index = %+v, want uidvalidity 2000 recorded", idx.state)
 	}
 }
+
+// TestSyncSyncingIndexRebuilds proves a mailbox left mid-progressive-sync is
+// rebuilt rather than trusted: the ladder must not take a valid or patch rung
+// against a half-filled cache.
+func TestSyncSyncingIndexRebuilds(t *testing.T) {
+	prev := syncedIndex()
+	prev.Syncing = true
+	conn := &fakeMailboxConn{
+		selectData: &goimap.SelectData{UIDValidity: 1000, UIDNext: 11, NumMessages: 5, HighestModSeq: 42},
+		uids:       []goimap.UID{10, 9, 8, 7, 6},
+	}
+	env := new(fakeEnvelopeWriter)
+	idx := &fakeIndexWriter{stored: &prev}
+
+	result, err := imap.NewSyncer(env, idx).Sync(t.Context(), conn, 7, "INBOX", 50)
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if result.Branch != imap.BranchRebuild {
+		t.Errorf("branch = %v, want rebuild for a syncing index", result.Branch)
+	}
+	if env.wipes != 1 {
+		t.Errorf("wipes = %d, want 1 so the partial cache is cleared", env.wipes)
+	}
+	if len(env.records) != 5 {
+		t.Errorf("wrote %d records, want the full 5-message rebuild", len(env.records))
+	}
+	if idx.state == nil || idx.state.Syncing {
+		t.Errorf("index = %+v, want the rebuild to leave it complete", idx.state)
+	}
+}

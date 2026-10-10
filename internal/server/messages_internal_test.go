@@ -16,13 +16,20 @@ import (
 )
 
 // fakeMessageStore is the MessageStore seam stand-in. It records how often the
-// handler reads the cache and cold-syncs, so a test can prove a warm cache is
-// served without ever touching the syncer.
+// handler reads the cache and syncs, so a test can prove a warm cache is served
+// without ever touching the syncer, and it can report a partial cache that is
+// still syncing.
 type fakeMessageStore struct {
 	unsynced bool
 	rows     []MailMessage
 	listErr  error
 	syncErr  error
+
+	// syncing/cached/exists model a partial cache: the list is still being
+	// filled, so the handler must show progress rather than an empty state.
+	syncing bool
+	cached  int
+	exists  int
 
 	listCalls  int
 	syncCalls  int
@@ -30,18 +37,18 @@ type fakeMessageStore struct {
 	lastLimit  int
 	lastOffset int
 
-	// syncHadDeadline records whether the handler gave the cold sync a bounded
+	// syncHadDeadline records whether the handler gave the sync a bounded
 	// context, so a test can prove a huge first folder cannot hang the request.
 	syncHadDeadline bool
 }
 
-func (f *fakeMessageStore) ListMessages(_ context.Context, q MessageQuery, limit, offset int) ([]MailMessage, error) {
+func (f *fakeMessageStore) ListMessages(_ context.Context, q MessageQuery, limit, offset int) (CachedPage, error) {
 	f.listCalls++
 	f.lastQuery, f.lastLimit, f.lastOffset = q, limit, offset
 	if f.unsynced {
-		return nil, ErrFolderNotSynced
+		return CachedPage{}, ErrFolderNotSynced
 	}
-	return f.rows, f.listErr
+	return CachedPage{Messages: f.rows, Syncing: f.syncing, Cached: f.cached, Exists: f.exists}, f.listErr
 }
 
 func (f *fakeMessageStore) SyncFolder(ctx context.Context, q MessageQuery) error {
@@ -345,5 +352,86 @@ func TestMessagePageSizeClampsStoredValue(t *testing.T) {
 	}
 	if got := messagePageSize(&AuthUser{}); got != defaultMessagePageSize {
 		t.Errorf("messagePageSize(unset) = %d, want the default %d", got, defaultMessagePageSize)
+	}
+}
+
+// TestMessageListSyncingShowsProgressNotEmpty proves a partially populated
+// folder renders an honest progress signal instead of a phantom empty state.
+func TestMessageListSyncingShowsProgressNotEmpty(t *testing.T) {
+	store := &fakeMessageStore{syncing: true, cached: 7, exists: 200}
+	s := messageTestServer(t, store)
+
+	body := renderMessages(t, s, "/mail/messages?folder=INBOX")
+
+	for _, want := range []string{
+		`class="message-syncing"`,
+		`role="status"`,
+		"Syncing… 7 of 200",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("syncing list missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, `class="message-empty"`) {
+		t.Errorf("syncing folder rendered a phantom empty state:\n%s", body)
+	}
+}
+
+// TestMessageListSyncingRendersCachedRowsWithProgress proves the partial rows
+// and the progress line coexist while older pages are still being filled.
+func TestMessageListSyncingRendersCachedRowsWithProgress(t *testing.T) {
+	store := &fakeMessageStore{
+		syncing: true, cached: 51, exists: 200,
+		rows: []MailMessage{{UID: 1, Subject: "partial row"}},
+	}
+	s := messageTestServer(t, store)
+
+	body := renderMessages(t, s, "/mail/messages?folder=INBOX")
+
+	if !strings.Contains(body, "partial row") {
+		t.Errorf("syncing list dropped its cached rows:\n%s", body)
+	}
+	if !strings.Contains(body, "Syncing… 51 of 200") {
+		t.Errorf("syncing list is missing its progress line:\n%s", body)
+	}
+}
+
+// TestMessageListSyncingResumesFill proves a folder already marked syncing is
+// handed back to the store to keep filling, not just the very first unsynced
+// read, so a crashed partial sync restarts.
+func TestMessageListSyncingResumesFill(t *testing.T) {
+	store := &fakeMessageStore{syncing: true, cached: 1, exists: 200, rows: []MailMessage{{UID: 1}}}
+	s := messageTestServer(t, store)
+
+	renderMessages(t, s, "/mail/messages?folder=INBOX")
+
+	if store.syncCalls != 1 {
+		t.Errorf("syncing folder triggered %d sync(s), want 1", store.syncCalls)
+	}
+	if store.listCalls != 2 {
+		t.Errorf("syncing folder read the store %d time(s), want 2 (before and after sync)", store.listCalls)
+	}
+}
+
+// TestMessageListNextOnlyAsDeepAsCacheFilled proves Next is offered only once a
+// lookahead row is cached, so a partial cache never serves shifted offsets from
+// a page whose successor is not there yet.
+func TestMessageListNextOnlyAsDeepAsCacheFilled(t *testing.T) {
+	onePage := &fakeMessageStore{
+		syncing: true, cached: defaultMessagePageSize, exists: 200,
+		rows: make([]MailMessage, defaultMessagePageSize),
+	}
+	body := renderMessages(t, messageTestServer(t, onePage), "/mail/messages?folder=INBOX")
+	if strings.Contains(body, "pager-older") {
+		t.Errorf("Next offered with only one page cached:\n%s", body)
+	}
+
+	deeper := &fakeMessageStore{
+		syncing: true, cached: defaultMessagePageSize + 1, exists: 200,
+		rows: make([]MailMessage, defaultMessagePageSize+1),
+	}
+	body = renderMessages(t, messageTestServer(t, deeper), "/mail/messages?folder=INBOX")
+	if !strings.Contains(body, "pager-older") {
+		t.Errorf("Next withheld though a lookahead row is cached:\n%s", body)
 	}
 }

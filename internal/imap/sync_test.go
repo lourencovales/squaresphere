@@ -55,6 +55,13 @@ func (f *fakeEnvelopeWriter) Upsert(_ context.Context, record imap.EnvelopeRecor
 	return nil
 }
 
+// UpsertBatch appends a whole page's records in order, mirroring the
+// one-transaction-per-page adapter.
+func (f *fakeEnvelopeWriter) UpsertBatch(_ context.Context, records []imap.EnvelopeRecord) error {
+	f.records = append(f.records, records...)
+	return nil
+}
+
 func (f *fakeEnvelopeWriter) DeleteMailbox(_ context.Context, _ int64, _ string) (int64, error) {
 	f.wipes++
 	f.records = nil
@@ -175,5 +182,136 @@ func TestSyncerEmptyMailbox(t *testing.T) {
 	}
 	if idx.state == nil || idx.state.UIDValidity != 9 {
 		t.Errorf("index = %+v, want uidvalidity 9 recorded", idx.state)
+	}
+}
+
+// TestStartColdSyncWritesNewestPageOnly proves a progressive cold sync writes
+// just the newest page and records the mailbox as syncing, so page 1 can paint
+// while the older pages are still pending.
+func TestStartColdSyncWritesNewestPageOnly(t *testing.T) {
+	conn := &fakeMailboxConn{
+		selectData: &goimap.SelectData{UIDValidity: 1000, UIDNext: 6, NumMessages: 5, HighestModSeq: 42},
+		uids:       []goimap.UID{5, 4, 3, 2, 1},
+	}
+	env := new(fakeEnvelopeWriter)
+	idx := new(fakeIndexWriter)
+
+	cs, err := imap.NewSyncer(env, idx).StartColdSync(t.Context(), conn, 7, "INBOX", 2, imap.BranchRebuild)
+	if err != nil {
+		t.Fatalf("StartColdSync: %v", err)
+	}
+	if cs.Done() {
+		t.Fatal("Done = true, want false with three pages pending")
+	}
+	if cs.Cached() != 2 || cs.Exists() != 5 {
+		t.Errorf("cached/exists = %d/%d, want 2/5", cs.Cached(), cs.Exists())
+	}
+	if env.wipes != 1 {
+		t.Errorf("wipes = %d, want 1", env.wipes)
+	}
+	wantUIDs := []uint32{5, 4}
+	if len(env.records) != len(wantUIDs) {
+		t.Fatalf("wrote %d records, want %d (the newest page only)", len(env.records), len(wantUIDs))
+	}
+	for i, want := range wantUIDs {
+		if env.records[i].UID != want {
+			t.Errorf("record %d uid = %d, want %d", i, env.records[i].UID, want)
+		}
+	}
+	if len(conn.fetched) != 1 || !slices.Equal(conn.fetched[0], []goimap.UID{5, 4, 3}) {
+		t.Errorf("fetches = %v, want a single newest-page window [5 4 3]", conn.fetched)
+	}
+	if idx.state == nil || !idx.state.Syncing || idx.state.Exists != 5 || idx.state.UIDValidity != 1000 {
+		t.Errorf("index = %+v, want syncing with uidvalidity 1000 and exists 5", idx.state)
+	}
+}
+
+// TestFillColdSyncFillsOlderPagesNewestToOldest proves the background fill
+// writes the remaining pages newest-first and clears the syncing marker on the
+// last one.
+func TestFillColdSyncFillsOlderPagesNewestToOldest(t *testing.T) {
+	conn := &fakeMailboxConn{
+		selectData: &goimap.SelectData{UIDValidity: 1000, UIDNext: 6, NumMessages: 5, HighestModSeq: 42},
+		uids:       []goimap.UID{5, 4, 3, 2, 1},
+	}
+	env := new(fakeEnvelopeWriter)
+	idx := new(fakeIndexWriter)
+	syncer := imap.NewSyncer(env, idx)
+
+	cs, err := syncer.StartColdSync(t.Context(), conn, 7, "INBOX", 2, imap.BranchRebuild)
+	if err != nil {
+		t.Fatalf("StartColdSync: %v", err)
+	}
+
+	if n, done, err := syncer.FillColdSync(t.Context(), conn, cs); err != nil || done || n != 2 {
+		t.Fatalf("FillColdSync 1 = (%d, %v, %v), want (2, false, nil)", n, done, err)
+	}
+	if !idx.state.Syncing {
+		t.Error("index is no longer syncing mid-fill, want syncing until the last page")
+	}
+	if n, done, err := syncer.FillColdSync(t.Context(), conn, cs); err != nil || !done || n != 1 {
+		t.Fatalf("FillColdSync 2 = (%d, %v, %v), want (1, true, nil)", n, done, err)
+	}
+	if !cs.Done() {
+		t.Error("Done = false, want true after the last page")
+	}
+	if idx.state.Syncing {
+		t.Error("index still syncing after the last page, want complete")
+	}
+
+	wantUIDs := []uint32{5, 4, 3, 2, 1}
+	for i, want := range wantUIDs {
+		if env.records[i].UID != want {
+			t.Errorf("record %d uid = %d, want %d", i, env.records[i].UID, want)
+		}
+	}
+	wantFetches := [][]goimap.UID{{5, 4, 3}, {3, 2, 1}, {1}}
+	for i, want := range wantFetches {
+		if !slices.Equal(conn.fetched[i], want) {
+			t.Errorf("fetch %d = %v, want %v", i, conn.fetched[i], want)
+		}
+	}
+}
+
+// TestStartColdSyncSinglePageIsAlreadyDone proves a mailbox that fits one page
+// is marked complete at once, so no worker is needed for it.
+func TestStartColdSyncSinglePageIsAlreadyDone(t *testing.T) {
+	conn := &fakeMailboxConn{
+		selectData: &goimap.SelectData{UIDValidity: 1000, UIDNext: 3, NumMessages: 2, HighestModSeq: 9},
+		uids:       []goimap.UID{2, 1},
+	}
+	env := new(fakeEnvelopeWriter)
+	idx := new(fakeIndexWriter)
+
+	cs, err := imap.NewSyncer(env, idx).StartColdSync(t.Context(), conn, 7, "INBOX", 50, imap.BranchRebuild)
+	if err != nil {
+		t.Fatalf("StartColdSync: %v", err)
+	}
+	if !cs.Done() {
+		t.Error("Done = false, want true when the whole mailbox fits one page")
+	}
+	if idx.state.Syncing {
+		t.Error("index is syncing, want complete for a one-page mailbox")
+	}
+}
+
+// TestStartColdSyncEmptyMailboxCompletes proves an empty mailbox still records
+// a complete, non-syncing index so a later reconnect has a valid baseline.
+func TestStartColdSyncEmptyMailboxCompletes(t *testing.T) {
+	conn := &fakeMailboxConn{
+		selectData: &goimap.SelectData{UIDValidity: 9, UIDNext: 1, NumMessages: 0},
+	}
+	env := new(fakeEnvelopeWriter)
+	idx := new(fakeIndexWriter)
+
+	cs, err := imap.NewSyncer(env, idx).StartColdSync(t.Context(), conn, 2, "INBOX", 50, imap.BranchRebuild)
+	if err != nil {
+		t.Fatalf("StartColdSync: %v", err)
+	}
+	if !cs.Done() || idx.state.Syncing || idx.state.UIDValidity != 9 {
+		t.Errorf("cs done = %v, index = %+v, want done with a complete uidvalidity 9 index", cs.Done(), idx.state)
+	}
+	if len(env.records) != 0 {
+		t.Errorf("wrote %d records, want 0", len(env.records))
 	}
 }
