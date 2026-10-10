@@ -15,9 +15,6 @@ import (
 // principal's children when the server omits the home set (Radicale). Discovery
 // creates a missing address book with an Extended MKCOL (RFC 5689).
 
-// errNoAddressBook reports that discovery completed but reached no principal.
-var errNoAddressBook = dav.ErrNoCollection
-
 // wellKnownPath is the RFC 6764 CardDAV bootstrapping path on the configured
 // host.
 const wellKnownPath = "/.well-known/carddav"

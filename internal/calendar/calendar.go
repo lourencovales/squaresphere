@@ -165,11 +165,11 @@ func (c *client) ListCalendars(ctx context.Context) ([]Calendar, error) {
 		// A deployment that points caldav.url directly at a calendar collection
 		// still works: use the configured path as the sole calendar. The
 		// fallback is logged rather than silently serving an empty list.
-		fallback := endpointPath(c.factory.endpoint)
+		fallback := dav.EndpointPath(c.factory.endpoint)
 		c.factory.logger.WarnContext(ctx,
 			"caldav: discovery did not yield a calendar; falling back to the configured path",
 			"error", err,
-			"endpoint", redactedURL(c.factory.endpoint),
+			"endpoint", dav.RedactedURL(c.factory.endpoint),
 			"fallback_path", fallback,
 		)
 		return []Calendar{{Path: fallback}}, nil
@@ -210,6 +210,9 @@ func (c *client) QueryObjects(ctx context.Context, calendarPath string, start, e
 	}
 	if calendarPath == "" {
 		return nil, errors.New("caldav: calendar path must not be empty")
+	}
+	if !start.Before(end) {
+		return nil, fmt.Errorf("caldav: window start %s is not before end %s", start, end)
 	}
 	query := &gocaldav.CalendarQuery{
 		CompRequest: gocaldav.CalendarCompRequest{
@@ -355,24 +358,4 @@ func objectFrom(object *gocaldav.CalendarObject) Object {
 		ETag: object.ETag,
 		Data: object.Data,
 	}
-}
-
-// redactedURL returns a URL string safe to log: any userinfo password is
-// replaced. An unparseable endpoint yields an empty string.
-func redactedURL(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return ""
-	}
-	return u.Redacted()
-}
-
-// endpointPath returns the path component of a CalDAV endpoint URL, or "/"
-// when it is empty.
-func endpointPath(endpoint string) string {
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Path == "" {
-		return "/"
-	}
-	return u.Path
 }

@@ -136,7 +136,7 @@ func expandGroup(uid string, master Event, overrides []Event, from, to time.Time
 // cancelled instance produces no occurrence. The window check is an overlap
 // test, so an event that begins before the window but ends inside it is kept.
 func occurrenceFor(e Event, start, end time.Time, viewer *time.Location, recurring bool, from, to time.Time) (Occurrence, bool) {
-	if e.Cancelled {
+	if e.Cancelled() {
 		return Occurrence{}, false
 	}
 	if !overlaps(start, end, from, to) {

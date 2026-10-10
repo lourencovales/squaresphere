@@ -67,3 +67,14 @@ url = "https://dav.assilvestrar.club/radicale/"
 # Collection name created when the user has no address book. No effect once a
 # collection is discovered. Must be a single path segment.
 address_book_name = "contacts"
+
+[caldav]
+# CalDAV calendar endpoint. Calendars and events live on this server; the
+# webmail authenticates with each user's mail username/password (no second
+# credential). The URL may be a host/base URL or a collection URL: the calendar
+# is discovered from it via /.well-known/caldav and the principal, and a default
+# calendar is created if the user has none.
+url = "https://dav.assilvestrar.club/radicale/"
+# Collection name created when the user has no calendar. No effect once a
+# collection is discovered. Must be a single path segment.
+calendar_name = "calendar"

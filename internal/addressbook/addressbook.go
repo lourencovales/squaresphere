@@ -25,6 +25,8 @@ import (
 	vcard "github.com/emersion/go-vcard"
 	gowebdav "github.com/emersion/go-webdav"
 	gocarddav "github.com/emersion/go-webdav/carddav"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/dav"
 )
 
 // defaultTimeout bounds a single CardDAV request so a slow or unreachable
@@ -278,37 +280,17 @@ func (c *client) addressBook(ctx context.Context) (string, error) {
 	}
 	book, err := c.discover(ctx)
 	if err != nil {
-		fallback := endpointPath(c.factory.endpoint)
+		fallback := dav.EndpointPath(c.factory.endpoint)
 		c.factory.logger.WarnContext(ctx,
 			"carddav: discovery did not yield an address book; falling back to the configured path",
 			"error", err,
-			"endpoint", redactedURL(c.factory.endpoint),
+			"endpoint", dav.RedactedURL(c.factory.endpoint),
 			"fallback_path", fallback,
 		)
 		return fallback, nil
 	}
 	c.factory.cache.storePath(c.username, book)
 	return book, nil
-}
-
-// redactedURL returns a URL string safe to log: any userinfo password is
-// replaced. An unparseable endpoint yields an empty string.
-func redactedURL(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return ""
-	}
-	return u.Redacted()
-}
-
-// endpointPath returns the path component of a CardDAV endpoint URL, or "/"
-// when it is empty.
-func endpointPath(endpoint string) string {
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Path == "" {
-		return "/"
-	}
-	return u.Path
 }
 
 // newUID returns a random vCard UID.

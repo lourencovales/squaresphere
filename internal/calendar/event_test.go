@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/emersion/go-ical"
 )
 
 const lisbonRoundTripICS = `BEGIN:VCALENDAR
@@ -125,7 +127,10 @@ END:VCALENDAR
 	}
 }
 
-func TestParseRejectsUnknownTimezone(t *testing.T) {
+// TestParseSkipsUnknownTimezoneEventAndReports proves one unparseable VEVENT
+// does not hide the rest of the calendar: the good event is returned and the
+// bad one is surfaced in the error rather than failing the whole parse.
+func TestParseSkipsUnknownTimezoneEventAndReports(t *testing.T) {
 	ics := `BEGIN:VCALENDAR
 VERSION:2.0
 PRODID:-//test//EN
@@ -135,14 +140,129 @@ DTSTAMP:20240301T120000Z
 DTSTART;TZID=W. Europe Standard Time:20240325T090000
 DTEND;TZID=W. Europe Standard Time:20240325T100000
 END:VEVENT
+BEGIN:VEVENT
+UID:good@example.com
+DTSTAMP:20240301T120000Z
+DTSTART;TZID=Europe/Lisbon:20240325T090000
+DTEND;TZID=Europe/Lisbon:20240325T100000
+SUMMARY:Good
+END:VEVENT
 END:VCALENDAR
 `
-	_, err := Parse([]byte(ics), "work")
+	events, err := Parse([]byte(ics), "work")
 	if err == nil {
-		t.Fatal("Parse succeeded, want unknown-timezone error")
+		t.Fatal("Parse succeeded, want the skipped event reported as an error")
 	}
 	if !strings.Contains(err.Error(), "unknown timezone") {
 		t.Fatalf("error = %v, want it to mention unknown timezone", err)
+	}
+	if len(events) != 1 || events[0].UID != "good@example.com" {
+		t.Fatalf("events = %+v, want only the parseable event", events)
+	}
+}
+
+// TestParseDurationFallback proves DTEND is derived from DTSTART + DURATION
+// when the event carries a DURATION instead of an explicit end.
+func TestParseDurationFallback(t *testing.T) {
+	ics := `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//test//EN
+BEGIN:VEVENT
+UID:duration@example.com
+DTSTAMP:20240301T120000Z
+DTSTART;TZID=Europe/Lisbon:20240325T090000
+DURATION:PT1H30M
+END:VEVENT
+END:VCALENDAR
+`
+	ev := mustParseOne(t, ics, "work")
+	wantEnd := ev.Start.Add(90 * time.Minute)
+	if !ev.End.Equal(wantEnd) {
+		t.Errorf("End = %s, want %s (DTSTART + DURATION)", ev.End, wantEnd)
+	}
+}
+
+// TestStatusConfirmedRoundTrips proves an authored STATUS:CONFIRMED survives a
+// parse/encode round-trip instead of being silently dropped.
+func TestStatusConfirmedRoundTrips(t *testing.T) {
+	ics := `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//test//EN
+BEGIN:VEVENT
+UID:confirmed@example.com
+DTSTAMP:20240301T120000Z
+DTSTART;TZID=Europe/Lisbon:20240325T090000
+DTEND;TZID=Europe/Lisbon:20240325T100000
+STATUS:CONFIRMED
+END:VEVENT
+END:VCALENDAR
+`
+	ev := mustParseOne(t, ics, "work")
+	if ev.Status != ical.EventConfirmed {
+		t.Fatalf("Status = %q, want CONFIRMED", ev.Status)
+	}
+	if ev.Cancelled() {
+		t.Fatal("Cancelled = true, want false for CONFIRMED")
+	}
+	encoded, err := ev.Encode()
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	if !strings.Contains(string(encoded), "STATUS:CONFIRMED") {
+		t.Errorf("encoded event lost STATUS:CONFIRMED:\n%s", encoded)
+	}
+}
+
+// TestUncancelsOverrideWhenStatusCleared proves a parsed STATUS:CANCELLED
+// override can be un-cancelled: clearing Status drops the property rather than
+// leaving the cloned raw component's STATUS:CANCELLED in place.
+func TestUncancelsOverrideWhenStatusCleared(t *testing.T) {
+	ics := `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//test//EN
+BEGIN:VEVENT
+UID:weekly@example.com
+DTSTAMP:20240301T120000Z
+DTSTART;TZID=Europe/Lisbon:20240325T090000
+DTEND;TZID=Europe/Lisbon:20240325T093000
+RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=3
+END:VEVENT
+BEGIN:VEVENT
+UID:weekly@example.com
+DTSTAMP:20240330T120000Z
+RECURRENCE-ID;TZID=Europe/Lisbon:20240401T090000
+DTSTART;TZID=Europe/Lisbon:20240401T090000
+DTEND;TZID=Europe/Lisbon:20240401T093000
+STATUS:CANCELLED
+END:VEVENT
+END:VCALENDAR
+`
+	events, err := Parse([]byte(ics), "work")
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(events) != 2 {
+		t.Fatalf("got %d events, want 2", len(events))
+	}
+	override := events[1]
+	if !override.Cancelled() {
+		t.Fatal("parsed override is not cancelled")
+	}
+
+	override.Status = ""
+	encoded, err := override.Encode()
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	if strings.Contains(string(encoded), "STATUS:CANCELLED") {
+		t.Errorf("encoded override kept STATUS:CANCELLED after clearing Status:\n%s", encoded)
+	}
+	again, err := Parse(encoded, "work")
+	if err != nil {
+		t.Fatalf("re-Parse: %v", err)
+	}
+	if len(again) != 1 || again[0].Cancelled() {
+		t.Fatalf("re-parsed override = %+v, want an uncancelled event", again)
 	}
 }
 
