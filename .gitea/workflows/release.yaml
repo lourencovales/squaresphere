@@ -31,15 +31,17 @@ on:
 jobs:
   release:
     runs-on: linux-amd64
+    env:
+      RELEASE_TAG: ${{ gitea.ref_name }}
     steps:
       - uses: lourenco/actions/checkout@v1
         with:
           token: ${{ secrets.REPO_SECRET }}
       - name: validate tag name
         run: |
-          case "$GITEA_REF_NAME" in
-            *[!A-Za-z0-9._-]*)
-              echo "unsupported tag name: $GITEA_REF_NAME"
+          case "$RELEASE_TAG" in
+            ''|*[!A-Za-z0-9._-]*)
+              echo "unsupported tag name: $RELEASE_TAG"
               exit 1 ;;
           esac
       - name: build sanity gate
@@ -48,11 +50,11 @@ jobs:
         run: |
           mkdir -p dist
           GOOS=linux GOARCH=amd64 go build \
-            -ldflags "-X main.version=$GITEA_REF_NAME" \
+            -ldflags "-X main.version=$RELEASE_TAG" \
             -o dist/webmail-linux-amd64 ./cmd/webmail
       - name: extract release notes from CHANGELOG
         run: |
-          awk "/^## \[${GITEA_REF_NAME}\]/{found=1; next} \
+          awk "/^## \[${RELEASE_TAG}\]/{found=1; next} \
                /^## \[v[0-9]/{if(found) exit} found" \
               CHANGELOG.md > release_notes.txt
       - name: require release notes
@@ -61,6 +63,6 @@ jobs:
         uses: lourenco/actions/release@05a2a1fb129717e1a140c3e2cfaf7586585745b6
         with:
           token: ${{ secrets.RELEASE_SECRET }}
-          tag: ${{ gitea.ref_name }}
+          tag: ${{ env.RELEASE_TAG }}
           files: dist/webmail-linux-amd64
           body_path: release_notes.txt
