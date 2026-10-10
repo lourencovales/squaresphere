@@ -120,3 +120,14 @@ under the active key, so a failed or interrupted run can simply be repeated.
 | `max_attachments` | `WEBMAIL_LIMITS_MAX_ATTACHMENTS` | `50` | Maximum attachments per message. |
 | `max_recipients` | `WEBMAIL_LIMITS_MAX_RECIPIENTS` | `100` | Maximum envelope recipients per send; ≥ 1. |
 | `page_size` | `WEBMAIL_LIMITS_PAGE_SIZE` | `50` | Messages per list page (fetched as `page_size + 1` to detect more pages). |
+
+## `[carddav]`
+
+The address book endpoint. Contacts live on the CardDAV server (Radicale);
+the webmail is a client, keeps no local contacts table, and authenticates each
+request with the signed-in user's mail username/password from the session
+password vault — there is no second credential.
+
+| Key | Env | Default | Notes |
+| --- | --- | --- | --- |
+| `url` | `WEBMAIL_CARDDAV_URL` | `https://dav.assilvestrar.club/radicale/` | Absolute URL of the CardDAV endpoint. The user's address book is discovered from it; if discovery is unsupported, the path is treated as the collection directly. |

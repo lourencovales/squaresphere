@@ -76,6 +76,10 @@ type Server struct {
 	// built-in defaults and refuses saves.
 	settings SettingsStore
 
+	// contacts builds per-user CardDAV address books (ticket 16). Nil serves
+	// the contacts page as unavailable and offers no compose autocomplete.
+	contacts ContactStoreFactory
+
 	// hooks is the typed hook bus the plugin seams dispatch through
 	// (ADR-0004). It is always non-nil: New builds one so a seam never has to
 	// nil-check.

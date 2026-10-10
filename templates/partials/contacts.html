@@ -1,0 +1,52 @@
+{{define "contacts"}}
+<section class="contacts" id="contacts" aria-labelledby="contacts-title">
+<h1 id="contacts-title">Contacts</h1>
+{{if .Notice}}<p class="contacts-notice" role="status">{{.Notice}}</p>{{end}}
+{{if .Error}}<p class="contacts-error" role="alert">{{.Error}}</p>{{end}}
+<form class="contacts-search" method="get" action="/contacts" role="search">
+<label for="contacts-query">Search</label>
+<input id="contacts-query" type="search" name="q" value="{{.Query}}"
+       hx-get="/contacts/list" hx-target="#contacts-list" hx-swap="outerHTML"
+       hx-trigger="keyup changed delay:300ms, search">
+<button type="submit">Search</button>
+</form>
+<form class="contact-form" id="contact-form" method="post" action="/contacts/save"
+      hx-post="/contacts/save" hx-target="#contacts" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="path" value="{{.Form.Path}}">
+<input type="hidden" name="uid" value="{{.Form.UID}}">
+<input type="hidden" name="q" value="{{.Query}}">
+<p class="contact-field">
+<label for="contact-name">Name</label>
+<input id="contact-name" name="display_name" type="text" value="{{.Form.DisplayName}}">
+</p>
+<p class="contact-field">
+<label for="contact-emails">Emails</label>
+<input id="contact-emails" name="emails" type="text" value="{{.Form.Emails}}" placeholder="comma-separated">
+</p>
+<p class="contact-field">
+<label for="contact-org">Organization</label>
+<input id="contact-org" name="organization" type="text" value="{{.Form.Organization}}">
+</p>
+<button type="submit">{{if .Form.Path}}Save contact{{else}}Add contact{{end}}</button>
+{{if .Form.Path}}<button type="submit" formaction="/contacts/delete"
+        hx-post="/contacts/delete" hx-target="#contacts" hx-swap="outerHTML">Delete</button>{{end}}
+</form>
+{{template "contacts-list" .}}
+</section>
+{{end}}
+
+{{define "contacts-list"}}
+<div id="contacts-list" class="contacts-list">
+{{if .ListError}}<p class="contacts-error" role="alert">{{.ListError}}</p>{{end}}
+{{if .Contacts}}<ul class="contact-rows">
+{{range .Contacts}}<li class="contact-row">
+<span class="contact-name">{{.DisplayName}}</span>
+<span class="contact-emails">{{.EmailsLabel}}</span>
+{{if .Organization}}<span class="contact-org">{{.Organization}}</span>{{end}}
+<button type="button" hx-get="{{.EditURL}}" hx-target="#contacts" hx-swap="outerHTML">Edit</button>
+</li>
+{{end}}</ul>
+{{else}}<p class="contacts-empty">No contacts.</p>{{end}}
+</div>
+{{end}}

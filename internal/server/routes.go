@@ -38,6 +38,13 @@ func (s *Server) routes(static fs.FS) {
 	s.mux.Handle("GET /settings", s.requireAuth(http.HandlerFunc(s.handleSettings)))
 	s.mux.Handle("POST /settings", s.requireAuth(http.HandlerFunc(s.handleSettingsPost)))
 	s.mux.Handle("GET /help", s.requireAuth(http.HandlerFunc(s.handleHelp)))
+
+	// Ticket 16: the CardDAV-backed address book and its compose autocomplete.
+	s.mux.Handle("GET /contacts", s.requireAuth(http.HandlerFunc(s.handleContacts)))
+	s.mux.Handle("GET /contacts/list", s.requireAuth(http.HandlerFunc(s.handleContactList)))
+	s.mux.Handle("GET /contacts/edit", s.requireAuth(http.HandlerFunc(s.handleContactEdit)))
+	s.mux.Handle("POST /contacts/save", s.requireAuth(http.HandlerFunc(s.handleContactSave)))
+	s.mux.Handle("POST /contacts/delete", s.requireAuth(http.HandlerFunc(s.handleContactDelete)))
 }
 
 // handleIndex redirects the site root to the entry page.

@@ -5,6 +5,7 @@
 <nav class="mail-toolbar-actions" aria-label="Mail actions">
 <button type="button" hx-get="/compose" hx-target="#mail-pane" hx-swap="innerHTML">Compose</button>
 <a class="mail-settings" href="/settings" hx-get="/settings" hx-target="#mail-pane" hx-swap="innerHTML">Settings</a>
+<a class="mail-contacts" href="/contacts" hx-get="/contacts" hx-target="#mail-pane" hx-swap="innerHTML">Contacts</a>
 <a class="mail-help" href="/help" hx-get="/help" hx-target="#mail-pane" hx-swap="innerHTML">Keyboard shortcuts</a>
 </nav>
 <span class="identity">Signed in as {{.Username}}</span>
