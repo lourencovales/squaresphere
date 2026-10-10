@@ -45,11 +45,10 @@ func TestReplaceDraftReplacesAndDeletes(t *testing.T) {
 	}
 	lease.Release()
 
-	count, flags := mailboxCountAndFlags(t, fake, "Drafts")
+	count, _ := mailboxCountAndFlags(t, fake, "Drafts")
 	if count != 0 {
 		t.Errorf("Drafts holds %d messages after DeleteDraft, want 0", count)
 	}
-	_ = flags
 }
 
 // TestReplaceDraftAppendsOne proves a single save lands one \Draft-flagged

@@ -9,7 +9,7 @@
 # is unavailable. The real-stack integration suite (tests/integration) therefore
 # does NOT run here — it stays the pre-release gate against the dev stack. CI
 # proves protocol logic hermetically instead, via in-process fakes (ticket 23),
-# which `go test ./...` picks up automatically once written. Releases run in
+# which `go test ./...` now picks up automatically. Releases run in
 # the separate, tag-only Release workflow (.gitea/workflows/release.yaml), which
 # carries no path filters so a `v*` tag can never be skipped (gitea#34223).
 #

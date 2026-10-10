@@ -16,7 +16,7 @@ dev stack.
 | File | What it is |
 | --- | --- |
 | `fakeimap_test.go` | `startFakeIMAP`: a `go-imap/v2` `imapserver` + `imapmemserver` over implicit TLS, advertising `IMAP4rev1`, `UIDPLUS` and `IDLE`, with the standard mailboxes seeded. |
-| `fakesmtp_test.go` | `startFakeSMTP`: a ~60-line `emersion/go-smtp` in-memory backend with STARTTLS and AUTH (PLAIN, LOGIN), recording every accepted transaction. |
+| `fakesmtp_test.go` | `startFakeSMTP`: an `emersion/go-smtp` in-memory backend with STARTTLS and AUTH (PLAIN, LOGIN), recording every accepted transaction. |
 | `fakeenv_test.go` | Per-test self-signed TLS, and the in-memory `EnvelopeWriter` / `IndexStore` / `EnvelopeDeleter` seams that stand in for the Postgres repositories. |
 
 Tests dial `internal/imap` with `fake.config()`, exactly as they would a real
