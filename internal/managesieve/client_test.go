@@ -1,15 +1,20 @@
 package managesieve
 
 import (
+	"bufio"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"errors"
+	"fmt"
+	"io"
 	"math/big"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -427,4 +432,245 @@ func TestDialEmptyHost(t *testing.T) {
 	if _, err := Dial(t.Context(), Config{}, testUser, testPass); !errors.Is(err, ErrDial) {
 		t.Errorf("dial with an empty host = %v, want ErrDial", err)
 	}
+}
+
+// TestParseCapabilitySegmentedValue proves a capability value split across
+// several quoted strings is decoded whole, so SASLMechanisms and
+// SieveExtensions tokenize it correctly (RFC 5804 §1.9).
+func TestParseCapabilitySegmentedValue(t *testing.T) {
+	cases := []struct{ line, name, value string }{
+		{`"SASL" "PLAIN" "LOGIN"`, "SASL", "PLAIN LOGIN"},
+		{`"SIEVE" "fileinto" "imap4flags"`, "SIEVE", "fileinto imap4flags"},
+		{`"SASL" "PLAIN"`, "SASL", "PLAIN"},
+		{`"STARTTLS"`, "STARTTLS", ""},
+		{`SASL PLAIN LOGIN`, "SASL", "PLAIN LOGIN"},
+	}
+	for _, tc := range cases {
+		name, value := parseCapabilityLine(tc.line)
+		if name != tc.name || value != tc.value {
+			t.Errorf("parseCapabilityLine(%q) = (%q, %q), want (%q, %q)", tc.line, name, value, tc.name, tc.value)
+		}
+	}
+
+	caps := Capabilities{raw: map[string]string{}}
+	name, value := parseCapabilityLine(`"SASL" "PLAIN" "LOGIN"`)
+	caps.raw[name] = value
+	if got := caps.SASLMechanisms(); !slices.Equal(got, []string{"PLAIN", "LOGIN"}) {
+		t.Errorf("SASLMechanisms() = %v, want [PLAIN LOGIN]", got)
+	}
+	name, value = parseCapabilityLine(`"SIEVE" "fileinto" "imap4flags"`)
+	caps.raw[name] = value
+	if got := caps.SieveExtensions(); !slices.Equal(got, []string{"fileinto", "imap4flags"}) {
+		t.Errorf("SieveExtensions() = %v, want [fileinto imap4flags]", got)
+	}
+}
+
+// scriptedServer runs a caller-supplied ManageSieve exchange against one
+// accepted connection, for the wire shapes the in-process migadu server cannot
+// express (a greeting without SASL-IR, a hand-written OK warning).
+type scriptedServer struct {
+	cfg  Config
+	done chan error
+}
+
+// startScriptedServer listens on a random loopback port and runs script against
+// the first connection. wait must be called to surface the script's error.
+func startScriptedServer(t *testing.T, script func(r *bufio.Reader, w *bufio.Writer) error) *scriptedServer {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	s := &scriptedServer{
+		cfg:  Config{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, TLSMode: TLSNone, Timeout: 5 * time.Second},
+		done: make(chan error, 1),
+	}
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			s.done <- err
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		s.done <- script(bufio.NewReader(conn), bufio.NewWriter(conn))
+	}()
+	return s
+}
+
+// wait reports the script's error, failing the test if the exchange went wrong.
+func (s *scriptedServer) wait(t *testing.T) {
+	t.Helper()
+	if err := <-s.done; err != nil {
+		t.Fatalf("scripted server: %v", err)
+	}
+}
+
+// scriptLine writes one CRLF-terminated line and flushes it.
+func scriptLine(w *bufio.Writer, line string) error {
+	if _, err := w.WriteString(line + "\r\n"); err != nil {
+		return err
+	}
+	return w.Flush()
+}
+
+// TestAuthenticateWithoutSASLIR proves that when the server does not advertise
+// SASL-IR the initial response is withheld from the AUTHENTICATE line and sent
+// after the server's empty challenge (RFC 5804 §2.1).
+func TestAuthenticateWithoutSASLIR(t *testing.T) {
+	srv := startScriptedServer(t, func(r *bufio.Reader, w *bufio.Writer) error {
+		for _, line := range []string{
+			`"IMPLEMENTATION" "scripted"`,
+			`"SIEVE" "fileinto"`,
+			`"SASL" "PLAIN"`, // deliberately no SASL-IR
+			`OK "ready"`,
+		} {
+			if err := scriptLine(w, line); err != nil {
+				return err
+			}
+		}
+		line, err := r.ReadString('\n')
+		if err != nil {
+			return err
+		}
+		mech, ir, ok := parseAuthenticate(strings.TrimSpace(line))
+		if !ok || mech != "PLAIN" {
+			return fmt.Errorf("expected AUTHENTICATE PLAIN, got %q", strings.TrimSpace(line))
+		}
+		if ir != "" {
+			return fmt.Errorf("initial response %q sent without SASL-IR", ir)
+		}
+		// Without an initial response the server requests it with an empty
+		// challenge; the client must answer with the mechanism's blob.
+		if err := scriptLine(w, `""`); err != nil {
+			return err
+		}
+		challenge, err := r.ReadString('\n')
+		if err != nil {
+			return err
+		}
+		blob, err := base64.StdEncoding.DecodeString(unquote(strings.TrimSpace(challenge)))
+		if err != nil {
+			return err
+		}
+		if want := "\x00" + testUser + "\x00" + testPass; string(blob) != want {
+			return fmt.Errorf("initial response = %q, want %q", blob, want)
+		}
+		if err := scriptLine(w, `OK "Authenticated"`); err != nil {
+			return err
+		}
+		// One command proves the client resumes reading after auth.
+		if _, err := r.ReadString('\n'); err != nil {
+			return err
+		}
+		return scriptLine(w, "OK")
+	})
+
+	c, err := Dial(t.Context(), srv.cfg, testUser, testPass)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer c.Close()
+	if _, err := c.ListScripts(t.Context()); err != nil {
+		t.Fatalf("list after no-IR auth: %v", err)
+	}
+	srv.wait(t)
+}
+
+// TestPutScriptExtractsWarnings proves the client surfaces the text of an
+// `OK (WARNINGS) "..."` reply from PUTSCRIPT (RFC 5804 §2.6).
+func TestPutScriptExtractsWarnings(t *testing.T) {
+	srv := startScriptedServer(t, func(r *bufio.Reader, w *bufio.Writer) error {
+		for _, line := range []string{
+			`"IMPLEMENTATION" "scripted"`,
+			`"SASL" "PLAIN"`,
+			`"SASL-IR"`,
+			`OK "ready"`,
+		} {
+			if err := scriptLine(w, line); err != nil {
+				return err
+			}
+		}
+		// SASL-IR: the PLAIN blob rides on the AUTHENTICATE line.
+		if _, err := r.ReadString('\n'); err != nil {
+			return err
+		}
+		if err := scriptLine(w, `OK "Authenticated"`); err != nil {
+			return err
+		}
+		// PUTSCRIPT "<name>" {N+}, then the literal body and its trailing CRLF.
+		head, err := r.ReadString('\n')
+		if err != nil {
+			return err
+		}
+		brace := strings.LastIndex(head, "{")
+		if brace < 0 {
+			return fmt.Errorf("expected a PUTSCRIPT literal, got %q", strings.TrimSpace(head))
+		}
+		n, ok := parseLiteralLength(head[brace:])
+		if !ok {
+			return fmt.Errorf("expected a PUTSCRIPT literal, got %q", strings.TrimSpace(head))
+		}
+		if _, err := io.ReadFull(r, make([]byte, n+2)); err != nil {
+			return err
+		}
+		return scriptLine(w, `OK (WARNINGS) "line 3: deprecated construct"`)
+	})
+
+	c, err := Dial(t.Context(), srv.cfg, testUser, testPass)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer c.Close()
+
+	warnings, err := c.PutScript(t.Context(), "news", "keep;\n")
+	if err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	if want := "line 3: deprecated construct"; warnings != want {
+		t.Errorf("warnings = %q, want %q", warnings, want)
+	}
+	srv.wait(t)
+}
+
+// TestReadLineBounded proves readLine refuses a line longer than maxLineLength
+// instead of growing the read buffer without limit (RFC 5804 requires CRLF
+// framing; a non-compliant server must not be able to OOM the client).
+func TestReadLineBounded(t *testing.T) {
+	srv := startScriptedServer(t, func(r *bufio.Reader, w *bufio.Writer) error {
+		for _, line := range []string{
+			`"SASL" "PLAIN"`,
+			`"SASL-IR"`,
+			`OK "ready"`,
+		} {
+			if err := scriptLine(w, line); err != nil {
+				return err
+			}
+		}
+		if _, err := r.ReadString('\n'); err != nil {
+			return err
+		}
+		if err := scriptLine(w, `OK "Authenticated"`); err != nil {
+			return err
+		}
+		if _, err := r.ReadString('\n'); err != nil {
+			return err
+		}
+		// A line far past the bound, with no terminator.
+		if _, err := w.WriteString(strings.Repeat("a", maxLineLength+10)); err != nil {
+			return err
+		}
+		return w.Flush()
+	})
+
+	c, err := Dial(t.Context(), srv.cfg, testUser, testPass)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer c.Close()
+	if _, err := c.ListScripts(t.Context()); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("ListScripts over a long line = %v, want ErrTooLarge", err)
+	}
+	srv.wait(t)
 }

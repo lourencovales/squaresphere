@@ -40,13 +40,21 @@ func TestManageSieveFilterRoundTrip(t *testing.T) {
 	user := requireEnv(t, "WEBMAIL_TEST1_USER")
 	pass := requireEnv(t, "WEBMAIL_TEST1_PASS")
 
+	// Honor the configured TLS mode so a reachable STARTTLS (or cleartext
+	// loopback) endpoint is exercised instead of being skipped when implicit
+	// TLS is not what the dev server offers.
+	tlsMode := config.Defaults().ManageSieve.TLSMode
+	if mode := os.Getenv("WEBMAIL_MANAGESIEVE_TLS_MODE"); mode != "" {
+		tlsMode = mode
+	}
+
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
 	cfg := managesieve.Config{
 		Host:    host,
 		Port:    port,
-		TLSMode: managesieve.TLSImplicit,
+		TLSMode: tlsMode,
 		Dialer:  &net.Dialer{Timeout: 5 * time.Second},
 		Timeout: 10 * time.Second,
 	}

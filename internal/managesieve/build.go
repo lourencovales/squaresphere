@@ -75,6 +75,19 @@ func BuildScript(rules []Rule) (string, error) {
 	requires := map[string]bool{}
 	var body strings.Builder
 	for i, r := range rules {
+		// A Sieve quoted string cannot hold a raw CR or LF, so a value
+		// carrying one (e.g. injected through a POST) is rejected rather than
+		// rendered as a broken or split script.
+		for _, f := range [...]struct{ name, value string }{
+			{"header name", r.Key},
+			{"match value", r.Value},
+			{"target", r.Target},
+			{"message", r.Message},
+		} {
+			if strings.ContainsAny(f.value, "\r\n") {
+				return "", fmt.Errorf("rule %d: %s contains a line break", i+1, f.name)
+			}
+		}
 		cond, err := condition(r)
 		if err != nil {
 			return "", fmt.Errorf("rule %d: %w", i+1, err)

@@ -91,7 +91,8 @@ func TestClientTransportErrorIsErrConn(t *testing.T) {
 
 // TestLoginMechanism exercises the LOGIN SASL fallback against a scripted
 // server: the migadu test server only implements PLAIN, so the LOGIN exchange
-// is driven here at the wire level.
+// is driven here at the wire level, with SASL-IR advertised so the username
+// rides on the AUTHENTICATE line.
 func TestLoginMechanism(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -151,6 +152,9 @@ func serveLoginScript(ln net.Listener) error {
 		return err
 	}
 	if err := write(`"SASL" "LOGIN"`); err != nil {
+		return err
+	}
+	if err := write(`"SASL-IR"`); err != nil {
 		return err
 	}
 	if err := write(`OK "ready"`); err != nil {

@@ -307,22 +307,30 @@ func (c *Client) authenticate(ctx context.Context, username, password string) er
 }
 
 // saslExchange drives a SASL client through the RFC 5804 §2.1 AUTHENTICATE
-// exchange. An initial response is sent on the AUTHENTICATE line when the
-// mechanism supplies one (PLAIN always does; go-sasl's LOGIN client sends the
-// username); otherwise the server's challenge is answered in turn.
+// exchange. When the server advertises SASL-IR (RFC 4959) the mechanism's
+// initial response rides on the AUTHENTICATE line; otherwise the server's
+// challenge requests it, and later challenges are answered in turn.
 func (c *Client) saslExchange(ctx context.Context, client sasl.Client) error {
 	mech, ir, err := client.Start()
 	if err != nil {
 		return err
 	}
+	// RFC 5804 §2.1 permits an initial response on the AUTHENTICATE line only
+	// when the server advertises SASL-IR (RFC 4959); without it the server sends
+	// an empty challenge that requests the initial response.
+	useIR := ir != nil && c.caps.Has("SASL-IR")
 	line := "AUTHENTICATE " + quote(mech)
-	if ir != nil {
+	if useIR {
 		line += " " + quote(base64.StdEncoding.EncodeToString(ir))
 	}
 	if err := c.writeLine(ctx, line); err != nil {
 		return err
 	}
 
+	var pendingIR []byte
+	if !useIR {
+		pendingIR = ir
+	}
 	for {
 		resp, err := c.readLine(ctx)
 		if err != nil {
@@ -334,14 +342,22 @@ func (c *Client) saslExchange(ctx context.Context, client sasl.Client) error {
 		if isStatus(resp, "NO") || isStatus(resp, "BYE") {
 			return &ServerError{Response: resp}
 		}
-		challenge := strings.TrimSpace(unquote(resp))
-		decoded, err := base64.StdEncoding.DecodeString(challenge)
-		if err != nil {
-			return fmt.Errorf("%w: malformed SASL challenge %q", ErrProtocol, resp)
-		}
-		out, err := client.Next(decoded)
-		if err != nil {
-			return err
+		var out []byte
+		if pendingIR != nil {
+			// The first challenge after a no-IR AUTHENTICATE asks for the
+			// initial response; send it verbatim.
+			out = pendingIR
+			pendingIR = nil
+		} else {
+			challenge := strings.TrimSpace(unquote(resp))
+			decoded, err := base64.StdEncoding.DecodeString(challenge)
+			if err != nil {
+				return fmt.Errorf("%w: malformed SASL challenge %q", ErrProtocol, resp)
+			}
+			out, err = client.Next(decoded)
+			if err != nil {
+				return err
+			}
 		}
 		if err := c.writeLine(ctx, quote(base64.StdEncoding.EncodeToString(out))); err != nil {
 			return err
@@ -580,16 +596,22 @@ func (c *Client) writeRaw(ctx context.Context, parts ...string) error {
 }
 
 // readLine reads one CRLF-terminated line and returns it without the terminator.
+// The read is bounded to maxLineLength bytes so a non-compliant server that
+// never sends a newline cannot grow the buffer without limit.
 func (c *Client) readLine(ctx context.Context) (string, error) {
 	c.setDeadline(ctx)
-	line, err := c.br.ReadString('\n')
-	if err != nil {
-		return "", fmt.Errorf("%w: %s: read: %w", ErrConn, c.addr, err)
+	var b strings.Builder
+	for b.Len() <= maxLineLength {
+		ch, err := c.br.ReadByte()
+		if err != nil {
+			return "", fmt.Errorf("%w: %s: read: %w", ErrConn, c.addr, err)
+		}
+		if ch == '\n' {
+			return strings.TrimRight(b.String(), "\r\n"), nil
+		}
+		b.WriteByte(ch)
 	}
-	if len(line) > maxLineLength {
-		return "", fmt.Errorf("%w: response line exceeds %d bytes", ErrTooLarge, maxLineLength)
-	}
-	return strings.TrimRight(line, "\r\n"), nil
+	return "", fmt.Errorf("%w: response line exceeds %d bytes", ErrTooLarge, maxLineLength)
 }
 
 // setDeadline arms the socket deadline for one operation, bounded by both the
@@ -721,7 +743,7 @@ func parseLiteralLength(line string) (int, bool) {
 }
 
 // parseCapabilityLine splits a capability line into its (unquoted) name and
-// optional (unquoted) value, tolerating a bare, unquoted token.
+// decoded value, tolerating a bare, unquoted token.
 func parseCapabilityLine(line string) (name, value string) {
 	line = strings.TrimSpace(line)
 	if line == "" {
@@ -729,14 +751,40 @@ func parseCapabilityLine(line string) (name, value string) {
 	}
 	if line[0] != '"' {
 		head, rest, _ := strings.Cut(line, " ")
-		return head, unquote(strings.TrimSpace(rest))
+		return head, parseCapabilityValue(rest)
 	}
 	end := closingQuote(line)
 	if end < 0 {
 		return "", ""
 	}
 	name = unquote(line[:end+1])
-	return name, unquote(strings.TrimSpace(line[end+1:]))
+	return name, parseCapabilityValue(line[end+1:])
+}
+
+// parseCapabilityValue decodes a capability value. RFC 5804 renders the value
+// as one or more quoted strings (a bare atom is tolerated), so a server may
+// split it — e.g. `"SASL" "PLAIN" "LOGIN"` or `"SIEVE" "fileinto"
+// "imap4flags"`. The decoded segments are joined with single spaces so
+// SASLMechanisms and SieveExtensions can tokenize the whole value.
+func parseCapabilityValue(s string) string {
+	s = strings.TrimSpace(s)
+	var parts []string
+	for len(s) > 0 {
+		if s[0] == '"' {
+			end := closingQuote(s)
+			if end < 0 {
+				parts = append(parts, unquote(s))
+				break
+			}
+			parts = append(parts, unquote(s[:end+1]))
+			s = strings.TrimSpace(s[end+1:])
+			continue
+		}
+		head, rest, _ := strings.Cut(s, " ")
+		parts = append(parts, head)
+		s = strings.TrimSpace(rest)
+	}
+	return strings.Join(parts, " ")
 }
 
 // closingQuote returns the index of the unescaped closing quote of a quoted
