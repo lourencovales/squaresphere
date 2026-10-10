@@ -17,6 +17,7 @@ dev stack.
 | --- | --- |
 | `fakeimap_test.go` | `startFakeIMAP`: a `go-imap/v2` `imapserver` + `imapmemserver` over implicit TLS, advertising `IMAP4rev1`, `UIDPLUS` and `IDLE`, with the standard mailboxes seeded. |
 | `fakesmtp_test.go` | `startFakeSMTP`: an `emersion/go-smtp` in-memory backend with STARTTLS and AUTH (PLAIN, LOGIN), recording every accepted transaction. |
+| `fakecaldav_test.go` | `startFakeCalDAV`: an in-memory `gocaldav.Backend` served by go-webdav's own CalDAV handler over loopback HTTP. |
 | `fakeenv_test.go` | Per-test self-signed TLS, and the in-memory `EnvelopeWriter` / `IndexStore` / `EnvelopeDeleter` seams that stand in for the Postgres repositories. |
 
 Tests dial `internal/imap` with `fake.config()`, exactly as they would a real
@@ -39,6 +40,7 @@ envelope and DATA.
 | open + attachment/inline part download | `TestOpenAndDownloadParts` |
 | HTML sanitization through the fetch path | `TestSanitizeProbesThroughFetch` |
 | SMTP submission over STARTTLS + AUTH | `TestSendSubmissionRoundTrip`, `TestSendWrongPasswordIsErrAuth` |
+| calendar discover/create/query/get/put/delete | `TestCalendarClientRoundTrip` |
 
 ## Not covered here — stays in the real-stack pre-release suite
 

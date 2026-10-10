@@ -54,6 +54,28 @@ _Avoid_: contact list, address store, address list.
 A single vCard entry in the address book, surfaced in the contacts page and in compose autocomplete.
 _Avoid_: lead, person, recipient.
 
+### Calendar
+
+**Calendar**:
+A CalDAV collection of events, held on an external CalDAV server that is the source of truth; the webmail keeps no local event table.
+_Avoid_: schedule, agenda store, calendar list.
+
+**Event**:
+A single VEVENT: title, time window, all-day flag, timezone, location, notes, and an optional recurrence rule. A calendar resource is one event and, for a series, its overrides.
+_Avoid_: appointment, entry, item.
+
+**Occurrence**:
+One concrete instance of a recurring event, identified by its original start time (`RECURRENCE-ID`). Editing or deleting one occurrence writes an override and leaves the series intact.
+_Avoid_: instance, repetition, event copy.
+
+**Recurrence rule**:
+The `RRULE` (with `RDATE`/`EXDATE`) that generates a series' occurrences; it is authored verbatim and preserved by unrelated edits.
+_Avoid_: repeat, schedule, pattern.
+
+**Scope**:
+Which instances a recurring edit or delete applies to: `occurrence` (one instance, written as a `RECURRENCE-ID` override) or `series` (the whole master). A recurring event must state a scope; "this and future" is deliberately out of scope (ticket 04).
+_Avoid_: range, target, selection.
+
 ### Filtering
 
 **Sieve script**:

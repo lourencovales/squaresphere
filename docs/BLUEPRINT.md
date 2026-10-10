@@ -792,7 +792,7 @@ Delete = expunge with a client-side confirm (existing imap.Deleter); star = UID 
 
 **Depends on:** none
 
-A read-side keyring (active key seals, retired keys decrypt only) plus an offline webmail-rotate-key CLI that re-encrypts every vault row under the active key with idempotent resume; [[session.retired_keys]] keeps old ciphertext readable.
+A read-side keyring (active key seals, retired keys decrypt only) plus an offline webmail-rotate-key CLI that re-encrypts every vault row under the active key with idempotent resume; `[[session.retired_keys]]` keeps old ciphertext readable.
 
 **Acceptance criteria:**
 

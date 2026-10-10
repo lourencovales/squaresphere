@@ -429,13 +429,42 @@ func (s *Server) handleCalendarDelete(w http.ResponseWriter, r *http.Request) {
 		s.renderCalendar(w, r, page)
 		return
 	}
+	// A recurring event must state which instances the delete applies to. An
+	// empty or unrecognised scope is an error rather than a silent fallback to
+	// removing the whole series, which is the broader action (ticket 11 folds in
+	// the ticket-10 review note). The resource is loaded first so recurrence is
+	// judged from the stored event, not a client-supplied marker.
+	object, err := actions.GetObject(r.Context(), path)
+	if err != nil {
+		s.logger.ErrorContext(r.Context(), "calendar: load event for delete",
+			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
+		page.Error = "That event could not be deleted. Please try again."
+		s.renderCalendar(w, r, page)
+		return
+	}
+	events, parseErr := calendar.ParseCalendar(object.Data, "")
+	if parseErr != nil {
+		s.logger.WarnContext(r.Context(), "calendar: parsing event for delete",
+			"request_id", RequestID(r.Context()), "user", user.Username, "error", parseErr)
+	}
+	master, ok := masterEvent(events)
+	if !ok {
+		page.Error = "That event could not be deleted. Please try again."
+		s.renderCalendar(w, r, page)
+		return
+	}
+	if recurringEvent(master) && scope != scopeOccurrence && scope != scopeSeries {
+		page.Error = "Choose whether to delete this occurrence or the whole series."
+		s.renderCalendar(w, r, page)
+		return
+	}
 	if scope == scopeOccurrence {
 		if recurrenceValue == "" {
 			page.Error = "Choose which occurrence to delete."
 			s.renderCalendar(w, r, page)
 			return
 		}
-		if err := s.cancelOccurrence(r.Context(), user, actions, path, recurrenceValue); err != nil {
+		if err := s.cancelOccurrence(r.Context(), user, actions, path, master, events, recurrenceValue); err != nil {
 			s.logger.ErrorContext(r.Context(), "calendar: cancel occurrence",
 				"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
 			page.Error = "The event could not be deleted. Please try again."
@@ -654,6 +683,13 @@ func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions Calend
 	if uid == "" {
 		uid = master.UID
 	}
+	// A recurring event must state which instances the edit applies to. An
+	// empty or unrecognised scope is an error rather than a silent fallback to
+	// rewriting the whole series, which is the broader action (ticket 11 folds
+	// in the ticket-10 review note).
+	if recurringEvent(master) && form.Scope != scopeOccurrence && form.Scope != scopeSeries {
+		return fmt.Errorf("Choose whether to change this occurrence or the whole series.")
+	}
 	if form.Scope == scopeOccurrence {
 		return s.saveOccurrence(ctx, user, actions, form, name, master, existing, uid, start, end)
 	}
@@ -661,6 +697,10 @@ func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions Calend
 	// Whole-series edit. A form that did not submit a recurrence field at all
 	// keeps the master's authored rule rather than silently clearing it, so an
 	// unrelated edit cannot drop a COUNT/UNTIL/BYDAY series.
+	//
+	// Residual limitation (ticket 11): this rebuilds the master from the form
+	// model, so authored EXDATE/RDATE/STATUS (and ORGANIZER, which the form does
+	// not model at all) are not carried over onto the rewritten master.
 	repeat := form.Repeats
 	if !form.repeatsSet {
 		repeat = master.RRule
@@ -687,25 +727,12 @@ func (s *Server) saveOccurrence(ctx context.Context, user *AuthUser, actions Cal
 }
 
 // cancelOccurrence writes a STATUS:CANCELLED override for one instance of a
-// series, leaving the master and every other instance intact. A cancelled
-// override is dropped from expansion, so the instance disappears from the
-// agenda while the resource stays.
-func (s *Server) cancelOccurrence(ctx context.Context, user *AuthUser, actions CalendarActions, path, recurrenceValue string) error {
-	object, err := actions.GetObject(ctx, path)
-	if err != nil {
-		s.logger.ErrorContext(ctx, "calendar: load event to cancel occurrence",
-			"request_id", RequestID(ctx), "user", user.Username, "error", err)
-		return err
-	}
-	events, parseErr := calendar.ParseCalendar(object.Data, "")
-	if parseErr != nil {
-		s.logger.WarnContext(ctx, "calendar: parsing event to cancel occurrence",
-			"request_id", RequestID(ctx), "user", user.Username, "error", parseErr)
-	}
-	master, ok := masterEvent(events)
-	if !ok {
-		return fmt.Errorf("calendar: resource %q has no event", path)
-	}
+// series, leaving the master and every other instance intact. The caller
+// passes the already-loaded resource (its master and every other event) so a
+// delete only fetches the object once. A cancelled override is dropped from
+// expansion, so the instance disappears from the agenda while the resource
+// stays.
+func (s *Server) cancelOccurrence(ctx context.Context, user *AuthUser, actions CalendarActions, path string, master calendar.Event, events []calendar.Event, recurrenceValue string) error {
 	original, err := parseRecurrenceID(recurrenceValue, master.AllDay, master.Start.Location())
 	if err != nil {
 		return fmt.Errorf("calendar: recurrence id %q: %w", recurrenceValue, err)
@@ -1029,6 +1056,13 @@ func eventFormFromEvent(form eventForm, event calendar.Event) eventForm {
 	form.From = event.Start.Format("2006-01-02T15:04")
 	form.To = event.End.Format("2006-01-02T15:04")
 	return form
+}
+
+// recurringEvent reports whether an event is the master of a series: it
+// carries an RRULE or at least one RDATE, which is what the scope prompt keys
+// off.
+func recurringEvent(event calendar.Event) bool {
+	return event.RRule != "" || len(event.RDates) > 0
 }
 
 // masterEvent returns a resource's master VEVENT (the one with no

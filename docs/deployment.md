@@ -66,11 +66,13 @@ two forms are equivalent:
 /usr/local/bin/webmail-migrate -dsn 'postgres://...'
 ```
 
-The schema created by `migrations/0001_init.sql` … `0006_identities.sql`
+The schema created by `migrations/0001_init.sql` … `0007_calendar_prefs.sql`
 covers `users`, `sessions` (the encrypted password vault), `mailbox_index`
 (with the v0.2 `syncing` marker), the `envelope_cache`, login rate-limit
-counters, per-user settings, the persisted `message_render` cache, and the v0.2
-`identities` table. The server does **not** run migrations itself,
+counters, per-user settings, the persisted `message_render` cache, the v0.2
+`identities` table, and the v0.3 `calendar_prefs` table (per-calendar colour
+and visibility; the calendar events themselves live on the CalDAV server). The
+server does **not** run migrations itself,
 so always run `webmail-migrate` before starting a new binary (the provided
 systemd unit does this in `ExecStartPre`).
 
@@ -116,8 +118,14 @@ file.
 v0.2 adds `[carddav]` (`url`, default `https://dav.assilvestrar.club/radicale/`,
 env `WEBMAIL_CARDDAV_URL`) and `[managesieve]` (`host`, `port` default 4190,
 `tls_mode`, mirroring `[imap]`), plus `[[session.retired_keys]]` (decrypt-only
-keys kept during a rotation). See `docs/configuration.md` for the full tables
-and the rotation procedure.
+keys kept during a rotation).
+
+v0.3 adds `[caldav]` (`url`, default `https://dav.assilvestrar.club/radicale/`,
+env `WEBMAIL_CALDAV_URL`; `calendar_name`, default `calendar`, env
+`WEBMAIL_CALDAV_CALENDAR_NAME`). Calendars and events live on the CalDAV server
+as the source of truth; the agenda reads them with a live `calendar-query`, so
+there is no local event table and no mirror to reconcile. See
+`docs/configuration.md` for the full tables and the rotation procedure.
 
 `[server]`
 

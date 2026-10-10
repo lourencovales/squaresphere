@@ -998,7 +998,7 @@
           "id": "v0.2-2.2",
           "title": "Session key rotation",
           "status": "shipped",
-          "description": "A read-side keyring (active key seals, retired keys decrypt only) plus an offline webmail-rotate-key CLI that re-encrypts every vault row under the active key with idempotent resume; [[session.retired_keys]] keeps old ciphertext readable.",
+          "description": "A read-side keyring (active key seals, retired keys decrypt only) plus an offline webmail-rotate-key CLI that re-encrypts every vault row under the active key with idempotent resume; `[[session.retired_keys]]` keeps old ciphertext readable.",
           "acceptance_criteria": [
             "rotation works without plaintext leaving the vault",
             "key_id bookkeeping is correct across rotation and restart",
