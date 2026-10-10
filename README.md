@@ -6,7 +6,8 @@ postfix + dovecot + postgres mail stack. The plan of record is
 decisions live in `docs/adr/` and domain vocabulary in `GLOSSARY.md`.
 Deployment is documented in [`docs/deployment.md`](docs/deployment.md); what
 shipped in this release and its known limitations are in
-[`docs/release-notes-v0.1.md`](docs/release-notes-v0.1.md).
+[`docs/release-notes-v0.2.md`](docs/release-notes-v0.2.md) (the v0.1 baseline is
+[`docs/release-notes-v0.1.md`](docs/release-notes-v0.1.md)).
 
 ## Quickstart
 
@@ -37,32 +38,36 @@ upgrades) is `docs/deployment.md`.
 
 ## Feature matrix
 
-How v0.1 compares with a Roundcube-class deployment. "Partial" means the
+How v0.2 compares with a Roundcube-class deployment. "Partial" means the
 feature works but with a documented limitation.
 
-| Capability | Webmail v0.1 | Roundcube |
+| Capability | Webmail v0.2 | Roundcube |
 | --- | --- | --- |
 | IMAP login, server-side sessions, encrypted password vault | Yes | Yes |
 | Folder tree with special-use mapping and unread/status badges | Yes | Yes |
-| Paginated, server-sorted message list with a Postgres envelope cache | Yes | Yes |
+| Paginated, server-sorted message list with a Postgres envelope cache | Yes (batched cold sync + progressive first paint) | Yes |
+| On-screen delete (expunge-with-confirm) and star (`\Flagged`) | Yes (`d`/`s` shortcuts) | Yes |
 | HTML rendering with sanitization, sandboxed iframe, remote-image blocking | Yes | Yes |
 | Plain-text fallback and charset decoding | Yes | Yes |
 | Attachments (view metadata and download) | Yes | Yes |
 | Compose, reply, reply-all, forward, drafts, send (587 STARTTLS), save-to-Sent | Yes | Yes |
 | Search over cached envelopes with IMAP fallback | Yes | Yes |
-| Realtime new-mail updates | Yes (per-user IDLE + long poll) | Yes |
-| Quota display | Partial (`QUOTA` absent on the reference server → graceful unavailable) | Yes |
-| Keyboard shortcuts | Partial in v0.1 (`j` `k` `o`/Enter `r` `f` `?`; delete/star planned); `d`/`s` join them in v0.2 | Yes |
+| Realtime new-mail updates | Yes (per-user+mailbox IDLE, cap 2, + long poll) | Yes |
+| Quota display | Partial (live `QUOTA` deferred in v0.2 → graceful unavailable) | Yes |
+| Keyboard shortcuts | Yes (`j` `k` `o`/Enter `r` `f` `d` `s` `?`) | Yes |
 | Per-user settings, light/dark theme, responsive layout | Yes | Yes |
-| Address book / contacts, identities / aliases | No | Yes |
-| Sieve / filter editing (ManageSieve) | No | Yes |
+| Address book / contacts (CardDAV) | Yes | Yes |
+| Send-as identities / aliases | Yes (display name + From + Reply-To) | Yes |
+| Sieve / filter editing (ManageSieve) | Yes (config-gated; live verify deferred) | Yes |
+| Session encryption key rotation | Yes (`webmail-rotate-key`) | Yes |
 | OpenPGP / S/MIME | No | Via plugins |
 | Plugin loading | No (compile-time seams + hook bus only) | Yes |
 | Application-UI internationalisation, spell check | No | Yes |
 
-Known limitations, including the cold-sync population cost and the per-user
-(not per-mailbox) IDLE watcher, are recorded in
-[`docs/release-notes-v0.1.md`](docs/release-notes-v0.1.md).
+Known limitations, including the deferred live QUOTA and ManageSieve
+verification, the CardDAV/nginx edge fix, and the multi-tab IDLE cap-2 behaviour,
+are recorded in
+[`docs/release-notes-v0.2.md`](docs/release-notes-v0.2.md).
 
 ## Library stack
 
@@ -92,23 +97,30 @@ would not cover parsing, so new work uses `go-smtp` for sending and
 
 ```text
 cmd/webmail/          server entrypoint
+cmd/migrate/          Postgres migration runner
+cmd/webmail-rotate-key/  offline session-key rotation CLI
 internal/
   config/             TOML + env configuration
   deps/               dependency pins for not-yet-imported libraries
   server/             HTTP server, routing, middleware
-  session/            server-side sessions and password vault
+  session/            server-side sessions, password vault, key rotation
   auth/               login verification
   imap/               IMAP client, pool, sync, IDLE
   cache/              Postgres envelope cache
+  store/              Postgres stores (settings, identities)
+  addressbook/        CardDAV address book client
+  managesieve/        ManageSieve (RFC 5804) client and Sieve builder
   mailparse/          message model and MIME parsing
   sanitize/           HTML/CSS sanitization
   compose/            message composition
   smtp/               mail sending
   web/                render helpers and handlers
+  updates/            per-user mailbox-change bus
   plugins/            v1 plugin seams (no plugins yet)
 migrations/           Postgres schema migrations
 templates/            html/template layouts (partials/ for fragments)
 static/               vendored assets (htmx, css, js)
+tests/faketier/       hermetic in-process IMAP/SMTP fake tier
 tests/integration/    integration tests against the dev mail stack
 docs/                 blueprint, ADRs, research, configuration
 ```
@@ -137,16 +149,16 @@ Measured numbers, the method, and the hardware caveat live in
 
 | Knob | Default | Effect / measured |
 | --- | --- | --- |
-| `imap.pool_size` | `3` | IMAP connections per pooled user; keep it ≤ Dovecot's `mail_max_userip_connections` (which must also cover the per-user IDLE watcher). |
+| `imap.pool_size` | `3` | IMAP connections per pooled user; keep it ≤ Dovecot's `mail_max_userip_connections` (which must also cover up to two per-user IDLE watchers). |
 | `limits.page_size` | `50` | Rows one message-list page and one OOB realtime swap render. A warm 50-row page lists in ~2.1ms (p95 ~2.4ms) over a 10k-message cache. |
 | `postgres.max_conns` / `postgres.min_conns` | `10` / `1` | Cache-read concurrency (one index `Get` + one envelope `List` per page). |
 | `session.ttl` / `session.idle_ttl` | `24h` / `12h` | Session and password-vault lifetime; unrelated to the envelope cache. |
 | Render cache size | `256` entries | Bounds the in-memory sanitized-body LRU (`sanitize.NewRenderCache`); a miss re-sanitizes a marketing email in ~0.19ms. |
-| `mail_max_userip_connections` | Dovecot | Cap on concurrent IMAP connections per user/IP; size it to `imap.pool_size` + one watcher per open user. |
+| `mail_max_userip_connections` | Dovecot | Cap on concurrent IMAP connections per user/IP; size it to `imap.pool_size` + the IDLE watchers (INBOX plus the viewed folder, cap 2). |
 | `imap_idle_notify_interval` | Dovecot | How often IDLE keep-alives/notifications fire; longer means fewer wake-ups and more latency in the realtime path. |
 | `mail_always_cache_fields` | Dovecot | Set to `imap.envelope imap.bodystructure` so the batched list/open FETCHes do not re-derive fields. |
 | mailbox format | sdbox vs maildir | sdbox batches multi-message FETCHes better than maildir. |
 
-The envelope cache has no TTL in v0.1 — rows are durable per UIDVALIDITY and
-removed by wipe/expunge — so there is no cache-expiry knob to tune yet.
+The envelope cache has no TTL — rows are durable per UIDVALIDITY and removed
+by wipe/expunge — so there is no cache-expiry knob to tune yet.
 

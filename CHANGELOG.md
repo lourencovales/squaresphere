@@ -4,15 +4,64 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
-## [Unreleased]
+## [v0.2] - 2026-10-10
 
-- ManageSieve (RFC 5804) filter editing: a client wrapper (TLS dial, SASL
+Second release. Closes the v0.1 debt ledger (fast cold sync, per-mailbox
+realtime, on-screen delete/star, key rotation) and adds three named features
+(address book, send-as identities, ManageSieve filter editing), with Gitea CI
+and a tag-triggered release job.
+
+- **Batched cold sync + progressive first paint.** The envelope cache is
+  populated one transaction per fetched page, and the newest page paints before
+  the full population finishes, with an honest "still syncing" marker. A 10k
+  mailbox populates in ~1.0s (down from ~19s per-row); migration `0005` adds the
+  mailbox sync-state marker.
+- **Per-user + per-mailbox IDLE.** The realtime watcher is keyed per user and
+  mailbox (INBOX plus the currently viewed folder, cap 2, LRU eviction that
+  never evicts INBOX), so changes in a watched non-selected folder push live.
+- **On-screen delete and star actions.** Expunge-with-confirm delete
+  (`POST /mail/message/delete`) and a `\Flagged` star toggle
+  (`POST /mail/message/flag`), both behind `requireAuth` + CSRF; the `d`/`s`
+  shortcuts now trigger real controls and are marked implemented in the `?`
+  help surface.
+- **Session key rotation.** A read-side keyring (active seals, retired
+  decrypt-only) and an offline `webmail-rotate-key` CLI with idempotent resume;
+  `[[session.retired_keys]]` config keeps old ciphertext readable.
+- **CardDAV address book.** `emersion/go-webdav/carddav` against a Radicale
+  server as the source of truth (no local contacts table); contacts list/search/
+  edit plus compose autocomplete, authenticated with the session credential and
+  CSRF-guarded writes. New `[carddav]` config.
+- **Send-as identities.** Per-user identities (display name + From + optional
+  Reply-To) in Postgres (migration `0006`); an identity drives `From`/`Reply-To`
+  on draft and send, and reply/reply-all select the identity matching the
+  address the message was received on. SMTP still authenticates with the session
+  credential.
+- **ManageSieve (RFC 5804) filter editing.** A client wrapper (TLS dial, SASL
   PLAIN/LOGIN, LISTSCRIPTS/GETSCRIPT/PUTSCRIPT/SETACTIVE/CHECKSCRIPT/DELETESCRIPT,
   reconnect handling) and a `[managesieve]` config section. The `/filters` page
   offers both a rules builder and a raw Sieve editor in one view; compile
   failures are surfaced, never silently dropped. All writes are `requireAuth` +
-  CSRF. Tested against an in-process ManageSieve fake; the dev-server integration
-  test skips when 4190 does not answer.
+  CSRF. Config-gated and verified against an in-process fake; live Pigeonhole
+  (port 4190) is not enabled on the reference server, so the dev-server
+  integration test skips.
+- **Hermetic in-process fake tier.** `tests/faketier` runs under plain
+  `go test ./...` with no external services (`imapmemserver` + a `go-smtp`
+  backend), covering auth, pool/IDLE, cold sync, delete, search, drafts/Sent,
+  attachments, sanitization, and send. It is additive: `tests/integration`
+  remains the pre-release real-stack gate for the three unfakeable paths
+  (CONDSTORE `CHANGEDSINCE`, QUOTA, true SPECIAL-USE discovery).
+- **Hosted Gitea CI + tag-triggered release.** The repo lives on
+  `git.assilvestrar.club` with a `test -> build` CI workflow mirroring hivedav,
+  and a separate, filter-free, tag-only release workflow that extracts the
+  matching `## [vX.Y.Z]` CHANGELOG section, cross-builds the binary with the tag
+  injected, and publishes it.
+
+Accepted v0.2 limitations (see
+[`docs/release-notes-v0.2.md`](docs/release-notes-v0.2.md)): **live QUOTA
+verification is deferred** (graceful-unavailable path only), **live ManageSieve
+verification is deferred** (config-gated + fake-verified only), **CardDAV
+discovery needs an edge fix** on the reference nginx/Radicale deployment, and the
+**compose identity picker** is an accepted extension of the send-as model.
 
 ## [v0.1] - 2026-10-08
 
