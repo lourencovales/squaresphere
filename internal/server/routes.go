@@ -37,6 +37,9 @@ func (s *Server) routes(static fs.FS) {
 	// Ticket 37: per-user preferences and the keyboard-shortcut help surface.
 	s.mux.Handle("GET /settings", s.requireAuth(http.HandlerFunc(s.handleSettings)))
 	s.mux.Handle("POST /settings", s.requireAuth(http.HandlerFunc(s.handleSettingsPost)))
+	// Tickets 17, 18: send-as identity management from the settings page.
+	s.mux.Handle("POST /settings/identities", s.requireAuth(http.HandlerFunc(s.handleIdentitySave)))
+	s.mux.Handle("POST /settings/identities/delete", s.requireAuth(http.HandlerFunc(s.handleIdentityDelete)))
 	s.mux.Handle("GET /help", s.requireAuth(http.HandlerFunc(s.handleHelp)))
 
 	// Ticket 16: the CardDAV-backed address book and its compose autocomplete.

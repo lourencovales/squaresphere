@@ -45,7 +45,7 @@ func (s *Server) handleComposePrefill(w http.ResponseWriter, r *http.Request, ac
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	page := composePage{CSRFToken: user.CSRFToken, MaxMessageSize: s.messageSizeLimit()}
+	page, identities := s.composeBase(r.Context(), user)
 	folder := strings.TrimSpace(r.URL.Query().Get("folder"))
 	if folder == "" {
 		folder = defaultFolder
@@ -72,7 +72,16 @@ func (s *Server) handleComposePrefill(w http.ResponseWriter, r *http.Request, ac
 		s.renderCompose(w, r, "compose", page)
 		return
 	}
-	applyComposePrefill(&page, user.Username, opened.Message, action)
+	// The identity a reply or reply-all is sent as is the address the original
+	// arrived on; a forward starts a fresh message and uses the account.
+	from := accountIdentity(user.Username)
+	if action != composeForward {
+		from = receivedIdentity(user.Username, identities,
+			receivedAddresses(toMailAddresses(opened.Message.Header.To), toMailAddresses(opened.Message.Header.Cc)))
+	}
+	page.From = from.Address
+	page.Identities = identityOptions(user.Username, identities, from.Address)
+	applyComposePrefill(&page, from.Address, opened.Message, action)
 	s.renderCompose(w, r, "compose", page)
 }
 

@@ -181,6 +181,10 @@ func main() {
 		// (ticket 16). CardDAV is the source of truth; requests authenticate
 		// with the session's mail password, never a second credential.
 		server.WithContacts(addressbook.NewFactory(cfg.CardDAV.URL)),
+		// Per-user send-as identities (tickets 17, 18): the store the settings
+		// page edits and compose/reply select a From from. SMTP still
+		// authenticates with the session password.
+		server.WithIdentities(st),
 		// Persisted render cache (ticket 45): the second level behind the
 		// in-memory sanitize.RenderCache, so a restart does not re-sanitize.
 		server.WithRenderStore(cache.NewRenderRepository(st.Pool())),

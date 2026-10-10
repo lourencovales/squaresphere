@@ -91,7 +91,17 @@ func (s *Server) handleComposeSend(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.sendGate.end(user.Username)
 
-	msg, page := s.buildMessage(user, r)
+	identities, err := s.userIdentities(r.Context(), user)
+	if err != nil {
+		s.logger.ErrorContext(r.Context(), "compose: load identities",
+			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
+		s.renderCompose(w, r, "compose-status", composePage{
+			Error: "Could not load your sending identities. Please try again.",
+		})
+		return
+	}
+
+	msg, page := s.buildMessage(user, identities, r)
 	if page.Error != "" {
 		s.renderCompose(w, r, "compose-status", page)
 		return

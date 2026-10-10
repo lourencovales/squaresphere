@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/mail"
 	"strconv"
 	"strings"
 	"time"
@@ -71,10 +72,46 @@ type settingsPage struct {
 
 	Timezones []string
 
+	// Identities are the user's stored send-as identities, each rendered as an
+	// editable row.
+	Identities []identityRow
+	// NewIdentity is the add-identity form's values, echoed back on a rejected
+	// submission.
+	NewIdentity identityForm
+
 	// Error is a validation or persistence failure to show above the form.
 	Error string
 	// Saved reports that the last save succeeded.
 	Saved bool
+	// IdentityError and IdentitySaved report the outcome of an identity edit.
+	IdentityError string
+	IdentitySaved bool
+}
+
+// identityRow is one editable identity in the settings list: the stored values,
+// or the submitted values when that row was just rejected.
+type identityRow struct {
+	ID          int64
+	DisplayName string
+	Address     string
+	ReplyTo     string
+}
+
+// identityForm is the add-identity form's values, echoed back on rejection.
+type identityForm struct {
+	DisplayName string
+	Address     string
+	ReplyTo     string
+}
+
+// identitySubmission is one parsed identity form post, before validation is
+// separated from persistence: UserID scopes the write, ID zero means insert.
+type identitySubmission struct {
+	ID          int64
+	UserID      int64
+	DisplayName string
+	Address     string
+	ReplyTo     string
 }
 
 // applyUserSettings loads the user's stored preferences onto the AuthUser. A
@@ -130,6 +167,43 @@ func locationName(loc *time.Location) string {
 	return loc.String()
 }
 
+// applyIdentityDraft maps the stored identities and a rejected submission onto
+// the view. The row a rejected edit came from is rendered with the submitted
+// values so the user does not retype them; a submission with no id pre-fills the
+// add-identity form instead.
+func applyIdentityDraft(view *settingsPage, stored []store.Identity, draft identitySubmission) {
+	view.Identities = make([]identityRow, 0, len(stored))
+	for _, id := range stored {
+		row := identityRow{ID: id.ID, DisplayName: id.DisplayName, Address: id.Address, ReplyTo: id.ReplyTo}
+		if draft.ID != 0 && draft.ID == id.ID {
+			row.DisplayName, row.Address, row.ReplyTo = draft.DisplayName, draft.Address, draft.ReplyTo
+		}
+		view.Identities = append(view.Identities, row)
+	}
+	if draft.ID == 0 {
+		view.NewIdentity = identityForm{DisplayName: draft.DisplayName, Address: draft.Address, ReplyTo: draft.ReplyTo}
+	}
+}
+
+// identityStoreRows loads the user's identities for the settings list. A load
+// failure is logged and yields an empty list, so an identity outage degrades the
+// preferences page instead of blocking it.
+func (s *Server) identityStoreRows(ctx context.Context, user *AuthUser) []store.Identity {
+	identities, err := s.userIdentities(ctx, user)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "load identities",
+			"request_id", RequestID(ctx), "user", user.Username, "error", err)
+		return nil
+	}
+	return identities
+}
+
+// completeSettingsView fills the view's identity list from the store.
+func (s *Server) completeSettingsView(ctx context.Context, user *AuthUser, view settingsPage) settingsPage {
+	applyIdentityDraft(&view, s.identityStoreRows(ctx, user), identitySubmission{})
+	return view
+}
+
 // handleSettings renders the preferences form.
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	user, ok := UserFromContext(r.Context())
@@ -137,7 +211,8 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	s.renderSettings(w, r, s.settingsView(user), http.StatusOK)
+	view := s.completeSettingsView(r.Context(), user, s.settingsView(user))
+	s.renderSettings(w, r, view, http.StatusOK)
 }
 
 // handleSettingsPost validates and persists the preferences form, re-rendering
@@ -154,6 +229,7 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	submitted := submittedSettings(r)
+	submitted = s.completeSettingsView(r.Context(), user, submitted)
 	settings, err := parseSettingsForm(r, user.ID)
 	if err != nil {
 		submitted.Error = err.Error()
@@ -185,8 +261,129 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		user.Location = loc
 	}
 	view := s.settingsView(user)
+	view = s.completeSettingsView(r.Context(), user, view)
 	view.Saved = true
 	s.renderSettings(w, r, view, http.StatusOK)
+}
+
+// handleIdentitySave creates or updates one send-as identity from the settings
+// form and re-renders the page with the outcome.
+func (s *Server) handleIdentitySave(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	if err := r.ParseForm(); err != nil || !validCSRF(r, user.CSRFToken) {
+		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		return
+	}
+
+	draft, err := parseIdentitySubmission(r, user.ID)
+	if err != nil {
+		s.renderIdentityError(w, r, user, draft, err.Error())
+		return
+	}
+	if s.identities == nil {
+		s.renderIdentityError(w, r, user, draft, "Saving identities is unavailable.")
+		return
+	}
+	if _, err := s.identities.SaveIdentity(r.Context(), store.Identity{
+		ID:          draft.ID,
+		UserID:      user.ID,
+		DisplayName: draft.DisplayName,
+		Address:     draft.Address,
+		ReplyTo:     draft.ReplyTo,
+	}); err != nil {
+		s.logger.ErrorContext(r.Context(), "save identity",
+			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
+		s.renderIdentityError(w, r, user, draft, "Your identity could not be saved. Please try again.")
+		return
+	}
+	view := s.settingsView(user)
+	view = s.completeSettingsView(r.Context(), user, view)
+	view.IdentitySaved = true
+	s.renderSettings(w, r, view, http.StatusOK)
+}
+
+// handleIdentityDelete removes one send-as identity and re-renders the page.
+func (s *Server) handleIdentityDelete(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	if err := r.ParseForm(); err != nil || !validCSRF(r, user.CSRFToken) {
+		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		return
+	}
+	id, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("identity_id")), 10, 64)
+	if s.identities == nil {
+		s.renderIdentityError(w, r, user, identitySubmission{}, "Saving identities is unavailable.")
+		return
+	}
+	if err := s.identities.DeleteIdentity(r.Context(), user.ID, id); err != nil {
+		s.logger.ErrorContext(r.Context(), "delete identity",
+			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
+		s.renderIdentityError(w, r, user, identitySubmission{}, "Your identity could not be deleted. Please try again.")
+		return
+	}
+	view := s.settingsView(user)
+	view = s.completeSettingsView(r.Context(), user, view)
+	view.IdentitySaved = true
+	s.renderSettings(w, r, view, http.StatusOK)
+}
+
+// renderIdentityError re-renders the settings page with the rejected identity
+// submission echoed back and the error shown.
+func (s *Server) renderIdentityError(w http.ResponseWriter, r *http.Request, user *AuthUser, draft identitySubmission, message string) {
+	view := s.settingsView(user)
+	applyIdentityDraft(&view, s.identityStoreRows(r.Context(), user), draft)
+	view.IdentityError = message
+	s.renderSettings(w, r, view, http.StatusOK)
+}
+
+// parseIdentitySubmission validates one identity form post. The address is
+// required and both addresses are parsed to bare addr-specs, so a display name
+// has its own field and cannot be smuggled into the address.
+func parseIdentitySubmission(r *http.Request, userID int64) (identitySubmission, error) {
+	id, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("identity_id")), 10, 64)
+	draft := identitySubmission{
+		ID:          id,
+		UserID:      userID,
+		DisplayName: strings.TrimSpace(r.FormValue("display_name")),
+		// Raw values are echoed back on a validation failure, so the user does
+		// not retype what they entered.
+		Address: strings.TrimSpace(r.FormValue("address")),
+		ReplyTo: strings.TrimSpace(r.FormValue("reply_to")),
+	}
+	address, err := parseIdentityAddress("From address", draft.Address)
+	if err != nil {
+		return draft, err
+	}
+	draft.Address = address
+	if draft.ReplyTo != "" {
+		replyTo, err := parseIdentityAddress("Reply-To", draft.ReplyTo)
+		if err != nil {
+			return draft, err
+		}
+		draft.ReplyTo = replyTo
+	}
+	return draft, nil
+}
+
+// parseIdentityAddress parses one required-or-optional identity address field
+// to its bare addr-spec.
+func parseIdentityAddress(field, value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", fmt.Errorf("The %s is required.", field)
+	}
+	addr, err := mail.ParseAddress(value)
+	if err != nil {
+		return "", fmt.Errorf("The %s is not a valid email address.", field)
+	}
+	return addr.Address, nil
 }
 
 // renderSettings renders the settings page, logging a template failure rather

@@ -79,6 +79,9 @@ type Server struct {
 	// contacts builds per-user CardDAV address books (ticket 16). Nil serves
 	// the contacts page as unavailable and offers no compose autocomplete.
 	contacts ContactStoreFactory
+	// identities persists the per-user send-as identities (tickets 17, 18). Nil
+	// offers only the session account's own address and refuses edits.
+	identities IdentityStore
 
 	// hooks is the typed hook bus the plugin seams dispatch through
 	// (ADR-0004). It is always non-nil: New builds one so a seam never has to
