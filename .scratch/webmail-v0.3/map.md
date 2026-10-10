@@ -31,6 +31,7 @@ v0.3 adds a **calendar**: an **agenda/upcoming** view of events, full **create/e
 - [Event model and recurrence](issues/08-event-model-recurrence-impl.md): iCalendar round-trip, RRULE/RDATE/EXDATE expansion (DST-correct), `RECURRENCE-ID` overrides, `TZID` kept as authored; reviewed OK.
 - [Agenda UI and event CRUD](issues/09-agenda-ui-crud-impl.md): live agenda with day grouping, legend/empty state, event CRUD (CSRF), multi-calendar prefs (migration `0007`), parse-warning contract; reviewed OK (stale-list P1 fixed, `repeats` validated).
 - [Single-occurrence vs series edits](issues/10-recurrence-edits-impl.md): `RECURRENCE-ID` override vs master rewrite, occurrence/series delete, server-honoured scope prompt, authored-rule survival, all-day fix; reviewed OK (P2s folded into 11).
+- [Verification and docs](issues/11-verification-docs.md): live CalDAV round-trip, hermetic faketier calendar coverage, GLOSSARY/config/deployment docs, folded 10 P2s; `CI OK`; reviewed OK.
 
 ## Not yet specified
 
