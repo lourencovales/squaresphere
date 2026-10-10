@@ -64,6 +64,10 @@ _Avoid_: schedule, agenda store, calendar list.
 A single VEVENT: title, time window, all-day flag, timezone, location, notes, and an optional recurrence rule. A calendar resource is one event and, for a series, its overrides.
 _Avoid_: appointment, entry, item.
 
+**Agenda**:
+The upcoming-events view: events over a fixed window, grouped by day with per-calendar colour dots. A list, not a grid — v0.3 ships no month/week/day views.
+_Avoid_: calendar view, schedule, month view.
+
 **Occurrence**:
 One concrete instance of a recurring event, identified by its original start time (`RECURRENCE-ID`). Editing or deleting one occurrence writes an override and leaves the series intact.
 _Avoid_: instance, repetition, event copy.
@@ -71,6 +75,10 @@ _Avoid_: instance, repetition, event copy.
 **Recurrence rule**:
 The `RRULE` (with `RDATE`/`EXDATE`) that generates a series' occurrences; it is authored verbatim and preserved by unrelated edits.
 _Avoid_: repeat, schedule, pattern.
+
+**Series**:
+A recurring event's master occurrence together with its overrides, treated as one calendar resource; a series edit rewrites the master (and a series delete removes it).
+_Avoid_: recurring event instance, group, batch.
 
 **Scope**:
 Which instances a recurring edit or delete applies to: `occurrence` (one instance, written as a `RECURRENCE-ID` override) or `series` (the whole master). A recurring event must state a scope; "this and future" is deliberately out of scope (ticket 04).

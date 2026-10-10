@@ -6,7 +6,9 @@ postfix + dovecot + postgres mail stack. The plan of record is
 decisions live in `docs/adr/` and domain vocabulary in `GLOSSARY.md`.
 Deployment is documented in [`docs/deployment.md`](docs/deployment.md); what
 shipped in this release and its known limitations are in
-[`docs/release-notes-v0.2.md`](docs/release-notes-v0.2.md) (the v0.1 baseline is
+[`docs/release-notes-v0.3.md`](docs/release-notes-v0.3.md) (the v0.2 and v0.1
+baselines are
+[`docs/release-notes-v0.2.md`](docs/release-notes-v0.2.md) and
 [`docs/release-notes-v0.1.md`](docs/release-notes-v0.1.md)).
 
 ## Quickstart
@@ -38,10 +40,10 @@ upgrades) is `docs/deployment.md`.
 
 ## Feature matrix
 
-How v0.2 compares with a Roundcube-class deployment. "Partial" means the
+How v0.3 compares with a Roundcube-class deployment. "Partial" means the
 feature works but with a documented limitation.
 
-| Capability | Webmail v0.2 | Roundcube |
+| Capability | Webmail v0.3 | Roundcube |
 | --- | --- | --- |
 | IMAP login, server-side sessions, encrypted password vault | Yes | Yes |
 | Folder tree with special-use mapping and unread/status badges | Yes | Yes |
@@ -57,6 +59,8 @@ feature works but with a documented limitation.
 | Keyboard shortcuts | Yes (`j` `k` `o`/Enter `r` `f` `d` `s` `?`) | Yes |
 | Per-user settings, light/dark theme, responsive layout | Yes | Yes |
 | Address book / contacts (CardDAV) | Yes | Yes |
+| Calendar (CalDAV): agenda view + event create/edit/delete | Partial (config-gated; agenda only — no month/week/day) | Yes |
+| Timezone-aware recurrence, single-occurrence vs series edits | Yes (no "this and future") | Yes |
 | Send-as identities / aliases | Yes (display name + From + Reply-To) | Yes |
 | Sieve / filter editing (ManageSieve) | Yes (config-gated; live verify deferred) | Yes |
 | Session encryption key rotation | Yes (`webmail-rotate-key`) | Yes |
@@ -64,10 +68,12 @@ feature works but with a documented limitation.
 | Plugin loading | No (compile-time seams + hook bus only) | Yes |
 | Application-UI internationalisation, spell check | No | Yes |
 
-Known limitations, including the deferred live QUOTA and ManageSieve
-verification, the CardDAV/nginx edge fix, and the multi-tab IDLE cap-2 behaviour,
-are recorded in
-[`docs/release-notes-v0.2.md`](docs/release-notes-v0.2.md).
+Known limitations, including the accepted calendar limitations (series edits
+do not carry authored `EXDATE`/`RDATE`/`STATUS`, "this and future" is out,
+agenda-only, and no invites/sharing/alarms/offline) and the v0.2 deferred live
+QUOTA and ManageSieve verification, the CardDAV/nginx edge fix, and the multi-tab
+IDLE cap-2 behaviour, are recorded in
+[`docs/release-notes-v0.3.md`](docs/release-notes-v0.3.md).
 
 ## Library stack
 
@@ -109,6 +115,8 @@ internal/
   cache/              Postgres envelope cache
   store/              Postgres stores (settings, identities)
   addressbook/        CardDAV address book client
+  calendar/           CalDAV calendar client and event model
+  dav/                shared DAV discovery (address book + calendar)
   managesieve/        ManageSieve (RFC 5804) client and Sieve builder
   mailparse/          message model and MIME parsing
   sanitize/           HTML/CSS sanitization

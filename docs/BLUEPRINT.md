@@ -953,3 +953,167 @@ mail.assilvestrar.club:4190 is connection-refused, so the ManageSieve client and
 **File targets:** `docs/release-notes-v0.2.md`
 
 ---
+
+## Phase v0.3-1: Calendar data plane: shared DAV discovery and the CalDAV client
+
+Read events from the CalDAV server (Radicale) as the source of truth. Factor the address book's RFC 6764 discovery into a shared internal/dav package, wrap go-webdav/caldav as internal/calendar, add the [caldav] config, and model events with timezone-aware recurrence. No local events table and no mirror.
+
+### Tasks
+
+### v0.3-1.1 Shared DAV discovery and CalDAV client
+
+**Depends on:** none
+
+internal/dav holds the RFC 6764 discovery path (/.well-known/caldav -> current-user-principal -> calendar-home-set) that the address book now delegates to; internal/calendar wraps emersion/go-webdav/caldav (list calendars, create-if-missing via Extended MKCOL, calendar-query window, get/put/delete) and authenticates with the session mail credential from the vault, never logging it. New [caldav] config (url, calendar_name, env overrides) mirroring [carddav].
+
+**Acceptance criteria:**
+
+- address book and calendar share one discovery implementation
+- default calendar created via Extended MKCOL when none exists
+- calendar-query time-range REPORT drives the agenda window
+- unit tests over httptest cover discovery, create-if-missing, query, get/put/delete
+
+**File targets:** `internal/dav/`, `internal/calendar/`, `internal/config/config.go`, `docs/configuration.md`
+
+### v0.3-1.2 Event model and recurrence/timezone handling
+
+**Depends on:** v0.3-1.1
+
+Event domain type (UID, summary, start/end, all-day, location, notes, calendar, recurrence rule, timezone) round-tripping iCalendar via emersion/go-ical. Expand recurrences over the agenda window (RRULE COUNT/UNTIL, RDATE, EXDATE) DST-correct via rrule-go, plus RECURRENCE-ID overrides; keep TZID/VTIMEZONE as authored and convert for display; default new events to the user's timezone. Resilient per-event parsing surfaces a warning instead of blanking the view.
+
+**Acceptance criteria:**
+
+- iCalendar parse/serialise round-trip is safe
+- RRULE/RDATE/EXDATE expansion is DST-correct
+- RECURRENCE-ID overrides and all-day events handle correctly
+- TZID is preserved as authored
+
+**File targets:** `internal/calendar/`
+
+---
+
+## Phase v0.3-2: Agenda view, event CRUD, and recurrence edits
+
+The user-facing calendar: an agenda of upcoming events grouped by day, event create/edit/delete behind auth + CSRF, multi-calendar preferences, and the single-occurrence vs whole-series edit model.
+
+### Tasks
+
+### v0.3-2.1 Agenda view and event CRUD
+
+**Depends on:** v0.3-1.1, v0.3-1.2
+
+/calendar agenda over a live calendar-query window, grouped by day with per-calendar colour dots, a visibility legend, and an empty state. Event create/edit/delete routes follow the htmx/message-action shape behind requireAuth + CSRF; the event form covers title, when, all-day, recurrence, timezone, notes, calendar; multiple calendars merge into one agenda with colour/visibility preferences in migration 0007_calendar_prefs.sql.
+
+**Acceptance criteria:**
+
+- agenda groups events by day over the agreed window
+- event CRUD routes are requireAuth + CSRF guarded
+- multi-calendar prefs persisted (migration 0007)
+- empty state and refresh behaviour are handled
+
+**File targets:** `internal/web/`, `templates/`, `migrations/0007_calendar_prefs.sql`
+
+### v0.3-2.2 Single-occurrence vs series edits
+
+**Depends on:** v0.3-1.2
+
+Editing an occurrence writes a RECURRENCE-ID override and leaves the master and its RRULE untouched; editing the series rewrites the master while keeping its overrides; deleting an occurrence cancels it (STATUS:CANCELLED override) and deleting a series removes it. The UI asks which scope applies and the server honours it — a missing or unparseable scope on a recurring event is an error, not a silent default.
+
+**Acceptance criteria:**
+
+- occurrence edit writes a RECURRENCE-ID override, series edit rewrites the master
+- occurrence vs series delete both implemented
+- server rejects an empty scope on a recurring event
+- authored recurrence rules survive unrelated edits
+
+**File targets:** `internal/calendar/`, `internal/web/`
+
+---
+
+## Phase v0.3-3: Verification and release closeout
+
+Prove the calendar paths both live and hermetically, then close the release.
+
+### Tasks
+
+### v0.3-3.1 Live Radicale and hermetic calendar verification
+
+**Depends on:** v0.3-2.1, v0.3-2.2
+
+tests/integration TestCalDAVClientRoundTrip runs the internal/calendar client against the real Radicale deployment (discover, create/edit-occurrence/read/delete) and skips cleanly when unavailable. tests/faketier drives the same client against an in-process CalDAV server (go-webdav handler + in-memory backend) covering discover/create/query/get/put/delete with no external service. Calendar terms added to GLOSSARY.md; [caldav] documented in configuration.md and deployment.md; ./scripts/ci.sh prints CI OK.
+
+**Acceptance criteria:**
+
+- live CalDAV round-trip passes against Radicale (or skips cleanly)
+- hermetic faketier covers the calendar paths in CI
+- GLOSSARY and config/deployment docs current
+- ./scripts/ci.sh prints CI OK
+
+**File targets:** `tests/integration/caldav_test.go`, `tests/faketier/`, `GLOSSARY.md`, `docs/configuration.md`, `docs/deployment.md`
+
+### v0.3-3.2 v0.3 release closeout
+
+**Depends on:** v0.3-1.1, v0.3-1.2, v0.3-2.1, v0.3-2.2, v0.3-3.1
+
+Close the release: CHANGELOG v0.3 section and docs/release-notes-v0.3.md, refresh the README feature matrix and GLOSSARY, add the v0.3 blueprint record, take a whole-release independent reviewer pass, and tag v0.3 through the tag-only Release workflow.
+
+**Acceptance criteria:**
+
+- CHANGELOG v0.3 section in the ## [vX.Y.Z] form the release job extracts
+- docs, blueprint, and release notes current; reviewer pass done; tag v0.3 cut
+
+**File targets:** `.scratch/webmail-v0.3/issues/12-v0.3-closeout.md`, `CHANGELOG.md`, `docs/release-notes-v0.3.md`, `README.md`, `GLOSSARY.md`, `docs/blueprint.json`
+
+### Verification Gates
+
+- Full local gate green (gofmt, build, vet, race tests, integration)
+  ```sh
+  ./scripts/ci.sh
+  ```
+- Independent reviewer pass on the release as a whole
+
+---
+
+## Phase v0.3-4: Deferred out of v0.3 (accepted limitations)
+
+Four items were consciously re-scoped out of v0.3 and recorded as accepted limitations in docs/release-notes-v0.3.md. The shipped calendar is agenda-only and has no invitations, sharing, alarms, or offline cache, and a series edit does not carry every authored field.
+
+### Tasks
+
+### v0.3-4.1 Month/week/day calendar views
+
+**Depends on:** none
+
+v0.3 ships the agenda/upcoming list only; a month/week/day grid is deferred. The live calendar-query read path the grid would need already exists.
+
+**Acceptance criteria:**
+
+- deferral recorded in the v0.3 release notes
+
+**File targets:** `docs/release-notes-v0.3.md`
+
+### v0.3-4.2 Invitations, shared calendars, alarms, and offline
+
+**Depends on:** none
+
+Event invitations/RSVP (iTIP/iMIP), shared calendars and per-calendar ACLs, VALARM alarms/notifications, and calendar caching/offline (PWA) are each their own effort and are out of scope for v0.3.
+
+**Acceptance criteria:**
+
+- deferral recorded in the v0.3 release notes
+
+**File targets:** `docs/release-notes-v0.3.md`
+
+### v0.3-4.3 Series edits preserve authored fields
+
+**Depends on:** none
+
+A series edit rebuilds the master from the form model, so authored EXDATE/RDATE/STATUS are not carried over and ORGANIZER is dropped; editing a single occurrence leaves the master untouched. A follow-up could merge the form's changes onto the parsed master instead of rebuilding it.
+
+**Acceptance criteria:**
+
+- limitation recorded in the v0.3 release notes
+
+**File targets:** `docs/release-notes-v0.3.md`
+
+---

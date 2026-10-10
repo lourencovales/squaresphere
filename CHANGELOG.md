@@ -4,6 +4,44 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
+## [v0.3] - 2026-10-10
+
+Third release: the **CalDAV calendar**. An agenda view of upcoming events,
+full event create/edit/delete, and timezone-aware recurrence with a
+single-occurrence vs whole-series edit choice, all through CalDAV against the
+existing Radicale server and the session credential.
+
+- **CalDAV client + shared DAV discovery.** `internal/calendar` wraps
+  `emersion/go-webdav/caldav` as the source of truth (no local events table);
+  RFC 6764 discovery is factored into a shared `internal/dav` package the
+  address book now delegates to; a default calendar is created with an Extended
+  MKCOL when none exists; the agenda reads the window with a live
+  `calendar-query`. New `[caldav]` config (`url`, `calendar_name`).
+- **Event model, recurrence, and timezones.** iCalendar round-trip via
+  `go-ical`; `RRULE` (`COUNT`/`UNTIL`), `RDATE`, and `EXDATE` expansion,
+  DST-correct, via `rrule-go`; `RECURRENCE-ID` overrides; `TZID` kept as
+  authored and converted to the viewer's timezone for display; per-event parse
+  warnings instead of a blanked view.
+- **Agenda view and event CRUD.** `/calendar` agenda grouped by day with
+  per-calendar colour dots, a visibility legend, and an empty state; event
+  create/edit/delete behind `requireAuth` + CSRF; multi-calendar prefs in
+  migration `0007_calendar_prefs.sql`.
+- **Single-occurrence vs series edits.** An occurrence edit writes a
+  `RECURRENCE-ID` override and leaves the series intact; a series edit rewrites
+  the master while keeping its overrides; occurrence vs series delete; the
+  server honours the scope the UI asks for.
+- **Verification.** A live CalDAV round-trip against real Radicale
+  (`tests/integration`), hermetic calendar coverage in `tests/faketier`
+  (in-process CalDAV server driving the real client), and `CI OK`.
+
+Accepted v0.3 limitations (see
+[`docs/release-notes-v0.3.md`](docs/release-notes-v0.3.md)): a **series edit
+rebuilds the master from the form model**, so authored `EXDATE`/`RDATE`/
+`STATUS` are not carried over and `ORGANIZER` is dropped; **"this and future"
+is out** (Radicale has no `THISANDFUTURE`); the calendar is **agenda-only** (no
+month/week/day views); and **invitations/RSVP, shared calendars, alarms
+(`VALARM`), and offline/PWA caching are out of scope**.
+
 ## [v0.2] - 2026-10-10
 
 Second release. Closes the v0.1 debt ledger (fast cold sync, per-mailbox
