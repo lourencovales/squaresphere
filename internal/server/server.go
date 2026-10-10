@@ -76,6 +76,10 @@ type Server struct {
 	// built-in defaults and refuses saves.
 	settings SettingsStore
 
+	// identities persists the per-user send-as identities (tickets 17, 18). Nil
+	// offers only the session account's own address and refuses edits.
+	identities IdentityStore
+
 	// hooks is the typed hook bus the plugin seams dispatch through
 	// (ADR-0004). It is always non-nil: New builds one so a seam never has to
 	// nil-check.

@@ -50,6 +50,7 @@ func composeTestServer(t *testing.T, saver DraftSaver) *Server {
 func composeRequest(method, target string, body io.Reader) *http.Request {
 	req := httptest.NewRequest(method, target, body)
 	ctx := context.WithValue(req.Context(), authUserKey{}, &AuthUser{
+		ID:        4,
 		Username:  "alice@example.org",
 		Password:  "s3cret",
 		CSRFToken: "csrf-1",

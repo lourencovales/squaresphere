@@ -1,0 +1,375 @@
+package server
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/mail"
+	"net/url"
+	"strings"
+	"testing"
+
+	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/webmail/internal/web"
+)
+
+// fakeIdentityStore is the IdentityStore seam stand-in: it keeps an in-memory
+// list, records writes, and can be made to fail, so the handlers can be tested
+// without Postgres.
+// fakeIdentityStore is the IdentityStore seam stand-in: it keeps an in-memory
+// list, records writes, and can be made to fail, so the handlers can be tested
+// without Postgres.
+type fakeIdentityStore struct {
+	rows      []store.Identity
+	listErr   error
+	saveErr   error
+	deleteErr error
+
+	saves   []store.Identity
+	deletes []identityDelete
+	nextID  int64
+}
+
+// identityDelete records one DeleteIdentity call's arguments.
+type identityDelete struct {
+	userID int64
+	id     int64
+}
+
+func (f *fakeIdentityStore) ListIdentities(_ context.Context, userID int64) ([]store.Identity, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	var out []store.Identity
+	for _, id := range f.rows {
+		if id.UserID == userID {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeIdentityStore) SaveIdentity(_ context.Context, id store.Identity) (store.Identity, error) {
+	f.saves = append(f.saves, id)
+	if f.saveErr != nil {
+		return store.Identity{}, f.saveErr
+	}
+	if id.ID == 0 {
+		f.nextID++
+		id.ID = f.nextID
+		f.rows = append(f.rows, id)
+		return id, nil
+	}
+	for i, row := range f.rows {
+		if row.ID == id.ID && row.UserID == id.UserID {
+			f.rows[i] = id
+		}
+	}
+	return id, nil
+}
+
+func (f *fakeIdentityStore) DeleteIdentity(_ context.Context, userID, id int64) error {
+	f.deletes = append(f.deletes, identityDelete{userID: userID, id: id})
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
+	kept := f.rows[:0]
+	for _, row := range f.rows {
+		if row.UserID == userID && row.ID == id {
+			continue
+		}
+		kept = append(kept, row)
+	}
+	f.rows = kept
+	return nil
+}
+
+// identityTestServer builds the real templates over the identity seam.
+func identityTestServer(t *testing.T, ids IdentityStore) *Server {
+	t.Helper()
+	ren, err := web.New(webmail.Templates())
+	if err != nil {
+		t.Fatalf("web.New: %v", err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if ids == nil {
+		return New(logger, ren, nil)
+	}
+	return New(logger, ren, nil, WithIdentities(ids))
+}
+
+// TestIdentityOptionsAccountFirstAndDeduped pins the compose From list: the
+// account address always leads, stored identities follow, and an identity that
+// repeats the account address is not offered twice.
+func TestIdentityOptionsAccountFirstAndDeduped(t *testing.T) {
+	stored := []store.Identity{
+		{ID: 1, Address: "alice@example.org", DisplayName: "Alice Again"},
+		{ID: 2, Address: "alias@example.org", DisplayName: "Alice Alias"},
+	}
+	got := identityOptions("alice@example.org", stored, "ALIAS@example.org")
+
+	if len(got) != 2 {
+		t.Fatalf("options = %+v, want 2 (account + one alias)", got)
+	}
+	if got[0].Address != "alice@example.org" {
+		t.Errorf("first option = %q, want the account address", got[0].Address)
+	}
+	if got[1].Address != "alias@example.org" {
+		t.Errorf("second option = %q, want the alias", got[1].Address)
+	}
+	if got[1].Label != "Alice Alias <alias@example.org>" {
+		t.Errorf("alias label = %q, want the display name and address", got[1].Label)
+	}
+	if !got[1].Selected {
+		t.Errorf("alias option not marked selected: %+v", got[1])
+	}
+	if got[0].Selected {
+		t.Errorf("account option marked selected: %+v", got[0])
+	}
+}
+
+// TestIdentityOptionsSelectedByAddressIsCaseInsensitive keeps a differently
+// cased stored address selectable.
+func TestIdentityOptionsSelectedByAddressIsCaseInsensitive(t *testing.T) {
+	stored := []store.Identity{{ID: 1, Address: "Alias@Example.org"}}
+	got := identityOptions("alice@example.org", stored, "alias@example.org")
+	if len(got) != 2 || !got[1].Selected {
+		t.Fatalf("options = %+v, want the alias selected case-insensitively", got)
+	}
+}
+
+// TestSelectedIdentity proves the compose From submission resolves against the
+// user's identities, falling back to the account for an empty or unknown
+// choice.
+func TestSelectedIdentity(t *testing.T) {
+	stored := []store.Identity{
+		{ID: 1, Address: "alias@example.org", DisplayName: "Alias"},
+		{ID: 2, Address: "second@example.org"},
+	}
+	tests := []struct {
+		name   string
+		chosen string
+		want   string
+	}{
+		{"match", "alias@example.org", "alias@example.org"},
+		{"case-insensitive match", "ALIAS@example.org", "alias@example.org"},
+		{"second match", "second@example.org", "second@example.org"},
+		{"unknown falls back", "attacker@example.net", "alice@example.org"},
+		{"empty falls back", "", "alice@example.org"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := selectedIdentity("alice@example.org", stored, tc.chosen)
+			if got.Address != tc.want {
+				t.Errorf("selectedIdentity(%q) = %q, want %q", tc.chosen, got.Address, tc.want)
+			}
+		})
+	}
+}
+
+// TestReceivedIdentityMatchesAlias proves reply/reply-all selection: the
+// identity whose address the original was addressed to wins, whether it
+// appeared on To or Cc, and an unrelated recipient falls back to the account.
+func TestReceivedIdentityMatchesAlias(t *testing.T) {
+	stored := []store.Identity{
+		{ID: 1, Address: "alias@example.org", DisplayName: "Alias"},
+		{ID: 2, Address: "second@example.org"},
+	}
+	tests := []struct {
+		name     string
+		received []string
+		want     string
+	}{
+		{"alias on to", []string{"alias@example.org", "bob@example.com"}, "alias@example.org"},
+		{"alias on cc", []string{"bob@example.com", "second@example.org"}, "second@example.org"},
+		{"case-insensitive", []string{"ALIAS@example.org"}, "alias@example.org"},
+		{"none matches", []string{"bob@example.com"}, "alice@example.org"},
+		{"empty", nil, "alice@example.org"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := receivedIdentity("alice@example.org", stored, tc.received)
+			if got.Address != tc.want {
+				t.Errorf("receivedIdentity(%v) = %q, want %q", tc.received, got.Address, tc.want)
+			}
+		})
+	}
+}
+
+// TestReceivedAddressesCollectsToAndCc pins that both address groups feed
+// selection, dropping blanks.
+func TestReceivedAddressesCollectsToAndCc(t *testing.T) {
+	to := []*mail.Address{{Address: "alias@example.org"}, {Address: ""}, nil}
+	cc := []*mail.Address{{Address: "cc@example.org"}}
+	got := receivedAddresses(to, cc)
+	want := []string{"alias@example.org", "cc@example.org"}
+	if len(got) != len(want) {
+		t.Fatalf("receivedAddresses = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("receivedAddresses[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+// identitySavedForm is the happy-path identity submission.
+func identitySavedForm(id string) url.Values {
+	return url.Values{
+		"csrf_token":   {"csrf-1"},
+		"identity_id":  {id},
+		"display_name": {"Alice Alias"},
+		"address":      {"alias@example.org"},
+		"reply_to":     {"replies@example.org"},
+	}
+}
+
+// identitySettingsPost drives an identity handler with an authenticated context.
+func identitySettingsPost(t *testing.T, s *Server, user *AuthUser, path string, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req = req.WithContext(context.WithValue(t.Context(), authUserKey{}, user))
+	rec := httptest.NewRecorder()
+	if strings.HasSuffix(path, "/delete") {
+		s.handleIdentityDelete(rec, req)
+	} else {
+		s.handleIdentitySave(rec, req)
+	}
+	return rec
+}
+
+// TestIdentitySettingsSaveAddsIdentity proves a valid submission reaches the
+// store scoped to the user and the page confirms it.
+func TestIdentitySettingsSaveAddsIdentity(t *testing.T) {
+	ids := &fakeIdentityStore{}
+	s := identityTestServer(t, ids)
+
+	rec := identitySettingsPost(t, s, settingsUser(), "/settings/identities", identitySavedForm("0"))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	if len(ids.saves) != 1 {
+		t.Fatalf("SaveIdentity calls = %d, want 1", len(ids.saves))
+	}
+	want := store.Identity{UserID: 4, DisplayName: "Alice Alias", Address: "alias@example.org", ReplyTo: "replies@example.org"}
+	if ids.saves[0] != want {
+		t.Errorf("saved = %+v, want %+v", ids.saves[0], want)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "Identity saved.") || !strings.Contains(body, "alias@example.org") {
+		t.Errorf("saved page missing confirmation or the new address:\n%s", body)
+	}
+}
+
+// TestIdentitySettingsSaveValidates proves an invalid address is rejected
+// before the store is touched and the user's typed values survive.
+func TestIdentitySettingsSaveValidates(t *testing.T) {
+	ids := &fakeIdentityStore{}
+	s := identityTestServer(t, ids)
+
+	form := identitySavedForm("0")
+	form.Set("address", "not-an-address")
+	rec := identitySettingsPost(t, s, settingsUser(), "/settings/identities", form)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if len(ids.saves) != 0 {
+		t.Errorf("SaveIdentity calls = %d, want 0 on invalid input", len(ids.saves))
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "not a valid email address") {
+		t.Errorf("body missing the address error:\n%s", body)
+	}
+	if !strings.Contains(body, `value="not-an-address"`) {
+		t.Errorf("rejected address was not echoed back:\n%s", body)
+	}
+}
+
+// TestIdentitySettingsSaveRejectsBadCSRF proves the identity form cannot be
+// replayed without the session token.
+func TestIdentitySettingsSaveRejectsBadCSRF(t *testing.T) {
+	ids := &fakeIdentityStore{}
+	s := identityTestServer(t, ids)
+
+	form := identitySavedForm("0")
+	form.Set("csrf_token", "wrong")
+	rec := identitySettingsPost(t, s, settingsUser(), "/settings/identities", form)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+	if len(ids.saves) != 0 {
+		t.Errorf("SaveIdentity calls = %d, want 0", len(ids.saves))
+	}
+}
+
+// TestIdentitySettingsDelete proves the delete form removes the identified row
+// scoped to the user.
+func TestIdentitySettingsDelete(t *testing.T) {
+	ids := &fakeIdentityStore{nextID: 1, rows: []store.Identity{{ID: 1, UserID: 4, Address: "alias@example.org"}}}
+	s := identityTestServer(t, ids)
+
+	rec := identitySettingsPost(t, s, settingsUser(), "/settings/identities/delete", url.Values{
+		"csrf_token":  {"csrf-1"},
+		"identity_id": {"1"},
+	})
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if len(ids.deletes) != 1 || ids.deletes[0] != (identityDelete{userID: 4, id: 1}) {
+		t.Fatalf("deletes = %+v, want one scoped to user 4 row 1", ids.deletes)
+	}
+	if body := rec.Body.String(); strings.Contains(body, "alias@example.org") {
+		t.Errorf("deleted identity still rendered:\n%s", body)
+	}
+}
+
+// TestIdentitySettingsUnavailableWithoutStore proves the page still renders and
+// an identity edit reports that persistence is unwired.
+func TestIdentitySettingsUnavailableWithoutStore(t *testing.T) {
+	s := identityTestServer(t, nil)
+	rec := identitySettingsPost(t, s, settingsUser(), "/settings/identities", identitySavedForm("0"))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "Saving identities is unavailable.") {
+		t.Errorf("body missing unavailable notice:\n%s", body)
+	}
+}
+
+// TestSettingsGetRendersIdentityRows proves the settings page lists the user's
+// stored identities for editing.
+func TestSettingsGetRendersIdentityRows(t *testing.T) {
+	ids := &fakeIdentityStore{rows: []store.Identity{{
+		ID: 7, UserID: 4, DisplayName: "Alice Alias", Address: "alias@example.org", ReplyTo: "replies@example.org",
+	}}}
+	s := identityTestServer(t, ids)
+
+	req := httptest.NewRequest(http.MethodGet, "/settings", nil)
+	req = req.WithContext(context.WithValue(t.Context(), authUserKey{}, settingsUser()))
+	rec := httptest.NewRecorder()
+	s.handleSettings(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`name="identity_id" value="7"`,
+		`name="display_name" value="Alice Alias"`,
+		`name="address" type="email" value="alias@example.org"`,
+		`name="reply_to" type="email" value="replies@example.org"`,
+		"Add identity",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("settings page missing %q:\n%s", want, body)
+		}
+	}
+}

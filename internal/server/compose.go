@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 
 	"git.assilvestrar.club/lourenco/webmail/internal/compose"
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/store"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
@@ -37,6 +39,13 @@ type composePage struct {
 	Error     string
 	Status    string
 
+	// From is the address the message is sent as: the chosen identity's From
+	// address, or the session account's own address when no identity is chosen.
+	From string
+	// Identities are the compose form's From options, account first. A single
+	// option means the account has no aliases and the picker is not rendered.
+	Identities []identityOption
+
 	MaxMessageSize int64
 
 	// InReplyTo and References carry a reply's threading headers back to the
@@ -60,17 +69,37 @@ func (s *Server) messageSizeLimit() int64 {
 	return defaultMaxMessageSize
 }
 
-// handleCompose renders an empty compose form.
+// handleCompose renders an empty compose form. The account's identities are
+// loaded so the From picker reflects every address the user may send as; a load
+// failure degrades to the account address rather than blocking a new message.
 func (s *Server) handleCompose(w http.ResponseWriter, r *http.Request) {
 	user, ok := UserFromContext(r.Context())
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	s.renderCompose(w, r, "compose", composePage{
+	page, _ := s.composeBase(r.Context(), user)
+	s.renderCompose(w, r, "compose", page)
+}
+
+// composeBase is the empty compose form's view data — the session account's own
+// identity selected, with the account's stored identities as alternatives — and
+// the loaded identities, so a caller that needs them for selection does not
+// load them twice.
+func (s *Server) composeBase(ctx context.Context, user *AuthUser) (composePage, []store.Identity) {
+	identities, err := s.userIdentities(ctx, user)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "compose: load identities",
+			"request_id", RequestID(ctx), "user", user.Username, "error", err)
+		identities = nil
+	}
+	page := composePage{
 		CSRFToken:      user.CSRFToken,
+		From:           user.Username,
+		Identities:     identityOptions(user.Username, identities, user.Username),
 		MaxMessageSize: s.messageSizeLimit(),
-	})
+	}
+	return page, identities
 }
 
 // handleComposeDraft validates the submitted message, writes it with the
@@ -103,7 +132,17 @@ func (s *Server) handleComposeDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	msg, page := s.buildMessage(user, r)
+	identities, err := s.userIdentities(r.Context(), user)
+	if err != nil {
+		s.logger.ErrorContext(r.Context(), "compose: load identities",
+			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
+		s.renderCompose(w, r, "compose-status", composePage{
+			Error: "Could not load your sending identities. Please try again.",
+		})
+		return
+	}
+
+	msg, page := s.buildMessage(user, identities, r)
 	if page.Error != "" {
 		s.renderCompose(w, r, "compose-status", page)
 		return
@@ -131,18 +170,24 @@ func (s *Server) handleComposeDraft(w http.ResponseWriter, r *http.Request) {
 	s.renderCompose(w, r, "compose-status", page)
 }
 
-// buildMessage parses and validates the compose form into a Message. On a
-// validation failure it returns the page error to render; the Message is nil.
-func (s *Server) buildMessage(user *AuthUser, r *http.Request) (*compose.Message, composePage) {
+// buildMessage parses and validates the compose form into a Message. The
+// submitted From address is resolved against the user's identities, so the
+// message carries the chosen identity's From, display name, and Reply-To; an
+// unknown choice falls back to the session account. On a validation failure it
+// returns the page error to render; the Message is nil.
+func (s *Server) buildMessage(user *AuthUser, identities []store.Identity, r *http.Request) (*compose.Message, composePage) {
 	page := composePage{
-		CSRFToken: user.CSRFToken,
-		To:        strings.TrimSpace(r.PostFormValue("to")),
-		Cc:        strings.TrimSpace(r.PostFormValue("cc")),
-		Bcc:       strings.TrimSpace(r.PostFormValue("bcc")),
-		Subject:   r.PostFormValue("subject"),
-		Body:      r.PostFormValue("body"),
-		HTML:      r.PostFormValue("body_format") == "html",
+		CSRFToken:  user.CSRFToken,
+		To:         strings.TrimSpace(r.PostFormValue("to")),
+		Cc:         strings.TrimSpace(r.PostFormValue("cc")),
+		Bcc:        strings.TrimSpace(r.PostFormValue("bcc")),
+		Subject:    r.PostFormValue("subject"),
+		Body:       r.PostFormValue("body"),
+		HTML:       r.PostFormValue("body_format") == "html",
+		Identities: identityOptions(user.Username, identities, r.PostFormValue("from")),
 	}
+	from := selectedIdentity(user.Username, identities, r.PostFormValue("from"))
+	page.From = from.Address
 
 	to, err := parseRecipients("to", page.To)
 	if err != nil {
@@ -170,7 +215,7 @@ func (s *Server) buildMessage(user *AuthUser, r *http.Request) (*compose.Message
 	}
 
 	msg := &compose.Message{
-		From:        []*mail.Address{{Address: user.Username}},
+		From:        []*mail.Address{identityAddress(from)},
 		To:          to,
 		Cc:          cc,
 		Bcc:         bcc,
@@ -180,6 +225,11 @@ func (s *Server) buildMessage(user *AuthUser, r *http.Request) (*compose.Message
 		// The marker lets the draft store find and replace this draft on the
 		// next save instead of accumulating copies.
 		Headers: []compose.HeaderField{{Key: imap.DraftMarkerHeader, Value: user.Username}},
+	}
+	// An identity's Reply-To, when it has one, is written as a real Reply-To
+	// address list so the writer sanitizes it like any other address field.
+	if replyTo := strings.TrimSpace(from.ReplyTo); replyTo != "" {
+		msg.ReplyTo = []*mail.Address{{Address: replyTo}}
 	}
 	// A reply carries its threading headers through hidden form fields; the
 	// writer strips CR/LF from them like any other header value.
