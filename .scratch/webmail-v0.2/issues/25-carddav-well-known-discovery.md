@@ -1,0 +1,27 @@
+# 25: CardDAV discovery via RFC 6764 .well-known, Radicale-compatible
+
+**Type:** task
+**Blocked by:** none
+**Status:** claimed
+
+**What to build:** make the address book discover its CardDAV context per RFC 6764 instead of depending on a configured collection path plus a server-side redirect. This is a post-v0.2 fix.
+
+Verified against `dav.assilvestrar.club` (Radicale behind nginx), 2026-10-10:
+
+- `.well-known/carddav` → `302` → `/radicale/`; the slashless `/radicale` was `301`, now `308` at the edge (method-preserving).
+- `go-webdav` v0.7 does **not** implement RFC 6764, and `ResolveHref` `path.Join`s the configured URL, so it PROPFINDs `/radicale` (no slash). A `301`/`302` makes Go's client downgrade `PROPFIND`→`GET`, and go-webdav rejects the `200`. So discovery fails.
+- Radicale does **not** expose `addressbook-home-set` at the principal (`404`); address books are collections under `/radicale/<user>/`.
+- `test1@assilvestrar.club` currently has no addressbook collection (Depth:1 on the principal returns only the principal).
+
+Requirements:
+
+- Try `/.well-known/carddav` on the configured host with a redirect handler that **preserves `PROPFIND`** (capture `Location`, re-issue the request), falling back to the configured URL.
+- Discover the principal (`current-user-principal`), then `addressbook-home-set`; **if that property is absent/`404`** (Radicale), enumerate the principal's children (`Depth: 1`) and select a collection whose `resourcetype` includes `addressbook`.
+- Use the discovered collection path; only fall back to the configured path if discovery yields nothing (and say so — do not silently return an empty address book).
+- Keep authenticating with the session mail credentials from the vault; no second credential.
+- Config: `carddav.url` may be a host/base URL as well as a collection URL.
+
+- [ ] `.well-known` discovery with method-preserving redirects
+- [ ] Radicale-compatible fallback when `addressbook-home-set` is absent
+- [ ] tests: a standard server (home-set present), a Radicale-like server (home-set `404`, collection under the principal), and a redirect that must not downgrade `PROPFIND`
+- [ ] docs + `config.example.toml` updated
