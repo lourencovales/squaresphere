@@ -317,6 +317,37 @@ func TestLoadInvalidConfig(t *testing.T) {
 			env:     map[string]string{"WEBMAIL_IMAP_PORT": "not-a-number"},
 			wantSub: "WEBMAIL_IMAP_PORT",
 		},
+		{
+			name:    "retired keys env malformed",
+			body:    "",
+			env:     map[string]string{"WEBMAIL_SESSION_RETIRED_KEYS": "not-a-pair"},
+			wantSub: "WEBMAIL_SESSION_RETIRED_KEYS",
+		},
+		{
+			name:    "retired key duplicates active",
+			body:    "[session]\nkey_id = \"shared\"\nencryption_key = \"" + devKey + "\"\n[[session.retired_keys]]\nkey_id = \"shared\"\nencryption_key = \"" + retiredKey + "\"\n",
+			wantSub: "duplicate",
+		},
+		{
+			name:    "retired key duplicated",
+			body:    "[session]\nkey_id = \"active\"\nencryption_key = \"" + devKey + "\"\n[[session.retired_keys]]\nkey_id = \"old\"\nencryption_key = \"" + retiredKey + "\"\n[[session.retired_keys]]\nkey_id = \"old\"\nencryption_key = \"" + devKey + "\"\n",
+			wantSub: "duplicated",
+		},
+		{
+			name:    "retired key bad base64",
+			body:    "[session]\nencryption_key = \"" + devKey + "\"\n[[session.retired_keys]]\nkey_id = \"old\"\nencryption_key = \"not base64!!\"\n",
+			wantSub: "base64",
+		},
+		{
+			name:    "retired key wrong length",
+			body:    "[session]\nencryption_key = \"" + devKey + "\"\n[[session.retired_keys]]\nkey_id = \"old\"\nencryption_key = \"c2hvcnQ=\"\n",
+			wantSub: "32 bytes",
+		},
+		{
+			name:    "retired key empty id",
+			body:    "[session]\nencryption_key = \"" + devKey + "\"\n[[session.retired_keys]]\nkey_id = \"\"\nencryption_key = \"" + retiredKey + "\"\n",
+			wantSub: "key_id",
+		},
 	}
 
 	for _, tc := range tests {
@@ -411,5 +442,61 @@ func TestLoadRejectsBadTrustedProxy(t *testing.T) {
 	_, err := config.Load("")
 	if err == nil || !strings.Contains(err.Error(), "trusted") {
 		t.Fatalf("Load error = %v, want a trusted-proxy validation error", err)
+	}
+}
+
+// retiredKey is a second valid base64-encoded 32-byte AES-256 key, distinct
+// from devKey, used to exercise retired-key config parsing.
+const retiredKey = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY="
+
+// TestLoadRetiredKeys proves the file form of the rotation keyring: the active
+// key plus each retired decryption-only key, in order.
+func TestLoadRetiredKeys(t *testing.T) {
+	clearWebmailEnv(t)
+	path := writeConfig(t, `
+[session]
+key_id = "2026-07"
+encryption_key = "`+devKey+`"
+
+[[session.retired_keys]]
+key_id = "2026-01"
+encryption_key = "`+retiredKey+`"
+
+[[session.retired_keys]]
+key_id = "2025-10"
+encryption_key = "`+devKey+`"
+`)
+
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := []config.RetiredKey{
+		{KeyID: "2026-01", EncryptionKey: retiredKey},
+		{KeyID: "2025-10", EncryptionKey: devKey},
+	}
+	if !slices.Equal(cfg.Session.RetiredKeys, want) {
+		t.Errorf("session.retired_keys = %+v, want %+v", cfg.Session.RetiredKeys, want)
+	}
+}
+
+// TestLoadRetiredKeysFromEnv proves the environment form of the keyring:
+// comma-separated key_id:base64key pairs override the file.
+func TestLoadRetiredKeysFromEnv(t *testing.T) {
+	clearWebmailEnv(t)
+	setRequiredKey(t)
+	t.Setenv("WEBMAIL_SESSION_KEY_ID", "2026-07")
+	t.Setenv("WEBMAIL_SESSION_RETIRED_KEYS", "2026-01:"+retiredKey+", 2025-10:"+devKey)
+
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := []config.RetiredKey{
+		{KeyID: "2026-01", EncryptionKey: retiredKey},
+		{KeyID: "2025-10", EncryptionKey: devKey},
+	}
+	if !slices.Equal(cfg.Session.RetiredKeys, want) {
+		t.Errorf("session.retired_keys = %+v, want %+v", cfg.Session.RetiredKeys, want)
 	}
 }

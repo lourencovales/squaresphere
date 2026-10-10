@@ -266,3 +266,63 @@ func TestNewVaultKeepsConfiguredKeyID(t *testing.T) {
 		t.Errorf("KeyID() = %q, want %q", got, "k1")
 	}
 }
+
+// TestVaultDecryptsRowsSealedUnderRetiredKey covers the rotation read path: a
+// vault carrying the new active key plus a retired key opens a row sealed
+// under the retired key, while Encrypt still seals under the active key.
+func TestVaultDecryptsRowsSealedUnderRetiredKey(t *testing.T) {
+	oldCfg := testSessionConfig(t, "old")
+	old, err := NewVault(oldCfg)
+	if err != nil {
+		t.Fatalf("NewVault(old): %v", err)
+	}
+	ct, keyID, err := old.Encrypt("hunter2")
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+
+	newCfg := testSessionConfig(t, "new")
+	newCfg.RetiredKeys = []config.RetiredKey{{KeyID: "old", EncryptionKey: oldCfg.EncryptionKey}}
+	keyring, err := NewVault(newCfg)
+	if err != nil {
+		t.Fatalf("NewVault(keyring): %v", err)
+	}
+
+	got, err := keyring.Decrypt(ct, keyID)
+	if err != nil {
+		t.Fatalf("Decrypt retired: %v", err)
+	}
+	if got != "hunter2" {
+		t.Errorf("Decrypt retired = %q, want hunter2", got)
+	}
+
+	sealed, sealedID, err := keyring.Encrypt("hunter2")
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	if sealedID != "new" {
+		t.Errorf("Encrypt key id = %q, want new (retired keys are decrypt-only)", sealedID)
+	}
+	if _, err := keyring.Decrypt(sealed, "old"); !errors.Is(err, ErrDecrypt) {
+		t.Errorf("Decrypt under a retired id = %v, want ErrDecrypt", err)
+	}
+}
+
+// TestNewVaultRejectsRetiredKeyConflicts proves a keyring cannot be built with
+// an ambiguous key id, which would make decryption pick the wrong key.
+func TestNewVaultRejectsRetiredKeyConflicts(t *testing.T) {
+	duplicatesActive := testSessionConfig(t, "new")
+	duplicatesActive.RetiredKeys = []config.RetiredKey{{KeyID: "new", EncryptionKey: duplicatesActive.EncryptionKey}}
+	if _, err := NewVault(duplicatesActive); err == nil {
+		t.Error("retired key id equal to the active key id: want an error, got nil")
+	}
+
+	duplicatesRetired := testSessionConfig(t, "new")
+	duplicatesRetired.RetiredKeys = []config.RetiredKey{
+		{KeyID: "old", EncryptionKey: duplicatesRetired.EncryptionKey},
+		{KeyID: "old", EncryptionKey: duplicatesRetired.EncryptionKey},
+	}
+	if _, err := NewVault(duplicatesRetired); err == nil {
+		t.Error("duplicated retired key id: want an error, got nil")
+	}
+}

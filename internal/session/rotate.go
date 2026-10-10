@@ -1,0 +1,109 @@
+// Offline session vault key rotation (ADR-0003, ticket 12).
+//
+// The password vault records the key id under which each session row was
+// sealed, so a key can be rotated without a blind re-encrypt. RotateKey reads
+// every row, opens it with the keyring (the active key or a retired one),
+// re-seals the plaintext under the active key, and writes the row back. It is
+// meant to run offline, against a stopped or quiesced server, and it is
+// idempotent: a row already sealed under the active key is skipped, so an
+// interrupted run can simply be repeated.
+//
+// The plaintext never leaves the process: it exists only as the local returned
+// by Decrypt and is handed straight back to Encrypt.
+package session
+
+import (
+	"context"
+	"fmt"
+)
+
+// RotationStore is the sessions-table persistence rotation needs. The Postgres
+// Repository implements it; tests substitute an in-memory fake.
+type RotationStore interface {
+	// RotationRows returns every session vault row.
+	RotationRows(ctx context.Context) ([]RotationRow, error)
+	// RewritePassword replaces one row's sealed password and key id.
+	RewritePassword(ctx context.Context, id string, ciphertext []byte, keyID string) error
+}
+
+// RotationRow is one session vault row as rotation sees it.
+type RotationRow struct {
+	ID                string
+	EncryptedPassword []byte
+	KeyID             string
+}
+
+// RotateKey re-encrypts every session row under keyring's active key id and
+// returns the number of rows re-encrypted. Rows already sealed under the active
+// key are left untouched. A row that cannot be opened is an error that stops
+// the run; rows are rewritten one at a time, so a stopped or failed rotation
+// leaves every row readable under either the active key or a retired one.
+func RotateKey(ctx context.Context, store RotationStore, keyring *Vault) (int, error) {
+	rows, err := store.RotationRows(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("session: list vault rows: %w", err)
+	}
+	rotated := 0
+	for _, row := range rows {
+		if row.KeyID == keyring.KeyID() {
+			continue
+		}
+		password, err := keyring.Decrypt(row.EncryptedPassword, row.KeyID)
+		if err != nil {
+			return rotated, fmt.Errorf("session: rotate row %q: %w", row.ID, err)
+		}
+		ciphertext, keyID, err := keyring.Encrypt(password)
+		if err != nil {
+			return rotated, fmt.Errorf("session: rotate row %q: %w", row.ID, err)
+		}
+		if err := store.RewritePassword(ctx, row.ID, ciphertext, keyID); err != nil {
+			return rotated, fmt.Errorf("session: rotate row %q: %w", row.ID, err)
+		}
+		rotated++
+	}
+	return rotated, nil
+}
+
+// RotationRows returns every session vault row, ordered by id for a stable
+// rotation pass.
+func (r *Repository) RotationRows(ctx context.Context) ([]RotationRow, error) {
+	const query = `SELECT id, encrypted_password, key_id FROM sessions ORDER BY id`
+	rows, err := r.pool.Query(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("list session vault rows: %w", err)
+	}
+	defer rows.Close()
+
+	var out []RotationRow
+	for rows.Next() {
+		var row RotationRow
+		if err := rows.Scan(&row.ID, &row.EncryptedPassword, &row.KeyID); err != nil {
+			return nil, fmt.Errorf("scan session vault row: %w", err)
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate session vault rows: %w", err)
+	}
+	return out, nil
+}
+
+// RewritePassword replaces one row's sealed password and key id.
+func (r *Repository) RewritePassword(ctx context.Context, id string, ciphertext []byte, keyID string) error {
+	tag, err := r.pool.Exec(ctx,
+		`UPDATE sessions SET encrypted_password = $2, key_id = $3 WHERE id = $1`,
+		id, ciphertext, keyID)
+	if err != nil {
+		return fmt.Errorf("rewrite session %q password: %w", id, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("rewrite session %q password: row not found", id)
+	}
+	return nil
+}
+
+// RotateKey re-encrypts every session row under keyring's active key. It is the
+// Repository entry point for the offline webmail-rotate-key command.
+func (r *Repository) RotateKey(ctx context.Context, keyring *Vault) (int, error) {
+	return RotateKey(ctx, r, keyring)
+}

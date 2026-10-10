@@ -39,6 +39,11 @@ key_id = "dev"
 # Required, and best supplied via WEBMAIL_SESSION_ENCRYPTION_KEY rather than
 # this file. Generate one with: openssl rand -base64 32
 encryption_key = ""
+# Decryption-only keys kept after a rotation, so rows sealed under a previous
+# key stay readable until webmail-rotate-key has re-encrypted every row.
+# [[session.retired_keys]]
+# key_id = "2026-01"
+# encryption_key = ""
 
 [limits]
 max_message_size = 26214400
