@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ManageSieve editor — prototype (ticket 20)</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; padding: 1.5rem; max-width: 900px; }
+  h1 { font-size: 1.15rem; margin: 0 0 .25rem; }
+  p.note { color: #666; margin: 0 0 1rem; }
+  nav { display: flex; gap: .5rem; margin-bottom: 1rem; }
+  nav button { padding: .4rem .8rem; border: 1px solid #8888; border-radius: 6px; background: transparent; cursor: pointer; }
+  nav button[aria-selected="true"] { background: #4a7; color: #fff; border-color: #4a7; }
+  section[hidden] { display: none; }
+  textarea { width: 100%; min-height: 220px; font: 13px/1.4 ui-monospace, monospace; padding: .6rem; box-sizing: border-box; }
+  fieldset { border: 1px solid #8884; border-radius: 8px; margin: 0 0 .75rem; padding: .75rem; }
+  legend { padding: 0 .4rem; font-weight: 600; }
+  .row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-bottom: .5rem; }
+  select, input[type=text] { padding: .3rem; }
+  .actions { display: flex; gap: .5rem; margin-top: .75rem; }
+  .actions button { padding: .45rem .9rem; border-radius: 6px; border: 1px solid #8888; cursor: pointer; }
+  .primary { background: #4a7; color: #fff; border-color: #4a7; }
+  .cap { font: 12px ui-monospace, monospace; color: #666; margin-top: .75rem; }
+  .warn { color: #b60; }
+</style>
+</head>
+<body>
+<h1>ManageSieve filter editor — prototype (ticket 20)</h1>
+<p class="note">Throwaway mock, no backend. React to the two options; ticket 21 implements the chosen one.
+Capability list shown at the bottom is what a rule builder would read from the server's <code>SIEVE</code> capability.</p>
+
+<nav role="tablist">
+  <button role="tab" aria-selected="true" data-tab="raw">A · Raw Sieve editor</button>
+  <button role="tab" aria-selected="false" data-tab="builder">B · Rules builder</button>
+</nav>
+
+<section id="raw">
+  <fieldset>
+    <legend>Scripts</legend>
+    <div class="row">
+      <select><option>active: work</option><option>personal</option><option>vacation</option></select>
+      <button>New script</button><button>Delete</button><button>Activate</button>
+    </div>
+  </fieldset>
+  <textarea spellcheck="false">require ["fileinto", "imap4flags"];
+
+# Move newsletters out of the inbox
+if header :contains "List-Id" "news" {
+  fileinto "News";
+  stop;
+}</textarea>
+  <div class="actions">
+    <button class="primary">Check &amp; save</button>
+    <button>Revert</button>
+  </div>
+  <p class="cap">Server SIEVE: fileinto, reject, redirect, keep, discard, stop, imap4flags, vacation, variables, relational, subaddress, copy</p>
+</section>
+
+<section id="builder" hidden>
+  <fieldset>
+    <legend>Rule 1 — Move newsletters</legend>
+    <div class="row">
+      <span>If</span>
+      <select><option>header</option><option>from</option><option>to</option><option>subject</option><option>size</option></select>
+      <select><option>contains</option><option>is</option><option>matches</option></select>
+      <input type="text" value="List-Id" size="14" placeholder="header name">
+      <input type="text" value="news" size="10" placeholder="value">
+    </div>
+    <div class="row">
+      <span>Then</span>
+      <select><option>move to</option><option>file into</option><option>mark read</option><option>redirect</option><option>discard</option></select>
+      <input type="text" value="News" size="14">
+      <label><input type="checkbox" checked> stop processing</label>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Rule 2 — Vacation reply</legend>
+    <div class="row">
+      <span>If</span> <select><option>all messages</option><option>from contains</option></select>
+      <span>Then</span> <select><option>vacation</option><option>reply</option></select>
+      <input type="text" value="Away until Monday" size="24">
+    </div>
+  </fieldset>
+  <div class="actions">
+    <button>Add rule</button><button class="primary">Check &amp; save</button><button>View generated Sieve</button>
+  </div>
+  <p class="cap warn">Builder covers only the agreed baseline; "View generated Sieve" hands off to the raw editor for anything else.</p>
+</section>
+
+<script>
+  const tabs = document.querySelectorAll('nav button');
+  for (const b of tabs) b.addEventListener('click', () => {
+    for (const t of tabs) t.setAttribute('aria-selected', String(t === b));
+    document.getElementById('raw').hidden = b.dataset.tab !== 'raw';
+    document.getElementById('builder').hidden = b.dataset.tab !== 'builder';
+  });
+</script>
+</body>
+</html>
