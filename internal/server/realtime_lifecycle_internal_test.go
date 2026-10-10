@@ -343,6 +343,34 @@ func TestWatcherManagerCapBoundsConnectionsUnderManyFolders(t *testing.T) {
 	}
 }
 
+// TestWatcherManagerCapOneLeavesRequestedFolderUnwatched covers the documented
+// degradation when the cap is filled by the pinned INBOX watcher: with
+// MaxWatchersPerUser 1 there is no non-INBOX victim to evict, so Acquire still
+// succeeds, INBOX stays live, and the requested folder is left unwatched (it
+// updates on the next fetch) rather than evicting INBOX.
+func TestWatcherManagerCapOneLeavesRequestedFolderUnwatched(t *testing.T) {
+	f := &fakeWatcherFactory{}
+	m := NewWatcherManager(f.new, WatcherManagerOptions{
+		IdleTimeout:        -1,
+		MaxWatchersPerUser: 1,
+		Logger:             discardLogger(),
+	})
+	t.Cleanup(m.Close)
+
+	if _, _, err := m.Acquire("alice", "pw", "Sent"); err != nil {
+		t.Fatalf("Acquire Sent: %v, want success with the documented degradation", err)
+	}
+	if got := f.count(); got != 1 {
+		t.Fatalf("watcher count = %d, want 1 (INBOX only; Sent left unwatched)", got)
+	}
+	if f.mailboxes[0] != "INBOX" {
+		t.Fatalf("watched mailbox = %q, want INBOX", f.mailboxes[0])
+	}
+	if got := f.watcher(0).stopped.Load(); got != 0 {
+		t.Fatalf("INBOX watcher stopped = %d, want 0 (pinned, kept live)", got)
+	}
+}
+
 // watcherFor runs acquire and returns the watcher the manager built for
 // mailbox, so a test can follow that one watcher across folder switches.
 func watcherFor(t *testing.T, m *WatcherManager, mailbox string, acquire func()) *fakeWatcher {
