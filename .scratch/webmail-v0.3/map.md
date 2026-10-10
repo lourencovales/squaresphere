@@ -32,6 +32,7 @@ v0.3 adds a **calendar**: an **agenda/upcoming** view of events, full **create/e
 - [Agenda UI and event CRUD](issues/09-agenda-ui-crud-impl.md): live agenda with day grouping, legend/empty state, event CRUD (CSRF), multi-calendar prefs (migration `0007`), parse-warning contract; reviewed OK (stale-list P1 fixed, `repeats` validated).
 - [Single-occurrence vs series edits](issues/10-recurrence-edits-impl.md): `RECURRENCE-ID` override vs master rewrite, occurrence/series delete, server-honoured scope prompt, authored-rule survival, all-day fix; reviewed OK (P2s folded into 11).
 - [Verification and docs](issues/11-verification-docs.md): live CalDAV round-trip, hermetic faketier calendar coverage, GLOSSARY/config/deployment docs, folded 10 P2s; `CI OK`; reviewed OK.
+- [v0.3 closeout — docs, blueprint, tag](issues/12-v0.3-closeout.md): release notes + CHANGELOG + README + GLOSSARY + blueprint; whole-release review OK (one P1 README pointer fixed); `CI OK`; **tag `v0.3` pushed and released** (run 620, asset `webmail-linux-amd64`).
 
 ## Not yet specified
 
