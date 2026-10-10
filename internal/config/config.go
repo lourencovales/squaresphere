@@ -623,8 +623,8 @@ func (c *Config) validate() error {
 	if u, err := url.Parse(c.CardDAV.URL); err != nil || u.Scheme == "" || u.Host == "" {
 		errs = append(errs, fmt.Errorf("carddav.url %q must be an absolute URL like https://dav.example.com/radicale/", c.CardDAV.URL))
 	}
-	if name := c.CardDAV.AddressBookName; name == "" || strings.ContainsAny(name, "/\\") {
-		errs = append(errs, fmt.Errorf("carddav.address_book_name %q must be a non-empty path segment without slashes", name))
+	if name := c.CardDAV.AddressBookName; name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
+		errs = append(errs, fmt.Errorf("carddav.address_book_name %q must be a non-empty path segment without slashes or dot segments", name))
 	}
 
 	return errors.Join(errs...)

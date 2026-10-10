@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -365,6 +366,35 @@ func TestDiscoveryFallsBackObservablyWhenMKCOLRefused(t *testing.T) {
 
 // TestJoinCollectionPath covers the path joining used for the created
 // collection: a trailing slash is inserted, an existing one is not doubled.
+// TestDiscoveryRefusesCrossOriginRedirect proves the .well-known redirect is not
+// followed off the configured origin, so basic auth is never replayed elsewhere.
+// Discovery falls back to the configured path (nil error), but the other host
+// must never be contacted.
+func TestDiscoveryRefusesCrossOriginRedirect(t *testing.T) {
+	var otherHits atomic.Int64
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		otherHits.Add(1)
+		writeMultiStatus(w, principalMultistatus)
+	}))
+	defer other.Close()
+
+	srv, _ := startDAVServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/carddav" {
+			http.Redirect(w, r, other.URL+"/dav/", http.StatusFound)
+			return
+		}
+		http.NotFound(w, r)
+	})
+
+	store := NewFactory(srv.URL).ForUser("alice", "s3cret").(*client)
+	if _, err := store.addressBook(t.Context()); err != nil {
+		t.Fatalf("addressBook: %v", err)
+	}
+	if n := otherHits.Load(); n != 0 {
+		t.Errorf("cross-origin host was contacted %d time(s); basic auth must not be replayed off-origin", n)
+	}
+}
+
 func TestJoinCollectionPath(t *testing.T) {
 	for _, tc := range []struct {
 		parent, name, want string

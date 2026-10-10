@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** none
-**Status:** claimed
+**Status:** resolved
 
 **What to build:** make the address book discover its CardDAV context per RFC 6764 instead of depending on a configured collection path plus a server-side redirect. This is a post-v0.2 fix.
 
@@ -24,8 +24,16 @@ Requirements:
 
 Verified 2026-10-10: Radicale returns `201 Created` for this Extended MKCOL on `test1@assilvestrar.club`, and the created collection reports `resourcetype` `addressbook` + `collection`.
 
-- [ ] `.well-known` discovery with method-preserving redirects
-- [ ] Radicale-compatible fallback when `addressbook-home-set` is absent
-- [ ] create-if-missing via Extended MKCOL, idempotent on already-exists
-- [ ] tests: a standard server (home-set present), a Radicale-like server (home-set `404`, collection under the principal), a redirect that must not downgrade `PROPFIND`, and the create-if-missing path
-- [ ] docs + `config.example.toml` updated
+- [x] `.well-known` discovery with method-preserving redirects
+- [x] Radicale-compatible fallback when `addressbook-home-set` is absent
+- [x] create-if-missing via Extended MKCOL, idempotent on already-exists
+- [x] tests: a standard server (home-set present), a Radicale-like server (home-set `404`, collection under the principal), a redirect that must not downgrade `PROPFIND`, and the create-if-missing path
+- [x] docs + `config.example.toml` updated
+
+## Resolution (2026-10-10)
+
+Implemented on `pi-subagents/worker-…` (`f7a0b6c`), merged to `v0.2` (`e3a6193`). `internal/addressbook/discovery.go` does RFC 6764 `.well-known` probing with a hand-rolled redirect loop that preserves `PROPFIND`, resolves the principal and `addressbook-home-set`, falls back to `Depth: 1` principal enumeration for Radicale, and creates a missing collection with Extended MKCOL (RFC 5689). Config gains `carddav.address_book_name` (default `contacts`); the configured-path fallback is logged, never silent.
+
+**Live proof (2026-10-10):** the smoke created `/radicale/test1@assilvestrar.club/contacts/` with `resourcetype` `addressbook` against real Radicale, so the app no longer depends on the edge redirect.
+
+Independent review: **OK with notes** (no blockers); its two P2s are fixed — `propFind` refuses cross-origin redirects so basic auth is never replayed off-origin, and `address_book_name` rejects `.`/`..` segments (both with tests).

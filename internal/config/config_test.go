@@ -330,6 +330,11 @@ func TestLoadInvalidConfig(t *testing.T) {
 			wantSub: "carddav.address_book_name",
 		},
 		{
+			name:    "carddav address book name dot segment",
+			body:    "[carddav]\naddress_book_name = \"..\"\n",
+			wantSub: "carddav.address_book_name",
+		},
+		{
 			name:    "min conns exceeds max",
 			body:    "[postgres]\nmax_conns = 2\nmin_conns = 5\n",
 			wantSub: "min_conns",

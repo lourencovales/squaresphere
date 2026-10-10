@@ -236,6 +236,7 @@ func (d *discoveryClient) resolve(path string) *url.URL {
 // because /.well-known/carddav answers with a redirect and net/http would
 // otherwise rewrite the PROPFIND into a GET it cannot answer.
 func (d *discoveryClient) propFind(ctx context.Context, u *url.URL, depth string, body []byte) (*davMultiStatus, error) {
+	originScheme, originHost := u.Scheme, u.Host
 	for range maxRedirects {
 		req, err := http.NewRequestWithContext(ctx, "PROPFIND", u.String(), bytes.NewReader(body))
 		if err != nil {
@@ -257,6 +258,11 @@ func (d *discoveryClient) propFind(ctx context.Context, u *url.URL, depth string
 			next, err := u.Parse(location)
 			if err != nil {
 				return nil, fmt.Errorf("carddav: PROPFIND %s: bad Location %q: %w", u.Redacted(), location, err)
+			}
+			// Basic auth is replayed on re-issue, so never follow a redirect off the
+			// configured origin (RFC 6764 discovery is same-origin).
+			if next.Scheme != originScheme || next.Host != originHost {
+				return nil, fmt.Errorf("carddav: PROPFIND %s: refusing cross-origin redirect to %s", u.Redacted(), next.Redacted())
 			}
 			u = next
 			continue
