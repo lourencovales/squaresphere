@@ -29,6 +29,7 @@ v0.3 adds a **calendar**: an **agenda/upcoming** view of events, full **create/e
 - [Agenda prototype](issues/06-agenda-prototype.md): agenda grouped by day with colour dots, a visibility legend, empty state, and an event form with the this-occurrence/whole-series prompt — accepted by the operator.
 - [CalDAV client and `[caldav]` config](issues/07-caldav-client-impl.md): `internal/calendar` client + shared `internal/dav` discovery (address book now delegates to it); Extended MKCOL create-if-missing; `calendar-query` window; get/put/delete; reviewed OK.
 - [Event model and recurrence](issues/08-event-model-recurrence-impl.md): iCalendar round-trip, RRULE/RDATE/EXDATE expansion (DST-correct), `RECURRENCE-ID` overrides, `TZID` kept as authored; reviewed OK.
+- [Agenda UI and event CRUD](issues/09-agenda-ui-crud-impl.md): live agenda with day grouping, legend/empty state, event CRUD (CSRF), multi-calendar prefs (migration `0007`), parse-warning contract; reviewed OK (stale-list P1 fixed, `repeats` validated).
 
 ## Not yet specified
 
