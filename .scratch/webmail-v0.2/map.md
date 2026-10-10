@@ -21,6 +21,7 @@ v0.2 closes the v0.1 debt ledger: cold sync becomes fast (batched Upsert + progr
 ## Decisions so far
 
 - [Gitea runner service capability and hivedav action pinning](issues/01-gitea-runner-service-capability.md): hivedav pins verified (`checkout@v1` + `REPO_SECRET`; `release@05a2a1fb…` + `RELEASE_SECRET`); runner 3.x supports `services:` when a Docker daemon is present — the runner's own mode is still to check in ticket 02.
+- [Host webmail on Gitea and mirror hivedav CI](issues/02-host-gitea-mirror-hivedav-ci.md): repo `lourenco/webmail` created; `main`, `v0.1-integration`, and `v0.2` pushed (tag `v0.1`); hosted CI mirrors hivedav's `test → build` shape and runs green on the host runner. Integration-in-CI re-scoped to hermetic in-process fakes (ticket 23); the real-stack suite is the pre-release gate.
 - [go-imap/v2 QRESYNC upstream status](issues/04-qresync-upstream-status.md): no upstream client QRESYNC; latest release is `beta.8` (the repo pin); ADR 0007 deferral stands, a fork implements it out-of-tree.
 - [Address book protocol and client options](issues/14-addressbook-research.md): `emersion/go-webdav/carddav` is a maintained read+write Go CardDAV client; JMAP Contacts is RFC 9610 / JSContact RFC 9553+9982; recommendation is a local Postgres table for v0.2 with CardDAV as a later sync source.
 - [ManageSieve client library and server support](issues/19-managesieve-research.md): `migadu/go-managesieve` (MIT, Go 1.25) is the best-maintained client/server; the reference server's 4190 listener + LMTP delivery are still unverified and gating.
