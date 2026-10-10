@@ -5,6 +5,13 @@ the local Postgres cluster — not mocks. They are what proves the webmail works
 end to end: auth, the pool, IDLE delivery, sync, search, send, attachment
 download and sanitization.
 
+> Hermetic CI coverage lives in `tests/faketier` instead: an in-process
+> `imapmemserver` + `go-smtp` tier that `go test ./...` runs with no external
+> services. The fake tier covers the flows hosted CI can run; this suite stays
+> the pre-release gate, including the three paths the fakes cannot serve
+> (CONDSTORE `CHANGEDSINCE`, QUOTA and true `LIST (SPECIAL-USE)` discovery). See
+> `tests/faketier/README.md` for the covered/uncovered split.
+
 ## What they need
 
 - The shared dev environment file `/home/claude/webmail-dev/dev.env`
