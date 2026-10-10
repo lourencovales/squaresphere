@@ -113,8 +113,19 @@ func TestCalendarPrefsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetCalendarPrefs: %v", err)
 	}
-	if len(got) != 2 || got[0] != first[0] || got[1] != first[1] {
-		t.Fatalf("prefs = %+v, want %+v", got, first)
+	// GetCalendarPrefs orders by calendar_path; compare as a set so the test
+	// does not pin an incidental insertion order.
+	byPath := make(map[string]CalendarPref, len(got))
+	for _, p := range got {
+		byPath[p.CalendarPath] = p
+	}
+	if len(got) != 2 {
+		t.Fatalf("prefs = %+v, want 2 entries", got)
+	}
+	for _, want := range first {
+		if byPath[want.CalendarPath] != want {
+			t.Fatalf("prefs[%s] = %+v, want %+v", want.CalendarPath, byPath[want.CalendarPath], want)
+		}
 	}
 
 	second := []CalendarPref{{CalendarPath: "/cal/work", Color: "#ef4444", Visible: true}}
