@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -46,7 +47,22 @@ const maintenanceInterval = time.Hour
 // the table's growth.
 const staleFailureRetention = 24 * time.Hour
 
+// version is the build version, injected at release time with
+// -ldflags "-X main.version=<tag>". It stays "dev" for local builds.
+var version = "dev"
+
+// wantsVersion reports whether args ask the process to print its version and
+// exit. It is separated from main so it can be unit-tested.
+func wantsVersion(args []string) bool {
+	return len(args) > 0 && (args[0] == "-version" || args[0] == "--version")
+}
+
 func main() {
+	if wantsVersion(os.Args[1:]) {
+		fmt.Fprintln(os.Stdout, version)
+		return
+	}
+
 	cfg, err := config.Load(os.Getenv(configEnv))
 	if err != nil {
 		slog.Error("failed to load configuration", "error", err)
@@ -165,6 +181,7 @@ func main() {
 	}
 
 	slog.Info("webmail listening",
+		"version", version,
 		"listen_addr", cfg.Server.ListenAddr,
 		"base_url", cfg.Server.BaseURL,
 		"imap_host", cfg.IMAP.Host,

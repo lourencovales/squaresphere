@@ -1,0 +1,66 @@
+# Release — tag-only and deliberately unfiltered.
+#
+# This lives apart from ci.yaml so that `paths-ignore` can never skip a
+# release: Gitea evaluates path filters on tag pushes too (gitea#34223), so a
+# `v*` tag on a markdown/.scratch/docs-only commit would never publish. This
+# workflow has no branches and no paths/paths-ignore, so every `v*` tag runs.
+#
+# Dry run (ticket 03): on a code commit, add a throwaway `## [v0.0.0-dryrun]`
+# section to CHANGELOG.md and *commit* that edit (tagging HEAD without the
+# commit leaves the tagged tree without the section, so `require release
+# notes` fails), then create and push the tag:
+#   git add CHANGELOG.md && git commit -m 'chore: dry-run section'
+#   git tag v0.0.0-dryrun && git push origin v0.0.0-dryrun
+# Confirm the Release workflow actually starts (proving path filters do not
+# skip tag runs), that the release body matches the `## [v0.0.0-dryrun]`
+# CHANGELOG section, and that the built binary reports the tag:
+#   ./webmail-linux-amd64 -version
+# Then delete the throwaway tag and release:
+#   git push --delete origin v0.0.0-dryrun   # plus delete it in the Gitea UI
+# and revert the temporary CHANGELOG.md section.
+#
+# Needs REPO_SECRET for checkout and RELEASE_SECRET (a token allowed to create
+# the release) for publishing. The body is the CHANGELOG section matching the
+# tag, so a release needs a `## [vX.Y.Z]` heading.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  release:
+    runs-on: linux-amd64
+    steps:
+      - uses: lourenco/actions/checkout@v1
+        with:
+          token: ${{ secrets.REPO_SECRET }}
+      - name: validate tag name
+        run: |
+          case "$GITEA_REF_NAME" in
+            *[!A-Za-z0-9._-]*)
+              echo "unsupported tag name: $GITEA_REF_NAME"
+              exit 1 ;;
+          esac
+      - name: build sanity gate
+        run: go build ./...
+      - name: cross-build
+        run: |
+          mkdir -p dist
+          GOOS=linux GOARCH=amd64 go build \
+            -ldflags "-X main.version=$GITEA_REF_NAME" \
+            -o dist/webmail-linux-amd64 ./cmd/webmail
+      - name: extract release notes from CHANGELOG
+        run: |
+          awk "/^## \[${GITEA_REF_NAME}\]/{found=1; next} \
+               /^## \[v[0-9]/{if(found) exit} found" \
+              CHANGELOG.md > release_notes.txt
+      - name: require release notes
+        run: test -s release_notes.txt
+      - name: create release
+        uses: lourenco/actions/release@05a2a1fb129717e1a140c3e2cfaf7586585745b6
+        with:
+          token: ${{ secrets.RELEASE_SECRET }}
+          tag: ${{ gitea.ref_name }}
+          files: dist/webmail-linux-amd64
+          body_path: release_notes.txt

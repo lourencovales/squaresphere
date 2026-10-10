@@ -435,3 +435,27 @@ the webmail at the same Dovecot and Postfix and let users log in; the envelope
 cache rebuilds itself on first visit (see the cold-sync caveat in
 `docs/benchmarks.md`). Roundcube contacts/identities do not carry over, since
 v0.1 has no address book.
+
+## 10. Release dry run
+
+Releases publish from the separate `Release` workflow
+(`.gitea/workflows/release.yaml`), triggered only by `v*` tags and with no
+path filters, so a tag can never be skipped by `paths-ignore` (gitea#34223, a
+Gitea bug where path filters are evaluated on tag pushes too).
+
+To exercise the path before cutting a real release:
+
+1. Pick a code commit (a release tag sits on code, not a docs-only change) and
+   add a throwaway `## [v0.0.0-dryrun]` section to `CHANGELOG.md`. **Commit that
+   edit** before tagging — the tag points at the commit tree, so tagging HEAD
+   without committing leaves the section out and the run fails at the release
+   notes check. Then push the tag:
+   `git tag v0.0.0-dryrun && git push origin v0.0.0-dryrun`.
+2. In Gitea, confirm the `Release` workflow actually starts — this proves path
+   filters do not skip tag runs.
+3. Check the release body matches the `## [v0.0.0-dryrun]` CHANGELOG section,
+   and that the built binary reports the tag:
+   `./webmail-linux-amd64 -version`.
+4. Delete the throwaway tag and release:
+   `git push --delete origin v0.0.0-dryrun` and remove the release in the Gitea
+   UI, then revert the temporary `CHANGELOG.md` section.

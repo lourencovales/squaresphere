@@ -1,6 +1,7 @@
 # Webmail CI — mirrors hivedav's Gitea Actions workflow shape
-# (`test -> build -> release-on-tag`), folding in webmail's own
-# gofmt / build / vet / race+coverage steps.
+# (`test -> build` for branches and PRs), folding in webmail's own
+# gofmt / build / vet / race+coverage steps. Releases are a separate,
+# tag-only workflow (see .gitea/workflows/release.yaml).
 #
 # Local one-command equivalent: ./scripts/ci.sh
 #
@@ -8,18 +9,17 @@
 # is unavailable. The real-stack integration suite (tests/integration) therefore
 # does NOT run here — it stays the pre-release gate against the dev stack. CI
 # proves protocol logic hermetically instead, via in-process fakes (ticket 23),
-# which `go test ./...` picks up automatically once written. Releases
-# (CHANGELOG + binaries) are ticket 03.
+# which `go test ./...` picks up automatically once written. Releases run in
+# the separate, tag-only Release workflow (.gitea/workflows/release.yaml), which
+# carries no path filters so a `v*` tag can never be skipped (gitea#34223).
 #
 # Non-code changes (markdown anywhere, .scratch/, docs/) are ignored: they skip
-# CI entirely. Note the Gitea caveat that path filters are also evaluated on tag
-# pushes (gitea#34223); a release tag sits on a code commit, so it still runs.
+# CI entirely.
 name: CI
 
 on:
   push:
     branches: [main, v0.2]
-    tags: ['v*']
     paths-ignore: &noncode
       - '**.md'
       - '.scratch/**'
