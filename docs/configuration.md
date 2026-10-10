@@ -139,6 +139,14 @@ the webmail is a client, keeps no local contacts table, and authenticates each
 request with the signed-in user's mail username/password from the session
 password vault — there is no second credential.
 
+The webmail discovers the user's address book per RFC 6764: it probes
+`/.well-known/carddav`, resolves `current-user-principal` and
+`addressbook-home-set`, and falls back to enumerating the principal's children
+when the home set is absent (Radicale). If the user has no address book, it
+creates one with an Extended MKCOL (RFC 5689). Only when discovery cannot run
+at all is the configured `url` path used directly, and that fallback is logged.
+
 | Key | Env | Default | Notes |
 | --- | --- | --- | --- |
-| `url` | `WEBMAIL_CARDDAV_URL` | `https://dav.assilvestrar.club/radicale/` | Absolute URL of the CardDAV endpoint. The user's address book is discovered from it; if discovery is unsupported, the path is treated as the collection directly. |
+| `url` | `WEBMAIL_CARDDAV_URL` | `https://dav.assilvestrar.club/radicale/` | Absolute URL of the CardDAV endpoint, either a host/base URL or a collection URL. The user's address book is discovered from it via `/.well-known/carddav` and the DAV principal; if discovery is unsupported, the path is treated as the collection directly. |
+| `address_book_name` | `WEBMAIL_CARDDAV_ADDRESS_BOOK_NAME` | `contacts` | Name of the address book collection created (Extended MKCOL) when the user has none. It has no effect once a collection is discovered, and must be a single path segment. |

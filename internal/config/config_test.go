@@ -84,6 +84,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.CardDAV.URL != "https://dav.assilvestrar.club/radicale/" {
 		t.Errorf("carddav.url = %q, want the Radicale default", cfg.CardDAV.URL)
 	}
+	if cfg.CardDAV.AddressBookName != "contacts" {
+		t.Errorf("carddav.address_book_name = %q, want the contacts default", cfg.CardDAV.AddressBookName)
+	}
 }
 
 func TestLoadFileValues(t *testing.T) {
@@ -131,6 +134,7 @@ page_size = 25
 
 [carddav]
 url = "https://dav.example.test/radicale/"
+address_book_name = "work"
 `)
 
 	cfg, err := config.Load(path)
@@ -162,6 +166,9 @@ url = "https://dav.example.test/radicale/"
 	if cfg.CardDAV.URL != "https://dav.example.test/radicale/" {
 		t.Errorf("carddav.url = %q, want file value", cfg.CardDAV.URL)
 	}
+	if cfg.CardDAV.AddressBookName != "work" {
+		t.Errorf("carddav.address_book_name = %q, want file value work", cfg.CardDAV.AddressBookName)
+	}
 }
 
 func TestLoadEnvOverridesFile(t *testing.T) {
@@ -174,6 +181,7 @@ func TestLoadEnvOverridesFile(t *testing.T) {
 	t.Setenv("WEBMAIL_SESSION_ENCRYPTION_KEY", devKey)
 	t.Setenv("WEBMAIL_LIMITS_PAGE_SIZE", "100")
 	t.Setenv("WEBMAIL_CARDDAV_URL", "https://env-dav.test/radicale/")
+	t.Setenv("WEBMAIL_CARDDAV_ADDRESS_BOOK_NAME", "env-contacts")
 
 	path := writeConfig(t, `
 [server]
@@ -215,6 +223,9 @@ page_size = 25
 	}
 	if cfg.CardDAV.URL != "https://env-dav.test/radicale/" {
 		t.Errorf("carddav.url = %q, want env override", cfg.CardDAV.URL)
+	}
+	if cfg.CardDAV.AddressBookName != "env-contacts" {
+		t.Errorf("carddav.address_book_name = %q, want env override", cfg.CardDAV.AddressBookName)
 	}
 }
 
@@ -312,6 +323,11 @@ func TestLoadInvalidConfig(t *testing.T) {
 			name:    "bad carddav url",
 			body:    "[carddav]\nurl = \"://nope\"\n",
 			wantSub: "carddav.url",
+		},
+		{
+			name:    "carddav address book name with slash",
+			body:    "[carddav]\naddress_book_name = \"nested/contacts\"\n",
+			wantSub: "carddav.address_book_name",
 		},
 		{
 			name:    "min conns exceeds max",

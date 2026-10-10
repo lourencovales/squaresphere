@@ -185,6 +185,9 @@ func (r RetiredKey) Key() ([]byte, error) {
 // session's mail credentials authenticate every request.
 type CardDAV struct {
 	URL string `toml:"url"`
+	// AddressBookName is the collection name created when the user has no
+	// address book. It has no effect once a collection is discovered.
+	AddressBookName string `toml:"address_book_name"`
 }
 
 // Limits bounds resource use per request.
@@ -240,7 +243,8 @@ func Defaults() Config {
 			PageSize:       50,
 		},
 		CardDAV: CardDAV{
-			URL: "https://dav.assilvestrar.club/radicale/",
+			URL:             "https://dav.assilvestrar.club/radicale/",
+			AddressBookName: "contacts",
 		},
 	}
 }
@@ -477,6 +481,7 @@ func applyEnv(cfg *Config) error {
 	}
 
 	envString("WEBMAIL_CARDDAV_URL", &cfg.CardDAV.URL)
+	envString("WEBMAIL_CARDDAV_ADDRESS_BOOK_NAME", &cfg.CardDAV.AddressBookName)
 	return nil
 }
 
@@ -617,6 +622,9 @@ func (c *Config) validate() error {
 
 	if u, err := url.Parse(c.CardDAV.URL); err != nil || u.Scheme == "" || u.Host == "" {
 		errs = append(errs, fmt.Errorf("carddav.url %q must be an absolute URL like https://dav.example.com/radicale/", c.CardDAV.URL))
+	}
+	if name := c.CardDAV.AddressBookName; name == "" || strings.ContainsAny(name, "/\\") {
+		errs = append(errs, fmt.Errorf("carddav.address_book_name %q must be a non-empty path segment without slashes", name))
 	}
 
 	return errors.Join(errs...)
