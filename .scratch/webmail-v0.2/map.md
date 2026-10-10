@@ -32,6 +32,7 @@ v0.2 closes the v0.1 debt ledger: cold sync becomes fast (batched Upsert + progr
 - [Address book design](issues/15-addressbook-design.md): **CardDAV is the source of truth** — `emersion/go-webdav/carddav` client against `dav.assilvestrar.club/radicale/` (Radicale), reusing the vault password; optional read cache for autocomplete; no local contacts store.
 - [Identities and aliases](issues/17-identities-design.md): per-user send-as identities (display name + From + optional Reply-To) in Postgres; SMTP uses the session credential; no second mailbox.
 - [ManageSieve client library and server support](issues/19-managesieve-research.md): `migadu/go-managesieve` (MIT, Go 1.25) is the best-maintained client/server; the reference server's 4190 listener + LMTP delivery are still unverified and gating.
+- [In-process protocol fakes for hermetic CI](issues/23-in-process-protocol-fakes.md): `imapmemserver` covers IDLE, UIDPLUS expunge, SASL, append/copy/move and fetch/search, but **not** CONDSTORE `CHANGEDSINCE`, QUOTA, or true SPECIAL-USE discovery; SMTP needs a small `emersion/go-smtp` backend. Hermetic CI covers all but those three, which stay in the real-stack pre-release suite (implementation: ticket 24).
 
 ## Not yet specified
 
