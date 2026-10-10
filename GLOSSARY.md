@@ -32,6 +32,38 @@ _Avoid_: login, cookie.
 The AES-GCM-encrypted copy of the user's IMAP/SMTP password held inside the session, per the Roundcube model.
 _Avoid_: credential store, secret, token. _See also_: ADR-0003.
 
+**Keyring**:
+The set of vault keys a running server can decrypt with: one active key that seals, plus retired keys that only open.
+_Avoid_: key list, key store.
+
+**Key rotation**:
+Re-encrypting every vault row under a new active key, returning the previous key to the keyring as decrypt-only so an interrupted rotation leaves every row readable.
+_Avoid_: rekey, key change.
+
+### Identities and address book
+
+**Identity**:
+A per-user send-as record (display name, From address, optional Reply-To) that supplies the outgoing headers; it never carries a second mail credential.
+_Avoid_: alias, persona, account, profile.
+
+**Address book**:
+The user's contacts, held on an external CardDAV server that is the source of truth; the webmail keeps no local contacts table.
+_Avoid_: contact list, address store, address list.
+
+**Contact**:
+A single vCard entry in the address book, surfaced in the contacts page and in compose autocomplete.
+_Avoid_: lead, person, recipient.
+
+### Filtering
+
+**Sieve script**:
+A server-side mail-filtering program stored on the mail server and edited through ManageSieve; one script is active at a time.
+_Avoid_: filter, rule, rule set.
+
+**Rules builder**:
+The structured form that generates Sieve for the baseline case and hands the result to the raw editor for anything outside it.
+_Avoid_: rule editor, form, GUI.
+
 ### Realtime
 
 **IDLE watcher**:
@@ -67,3 +99,11 @@ _Avoid_: external images, trackers.
 **Dev mail stack**:
 The docker-compose postfix + dovecot + postgres stack that integration tests and manual smoke tests run against.
 _Avoid_: test environment, mock server.
+
+**Fake tier**:
+The in-process IMAP and SMTP servers that let the client's protocol paths run with no external services, under a plain `go test`.
+_Avoid_: mock layer, stub server, test double.
+
+**Hermetic test**:
+A test that needs nothing outside the process — no dev stack, no network, no shared account — so it can run in the hosted CI runner.
+_Avoid_: isolated test, offline test, unit test.

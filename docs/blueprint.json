@@ -923,6 +923,277 @@
           "description": "Final review of hardening, docs, and v0.1 tag"
         }
       ]
+    },
+    {
+      "id": "v0.2-1",
+      "title": "Cold-sync performance and per-mailbox realtime",
+      "description": "Pay down the two measured v0.1 performance/realtime debts: the per-message autocommit cache population and the per-user (not per-mailbox) IDLE watcher.",
+      "tasks": [
+        {
+          "id": "v0.2-1.1",
+          "title": "Batched sync and progressive first paint",
+          "status": "shipped",
+          "description": "One transaction per fetched page (additive UpsertBatch write path) replaces the per-message autocommit path; the newest page paints from a partial cache with an honest syncing marker (migration 0005) while a detached background fill (context.WithoutCancel) completes the population. A per-user+mailbox single-flight coordinator prevents concurrent duplicate syncs.",
+          "acceptance_criteria": [
+            "cold-sync population of a 10k mailbox drops from ~19s to ~1.0s",
+            "first page renders from a partial cache, never a false empty state",
+            "benchmark numbers recorded and race + integration suites pass"
+          ],
+          "file_targets": [
+            "internal/cache/",
+            "internal/imap/",
+            "migrations/0005_sync_state.sql",
+            "docs/benchmarks.md"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v0.2-1.2",
+          "title": "Per-user+mailbox IDLE",
+          "status": "shipped",
+          "description": "The realtime watcher is keyed per user+mailbox: INBOX plus the currently viewed folder, cap 2 per user with LRU eviction that never evicts INBOX; one update bus per user; per-user stop on grace/logout/close.",
+          "acceptance_criteria": [
+            "changes in a watched non-selected folder push live",
+            "connection count stays within the pool budget; eviction path tested"
+          ],
+          "file_targets": [
+            "internal/imap/",
+            "internal/updates/",
+            "tests/integration/"
+          ],
+          "dependencies": [
+            "v0.2-1.1"
+          ]
+        }
+      ],
+      "verification_gates": [
+        "Cold-page and warm-page benchmarks meet the design gate (time-to-first-page p95 < 500ms) with measured full-population throughput",
+        "Race and integration suites pass serially"
+      ]
+    },
+    {
+      "id": "v0.2-2",
+      "title": "Mail actions and operator tooling",
+      "description": "Ship the on-screen delete/star actions that the v0.1 notes wrongly claimed existed, and implement session-encryption key rotation.",
+      "tasks": [
+        {
+          "id": "v0.2-2.1",
+          "title": "On-screen delete and star actions with shortcuts",
+          "status": "shipped",
+          "description": "Delete = expunge with a client-side confirm (existing imap.Deleter); star = UID STORE +/- \\Flagged reflected in the cache and list. Both routes are requireAuth + CSRF; the d and s shortcuts trigger the real controls and the ? help surface marks them implemented.",
+          "acceptance_criteria": [
+            "on-screen delete and star controls with wiring/unit/integration tests",
+            "d/s shortcuts suppressed while a text field is focused",
+            "the inaccurate v0.1 release-notes claim is corrected"
+          ],
+          "file_targets": [
+            "internal/server/",
+            "internal/imap/",
+            "static/keyboard.js",
+            "templates/"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v0.2-2.2",
+          "title": "Session key rotation",
+          "status": "shipped",
+          "description": "A read-side keyring (active key seals, retired keys decrypt only) plus an offline webmail-rotate-key CLI that re-encrypts every vault row under the active key with idempotent resume; [[session.retired_keys]] keeps old ciphertext readable.",
+          "acceptance_criteria": [
+            "rotation works without plaintext leaving the vault",
+            "key_id bookkeeping is correct across rotation and restart",
+            "interrupted rotation leaves the vault readable and can be repeated"
+          ],
+          "file_targets": [
+            "cmd/webmail-rotate-key/",
+            "internal/session/",
+            "docs/configuration.md"
+          ],
+          "dependencies": []
+        }
+      ],
+      "verification_gates": [
+        "Independent reviewer pass per ticket; unit + integration green"
+      ]
+    },
+    {
+      "id": "v0.2-3",
+      "title": "Address book, identities, and filters",
+      "description": "Three named v0.2 features: a CardDAV address book, send-as identities, and config-gated ManageSieve filter editing.",
+      "tasks": [
+        {
+          "id": "v0.2-3.1",
+          "title": "CardDAV address book",
+          "status": "shipped",
+          "description": "internal/addressbook wraps emersion/go-webdav/carddav as the source of truth (no local contacts table; in-memory read cache). Contacts list/search/edit plus compose autocomplete, authenticated with the session credential and CSRF-guarded writes; new [carddav] url config.",
+          "acceptance_criteria": [
+            "contact CRUD over CardDAV with nothing stored in plaintext",
+            "UI follows the existing htmx patterns; writes are CSRF-guarded",
+            "unit + integration tests; no credential values committed"
+          ],
+          "file_targets": [
+            "internal/addressbook/",
+            "internal/server/",
+            "config.example.toml",
+            "docs/configuration.md"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v0.2-3.2",
+          "title": "Send-as identities and aliases",
+          "status": "shipped",
+          "description": "Migration 0006 adds a Postgres identity store; an identity (display name + From + optional Reply-To) drives From/Reply-To on draft and send, and reply/reply-all select the identity matching the received address. SMTP still authenticates with the session credential.",
+          "acceptance_criteria": [
+            "identity store + selection in compose/reply",
+            "correct From/envelope handling; credential path unchanged",
+            "unit + integration tests"
+          ],
+          "file_targets": [
+            "internal/store/identities.go",
+            "internal/server/",
+            "migrations/0006_identities.sql"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v0.2-3.3",
+          "title": "ManageSieve filter editing (config-gated)",
+          "status": "shipped",
+          "description": "RFC 5804 client (implicit TLS/STARTTLS, SASL PLAIN with LOGIN fallback gated on SASL-IR, bounded reads, reconnect handling) behind a narrow interface; [managesieve] config mirrors [imap]; CSRF-guarded /filters routes; one view with both a rules builder and a raw Sieve editor, the builder handing generated Sieve to the editor.",
+          "acceptance_criteria": [
+            "script list/get/put/activate; compile errors surfaced, never dropped",
+            "covered against an in-process ManageSieve fake",
+            "live Pigeonhole (4190) verification deferred (see v0.2-5)"
+          ],
+          "file_targets": [
+            "internal/managesieve/",
+            "internal/server/",
+            "templates/",
+            "docs/configuration.md"
+          ],
+          "dependencies": []
+        }
+      ],
+      "verification_gates": [
+        "Independent reviewer pass per ticket; unit + fake-tier + integration green"
+      ]
+    },
+    {
+      "id": "v0.2-4",
+      "title": "Hermetic CI, release engineering, and closeout",
+      "description": "Move the client's protocol paths into a hermetic in-process test tier, host the repo on Gitea with mirrored CI and a tag-triggered release job, and close the release.",
+      "tasks": [
+        {
+          "id": "v0.2-4.1",
+          "title": "In-process hermetic fake tier",
+          "status": "shipped",
+          "description": "tests/faketier stands up an in-process IMAP server (imapserver + imapmemserver, UIDPLUS + IDLE) and an in-memory go-smtp submission backend, driving the real client paths for auth, pool/registry, IDLE, cold sync, delete, search, drafts/Sent append, attachments, sanitization, and send. Reads no dev.env; runs under plain go test. Additive to the real-stack pre-release gate.",
+          "acceptance_criteria": [
+            "go test ./... runs the fake tier with no external services",
+            "CONDSTORE CHANGEDSINCE, QUOTA, and true SPECIAL-USE discovery stay in tests/integration",
+            "covered/uncovered split documented"
+          ],
+          "file_targets": [
+            "tests/faketier/",
+            ".gitea/workflows/ci.yaml"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v0.2-4.2",
+          "title": "Hosted Gitea CI and tag-triggered release",
+          "status": "shipped",
+          "description": "The repo lives on git.assilvestrar.club with a host-mode, no-Docker CI workflow mirroring hivedav's test -> build shape (gofmt/build/vet/race+coverage) and a separate, filter-free, tag-only release workflow that extracts the matching ## [vX.Y.Z] CHANGELOG section, cross-builds with the tag injected, and publishes.",
+          "acceptance_criteria": [
+            "CI green on the hosted runner",
+            "release dry run publishes a binary reporting its tag",
+            "tag pushes can never be path-filtered out"
+          ],
+          "file_targets": [
+            ".gitea/workflows/ci.yaml",
+            ".gitea/workflows/release.yaml",
+            "CHANGELOG.md",
+            "docs/deployment.md"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v0.2-4.3",
+          "title": "v0.2 release closeout",
+          "status": "shipped",
+          "description": "Close the release: refresh the v0.1 debt ledger, add the CHANGELOG v0.2 section and docs/release-notes-v0.2.md, refresh the README feature matrix and GLOSSARY, record the two deferred items, and take an independent reviewer pass before tagging v0.2.",
+          "acceptance_criteria": [
+            "every v0.1 debt line is closed or consciously re-scoped",
+            "CHANGELOG v0.2 section in the ## [vX.Y.Z] form the release job extracts",
+            "docs, blueprint, and release notes current; reviewer pass done; tag v0.2 cut"
+          ],
+          "file_targets": [
+            ".scratch/webmail-v0.2/issues/22-v0.2-closeout.md",
+            "CHANGELOG.md",
+            "docs/release-notes-v0.2.md",
+            "README.md",
+            "GLOSSARY.md",
+            "docs/blueprint.json"
+          ],
+          "dependencies": [
+            "v0.2-1.1",
+            "v0.2-1.2",
+            "v0.2-2.1",
+            "v0.2-2.2",
+            "v0.2-3.1",
+            "v0.2-3.2",
+            "v0.2-3.3",
+            "v0.2-4.1",
+            "v0.2-4.2"
+          ]
+        }
+      ],
+      "verification_gates": [
+        {
+          "type": "custom_command",
+          "description": "Full local gate green (gofmt, build, vet, race tests, integration)",
+          "command": "./scripts/ci.sh"
+        },
+        "Independent reviewer pass on the release as a whole"
+      ]
+    },
+    {
+      "id": "v0.2-5",
+      "title": "Deferred out of v0.2 (accepted limitations)",
+      "description": "Two operator-scoped verifications were consciously re-scoped out of v0.2 and recorded as accepted limitations in docs/release-notes-v0.2.md. The client code and its graceful/fallback paths ship and are tested; only the live-server proof is deferred.",
+      "tasks": [
+        {
+          "id": "v0.2-5.1",
+          "title": "Live QUOTA verification",
+          "status": "deferred",
+          "description": "The operator does not run the Dovecot quota plugin and defers enabling it, so live QUOTA/GETQUOTAROOT verification is deferred. The quota footer keeps its unit-tested graceful-unavailable path; the provisioning checklist is retained in .scratch/webmail-v0.2/issues/09-dev-quota-server.md.",
+          "acceptance_criteria": [
+            "graceful-unavailable path remains unit-tested and shipped",
+            "deferral recorded in the v0.2 release notes"
+          ],
+          "file_targets": [
+            "docs/release-notes-v0.2.md",
+            "docs/dev-environment.md"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v0.2-5.2",
+          "title": "Live ManageSieve (Pigeonhole 4190) verification",
+          "status": "deferred",
+          "description": "mail.assilvestrar.club:4190 is connection-refused, so the ManageSieve client and UI ship config-gated and fake-verified only; the integration test skips when 4190 does not answer. The Pigeonhole provisioning checklist is retained in .scratch/webmail-v0.2/issues/21-managesieve-impl.md.",
+          "acceptance_criteria": [
+            "fake-server coverage is complete",
+            "live verification recorded as an accepted v0.2 limitation"
+          ],
+          "file_targets": [
+            "docs/release-notes-v0.2.md"
+          ],
+          "dependencies": []
+        }
+      ],
+      "verification_gates": []
     }
   ]
 }
