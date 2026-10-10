@@ -20,8 +20,12 @@ Requirements:
 - Use the discovered collection path; only fall back to the configured path if discovery yields nothing (and say so — do not silently return an empty address book).
 - Keep authenticating with the session mail credentials from the vault; no second credential.
 - Config: `carddav.url` may be a host/base URL as well as a collection URL.
+- **Create-if-missing:** when discovery finds no addressbook collection, create one with **Extended MKCOL** (RFC 5689) under the principal — `resourcetype` = `collection` + `card:addressbook`, a `displayname`, path `<principal>/<name>/` (name configurable, default `contacts`). Handle already-exists (`405`/`301`) idempotently by re-discovering, and surface any other failure rather than silently serving empty.
+
+Verified 2026-10-10: Radicale returns `201 Created` for this Extended MKCOL on `test1@assilvestrar.club`, and the created collection reports `resourcetype` `addressbook` + `collection`.
 
 - [ ] `.well-known` discovery with method-preserving redirects
 - [ ] Radicale-compatible fallback when `addressbook-home-set` is absent
-- [ ] tests: a standard server (home-set present), a Radicale-like server (home-set `404`, collection under the principal), and a redirect that must not downgrade `PROPFIND`
+- [ ] create-if-missing via Extended MKCOL, idempotent on already-exists
+- [ ] tests: a standard server (home-set present), a Radicale-like server (home-set `404`, collection under the principal), a redirect that must not downgrade `PROPFIND`, and the create-if-missing path
 - [ ] docs + `config.example.toml` updated
