@@ -1,0 +1,460 @@
+package calendar
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	ical "github.com/emersion/go-ical"
+	gowebdav "github.com/emersion/go-webdav"
+	gocaldav "github.com/emersion/go-webdav/caldav"
+)
+
+// Fake server paths, shaped so the library's segment-counting handler classifies
+// them: /cal is the principal, /cal/users the calendar home, a child of it a
+// calendar, and a child of that a calendar object.
+const (
+	principalPath = "/cal"
+	homeSetPath   = "/cal/users"
+	calendarPath  = "/cal/users/calendar/"
+)
+
+// fakeBackend is an in-memory CalDAV backend served through the library's own
+// server handler, so the client wrapper is exercised against real DAV
+// request/response XML rather than a mock of the wrapper's methods.
+type fakeBackend struct {
+	mu        sync.Mutex
+	calendars []gocaldav.Calendar
+	objects   map[string]*ical.Calendar
+	// queries records every calendar-query REPORT so a test can prove the
+	// client sent the agenda window.
+	queries []*gocaldav.CalendarQuery
+}
+
+func newFakeBackend() *fakeBackend {
+	return &fakeBackend{objects: make(map[string]*ical.Calendar)}
+}
+
+func (*fakeBackend) CurrentUserPrincipal(context.Context) (string, error) { return principalPath, nil }
+
+func (*fakeBackend) CalendarHomeSetPath(context.Context) (string, error) { return homeSetPath, nil }
+
+func (b *fakeBackend) ListCalendars(context.Context) ([]gocaldav.Calendar, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.calendars), nil
+}
+
+func (b *fakeBackend) GetCalendar(_ context.Context, path string) (*gocaldav.Calendar, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for i := range b.calendars {
+		if b.calendars[i].Path == path {
+			c := b.calendars[i]
+			return &c, nil
+		}
+	}
+	return nil, gowebdav.NewHTTPError(http.StatusNotFound, errors.New("no such calendar"))
+}
+
+func (b *fakeBackend) CreateCalendar(_ context.Context, calendar *gocaldav.Calendar) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calendars = append(b.calendars, *calendar)
+	return nil
+}
+
+func (b *fakeBackend) GetCalendarObject(_ context.Context, path string, _ *gocaldav.CalendarCompRequest) (*gocaldav.CalendarObject, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cal, ok := b.objects[path]
+	if !ok {
+		return nil, gowebdav.NewHTTPError(http.StatusNotFound, errors.New("no such object"))
+	}
+	return &gocaldav.CalendarObject{Path: path, ETag: etag(cal), Data: cal}, nil
+}
+
+func (b *fakeBackend) ListCalendarObjects(_ context.Context, path string, _ *gocaldav.CalendarCompRequest) ([]gocaldav.CalendarObject, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.objectsForCalendar(path), nil
+}
+
+func (b *fakeBackend) QueryCalendarObjects(_ context.Context, path string, query *gocaldav.CalendarQuery) ([]gocaldav.CalendarObject, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.queries = append(b.queries, query)
+	return b.objectsForCalendar(path), nil
+}
+
+// objectsForCalendar returns every stored object under the calendar path.
+// Callers hold the lock.
+func (b *fakeBackend) objectsForCalendar(path string) []gocaldav.CalendarObject {
+	prefix := strings.TrimSuffix(path, "/") + "/"
+	out := make([]gocaldav.CalendarObject, 0, len(b.objects))
+	for objectPath, cal := range b.objects {
+		if !strings.HasPrefix(objectPath, prefix) {
+			continue
+		}
+		out = append(out, gocaldav.CalendarObject{Path: objectPath, ETag: etag(cal), Data: cal})
+	}
+	return out
+}
+
+func (b *fakeBackend) PutCalendarObject(_ context.Context, path string, calendar *ical.Calendar, _ *gocaldav.PutCalendarObjectOptions) (*gocaldav.CalendarObject, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.objects[path] = calendar
+	return &gocaldav.CalendarObject{Path: path, ETag: etag(calendar), Data: calendar}, nil
+}
+
+func (b *fakeBackend) DeleteCalendarObject(_ context.Context, path string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.objects, path)
+	return nil
+}
+
+// lastQuery returns the most recent calendar-query, or nil.
+func (b *fakeBackend) lastQuery() *gocaldav.CalendarQuery {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.queries) == 0 {
+		return nil
+	}
+	return b.queries[len(b.queries)-1]
+}
+
+func (b *fakeBackend) seed(t *testing.T, path string, cal *ical.Calendar) {
+	t.Helper()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.objects[path] = cal
+}
+
+func (b *fakeBackend) count() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.objects)
+}
+
+// etag derives a stable, content-dependent ETag for the fake server.
+func etag(cal *ical.Calendar) string {
+	for _, event := range cal.Events() {
+		if prop := event.Props.Get(ical.PropUID); prop != nil {
+			return `"` + prop.Value + `"`
+		}
+	}
+	return `""`
+}
+
+// newEventCalendar builds a one-hour VEVENT.
+func newEventCalendar(uid, summary string, start time.Time) *ical.Calendar {
+	cal := ical.NewCalendar()
+	cal.Props.SetText(ical.PropVersion, "2.0")
+	cal.Props.SetText(ical.PropProductID, "-//webmail//test//EN")
+	event := ical.NewEvent()
+	event.Props.SetText(ical.PropUID, uid)
+	event.Props.SetText(ical.PropSummary, summary)
+	event.Props.SetDateTime(ical.PropDateTimeStamp, start)
+	event.Props.SetDateTime(ical.PropDateTimeStart, start)
+	event.Props.SetDateTime(ical.PropDateTimeEnd, start.Add(time.Hour))
+	cal.Children = append(cal.Children, event.Component)
+	return cal
+}
+
+// request records one DAV request a test server handled.
+type request struct {
+	method string
+	path   string
+	auth   string
+	body   string
+}
+
+// fakeServer starts an httptest server for the backend and records the
+// requests it received.
+type fakeServer struct {
+	*httptest.Server
+	mu       sync.Mutex
+	requests []request
+}
+
+// startFakeServer starts a fake CalDAV server. When intercept is non-nil it
+// handles every request instead of the library handler, so a test can force
+// discovery to fail.
+func startFakeServer(t *testing.T, backend *fakeBackend, intercept http.HandlerFunc) *fakeServer {
+	t.Helper()
+	handler := &gocaldav.Handler{Backend: backend}
+	fs := &fakeServer{}
+	fs.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		// Restore the body for the handler: reading it above would otherwise
+		// leave PROPFIND/PUT/REPORT requests with an empty body.
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		r.ContentLength = int64(len(body))
+		fs.mu.Lock()
+		fs.requests = append(fs.requests, request{
+			method: r.Method,
+			path:   r.URL.Path,
+			auth:   r.Header.Get("Authorization"),
+			body:   string(body),
+		})
+		fs.mu.Unlock()
+		if intercept != nil {
+			intercept(w, r)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(fs.Close)
+	return fs
+}
+
+func (fs *fakeServer) bodyFor(method, path string) string {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	for _, req := range fs.requests {
+		if req.method == method && req.path == path {
+			return req.body
+		}
+	}
+	return ""
+}
+
+func (fs *fakeServer) lastAuth() string {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	if len(fs.requests) == 0 {
+		return ""
+	}
+	return fs.requests[len(fs.requests)-1].auth
+}
+
+// TestListCalendarsDiscoversCalendarsWithBasicAuth proves discovery reaches the
+// calendar home and that ListCalendars returns the server's calendars,
+// authenticating with the session's mail credentials.
+func TestListCalendarsDiscoversCalendarsWithBasicAuth(t *testing.T) {
+	backend := newFakeBackend()
+	backend.calendars = []gocaldav.Calendar{{
+		Path: calendarPath, Name: "Default", SupportedComponentSet: []string{ical.CompEvent},
+	}}
+	fs := startFakeServer(t, backend, nil)
+
+	store := NewFactory(fs.URL).ForUser("alice", "s3cret")
+	got, err := store.ListCalendars(t.Context())
+	if err != nil {
+		t.Fatalf("ListCalendars: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("ListCalendars returned %d calendars, want 1", len(got))
+	}
+	if got[0].Path != calendarPath || got[0].Name != "Default" {
+		t.Errorf("calendar = %+v", got[0])
+	}
+	if !slices.Contains(got[0].SupportedComponentSet, ical.CompEvent) {
+		t.Errorf("SupportedComponentSet = %v, want VEVENT", got[0].SupportedComponentSet)
+	}
+
+	wantAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte("alice:s3cret"))
+	if auth := fs.lastAuth(); auth != wantAuth {
+		t.Errorf("Authorization = %q, want %q", auth, wantAuth)
+	}
+}
+
+// TestListCalendarsCreatesDefaultWhenMissing proves that when no calendar
+// exists, ListCalendars creates one with an Extended MKCOL carrying the
+// collection + calendar resourcetype and a VEVENT component set, then returns
+// it.
+func TestListCalendarsCreatesDefaultWhenMissing(t *testing.T) {
+	backend := newFakeBackend()
+	fs := startFakeServer(t, backend, nil)
+
+	store := NewFactory(fs.URL).ForUser("alice", "s3cret")
+	got, err := store.ListCalendars(t.Context())
+	if err != nil {
+		t.Fatalf("ListCalendars: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("ListCalendars returned %d calendars, want the created default", len(got))
+	}
+	if got[0].Path != calendarPath {
+		t.Errorf("created calendar path = %q, want %q", got[0].Path, calendarPath)
+	}
+
+	body := fs.bodyFor("MKCOL", calendarPath)
+	if !strings.Contains(body, "collection") || !strings.Contains(body, "calendar") {
+		t.Errorf("Extended MKCOL body lacks collection/calendar resourcetype: %s", body)
+	}
+	if !strings.Contains(body, "supported-calendar-component-set") || !strings.Contains(body, "VEVENT") {
+		t.Errorf("Extended MKCOL body lacks the VEVENT component set: %s", body)
+	}
+	if !strings.Contains(body, "<d:displayname>calendar</d:displayname>") {
+		t.Errorf("Extended MKCOL body lacks displayname: %s", body)
+	}
+}
+
+// TestListCalendarsUsesConfiguredName proves the created collection name comes
+// from config rather than the built-in default.
+func TestListCalendarsUsesConfiguredName(t *testing.T) {
+	backend := newFakeBackend()
+	fs := startFakeServer(t, backend, nil)
+
+	store := NewFactory(fs.URL).WithCalendarName("agenda").ForUser("alice", "s3cret")
+	if _, err := store.ListCalendars(t.Context()); err != nil {
+		t.Fatalf("ListCalendars: %v", err)
+	}
+	want := homeSetPath + "/agenda/"
+	if body := fs.bodyFor("MKCOL", want); !strings.Contains(body, "<d:displayname>agenda</d:displayname>") {
+		t.Errorf("MKCOL body = %q, want displayname agenda", body)
+	}
+}
+
+// TestQueryObjectsSendsAgendaWindow proves the calendar-query REPORT carries the
+// requested time range on the VEVENT comp-filter, and returns the server's
+// objects.
+func TestQueryObjectsSendsAgendaWindow(t *testing.T) {
+	backend := newFakeBackend()
+	backend.calendars = []gocaldav.Calendar{{Path: calendarPath, Name: "Default"}}
+	start := time.Date(2026, 10, 10, 9, 0, 0, 0, time.UTC)
+	backend.seed(t, calendarPath+"/uid-1.ics", newEventCalendar("uid-1", "Standup", start))
+
+	fs := startFakeServer(t, backend, nil)
+	store := NewFactory(fs.URL).ForUser("alice", "s3cret")
+
+	windowStart := start.Add(-time.Hour)
+	windowEnd := start.Add(24 * time.Hour)
+	objects, err := store.QueryObjects(t.Context(), calendarPath, windowStart, windowEnd)
+	if err != nil {
+		t.Fatalf("QueryObjects: %v", err)
+	}
+	if len(objects) != 1 || objects[0].Path != calendarPath+"/uid-1.ics" {
+		t.Fatalf("QueryObjects = %+v, want the seeded object", objects)
+	}
+	if objects[0].ETag != `"uid-1"` {
+		t.Errorf("ETag = %q, want \"uid-1\"", objects[0].ETag)
+	}
+
+	query := backend.lastQuery()
+	if query == nil {
+		t.Fatal("no calendar-query reached the backend")
+	}
+	if query.CompFilter.Name != ical.CompCalendar || len(query.CompFilter.Comps) != 1 {
+		t.Fatalf("comp-filter = %+v, want VCALENDAR > VEVENT", query.CompFilter)
+	}
+	event := query.CompFilter.Comps[0]
+	if event.Name != ical.CompEvent {
+		t.Errorf("comp-filter child = %q, want VEVENT", event.Name)
+	}
+	if !event.Start.Equal(windowStart) || !event.End.Equal(windowEnd) {
+		t.Errorf("time range = [%v, %v), want [%v, %v)", event.Start, event.End, windowStart, windowEnd)
+	}
+}
+
+// TestGetPutDeleteRoundTrip proves the object CRUD path: a PUT stores an event,
+// a GET reads it back, and a DELETE removes it via the embedded webdav client.
+func TestGetPutDeleteRoundTrip(t *testing.T) {
+	backend := newFakeBackend()
+	backend.calendars = []gocaldav.Calendar{{Path: calendarPath, Name: "Default"}}
+	fs := startFakeServer(t, backend, nil)
+	store := NewFactory(fs.URL).ForUser("alice", "s3cret")
+	ctx := t.Context()
+
+	start := time.Date(2026, 10, 10, 9, 0, 0, 0, time.UTC)
+	path := calendarPath + "uid-1.ics"
+	written, err := store.PutObject(ctx, path, newEventCalendar("uid-1", "Standup", start))
+	if err != nil {
+		t.Fatalf("PutObject: %v", err)
+	}
+	if written.Path != path || written.ETag != `"uid-1"` {
+		t.Errorf("PutObject = %+v", written)
+	}
+	if backend.count() != 1 {
+		t.Fatalf("backend holds %d objects, want 1", backend.count())
+	}
+
+	fetched, err := store.GetObject(ctx, path)
+	if err != nil {
+		t.Fatalf("GetObject: %v", err)
+	}
+	if events := fetched.Data.Events(); len(events) != 1 {
+		t.Fatalf("GetObject returned %d events, want 1", len(events))
+	}
+
+	if err := store.DeleteObject(ctx, path); err != nil {
+		t.Fatalf("DeleteObject: %v", err)
+	}
+	if backend.count() != 0 {
+		t.Errorf("backend holds %d objects after delete, want 0", backend.count())
+	}
+}
+
+// TestListCalendarsFallsBackObservablyWhenDiscoveryFails proves a deployment
+// whose endpoint is a direct collection URL still lists a calendar at the
+// configured path, and the fallback is logged rather than silent.
+func TestListCalendarsFallsBackObservablyWhenDiscoveryFails(t *testing.T) {
+	backend := newFakeBackend()
+	intercept := func(w http.ResponseWriter, r *http.Request) {
+		// Answer discovery's PROPFINDs without a current-user-principal so the
+		// client falls back.
+		if r.Method == "PROPFIND" {
+			w.Header().Set("Content-Type", `application/xml; charset="utf-8"`)
+			w.WriteHeader(http.StatusMultiStatus)
+			_, _ = io.WriteString(w, `<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:"></d:multistatus>`)
+			return
+		}
+		http.NotFound(w, r)
+	}
+	fs := startFakeServer(t, backend, intercept)
+
+	var logs strings.Builder
+	factory := NewFactory(fs.URL + "/cal/").WithLogger(slog.New(slog.NewTextHandler(&logs, nil)))
+	store := factory.ForUser("alice", "s3cret")
+
+	got, err := store.ListCalendars(t.Context())
+	if err != nil {
+		t.Fatalf("ListCalendars: %v", err)
+	}
+	if len(got) != 1 || got[0].Path != "/cal/" {
+		t.Fatalf("fallback calendars = %+v, want the configured path /cal/", got)
+	}
+	if !strings.Contains(logs.String(), "falling back") {
+		t.Errorf("fallback was not logged: %s", logs.String())
+	}
+}
+
+func TestQueryObjectsRejectsMissingPath(t *testing.T) {
+	fs := startFakeServer(t, newFakeBackend(), nil)
+	store := NewFactory(fs.URL).ForUser("alice", "s3cret")
+	if _, err := store.QueryObjects(t.Context(), "", time.Time{}, time.Time{}); err == nil {
+		t.Fatal("QueryObjects: want error for an empty path, got nil")
+	}
+}
+
+func TestPutObjectRejectsMissingArguments(t *testing.T) {
+	fs := startFakeServer(t, newFakeBackend(), nil)
+	store := NewFactory(fs.URL).ForUser("alice", "s3cret")
+	if _, err := store.PutObject(t.Context(), "", newEventCalendar("uid-1", "x", time.Time{})); err == nil {
+		t.Fatal("PutObject: want error for an empty path, got nil")
+	}
+	if _, err := store.PutObject(t.Context(), calendarPath+"x.ics", nil); err == nil {
+		t.Fatal("PutObject: want error for nil data, got nil")
+	}
+}
+
+func TestDeleteObjectRejectsMissingPath(t *testing.T) {
+	fs := startFakeServer(t, newFakeBackend(), nil)
+	store := NewFactory(fs.URL).ForUser("alice", "s3cret")
+	if err := store.DeleteObject(t.Context(), ""); err == nil {
+		t.Fatal("DeleteObject: want error for an empty path, got nil")
+	}
+}

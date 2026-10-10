@@ -59,6 +59,7 @@ type Config struct {
 	Session     Session     `toml:"session"`
 	Limits      Limits      `toml:"limits"`
 	CardDAV     CardDAV     `toml:"carddav"`
+	CalDAV      CalDAV      `toml:"caldav"`
 }
 
 // Server configures the HTTP listener.
@@ -190,6 +191,16 @@ type CardDAV struct {
 	AddressBookName string `toml:"address_book_name"`
 }
 
+// CalDAV configures the calendar's CalDAV endpoint. The calendar is a CalDAV
+// client, not a local store: calendars and events live on the server and the
+// session's mail credentials authenticate every request.
+type CalDAV struct {
+	URL string `toml:"url"`
+	// CalendarName is the collection name created when the user has no
+	// calendar. It has no effect once a collection is discovered.
+	CalendarName string `toml:"calendar_name"`
+}
+
 // Limits bounds resource use per request.
 type Limits struct {
 	MaxMessageSize int64 `toml:"max_message_size"` // bytes
@@ -245,6 +256,10 @@ func Defaults() Config {
 		CardDAV: CardDAV{
 			URL:             "https://dav.assilvestrar.club/radicale/",
 			AddressBookName: "contacts",
+		},
+		CalDAV: CalDAV{
+			URL:          "https://dav.assilvestrar.club/radicale/",
+			CalendarName: "calendar",
 		},
 	}
 }
@@ -482,6 +497,8 @@ func applyEnv(cfg *Config) error {
 
 	envString("WEBMAIL_CARDDAV_URL", &cfg.CardDAV.URL)
 	envString("WEBMAIL_CARDDAV_ADDRESS_BOOK_NAME", &cfg.CardDAV.AddressBookName)
+	envString("WEBMAIL_CALDAV_URL", &cfg.CalDAV.URL)
+	envString("WEBMAIL_CALDAV_CALENDAR_NAME", &cfg.CalDAV.CalendarName)
 	return nil
 }
 
@@ -625,6 +642,13 @@ func (c *Config) validate() error {
 	}
 	if name := c.CardDAV.AddressBookName; name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
 		errs = append(errs, fmt.Errorf("carddav.address_book_name %q must be a non-empty path segment without slashes or dot segments", name))
+	}
+
+	if u, err := url.Parse(c.CalDAV.URL); err != nil || u.Scheme == "" || u.Host == "" {
+		errs = append(errs, fmt.Errorf("caldav.url %q must be an absolute URL like https://dav.example.com/radicale/", c.CalDAV.URL))
+	}
+	if name := c.CalDAV.CalendarName; name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
+		errs = append(errs, fmt.Errorf("caldav.calendar_name %q must be a non-empty path segment without slashes or dot segments", name))
 	}
 
 	return errors.Join(errs...)

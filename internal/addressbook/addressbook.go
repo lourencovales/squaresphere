@@ -311,23 +311,6 @@ func endpointPath(endpoint string) string {
 	return u.Path
 }
 
-// discover runs RFC 6764 bootstrapping: .well-known -> principal -> home set
-// -> address book, creating an address book when the user has none. It does
-// not use gocarddav's discovery helpers because they neither preserve PROPFIND
-// across the .well-known redirect nor tolerate an absent addressbook-home-set.
-func (c *client) discover(ctx context.Context) (string, error) {
-	configured, _ := url.Parse(c.factory.endpoint)
-	d := discoveryClient{
-		http:       c.auth,
-		configured: configured,
-		bookName:   c.factory.addressBookName,
-	}
-	if configured != nil {
-		d.wellKnown = configured.ResolveReference(&url.URL{Path: wellKnownPath})
-	}
-	return d.ensureAddressBook(ctx)
-}
-
 // newUID returns a random vCard UID.
 func newUID() string {
 	var b [16]byte

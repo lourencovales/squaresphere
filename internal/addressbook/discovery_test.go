@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/dav"
 )
 
 // davRecorder records every request a test DAV server handled, so a test can
@@ -403,7 +405,7 @@ func TestJoinCollectionPath(t *testing.T) {
 		{"/radicale/test1", "contacts", "/radicale/test1/contacts/"},
 		{"/dav/addressbooks/alice/", "work", "/dav/addressbooks/alice/work/"},
 	} {
-		if got := joinCollectionPath(tc.parent, tc.name); got != tc.want {
+		if got := dav.JoinCollectionPath(tc.parent, tc.name); got != tc.want {
 			t.Errorf("joinCollectionPath(%q, %q) = %q, want %q", tc.parent, tc.name, got, tc.want)
 		}
 	}

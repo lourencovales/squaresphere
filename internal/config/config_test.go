@@ -87,6 +87,12 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.CardDAV.AddressBookName != "contacts" {
 		t.Errorf("carddav.address_book_name = %q, want the contacts default", cfg.CardDAV.AddressBookName)
 	}
+	if cfg.CalDAV.URL != "https://dav.assilvestrar.club/radicale/" {
+		t.Errorf("caldav.url = %q, want the Radicale default", cfg.CalDAV.URL)
+	}
+	if cfg.CalDAV.CalendarName != "calendar" {
+		t.Errorf("caldav.calendar_name = %q, want the calendar default", cfg.CalDAV.CalendarName)
+	}
 }
 
 func TestLoadFileValues(t *testing.T) {
@@ -135,6 +141,10 @@ page_size = 25
 [carddav]
 url = "https://dav.example.test/radicale/"
 address_book_name = "work"
+
+[caldav]
+url = "https://cal.example.test/radicale/"
+calendar_name = "agenda"
 `)
 
 	cfg, err := config.Load(path)
@@ -169,6 +179,12 @@ address_book_name = "work"
 	if cfg.CardDAV.AddressBookName != "work" {
 		t.Errorf("carddav.address_book_name = %q, want file value work", cfg.CardDAV.AddressBookName)
 	}
+	if cfg.CalDAV.URL != "https://cal.example.test/radicale/" {
+		t.Errorf("caldav.url = %q, want file value", cfg.CalDAV.URL)
+	}
+	if cfg.CalDAV.CalendarName != "agenda" {
+		t.Errorf("caldav.calendar_name = %q, want file value agenda", cfg.CalDAV.CalendarName)
+	}
 }
 
 func TestLoadEnvOverridesFile(t *testing.T) {
@@ -182,6 +198,8 @@ func TestLoadEnvOverridesFile(t *testing.T) {
 	t.Setenv("WEBMAIL_LIMITS_PAGE_SIZE", "100")
 	t.Setenv("WEBMAIL_CARDDAV_URL", "https://env-dav.test/radicale/")
 	t.Setenv("WEBMAIL_CARDDAV_ADDRESS_BOOK_NAME", "env-contacts")
+	t.Setenv("WEBMAIL_CALDAV_URL", "https://env-cal.test/radicale/")
+	t.Setenv("WEBMAIL_CALDAV_CALENDAR_NAME", "env-agenda")
 
 	path := writeConfig(t, `
 [server]
@@ -226,6 +244,12 @@ page_size = 25
 	}
 	if cfg.CardDAV.AddressBookName != "env-contacts" {
 		t.Errorf("carddav.address_book_name = %q, want env override", cfg.CardDAV.AddressBookName)
+	}
+	if cfg.CalDAV.URL != "https://env-cal.test/radicale/" {
+		t.Errorf("caldav.url = %q, want env override", cfg.CalDAV.URL)
+	}
+	if cfg.CalDAV.CalendarName != "env-agenda" {
+		t.Errorf("caldav.calendar_name = %q, want env override", cfg.CalDAV.CalendarName)
 	}
 }
 
@@ -333,6 +357,21 @@ func TestLoadInvalidConfig(t *testing.T) {
 			name:    "carddav address book name dot segment",
 			body:    "[carddav]\naddress_book_name = \"..\"\n",
 			wantSub: "carddav.address_book_name",
+		},
+		{
+			name:    "bad caldav url",
+			body:    "[caldav]\nurl = \"://nope\"\n",
+			wantSub: "caldav.url",
+		},
+		{
+			name:    "caldav calendar name with slash",
+			body:    "[caldav]\ncalendar_name = \"nested/calendar\"\n",
+			wantSub: "caldav.calendar_name",
+		},
+		{
+			name:    "caldav calendar name dot segment",
+			body:    "[caldav]\ncalendar_name = \"..\"\n",
+			wantSub: "caldav.calendar_name",
 		},
 		{
 			name:    "min conns exceeds max",
