@@ -85,3 +85,26 @@ func TestBuildScriptRejectsBadRule(t *testing.T) {
 		})
 	}
 }
+
+// TestBuildScriptRejectsLineBreaks proves a value carrying a raw CR or LF (a
+// quoted Sieve string cannot hold one) is rejected rather than rendered as an
+// invalid or split script.
+func TestBuildScriptRejectsLineBreaks(t *testing.T) {
+	cases := map[string]Rule{
+		"match value": {Field: FieldSubject, Op: OpContains, Value: "a\rb", Action: ActionDiscard},
+		"header name": {Field: FieldHeader, Op: OpContains, Key: "X\nY", Value: "z", Action: ActionDiscard},
+		"target":      {Field: FieldAll, Action: ActionMove, Target: "News\n"},
+		"message":     {Field: FieldAll, Action: ActionVacation, Target: "Away", Message: "back\r\nnow"},
+	}
+	for name, rule := range cases {
+		t.Run(name, func(t *testing.T) {
+			got, err := BuildScript([]Rule{rule})
+			if err == nil {
+				t.Fatalf("BuildScript(%+v) = %q, want a line-break error", rule, got)
+			}
+			if !strings.Contains(err.Error(), "line break") {
+				t.Errorf("error = %v, want it to name the line break", err)
+			}
+		})
+	}
+}
