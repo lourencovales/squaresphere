@@ -2,7 +2,7 @@
 
 **Type:** prototype
 **Blocked by:** 19
-**Status:** open
+**Status:** resolved
 
 ## Question
 
@@ -16,3 +16,7 @@ Built a throwaway static mock with both options side by side: [`prototypes/manag
 - **B — Rules builder:** a couple of rule rows (match header / action move-to + stop; vacation) with `Add rule` / `Check & save` / `View generated Sieve`, where the generator hands off to the raw editor for anything outside the baseline.
 
 React to A vs B (or a hybrid); that decision resolves this ticket and unblocks 21.
+
+## Answer (2026-10-10)
+
+**Both, in one UI.** Ticket 21 builds a **rules builder** *and* a **raw Sieve editor** together: the builder generates the script and hands off to the raw editor ("View generated Sieve") for anything outside the baseline; the raw editor is always available for power users. The baseline the builder covers is driven by the server's advertised `SIEVE` capability. Feeds ticket 21.
