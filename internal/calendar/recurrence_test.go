@@ -480,6 +480,102 @@ func TestExpandRejectsInvertedWindow(t *testing.T) {
 	}
 }
 
+// TestExpandOverrideMovedFromOutsideWindowIsIncluded proves that an override
+// whose master instance falls outside the generated window is still expanded
+// when the override moves it into the window.
+func TestExpandOverrideMovedFromOutsideWindowIsIncluded(t *testing.T) {
+	ics := `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//test//EN
+BEGIN:VEVENT
+UID:weekly@example.com
+DTSTAMP:20240301T120000Z
+DTSTART;TZID=Europe/Lisbon:20240325T090000
+DTEND;TZID=Europe/Lisbon:20240325T093000
+RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=4
+END:VEVENT
+BEGIN:VEVENT
+UID:weekly@example.com
+DTSTAMP:20240330T120000Z
+RECURRENCE-ID;TZID=Europe/Lisbon:20240408T090000
+DTSTART;TZID=Europe/Lisbon:20240402T150000
+DTEND;TZID=Europe/Lisbon:20240402T160000
+SUMMARY:Moved in
+END:VEVENT
+END:VCALENDAR
+`
+	events, err := Parse([]byte(ics), "work")
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	lisbon := mustLocation(t, "Europe/Lisbon")
+	// A one-day window that contains neither the master's Monday instance nor
+	// the overridden one, only the moved occurrence on Tuesday 2 April.
+	occs, err := Expand(events,
+		time.Date(2024, 4, 2, 0, 0, 0, 0, lisbon),
+		time.Date(2024, 4, 3, 0, 0, 0, 0, lisbon), lisbon)
+	if err != nil {
+		t.Fatalf("Expand: %v", err)
+	}
+	if len(occs) != 1 {
+		t.Fatalf("got %d occurrences, want 1 (the moved override): %v", len(occs), occs)
+	}
+	if day := occs[0].Start.In(lisbon).Day(); day != 2 || occs[0].Start.In(lisbon).Hour() != 15 {
+		t.Errorf("occurrence = %s, want 2024-04-02 15:00 local", occs[0].Start.In(lisbon))
+	}
+	if occs[0].Summary != "Moved in" {
+		t.Errorf("Summary = %q, want the override's", occs[0].Summary)
+	}
+}
+
+// TestExpandUTCZRecurrenceIDMatchesTZIDMaster proves a UTC-Z RECURRENCE-ID
+// identifies the same instant as a master instance authored in a TZID, so the
+// override is applied rather than duplicated.
+func TestExpandUTCZRecurrenceIDMatchesTZIDMaster(t *testing.T) {
+	ics := `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//test//EN
+BEGIN:VEVENT
+UID:weekly@example.com
+DTSTAMP:20240301T120000Z
+DTSTART;TZID=Europe/Lisbon:20240325T090000
+DTEND;TZID=Europe/Lisbon:20240325T093000
+SUMMARY:Standup
+RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=3
+END:VEVENT
+BEGIN:VEVENT
+UID:weekly@example.com
+DTSTAMP:20240330T120000Z
+RECURRENCE-ID:20240401T080000Z
+DTSTART;TZID=Europe/Lisbon:20240401T110000
+DTEND;TZID=Europe/Lisbon:20240401T113000
+SUMMARY:Standup (moved)
+END:VEVENT
+END:VCALENDAR
+`
+	events, err := Parse([]byte(ics), "work")
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	lisbon := mustLocation(t, "Europe/Lisbon")
+	occs, err := Expand(events,
+		time.Date(2024, 3, 24, 0, 0, 0, 0, lisbon),
+		time.Date(2024, 4, 15, 0, 0, 0, 0, lisbon), lisbon)
+	if err != nil {
+		t.Fatalf("Expand: %v", err)
+	}
+	if len(occs) != 3 {
+		t.Fatalf("got %d occurrences, want 3 (UTC RECURRENCE-ID matched): %v", len(occs), occs)
+	}
+	moved := occs[1]
+	if moved.Start.In(lisbon).Day() != 1 || moved.Start.In(lisbon).Hour() != 11 {
+		t.Errorf("occurrence 1 = %s, want 2024-04-01 11:00 local", moved.Start.In(lisbon))
+	}
+	if moved.Summary != "Standup (moved)" {
+		t.Errorf("occurrence 1 Summary = %q, want the override's", moved.Summary)
+	}
+}
+
 func TestParseCalendarWrapsEventAPI(t *testing.T) {
 	events, err := Parse(calendarWith("BEGIN:VEVENT\r\nUID:helper@example.com\r\nDTSTAMP:20240301T120000Z\r\nDTSTART;TZID=Europe/Lisbon:20240325T090000\r\nDTEND;TZID=Europe/Lisbon:20240325T100000\r\nEND:VEVENT\r\n"), "work")
 	if err != nil {

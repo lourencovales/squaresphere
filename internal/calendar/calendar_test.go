@@ -440,6 +440,21 @@ func TestQueryObjectsRejectsMissingPath(t *testing.T) {
 	}
 }
 
+// TestQueryObjectsRejectsInvertedWindow proves an empty or inverted agenda
+// window is rejected before any REPORT is sent, matching Expand's contract.
+func TestQueryObjectsRejectsInvertedWindow(t *testing.T) {
+	fs := startFakeServer(t, newFakeBackend(), nil)
+	store := NewFactory(fs.URL).ForUser("alice", "s3cret")
+	end := time.Date(2026, 10, 10, 9, 0, 0, 0, time.UTC)
+	start := end.Add(time.Hour)
+	if _, err := store.QueryObjects(t.Context(), calendarPath, start, end); err == nil {
+		t.Fatal("QueryObjects: want error for start after end, got nil")
+	}
+	if _, err := store.QueryObjects(t.Context(), calendarPath, end, end); err == nil {
+		t.Fatal("QueryObjects: want error for an empty window, got nil")
+	}
+}
+
 func TestPutObjectRejectsMissingArguments(t *testing.T) {
 	fs := startFakeServer(t, newFakeBackend(), nil)
 	store := NewFactory(fs.URL).ForUser("alice", "s3cret")

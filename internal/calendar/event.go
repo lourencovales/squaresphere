@@ -35,7 +35,12 @@ type Event struct {
 	RDates       []time.Time
 	ExDates      []time.Time
 	RecurrenceID time.Time
-	Cancelled    bool
+	// Status is the authored VEVENT STATUS ("CONFIRMED", "TENTATIVE",
+	// "CANCELLED", or "" when unset). Cancelled is the only value that
+	// affects expansion; the others are kept so a round-trip preserves the
+	// authored state and a cancelled override can be un-cancelled by clearing
+	// or replacing Status.
+	Status ical.EventStatus
 
 	// source retains the resource the event was parsed from so that
 	// VTIMEZONE components (and unmodelled VEVENT properties) survive a
@@ -62,9 +67,22 @@ type Occurrence struct {
 	RecurrenceID time.Time
 }
 
+// Cancelled reports whether the event is authored as STATUS:CANCELLED. A
+// cancelled instance is dropped from expansion; clearing Status (or setting it
+// to CONFIRMED/TENTATIVE) un-cancels it.
+func (e Event) Cancelled() bool {
+	return e.Status == ical.EventCancelled
+}
+
 // Parse decodes an iCalendar VCALENDAR and returns its VEVENTs in document
 // order, tagging each with calendarName. Overrides (VEVENTs with a
 // RECURRENCE-ID) are returned as separate events sharing the master's UID.
+//
+// Parsing is per-event resilient: a VCALENDAR that cannot be decoded is
+// returned as a hard error, but a single unparseable VEVENT (for example an
+// unknown TZID) is skipped and reported in the returned error while every
+// other event is still returned. Callers should use the events even when the
+// error is non-nil, so one odd event cannot hide the whole calendar.
 func Parse(ics []byte, calendarName string) ([]Event, error) {
 	cal, err := ical.NewDecoder(bytes.NewReader(ics)).Decode()
 	if err != nil {
@@ -73,19 +91,26 @@ func Parse(ics []byte, calendarName string) ([]Event, error) {
 	return ParseCalendar(cal, calendarName)
 }
 
-// ParseCalendar decodes the VEVENTs of an already-parsed iCalendar calendar.
+// ParseCalendar is Parse for an already-decoded iCalendar calendar. As with
+// Parse, per-event failures are collected into the returned error while the
+// successfully parsed events are returned alongside it.
 func ParseCalendar(cal *ical.Calendar, calendarName string) ([]Event, error) {
 	var events []Event
+	var problems []error
 	for _, comp := range cal.Children {
 		if comp.Name != ical.CompEvent {
 			continue
 		}
 		ev, err := parseEvent(comp, calendarName)
 		if err != nil {
-			return nil, err
+			problems = append(problems, err)
+			continue
 		}
 		ev.source = cal
 		events = append(events, ev)
+	}
+	if len(problems) > 0 {
+		return events, errors.Join(problems...)
 	}
 	return events, nil
 }
@@ -157,9 +182,7 @@ func parseEvent(comp *ical.Component, calendarName string) (Event, error) {
 	if err != nil {
 		return Event{}, fmt.Errorf("calendar: VEVENT %q: STATUS: %w", ev.UID, err)
 	}
-	if strings.EqualFold(status, string(ical.EventCancelled)) {
-		ev.Cancelled = true
-	}
+	ev.Status = ical.EventStatus(strings.ToUpper(status))
 
 	return ev, nil
 }
@@ -189,6 +212,10 @@ func parseEventEnd(comp *ical.Component, start time.Time, allDay bool) (time.Tim
 
 // parseDateTimeProp parses a single date-time/date property, resolving its TZID
 // parameter. It returns the authored TZID alongside the value.
+//
+// A property with no TZID parameter is a floating time and is deliberately
+// treated as UTC (see ResolveTimezone). A round-trip therefore re-emits it as
+// an explicit UTC value rather than preserving its floating form.
 func parseDateTimeProp(prop *ical.Prop) (time.Time, string, error) {
 	tzid := prop.Params.Get(ical.PropTimezoneID)
 	loc, err := ResolveTimezone(tzid)
@@ -234,6 +261,13 @@ func parseDateList(props ical.Props, name string, defaultLoc *time.Location) ([]
 
 // Encode serialises events into an iCalendar VCALENDAR. A master and its
 // overrides (sharing a UID) should be encoded together as one resource.
+//
+// Encode always builds a fresh VCALENDAR carrying only VERSION, PRODID, the
+// VTIMEZONE components referenced by the events, and the VEVENTs themselves.
+// Properties and components outside that model are deliberately dropped:
+// CALSCALE and X-WR-CALNAME (calendar-level metadata the webmail does not
+// edit), METHOD (this is stored calendar data, not an iTIP message), and
+// non-VEVENT children such as VTODO, VJOURNAL and VFREEBUSY.
 func Encode(events []Event) ([]byte, error) {
 	if len(events) == 0 {
 		return nil, errors.New("calendar: no events to encode")
@@ -338,9 +372,7 @@ func (e Event) component() (*ical.Component, error) {
 		props.Set(dateTimeProp(ical.PropRecurrenceID, e.RecurrenceID, e.AllDay))
 	}
 
-	if e.Cancelled {
-		props.SetText(ical.PropStatus, string(ical.EventCancelled))
-	}
+	setOrDelText(props, ical.PropStatus, string(e.Status))
 	return comp, nil
 }
 
