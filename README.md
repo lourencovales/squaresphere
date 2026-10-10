@@ -52,7 +52,7 @@ feature works but with a documented limitation.
 | Search over cached envelopes with IMAP fallback | Yes | Yes |
 | Realtime new-mail updates | Yes (per-user IDLE + long poll) | Yes |
 | Quota display | Partial (`QUOTA` absent on the reference server → graceful unavailable) | Yes |
-| Keyboard shortcuts | Partial (`j` `k` `o`/Enter `r` `f` `?`; delete/star planned) | Yes |
+| Keyboard shortcuts | Partial in v0.1 (`j` `k` `o`/Enter `r` `f` `?`; delete/star planned); `d`/`s` join them in v0.2 | Yes |
 | Per-user settings, light/dark theme, responsive layout | Yes | Yes |
 | Address book / contacts, identities / aliases | No | Yes |
 | Sieve / filter editing (ManageSieve) | No | Yes |
