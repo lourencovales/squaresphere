@@ -13,3 +13,5 @@ Keep it scoped to the **agenda** view — month/week/day are out of v0.3.
 ## Prototype (2026-10-10)
 
 Built [`prototypes/calendar-agenda.html`](prototypes/calendar-agenda.html): a throwaway static mock of the agenda (upcoming events grouped by day, colour dot + time + title + location, a recurrence marker), a calendar **legend with visibility toggles** (multi-calendar per ticket 05), the empty state, and the event form — including the **recurrence-scope prompt** (this occurrence / whole series) from ticket 04. Layout feeds ticket 09.
+
+**Accepted by the operator (2026-10-10):** layout is good for now; ticket 09 builds it as mocked.
