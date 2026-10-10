@@ -10,14 +10,23 @@
 # proves protocol logic hermetically instead, via in-process fakes (ticket 23),
 # which `go test ./...` picks up automatically once written. Releases
 # (CHANGELOG + binaries) are ticket 03.
+#
+# Non-code changes (markdown anywhere, .scratch/, docs/) are ignored: they skip
+# CI entirely. Note the Gitea caveat that path filters are also evaluated on tag
+# pushes (gitea#34223); a release tag sits on a code commit, so it still runs.
 name: CI
 
 on:
   push:
     branches: [main, v0.2]
     tags: ['v*']
+    paths-ignore: &noncode
+      - '**.md'
+      - '.scratch/**'
+      - 'docs/**'
   pull_request:
     branches: [main, v0.2]
+    paths-ignore: *noncode
 
 jobs:
   test:
