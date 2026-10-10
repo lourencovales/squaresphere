@@ -57,6 +57,10 @@ v0.2 closes the v0.1 debt ledger: cold sync becomes fast (batched Upsert + progr
 - **Live QUOTA verification** (tickets 09/10) — the operator does not run the Dovecot quota plugin and defers enabling it; the graceful-unavailable path (unit-tested) stays. Revisit as its own effort.
 - **Live ManageSieve verification** — Pigeonhole / port 4190 is not enabled on the reference server. The client and UI ship config-gated and fake-verified only; live Pigeonhole verification is deferred.
 
+## Next effort (v0.3)
+
+- **Calendar / CalDAV** — deferred; not started (0% integrated). v0.2 shipped the CardDAV **address book** only; calendar was explicitly out of scope. When it is picked up: the `caldav` client/server package already ships in the `github.com/emersion/go-webdav v0.7.0` dependency, Radicale already serves `/.well-known/caldav` alongside carddav, and ticket 25's `.well-known` + principal-discovery wrapper generalises to it (shared config/auth via the session vault). Scope sketch: a `internal/calendar` client mirroring `internal/addressbook`, an event/iCalendar model, and the calendar UI (month/week/agenda) — the UI is the bulk of the work. Chart a fresh wayfinder map when the time comes (do not extend this one).
+
 - **Plugin loader** (ADR 0004) — a platform effort; it returns as its own destination, not a debt line.
 - **Application-UI internationalisation** — primary user is a single English-speaking self-hoster.
 - **Live-browser E2E smoke** — a new capability, not a v0.1 debt line.
