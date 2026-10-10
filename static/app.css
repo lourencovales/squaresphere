@@ -403,6 +403,18 @@ kbd {
   margin: 0 0 0.5rem;
 }
 
+.calendar-scope {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+  background: #f59e0b22;
+  border: 1px solid #f59e0b66;
+  border-radius: var(--radius);
+  padding: 0.6rem 0.8rem;
+  margin-bottom: 0.6rem;
+}
+
 .calendar-form fieldset {
   border: 1px solid var(--border);
   border-radius: var(--radius);
