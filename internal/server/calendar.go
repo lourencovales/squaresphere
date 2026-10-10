@@ -86,8 +86,9 @@ type repeatOption struct {
 	Label string
 }
 
-// repeatOptions are the recurrence choices ticket 09 offers; the recurrence
-// scope prompt and "this and future" are ticket 10's concern.
+// repeatOptions are the recurrence choices the form offers. Values are the
+// exact RRULEs the choices write ("" means no recurrence); an edit may also
+// keep a richer authored rule, which repeatChoices surfaces as an extra option.
 var repeatOptions = []repeatOption{
 	{Value: "", Label: "does not repeat"},
 	{Value: "FREQ=DAILY", Label: "daily"},
@@ -96,16 +97,68 @@ var repeatOptions = []repeatOption{
 	{Value: "FREQ=YEARLY", Label: "yearly"},
 }
 
+// rruleDayNames maps an RRULE BYDAY code to its short human name for the
+// recurrence select's label.
+var rruleDayNames = map[string]string{
+	"MO": "Mon", "TU": "Tue", "WE": "Wed", "TH": "Thu",
+	"FR": "Fri", "SA": "Sat", "SU": "Sun",
+}
+
+// repeatLabel names an authored RRULE for the recurrence select, covering the
+// common FREQ/BYDAY/COUNT/UNTIL shapes and falling back to the raw rule. It is
+// display-only: the option's value is always the exact rule, so a richer rule
+// round-trips unchanged.
+func repeatLabel(rule string) string {
+	var freq, byday, count, until string
+	for part := range strings.SplitSeq(rule, ";") {
+		key, value, ok := strings.Cut(part, "=")
+		if !ok {
+			continue
+		}
+		switch strings.ToUpper(key) {
+		case "FREQ":
+			freq = strings.ToLower(value)
+		case "BYDAY":
+			byday = value
+		case "COUNT":
+			count = value
+		case "UNTIL":
+			until = value
+		}
+	}
+	label := freq
+	if label == "" {
+		label = rule
+	}
+	if byday != "" {
+		var days []string
+		for day := range strings.SplitSeq(byday, ",") {
+			if name, ok := rruleDayNames[strings.ToUpper(day)]; ok {
+				days = append(days, name)
+			} else {
+				days = append(days, day)
+			}
+		}
+		label += " on " + strings.Join(days, ", ")
+	}
+	if count != "" {
+		label += " (" + count + " times)"
+	}
+	if until != "" {
+		label += " until " + until
+	}
+	return label
+}
+
 // repeatChoices is the form's Recurrence select: the offered options plus, when
-// editing, the event's authored rule as a selected option. The authored rule is
-// kept so an event imported or written with a richer RRULE round-trips instead
-// of silently losing its series; ticket 10 replaces this with the recurrence
-// editor.
+// editing, the event's authored rule as a selected option. Rendering the
+// authored rule keeps an imported or richer RRULE (COUNT/UNTIL/BYDAY) from
+// being silently lost; its option value is the exact rule, so it round-trips.
 func repeatChoices(authored string) []repeatOption {
 	if authored == "" || slices.ContainsFunc(repeatOptions, func(o repeatOption) bool { return o.Value == authored }) {
 		return repeatOptions
 	}
-	return append(slices.Clone(repeatOptions), repeatOption{Value: authored, Label: authored + " (current)"})
+	return append(slices.Clone(repeatOptions), repeatOption{Value: authored, Label: repeatLabel(authored) + " (current)"})
 }
 
 // repeatAllowed reports whether a submitted repeats value may be written. An
@@ -154,6 +207,14 @@ type agendaEntry struct {
 	view  agendaEvent
 }
 
+// The scope of an edit or delete on a recurring event: one instance or the
+// whole series. "This and future" is out (ticket 04: Radicale has no
+// THISANDFUTURE).
+const (
+	scopeOccurrence = "occurrence"
+	scopeSeries     = "series"
+)
+
 // eventForm is the create/edit form's values, echoed back on a rejected
 // submission so nothing typed is lost.
 type eventForm struct {
@@ -168,6 +229,19 @@ type eventForm struct {
 	Timezone string
 	Location string
 	Notes    string
+
+	// Recurring reports whether the edited event has a series, which is what
+	// opens the scope prompt. RecurrenceID is the original start of the
+	// instance the form was opened on; Scope is which instances an edit or
+	// delete applies to (scopeOccurrence or scopeSeries).
+	Recurring    bool
+	RecurrenceID string
+	Scope        string
+
+	// repeatsSet records whether the submitted form carried a repeats field
+	// at all, so an edit that omits it keeps the authored rule instead of
+	// clearing it.
+	repeatsSet bool
 }
 
 // agendaPage is the calendar view model, shared by the agenda page and the
@@ -193,6 +267,12 @@ type agendaPage struct {
 	Notice      string
 	Unavailable bool
 }
+
+// OccurrenceScopeSelected and SeriesScopeSelected mark the edit form's scope
+// options. They are template helpers so the scope select needs no quoted
+// template action inline in the tag.
+func (p agendaPage) OccurrenceScopeSelected() bool { return p.Form.Scope == scopeOccurrence }
+func (p agendaPage) SeriesScopeSelected() bool     { return p.Form.Scope != scopeOccurrence }
 
 // handleCalendar renders the agenda for the default window.
 func (s *Server) handleCalendar(w http.ResponseWriter, r *http.Request) {
@@ -225,9 +305,10 @@ func (s *Server) handleCalendarEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	form := eventForm{
-		Path:     r.URL.Query().Get("path"),
-		Calendar: r.URL.Query().Get("calendar"),
-		Timezone: defaultTimezone(user),
+		Path:         r.URL.Query().Get("path"),
+		Calendar:     r.URL.Query().Get("calendar"),
+		Timezone:     defaultTimezone(user),
+		RecurrenceID: strings.TrimSpace(r.URL.Query().Get("recurrence_id")),
 	}
 	page := s.calendarView(r.Context(), user, form, true)
 	if page.Unavailable || page.Error != "" {
@@ -253,13 +334,30 @@ func (s *Server) handleCalendarEvent(w http.ResponseWriter, r *http.Request) {
 	if parseErr != nil {
 		page.Warning = "Some events could not be read and are hidden."
 	}
-	event, ok := masterEvent(events)
+	master, ok := masterEvent(events)
 	if !ok {
 		page.Error = "That event could not be loaded."
 		s.renderCalendar(w, r, page)
 		return
 	}
-	page.Form = eventFormFromEvent(form, event)
+	page.Form = eventFormFromEvent(form, master)
+	page.Form.Recurring = master.RRule != "" || len(master.RDates) > 0
+	page.Form.Scope = scopeSeries
+	if page.Form.Recurring && form.RecurrenceID != "" {
+		original, err := parseRecurrenceID(form.RecurrenceID, master.AllDay, master.Start.Location())
+		if err != nil || original.IsZero() {
+			page.Error = "That occurrence could not be loaded."
+			s.renderCalendar(w, r, page)
+			return
+		}
+		page.Form = eventFormFromEvent(page.Form, occurrenceEvent(master, events, original))
+		page.Form.Recurring = true
+		page.Form.Scope = scopeOccurrence
+		page.Form.RecurrenceID = form.RecurrenceID
+		// The instance carries the series' rule, not an override's (empty) one,
+		// so switching the scope to the series edits the master's authored rule.
+		page.Form.Repeats = master.RRule
+	}
 	page.Repeats = repeatChoices(page.Form.Repeats)
 	page.Notice = ""
 	s.renderCalendar(w, r, page)
@@ -318,6 +416,8 @@ func (s *Server) handleCalendarDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := strings.TrimSpace(r.FormValue("path"))
+	scope := strings.TrimSpace(r.FormValue("scope"))
+	recurrenceValue := strings.TrimSpace(r.FormValue("recurrence_id"))
 	if path == "" {
 		page.Error = "No event was selected."
 		s.renderCalendar(w, r, page)
@@ -329,7 +429,20 @@ func (s *Server) handleCalendarDelete(w http.ResponseWriter, r *http.Request) {
 		s.renderCalendar(w, r, page)
 		return
 	}
-	if err := actions.DeleteObject(r.Context(), path); err != nil {
+	if scope == scopeOccurrence {
+		if recurrenceValue == "" {
+			page.Error = "Choose which occurrence to delete."
+			s.renderCalendar(w, r, page)
+			return
+		}
+		if err := s.cancelOccurrence(r.Context(), user, actions, path, recurrenceValue); err != nil {
+			s.logger.ErrorContext(r.Context(), "calendar: cancel occurrence",
+				"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
+			page.Error = "The event could not be deleted. Please try again."
+			s.renderCalendar(w, r, page)
+			return
+		}
+	} else if err := actions.DeleteObject(r.Context(), path); err != nil {
 		s.logger.ErrorContext(r.Context(), "calendar: delete event",
 			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
 		page.Error = "The event could not be deleted. Please try again."
@@ -456,6 +569,10 @@ func (s *Server) calendarView(ctx context.Context, user *AuthUser, form eventFor
 			editURL := "/calendar/event?path=" + url.QueryEscape(object.Path) + "&calendar=" + url.QueryEscape(cal.Path)
 			for _, occurrence := range occurrences {
 				day := occurrenceDay(occurrence, viewer)
+				occurrenceURL := editURL
+				if !occurrence.RecurrenceID.IsZero() {
+					occurrenceURL += "&recurrence_id=" + url.QueryEscape(formatRecurrenceID(occurrence.RecurrenceID, occurrence.AllDay))
+				}
 				entries = append(entries, agendaEntry{
 					day:   day,
 					start: occurrence.Start,
@@ -465,7 +582,7 @@ func (s *Server) calendarView(ctx context.Context, user *AuthUser, form eventFor
 						Location:  occurrence.Location,
 						Color:     colors[i],
 						Recurring: !occurrence.RecurrenceID.IsZero(),
-						EditURL:   editURL,
+						EditURL:   occurrenceURL,
 					},
 				})
 			}
@@ -479,8 +596,9 @@ func (s *Server) calendarView(ctx context.Context, user *AuthUser, form eventFor
 }
 
 // saveEvent validates form and writes it as an event. Creating picks a fresh
-// UID and derives the resource path; editing reads the resource, replaces the
-// master VEVENT and re-encodes the resource so RECURRENCE-ID overrides survive.
+// UID and derives the resource path. Editing scope "occurrence" writes a
+// RECURRENCE-ID override for one instance and leaves the master (and its rule)
+// intact; scope "series" replaces the master VEVENT and keeps its overrides.
 func (s *Server) saveEvent(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, calendars []calendarLegend) error {
 	name := calendarNameForPath(calendars, form.Calendar)
 	if name == "" {
@@ -497,42 +615,125 @@ func (s *Server) saveEvent(ctx context.Context, user *AuthUser, actions Calendar
 	if err != nil {
 		return err
 	}
-
-	var events []calendar.Event
-	uid := form.UID
-	path := form.Path
-	authoredRepeat := ""
-	if path == "" {
-		uid = newCalendarUID()
-		path = strings.TrimSuffix(form.Calendar, "/") + "/" + url.PathEscape(uid) + ".ics"
-	} else {
-		object, err := actions.GetObject(ctx, path)
-		if err != nil {
-			s.logger.ErrorContext(ctx, "calendar: load event for update",
-				"request_id", RequestID(ctx), "user", user.Username, "error", err)
-			return fmt.Errorf("The event could not be saved. Please try again.")
-		}
-		existing, parseErr := calendar.ParseCalendar(object.Data, name)
-		if parseErr != nil {
-			s.logger.WarnContext(ctx, "calendar: parsing event for update",
-				"request_id", RequestID(ctx), "user", user.Username, "error", parseErr)
-		}
-		if master, ok := masterEvent(existing); ok {
-			if uid == "" {
-				uid = master.UID
-			}
-			authoredRepeat = master.RRule
-		}
-		events = replaceMaster(existing, uid)
+	if form.Path == "" {
+		return s.createEvent(ctx, user, actions, form, name, start, end)
 	}
+	return s.updateEvent(ctx, user, actions, form, name, start, end)
+}
 
-	// RRULE is written raw, so only the form's offers (or the edited event's
-	// authored rule, kept as a form option) may be stored.
-	if !repeatAllowed(form.Repeats, authoredRepeat) {
+// createEvent writes a new resource holding a single master VEVENT.
+func (s *Server) createEvent(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, name string, start, end time.Time) error {
+	if !repeatAllowed(form.Repeats, "") {
 		return fmt.Errorf("Choose a valid repeat option.")
 	}
+	uid := newCalendarUID()
+	path := strings.TrimSuffix(form.Calendar, "/") + "/" + url.PathEscape(uid) + ".ics"
+	event := eventFromForm(form, name, uid, start, end, form.Repeats)
+	return s.putEvents(ctx, user, actions, path, []calendar.Event{event})
+}
 
-	event := calendar.Event{
+// updateEvent loads the resource's master and applies the edit according to the
+// form's scope.
+func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, name string, start, end time.Time) error {
+	object, err := actions.GetObject(ctx, form.Path)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "calendar: load event for update",
+			"request_id", RequestID(ctx), "user", user.Username, "error", err)
+		return fmt.Errorf("The event could not be saved. Please try again.")
+	}
+	existing, parseErr := calendar.ParseCalendar(object.Data, name)
+	if parseErr != nil {
+		s.logger.WarnContext(ctx, "calendar: parsing event for update",
+			"request_id", RequestID(ctx), "user", user.Username, "error", parseErr)
+	}
+	master, ok := masterEvent(existing)
+	if !ok {
+		return fmt.Errorf("That event could not be saved. Please try again.")
+	}
+	uid := form.UID
+	if uid == "" {
+		uid = master.UID
+	}
+	if form.Scope == scopeOccurrence {
+		return s.saveOccurrence(ctx, user, actions, form, name, master, existing, uid, start, end)
+	}
+
+	// Whole-series edit. A form that did not submit a recurrence field at all
+	// keeps the master's authored rule rather than silently clearing it, so an
+	// unrelated edit cannot drop a COUNT/UNTIL/BYDAY series.
+	repeat := form.Repeats
+	if !form.repeatsSet {
+		repeat = master.RRule
+	}
+	if !repeatAllowed(repeat, master.RRule) {
+		return fmt.Errorf("Choose a valid repeat option.")
+	}
+	event := eventFromForm(form, name, uid, start, end, repeat)
+	events := append(replaceMaster(existing, uid), event)
+	return s.putEvents(ctx, user, actions, form.Path, events)
+}
+
+// saveOccurrence writes a RECURRENCE-ID override for the instance the form was
+// opened on, leaving the master's rule and every other instance untouched.
+func (s *Server) saveOccurrence(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, name string, master calendar.Event, existing []calendar.Event, uid string, start, end time.Time) error {
+	original, err := parseRecurrenceID(form.RecurrenceID, master.AllDay, master.Start.Location())
+	if err != nil || original.IsZero() {
+		return fmt.Errorf("Choose which occurrence to change.")
+	}
+	override := eventFromForm(form, name, uid, start, end, "")
+	override.RecurrenceID = original
+	events := append(replaceOverride(existing, uid, original), override)
+	return s.putEvents(ctx, user, actions, form.Path, events)
+}
+
+// cancelOccurrence writes a STATUS:CANCELLED override for one instance of a
+// series, leaving the master and every other instance intact. A cancelled
+// override is dropped from expansion, so the instance disappears from the
+// agenda while the resource stays.
+func (s *Server) cancelOccurrence(ctx context.Context, user *AuthUser, actions CalendarActions, path, recurrenceValue string) error {
+	object, err := actions.GetObject(ctx, path)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "calendar: load event to cancel occurrence",
+			"request_id", RequestID(ctx), "user", user.Username, "error", err)
+		return err
+	}
+	events, parseErr := calendar.ParseCalendar(object.Data, "")
+	if parseErr != nil {
+		s.logger.WarnContext(ctx, "calendar: parsing event to cancel occurrence",
+			"request_id", RequestID(ctx), "user", user.Username, "error", parseErr)
+	}
+	master, ok := masterEvent(events)
+	if !ok {
+		return fmt.Errorf("calendar: resource %q has no event", path)
+	}
+	original, err := parseRecurrenceID(recurrenceValue, master.AllDay, master.Start.Location())
+	if err != nil {
+		return fmt.Errorf("calendar: recurrence id %q: %w", recurrenceValue, err)
+	}
+	if original.IsZero() {
+		return fmt.Errorf("calendar: empty recurrence id")
+	}
+	duration := master.End.Sub(master.Start)
+	cancelled := calendar.Event{
+		UID:          master.UID,
+		Summary:      master.Summary,
+		Description:  master.Description,
+		Location:     master.Location,
+		Calendar:     master.Calendar,
+		AllDay:       master.AllDay,
+		TZID:         master.TZID,
+		Start:        original,
+		End:          original.Add(duration),
+		RecurrenceID: original,
+		Status:       ical.EventCancelled,
+	}
+	events = append(replaceOverride(events, master.UID, original), cancelled)
+	return s.putEvents(ctx, user, actions, path, events)
+}
+
+// eventFromForm builds one VEVENT from the submitted form values.
+func eventFromForm(form eventForm, name, uid string, start, end time.Time, repeat string) calendar.Event {
+	return calendar.Event{
 		UID:         uid,
 		Summary:     strings.TrimSpace(form.Title),
 		Description: strings.TrimSpace(form.Notes),
@@ -542,10 +743,12 @@ func (s *Server) saveEvent(ctx context.Context, user *AuthUser, actions Calendar
 		AllDay:      form.AllDay,
 		Calendar:    name,
 		TZID:        form.Timezone,
-		RRule:       form.Repeats,
+		RRule:       repeat,
 	}
-	events = append(events, event)
+}
 
+// putEvents encodes events and writes them to path as one iCalendar resource.
+func (s *Server) putEvents(ctx context.Context, user *AuthUser, actions CalendarActions, path string, events []calendar.Event) error {
 	cal, err := encodeCalendar(events)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "calendar: encode event",
@@ -787,18 +990,23 @@ func defaultTimezone(user *AuthUser) string {
 
 // eventFormFromRequest echoes the submitted event form for re-rendering.
 func eventFormFromRequest(r *http.Request) eventForm {
+	_, repeatsSet := r.Form["repeats"]
 	return eventForm{
-		Path:     strings.TrimSpace(r.FormValue("path")),
-		UID:      strings.TrimSpace(r.FormValue("uid")),
-		Calendar: strings.TrimSpace(r.FormValue("calendar")),
-		Title:    strings.TrimSpace(r.FormValue("title")),
-		AllDay:   r.FormValue("all_day") == "1",
-		From:     strings.TrimSpace(r.FormValue("from")),
-		To:       strings.TrimSpace(r.FormValue("to")),
-		Repeats:  strings.TrimSpace(r.FormValue("repeats")),
-		Timezone: strings.TrimSpace(r.FormValue("timezone")),
-		Location: strings.TrimSpace(r.FormValue("location")),
-		Notes:    strings.TrimSpace(r.FormValue("notes")),
+		Path:         strings.TrimSpace(r.FormValue("path")),
+		UID:          strings.TrimSpace(r.FormValue("uid")),
+		Calendar:     strings.TrimSpace(r.FormValue("calendar")),
+		Title:        strings.TrimSpace(r.FormValue("title")),
+		AllDay:       r.FormValue("all_day") == "1",
+		From:         strings.TrimSpace(r.FormValue("from")),
+		To:           strings.TrimSpace(r.FormValue("to")),
+		Repeats:      strings.TrimSpace(r.FormValue("repeats")),
+		Timezone:     strings.TrimSpace(r.FormValue("timezone")),
+		Location:     strings.TrimSpace(r.FormValue("location")),
+		Notes:        strings.TrimSpace(r.FormValue("notes")),
+		Recurring:    r.FormValue("recurring") == "1",
+		RecurrenceID: strings.TrimSpace(r.FormValue("recurrence_id")),
+		Scope:        strings.TrimSpace(r.FormValue("scope")),
+		repeatsSet:   repeatsSet,
 	}
 }
 
@@ -851,24 +1059,111 @@ func replaceMaster(events []calendar.Event, uid string) []calendar.Event {
 	return out
 }
 
+// replaceOverride drops any existing override for (uid, recurrenceID) so the
+// caller's replacement can be appended.
+func replaceOverride(events []calendar.Event, uid string, recurrenceID time.Time) []calendar.Event {
+	out := make([]calendar.Event, 0, len(events)+1)
+	for _, event := range events {
+		if !event.RecurrenceID.IsZero() && event.UID == uid && event.RecurrenceID.Equal(recurrenceID) {
+			continue
+		}
+		out = append(out, event)
+	}
+	return out
+}
+
+// occurrenceEvent returns the event the edit form should show for the instance
+// whose original start is recurrenceID: a matching override when one exists,
+// otherwise the master with that instance's times.
+func occurrenceEvent(master calendar.Event, events []calendar.Event, recurrenceID time.Time) calendar.Event {
+	for _, event := range events {
+		if !event.RecurrenceID.IsZero() && event.UID == master.UID && event.RecurrenceID.Equal(recurrenceID) {
+			return event
+		}
+	}
+	duration := master.End.Sub(master.Start)
+	master.Start = recurrenceID
+	master.End = recurrenceID.Add(duration)
+	master.RecurrenceID = recurrenceID
+	return master
+}
+
+// The form carries an occurrence's original start as an iCalendar UTC/date
+// stamp, which parseRecurrenceID resolves back to the authored location so the
+// written RECURRENCE-ID matches the master's generated instance by instant.
+const (
+	recurrenceIDDateLayout = "20060102"
+	recurrenceIDTimeLayout = "20060102T150405Z"
+)
+
+// formatRecurrenceID renders an occurrence's original start for the edit link.
+func formatRecurrenceID(t time.Time, allDay bool) string {
+	if allDay {
+		return t.UTC().Format(recurrenceIDDateLayout)
+	}
+	return t.UTC().Format(recurrenceIDTimeLayout)
+}
+
+// parseRecurrenceID parses a value produced by formatRecurrenceID, resolving a
+// timed value into loc (the master's authored location) so an encoded override
+// carries the same TZID as the master. An empty value yields a zero time.
+func parseRecurrenceID(value string, allDay bool, loc *time.Location) (time.Time, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return time.Time{}, nil
+	}
+	if allDay {
+		t, err := time.ParseInLocation(recurrenceIDDateLayout, value, time.UTC)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("calendar: recurrence id %q: %w", value, err)
+		}
+		return t, nil
+	}
+	t, err := time.Parse(recurrenceIDTimeLayout, value)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("calendar: recurrence id %q: %w", value, err)
+	}
+	if loc != nil {
+		t = t.In(loc)
+	}
+	return t, nil
+}
+
+// dateOnly trims a trailing time from a value bound for a DATE parse. The
+// form's all-day checkbox does not change the client-side input type, so a
+// freshly rendered datetime-local value arrives carrying a time the DATE
+// parser would otherwise reject (ticket 09 residual risk).
+func dateOnly(value string) string {
+	if i := strings.IndexByte(value, 'T'); i >= 0 {
+		return value[:i]
+	}
+	return value
+}
+
 // parseFormWindow parses the form's from/to fields into the absolute instants
 // to store. All-day events use date midnights in UTC; timed events are parsed
 // in the chosen timezone.
 func parseFormWindow(form eventForm, location *time.Location) (time.Time, time.Time, error) {
 	if form.AllDay {
-		start, err := time.ParseInLocation("2006-01-02", form.From, time.UTC)
+		start, err := time.ParseInLocation("2006-01-02", dateOnly(form.From), time.UTC)
 		if err != nil {
 			return time.Time{}, time.Time{}, fmt.Errorf("Enter a valid start date.")
 		}
 		end := start.AddDate(0, 0, 1)
 		if form.To != "" {
-			end, err = time.ParseInLocation("2006-01-02", form.To, time.UTC)
+			end, err = time.ParseInLocation("2006-01-02", dateOnly(form.To), time.UTC)
 			if err != nil {
 				return time.Time{}, time.Time{}, fmt.Errorf("Enter a valid end date.")
 			}
 		}
 		if !end.After(start) {
-			return time.Time{}, time.Time{}, fmt.Errorf("The end must be after the start.")
+			// The all-day toggle leaves a same-day datetime range; treat it as a
+			// one-day event rather than rejecting the submission.
+			if end.Equal(start) {
+				end = start.AddDate(0, 0, 1)
+			} else {
+				return time.Time{}, time.Time{}, fmt.Errorf("The end must be after the start.")
+			}
 		}
 		return start, end, nil
 	}

@@ -867,3 +867,377 @@ func TestCalendarAllDayEventRoundTrips(t *testing.T) {
 		t.Errorf("encoded DTSTART = %+v, want a DATE 20260501", startProp)
 	}
 }
+
+// recurrenceStamp renders an occurrence's original start the way the agenda
+// link and the form carry it.
+func recurrenceStamp(t time.Time) string { return t.UTC().Format("20060102T150405Z") }
+
+// recurringResource builds a one-resource series (a master with the given
+// RRULE) plus any extra VEVENT blocks.
+func recurringResource(uid, summary string, start time.Time, rrule string, extra ...string) string {
+	doc := icsEvent(uid, summary, start, start.Add(time.Hour), "RRULE:"+rrule+"\r\n")
+	doc = strings.TrimSuffix(doc, "END:VCALENDAR\r\n") + strings.Join(extra, "") + "END:VCALENDAR\r\n"
+	return doc
+}
+
+// findEvent returns the VEVENT component whose RECURRENCE-ID matches want, or
+// the master when want is "".
+func findEvent(t *testing.T, cal *ical.Calendar, want string) *ical.Component {
+	t.Helper()
+	for _, comp := range vevents(cal) {
+		id := comp.Props.Get(ical.PropRecurrenceID)
+		if want == "" {
+			if id == nil {
+				return comp
+			}
+			continue
+		}
+		if id != nil && id.Value == want {
+			return comp
+		}
+	}
+	t.Fatalf("no VEVENT with RECURRENCE-ID %q in %d components", want, len(vevents(cal)))
+	return nil
+}
+
+func TestCalendarEditFormShowsScopePrompt(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/r.ics",
+		recurringResource("r", "Standup", start, "FREQ=DAILY;COUNT=3"))}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodGet, "/calendar/event?path=%2Fcal%2Fwork%2Fr.ics&calendar=%2Fcal%2Fwork",
+		nil, calendarUser(), s.handleCalendarEvent)
+	body := rec.Body.String()
+	for _, want := range []string{`name="scope"`, "this occurrence only", "the whole series"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("recurring edit form missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, `name="scope"`) && !strings.Contains(body, `value="series" selected`) {
+		t.Errorf("a series-less edit should default to the whole series:\n%s", body)
+	}
+}
+
+func TestCalendarEditFormHidesScopeForNonRecurring(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+		icsEvent("e", "One-off", start, start.Add(time.Hour), ""))}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodGet, "/calendar/event?path=%2Fcal%2Fwork%2Fe.ics&calendar=%2Fcal%2Fwork",
+		nil, calendarUser(), s.handleCalendarEvent)
+	if strings.Contains(rec.Body.String(), `name="scope"`) {
+		t.Errorf("non-recurring edit form should not show the scope prompt:\n%s", rec.Body.String())
+	}
+}
+
+func TestCalendarAgendaLinksOccurrencesToTheirInstance(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/r.ics",
+		recurringResource("r", "Standup", start, "FREQ=DAILY;COUNT=3"))}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodGet, "/calendar", nil, calendarUser(), s.handleCalendar)
+	body := rec.Body.String()
+	want := "recurrence_id=" + url.QueryEscape(recurrenceStamp(start))
+	if !strings.Contains(body, want) {
+		t.Errorf("agenda occurrence link missing its instance id %q:\n%s", want, body)
+	}
+}
+
+func TestCalendarEditOccurrenceFormPrefillsInstance(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/r.ics",
+		recurringResource("r", "Standup", start, "FREQ=DAILY;COUNT=3"))}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	second := start.AddDate(0, 0, 1)
+	rec := calendarRequest(t, http.MethodGet,
+		"/calendar/event?path=%2Fcal%2Fwork%2Fr.ics&calendar=%2Fcal%2Fwork&recurrence_id="+url.QueryEscape(recurrenceStamp(second)),
+		nil, calendarUser(), s.handleCalendarEvent)
+	body := rec.Body.String()
+	if !strings.Contains(body, `value="occurrence" selected`) {
+		t.Errorf("occurrence edit should default to this occurrence:\n%s", body)
+	}
+	if !strings.Contains(body, `name="recurrence_id" value="`+recurrenceStamp(second)+`"`) {
+		t.Errorf("occurrence edit form missing the instance id:\n%s", body)
+	}
+	if !strings.Contains(body, `name="from" value="`+second.Format("2006-01-02T15:04")+`"`) {
+		t.Errorf("occurrence edit form did not prefill the instance time:\n%s", body)
+	}
+	// The instance carries the series' authored rule in the Recurrence select,
+	// so switching the scope to the series edits that rule rather than clearing
+	// it.
+	if !strings.Contains(body, `value="FREQ=DAILY;COUNT=3" selected`) {
+		t.Errorf("occurrence edit form lost the series' authored rule:\n%s", body)
+	}
+}
+
+func TestCalendarSaveOccurrenceWritesOverride(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/r.ics",
+		recurringResource("r", "Standup", start, "FREQ=DAILY;COUNT=3"))}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	moved := start.Add(2 * time.Hour)
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token":    {"csrf-1"},
+		"path":          {"/cal/work/r.ics"},
+		"uid":           {"r"},
+		"calendar":      {"/cal/work"},
+		"title":         {"Standup (moved)"},
+		"from":          {moved.Format("2006-01-02T15:04")},
+		"to":            {moved.Add(time.Hour).Format("2006-01-02T15:04")},
+		"timezone":      {"UTC"},
+		"recurring":     {"1"},
+		"recurrence_id": {recurrenceStamp(start)},
+		"scope":         {"occurrence"},
+		"repeats":       {"FREQ=DAILY;COUNT=3"},
+	}, calendarUser(), s.handleCalendarSave)
+
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Event saved.") {
+		t.Fatalf("occurrence save failed: code=%d\n%s", rec.Code, rec.Body.String())
+	}
+	if len(fc.put) != 1 {
+		t.Fatalf("put called %d times, want 1", len(fc.put))
+	}
+	comps := vevents(fc.put[0].cal)
+	if len(comps) != 2 {
+		t.Fatalf("encoded %d VEVENTs, want the master and its override", len(comps))
+	}
+	master := findEvent(t, fc.put[0].cal, "")
+	if got := master.Props.Get(ical.PropSummary).Value; got != "Standup" {
+		t.Errorf("master SUMMARY = %q, want the untouched series", got)
+	}
+	if got := master.Props.Get(ical.PropRecurrenceRule).Value; got != "FREQ=DAILY;COUNT=3" {
+		t.Errorf("master RRULE = %q, want the authored rule", got)
+	}
+	override := findEvent(t, fc.put[0].cal, recurrenceStamp(start))
+	if got := override.Props.Get(ical.PropSummary).Value; got != "Standup (moved)" {
+		t.Errorf("override SUMMARY = %q", got)
+	}
+	if override.Props.Get(ical.PropRecurrenceRule) != nil {
+		t.Errorf("override should not carry an RRULE")
+	}
+}
+
+func TestCalendarSaveSeriesRewritesMasterKeepsOverrides(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	overrideStart := start.AddDate(0, 0, 1)
+	override := icsVEvent("series", "Override", overrideStart, overrideStart.Add(time.Hour),
+		"RECURRENCE-ID:"+recurrenceStamp(overrideStart)+"\r\n")
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/s.ics",
+		recurringResource("series", "Series", start, "FREQ=DAILY;COUNT=3", override))}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"path":       {"/cal/work/s.ics"},
+		"uid":        {"series"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Series renamed"},
+		"from":       {start.Format("2006-01-02T15:04")},
+		"to":         {start.Add(time.Hour).Format("2006-01-02T15:04")},
+		"timezone":   {"UTC"},
+		"recurring":  {"1"},
+		"scope":      {"series"},
+		"repeats":    {"FREQ=WEEKLY"},
+	}, calendarUser(), s.handleCalendarSave)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+	}
+	if len(fc.put) != 1 {
+		t.Fatalf("put called %d times, want 1", len(fc.put))
+	}
+	master := findEvent(t, fc.put[0].cal, "")
+	if got := master.Props.Get(ical.PropSummary).Value; got != "Series renamed" {
+		t.Errorf("master SUMMARY = %q", got)
+	}
+	if got := master.Props.Get(ical.PropRecurrenceRule).Value; got != "FREQ=WEEKLY" {
+		t.Errorf("master RRULE = %q, want the submitted rule", got)
+	}
+	findEvent(t, fc.put[0].cal, recurrenceStamp(overrideStart))
+}
+
+func TestCalendarDeleteOccurrenceCancelsOnlyThatInstance(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/r.ics",
+		recurringResource("r", "Standup", start, "FREQ=DAILY;COUNT=3"))}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/delete", url.Values{
+		"csrf_token":    {"csrf-1"},
+		"path":          {"/cal/work/r.ics"},
+		"scope":         {"occurrence"},
+		"recurrence_id": {recurrenceStamp(start)},
+	}, calendarUser(), s.handleCalendarDelete)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+	}
+	if len(fc.deleted) != 0 {
+		t.Fatalf("deleting one occurrence removed the resource: %v", fc.deleted)
+	}
+	if len(fc.put) != 1 {
+		t.Fatalf("put called %d times, want 1", len(fc.put))
+	}
+	comps := vevents(fc.put[0].cal)
+	if len(comps) != 2 {
+		t.Fatalf("encoded %d VEVENTs, want the master and a cancellation", len(comps))
+	}
+	cancelled := findEvent(t, fc.put[0].cal, recurrenceStamp(start))
+	if got := cancelled.Props.Get(ical.PropStatus); got == nil || got.Value != string(ical.EventCancelled) {
+		t.Errorf("override STATUS = %v, want CANCELLED", got)
+	}
+	if findEvent(t, fc.put[0].cal, "").Props.Get(ical.PropRecurrenceRule) == nil {
+		t.Errorf("master lost its RRULE cancelling one occurrence")
+	}
+}
+
+func TestCalendarDeleteSeriesRemovesResource(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/r.ics",
+		recurringResource("r", "Standup", start, "FREQ=DAILY;COUNT=3"))}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/delete", url.Values{
+		"csrf_token": {"csrf-1"},
+		"path":       {"/cal/work/r.ics"},
+		"scope":      {"series"},
+	}, calendarUser(), s.handleCalendarDelete)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if len(fc.deleted) != 1 || fc.deleted[0] != "/cal/work/r.ics" {
+		t.Fatalf("deleted = %v, want the resource", fc.deleted)
+	}
+	if len(fc.put) != 0 {
+		t.Errorf("series delete should remove the resource, not write it")
+	}
+}
+
+func TestCalendarSeriesEditWithoutRepeatsKeepsAuthoredRule(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/s.ics",
+		recurringResource("s", "Standup", start, "FREQ=WEEKLY;BYDAY=MO;COUNT=5"))}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	// An unrelated edit: the form does not submit a repeats field at all.
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"path":       {"/cal/work/s.ics"},
+		"uid":        {"s"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Standup renamed"},
+		"from":       {start.Format("2006-01-02T15:04")},
+		"to":         {start.Add(time.Hour).Format("2006-01-02T15:04")},
+		"timezone":   {"UTC"},
+		"recurring":  {"1"},
+		"scope":      {"series"},
+	}, calendarUser(), s.handleCalendarSave)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+	}
+	if len(fc.put) != 1 {
+		t.Fatalf("put called %d times, want 1", len(fc.put))
+	}
+	rule := findEvent(t, fc.put[0].cal, "").Props.Get(ical.PropRecurrenceRule)
+	if rule == nil || rule.Value != "FREQ=WEEKLY;BYDAY=MO;COUNT=5" {
+		t.Errorf("authored rule dropped on an unrelated edit: %v", rule)
+	}
+}
+
+func TestCalendarSeriesEditClearsRuleWhenChosen(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/s.ics",
+		recurringResource("s", "Standup", start, "FREQ=WEEKLY;BYDAY=MO;COUNT=5"))}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	// The user explicitly picks "does not repeat", which submits repeats="".
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"path":       {"/cal/work/s.ics"},
+		"uid":        {"s"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Standup"},
+		"from":       {start.Format("2006-01-02T15:04")},
+		"to":         {start.Add(time.Hour).Format("2006-01-02T15:04")},
+		"timezone":   {"UTC"},
+		"recurring":  {"1"},
+		"scope":      {"series"},
+		"repeats":    {""},
+	}, calendarUser(), s.handleCalendarSave)
+
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Event saved.") {
+		t.Fatalf("status = %d\n%s", rec.Code, rec.Body.String())
+	}
+	if rule := findEvent(t, fc.put[0].cal, "").Props.Get(ical.PropRecurrenceRule); rule != nil {
+		t.Errorf("choosing \"does not repeat\" should clear the rule, got %q", rule.Value)
+	}
+}
+
+func TestCalendarCreateAllDayFromDatetimeInputs(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	// A freshly rendered new-event form still uses datetime-local inputs, so
+	// checking "All day" submits values carrying a time.
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Holiday"},
+		"all_day":    {"1"},
+		"from":       {"2026-05-01T09:00"},
+		"to":         {"2026-05-01T10:00"},
+		"timezone":   {"UTC"},
+	}, calendarUser(), s.handleCalendarSave)
+
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Event saved.") {
+		t.Fatalf("all-day toggle save failed: code=%d\n%s", rec.Code, rec.Body.String())
+	}
+	if len(fc.put) != 1 {
+		t.Fatalf("put called %d times, want 1", len(fc.put))
+	}
+	startProp := vevents(fc.put[0].cal)[0].Props.Get(ical.PropDateTimeStart)
+	if startProp == nil || startProp.ValueType() != ical.ValueDate || startProp.Value != "20260501" {
+		t.Errorf("encoded DTSTART = %+v, want a DATE 20260501", startProp)
+	}
+}
+
+func TestRepeatLabelNamesAuthoredRule(t *testing.T) {
+	cases := map[string]string{
+		"FREQ=WEEKLY;BYDAY=MO":            "weekly on Mon",
+		"FREQ=DAILY;COUNT=3":              "daily (3 times)",
+		"FREQ=WEEKLY;BYDAY=MO,WE;COUNT=4": "weekly on Mon, Wed (4 times)",
+	}
+	for rule, want := range cases {
+		if got := repeatLabel(rule); got != want {
+			t.Errorf("repeatLabel(%q) = %q, want %q", rule, got, want)
+		}
+	}
+}
