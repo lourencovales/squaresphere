@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -29,6 +30,10 @@ import (
 // defaultTimeout bounds a single CardDAV request so a slow or unreachable
 // server cannot hold a webmail request open indefinitely.
 const defaultTimeout = 15 * time.Second
+
+// defaultAddressBookName is the collection name created when the user has no
+// address book yet. It matches Radicale's own default collection name.
+const defaultAddressBookName = "contacts"
 
 // Contact is one address book entry as the UI reads and writes it. Path is the
 // CardDAV resource path and is the stable identity; it is empty for a contact
@@ -62,30 +67,65 @@ type Store interface {
 // the shared read cache and the discovered address book paths, so a contact
 // fetched for one request is reused by the next.
 type Factory struct {
-	endpoint string
-	client   *http.Client
-	cache    *cache
+	endpoint        string
+	addressBookName string
+	client          *http.Client
+	discovery       *http.Client
+	cache           *cache
+	logger          *slog.Logger
 }
 
 // NewFactory returns a Factory for the CardDAV endpoint. endpoint is the URL
-// from config.carddav.url; the user's address book is discovered from it unless
-// the endpoint already names a collection.
+// from config.carddav.url; it may be a host/base URL or a collection URL. The
+// user's address book is discovered from it, and created (Extended MKCOL) when
+// the user has none.
 func NewFactory(endpoint string) *Factory {
 	return &Factory{
-		endpoint: endpoint,
-		client:   &http.Client{Timeout: defaultTimeout},
-		cache:    newCache(defaultCacheTTL),
+		endpoint:        endpoint,
+		addressBookName: defaultAddressBookName,
+		client:          &http.Client{Timeout: defaultTimeout},
+		// discovery re-issues PROPFIND across redirects itself, so it must see
+		// the 3xx rather than let net/http follow it and downgrade the method.
+		discovery: &http.Client{
+			Timeout: defaultTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+		cache:  newCache(defaultCacheTTL),
+		logger: slog.Default(),
 	}
+}
+
+// WithLogger sets the logger that reports an observable discovery fallback. A
+// nil logger keeps the default.
+func (f *Factory) WithLogger(logger *slog.Logger) *Factory {
+	if logger != nil {
+		f.logger = logger
+	}
+	return f
+}
+
+// WithAddressBookName sets the collection name created when the user has no
+// address book. An empty name keeps the default.
+func (f *Factory) WithAddressBookName(name string) *Factory {
+	if name != "" {
+		f.addressBookName = name
+	}
+	return f
 }
 
 // ForUser returns a Store authenticated with username and password. The
 // password is used only for the duration of the returned Store's requests.
 func (f *Factory) ForUser(username, password string) Store {
 	c := &client{factory: f, username: username}
+	// CRUD keeps the shared client's redirect handling; discovery uses its own
+	// method-preserving client. Both carry the same basic-auth credentials.
 	c.dav, c.initErr = gocarddav.NewClient(
 		gowebdav.HTTPClientWithBasicAuth(f.client, username, password),
 		f.endpoint,
 	)
+	c.auth = gowebdav.HTTPClientWithBasicAuth(f.discovery, username, password)
 	return c
 }
 
@@ -94,6 +134,11 @@ type client struct {
 	factory  *Factory
 	username string
 	dav      *gocarddav.Client
+
+	// auth is the per-user basic-auth transport for raw discovery PROPFINDs and
+	// the MKCOL that creates a missing address book. It carries the password,
+	// which the client never stores or logs.
+	auth gowebdav.HTTPClient
 
 	// initErr is the client-construction failure (a malformed endpoint),
 	// surfaced on first use instead of from ForUser, which has no error return.
@@ -216,12 +261,14 @@ func (c *client) mergeWrite(contact Contact, uid, fallbackPath string, object *g
 }
 
 // addressBook resolves the resource path of the user's address book, caching a
-// successful discovery. Discovery can find no book, or the server may not
-// expose principal discovery at all, so the configured endpoint is used as a
-// fallback — a deployment that points carddav.url directly at a collection
-// still works. A failed discovery is not cached: the failure may be transient,
-// and caching the fallback would pin the address book to the wrong path for the
-// cache's lifetime instead of retrying discovery on the next request.
+// successful discovery. When the user has no address book, discovery creates
+// one; when discovery cannot run at all (no principal, or creation refused),
+// the configured endpoint path is used as an observable fallback — a
+// deployment that points carddav.url directly at a collection still works, but
+// the fallback is logged rather than silently serving an empty book. A failed
+// discovery is not cached: the failure may be transient, and caching the
+// fallback would pin the address book to the wrong path for the cache's
+// lifetime instead of retrying discovery on the next request.
 func (c *client) addressBook(ctx context.Context) (string, error) {
 	if c.initErr != nil {
 		return "", c.initErr
@@ -231,15 +278,27 @@ func (c *client) addressBook(ctx context.Context) (string, error) {
 	}
 	book, err := c.discover(ctx)
 	if err != nil {
-		// The endpoint path is the fallback: a deployment that points
-		// carddav.url straight at a collection, or a server without principal
-		// discovery, is queried directly. The path is returned but not cached,
-		// so the next request retries discovery rather than reusing the
-		// fallback for the process lifetime.
-		return endpointPath(c.factory.endpoint), nil
+		fallback := endpointPath(c.factory.endpoint)
+		c.factory.logger.WarnContext(ctx,
+			"carddav: discovery did not yield an address book; falling back to the configured path",
+			"error", err,
+			"endpoint", redactedURL(c.factory.endpoint),
+			"fallback_path", fallback,
+		)
+		return fallback, nil
 	}
 	c.factory.cache.storePath(c.username, book)
 	return book, nil
+}
+
+// redactedURL returns a URL string safe to log: any userinfo password is
+// replaced. An unparseable endpoint yields an empty string.
+func redactedURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Redacted()
 }
 
 // endpointPath returns the path component of a CardDAV endpoint URL, or "/"
@@ -252,25 +311,21 @@ func endpointPath(endpoint string) string {
 	return u.Path
 }
 
-// discover walks CardDAV's principal -> home set -> address books chain and
-// returns the first address book's path.
+// discover runs RFC 6764 bootstrapping: .well-known -> principal -> home set
+// -> address book, creating an address book when the user has none. It does
+// not use gocarddav's discovery helpers because they neither preserve PROPFIND
+// across the .well-known redirect nor tolerate an absent addressbook-home-set.
 func (c *client) discover(ctx context.Context) (string, error) {
-	principal, err := c.dav.FindCurrentUserPrincipal(ctx)
-	if err != nil {
-		return "", err
+	configured, _ := url.Parse(c.factory.endpoint)
+	d := discoveryClient{
+		http:       c.auth,
+		configured: configured,
+		bookName:   c.factory.addressBookName,
 	}
-	home, err := c.dav.FindAddressBookHomeSet(ctx, principal)
-	if err != nil {
-		return "", err
+	if configured != nil {
+		d.wellKnown = configured.ResolveReference(&url.URL{Path: wellKnownPath})
 	}
-	books, err := c.dav.FindAddressBooks(ctx, home)
-	if err != nil {
-		return "", err
-	}
-	if len(books) == 0 {
-		return "", errors.New("carddav: no address books")
-	}
-	return books[0].Path, nil
+	return d.ensureAddressBook(ctx)
 }
 
 // newUID returns a random vCard UID.

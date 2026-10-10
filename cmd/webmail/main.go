@@ -191,7 +191,8 @@ func main() {
 		// The Compose autocomplete and contacts page's CardDAV address book
 		// (ticket 16). CardDAV is the source of truth; requests authenticate
 		// with the session's mail password, never a second credential.
-		server.WithContacts(addressbook.NewFactory(cfg.CardDAV.URL)),
+		server.WithContacts(addressbook.NewFactory(cfg.CardDAV.URL).
+			WithAddressBookName(cfg.CardDAV.AddressBookName)),
 		// Per-user send-as identities (tickets 17, 18): the store the settings
 		// page edits and compose/reply select a From from. SMTP still
 		// authenticates with the session password.
