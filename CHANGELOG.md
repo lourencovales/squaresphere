@@ -61,7 +61,9 @@ Accepted v0.2 limitations (see
 verification is deferred** (graceful-unavailable path only), **live ManageSieve
 verification is deferred** (config-gated + fake-verified only), **CardDAV
 discovery needs an edge fix** on the reference nginx/Radicale deployment, and the
-**compose identity picker** is an accepted extension of the send-as model.
+**compose identity picker** is an accepted extension of the send-as model, and
+the **cap-2 IDLE policy** can churn watchers when two tabs view different
+folders.
 
 ## [v0.1] - 2026-10-08
 

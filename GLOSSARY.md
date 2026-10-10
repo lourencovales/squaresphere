@@ -67,7 +67,7 @@ _Avoid_: rule editor, form, GUI.
 ### Realtime
 
 **IDLE watcher**:
-A dedicated IMAP connection per user that issues IMAP IDLE and reports mailbox changes onto the update bus.
+A dedicated IMAP connection per watched mailbox that issues IMAP IDLE and reports mailbox changes onto the update bus. v0.2 keys watchers per user + mailbox — INBOX pinned plus the viewed folder, capped at two per user.
 _Avoid_: listener, poller, notifier.
 
 **Update bus**:

@@ -46,10 +46,9 @@ v0.2 closes the v0.1 debt ledger: cold sync becomes fast (batched Upsert + progr
 
 ## Not yet specified
 
-- Whether the address book feeds compose autocomplete, and whether that ships in v0.2 or next.
-- Whether identities/aliases change the save-to-Sent path, and whether an identity carries its own SMTP credentials.
-- The dev-stack reset story now that migrations may break without an upgrade path.
-- Whether progressive first paint redefines the cold-sync benchmark gate (ticket 05 settles it).
+<!-- v0.2 fog graduated: autocomplete ships; the sent path is unchanged and identities carry no credentials; the benchmark gate is redefined in docs/benchmarks.md. -->
+
+- The dev-stack reset story now that migrations may break without an upgrade path (deferred until an upgrade path is actually required).
 
 ## Out of scope
 

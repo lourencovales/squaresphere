@@ -298,7 +298,7 @@ mailbox_list_index = yes
 ```
 
 Without it, Dovecot does not offer `NOTIFY`, and the watcher falls back to
-IDLE-only behaviour (which is all v0.1 uses anyway, but enabling the list index
+IDLE-only behaviour (which is all v0.2 uses anyway, but enabling the list index
 also speeds up `STATUS`/`SELECT`).
 
 ### Special-use folders
@@ -442,8 +442,9 @@ There is no import tool in v0.1 — the data models differ (Roundcube's unified
 mail itself, which already lives in Dovecot, so the simplest path is to point
 the webmail at the same Dovecot and Postfix and let users log in; the envelope
 cache rebuilds itself on first visit (see the cold-sync caveat in
-`docs/benchmarks.md`). Roundcube contacts/identities do not carry over, since
-v0.1 has no address book.
+`docs/benchmarks.md`). Roundcube contacts/identities do not carry over:
+contacts live on the CardDAV server and identities in this app's own tables, and
+nothing imports Roundcube's cache tables.
 
 ## 10. Release dry run
 
