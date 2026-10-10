@@ -12,11 +12,12 @@
 //   s          flag    (clicks [data-shortcut-action="flag"])
 //   ?          show/hide the shortcut help
 //
-// When the current view has no control for an action (for example delete is not
-// rendered on the message view yet), the key still fires a `webmail:shortcut`
-// CustomEvent on <body> with {action}, so the binding is observable and a later
-// control can respond without touching this file. The bindings are documented
-// in the keyboard-shortcuts template, rendered on /help and in the mail page.
+// When the current view has no control for an action (for example delete on the
+// list view, which only the opened message offers), the key still fires a
+// `webmail:shortcut` CustomEvent on <body> with {action}, so the binding is
+// observable and a later control can respond without touching this file. The
+// bindings are documented in the keyboard-shortcuts template, rendered on /help
+// and in the mail page.
 (function () {
   "use strict";
 

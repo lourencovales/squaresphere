@@ -129,14 +129,20 @@ func main() {
 
 	sessions := session.New(st.Pool())
 
+	// The envelope cache serves both the list (MessageStore) and the message
+	// view's delete/star mutations (MessageActions), so one instance is wired to
+	// both seams.
+	messages := server.NewCachedMessageStore(
+		registry,
+		cache.NewIndexRepository(st.Pool()),
+		cache.NewEnvelopeRepository(st.Pool()),
+	)
+
 	srv := server.New(slog.Default(), renderer, webmail.Static(),
 		server.WithFolders(server.NewPoolFolderSource(registry)),
 		server.WithDraftSaver(server.NewPoolDraftSaver(registry)),
-		server.WithMessages(server.NewCachedMessageStore(
-			registry,
-			cache.NewIndexRepository(st.Pool()),
-			cache.NewEnvelopeRepository(st.Pool()),
-		)),
+		server.WithMessages(messages),
+		server.WithMessageActions(messages),
 		server.WithMessageSource(server.NewPoolMessageSource(registry)),
 		server.WithSearch(server.NewCachedSearchStore(
 			registry,

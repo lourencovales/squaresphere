@@ -20,6 +20,8 @@ func (s *Server) routes(static fs.FS) {
 	s.mux.Handle("GET /mail/messages", s.requireAuth(http.HandlerFunc(s.handleMailMessages)))
 	s.mux.Handle("GET /mail/message", s.requireAuth(http.HandlerFunc(s.handleMailMessage)))
 	s.mux.Handle("POST /mail/message/images", s.requireAuth(http.HandlerFunc(s.handleMailLoadImages)))
+	s.mux.Handle("POST /mail/message/delete", s.requireAuth(http.HandlerFunc(s.handleMailDelete)))
+	s.mux.Handle("POST /mail/message/flag", s.requireAuth(http.HandlerFunc(s.handleMailFlag)))
 	s.mux.Handle("GET /mail/message/part", s.requireAuth(http.HandlerFunc(s.handleMailPart)))
 	s.mux.Handle("GET /compose", s.requireAuth(http.HandlerFunc(s.handleCompose)))
 	s.mux.Handle("POST /compose/draft", s.requireAuth(http.HandlerFunc(s.handleComposeDraft)))

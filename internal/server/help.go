@@ -18,9 +18,9 @@ var keyboardShortcuts = []shortcut{
 	{Keys: "k", Action: "Select the previous message in the list"},
 	{Keys: "o / Enter", Action: "Open the selected message"},
 	{Keys: "r", Action: "Reply to the opened message"},
-	{Keys: "d", Action: "Delete the opened message (planned)"},
+	{Keys: "d", Action: "Delete the opened message"},
 	{Keys: "f", Action: "Forward the opened message"},
-	{Keys: "s", Action: "Toggle the flag (star) on the opened message (planned)"},
+	{Keys: "s", Action: "Toggle the flag (star) on the opened message"},
 	{Keys: "?", Action: "Show or hide this shortcut help"},
 }
 

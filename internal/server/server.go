@@ -35,6 +35,10 @@ type Server struct {
 	opener   MessageSource
 	search   SearchStore
 
+	// actions performs the message view's delete and star mutations. Nil means
+	// the server renders no delete or star control.
+	actions MessageActions
+
 	maxMessageSize int64
 	maxAttachments int
 

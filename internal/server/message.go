@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/cache"
+	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
 	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
 	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
@@ -90,6 +91,16 @@ type MessageView struct {
 	ReplyURL    string
 	ReplyAllURL string
 	ForwardURL  string
+
+	// Flagged reports whether the message carries \Flagged, so the star control
+	// shows (and posts) the opposite state.
+	Flagged bool
+
+	// DeleteURL and FlagURL are the POST endpoints the delete and star controls
+	// submit to. They are empty when the server has no MessageActions, so the
+	// view never advertises an action it cannot perform.
+	DeleteURL string
+	FlagURL   string
 
 	// HTMLBody is the sanitized, remote-content-processed HTML body, set only
 	// when the message has no plain part (ADR-0008 prefers plain). It is trusted
@@ -242,6 +253,10 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 		view.ReplyURL = composePrefillURL("reply", folder, uid)
 		view.ReplyAllURL = composePrefillURL("reply-all", folder, uid)
 		view.ForwardURL = composePrefillURL("forward", folder, uid)
+		if s.actions != nil {
+			view.DeleteURL = messageActionURL("delete", folder, page, uid)
+			view.FlagURL = messageActionURL("flag", folder, page, uid)
+		}
 	}
 	if uid == 0 {
 		view.Error = "That message could not be found."
@@ -278,6 +293,7 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 		view.Error = "This message could not be loaded."
 		return view
 	}
+	view.Flagged = opened.Flags&imap.FlagFlagged != 0
 	s.applyMessage(ctx, &view, opened.Message, folder, uid, policy, origin, user.BodyPreference == bodyHTML, user.Location, renderCacheKey(user.ID, folder, uid, opened.UIDValidity, policy, origin), renderCacheKeyPersisted(user.ID, folder, uid, policy))
 	return view
 }

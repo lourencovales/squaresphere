@@ -33,6 +33,13 @@ func TestHelpDocumentsKeyboardShortcuts(t *testing.T) {
 		if !strings.Contains(body, sc.Action) {
 			t.Errorf("help is missing action %q:\n%s", sc.Action, body)
 		}
+		// Delete and star now ship; the help must not mark them planned.
+		if strings.Contains(sc.Action, "planned") {
+			t.Errorf("shortcut %q is still marked planned: %q", sc.Keys, sc.Action)
+		}
+	}
+	if strings.Contains(body, "planned") {
+		t.Errorf("help still advertises a planned shortcut:\n%s", body)
 	}
 	// The keys named by the ticket, spelled exactly.
 	for _, key := range []string{"j", "k", "o / Enter", "r", "d", "f", "s", "?"} {
