@@ -4,7 +4,7 @@
 
 ## Destination
 
-v0.2 closes the v0.1 debt ledger: cold sync becomes fast (batched Upsert + progressive first paint), the IDLE watcher is keyed per user+mailbox, `QUOTA` is exercised against a live QUOTA-capable server, delete/star keyboard shortcuts ship, session-key rotation is implemented, and CI proves the client's protocol paths hermetically through in-process fakes (ticket 23), with the real-stack integration suite retained as the pre-release gate. It adds three named features — **address book**, **identities/aliases**, and **ManageSieve filter editing**. It runs its CI on `git.assilvestrar.club`, mirroring hivedav's workflow, and ships as tag `v0.2`.
+v0.2 closes the v0.1 debt ledger: cold sync becomes fast (batched Upsert + progressive first paint), the IDLE watcher is keyed per user+mailbox, delete/star keyboard shortcuts ship, session-key rotation is implemented, and CI proves the client's protocol paths hermetically through in-process fakes (ticket 23), with the real-stack integration suite retained as the pre-release gate. It adds three named features — **address book**, **identities/aliases**, and **ManageSieve filter editing** (config-gated and fake-verified; live Pigeonhole deferred). It runs its CI on `git.assilvestrar.club`, mirroring hivedav's workflow, and ships as tag `v0.2`. Live QUOTA verification is deferred (see Out of scope).
 
 ## Notes
 
@@ -54,6 +54,8 @@ v0.2 closes the v0.1 debt ledger: cold sync becomes fast (batched Upsert + progr
 ## Out of scope
 
 - **Dovecot master-user and OAuth2 credential models** — deferred to a later effort (operator decision 2026-10-10); the session password vault (ADR-0003) stays for v0.2.
+- **Live QUOTA verification** (tickets 09/10) — the operator does not run the Dovecot quota plugin and defers enabling it; the graceful-unavailable path (unit-tested) stays. Revisit as its own effort.
+- **Live ManageSieve verification** — Pigeonhole / port 4190 is not enabled on the reference server. The client and UI ship config-gated and fake-verified only; live Pigeonhole verification is deferred.
 
 - **Plugin loader** (ADR 0004) — a platform effort; it returns as its own destination, not a debt line.
 - **Application-UI internationalisation** — primary user is a single English-speaking self-hoster.
