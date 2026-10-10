@@ -51,13 +51,14 @@ func (d Duration) String() string { return time.Duration(d).String() }
 
 // Config is the fully validated webmail configuration.
 type Config struct {
-	Server   Server   `toml:"server"`
-	IMAP     IMAP     `toml:"imap"`
-	SMTP     SMTP     `toml:"smtp"`
-	Postgres Postgres `toml:"postgres"`
-	Session  Session  `toml:"session"`
-	Limits   Limits   `toml:"limits"`
-	CardDAV  CardDAV  `toml:"carddav"`
+	Server      Server      `toml:"server"`
+	IMAP        IMAP        `toml:"imap"`
+	ManageSieve ManageSieve `toml:"managesieve"`
+	SMTP        SMTP        `toml:"smtp"`
+	Postgres    Postgres    `toml:"postgres"`
+	Session     Session     `toml:"session"`
+	Limits      Limits      `toml:"limits"`
+	CardDAV     CardDAV     `toml:"carddav"`
 }
 
 // Server configures the HTTP listener.
@@ -112,6 +113,15 @@ type IMAP struct {
 	Port     int    `toml:"port"`
 	TLSMode  string `toml:"tls_mode"` // implicit, starttls, or none
 	PoolSize int    `toml:"pool_size"`
+}
+
+// ManageSieve configures the ManageSieve (RFC 5804) server the filter editor
+// uses. It mirrors [imap]: each connection authenticates with the session
+// password from the vault, so no second credential is stored.
+type ManageSieve struct {
+	Host    string `toml:"host"`
+	Port    int    `toml:"port"`
+	TLSMode string `toml:"tls_mode"` // implicit, starttls, or none
 }
 
 // SMTP configures the submission server used to send mail.
@@ -198,6 +208,11 @@ func Defaults() Config {
 			Port:     993,
 			TLSMode:  "implicit",
 			PoolSize: 3,
+		},
+		ManageSieve: ManageSieve{
+			Host:    "localhost",
+			Port:    4190,
+			TLSMode: "implicit",
 		},
 		SMTP: SMTP{
 			Host:        "localhost",
@@ -404,6 +419,12 @@ func applyEnv(cfg *Config) error {
 		return err
 	}
 
+	envString("WEBMAIL_MANAGESIEVE_HOST", &cfg.ManageSieve.Host)
+	if err := envInt("WEBMAIL_MANAGESIEVE_PORT", &cfg.ManageSieve.Port); err != nil {
+		return err
+	}
+	envString("WEBMAIL_MANAGESIEVE_TLS_MODE", &cfg.ManageSieve.TLSMode)
+
 	envString("WEBMAIL_SMTP_HOST", &cfg.SMTP.Host)
 	if err := envInt("WEBMAIL_SMTP_PORT", &cfg.SMTP.Port); err != nil {
 		return err
@@ -492,6 +513,18 @@ func (c *Config) validate() error {
 	}
 	if c.IMAP.PoolSize < 1 {
 		errs = append(errs, fmt.Errorf("imap.pool_size %d must be at least 1", c.IMAP.PoolSize))
+	}
+
+	if c.ManageSieve.Host == "" {
+		errs = append(errs, errors.New("managesieve.host must not be empty"))
+	}
+	if c.ManageSieve.Port < 1 || c.ManageSieve.Port > 65535 {
+		errs = append(errs, fmt.Errorf("managesieve.port %d must be between 1 and 65535", c.ManageSieve.Port))
+	}
+	switch c.ManageSieve.TLSMode {
+	case "implicit", "starttls", "none":
+	default:
+		errs = append(errs, fmt.Errorf("managesieve.tls_mode %q must be one of implicit, starttls, none", c.ManageSieve.TLSMode))
 	}
 
 	if c.SMTP.Host == "" {

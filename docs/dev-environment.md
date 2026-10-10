@@ -63,6 +63,16 @@ SAVEDATE COMPRESS=DEFLATE INPROGRESS NOTIFY LITERAL+
 - **Absent: `QUOTA`.** The server does not offer quota. Ticket 36 must exercise
   the graceful-unavailable path, not a live quota.
 
+### ManageSieve (unverified)
+
+The reference server's ManageSieve listener (4190) is **unverified**: the probe
+above does not test it, and no Pigeonhole/LMTP delivery is confirmed. The
+filter-editor integration test (`tests/integration/managesieve_test.go`) reads
+`WEBMAIL_MANAGESIEVE_HOST` / `WEBMAIL_MANAGESIEVE_PORT` (defaulting to
+`localhost:4190`) and skips when the port does not answer, so its absence does
+not fail the suite. Point those variables at a real ManageSieve endpoint to
+exercise it.
+
 Note that pre-login `CAPABILITY` advertises only a small subset
 (`IMAP4rev1 LOGIN-REFERRALS ID ENABLE IDLE SASL-IR LITERAL+ AUTH=PLAIN
 AUTH=LOGIN`); the full set appears only after authentication, so the probe logs
