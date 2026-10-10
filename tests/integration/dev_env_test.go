@@ -72,6 +72,9 @@ func devAccounts(t *testing.T) []devAccount {
 // caller has not already supplied. It skips the test when the file is absent.
 func loadDevEnv(t *testing.T) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("integration suite skipped in -short mode (see docs/dev-environment.md)")
+	}
 	if os.Getenv("WEBMAIL_TEST1_USER") != "" {
 		return
 	}
