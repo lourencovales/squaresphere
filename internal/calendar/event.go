@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,6 +43,13 @@ type Event struct {
 	// or replacing Status.
 	Status ical.EventStatus
 
+	// Organizer is the VEVENT ORGANIZER, or nil for a personal event with no
+	// group scheduling. Attendees are the invitees, in the authored order.
+	Organizer *Organizer
+	Attendees []Attendee
+	// Sequence is the VEVENT SEQUENCE revision number (0 for a new event).
+	Sequence int
+
 	// Alarms holds the event's DISPLAY reminders parsed from its VALARM
 	// children. They are not encoded from this model: alarms ride on the
 	// preserved raw component, so a round-trip keeps them without the form
@@ -53,6 +61,25 @@ type Event struct {
 	// parse/encode round-trip. It is nil for a newly built event.
 	source *ical.Calendar
 	raw    *ical.Component
+}
+
+// Organizer is the VEVENT ORGANIZER (RFC 5545 §3.8.4.3). Address is a bare
+// mailbox; component() encodes it as a mailto: cal-address.
+type Organizer struct {
+	Address string // e.g. "alice@example.com"
+	CN      string // display name, optional
+}
+
+// Attendee is one VEVENT ATTENDEE (RFC 5545 §3.8.4.1) with the parameters we
+// surface. Zero values mean "use the RFC default", so component() omits the
+// parameter; PartStat is always emitted.
+type Attendee struct {
+	Address  string // bare mailbox; encoded as mailto:
+	CN       string // CN, optional
+	Role     string // ROLE: CHAIR, REQ-PARTICIPANT (default), OPT-PARTICIPANT, NON-PARTICIPANT
+	PartStat string // PARTSTAT: NEEDS-ACTION (default), ACCEPTED, DECLINED, TENTATIVE, DELEGATED
+	RSVP     bool   // RSVP: default FALSE
+	CUTYPE   string // CUTYPE: INDIVIDUAL (default), GROUP, RESOURCE, ROOM, UNKNOWN
 }
 
 // Alarm is one VALARM reminder parsed from an event. A relative trigger (the
@@ -225,6 +252,30 @@ func parseEvent(comp *ical.Component, calendarName string) (Event, error) {
 		return Event{}, fmt.Errorf("calendar: VEVENT %q: STATUS: %w", ev.UID, err)
 	}
 	ev.Status = ical.EventStatus(strings.ToUpper(status))
+
+	if orgProp := props.Get(ical.PropOrganizer); orgProp != nil {
+		ev.Organizer = &Organizer{
+			Address: trimMailto(orgProp.Value),
+			CN:      orgProp.Params.Get(ical.ParamCommonName),
+		}
+	}
+	for _, attProp := range props.Values(ical.PropAttendee) {
+		ev.Attendees = append(ev.Attendees, Attendee{
+			Address:  trimMailto(attProp.Value),
+			CN:       attProp.Params.Get(ical.ParamCommonName),
+			Role:     attProp.Params.Get(ical.ParamRole),
+			PartStat: attProp.Params.Get(ical.ParamParticipationStatus),
+			RSVP:     strings.EqualFold(attProp.Params.Get(ical.ParamRSVP), "TRUE"),
+			CUTYPE:   attProp.Params.Get(ical.ParamCalendarUserType),
+		})
+	}
+	// A non-integer SEQUENCE is treated as 0 (the new-event value) rather than
+	// failing the event: sequence is advisory revision metadata, not identity.
+	if seqProp := props.Get(ical.PropSequence); seqProp != nil {
+		if seq, err := seqProp.Int(); err == nil {
+			ev.Sequence = seq
+		}
+	}
 
 	ev.Alarms = parseAlarms(comp, ev.Summary, start.Location())
 
@@ -467,7 +518,76 @@ func (e Event) component() (*ical.Component, error) {
 	}
 
 	setOrDelText(props, ical.PropStatus, string(e.Status))
+
+	// The raw clone still carries the authored ORGANIZER/ATTENDEE/SEQUENCE
+	// lines, so each modelled property must be replaced, not merged. Attendees
+	// are deleted wholesale before re-adding so a no-op save neither duplicates
+	// nor reorders them.
+	if e.Organizer == nil {
+		props.Del(ical.PropOrganizer)
+	} else {
+		props.Set(organizerProp(*e.Organizer))
+	}
+	props.Del(ical.PropAttendee)
+	for _, att := range e.Attendees {
+		props.Add(attendeeProp(att))
+	}
+	if e.Sequence == 0 {
+		props.Del(ical.PropSequence)
+	} else {
+		seqProp := ical.NewProp(ical.PropSequence)
+		seqProp.Value = strconv.Itoa(e.Sequence)
+		props.Set(seqProp)
+	}
+
 	return comp, nil
+}
+
+// trimMailto strips the mailto: scheme from a cal-address value so the model
+// stores a bare mailbox regardless of the authored case.
+func trimMailto(value string) string {
+	const scheme = "mailto:"
+	if len(value) >= len(scheme) && strings.EqualFold(value[:len(scheme)], scheme) {
+		return value[len(scheme):]
+	}
+	return value
+}
+
+// organizerProp encodes the organizer as a mailto: cal-address with an
+// optional CN. Other parameters are not modelled and are not emitted.
+func organizerProp(o Organizer) *ical.Prop {
+	prop := ical.NewProp(ical.PropOrganizer)
+	prop.Value = "mailto:" + o.Address
+	if o.CN != "" {
+		prop.Params.Set(ical.ParamCommonName, o.CN)
+	}
+	return prop
+}
+
+// attendeeProp encodes one attendee as a mailto: cal-address. Parameters at
+// their RFC default (ROLE=REQ-PARTICIPANT, RSVP=FALSE, CUTYPE=INDIVIDUAL) are
+// omitted; PARTSTAT is always emitted, defaulting to NEEDS-ACTION.
+func attendeeProp(a Attendee) *ical.Prop {
+	prop := ical.NewProp(ical.PropAttendee)
+	prop.Value = "mailto:" + a.Address
+	if a.CN != "" {
+		prop.Params.Set(ical.ParamCommonName, a.CN)
+	}
+	if a.CUTYPE != "" && !strings.EqualFold(a.CUTYPE, "INDIVIDUAL") {
+		prop.Params.Set(ical.ParamCalendarUserType, a.CUTYPE)
+	}
+	if a.Role != "" && !strings.EqualFold(a.Role, "REQ-PARTICIPANT") {
+		prop.Params.Set(ical.ParamRole, a.Role)
+	}
+	partStat := a.PartStat
+	if partStat == "" {
+		partStat = "NEEDS-ACTION"
+	}
+	prop.Params.Set(ical.ParamParticipationStatus, partStat)
+	if a.RSVP {
+		prop.Params.Set(ical.ParamRSVP, "TRUE")
+	}
+	return prop
 }
 
 func setOrDelText(props ical.Props, name, value string) {
