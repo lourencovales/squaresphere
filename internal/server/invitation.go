@@ -240,9 +240,11 @@ func formatPerson(p *calendar.Organizer) string {
 //
 // The stored copy is rebuilt from the invitation's VEVENT so a newer REQUEST
 // refreshes its times, ORGANIZER, attendees and SEQUENCE (newer-wins), with the
-// user's chosen PARTSTAT applied on top via ApplyAttendeePartStat (which also
-// merges the attendee parameters the model drops). The resource keeps its
-// stored path; a missing copy is created under the first calendar.
+// user's chosen PARTSTAT applied on top via ApplyAttendeePartStat. Because the
+// rebuild goes through the event model, unmodelled attendee parameters are not
+// carried over — the raw-object param merge only helps the organizer-side REPLY
+// path (see applyReply). The resource keeps its stored path; a missing copy is
+// created under the first calendar.
 func (s *Server) storeAttendeeResponse(ctx context.Context, user *AuthUser, inv *invitation, partStat string) error {
 	calStore, ok := s.calendarStore(user)
 	if !ok {

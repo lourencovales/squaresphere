@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** 07
-**Status:** claimed
+**Status:** resolved
 
 **What to build:** recognise `text/calendar` parts in incoming mail, let an
 attendee RSVP, and let an organizer apply an attendee's reply.
