@@ -345,7 +345,91 @@ kbd {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 0.5rem 1rem;
+  flex-wrap: wrap;
   margin-bottom: 0.5rem;
+}
+
+.calendar-nav,
+.calendar-views {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.calendar-views a[aria-current="page"] {
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.calendar-window {
+  display: block;
+  margin-bottom: 0.5rem;
+}
+
+/* Month/week grid (ticket 03). Cells are real table cells so the grid keeps
+ * its structure for assistive tech; "outside" days from adjacent months are
+ * dimmed, but the cell still carries the date for a non-colour cue. */
+.calendar-grid {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.calendar-grid caption {
+  text-align: left;
+  font-weight: 700;
+  padding-bottom: 0.4rem;
+}
+
+.calendar-grid th {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  text-align: left;
+  padding: 0.2rem 0.3rem;
+}
+
+.calendar-cell {
+  border: 1px solid var(--border);
+  vertical-align: top;
+  padding: 0.25rem;
+  height: 5rem;
+  overflow: hidden;
+}
+
+.calendar-cell.outside {
+  background: var(--surface-muted);
+  opacity: 0.6;
+}
+
+.calendar-cell.today {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.calendar-cell .cell-date {
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+}
+
+.calendar-cell .cell-number {
+  font-weight: 600;
+}
+
+.calendar-cell .calendar-events {
+  font-size: 0.8rem;
+}
+
+.calendar-cell .calendar-event {
+  padding: 0.1rem 0;
+  gap: 0.3rem;
+}
+
+.calendar-cell .calendar-event .time {
+  flex: 0 0 auto;
 }
 
 .calendar-day {

@@ -160,10 +160,12 @@ func main() {
 	if loggedIn {
 		checkFilters(ctx, base)
 		checkCalendar(ctx, base)
+		checkCalendarViews(ctx, base)
 		checkContacts(ctx, base)
 	} else {
 		addResult("FILTERS", "SKIP", "login did not reach /mail")
 		addResult("CALENDAR", "SKIP", "login did not reach /mail")
+		addResult("CALENDAR-VIEWS", "SKIP", "login did not reach /mail")
 		addResult("CONTACTS", "SKIP", "login did not reach /mail")
 	}
 
@@ -1136,6 +1138,184 @@ func checkCalendar(ctx context.Context, base string) {
 		return
 	}
 	addResult("CALENDAR", "PASS", fmt.Sprintf("%s; created and deleted one probe event via CalDAV", renderNote))
+}
+
+// ---------- CHECK: calendar month/week/day views ----------
+
+// calendarViewsState is the DOM snapshot the view checks assert against.
+type calendarViewsState struct {
+	Grid     bool   `json:"grid"`
+	Cells    int    `json:"cells"`
+	Caption  string `json:"caption"`
+	Window   string `json:"window"`
+	Form     bool   `json:"form"`
+	From     string `json:"from"`
+	Selected string `json:"selected"`
+	Day      bool   `json:"day"`
+}
+
+const calendarViewsProbeJS = `(() => {
+	const sel = document.querySelector('#calendar .calendar-views a[aria-current="page"]');
+	const from = document.querySelector('#calendar .calendar-form input[name=from]');
+	return {
+		grid: !!document.querySelector('#calendar .calendar-grid'),
+		cells: document.querySelectorAll('#calendar .calendar-grid .calendar-cell').length,
+		caption: (document.querySelector('#calendar .calendar-grid caption') || {}).textContent || '',
+		window: (document.querySelector('#calendar .calendar-window') || {}).textContent || '',
+		form: !!document.querySelector('#calendar .calendar-form'),
+		from: from ? from.value : '',
+		selected: sel ? sel.textContent.trim() : '',
+		day: !!document.querySelector('#calendar .calendar-day')
+	};
+})()`
+
+// checkCalendarViews drives the Day/Week/Month selector and the Previous/Today/
+// Next navigation, verifies the grid renders the right number of cells, and
+// clicks a day cell to open the prefilled create form.
+func checkCalendarViews(ctx context.Context, base string) {
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Navigate(base+"/calendar?view=month"),
+		chromedp.WaitVisible(chromedp.CSS("#calendar")),
+	); err != nil {
+		addResult("CALENDAR-VIEWS", "FAIL", fmt.Sprintf("could not open /calendar?view=month: %v", err))
+		return
+	}
+
+	// Month: a full 6x7 grid under a caption.
+	month, ok := waitCalendarViews(ctx, 10*time.Second, func(s calendarViewsState) bool {
+		return s.Grid && s.Cells == 42 && s.Caption != ""
+	})
+	if !ok {
+		addResult("CALENDAR-VIEWS", "FAIL", fmt.Sprintf(
+			"month view did not render a 42-cell grid with a caption (grid=%v cells=%d caption=%q)",
+			month.Grid, month.Cells, month.Caption))
+		return
+	}
+	monthWindow := month.Window
+
+	// Next moves the anchor on; Prev returns it.
+	if !clickCalendarJS(ctx, `(() => {
+		const a = document.querySelector('#calendar .calendar-nav a.next');
+		if (!a) return false;
+		a.click();
+		return true;
+	})()`) {
+		addResult("CALENDAR-VIEWS", "FAIL", "could not click Next")
+		return
+	}
+	next, ok := waitCalendarViews(ctx, 10*time.Second, func(s calendarViewsState) bool {
+		return s.Window != "" && s.Window != monthWindow
+	})
+	if !ok {
+		addResult("CALENDAR-VIEWS", "FAIL", fmt.Sprintf("Next did not change the window (still %q)", next.Window))
+		return
+	}
+	if !clickCalendarJS(ctx, `(() => {
+		const a = document.querySelector('#calendar .calendar-nav a.prev');
+		if (!a) return false;
+		a.click();
+		return true;
+	})()`) {
+		addResult("CALENDAR-VIEWS", "FAIL", "could not click Prev")
+		return
+	}
+	if _, ok := waitCalendarViews(ctx, 10*time.Second, func(s calendarViewsState) bool {
+		return s.Window == monthWindow
+	}); !ok {
+		addResult("CALENDAR-VIEWS", "FAIL", fmt.Sprintf("Prev did not return to %q", monthWindow))
+		return
+	}
+
+	// Week: one row of seven cells.
+	if !clickCalendarView(ctx, "Week") {
+		addResult("CALENDAR-VIEWS", "FAIL", "could not click the Week selector")
+		return
+	}
+	week, ok := waitCalendarViews(ctx, 10*time.Second, func(s calendarViewsState) bool {
+		return s.Selected == "Week" && s.Grid && s.Cells == 7
+	})
+	if !ok {
+		addResult("CALENDAR-VIEWS", "FAIL", fmt.Sprintf(
+			"week view did not render 7 cells (selected=%q grid=%v cells=%d)", week.Selected, week.Grid, week.Cells))
+		return
+	}
+
+	// Clicking a day cell opens the create form prefilled with that date.
+	clickedDate, err := evalJSON[string](ctx, 5*time.Second, `(() => {
+		const a = document.querySelector('#calendar .calendar-cell .cell-date');
+		if (!a) return '';
+		const cell = a.closest('.calendar-cell');
+		const date = cell ? (cell.getAttribute('data-date') || '') : '';
+		a.click();
+		return date;
+	})()`)
+	if err != nil || clickedDate == "" {
+		addResult("CALENDAR-VIEWS", "FAIL", fmt.Sprintf("could not click a day cell (err=%v date=%q)", err, clickedDate))
+		return
+	}
+	form, ok := waitCalendarViews(ctx, 10*time.Second, func(s calendarViewsState) bool { return s.Form })
+	if !ok {
+		addResult("CALENDAR-VIEWS", "FAIL", fmt.Sprintf("clicking day cell %s did not open the create form", clickedDate))
+		return
+	}
+	if !strings.HasPrefix(form.From, clickedDate) {
+		addResult("CALENDAR-VIEWS", "FAIL", fmt.Sprintf(
+			"create form for %s prefilled from=%q", clickedDate, form.From))
+		return
+	}
+
+	// Day: a single-day list, no grid.
+	if !clickCalendarView(ctx, "Day") {
+		addResult("CALENDAR-VIEWS", "FAIL", "could not click the Day selector")
+		return
+	}
+	if _, ok := waitCalendarViews(ctx, 10*time.Second, func(s calendarViewsState) bool {
+		return s.Selected == "Day" && !s.Grid && s.Day
+	}); !ok {
+		addResult("CALENDAR-VIEWS", "FAIL", "day view did not render its day list")
+		return
+	}
+
+	addResult("CALENDAR-VIEWS", "PASS", fmt.Sprintf(
+		"month grid 42 cells (%q), Next/Prev moved the window, week grid 7 cells, day view rendered; clicking %s opened the create form prefilled with that date",
+		monthWindow, clickedDate))
+}
+
+// clickCalendarJS evaluates a click expression and reports whether it ran.
+func clickCalendarJS(ctx context.Context, expr string) bool {
+	ok, err := evalJSON[bool](ctx, 5*time.Second, expr)
+	return err == nil && ok
+}
+
+// clickCalendarView clicks a Day/Week/Month/Agenda selector link by its text.
+func clickCalendarView(ctx context.Context, name string) bool {
+	expr := fmt.Sprintf(`(() => {
+		const a = Array.prototype.slice.call(document.querySelectorAll('#calendar .calendar-views a')).find(x => x.textContent.trim() === %q);
+		if (!a) return false;
+		a.click();
+		return true;
+	})()`, name)
+	return clickCalendarJS(ctx, expr)
+}
+
+// waitCalendarViews polls the view probe until pred holds or the deadline
+// passes, returning the last observed state.
+func waitCalendarViews(ctx context.Context, d time.Duration, pred func(calendarViewsState) bool) (calendarViewsState, bool) {
+	deadline := time.Now().Add(d)
+	var last calendarViewsState
+	for {
+		st, err := evalJSON[calendarViewsState](ctx, 5*time.Second, calendarViewsProbeJS)
+		if err == nil {
+			last = st
+			if pred(st) {
+				return st, true
+			}
+		}
+		if time.Now().After(deadline) {
+			return last, false
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 // calendarCRUD creates a uniquely-titled event through the agenda form, then

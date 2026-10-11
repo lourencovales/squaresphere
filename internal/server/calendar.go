@@ -193,11 +193,18 @@ type agendaEvent struct {
 
 // agendaDay is one day's group of occurrences. key is the day's midnight in the
 // location the day was computed in; it is unexported because it is only used to
-// group and sort, never rendered.
+// group and sort, never rendered. The remaining fields are display metadata a
+// grid cell (or a day heading) needs, filled in by decorateDays.
 type agendaDay struct {
 	key    time.Time
 	Label  string
 	Events []agendaEvent
+
+	Date      string // YYYY-MM-DD
+	Number    int    // day of the month
+	Outside   bool   // a leading/trailing day in the month grid
+	Today     bool
+	CreateURL string // opens the create form for this day
 }
 
 // agendaEntry is one occurrence paired with the day it sorts and groups under.
@@ -252,6 +259,20 @@ type agendaPage struct {
 	Days        []agendaDay
 	Calendars   []calendarLegend
 
+	// View is the active view (agenda|day|week|month) and Anchor its date;
+	// Weeks holds the week/month grid rows (empty for agenda and day). The
+	// navigation URLs are htmx hx-get targets that carry view and date.
+	View      string
+	Anchor    string
+	Weeks     [][]agendaDay
+	PrevURL   string
+	TodayURL  string
+	NextURL   string
+	AgendaURL string
+	DayURL    string
+	WeekURL   string
+	MonthURL  string
+
 	// Form holds the event being created or edited; FormOpen shows it.
 	Form     eventForm
 	FormOpen bool
@@ -274,25 +295,47 @@ type agendaPage struct {
 func (p agendaPage) OccurrenceScopeSelected() bool { return p.Form.Scope == scopeOccurrence }
 func (p agendaPage) SeriesScopeSelected() bool     { return p.Form.Scope != scopeOccurrence }
 
-// handleCalendar renders the agenda for the default window.
+// AgendaActive and friends mark the current view's selector link. They are
+// template helpers so the view select needs no quoted template action inline
+// in the tag.
+func (p agendaPage) AgendaActive() bool { return p.View == string(viewAgenda) }
+func (p agendaPage) DayActive() bool    { return p.View == string(viewDay) }
+func (p agendaPage) WeekActive() bool   { return p.View == string(viewWeek) }
+func (p agendaPage) MonthActive() bool  { return p.View == string(viewMonth) }
+
+// handleCalendar renders the calendar for the requested view and anchor date.
 func (s *Server) handleCalendar(w http.ResponseWriter, r *http.Request) {
 	user, ok := UserFromContext(r.Context())
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	page := s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, false)
+	viewer := viewerLocation(user)
+	view := parseCalendarView(r.URL.Query().Get("view"))
+	anchor, _ := parseAnchorDate(r.URL.Query().Get("date"), viewer)
+	page := s.calendarPage(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, false, view, anchor)
 	s.renderCalendar(w, r, page)
 }
 
-// handleCalendarNew renders the agenda with an empty event form.
+// handleCalendarNew renders the calendar with an empty event form. A date
+// query parameter prefills the form for that day and keeps the current view.
 func (s *Server) handleCalendarNew(w http.ResponseWriter, r *http.Request) {
 	user, ok := UserFromContext(r.Context())
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	page := s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, true)
+	viewer := viewerLocation(user)
+	view := parseCalendarView(r.URL.Query().Get("view"))
+	anchor, dated := parseAnchorDate(r.URL.Query().Get("date"), viewer)
+	form := eventForm{Timezone: defaultTimezone(user)}
+	if dated {
+		// Prefill a one-hour slot on the clicked day so the new-event form has a
+		// sensible starting point.
+		form.From = anchor.Format(anchorLayout) + "T09:00"
+		form.To = anchor.Format(anchorLayout) + "T10:00"
+	}
+	page := s.calendarPage(r.Context(), user, form, true, view, anchor)
 	s.renderCalendar(w, r, page)
 }
 
@@ -525,17 +568,45 @@ func (s *Server) handleCalendarVisibility(w http.ResponseWriter, r *http.Request
 	s.renderCalendar(w, r, s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, false))
 }
 
-// calendarView builds the agenda: it loads the calendars, the user's
-// preferences, and every visible calendar's events over the window, expands
-// recurrences, and groups the occurrences by day.
-func (s *Server) calendarView(ctx context.Context, user *AuthUser, form eventForm, formOpen bool) agendaPage {
-	viewer := user.Location
-	if viewer == nil {
-		viewer = time.UTC
+// viewerLocation is the location the calendar computes days and windows in,
+// falling back to UTC when the user has none.
+func viewerLocation(user *AuthUser) *time.Location {
+	if user.Location == nil {
+		return time.UTC
 	}
+	return user.Location
+}
+
+// calendarView builds the agenda page for the default window. It is the
+// view=agenda case of calendarPage.
+func (s *Server) calendarView(ctx context.Context, user *AuthUser, form eventForm, formOpen bool) agendaPage {
+	return s.calendarPage(ctx, user, form, formOpen, viewAgenda, time.Time{})
+}
+
+// calendarPage builds the calendar view: it loads the calendars, the user's
+// preferences, and every visible calendar's events over the view's window,
+// expands recurrences, and places the occurrences into the view's days. An
+// anchor of the zero time defaults to today.
+func (s *Server) calendarPage(ctx context.Context, user *AuthUser, form eventForm, formOpen bool, view calendarView, anchor time.Time) agendaPage {
+	viewer := viewerLocation(user)
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, viewer)
+	if anchor.IsZero() {
+		anchor = today
+	}
+	from, to := viewWindow(view, anchor)
 	page := agendaPage{
 		CSRFToken:   user.CSRFToken,
-		WindowLabel: "Next 30 days",
+		View:        string(view),
+		Anchor:      anchor.Format(anchorLayout),
+		WindowLabel: windowLabel(view, anchor, from, to, today),
+		PrevURL:     calendarHref(view, shiftAnchor(view, anchor, -1)),
+		TodayURL:    calendarHref(view, today),
+		NextURL:     calendarHref(view, shiftAnchor(view, anchor, 1)),
+		AgendaURL:   calendarHref(viewAgenda, anchor),
+		DayURL:      calendarHref(viewDay, anchor),
+		WeekURL:     calendarHref(viewWeek, anchor),
+		MonthURL:    calendarHref(viewMonth, anchor),
 		Form:        form,
 		FormOpen:    formOpen,
 		Timezones:   commonTimezones,
@@ -560,10 +631,6 @@ func (s *Server) calendarView(ctx context.Context, user *AuthUser, form eventFor
 	if page.Form.Calendar == "" && len(calendars) > 0 {
 		page.Form.Calendar = calendars[0].Path
 	}
-
-	now := time.Now()
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, viewer)
-	from, to := today, today.AddDate(0, 0, agendaWindowDays)
 
 	var entries []agendaEntry
 	warned := false
@@ -617,7 +684,18 @@ func (s *Server) calendarView(ctx context.Context, user *AuthUser, form eventFor
 			}
 		}
 	}
-	page.Days = groupDays(entries, today)
+	switch view {
+	case viewAgenda:
+		page.Days = groupDays(entries, today)
+	case viewDay:
+		days := materializeDays(entries, from, to)
+		decorateDays(days, view, today, anchor)
+		page.Days = days
+	default: // week, month
+		days := materializeDays(entries, from, to)
+		decorateDays(days, view, today, anchor)
+		page.Weeks = weeksOf(days, 7)
+	}
 	if warned {
 		page.Warning = "Some events could not be read and are hidden."
 	}
@@ -1248,4 +1326,196 @@ func newCalendarUID() string {
 		return fmt.Sprintf("webmail-%d", time.Now().UnixNano())
 	}
 	return hex.EncodeToString(b[:]) + "@webmail"
+}
+
+// calendarView names one of the calendar's window modes. An unknown or empty
+// query value falls back to viewAgenda, so the pre-views behaviour is the
+// default.
+type calendarView string
+
+const (
+	viewAgenda calendarView = "agenda"
+	viewDay    calendarView = "day"
+	viewWeek   calendarView = "week"
+	viewMonth  calendarView = "month"
+)
+
+// anchorLayout is the date format the view's anchor travels in the URL.
+const anchorLayout = "2006-01-02"
+
+// monthGridDays is the fixed length of the month grid: six weeks, so a month
+// always occupies the same number of cells no matter where its first day falls.
+const monthGridDays = 42
+
+// parseCalendarView maps a query value to a known view, defaulting to the
+// agenda for anything else.
+func parseCalendarView(raw string) calendarView {
+	switch calendarView(strings.TrimSpace(raw)) {
+	case viewDay, viewWeek, viewMonth:
+		return calendarView(strings.TrimSpace(raw))
+	default:
+		return viewAgenda
+	}
+}
+
+// parseAnchorDate parses a YYYY-MM-DD anchor in the viewer's location. It
+// reports false for an empty or malformed value so the caller can fall back to
+// today.
+func parseAnchorDate(raw string, viewer *time.Location) (time.Time, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return time.Time{}, false
+	}
+	t, err := time.ParseInLocation(anchorLayout, raw, viewer)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+// weekStart returns the Monday midnight of the week containing t, in t's
+// location. Weeks are Monday-first so a weekend does not straddle two rows.
+func weekStart(t time.Time) time.Time {
+	weekday := int(t.Weekday()) // Sunday = 0
+	if weekday == 0 {
+		weekday = 7
+	}
+	day := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
+	return day.AddDate(0, 0, -(weekday - 1))
+}
+
+// firstOfMonth is the anchor month's first day at midnight in its location.
+func firstOfMonth(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, t.Location())
+}
+
+// viewWindow returns the half-open window [from, to) a view expands and queries
+// over. Boundaries are local midnights, so each grid cell is one local calendar
+// day and a DST transition changes the real duration without shifting the
+// grid. The agenda is the fixed today-plus-30-days window.
+func viewWindow(view calendarView, anchor time.Time) (from, to time.Time) {
+	switch view {
+	case viewDay:
+		return anchor, anchor.AddDate(0, 0, 1)
+	case viewWeek:
+		start := weekStart(anchor)
+		return start, start.AddDate(0, 0, 7)
+	case viewMonth:
+		start := weekStart(firstOfMonth(anchor))
+		return start, start.AddDate(0, 0, monthGridDays)
+	default:
+		return anchor, anchor.AddDate(0, 0, agendaWindowDays)
+	}
+}
+
+// shiftAnchor moves the anchor by one view unit (a day, a week, a month, or the
+// agenda's 30-day window) so Previous/Next navigate period by period.
+func shiftAnchor(view calendarView, anchor time.Time, steps int) time.Time {
+	switch view {
+	case viewDay:
+		return anchor.AddDate(0, 0, steps)
+	case viewWeek:
+		return anchor.AddDate(0, 0, 7*steps)
+	case viewMonth:
+		return firstOfMonth(anchor).AddDate(0, steps, 0)
+	default:
+		return anchor.AddDate(0, 0, agendaWindowDays*steps)
+	}
+}
+
+// calendarHref builds a bookmarkable link to a view anchored at date.
+func calendarHref(view calendarView, date time.Time) string {
+	return "/calendar?view=" + string(view) + "&date=" + date.Format(anchorLayout)
+}
+
+// newEventHref builds the create-form link a day cell opens, carrying the
+// clicked date and the view to return to.
+func newEventHref(view calendarView, date time.Time) string {
+	return "/calendar/new?date=" + date.Format(anchorLayout) + "&view=" + string(view)
+}
+
+// windowLabel names a view's window for the toolbar and grid caption.
+func windowLabel(view calendarView, anchor, from, to, today time.Time) string {
+	switch view {
+	case viewDay:
+		return anchor.Format("2 January 2006")
+	case viewWeek:
+		return weekRangeLabel(from, to.AddDate(0, 0, -1))
+	case viewMonth:
+		return anchor.Format("January 2006")
+	default:
+		if sameDate(anchor, today) {
+			return "Next 30 days"
+		}
+		return "30 days from " + anchor.Format("2 January 2006")
+	}
+}
+
+// weekRangeLabel names a Monday-to-Sunday week, collapsing the repeated month
+// or year when the week does not cross a boundary.
+func weekRangeLabel(first, last time.Time) string {
+	switch {
+	case first.Year() != last.Year():
+		return first.Format("2 January 2006") + " – " + last.Format("2 January 2006")
+	case first.Month() != last.Month():
+		return first.Format("2 January") + " – " + last.Format("2 January 2006")
+	default:
+		return first.Format("2") + "–" + last.Format("2 January 2006")
+	}
+}
+
+// dateKey is a comparable (year, month, day) triple used to place an occurrence
+// into a materialised day regardless of the location the two were computed in.
+type dateKey [3]int
+
+// calendarDateKey is the dateKey of a time's calendar date.
+func calendarDateKey(t time.Time) dateKey {
+	y, m, d := t.Date()
+	return dateKey{y, int(m), d}
+}
+
+// materializeDays returns every local day in [from, to) as an agendaDay, whether
+// or not it holds events, so a grid has a cell for every day. Occurrences are
+// placed by calendar date, which keeps an all-day event (authored in UTC) in
+// its cell when the viewer is elsewhere.
+func materializeDays(entries []agendaEntry, from, to time.Time) []agendaDay {
+	var days []agendaDay
+	index := make(map[dateKey]int)
+	for d := from; d.Before(to); d = d.AddDate(0, 0, 1) {
+		index[calendarDateKey(d)] = len(days)
+		days = append(days, agendaDay{key: d})
+	}
+	for _, entry := range entries {
+		if i, ok := index[calendarDateKey(entry.day)]; ok {
+			days[i].Events = append(days[i].Events, entry.view)
+		}
+	}
+	return days
+}
+
+// decorateDays fills the display fields of materialised days: their date and
+// day number, "Today" labelling, create link, and (for the month grid) whether
+// they fall outside the anchor month.
+func decorateDays(days []agendaDay, view calendarView, today, monthAnchor time.Time) {
+	for i := range days {
+		day := &days[i]
+		day.Date = day.key.Format(anchorLayout)
+		day.Number = day.key.Day()
+		day.Label = dayLabel(day.key, today)
+		day.Today = sameDate(day.key, today)
+		day.CreateURL = newEventHref(view, day.key)
+		if view == viewMonth && (day.key.Month() != monthAnchor.Month() || day.key.Year() != monthAnchor.Year()) {
+			day.Outside = true
+		}
+	}
+}
+
+// weeksOf chunks a flat day list into rows of the given width, dropping no
+// days; a partial final row is kept as-is.
+func weeksOf(days []agendaDay, columns int) [][]agendaDay {
+	weeks := make([][]agendaDay, 0, (len(days)+columns-1)/columns)
+	for i := 0; i < len(days); i += columns {
+		weeks = append(weeks, days[i:min(i+columns, len(days))])
+	}
+	return weeks
 }
