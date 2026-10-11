@@ -32,7 +32,8 @@ waits for an event:
 
 - `MessageStore.SyncFolder` returns `(changed bool, err error)`. The warm
   incremental path reports `res.Branch != imap.BranchValid`; the cold path
-  reports `true` once page 1 is written.
+  reports `false`, so a still-filling folder never makes the poll re-arm
+  immediately and hot-loop.
 - `(*Server).handleMailUpdates` calls a new `(*Server).reconcile` on arm. If the
   sync changed the cache it answers immediately with OOB swaps instead of
   waiting for the next IDLE event.
@@ -50,6 +51,8 @@ IDLE watcher misses a change, closed by the arm-time check.
   with OOB swaps and no event.
 - `TestCachedMessageStoreIncrementalSyncReportsChange` — the boolean tracks the
   validation ladder (`valid` false, `patch`/`rebuild` true).
+- `TestCachedMessageStoreColdSyncReportsNoChange` — a cold/syncing folder reports
+  `false`, so the poll cannot hot-loop on cold-sync progress (review P1).
 - Existing realtime tests updated for the extra arm-time sync; the compose test
   still sees zero syncs.
 

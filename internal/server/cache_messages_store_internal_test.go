@@ -232,3 +232,23 @@ func TestCachedMessageStoreIncrementalSyncReportsChange(t *testing.T) {
 		})
 	}
 }
+
+// TestCachedMessageStoreColdSyncReportsNoChange proves a cold or still-filling
+// folder reports changed=false. The poll re-arms on load, so an arm that
+// reported a change for cold-sync progress would answer with a swap, re-arm
+// immediately, and hot-loop until the background fill finished.
+func TestCachedMessageStoreColdSyncReportsNoChange(t *testing.T) {
+	syncer := &fakeFolderSyncer{
+		startColdSync: func(context.Context) (*imap.ColdSync, error) { return &imap.ColdSync{}, nil },
+		fillColdSync:  func(context.Context) (int, bool, error) { return 0, true, nil },
+	}
+	store := coldStore(syncer)
+
+	changed, err := store.SyncFolder(t.Context(), coldQuery())
+	if err != nil {
+		t.Fatalf("SyncFolder: %v", err)
+	}
+	if changed {
+		t.Error("cold sync reported changed=true; a still-filling folder would hot-loop the poll")
+	}
+}

@@ -155,8 +155,11 @@ func (s *CachedMessageStore) SyncFolder(ctx context.Context, q MessageQuery) (bo
 		},
 		func() { s.fillColdSync(ctx, q, cs) },
 	)
-	// A cold sync (re)wrote page 1, so the caller's cached view is stale.
-	return err == nil, err
+	// A cold sync reports no change: the list render path already cold-syncs and
+	// re-renders a folder that needs it, so an arm-time swap is unnecessary. It
+	// must not report one either: a still-filling folder would re-arm the poll
+	// immediately and hot-loop until the background fill finished.
+	return false, err
 }
 
 // incrementalSync runs the validation ladder on a complete folder on the

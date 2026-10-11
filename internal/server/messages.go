@@ -144,8 +144,9 @@ type MessageStore interface {
 	ListMessages(ctx context.Context, q MessageQuery, limit, offset int) (CachedPage, error)
 	// SyncFolder brings q's folder up to date: the incremental ladder on a
 	// complete folder, or a progressive cold sync on an unsynced or still-
-	// syncing one. The boolean reports whether the cache changed, so a realtime
-	// poll arming can push an immediate swap instead of waiting for an event.
+	// syncing one. changed reports whether a complete folder's cache moved, so a
+	// realtime poll arming can push an immediate swap; a cold or still-filling
+	// folder always reports false so the poll cannot hot-loop on its progress.
 	SyncFolder(ctx context.Context, q MessageQuery) (changed bool, err error)
 }
 
