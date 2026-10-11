@@ -34,6 +34,13 @@ func TestBaseDoesNotPinNoSwap(t *testing.T) {
 	errorTestServer(t).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/login", nil))
 
 	body := rec.Body.String()
+	// Positive check first: an error page would also lack htmx-config, so
+	// assert the real login page rendered before testing the absence.
+	for _, want := range []string{"<!doctype html>", `id="login"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/login did not render the login page, missing %q:\n%s", want, body)
+		}
+	}
 	if strings.Contains(body, "htmx-config") || strings.Contains(body, "noSwap") {
 		t.Errorf("base layout still pins an htmx noSwap config:\n%s", body)
 	}
