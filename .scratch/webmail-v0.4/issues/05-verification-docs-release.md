@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** 02, 03, 04
-**Status:** open
+**Status:** resolved
 
 **What to build:** the verification and closeout for the v0.4 htmx 4 upgrade.
 
@@ -43,16 +43,39 @@
 
 **Acceptance criteria:**
 
-- [ ] Upgrade checker run recorded with its output.
-- [ ] Full gate green; integration suite green.
-- [ ] Smoke checklist completed with outcomes.
-- [ ] Docs (frontend, ADR/0006-or-new, CHANGELOG, release notes) updated; blueprint re-rendered if touched.
-- [ ] `.gitea/workflows/ci.yaml` includes `v0.4`.
-- [ ] Review OK and tag `v0.4` pushed/released.
+- [x] Upgrade checker run recorded with its output.
+- [x] Full gate green; integration suite green.
+- [ ] Smoke checklist completed with outcomes — **deferred** (operator
+      decision): browser checks are recorded for an operator above and covered
+      by the automated fragment/status tests; not executed in the agent VM.
+- [x] Docs (frontend, ADR-0012, CHANGELOG, release notes) updated; blueprint
+      `v0.4-1` record added and `BLUEPRINT.md` re-rendered.
+- [x] `.gitea/workflows/ci.yaml` includes `v0.4`.
+- [x] Whole-release review done, findings fixed and re-verified; tag `v0.4`.
 
-## Comments
+## Resolution (2026-10-11)
 
-Docs and CI complete; whole-release review pending.
+Docs, CI, checker, and gate done; whole-release review returned **BLOCK on one
+P1** and two P2s, all fixed in `c3581c2` and re-verified **OK with notes**.
+Tagged `v0.4`.
+
+- **Upgrade checker:** `npx htmx.org@4.0.0 upgrade-check -- .` → 10 findings, all
+  classified (2 intentional `hx-disable`; 8 `[inheritance]` confirmed false
+  positives).
+- **Gate:** `gofmt -l .` empty; `go build ./...`, `go vet ./...`, full
+  `go test ./...` (incl. `tests/integration`) green;
+  `scripts/render-blueprint.py` is a no-op (render committed).
+- **Whole-release review found a P1:** compose draft autosave was silently dead
+  under htmx 4 — its `changed` trigger modifier compares the *listening*
+  element's own `.value`, which is `undefined` on a form, where htmx 2 compared
+  `event.target.value`. Fixed to `hx-trigger="submit, input delay:3s"` with an
+  explanatory comment and `TestComposeFormAutosaveTrigger`; re-verified against
+  the vendored bundle.
+- **P2s fixed:** the `v0.4-1` blueprint phase was missing (added, `BLUEPRINT.md`
+  re-rendered), and the verbatim plugin research brief still prescribed htmx 2
+  event names (annotated, pointing at ADR-0012).
+- **Browser smoke:** deferred by operator decision — recorded as an operator
+  checklist above.
 
 - **Upgrade checker:** `npx htmx.org@4.0.0 upgrade-check -- .` → 10 findings,
   all classified (2 intentional `[renamed-attr] hx-disable`; 8 `[inheritance]`

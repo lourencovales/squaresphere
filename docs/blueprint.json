@@ -1444,7 +1444,7 @@
           "id": "v0.4-1.3",
           "title": "v0.4 htmx 4 verification and release closeout",
           "status": "shipped",
-          "description": "Run npx htmx.org@4.0.0 upgrade-check -- . against the repo and classify every finding (only the intentional hx-disable rename and confirmed false positives remain), take the full local gate green including the real-stack integration suite, update docs/frontend.md and add docs/adr/0012-htmx-4-runtime.md, record the CHANGELOG v0.4 section and release-notes-v0.4.md, add v0.4 to the CI branch filters, and take a whole-release independent reviewer pass.",
+          "description": "Run npx htmx.org@4.0.0 upgrade-check -- . against the repo and classify every finding (only the intentional hx-disable rename and confirmed false positives remain), take the full local gate green including the real-stack integration suite, update docs/frontend.md and add docs/adr/0012-htmx-4-runtime.md, record the CHANGELOG v0.4 section and release-notes-v0.4.md, add the v0.4 blueprint phase and re-render docs/BLUEPRINT.md, add v0.4 to the CI branch filters, and take a whole-release independent reviewer pass.",
           "acceptance_criteria": [
             "upgrade checker run recorded with no unclassified finding",
             "full gate green (gofmt, build, vet, tests including integration)",
@@ -1456,6 +1456,8 @@
             "docs/adr/0012-htmx-4-runtime.md",
             "CHANGELOG.md",
             "docs/release-notes-v0.4.md",
+            "docs/blueprint.json",
+            "docs/BLUEPRINT.md",
             ".gitea/workflows/ci.yaml"
           ],
           "dependencies": [

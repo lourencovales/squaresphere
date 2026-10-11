@@ -65,9 +65,11 @@ whole of v0.4 unless more is added.
   verified the login-error path; `e54c757` + `6fd5d93`, merged `54de8ed`;
   reviewed **OK with notes**, P2s fixed and re-verified OK.
 - [Verification/docs/release](issues/05-verification-docs-release.md): upgrade
-  checker run and classified; gate green; docs (`frontend.md` rationale,
-  ADR-0012, CHANGELOG, release notes) and the `v0.4` CI filter done; browser
-  smoke deferred by operator decision; whole-release review + tag pending.
+  checker classified; gate green; docs (`frontend.md` rationale, ADR-0012,
+  CHANGELOG, release notes, `v0.4-1` blueprint phase) and the `v0.4` CI filter
+  done. The whole-release review found a **P1** (compose autosave dead under
+  htmx 4's `changed` on a form) plus two P2s, all fixed in `c3581c2` and
+  re-verified OK; browser smoke deferred by operator decision; tagged `v0.4`.
 
 ## Not yet specified
 

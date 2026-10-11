@@ -1156,7 +1156,7 @@ Drop the transitional noSwap override: htmx 4 swaps every response except 204/30
 
 **Depends on:** v0.4-1.1, v0.4-1.2
 
-Run npx htmx.org@4.0.0 upgrade-check -- . against the repo and classify every finding (only the intentional hx-disable rename and confirmed false positives remain), take the full local gate green including the real-stack integration suite, update docs/frontend.md and add docs/adr/0012-htmx-4-runtime.md, record the CHANGELOG v0.4 section and release-notes-v0.4.md, add v0.4 to the CI branch filters, and take a whole-release independent reviewer pass.
+Run npx htmx.org@4.0.0 upgrade-check -- . against the repo and classify every finding (only the intentional hx-disable rename and confirmed false positives remain), take the full local gate green including the real-stack integration suite, update docs/frontend.md and add docs/adr/0012-htmx-4-runtime.md, record the CHANGELOG v0.4 section and release-notes-v0.4.md, add the v0.4 blueprint phase and re-render docs/BLUEPRINT.md, add v0.4 to the CI branch filters, and take a whole-release independent reviewer pass.
 
 **Acceptance criteria:**
 
@@ -1165,7 +1165,7 @@ Run npx htmx.org@4.0.0 upgrade-check -- . against the repo and classify every fi
 - frontend/ADR/CHANGELOG/release notes and the CI filter updated
 - whole-release reviewer pass done
 
-**File targets:** `docs/frontend.md`, `docs/adr/0012-htmx-4-runtime.md`, `CHANGELOG.md`, `docs/release-notes-v0.4.md`, `.gitea/workflows/ci.yaml`
+**File targets:** `docs/frontend.md`, `docs/adr/0012-htmx-4-runtime.md`, `CHANGELOG.md`, `docs/release-notes-v0.4.md`, `docs/blueprint.json`, `docs/BLUEPRINT.md`, `.gitea/workflows/ci.yaml`
 
 ### Verification Gates
 
