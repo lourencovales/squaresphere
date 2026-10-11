@@ -53,3 +53,23 @@ CalDAV scheduling), and **alarms/offline are client-side** (offline can use
 - Keep `go 1.27` and the repo's modern-Go rules for all new Go.
 - Land the series-merge fix independently of the calendar views so it can be
   released without waiting for the larger UI work.
+
+## Invitations (iMIP) — added after the Radicale capability check
+
+The CalDAV server has no schedule-outbox, so invitations are email-based
+([`docs/research/v0.5/radicale-calendar-capabilities.md`](../../docs/research/v0.5/radicale-calendar-capabilities.md)).
+The full feature is three slices:
+
+1. **Model** — parse/encode `ORGANIZER`, `ATTENDEE` (with `PARTSTAT`, `CN`,
+   `ROLE`, `RSVP`), and `SEQUENCE`, which the event model currently leaves on
+   the retained raw component only.
+2. **Send** — when an event with attendees is saved or updated, send a
+   `text/calendar; method=REQUEST` email (RFC 6047) through the existing SMTP
+   path, with the organizer set from the user's send-as identity.
+3. **Receive/RSVP** — detect `text/calendar` parts in incoming mail; an attendee
+   can RSVP (send `method=REPLY`, update their own copy), and the organizer's
+   stored event updates an attendee's `PARTSTAT` from a `REPLY`.
+
+Tickets `05` (design), `06` (model), `07` (send), `08` (receive/RSVP).
+`SEQUENCE`/`DTSTAMP` update rules and the exact MIME structure are pinned by
+`05` before the implementation tickets are claimed.
