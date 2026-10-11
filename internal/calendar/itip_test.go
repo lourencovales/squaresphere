@@ -1,0 +1,157 @@
+package calendar
+
+import (
+	"bytes"
+	"testing"
+	"time"
+
+	ical "github.com/emersion/go-ical"
+)
+
+// itipEvent is a minimal group-scheduled event for the iTIP encode tests.
+func itipEvent() Event {
+	start := time.Date(2026, time.June, 1, 15, 0, 0, 0, time.UTC)
+	return Event{
+		UID:      "itip-encode@example.com",
+		Summary:  "Project sync",
+		Start:    start,
+		End:      start.Add(30 * time.Minute),
+		Sequence: 2,
+		Organizer: &Organizer{
+			Address: "alice@example.com",
+			CN:      "Alice",
+		},
+		Attendees: []Attendee{{
+			Address:  "bob@example.net",
+			CN:       "Bob",
+			RSVP:     true,
+			PartStat: "NEEDS-ACTION",
+		}},
+	}
+}
+
+func decodeCalendar(t *testing.T, data []byte) *ical.Calendar {
+	t.Helper()
+	cal, err := ical.NewDecoder(bytes.NewReader(data)).Decode()
+	if err != nil {
+		t.Fatalf("decode: %v\n%s", err, data)
+	}
+	return cal
+}
+
+func TestEncodeITIPSetsMethodCalscaleAndFreshDTSTAMP(t *testing.T) {
+	stamp := time.Date(2026, time.May, 20, 12, 0, 0, 0, time.UTC)
+	data, err := EncodeITIP([]Event{itipEvent()}, MethodRequest, stamp)
+	if err != nil {
+		t.Fatalf("EncodeITIP: %v", err)
+	}
+	cal := decodeCalendar(t, data)
+
+	if got, err := cal.Props.Text(ical.PropMethod); err != nil || got != "REQUEST" {
+		t.Errorf("METHOD = %q (err %v), want REQUEST", got, err)
+	}
+	if got, err := cal.Props.Text(ical.PropCalendarScale); err != nil || got != "GREGORIAN" {
+		t.Errorf("CALSCALE = %q (err %v), want GREGORIAN", got, err)
+	}
+
+	vevent := cal.Children[0]
+	dtstamp := vevent.Props.Get(ical.PropDateTimeStamp)
+	if dtstamp == nil {
+		t.Fatal("VEVENT has no DTSTAMP")
+	}
+	got, err := dtstamp.DateTime(time.UTC)
+	if err != nil {
+		t.Fatalf("DTSTAMP: %v", err)
+	}
+	if !got.Equal(stamp) {
+		t.Errorf("DTSTAMP = %s, want the supplied fresh stamp %s", got, stamp)
+	}
+}
+
+// TestEncodeITIPOverridesStoredDTSTAMP proves the outgoing copy gets the fresh
+// stamp even when the event was parsed with its own DTSTAMP (which component()
+// would otherwise preserve).
+func TestEncodeITIPOverridesStoredDTSTAMP(t *testing.T) {
+	events, err := Parse([]byte(lisbonRoundTripICS), "work")
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	stamp := time.Date(2026, time.May, 20, 12, 0, 0, 0, time.UTC)
+	data, err := EncodeITIP(events, MethodRequest, stamp)
+	if err != nil {
+		t.Fatalf("EncodeITIP: %v", err)
+	}
+	vevent := decodeCalendar(t, data).Children[0]
+	dtstamp, err := vevent.Props.Get(ical.PropDateTimeStamp).DateTime(time.UTC)
+	if err != nil {
+		t.Fatalf("DTSTAMP: %v", err)
+	}
+	if !dtstamp.Equal(stamp) {
+		t.Errorf("DTSTAMP = %s, want the fresh stamp %s", dtstamp, stamp)
+	}
+}
+
+// TestEncodeDropsMethod proves stored calendar data does not become an iTIP
+// message: calendar.Encode must not emit a METHOD.
+func TestEncodeDropsMethod(t *testing.T) {
+	data, err := Encode([]Event{itipEvent()})
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	if cal := decodeCalendar(t, data); cal.Props.Get(ical.PropMethod) != nil {
+		t.Errorf("Encode emitted a METHOD: %s", data)
+	}
+}
+
+func TestEncodeITIPRejectsEmptyMethod(t *testing.T) {
+	if _, err := EncodeITIP([]Event{itipEvent()}, "", time.Now()); err == nil {
+		t.Fatal("EncodeITIP with an empty method should fail")
+	}
+}
+
+func TestRevisedSequence(t *testing.T) {
+	start := time.Date(2026, time.June, 1, 15, 0, 0, 0, time.UTC)
+	stored := Event{
+		UID:       "seq@example.com",
+		Summary:   "Project sync",
+		Location:  "Room 1",
+		Start:     start,
+		End:       start.Add(30 * time.Minute),
+		Sequence:  1,
+		Organizer: &Organizer{Address: "alice@example.com", CN: "Alice"},
+		Attendees: []Attendee{{Address: "bob@example.net", PartStat: "NEEDS-ACTION", RSVP: true}},
+	}
+
+	cases := []struct {
+		name string
+		next func(Event) Event
+		want int
+	}{
+		{"identical save keeps the sequence", func(e Event) Event { return e }, 1},
+		{"summary-only change is cosmetic", func(e Event) Event { e.Summary = "Renamed"; return e }, 1},
+		{"DTSTART change bumps", func(e Event) Event { e.Start = e.Start.Add(time.Hour); return e }, 2},
+		{"DTEND change bumps", func(e Event) Event { e.End = e.End.Add(time.Hour); return e }, 2},
+		{"RRULE change bumps", func(e Event) Event { e.RRule = "FREQ=WEEKLY"; return e }, 2},
+		{"RDATE change bumps", func(e Event) Event { e.RDates = []time.Time{start.AddDate(0, 0, 1)}; return e }, 2},
+		{"EXDATE change bumps", func(e Event) Event { e.ExDates = []time.Time{start.AddDate(0, 0, 2)}; return e }, 2},
+		{"STATUS change bumps", func(e Event) Event { e.Status = ical.EventCancelled; return e }, 2},
+		{"LOCATION change bumps", func(e Event) Event { e.Location = "Room 2"; return e }, 2},
+		{"attendee added bumps", func(e Event) Event {
+			e.Attendees = append(e.Attendees, Attendee{Address: "carol@example.net"})
+			return e
+		}, 2},
+		{"attendee removed bumps", func(e Event) Event { e.Attendees = nil; return e }, 2},
+		{"organizer change bumps", func(e Event) Event {
+			e.Organizer = &Organizer{Address: "dave@example.com", CN: "Dave"}
+			return e
+		}, 2},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := RevisedSequence(stored, tc.next(stored)); got != tc.want {
+				t.Errorf("RevisedSequence = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}

@@ -1147,14 +1147,16 @@ func checkCalendar(ctx context.Context, base string) {
 
 // calendarViewsState is the DOM snapshot the view checks assert against.
 type calendarViewsState struct {
-	Grid     bool   `json:"grid"`
-	Cells    int    `json:"cells"`
-	Caption  string `json:"caption"`
-	Window   string `json:"window"`
-	Form     bool   `json:"form"`
-	From     string `json:"from"`
-	Selected string `json:"selected"`
-	Day      bool   `json:"day"`
+	Grid      bool   `json:"grid"`
+	Cells     int    `json:"cells"`
+	Caption   string `json:"caption"`
+	Window    string `json:"window"`
+	Form      bool   `json:"form"`
+	From      string `json:"from"`
+	Selected  string `json:"selected"`
+	Day       bool   `json:"day"`
+	Attendees bool   `json:"attendees"`
+	Organizer bool   `json:"organizer"`
 }
 
 const calendarViewsProbeJS = `(() => {
@@ -1168,7 +1170,9 @@ const calendarViewsProbeJS = `(() => {
 		form: !!document.querySelector('#calendar .calendar-form'),
 		from: from ? from.value : '',
 		selected: sel ? sel.textContent.trim() : '',
-		day: !!document.querySelector('#calendar .calendar-day')
+		day: !!document.querySelector('#calendar .calendar-day'),
+		attendees: !!document.querySelector('#calendar .calendar-form input[name=attendees]'),
+		organizer: !!document.querySelector('#calendar .calendar-form select[name=organizer]')
 	};
 })()`
 
@@ -1266,6 +1270,13 @@ func checkCalendarViews(ctx context.Context, base string) {
 			"create form for %s prefilled from=%q", clickedDate, form.From))
 		return
 	}
+	// Ticket 07: the event form exposes the organizer select and the attendees
+	// input, so an event can be scheduled with invitees.
+	if !form.Organizer || !form.Attendees {
+		addResult("CALENDAR-VIEWS", "FAIL", fmt.Sprintf(
+			"create form missing the invite fields (organizer=%v attendees=%v)", form.Organizer, form.Attendees))
+		return
+	}
 
 	// Day: a single-day list, no grid.
 	if !clickCalendarView(ctx, "Day") {
@@ -1280,7 +1291,7 @@ func checkCalendarViews(ctx context.Context, base string) {
 	}
 
 	addResult("CALENDAR-VIEWS", "PASS", fmt.Sprintf(
-		"month grid 42 cells (%q), Next/Prev moved the window, week grid 7 cells, day view rendered; clicking %s opened the create form prefilled with that date",
+		"month grid 42 cells (%q), Next/Prev moved the window, week grid 7 cells, day view rendered; clicking %s opened the create form prefilled with that date and exposing the organizer/attendees invite fields",
 		monthWindow, clickedDate))
 }
 

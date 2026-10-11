@@ -28,10 +28,10 @@
 <a class="next" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#calendar" hx-swap="outerHTML" aria-label="Next period">Next &#8250;</a>
 </nav>
 <nav class="calendar-views" aria-label="Calendar view">
-<a href="{{.AgendaURL}}" hx-get="{{.AgendaURL}}" hx-target="#calendar" hx-swap="outerHTML"{{.AgendaCurrentAttr}}>Agenda</a>
-<a href="{{.DayURL}}" hx-get="{{.DayURL}}" hx-target="#calendar" hx-swap="outerHTML"{{.DayCurrentAttr}}>Day</a>
-<a href="{{.WeekURL}}" hx-get="{{.WeekURL}}" hx-target="#calendar" hx-swap="outerHTML"{{.WeekCurrentAttr}}>Week</a>
-<a href="{{.MonthURL}}" hx-get="{{.MonthURL}}" hx-target="#calendar" hx-swap="outerHTML"{{.MonthCurrentAttr}}>Month</a>
+<a href="{{.AgendaURL}}" hx-get="{{.AgendaURL}}" hx-target="#calendar" hx-swap="outerHTML"{{if .AgendaCurrent}} aria-current="page"{{end}}>Agenda</a>
+<a href="{{.DayURL}}" hx-get="{{.DayURL}}" hx-target="#calendar" hx-swap="outerHTML"{{if .DayCurrent}} aria-current="page"{{end}}>Day</a>
+<a href="{{.WeekURL}}" hx-get="{{.WeekURL}}" hx-target="#calendar" hx-swap="outerHTML"{{if .WeekCurrent}} aria-current="page"{{end}}>Week</a>
+<a href="{{.MonthURL}}" hx-get="{{.MonthURL}}" hx-target="#calendar" hx-swap="outerHTML"{{if .MonthCurrent}} aria-current="page"{{end}}>Month</a>
 </nav>
 <button type="button" class="new" hx-get="/calendar/new" hx-target="#calendar" hx-swap="outerHTML">+ New event</button>
 </div>
@@ -145,6 +145,16 @@
 </label>
 <label>Timezone <input list="calendar-timezones" name="timezone" value="{{.Form.Timezone}}"></label>
 <datalist id="calendar-timezones">{{range .Timezones}}<option value="{{.}}"></option>{{end}}</datalist>
+</p>
+<p class="calendar-field">
+<label>Organizer
+<select name="organizer">
+{{range .OrganizerOptions}}<option value="{{.Address}}" {{if .Selected}}selected{{end}}>{{.Label}}</option>{{end}}
+</select>
+</label>
+</p>
+<p class="calendar-field">
+<label>Attendees <input type="text" name="attendees" value="{{.Form.Attendees}}" size="40" placeholder="bob@example.com, carol@example.com"></label>
 </p>
 <p class="calendar-field">
 <label>Location <input type="text" name="location" value="{{.Form.Location}}" size="24"></label>

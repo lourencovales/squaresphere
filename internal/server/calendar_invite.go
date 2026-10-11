@@ -1,0 +1,270 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net/mail"
+	"strings"
+	"time"
+	"unicode"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
+	"git.assilvestrar.club/lourenco/webmail/internal/compose"
+	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
+	"git.assilvestrar.club/lourenco/webmail/internal/store"
+)
+
+// errInvitationSend marks an SMTP failure while delivering an iTIP invitation.
+// The calendar write has already succeeded, so the handler surfaces it as a
+// retryable error without discarding the saved event.
+var errInvitationSend = errors.New("server: calendar invitation could not be sent")
+
+// inviteeInput is an event form's resolved invitees: the organizer send-as
+// identity and the parsed, deduplicated attendee addresses. A zero value means
+// a personal event, which sends no mail.
+type inviteeInput struct {
+	identity  store.Identity
+	addresses []string
+}
+
+// active reports whether the event has at least one invitee.
+func (in inviteeInput) active() bool { return len(in.addresses) > 0 }
+
+// organizerFor is the ORGANIZER for the resolved identity, or nil for a
+// personal event. When stored is a non-nil organizer with the same address, its
+// CN is kept, so a no-op save does not drop the authored display name.
+func (in inviteeInput) organizerFor(stored *calendar.Organizer) *calendar.Organizer {
+	if !in.active() {
+		return nil
+	}
+	organizer := &calendar.Organizer{Address: in.identity.Address, CN: in.identity.DisplayName}
+	if organizer.CN == "" && stored != nil &&
+		strings.EqualFold(strings.TrimSpace(organizer.Address), strings.TrimSpace(stored.Address)) {
+		organizer.CN = stored.CN
+	}
+	return organizer
+}
+
+// attendees merges the form's addresses with the event's stored attendees,
+// preserving each existing attendee's parameters (PARTSTAT and friends) and
+// giving a new attendee the RFC defaults with RSVP=TRUE.
+func (in inviteeInput) attendees(existing []calendar.Attendee) []calendar.Attendee {
+	if !in.active() {
+		return nil
+	}
+	return mergeAttendees(existing, in.addresses)
+}
+
+// resolveInvitees parses the form's attendee addresses and resolves the
+// organizer identity. It returns an inactive input for a personal event, so an
+// event with no attendees needs no identities and sends nothing.
+func (s *Server) resolveInvitees(ctx context.Context, user *AuthUser, form eventForm) (inviteeInput, error) {
+	addresses, err := parseAttendeeAddresses(form.Attendees)
+	if err != nil {
+		return inviteeInput{}, err
+	}
+	if len(addresses) == 0 {
+		return inviteeInput{}, nil
+	}
+	identities, err := s.userIdentities(ctx, user)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "calendar: load identities",
+			"request_id", RequestID(ctx), "user", user.Username, "error", err)
+		return inviteeInput{}, fmt.Errorf("Could not load your sending identities. Please try again.")
+	}
+	return inviteeInput{
+		identity:  selectedIdentity(user.Username, identities, form.Organizer),
+		addresses: addresses,
+	}, nil
+}
+
+// parseAttendeeAddresses splits a comma/space/semicolon separated address list
+// into bare mailboxes, preserving order and dropping case-insensitive
+// duplicates. An address that does not parse is a form error.
+func parseAttendeeAddresses(raw string) ([]string, error) {
+	fields := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ';' || unicode.IsSpace(r)
+	})
+	seen := make(map[string]bool, len(fields))
+	out := make([]string, 0, len(fields))
+	for _, field := range fields {
+		addr, err := mail.ParseAddress(field)
+		if err != nil {
+			return nil, fmt.Errorf("Enter valid attendee email addresses.")
+		}
+		key := strings.ToLower(addr.Address)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, addr.Address)
+	}
+	return out, nil
+}
+
+// mergeAttendees builds the outgoing attendee list from addresses, keeping a
+// stored attendee's parameters when one matches by address and defaulting a new
+// attendee to NEEDS-ACTION with RSVP.
+func mergeAttendees(existing []calendar.Attendee, addresses []string) []calendar.Attendee {
+	byAddress := make(map[string]calendar.Attendee, len(existing))
+	for _, att := range existing {
+		byAddress[strings.ToLower(strings.TrimSpace(att.Address))] = att
+	}
+	out := make([]calendar.Attendee, 0, len(addresses))
+	for _, address := range addresses {
+		if stored, ok := byAddress[strings.ToLower(address)]; ok {
+			stored.Address = address
+			out = append(out, stored)
+			continue
+		}
+		out = append(out, calendar.Attendee{Address: address, RSVP: true})
+	}
+	return out
+}
+
+// formatAttendeeAddresses renders an event's attendees for the form input as a
+// comma-separated address list.
+func formatAttendeeAddresses(attendees []calendar.Attendee) string {
+	addresses := make([]string, 0, len(attendees))
+	for _, att := range attendees {
+		if address := strings.TrimSpace(att.Address); address != "" {
+			addresses = append(addresses, address)
+		}
+	}
+	return strings.Join(addresses, ", ")
+}
+
+// organizerIdentity resolves the send-as identity that matches a stored
+// organizer address, so a CANCEL goes out From the event's organizer. A
+// non-matching address (or an organizer with no stored identity) sends From the
+// organizer address itself, carrying the stored CN.
+func (s *Server) organizerIdentity(ctx context.Context, user *AuthUser, organizer *calendar.Organizer) (store.Identity, error) {
+	if organizer == nil || strings.TrimSpace(organizer.Address) == "" {
+		return accountIdentity(user.Username), nil
+	}
+	identities, err := s.userIdentities(ctx, user)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "calendar: load identities",
+			"request_id", RequestID(ctx), "user", user.Username, "error", err)
+		return store.Identity{}, fmt.Errorf("Could not load your sending identities. Please try again.")
+	}
+	for _, id := range identities {
+		if strings.EqualFold(strings.TrimSpace(id.Address), strings.TrimSpace(organizer.Address)) {
+			return id, nil
+		}
+	}
+	return store.Identity{Address: organizer.Address, DisplayName: organizer.CN}, nil
+}
+
+// sendInvitations sends one iTIP message per attendee. method is
+// calendar.MethodRequest or calendar.MethodCancel; event carries the outgoing
+// revision (its SEQUENCE and STATUS already set). A personal event sends
+// nothing.
+func (s *Server) sendInvitations(ctx context.Context, user *AuthUser, identity store.Identity, event calendar.Event, method string) error {
+	if len(event.Attendees) == 0 {
+		return nil
+	}
+	if s.sender == nil {
+		return fmt.Errorf("%w: sending is unavailable", errInvitationSend)
+	}
+	replyTo := strings.TrimSpace(identity.ReplyTo)
+	if replyTo == "" {
+		replyTo = identity.Address
+	}
+	for _, attendee := range event.Attendees {
+		out, err := buildInvitation(identity, replyTo, attendee, event, method)
+		if err != nil {
+			s.logger.ErrorContext(ctx, "calendar: build invitation",
+				"request_id", RequestID(ctx), "user", user.Username, "method", method, "error", err)
+			return fmt.Errorf("%w: %v", errInvitationSend, err)
+		}
+		if err := s.sender.Send(ctx, user.Username, user.Password, out); err != nil {
+			s.logger.ErrorContext(ctx, "calendar: send invitation",
+				"request_id", RequestID(ctx), "user", user.Username,
+				"method", method, "recipient", attendee.Address, "error", err)
+			return fmt.Errorf("%w: %v", errInvitationSend, err)
+		}
+	}
+	return nil
+}
+
+// buildInvitation renders one iTIP message: a multipart/alternative body with a
+// plain-text fallback and a disposition-less text/calendar part (design §2),
+// sent to a single attendee.
+func buildInvitation(identity store.Identity, replyTo string, attendee calendar.Attendee, event calendar.Event, method string) (*smtp.Message, error) {
+	data, err := calendar.EncodeITIP([]calendar.Event{event}, method, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	msg := &compose.Message{
+		From:     []*mail.Address{identityAddress(identity)},
+		To:       []*mail.Address{{Name: attendee.CN, Address: attendee.Address}},
+		ReplyTo:  []*mail.Address{{Address: replyTo}},
+		Subject:  invitationSubject(method, event.Summary),
+		Text:     invitationText(method, event),
+		Calendar: &compose.CalendarPart{Method: method, Component: "vevent", Data: data},
+		Headers: []compose.HeaderField{
+			{Key: "Content-Class", Value: "urn:content-classes:calendarmessage"},
+		},
+	}
+	var buf bytes.Buffer
+	if err := compose.Write(&buf, msg); err != nil {
+		return nil, err
+	}
+	return &smtp.Message{
+		From:       identity.Address,
+		Recipients: []string{attendee.Address},
+		Data:       buf.Bytes(),
+	}, nil
+}
+
+// invitationSubject names the message for the mail client's list view.
+func invitationSubject(method, summary string) string {
+	if strings.TrimSpace(summary) == "" {
+		summary = "(no title)"
+	}
+	if method == calendar.MethodCancel {
+		return "Cancelled: " + summary
+	}
+	return "Invitation: " + summary
+}
+
+// invitationText renders the human-readable fallback (RFC 6047 §4.2), so a
+// client that ignores the calendar part still shows the details.
+func invitationText(method string, event calendar.Event) string {
+	verb := "Invitation"
+	if method == calendar.MethodCancel {
+		verb = "Cancelled"
+	}
+	title := strings.TrimSpace(event.Summary)
+	if title == "" {
+		title = "(no title)"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s: %s\n", verb, title)
+	fmt.Fprintf(&b, "When: %s\n", invitationWindow(event))
+	if event.Location != "" {
+		fmt.Fprintf(&b, "Where: %s\n", event.Location)
+	}
+	if event.Organizer != nil {
+		if event.Organizer.CN != "" {
+			fmt.Fprintf(&b, "Organizer: %s <%s>\n", event.Organizer.CN, event.Organizer.Address)
+		} else {
+			fmt.Fprintf(&b, "Organizer: %s\n", event.Organizer.Address)
+		}
+	}
+	return b.String()
+}
+
+// invitationWindow formats an event's time for the plain-text fallback.
+func invitationWindow(event calendar.Event) string {
+	if event.AllDay {
+		if event.End.After(event.Start) && !sameDate(event.Start, event.End.AddDate(0, 0, -1)) {
+			return event.Start.Format("2006-01-02") + " – " + event.End.AddDate(0, 0, -1).Format("2006-01-02")
+		}
+		return event.Start.Format("2006-01-02")
+	}
+	return event.Start.Format("2006-01-02 15:04") + "–" + event.End.Format("15:04 MST")
+}

@@ -425,12 +425,35 @@ func parseDateList(props ical.Props, name string, defaultLoc *time.Location) ([]
 // edit), METHOD (this is stored calendar data, not an iTIP message), and
 // non-VEVENT children such as VTODO, VJOURNAL and VFREEBUSY.
 func Encode(events []Event) ([]byte, error) {
+	return encodeEvents(events, "", time.Time{})
+}
+
+// EncodeITIP serialises events as an iTIP message: a fresh VCALENDAR that also
+// carries CALSCALE and METHOD at the calendar level, and each VEVENT with a
+// fresh DTSTAMP set to stamp (design §2.4, §4.2). METHOD must match the
+// outgoing part's Content-Type method parameter (RFC 6047 §2.4). Referenced
+// VTIMEZONEs are kept, as Encode keeps them.
+func EncodeITIP(events []Event, method string, stamp time.Time) ([]byte, error) {
+	if strings.TrimSpace(method) == "" {
+		return nil, errors.New("calendar: iTIP encode requires a METHOD")
+	}
+	return encodeEvents(events, method, stamp)
+}
+
+// encodeEvents builds a VCALENDAR for events. A non-empty method sets the
+// VCALENDAR-level METHOD and CALSCALE; a non-zero stamp overrides every
+// VEVENT's DTSTAMP (the iTIP instance-creation time).
+func encodeEvents(events []Event, method string, stamp time.Time) ([]byte, error) {
 	if len(events) == 0 {
 		return nil, errors.New("calendar: no events to encode")
 	}
 	cal := ical.NewCalendar()
 	cal.Props.SetText(ical.PropVersion, "2.0")
 	cal.Props.SetText(ical.PropProductID, productID)
+	if method != "" {
+		cal.Props.SetText(ical.PropCalendarScale, "GREGORIAN")
+		cal.Props.SetText(ical.PropMethod, method)
+	}
 
 	seenTZID := map[string]bool{}
 	for i := range events {
@@ -447,6 +470,9 @@ func Encode(events []Event) ([]byte, error) {
 		comp, err := events[i].component()
 		if err != nil {
 			return nil, err
+		}
+		if !stamp.IsZero() {
+			comp.Props.SetDateTime(ical.PropDateTimeStamp, stamp.UTC())
 		}
 		cal.Children = append(cal.Children, comp)
 	}

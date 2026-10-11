@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/emersion/go-message"
 	gomail "github.com/emersion/go-message/mail"
 )
 
@@ -35,10 +36,23 @@ type Message struct {
 	Text        string
 	HTML        string
 	Attachments []Attachment
+	// Calendar, when set, is an inline text/calendar part (an iMIP message
+	// part) placed last inside the multipart/alternative body.
+	Calendar *CalendarPart
 	// Headers are additional top-level fields written verbatim, e.g. the
 	// marker the draft store searches for. Keys and values are sanitized the
 	// same way as the standard fields.
 	Headers []HeaderField
+}
+
+// CalendarPart is an inline text/calendar body carrying an iCalendar object.
+// Method and Component become the part's Content-Type parameters; Data is the
+// full VCALENDAR. The part is written without a Content-Disposition, which is
+// the form Outlook accepts as an iMIP message rather than a plain attachment.
+type CalendarPart struct {
+	Method    string // REQUEST, CANCEL, REPLY
+	Component string // VEVENT
+	Data      []byte // the full VCALENDAR
 }
 
 // HeaderField is one additional top-level header field, written after the
@@ -64,6 +78,10 @@ type Attachment struct {
 // Text and an HTML body carries a multipart/alternative body; one with
 // attachments wraps the body in multipart/mixed.
 func Write(w io.Writer, msg *Message) error {
+	if msg.Calendar != nil {
+		return writeCalendarMessage(w, msg)
+	}
+
 	h := header(msg)
 
 	if len(msg.Attachments) == 0 {
@@ -124,6 +142,146 @@ func Write(w io.Writer, msg *Message) error {
 	}
 	if err := mw.Close(); err != nil {
 		return fmt.Errorf("close multipart/mixed writer: %w", err)
+	}
+	return nil
+}
+
+// writeCalendarMessage renders a message carrying an inline text/calendar part.
+// The calendar part is the last part of a multipart/alternative body with a
+// text/plain fallback and no Content-Disposition; a message with attachments
+// wraps that alternative in multipart/mixed. It builds the parts on the
+// low-level go-message writer because the mail package's inline writer forces
+// Content-Disposition: inline, which this part must not carry.
+func writeCalendarMessage(w io.Writer, msg *Message) error {
+	if len(msg.Attachments) > 0 {
+		top := header(msg).Header
+		top.SetContentType("multipart/mixed", nil)
+		mw, err := message.CreateWriter(w, top)
+		if err != nil {
+			return fmt.Errorf("create multipart/mixed writer: %w", err)
+		}
+		alt, err := createCalendarAlternative(mw)
+		if err != nil {
+			return err
+		}
+		if err := writeCalendarAlternative(alt, msg); err != nil {
+			return err
+		}
+		if err := alt.Close(); err != nil {
+			return fmt.Errorf("close multipart/alternative writer: %w", err)
+		}
+		for _, att := range msg.Attachments {
+			if err := writeCalendarAttachment(mw, att); err != nil {
+				return err
+			}
+		}
+		if err := mw.Close(); err != nil {
+			return fmt.Errorf("close multipart/mixed writer: %w", err)
+		}
+		return nil
+	}
+
+	top := header(msg).Header
+	top.SetContentType("multipart/alternative", nil)
+	mw, err := message.CreateWriter(w, top)
+	if err != nil {
+		return fmt.Errorf("create multipart/alternative writer: %w", err)
+	}
+	if err := writeCalendarAlternative(mw, msg); err != nil {
+		return err
+	}
+	if err := mw.Close(); err != nil {
+		return fmt.Errorf("close multipart/alternative writer: %w", err)
+	}
+	return nil
+}
+
+// createCalendarAlternative creates a multipart/alternative child part in a
+// multipart writer.
+func createCalendarAlternative(mw *message.Writer) (*message.Writer, error) {
+	h := message.Header{}
+	h.SetContentType("multipart/alternative", nil)
+	alt, err := mw.CreatePart(h)
+	if err != nil {
+		return nil, fmt.Errorf("create multipart/alternative body: %w", err)
+	}
+	return alt, nil
+}
+
+// writeCalendarAlternative writes a message's alternative body: the plain
+// fallback first, then HTML when present, and the calendar part last (the most
+// preferred representation in a multipart/alternative, RFC 2046).
+func writeCalendarAlternative(mw *message.Writer, msg *Message) error {
+	if msg.Text != "" {
+		if err := writeCalendarTextPart(mw, "text/plain", msg.Text); err != nil {
+			return err
+		}
+	}
+	if msg.HTML != "" {
+		if err := writeCalendarTextPart(mw, "text/html", msg.HTML); err != nil {
+			return err
+		}
+	}
+	return writeCalendarPart(mw, msg.Calendar)
+}
+
+// writeCalendarTextPart writes one quoted-printable text part.
+func writeCalendarTextPart(mw *message.Writer, mediaType, body string) error {
+	h := message.Header{}
+	h.SetContentType(mediaType, map[string]string{"charset": "utf-8"})
+	h.Set("Content-Transfer-Encoding", "quoted-printable")
+	pw, err := mw.CreatePart(h)
+	if err != nil {
+		return fmt.Errorf("create %s part: %w", mediaType, err)
+	}
+	if _, err := io.WriteString(pw, body); err != nil {
+		return fmt.Errorf("write %s body: %w", mediaType, err)
+	}
+	if err := pw.Close(); err != nil {
+		return fmt.Errorf("close %s part: %w", mediaType, err)
+	}
+	return nil
+}
+
+// writeCalendarPart writes the inline text/calendar part with the method and
+// component Content-Type parameters and no Content-Disposition.
+func writeCalendarPart(mw *message.Writer, c *CalendarPart) error {
+	h := message.Header{}
+	h.SetContentType("text/calendar", map[string]string{
+		"charset":   "utf-8",
+		"method":    sanitizeHeaderValue(c.Method),
+		"component": sanitizeHeaderValue(c.Component),
+	})
+	pw, err := mw.CreatePart(h)
+	if err != nil {
+		return fmt.Errorf("create text/calendar part: %w", err)
+	}
+	if _, err := pw.Write(c.Data); err != nil {
+		return fmt.Errorf("write text/calendar body: %w", err)
+	}
+	if err := pw.Close(); err != nil {
+		return fmt.Errorf("close text/calendar part: %w", err)
+	}
+	return nil
+}
+
+// writeCalendarAttachment writes one base64 attachment part as a sibling of the
+// alternative body in a multipart/mixed message.
+func writeCalendarAttachment(mw *message.Writer, att Attachment) error {
+	h := attachmentHeader(att).Header
+	if h.Get("Content-Disposition") == "" {
+		h.Set("Content-Disposition", "attachment")
+	}
+	h.Set("Content-Transfer-Encoding", "base64")
+	pw, err := mw.CreatePart(h)
+	if err != nil {
+		return fmt.Errorf("create attachment part %q: %w", att.Filename, err)
+	}
+	if _, err := pw.Write(att.Data); err != nil {
+		return fmt.Errorf("write attachment %q: %w", att.Filename, err)
+	}
+	if err := pw.Close(); err != nil {
+		return fmt.Errorf("close attachment %q: %w", att.Filename, err)
 	}
 	return nil
 }

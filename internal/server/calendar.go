@@ -5,8 +5,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
-	"html/template"
 	"net/http"
 	"net/url"
 	"slices"
@@ -256,6 +256,13 @@ type eventForm struct {
 	Location string
 	Notes    string
 
+	// Attendees is the raw comma/space-separated attendee addresses the form
+	// submitted, and Organizer is the selected send-as identity address. They
+	// apply only when attendeesSet is true, so an edit that omits the attendees
+	// field keeps the event's authored organizer and attendees.
+	Attendees string
+	Organizer string
+
 	// Recurring reports whether the edited event has a series, which is what
 	// opens the scope prompt. RecurrenceID is the original start of the
 	// instance the form was opened on; Scope is which instances an edit or
@@ -268,6 +275,10 @@ type eventForm struct {
 	// at all, so an edit that omits it keeps the authored rule instead of
 	// clearing it.
 	repeatsSet bool
+	// attendeesSet records whether the submitted form carried an attendees
+	// field at all, so an edit that omits it keeps the authored invitees
+	// instead of clearing them.
+	attendeesSet bool
 }
 
 // agendaPage is the calendar view model, shared by the agenda page and the
@@ -302,6 +313,10 @@ type agendaPage struct {
 	Timezones []string
 	Repeats   []repeatOption
 
+	// OrganizerOptions is the event form's Organizer select: the session
+	// account plus each stored send-as identity.
+	OrganizerOptions []identityOption
+
 	// Error is a load or persistence failure; Warning reports events that could
 	// not be parsed and were skipped (ticket 08's Parse contract) without
 	// blanking the view.
@@ -317,31 +332,13 @@ type agendaPage struct {
 func (p agendaPage) OccurrenceScopeSelected() bool { return p.Form.Scope == scopeOccurrence }
 func (p agendaPage) SeriesScopeSelected() bool     { return p.Form.Scope != scopeOccurrence }
 
-// AgendaCurrentAttr and friends render the aria-current marker for the active
-// view's selector link. It returns a whole attribute (empty when inactive) as
-// template.HTMLAttr, so the selector needs no conditional template action
-// inside the tag — which trips HTML linters that do not understand Go
-// templates — while still emitting the attribute unescaped.
-func (p agendaPage) AgendaCurrentAttr() template.HTMLAttr {
-	return currentAttr(p.View == string(viewAgenda))
-}
-func (p agendaPage) DayCurrentAttr() template.HTMLAttr {
-	return currentAttr(p.View == string(viewDay))
-}
-func (p agendaPage) WeekCurrentAttr() template.HTMLAttr {
-	return currentAttr(p.View == string(viewWeek))
-}
-func (p agendaPage) MonthCurrentAttr() template.HTMLAttr {
-	return currentAttr(p.View == string(viewMonth))
-}
-
-// currentAttr is the aria-current attribute for the active view, or empty.
-func currentAttr(active bool) template.HTMLAttr {
-	if active {
-		return ` aria-current="page"`
-	}
-	return ""
-}
+// AgendaCurrent and friends report whether a view's selector link is the active
+// one, so the template renders the aria-current marker with an ordinary
+// conditional action.
+func (p agendaPage) AgendaCurrent() bool { return p.View == string(viewAgenda) }
+func (p agendaPage) DayCurrent() bool    { return p.View == string(viewDay) }
+func (p agendaPage) WeekCurrent() bool   { return p.View == string(viewWeek) }
+func (p agendaPage) MonthCurrent() bool  { return p.View == string(viewMonth) }
 
 // handleCalendar renders the calendar for the requested view and anchor date.
 func (s *Server) handleCalendar(w http.ResponseWriter, r *http.Request) {
@@ -471,7 +468,11 @@ func (s *Server) handleCalendarSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.saveEvent(r.Context(), user, actions, form, page.Calendars); err != nil {
-		page.Error = err.Error()
+		if errors.Is(err, errInvitationSend) {
+			page.Error = "The event was saved, but the invitation email could not be sent. Please try again."
+		} else {
+			page.Error = err.Error()
+		}
 		s.renderCalendar(w, r, page)
 		return
 	}
@@ -554,12 +555,35 @@ func (s *Server) handleCalendarDelete(w http.ResponseWriter, r *http.Request) {
 			s.renderCalendar(w, r, page)
 			return
 		}
-	} else if err := actions.DeleteObject(r.Context(), path); err != nil {
-		s.logger.ErrorContext(r.Context(), "calendar: delete event",
-			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
-		page.Error = "The event could not be deleted. Please try again."
-		s.renderCalendar(w, r, page)
-		return
+	} else {
+		// Whole-series delete. A scheduled event notifies its attendees with
+		// method=CANCEL before the resource is removed, so a send failure leaves
+		// the event in place and the delete can be retried.
+		if len(master.Attendees) > 0 {
+			identity, err := s.organizerIdentity(r.Context(), user, master.Organizer)
+			if err != nil {
+				page.Error = err.Error()
+				s.renderCalendar(w, r, page)
+				return
+			}
+			cancelled := master
+			cancelled.Status = ical.EventCancelled
+			cancelled.Sequence = master.Sequence + 1
+			if err := s.sendInvitations(r.Context(), user, identity, cancelled, calendar.MethodCancel); err != nil {
+				s.logger.ErrorContext(r.Context(), "calendar: send cancellation",
+					"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
+				page.Error = "The event was not deleted because the cancellation email could not be sent. Please try again."
+				s.renderCalendar(w, r, page)
+				return
+			}
+		}
+		if err := actions.DeleteObject(r.Context(), path); err != nil {
+			s.logger.ErrorContext(r.Context(), "calendar: delete event",
+				"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
+			page.Error = "The event could not be deleted. Please try again."
+			s.renderCalendar(w, r, page)
+			return
+		}
 	}
 	// Rebuild the agenda after the write so the deleted event is gone from the
 	// rendered list; the pre-built page above is only the validation/error echo.
@@ -635,6 +659,11 @@ func (s *Server) calendarPage(ctx context.Context, user *AuthUser, form eventFor
 		anchor = today
 	}
 	from, to := viewWindow(view, anchor)
+	identities, err := s.userIdentities(ctx, user)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "calendar: load identities",
+			"request_id", RequestID(ctx), "user", user.Username, "error", err)
+	}
 	page := agendaPage{
 		CSRFToken:   user.CSRFToken,
 		View:        string(view),
@@ -650,6 +679,8 @@ func (s *Server) calendarPage(ctx context.Context, user *AuthUser, form eventFor
 		FormOpen:    formOpen,
 		Timezones:   commonTimezones,
 		Repeats:     repeatChoices(form.Repeats),
+
+		OrganizerOptions: identityOptions(user.Username, identities, form.Organizer),
 	}
 	calStore, ok := s.calendarStore(user)
 	if !ok {
@@ -795,26 +826,42 @@ func (s *Server) saveEvent(ctx context.Context, user *AuthUser, actions Calendar
 	if err != nil {
 		return err
 	}
-	if form.Path == "" {
-		return s.createEvent(ctx, user, actions, form, name, start, end)
+	invite, err := s.resolveInvitees(ctx, user, form)
+	if err != nil {
+		return err
 	}
-	return s.updateEvent(ctx, user, actions, form, name, start, end)
+	if form.Path == "" {
+		return s.createEvent(ctx, user, actions, form, name, start, end, invite)
+	}
+	return s.updateEvent(ctx, user, actions, form, name, start, end, invite)
 }
 
 // createEvent writes a new resource holding a single master VEVENT.
-func (s *Server) createEvent(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, name string, start, end time.Time) error {
+func (s *Server) createEvent(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, name string, start, end time.Time, invite inviteeInput) error {
 	if !repeatAllowed(form.Repeats, "") {
 		return fmt.Errorf("Choose a valid repeat option.")
 	}
 	uid := newCalendarUID()
 	path := strings.TrimSuffix(form.Calendar, "/") + "/" + url.PathEscape(uid) + ".ics"
 	event := eventFromForm(form, name, uid, start, end, form.Repeats)
-	return s.putEvents(ctx, user, actions, path, []calendar.Event{event})
+	if invite.active() {
+		event.Organizer = invite.organizerFor(nil)
+		event.Attendees = invite.attendees(nil)
+	}
+	// Write the DAV resource first, then send, so a send failure never loses
+	// the organizer's event (design §6).
+	if err := s.putEvents(ctx, user, actions, path, []calendar.Event{event}); err != nil {
+		return err
+	}
+	if !invite.active() {
+		return nil
+	}
+	return s.sendInvitations(ctx, user, invite.identity, event, calendar.MethodRequest)
 }
 
 // updateEvent loads the resource's master and applies the edit according to the
 // form's scope.
-func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, name string, start, end time.Time) error {
+func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, name string, start, end time.Time, invite inviteeInput) error {
 	object, err := actions.GetObject(ctx, form.Path)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "calendar: load event for update",
@@ -870,8 +917,38 @@ func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions Calend
 	event.Calendar = name
 	event.TZID = form.Timezone
 	event.RRule = repeat
+
+	// Apply the invitees and compute the outgoing SEQUENCE and whether an
+	// invitation is due (design §4.1): a first invitation sends with the stored
+	// SEQUENCE; a significant revision bumps it and resends; a cosmetic save
+	// sends nothing and keeps the stored value. An edit that omits the attendees
+	// field leaves the authored organizer/attendees untouched.
+	sendInvite := false
+	if form.attendeesSet {
+		event.Organizer = invite.organizerFor(master.Organizer)
+		event.Attendees = invite.attendees(master.Attendees)
+		if invite.active() {
+			switch {
+			case len(master.Attendees) == 0:
+				// First invitation for a previously personal event: no bump.
+				sendInvite = true
+			default:
+				if bumped := calendar.RevisedSequence(master, event); bumped != master.Sequence {
+					event.Sequence = bumped
+					sendInvite = true
+				}
+			}
+		}
+	}
+
 	events := append(replaceMaster(existing, uid), event)
-	return s.putEvents(ctx, user, actions, form.Path, events)
+	if err := s.putEvents(ctx, user, actions, form.Path, events); err != nil {
+		return err
+	}
+	if !sendInvite {
+		return nil
+	}
+	return s.sendInvitations(ctx, user, invite.identity, event, calendar.MethodRequest)
 }
 
 // saveOccurrence writes a RECURRENCE-ID override for the instance the form was
@@ -1179,6 +1256,7 @@ func defaultTimezone(user *AuthUser) string {
 // eventFormFromRequest echoes the submitted event form for re-rendering.
 func eventFormFromRequest(r *http.Request) eventForm {
 	_, repeatsSet := r.Form["repeats"]
+	_, attendeesSet := r.Form["attendees"]
 	return eventForm{
 		Path:         strings.TrimSpace(r.FormValue("path")),
 		UID:          strings.TrimSpace(r.FormValue("uid")),
@@ -1191,10 +1269,13 @@ func eventFormFromRequest(r *http.Request) eventForm {
 		Timezone:     strings.TrimSpace(r.FormValue("timezone")),
 		Location:     strings.TrimSpace(r.FormValue("location")),
 		Notes:        strings.TrimSpace(r.FormValue("notes")),
+		Attendees:    strings.TrimSpace(r.FormValue("attendees")),
+		Organizer:    strings.TrimSpace(r.FormValue("organizer")),
 		Recurring:    r.FormValue("recurring") == "1",
 		RecurrenceID: strings.TrimSpace(r.FormValue("recurrence_id")),
 		Scope:        strings.TrimSpace(r.FormValue("scope")),
 		repeatsSet:   repeatsSet,
+		attendeesSet: attendeesSet,
 	}
 }
 
@@ -1206,6 +1287,10 @@ func eventFormFromEvent(form eventForm, event calendar.Event) eventForm {
 	form.Location = event.Location
 	form.Notes = event.Description
 	form.Repeats = event.RRule
+	form.Attendees = formatAttendeeAddresses(event.Attendees)
+	if event.Organizer != nil {
+		form.Organizer = event.Organizer.Address
+	}
 	if event.TZID != "" {
 		form.Timezone = event.TZID
 	}
