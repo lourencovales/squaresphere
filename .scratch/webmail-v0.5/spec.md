@@ -18,8 +18,9 @@ the repo so they can gate future UI work.
    `EXDATE`/`RDATE`/`STATUS` and `ORGANIZER`. Fix by merging the form's changes
    onto the parsed master. No browser harness needed. (ticket `01`)
 2. **Productize the browser smoke harness** — promote the external
-   `chromedp` probe into the repo behind a build tag so it is runnable and
-   reviewable, without adding a browser dependency to normal `go test`.
+   `chromedp` probe into the repo as a nested Go module (`tools/browser-smoke/`)
+   so it is versioned and reviewable, without adding a browser dependency to the
+   main module or to `go test ./...`. (ticket `02`)
 3. **Month/week/day views** — the grid, timezone/DST placement, day-cell
    interaction, keyboard/focus. Built against the harness.
 4. **Then, separately scoped** after a Radicale capability check: invitations
@@ -39,8 +40,9 @@ the repo so they can gate future UI work.
 
 ## Decisions
 
-- Keep the module free of browser dependencies: the harness is a build-tagged
-  test, off by default, so `go test ./...` stays hermetic.
+- Keep the main module free of browser dependencies: the harness lives in the
+  nested module `tools/browser-smoke/`, which the parent build walk excludes, so
+  `go test ./...` stays hermetic and `chromedp` never enters the root `go.mod`.
 - Keep `go 1.27` and the repo's modern-Go rules for all new Go.
 - Land the series-merge fix independently of the calendar views so it can be
   released without waiting for the larger UI work.

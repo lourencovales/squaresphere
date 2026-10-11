@@ -1272,7 +1272,7 @@ func printSummary() {
 	defer resultsMu.Unlock()
 
 	fmt.Println()
-	fmt.Println("=== browser-spike summary ===")
+	fmt.Println("=== browser-smoke summary ===")
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "CHECK\tRESULT\tEVIDENCE")
 	for _, r := range results {
