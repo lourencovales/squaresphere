@@ -115,3 +115,72 @@ go test ./tests/integration/ -run TestDevEnvironment -v
 Expected output includes `IMAP capabilities (post-login): ...`, the `SMTP EHLO
 features ...` lines, `SMTP authenticated as test1@assilvestrar.club: 235 ...`,
 and `Postgres reachable at 127.0.0.1:55432, database "webmail"`.
+
+## Browser smoke testing (agent toolchain — NOT integrated)
+
+The UI smoke checks run in a real headless browser that is provisioned
+**outside the repo**. This is deliberately **not** wired into `go test` or CI: no
+browser dependency is added to this module. It is an agent-run manual smoke
+tool. (The v0.4 ticket-05 browser-smoke item was executed this way.)
+
+### Toolchain
+
+- **Engine:** Chrome for Testing `chrome-headless-shell` (the real Blink engine
+  without the UI/X11 layer), unpacked at
+  `/home/claude/.cache/chrome-headless-shell/chrome-headless-shell-linux64/chrome-headless-shell`.
+  Provision without npm: read the Chrome for Testing
+  `last-known-good-versions-with-downloads.json`, take the `chrome-headless-shell`
+  `linux64` zip, and unzip it.
+- **Driver:** `chromedp` (Go, MIT) over CDP (`--remote-debugging-pipe`), so there
+  is **no Node dependency**. Set `chromedp.ExecPath` to the binary and use
+  `NoSandbox` + `DisableGPU`; `chromedp.Flag("headless", false)` avoids the
+  shell rejecting the default `--headless`.
+- **System libs (Arch):** `nss nspr at-spi2-core libxcomposite libxdamage`.
+  Confirm with `ldd <binary> | grep 'not found'` (must be empty). A stale
+  no-root workaround lives at `~/.cache/chrome-libs` — redundant once those
+  packages are installed; safe to delete.
+- **Spike:** a throwaway Go module at `/home/claude/browser-spike` (its own
+  `go.mod`; not part of this module).
+
+### Run
+
+```sh
+# 1. Postgres
+pg_ctl -D /home/claude/webmail-pg/data -l /home/claude/webmail-pg/postgres.log -o "-p 55432 -k /tmp" start
+
+# 2. App (config outside the repo; secrets only via env from dev.env)
+cp config.example.toml /tmp/webmail-smoke.toml
+set -a; . /home/claude/webmail-dev/dev.env; set +a
+export WEBMAIL_CONFIG=/tmp/webmail-smoke.toml
+export WEBMAIL_SESSION_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+go run ./cmd/migrate          # apply migrations
+go run ./cmd/webmail          # serves :8080
+
+# 3. Seed a test account
+scripts/seed-mail.sh test1
+
+# 4. Run the smoke probe
+cd /home/claude/browser-spike && go run .
+```
+
+### What it checks
+
+Prints a `PASS`/`FAIL`/`SKIP` table (non-zero exit on `FAIL`): login; CSP
+enforcement (an inline script is blocked); a sandboxed message iframe with an
+opaque origin; the `/mail/updates` long poll held open; **realtime OOB** (it
+appends a real IMAP message mid-poll and waits for the out-of-band swap, then
+expunges it so reruns are idempotent); search; `j`/`k`/`?` keyboard nav; login
+failure (the 4xx fragment swaps); CSRF failure (a rendered error fragment, not
+plain text); filters; calendar (create + delete via CalDAV); contacts; and the
+compose upload indicator.
+
+### Gotchas for the next agent
+
+- **htmx 4 ignores synthetic `input` events** (`dispatchEvent` and
+  `htmx.trigger` are no-ops); raise real input via CDP `SendKeys`.
+- A `sandbox=""` iframe has an **opaque origin**, so `message-frame.js` cannot
+  auto-fit it — `FRAME-REBIND` is expected to `SKIP`, not fail.
+- ManageSieve (4190) is unreachable on the reference server: the filter editor
+  renders, its write path `SKIP`s with the observed reason.
+- Keep the browser tooling **external**: do not add `chromedp` or a browser test
+to this module.
