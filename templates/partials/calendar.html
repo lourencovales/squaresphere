@@ -51,6 +51,7 @@
 <tr>
 {{range .}}
 <td class="calendar-cell{{if .Outside}} outside{{end}}{{if .Today}} today{{end}}" data-date="{{.Date}}">
+<span class="visually-hidden">{{.Label}}</span>
 <a class="cell-date" href="{{.CreateURL}}" hx-get="{{.CreateURL}}" hx-target="#calendar" hx-swap="outerHTML" aria-label="New event on {{.Label}}"><span class="cell-number">{{.Number}}</span></a>
 {{if .Events}}
 <ul class="calendar-events">

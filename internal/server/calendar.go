@@ -259,11 +259,10 @@ type agendaPage struct {
 	Days        []agendaDay
 	Calendars   []calendarLegend
 
-	// View is the active view (agenda|day|week|month) and Anchor its date;
-	// Weeks holds the week/month grid rows (empty for agenda and day). The
-	// navigation URLs are htmx hx-get targets that carry view and date.
+	// View is the active view (agenda|day|week|month); Weeks holds the
+	// week/month grid rows (empty for agenda and day). The navigation URLs are
+	// htmx hx-get targets that carry view and date.
 	View      string
-	Anchor    string
 	Weeks     [][]agendaDay
 	PrevURL   string
 	TodayURL  string
@@ -598,7 +597,6 @@ func (s *Server) calendarPage(ctx context.Context, user *AuthUser, form eventFor
 	page := agendaPage{
 		CSRFToken:   user.CSRFToken,
 		View:        string(view),
-		Anchor:      anchor.Format(anchorLayout),
 		WindowLabel: windowLabel(view, anchor, from, to, today),
 		PrevURL:     calendarHref(view, shiftAnchor(view, anchor, -1)),
 		TodayURL:    calendarHref(view, today),
