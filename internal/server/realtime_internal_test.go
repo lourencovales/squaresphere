@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -234,5 +235,59 @@ func TestMailPageRendersRealtimePoller(t *testing.T) {
 	}
 	if !strings.Contains(mail, `hx-get="/mail/updates?folder=INBOX&amp;page=1"`) {
 		t.Errorf("mail page poller not scoped to the folder/page:\n%s", mail)
+	}
+}
+
+// TestRealtimeSecondPollDoesNotReconcile proves the reconcile gate end-to-end:
+// the first poll, which starts the watcher, reconciles and answers with a swap;
+// a second poll that reuses the live watcher must not reconcile, so it blocks
+// instead of re-answering immediately (the hot-loop regression).
+func TestRealtimeSecondPollDoesNotReconcile(t *testing.T) {
+	store := &fakeMessageStore{rows: []MailMessage{{UID: 1, Subject: "x"}}, syncChanged: true}
+	src := &fakeFolderSource{folders: []*FolderNode{{Name: "INBOX"}}}
+	factory := liveBusFactory()
+	// A positive grace, as production uses, keeps the watcher live across polls.
+	mgr := NewWatcherManager(factory.new, WatcherManagerOptions{IdleTimeout: time.Minute, Logger: discardLogger()})
+	t.Cleanup(mgr.Close)
+	s := realtimeTestServer(t, store, src, mgr)
+
+	rec1 := httptest.NewRecorder()
+	done1 := make(chan struct{})
+	go func() {
+		s.handleMailUpdates(rec1, messageRequest(t, "/mail/updates?folder=INBOX&page=1"))
+		close(done1)
+	}()
+	select {
+	case <-done1:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first poll did not answer the arm-time reconcile")
+	}
+	if store.syncCalls != 1 {
+		t.Fatalf("after poll #1 syncCalls = %d, want 1", store.syncCalls)
+	}
+
+	// Poll #2 reuses the live watcher: it must block, not reconcile-and-swap.
+	ctx, cancel := context.WithCancel(context.WithValue(t.Context(), authUserKey{}, &AuthUser{
+		ID: 7, Username: "test1@example.test", Password: "s3cret",
+	}))
+	rec2 := httptest.NewRecorder()
+	done2 := make(chan struct{})
+	go func() {
+		s.handleMailUpdates(rec2, httptest.NewRequest(http.MethodGet, "/mail/updates?folder=INBOX&page=1", nil).WithContext(ctx))
+		close(done2)
+	}()
+	select {
+	case <-done2:
+		t.Fatal("second poll returned immediately; it reconciled instead of waiting for a live watcher")
+	case <-time.After(500 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case <-done2:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second poll did not return after the request context was cancelled")
+	}
+	if store.syncCalls != 1 {
+		t.Errorf("after poll #2 syncCalls = %d, want 1 (no reconcile on a live watcher)", store.syncCalls)
 	}
 }
