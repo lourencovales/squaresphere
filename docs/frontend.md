@@ -1,6 +1,6 @@
 # Frontend: htmx, not datastar
 
-The UI is server-rendered with Go's `html/template` plus htmx 2.0.4, vendored
+The UI is server-rendered with Go's `html/template` plus htmx 4.0.0, vendored
 under `static/htmx.min.js` (no CDN). The server detects fragments by the
 `HX-Request` header (`internal/web.IsHTMX`) and returns either a full page or
 just the fragment a handler swapped in. This note records why htmx was chosen
@@ -35,6 +35,17 @@ over datastar; the decision itself is
 - Large corpus of mail/admin-shaped examples; a stable 2.x line.
 - Cost: hypermedia attributes are a smaller mental model than a reactive
   runtime, but the app needs nothing more.
+
+## Vendored runtime
+
+- **Version:** htmx 4.0.0.
+- **Source URL:** <https://unpkg.com/htmx.org@4.0.0/dist/htmx.min.js>.
+- **sha256:** `e484d9171a9db30a39c8f16e3d709d4137f3211c659f8e6125816635033d593f`.
+- **SRI (sha384):**
+  `sha384-BvJpBiO8Kh31EqtJe5DRIeWrHWnCGkwytKs9NKFi86Hhw96dEqdEMzZDeK9iEGTc` —
+  verified against the published SRI for `htmx.min.js` when vendoring.
+
+The file ships with the binary (ADR-0006); no CDN is referenced at runtime.
 
 ## datastar
 

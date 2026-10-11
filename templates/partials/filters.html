@@ -32,7 +32,7 @@
 </form>
 </fieldset>
 
-<form class="filters-form" method="post" action="/filters/save" hx-post="/filters/save" hx-target="#filters" hx-swap="outerHTML">
+<form class="filters-form" method="post" action="/filters/save" hx-post="/filters/save" hx-target:inherited="#filters" hx-swap:inherited="outerHTML">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <input type="hidden" name="rule_count" value="{{len .Rules}}">
 

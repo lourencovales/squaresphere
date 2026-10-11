@@ -99,7 +99,7 @@ func TestComposeFormRendersFields(t *testing.T) {
 		`name="body"`, `name="body_format"`, `name="attachments"`,
 		`enctype="multipart/form-data"`,
 		`id="upload-progress"`,
-		`hx-disabled-elt="find button"`,
+		`hx-disable="find button"`,
 		`name="csrf_token" value="csrf-1"`,
 	} {
 		if !strings.Contains(body, want) {
@@ -108,7 +108,7 @@ func TestComposeFormRendersFields(t *testing.T) {
 	}
 	// The Send button owns its own htmx request, so it needs its own in-flight
 	// disable rather than the form's find-button rule.
-	if !strings.Contains(body, `hx-disabled-elt="this"`) {
+	if !strings.Contains(body, `hx-disable="this"`) {
 		t.Errorf("Send button has no in-flight disable:\n%s", body)
 	}
 }

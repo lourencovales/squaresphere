@@ -47,4 +47,4 @@ const bindMessageFrames = () => {
 
 document.addEventListener("DOMContentLoaded", bindMessageFrames);
 // htmx swaps the message pane without a page reload; rebind after each swap.
-document.body.addEventListener("htmx:afterSwap", bindMessageFrames);
+document.body.addEventListener("htmx:after:swap", bindMessageFrames);

@@ -73,7 +73,7 @@ func TestComposeScriptGuardsAgainstDoubleSubmit(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		`"htmx:beforeRequest"`,
+		`"htmx:before:request"`,
 		`"/compose/draft"`,
 		`"/compose/send"`,
 		`form.dataset.sent`,

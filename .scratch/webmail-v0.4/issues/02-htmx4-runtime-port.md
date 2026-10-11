@@ -59,3 +59,32 @@ stays a smoke check until/unless a harness is added).
 - [ ] Browser smoke: compose autosave/send guard still works, message pane rebinds frames after swap, compose disables its buttons in flight.
 
 ## Comments
+
+Implemented. Vendored htmx 4.0.0 (`static/htmx.min.js`; sha256
+`e484d9171a9db30a39c8f16e3d709d4137f3211c659f8e6125816635033d593f`, SRI
+verified). Note: the 4.0.0 bundle reports `version="4.0.0"` (equals, not the
+`version:"4.0.0"` quoted in the acceptance criteria).
+
+`npx htmx.org@4.0.0 upgrade-check -- .` findings (all classified):
+
+- **Inheritance regression (fixed).** The checker found a real 4.0 inheritance
+  break in `templates/partials/filters.html`: the `.filters-form`
+  (`hx-target="#filters" hx-swap="outerHTML"`) has descendant submit buttons at
+  lines 91/92/97 with `hx-post="/filters/build"` (×2) and
+  `hx-post="/filters/check"` but no own target/swap, so they relied on 2.x
+  implicit inheritance. htmx 4 defaults `implicitInheritance` to false, so under
+  4.0 they would have swapped into the button. Fixed by adding the `:inherited`
+  suffix on the form: `hx-target:inherited="#filters"
+  hx-swap:inherited="outerHTML"`, plus a regression assertion in
+  `internal/server/filters_internal_test.go`
+  (`TestFiltersFormDeclaresInheritedTarget`). The form's own save request is
+  unchanged (an element's own attribute still applies to itself).
+- **8 inheritance false positives.** The checker heuristically flags any
+  request descendant with no check for its own target/swap. In `calendar.html`
+  (descendant line 105), `compose.html` (line 54), `contacts.html` (line 33) and
+  `settings.html` (line 64) each descendant carries its own
+  `hx-target`/`hx-swap`, so it never needed the ancestor's; left as-is.
+- **2 intentional `[renamed-attr] hx-disable → hx-ignore`.** These are the
+  compose form/Send button's deliberate 2.x-`hx-disabled-elt` → 4.0
+  `hx-disable` rename (item 2). The checker cannot know the intended meaning and
+  suggests the suppression-role rename; not applicable here.

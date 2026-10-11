@@ -146,6 +146,29 @@ func TestFiltersPageRendersLifecycle(t *testing.T) {
 	}
 }
 
+// TestFiltersFormDeclaresInheritedTarget pins that the filters form propagates
+// its target and swap style to the builder and check submit buttons. Those
+// buttons carry their own hx-post but no target/swap, and htmx 4 no longer
+// inherits attributes implicitly, so the :inherited suffix is what keeps them
+// swapping into #filters instead of the button itself.
+func TestFiltersFormDeclaresInheritedTarget(t *testing.T) {
+	s := filtersTestServer(t, testFilterStore())
+	rec := filtersRequest(t, s, http.MethodGet, "/filters", nil, s.handleFilters)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`hx-target:inherited="#filters"`,
+		`hx-swap:inherited="outerHTML"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("filters form missing %q:\n%s", want, body)
+		}
+	}
+}
+
 // TestFilterSaveCompileErrorSurfaced proves a rejected script is shown to the
 // user with the server's message and the submitted content kept, never
 // silently dropped.
