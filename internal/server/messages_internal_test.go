@@ -37,6 +37,11 @@ type fakeMessageStore struct {
 	lastLimit  int
 	lastOffset int
 
+	// syncChanged makes the fake report that a sync changed the cache, so a
+	// test can drive the realtime poll's arm-time reconcile into pushing an
+	// immediate OOB swap.
+	syncChanged bool
+
 	// syncHadDeadline records whether the handler gave the sync a bounded
 	// context, so a test can prove a huge first folder cannot hang the request.
 	syncHadDeadline bool
@@ -51,17 +56,17 @@ func (f *fakeMessageStore) ListMessages(_ context.Context, q MessageQuery, limit
 	return CachedPage{Messages: f.rows, Syncing: f.syncing, Cached: f.cached, Exists: f.exists}, f.listErr
 }
 
-func (f *fakeMessageStore) SyncFolder(ctx context.Context, q MessageQuery) error {
+func (f *fakeMessageStore) SyncFolder(ctx context.Context, q MessageQuery) (bool, error) {
 	f.syncCalls++
 	f.lastQuery = q
 	if _, ok := ctx.Deadline(); ok {
 		f.syncHadDeadline = true
 	}
 	if f.syncErr != nil {
-		return f.syncErr
+		return false, f.syncErr
 	}
 	f.unsynced = false
-	return nil
+	return f.syncChanged, nil
 }
 
 // messageTestServer builds the real templates over a fake message store.

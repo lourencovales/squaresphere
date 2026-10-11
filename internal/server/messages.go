@@ -144,8 +144,9 @@ type MessageStore interface {
 	ListMessages(ctx context.Context, q MessageQuery, limit, offset int) (CachedPage, error)
 	// SyncFolder brings q's folder up to date: the incremental ladder on a
 	// complete folder, or a progressive cold sync on an unsynced or still-
-	// syncing one.
-	SyncFolder(ctx context.Context, q MessageQuery) error
+	// syncing one. The boolean reports whether the cache changed, so a realtime
+	// poll arming can push an immediate swap instead of waiting for an event.
+	SyncFolder(ctx context.Context, q MessageQuery) (changed bool, err error)
 }
 
 // WithMessages supplies the message store. A server built without it renders an
@@ -208,7 +209,7 @@ func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string,
 		// continue on a detached worker, so this request is not held for the
 		// whole mailbox.
 		syncCtx, cancel := context.WithTimeout(ctx, coldSyncTimeout)
-		err = s.messages.SyncFolder(syncCtx, q)
+		_, err = s.messages.SyncFolder(syncCtx, q)
 		cancel()
 		if err != nil {
 			s.logger.ErrorContext(ctx, "message list: cold sync",

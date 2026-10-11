@@ -53,11 +53,14 @@ func (f fakeIndex) Update(context.Context, cache.MailboxState) error { return ni
 type fakeFolderSyncer struct {
 	startColdSync func(ctx context.Context) (*imap.ColdSync, error)
 	fillColdSync  func(ctx context.Context) (int, bool, error)
+	// syncResult is what the incremental Sync path reports, so a test can drive
+	// the store's changed flag through each validation-ladder rung.
+	syncResult imap.SyncResult
 }
 
 // Sync is the incremental path; the store-level tests exercise the cold path.
 func (f *fakeFolderSyncer) Sync(context.Context, imap.MailboxConn, int64, string, int) (imap.SyncResult, error) {
-	return imap.SyncResult{}, nil
+	return f.syncResult, nil
 }
 
 // StartColdSync runs the begin hook, which writes page 1 in production.
@@ -128,7 +131,7 @@ func TestCachedMessageStoreBackgroundFillSurvivesRequestCancel(t *testing.T) {
 	store := coldStore(syncer)
 
 	syncDone := make(chan error, 1)
-	go func() { syncDone <- store.SyncFolder(reqCtx, coldQuery()) }()
+	go func() { _, err := store.SyncFolder(reqCtx, coldQuery()); syncDone <- err }()
 
 	<-beginStarted
 	// Cancel the request while the cold sync is in progress and before the
@@ -177,12 +180,12 @@ func TestCachedMessageStoreColdSyncSharedAcrossConcurrentCalls(t *testing.T) {
 	store := coldStore(syncer)
 	q := coldQuery()
 
-	if err := store.SyncFolder(t.Context(), q); err != nil {
+	if _, err := store.SyncFolder(t.Context(), q); err != nil {
 		t.Fatalf("first SyncFolder: %v", err)
 	}
 	<-fillStarted
 
-	if err := store.SyncFolder(t.Context(), q); err != nil {
+	if _, err := store.SyncFolder(t.Context(), q); err != nil {
 		t.Fatalf("second SyncFolder: %v", err)
 	}
 	if got := begins.Load(); got != 1 {
@@ -196,5 +199,36 @@ func TestCachedMessageStoreColdSyncSharedAcrossConcurrentCalls(t *testing.T) {
 	<-firstFillDone
 	if got := fills.Load(); got != 1 {
 		t.Errorf("fill ran %d times after release, want exactly 1 (no double fill)", got)
+	}
+}
+
+// TestCachedMessageStoreIncrementalSyncReportsChange proves the warm path's
+// boolean tracks the validation ladder: only a non-valid rung changed the
+// cache, so a realtime poll arming knows whether a re-read is worthwhile.
+func TestCachedMessageStoreIncrementalSyncReportsChange(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		branch imap.SyncBranch
+		want   bool
+	}{
+		{"valid", imap.BranchValid, false},
+		{"patch", imap.BranchPatch, true},
+		{"rebuild", imap.BranchRebuild, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &CachedMessageStore{
+				leases: fakeAcquirer{lease: &fakeLease{}},
+				index:  fakeIndex{state: cache.MailboxState{UIDValidity: 1, Exists: 3}},
+				flight: newSingleFlight(),
+				syncer: &fakeFolderSyncer{syncResult: imap.SyncResult{Branch: tc.branch}},
+			}
+			changed, err := store.SyncFolder(t.Context(), coldQuery())
+			if err != nil {
+				t.Fatalf("SyncFolder: %v", err)
+			}
+			if changed != tc.want {
+				t.Errorf("branch %s: changed = %v, want %v", tc.branch, changed, tc.want)
+			}
+		})
 	}
 }

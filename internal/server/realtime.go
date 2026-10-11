@@ -86,6 +86,16 @@ func (s *Server) handleMailUpdates(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 
+	// Reconcile once when the poll arms: a page load must see changes the
+	// cache missed while no watcher was live — mail delivered during a restart,
+	// or an external expunge. A change is answered immediately with OOB swaps
+	// rather than waiting for the next IDLE event; a compose in progress is left
+	// alone so the reconcile cannot clobber the draft.
+	if s.messages != nil && !composing(r) && s.reconcile(r.Context(), user, folder) {
+		s.renderRealtime(w, r, "realtime-swaps", s.realtimeSwaps(r.Context(), user, folder, page))
+		return
+	}
+
 	timer := time.NewTimer(s.realtimeTimeout())
 	defer timer.Stop()
 	for {
@@ -114,35 +124,42 @@ func (s *Server) handleMailUpdates(w http.ResponseWriter, r *http.Request) {
 				s.renderRealtime(w, r, "realtime", target)
 				return
 			}
-			swaps := s.realtimeSwaps(r.Context(), user, folder, page)
-			s.renderRealtime(w, r, "realtime-swaps", swaps)
+			s.reconcile(r.Context(), user, folder)
+			s.renderRealtime(w, r, "realtime-swaps", s.realtimeSwaps(r.Context(), user, folder, page))
 			return
 		}
 	}
 }
 
-// realtimeSwaps re-syncs the changed folder and rebuilds the folder tree and
-// message list for the OOB response. A sync failure is logged and the cached
-// list is still rendered: a slightly stale list beats no update at all.
+// reconcile brings the folder's cache up to date and reports whether the sync
+// changed it, so the poll can skip a re-render when nothing moved. A sync
+// failure is logged and treated as no change: the cached list is still served.
+func (s *Server) reconcile(ctx context.Context, user *AuthUser, folder string) bool {
+	if s.messages == nil {
+		return false
+	}
+	q := MessageQuery{
+		UserID:   user.ID,
+		Username: user.Username,
+		Password: user.Password,
+		Mailbox:  folder,
+		PageSize: defaultMessagePageSize,
+	}
+	syncCtx, cancel := context.WithTimeout(ctx, coldSyncTimeout)
+	defer cancel()
+	changed, err := s.messages.SyncFolder(syncCtx, q)
+	if err != nil {
+		s.logger.WarnContext(ctx, "realtime: sync folder",
+			"request_id", RequestID(ctx), "user", user.Username, "folder", folder, "error", err)
+	}
+	return changed
+}
+
+// realtimeSwaps rebuilds the folder tree and message list for the OOB response.
+// It does not sync: the caller reconciles first, so a sync that changed nothing
+// does not pay for a render.
 func (s *Server) realtimeSwaps(ctx context.Context, user *AuthUser, folder string, page int) realtimeSwaps {
 	out := realtimeSwaps{realtimeTarget: realtimeTarget{Folder: folder, Page: page}}
-	if s.messages != nil {
-		q := MessageQuery{
-			UserID:   user.ID,
-			Username: user.Username,
-			Password: user.Password,
-			Mailbox:  folder,
-			Page:     page,
-			PageSize: defaultMessagePageSize,
-		}
-		syncCtx, cancel := context.WithTimeout(ctx, coldSyncTimeout)
-		err := s.messages.SyncFolder(syncCtx, q)
-		cancel()
-		if err != nil {
-			s.logger.WarnContext(ctx, "realtime: sync folder",
-				"request_id", RequestID(ctx), "user", user.Username, "folder", folder, "error", err)
-		}
-	}
 	folders, selected := s.folderTree(ctx, user, folder)
 	out.Folders = folders
 	out.Messages = s.messagePage(ctx, user, selected, page)

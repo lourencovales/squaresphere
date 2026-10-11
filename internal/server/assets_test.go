@@ -62,6 +62,30 @@ func TestAppCSSDefinesLightDarkThemes(t *testing.T) {
 	}
 }
 
+// TestAppCSSSizesMessageHTMLFrame proves the stylesheet gives the sandboxed
+// message iframe a usable height. Its opaque origin means message-frame.js
+// cannot read the frame to auto-fit it, so a CSS height is the only thing
+// keeping a long HTML message from clipping to the browser's default ~150px
+// box.
+func TestAppCSSSizesMessageHTMLFrame(t *testing.T) {
+	rec := get(t, "/static/app.css")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	css := rec.Body.String()
+	i := strings.Index(css, ".message-html")
+	if i < 0 {
+		t.Fatal("app.css has no .message-html rule to size the sandboxed message iframe")
+	}
+	rule := css[i:]
+	if end := strings.Index(rule, "}"); end >= 0 {
+		rule = rule[:end]
+	}
+	if !strings.Contains(rule, "height") {
+		t.Errorf(".message-html rule sets no height; the sandboxed iframe would clip to the default box:\n%s", rule)
+	}
+}
+
 // TestComposeScriptGuardsAgainstDoubleSubmit proves the compose script carries
 // the in-flight guards: a successful send marks the form so a queued draft
 // autosave cannot fire afterwards and re-save the sent message, and a draft

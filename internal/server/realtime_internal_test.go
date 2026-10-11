@@ -100,8 +100,48 @@ func TestRealtimeRendersOOBRefreshForMatchingEvent(t *testing.T) {
 			t.Errorf("realtime swap missing %q:\n%s", want, body)
 		}
 	}
+	if store.syncCalls != 2 {
+		t.Errorf("sync calls = %d, want 2 (one arm-time reconcile plus the event sync)", store.syncCalls)
+	}
+}
+
+// TestRealtimeReconcilesOnArm proves the poll reconciles the watched folder
+// when it arms, before any event: a page load after a restart sees mail the
+// cache missed while no watcher was live. A changed cache is answered with OOB
+// swaps immediately rather than waiting for the next IDLE event.
+func TestRealtimeReconcilesOnArm(t *testing.T) {
+	store := &fakeMessageStore{
+		rows:        []MailMessage{{UID: 9, Subject: "arrived while down"}},
+		syncChanged: true,
+	}
+	src := &fakeFolderSource{folders: []*FolderNode{{Name: "INBOX"}}}
+	factory := liveBusFactory()
+	mgr := NewWatcherManager(factory.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
+	t.Cleanup(mgr.Close)
+	s := realtimeTestServer(t, store, src, mgr)
+
+	req := messageRequest(t, "/mail/updates?folder=INBOX&page=1")
+	req.Header.Set("HX-Request", "true")
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() { s.handleMailUpdates(rec, req); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("poll did not answer the arm-time reconcile with a swap")
+	}
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`id="realtime"`, `hx-trigger="load"`, `id="message-list"`, `arrived while down`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("arm-time swap missing %q:\n%s", want, body)
+		}
+	}
 	if store.syncCalls != 1 {
-		t.Errorf("sync calls = %d, want 1 (the event must re-sync the folder)", store.syncCalls)
+		t.Errorf("sync calls = %d, want 1 (the arm-time reconcile)", store.syncCalls)
 	}
 }
 

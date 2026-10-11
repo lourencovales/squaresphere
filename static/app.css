@@ -222,6 +222,20 @@ a {
   text-decoration: none;
 }
 
+/* An HTML body renders in the sandboxed message iframe. The frame has an opaque
+ * origin, so message-frame.js cannot read its scrollHeight to auto-fit it: this
+ * viewport-relative height is the fallback it leaves in place, and a longer
+ * message scrolls inside the frame instead of clipping to the browser default
+ * (~150px). */
+.message-body.message-html {
+  display: block;
+  width: 100%;
+  height: 70vh;
+  min-height: 24rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
 .message-loading,
 .compose-uploading,
 .message-empty,

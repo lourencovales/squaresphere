@@ -133,7 +133,7 @@ func (s *CachedMessageStore) ListMessages(ctx context.Context, q MessageQuery, l
 // that is unsynced or still syncing is populated progressively, newest page
 // first, with older pages filled by one detached background worker that
 // concurrent requests share.
-func (s *CachedMessageStore) SyncFolder(ctx context.Context, q MessageQuery) error {
+func (s *CachedMessageStore) SyncFolder(ctx context.Context, q MessageQuery) (bool, error) {
 	state, err := s.index.Get(ctx, q.UserID, q.Mailbox)
 	switch {
 	case err == nil && !state.Syncing:
@@ -142,31 +142,37 @@ func (s *CachedMessageStore) SyncFolder(ctx context.Context, q MessageQuery) err
 		// A syncing mailbox has a partial cache; a missing row has none. Both
 		// are populated progressively.
 	default:
-		return err
+		return false, err
 	}
 
 	var cs *imap.ColdSync
 	key := syncKey{userID: q.UserID, mailbox: q.Mailbox}
-	return s.flight.do(ctx, key,
+	err = s.flight.do(ctx, key,
 		func(ctx context.Context) error {
-			var err error
-			cs, err = s.beginColdSync(ctx, q)
-			return err
+			var cerr error
+			cs, cerr = s.beginColdSync(ctx, q)
+			return cerr
 		},
 		func() { s.fillColdSync(ctx, q, cs) },
 	)
+	// A cold sync (re)wrote page 1, so the caller's cached view is stale.
+	return err == nil, err
 }
 
 // incrementalSync runs the validation ladder on a complete folder on the
-// request's context.
-func (s *CachedMessageStore) incrementalSync(ctx context.Context, q MessageQuery) error {
+// request's context. Its boolean reports whether the ladder took a branch that
+// changed the cache, so a caller can decide whether a re-read is worthwhile.
+func (s *CachedMessageStore) incrementalSync(ctx context.Context, q MessageQuery) (bool, error) {
 	lease, err := s.leases.Acquire(ctx, q.Username, q.Password)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer lease.Release()
-	_, err = s.syncer.Sync(ctx, lease, q.UserID, q.Mailbox, imap.DefaultSyncPageSize)
-	return err
+	res, err := s.syncer.Sync(ctx, lease, q.UserID, q.Mailbox, imap.DefaultSyncPageSize)
+	if err != nil {
+		return false, err
+	}
+	return res.Branch != imap.BranchValid, nil
 }
 
 // beginColdSync writes q's newest page and returns the handle the background

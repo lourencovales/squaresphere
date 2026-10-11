@@ -1,14 +1,12 @@
 // Message frame helpers. Message HTML renders in a sandboxed iframe
 // (sandbox="", so no allow-scripts, allow-same-origin or allow-forms). Without
-// allow-same-origin the frame is an opaque origin and the parent cannot read its
-// document, so this script does what the parent side can:
-//   - fit the frame's height from the frame document when the browser exposes it
-//     (same-origin) and otherwise leave the CSS height in place;
-//   - confirm before following a link the sanitizer marked data-external, when
-//     the frame document is reachable. The sandbox already blocks top-level
-//     navigation and popups, so an external link cannot leave unnoticed.
-// Live auto-fit and the in-frame confirm dialog need the frame document and are
-// exercised by the manual smoke check (ticket 27).
+// allow-same-origin the frame is an opaque origin, so the parent cannot read its
+// document: contentDocument is null and both helpers below are inert under the
+// current sandbox. The stylesheet sizes the frame instead (the viewport-relative
+// height on .message-html in app.css, which the frame scrolls within), and the
+// sandbox already blocks top-level navigation and popups, so an external link
+// cannot leave unnoticed without the in-frame confirm. This script keeps the
+// same-origin path working should the sandbox ever allow it.
 
 const frameDocument = (frame) => {
   try {

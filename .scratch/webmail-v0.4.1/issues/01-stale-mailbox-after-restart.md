@@ -1,0 +1,60 @@
+# 01: Reconcile a warm mailbox when the realtime poll arms
+
+**Type:** task
+**Blocked by:** —
+**Status:** claimed
+
+**What to build:** fix a stale-mailbox bug found by browser testing.
+
+## Problem
+
+The mail page serves a *warm* folder (one with a `mailbox_index` row that is not
+`syncing`) straight from the envelope cache:
+
+- `(*Server).messagePage` only calls `SyncFolder` when the folder has no index
+  row (`ErrFolderNotSynced`) or is still syncing.
+- The only other sync trigger is `realtimeSwaps`, which runs when the long poll
+  receives an IDLE event for the folder.
+- The IDLE watcher publishes only unsolicited changes seen *after* it subscribed
+  (`internal/imap/watcher.go`); it does not emit an initial event on connect.
+
+So when the mailbox changes while no watcher is live — mail delivered during a
+restart or upgrade, or an external expunge from another client — the page shows
+the stale cache and nothing reconciles it until the next new message. Observed
+directly: after an app restart, `/mail` rendered an empty list while the server
+held 50 messages, because `mailbox_index` said `exists_count=51` but
+`envelope_cache` held 0 rows; no sync ran and the long poll waited forever.
+
+## Fix
+
+Make the realtime poll reconcile the watched folder once when it arms, before it
+waits for an event:
+
+- `MessageStore.SyncFolder` returns `(changed bool, err error)`. The warm
+  incremental path reports `res.Branch != imap.BranchValid`; the cold path
+  reports `true` once page 1 is written.
+- `(*Server).handleMailUpdates` calls a new `(*Server).reconcile` on arm. If the
+  sync changed the cache it answers immediately with OOB swaps instead of
+  waiting for the next IDLE event.
+- The reconcile is skipped while a compose form is open (`composing(r)`), so it
+  cannot clobber an in-progress draft.
+- `realtimeSwaps` no longer syncs; the caller reconciles first, so a sync that
+  changed nothing does not pay for a render.
+
+This gives a reconciliation floor of one long-poll interval (~25s) even when the
+IDLE watcher misses a change, closed by the arm-time check.
+
+## Tests
+
+- `TestRealtimeReconcilesOnArm` — a changed store makes the poll answer the arm
+  with OOB swaps and no event.
+- `TestCachedMessageStoreIncrementalSyncReportsChange` — the boolean tracks the
+  validation ladder (`valid` false, `patch`/`rebuild` true).
+- Existing realtime tests updated for the extra arm-time sync; the compose test
+  still sees zero syncs.
+
+## Verification
+
+- `go build ./...`, `go vet ./...`, `go test ./...` (unit + integration).
+- End-to-end: append mail while the app is stopped, restart, confirm the page
+  reconciles without a new-message event.
