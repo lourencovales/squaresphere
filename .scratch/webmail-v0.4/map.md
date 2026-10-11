@@ -69,7 +69,8 @@ whole of v0.4 unless more is added.
   CHANGELOG, release notes, `v0.4-1` blueprint phase) and the `v0.4` CI filter
   done. The whole-release review found a **P1** (compose autosave dead under
   htmx 4's `changed` on a form) plus two P2s, all fixed in `c3581c2` and
-  re-verified OK; browser smoke deferred by operator decision; tagged `v0.4`.
+  re-verified OK; browser smoke deferred by operator decision; tag `v0.4`
+  created locally (`4b5d412`), push pending operator credentials.
 
 ## Not yet specified
 

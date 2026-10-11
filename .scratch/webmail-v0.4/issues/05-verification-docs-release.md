@@ -51,13 +51,17 @@
 - [x] Docs (frontend, ADR-0012, CHANGELOG, release notes) updated; blueprint
       `v0.4-1` record added and `BLUEPRINT.md` re-rendered.
 - [x] `.gitea/workflows/ci.yaml` includes `v0.4`.
-- [x] Whole-release review done, findings fixed and re-verified; tag `v0.4`.
+- [x] Whole-release review done, findings fixed and re-verified; tag `v0.4`
+      created locally (`4b5d412`) — **push/release pending operator credentials**.
 
 ## Resolution (2026-10-11)
 
 Docs, CI, checker, and gate done; whole-release review returned **BLOCK on one
 P1** and two P2s, all fixed in `c3581c2` and re-verified **OK with notes**.
-Tagged `v0.4`.
+Tag `v0.4` created locally on `4b5d412`; **push to `origin` is pending operator
+credentials** — this VM has none (`git push` fails with `could not read
+Username for 'https://git.assilvestrar.club'`). The tag-only release workflow
+runs when the tag is pushed.
 
 - **Upgrade checker:** `npx htmx.org@4.0.0 upgrade-check -- .` → 10 findings, all
   classified (2 intentional `hx-disable`; 8 `[inheritance]` confirmed false
