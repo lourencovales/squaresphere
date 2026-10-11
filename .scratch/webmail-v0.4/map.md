@@ -39,9 +39,10 @@ whole of v0.4 unless more is added.
 
 - [htmx 4 upgrade research](issues/01-htmx-4-upgrade-research.md): repo's htmx
   surface is core-only (9 attributes, 5 JS event listeners, `HX-Request`/
-  `HX-Redirect`); inheritance and history changes are **no-ops** here; mechanical
-  changes are `hx-disabled-elt → hx-disable` and the `htmx:phase:action` event
-  renames with `ctx` detail. Open engineering items: upload progress
+  `HX-Redirect`); history changes are a **no-op** here, and inheritance is
+  implicit in exactly one place — `filters.html` (found by the checker, fixed in
+  ticket 02); mechanical changes are `hx-disabled-elt → hx-disable` and the
+  `htmx:phase:action` event renames with `ctx` detail. Open engineering items: upload progress
   (`htmx:xhr:progress` removed by the fetch port) and the error-response
   strategy (4.0 swaps 4xx/5xx; audit plain-text `http.Error` paths). Brief:
   `docs/research/v0.4/htmx-4-upgrade.md`.
@@ -51,7 +52,9 @@ whole of v0.4 unless more is added.
   implementation proceeds as tickets 02–05.
 - [Runtime port](issues/02-htmx4-runtime-port.md): vendor 4.0.0, rename the
   attribute and events/`ctx`, remove the dead progress listener, and hold 2.x
-  parity with a transitional `noSwap` meta until 04.
+  parity with a transitional `noSwap` meta until 04. Implemented in `e47f4b8`:
+  the upgrade checker found the `filters.html` inheritance reliance, fixed there
+  with `hx-target:inherited`/`hx-swap:inherited`; awaiting independent review.
 - [Upload indicator](issues/03-upload-progress-indicator.md): replace the
   progress bar with an `htmx-indicator` on the compose form.
 - [Swap-all errors](issues/04-swap-all-error-responses.md): drop `noSwap`, render

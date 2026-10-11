@@ -19,6 +19,19 @@ non-versioned CDN URLs do not force-upgrade. The website documents 4.0. htmx 2
 contained change rather than a rewrite. The one genuinely open engineering
 problem is upload progress (an XHR-only feature removed by the fetch port).
 
+## Correction log
+
+- **2026-10-11 (post-ticket-02):** the headline claim below that the repo does
+  not rely on attribute hoisting was **wrong**. The htmx 4 upgrade checker found
+  one real case: `templates/partials/filters.html` — the `.filters-form`
+  declares `hx-target="#filters" hx-swap="outerHTML"` and its descendant submit
+  buttons (`hx-post="/filters/build"` ×2, `hx-post="/filters/check"`) carried no
+  own target/swap, relying on 2.x implicit inheritance. Fixed in ticket 02 by
+  adding `:inherited` to the form's `hx-target`/`hx-swap`. The remaining
+  checker `[inheritance]` findings are false positives (each flagged descendant
+  carries its own `hx-target`/`hx-swap`). The inheritance section below is
+  corrected inline; the rest of this brief is the research-time record.
+
 ## What this repo actually uses
 
 Audited across `templates/`, `static/compose.js`, `static/keyboard.js`,
@@ -72,11 +85,12 @@ attributes — there is no hoisted `hx-headers`/`hx-boost` ancestor.
 
 In htmx 2 attributes hoist down the tree implicitly; in 4.0 they do not unless
 suffixed `:inherited` (`:append` to merge). This is the upgrade item htmx calls
-the largest. **This repo does not rely on hoisting** — every `hx-get`/`hx-post`
-carries its own `hx-target`/`hx-swap`, and no ancestor sets an inheritable
-attribute. So this change is a no-op here. Keep
-`htmx.config.implicitInheritance = false` (the default) and do not add a config
-override.
+the largest. The repo relies on hoisting in exactly one place —
+`templates/partials/filters.html`, where `.filters-form` declares the
+target/swap and its descendant submit buttons do not (fixed in ticket 02 with
+`:inherited`); everywhere else each `hx-get`/`hx-post` carries its own
+`hx-target`/`hx-swap`. Keep `htmx.config.implicitInheritance = false` (the
+default) and do not add a config override.
 (<https://four.htmx.org/docs/whats-new-in-htmx-4>.)
 
 ### 2. Events are renamed to `htmx:phase:action`
