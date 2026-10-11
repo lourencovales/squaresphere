@@ -270,6 +270,11 @@ type eventForm struct {
 	// than making a duplicate.
 	InviteRetry bool
 
+	// DeleteRetry marks the form re-rendered after a cancellation send failed:
+	// the event still exists, so only the Delete control is offered and Save is
+	// hidden — a Save would resend an invitation the user meant to cancel.
+	DeleteRetry bool
+
 	// Recurring reports whether the edited event has a series, which is what
 	// opens the scope prompt. RecurrenceID is the original start of the
 	// instance the form was opened on; Scope is which instances an edit or
@@ -1347,6 +1352,7 @@ func defaultTimezone(user *AuthUser) string {
 func deleteRetryForm(path string, user *AuthUser, master calendar.Event) eventForm {
 	form := eventFormFromEvent(eventForm{Path: path, Timezone: defaultTimezone(user)}, master)
 	form.InviteRetry = true
+	form.DeleteRetry = true
 	form.Recurring = recurringEvent(master)
 	if form.Recurring {
 		form.Scope = scopeSeries

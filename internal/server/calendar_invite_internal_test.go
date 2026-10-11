@@ -757,6 +757,9 @@ func TestCalendarDeleteRetryAfterCancelFailure(t *testing.T) {
 	if !strings.Contains(body, `formaction="/calendar/delete"`) {
 		t.Errorf("failed cancel form has no Delete control to retry:\n%s", body)
 	}
+	if strings.Contains(body, "Save changes") {
+		t.Errorf("failed cancel form shows Save, which would resend an invitation the user meant to cancel:\n%s", body)
+	}
 
 	sender.err = nil
 	retry := calendarRequest(t, http.MethodPost, "/calendar/delete", url.Values{

@@ -96,3 +96,16 @@ Hardening (no behaviour change):
 Accepted, no change: `CANCEL`-before-delete ordering (documented), and
 `equalAttendees` being order-sensitive (cosmetic).
 
+### Accepted v1 limitation (round 2)
+
+An update retry after a **removed-attendee `CANCEL` send failed** cannot re-send
+those `CANCEL`s: `updateEvent` writes the resource before it sends (design §6),
+so by the time the send fails the stored event no longer lists the removed
+attendees, and `resendStoredInvitation` can only re-send the `REQUEST` to the
+current attendees. The removed attendee keeps a phantom event whose `SEQUENCE`
+no longer advances. Accepted for v1: it needs removal *and* a per-recipient SMTP
+failure *and* a retry, the remaining attendees' state stays correct, and fixing
+it means either persisting the removed list in the retry form or sending
+`CANCEL`s before the write (which contradicts the accepted ordering). Record it
+in the v0.5 release notes.
+

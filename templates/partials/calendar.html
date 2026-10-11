@@ -165,7 +165,7 @@
 </p>
 </fieldset>
 <div class="actions">
-<button type="submit" class="primary">{{if .Form.Path}}Save changes{{else}}Create event{{end}}</button>
+{{if not .Form.DeleteRetry}}<button type="submit" class="primary">{{if .Form.Path}}Save changes{{else}}Create event{{end}}</button>{{end}}
 {{if .Form.Path}}<button type="submit" class="danger" formaction="/calendar/delete"
         hx-post="/calendar/delete" hx-target="#calendar" hx-swap="outerHTML">Delete</button>{{end}}
 <button type="button" hx-get="/calendar" hx-target="#calendar" hx-swap="outerHTML">Cancel</button>
