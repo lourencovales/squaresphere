@@ -4,11 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<!-- TODO(ticket 04): temporary 2.x-parity setting. htmx 4 swaps every response
-     by default (except 204/304); this noSwap config keeps the plain-text
-     http.Error(403/500) paths out of the UI until ticket 04 converts them to
-     fragments. 4.0's default is swap-all; remove this in 04. -->
-<meta name="htmx-config" content='{"noSwap":[204,304,"4xx","5xx"]}'>
 <title>Webmail</title>
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/htmx.min.js" defer></script>

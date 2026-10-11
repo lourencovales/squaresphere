@@ -75,7 +75,7 @@ func (s *Server) handleMailDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !validCSRF(r, user.CSRFToken) {
-		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		s.renderError(w, r, http.StatusForbidden, sessionExpiredError)
 		return
 	}
 	folder, uid := actionTarget(r)
@@ -105,7 +105,7 @@ func (s *Server) handleMailFlag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !validCSRF(r, user.CSRFToken) {
-		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		s.renderError(w, r, http.StatusForbidden, sessionExpiredError)
 		return
 	}
 	folder, uid := actionTarget(r)
@@ -129,7 +129,7 @@ func (s *Server) renderList(w http.ResponseWriter, r *http.Request, user *AuthUs
 	if err := s.render.Render(w, r, "message-list", s.messagePage(r.Context(), user, folder, page)); err != nil {
 		s.logger.ErrorContext(r.Context(), "render message list",
 			"request_id", RequestID(r.Context()), "error", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		s.renderError(w, r, http.StatusInternalServerError, "")
 	}
 }
 
@@ -141,16 +141,23 @@ func (s *Server) renderListError(w http.ResponseWriter, r *http.Request, user *A
 	if err := s.render.Render(w, r, "message-list", list); err != nil {
 		s.logger.ErrorContext(r.Context(), "render message list",
 			"request_id", RequestID(r.Context()), "error", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		s.renderError(w, r, http.StatusInternalServerError, "")
 	}
 }
 
 // renderMessage renders the message-view fragment, the htmx target the star
 // control swaps into #mail-pane.
 func (s *Server) renderMessage(w http.ResponseWriter, r *http.Request, view MessageView) {
-	if err := s.render.Render(w, r, "message", view); err != nil {
+	s.renderMessageStatus(w, r, http.StatusOK, view)
+}
+
+// renderMessageStatus renders the message-view fragment with an explicit status,
+// so a rejected action (for example a refused image load) swaps the message view
+// carrying its own error rather than replacing the pane with plain text.
+func (s *Server) renderMessageStatus(w http.ResponseWriter, r *http.Request, status int, view MessageView) {
+	if err := s.render.RenderStatus(w, r, status, "message", view); err != nil {
 		s.logger.ErrorContext(r.Context(), "render message view",
 			"request_id", RequestID(r.Context()), "error", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		s.renderError(w, r, http.StatusInternalServerError, "")
 	}
 }

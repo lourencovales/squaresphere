@@ -126,7 +126,7 @@ func (s *Server) handleComposeDraft(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !validCSRF(r, user.CSRFToken) {
-		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		s.renderComposeStatus(w, r, http.StatusForbidden, "compose-status", composePage{Error: sessionExpiredError})
 		return
 	}
 	if s.drafts == nil {
@@ -309,11 +309,19 @@ func (s *Server) readAttachments(r *http.Request) ([]compose.Attachment, error) 
 	return attachments, nil
 }
 
-// renderCompose renders the named compose template, logging a render failure.
-// A non-htmx request asking for the status fragment gets the full form instead,
-// so a no-JS submit still returns a usable page; the fragment only serves htmx's
-// status-region swap.
+// renderCompose renders the named compose template with a 200, logging a
+// render failure.
 func (s *Server) renderCompose(w http.ResponseWriter, r *http.Request, name string, page composePage) {
+	s.renderComposeStatus(w, r, http.StatusOK, name, page)
+}
+
+// renderComposeStatus is renderCompose with an explicit status. A non-htmx
+// request asking for the status fragment gets the full form instead, so a no-JS
+// submit still returns a usable page; the fragment only serves htmx's
+// status-region swap. The status is carried through both, so a rejected request
+// (an expired CSRF token) returns the form or status fragment with its 4xx, not
+// a plain-text body.
+func (s *Server) renderComposeStatus(w http.ResponseWriter, r *http.Request, status int, name string, page composePage) {
 	if name == "compose-status" && !web.IsHTMX(r) {
 		name = "compose"
 	}
@@ -322,10 +330,10 @@ func (s *Server) renderCompose(w http.ResponseWriter, r *http.Request, name stri
 			page.Suggestions = s.contactSuggestions(r.Context(), user)
 		}
 	}
-	if err := s.render.Render(w, r, name, page); err != nil {
+	if err := s.render.RenderStatus(w, r, status, name, page); err != nil {
 		s.logger.ErrorContext(r.Context(), "render compose",
 			"request_id", RequestID(r.Context()), "error", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		s.renderError(w, r, http.StatusInternalServerError, "")
 	}
 }
 

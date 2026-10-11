@@ -144,7 +144,7 @@ func (s *Server) handleContactSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil || !validCSRF(r, user.CSRFToken) {
-		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		s.renderError(w, r, http.StatusForbidden, sessionExpiredError)
 		return
 	}
 	page := contactsPage{
@@ -189,7 +189,7 @@ func (s *Server) handleContactDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil || !validCSRF(r, user.CSRFToken) {
-		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		s.renderError(w, r, http.StatusForbidden, sessionExpiredError)
 		return
 	}
 	page := contactsPage{
@@ -261,7 +261,7 @@ func (s *Server) renderContacts(w http.ResponseWriter, r *http.Request, name str
 	if err := s.render.Render(w, r, name, page); err != nil {
 		s.logger.ErrorContext(r.Context(), "render contacts",
 			"request_id", RequestID(r.Context()), "error", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		s.renderError(w, r, http.StatusInternalServerError, "")
 	}
 }
 

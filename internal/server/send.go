@@ -71,7 +71,7 @@ func (s *Server) handleComposeSend(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !validCSRF(r, user.CSRFToken) {
-		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		s.renderComposeStatus(w, r, http.StatusForbidden, "compose-status", composePage{Error: sessionExpiredError})
 		return
 	}
 	if s.sender == nil {

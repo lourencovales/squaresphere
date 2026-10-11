@@ -93,6 +93,11 @@ func (s *Server) handleMailAttachment(w http.ResponseWriter, r *http.Request) {
 
 // servePart resolves one part through the PartSource seam. download selects the
 // Content-Disposition attachment response instead of the inline one.
+//
+// Its error responses stay plain-text http.Error: the endpoint is fetched by
+// the browser as an image or download resource (a rewritten <img src> or an
+// attachment link), never by htmx, so htmx's swap-all error handling never sees
+// these bodies.
 func (s *Server) servePart(w http.ResponseWriter, r *http.Request, download bool) {
 	user, ok := UserFromContext(r.Context())
 	if !ok {
