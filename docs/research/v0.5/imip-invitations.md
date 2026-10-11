@@ -15,6 +15,20 @@ which section; any researcher inference is labelled **[inference]**.
 
 ---
 
+## Decisions taken
+
+Approved before implementation (2026-10-11):
+
+- **Implementation order:** model (`06`) → send (`07`) → receive/RSVP (`08`).
+- **Incoming `REQUEST` (user is attendee):** do not write anything to the
+  calendar on arrival — present an Accept / Tentative / Decline prompt and act
+  only on the user's choice.
+- **Organizer-side `REPLY`:** never mutate the stored event automatically; show
+  the proposed `PARTSTAT` change and require the organizer to confirm, because
+  without S/MIME the sender cannot be cryptographically verified.
+
+---
+
 ## 0. Background the rules rest on
 
 - iTIP is transport-independent scheduling ([RFC 5546]); iMIP is its email
