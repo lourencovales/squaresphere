@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** 02
-**Status:** open
+**Status:** resolved
 
 **What to build:** htmx 4 swaps every response except 204/304, so 4xx/5xx bodies
 now reach the DOM. Adopt that (drop the transitional `noSwap` parity config from
@@ -34,13 +34,35 @@ request the full layout is returned.
 
 **Acceptance criteria:**
 
-- [ ] No `http.Error` plain-text body remains on an htmx-reachable error path
-      (or each remaining one is justified in a comment/test).
-- [ ] The `noSwap` meta is gone; `grep -rn noSwap templates/` returns nothing.
-- [ ] Login-error and CSRF-error paths have regression tests asserting the
+- [x] No `http.Error` plain-text body remains on an htmx-reachable error path
+      (each remaining one — `part.go`'s browser resource fetches and the two
+      render-failure fallbacks — is justified in a comment).
+- [x] The `noSwap` meta is gone; `grep -rn noSwap templates/` returns nothing.
+- [x] Login-error and CSRF-error paths have regression tests asserting the
       fragment body + status for htmx requests and the full page otherwise.
-- [ ] `gofmt -l .` empty; `go build ./...`, `go vet ./...`, `go test ./...` pass.
-- [ ] Browser smoke: trigger a login failure and a CSRF failure; the UI shows
-      the error fragment rather than raw text or a blank pane.
+- [x] `gofmt -l .` empty; `go build ./...`, `go vet ./...`, `go test ./...` pass.
+- [ ] Browser smoke — deferred to ticket 05.
+
+## Resolution (2026-10-11)
+
+Implemented in `e54c757` with P2 follow-ups in `6fd5d93`, merged to `v0.4` in
+`54de8ed`. Removed the transitional `noSwap` meta and converted the
+htmx-reachable `http.Error` bodies to rendered fragments: a new `renderError`
+generic floor (`error.html` gained an optional `Message`), section-appropriate
+fragments where clearer (`renderComposeStatus`, `renderMessageStatus` for the
+load-images 403), and `part.go` left plain-text with a justifying comment
+(browser `<img>`/download fetches, never htmx). `hx-status` deliberately not
+added — no error path needs a target different from its success target.
+
+Independent review (`glm-5.3-flash`, fresh context): **OK with notes** —
+verified every htmx-reachable 4xx/5xx path renders a fragment (exhaustive over
+`internal/server/`), the render-failure fallback is safe against
+header-after-write, and the new tests exercise real handlers with inverse
+assertions. Two P2s fixed in `6fd5d93` (add a positive render assertion so
+`TestBaseDoesNotPinNoSwap` cannot pass vacuously; document `renderError`'s
+pre-write contract) and **re-verified OK**.
+
+Merged gate: `gofmt` clean, build/vet, full `go test ./...` (incl. integration)
+green; `grep -rn noSwap templates/` empty. Browser smoke is ticket 05's.
 
 ## Comments

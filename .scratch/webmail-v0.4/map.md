@@ -56,10 +56,14 @@ whole of v0.4 unless more is added.
   the upgrade checker found the `filters.html` inheritance reliance, fixed there
   with `hx-target:inherited`/`hx-swap:inherited`; reviewed **OK with notes**
   (one P2 on a stale doc line dispositioned to ticket 05); gate green.
-- [Upload indicator](issues/03-upload-progress-indicator.md): replace the
-  progress bar with an `htmx-indicator` on the compose form.
-- [Swap-all errors](issues/04-swap-all-error-responses.md): drop `noSwap`, render
-  fragments on htmx-reachable error paths, verify the login-error path.
+- [Upload indicator](issues/03-upload-progress-indicator.md): replaced the
+  progress bar with `hx-indicator:inherited="#compose-uploading"` on the compose
+  form (so the Send button shows it too); `c59b4a3`, merged `7149a3b`; reviewed
+  **OK with notes**.
+- [Swap-all errors](issues/04-swap-all-error-responses.md): dropped `noSwap`,
+  added `renderError` + section fragments for htmx-reachable error paths,
+  verified the login-error path; `e54c757` + `6fd5d93`, merged `54de8ed`;
+  reviewed **OK with notes**, P2s fixed and re-verified OK.
 - [Verification/docs/release](issues/05-verification-docs-release.md): upgrade
   checker, full gate + smoke checklist, docs/ADR/CHANGELOG, CI filter, tag.
 
