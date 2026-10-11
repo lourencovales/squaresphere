@@ -23,8 +23,9 @@ query parameters on `GET /calendar`, plus toolbar controls. Reuse the existing
 list → `Expand` → place pipeline unchanged; only the window and the rendering
 differ.
 
-- **Windows** (computed in the viewer's location, so DST days are 24h and the
-  grid lines up with local midnights):
+- **Windows** (boundaries computed in the viewer's location via `AddDate`, so
+  every window starts and ends at a local midnight and a DST-transition day is
+  its true local length — 23h or 25h, not a fixed 24h):
   - `day`: `[anchor, anchor+1d)`.
   - `week`: `[weekStart(anchor), +7d)`, week starts Monday.
   - `month`: the 6-week grid containing the anchor month —
@@ -56,7 +57,8 @@ Out of scope (keep as follow-ups): an hour-by-hour time grid, drag/resize,
 
 - Go unit tests for the window math per view: month boundary, the 42-cell month
   grid including leading/trailing days, Monday week start, and a DST-transition
-  day keeping 24 local hours.
+  day whose boundaries stay local midnights (asserting the real 23h/25h day,
+  not a fixed 24h).
 - Handler tests rendering each view: the grid/cells and the navigation links
   (`view`/`date`), and that an event occurrence appears in the correct cell.
 - Existing agenda tests keep passing (the agenda is the `view=agenda` case).
