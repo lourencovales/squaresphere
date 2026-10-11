@@ -6,8 +6,10 @@ postfix + dovecot + postgres mail stack. The plan of record is
 decisions live in `docs/adr/` and domain vocabulary in `GLOSSARY.md`.
 Deployment is documented in [`docs/deployment.md`](docs/deployment.md); what
 shipped in this release and its known limitations are in
-[`docs/release-notes-v0.3.md`](docs/release-notes-v0.3.md) (the v0.2 and v0.1
-baselines are
+[`docs/release-notes-v0.5.md`](docs/release-notes-v0.5.md) (the v0.4, v0.3, v0.2
+and v0.1 baselines are
+[`docs/release-notes-v0.4.md`](docs/release-notes-v0.4.md),
+[`docs/release-notes-v0.3.md`](docs/release-notes-v0.3.md),
 [`docs/release-notes-v0.2.md`](docs/release-notes-v0.2.md) and
 [`docs/release-notes-v0.1.md`](docs/release-notes-v0.1.md)).
 
@@ -40,7 +42,7 @@ upgrades) is `docs/deployment.md`.
 
 ## Feature matrix
 
-How v0.3 compares with a Roundcube-class deployment. "Partial" means the
+How v0.5 compares with a Roundcube-class deployment. "Partial" means the
 feature works but with a documented limitation.
 
 | Capability | Webmail v0.3 | Roundcube |
@@ -59,7 +61,9 @@ feature works but with a documented limitation.
 | Keyboard shortcuts | Yes (`j` `k` `o`/Enter `r` `f` `d` `s` `?`) | Yes |
 | Per-user settings, light/dark theme, responsive layout | Yes | Yes |
 | Address book / contacts (CardDAV) | Yes | Yes |
-| Calendar (CalDAV): agenda view + event create/edit/delete | Partial (config-gated; agenda only — no month/week/day) | Yes |
+| Calendar (CalDAV): day/week/month/agenda views, event CRUD, recurrence | Yes (config-gated; no hour grid or drag/resize) | Yes |
+| Calendar invitations (iMIP: send request/cancel, RSVP, apply replies) | Yes (unsigned — no S/MIME; prompt/confirm) | Yes |
+| Calendar reminders (`VALARM`, notifications) | Partial (open tab only; no background delivery) | Yes |
 | Timezone-aware recurrence, single-occurrence vs series edits | Yes (no "this and future") | Yes |
 | Send-as identities / aliases | Yes (display name + From + Reply-To) | Yes |
 | Sieve / filter editing (ManageSieve) | Yes (config-gated; live verify deferred) | Yes |
@@ -68,12 +72,11 @@ feature works but with a documented limitation.
 | Plugin loading | No (compile-time seams + hook bus only) | Yes |
 | Application-UI internationalisation, spell check | No | Yes |
 
-The accepted calendar limitations (series edits
-do not carry authored `EXDATE`/`RDATE`/`STATUS`, "this and future" is out,
-agenda-only, and no invites/sharing/alarms/offline) are recorded in
-[`docs/release-notes-v0.3.md`](docs/release-notes-v0.3.md); the v0.2 deferrals
-(live QUOTA and ManageSieve verification, the CardDAV/nginx edge fix, the
-multi-tab cap-2 IDLE behaviour) remain in
+The remaining calendar limitations (no "this and future", no hour grid or
+drag/resize, no calendar sharing/ACLs, no offline/PWA) and the unsigned-invitation
+gap are recorded in [`docs/release-notes-v0.5.md`](docs/release-notes-v0.5.md);
+the v0.2 deferrals (live QUOTA and ManageSieve verification, the CardDAV/nginx
+edge fix, the multi-tab cap-2 IDLE behaviour) remain in
 [`docs/release-notes-v0.2.md`](docs/release-notes-v0.2.md).
 
 ## Library stack

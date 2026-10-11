@@ -1176,3 +1176,219 @@ Run npx htmx.org@4.0.0 upgrade-check -- . against the repo and classify every fi
 - htmx 4 upgrade checker clean (no unclassified finding): npx htmx.org@4.0.0 upgrade-check -- .
 
 ---
+
+## Phase v0.5-1: Calendar depth and the browser smoke harness
+
+Close the UI-shaped v0.3 calendar limitations and give the browser smoke checks a versioned home: a whole-series-edit merge fix, day/week/month views, VALARM reminders parsed from events, and the out-of-repo probe moved into a nested tools/browser-smoke module. No schema or configuration change.
+
+### Tasks
+
+### v0.5-1.1 Series edit merges onto the parsed master
+
+**Depends on:** none
+
+A whole-series calendar edit applied the form's fields onto the parsed master instead of rebuilding it, so authored EXDATE/RDATE/STATUS and unmodelled properties such as ORGANIZER survive.
+
+**Acceptance criteria:**
+
+- A series edit preserves authored EXDATE/RDATE/STATUS and unmodelled properties
+- Pinned by a handler test that fails on the rebuild
+
+**File targets:** `internal/server/calendar.go`, `internal/calendar/event.go`
+
+### v0.5-1.2 Browser smoke harness as a nested module
+
+**Depends on:** none
+
+Move the throwaway chromedp probe into tools/browser-smoke as a nested Go module (cmd/smoke, cmd/diag), so the checks are versioned but the main module keeps no browser dependency and go test ./... stays hermetic.
+
+**Acceptance criteria:**
+
+- tools/browser-smoke is a nested module excluded from the parent build
+- Root go.mod/go.sum unchanged
+- cmd/smoke/cmd/diag reproduce the probe results
+
+**File targets:** `tools/browser-smoke/`, `AGENTS.md`, `docs/dev-environment.md`
+
+### v0.5-1.3 Day/week/month calendar views
+
+**Depends on:** none
+
+Add view=day|week|month alongside the agenda over one window/expand/place pipeline: a fixed 6x7 month grid with Monday-first, local-midnight windows, bookmarkable view/date navigation, and click-a-day-cell to create.
+
+**Acceptance criteria:**
+
+- Windows are local midnights and a DST day is its true length
+- The 42-cell month grid covers leading/trailing days
+- Navigation and day-cell create work in the browser harness
+
+**File targets:** `internal/server/calendar.go`, `templates/partials/calendar.html`, `static/app.css`
+
+### v0.5-1.4 Calendar alarms (open-tab reminders)
+
+**Depends on:** none
+
+Parse VALARM (ACTION:DISPLAY, relative/absolute TRIGGER including RELATED=END, description fallback) and surface the next 24h as open-tab browser notifications behind a consent control.
+
+**Acceptance criteria:**
+
+- VALARM is parsed and attached to occurrences
+- Pending reminders render CSP-safely
+- The browser check sees the consent control
+
+**File targets:** `internal/calendar/event.go`, `internal/server/calendar.go`, `static/calendar-alarms.js`
+
+### Verification Gates
+
+- Full local gate green
+  ```sh
+  ./scripts/ci.sh
+  ```
+- Browser smoke harness green
+  ```sh
+  cd tools/browser-smoke && go run ./cmd/smoke
+  ```
+
+---
+
+## Phase v0.5-2: Email-based invitations (iMIP)
+
+Add calendar invitations over the existing SMTP/IMAP path (iMIP) because the reference CalDAV server exposes no scheduling: an attendee/organizer/SEQUENCE model, sending REQUEST/CANCEL as a disposition-less text/calendar part, and receiving REQUEST/REPLY/CANCEL with RSVP. Unsigned (no S/MIME), with a prompt on arrival and confirmation before an organizer reply is applied.
+
+### Tasks
+
+### v0.5-2.1 iMIP design note
+
+**Depends on:** none
+
+Pin the model, MIME structure, identity mapping, SEQUENCE/DTSTAMP rules, and receive/RSVP rules against RFC 6047/5546/5545.
+
+**Acceptance criteria:**
+
+- RFC-cited design note
+- Ready for 06-08 to implement without re-deciding
+
+**File targets:** `docs/research/v0.5/imip-invitations.md`
+
+### v0.5-2.2 Attendee and organizer model
+
+**Depends on:** none
+
+Make ORGANIZER, ATTENDEE (PARTSTAT/CN/ROLE/RSVP/CUTYPE) and SEQUENCE first-class on calendar.Event, encoded Del-then-Add so the raw clone cannot duplicate them.
+
+**Acceptance criteria:**
+
+- Parse/encode round-trip preserves the parameters
+- A no-op save neither duplicates nor reorders
+- The merge-on-edit path keeps them
+
+**File targets:** `internal/calendar/event.go`
+
+### v0.5-2.3 Send invitations (method=REQUEST / CANCEL)
+
+**Depends on:** none
+
+A compose CalendarPart emitted as the last part of multipart/alternative with no Content-Disposition; an iTIP encode that sets METHOD/CALSCALE and a fresh DTSTAMP; and the event form sending REQUEST per attendee on save and CANCEL on delete.
+
+**Acceptance criteria:**
+
+- The calendar part has no Content-Disposition and carries method/component
+- Attendees receive REQUEST; a significant change bumps SEQUENCE and resends
+- A failed send is retryable and resends with the stored SEQUENCE
+- A removed attendee receives CANCEL
+
+**File targets:** `internal/compose/message.go`, `internal/calendar/itip.go`, `internal/server/calendar.go`, `internal/server/calendar_invite.go`
+
+### v0.5-2.4 Receive invitations and RSVP
+
+**Depends on:** none
+
+Keep text/calendar parts in the parser; correlate ORGANIZER/ATTENDEE to send-as identities; prompt on an incoming REQUEST (writing nothing until the user chooses); confirm an organizer-side REPLY before applying it, newer-wins on SEQUENCE.
+
+**Acceptance criteria:**
+
+- A REQUEST renders the prompt and writes nothing
+- Accept sends REPLY and stores the event
+- A newer REQUEST refreshes the stored copy
+- A REPLY mutates only on confirm; an older SEQUENCE is ignored
+
+**File targets:** `internal/mailparse/`, `internal/server/invitation.go`, `templates/partials/message-invite.html`
+
+### v0.5-2.5 v0.5 closeout and release
+
+**Depends on:** none
+
+Release notes, CHANGELOG, blueprint phase, README matrix, ADR-0013, and the tag/release.
+
+**Acceptance criteria:**
+
+- Release notes and CHANGELOG carry a v0.5 section
+- ADR-0013 records the iMIP decision
+- The whole-release review passes
+
+**File targets:** `docs/release-notes-v0.5.md`, `CHANGELOG.md`, `docs/adr/0013-imip-invitations.md`, `README.md`
+
+### Verification Gates
+
+- Full local gate green
+  ```sh
+  ./scripts/ci.sh
+  ```
+
+---
+
+## Phase v0.5-3: Deferred out of v0.5 (accepted limitations)
+
+Recorded as accepted limitations in docs/release-notes-v0.5.md; none is a silent omission.
+
+### Tasks
+
+### v0.5-3.1 DTSTAMP tie-break and a stale-REQUEST gate
+
+**Depends on:** none
+
+Equal-SEQUENCE replies fall back to last-applied-wins (no DTSTAMP tie-break), and the attendee-side REQUEST has no staleness gate, so a re-delivered older REQUEST could roll the stored copy back. Both are follow-up ticket 09 in .scratch/webmail-v0.5/.
+
+**Acceptance criteria:**
+
+- limitation recorded in the v0.5 release notes
+
+**File targets:** `docs/release-notes-v0.5.md`
+
+### v0.5-3.2 Unsigned invitations (no S/MIME)
+
+**Depends on:** none
+
+RFC 6047 requires S/MIME authentication, which this app cannot do, so an invitation is only as trustworthy as the mail; an organizer’s reply requires confirmation and only identity-matched addresses are honoured (ADR-0013).
+
+**Acceptance criteria:**
+
+- limitation recorded in the v0.5 release notes
+
+**File targets:** `docs/release-notes-v0.5.md`
+
+### v0.5-3.3 Removed-attendee CANCEL is not re-derivable after a retry
+
+**Depends on:** none
+
+Because the resource is written before the mail is sent, an update whose per-removed-attendee CANCEL fails cannot re-derive those CANCELs from a retry; the remaining attendees’ state stays correct.
+
+**Acceptance criteria:**
+
+- limitation recorded in the v0.5 release notes
+
+**File targets:** `docs/release-notes-v0.5.md`
+
+### v0.5-3.4 Open-tab alarms; no hour grid, drag/resize, or sharing/ACLs
+
+**Depends on:** none
+
+Alarms fire only while a tab is open (background delivery needs a service worker); the month/week views are list-in-cell grids with no hour grid or drag/resize; sharing and per-calendar ACLs are not buildable against the reference server (no DAV access-control).
+
+**Acceptance criteria:**
+
+- limitation recorded in the v0.5 release notes
+
+**File targets:** `docs/release-notes-v0.5.md`
+
+---

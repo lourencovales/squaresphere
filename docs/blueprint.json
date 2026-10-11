@@ -1270,7 +1270,7 @@
           "id": "v0.3-2.2",
           "title": "Single-occurrence vs series edits",
           "status": "shipped",
-          "description": "Editing an occurrence writes a RECURRENCE-ID override and leaves the master and its RRULE untouched; editing the series rewrites the master while keeping its overrides; deleting an occurrence cancels it (STATUS:CANCELLED override) and deleting a series removes it. The UI asks which scope applies and the server honours it \u2014 a missing or unparseable scope on a recurring event is an error, not a silent default.",
+          "description": "Editing an occurrence writes a RECURRENCE-ID override and leaves the master and its RRULE untouched; editing the series rewrites the master while keeping its overrides; deleting an occurrence cancels it (STATUS:CANCELLED override) and deleting a series removes it. The UI asks which scope applies and the server honours it — a missing or unparseable scope on a recurring event is an error, not a silent default.",
           "acceptance_criteria": [
             "occurrence edit writes a RECURRENCE-ID override, series edit rewrites the master",
             "occurrence vs series delete both implemented",
@@ -1474,6 +1474,249 @@
         },
         "htmx 4 upgrade checker clean (no unclassified finding): npx htmx.org@4.0.0 upgrade-check -- ."
       ]
+    },
+    {
+      "id": "v0.5-1",
+      "title": "Calendar depth and the browser smoke harness",
+      "description": "Close the UI-shaped v0.3 calendar limitations and give the browser smoke checks a versioned home: a whole-series-edit merge fix, day/week/month views, VALARM reminders parsed from events, and the out-of-repo probe moved into a nested tools/browser-smoke module. No schema or configuration change.",
+      "tasks": [
+        {
+          "id": "v0.5-1.1",
+          "title": "Series edit merges onto the parsed master",
+          "status": "shipped",
+          "description": "A whole-series calendar edit applied the form's fields onto the parsed master instead of rebuilding it, so authored EXDATE/RDATE/STATUS and unmodelled properties such as ORGANIZER survive.",
+          "acceptance_criteria": [
+            "A series edit preserves authored EXDATE/RDATE/STATUS and unmodelled properties",
+            "Pinned by a handler test that fails on the rebuild"
+          ],
+          "file_targets": [
+            "internal/server/calendar.go",
+            "internal/calendar/event.go"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v0.5-1.2",
+          "title": "Browser smoke harness as a nested module",
+          "status": "shipped",
+          "description": "Move the throwaway chromedp probe into tools/browser-smoke as a nested Go module (cmd/smoke, cmd/diag), so the checks are versioned but the main module keeps no browser dependency and go test ./... stays hermetic.",
+          "acceptance_criteria": [
+            "tools/browser-smoke is a nested module excluded from the parent build",
+            "Root go.mod/go.sum unchanged",
+            "cmd/smoke/cmd/diag reproduce the probe results"
+          ],
+          "file_targets": [
+            "tools/browser-smoke/",
+            "AGENTS.md",
+            "docs/dev-environment.md"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v0.5-1.3",
+          "title": "Day/week/month calendar views",
+          "status": "shipped",
+          "description": "Add view=day|week|month alongside the agenda over one window/expand/place pipeline: a fixed 6x7 month grid with Monday-first, local-midnight windows, bookmarkable view/date navigation, and click-a-day-cell to create.",
+          "acceptance_criteria": [
+            "Windows are local midnights and a DST day is its true length",
+            "The 42-cell month grid covers leading/trailing days",
+            "Navigation and day-cell create work in the browser harness"
+          ],
+          "file_targets": [
+            "internal/server/calendar.go",
+            "templates/partials/calendar.html",
+            "static/app.css"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v0.5-1.4",
+          "title": "Calendar alarms (open-tab reminders)",
+          "status": "shipped",
+          "description": "Parse VALARM (ACTION:DISPLAY, relative/absolute TRIGGER including RELATED=END, description fallback) and surface the next 24h as open-tab browser notifications behind a consent control.",
+          "acceptance_criteria": [
+            "VALARM is parsed and attached to occurrences",
+            "Pending reminders render CSP-safely",
+            "The browser check sees the consent control"
+          ],
+          "file_targets": [
+            "internal/calendar/event.go",
+            "internal/server/calendar.go",
+            "static/calendar-alarms.js"
+          ],
+          "dependencies": []
+        }
+      ],
+      "verification_gates": [
+        {
+          "type": "custom_command",
+          "description": "Full local gate green",
+          "command": "./scripts/ci.sh"
+        },
+        {
+          "type": "custom_command",
+          "description": "Browser smoke harness green",
+          "command": "cd tools/browser-smoke && go run ./cmd/smoke"
+        }
+      ]
+    },
+    {
+      "id": "v0.5-2",
+      "title": "Email-based invitations (iMIP)",
+      "description": "Add calendar invitations over the existing SMTP/IMAP path (iMIP) because the reference CalDAV server exposes no scheduling: an attendee/organizer/SEQUENCE model, sending REQUEST/CANCEL as a disposition-less text/calendar part, and receiving REQUEST/REPLY/CANCEL with RSVP. Unsigned (no S/MIME), with a prompt on arrival and confirmation before an organizer reply is applied.",
+      "tasks": [
+        {
+          "id": "v0.5-2.1",
+          "title": "iMIP design note",
+          "status": "shipped",
+          "description": "Pin the model, MIME structure, identity mapping, SEQUENCE/DTSTAMP rules, and receive/RSVP rules against RFC 6047/5546/5545.",
+          "acceptance_criteria": [
+            "RFC-cited design note",
+            "Ready for 06-08 to implement without re-deciding"
+          ],
+          "file_targets": [
+            "docs/research/v0.5/imip-invitations.md"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v0.5-2.2",
+          "title": "Attendee and organizer model",
+          "status": "shipped",
+          "description": "Make ORGANIZER, ATTENDEE (PARTSTAT/CN/ROLE/RSVP/CUTYPE) and SEQUENCE first-class on calendar.Event, encoded Del-then-Add so the raw clone cannot duplicate them.",
+          "acceptance_criteria": [
+            "Parse/encode round-trip preserves the parameters",
+            "A no-op save neither duplicates nor reorders",
+            "The merge-on-edit path keeps them"
+          ],
+          "file_targets": [
+            "internal/calendar/event.go"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v0.5-2.3",
+          "title": "Send invitations (method=REQUEST / CANCEL)",
+          "status": "shipped",
+          "description": "A compose CalendarPart emitted as the last part of multipart/alternative with no Content-Disposition; an iTIP encode that sets METHOD/CALSCALE and a fresh DTSTAMP; and the event form sending REQUEST per attendee on save and CANCEL on delete.",
+          "acceptance_criteria": [
+            "The calendar part has no Content-Disposition and carries method/component",
+            "Attendees receive REQUEST; a significant change bumps SEQUENCE and resends",
+            "A failed send is retryable and resends with the stored SEQUENCE",
+            "A removed attendee receives CANCEL"
+          ],
+          "file_targets": [
+            "internal/compose/message.go",
+            "internal/calendar/itip.go",
+            "internal/server/calendar.go",
+            "internal/server/calendar_invite.go"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v0.5-2.4",
+          "title": "Receive invitations and RSVP",
+          "status": "shipped",
+          "description": "Keep text/calendar parts in the parser; correlate ORGANIZER/ATTENDEE to send-as identities; prompt on an incoming REQUEST (writing nothing until the user chooses); confirm an organizer-side REPLY before applying it, newer-wins on SEQUENCE.",
+          "acceptance_criteria": [
+            "A REQUEST renders the prompt and writes nothing",
+            "Accept sends REPLY and stores the event",
+            "A newer REQUEST refreshes the stored copy",
+            "A REPLY mutates only on confirm; an older SEQUENCE is ignored"
+          ],
+          "file_targets": [
+            "internal/mailparse/",
+            "internal/server/invitation.go",
+            "templates/partials/message-invite.html"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v0.5-2.5",
+          "title": "v0.5 closeout and release",
+          "status": "shipped",
+          "description": "Release notes, CHANGELOG, blueprint phase, README matrix, ADR-0013, and the tag/release.",
+          "acceptance_criteria": [
+            "Release notes and CHANGELOG carry a v0.5 section",
+            "ADR-0013 records the iMIP decision",
+            "The whole-release review passes"
+          ],
+          "file_targets": [
+            "docs/release-notes-v0.5.md",
+            "CHANGELOG.md",
+            "docs/adr/0013-imip-invitations.md",
+            "README.md"
+          ],
+          "dependencies": []
+        }
+      ],
+      "verification_gates": [
+        {
+          "type": "custom_command",
+          "description": "Full local gate green",
+          "command": "./scripts/ci.sh"
+        }
+      ]
+    },
+    {
+      "id": "v0.5-3",
+      "title": "Deferred out of v0.5 (accepted limitations)",
+      "description": "Recorded as accepted limitations in docs/release-notes-v0.5.md; none is a silent omission.",
+      "tasks": [
+        {
+          "id": "v0.5-3.1",
+          "title": "DTSTAMP tie-break and a stale-REQUEST gate",
+          "status": "deferred",
+          "description": "Equal-SEQUENCE replies fall back to last-applied-wins (no DTSTAMP tie-break), and the attendee-side REQUEST has no staleness gate, so a re-delivered older REQUEST could roll the stored copy back. Both are follow-up ticket 09 in .scratch/webmail-v0.5/.",
+          "acceptance_criteria": [
+            "limitation recorded in the v0.5 release notes"
+          ],
+          "file_targets": [
+            "docs/release-notes-v0.5.md"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v0.5-3.2",
+          "title": "Unsigned invitations (no S/MIME)",
+          "status": "deferred",
+          "description": "RFC 6047 requires S/MIME authentication, which this app cannot do, so an invitation is only as trustworthy as the mail; an organizer’s reply requires confirmation and only identity-matched addresses are honoured (ADR-0013).",
+          "acceptance_criteria": [
+            "limitation recorded in the v0.5 release notes"
+          ],
+          "file_targets": [
+            "docs/release-notes-v0.5.md"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v0.5-3.3",
+          "title": "Removed-attendee CANCEL is not re-derivable after a retry",
+          "status": "deferred",
+          "description": "Because the resource is written before the mail is sent, an update whose per-removed-attendee CANCEL fails cannot re-derive those CANCELs from a retry; the remaining attendees’ state stays correct.",
+          "acceptance_criteria": [
+            "limitation recorded in the v0.5 release notes"
+          ],
+          "file_targets": [
+            "docs/release-notes-v0.5.md"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v0.5-3.4",
+          "title": "Open-tab alarms; no hour grid, drag/resize, or sharing/ACLs",
+          "status": "deferred",
+          "description": "Alarms fire only while a tab is open (background delivery needs a service worker); the month/week views are list-in-cell grids with no hour grid or drag/resize; sharing and per-calendar ACLs are not buildable against the reference server (no DAV access-control).",
+          "acceptance_criteria": [
+            "limitation recorded in the v0.5 release notes"
+          ],
+          "file_targets": [
+            "docs/release-notes-v0.5.md"
+          ],
+          "dependencies": []
+        }
+      ],
+      "verification_gates": []
     }
   ]
 }

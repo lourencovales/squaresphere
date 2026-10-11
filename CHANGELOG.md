@@ -4,6 +4,33 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
+## [v0.5] - 2026-10-11
+
+Fifth release: **calendar depth, calendar alarms, and email-based invitations
+(iMIP)**, plus the two v0.4.1 bug fixes (first released here) and a versioned
+browser smoke harness. No schema or configuration change.
+
+- **v0.4.1 fixes.** The realtime long poll reconciles the watched folder once
+  when its IDLE watcher starts, so mail delivered while no watcher was live
+  (a restart, an external expunge) appears without waiting for the next new
+  message; and the sandboxed HTML message body is sized by CSS, since an
+  opaque-origin frame cannot be auto-fit.
+- **Calendar views.** Day/week/month grids alongside the agenda, sharing one
+  expand pipeline; Monday-first, local-midnight windows; bookmarkable
+  `view`/`date` navigation; click a day cell to create.
+- **Calendar alarms.** `VALARM` `DISPLAY` reminders (relative/absolute triggers)
+  as open-tab browser notifications behind a consent control.
+- **Invitations (iMIP).** Send `REQUEST`/`CANCEL` as a disposition-less
+  `text/calendar` part inside `multipart/alternative`; receive `REQUEST`/
+  `REPLY`/`CANCEL` with identity correlation; prompt on arrival and confirm a
+  reply before it changes anything ([ADR-0013](docs/adr/0013-imip-invitations.md)).
+- **Series-edit fix.** A whole-series edit merges the form's changes onto the
+  parsed master, preserving authored `EXDATE`/`RDATE`/`STATUS` and `ORGANIZER`.
+- **Browser harness.** `tools/browser-smoke/` nested module (`cmd/smoke`,
+  `cmd/diag`); the main module keeps no browser dependency.
+- Docs: `docs/release-notes-v0.5.md`, ADR-0013, and
+  `docs/research/v0.5/{imip-invitations,radicale-calendar-capabilities}.md`.
+
 ## [v0.4] - 2026-10-11
 
 Fourth release: the **frontend runtime moves to htmx 4.0.0**. A
