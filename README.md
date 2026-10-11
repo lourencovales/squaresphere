@@ -45,7 +45,7 @@ upgrades) is `docs/deployment.md`.
 How v0.5 compares with a Roundcube-class deployment. "Partial" means the
 feature works but with a documented limitation.
 
-| Capability | Webmail v0.3 | Roundcube |
+| Capability | Webmail v0.5 | Roundcube |
 | --- | --- | --- |
 | IMAP login, server-side sessions, encrypted password vault | Yes | Yes |
 | Folder tree with special-use mapping and unread/status badges | Yes | Yes |

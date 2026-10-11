@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** 02
-**Status:** claimed
+**Status:** resolved
 
 **What to build:** replace the agenda-only calendar with day, week, and month
 views, sharing one window/expand/place pipeline.

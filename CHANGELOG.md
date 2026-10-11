@@ -30,6 +30,12 @@ browser smoke harness. No schema or configuration change.
   `cmd/diag`); the main module keeps no browser dependency.
 - Docs: `docs/release-notes-v0.5.md`, ADR-0013, and
   `docs/research/v0.5/{imip-invitations,radicale-calendar-capabilities}.md`.
+- **Accepted v0.5 limitations** (full list in
+  [`docs/release-notes-v0.5.md`](docs/release-notes-v0.5.md)): invitations are
+  unsigned (no S/MIME, [ADR-0013](docs/adr/0013-imip-invitations.md)); the
+  `DTSTAMP` tie-break and stale-`REQUEST` gate are deferred; calendar `CANCEL`
+  is remove-only on the attendee side; alarms need an open tab; and there is no
+  hour grid/drag-resize, sharing/ACLs, or offline/PWA.
 
 ## [v0.4] - 2026-10-11
 

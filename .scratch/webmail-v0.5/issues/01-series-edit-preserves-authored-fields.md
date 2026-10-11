@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** —
-**Status:** claimed
+**Status:** resolved
 
 **What to build:** stop a whole-series calendar edit from silently dropping
 authored fields the create/edit form does not model.

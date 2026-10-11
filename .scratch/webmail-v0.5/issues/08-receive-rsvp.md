@@ -32,7 +32,7 @@ Implement design §5 of
   attendee (ticket-06 review note: delegation/MEMBER/DIR/LANGUAGE are otherwise
   dropped).
 - **`CANCEL` (user is an attendee):** only when the `CANCEL`'s `SEQUENCE` ≥ the
-  stored one; prompt to remove/mark cancelled (an unknown `UID` is logged and
+  stored one; prompt to remove the stored event (unknown `UID` logged and
   ignored).
 
 ## UI / wiring

@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** —
-**Status:** claimed
+**Status:** resolved
 
 **What to build:** give the browser smoke checks a versioned home in the repo
 without adding a browser dependency to the main module.

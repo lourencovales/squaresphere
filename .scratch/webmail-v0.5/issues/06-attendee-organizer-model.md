@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** 05
-**Status:** claimed
+**Status:** resolved
 
 **What to build:** make `ORGANIZER`, `ATTENDEE`, and `SEQUENCE` first-class on
 `calendar.Event` so the send/receive tickets have real state to work with.

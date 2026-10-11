@@ -18,8 +18,8 @@ an incoming MIME parser (`internal/mailparse`).
 
 ## Decision
 
-- **Send** `method=REQUEST`/`CANCEL` as a **disposition-less `text/calendar`
-  part inside `multipart/alternative`**, with a `text/plain` fallback — not an
+- **Send** `method=REQUEST`/`CANCEL` as an iTIP ([RFC 5546]) message — a
+  **disposition-less `text/calendar` part inside `multipart/alternative`**, with a `text/plain` fallback — not an
   attachment, because Outlook treats an attachment-dispositioned `text/calendar`
   part as a plain file rather than an invitation. The full rules (MIME, identity
   mapping, `SEQUENCE` bumps, `DTSTAMP`) are pinned in
@@ -39,8 +39,11 @@ an incoming MIME parser (`internal/mailparse`).
 
 - Scheduling works against any IMAP/SMTP stack, not just a DAV scheduler.
 - Delegation, per-instance (`RECURRENCE-ID`) invitations, iTIP `COUNTER`, and
-  S/MIME are out of scope; the model leaves unmodelled properties on the raw
-  component where it can.
+  S/MIME are out of scope. Unmodelled *properties* survive on the raw component,
+  but a parameter on the `ORGANIZER`/`ATTENDEE` lines the model rebuilds
+  (`DELEGATED-FROM`/`DELEGATED-TO`/`SENT-BY`/`MEMBER`/`DIR`/`LANGUAGE`) is
+  dropped on re-encode; the organizer-side `REPLY` path merges them by
+  cal-address but the send/attendee paths do not.
 - Sharing/ACLs are not buildable against this server and are dropped from the
   roadmap; they are an operator/config concern, not a client feature.
 

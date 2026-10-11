@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** 03
-**Status:** claimed
+**Status:** resolved
 
 **What to build:** parse `VALARM` from calendar events and fire browser
 notifications for upcoming reminders while the app is open.
