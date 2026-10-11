@@ -74,6 +74,36 @@ func newRequestID() string {
 	return hex.EncodeToString(b[:])
 }
 
+// errorView is the generic error fragment's data. Message overrides the
+// fragment's default copy; an empty Message keeps the generic wording.
+type errorView struct {
+	Message string
+}
+
+// sessionExpiredError is the message shown when a request fails its CSRF check.
+// It names no cause, so it cannot help a forger, and matches the login form's
+// expired-session wording.
+const sessionExpiredError = "Your session expired. Please try again."
+
+// renderError writes the generic error fragment with status. htmx 4 swaps every
+// response except 204/304, so an htmx request that hits an error would otherwise
+// swap a plain-text http.Error body into its target and corrupt the pane. The
+// error fragment is the floor for failures with no section-specific fragment.
+//
+// Callers must invoke renderError before writing any header or body: on a
+// template-render failure the plain-text fallback calls http.Error, which
+// appends to whatever the response already holds. The fallback is safe because
+// web.RenderStatus renders the whole template into memory and only then writes
+// headers, so a render error leaves the response untouched. Every current
+// caller satisfies this, as each renders before its first write.
+func (s *Server) renderError(w http.ResponseWriter, r *http.Request, status int, msg string) {
+	if err := s.render.RenderStatus(w, r, status, "error", errorView{Message: msg}); err != nil {
+		s.logger.ErrorContext(r.Context(), "render error fragment",
+			"request_id", RequestID(r.Context()), "status", status, "error", err)
+		http.Error(w, http.StatusText(status), status)
+	}
+}
+
 // Recover catches panics from downstream handlers and turns them into a 500.
 // It is htmx-aware: htmx requests get a fragment, other requests the full
 // error page. A panic before any header is written renders the error page; a
@@ -102,7 +132,7 @@ func Recover(logger *slog.Logger, renderer *web.Renderer) Middleware {
 				if rw.wroteHeader {
 					return
 				}
-				if err := renderer.RenderStatus(rw, r, http.StatusInternalServerError, "error", nil); err != nil {
+				if err := renderer.RenderStatus(rw, r, http.StatusInternalServerError, "error", errorView{}); err != nil {
 					logger.ErrorContext(r.Context(), "render error page",
 						"request_id", RequestID(r.Context()), "error", err)
 					http.Error(rw, "internal server error", http.StatusInternalServerError)

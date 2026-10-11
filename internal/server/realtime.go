@@ -81,7 +81,7 @@ func (s *Server) handleMailUpdates(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.logger.ErrorContext(r.Context(), "realtime: acquire watcher",
 			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		s.renderError(w, r, http.StatusInternalServerError, "")
 		return
 	}
 	defer release()
@@ -158,6 +158,6 @@ func (s *Server) renderRealtime(w http.ResponseWriter, r *http.Request, name str
 	if err := s.render.Render(w, r, name, data); err != nil {
 		s.logger.ErrorContext(r.Context(), "render realtime",
 			"request_id", RequestID(r.Context()), "error", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		s.renderError(w, r, http.StatusInternalServerError, "")
 	}
 }

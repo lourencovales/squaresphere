@@ -43,6 +43,6 @@ func (s *Server) handleHelp(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		s.logger.ErrorContext(r.Context(), "render help page",
 			"request_id", RequestID(r.Context()), "error", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		s.renderError(w, r, http.StatusInternalServerError, "")
 	}
 }

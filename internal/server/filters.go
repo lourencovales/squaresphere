@@ -294,7 +294,7 @@ func (s *Server) beginFilterWrite(w http.ResponseWriter, r *http.Request) (*Auth
 		return nil, filtersPage{}, false
 	}
 	if err := r.ParseForm(); err != nil || !validCSRF(r, user.CSRFToken) {
-		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		s.renderError(w, r, http.StatusForbidden, sessionExpiredError)
 		return nil, filtersPage{}, false
 	}
 	page := filtersPage{CSRFToken: user.CSRFToken, Available: s.filters != nil, Rules: submittedRules(r)}
@@ -392,6 +392,6 @@ func (s *Server) renderFilters(w http.ResponseWriter, r *http.Request, view filt
 	if err := s.render.RenderStatus(w, r, status, "filters", view); err != nil {
 		s.logger.ErrorContext(r.Context(), "render filters page",
 			"request_id", RequestID(r.Context()), "error", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		s.renderError(w, r, http.StatusInternalServerError, "")
 	}
 }

@@ -228,7 +228,7 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil || !validCSRF(r, user.CSRFToken) {
-		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		s.renderError(w, r, http.StatusForbidden, sessionExpiredError)
 		return
 	}
 	submitted := submittedSettings(r)
@@ -278,7 +278,7 @@ func (s *Server) handleIdentitySave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil || !validCSRF(r, user.CSRFToken) {
-		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		s.renderError(w, r, http.StatusForbidden, sessionExpiredError)
 		return
 	}
 
@@ -321,7 +321,7 @@ func (s *Server) handleIdentityDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil || !validCSRF(r, user.CSRFToken) {
-		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		s.renderError(w, r, http.StatusForbidden, sessionExpiredError)
 		return
 	}
 	id, err := strconv.ParseInt(strings.TrimSpace(r.FormValue("identity_id")), 10, 64)
@@ -411,7 +411,7 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, view set
 	if err := s.render.RenderStatus(w, r, status, "settings", view); err != nil {
 		s.logger.ErrorContext(r.Context(), "render settings page",
 			"request_id", RequestID(r.Context()), "error", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		s.renderError(w, r, http.StatusInternalServerError, "")
 	}
 }
 

@@ -181,11 +181,7 @@ func (s *Server) handleMailMessage(w http.ResponseWriter, r *http.Request) {
 	// treated as absent rather than wrapping.
 	uid, _ := strconv.ParseUint(strings.TrimSpace(r.URL.Query().Get("uid")), 10, 32)
 	view := s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), requestOrigin(r))
-	if err := s.render.Render(w, r, "message", view); err != nil {
-		s.logger.ErrorContext(r.Context(), "render message view",
-			"request_id", RequestID(r.Context()), "error", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
-	}
+	s.renderMessage(w, r, view)
 }
 
 // WithRemotePolicy sets the server-wide default remote-image policy used when
@@ -217,11 +213,7 @@ func (s *Server) handleMailLoadImages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !validCSRF(r, user.CSRFToken) {
-		http.Error(w, "invalid CSRF token", http.StatusForbidden)
-		return
-	}
-	if s.remotePolicyFor(user) == sanitize.RemoteNever {
-		http.Error(w, "remote images are disabled", http.StatusForbidden)
+		s.renderError(w, r, http.StatusForbidden, sessionExpiredError)
 		return
 	}
 	folder := strings.TrimSpace(r.URL.Query().Get("folder"))
@@ -229,12 +221,16 @@ func (s *Server) handleMailLoadImages(w http.ResponseWriter, r *http.Request) {
 		folder = defaultFolder
 	}
 	uid, _ := strconv.ParseUint(strings.TrimSpace(r.URL.Query().Get("uid")), 10, 32)
-	view := s.messageViewPolicy(r.Context(), user, folder, pageNumber(r), uint32(uid), sanitize.RemoteAllow, requestOrigin(r))
-	if err := s.render.Render(w, r, "message", view); err != nil {
-		s.logger.ErrorContext(r.Context(), "render message view",
-			"request_id", RequestID(r.Context()), "error", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+	if s.remotePolicyFor(user) == sanitize.RemoteNever {
+		// Keep the message in the pane: the refusal is about the image load, not
+		// the message, and htmx swaps the whole target.
+		view := s.messageViewPolicy(r.Context(), user, folder, pageNumber(r), uint32(uid), sanitize.RemoteNever, requestOrigin(r))
+		view.Error = "Remote images are disabled for this account."
+		s.renderMessageStatus(w, r, http.StatusForbidden, view)
+		return
 	}
+	view := s.messageViewPolicy(r.Context(), user, folder, pageNumber(r), uint32(uid), sanitize.RemoteAllow, requestOrigin(r))
+	s.renderMessage(w, r, view)
 }
 
 // messageView builds the view model for one message. The message is opened

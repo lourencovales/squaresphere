@@ -372,7 +372,7 @@ func (s *Server) handleCalendarSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil || !validCSRF(r, user.CSRFToken) {
-		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		s.renderError(w, r, http.StatusForbidden, sessionExpiredError)
 		return
 	}
 	form := eventFormFromRequest(r)
@@ -407,7 +407,7 @@ func (s *Server) handleCalendarDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil || !validCSRF(r, user.CSRFToken) {
-		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		s.renderError(w, r, http.StatusForbidden, sessionExpiredError)
 		return
 	}
 	page := s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, true)
@@ -494,7 +494,7 @@ func (s *Server) handleCalendarVisibility(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if err := r.ParseForm(); err != nil || !validCSRF(r, user.CSRFToken) {
-		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		s.renderError(w, r, http.StatusForbidden, sessionExpiredError)
 		return
 	}
 	if _, ok := s.calendarStore(user); !ok {
@@ -857,7 +857,7 @@ func (s *Server) renderCalendar(w http.ResponseWriter, r *http.Request, page age
 	if err := s.render.Render(w, r, "calendar", page); err != nil {
 		s.logger.ErrorContext(r.Context(), "render calendar",
 			"request_id", RequestID(r.Context()), "error", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		s.renderError(w, r, http.StatusInternalServerError, "")
 	}
 }
 

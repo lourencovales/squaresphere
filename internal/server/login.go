@@ -75,13 +75,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.logger.ErrorContext(r.Context(), "login: issue csrf token",
 			"request_id", RequestID(r.Context()), "error", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		s.renderError(w, r, http.StatusInternalServerError, "")
 		return
 	}
 	if err := s.render.Render(w, r, "login", loginPage{CSRFToken: token}); err != nil {
 		s.logger.ErrorContext(r.Context(), "render login page",
 			"request_id", RequestID(r.Context()), "error", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		s.renderError(w, r, http.StatusInternalServerError, "")
 	}
 }
 
@@ -254,7 +254,7 @@ func (s *Server) handleMail(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		s.logger.ErrorContext(r.Context(), "render mail page",
 			"request_id", RequestID(r.Context()), "error", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		s.renderError(w, r, http.StatusInternalServerError, "")
 	}
 }
 
@@ -313,7 +313,7 @@ func (s *Server) stopUserWatcher(username string) {
 func (s *Server) loginError(w http.ResponseWriter, r *http.Request, status int, msg, username string) {
 	token, err := ensureCSRFCookie(w, r)
 	if err != nil {
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		s.renderError(w, r, http.StatusInternalServerError, "")
 		return
 	}
 	if err := s.render.RenderStatus(w, r, status, "login", loginPage{
@@ -323,7 +323,7 @@ func (s *Server) loginError(w http.ResponseWriter, r *http.Request, status int, 
 	}); err != nil {
 		s.logger.ErrorContext(r.Context(), "render login error",
 			"request_id", RequestID(r.Context()), "error", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		s.renderError(w, r, http.StatusInternalServerError, "")
 	}
 }
 
