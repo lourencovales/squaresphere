@@ -2,7 +2,9 @@
 
 **Type:** research
 **Blocked by:** —
-**Status:** claimed
+**Status:** resolved
+
+**Deliverable:** [`docs/research/v0.5/imip-invitations.md`](../../../docs/research/v0.5/imip-invitations.md).
 
 **Question:** pin the design for email-based calendar invitations (iMIP, RFC
 6047) before implementation: the attendee/organizer model, the MIME structure
