@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1599,5 +1600,38 @@ func TestCalendarAgendaRendersPendingReminders(t *testing.T) {
 	outsideAt := far.Add(-15 * time.Minute).Format(time.RFC3339)
 	if strings.Contains(body, `data-at="`+outsideAt+`"`) {
 		t.Errorf("alarm outside the 24h horizon was rendered:\n%s", body)
+	}
+}
+
+// TestPendingRemindersHorizonAndOrder pins the (now, now+24h] window and the
+// fire-time ordering: an alarm exactly now is excluded, one exactly at the
+// horizon is included, and reminders order by fire time rather than by the
+// rendered RFC3339 string.
+func TestPendingRemindersHorizonAndOrder(t *testing.T) {
+	now := time.Date(2026, 3, 15, 8, 0, 0, 0, time.UTC)
+	horizon := now.Add(reminderHorizon)
+	occurrence := func(at time.Time, title string) calendar.Occurrence {
+		return calendar.Occurrence{
+			Summary: title,
+			Alarms:  []calendar.OccurrenceAlarm{{FireTime: at, Description: title}},
+		}
+	}
+
+	if got := pendingReminders(occurrence(now, "exactly-now"), now, horizon); len(got) != 0 {
+		t.Errorf("alarm exactly at now was included: %+v", got)
+	}
+	if got := pendingReminders(occurrence(horizon.Add(time.Second), "beyond"), now, horizon); len(got) != 0 {
+		t.Errorf("alarm beyond the horizon was included: %+v", got)
+	}
+	soon := pendingReminders(occurrence(now.Add(time.Hour), "soon"), now, horizon)
+	atHorizon := pendingReminders(occurrence(horizon, "at-horizon"), now, horizon)
+	if len(soon) != 1 || len(atHorizon) != 1 {
+		t.Fatalf("in-window reminders = %d/%d, want 1/1", len(soon), len(atHorizon))
+	}
+
+	reminders := append(soon, atHorizon...)
+	slices.SortStableFunc(reminders, func(a, b reminderView) int { return a.fireAt.Compare(b.fireAt) })
+	if reminders[0].Title != "soon" || reminders[1].Title != "at-horizon" {
+		t.Errorf("order = [%s, %s], want [soon, at-horizon]", reminders[0].Title, reminders[1].Title)
 	}
 }

@@ -20,8 +20,11 @@ func TestParseAlarmRelativeTriggerFromStart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if len(events) != 1 || len(events[0].Alarms) != 1 {
-		t.Fatalf("got %d events with %d alarms, want 1 with 1", len(events), len(events[0].Alarms))
+	if len(events) != 1 {
+		t.Fatalf("got %d events, want 1", len(events))
+	}
+	if len(events[0].Alarms) != 1 {
+		t.Fatalf("got %d alarms, want 1", len(events[0].Alarms))
 	}
 	alarm := events[0].Alarms[0]
 	if alarm.Offset != -15*time.Minute || alarm.RelatedEnd {

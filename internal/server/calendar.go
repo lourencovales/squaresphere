@@ -203,6 +203,11 @@ type reminderView struct {
 	At          string
 	Title       string
 	Description string
+
+	// fireAt is the parsed fire time, used to order reminders. At is the rendered
+	// RFC3339 string, which is not chronologically ordered across a viewer-side
+	// UTC-offset change (DST), so sorting on it would be wrong.
+	fireAt time.Time
 }
 
 // agendaDay is one day's group of occurrences. key is the day's midnight in the
@@ -669,6 +674,10 @@ func (s *Server) calendarPage(ctx context.Context, user *AuthUser, form eventFor
 	var entries []agendaEntry
 	var reminders []reminderView
 	horizon := now.Add(reminderHorizon)
+	// Reminders are collected from the occurrences of the rendered view, so a
+	// view anchored away from today can omit a reminder that fires within the
+	// horizon (ticket-04 review P2). The default agenda covers the horizon;
+	// collecting the horizon independently of the view is a follow-up.
 	warned := false
 	for i, cal := range calendars {
 		if !visible(prefs, cal.Path) {
@@ -737,7 +746,7 @@ func (s *Server) calendarPage(ctx context.Context, user *AuthUser, form eventFor
 		page.Warning = "Some events could not be read and are hidden."
 	}
 	slices.SortStableFunc(reminders, func(a, b reminderView) int {
-		return strings.Compare(a.At, b.At)
+		return a.fireAt.Compare(b.fireAt)
 	})
 	page.Reminders = reminders
 	return page
@@ -760,6 +769,7 @@ func pendingReminders(occurrence calendar.Occurrence, now, horizon time.Time) []
 			At:          alarm.FireTime.Format(time.RFC3339),
 			Title:       occurrenceTitle(occurrence),
 			Description: description,
+			fireAt:      alarm.FireTime,
 		})
 	}
 	return out
