@@ -22,6 +22,39 @@ The file exports `WEBMAIL_IMAP_*`, `WEBMAIL_SMTP_*`, `WEBMAIL_TEST1_*`,
 match the `WEBMAIL_*` overrides understood by `internal/config` (see
 `docs/configuration.md`).
 
+## Repository credentials (outside the repo)
+
+The Gitea credentials for this repo live outside the repo in
+`/home/claude/webmail-dev/` (mode 600). Reference them by path only — never
+print, copy into the repo, or log the values.
+
+| File | Purpose |
+| --- | --- |
+| `gitea.token` | Gitea user token with repo write. Push over HTTPS with username `lourenco` and this token as the password. |
+| `repo.secret` | Value of the `REPO_SECRET` Gitea Actions secret (the workflows' checkout step). |
+| `release.secret` | Value of the `RELEASE_SECRET` Gitea Actions secret (the release workflow creates the release with it). |
+| `release.token` | Empty/legacy; unused. |
+
+Push without exposing the token, using a throwaway askpass helper:
+
+```sh
+cat > /tmp/git-askpass.sh <<'EOF'
+#!/bin/sh
+case "$1" in
+  Username*) printf '%s' lourenco ;;
+  Password*) printf '%s' "$(cat /home/claude/webmail-dev/gitea.token)" ;;
+esac
+EOF
+chmod 700 /tmp/git-askpass.sh
+GIT_ASKPASS=/tmp/git-askpass.sh GIT_TERMINAL_PROMPT=0 \
+  git push origin refs/heads/v0.4:refs/heads/v0.4
+rm -f /tmp/git-askpass.sh
+```
+
+`v0.4` is both a branch and a tag, so use explicit refspecs. Pushing a `v*` tag
+triggers the tag-only Release workflow, which extracts the `## [vX.Y.Z]`
+CHANGELOG section and publishes the cross-built binary.
+
 ## Mail server
 
 The user provides a live postfix + dovecot server; it replaces the earlier
