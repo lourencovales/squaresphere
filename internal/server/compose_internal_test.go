@@ -98,13 +98,19 @@ func TestComposeFormRendersFields(t *testing.T) {
 		`name="to"`, `name="cc"`, `name="bcc"`, `name="subject"`,
 		`name="body"`, `name="body_format"`, `name="attachments"`,
 		`enctype="multipart/form-data"`,
-		`id="upload-progress"`,
+		`hx-indicator:inherited="#compose-uploading"`,
+		`class="compose-uploading htmx-indicator"`,
 		`hx-disable="find button"`,
 		`name="csrf_token" value="csrf-1"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("compose form missing %q:\n%s", want, body)
 		}
+	}
+	// The granular upload bar is gone: htmx 4's fetch port has no upload
+	// progress event, so the form shows an indeterminate indicator instead.
+	if strings.Contains(body, "<progress") {
+		t.Errorf("compose form still renders a progress bar:\n%s", body)
 	}
 	// The Send button owns its own htmx request, so it needs its own in-flight
 	// disable rather than the form's find-button rule.
