@@ -1,10 +1,13 @@
 {{define "compose"}}
 <section id="compose" class="compose" aria-labelledby="compose-title">
 <h2 id="compose-title">New message</h2>
+<!-- htmx 4's `changed` trigger modifier compares the listening element's own
+     .value; on this form that is undefined, so it would never fire. Debounce
+     input directly instead. -->
 <form method="post" action="/compose/draft" enctype="multipart/form-data"
       hx-post="/compose/draft" hx-target="#compose-status" hx-swap="innerHTML"
       hx-indicator:inherited="#compose-uploading"
-      hx-trigger="submit, input changed delay:3s" hx-disable="find button">
+      hx-trigger="submit, input delay:3s" hx-disable="find button">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 {{if .InReplyTo}}<input type="hidden" name="in_reply_to" value="{{.InReplyTo}}">{{end}}
 {{if .References}}<input type="hidden" name="references" value="{{.References}}">{{end}}

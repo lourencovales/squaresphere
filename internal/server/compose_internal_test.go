@@ -119,6 +119,28 @@ func TestComposeFormRendersFields(t *testing.T) {
 	}
 }
 
+// TestComposeFormAutosaveTrigger pins the debounced autosave trigger. htmx 4's
+// `changed` modifier compares the listening element's own value, which is
+// undefined on the form, so the trigger must not use it.
+func TestComposeFormAutosaveTrigger(t *testing.T) {
+	s := composeTestServer(t, &fakeDraftSaver{})
+
+	rec := httptest.NewRecorder()
+	s.handleCompose(rec, composeRequest(http.MethodGet, "/compose", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("handleCompose status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	const trigger = `hx-trigger="submit, input delay:3s"`
+	if !strings.Contains(body, trigger) {
+		t.Errorf("compose form missing %q:\n%s", trigger, body)
+	}
+	if strings.Contains(body, `hx-trigger="submit, input changed delay:3s"`) {
+		t.Errorf("compose form still uses the htmx 4-dead `changed` trigger:\n%s", body)
+	}
+}
+
 func TestComposeRequiresAuth(t *testing.T) {
 	s := composeTestServer(t, &fakeDraftSaver{})
 

@@ -1117,3 +1117,62 @@ A series edit rebuilds the master from the form model, so authored EXDATE/RDATE/
 **File targets:** `docs/release-notes-v0.3.md`
 
 ---
+
+## Phase v0.4-1: htmx 4.0.0 runtime upgrade
+
+Upgrade the vendored, self-hosted htmx bundle from 2.0.4 to 4.0.0 with no build step or npm dependency, apply the mechanical 4.0 port (explicit attribute inheritance and the htmx:phase:action event scheme), adopt 4.0's swap-all error-response handling with server-rendered fragments, and replace the removed upload-progress bar with an in-flight indicator. Behaviour-preserving: no user-visible feature, schema, or config change.
+
+### Tasks
+
+### v0.4-1.1 Vendor htmx 4.0.0 and apply the mechanical port
+
+**Depends on:** none
+
+Replace static/htmx.min.js with the byte-identical htmx.org@4.0.0 artifact (sha256 + SRI recorded in docs/frontend.md), still self-hosted with no CDN and no frontend build step. Port every template and script: hx-disabled-elt to hx-disable; event listeners renamed to htmx:config:request / htmx:before:request / htmx:after:request / htmx:after:swap with detail read from evt.detail.ctx.*; and the one place that relied on 2.x implicit inheritance, templates/partials/filters.html, fixed with hx-target:inherited / hx-swap:inherited and pinned by a regression test.
+
+**Acceptance criteria:**
+
+- static/htmx.min.js is htmx 4.0.0, byte-identical to the published artifact and self-hosted
+- no hx-disabled-elt remains; event listeners use the htmx:phase:action names and evt.detail.ctx
+- filters.html carries hx-target:inherited/hx-swap:inherited, pinned by a regression test
+
+**File targets:** `static/htmx.min.js`, `templates/`, `static/`, `docs/frontend.md`
+
+### v0.4-1.2 Swap-all error fragments and the compose upload indicator
+
+**Depends on:** v0.4-1.1
+
+Drop the transitional noSwap override: htmx 4 swaps every response except 204/304, so htmx-reachable error bodies render fragments (a renderError floor plus section-specific renderComposeStatus/renderMessageStatus) instead of http.Error plain text; browser resource fetches in part.go stay plain text. Replace the removed htmx:xhr:progress upload bar with an indeterminate htmx-indicator on the compose form, inherited by the Send button via hx-indicator:inherited.
+
+**Acceptance criteria:**
+
+- no htmx-reachable error path yields plain text; part.go stays plain text
+- no noSwap override and no upload-progress bar remain in templates/
+- compose form shows an in-flight htmx-indicator for autosave and Send
+
+**File targets:** `templates/`, `internal/server/`, `static/`
+
+### v0.4-1.3 v0.4 htmx 4 verification and release closeout
+
+**Depends on:** v0.4-1.1, v0.4-1.2
+
+Run npx htmx.org@4.0.0 upgrade-check -- . against the repo and classify every finding (only the intentional hx-disable rename and confirmed false positives remain), take the full local gate green including the real-stack integration suite, update docs/frontend.md and add docs/adr/0012-htmx-4-runtime.md, record the CHANGELOG v0.4 section and release-notes-v0.4.md, add v0.4 to the CI branch filters, and take a whole-release independent reviewer pass.
+
+**Acceptance criteria:**
+
+- upgrade checker run recorded with no unclassified finding
+- full gate green (gofmt, build, vet, tests including integration)
+- frontend/ADR/CHANGELOG/release notes and the CI filter updated
+- whole-release reviewer pass done
+
+**File targets:** `docs/frontend.md`, `docs/adr/0012-htmx-4-runtime.md`, `CHANGELOG.md`, `docs/release-notes-v0.4.md`, `.gitea/workflows/ci.yaml`
+
+### Verification Gates
+
+- Full local gate green (gofmt, build, vet, tests including integration)
+  ```sh
+  ./scripts/ci.sh
+  ```
+- htmx 4 upgrade checker clean (no unclassified finding): npx htmx.org@4.0.0 upgrade-check -- .
+
+---

@@ -71,5 +71,6 @@ Docs and CI complete; whole-release review pending.
   - a CSRF failure shows the error fragment, not a blank pane;
   - composing with an attachment shows the in-flight indicator (Save draft and
     Send), then clears on response;
+  - type in compose, autosave fires ~3s later;
   - realtime OOB refresh updates folder badges / the open list;
   - message-pane swaps rebind message frames (auto-fit still works).
