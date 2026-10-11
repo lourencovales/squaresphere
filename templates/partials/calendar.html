@@ -28,10 +28,10 @@
 <a class="next" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#calendar" hx-swap="outerHTML" aria-label="Next period">Next &#8250;</a>
 </nav>
 <nav class="calendar-views" aria-label="Calendar view">
-<a href="{{.AgendaURL}}" hx-get="{{.AgendaURL}}" hx-target="#calendar" hx-swap="outerHTML" {{if .AgendaActive}}aria-current="page"{{end}}>Agenda</a>
-<a href="{{.DayURL}}" hx-get="{{.DayURL}}" hx-target="#calendar" hx-swap="outerHTML" {{if .DayActive}}aria-current="page"{{end}}>Day</a>
-<a href="{{.WeekURL}}" hx-get="{{.WeekURL}}" hx-target="#calendar" hx-swap="outerHTML" {{if .WeekActive}}aria-current="page"{{end}}>Week</a>
-<a href="{{.MonthURL}}" hx-get="{{.MonthURL}}" hx-target="#calendar" hx-swap="outerHTML" {{if .MonthActive}}aria-current="page"{{end}}>Month</a>
+<a href="{{.AgendaURL}}" hx-get="{{.AgendaURL}}" hx-target="#calendar" hx-swap="outerHTML"{{.AgendaCurrentAttr}}>Agenda</a>
+<a href="{{.DayURL}}" hx-get="{{.DayURL}}" hx-target="#calendar" hx-swap="outerHTML"{{.DayCurrentAttr}}>Day</a>
+<a href="{{.WeekURL}}" hx-get="{{.WeekURL}}" hx-target="#calendar" hx-swap="outerHTML"{{.WeekCurrentAttr}}>Week</a>
+<a href="{{.MonthURL}}" hx-get="{{.MonthURL}}" hx-target="#calendar" hx-swap="outerHTML"{{.MonthCurrentAttr}}>Month</a>
 </nav>
 <button type="button" class="new" hx-get="/calendar/new" hx-target="#calendar" hx-swap="outerHTML">+ New event</button>
 </div>

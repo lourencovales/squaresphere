@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"html/template"
 	"net/http"
 	"net/url"
 	"slices"
@@ -294,13 +295,31 @@ type agendaPage struct {
 func (p agendaPage) OccurrenceScopeSelected() bool { return p.Form.Scope == scopeOccurrence }
 func (p agendaPage) SeriesScopeSelected() bool     { return p.Form.Scope != scopeOccurrence }
 
-// AgendaActive and friends mark the current view's selector link. They are
-// template helpers so the view select needs no quoted template action inline
-// in the tag.
-func (p agendaPage) AgendaActive() bool { return p.View == string(viewAgenda) }
-func (p agendaPage) DayActive() bool    { return p.View == string(viewDay) }
-func (p agendaPage) WeekActive() bool   { return p.View == string(viewWeek) }
-func (p agendaPage) MonthActive() bool  { return p.View == string(viewMonth) }
+// AgendaCurrentAttr and friends render the aria-current marker for the active
+// view's selector link. It returns a whole attribute (empty when inactive) as
+// template.HTMLAttr, so the selector needs no conditional template action
+// inside the tag — which trips HTML linters that do not understand Go
+// templates — while still emitting the attribute unescaped.
+func (p agendaPage) AgendaCurrentAttr() template.HTMLAttr {
+	return currentAttr(p.View == string(viewAgenda))
+}
+func (p agendaPage) DayCurrentAttr() template.HTMLAttr {
+	return currentAttr(p.View == string(viewDay))
+}
+func (p agendaPage) WeekCurrentAttr() template.HTMLAttr {
+	return currentAttr(p.View == string(viewWeek))
+}
+func (p agendaPage) MonthCurrentAttr() template.HTMLAttr {
+	return currentAttr(p.View == string(viewMonth))
+}
+
+// currentAttr is the aria-current attribute for the active view, or empty.
+func currentAttr(active bool) template.HTMLAttr {
+	if active {
+		return ` aria-current="page"`
+	}
+	return ""
+}
 
 // handleCalendar renders the calendar for the requested view and anchor date.
 func (s *Server) handleCalendar(w http.ResponseWriter, r *http.Request) {

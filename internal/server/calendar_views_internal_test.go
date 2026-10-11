@@ -353,3 +353,21 @@ func TestCalendarAgendaViewIsDefault(t *testing.T) {
 		t.Errorf("default view should not render a grid:\n%s", body)
 	}
 }
+
+// TestCalendarViewSelectorMarksActiveView pins the aria-current marker on the
+// active view link, and that it reaches the page as a real attribute rather
+// than being escaped (ZgotmplZ) or dropped by html/template.
+func TestCalendarViewSelectorMarksActiveView(t *testing.T) {
+	start := withinWindow(1, 9)
+	s := calendarViewServer(t, icsEvent("a", "Standup", start, start.Add(time.Hour), ""))
+	for _, view := range []string{"agenda", "day", "week", "month"} {
+		rec := calendarRequest(t, http.MethodGet, "/calendar?view="+view+"&date=2026-03-15", nil, calendarUser(), s.handleCalendar)
+		body := rec.Body.String()
+		if got := strings.Count(body, `aria-current="page"`); got != 1 {
+			t.Errorf("view %s: aria-current count = %d, want 1", view, got)
+		}
+		if strings.Contains(body, "ZgotmplZ") || strings.Contains(body, "&#34;page&#34;") {
+			t.Errorf("view %s: aria-current was escaped or dropped by the template", view)
+		}
+	}
+}
