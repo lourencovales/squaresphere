@@ -697,10 +697,6 @@ func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions Calend
 	// Whole-series edit. A form that did not submit a recurrence field at all
 	// keeps the master's authored rule rather than silently clearing it, so an
 	// unrelated edit cannot drop a COUNT/UNTIL/BYDAY series.
-	//
-	// Residual limitation (ticket 11): this rebuilds the master from the form
-	// model, so authored EXDATE/RDATE/STATUS (and ORGANIZER, which the form does
-	// not model at all) are not carried over onto the rewritten master.
 	repeat := form.Repeats
 	if !form.repeatsSet {
 		repeat = master.RRule
@@ -708,7 +704,21 @@ func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions Calend
 	if !repeatAllowed(repeat, master.RRule) {
 		return fmt.Errorf("Choose a valid repeat option.")
 	}
-	event := eventFromForm(form, name, uid, start, end, repeat)
+	// Apply the form's fields onto the parsed master rather than rebuilding it:
+	// the form models only the fields set below, so authored EXDATE/RDATE/STATUS
+	// and unmodelled properties such as ORGANIZER survive through the master's
+	// retained source component. Rebuilding silently dropped them.
+	event := master
+	event.UID = uid
+	event.Summary = strings.TrimSpace(form.Title)
+	event.Description = strings.TrimSpace(form.Notes)
+	event.Location = strings.TrimSpace(form.Location)
+	event.Start = start
+	event.End = end
+	event.AllDay = form.AllDay
+	event.Calendar = name
+	event.TZID = form.Timezone
+	event.RRule = repeat
 	events := append(replaceMaster(existing, uid), event)
 	return s.putEvents(ctx, user, actions, form.Path, events)
 }

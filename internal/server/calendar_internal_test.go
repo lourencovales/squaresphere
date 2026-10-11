@@ -493,6 +493,55 @@ func TestCalendarEditUpdatesTheResource(t *testing.T) {
 	}
 }
 
+// TestCalendarSeriesEditPreservesAuthoredFields proves a whole-series edit
+// applies the form's changes onto the parsed master instead of rebuilding it:
+// authored EXDATE, STATUS and an unmodelled ORGANIZER survive the write.
+func TestCalendarSeriesEditPreservesAuthoredFields(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	extra := "RRULE:FREQ=WEEKLY\r\n" +
+		"EXDATE:" + start.AddDate(0, 0, 7).UTC().Format("20060102T150405Z") + "\r\n" +
+		"STATUS:TENTATIVE\r\n" +
+		"ORGANIZER;CN=Boss:mailto:boss@example.test\r\n"
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/s.ics",
+		icsEvent("series-uid", "Series", start, start.Add(time.Hour), extra))}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"path":       {"/cal/work/s.ics"},
+		"uid":        {"series-uid"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Renamed series"},
+		"from":       {start.UTC().Format("2006-01-02T15:04")},
+		"to":         {start.Add(time.Hour).UTC().Format("2006-01-02T15:04")},
+		"repeats":    {"FREQ=WEEKLY"},
+		"scope":      {"series"},
+		"recurring":  {"1"},
+	}, calendarUser(), s.handleCalendarSave)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if len(fc.put) != 1 {
+		t.Fatalf("put called %d times, want 1", len(fc.put))
+	}
+	master := findEvent(t, fc.put[0].cal, "")
+	if master.Props.Get(ical.PropExceptionDates) == nil {
+		t.Error("series edit dropped the authored EXDATE")
+	}
+	if status, err := master.Props.Text(ical.PropStatus); err != nil || status != "TENTATIVE" {
+		t.Errorf("STATUS = %q (err %v), want TENTATIVE (authored status must survive)", status, err)
+	}
+	if master.Props.Get(ical.PropOrganizer) == nil {
+		t.Error("series edit dropped the authored ORGANIZER")
+	}
+	if summary, err := master.Props.Text(ical.PropSummary); err != nil || summary != "Renamed series" {
+		t.Errorf("SUMMARY = %q (err %v), want the form's edit", summary, err)
+	}
+}
+
 func TestCalendarDeleteRemovesTheEvent(t *testing.T) {
 	fc := newFakeCalendar()
 	fc.calendars = []calendar.Calendar{workCalendar()}
