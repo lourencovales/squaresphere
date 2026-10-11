@@ -590,13 +590,26 @@ func trimMailto(value string) string {
 	return value
 }
 
+// safeParamValue removes the characters an iCalendar parameter value cannot
+// carry. go-ical rejects CR/LF/NUL in property *values* but writes parameter
+// values raw, so a CN built from a stored display name must be sanitized here or
+// it can split the property line.
+func safeParamValue(value string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == 0 {
+			return -1
+		}
+		return r
+	}, value)
+}
+
 // organizerProp encodes the organizer as a mailto: cal-address with an
 // optional CN. Other parameters are not modelled and are not emitted.
 func organizerProp(o Organizer) *ical.Prop {
 	prop := ical.NewProp(ical.PropOrganizer)
 	prop.Value = "mailto:" + o.Address
 	if o.CN != "" {
-		prop.Params.Set(ical.ParamCommonName, o.CN)
+		prop.Params.Set(ical.ParamCommonName, safeParamValue(o.CN))
 	}
 	return prop
 }
@@ -608,19 +621,19 @@ func attendeeProp(a Attendee) *ical.Prop {
 	prop := ical.NewProp(ical.PropAttendee)
 	prop.Value = "mailto:" + a.Address
 	if a.CN != "" {
-		prop.Params.Set(ical.ParamCommonName, a.CN)
+		prop.Params.Set(ical.ParamCommonName, safeParamValue(a.CN))
 	}
 	if a.CUTYPE != "" && !strings.EqualFold(a.CUTYPE, "INDIVIDUAL") {
-		prop.Params.Set(ical.ParamCalendarUserType, a.CUTYPE)
+		prop.Params.Set(ical.ParamCalendarUserType, safeParamValue(a.CUTYPE))
 	}
 	if a.Role != "" && !strings.EqualFold(a.Role, "REQ-PARTICIPANT") {
-		prop.Params.Set(ical.ParamRole, a.Role)
+		prop.Params.Set(ical.ParamRole, safeParamValue(a.Role))
 	}
 	partStat := a.PartStat
 	if partStat == "" {
 		partStat = "NEEDS-ACTION"
 	}
-	prop.Params.Set(ical.ParamParticipationStatus, partStat)
+	prop.Params.Set(ical.ParamParticipationStatus, safeParamValue(partStat))
 	if a.RSVP {
 		prop.Params.Set(ical.ParamRSVP, "TRUE")
 	}

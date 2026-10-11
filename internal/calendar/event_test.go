@@ -345,6 +345,45 @@ func TestEncodeEmptyIsError(t *testing.T) {
 	}
 }
 
+// TestEncodeStripsControlCharactersFromParameters checks that a display name
+// carrying CR/LF/NUL cannot break out of an iCalendar parameter value. go-ical
+// rejects those bytes in property values but writes parameter values raw, so the
+// encoder must strip them before emitting CN.
+func TestEncodeStripsControlCharactersFromParameters(t *testing.T) {
+	start := time.Date(2026, time.June, 1, 15, 0, 0, 0, time.UTC)
+	event := Event{
+		UID:     "ctl@example.com",
+		Summary: "Sync",
+		Start:   start,
+		End:     start.Add(30 * time.Minute),
+		Organizer: &Organizer{
+			Address: "alice@example.com",
+			CN:      "Alice\r\nX-EVIL: injected",
+		},
+		Attendees: []Attendee{{
+			Address:  "bob@example.net",
+			CN:       "Bob\nBcc: attacker@example.org\x00",
+			PartStat: "NEEDS-ACTION",
+		}},
+	}
+	data, err := Encode([]Event{event})
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	text := string(data)
+	if strings.Contains(text, "\r\nX-EVIL") || strings.Contains(text, "\nBcc:") {
+		t.Errorf("parameter value injected a property line:\n%s", text)
+	}
+	cal := decodeCalendar(t, data)
+	vevent := cal.Children[0]
+	if cn := vevent.Props.Get(ical.PropOrganizer).Params.Get(ical.ParamCommonName); strings.ContainsAny(cn, "\r\n\x00") {
+		t.Errorf("ORGANIZER CN = %q, want control characters stripped", cn)
+	}
+	if cn := vevent.Props.Get(ical.PropAttendee).Params.Get(ical.ParamCommonName); strings.ContainsAny(cn, "\r\n\x00") {
+		t.Errorf("ATTENDEE CN = %q, want control characters stripped", cn)
+	}
+}
+
 // TestRoundTripPreservesVTIMEZONE checks that an authored VTIMEZONE component
 // survives parse/encode even though IANA TZIDs are resolved from time/tzdata.
 func TestRoundTripPreservesVTIMEZONE(t *testing.T) {

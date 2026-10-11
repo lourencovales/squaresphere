@@ -2,6 +2,7 @@ package calendar
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 	"time"
 
@@ -106,6 +107,65 @@ func TestEncodeDropsMethod(t *testing.T) {
 func TestEncodeITIPRejectsEmptyMethod(t *testing.T) {
 	if _, err := EncodeITIP([]Event{itipEvent()}, "", time.Now()); err == nil {
 		t.Fatal("EncodeITIP with an empty method should fail")
+	}
+}
+
+// TestEncodeITIPPreservesVTIMEZONE checks that the iTIP encode path keeps the
+// VTIMEZONE components referenced by the events, like Encode does (design §6:
+// any TZID used by DTSTART/DTEND requires the matching VTIMEZONE).
+func TestEncodeITIPPreservesVTIMEZONE(t *testing.T) {
+	ics := `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//test//EN
+BEGIN:VTIMEZONE
+TZID:Europe/Lisbon
+BEGIN:STANDARD
+DTSTART:19701025T020000
+TZOFFSETFROM:+0100
+TZOFFSETTO:+0000
+TZNAME:WET
+RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU
+END:STANDARD
+BEGIN:DAYLIGHT
+DTSTART:19700329T010000
+TZOFFSETFROM:+0000
+TZOFFSETTO:+0100
+TZNAME:WEST
+RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU
+END:DAYLIGHT
+END:VTIMEZONE
+BEGIN:VEVENT
+UID:tz@example.com
+DTSTAMP:20240301T120000Z
+DTSTART;TZID=Europe/Lisbon:20240325T090000
+DTEND;TZID=Europe/Lisbon:20240325T100000
+ORGANIZER:mailto:lead@example.com
+ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:bob@example.net
+END:VEVENT
+END:VCALENDAR
+`
+	events, err := Parse([]byte(ics), "work")
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	stamp := time.Date(2026, time.May, 20, 12, 0, 0, 0, time.UTC)
+	data, err := EncodeITIP(events, MethodRequest, stamp)
+	if err != nil {
+		t.Fatalf("EncodeITIP: %v", err)
+	}
+	text := string(data)
+	if !strings.Contains(text, "BEGIN:VTIMEZONE") || !strings.Contains(text, "TZNAME:WEST") {
+		t.Errorf("iTIP encode lost the referenced VTIMEZONE:\n%s", text)
+	}
+	cal := decodeCalendar(t, data)
+	var zones int
+	for _, child := range cal.Children {
+		if child.Name == ical.CompTimezone {
+			zones++
+		}
+	}
+	if zones != 1 {
+		t.Errorf("iTIP calendar carries %d VTIMEZONEs, want 1", zones)
 	}
 }
 

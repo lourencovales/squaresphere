@@ -292,6 +292,27 @@ func TestIdentitySettingsSaveValidates(t *testing.T) {
 	}
 }
 
+// TestIdentitySettingsSaveRejectsLineBreaksInDisplayName proves a display name
+// cannot smuggle a line break toward an iCalendar CN parameter.
+func TestIdentitySettingsSaveRejectsLineBreaksInDisplayName(t *testing.T) {
+	ids := &fakeIdentityStore{}
+	s := identityTestServer(t, ids)
+
+	form := identitySavedForm("0")
+	form.Set("display_name", "Alice\r\nBcc: attacker@example.org")
+	rec := identitySettingsPost(t, s, settingsUser(), "/settings/identities", form)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if len(ids.saves) != 0 {
+		t.Errorf("SaveIdentity calls = %d, want 0 on a line break", len(ids.saves))
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "cannot contain line breaks") {
+		t.Errorf("body missing the display-name error:\n%s", body)
+	}
+}
+
 // TestIdentitySettingsSaveRejectsBadCSRF proves the identity form cannot be
 // replayed without the session token.
 func TestIdentitySettingsSaveRejectsBadCSRF(t *testing.T) {

@@ -107,6 +107,7 @@
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <input type="hidden" name="path" value="{{.Form.Path}}">
 <input type="hidden" name="uid" value="{{.Form.UID}}">
+{{if .Form.InviteRetry}}<input type="hidden" name="invite_retry" value="1">{{end}}
 {{if .Form.Recurring}}
 <div class="calendar-scope">
 <input type="hidden" name="recurring" value="1">

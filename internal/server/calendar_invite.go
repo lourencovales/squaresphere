@@ -124,6 +124,26 @@ func mergeAttendees(existing []calendar.Attendee, addresses []string) []calendar
 	return out
 }
 
+// removedAttendees returns the stored attendees no longer present in current,
+// compared by address case-insensitively and preserving the stored order. An
+// update cancels each of these (design §4.2.10).
+func removedAttendees(stored, current []calendar.Attendee) []calendar.Attendee {
+	if len(stored) == 0 {
+		return nil
+	}
+	keep := make(map[string]bool, len(current))
+	for _, att := range current {
+		keep[strings.ToLower(strings.TrimSpace(att.Address))] = true
+	}
+	out := make([]calendar.Attendee, 0, len(stored))
+	for _, att := range stored {
+		if !keep[strings.ToLower(strings.TrimSpace(att.Address))] {
+			out = append(out, att)
+		}
+	}
+	return out
+}
+
 // formatAttendeeAddresses renders an event's attendees for the form input as a
 // comma-separated address list.
 func formatAttendeeAddresses(attendees []calendar.Attendee) string {
@@ -188,6 +208,40 @@ func (s *Server) sendInvitations(ctx context.Context, user *AuthUser, identity s
 		}
 	}
 	return nil
+}
+
+// resendStoredInvitation resends the invitation already stored for the resource
+// a retry form names, from the stored organizer identity to every stored
+// attendee and with the stored SEQUENCE (no bump). It never rewrites the
+// resource, so it is the recovery path for a save whose SMTP send failed.
+func (s *Server) resendStoredInvitation(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm) error {
+	path := strings.TrimSpace(form.Path)
+	if path == "" {
+		return fmt.Errorf("calendar: invitation retry without a resource path")
+	}
+	object, err := actions.GetObject(ctx, path)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "calendar: load event for invitation retry",
+			"request_id", RequestID(ctx), "user", user.Username, "error", err)
+		return fmt.Errorf("The event could not be loaded. Please try again.")
+	}
+	events, parseErr := calendar.ParseCalendar(object.Data, "")
+	if parseErr != nil {
+		s.logger.WarnContext(ctx, "calendar: parsing event for invitation retry",
+			"request_id", RequestID(ctx), "user", user.Username, "error", parseErr)
+	}
+	master, ok := masterEvent(events)
+	if !ok {
+		return fmt.Errorf("The event could not be loaded. Please try again.")
+	}
+	if len(master.Attendees) == 0 {
+		return nil
+	}
+	identity, err := s.organizerIdentity(ctx, user, master.Organizer)
+	if err != nil {
+		return err
+	}
+	return s.sendInvitations(ctx, user, identity, master, calendar.MethodRequest)
 }
 
 // buildInvitation renders one iTIP message: a multipart/alternative body with a

@@ -263,6 +263,13 @@ type eventForm struct {
 	Attendees string
 	Organizer string
 
+	// InviteRetry marks a form re-rendered after an invitation send failed: a
+	// submission carrying it resends the already-stored invitation with the
+	// stored SEQUENCE instead of saving the event again. For a create the form
+	// also carries the written resource's path, so the retry edits it rather
+	// than making a duplicate.
+	InviteRetry bool
+
 	// Recurring reports whether the edited event has a series, which is what
 	// opens the scope prompt. RecurrenceID is the original start of the
 	// instance the form was opened on; Scope is which instances an edit or
@@ -467,8 +474,29 @@ func (s *Server) handleCalendarSave(w http.ResponseWriter, r *http.Request) {
 		s.renderCalendar(w, r, page)
 		return
 	}
-	if err := s.saveEvent(r.Context(), user, actions, form, page.Calendars); err != nil {
+	// A retry submission resends the invitation stored for the named resource
+	// with the stored SEQUENCE and changes nothing else (design §6: a retry is
+	// idempotent for the attendee and must not bump the revision).
+	if form.InviteRetry {
+		if err := s.resendStoredInvitation(r.Context(), user, actions, form); err != nil {
+			page.Error = "The invitation email could not be sent. Please try again."
+			s.renderCalendar(w, r, page)
+			return
+		}
+		sent := s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, false)
+		sent.Notice = "Invitation sent."
+		s.renderCalendar(w, r, sent)
+		return
+	}
+	result, err := s.saveEvent(r.Context(), user, actions, form, page.Calendars)
+	if err != nil {
 		if errors.Is(err, errInvitationSend) {
+			// The resource was written before the send failed. Re-render the form
+			// as an edit of it (path/uid set) carrying invite_retry, so resubmitting
+			// resends the stored invitation rather than creating a duplicate.
+			page.Form.Path = result.path
+			page.Form.UID = result.uid
+			page.Form.InviteRetry = true
 			page.Error = "The event was saved, but the invitation email could not be sent. Please try again."
 		} else {
 			page.Error = err.Error()
@@ -572,6 +600,9 @@ func (s *Server) handleCalendarDelete(w http.ResponseWriter, r *http.Request) {
 			if err := s.sendInvitations(r.Context(), user, identity, cancelled, calendar.MethodCancel); err != nil {
 				s.logger.ErrorContext(r.Context(), "calendar: send cancellation",
 					"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
+				// Nothing was deleted, so re-render the stored event's form so the
+				// Delete control is available to retry the cancellation.
+				page.Form = deleteRetryForm(path, user, master)
 				page.Error = "The event was not deleted because the cancellation email could not be sent. Please try again."
 				s.renderCalendar(w, r, page)
 				return
@@ -806,29 +837,37 @@ func pendingReminders(occurrence calendar.Occurrence, now, horizon time.Time) []
 	return out
 }
 
+// saveResult identifies the resource a save wrote, so a failed invitation send
+// can re-render the form as an edit of what was already written (a create that
+// failed to send must not be saved again as a duplicate).
+type saveResult struct {
+	path string
+	uid  string
+}
+
 // saveEvent validates form and writes it as an event. Creating picks a fresh
 // UID and derives the resource path. Editing scope "occurrence" writes a
 // RECURRENCE-ID override for one instance and leaves the master (and its rule)
 // intact; scope "series" replaces the master VEVENT and keeps its overrides.
-func (s *Server) saveEvent(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, calendars []calendarLegend) error {
+func (s *Server) saveEvent(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, calendars []calendarLegend) (saveResult, error) {
 	name := calendarNameForPath(calendars, form.Calendar)
 	if name == "" {
-		return fmt.Errorf("Choose a calendar.")
+		return saveResult{}, fmt.Errorf("Choose a calendar.")
 	}
 	if strings.TrimSpace(form.Title) == "" {
-		return fmt.Errorf("Add a title.")
+		return saveResult{}, fmt.Errorf("Add a title.")
 	}
 	location, err := calendar.ResolveTimezone(form.Timezone)
 	if err != nil {
-		return fmt.Errorf("That timezone is not a known IANA location.")
+		return saveResult{}, fmt.Errorf("That timezone is not a known IANA location.")
 	}
 	start, end, err := parseFormWindow(form, location)
 	if err != nil {
-		return err
+		return saveResult{}, err
 	}
 	invite, err := s.resolveInvitees(ctx, user, form)
 	if err != nil {
-		return err
+		return saveResult{}, err
 	}
 	if form.Path == "" {
 		return s.createEvent(ctx, user, actions, form, name, start, end, invite)
@@ -837,36 +876,38 @@ func (s *Server) saveEvent(ctx context.Context, user *AuthUser, actions Calendar
 }
 
 // createEvent writes a new resource holding a single master VEVENT.
-func (s *Server) createEvent(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, name string, start, end time.Time, invite inviteeInput) error {
+func (s *Server) createEvent(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, name string, start, end time.Time, invite inviteeInput) (saveResult, error) {
 	if !repeatAllowed(form.Repeats, "") {
-		return fmt.Errorf("Choose a valid repeat option.")
+		return saveResult{}, fmt.Errorf("Choose a valid repeat option.")
 	}
 	uid := newCalendarUID()
 	path := strings.TrimSuffix(form.Calendar, "/") + "/" + url.PathEscape(uid) + ".ics"
+	result := saveResult{path: path, uid: uid}
 	event := eventFromForm(form, name, uid, start, end, form.Repeats)
 	if invite.active() {
 		event.Organizer = invite.organizerFor(nil)
 		event.Attendees = invite.attendees(nil)
 	}
 	// Write the DAV resource first, then send, so a send failure never loses
-	// the organizer's event (design §6).
+	// the organizer's event (design §6). The result names the written resource
+	// even on a send failure, so a retry edits it instead of creating a second.
 	if err := s.putEvents(ctx, user, actions, path, []calendar.Event{event}); err != nil {
-		return err
+		return saveResult{}, err
 	}
 	if !invite.active() {
-		return nil
+		return result, nil
 	}
-	return s.sendInvitations(ctx, user, invite.identity, event, calendar.MethodRequest)
+	return result, s.sendInvitations(ctx, user, invite.identity, event, calendar.MethodRequest)
 }
 
 // updateEvent loads the resource's master and applies the edit according to the
 // form's scope.
-func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, name string, start, end time.Time, invite inviteeInput) error {
+func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, name string, start, end time.Time, invite inviteeInput) (saveResult, error) {
 	object, err := actions.GetObject(ctx, form.Path)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "calendar: load event for update",
 			"request_id", RequestID(ctx), "user", user.Username, "error", err)
-		return fmt.Errorf("The event could not be saved. Please try again.")
+		return saveResult{}, fmt.Errorf("The event could not be saved. Please try again.")
 	}
 	existing, parseErr := calendar.ParseCalendar(object.Data, name)
 	if parseErr != nil {
@@ -875,7 +916,7 @@ func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions Calend
 	}
 	master, ok := masterEvent(existing)
 	if !ok {
-		return fmt.Errorf("That event could not be saved. Please try again.")
+		return saveResult{}, fmt.Errorf("That event could not be saved. Please try again.")
 	}
 	uid := form.UID
 	if uid == "" {
@@ -886,10 +927,13 @@ func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions Calend
 	// rewriting the whole series, which is the broader action (ticket 11 folds
 	// in the ticket-10 review note).
 	if recurringEvent(master) && form.Scope != scopeOccurrence && form.Scope != scopeSeries {
-		return fmt.Errorf("Choose whether to change this occurrence or the whole series.")
+		return saveResult{}, fmt.Errorf("Choose whether to change this occurrence or the whole series.")
 	}
 	if form.Scope == scopeOccurrence {
-		return s.saveOccurrence(ctx, user, actions, form, name, master, existing, uid, start, end)
+		if err := s.saveOccurrence(ctx, user, actions, form, name, master, existing, uid, start, end); err != nil {
+			return saveResult{}, err
+		}
+		return saveResult{path: form.Path, uid: uid}, nil
 	}
 
 	// Whole-series edit. A form that did not submit a recurrence field at all
@@ -900,7 +944,7 @@ func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions Calend
 		repeat = master.RRule
 	}
 	if !repeatAllowed(repeat, master.RRule) {
-		return fmt.Errorf("Choose a valid repeat option.")
+		return saveResult{}, fmt.Errorf("Choose a valid repeat option.")
 	}
 	// Apply the form's fields onto the parsed master rather than rebuilding it:
 	// the form models only the fields set below, so authored EXDATE/RDATE/STATUS
@@ -923,32 +967,75 @@ func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions Calend
 	// SEQUENCE; a significant revision bumps it and resends; a cosmetic save
 	// sends nothing and keeps the stored value. An edit that omits the attendees
 	// field leaves the authored organizer/attendees untouched.
+	//
+	// Removing an attendee (including clearing them all) always cancels that
+	// attendee (design §4.2.10): the removal changes the attendee list, so
+	// RevisedSequence bumps, and the CANCEL carries the bumped SEQUENCE with
+	// STATUS omitted and only the removed attendee listed.
 	sendInvite := false
+	var removed []calendar.Attendee
 	if form.attendeesSet {
 		event.Organizer = invite.organizerFor(master.Organizer)
 		event.Attendees = invite.attendees(master.Attendees)
-		if invite.active() {
-			switch {
-			case len(master.Attendees) == 0:
-				// First invitation for a previously personal event: no bump.
+		removed = removedAttendees(master.Attendees, event.Attendees)
+		switch {
+		case len(master.Attendees) == 0 && invite.active():
+			// First invitation for a previously personal event: no bump.
+			sendInvite = true
+		default:
+			if bumped := calendar.RevisedSequence(master, event); bumped != master.Sequence {
+				event.Sequence = bumped
 				sendInvite = true
-			default:
-				if bumped := calendar.RevisedSequence(master, event); bumped != master.Sequence {
-					event.Sequence = bumped
-					sendInvite = true
-				}
 			}
+		}
+		// A removal is always a change to the attendee list, so the switch above
+		// bumps; this guard keeps the CANCEL correct if that ever stops holding.
+		if len(removed) > 0 && event.Sequence == master.Sequence {
+			event.Sequence = master.Sequence + 1
 		}
 	}
 
 	events := append(replaceMaster(existing, uid), event)
 	if err := s.putEvents(ctx, user, actions, form.Path, events); err != nil {
-		return err
+		return saveResult{}, err
 	}
-	if !sendInvite {
-		return nil
+	result := saveResult{path: form.Path, uid: uid}
+	if !sendInvite && len(removed) == 0 {
+		return result, nil
 	}
-	return s.sendInvitations(ctx, user, invite.identity, event, calendar.MethodRequest)
+	return result, s.sendUpdateInvitations(ctx, user, invite, master, event, removed, sendInvite)
+}
+
+// sendUpdateInvitations sends a whole-series update's mail: a CANCEL to each
+// removed attendee (STATUS omitted, only that attendee listed) and, when the
+// change warrants it, one REQUEST per remaining attendee. The resource is
+// already written, so a failure leaves the stored revision in place for a retry.
+func (s *Server) sendUpdateInvitations(ctx context.Context, user *AuthUser, invite inviteeInput, master, event calendar.Event, removed []calendar.Attendee, sendInvite bool) error {
+	if len(removed) > 0 {
+		identity, err := s.organizerIdentity(ctx, user, master.Organizer)
+		if err != nil {
+			return err
+		}
+		for _, attendee := range removed {
+			cancel := event
+			if master.Organizer != nil {
+				// The CANCEL's ORGANIZER must match the identity it is sent From
+				// (organizerIdentity resolved the stored organizer), and clearing
+				// every attendee makes event personal, so event may have no
+				// organizer at all.
+				cancel.Organizer = master.Organizer
+			}
+			cancel.Status = "" // uninviting one attendee omits STATUS
+			cancel.Attendees = []calendar.Attendee{attendee}
+			if err := s.sendInvitations(ctx, user, identity, cancel, calendar.MethodCancel); err != nil {
+				return err
+			}
+		}
+	}
+	if sendInvite && len(event.Attendees) > 0 {
+		return s.sendInvitations(ctx, user, invite.identity, event, calendar.MethodRequest)
+	}
+	return nil
 }
 
 // saveOccurrence writes a RECURRENCE-ID override for the instance the form was
@@ -1253,6 +1340,20 @@ func defaultTimezone(user *AuthUser) string {
 	return name
 }
 
+// deleteRetryForm builds the edit form re-rendered after a cancellation send
+// failed: it names the event resource and carries invite_retry, so the event's
+// Delete control can retry the cancellation (its whole-series CANCEL is
+// recomputed from the stored attendees, which are still present).
+func deleteRetryForm(path string, user *AuthUser, master calendar.Event) eventForm {
+	form := eventFormFromEvent(eventForm{Path: path, Timezone: defaultTimezone(user)}, master)
+	form.InviteRetry = true
+	form.Recurring = recurringEvent(master)
+	if form.Recurring {
+		form.Scope = scopeSeries
+	}
+	return form
+}
+
 // eventFormFromRequest echoes the submitted event form for re-rendering.
 func eventFormFromRequest(r *http.Request) eventForm {
 	_, repeatsSet := r.Form["repeats"]
@@ -1274,6 +1375,7 @@ func eventFormFromRequest(r *http.Request) eventForm {
 		Recurring:    r.FormValue("recurring") == "1",
 		RecurrenceID: strings.TrimSpace(r.FormValue("recurrence_id")),
 		Scope:        strings.TrimSpace(r.FormValue("scope")),
+		InviteRetry:  r.FormValue("invite_retry") == "1",
 		repeatsSet:   repeatsSet,
 		attendeesSet: attendeesSet,
 	}

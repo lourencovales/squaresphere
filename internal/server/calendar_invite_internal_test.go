@@ -3,9 +3,11 @@ package server
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"strings"
 	"testing"
@@ -62,6 +64,18 @@ func scheduledEventICS(uid, summary string, start, end time.Time, extra string) 
 		"ORGANIZER;CN=Alice:mailto:alice@example.org\r\n"+
 			"ATTENDEE;CN=Bob;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:bob@example.net\r\n"+
 			"SEQUENCE:0\r\n"+extra)
+}
+
+// scheduledEventICSWithAttendees is a stored scheduled event carrying the
+// given attendee addresses, so a test can remove or clear them.
+func scheduledEventICSWithAttendees(uid, summary string, start, end time.Time, attendees ...string) string {
+	var b strings.Builder
+	b.WriteString("ORGANIZER;CN=Alice:mailto:alice@example.org\r\n")
+	for i, addr := range attendees {
+		fmt.Fprintf(&b, "ATTENDEE;CN=Person%d;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:%s\r\n", i, addr)
+	}
+	b.WriteString("SEQUENCE:0\r\n")
+	return icsEvent(uid, summary, start, end, b.String())
 }
 
 // sentCalendar decodes an outgoing message and returns the VCALENDAR-level
@@ -460,4 +474,378 @@ func TestCalendarSaveUsesSelectedIdentityAsOrganizer(t *testing.T) {
 	if cn := org.Params.Get(ical.ParamCommonName); cn != "Alice Alias" {
 		t.Errorf("ORGANIZER CN = %q, want Alice Alias", cn)
 	}
+}
+
+// TestCalendarSaveRetryResendsCreatedInvitation proves a create whose send
+// failed re-renders the written resource as an edit carrying invite_retry, and
+// that resubmitting resends the stored invitation without a second write (so a
+// retry cannot duplicate the event).
+func TestCalendarSaveRetryResendsCreatedInvitation(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	sender := &recordingSender{err: context.DeadlineExceeded}
+	s := invitationServer(t, fc, sender, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Project sync"},
+		"from":       {"2026-06-01T15:00"},
+		"to":         {"2026-06-01T15:30"},
+		"timezone":   {"UTC"},
+		"attendees":  {"bob@example.net"},
+	}, calendarUser(), s.handleCalendarSave)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if len(fc.put) != 1 {
+		t.Fatalf("put called %d times, want 1", len(fc.put))
+	}
+	created := fc.put[0].path
+	body := rec.Body.String()
+	if !strings.Contains(body, `name="invite_retry" value="1"`) {
+		t.Errorf("failed create did not re-render an invite_retry form:\n%s", body)
+	}
+	if !strings.Contains(body, `name="path" value="`+created+`"`) {
+		t.Errorf("failed create did not re-render as an edit of %q:\n%s", created, body)
+	}
+
+	// The retry resends the stored invitation and must not write again.
+	sender.err = nil
+	retry := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token":   {"csrf-1"},
+		"path":         {created},
+		"calendar":     {"/cal/work"},
+		"title":        {"Project sync"},
+		"from":         {"2026-06-01T15:00"},
+		"to":           {"2026-06-01T15:30"},
+		"timezone":     {"UTC"},
+		"attendees":    {"bob@example.net"},
+		"invite_retry": {"1"},
+	}, calendarUser(), s.handleCalendarSave)
+
+	if retry.Code != http.StatusOK {
+		t.Fatalf("retry status = %d, want 200", retry.Code)
+	}
+	if len(fc.put) != 1 {
+		t.Errorf("retry wrote the resource again: put called %d times, want 1", len(fc.put))
+	}
+	if len(sender.msgs) != 1 {
+		t.Fatalf("retry sent %d messages, want 1", len(sender.msgs))
+	}
+	if got := sender.msgs[0].Recipients; len(got) != 1 || got[0] != "bob@example.net" {
+		t.Errorf("retry recipients = %v, want [bob@example.net]", got)
+	}
+	if _, vevent, _ := sentCalendar(t, sender.msgs[0].Data); vevent.Props.Get(ical.PropSequence) != nil {
+		t.Errorf("retry should resend the stored SEQUENCE 0 (omitted), got %q",
+			vevent.Props.Get(ical.PropSequence).Value)
+	}
+}
+
+// TestCalendarSaveRetryResendsUpdateInvitation proves an update retry resends
+// with the stored (already bumped) SEQUENCE rather than bumping it again.
+func TestCalendarSaveRetryResendsUpdateInvitation(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+		scheduledEventICS("e-uid", "Project sync", start, start.Add(time.Hour), ""))}
+	sender := &recordingSender{err: context.DeadlineExceeded}
+	s := invitationServer(t, fc, sender, nil)
+
+	moved := start.Add(time.Hour)
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"path":       {"/cal/work/e.ics"},
+		"uid":        {"e-uid"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Project sync"},
+		"from":       {moved.Format("2006-01-02T15:04")},
+		"to":         {moved.Add(time.Hour).Format("2006-01-02T15:04")},
+		"timezone":   {"UTC"},
+		"attendees":  {"bob@example.net"},
+	}, calendarUser(), s.handleCalendarSave)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if stored := findEvent(t, fc.put[0].cal, ""); stored.Props.Get(ical.PropSequence) == nil || stored.Props.Get(ical.PropSequence).Value != "1" {
+		t.Fatalf("stored SEQUENCE = %v, want 1 after the significant edit", stored.Props.Get(ical.PropSequence))
+	}
+
+	sender.err = nil
+	retry := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token":   {"csrf-1"},
+		"path":         {"/cal/work/e.ics"},
+		"uid":          {"e-uid"},
+		"calendar":     {"/cal/work"},
+		"title":        {"Project sync"},
+		"from":         {moved.Format("2006-01-02T15:04")},
+		"to":           {moved.Add(time.Hour).Format("2006-01-02T15:04")},
+		"timezone":     {"UTC"},
+		"attendees":    {"bob@example.net"},
+		"invite_retry": {"1"},
+	}, calendarUser(), s.handleCalendarSave)
+
+	if retry.Code != http.StatusOK {
+		t.Fatalf("retry status = %d, want 200", retry.Code)
+	}
+	if len(fc.put) != 1 {
+		t.Errorf("retry wrote the resource again: put called %d times, want 1", len(fc.put))
+	}
+	if len(sender.msgs) != 1 {
+		t.Fatalf("retry sent %d messages, want 1", len(sender.msgs))
+	}
+	_, vevent, _ := sentCalendar(t, sender.msgs[0].Data)
+	if seq := vevent.Props.Get(ical.PropSequence); seq == nil || seq.Value != "1" {
+		t.Errorf("retry SEQUENCE = %v, want the stored 1 (no second bump)", seq)
+	}
+}
+
+// TestCalendarEditRemovingAttendeeSendsCancel proves removing one attendee
+// sends that attendee a CANCEL with the bumped SEQUENCE, no STATUS, and only
+// that attendee listed, while the remaining attendee gets a REQUEST.
+func TestCalendarEditRemovingAttendeeSendsCancel(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+		scheduledEventICSWithAttendees("e-uid", "Project sync", start, start.Add(time.Hour),
+			"bob@example.net", "carol@example.org"))}
+	sender := &recordingSender{}
+	s := invitationServer(t, fc, sender, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"path":       {"/cal/work/e.ics"},
+		"uid":        {"e-uid"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Project sync"},
+		"from":       {start.Format("2006-01-02T15:04")},
+		"to":         {start.Add(time.Hour).Format("2006-01-02T15:04")},
+		"timezone":   {"UTC"},
+		"attendees":  {"bob@example.net"},
+	}, calendarUser(), s.handleCalendarSave)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+	}
+	if len(fc.put) != 1 {
+		t.Fatalf("put called %d times, want 1", len(fc.put))
+	}
+	if stored := findEvent(t, fc.put[0].cal, ""); stored.Props.Get(ical.PropSequence) == nil || stored.Props.Get(ical.PropSequence).Value != "1" {
+		t.Errorf("stored SEQUENCE = %v, want 1", stored.Props.Get(ical.PropSequence))
+	}
+
+	var cancels, requests []*smtp.Message
+	for _, msg := range sender.msgs {
+		method, _, _ := sentCalendar(t, msg.Data)
+		switch method {
+		case calendar.MethodCancel:
+			cancels = append(cancels, msg)
+		case calendar.MethodRequest:
+			requests = append(requests, msg)
+		}
+	}
+	if len(cancels) != 1 {
+		t.Fatalf("sent %d CANCELs, want 1 (for the removed attendee)", len(cancels))
+	}
+	if len(requests) != 1 {
+		t.Fatalf("sent %d REQUESTs, want 1 (for the remaining attendee)", len(requests))
+	}
+	if got := cancels[0].Recipients; len(got) != 1 || got[0] != "carol@example.org" {
+		t.Errorf("CANCEL recipients = %v, want [carol@example.org]", got)
+	}
+	_, vevent, _ := sentCalendar(t, cancels[0].Data)
+	if status := vevent.Props.Get(ical.PropStatus); status != nil {
+		t.Errorf("removed-attendee CANCEL STATUS = %q, want omitted", status.Value)
+	}
+	if seq := vevent.Props.Get(ical.PropSequence); seq == nil || seq.Value != "1" {
+		t.Errorf("CANCEL SEQUENCE = %v, want the bumped 1", seq)
+	}
+	if got := attendeeAddresses(vevent); len(got) != 1 || got[0] != "carol@example.org" {
+		t.Errorf("CANCEL ATTENDEEs = %v, want [carol@example.org] only", got)
+	}
+	if org := vevent.Props.Get(ical.PropOrganizer); org == nil || org.Value != "mailto:alice@example.org" {
+		t.Errorf("CANCEL ORGANIZER = %v, want the stored organizer", org)
+	}
+}
+
+// TestCalendarEditClearingAttendeesCancelsAll proves clearing the attendee list
+// cancels every prior attendee (rather than sending nothing) and leaves a
+// personal event behind.
+func TestCalendarEditClearingAttendeesCancelsAll(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+		scheduledEventICSWithAttendees("e-uid", "Project sync", start, start.Add(time.Hour),
+			"bob@example.net", "carol@example.org"))}
+	sender := &recordingSender{}
+	s := invitationServer(t, fc, sender, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"path":       {"/cal/work/e.ics"},
+		"uid":        {"e-uid"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Project sync"},
+		"from":       {start.Format("2006-01-02T15:04")},
+		"to":         {start.Add(time.Hour).Format("2006-01-02T15:04")},
+		"timezone":   {"UTC"},
+		"attendees":  {""},
+	}, calendarUser(), s.handleCalendarSave)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+	}
+	if len(sender.msgs) != 2 {
+		t.Fatalf("sent %d messages, want 2 CANCELs", len(sender.msgs))
+	}
+	got := map[string]bool{}
+	for _, msg := range sender.msgs {
+		method, vevent, _ := sentCalendar(t, msg.Data)
+		if method != calendar.MethodCancel {
+			t.Errorf("METHOD = %q, want CANCEL", method)
+		}
+		if status := vevent.Props.Get(ical.PropStatus); status != nil {
+			t.Errorf("cleared-attendee CANCEL STATUS = %q, want omitted", status.Value)
+		}
+		if seq := vevent.Props.Get(ical.PropSequence); seq == nil || seq.Value != "1" {
+			t.Errorf("CANCEL SEQUENCE = %v, want the bumped 1", seq)
+		}
+		got[msg.Recipients[0]] = true
+	}
+	if !got["bob@example.net"] || !got["carol@example.org"] {
+		t.Errorf("CANCEL recipients = %v, want both prior attendees", got)
+	}
+	stored := findEvent(t, fc.put[0].cal, "")
+	if len(stored.Props.Values(ical.PropAttendee)) != 0 || stored.Props.Get(ical.PropOrganizer) != nil {
+		t.Error("cleared event must be personal (no ATTENDEE, no ORGANIZER)")
+	}
+}
+
+// TestCalendarDeleteRetryAfterCancelFailure proves a failed CANCEL re-renders
+// the stored event's form so the delete can be retried, and that retrying sends
+// the CANCEL and removes the resource.
+func TestCalendarDeleteRetryAfterCancelFailure(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+		scheduledEventICSWithAttendees("e-uid", "Project sync", start, start.Add(time.Hour),
+			"bob@example.net"))}
+	sender := &recordingSender{err: context.DeadlineExceeded}
+	s := invitationServer(t, fc, sender, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/delete", url.Values{
+		"csrf_token": {"csrf-1"},
+		"path":       {"/cal/work/e.ics"},
+	}, calendarUser(), s.handleCalendarDelete)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if len(fc.deleted) != 0 {
+		t.Fatalf("event deleted despite a failed cancellation: %v", fc.deleted)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `name="path" value="/cal/work/e.ics"`) {
+		t.Errorf("failed cancel did not re-render the stored event form:\n%s", body)
+	}
+	if !strings.Contains(body, `formaction="/calendar/delete"`) {
+		t.Errorf("failed cancel form has no Delete control to retry:\n%s", body)
+	}
+
+	sender.err = nil
+	retry := calendarRequest(t, http.MethodPost, "/calendar/delete", url.Values{
+		"csrf_token":   {"csrf-1"},
+		"path":         {"/cal/work/e.ics"},
+		"invite_retry": {"1"},
+	}, calendarUser(), s.handleCalendarDelete)
+
+	if retry.Code != http.StatusOK {
+		t.Fatalf("retry status = %d, want 200", retry.Code)
+	}
+	if len(sender.msgs) != 1 {
+		t.Fatalf("retry sent %d messages, want 1 CANCEL", len(sender.msgs))
+	}
+	if method, _, _ := sentCalendar(t, sender.msgs[0].Data); method != calendar.MethodCancel {
+		t.Errorf("retry METHOD = %q, want CANCEL", method)
+	}
+	if len(fc.deleted) != 1 || fc.deleted[0] != "/cal/work/e.ics" {
+		t.Errorf("deleted = %v, want the event resource", fc.deleted)
+	}
+}
+
+// TestCalendarInvitationReplyTo proves the outgoing Reply-To is the identity's
+// Reply-To when set, and otherwise the organizer address.
+func TestCalendarInvitationReplyTo(t *testing.T) {
+	t.Run("identity reply-to", func(t *testing.T) {
+		fc := newFakeCalendar()
+		fc.calendars = []calendar.Calendar{workCalendar()}
+		ids := &fakeIdentityStore{rows: []store.Identity{{
+			ID: 1, UserID: 9, DisplayName: "Alice Alias", Address: "alias@example.org", ReplyTo: "replies@example.org",
+		}}}
+		sender := &recordingSender{}
+		s := invitationServer(t, fc, sender, ids)
+
+		rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+			"csrf_token": {"csrf-1"},
+			"calendar":   {"/cal/work"},
+			"title":      {"Project sync"},
+			"from":       {"2026-06-01T15:00"},
+			"to":         {"2026-06-01T15:30"},
+			"timezone":   {"UTC"},
+			"attendees":  {"bob@example.net"},
+			"organizer":  {"alias@example.org"},
+		}, calendarUser(), s.handleCalendarSave)
+
+		if rec.Code != http.StatusOK || len(sender.msgs) != 1 {
+			t.Fatalf("status = %d, sent %d, want 200 and 1", rec.Code, len(sender.msgs))
+		}
+		if got := messageReplyTo(t, sender.msgs[0].Data); got != "replies@example.org" {
+			t.Errorf("Reply-To = %q, want the identity's Reply-To", got)
+		}
+	})
+
+	t.Run("defaults to the organizer address", func(t *testing.T) {
+		fc := newFakeCalendar()
+		fc.calendars = []calendar.Calendar{workCalendar()}
+		sender := &recordingSender{}
+		s := invitationServer(t, fc, sender, nil)
+
+		rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+			"csrf_token": {"csrf-1"},
+			"calendar":   {"/cal/work"},
+			"title":      {"Project sync"},
+			"from":       {"2026-06-01T15:00"},
+			"to":         {"2026-06-01T15:30"},
+			"timezone":   {"UTC"},
+			"attendees":  {"bob@example.net"},
+		}, calendarUser(), s.handleCalendarSave)
+
+		if rec.Code != http.StatusOK || len(sender.msgs) != 1 {
+			t.Fatalf("status = %d, sent %d, want 200 and 1", rec.Code, len(sender.msgs))
+		}
+		if got := messageReplyTo(t, sender.msgs[0].Data); got != "alice@example.org" {
+			t.Errorf("Reply-To = %q, want the organizer address", got)
+		}
+	})
+}
+
+// messageReplyTo reads the bare address of the Reply-To header an outgoing
+// message carries.
+func messageReplyTo(t *testing.T, raw []byte) string {
+	t.Helper()
+	e, err := gomessage.Read(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("read sent message: %v", err)
+	}
+	addrs, err := mail.ParseAddressList(e.Header.Get("Reply-To"))
+	if err != nil || len(addrs) != 1 {
+		t.Fatalf("Reply-To %q is not one address (err %v)", e.Header.Get("Reply-To"), err)
+	}
+	return addrs[0].Address
 }

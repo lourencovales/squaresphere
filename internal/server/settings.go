@@ -376,6 +376,11 @@ func parseIdentitySubmission(r *http.Request, userID int64) (identitySubmission,
 		Address: strings.TrimSpace(r.FormValue("address")),
 		ReplyTo: strings.TrimSpace(r.FormValue("reply_to")),
 	}
+	// The display name becomes an iCalendar CN parameter, and go-ical writes
+	// parameter values raw, so a line break here could split a property line.
+	if strings.ContainsAny(draft.DisplayName, "\r\n\x00") {
+		return draft, fmt.Errorf("The display name cannot contain line breaks.")
+	}
 	address, err := parseIdentityAddress("From address", draft.Address)
 	if err != nil {
 		return draft, err
