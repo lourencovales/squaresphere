@@ -38,6 +38,13 @@ the repo so they can gate future UI work.
 | `VALARM` alarms | browser-native | essential |
 | Offline / PWA | browser-native | essential |
 
+Capability check for the CalDAV server done: [`docs/research/v0.5/radicale-calendar-capabilities.md`](../../docs/research/v0.5/radicale-calendar-capabilities.md).
+Reference Radicale advertises no `access-control`, no calendar-proxy, no
+`calendarserver-sharing`, and no `schedule-outbox` — so **sharing/ACLs is not
+buildable via DAV** here, **invitations must be client-side iMIP** (email, not
+CalDAV scheduling), and **alarms/offline are client-side** (offline can use
+`sync-collection`).
+
 ## Decisions
 
 - Keep the main module free of browser dependencies: the harness lives in the
