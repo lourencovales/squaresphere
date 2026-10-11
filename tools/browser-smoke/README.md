@@ -21,8 +21,8 @@ app at `http://127.0.0.1:8080`.
   iframe, the `/mail/updates` long poll, realtime out-of-band delivery, search,
   keyboard nav (`j`/`k`/`?`), login failure, CSRF failure, filters, calendar
   (agenda + month/week/day views and day-cell create), open-tab alarm reminders,
-  contacts, and the compose upload indicator. A `SKIP` is expected where a
-  dependency is absent (see gotchas).
+  contacts, the iMIP invitation (RSVP) banner, and the compose upload indicator.
+  A `SKIP` is expected where a dependency is absent (see gotchas).
 - `cmd/diag` — the **diagnostic counterpart**. Each check prints the raw measured
   evidence (pixels, DOM state, CDP network records). A `FAIL` is a finding, not a
   crash: the process exits non-zero only on an unexpected CDP/browser/driver
@@ -60,12 +60,13 @@ for the full procedure.
 
 ```sh
 cd tools/browser-smoke
-go run ./cmd/smoke   # expect 15 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
+go run ./cmd/smoke   # expect 16 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
 go run ./cmd/diag    # expect all PASS
 ```
 
 The smoke probe appends and then expunges a real IMAP message for the realtime
-OOB check, and creates/deletes a CalDAV event, so reruns are idempotent. Its
+OOB check, appends and expunges an iMIP REQUEST for the invitation (IMIP) check,
+and creates/deletes a CalDAV event, so reruns are idempotent. Its
 `CALENDAR-VIEWS` check switches the calendar between month, week, and day,
 asserts the grid cell counts, navigates Next/Prev, and opens the prefilled
 create form from a day cell; it leaves the create form open, which the later

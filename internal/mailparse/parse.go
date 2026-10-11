@@ -65,6 +65,14 @@ func Open(in Input) (*Message, error) {
 				m.HTML, htmlSet = text, true
 			}
 			m.HTMLTruncated = m.HTMLTruncated || truncated
+		case "text/calendar":
+			if p.Method != "" {
+				m.Calendars = append(m.Calendars, CalendarPart{
+					Method:    p.Method,
+					Component: p.Component,
+					Data:      []byte(text),
+				})
+			}
 		}
 		if perr != nil {
 			m.Errors = append(m.Errors, PartError{Section: append([]int(nil), p.Section...), Err: perr})

@@ -22,6 +22,9 @@ func (s *Server) routes(static fs.FS) {
 	s.mux.Handle("POST /mail/message/images", s.requireAuth(http.HandlerFunc(s.handleMailLoadImages)))
 	s.mux.Handle("POST /mail/message/delete", s.requireAuth(http.HandlerFunc(s.handleMailDelete)))
 	s.mux.Handle("POST /mail/message/flag", s.requireAuth(http.HandlerFunc(s.handleMailFlag)))
+	// Ticket 08: the message view's RSVP banner (accept/tentative/decline, apply
+	// a reply, remove a cancelled event). CSRF-protected like the other writes.
+	s.mux.Handle("POST /mail/invitation", s.requireAuth(http.HandlerFunc(s.handleMailInvitation)))
 	s.mux.Handle("GET /mail/message/part", s.requireAuth(http.HandlerFunc(s.handleMailPart)))
 	s.mux.Handle("GET /compose", s.requireAuth(http.HandlerFunc(s.handleCompose)))
 	s.mux.Handle("POST /compose/draft", s.requireAuth(http.HandlerFunc(s.handleComposeDraft)))

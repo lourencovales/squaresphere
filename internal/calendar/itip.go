@@ -1,17 +1,38 @@
 package calendar
 
 import (
+	"bytes"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/emersion/go-ical"
 )
 
-// iTIP methods the webmail sends (RFC 5546 §1.4). REPLY (receive/RSVP) is out
-// of scope for this ticket.
+// MethodRequest, MethodCancel and MethodReply are the iTIP methods the webmail
+// handles (RFC 5546 §1.4).
 const (
 	MethodRequest = "REQUEST"
 	MethodCancel  = "CANCEL"
+	MethodReply   = "REPLY"
 )
+
+// ParseITIP decodes an iTIP message: the VCALENDAR-level METHOD property plus
+// its VEVENTs. Per-event failures are reported alongside the successfully
+// parsed events, matching Parse.
+func ParseITIP(ics []byte) (string, []Event, error) {
+	cal, err := ical.NewDecoder(bytes.NewReader(ics)).Decode()
+	if err != nil {
+		return "", nil, fmt.Errorf("calendar: decode: %w", err)
+	}
+	method, err := cal.Props.Text(ical.PropMethod)
+	if err != nil {
+		return "", nil, fmt.Errorf("calendar: METHOD: %w", err)
+	}
+	events, perr := ParseCalendar(cal, "")
+	return method, events, perr
+}
 
 // RevisedSequence returns the SEQUENCE for next when it revises stored: stored's
 // SEQUENCE incremented by one when the edit is significant under design §4.1,

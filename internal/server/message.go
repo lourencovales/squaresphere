@@ -119,6 +119,11 @@ type MessageView struct {
 	// Attachments lists the message's non-body parts with a download link each.
 	Attachments []AttachmentView
 
+	// Invitation is the RSVP banner for a message that carries an actionable
+	// iMIP part (REQUEST/CANCEL as an attendee, REPLY as the organizer). It is
+	// nil for every other message.
+	Invitation *invitationView
+
 	// SRCDoc is the complete document for the sandboxed message iframe: the
 	// sanitized body wrapped with the message-scope CSP (ADR-0005). It is a
 	// plain string, not template.HTML, so html/template escapes it as attribute
@@ -291,6 +296,7 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 	}
 	view.Flagged = opened.Flags&imap.FlagFlagged != 0
 	s.applyMessage(ctx, &view, opened.Message, folder, uid, policy, origin, user.BodyPreference == bodyHTML, user.Location, renderCacheKey(user.ID, folder, uid, opened.UIDValidity, policy, origin), renderCacheKeyPersisted(user.ID, folder, uid, policy))
+	s.applyInvitation(ctx, user, &view, opened.Message, folder, uid)
 	return view
 }
 

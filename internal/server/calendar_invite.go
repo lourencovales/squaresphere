@@ -274,6 +274,67 @@ func buildInvitation(identity store.Identity, replyTo string, attendee calendar.
 	}, nil
 }
 
+// buildReply renders one iTIP method=REPLY message: a plain-text fallback and a
+// disposition-less text/calendar part (design §2.3), sent to the organizer from
+// the replying attendee's identity.
+func buildReply(identity store.Identity, replyTo string, organizer calendar.Organizer, event calendar.Event) (*smtp.Message, error) {
+	data, err := calendar.EncodeITIP([]calendar.Event{event}, calendar.MethodReply, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	msg := &compose.Message{
+		From:     []*mail.Address{identityAddress(identity)},
+		To:       []*mail.Address{{Name: organizer.CN, Address: organizer.Address}},
+		ReplyTo:  []*mail.Address{{Address: replyTo}},
+		Subject:  replySubject(event.Summary),
+		Text:     replyText(event),
+		Calendar: &compose.CalendarPart{Method: calendar.MethodReply, Component: "vevent", Data: data},
+		Headers: []compose.HeaderField{
+			{Key: "Content-Class", Value: "urn:content-classes:calendarmessage"},
+		},
+	}
+	var buf bytes.Buffer
+	if err := compose.Write(&buf, msg); err != nil {
+		return nil, err
+	}
+	return &smtp.Message{
+		From:       identity.Address,
+		Recipients: []string{organizer.Address},
+		Data:       buf.Bytes(),
+	}, nil
+}
+
+// replySubject names the reply for the mail client's list view.
+func replySubject(summary string) string {
+	title := strings.TrimSpace(summary)
+	if title == "" {
+		title = "(no title)"
+	}
+	return "Re: " + title
+}
+
+// replyText renders the human-readable fallback for a REPLY, so a client that
+// ignores the calendar part still shows the response.
+func replyText(event calendar.Event) string {
+	title := strings.TrimSpace(event.Summary)
+	if title == "" {
+		title = "(no title)"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Response to: %s\n", title)
+	fmt.Fprintf(&b, "When: %s\n", invitationWindow(event))
+	if len(event.Attendees) > 0 {
+		attendee := event.Attendees[0]
+		if attendee.CN != "" {
+			fmt.Fprintf(&b, "Attendee: %s <%s>\n", attendee.CN, attendee.Address)
+		} else {
+			fmt.Fprintf(&b, "Attendee: %s\n", attendee.Address)
+		}
+		fmt.Fprintf(&b, "Status: %s\n", attendee.PartStat)
+	}
+	return b.String()
+}
+
 // invitationSubject names the message for the mail client's list view.
 func invitationSubject(method, summary string) string {
 	if strings.TrimSpace(summary) == "" {

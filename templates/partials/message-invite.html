@@ -1,0 +1,54 @@
+{{define "message-invite"}}
+{{with .Invitation}}
+<section class="message-invite" data-invite-intent="{{.Intent}}" aria-label="Calendar invitation">
+{{if .Error}}<p class="message-notice message-invite-error" role="alert">{{.Error}}</p>{{end}}
+{{if .Summary}}<p class="message-invite-title">{{.Summary}}</p>{{end}}
+{{if eq .Intent "request"}}
+<p class="message-invite-text">Invitation{{if .Organizer}} from {{.Organizer}}{{end}}{{if .When}} — {{.When}}{{end}}.</p>
+{{if .Handled}}
+{{if .Notice}}<p class="message-invite-notice" role="status">{{.Notice}}</p>{{end}}
+{{else}}
+<div class="message-invite-actions">
+<form class="message-invite-form" method="post" action="{{.ActionURL}}" hx-post="{{.ActionURL}}" hx-target="#mail-pane" hx-swap="innerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="intent" value="accept">
+<button type="submit" class="message-invite-accept">Accept</button>
+</form>
+<form class="message-invite-form" method="post" action="{{.ActionURL}}" hx-post="{{.ActionURL}}" hx-target="#mail-pane" hx-swap="innerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="intent" value="tentative">
+<button type="submit" class="message-invite-tentative">Tentative</button>
+</form>
+<form class="message-invite-form" method="post" action="{{.ActionURL}}" hx-post="{{.ActionURL}}" hx-target="#mail-pane" hx-swap="innerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="intent" value="decline">
+<button type="submit" class="message-invite-decline">Decline</button>
+</form>
+</div>
+{{end}}
+{{else if eq .Intent "reply"}}
+<p class="message-invite-text">{{.Attendee}} responded <strong>{{.PartStat}}</strong>{{if .When}} for {{.When}}{{end}}.</p>
+{{if .Handled}}
+{{if .Notice}}<p class="message-invite-notice" role="status">{{.Notice}}</p>{{end}}
+{{else}}
+<form class="message-invite-form" method="post" action="{{.ActionURL}}" hx-post="{{.ActionURL}}" hx-target="#mail-pane" hx-swap="innerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="intent" value="apply">
+<button type="submit" class="message-invite-apply">Apply response</button>
+</form>
+{{end}}
+{{else if eq .Intent "cancel"}}
+<p class="message-invite-text">This event was cancelled by the organizer{{if .Organizer}} ({{.Organizer}}){{end}}.</p>
+{{if .Handled}}
+{{if .Notice}}<p class="message-invite-notice" role="status">{{.Notice}}</p>{{end}}
+{{else}}
+<form class="message-invite-form" method="post" action="{{.ActionURL}}" hx-post="{{.ActionURL}}" hx-target="#mail-pane" hx-swap="innerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="intent" value="remove">
+<button type="submit" class="message-invite-remove">Remove from calendar</button>
+</form>
+{{end}}
+{{end}}
+</section>
+{{end}}
+{{end}}

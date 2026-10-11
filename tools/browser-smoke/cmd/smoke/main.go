@@ -145,10 +145,13 @@ func main() {
 	if loggedIn {
 		// CHECK: search renders a result list from the seeded corpus.
 		checkSearch(ctx, base)
+		// CHECK: an iMIP REQUEST renders the message view's RSVP banner.
+		checkInvitation(ctx, base, env)
 		// CHECK: j/k move the row selection and ? toggles the shortcut help.
 		checkKeyboard(ctx, base)
 	} else {
 		addResult("SEARCH", "SKIP", "login did not reach /mail")
+		addResult("IMIP", "SKIP", "login did not reach /mail")
 		addResult("KEYBOARD", "SKIP", "login did not reach /mail")
 	}
 
@@ -658,6 +661,49 @@ finally:
     except Exception: pass
 `
 
+// imapInviteScript appends one iMIP REQUEST message addressed to the test1
+// account, so the smoke can assert the message view renders the RSVP banner.
+const imapInviteScript = `
+import imaplib, os, sys, time
+host=os.environ["SPIKE_IMAP_HOST"]; port=int(os.environ["SPIKE_IMAP_PORT"])
+user=os.environ["SPIKE_IMAP_USER"]; pw=os.environ["SPIKE_IMAP_PASS"]
+subj=os.environ["SPIKE_SUBJECT"]
+b="spike-invite-boundary"
+ics=("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//webmail-smoke//EN\r\n"
+     "METHOD:REQUEST\r\n"
+     "BEGIN:VEVENT\r\nUID:"+subj+"@spike.example\r\nSEQUENCE:0\r\n"
+     "DTSTAMP:20260101T000000Z\r\n"
+     "ORGANIZER;CN=Spike Organizer:mailto:organizer@example.test\r\n"
+     "ATTENDEE;CN=Spike Attendee;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:"+user+"\r\n"
+     "DTSTART:20260101T150000Z\r\nDTEND:20260101T153000Z\r\n"
+     "SUMMARY:Spike planning\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+msg=("From: Spike Organizer <organizer@example.test>\r\n"
+     "To: "+user+"\r\n"
+     "Subject: "+subj+"\r\n"
+     "X-Spike-Probe: "+subj+"\r\n"
+     "Date: "+imaplib.Time2Internaldate(time.time())+"\r\n"
+     "Message-ID: <"+subj+"@spike.example>\r\n"
+     "MIME-Version: 1.0\r\n"
+     "Content-Type: multipart/alternative; boundary=\""+b+"\"\r\n"
+     "\r\n"
+     "--"+b+"\r\n"
+     "Content-Type: text/plain; charset=utf-8\r\n\r\n"
+     "Invitation: Spike planning\r\n"
+     "--"+b+"\r\n"
+     "Content-Type: text/calendar; method=REQUEST; component=vevent; charset=utf-8\r\n\r\n"
+     +ics+
+     "--"+b+"--\r\n").encode("utf-8")
+c=imaplib.IMAP4_SSL(host, port)
+try:
+    c.login(user, pw)
+    typ, data = c.append("INBOX", None, None, msg)
+    if typ != "OK":
+        sys.stderr.write("APPEND failed: %r\n" % (typ,)); sys.exit(1)
+finally:
+    try: c.logout()
+    except Exception: pass
+`
+
 // runIMAP runs one of the scripts above against the test1 account. The
 // password is passed in the environment and redacted from any output.
 func runIMAP(env map[string]string, script, subject string) (string, error) {
@@ -750,6 +796,89 @@ func checkRealtimeOOB(ctx context.Context, base string, env map[string]string) {
 			return
 		}
 		time.Sleep(400 * time.Millisecond)
+	}
+}
+
+// checkInvitation appends an iMIP REQUEST to INBOX, opens it, and asserts the
+// message view renders the RSVP banner with its controls. The Go tests cover the
+// wire format and the mutations; this is the end-to-end render check.
+func checkInvitation(ctx context.Context, base string, env map[string]string) {
+	if env["WEBMAIL_IMAP_HOST"] == "" || env["WEBMAIL_TEST1_PASS"] == "" {
+		addResult("IMIP", "SKIP", "IMAP settings missing from dev.env")
+		return
+	}
+	subject := fmt.Sprintf("spike-invite-%d", time.Now().UnixNano())
+	defer func() { _, _ = runIMAP(env, imapCleanupScript, subject) }()
+	if out, err := runIMAP(env, imapInviteScript, subject); err != nil {
+		addResult("IMIP", "FAIL", fmt.Sprintf("IMAP APPEND failed: %v (%s)", err, out))
+		return
+	}
+
+	if err := ensureMailRows(ctx, base); err != nil {
+		addResult("IMIP", "FAIL", fmt.Sprintf("could not open /mail: %v", err))
+		return
+	}
+	// The append is the newest message, so the long poll reconciles the envelope
+	// cache and swaps it into the list. Wait for that before opening it: a
+	// cache-backed search would otherwise miss a message the cache has not
+	// indexed yet.
+	deadline := time.Now().Add(35 * time.Second)
+	var lastList listState
+	for {
+		lastList, _ = evalJSON[listState](ctx, 5*time.Second, listProbeJS)
+		if strings.Contains(lastList.Subject, subject) {
+			break
+		}
+		if time.Now().After(deadline) {
+			addResult("IMIP", "FAIL", fmt.Sprintf("appended invitation %q was not reconciled into the list within 35s", subject))
+			return
+		}
+		time.Sleep(400 * time.Millisecond)
+	}
+	clickJS := fmt.Sprintf(`(() => {
+		const link = Array.prototype.slice.call(document.querySelectorAll('#message-list a.message-link'))
+			.find(a => a.textContent.indexOf(%q) !== -1);
+		if (!link) return false;
+		link.click();
+		return true;
+	})()`, subject)
+	clicked := false
+	for !clicked && time.Now().Before(deadline) {
+		clicked, _ = evalJSON[bool](ctx, 5*time.Second, clickJS)
+		if !clicked {
+			time.Sleep(200 * time.Millisecond)
+		}
+	}
+	if !clicked {
+		addResult("IMIP", "FAIL", fmt.Sprintf("could not open the invitation row %q", subject))
+		return
+	}
+
+	type inviteState struct {
+		Banner  bool   `json:"banner"`
+		Accept  bool   `json:"accept"`
+		Control string `json:"control"`
+	}
+	var last inviteState
+	deadline = time.Now().Add(15 * time.Second)
+	for {
+		got, err := evalJSON[inviteState](ctx, 5*time.Second, `(() => {
+			const sec = document.querySelector('.message-invite');
+			const btn = document.querySelector('.message-invite-accept');
+			return {banner: !!sec, accept: !!btn, control: btn ? btn.textContent.trim() : ''};
+		})()`)
+		if err == nil {
+			last = got
+			if got.Banner && got.Accept {
+				addResult("IMIP", "PASS", fmt.Sprintf("appended iMIP REQUEST %q; message view rendered the RSVP banner with an %q control", subject, got.Control))
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			addResult("IMIP", "FAIL", fmt.Sprintf("invitation message did not render the RSVP banner (last=%+v)", last))
+			return
+		}
+		time.Sleep(300 * time.Millisecond)
 	}
 }
 

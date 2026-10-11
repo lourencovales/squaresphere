@@ -255,6 +255,30 @@ a {
   color: var(--accent);
 }
 
+/* iMIP invitation banner in the message view (ticket 08). */
+.message-invite {
+  margin: 0.75rem 0;
+  padding: 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.message-invite-title {
+  margin: 0 0 0.25rem;
+  font-weight: 600;
+}
+
+.message-invite-actions,
+.message-invite-form {
+  display: inline-block;
+  margin-right: 0.5rem;
+}
+
+.message-invite-notice {
+  color: var(--accent);
+}
+
 .htmx-indicator {
   display: none;
 }

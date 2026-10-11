@@ -27,6 +27,11 @@ type Message struct {
 	// Attachments lists every part that is not an inline body text: explicit
 	// attachments and inline non-text parts (for example inline images).
 	Attachments []Attachment
+	// Calendars lists the message's inline text/calendar iMIP parts: those
+	// carrying a method parameter, decoded like any text part. A text/calendar
+	// part without a method parameter is not iMIP and stays an attachment
+	// (RFC 6047 §2.4).
+	Calendars []CalendarPart
 	// InlineCID maps a bare Content-ID to the IMAP section label ("2", "1.3")
 	// that carries the referenced part.
 	InlineCID map[string]string
@@ -80,6 +85,16 @@ type Attachment struct {
 	ContentID   string
 }
 
+// CalendarPart is one decoded inline text/calendar part surfaced for the
+// reader. Method and Component are the part's Content-Type parameters; Data is
+// the transfer-decoded, charset-resolved VCALENDAR body. Only parts carrying a
+// method parameter are iMIP, so only those are surfaced here.
+type CalendarPart struct {
+	Method    string
+	Component string
+	Data      []byte
+}
+
 // PartError records a decode failure for one part. Section is nil when the
 // failure is not tied to a numbered part (for example a corrupt stream).
 type PartError struct {
@@ -130,6 +145,10 @@ type TextPart struct {
 	Charset   string
 	Encoding  string
 	Bytes     []byte
+	// Method and Component are the text/calendar Content-Type parameters for an
+	// iMIP part; they are empty for every other media type.
+	Method    string
+	Component string
 	// Truncated reports that the fetch itself capped this part.
 	Truncated bool
 }

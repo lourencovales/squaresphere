@@ -86,6 +86,8 @@ func (c *Conn) OpenMessage(ctx context.Context, uid goimap.UID, opts OpenOptions
 			MediaType: p.mediaType,
 			Charset:   p.charset,
 			Encoding:  p.encoding,
+			Method:    p.method,
+			Component: p.component,
 			Bytes:     raw,
 			Truncated: truncatedPart(p.size, int64(len(raw)), limit),
 		})
@@ -156,26 +158,36 @@ type textPart struct {
 	mediaType string
 	charset   string
 	encoding  string
+	// method and component are the text/calendar Content-Type parameters of an
+	// iMIP part; they are empty for every other media type.
+	method    string
+	component string
 	size      int64
 }
 
-// selectTextParts names the inline text parts to fetch: the first text/plain
-// and the first text/html leaf. Both are returned when a message carries both
-// (a multipart/alternative), so the model holds plain and raw HTML; ADR-0008
-// decides which one the reader shows. Attachments and nested message parts are
-// skipped.
+// selectTextParts names the inline body parts to fetch: the first text/plain,
+// the first text/html leaf, and the first text/calendar iMIP part. All are
+// returned when a message carries them, so the model holds the plain and raw
+// HTML bodies plus any invitation (ADR-0008 decides which body the reader
+// shows). A text/calendar part with no method parameter is not iMIP and is
+// skipped, so it stays an ordinary attachment. Attachments and nested message
+// parts are skipped.
 func selectTextParts(bs goimap.BodyStructure) []textPart {
-	var plain, html *textPart
+	var plain, html, calendar *textPart
 	bs.Walk(func(path []int, part goimap.BodyStructure) bool {
 		p, ok := part.(*goimap.BodyStructureSinglePart)
 		if !ok {
 			return true // multipart container: keep walking its children
 		}
 		mediaType := p.MediaType()
-		if mediaType != "text/plain" && mediaType != "text/html" {
+		if mediaType != "text/plain" && mediaType != "text/html" && mediaType != "text/calendar" {
 			return true
 		}
-		if d := p.Disposition(); d != nil && strings.EqualFold(d.Value, "attachment") {
+		method := paramValue(p.Params, "method")
+		if mediaType == "text/calendar" && method == "" {
+			return true // not an iMIP part
+		}
+		if d := p.Disposition(); d != nil && strings.EqualFold(d.Value, "attachment") && mediaType != "text/calendar" {
 			return true
 		}
 		tp := textPart{
@@ -183,6 +195,8 @@ func selectTextParts(bs goimap.BodyStructure) []textPart {
 			mediaType: mediaType,
 			charset:   p.Params["charset"],
 			encoding:  p.Encoding,
+			method:    method,
+			component: paramValue(p.Params, "component"),
 			size:      int64(p.Size),
 		}
 		switch mediaType {
@@ -194,18 +208,36 @@ func selectTextParts(bs goimap.BodyStructure) []textPart {
 			if html == nil {
 				html = &tp
 			}
+		case "text/calendar":
+			if calendar == nil {
+				calendar = &tp
+			}
 		}
 		return true
 	})
 
-	parts := make([]textPart, 0, 2)
+	parts := make([]textPart, 0, 3)
 	if plain != nil {
 		parts = append(parts, *plain)
 	}
 	if html != nil {
 		parts = append(parts, *html)
 	}
+	if calendar != nil {
+		parts = append(parts, *calendar)
+	}
 	return parts
+}
+
+// paramValue returns a BODYSTRUCTURE parameter by name, case-insensitively,
+// so a server that sends METHOD rather than method still yields the value.
+func paramValue(params map[string]string, name string) string {
+	for key, value := range params {
+		if strings.EqualFold(key, name) {
+			return value
+		}
+	}
+	return ""
 }
 
 // attachmentMetadata walks BODYSTRUCTURE without fetching any bytes: every leaf
@@ -228,6 +260,9 @@ func attachmentMetadata(bs goimap.BodyStructure) ([]mailparse.Attachment, map[st
 		}
 		if (mediaType == "text/plain" || mediaType == "text/html") && !strings.EqualFold(disp, "attachment") {
 			return true // inline body text, not an attachment
+		}
+		if mediaType == "text/calendar" && paramValue(p.Params, "method") != "" {
+			return true // an iMIP part, surfaced as a calendar part, not an attachment
 		}
 		contentID := strings.Trim(p.ID, "<>")
 		section := slices.Clone(path)
