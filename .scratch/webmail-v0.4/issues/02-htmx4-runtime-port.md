@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** 01
-**Status:** open
+**Status:** resolved
 
 **What to build:** swap the vendored htmx bundle from 2.0.4 to 4.0.0 and apply
 the mechanical 4.0 renames, with behaviour held at 2.x parity so this ticket is
@@ -51,12 +51,12 @@ stays a smoke check until/unless a harness is added).
 
 **Acceptance criteria:**
 
-- [ ] `static/htmx.min.js` reports `version:"4.0.0"`; the SRI checks out; version/source/sha256 recorded in `docs/frontend.md`.
-- [ ] No `hx-disabled-elt` remains (`grep -rn hx-disabled-elt templates/ static/ internal/`).
-- [ ] No old camelCase htmx event names remain in `static/` (excluding the bundle).
-- [ ] `npx htmx.org@4.0.0 upgrade-check -- .` reports no issues outside intentional ones.
-- [ ] `gofmt -l .` empty; `go build ./...`, `go vet ./...`, `go test ./...` pass.
-- [ ] Browser smoke: compose autosave/send guard still works, message pane rebinds frames after swap, compose disables its buttons in flight.
+- [x] `static/htmx.min.js` is htmx 4.0.0; the SRI/sha256 check out; version/source/sha256 recorded in `docs/frontend.md` (the bundle reports `version="4.0.0"`).
+- [x] No `hx-disabled-elt` remains.
+- [x] No old camelCase htmx event names remain in `static/` (excluding the bundle).
+- [x] `npx htmx.org@4.0.0 upgrade-check -- .` findings are all intentional or confirmed false positives (classified in Comments).
+- [x] `gofmt -l .` empty; `go build ./...`, `go vet ./...`, `go test ./...` pass (supervisor-run after review).
+- [ ] Browser smoke — deferred to ticket 05's smoke checklist.
 
 ## Comments
 
@@ -88,3 +88,23 @@ verified). Note: the 4.0.0 bundle reports `version="4.0.0"` (equals, not the
   compose form/Send button's deliberate 2.x-`hx-disabled-elt` → 4.0
   `hx-disable` rename (item 2). The checker cannot know the intended meaning and
   suggests the suppression-role rename; not applicable here.
+
+## Resolution (2026-10-11)
+
+Implemented in `e47f4b8` on `v0.4`; supervisor correction to the research
+brief/map in `e375fa6`. Independent `reviewer` pass (`glm-5.3-flash`, fresh
+context, different model from the implementer): **OK with notes** — no P0/P1.
+The reviewer independently confirmed the 8 checker `[inheritance]` findings are
+false positives (from the files, not the supervisor's spot check) and verified
+the `compose.js` `ctx` rewiring against the 4.0 bundle internals
+(`before:request` cancels via `preventDefault`, `after:request` uses
+`ctx.response.status`, `config:request` mutates the live `ctx.request.headers`,
+`after:swap` bubbles to `document.body`).
+
+Gate run by the supervisor after review: `gofmt -l .` empty, `go build ./...`,
+`go vet ./...`, `go test ./...` all green; `sha256sum static/htmx.min.js` =
+`e484d917…d593f`, byte-identical to the `unpkg` 4.0.0 artifact.
+
+One P2 from the review — `docs/frontend.md:26` still says "a stable 2.x line" —
+is **dispositioned to ticket 05**, which already owns reconsidering that
+rationale. Browser smoke is likewise ticket 05's.

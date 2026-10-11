@@ -23,7 +23,8 @@
 
 - `docs/frontend.md`: update the version, and reconsider/replace the
   "stable 2.x line" rationale (4.0 is `next` until early 2027 but vendored here
-  deliberately). Keep the datastar-vs-htmx decision intact.
+  deliberately); this resolves the ticket-02 review P2 at `docs/frontend.md:26`.
+  Keep the datastar-vs-htmx decision intact.
 - `docs/adr/0006-htmx-server-rendered.md`: annotate with the 2.x→4.x move and
   the swap-all error-response decision, or add a short new ADR — decide and
   record which.

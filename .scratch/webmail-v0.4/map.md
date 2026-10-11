@@ -54,7 +54,8 @@ whole of v0.4 unless more is added.
   attribute and events/`ctx`, remove the dead progress listener, and hold 2.x
   parity with a transitional `noSwap` meta until 04. Implemented in `e47f4b8`:
   the upgrade checker found the `filters.html` inheritance reliance, fixed there
-  with `hx-target:inherited`/`hx-swap:inherited`; awaiting independent review.
+  with `hx-target:inherited`/`hx-swap:inherited`; reviewed **OK with notes**
+  (one P2 on a stale doc line dispositioned to ticket 05); gate green.
 - [Upload indicator](issues/03-upload-progress-indicator.md): replace the
   progress bar with an `htmx-indicator` on the compose form.
 - [Swap-all errors](issues/04-swap-all-error-responses.md): drop `noSwap`, render
