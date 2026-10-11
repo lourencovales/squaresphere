@@ -64,6 +64,35 @@ Implement design §5 of
   `tests/integration`), `cd tools/browser-smoke && go run ./cmd/smoke`.
 - Independent `reviewer` pass.
 
+## Review findings (round 1)
+
+**P1 (blocking) — a newer `REQUEST` never refreshes the stored copy.**
+`storeAttendeeResponse` only calls `ApplyAttendeePartStat` on the stored raw
+event, so on a reschedule (REQUEST `SEQUENCE` 1 with new times) the attendee's
+stored copy keeps the old times and only its `PARTSTAT` changes, even though the
+banner showed the new time and the user responded to it. Design §5.3 pins
+"newer-wins: replace stored ORGANIZER/ATTENDEE/SEQUENCE/times from the message,
+but preserve the user's own PARTSTAT". Fix: on the stored branch, rebuild the
+master from `inv.master` (the invitation's VEVENT) with the chosen `PARTSTAT`
+applied and PUT it to the **stored path**, so times/organizer/attendees/SEQUENCE
+update and the user's status is set. Add a pinning test: accept seq-0, then a
+reschedule arrives, accept again → the stored copy shows the new time.
+
+P2s:
+
+- **Truncation swallowed:** a cap-truncated calendar part is dropped silently —
+  OR the calendar-part truncation into `Message.Truncated`/`Errors` (and/or log
+  in `parseInvitation`).
+- **Multi-`ATTENDEE` REPLY:** applies only the first; log when a non-conformant
+  REPLY carries more than one.
+- **`CUTYPE=GROUP`:** `findAttendee` matches a group carrying the user's
+  address; skip `CUTYPE:GROUP` (design §5.2 matches individual mailboxes only).
+- **Duplicate-UID fallback:** `storeAttendeeResponse`'s create-at-`calendars[0]`
+  fallback (when the stored copy exists but the user is not a stored attendee)
+  can duplicate the resource; log that branch.
+
+Deferred (follow-up ticket): `DTSTAMP` tie-break for equal-`SEQUENCE` replies.
+
 ## Out of scope
 
 Delegation; per-instance (RECURRENCE-ID) invitations; `COUNTER`; S/MIME.
