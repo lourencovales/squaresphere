@@ -45,7 +45,7 @@ func Open(in Input) (*Message, error) {
 		m.InlineCID = map[string]string{}
 	}
 
-	var plainSet, htmlSet bool
+	var plainSet, htmlSet, calendarTrunc bool
 	for _, p := range in.Parts {
 		text, decodedTrunc, perr := decodeTextPart(p, limit)
 		truncated := p.Truncated || decodedTrunc
@@ -72,13 +72,14 @@ func Open(in Input) (*Message, error) {
 					Component: p.Component,
 					Data:      []byte(text),
 				})
+				calendarTrunc = calendarTrunc || truncated
 			}
 		}
 		if perr != nil {
 			m.Errors = append(m.Errors, PartError{Section: append([]int(nil), p.Section...), Err: perr})
 		}
 	}
-	m.Truncated = m.PlainTruncated || m.HTMLTruncated
+	m.Truncated = m.PlainTruncated || m.HTMLTruncated || calendarTrunc
 	return m, nil
 }
 

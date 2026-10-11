@@ -132,6 +132,53 @@ func TestOpenCalendarPartExposed(t *testing.T) {
 	}
 }
 
+// TestParseTruncatedCalendarPartFlagged proves a calendar part capped by the
+// size limit still surfaces (with its decoded prefix) and marks the message
+// truncated, so a dropped iMIP part is visible to the caller.
+func TestParseTruncatedCalendarPartFlagged(t *testing.T) {
+	ics := "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\n" + strings.Repeat("X", 200) + "\r\nEND:VCALENDAR\r\n"
+	raw := message([]string{
+		"Subject: Invitation",
+		"Content-Type: text/calendar; method=REQUEST; charset=utf-8",
+		"Content-Transfer-Encoding: 7bit",
+	}, ics)
+
+	m, err := mailparse.Parse(strings.NewReader(raw), mailparse.Options{MaxPartBytes: 32})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(m.Calendars) != 1 {
+		t.Fatalf("Calendars = %d part(s), want 1", len(m.Calendars))
+	}
+	if !m.Truncated {
+		t.Error("Truncated = false, want true for a capped calendar part")
+	}
+	if len(m.Calendars[0].Data) != 32 {
+		t.Errorf("len(Data) = %d, want the 32-byte cap", len(m.Calendars[0].Data))
+	}
+}
+
+// TestOpenTruncatedCalendarPartFlagged proves the Open path flags a fetched
+// iMIP part the fetch capped, matching the streaming Parse path.
+func TestOpenTruncatedCalendarPartFlagged(t *testing.T) {
+	m, err := mailparse.Open(mailparse.Input{
+		Header: []byte("Subject: Invitation\r\n\r\n"),
+		Parts: []mailparse.TextPart{{
+			Section:   []int{2},
+			MediaType: "text/calendar",
+			Method:    "REQUEST",
+			Truncated: true,
+			Bytes:     []byte("BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nEND:VCALENDAR\r\n"),
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if !m.Truncated {
+		t.Error("Truncated = false, want true for a capped calendar part")
+	}
+}
+
 // TestOpenCalendarPartWithoutMethodIgnored proves the Open path drops a
 // text/calendar part with no method parameter from Calendars.
 func TestOpenCalendarPartWithoutMethodIgnored(t *testing.T) {

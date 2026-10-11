@@ -38,10 +38,11 @@ type walkResult struct {
 	htmlSet   bool
 	htmlTrunc bool
 
-	attachments []Attachment
-	calendars   []CalendarPart
-	cid         map[string]string
-	errs        []PartError
+	attachments   []Attachment
+	calendars     []CalendarPart
+	calendarTrunc bool
+	cid           map[string]string
+	errs          []PartError
 }
 
 // apply copies the walked result onto the message model.
@@ -56,7 +57,7 @@ func (r walkResult) apply(m *Message) {
 		m.InlineCID = r.cid
 	}
 	m.Errors = r.errs
-	m.Truncated = r.plainTrunc || r.htmlTrunc
+	m.Truncated = r.plainTrunc || r.htmlTrunc || r.calendarTrunc
 }
 
 // merge folds a descendant result into r. The first text/plain wins everywhere;
@@ -76,6 +77,7 @@ func (r *walkResult) merge(sub walkResult, subtype string) {
 	}
 	r.attachments = append(r.attachments, sub.attachments...)
 	r.calendars = append(r.calendars, sub.calendars...)
+	r.calendarTrunc = r.calendarTrunc || sub.calendarTrunc
 	if len(sub.cid) > 0 {
 		if r.cid == nil {
 			r.cid = map[string]string{}
@@ -162,12 +164,13 @@ func (w *walker) walkLeaf(header headerGetter, mediaType string, params map[stri
 		// An iMIP part: decoded like a text part and surfaced instead of being
 		// drained as an attachment. A part without a method parameter is not
 		// iMIP (RFC 6047 §2.4) and falls through to the attachment case below.
-		text, _, err := w.readText(body, header.Get("Content-Transfer-Encoding"), params["charset"])
+		text, truncated, err := w.readText(body, header.Get("Content-Transfer-Encoding"), params["charset"])
 		res.calendars = append(res.calendars, CalendarPart{
 			Method:    params["method"],
 			Component: params["component"],
 			Data:      []byte(text),
 		})
+		res.calendarTrunc = truncated
 		if err != nil {
 			res.errs = append(res.errs, PartError{Section: slices.Clone(path), Err: err})
 		}

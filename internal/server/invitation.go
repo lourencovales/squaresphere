@@ -168,10 +168,14 @@ func parseInvitation(part mailparse.CalendarPart, want string) *invitation {
 	return &invitation{method: want, events: events, master: master}
 }
 
-// findAttendee returns the first attendee whose bare address is one of the
-// user's addresses.
+// findAttendee returns the first individual attendee whose bare address is one
+// of the user's addresses. A CUTYPE=GROUP attendee is skipped: design §5.2
+// matches individual mailboxes, not a group that happens to carry the address.
 func findAttendee(attendees []calendar.Attendee, addresses map[string]bool) *calendar.Attendee {
 	for i := range attendees {
+		if strings.EqualFold(strings.TrimSpace(attendees[i].CUTYPE), "GROUP") {
+			continue
+		}
 		if addresses[normalizeAddress(attendees[i].Address)] {
 			return &attendees[i]
 		}
@@ -233,6 +237,12 @@ func formatPerson(p *calendar.Organizer) string {
 
 // storeAttendeeResponse writes the user's chosen PARTSTAT to their stored copy
 // of the event, creating the resource when it is absent (design §5.3).
+//
+// The stored copy is rebuilt from the invitation's VEVENT so a newer REQUEST
+// refreshes its times, ORGANIZER, attendees and SEQUENCE (newer-wins), with the
+// user's chosen PARTSTAT applied on top via ApplyAttendeePartStat (which also
+// merges the attendee parameters the model drops). The resource keeps its
+// stored path; a missing copy is created under the first calendar.
 func (s *Server) storeAttendeeResponse(ctx context.Context, user *AuthUser, inv *invitation, partStat string) error {
 	calStore, ok := s.calendarStore(user)
 	if !ok {
@@ -242,16 +252,32 @@ func (s *Server) storeAttendeeResponse(ctx context.Context, user *AuthUser, inv 
 	if err != nil {
 		return err
 	}
-	if stored != nil && calendar.ApplyAttendeePartStat(stored.object.Data, inv.master.UID, inv.attendee.Address, partStat, "") {
-		if _, err := calStore.PutObject(ctx, stored.path, stored.object.Data); err != nil {
+	if stored != nil {
+		cal, err := encodeCalendar([]calendar.Event{inv.master})
+		if err != nil {
+			s.logger.ErrorContext(ctx, "invitation: encode invitation for stored copy",
+				"request_id", RequestID(ctx), "user", user.Username, "uid", inv.master.UID, "error", err)
+			return errCalendarWrite
+		}
+		if !calendar.ApplyAttendeePartStat(cal, inv.master.UID, inv.attendee.Address, partStat, "") {
+			// A stored copy exists but the rebuilt invitation carries no attendee
+			// for the user: the create path below would write a second resource at
+			// calendars[0]/<uid>.ics for the same UID. Log it and refuse instead of
+			// duplicating the resource (design §5.3).
+			s.logger.ErrorContext(ctx, "invitation: refusing to duplicate the stored resource",
+				"request_id", RequestID(ctx), "user", user.Username, "uid", inv.master.UID,
+				"stored_path", stored.path, "address", inv.attendee.Address)
+			return errCalendarWrite
+		}
+		if _, err := calStore.PutObject(ctx, stored.path, cal); err != nil {
 			s.logger.ErrorContext(ctx, "invitation: store attendee response",
 				"request_id", RequestID(ctx), "user", user.Username, "uid", inv.master.UID, "error", err)
 			return errCalendarWrite
 		}
 		return nil
 	}
-	// Not stored (or the user is not a stored attendee): create the user's copy
-	// from the invitation, with their chosen PARTSTAT.
+	// Not stored: create the user's copy from the invitation, with their chosen
+	// PARTSTAT.
 	calendars, err := calStore.ListCalendars(ctx)
 	if err != nil || len(calendars) == 0 {
 		s.logger.ErrorContext(ctx, "invitation: list calendars",
@@ -346,6 +372,13 @@ func (s *Server) applyReply(ctx context.Context, user *AuthUser, inv *invitation
 	}
 	if len(inv.master.Attendees) == 0 {
 		return "That reply names no attendee and was ignored.", nil
+	}
+	if len(inv.master.Attendees) > 1 {
+		// A valid REPLY carries exactly one ATTENDEE (RFC 5546 §3.2.3); log the
+		// non-conformant message and still apply the first attendee.
+		s.logger.WarnContext(ctx, "invitation: reply carries more than one attendee",
+			"request_id", RequestID(ctx), "user", user.Username, "uid", inv.master.UID,
+			"attendees", len(inv.master.Attendees))
 	}
 	reply := inv.master.Attendees[0]
 	if findAttendee(stored.master.Attendees, map[string]bool{normalizeAddress(reply.Address): true}) == nil {

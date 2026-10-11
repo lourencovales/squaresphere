@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -35,11 +37,17 @@ func organizerUser() *AuthUser {
 // and message seams.
 func invitationServerFor(t *testing.T, fc *fakeCalendar, sender Sender, ids IdentityStore, src MessageSource) *Server {
 	t.Helper()
+	return invitationServerForLogger(t, fc, sender, ids, src, slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+// invitationServerForLogger is invitationServerFor with a caller-supplied
+// logger, so a test can assert a diagnostic was logged.
+func invitationServerForLogger(t *testing.T, fc *fakeCalendar, sender Sender, ids IdentityStore, src MessageSource, logger *slog.Logger) *Server {
+	t.Helper()
 	ren, err := web.New(webmail.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	opts := []Option{WithCalendar(&fakeCalendarFactory{store: fc}), WithMessageSource(src)}
 	if sender != nil {
 		opts = append(opts, WithSender(sender))
@@ -384,6 +392,185 @@ func TestInvitationRequiresCSRF(t *testing.T) {
 	if len(fc.put) != 0 {
 		t.Errorf("bad CSRF token wrote %d objects, want none", len(fc.put))
 	}
+}
+
+// TestInvitationNewerRequestRefreshesStoredCopy proves accepting a reschedule
+// rebuilds the user's stored copy from the invitation: the new time and
+// SEQUENCE land on the stored resource, which keeps its path.
+func TestInvitationNewerRequestRefreshesStoredCopy(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	uid := "invite-refresh@example.test"
+
+	seq0 := requestEvent(uid, "Project sync", 0,
+		calendar.Attendee{Address: "bob@example.net", CN: "Bob", RSVP: true})
+	seq1 := requestEvent(uid, "Project sync", 1,
+		calendar.Attendee{Address: "bob@example.net", CN: "Bob", RSVP: true})
+	seq1.Start = seq0.Start.Add(2 * time.Hour)
+	seq1.End = seq0.End.Add(2 * time.Hour)
+
+	accept := func(part mailparse.CalendarPart) {
+		t.Helper()
+		s := invitationServerFor(t, fc, &recordingSender{}, nil, invitationMessageSource(part))
+		rec := calendarRequest(t, http.MethodPost, "/mail/invitation?folder=INBOX&page=1&uid=1", url.Values{
+			"csrf_token": {"csrf-1"},
+			"intent":     {"accept"},
+		}, invitationUser(), s.handleMailInvitation)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+		}
+	}
+
+	accept(calendarPart(t, calendar.MethodRequest, seq0))
+	if len(fc.put) != 1 {
+		t.Fatalf("first accept stored %d objects, want 1", len(fc.put))
+	}
+	firstPath := fc.put[0].path
+	first := parsedStoredEvent(t, fc.put[0].cal)
+	if !first.Start.Equal(seq0.Start) || first.Sequence != 0 {
+		t.Fatalf("first stored copy = start %s seq %d, want %s seq 0", first.Start, first.Sequence, seq0.Start)
+	}
+
+	accept(calendarPart(t, calendar.MethodRequest, seq1))
+	if len(fc.put) != 2 {
+		t.Fatalf("second accept stored %d objects, want 2 (one per response)", len(fc.put))
+	}
+	if got := fc.put[1].path; got != firstPath {
+		t.Errorf("stored path = %q, want the original %q (the collection must not move)", got, firstPath)
+	}
+	if got := len(fc.objects["/cal/work"]); got != 1 {
+		t.Errorf("stored %d resources for one UID, want 1 (no duplicate)", got)
+	}
+	updated := parsedStoredEvent(t, fc.put[1].cal)
+	if !updated.Start.Equal(seq1.Start) {
+		t.Errorf("stored start = %s, want the reschedule's %s", updated.Start, seq1.Start)
+	}
+	if updated.Sequence != 1 {
+		t.Errorf("stored SEQUENCE = %d, want 1 from the reschedule", updated.Sequence)
+	}
+	if got := propertyForAttendee(t, fc.put[1].cal, "bob@example.net").Params.Get(ical.ParamParticipationStatus); got != "ACCEPTED" {
+		t.Errorf("stored PARTSTAT = %q, want ACCEPTED", got)
+	}
+}
+
+// TestInvitationReplyWithMultipleAttendeesLogsAndAppliesFirst proves a
+// non-conformant REPLY carrying more than one ATTENDEE is logged, not failed,
+// and still applies the first attendee (RFC 5546 §3.2.3).
+func TestInvitationReplyWithMultipleAttendeesLogsAndAppliesFirst(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+		scheduledEventICSWithAttendees("e-uid", "Project sync", start, start.Add(time.Hour),
+			"bob@example.net", "carol@example.org"))}
+	part := calendarPart(t, calendar.MethodReply, requestEvent("e-uid", "Project sync", 0,
+		calendar.Attendee{Address: "bob@example.net", CN: "Bob", PartStat: "ACCEPTED"},
+		calendar.Attendee{Address: "carol@example.org", CN: "Carol", PartStat: "DECLINED"}))
+	var logs bytes.Buffer
+	s := invitationServerForLogger(t, fc, nil, nil, invitationMessageSource(part),
+		slog.New(slog.NewTextHandler(&logs, nil)))
+
+	rec := calendarRequest(t, http.MethodPost, "/mail/invitation?folder=INBOX&page=1&uid=1", url.Values{
+		"csrf_token": {"csrf-1"},
+		"intent":     {"apply"},
+	}, organizerUser(), s.handleMailInvitation)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(logs.String(), "more than one attendee") {
+		t.Errorf("multiple-attendee reply was not logged:\n%s", logs.String())
+	}
+	if len(fc.put) != 1 {
+		t.Fatalf("stored %d objects, want 1 (the reply still applies)", len(fc.put))
+	}
+	stored := fc.put[0].cal
+	if got := propertyForAttendee(t, stored, "bob@example.net").Params.Get(ical.ParamParticipationStatus); got != "ACCEPTED" {
+		t.Errorf("bob PARTSTAT = %q, want ACCEPTED (the first attendee)", got)
+	}
+	if got := propertyForAttendee(t, stored, "carol@example.org").Params.Get(ical.ParamParticipationStatus); got != "NEEDS-ACTION" {
+		t.Errorf("carol PARTSTAT = %q, want NEEDS-ACTION (only the first attendee applies)", got)
+	}
+}
+
+// TestInvitationGroupAttendeeSkipped proves findAttendee matches individual
+// mailboxes only: a CUTYPE=GROUP entry carrying the user's address is not an
+// invitation for them (design §5.2).
+func TestInvitationGroupAttendeeSkipped(t *testing.T) {
+	t.Run("a lone group entry renders no prompt", func(t *testing.T) {
+		fc := newFakeCalendar()
+		fc.calendars = []calendar.Calendar{workCalendar()}
+		part := calendarPart(t, calendar.MethodRequest, requestEvent("group-1@example.test", "Team sync", 0,
+			calendar.Attendee{Address: "bob@example.net", CN: "Bob", CUTYPE: "GROUP", RSVP: true}))
+		s := invitationServerFor(t, fc, nil, nil, invitationMessageSource(part))
+
+		body := renderInvitationMessage(t, s, invitationUser(), "/mail/message?folder=INBOX&page=1&uid=1")
+		if strings.Contains(body, `data-invite-intent="request"`) {
+			t.Errorf("a CUTYPE=GROUP attendee produced an RSVP prompt:\n%s", body)
+		}
+	})
+
+	t.Run("an individual entry after a group is still matched", func(t *testing.T) {
+		fc := newFakeCalendar()
+		fc.calendars = []calendar.Calendar{workCalendar()}
+		part := calendarPart(t, calendar.MethodRequest, requestEvent("group-2@example.test", "Team sync", 0,
+			calendar.Attendee{Address: "bob@example.net", CN: "Group", CUTYPE: "GROUP", RSVP: true},
+			calendar.Attendee{Address: "bob@example.net", CN: "Bob", CUTYPE: "INDIVIDUAL", RSVP: true}))
+		s := invitationServerFor(t, fc, nil, nil, invitationMessageSource(part))
+
+		body := renderInvitationMessage(t, s, invitationUser(), "/mail/message?folder=INBOX&page=1&uid=1")
+		if !strings.Contains(body, `data-invite-intent="request"`) {
+			t.Errorf("the individual attendee was not matched:\n%s", body)
+		}
+	})
+}
+
+// TestInvitationRefusesToDuplicateStoredResource proves the create-at-\n// calendars[0] fallback is refused (and logged) when a stored copy already
+// exists but the rebuilt invitation no longer names the user, so no second
+// resource with the same UID is written.
+func TestInvitationRefusesToDuplicateStoredResource(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+		icsEvent("dup-uid", "Project sync", start, start.Add(time.Hour),
+			"ATTENDEE;CN=Bob;PARTSTAT=NEEDS-ACTION:mailto:bob@example.net\r\n"))}
+	var logs bytes.Buffer
+	s := invitationServerForLogger(t, fc, nil, nil, invitationMessageSource(
+		calendarPart(t, calendar.MethodRequest, requestEvent("dup-uid", "Project sync", 0,
+			calendar.Attendee{Address: "carol@example.net", RSVP: true}))),
+		slog.New(slog.NewTextHandler(&logs, nil)))
+
+	// The stored copy exists for this UID but names bob, while the invitation
+	// names carol: the write must not fall through to a second resource.
+	inv := &invitation{
+		method:   calendar.MethodRequest,
+		master:   requestEvent("dup-uid", "Project sync", 0, calendar.Attendee{Address: "carol@example.net", RSVP: true}),
+		attendee: &calendar.Attendee{Address: "bob@example.net"},
+	}
+	err := s.storeAttendeeResponse(t.Context(), invitationUser(), inv, "ACCEPTED")
+	if !errors.Is(err, errCalendarWrite) {
+		t.Errorf("storeAttendeeResponse error = %v, want errCalendarWrite", err)
+	}
+	if len(fc.put) != 0 {
+		t.Errorf("wrote %d objects, want none (a duplicate resource must be refused)", len(fc.put))
+	}
+	if !strings.Contains(logs.String(), "duplicate") {
+		t.Errorf("duplicate-risk branch was not logged:\n%s", logs.String())
+	}
+}
+
+// parsedStoredEvent decodes a stored resource and returns its single VEVENT.
+func parsedStoredEvent(t *testing.T, cal *ical.Calendar) calendar.Event {
+	t.Helper()
+	events, err := calendar.ParseCalendar(cal, "")
+	if err != nil {
+		t.Fatalf("parse stored calendar: %v", err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("stored calendar carries %d VEVENTs, want 1", len(events))
+	}
+	return events[0]
 }
 
 // propertyForAttendee returns the ATTENDEE property with the given bare
