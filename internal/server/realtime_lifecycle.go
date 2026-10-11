@@ -159,13 +159,23 @@ func NewWatcherManager(factory WatcherFactory, opts WatcherManagerOptions) *Watc
 // Close, and the returned release function must be called once the session
 // ends. The user's live watchers are bounded by MaxWatchersPerUser.
 func (m *WatcherManager) Acquire(username, password, mailbox string) (*updates.Subscription, func(), error) {
+	sub, release, _, err := m.AcquireFresh(username, password, mailbox)
+	return sub, release, err
+}
+
+// AcquireFresh is Acquire and also reports whether it (re)started a watcher for
+// mailbox. started is true only when a watcher was newly created, so a caller
+// can run a one-off reconciliation exactly when a change could have been missed
+// while no watcher was live — not on every poll re-arm, which would hot-loop an
+// immediate-swap response.
+func (m *WatcherManager) AcquireFresh(username, password, mailbox string) (*updates.Subscription, func(), bool, error) {
 	if mailbox == "" {
-		return nil, nil, errors.New("server: realtime mailbox is empty")
+		return nil, nil, false, errors.New("server: realtime mailbox is empty")
 	}
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
-		return nil, nil, ErrRealtimeClosed
+		return nil, nil, false, ErrRealtimeClosed
 	}
 	u := m.users[username]
 	if u == nil {
@@ -184,7 +194,8 @@ func (m *WatcherManager) Acquire(username, password, mailbox string) (*updates.S
 	// one starts is queued for this session rather than dropped.
 	u.refs++
 	sub := u.bus.Subscribe(0)
-	if err := m.ensureWatchedLocked(u, password, mailbox); err != nil {
+	started, err := m.ensureWatchedLocked(u, password, mailbox)
+	if err != nil {
 		sub.Unsubscribe()
 		if u.refs > 0 {
 			u.refs--
@@ -196,34 +207,36 @@ func (m *WatcherManager) Acquire(username, password, mailbox string) (*updates.S
 			m.scheduleStopLocked(u)
 		}
 		m.mu.Unlock()
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	m.mu.Unlock()
-	return sub, func() { m.release(username) }, nil
+	return sub, func() { m.release(username) }, started, nil
 }
 
 // ensureWatchedLocked makes sure the user has a live watcher for mailbox. It
 // first ensures the pinned INBOX watcher, then the requested mailbox, so a
-// change in INBOX is pushed even while another folder is selected. The caller
-// must hold m.mu.
-func (m *WatcherManager) ensureWatchedLocked(u *realtimeUser, password, mailbox string) error {
-	if err := m.watchLocked(u, password, defaultFolder); err != nil {
-		return err
+// change in INBOX is pushed even while another folder is selected. It reports
+// whether either watcher was newly created. The caller must hold m.mu.
+func (m *WatcherManager) ensureWatchedLocked(u *realtimeUser, password, mailbox string) (bool, error) {
+	started, err := m.watchLocked(u, password, defaultFolder)
+	if err != nil {
+		return false, err
 	}
 	if mailbox == defaultFolder {
-		return nil
+		return started, nil
 	}
-	return m.watchLocked(u, password, mailbox)
+	more, err := m.watchLocked(u, password, mailbox)
+	return started || more, err
 }
 
 // watchLocked starts a watcher for mailbox if none is live, evicting the least
 // recently used non-INBOX watcher when the user is at the cap. A folder that
 // cannot be made live within the cap is left unwatched — it updates on the next
 // fetch. The caller must hold m.mu.
-func (m *WatcherManager) watchLocked(u *realtimeUser, password, mailbox string) error {
+func (m *WatcherManager) watchLocked(u *realtimeUser, password, mailbox string) (bool, error) {
 	if e, ok := u.watchers[mailbox]; ok {
 		m.touchLocked(u, e)
-		return nil
+		return false, nil
 	}
 	if len(u.watchers) >= m.maxWatchers {
 		m.evictLRULocked(u)
@@ -231,17 +244,17 @@ func (m *WatcherManager) watchLocked(u *realtimeUser, password, mailbox string) 
 	if len(u.watchers) >= m.maxWatchers {
 		// The cap is already filled by the pinned INBOX watcher (a cap of 1), so
 		// this folder stays unwatched.
-		return nil
+		return false, nil
 	}
 	w, err := m.factory(u.username, password, mailbox, u.bus)
 	if err != nil {
-		return err
+		return false, err
 	}
 	e := &watcherEntry{watcher: w}
 	u.watchers[mailbox] = e
 	m.touchLocked(u, e)
 	w.Start(m.ctx)
-	return nil
+	return true, nil
 }
 
 // touchLocked marks an entry as the most recently used. The caller must hold

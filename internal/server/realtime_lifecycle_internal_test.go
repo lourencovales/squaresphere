@@ -689,3 +689,30 @@ func watcherRunning(m *WatcherManager, w *fakeWatcher) bool {
 	u := m.users["alice"]
 	return u != nil && u.watchers["INBOX"] != nil && u.watchers["INBOX"].watcher == w && u.idleTimer == nil
 }
+
+// TestAcquireFreshReportsStartedOnlyForNewWatchers proves the poll's reconcile
+// gate: the first Acquire for a mailbox (re)starts a watcher and reports
+// started=true, but a re-arm while the watcher is live reports false. Without
+// that, an immediate-swap answer would re-arm into another reconcile and
+// hot-loop.
+func TestAcquireFreshReportsStartedOnlyForNewWatchers(t *testing.T) {
+	f := &fakeWatcherFactory{}
+	m := NewWatcherManager(f.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
+	t.Cleanup(m.Close)
+
+	_, rel, started, err := m.AcquireFresh("alice", "pw", "INBOX")
+	if err != nil {
+		t.Fatalf("first AcquireFresh: %v", err)
+	}
+	if !started {
+		t.Error("first AcquireFresh started = false, want true (watcher created)")
+	}
+	_, _, started2, err := m.AcquireFresh("alice", "pw", "INBOX")
+	if err != nil {
+		t.Fatalf("second AcquireFresh: %v", err)
+	}
+	if started2 {
+		t.Error("second AcquireFresh started = true, want false (watcher already live)")
+	}
+	rel()
+}

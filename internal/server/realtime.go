@@ -77,7 +77,7 @@ func (s *Server) handleMailUpdates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sub, release, err := s.realtime.Acquire(user.Username, user.Password, folder)
+	sub, release, started, err := s.realtime.AcquireFresh(user.Username, user.Password, folder)
 	if err != nil {
 		s.logger.ErrorContext(r.Context(), "realtime: acquire watcher",
 			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
@@ -86,12 +86,13 @@ func (s *Server) handleMailUpdates(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 
-	// Reconcile once when the poll arms: a page load must see changes the
-	// cache missed while no watcher was live — mail delivered during a restart,
-	// or an external expunge. A change is answered immediately with OOB swaps
-	// rather than waiting for the next IDLE event; a compose in progress is left
-	// alone so the reconcile cannot clobber the draft.
-	if s.messages != nil && !composing(r) && s.reconcile(r.Context(), user, folder) {
+	// Reconcile once when the watcher was (re)started: that is the only moment a
+	// change could have been missed while no watcher was live — mail delivered
+	// during a restart, or an external expunge. Re-arms of a live watcher skip
+	// this, so an immediate-swap answer cannot re-arm into another reconcile and
+	// hot-loop. A compose in progress is left alone so the reconcile cannot
+	// clobber the draft.
+	if started && s.messages != nil && !composing(r) && s.reconcile(r.Context(), user, folder) {
 		s.renderRealtime(w, r, "realtime-swaps", s.realtimeSwaps(r.Context(), user, folder, page))
 		return
 	}

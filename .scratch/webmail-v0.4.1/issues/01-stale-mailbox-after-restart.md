@@ -34,9 +34,13 @@ waits for an event:
   incremental path reports `res.Branch != imap.BranchValid`; the cold path
   reports `false`, so a still-filling folder never makes the poll re-arm
   immediately and hot-loop.
-- `(*Server).handleMailUpdates` calls a new `(*Server).reconcile` on arm. If the
-  sync changed the cache it answers immediately with OOB swaps instead of
-  waiting for the next IDLE event.
+- `WatcherManager.AcquireFresh` reports whether it (re)started a watcher for
+  the mailbox; `Acquire` keeps its old signature for existing callers.
+- `(*Server).handleMailUpdates` reconciles once when the watcher was
+  (re)started — the only moment a change could have been missed while no watcher
+  was live — and answers immediately with OOB swaps when the cache changed.
+  Re-arms of a live watcher do not reconcile, so an immediate-swap answer cannot
+  re-arm into another reconcile and hot-loop (review P1/P2).
 - The reconcile is skipped while a compose form is open (`composing(r)`), so it
   cannot clobber an in-progress draft.
 - `realtimeSwaps` no longer syncs; the caller reconciles first, so a sync that
@@ -53,6 +57,8 @@ IDLE watcher misses a change, closed by the arm-time check.
   validation ladder (`valid` false, `patch`/`rebuild` true).
 - `TestCachedMessageStoreColdSyncReportsNoChange` — a cold/syncing folder reports
   `false`, so the poll cannot hot-loop on cold-sync progress (review P1).
+- `TestAcquireFreshReportsStartedOnlyForNewWatchers` — the reconcile gate fires
+  only when a watcher is newly created, not on every re-arm.
 - Existing realtime tests updated for the extra arm-time sync; the compose test
   still sees zero syncs.
 
