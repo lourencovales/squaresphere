@@ -42,11 +42,42 @@ type Event struct {
 	// or replacing Status.
 	Status ical.EventStatus
 
+	// Alarms holds the event's DISPLAY reminders parsed from its VALARM
+	// children. They are not encoded from this model: alarms ride on the
+	// preserved raw component, so a round-trip keeps them without the form
+	// touching them.
+	Alarms []Alarm
+
 	// source retains the resource the event was parsed from so that
 	// VTIMEZONE components (and unmodelled VEVENT properties) survive a
 	// parse/encode round-trip. It is nil for a newly built event.
 	source *ical.Calendar
 	raw    *ical.Component
+}
+
+// Alarm is one VALARM reminder parsed from an event. A relative trigger (the
+// common case) sets Offset — the duration before the occurrence start, or
+// before its end when RelatedEnd — while an absolute VALUE=DATE-TIME trigger
+// sets At instead. Only ACTION:DISPLAY alarms are represented; others are
+// ignored. Description is the reminder text, falling back to the event summary.
+type Alarm struct {
+	Description string
+	Offset      time.Duration
+	RelatedEnd  bool
+	At          time.Time
+}
+
+// FireTime returns the instant the alarm fires for an occurrence spanning
+// [start, end). A relative trigger is measured from the start, or from the end
+// when RelatedEnd; an absolute trigger ignores the occurrence window.
+func (a Alarm) FireTime(start, end time.Time) time.Time {
+	if !a.At.IsZero() {
+		return a.At
+	}
+	if a.RelatedEnd {
+		return end.Add(a.Offset)
+	}
+	return start.Add(a.Offset)
 }
 
 // Occurrence is a single concrete instance of a series, ready for display.
@@ -65,6 +96,17 @@ type Occurrence struct {
 	Start        time.Time
 	End          time.Time
 	RecurrenceID time.Time
+
+	// Alarms are the reminders attached to this instance, with fire times in
+	// the viewer's location. An override's own alarms replace the master's.
+	Alarms []OccurrenceAlarm
+}
+
+// OccurrenceAlarm is an alarm resolved for one occurrence: the instant it fires
+// (in the viewer's location) and the reminder text.
+type OccurrenceAlarm struct {
+	FireTime    time.Time
+	Description string
 }
 
 // Cancelled reports whether the event is authored as STATUS:CANCELLED. A
@@ -184,7 +226,59 @@ func parseEvent(comp *ical.Component, calendarName string) (Event, error) {
 	}
 	ev.Status = ical.EventStatus(strings.ToUpper(status))
 
+	ev.Alarms = parseAlarms(comp, ev.Summary, start.Location())
+
 	return ev, nil
+}
+
+// parseAlarms extracts the DISPLAY reminders from an event's VALARM children.
+// A VALARM that is not a DISPLAY alarm, or whose trigger cannot be parsed, is
+// skipped without failing the event, since RFC 5545 allows alarm kinds this
+// webmail does not surface. summary is the fallback reminder text for an alarm
+// with no DESCRIPTION, and loc resolves a floating absolute trigger.
+func parseAlarms(comp *ical.Component, summary string, loc *time.Location) []Alarm {
+	var alarms []Alarm
+	for _, child := range comp.Children {
+		if child.Name != ical.CompAlarm {
+			continue
+		}
+		if alarm, ok := parseAlarm(child, summary, loc); ok {
+			alarms = append(alarms, alarm)
+		}
+	}
+	return alarms
+}
+
+// parseAlarm parses one VALARM. The bool is false when the alarm is not a
+// DISPLAY reminder or its trigger cannot be read, so the caller skips it.
+func parseAlarm(comp *ical.Component, summary string, loc *time.Location) (Alarm, bool) {
+	action, err := comp.Props.Text(ical.PropAction)
+	if err != nil || !strings.EqualFold(strings.TrimSpace(action), "DISPLAY") {
+		return Alarm{}, false
+	}
+	trigger := comp.Props.Get(ical.PropTrigger)
+	if trigger == nil {
+		return Alarm{}, false
+	}
+	alarm := Alarm{Description: summary}
+	if desc, err := comp.Props.Text(ical.PropDescription); err == nil && strings.TrimSpace(desc) != "" {
+		alarm.Description = desc
+	}
+	if trigger.ValueType() == ical.ValueDateTime {
+		at, err := trigger.DateTime(loc)
+		if err != nil {
+			return Alarm{}, false
+		}
+		alarm.At = at
+		return alarm, true
+	}
+	offset, err := trigger.Duration()
+	if err != nil {
+		return Alarm{}, false
+	}
+	alarm.Offset = offset
+	alarm.RelatedEnd = strings.EqualFold(trigger.Params.Get(ical.ParamRelated), "END")
+	return alarm, true
 }
 
 // parseEventEnd resolves DTEND, falling back to DTSTART+DURATION, then to a

@@ -29,7 +29,7 @@ func Expand(events []Event, from, to time.Time, viewer *time.Location) ([]Occurr
 			// Overrides without a master: treat each as a standalone
 			// instance so a dangling override is still visible.
 			for _, ov := range overrides {
-				if occ, ok := occurrenceFor(ov, ov.Start, ov.End, viewer, false, from, to); ok {
+				if occ, ok := occurrenceFor(ov, ov.Alarms, ov.Start, ov.End, viewer, false, from, to); ok {
 					occs = append(occs, occ)
 				}
 			}
@@ -105,12 +105,12 @@ func expandGroup(uid string, master Event, overrides []Event, from, to time.Time
 		key := start.Unix()
 		if ov, ok := byRecurrenceID[key]; ok {
 			consumed[key] = true
-			if occ, ok := occurrenceFor(ov, ov.Start, ov.End, viewer, true, from, to); ok {
+			if occ, ok := occurrenceFor(ov, instanceAlarms(ov, master), ov.Start, ov.End, viewer, true, from, to); ok {
 				occs = append(occs, occ)
 			}
 			continue
 		}
-		occ, ok := occurrenceFor(master, start, start.Add(duration), viewer, recurring, from, to)
+		occ, ok := occurrenceFor(master, master.Alarms, start, start.Add(duration), viewer, recurring, from, to)
 		if !ok {
 			continue
 		}
@@ -124,7 +124,7 @@ func expandGroup(uid string, master Event, overrides []Event, from, to time.Time
 		if consumed[ov.RecurrenceID.Unix()] {
 			continue
 		}
-		if occ, ok := occurrenceFor(ov, ov.Start, ov.End, viewer, true, from, to); ok {
+		if occ, ok := occurrenceFor(ov, instanceAlarms(ov, master), ov.Start, ov.End, viewer, true, from, to); ok {
 			occs = append(occs, occ)
 		}
 	}
@@ -132,10 +132,20 @@ func expandGroup(uid string, master Event, overrides []Event, from, to time.Time
 	return occs, nil
 }
 
-// occurrenceFor builds the display occurrence for (event, start, end). A
-// cancelled instance produces no occurrence. The window check is an overlap
-// test, so an event that begins before the window but ends inside it is kept.
-func occurrenceFor(e Event, start, end time.Time, viewer *time.Location, recurring bool, from, to time.Time) (Occurrence, bool) {
+// instanceAlarms returns the alarms a RECURRENCE-ID override carries for its
+// instance: its own when it declares any, otherwise it inherits the master's.
+func instanceAlarms(override, master Event) []Alarm {
+	if len(override.Alarms) > 0 {
+		return override.Alarms
+	}
+	return master.Alarms
+}
+
+// occurrenceFor builds the display occurrence for (event, start, end), with
+// alarms resolved against the instance window. A cancelled instance produces no
+// occurrence. The window check is an overlap test, so an event that begins
+// before the window but ends inside it is kept.
+func occurrenceFor(e Event, alarms []Alarm, start, end time.Time, viewer *time.Location, recurring bool, from, to time.Time) (Occurrence, bool) {
 	if e.Cancelled() {
 		return Occurrence{}, false
 	}
@@ -162,7 +172,24 @@ func occurrenceFor(e Event, start, end time.Time, viewer *time.Location, recurri
 		Start:        displayStart,
 		End:          displayEnd,
 		RecurrenceID: recurrenceID,
+		Alarms:       resolveAlarms(alarms, start, end, viewer),
 	}, true
+}
+
+// resolveAlarms converts an occurrence's alarms into absolute fire times in the
+// viewer's location.
+func resolveAlarms(alarms []Alarm, start, end time.Time, viewer *time.Location) []OccurrenceAlarm {
+	if len(alarms) == 0 {
+		return nil
+	}
+	out := make([]OccurrenceAlarm, 0, len(alarms))
+	for _, a := range alarms {
+		out = append(out, OccurrenceAlarm{
+			FireTime:    ViewerTime(a.FireTime(start, end), viewer),
+			Description: a.Description,
+		})
+	}
+	return out
 }
 
 // overlaps reports whether [start, end) intersects [from, to). A zero-length

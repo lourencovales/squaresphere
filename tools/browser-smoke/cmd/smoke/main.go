@@ -29,6 +29,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
@@ -161,11 +162,13 @@ func main() {
 		checkFilters(ctx, base)
 		checkCalendar(ctx, base)
 		checkCalendarViews(ctx, base)
+		checkCalendarAlarms(ctx, base)
 		checkContacts(ctx, base)
 	} else {
 		addResult("FILTERS", "SKIP", "login did not reach /mail")
 		addResult("CALENDAR", "SKIP", "login did not reach /mail")
 		addResult("CALENDAR-VIEWS", "SKIP", "login did not reach /mail")
+		addResult("ALARMS", "SKIP", "login did not reach /mail")
 		addResult("CONTACTS", "SKIP", "login did not reach /mail")
 	}
 
@@ -1313,6 +1316,70 @@ func waitCalendarViews(ctx context.Context, d time.Duration, pred func(calendarV
 		}
 		if time.Now().After(deadline) {
 			return last, false
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// ---------- CHECK: open-tab calendar alarm reminders ----------
+
+// checkCalendarAlarms verifies the calendar page carries the reminders consent
+// control and loads the scheduler script, and that with notification permission
+// granted the control reports the granted state. It grants the permission
+// through CDP before navigating. Actual OS notification display is not
+// observable over CDP, so this asserts the app's own state reporting instead.
+func checkCalendarAlarms(ctx context.Context, base string) {
+	if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+		_, err := cdp.Call(ctx, t, browser.SetPermission, browser.SetPermissionParams{
+			Permission: &browser.PermissionDescriptor{Name: "notifications"},
+			Setting:    browser.PermissionSettingGranted,
+			Origin:     base,
+		})
+		return err
+	})); err != nil {
+		addResult("ALARMS", "FAIL", fmt.Sprintf("could not grant notification permission: %v", err))
+		return
+	}
+
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Navigate(base+"/calendar"),
+		chromedp.WaitVisible(chromedp.CSS("#calendar [data-reminders]")),
+	); err != nil {
+		addResult("ALARMS", "FAIL", fmt.Sprintf("could not open /calendar: %v", err))
+		return
+	}
+
+	type alarmsState struct {
+		Control bool   `json:"control"`
+		State   string `json:"state"`
+		Script  bool   `json:"script"`
+	}
+	probe := `(() => {
+		const box = document.querySelector('#calendar [data-reminders]');
+		return {
+			control: !!document.querySelector('#calendar [data-reminders-enable]'),
+			state: box ? (box.dataset.state || '') : '',
+			script: performance.getEntriesByType('resource').some(e => e.name.indexOf('/static/calendar-alarms.js') >= 0)
+		};
+	})()`
+
+	deadline := time.Now().Add(10 * time.Second)
+	var last alarmsState
+	for {
+		st, err := evalJSON[alarmsState](ctx, 5*time.Second, probe)
+		if err == nil {
+			last = st
+			if st.Control && st.Script && st.State == "granted" {
+				addResult("ALARMS", "PASS", fmt.Sprintf(
+					"calendar carries the consent control and loads calendar-alarms.js; with notifications granted the control reports state=%q",
+					st.State))
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			addResult("ALARMS", "FAIL", fmt.Sprintf(
+				"control=%v script=%v state=%q (want control+script+state=granted)", last.Control, last.Script, last.State))
+			return
 		}
 		time.Sleep(200 * time.Millisecond)
 	}

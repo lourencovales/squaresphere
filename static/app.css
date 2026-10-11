@@ -367,6 +367,27 @@ kbd {
   margin-bottom: 0.5rem;
 }
 
+/* Open-tab alarm reminders (ticket 04). The container is hidden until the
+ * client script finds it and can show the consent control; the reminders
+ * themselves stay off-screen as a data list the scheduler reads. */
+.calendar-reminders {
+  margin-bottom: 0.5rem;
+}
+
+.calendar-reminders .reminders-enable {
+  font: inherit;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+  color: inherit;
+  cursor: pointer;
+}
+
+.calendar-reminders .reminders-enable:hover {
+  border-color: var(--accent);
+}
+
 /* Month/week grid (ticket 03). Cells are real table cells so the grid keeps
  * its structure for assistive tech; "outside" days from adjacent months are
  * dimmed, but the cell still carries the date for a non-colour cue. */

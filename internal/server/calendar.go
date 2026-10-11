@@ -192,6 +192,19 @@ type agendaEvent struct {
 	EditURL   string
 }
 
+// reminderHorizon is how far ahead the calendar page collects pending alarms
+// for the open-tab notifier: the next 24 hours.
+const reminderHorizon = 24 * time.Hour
+
+// reminderView is one pending alarm the client-side scheduler reads: the fire
+// time as RFC3339 and the reminder text. It is rendered as a hidden element's
+// data attributes, never as script or user HTML.
+type reminderView struct {
+	At          string
+	Title       string
+	Description string
+}
+
 // agendaDay is one day's group of occurrences. key is the day's midnight in the
 // location the day was computed in; it is unexported because it is only used to
 // group and sort, never rendered. The remaining fields are display metadata a
@@ -276,6 +289,10 @@ type agendaPage struct {
 	// Form holds the event being created or edited; FormOpen shows it.
 	Form     eventForm
 	FormOpen bool
+
+	// Reminders are pending calendar alarms due within reminderHorizon,
+	// rendered as a hidden list the client-side scheduler reads.
+	Reminders []reminderView
 
 	Timezones []string
 	Repeats   []repeatOption
@@ -650,6 +667,8 @@ func (s *Server) calendarPage(ctx context.Context, user *AuthUser, form eventFor
 	}
 
 	var entries []agendaEntry
+	var reminders []reminderView
+	horizon := now.Add(reminderHorizon)
 	warned := false
 	for i, cal := range calendars {
 		if !visible(prefs, cal.Path) {
@@ -698,6 +717,7 @@ func (s *Server) calendarPage(ctx context.Context, user *AuthUser, form eventFor
 						EditURL:   occurrenceURL,
 					},
 				})
+				reminders = append(reminders, pendingReminders(occurrence, now, horizon)...)
 			}
 		}
 	}
@@ -716,7 +736,33 @@ func (s *Server) calendarPage(ctx context.Context, user *AuthUser, form eventFor
 	if warned {
 		page.Warning = "Some events could not be read and are hidden."
 	}
+	slices.SortStableFunc(reminders, func(a, b reminderView) int {
+		return strings.Compare(a.At, b.At)
+	})
+	page.Reminders = reminders
 	return page
+}
+
+// pendingReminders returns an occurrence's alarms due in (now, horizon], ready
+// for the client-side scheduler. The reminder text is the alarm's DESCRIPTION,
+// falling back to the event title.
+func pendingReminders(occurrence calendar.Occurrence, now, horizon time.Time) []reminderView {
+	var out []reminderView
+	for _, alarm := range occurrence.Alarms {
+		if !alarm.FireTime.After(now) || alarm.FireTime.After(horizon) {
+			continue
+		}
+		description := alarm.Description
+		if strings.TrimSpace(description) == "" {
+			description = occurrenceTitle(occurrence)
+		}
+		out = append(out, reminderView{
+			At:          alarm.FireTime.Format(time.RFC3339),
+			Title:       occurrenceTitle(occurrence),
+			Description: description,
+		})
+	}
+	return out
 }
 
 // saveEvent validates form and writes it as an event. Creating picks a fresh

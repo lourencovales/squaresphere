@@ -157,3 +157,42 @@ func TestKeyboardScriptSuppressesWhileTyping(t *testing.T) {
 		}
 	}
 }
+
+// TestBaseIncludesCalendarAlarmsAsset proves the layout loads the open-tab
+// calendar reminders script, which the calendar page's hidden reminder list
+// depends on.
+func TestBaseIncludesCalendarAlarmsAsset(t *testing.T) {
+	rec := get(t, "/login")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, `src="/static/calendar-alarms.js"`) {
+		t.Errorf("layout missing the calendar-alarms.js script:\n%s", body)
+	}
+}
+
+// TestCalendarAlarmsScriptWiresReminders proves the script targets the
+// server-rendered markers, asks for permission through a real control, and
+// reschedules after an htmx swap. The behaviour itself needs a live browser;
+// this pins the wiring that browser depends on.
+func TestCalendarAlarmsScriptWiresReminders(t *testing.T) {
+	rec := get(t, "/static/calendar-alarms.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`[data-reminders]`,
+		`[data-reminders-enable]`,
+		`[data-reminders-list]`,
+		`data-at`,
+		`Notification.requestPermission()`,
+		`new Notification(`,
+		`htmx:after:swap`,
+		`clearTimers()`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("calendar-alarms.js missing %q", want)
+		}
+	}
+}

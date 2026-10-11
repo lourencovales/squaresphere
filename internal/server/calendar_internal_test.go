@@ -1559,3 +1559,45 @@ func TestRepeatLabelNamesAuthoredRule(t *testing.T) {
 		}
 	}
 }
+
+// TestCalendarAgendaRendersPendingReminders verifies the page exposes pending
+// alarms within the 24h horizon as hidden scheduler elements (data-at/title/
+// description), and that an alarm outside the horizon is not rendered.
+func TestCalendarAgendaRendersPendingReminders(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	alarm := "BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nDESCRIPTION:Starts soon\r\nEND:VALARM\r\n"
+
+	start := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Minute)
+	inside := icsEvent("inside", "Team sync", start, start.Add(time.Hour), alarm)
+
+	far := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Minute)
+	outside := icsVEvent("outside", "Far away", far, far.Add(time.Hour), alarm)
+	doc := strings.TrimSuffix(inside, "END:VCALENDAR\r\n") + outside + "END:VCALENDAR\r\n"
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/r.ics", doc)}
+
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+	rec := calendarRequest(t, http.MethodGet, "/calendar", nil, calendarUser(), s.handleCalendar)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+
+	wantAt := start.Add(-15 * time.Minute).Format(time.RFC3339)
+	if !strings.Contains(body, `data-at="`+wantAt+`"`) {
+		t.Errorf("reminder element missing data-at=%q:\n%s", wantAt, body)
+	}
+	if !strings.Contains(body, `data-title="Team sync"`) {
+		t.Errorf("reminder element missing its title:\n%s", body)
+	}
+	if !strings.Contains(body, `data-description="Starts soon"`) {
+		t.Errorf("reminder element missing its description:\n%s", body)
+	}
+	if !strings.Contains(body, "data-reminders-enable") {
+		t.Errorf("calendar missing the reminders consent control:\n%s", body)
+	}
+	outsideAt := far.Add(-15 * time.Minute).Format(time.RFC3339)
+	if strings.Contains(body, `data-at="`+outsideAt+`"`) {
+		t.Errorf("alarm outside the 24h horizon was rendered:\n%s", body)
+	}
+}

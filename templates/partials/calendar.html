@@ -36,6 +36,14 @@
 <button type="button" class="new" hx-get="/calendar/new" hx-target="#calendar" hx-swap="outerHTML">+ New event</button>
 </div>
 <strong class="calendar-window">{{.WindowLabel}}</strong>
+<div class="calendar-reminders" data-reminders hidden>
+<button type="button" class="reminders-enable" data-reminders-enable hidden>Enable reminders</button>
+<ul class="reminders" data-reminders-list hidden>
+{{range .Reminders}}
+<li data-at="{{.At}}" data-title="{{.Title}}" data-description="{{.Description}}"></li>
+{{end}}
+</ul>
+</div>
 {{if .FormOpen}}{{template "calendar-form" .}}{{end}}
 {{if .Weeks}}
 <table class="calendar-grid">

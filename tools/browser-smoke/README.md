@@ -20,9 +20,9 @@ app at `http://127.0.0.1:8080`.
   a non-zero exit code. Covers login, the app CSP engine, the sandboxed message
   iframe, the `/mail/updates` long poll, realtime out-of-band delivery, search,
   keyboard nav (`j`/`k`/`?`), login failure, CSRF failure, filters, calendar
-  (agenda + month/week/day views and day-cell create), contacts, and the compose
-  upload indicator. A `SKIP` is expected where a dependency is absent (see
-  gotchas).
+  (agenda + month/week/day views and day-cell create), open-tab alarm reminders,
+  contacts, and the compose upload indicator. A `SKIP` is expected where a
+  dependency is absent (see gotchas).
 - `cmd/diag` — the **diagnostic counterpart**. Each check prints the raw measured
   evidence (pixels, DOM state, CDP network records). A `FAIL` is a finding, not a
   crash: the process exits non-zero only on an unexpected CDP/browser/driver
@@ -60,7 +60,7 @@ for the full procedure.
 
 ```sh
 cd tools/browser-smoke
-go run ./cmd/smoke   # expect 14 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
+go run ./cmd/smoke   # expect 15 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
 go run ./cmd/diag    # expect all PASS
 ```
 
@@ -69,7 +69,11 @@ OOB check, and creates/deletes a CalDAV event, so reruns are idempotent. Its
 `CALENDAR-VIEWS` check switches the calendar between month, week, and day,
 asserts the grid cell counts, navigates Next/Prev, and opens the prefilled
 create form from a day cell; it leaves the create form open, which the later
-compose check does not depend on.
+compose check does not depend on. Its `ALARMS` check grants the notifications
+permission over CDP, then asserts the calendar page carries the reminders
+consent control, loads `calendar-alarms.js`, and reports the granted state.
+Actual OS notification display is not observable over CDP, so the check is
+honest about asserting the app's own state reporting rather than a popup.
 
 ## Gotchas
 
