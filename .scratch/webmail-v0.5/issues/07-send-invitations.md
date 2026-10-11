@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** 06
-**Status:** claimed
+**Status:** resolved
 
 **What to build:** let a user schedule an event with attendees and have the
 webmail email the invitation through the existing SMTP path.
