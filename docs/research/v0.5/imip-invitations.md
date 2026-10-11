@@ -91,7 +91,12 @@ Parameter semantics and defaults are fixed by [RFC 5545]: `PARTSTAT` §3.2.12
 personal event and stays as today (organizer/attendees nil/empty).
 
 We deliberately do **not** model the delegation parameters (`DELEGATED-FROM`,
-`DELEGATED-TO`, `SENT-BY`, [RFC 5545] §3.2.4/§3.2.5/§3.2.18) — see §6.
+`DELEGATED-TO`, `SENT-BY`, [RFC 5545] §3.2.4/§3.2.5/§3.2.18) — see §6. Because
+§1.3 rebuilds each `ORGANIZER`/`ATTENDEE` property from the modelled fields,
+those parameters (and other unmodelled ones: `MEMBER`, `DIR`, `LANGUAGE`) are
+**dropped on re-encode**, not preserved from the parsed source. The design's
+"out of scope ⇒ preserved" intent holds only for fully unmodelled properties
+(e.g. `CATEGORIES`); it does not hold for parameters on the lines we rebuild.
 
 ### 1.2 Parse
 
@@ -455,13 +460,18 @@ the user until they respond.
 
 ## 6. Out of scope and risks
 
-**Out of scope (do not implement in tickets 06–08; leave the raw properties
-untouched so a round-trip preserves them):**
+**Out of scope (do not implement in tickets 06–08):** properties the model does
+not touch (e.g. `CATEGORIES`) survive a round-trip on the retained raw
+component, but parameters on the `ORGANIZER`/`ATTENDEE` lines the model rebuilds
+are dropped on re-encode (§1.4):
 
 - **Delegation** — `DELEGATED-FROM`, `DELEGATED-TO`, `SENT-BY` and the
   delegation `REQUEST`/`REPLY` flows ([RFC 5545] §3.2.4/§3.2.5/§3.2.18;
   [RFC 5546] §3.2.2.3, §4.2.5–4.2.7). `PARTSTAT=DELEGATED` is stored if received
-  but never generated.
+  but never generated. These parameters are **dropped** when the webmail
+  re-encodes an event, because it rebuilds the attendee/organizer lines (§1.4);
+  ticket `08`'s REPLY-apply path must merge them (by cal-address) if it rewrites
+  an attendee, or it will lose a foreign client's delegation state.
 - **Per-instance (`RECURRENCE-ID`) invitations** — instance-level
   `REQUEST`/`REPLY`/`CANCEL` ([RFC 5546] §3.7.1, §4.4). v1 sends/cancels the
   whole series. The model already carries `RecurrenceID` for overrides; when set,

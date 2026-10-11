@@ -15,8 +15,9 @@ Implement §1 of [`docs/research/v0.5/imip-invitations.md`](../../../docs/resear
   `Attendee{Address, CN, Role, PartStat, RSVP, CUTYPE}`; `Event` gains
   `Organizer *Organizer`, `Attendees []Attendee`, `Sequence int`.
 - Parse in `parseEvent`: `ORGANIZER` (single), every `ATTENDEE` (repeatable),
-  `SEQUENCE`. A non-integer `SEQUENCE` is treated as `0` and logged as a
-  per-event problem (it must not fail the event, unlike a missing `DTSTART`).
+  `SEQUENCE`. A non-integer `SEQUENCE` is treated as `0` without failing the
+  event (unlike a missing `DTSTART`); the parse path has no logger, so it is not
+  logged (review P2, accepted).
 - Encode in `component()` exactly like `Status`, because the `raw` clone still
   holds the old lines: `Set` the organizer (or `Del` when nil), **`Del` all
   `ATTENDEE` then `Add` each in order** (so a no-op save is byte-stable and does
@@ -25,7 +26,11 @@ Implement §1 of [`docs/research/v0.5/imip-invitations.md`](../../../docs/resear
   non-default; always emit `PARTSTAT`. Values are written as `mailto:` +
   address.
 - Do **not** model delegation (`DELEGATED-FROM`/`DELEGATED-TO`/`SENT-BY`): leave
-  them on the raw component so a round-trip preserves them.
+  them on the raw component so a round-trip preserves them. *Superseded by the
+  ticket-06 review:* because `component()` rebuilds the organizer/attendee lines,
+  those parameters are **dropped** on re-encode; only fully unmodelled
+  properties survive. See design §1.4/§6, and the ticket-08 note to merge
+  unmodelled attendee parameters by cal-address.
 
 ## Tests
 

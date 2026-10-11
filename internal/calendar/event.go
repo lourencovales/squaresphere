@@ -65,6 +65,10 @@ type Event struct {
 
 // Organizer is the VEVENT ORGANIZER (RFC 5545 §3.8.4.3). Address is a bare
 // mailbox; component() encodes it as a mailto: cal-address.
+//
+// component() rebuilds the property from these fields, so an unmodelled
+// parameter such as SENT-BY is dropped on re-encode rather than preserved from
+// the parsed source (delegation is out of scope; design §6).
 type Organizer struct {
 	Address string // e.g. "alice@example.com"
 	CN      string // display name, optional
@@ -73,6 +77,13 @@ type Organizer struct {
 // Attendee is one VEVENT ATTENDEE (RFC 5545 §3.8.4.1) with the parameters we
 // surface. Zero values mean "use the RFC default", so component() omits the
 // parameter; PartStat is always emitted.
+//
+// component() rebuilds each ATTENDEE property from these fields, so parameters
+// it does not model — delegation (DELEGATED-FROM/DELEGATED-TO/SENT-BY), MEMBER,
+// DIR, LANGUAGE — are dropped on re-encode rather than preserved from the parsed
+// source. Delegation is out of scope for v1 (design §6); any future code that
+// rewrites attendees (e.g. applying a REPLY) must merge those parameters if it
+// needs to keep them.
 type Attendee struct {
 	Address  string // bare mailbox; encoded as mailto:
 	CN       string // CN, optional
