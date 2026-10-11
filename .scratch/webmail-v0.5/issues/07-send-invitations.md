@@ -69,6 +69,30 @@ Read §0 and §1 too. Key pins:
   `tests/integration`), `cd tools/browser-smoke && go run ./cmd/smoke`.
 - Independent `reviewer` pass.
 
-## Out of scope
+## Review findings (round 1) — fix before closing
 
-Receive/RSVP (ticket 08); delegation; per-instance invitations; S/MIME.
+Two P1s plus hardening, from the ticket-07 review:
+
+1. **Retry does not resend.** A save-time SMTP failure surfaces a retryable
+   error, but resubmitting the identical form is judged cosmetic
+   (`RevisedSequence` finds no change) so nothing is sent — and for a create the
+   retry would duplicate the resource. Fix: on send failure, re-render the form
+   with a hidden `invite_retry=1` (and, for a create, as an edit of the resource
+   already written, so no duplicate is made); a submit carrying `invite_retry=1`
+   resends the stored invitation with the **stored** `SEQUENCE` (no bump).
+2. **No `CANCEL` to removed attendees.** Removing attendees must send a `CANCEL`
+   to each removed address (design §2.3/§4.2.10: omit `STATUS`, list only the
+   removed attendee) with a bumped `SEQUENCE`; clearing all attendees must cancel
+   every prior attendee, not send nothing.
+
+Hardening (no behaviour change):
+
+1. **Strip CR/LF/NUL from parameter values** (`CN`) in `organizerProp`/
+   `attendeeProp`, and validate `display_name` on identity save — go-ical rejects
+   CR/LF in property *values* but emits parameter values raw.
+2. **Test gaps:** assert the invitation's `Reply-To` header; assert `EncodeITIP`
+   preserves referenced `VTIMEZONE`s.
+
+Accepted, no change: `CANCEL`-before-delete ordering (documented), and
+`equalAttendees` being order-sensitive (cosmetic).
+
