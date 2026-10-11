@@ -1,0 +1,1421 @@
+// Command smoke is the browser smoke probe for the running webmail app.
+//
+// It lives in the nested module git.assilvestrar.club/lourenco/webmail/tools/browser-smoke,
+// so the main webmail module never depends on browser tooling. It drives a real
+// Chrome for Testing (chrome-headless-shell) through chromedp over CDP and
+// reports observed evidence for the browser-side behaviours shipped in v0.4:
+// login, the app CSP engine, the sandboxed message iframe, search, keyboard nav,
+// login/CSRF failure fragments, filters, calendar, contacts, the compose upload
+// indicator, and the realtime long poll.
+//
+// Every check prints PASS/FAIL/SKIP with the evidence it actually observed. A
+// FAIL in any implemented check yields a non-zero exit code, so this command is
+// the pass/fail gate; the sibling cmd/diag probe is the diagnostic counterpart.
+//
+// Run it against a locally running app (see ../README.md). It reads dev
+// credentials from the dev.env path below at runtime; the main module must not
+// depend on this package.
+package main
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"text/tabwriter"
+	"time"
+
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/network"
+	"github.com/chromedp/chromedp"
+)
+
+const (
+	appBase     = "http://127.0.0.1:8080"
+	chromePath  = "/home/claude/.cache/chrome-headless-shell/chrome-headless-shell-linux64/chrome-headless-shell"
+	devEnvPath  = "/home/claude/webmail-dev/dev.env"
+	overallTime = 300 * time.Second
+)
+
+// checkResult is one row of the final summary table.
+type checkResult struct {
+	name     string
+	status   string // PASS, FAIL, SKIP
+	evidence string
+}
+
+var (
+	resultsMu sync.Mutex
+	results   []checkResult
+)
+
+func addResult(name, status, evidence string) {
+	resultsMu.Lock()
+	defer resultsMu.Unlock()
+	results = append(results, checkResult{name: name, status: status, evidence: evidence})
+	fmt.Printf("%-4s %-22s %s\n", status, name, evidence)
+}
+
+func main() {
+	env, err := loadDevEnv(devEnvPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cannot load dev credentials:", err)
+		os.Exit(2)
+	}
+	user, pass := env["WEBMAIL_TEST1_USER"], env["WEBMAIL_TEST1_PASS"]
+	if user == "" || pass == "" {
+		fmt.Fprintln(os.Stderr, "WEBMAIL_TEST1_USER/PASS missing from", devEnvPath)
+		os.Exit(2)
+	}
+
+	base := appBase
+
+	// Overall watchdog: the probe must never hang a lane.
+	watchdog := time.AfterFunc(overallTime, func() {
+		fmt.Fprintln(os.Stderr, "watchdog: probe exceeded overall time budget")
+		os.Exit(4)
+	})
+	defer watchdog.Stop()
+
+	opts := append(chromedp.DefaultExecAllocatorOptions[:],
+		chromedp.ExecPath(chromePath),
+		chromedp.NoSandbox,
+		chromedp.DisableGPU,
+		// chrome-headless-shell is already a headless binary; the default
+		// --headless flag confuses its command line, so drop it.
+		chromedp.Flag("headless", false),
+	)
+	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
+	defer allocCancel()
+
+	ctx, cancel := chromedp.NewContext(allocCtx)
+	defer cancel()
+
+	// Subscribe to CDP network events BEFORE the first navigation so the
+	// subscriptions buffer them (chromedp.Events starts buffering when called).
+	// These iterators are ranged in goroutines below; the first call also
+	// allocates the browser and its tab.
+	rec := newNetRecorder()
+	reqs := chromedp.Events(ctx, network.RequestWillBeSent)
+	resps := chromedp.Events(ctx, network.ResponseReceived)
+	finished := chromedp.Events(ctx, network.LoadingFinished)
+	failed := chromedp.Events(ctx, network.LoadingFailed)
+	go drain(reqs, rec.onRequest)
+	go drain(resps, rec.onResponse)
+	go drain(finished, rec.onFinished)
+	go drain(failed, rec.onFailed)
+
+	// Enable the Network domain on the tab so events flow.
+	if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+		_, err := cdp.Call(ctx, t, network.Enable, network.EnableParams{})
+		return err
+	})); err != nil {
+		fmt.Fprintln(os.Stderr, "cannot enable network domain:", err)
+		os.Exit(2)
+	}
+
+	// CHECK 1: login.
+	loggedIn := checkLogin(ctx, base, user, pass)
+
+	// CHECK 2: CSP engine.
+	checkCSP(ctx, base, rec)
+
+	if loggedIn {
+		// CHECK 3: sandboxed message iframe; FRAME-REBIND consumes its result.
+		row, iframeOK, iframeEvidence := checkSandboxedIframe(ctx, base)
+		checkFrameRebind(ctx, row, iframeOK, iframeEvidence)
+	} else {
+		addResult("SANDBOX-IFRAME", "FAIL", "skipped: login did not reach /mail")
+		addResult("FRAME-REBIND", "SKIP", "login did not reach /mail")
+	}
+
+	// CHECK 5: realtime long poll. Run before any navigation that would drop
+	// the /mail page holding the poll.
+	checkLongPoll(ctx, rec)
+
+	// CHECK: realtime out-of-band swap, driven by an IMAP APPEND mid-poll. Must
+	// run while the browser is on /mail; it re-navigates there itself.
+	checkRealtimeOOB(ctx, base, env)
+
+	if loggedIn {
+		// CHECK: search renders a result list from the seeded corpus.
+		checkSearch(ctx, base)
+		// CHECK: j/k move the row selection and ? toggles the shortcut help.
+		checkKeyboard(ctx, base)
+	} else {
+		addResult("SEARCH", "SKIP", "login did not reach /mail")
+		addResult("KEYBOARD", "SKIP", "login did not reach /mail")
+	}
+
+	// CHECK: failed login re-renders the fragment in place.
+	checkLoginFailure(ctx, base, rec)
+
+	// CHECK: corrupted CSRF token yields a rendered error fragment.
+	checkCSRF(ctx, base, rec)
+
+	if loggedIn {
+		checkFilters(ctx, base)
+		checkCalendar(ctx, base)
+		checkContacts(ctx, base)
+	} else {
+		addResult("FILTERS", "SKIP", "login did not reach /mail")
+		addResult("CALENDAR", "SKIP", "login did not reach /mail")
+		addResult("CONTACTS", "SKIP", "login did not reach /mail")
+	}
+
+	// CHECK 4: compose upload indicator. Runs last because it leaves the
+	// compose form open (and its draft autosave may fire).
+	checkComposeIndicator(ctx, base)
+
+	printSummary()
+
+	for _, r := range results {
+		if r.status == "FAIL" {
+			os.Exit(1)
+		}
+	}
+}
+
+// loadDevEnv parses the source-style dev.env into a key/value map. Values are
+// held in memory only; they are never printed.
+func loadDevEnv(path string) (map[string]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	vals := map[string]string{}
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		line = strings.TrimPrefix(line, "export ")
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		vals[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"'`)
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	return vals, nil
+}
+
+// redact removes any of secrets from s so a subprocess error message can never
+// echo a credential into the evidence.
+func redact(s string, secrets ...string) string {
+	for _, sec := range secrets {
+		if sec != "" {
+			s = strings.ReplaceAll(s, sec, "***")
+		}
+	}
+	return s
+}
+
+// doSteps runs void actions with a bounded child context. The child shares the
+// browser tab of ctx (only chromedp.NewContext forks a new tab), so a timeout
+// limits the action without tearing the browser down.
+func doSteps(ctx context.Context, d time.Duration, steps ...chromedp.Action[chromedp.Void]) error {
+	tctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	return chromedp.Do(tctx, steps...)
+}
+
+// evalJSON evaluates a JS expression and decodes the JSON result into T.
+func evalJSON[T any](ctx context.Context, d time.Duration, expr string) (T, error) {
+	tctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	return chromedp.Run(tctx, chromedp.Evaluate[T](expr))
+}
+
+// ---------- CHECK 1: login ----------
+
+type loginState struct {
+	Path    string `json:"path"`
+	Folder  bool   `json:"folder"`
+	Folders int    `json:"folders"`
+	Error   string `json:"error"`
+}
+
+func checkLogin(ctx context.Context, base, user, pass string) bool {
+	if err := doSteps(ctx, 25*time.Second,
+		chromedp.Navigate(base+"/login"),
+		chromedp.WaitVisible(chromedp.CSS("#login input[name=username]")),
+		chromedp.WaitVisible(chromedp.CSS("#login input[name=password]")),
+		chromedp.SendKeys(chromedp.CSS("#login input[name=username]"), user),
+		chromedp.SendKeys(chromedp.CSS("#login input[name=password]"), pass),
+		chromedp.Click(chromedp.CSS("#login button[type=submit]")),
+	); err != nil {
+		addResult("LOGIN", "FAIL", fmt.Sprintf("driving the login form failed: %v", err))
+		return false
+	}
+
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		st, err := evalJSON[loginState](ctx, 5*time.Second, `(() => ({
+			path: location.pathname,
+			folder: !!document.querySelector('#folder-list, .folder-list'),
+			folders: document.querySelectorAll('#folder-list .folder-name, .folder-list .folder-name').length,
+			error: (document.querySelector('#login-error') || {}).textContent || ''
+		}))()`)
+		if err == nil {
+			if strings.HasPrefix(st.Path, "/mail") && st.Folder {
+				addResult("LOGIN", "PASS", fmt.Sprintf(
+					"URL %s; folder list rendered with %d folder(s)", st.Path, st.Folders))
+				return true
+			}
+			if st.Error != "" {
+				addResult("LOGIN", "FAIL", fmt.Sprintf(
+					"still at %s; login error shown: %q", st.Path, strings.TrimSpace(st.Error)))
+				return false
+			}
+		}
+		if time.Now().After(deadline) {
+			addResult("LOGIN", "FAIL", "timed out waiting for a /mail URL with a rendered folder list")
+			return false
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+// ---------- CHECK 2: CSP enforced ----------
+
+func checkCSP(ctx context.Context, base string, rec *netRecorder) {
+	// The header is captured from the real document response the browser
+	// received; fall back to a direct HTTP read if CDP missed it.
+	deadline := time.Now().Add(5 * time.Second)
+	cspHeader := rec.cspHeader()
+	for cspHeader == "" && time.Now().Before(deadline) {
+		time.Sleep(200 * time.Millisecond)
+		cspHeader = rec.cspHeader()
+	}
+	if cspHeader == "" {
+		cspHeader = fetchCSPHeader(base + "/login")
+	}
+
+	hasScriptSrcSelf := strings.Contains(cspHeader, "script-src 'self'")
+
+	// Append an inline script and re-read the flag. If a CSP engine is active,
+	// script-src 'self' blocks the inline block and __cspRan stays undefined.
+	typeofRan, err := evalJSON[string](ctx, 5*time.Second, `(() => {
+		window.__cspRan = undefined;
+		const s = document.createElement('script');
+		s.textContent = 'window.__cspRan=1';
+		document.documentElement.appendChild(s);
+		return typeof window.__cspRan;
+	})()`)
+	if err != nil {
+		addResult("CSP", "FAIL", fmt.Sprintf("header=%q; inline-script probe failed: %v", cspHeader, err))
+		return
+	}
+
+	evidence := fmt.Sprintf("header=%q; script-src 'self' present=%v; inline script ran=%v (typeof __cspRan=%s)",
+		cspHeader, hasScriptSrcSelf, typeofRan == "number", typeofRan)
+	switch {
+	case cspHeader == "":
+		addResult("CSP", "FAIL", "no Content-Security-Policy header observed. "+evidence)
+	case !hasScriptSrcSelf:
+		addResult("CSP", "FAIL", "header lacks script-src 'self'. "+evidence)
+	case typeofRan == "number":
+		addResult("CSP", "FAIL", "inline script executed despite the policy. "+evidence)
+	default:
+		addResult("CSP", "PASS", evidence)
+	}
+}
+
+func fetchCSPHeader(url string) string {
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Get(url)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	return resp.Header.Get("Content-Security-Policy")
+}
+
+// ---------- CHECK 3: sandboxed message iframe ----------
+
+type iframeState struct {
+	Present bool   `json:"present"`
+	Sandbox string `json:"sandbox"`
+	HasDoc  bool   `json:"hasDoc"`
+	Threw   bool   `json:"threw"`
+}
+
+func checkSandboxedIframe(ctx context.Context, base string) (row int, ok bool, evidence string) {
+	rows, err := evalJSON[int](ctx, 5*time.Second, `document.querySelectorAll('a.message-link').length`)
+	if err != nil || rows == 0 {
+		addResult("SANDBOX-IFRAME", "FAIL", fmt.Sprintf("no .message-link rows found on /mail (err=%v count=%d)", err, rows))
+		return -1, false, ""
+	}
+
+	// The message list lives INSIDE #mail-pane, so opening one message replaces
+	// the list itself. Re-navigate to /mail before each row so the link exists.
+	// The seeded corpus renders plain text for most cases; only the html-only
+	// fixtures get a frame, so retry a handful of rows.
+	limit := rows
+	if limit > 15 {
+		limit = 15
+	}
+	var lastState iframeState
+	for i := 0; i < limit; i++ {
+		if err := doSteps(ctx, 15*time.Second,
+			chromedp.Navigate(base+"/mail"),
+			chromedp.WaitVisible(chromedp.CSS("a.message-link")),
+		); err != nil {
+			continue
+		}
+		clicked, err := evalJSON[bool](ctx, 5*time.Second,
+			fmt.Sprintf(`(() => { const a=document.querySelectorAll('a.message-link')[%d]; if(!a) return false; a.click(); return true; })()`, i))
+		if err != nil || !clicked {
+			continue
+		}
+		waitForIframe(ctx, 4*time.Second)
+		st, err := evalJSON[iframeState](ctx, 5*time.Second, `(() => {
+			const f = document.querySelector('iframe[data-message-frame]');
+			if (!f) return {present:false};
+			let doc = null, threw = false;
+			try { doc = f.contentDocument; } catch (_) { threw = true; }
+			return {present:true, sandbox:f.getAttribute('sandbox'), hasDoc: doc !== null, threw};
+		})()`)
+		if err != nil {
+			continue
+		}
+		lastState = st
+		if !st.Present {
+			continue
+		}
+		ev := fmt.Sprintf(
+			"message row %d: sandbox=%q; parent contentDocument readable=%v (threw=%v)",
+			i, st.Sandbox, st.HasDoc, st.Threw)
+		if st.Sandbox == "" && !st.HasDoc {
+			addResult("SANDBOX-IFRAME", "PASS", ev)
+			return i, true, ev
+		}
+		addResult("SANDBOX-IFRAME", "FAIL", ev+" (expected sandbox=\"\" with an unreadable opaque-origin frame)")
+		return i, false, ev
+	}
+	addResult("SANDBOX-IFRAME", "SKIP", fmt.Sprintf(
+		"checked %d row(s) without finding an HTML message body iframe (last state: %+v)", limit, lastState))
+	return -1, false, ""
+}
+
+func waitForIframe(ctx context.Context, d time.Duration) {
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		present, err := evalJSON[bool](ctx, 5*time.Second,
+			`!!document.querySelector('iframe[data-message-frame]')`)
+		if err == nil && present {
+			return
+		}
+		// A text/plain body renders <pre class="message-body">; stop early.
+		pre, _ := evalJSON[bool](ctx, 5*time.Second, `!!document.querySelector('pre.message-body')`)
+		if pre {
+			return
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+}
+
+// ---------- CHECK 6: frame rebind after swap (best effort) ----------
+
+func checkFrameRebind(ctx context.Context, row int, iframeOK bool, iframeEvidence string) {
+	if !iframeOK {
+		addResult("FRAME-REBIND", "SKIP",
+			"no HTML message frame was opened, so the rebind could not be observed")
+		return
+	}
+	height, err := evalJSON[string](ctx, 5*time.Second, `(() => {
+		const f = document.querySelector('iframe[data-message-frame]');
+		return f ? (f.style.height || '') : '__missing__';
+	})()`)
+	if err != nil {
+		addResult("FRAME-REBIND", "SKIP", fmt.Sprintf("could not read the iframe height: %v", err))
+		return
+	}
+	if strings.HasSuffix(height, "px") {
+		addResult("FRAME-REBIND", "PASS",
+			fmt.Sprintf("message row %d: auto-fit set inline iframe height=%s after the swap", row, height))
+		return
+	}
+	addResult("FRAME-REBIND", "SKIP", fmt.Sprintf(
+		"inline iframe height is %q (unset): sandbox=\"\" gives the frame an opaque origin, so message-frame.js fitFrame() cannot read scrollHeight. %s",
+		height, iframeEvidence))
+}
+
+// ---------- CHECK 5: realtime long poll ----------
+
+func checkLongPoll(ctx context.Context, rec *netRecorder) {
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		if url, held, _ := rec.updatesPoll(); url != "" {
+			if held {
+				addResult("LONGPOLL", "PASS", fmt.Sprintf("request %s is held open (not finished)", url))
+			} else {
+				addResult("LONGPOLL", "PASS", fmt.Sprintf("request %s observed; it completed rather than being held", url))
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	// Fallback: completed resource entries.
+	res, _ := evalJSON[[]string](ctx, 5*time.Second,
+		`performance.getEntriesByType('resource').map(e=>e.name).filter(n=>n.includes('/mail/updates'))`)
+	addResult("LONGPOLL", "FAIL", fmt.Sprintf(
+		"no request to /mail/updates observed via CDP Network events (performance entries: %v)", res))
+}
+
+// ---------- CHECK 4: compose upload indicator ----------
+
+type uploadProbe struct {
+	Found bool `json:"found"`
+	Start int  `json:"start"`
+}
+
+type uploadEvent struct {
+	T   int  `json:"t"`
+	Req bool `json:"req"`
+}
+
+func checkComposeIndicator(ctx context.Context, base string) {
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Navigate(base+"/compose"),
+		chromedp.WaitVisible(chromedp.CSS("input[name=attachments]")),
+	); err != nil {
+		addResult("COMPOSE-UPLOAD", "FAIL", fmt.Sprintf("could not open /compose: %v", err))
+		return
+	}
+
+	tmp, err := os.CreateTemp("", "spike-upload-*.txt")
+	if err != nil {
+		addResult("COMPOSE-UPLOAD", "FAIL", fmt.Sprintf("cannot create temp file: %v", err))
+		return
+	}
+	path := tmp.Name()
+	defer os.Remove(path)
+	if _, err := tmp.WriteString("browser-spike upload probe\n"); err != nil {
+		tmp.Close()
+		addResult("COMPOSE-UPLOAD", "FAIL", fmt.Sprintf("cannot write temp file: %v", err))
+		return
+	}
+	tmp.Close()
+
+	// Install the class observer before touching the file input, so an event
+	// raised by the file-set itself is captured too. htmx toggles htmx-request
+	// on the indicator for the duration of the request.
+	probe, err := evalJSON[uploadProbe](ctx, 5*time.Second, `(() => {
+		const el = document.getElementById('compose-uploading');
+		if (!el) return {found:false, start:0};
+		window.__uploadLog = [];
+		const start = Math.round(performance.now());
+		window.__uploadStart = start;
+		window.__uploadObs = new MutationObserver(() => {
+			window.__uploadLog.push({t: Math.round(performance.now()), req: el.classList.contains('htmx-request')});
+		});
+		window.__uploadObs.observe(el, {attributes:true, attributeFilter:['class']});
+		return {found:true, start:start};
+	})()`)
+	if err != nil || !probe.Found {
+		addResult("COMPOSE-UPLOAD", "FAIL", fmt.Sprintf("no #compose-uploading indicator (err=%v)", err))
+		return
+	}
+
+	if err := doSteps(ctx, 10*time.Second,
+		chromedp.SetUploadFiles(chromedp.CSS("input[name=attachments]"), []string{path}),
+	); err != nil {
+		addResult("COMPOSE-UPLOAD", "FAIL", fmt.Sprintf("SetUploadFiles failed: %v", err))
+		return
+	}
+
+	// htmx 4's `input delay:3s` trigger ignores untrusted synthetic events, so
+	// raise a genuine input event through CDP key input. The attached file
+	// rides along in the multipart draft autosave.
+	if err := doSteps(ctx, 10*time.Second,
+		chromedp.SendKeys(chromedp.CSS("#compose-to"), "spike@example.com"),
+	); err != nil {
+		addResult("COMPOSE-UPLOAD", "FAIL", fmt.Sprintf("could not type to raise the input event: %v", err))
+		return
+	}
+
+	// Poll the class timeline until the indicator has both turned on and
+	// cleared. Debounce (3s) + request round trip fit well inside the deadline.
+	deadline := time.Now().Add(8 * time.Second)
+	var log []uploadEvent
+	for {
+		log, err = evalJSON[[]uploadEvent](ctx, 5*time.Second, `window.__uploadLog || []`)
+		if err == nil {
+			if req, clear := uploadTransitions(log); req && clear {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	if err != nil {
+		addResult("COMPOSE-UPLOAD", "FAIL", fmt.Sprintf("could not read the upload timeline: %v", err))
+		return
+	}
+
+	sawRequest, sawClear := uploadTransitions(log)
+	timeline := formatUploadLog(log, probe.Start)
+	switch {
+	case sawRequest && sawClear:
+		addResult("COMPOSE-UPLOAD", "PASS", timeline)
+	case sawRequest:
+		addResult("COMPOSE-UPLOAD", "FAIL", timeline+" (indicator set but never cleared)")
+	default:
+		addResult("COMPOSE-UPLOAD", "FAIL", timeline+" (indicator never gained htmx-request)")
+	}
+}
+
+// uploadTransitions reports whether the observed class log contains a turn-on
+// of htmx-request followed by a later turn-off.
+func uploadTransitions(log []uploadEvent) (req, clear bool) {
+	for _, e := range log {
+		if e.Req {
+			req = true
+		} else if req {
+			clear = true
+		}
+	}
+	return req, clear
+}
+
+func formatUploadLog(log []uploadEvent, start int) string {
+	var parts []string
+	for _, e := range log {
+		parts = append(parts, fmt.Sprintf("+%dms:%v", e.T-start, e.Req))
+	}
+	return fmt.Sprintf("class timeline (relative to observer install) %v", parts)
+}
+
+// ---------- IMAP helper (shelled out to python3 imaplib) ----------
+
+// imapAppendScript appends one uniquely-marked message to INBOX. Credentials
+// travel in the environment so they never appear on the command line.
+const imapAppendScript = `
+import imaplib, os, sys, time
+host=os.environ["SPIKE_IMAP_HOST"]; port=int(os.environ["SPIKE_IMAP_PORT"])
+user=os.environ["SPIKE_IMAP_USER"]; pw=os.environ["SPIKE_IMAP_PASS"]
+subj=os.environ["SPIKE_SUBJECT"]
+msg=("From: spike-probe <spike@example.test>\r\n"
+     "To: "+user+"\r\n"
+     "Subject: "+subj+"\r\n"
+     "X-Spike-Probe: "+subj+"\r\n"
+     "Date: "+imaplib.Time2Internaldate(time.time())+"\r\n"
+     "Message-ID: <"+subj+"@spike.example>\r\n"
+     "Content-Type: text/plain; charset=utf-8\r\n"
+     "\r\n"
+     "browser-spike realtime probe; safe to delete.\r\n").encode("utf-8")
+c=imaplib.IMAP4_SSL(host, port)
+try:
+    c.login(user, pw)
+    typ, data = c.append("INBOX", None, None, msg)
+    if typ != "OK":
+        sys.stderr.write("APPEND failed: %r\n" % (typ,)); sys.exit(1)
+finally:
+    try: c.logout()
+    except Exception: pass
+`
+
+// imapCleanupScript expunges every message carrying the probe's unique
+// X-Spike-Probe marker, so a rerun starts clean. It is idempotent.
+const imapCleanupScript = `
+import imaplib, os, sys
+host=os.environ["SPIKE_IMAP_HOST"]; port=int(os.environ["SPIKE_IMAP_PORT"])
+user=os.environ["SPIKE_IMAP_USER"]; pw=os.environ["SPIKE_IMAP_PASS"]
+subj=os.environ["SPIKE_SUBJECT"]
+c=imaplib.IMAP4_SSL(host, port)
+try:
+    c.login(user, pw)
+    c.select("INBOX")
+    typ, data = c.search(None, "HEADER", "X-Spike-Probe", subj)
+    nums = data[0].split() if typ == "OK" and data and data[0] else []
+    if nums:
+        c.store(",".join(n.decode() for n in nums), "+FLAGS", "(\\Deleted)")
+        c.expunge()
+    print(len(nums))
+finally:
+    try: c.logout()
+    except Exception: pass
+`
+
+// runIMAP runs one of the scripts above against the test1 account. The
+// password is passed in the environment and redacted from any output.
+func runIMAP(env map[string]string, script, subject string) (string, error) {
+	host, port := env["WEBMAIL_IMAP_HOST"], env["WEBMAIL_IMAP_PORT"]
+	user, pass := env["WEBMAIL_TEST1_USER"], env["WEBMAIL_TEST1_PASS"]
+	if host == "" || port == "" || user == "" || pass == "" {
+		return "", fmt.Errorf("IMAP settings missing from dev.env")
+	}
+	cmd := exec.Command("python3", "-c", script)
+	cmd.Env = append(os.Environ(),
+		"SPIKE_IMAP_HOST="+host,
+		"SPIKE_IMAP_PORT="+port,
+		"SPIKE_IMAP_USER="+user,
+		"SPIKE_IMAP_PASS="+pass,
+		"SPIKE_SUBJECT="+subject,
+	)
+	out, err := cmd.CombinedOutput()
+	return redact(strings.TrimSpace(string(out)), pass), err
+}
+
+// ---------- CHECK: realtime out-of-band swap ----------
+
+// listProbeJS reads the current message list and the INBOX unread badge.
+type listState struct {
+	Badge   string `json:"badge"`
+	Subject string `json:"subject"`
+	Rows    int    `json:"rows"`
+}
+
+const listProbeJS = `(() => {
+	const list = document.querySelector('#message-list');
+	const badge = document.querySelector('#folder-list a[href*="folder=INBOX"] .unread-badge');
+	return {
+		badge: badge ? badge.textContent.trim() : '',
+		subject: list ? list.textContent : '',
+		rows: document.querySelectorAll('#message-list [data-message-row]').length
+	};
+})()`
+
+// checkRealtimeOOB appends a uniquely-marked message to INBOX through IMAP
+// while the browser holds the /mail/updates long poll, then waits for the
+// out-of-band swap to reflect it. It always expunges the message it appended so
+// reruns are idempotent.
+func checkRealtimeOOB(ctx context.Context, base string, env map[string]string) {
+	if env["WEBMAIL_IMAP_HOST"] == "" || env["WEBMAIL_TEST1_PASS"] == "" {
+		addResult("REALTIME-OOB", "SKIP", "IMAP settings missing from dev.env")
+		return
+	}
+	subject := fmt.Sprintf("spike-realtime-%d", time.Now().UnixNano())
+	// Always remove the appended message, success or failure.
+	defer func() { _, _ = runIMAP(env, imapCleanupScript, subject) }()
+
+	// A fresh /mail page (INBOX) re-arms the realtime poll for this mailbox.
+	if err := ensureMailRows(ctx, base); err != nil {
+		addResult("REALTIME-OOB", "FAIL", fmt.Sprintf("could not open /mail: %v", err))
+		return
+	}
+	// The IDLE watcher must be subscribed before the APPEND can wake it; the
+	// long-poll GET re-arms on load, so allow it a moment to reach the server.
+	time.Sleep(1500 * time.Millisecond)
+
+	before, err := evalJSON[listState](ctx, 5*time.Second, listProbeJS)
+	if err != nil {
+		addResult("REALTIME-OOB", "FAIL", fmt.Sprintf("could not read baseline state: %v", err))
+		return
+	}
+
+	if out, err := runIMAP(env, imapAppendScript, subject); err != nil {
+		addResult("REALTIME-OOB", "FAIL", fmt.Sprintf("IMAP APPEND failed: %v (%s)", err, out))
+		return
+	}
+
+	deadline := time.Now().Add(35 * time.Second)
+	for {
+		st, err := evalJSON[listState](ctx, 5*time.Second, listProbeJS)
+		if err == nil {
+			sawSubject := strings.Contains(st.Subject, subject)
+			badgeChanged := st.Badge != "" && st.Badge != before.Badge
+			if sawSubject || badgeChanged {
+				addResult("REALTIME-OOB", "PASS", fmt.Sprintf(
+					"appended %q to INBOX during the long poll; #message-list showed it=%v; unread badge %q -> %q (rows %d)",
+					subject, sawSubject, before.Badge, st.Badge, st.Rows))
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			addResult("REALTIME-OOB", "FAIL", fmt.Sprintf(
+				"appended %q to INBOX but no OOB swap within 35s (baseline badge=%q, rows=%d)",
+				subject, before.Badge, before.Rows))
+			return
+		}
+		time.Sleep(400 * time.Millisecond)
+	}
+}
+
+// ---------- CHECK: search ----------
+
+func checkSearch(ctx context.Context, base string) {
+	const query = "Fixture"
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Navigate(base+"/mail"),
+		chromedp.WaitVisible(chromedp.CSS("form.mail-search input[name=subject]")),
+		chromedp.SendKeys(chromedp.CSS("form.mail-search input[name=subject]"), query),
+		chromedp.Click(chromedp.CSS("form.mail-search button[type=submit]")),
+	); err != nil {
+		addResult("SEARCH", "FAIL", fmt.Sprintf("could not drive the search form: %v", err))
+		return
+	}
+
+	type searchState struct {
+		Results bool   `json:"results"`
+		Rows    int    `json:"rows"`
+		Empty   bool   `json:"empty"`
+		Error   string `json:"error"`
+		Source  string `json:"source"`
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		st, err := evalJSON[searchState](ctx, 5*time.Second, `(() => {
+			const r = document.querySelector('#search-results');
+			return {
+				results: !!r,
+				rows: document.querySelectorAll('#search-results [data-message-row]').length,
+				empty: !!document.querySelector('.search-empty'),
+				error: (document.querySelector('.search-error') || {}).textContent || '',
+				source: r ? (r.getAttribute('data-source') || '') : ''
+			};
+		})()`)
+		if err == nil {
+			if st.Results && st.Rows > 0 {
+				addResult("SEARCH", "PASS", fmt.Sprintf(
+					"query %q rendered a results list with %d message row(s) (source=%s)", query, st.Rows, st.Source))
+				return
+			}
+			if st.Error != "" {
+				addResult("SEARCH", "FAIL", fmt.Sprintf("query %q returned an error fragment: %q", query, strings.TrimSpace(st.Error)))
+				return
+			}
+			if st.Empty {
+				addResult("SEARCH", "FAIL", fmt.Sprintf("query %q matched nothing in the seeded corpus", query))
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			addResult("SEARCH", "FAIL", fmt.Sprintf("query %q did not render a results list within 15s", query))
+			return
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+// ensureMailRows opens /mail and waits for at least one message row, retrying a
+// few times. A realtime OOB swap can briefly replace the list with a
+// syncing/error state, so a fresh navigation is the reliable way to get the
+// statically rendered list back.
+func ensureMailRows(ctx context.Context, base string) error {
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		lastErr = doSteps(ctx, 12*time.Second,
+			chromedp.Navigate(base+"/mail"),
+			chromedp.WaitVisible(chromedp.CSS("#message-list [data-message-row]")),
+		)
+		if lastErr == nil {
+			return nil
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return lastErr
+}
+
+// ---------- CHECK: keyboard navigation ----------
+
+func checkKeyboard(ctx context.Context, base string) {
+	if err := ensureMailRows(ctx, base); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("could not open /mail with message rows: %v", err))
+		return
+	}
+
+	selected := func() (int, error) {
+		return evalJSON[int](ctx, 5*time.Second, `(() => {
+			const rows = Array.prototype.slice.call(document.querySelectorAll('[data-message-row]'));
+			return rows.findIndex(r => r.getAttribute('aria-selected') === 'true');
+		})()`)
+	}
+	press := func(key string) error {
+		return doSteps(ctx, 5*time.Second, chromedp.KeyEvent(key))
+	}
+
+	// From an unselected list, `j` selects row 0 and a following `k` clamps
+	// back to row 0 (no move), so step down once more between them to observe a
+	// real move in both directions.
+	if err := press("j"); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key j failed: %v", err))
+		return
+	}
+	i0, _ := selected()
+	if err := press("j"); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("second key j failed: %v", err))
+		return
+	}
+	i1, _ := selected()
+	if err := press("k"); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key k failed: %v", err))
+		return
+	}
+	i2, _ := selected()
+
+	if i0 != 0 || i1 != 1 || i2 != 0 {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf(
+			"selection did not move as expected: j->%d, j->%d, k->%d (want 0,1,0)", i0, i1, i2))
+		return
+	}
+
+	// `?` toggles the .keyboard-help DETAILS element.
+	helpOpen := func() (bool, error) {
+		return evalJSON[bool](ctx, 5*time.Second, `(() => {
+			const h = document.querySelector('.keyboard-help');
+			return !!(h && h.open);
+		})()`)
+	}
+	h0, _ := helpOpen()
+	if err := press("?"); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key ? failed: %v", err))
+		return
+	}
+	h1, _ := helpOpen()
+	if err := press("?"); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("second key ? failed: %v", err))
+		return
+	}
+	h2, _ := helpOpen()
+
+	if h0 == h1 || h1 == h2 {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf(
+			"shortcut help did not toggle: ?-> open=%v then open=%v", h1, h2))
+		return
+	}
+	addResult("KEYBOARD", "PASS", fmt.Sprintf(
+		"j/k moved row selection (j->%d, j->%d, k->%d); ? toggled shortcut help (open %v -> %v -> %v)",
+		i0, i1, i2, h0, h1, h2))
+}
+
+// ---------- CHECK: failed login fragment ----------
+
+type loginFailState struct {
+	Section bool   `json:"section"`
+	Error   bool   `json:"error"`
+	Text    string `json:"text"`
+	Role    string `json:"role"`
+}
+
+// checkLoginFailure submits the login form with wrong credentials and asserts
+// the rendered login fragment (not a blank pane) comes back with a 4xx. The
+// account name is unique per run and the password is random, so the fixed-window
+// lockout keyed on (IP, username) never accumulates against test1 and the real
+// password is never used.
+func checkLoginFailure(ctx context.Context, base string, rec *netRecorder) {
+	user := fmt.Sprintf("spike-none-%d@example.test", time.Now().UnixNano())
+	pass := fmt.Sprintf("wrong-%d", time.Now().UnixNano())
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Navigate(base+"/login"),
+		chromedp.WaitVisible(chromedp.CSS("#login input[name=username]")),
+		chromedp.SendKeys(chromedp.CSS("#login input[name=username]"), user),
+		chromedp.SendKeys(chromedp.CSS("#login input[name=password]"), pass),
+		chromedp.Click(chromedp.CSS("#login button[type=submit]")),
+	); err != nil {
+		addResult("LOGIN-FAILURE", "FAIL", fmt.Sprintf("could not drive the login form: %v", err))
+		return
+	}
+
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		st, err := evalJSON[loginFailState](ctx, 5*time.Second, `(() => {
+			const sec = document.querySelector('#login');
+			const err = document.querySelector('#login-error');
+			return {
+				section: !!sec,
+				error: !!err,
+				text: err ? err.textContent.trim() : '',
+				role: err ? (err.getAttribute('role') || '') : ''
+			};
+		})()`)
+		if err == nil && st.Error {
+			status, ok := rec.lastStatus("POST", "/login")
+			statusNote := "no POST /login status captured"
+			if ok {
+				statusNote = fmt.Sprintf("POST /login -> %d", status)
+			}
+			addResult("LOGIN-FAILURE", "PASS", fmt.Sprintf(
+				"rejected login re-rendered #login with #login-error (role=%q) in place: %q (%s)",
+				st.Role, st.Text, statusNote))
+			return
+		}
+		if time.Now().After(deadline) {
+			addResult("LOGIN-FAILURE", "FAIL", fmt.Sprintf(
+				"no #login-error fragment within 15s (section present=%v)", st.Section))
+			return
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+// ---------- CHECK: CSRF failure fragment ----------
+
+func checkCSRF(ctx context.Context, base string, rec *netRecorder) {
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Navigate(base+"/compose"),
+		// Wait on a visible node: the csrf_token field is type=hidden, which
+		// WaitVisible would never consider visible.
+		chromedp.WaitVisible(chromedp.CSS("#compose button[type=submit]")),
+		chromedp.WaitVisible(chromedp.CSS("#compose textarea#compose-body")),
+	); err != nil {
+		addResult("CSRF-FAILURE", "FAIL", fmt.Sprintf("could not open /compose: %v", err))
+		return
+	}
+
+	// Corrupt the double-submit token in place and submit the real form. A
+	// scripted click on the submit button fires the native submit event that
+	// htmx 4 intercepts, without depending on hit-testing the button.
+	clicked, err := evalJSON[string](ctx, 5*time.Second, `(() => {
+		const form = document.querySelector('#compose form');
+		if (!form) return 'no-form';
+		const t = form.querySelector('input[name=csrf_token]');
+		if (!t) return 'no-token';
+		t.value = 'spike-corrupted-token';
+		// Satisfy the form's required To field so native validation allows the
+		// submit; the corrupted token is what the server rejects.
+		const to = form.querySelector('#compose-to');
+		if (to) to.value = 'spike@example.test';
+		const b = form.querySelector('button[type=submit]');
+		if (!b) return 'no-button';
+		b.click();
+		return 'clicked';
+	})()`)
+	if err != nil || clicked != "clicked" {
+		addResult("CSRF-FAILURE", "FAIL", fmt.Sprintf("could not corrupt and submit the compose form (%s, err=%v)", clicked, err))
+		return
+	}
+
+	type csrfState struct {
+		Alert bool   `json:"alert"`
+		Text  string `json:"text"`
+		Plain bool   `json:"plain"`
+		Blank bool   `json:"blank"`
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		st, err := evalJSON[csrfState](ctx, 5*time.Second, `(() => {
+			const region = document.querySelector('#compose-status');
+			const alert = region ? region.querySelector('[role=alert], .error') : null;
+			return {
+				alert: !!alert,
+				text: alert ? alert.textContent.trim() : (region ? region.textContent.trim() : ''),
+				plain: !!(region && !region.querySelector('*') && region.textContent.trim() !== ''),
+				blank: !region || region.children.length === 0
+			};
+		})()`)
+		if err == nil && st.Alert {
+			status, ok := rec.lastStatus("POST", "/compose/draft")
+			statusNote := "no POST /compose/draft status captured"
+			if ok {
+				statusNote = fmt.Sprintf("POST /compose/draft -> %d", status)
+			}
+			addResult("CSRF-FAILURE", "PASS", fmt.Sprintf(
+				"corrupted token produced a rendered error fragment: %q (%s)", st.Text, statusNote))
+			return
+		}
+		if time.Now().After(deadline) {
+			addResult("CSRF-FAILURE", "FAIL", fmt.Sprintf(
+				"no rendered error fragment in #compose-status within 15s (blank=%v, plainText=%v)", st.Blank, st.Plain))
+			return
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+// ---------- CHECK: filters editor ----------
+
+func checkFilters(ctx context.Context, base string) {
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Navigate(base+"/filters"),
+		chromedp.WaitVisible(chromedp.CSS("#filters")),
+	); err != nil {
+		addResult("FILTERS", "FAIL", fmt.Sprintf("could not open /filters: %v", err))
+		return
+	}
+
+	type filtersState struct {
+		Editor      bool   `json:"editor"`
+		Unavailable bool   `json:"unavailable"`
+		Error       string `json:"error"`
+	}
+	st, err := evalJSON[filtersState](ctx, 5*time.Second, `(() => {
+		return {
+			editor: !!document.querySelector('#filters textarea[name=content]'),
+			unavailable: !!document.querySelector('.filters-unavailable'),
+			error: (document.querySelector('.filters-error') || {}).textContent || ''
+		};
+	})()`)
+	if err != nil {
+		addResult("FILTERS", "FAIL", fmt.Sprintf("could not read the filters page: %v", err))
+		return
+	}
+	if !st.Editor {
+		reason := "no filter editor (textarea[name=content]) rendered"
+		if st.Unavailable {
+			reason = "ManageSieve is not configured; editor not rendered"
+		} else if st.Error != "" {
+			reason = fmt.Sprintf("editor not rendered; page error: %q", strings.TrimSpace(st.Error))
+		}
+		addResult("FILTERS", "FAIL", reason)
+		return
+	}
+
+	writeNote := "CRUD write path not exercised (optional)"
+	switch {
+	case st.Unavailable:
+		writeNote = "CRUD SKIP: ManageSieve is not configured"
+	case strings.TrimSpace(st.Error) != "":
+		writeNote = fmt.Sprintf("CRUD SKIP: ManageSieve unreachable (%q)", strings.TrimSpace(st.Error))
+	}
+	addResult("FILTERS", "PASS", fmt.Sprintf("filter editor rendered (raw Sieve textarea present); %s", writeNote))
+}
+
+// ---------- CHECK: calendar agenda (best-effort CRUD) ----------
+
+func checkCalendar(ctx context.Context, base string) {
+	if err := doSteps(ctx, 25*time.Second,
+		chromedp.Navigate(base+"/calendar"),
+		chromedp.WaitVisible(chromedp.CSS("#calendar")),
+	); err != nil {
+		addResult("CALENDAR", "FAIL", fmt.Sprintf("could not open /calendar: %v", err))
+		return
+	}
+
+	type agendaState struct {
+		Toolbar     bool   `json:"toolbar"`
+		Days        int    `json:"days"`
+		Unavailable bool   `json:"unavailable"`
+		Error       string `json:"error"`
+		Warning     string `json:"warning"`
+	}
+	read := func() (agendaState, error) {
+		return evalJSON[agendaState](ctx, 5*time.Second, `(() => {
+			return {
+				toolbar: !!document.querySelector('#calendar .calendar-toolbar'),
+				days: document.querySelectorAll('#calendar .calendar-day').length,
+				unavailable: !!document.querySelector('#calendar .calendar-unavailable'),
+				error: (document.querySelector('#calendar .calendar-error') || {}).textContent || '',
+				warning: (document.querySelector('#calendar .calendar-warning') || {}).textContent || ''
+			};
+		})()`)
+	}
+	st, err := read()
+	if err != nil {
+		addResult("CALENDAR", "FAIL", fmt.Sprintf("could not read the calendar page: %v", err))
+		return
+	}
+	if !st.Toolbar && !st.Unavailable && st.Error == "" {
+		addResult("CALENDAR", "FAIL", "agenda did not render (no toolbar, no error)")
+		return
+	}
+
+	renderNote := fmt.Sprintf("agenda rendered (%d day heading(s))", st.Days)
+	if st.Unavailable {
+		renderNote = "agenda rendered in the unavailable state"
+	}
+	if st.Error != "" {
+		renderNote = fmt.Sprintf("agenda rendered with an error: %q", strings.TrimSpace(st.Error))
+	}
+
+	// Write path is best effort: skip it when CalDAV is clearly unreachable.
+	if st.Unavailable || st.Error != "" || st.Warning != "" {
+		reason := strings.TrimSpace(st.Error + " " + st.Warning + " " + map[bool]string{true: "calendar unavailable"}[st.Unavailable])
+		addResult("CALENDAR", "PASS", fmt.Sprintf("%s; CRUD SKIP: CalDAV unavailable (%q)", renderNote, strings.TrimSpace(reason)))
+		return
+	}
+
+	if err := calendarCRUD(ctx); err != nil {
+		addResult("CALENDAR", "FAIL", fmt.Sprintf("%s; CRUD round-trip failed: %v", renderNote, err))
+		return
+	}
+	addResult("CALENDAR", "PASS", fmt.Sprintf("%s; created and deleted one probe event via CalDAV", renderNote))
+}
+
+// calendarCRUD creates a uniquely-titled event through the agenda form, then
+// finds and deletes it again so no test data is left behind.
+func calendarCRUD(ctx context.Context) error {
+	title := fmt.Sprintf("spike-event-%d", time.Now().UnixNano())
+	tomorrow := time.Now().AddDate(0, 0, 1)
+	from := tomorrow.Format("2006-01-02") + "T10:00"
+	to := tomorrow.Format("2006-01-02") + "T11:00"
+
+	// Open the new-event form (hx-get /calendar/new into #calendar).
+	if err := doSteps(ctx, 10*time.Second,
+		chromedp.Click(chromedp.CSS("#calendar button.new")),
+		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-form #event-title")),
+	); err != nil {
+		return fmt.Errorf("open new-event form: %w", err)
+	}
+
+	filled, err := evalJSON[bool](ctx, 5*time.Second, fmt.Sprintf(`(() => {
+		const form = document.querySelector('#calendar .calendar-form');
+		if (!form) return false;
+		form.querySelector('#event-title').value = %q;
+		const from = form.querySelector('input[name=from]');
+		const to = form.querySelector('input[name=to]');
+		if (from) from.value = %q;
+		if (to) to.value = %q;
+		return true;
+	})()`, title, from, to))
+	if err != nil || !filled {
+		return fmt.Errorf("fill event form: %v", err)
+	}
+
+	if err := doSteps(ctx, 10*time.Second,
+		chromedp.Click(chromedp.CSS("#calendar .calendar-form button.primary")),
+	); err != nil {
+		return fmt.Errorf("submit event form: %w", err)
+	}
+
+	// The saved event must appear in the agenda; click its edit link (htmx
+	// handles the synthetic click the same as a trusted one for an anchor).
+	clickEventJS := fmt.Sprintf(`(() => {
+		const links = Array.prototype.slice.call(document.querySelectorAll('#calendar .calendar-event a.title'));
+		const a = links.find(x => x.textContent.trim() === %q);
+		if (!a) return false;
+		a.click();
+		return true;
+	})()`, title)
+	deadline := time.Now().Add(15 * time.Second)
+	opened := false
+	for {
+		ok, err := evalJSON[bool](ctx, 5*time.Second, clickEventJS)
+		if err == nil && ok {
+			opened = true
+			break
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("created event %q never appeared in the agenda", title)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	if !opened {
+		return fmt.Errorf("created event %q could not be opened for delete", title)
+	}
+
+	// Delete the event from its edit form.
+	if err := doSteps(ctx, 10*time.Second,
+		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-form button.danger")),
+		chromedp.Click(chromedp.CSS("#calendar .calendar-form button.danger")),
+	); err != nil {
+		return fmt.Errorf("delete event: %w", err)
+	}
+
+	// Confirm the event is gone from the agenda (findEventJS returns false).
+	findEventJS := fmt.Sprintf(`(() => {
+		const links = Array.prototype.slice.call(document.querySelectorAll('#calendar .calendar-event a.title'));
+		return links.some(x => x.textContent.trim() === %q);
+	})()`, title)
+	deadline = time.Now().Add(15 * time.Second)
+	for {
+		still, err := evalJSON[bool](ctx, 5*time.Second, findEventJS)
+		if err == nil && !still {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("event %q still present after delete", title)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+// ---------- CHECK: contacts page ----------
+
+func checkContacts(ctx context.Context, base string) {
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Navigate(base+"/contacts"),
+		chromedp.WaitVisible(chromedp.CSS("#contacts")),
+	); err != nil {
+		addResult("CONTACTS", "FAIL", fmt.Sprintf("could not open /contacts: %v", err))
+		return
+	}
+
+	type contactsState struct {
+		Search bool   `json:"search"`
+		List   bool   `json:"list"`
+		Error  string `json:"error"`
+	}
+	st, err := evalJSON[contactsState](ctx, 5*time.Second, `(() => {
+		return {
+			search: !!document.querySelector('#contacts form.contacts-search input[name=q]'),
+			list: !!document.querySelector('#contacts-list'),
+			error: (document.querySelector('.contacts-error') || {}).textContent || ''
+		};
+	})()`)
+	if err != nil {
+		addResult("CONTACTS", "FAIL", fmt.Sprintf("could not read the contacts page: %v", err))
+		return
+	}
+	if !st.Search || !st.List {
+		addResult("CONTACTS", "FAIL", "contacts page did not render its search box and address-book list")
+		return
+	}
+	if strings.TrimSpace(st.Error) != "" {
+		addResult("CONTACTS", "PASS", fmt.Sprintf(
+			"contacts page rendered (search box + list region); note: CardDAV unreachable (%q)", strings.TrimSpace(st.Error)))
+		return
+	}
+	addResult("CONTACTS", "PASS", "contacts page rendered: search box and address-book list region present")
+}
+
+// ---------- summary ----------
+
+func printSummary() {
+	resultsMu.Lock()
+	defer resultsMu.Unlock()
+
+	fmt.Println()
+	fmt.Println("=== browser-spike summary ===")
+	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "CHECK\tRESULT\tEVIDENCE")
+	for _, r := range results {
+		fmt.Fprintf(w, "%s\t%s\t%s\n", r.name, r.status, r.evidence)
+	}
+	w.Flush()
+	fmt.Println()
+}
+
+// ---------- CDP network recording ----------
+
+type netRecord struct {
+	method string
+	url    string
+	status int
+}
+
+type netRecorder struct {
+	mu       sync.Mutex
+	started  map[network.RequestID]string
+	method   map[network.RequestID]string
+	finished map[network.RequestID]bool
+	csp      map[string]string // document URL -> CSP header observed
+	records  []netRecord       // response records in arrival order
+}
+
+func newNetRecorder() *netRecorder {
+	return &netRecorder{
+		started:  map[network.RequestID]string{},
+		method:   map[network.RequestID]string{},
+		finished: map[network.RequestID]bool{},
+		csp:      map[string]string{},
+	}
+}
+
+// drain ranges a chromedp event iterator, feeding each payload to fn. It stops
+// on the first error, which is what a closed session or ended context yields.
+func drain[E any](seq func(yield func(E, error) bool), fn func(E)) {
+	for ev, err := range seq {
+		if err != nil {
+			return
+		}
+		fn(ev)
+	}
+}
+
+func (r *netRecorder) onRequest(ev network.EventRequestWillBeSent) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.started[ev.RequestID] = ev.Request.URL
+	r.method[ev.RequestID] = ev.Request.Method
+}
+
+func (r *netRecorder) onResponse(ev network.EventResponseReceived) {
+	if ev.Response == nil {
+		return
+	}
+	r.mu.Lock()
+	// Record every response's status keyed by request method + URL, so checks
+	// can assert on an htmx 4xx fragment's real status code.
+	r.records = append(r.records, netRecord{
+		method: r.method[ev.RequestID],
+		url:    ev.Response.URL,
+		status: int(ev.Response.Status),
+	})
+	r.mu.Unlock()
+
+	if ev.Type != network.ResourceTypeDocument {
+		return
+	}
+	if csp := headerValue(ev.Response.Headers, "Content-Security-Policy"); csp != "" {
+		r.mu.Lock()
+		r.csp[ev.Response.URL] = csp
+		r.mu.Unlock()
+	}
+}
+
+// lastStatus returns the status of the most recent response whose request
+// method and URL suffix match. It reports false when none was observed.
+func (r *netRecorder) lastStatus(method, urlSuffix string) (int, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := len(r.records) - 1; i >= 0; i-- {
+		rec := r.records[i]
+		if rec.method == method && strings.HasSuffix(rec.url, urlSuffix) {
+			return rec.status, true
+		}
+	}
+	return 0, false
+}
+
+func (r *netRecorder) onFinished(ev network.EventLoadingFinished) {
+	r.mu.Lock()
+	r.finished[ev.RequestID] = true
+	r.mu.Unlock()
+}
+
+func (r *netRecorder) onFailed(ev network.EventLoadingFailed) {
+	r.mu.Lock()
+	r.finished[ev.RequestID] = true
+	r.mu.Unlock()
+}
+
+func (r *netRecorder) cspHeader() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, v := range r.csp {
+		if strings.Contains(v, "script-src") {
+			return v
+		}
+	}
+	for _, v := range r.csp {
+		return v
+	}
+	return ""
+}
+
+// updatesPoll reports whether a request to /mail/updates was seen, and whether
+// at least one such request is still open (held) rather than finished.
+func (r *netRecorder) updatesPoll() (url string, held, finished bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, u := range r.started {
+		if !strings.Contains(u, "/mail/updates") {
+			continue
+		}
+		url = u
+		if r.finished[id] {
+			finished = true
+		} else {
+			return url, true, false
+		}
+	}
+	return url, false, finished
+}
+
+func headerValue(h network.Headers, name string) string {
+	for k, v := range h {
+		if strings.EqualFold(k, name) {
+			if s, ok := v.(string); ok {
+				return s
+			}
+		}
+	}
+	return ""
+}

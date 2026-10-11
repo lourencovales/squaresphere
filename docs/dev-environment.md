@@ -151,10 +151,12 @@ and `Postgres reachable at 127.0.0.1:55432, database "webmail"`.
 
 ## Browser smoke testing (agent toolchain — NOT integrated)
 
-The UI smoke checks run in a real headless browser that is provisioned
-**outside the repo**. This is deliberately **not** wired into `go test` or CI: no
-browser dependency is added to this module. It is an agent-run manual smoke
-tool. (The v0.4 ticket-05 browser-smoke item was executed this way.)
+The UI smoke checks live in the nested Go module [`tools/browser-smoke/`](../tools/browser-smoke/README.md)
+(module `git.assilvestrar.club/lourenco/webmail/tools/browser-smoke`). A nested
+module is excluded from the parent's build, so `chromedp` never enters the root
+`go.mod` and the main module stays free of browser tooling. This is deliberately
+**not** wired into `go test` or CI — the CI runners have no Chrome — so it
+remains an agent-run, on-demand tool.
 
 ### Toolchain
 
@@ -172,8 +174,9 @@ tool. (The v0.4 ticket-05 browser-smoke item was executed this way.)
   Confirm with `ldd <binary> | grep 'not found'` (must be empty). A stale
   no-root workaround lives at `~/.cache/chrome-libs` — redundant once those
   packages are installed; safe to delete.
-- **Spike:** a throwaway Go module at `/home/claude/browser-spike` (its own
-  `go.mod`; not part of this module).
+- **Module:** the probes live under `tools/browser-smoke/`: `cmd/smoke` is the
+  pass/fail gate, `cmd/diag` the diagnostic counterpart. Both read dev
+  credentials from `/home/claude/webmail-dev/dev.env` at runtime.
 
 ### Run
 
@@ -192,13 +195,16 @@ go run ./cmd/webmail          # serves :8080
 # 3. Seed a test account
 scripts/seed-mail.sh test1
 
-# 4. Run the smoke probe
-cd /home/claude/browser-spike && go run .
+# 4. Run the probes (from the nested module)
+cd tools/browser-smoke
+go run ./cmd/smoke   # 12 PASS / 2 SKIP on a healthy dev app
+go run ./cmd/diag    # all PASS
 ```
 
 ### What it checks
 
-Prints a `PASS`/`FAIL`/`SKIP` table (non-zero exit on `FAIL`): login; CSP
+Both commands print a `PASS`/`FAIL`/`SKIP` table with per-check evidence.
+`cmd/smoke` is the gate (non-zero exit on `FAIL`): login; CSP
 enforcement (an inline script is blocked); a sandboxed message iframe with an
 opaque origin; the `/mail/updates` long poll held open; **realtime OOB** (it
 appends a real IMAP message mid-poll and waits for the out-of-band swap, then
@@ -206,14 +212,25 @@ expunges it so reruns are idempotent); search; `j`/`k`/`?` keyboard nav; login
 failure (the 4xx fragment swaps); CSRF failure (a rendered error fragment, not
 plain text); filters; calendar (create + delete via CalDAV); contacts; and the
 compose upload indicator.
+`cmd/diag` is diagnostic (a `FAIL` is a finding, not a crash): iframe auto-fit
+height, a console crawl, a malicious email, no-JS browsing, htmx semantics,
+compose autosave, and full keyboard nav.
 
 ### Gotchas for the next agent
 
 - **htmx 4 ignores synthetic `input` events** (`dispatchEvent` and
   `htmx.trigger` are no-ops); raise real input via CDP `SendKeys`.
 - A `sandbox=""` iframe has an **opaque origin**, so `message-frame.js` cannot
-  auto-fit it — `FRAME-REBIND` is expected to `SKIP`, not fail.
+  auto-fit it — `FRAME-REBIND` is expected to `SKIP`. The `diag` `IFRAME-HEIGHT`
+  check instead verifies the CSS height fallback (`.message-body.message-html`);
+  a `FAIL` there means the frame fell back to the browser default ~150px.
 - ManageSieve (4190) is unreachable on the reference server: the filter editor
   renders, its write path `SKIP`s with the observed reason.
-- Keep the browser tooling **external**: do not add `chromedp` or a browser test
-to this module.
+- **Warm-cache gotcha:** the message-list checks read the app's envelope cache.
+  Running the integration suite resets `test1`'s INBOX, and a re-seed while the
+  app holds a live watcher may not reach the cache before the probe reads it —
+  restart the app so its first long poll reconciles (it does so in well under a
+  second), then run the probes.
+- Keep the browser tooling in the nested module: the **main module must not
+  depend on browser tooling** — do not add `chromedp` or a browser test to the
+  root `go.mod`.

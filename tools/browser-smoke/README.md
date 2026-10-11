@@ -1,0 +1,85 @@
+# browser-smoke
+
+Browser-side smoke and diagnostic probes for the running webmail app.
+
+This is a **nested Go module** (`git.assilvestrar.club/lourenco/webmail/tools/browser-smoke`)
+so the main webmail module never depends on browser tooling. A nested module is
+excluded from the parent's `go build ./...` / `go test ./...`, and `chromedp`
+never enters the root `go.mod`. The probes are **not wired into CI**: the CI
+runners have no Chrome, so this is an agent-run, on-demand tool.
+
+Both commands drive a real Chrome for Testing `chrome-headless-shell` through
+[`chromedp`](https://github.com/chromedp/chromedp) over CDP
+(`--remote-debugging-pipe`) — there is no Node dependency. They read dev
+credentials from `/home/claude/webmail-dev/dev.env` at runtime and address the
+app at `http://127.0.0.1:8080`.
+
+## Commands
+
+- `cmd/smoke` — the **pass/fail gate**. A `FAIL` in any implemented check yields
+  a non-zero exit code. Covers login, the app CSP engine, the sandboxed message
+  iframe, the `/mail/updates` long poll, realtime out-of-band delivery, search,
+  keyboard nav (`j`/`k`/`?`), login failure, CSRF failure, filters, calendar,
+  contacts, and the compose upload indicator. A `SKIP` is expected where a
+  dependency is absent (see gotchas).
+- `cmd/diag` — the **diagnostic counterpart**. Each check prints the raw measured
+  evidence (pixels, DOM state, CDP network records). A `FAIL` is a finding, not a
+  crash: the process exits non-zero only on an unexpected CDP/browser/driver
+  error. Covers iframe auto-fit height, a console crawl, a malicious email,
+  no-JS browsing, htmx semantics, compose autosave, and full keyboard nav.
+
+Both print a `PASS`/`FAIL`/`SKIP` table with per-check evidence.
+
+## Provision Chrome for Testing
+
+`chrome-headless-shell` is the real Blink engine without the UI/X11 layer.
+Provision it without npm: read the Chrome for Testing
+`last-known-good-versions-with-downloads.json`, take the `chrome-headless-shell`
+`linux64` zip, and unzip it. Both commands expect the binary at:
+
+```
+/home/claude/.cache/chrome-headless-shell/chrome-headless-shell-linux64/chrome-headless-shell
+```
+
+(`chromePath` in each `main.go`; change it there if you provision elsewhere.)
+
+System libraries (Arch): `nss nspr at-spi2-core libxcomposite libxdamage`.
+Confirm with `ldd <binary> | grep 'not found'` (must be empty).
+
+The chromedp allocator uses `NoSandbox` + `DisableGPU`, and
+`chromedp.Flag("headless", false)` because `chrome-headless-shell` is already a
+headless binary and rejects the default `--headless` flag.
+
+## Run
+
+Start the dev app first (Postgres on `127.0.0.1:55432`, the app on `:8080`) and
+seed a test account; see
+[`docs/dev-environment.md`](../../docs/dev-environment.md#browser-smoke-testing-agent-toolchain--not-integrated)
+for the full procedure.
+
+```sh
+cd tools/browser-smoke
+go run ./cmd/smoke   # expect 12 PASS / 2 SKIP against a healthy dev app
+go run ./cmd/diag    # expect all PASS
+```
+
+The smoke probe appends and then expunges a real IMAP message for the realtime
+OOB check, and creates/deletes a CalDAV event, so reruns are idempotent.
+
+## Gotchas
+
+- **htmx 4 ignores synthetic `input` events** (`dispatchEvent` and
+  `htmx.trigger` are no-ops). The probes raise real input via CDP `SendKeys`.
+- A `sandbox=""` iframe has an **opaque origin**, so `message-frame.js` cannot
+  auto-fit it. `FRAME-REBIND` in `cmd/smoke` therefore `SKIP`s; `cmd/diag`'s
+  `IFRAME-HEIGHT` instead verifies the stylesheet's deliberate height for
+  `.message-body.message-html` and `FAIL`s if the frame falls back to the
+  browser default.
+- ManageSieve (4190) is unreachable on the reference server: the filter editor
+  renders, but its write path `SKIP`s with the observed reason.
+- **Warm cache:** the message-list checks read the app's envelope cache. Running
+  the integration suite resets `test1`'s INBOX; after re-seeding, restart the app
+  so its first long poll reconciles the cache before you run the probes (it does
+  so in well under a second).
+- This tool is **on demand**. Do not add it to `go test`, and keep it in this
+  nested module so the main module stays free of browser tooling.
