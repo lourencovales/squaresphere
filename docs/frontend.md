@@ -32,7 +32,10 @@ over datastar; the decision itself is
   and pagination links, `hx-post` compose/settings, `hx-swap-oob` for realtime
   mailbox changes, and a long-poll endpoint (chosen over SSE because htmx does
   not own an EventSource transport; see the note in `internal/server/realtime.go`).
-- Large corpus of mail/admin-shaped examples; a stable 2.x line.
+- Large corpus of mail/admin-shaped examples. This note reflects the
+  **2.x-era** choice; the runtime was upgraded to htmx **4.0.0** in v0.4
+  ([ADR-0012](adr/0012-htmx-4-runtime.md)) with upstream declaring 2.x support
+  indefinite, so the corpus rationale still holds.
 - Cost: hypermedia attributes are a smaller mental model than a reactive
   runtime, but the app needs nothing more.
 

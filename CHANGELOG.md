@@ -4,6 +4,43 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
+## [v0.4] - 2026-10-11
+
+Fourth release: the **frontend runtime moves to htmx 4.0.0**. A
+behaviour-preserving port of the vendored htmx bundle, the explicit-inheritance
+and event-name changes 4.0 requires, and adoption of 4.0's swap-all response
+handling with server-rendered error fragments.
+
+- **htmx 4.0.0 vendored.** `static/htmx.min.js` upgraded from 2.0.4 to 4.0.0
+  (sha256 + SRI recorded in `docs/frontend.md`); still self-hosted, no CDN, no
+  build step and no npm dependency ([ADR-0006](docs/adr/0006-htmx-server-rendered.md),
+  [ADR-0012](docs/adr/0012-htmx-4-runtime.md)).
+- **Mechanical 4.0 port.** `hx-disabled-elt` → `hx-disable`; event listeners
+  renamed to the `htmx:phase:action` scheme (`htmx:config:request`,
+  `htmx:before:request`, `htmx:after:request`, `htmx:after:swap`) with event
+  detail read from `evt.detail.ctx.*`. The htmx upgrade checker found one real
+  implicit-inheritance reliance (`filters.html`), fixed with
+  `hx-target:inherited`/`hx-swap:inherited`.
+- **Error responses are now swap content.** Dropped the transitional `noSwap`
+  override and converted the htmx-reachable `http.Error` plain-text bodies into
+  rendered fragments (a `renderError` floor plus section-specific
+  `renderComposeStatus`/`renderMessageStatus`); browser resource fetches
+  (`part.go`) stay plain text. This also repairs the login-error path, whose 4xx
+  fragment htmx 2 did not swap.
+- **Compose upload progress.** The removed `htmx:xhr:progress` event (fetch
+  port) is replaced by an in-flight `htmx-indicator` on the compose form,
+  inherited by the Send button via `hx-indicator:inherited`.
+- **Verification.** Upgrade checker run and classified (only intentional /
+  confirmed-false-positive findings); `gofmt`/build/vet and full `go test ./...`
+  including the integration suite green; each ticket independently reviewed.
+
+Accepted v0.4 limitations (see
+[`docs/release-notes-v0.4.md`](docs/release-notes-v0.4.md)): **granular upload
+progress is dropped** (indeterminate indicator instead); the **browser smoke
+checklist is deferred** (not run in the agent VM; covered by automated
+fragment/status tests); htmx 4.x is upstream npm `next` until early 2027, but is
+vendored here at a pinned version.
+
 ## [v0.3] - 2026-10-10
 
 Third release: the **CalDAV calendar**. An agenda view of upcoming events,

@@ -51,3 +51,25 @@
 - [ ] Review OK and tag `v0.4` pushed/released.
 
 ## Comments
+
+Docs and CI complete; whole-release review pending.
+
+- **Upgrade checker:** `npx htmx.org@4.0.0 upgrade-check -- .` → 10 findings,
+  all classified (2 intentional `[renamed-attr] hx-disable`; 8 `[inheritance]`
+  confirmed false positives — each flagged descendant owns its own
+  target/swap). No unclassified finding.
+- **Gate:** `gofmt -l .` empty; `go build ./...`, `go vet ./...`, full
+  `go test ./...` (incl. `tests/integration`) green.
+- **Docs:** `docs/frontend.md` rationale annotated (resolves the ticket-02
+  review P2); new `docs/adr/0012-htmx-4-runtime.md`; `CHANGELOG.md` `## [v0.4]`;
+  new `docs/release-notes-v0.4.md`.
+- **CI:** `.gitea/workflows/ci.yaml` branch filters now include `v0.4`.
+- **Browser smoke: deferred** (operator decision) — no browser in the build
+  environment. The interactive checks are listed here for an operator and the
+  behaviour is covered by the automated fragment/status tests:
+  - login failure shows the login fragment, not raw text;
+  - a CSRF failure shows the error fragment, not a blank pane;
+  - composing with an attachment shows the in-flight indicator (Save draft and
+    Send), then clears on response;
+  - realtime OOB refresh updates folder badges / the open list;
+  - message-pane swaps rebind message frames (auto-fit still works).
