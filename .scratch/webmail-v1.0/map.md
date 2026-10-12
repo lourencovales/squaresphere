@@ -20,7 +20,9 @@ Serial, per D17:
 2. ~~`02` — the threat model~~ **resolved** — `docs/security/threat-model.md`;
    no mitigation failed falsification.
 3. `03` — needs `02` (now unblocked).
-4. `04`, `05`, `06`, `07`, `08` — independent once `01` has fixed the vocabulary.
+4. `04`, `05`, `06`, `07` — independent once `01` has fixed the vocabulary. The
+   coverage gate (`05`) lands **after** `04` and `08`, so the 80% floor sits
+   above reality with margin rather than at a knife edge.
 5. `09` — needs all of the above.
 
 ## Decisions so far
@@ -47,3 +49,19 @@ The scoping interview's outcomes are the decision log in [spec.md](spec.md).
   **Finding carried forward:** `internal/dav` carries the SSRF boundary (T11) at
   **5.5% coverage** — which is why the user chose to raise coverage to 80% for
   real rather than ratchet the floor down.
+- **`08` (resolved).** The rotation **dry run** ships
+  (`webmail-rotate-key -dry-run`, `session.PlanRotation`), and the guarantees the
+  contract claims are pinned by named tests and recorded in ADR-0010's
+  `## Update (v1.0)`. The key finding was in the premise, not the work: rotation
+  **already shipped in v0.2** (`v0.2-2.2`) while blueprint task 8.5 claimed it
+  never had, so this ticket was re-scoped from "implement it" to "add the dry run
+  and verify it". The dry run's real value is that it **exits non-zero when the
+  keyring cannot open a row**, which is what a real rotation would stop on.
+- **Coverage (ticket `05`, part 1).** The floor D16 chose was based on a figure
+  from `docs/coverage.md` that turned out to be **v0.1-era** and omitted five
+  packages; the true total was 78.34%, so an 80% gate would have failed on
+  arrival. The user chose to raise coverage for real: `internal/dav` went 5.5% →
+  95.9% (it carries the T11 SSRF boundary), `internal/storage` 49.1% → 85.5%, and
+a **flaky coverage source** was found and fixed — `RenderCache.Put`'s
+  replace-existing-entry path was only reached when a concurrency test happened
+  to interleave that way, so 5 statements varied between identical runs.
