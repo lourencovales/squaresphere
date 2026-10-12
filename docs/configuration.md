@@ -140,10 +140,18 @@ Run it against a **stopped or quiesced server**:
 2. Stop the webmail server.
 3. Set `session.key_id` to a new label and `session.encryption_key` to the new
    key, and move the old key and its label into `[[session.retired_keys]]`.
-4. Run `webmail-rotate-key` (it reads the same `WEBMAIL_CONFIG` as the server).
+4. **Dry-run first**: `webmail-rotate-key -dry-run`. It reports how many rows are
+   sealed under each key, how many it would rewrite, and how many the keyring
+   **cannot open** — and exits non-zero if any row is unreadable. It writes
+   nothing.
+5. Run `webmail-rotate-key` (it reads the same `WEBMAIL_CONFIG` as the server).
    It logs the number of rows re-encrypted and exits non-zero on any failure.
-5. Start the server. It opens rows under the active key and any retired key.
-6. Once rotation has succeeded, remove the retired entry and restart.
+6. Start the server. It opens rows under the active key and any retired key.
+7. Once rotation has succeeded, remove the retired entry and restart.
+
+The dry run is a check rather than a formality: an unreadable row means the
+configured keyring is missing a key (a retired entry removed too early, or the
+wrong key supplied), and a real rotation would have stopped part-way through.
 
 The vault never seals under a retired key, only opens with it, so a rotation
 interrupted partway leaves every row readable. The command skips rows already

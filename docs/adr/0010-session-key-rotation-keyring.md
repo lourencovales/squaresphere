@@ -13,3 +13,20 @@ We keep the vault and add two things. The vault holds a **keyring**: the active 
 ## Consequences
 
 Rotation is manual and offline (quiesce the server), and a retirement window with two live keys is expected. The sealed-envelope format is unchanged, so no data migration is needed to adopt the keyring; a `key_id` that is neither active nor retired still fails closed with `ErrUnknownKeyID`.
+
+## Update (v1.0)
+
+Rotation gained a **dry run** (`webmail-rotate-key -dry-run`), and it is part of
+the operator contract rather than a convenience. It performs the same read the
+rotation begins with and stops short of every write, reporting how many rows are
+sealed under each key id, how many a rotation would rewrite, and — the point of
+it — how many rows the configured keyring **cannot open**. It exits non-zero when
+any row is unreadable, because the real rotation stops at the first one: an
+operator should learn that before starting rather than part-way through.
+
+The guarantees stated above are unchanged and are now pinned by named tests: a
+row already under the active key is skipped (`TestRotateKeySkipsRowsAlreadyUnderActiveKey`),
+an interrupted run leaves every row readable
+(`TestRotateKeyLeavesVaultReadableAfterPartialFailure`), a row sealed under a
+retired key stays readable (`TestVaultDecryptsRowsSealedUnderRetiredKey`), and
+the dry run writes nothing (`TestPlanRotationCountsWithoutWriting`).

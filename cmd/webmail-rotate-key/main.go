@@ -32,6 +32,7 @@ const connectTimeout = 10 * time.Second
 
 func main() {
 	configPath := flag.String("config", os.Getenv(configEnv), "path to the TOML config file (defaults to $WEBMAIL_CONFIG)")
+	dryRun := flag.Bool("dry-run", false, "report what a rotation would change and write nothing")
 	flag.Parse()
 
 	cfg, err := config.Load(*configPath)
@@ -66,6 +67,10 @@ func main() {
 	}
 	defer backend.Close()
 
+	if *dryRun {
+		os.Exit(reportPlan(ctx, backend.Sessions, keyring, slog.Default()))
+	}
+
 	rotated, err := session.RotateKey(ctx, backend.Sessions, keyring)
 	if err != nil {
 		// Rows are rewritten one at a time, so a failed run leaves the vault
@@ -76,4 +81,37 @@ func main() {
 	}
 	slog.Info("session vault key rotation complete",
 		"active_key_id", keyring.KeyID(), "rotated", rotated)
+}
+
+// reportPlan prints what a rotation would do, writing nothing, and returns the
+// process exit code. It is non-zero when a real run would fail, so the dry run
+// is a check rather than a formality: rotation is a security operation an
+// operator should trigger knowingly. It takes a logger rather than using the
+// default so its behaviour is testable.
+func reportPlan(ctx context.Context, store session.RotationStore, keyring *session.Vault, logger *slog.Logger) int {
+	plan, err := session.PlanRotation(ctx, store, keyring)
+	if err != nil {
+		logger.Error("session vault rotation plan failed", "error", err)
+		return 1
+	}
+
+	for _, keyID := range plan.KeyIDs() {
+		logger.Info("vault rows sealed under key",
+			"key_id", keyID,
+			"rows", plan.PerKey[keyID],
+			"active", keyID == plan.ActiveKeyID)
+	}
+	logger.Info("session vault rotation plan",
+		"active_key_id", plan.ActiveKeyID,
+		"rows", plan.Rows,
+		"to_rotate", plan.Planned(),
+		"unreadable", len(plan.Unreadable),
+		"dry_run", true)
+
+	if len(plan.Unreadable) > 0 {
+		logger.Error("rotation would fail: the configured keyring cannot open these rows",
+			"rows", plan.Unreadable)
+		return 1
+	}
+	return 0
 }

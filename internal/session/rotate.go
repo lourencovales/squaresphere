@@ -15,6 +15,8 @@ package session
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 )
 
 // RotationStore is the sessions-table persistence rotation needs. The Postgres
@@ -62,6 +64,60 @@ func RotateKey(ctx context.Context, store RotationStore, keyring *Vault) (int, e
 		rotated++
 	}
 	return rotated, nil
+}
+
+// RotationPlan is what a dry run reports before anything is written: how many
+// rows are sealed under each key id, how many a rotation would rewrite, and any
+// row the keyring cannot open. The last is the point of the dry run — a real
+// rotation stops at the first unreadable row, so an operator should learn that
+// beforehand rather than part-way through.
+type RotationPlan struct {
+	// ActiveKeyID is the key a rotation would seal rows under.
+	ActiveKeyID string
+	// Rows is every vault row the store holds.
+	Rows int
+	// PerKey counts rows by the key id that sealed them.
+	PerKey map[string]int
+	// Unreadable lists row ids the configured keyring cannot open (an unknown
+	// key id, or a row that failed authentication).
+	Unreadable []string
+}
+
+// Planned reports how many rows a real rotation would rewrite: everything not
+// already sealed under the active key.
+func (p RotationPlan) Planned() int {
+	return p.Rows - p.PerKey[p.ActiveKeyID]
+}
+
+// KeyIDs returns the key ids in the plan, sorted, so reporting is stable.
+func (p RotationPlan) KeyIDs() []string {
+	return slices.Sorted(maps.Keys(p.PerKey))
+}
+
+// PlanRotation inspects the vault and writes nothing: it performs the same read
+// RotateKey begins with, then stops short of every write. It never decrypts a
+// password into a caller-visible value; the plaintext exists only as the local
+// returned by Decrypt while checking that the row is openable.
+func PlanRotation(ctx context.Context, store RotationStore, keyring *Vault) (RotationPlan, error) {
+	rows, err := store.RotationRows(ctx)
+	if err != nil {
+		return RotationPlan{}, fmt.Errorf("session: list vault rows: %w", err)
+	}
+	plan := RotationPlan{
+		ActiveKeyID: keyring.KeyID(),
+		Rows:        len(rows),
+		PerKey:      make(map[string]int),
+	}
+	for _, row := range rows {
+		plan.PerKey[row.KeyID]++
+		if row.KeyID == keyring.KeyID() {
+			continue
+		}
+		if _, err := keyring.Decrypt(row.EncryptedPassword, row.KeyID); err != nil {
+			plan.Unreadable = append(plan.Unreadable, row.ID)
+		}
+	}
+	return plan, nil
 }
 
 // RotationRows returns every session vault row, ordered by id for a stable
