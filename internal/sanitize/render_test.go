@@ -12,17 +12,39 @@ import (
 // message frame CSP must name the request's own scheme+host, not the 'self'
 // token (which an opaque origin never matches).
 func TestMessageScopeCSPNamesRequestOrigin(t *testing.T) {
-	got := MessageScopeCSP("https://mail.example.test")
+	got := MessageScopeCSP("https://mail.example.test", false)
 	want := "default-src 'none'; img-src https://mail.example.test data:; style-src 'unsafe-inline'"
 	if got != want {
 		t.Errorf("MessageScopeCSP = %q, want %q", got, want)
 	}
 }
 
+// TestMessageScopeCSPWidensOnlyWhenRemoteIsAllowed pins the click-to-load fix.
+// The body keeps a remote src when the user allows remote content, so a policy
+// that never widens makes that feature a no-op; and it must widen only then, not
+// to a wildcard, and never to file:/blob:.
+func TestMessageScopeCSPWidensOnlyWhenRemoteIsAllowed(t *testing.T) {
+	allowed := MessageScopeCSP("https://mail.example.test", true)
+	want := "default-src 'none'; img-src https://mail.example.test data: http: https:; style-src 'unsafe-inline'"
+	if allowed != want {
+		t.Errorf("allowRemote CSP = %q, want %q", allowed, want)
+	}
+	for _, forbidden := range []string{"*", "file:", "blob:", "'self'"} {
+		if strings.Contains(allowed, forbidden) {
+			t.Errorf("allowRemote CSP contains %q: %q", forbidden, allowed)
+		}
+	}
+	// And the blocked case must stay blocked, or every message would fetch remote
+	// content regardless of the user's choice.
+	if blocked := MessageScopeCSP("https://mail.example.test", false); strings.Contains(blocked, "http:") {
+		t.Errorf("the default CSP allows remote images: %q", blocked)
+	}
+}
+
 // TestMessageScopeCSPEmptyIsDataOnly pins the fallback: with no usable origin
 // the policy narrows to data: images and never widens to https: or a wildcard.
 func TestMessageScopeCSPEmptyIsDataOnly(t *testing.T) {
-	got := MessageScopeCSP("")
+	got := MessageScopeCSP("", false)
 	want := "default-src 'none'; img-src data:; style-src 'unsafe-inline'"
 	if got != want {
 		t.Errorf("MessageScopeCSP(\"\") = %q, want %q", got, want)
@@ -60,7 +82,7 @@ func metaContent(doc, httpEquiv string) string {
 // nested second <html>.
 func TestMessageDocumentCarriesMessageCSP(t *testing.T) {
 	body := `<html><head></head><body><p>hello</p></body></html>`
-	csp := MessageScopeCSP("https://mail.example.test")
+	csp := MessageScopeCSP("https://mail.example.test", false)
 
 	doc := MessageDocument(body, csp)
 
@@ -88,7 +110,7 @@ func TestMessageDocumentMarksOnlyRemote(t *testing.T) {
 		`<a href="/relative">rel</a>` +
 		`</body></html>`
 
-	doc := MessageDocument(body, MessageScopeCSP(""))
+	doc := MessageDocument(body, MessageScopeCSP("", false))
 
 	if got := strings.Count(doc, `data-external="true"`); got != 2 {
 		t.Errorf("data-external marker count = %d, want 2:\n%s", got, doc)

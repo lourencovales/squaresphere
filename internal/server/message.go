@@ -433,7 +433,7 @@ func (s *Server) renderHTMLBody(ctx context.Context, view *MessageView, m *mailp
 	// message-scope CSP. It operates on already-sanitized HTML, so javascript:
 	// has already been removed.
 	view.HTMLBody = template.HTML(body) // #nosec G203 -- RenderBody sanitizes the untrusted HTML.
-	view.SRCDoc = sanitize.MessageDocument(body, sanitize.MessageScopeCSP(origin))
+	view.SRCDoc = sanitize.MessageDocument(body, sanitize.MessageScopeCSP(origin, policy == sanitize.RemoteAllow))
 	if !remoteBlocked {
 		return
 	}

@@ -19,11 +19,21 @@ import (
 // request's own origin explicitly instead of the token.
 //
 // origin is "scheme://host". When it is empty the policy allows data: images
-// only; it is never widened to https:, http: or a wildcard.
-func MessageScopeCSP(origin string) string {
+// only.
+//
+// allowRemote widens img-src for a message whose remote content the user has
+// explicitly allowed (RemoteAllow). Without it the policy and the body disagree
+// and the feature is dead — the body keeps the remote src while the policy
+// forbids fetching it, so click-to-load does nothing. http: and https: are named
+// rather than a wildcard, so the frame still cannot reach file:, blob:, or a
+// data: document.
+func MessageScopeCSP(origin string, allowRemote bool) string {
 	img := "data:"
 	if origin != "" {
 		img = origin + " data:"
+	}
+	if allowRemote {
+		img += " http: https:"
 	}
 	return "default-src 'none'; img-src " + img + "; style-src 'unsafe-inline'"
 }

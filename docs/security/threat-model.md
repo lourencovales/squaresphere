@@ -70,6 +70,13 @@ not control it — the operator does):
    **purged when the session ends**, so a second user on the same browser
    profile cannot be served the first user's pages. Mutations are never cached
    or replayed.
+   **Unstated assumption, since the v1.0 adversarial pass:** that purge is driven
+   entirely client-side, by the logout message and by navigations returning a
+   redirect or the login page. A session that ends *server-side* (TTL expiry)
+   with no such navigation leaves the previous user's pages in the cache, and the
+   offline fallback can then serve them to a second user of the same profile. It
+   is a privacy-of-cache issue rather than a credential one (mutations still fail
+   CSRF), and it is a tracked follow-up.
 
 ## Adversaries
 
@@ -144,12 +151,22 @@ the reader's IP, and can be used as a beacon.
 
 **Mitigation.** Remote images are blocked by default and rewritten to a
 same-origin placeholder; loading them is an explicit per-message user action
-(`POST /mail/message/images`). Inline `cid:` references resolve to internal part
-URLs, and a part URL is refused unless it is same-origin.
+(`POST /mail/message/images`) that re-renders the message under
+`sanitize.RemoteAllow`. Inline `cid:` references resolve to internal part URLs,
+and a part URL is refused unless it is same-origin.
 `internal/sanitize/remote.go`, `internal/server/message.go`.
 Covered by `TestRenderBodyBlocksRemoteImagesByDefault`,
 `TestRenderBodyRefusesOffOriginPartURL`, `TestRenderBodyStripsSrcset`,
 `TestRenderBodyUnknownCIDIsBlocked`, and the integration test
+
+**A defect the v1.0 adversarial pass found here, now fixed.** The frame's CSP was
+built without knowing the policy, so it named only the request origin and
+`data:` even under `RemoteAllow` — the body kept the remote `src` while the policy
+forbade fetching it, making click-to-load a no-op. Security *held* (it failed
+closed), but the feature was dead and this paragraph described behaviour that did
+not happen. `MessageScopeCSP` now takes the policy and widens `img-src` to
+`http:`/`https:` only when the user has allowed remote content, pinned by
+`TestMessageScopeCSPWidensOnlyWhenRemoteIsAllowed`.
 `TestSanitizeRemoteImageBlocked` (`tests/integration/sanitize_test.go`).
 
 ### T3 — Cross-site request forgery
@@ -248,12 +265,21 @@ recipient's participation.
 **Mitigation.** Invitations are never applied silently: the message carries an
 explicit prompt, the attendee must confirm, and the intent is derived from the
 payload rather than trusted from the subject. Revision handling rejects stale
-requests by revision sequence and DTSTAMP so a replayed old REQUEST cannot
-overwrite a newer reply state.
+requests by revision sequence and DTSTAMP.
 `internal/server/invitation.go`, ADR-0013.
 Covered by the invitation tests including
 `TestCalendarEditKeepsReplyLedgerRejectsSupersededReply` and the stale-revision
 tests.
+
+**Limit, corrected after the v1.0 adversarial pass.** The earlier claim that "a
+replayed old REQUEST cannot overwrite a newer reply state" is only true when the
+reply carries a proof-bearing DTSTAMP. `staleRevision` treats an equal SEQUENCE
+as **not stale** when *either* side has no DTSTAMP — deliberately, since a
+missing stamp cannot prove staleness — so a sender can strip DTSTAMP from a
+re-delivered REQUEST and, if the user confirms again, overwrite newer reply
+state. This is not auto-apply (it needs a fresh user click) and the reply ledger
+keeps the organiser's ordering correct afterwards, but it is a real gap and is
+tracked as a follow-up rather than claimed as covered.
 
 **Residual — accepted:** without S/MIME, an unsigned invitation can be forged.
 This is recorded in ADR-0013 and is why the flow confirms rather than
@@ -318,8 +344,14 @@ entirely.
 is inside a network listed in `server.trusted_proxies`; with the default (empty)
 list the peer address is always used. The counter key then folds in the
 **submitted username** as well as the address, so an attacker cannot detonate the
-limiter against a victim's address alone, and an attacker behind a trusted proxy
-cannot bypass it by rotating the header.
+limiter against a victim's address alone.
+
+**One thing this does NOT defend, corrected after the v1.0 adversarial pass.** An
+attacker *inside* a trusted-proxy prefix can rotate `X-Forwarded-For` and get a
+fresh counter per value, brute-forcing one fixed username at full speed. The
+username folding defends lockout-detonation against a victim, not this; the
+earlier claim of immunity here was false. The precondition is the configuration
+error below, which is where the residual risk belongs.
 `internal/server/login.go` (`clientIP`, `ipInPrefixes`, `failureKey`),
 `internal/config/config.go` (`TrustedProxyPrefixes` parses the list),
 `internal/store/ratelimit.go` (the counter store itself).
@@ -375,13 +407,32 @@ surfaced has a destination:
 
 | Surfaced | Disposition |
 | --- | --- |
-| `internal/dav` measured **5.5%** coverage while carrying the T11 SSRF boundary (cross-origin redirect refusal) | **Ticketed** — the v1.0 quality-gate work raises the module floor to 80%, starting with `internal/dav` |
-| A stolen session cookie stays valid until expiry; no per-session revocation or device binding (T4) | **Accepted**, row above; a candidate for 1.x |
+| `internal/dav` measured **5.5%** coverage while carrying the T11 SSRF boundary | **Shipped in v1.0** — it is now 95.9%, and the module floor is enforced at 80% |
+| Live `QUOTA`/ManageSieve carry untested code paths | **Shipped in v1.0** — declared unsupported, degradation tested |
+| A stolen session cookie stays valid until expiry; no per-session revocation or device binding (T4) | **Accepted**; a candidate for 1.x |
 | The SVG descendant-survival gap is safe *only* because of the frame CSP (Known gaps) | **Accepted and pinned** by two tests; revisit if the frame ever gains script or origin access |
 | Unsigned invitations can be forged (T8) | **Accepted**, ADR-0013; S/MIME is the 1.x path |
-| Live `QUOTA`/ManageSieve carry untested code paths | **Ticketed** — declared unsupported, degradation tested |
 | The scale envelope is unstated | **Deferred to 1.x**, recorded in `docs/compatibility.md` |
-| No code mitigation was found to be missing | — |
+
+### From the v1.0 adversarial pass
+
+A separate adversarial pass attacked all fourteen mitigations. **No P0/P1: the
+release-blocker class held.** It did falsify four claims and find four further
+gaps, all recorded here rather than quietly closed:
+
+| Finding | Severity | Disposition |
+| --- | --- | --- |
+| Frame CSP ignored the remote policy, so click-to-load was a **no-op** (T2) | P2 | **Fixed in v1.0** — `MessageScopeCSP` takes the policy; feature works, fails closed before |
+| T13 claimed immunity to `X-Forwarded-For` rotation behind a trusted proxy; false | P2 | **Fixed in v1.0** — the false sentence is replaced with what is actually defended |
+| T8 claimed a replayed REQUEST cannot overwrite newer reply state; false without a DTSTAMP | P2 | **Claim corrected in v1.0**; the code change is a follow-up |
+| Service-worker page cache survives a server-side session expiry with no SW-visible navigation (boundary 6) | P2 | **Follow-up**, documented above |
+| `image(//host/…)` passed the inline-style token allowlist | P3 | **Fixed in v1.0** — `image(` added to the forbidden tokens |
+| `image/svg+xml` parts are served inline; held only by the global CSP + nosniff | P3 | **Follow-up** — exclude from the inline list and inherit the attachment path |
+| Login lockout is check-then-act; a concurrent wave reads pre-increment counts | P3 | **Follow-up** |
+| Fixed-window limiter permits ~2×(N−1) attempts across a window boundary | P3 | **Follow-up** |
+| Vault envelope AAD does not bind row identity, so a DB-*write* attacker could relocate a sealed envelope between sessions of one key | P3 | **Follow-up**; no claim falsified (the modelled thief is read-only) |
+| T13 documented one forwarded-header policy but the frame origin honours `X-Forwarded-Proto` ungated | P2 (consistency pass) | **Follow-up** — gate it, or state the host-only constraint as the reason |
+| A stalled mail server was neither a named threat nor a claimed mitigation, though the bound now exists | P3 (consistency pass) | **Follow-up** — name the threat and claim the bound |
 
 ## How this model is attacked
 
