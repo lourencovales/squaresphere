@@ -1001,27 +1001,57 @@ func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions Calend
 	}
 
 	events := append(replaceMaster(existing, uid), event)
-	if err := s.putEvents(ctx, user, actions, form.Path, events); err != nil {
+	if len(removed) > 0 {
+		// Record the removed attendees as pending CANCELs in the same write, so a
+		// CANCEL that fails to send is still re-derivable from the stored resource.
+		// sendUpdateInvitations clears each entry as it delivers, so a retry resends
+		// only the outstanding CANCELs (ticket 04).
+		if err := s.putEventsPendingCancels(ctx, user, actions, form.Path, events, uid, attendeeAddressList(removed)); err != nil {
+			return saveResult{}, err
+		}
+	} else if err := s.putEvents(ctx, user, actions, form.Path, events); err != nil {
 		return saveResult{}, err
 	}
 	result := saveResult{path: form.Path, uid: uid}
 	if !sendInvite && len(removed) == 0 {
 		return result, nil
 	}
-	return result, s.sendUpdateInvitations(ctx, user, invite, master, event, removed, sendInvite)
+	return result, s.sendUpdateInvitations(ctx, user, actions, form.Path, invite, master, event, removed, sendInvite)
+}
+
+// putEventsPendingCancels writes the resource and, in the same PUT, records the
+// removed attendees whose CANCEL the send path still owes. Storing the ledger
+// with the event makes the outstanding CANCELs re-derivable if the send fails;
+// the send path clears each entry as it delivers.
+func (s *Server) putEventsPendingCancels(ctx context.Context, user *AuthUser, actions CalendarActions, path string, events []calendar.Event, uid string, pending []string) error {
+	cal, err := encodeCalendar(events)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "calendar: encode event",
+			"request_id", RequestID(ctx), "user", user.Username, "error", err)
+		return fmt.Errorf("The event could not be saved. Please try again.")
+	}
+	calendar.SetPendingCancels(cal, uid, pending)
+	if _, err := actions.PutObject(ctx, path, cal); err != nil {
+		s.logger.ErrorContext(ctx, "calendar: put event",
+			"request_id", RequestID(ctx), "user", user.Username, "error", err)
+		return fmt.Errorf("The event could not be saved. Please try again.")
+	}
+	return nil
 }
 
 // sendUpdateInvitations sends a whole-series update's mail: a CANCEL to each
 // removed attendee (STATUS omitted, only that attendee listed) and, when the
 // change warrants it, one REQUEST per remaining attendee. The resource is
 // already written, so a failure leaves the stored revision in place for a retry.
-func (s *Server) sendUpdateInvitations(ctx context.Context, user *AuthUser, invite inviteeInput, master, event calendar.Event, removed []calendar.Attendee, sendInvite bool) error {
+// Each delivered CANCEL is dropped from the resource's pending-CANCEL ledger
+// before the next send, so a retry resends only the outstanding CANCELs.
+func (s *Server) sendUpdateInvitations(ctx context.Context, user *AuthUser, actions CalendarActions, path string, invite inviteeInput, master, event calendar.Event, removed []calendar.Attendee, sendInvite bool) error {
 	if len(removed) > 0 {
 		identity, err := s.organizerIdentity(ctx, user, master.Organizer)
 		if err != nil {
 			return err
 		}
-		for _, attendee := range removed {
+		for i, attendee := range removed {
 			cancel := event
 			if master.Organizer != nil {
 				// The CANCEL's ORGANIZER must match the identity it is sent From
@@ -1033,6 +1063,9 @@ func (s *Server) sendUpdateInvitations(ctx context.Context, user *AuthUser, invi
 			cancel.Status = "" // uninviting one attendee omits STATUS
 			cancel.Attendees = []calendar.Attendee{attendee}
 			if err := s.sendInvitations(ctx, user, identity, cancel, calendar.MethodCancel); err != nil {
+				return err
+			}
+			if err := s.setPendingCancels(ctx, user, actions, path, master.UID, attendeeAddressList(removed[i+1:])); err != nil {
 				return err
 			}
 		}

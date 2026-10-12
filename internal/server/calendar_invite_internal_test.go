@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/mail"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,9 +29,17 @@ import (
 type recordingSender struct {
 	msgs []*smtp.Message
 	err  error
+	// fail, when set, is consulted before each message so a test can fail one
+	// recipient (or one attempt) without failing every send.
+	fail func(msg *smtp.Message) error
 }
 
 func (r *recordingSender) Send(_ context.Context, _, _ string, msg *smtp.Message) error {
+	if r.fail != nil {
+		if err := r.fail(msg); err != nil {
+			return err
+		}
+	}
 	if r.err != nil {
 		return r.err
 	}
@@ -631,11 +640,17 @@ func TestCalendarEditRemovingAttendeeSendsCancel(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
 	}
-	if len(fc.put) != 1 {
-		t.Fatalf("put called %d times, want 1", len(fc.put))
+	// The event write carries the removed attendee in its pending-CANCEL ledger,
+	// which the delivered CANCEL then clears: two writes to the same resource.
+	if len(fc.put) != 2 {
+		t.Fatalf("put called %d times, want 2 (event write + ledger clear)", len(fc.put))
 	}
-	if stored := findEvent(t, fc.put[0].cal, ""); stored.Props.Get(ical.PropSequence) == nil || stored.Props.Get(ical.PropSequence).Value != "1" {
+	final := fc.put[len(fc.put)-1].cal
+	if stored := findEvent(t, final, ""); stored.Props.Get(ical.PropSequence) == nil || stored.Props.Get(ical.PropSequence).Value != "1" {
 		t.Errorf("stored SEQUENCE = %v, want 1", stored.Props.Get(ical.PropSequence))
+	}
+	if got := calendar.PendingCancels(final, "e-uid"); len(got) != 0 {
+		t.Errorf("pending CANCELs after a delivered CANCEL = %v, want none", got)
 	}
 
 	var cancels, requests []*smtp.Message
@@ -669,6 +684,100 @@ func TestCalendarEditRemovingAttendeeSendsCancel(t *testing.T) {
 	}
 	if org := vevent.Props.Get(ical.PropOrganizer); org == nil || org.Value != "mailto:alice@example.org" {
 		t.Errorf("CANCEL ORGANIZER = %v, want the stored organizer", org)
+	}
+}
+
+// TestCalendarEditRemovedAttendeeCancelRetriedExactlyOnce proves a save whose
+// CANCEL to a removed attendee fails can be retried: the pending-CANCEL ledger
+// written with the resource makes the outstanding CANCEL re-derivable, the retry
+// delivers it exactly once, the remaining attendee is re-invited, and no CANCEL
+// is sent to an attendee who was never removed.
+func TestCalendarEditRemovedAttendeeCancelRetriedExactlyOnce(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+		scheduledEventICSWithAttendees("e-uid", "Project sync", start, start.Add(time.Hour),
+			"bob@example.net", "carol@example.org"))}
+	failed := false
+	sender := &recordingSender{fail: func(msg *smtp.Message) error {
+		if !failed && len(msg.Recipients) == 1 && msg.Recipients[0] == "carol@example.org" {
+			failed = true
+			return context.DeadlineExceeded
+		}
+		return nil
+	}}
+	s := invitationServer(t, fc, sender, nil)
+
+	save := url.Values{
+		"csrf_token": {"csrf-1"},
+		"path":       {"/cal/work/e.ics"},
+		"uid":        {"e-uid"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Project sync"},
+		"from":       {start.Format("2006-01-02T15:04")},
+		"to":         {start.Add(time.Hour).Format("2006-01-02T15:04")},
+		"timezone":   {"UTC"},
+		"attendees":  {"bob@example.net"},
+	}
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", save, calendarUser(), s.handleCalendarSave)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "invitation email could not be sent") {
+		t.Errorf("failed removal did not surface a retryable send error:\n%s", rec.Body.String())
+	}
+	if len(sender.msgs) != 0 {
+		t.Fatalf("save delivered %d messages despite the failed CANCEL, want 0", len(sender.msgs))
+	}
+
+	// The ledger survives the storage round trip: the failed save left the
+	// outstanding CANCEL on the resource body, not in memory only.
+	pending := calendar.PendingCancels(fc.objects["/cal/work"][0].Data, "e-uid")
+	if len(pending) != 1 || pending[0] != "carol@example.org" {
+		t.Fatalf("stored pending CANCELs = %v, want [carol@example.org]", pending)
+	}
+
+	retryForm := url.Values{}
+	for key, values := range save {
+		retryForm[key] = slices.Clone(values)
+	}
+	retryForm.Set("invite_retry", "1")
+	retry := calendarRequest(t, http.MethodPost, "/calendar/save", retryForm, calendarUser(), s.handleCalendarSave)
+	if retry.Code != http.StatusOK {
+		t.Fatalf("retry status = %d, want 200\n%s", retry.Code, retry.Body.String())
+	}
+
+	var cancels []*smtp.Message
+	for _, msg := range sender.msgs {
+		if method, _, _ := sentCalendar(t, msg.Data); method == calendar.MethodCancel {
+			cancels = append(cancels, msg)
+		}
+	}
+	if len(cancels) != 1 {
+		t.Fatalf("delivered %d CANCELs across save and retry, want exactly 1 (carol)", len(cancels))
+	}
+	if got := cancels[0].Recipients; len(got) != 1 || got[0] != "carol@example.org" {
+		t.Errorf("CANCEL recipients = %v, want [carol@example.org]", got)
+	}
+	_, vevent, _ := sentCalendar(t, cancels[0].Data)
+	if seq := vevent.Props.Get(ical.PropSequence); seq == nil || seq.Value != "1" {
+		t.Errorf("retried CANCEL SEQUENCE = %v, want the stored 1", seq)
+	}
+	if status := vevent.Props.Get(ical.PropStatus); status != nil {
+		t.Errorf("retried CANCEL STATUS = %q, want omitted", status.Value)
+	}
+	if prop := vevent.Props.Get("X-WEBMAIL-CANCEL-PENDING"); prop != nil {
+		t.Errorf("retried CANCEL leaked the ledger onto the wire: %v", prop)
+	}
+	for _, msg := range sender.msgs {
+		method, _, _ := sentCalendar(t, msg.Data)
+		if method == calendar.MethodCancel && len(msg.Recipients) == 1 && msg.Recipients[0] == "bob@example.net" {
+			t.Error("CANCEL delivered to an attendee who was never removed")
+		}
+	}
+	if got := calendar.PendingCancels(fc.objects["/cal/work"][0].Data, "e-uid"); len(got) != 0 {
+		t.Errorf("pending CANCELs after the retry = %v, want none", got)
 	}
 }
 
