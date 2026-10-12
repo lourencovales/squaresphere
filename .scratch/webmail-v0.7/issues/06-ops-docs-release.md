@@ -20,6 +20,11 @@ a SQLite instance actually needs.
 - Release notes `docs/release-notes-v0.7.md` with the accepted limitations
   (single writer, local disk, no data-migration tool), a `CHANGELOG.md`
   `## [v0.7]` section, a `v0.7-1` blueprint phase, and the README matrix.
+- **Document the two known parity differences the ticket-03 review found**, in
+  the release notes and ADR-0015: SQLite's `lower()` folds **ASCII only**, so a
+  non-ASCII case-insensitive search match can hit on Postgres but miss on SQLite;
+  and unix-second truncation can flip an `expires_at` comparison inside the final
+  second (irrelevant at multi-hour TTLs).
 - Whole-release reviewer pass, then tag and publish.
 
 ## Acceptance criteria

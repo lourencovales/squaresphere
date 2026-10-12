@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** 04 (the repositories need the SQLite schema to exist)
-**Status:** open
+**Status:** resolved
 
 Implement the SQLite counterpart of every repository the app consumes, using
 `database/sql` and `modernc.org/sqlite`.
@@ -75,3 +75,18 @@ So the SQLite session repository **must** insert `last_seen` explicitly and use
 
 - Per-repository tests; the conformance suite (05); an independent `reviewer`
   pass.
+
+## Resolution
+
+Implemented in `26cfe8b` and `1c316a6`; reviewer verdict **OK** (no P0/P1, and
+confirmed no Postgres behaviour change). `internal/storage/sqlite` implements every
+seam, `storage.Open` opens SQLite with WAL, `busy_timeout`, `foreign_keys(1)`,
+`_txlock=immediate`, unix-seconds time, `StrictPragmas(true)`, and a bounded
+pool, and both CLIs route through the seam (SQLite vault rotation round-trips in
+a test).
+End-to-end evidence: the app ran with `storage.driver = "sqlite"` on a fresh
+file and the **browser smoke harness scored 18 PASS / 1 SKIP** against it.
+Two reviewer P2s are documentation-level and move to ticket 06: SQLite's
+`lower()` folds ASCII only (a non-ASCII case-insensitive search match can hit on
+Postgres but miss on SQLite), and unix-second truncation can flip an expiry in
+the final second.
