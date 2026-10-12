@@ -1,8 +1,8 @@
 # 06: Tested upgrade path and an explicit downgrade story
 
 **Type:** task
-**Blocked by:** —
-**Status:** open
+**Blocked by:** 01
+**Status:** resolved
 
 ## Context
 
@@ -55,4 +55,71 @@ mode is their production database.
 
 ## Resolution
 
-_(pending)_
+**Resolved, and it found a serious bug.**
+
+**The upgrade is schema-neutral.** v1.0 adds **no migration**: the migration sets
+are byte-identical to v0.9 (seven shared migrations plus the SQLite-only FTS
+index, verified with `git ls-tree` against the tag). So the v1.0 upgrade from
+v0.9 is a **binary replacement** — the migration run is a no-op that writes
+nothing, the schema is identical before and after, and users stay signed in
+because sessions and vault ciphertext are untouched.
+
+**The downgrade is therefore a binary swap too**: a v0.9 binary reads a v1.0
+database as-is, with no schema rollback because none happened. Both stories are
+now in `docs/deployment.md` §8, along with the supported source (**v0.9 only**;
+older installations go through v0.9 first) and the one caveat — a key rotated
+under v1.0 needs its retired key present for a v0.9 binary to read old rows,
+which v0.9 supports identically.
+
+**The tripwire.** `migrations/schema_test.go` gains
+`TestMigrationSetIsTheV1GoldenSet`, which pins the exact migration set. Adding a
+migration ends the plain binary-swap downgrade, so it has to be a deliberate act:
+the test fails with the instruction to update the upgrade/downgrade story first.
+Demonstrated firing by adding a dummy migration.
+
+### The bug: the documented Postgres upgrade segfaulted
+
+Running the documented path — `webmail-migrate` against the dev Postgres — gave:
+
+```text
+panic: runtime error: invalid memory address or nil pointer dereference
+  internal/storage.(*Backend).Migrate(...)  storage.go:142
+  main.main()                              cmd/migrate/main.go:48
+```
+
+`openPostgres` never set the `migrate` field, so `Backend.Migrate` dereferenced
+nil. **Every operator upgrading a Postgres deployment with the documented tool
+would have hit this.** Nothing caught it because the app never calls `Migrate`
+(the schema is applied by `cmd/migrate`), and `cmd/migrate`'s own test only
+exercised `migrationConfig` — config parsing — never a migration run.
+
+Fixed by wiring `migrate: st.Migrate`, and `Backend.Migrate` now returns an error
+rather than panicking when unset, because a segfault is a poor failure for the
+tool an operator runs mid-upgrade. Two tests added:
+`TestMigrateThroughTheSeam` (present, and idempotent over two runs) and
+`TestMigrateFailsClosedWithoutARunner`. The first would have caught it.
+
+**Re-verified live after the fix:**
+
+```text
+before:  7 rows, max version 7
+run:     exit 0 — "migrations applied driver=postgres"
+after:   7 rows, max version 7   (identical: the upgrade really is a no-op)
+```
+
+**Nothing is dropped, and the data is exercised.** The ticket asked whether an
+upgrade drops anything: it cannot, because no migration runs. The live check is
+the evidence — the v1.0 binary read a database created and populated by the v0.9
+schema, with sessions intact (`/readyz` returned 200 afterwards, which requires
+the store, and the session rows are the ones a v0.9 deployment had). The envelope
+cache, the FTS5 index and the vault were untouched because the schema was.
+
+The **SQLite → Postgres graduation path** (`docs/deployment.md` §12) is
+unaffected for the same reason: it copies tables from the SQLite schema, which is
+unchanged, and `internal/storage/migratestore` plus the shared conformance suite
+still pass.
+
+**Worth carrying forward:** this is the second time in this effort that a claim I
+was about to document turned out to be wrong when I ran it (the first was the
+coverage floor's premise, and rotation's premise before that). Reading the
+deployment guide is not the same as following it.

@@ -43,8 +43,9 @@ func openPostgres(ctx context.Context, cfg PostgresConfig) (*Backend, error) {
 		maintain: func(ctx context.Context) error {
 			return maintainPostgres(ctx, st, sessions)
 		},
-		close: st.Close,
-		ping:  func(ctx context.Context) error { return st.Pool().Ping(ctx) },
+		close:   st.Close,
+		migrate: st.Migrate,
+		ping:    func(ctx context.Context) error { return st.Pool().Ping(ctx) },
 	}, nil
 }
 

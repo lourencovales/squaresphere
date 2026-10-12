@@ -138,7 +138,14 @@ func (b *Backend) Maintain(ctx context.Context) error {
 // Migrate applies the backend's pending migrations. SQLite applies its schema
 // at Open, so this is an idempotent re-run; Postgres runs the pgx migration
 // runner. cmd/migrate drives migrations through this seam for either driver.
+//
+// A backend with no runner is a construction error rather than a nil call: an
+// unset field here used to panic, and a panic is a poor failure for the tool an
+// operator runs during an upgrade.
 func (b *Backend) Migrate(ctx context.Context) error {
+	if b.migrate == nil {
+		return errors.New("storage: backend has no migration runner")
+	}
 	return b.migrate(ctx)
 }
 

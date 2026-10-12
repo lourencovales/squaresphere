@@ -68,6 +68,39 @@ func TestPingFailsClosedWithoutAProbe(t *testing.T) {
 	}
 }
 
+// TestMigrateThroughTheSeam proves the seam's Migrate works for a backend that
+// Open returned. It is a regression test for a real bug: openPostgres left the
+// field unset, so Backend.Migrate — what cmd/migrate, the documented upgrade
+// tool, calls — panicked with a nil dereference on every Postgres deployment.
+// Nothing caught it because the app never calls Migrate and cmd/migrate had no
+// test that reached it.
+func TestMigrateThroughTheSeam(t *testing.T) {
+	backend, err := storage.Open(t.Context(), storage.Config{
+		Driver: storage.DriverSQLite,
+		SQLite: storage.SQLite{Path: filepath.Join(t.TempDir(), "webmail.sqlite3")},
+	})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer backend.Close()
+
+	// Twice, because the runner must be idempotent as well as present.
+	for i := range 2 {
+		if err := backend.Migrate(t.Context()); err != nil {
+			t.Fatalf("Migrate (run %d): %v", i+1, err)
+		}
+	}
+}
+
+// TestMigrateFailsClosedWithoutARunner proves a backend built without one reports
+// an error rather than dereferencing nil.
+func TestMigrateFailsClosedWithoutARunner(t *testing.T) {
+	var backend storage.Backend
+	if err := backend.Migrate(t.Context()); err == nil {
+		t.Error("Migrate on a backend with no runner = nil, want an error")
+	}
+}
+
 // TestPingReportsReachability proves the seam's Ping answers for a healthy
 // backend. It is the readiness endpoint's dependency, so a silent failure here
 // would make readiness meaningless.

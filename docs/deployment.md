@@ -461,19 +461,57 @@ so a pure cache backup is not necessary.
 
 ## 8. Upgrade path
 
-1. Build the new binaries (step 1) or drop the release binaries in place.
-2. Run migrations: `/usr/local/bin/webmail-migrate` (or let the unit's
-   `ExecStartPre` do it).
-3. `sudo systemctl restart webmail`.
+**Supported sources: v0.9 only.** An installation older than v0.9 upgrades
+through v0.9 first, then to v1.0. Anything further back is not a tested source
+(see [`docs/compatibility.md`](compatibility.md)); an untested multi-version jump
+is where data loss happens.
 
-Migrations are forward-only and idempotent. Rolling back the binary does not
-roll back the schema, so a downgrade needs a schema that the older binary can
-still read; keep the previous binaries and a pre-upgrade `pg_dump` for that
-case. Because sessions and caches live in Postgres, a restart does not log users
-out (their vault ciphertext is intact) and does not re-sync mailboxes.
+To upgrade from v0.9:
 
-Ships-ahead notes: the v0.1 feature set and its known limitations are recorded
-in `docs/release-notes-v0.1.md`.
+1. Take a backup (`pg_dump`, or `VACUUM INTO` on SQLite) — step 7.
+2. Stop the service.
+3. Build the new binaries (step 1) or drop the release binaries in place.
+4. Run migrations: `/usr/local/bin/webmail-migrate` (or let the unit's
+   `ExecStartPre` do it). On SQLite the schema is applied at startup instead.
+5. `sudo systemctl restart webmail`.
+6. Check `GET /readyz` returns `200` before putting the instance back in rotation.
+7. Keep the v0.9 binaries and that backup until you are satisfied.
+
+### The v1.0 upgrade changes no schema
+
+**v1.0 adds no migration.** The migration set is byte-for-byte the v0.9 set (seven
+shared migrations, plus the SQLite-only FTS index), so step 4 is a no-op that
+succeeds and writes nothing, and the schema is identical before and after. The
+upgrade is therefore a **binary replacement**: no data migration, no downtime
+beyond the restart, and no re-sync (sessions and caches live in the database, so
+users stay signed in — the vault ciphertext is untouched).
+
+### Downgrading to v0.9
+
+Because the schema did not change, **a v0.9 binary reads a v1.0 database as-is.**
+Downgrading is:
+
+1. Stop the service.
+2. Put the v0.9 binaries back.
+3. Start it. There is no schema rollback to perform, because none happened.
+
+Two things to know:
+
+- **Migrations are forward-only**, so this safety comes from v1.0 having added
+  none — not from being able to undo one. A future 1.x release that adds a
+  migration ends the plain binary-swap downgrade; that release's notes must say
+  so, and `migrations/schema_test.go`'s `TestMigrationSetIsTheV1GoldenSet` fails
+  the moment a migration is added, precisely so that cannot go unnoticed.
+- **A session vault key rotated under v1.0 needs its retired key available to a
+  v0.9 binary** if you want old rows readable. v0.9 supports
+  `[[session.retired_keys]]` the same way, so this means keeping the config,
+  not changing it.
+
+### Rolling back without downgrading
+
+If v1.0 misbehaves, the schema lets you stop rather than revert: stop the
+service, restore your pre-upgrade dump only if you need the data as it was, and
+otherwise simply keep running v0.9 against the current database.
 
 ## 9. Optional: migrating from Roundcube
 
