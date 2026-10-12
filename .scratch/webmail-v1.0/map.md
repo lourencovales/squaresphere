@@ -17,8 +17,9 @@ Serial, per D17:
 
 1. ~~`01` — the v1.0 definition~~ **resolved** — `docs/compatibility.md` is the
    contract; the `v1.0-1` phase is in the plan of record.
-2. `02` — the threat model (unblocked; the next ticket).
-3. `03` — needs `02`.
+2. ~~`02` — the threat model~~ **resolved** — `docs/security/threat-model.md`;
+   no mitigation failed falsification.
+3. `03` — needs `02` (now unblocked).
 4. `04`, `05`, `06`, `07`, `08` — independent once `01` has fixed the vocabulary.
 5. `09` — needs all of the above.
 
@@ -34,3 +35,15 @@ The scoping interview's outcomes are the decision log in [spec.md](spec.md).
   key rotation** — task 8.5 (shipped) claimed it was never implemented while
   `v0.2-2.2` (shipped) says it shipped, and the code agrees with `v0.2-2.2`.
   Ticket `08` was re-scoped accordingly, and the false sentence withdrawn.
+- **`02` (resolved).** [`docs/security/threat-model.md`](../../docs/security/threat-model.md):
+  assets, six trust boundaries, nine adversaries, fourteen threats with
+  implementation + test + residual risk, accepted risks with what recorded each,
+  and a follow-ups table. The falsifying review found **no mitigation failed and
+  no claim overclaimed**; it did find that the model had omitted the
+  **service-worker boundary** (its page cache holds rendered mail) and had cited
+  the wrong file for the trusted-proxy decision. Two facts it pinned down:
+  session fixation is genuinely mitigated, and the SVG descendant-survival gap is
+  safe *only* because the frame CSP is the authoritative boundary.
+  **Finding carried forward:** `internal/dav` carries the SSRF boundary (T11) at
+  **5.5% coverage** — which is why the user chose to raise coverage to 80% for
+  real rather than ratchet the floor down.

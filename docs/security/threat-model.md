@@ -60,6 +60,37 @@ not control it — the operator does):
    configuration.
 4. **App ↔ database.** If an attacker reaches the DB they hold the envelope
    cache and calendar data in plaintext, and the vault in ciphertext only.
+5. **The sandboxed message frame.** Sanitized mail HTML is rendered into an
+   opaque-origin `<iframe sandbox="">`, the boundary that makes a sanitizer
+   bypass non-exploitable (T1). It is a boundary, not just a mitigation: nothing
+   inside it may reach the parent document.
+6. **The service worker.** `static/sw.js` caches **rendered mail pages** in its
+   page cache and serves them on same-origin navigation. That cache holds
+   message content on the client, so it is a boundary with its own rule: it is
+   **purged when the session ends**, so a second user on the same browser
+   profile cannot be served the first user's pages. Mutations are never cached
+   or replayed.
+
+## Adversaries
+
+Who the threats below are written against, so that "mitigated" is not read as
+"mitigated against everyone":
+
+| Adversary | Capability | Mostly relevant to |
+| --- | --- | --- |
+| **Unauthenticated remote attacker** | Sends HTTP to the login page and any unauthenticated route | T3, T6, T13, T14 |
+| **Malicious mail sender** | Fully controls the HTML, MIME structure, filenames and headers of a delivered message | T1, T2, T7, T9 |
+| **Malicious iMIP sender** | Can forge a `text/calendar` part claiming any organizer (the invitations are unsigned) | T8 |
+| **Malicious recipient / other party** | Receives an invitation or calendar object and can reply to it | T8 |
+| **Hostile or compromised mail/DAV server** | Controls every byte the client parses, and can redirect discovery | T7, T10, T11 |
+| **Local user on the host** | Can read the process environment and any file the process can read | T5 (this is why the vault key is separate from the store) |
+| **Thief of a database dump** | Holds every table, but not the vault key | T5 |
+| **Thief of a session cookie** | Impersonates the user until expiry | T3, T4 |
+| **Compromised dependency** | Ships code into the binary | T14 |
+
+Explicitly **not** modelled: an attacker with root on the host (they hold the key
+and the plaintext), and an attacker who can run script in the browser origin (T1
+exists to prevent exactly that, and the whole model assumes it holds).
 
 ## Threats and mitigations
 
@@ -87,16 +118,21 @@ the authority:
 - **Render in an opaque-origin sandbox.** The body is wrapped in its own document
   and delivered via `srcdoc` to `<iframe sandbox="">` — the empty sandbox token
   list, so no scripts, no forms, no same-origin access — with its own stricter
-  CSP (`default-src 'none'; img-src 'self' data:`), unaffected by the parent
-  response's frame policy. `internal/server/message.go`, ADR-0009.
+  CSP (`default-src 'none'; img-src <request origin> data:; style-src
+  'unsafe-inline'`, `sanitize.MessageScopeCSP`). The origin is named explicitly
+  rather than `'self'` because an **opaque origin never matches `'self'`**, and
+  when it is empty the policy allows `data:` images only and is never widened.
+  It is unaffected by the parent response's frame policy.
+  `internal/server/message.go`, ADR-0005, ADR-0009.
   Covered by `TestMessageViewRendersSandboxedFrame`,
   `TestMessageFrameRemovesJavascriptLinks`, `TestMessageScopeCSPNamesRequestOrigin`,
   `TestMessageScopeCSPEmptyIsDataOnly`.
 
 The outer document is additionally covered by the app-global CSP
 (`default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline';
-script-src 'self'; frame-ancestors 'none'`, `internal/server/middleware.go`), so
-even a sanitizer bypass cannot load a script from elsewhere.
+script-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'`,
+`internal/server/middleware.go`), so even a sanitizer bypass cannot load a script
+from elsewhere.
 
 **Residual:** see *Known gaps* — an SVG-wrapper stripping gap is accepted because
 the render boundary blocks what survives it.
@@ -121,13 +157,16 @@ Covered by `TestRenderBodyBlocksRemoteImagesByDefault`,
 A hostile page submits a state-changing request using the user's ambient session:
 send mail, delete mail, cancel a calendar event, RSVP.
 
-**Mitigation.** A per-session random CSRF token, double-submit validated server
-side; every mutation route is `requireAuth` **and** CSRF-checked.
-`internal/server/login.go` (`validCSRF`), used at e.g.
-`internal/server/compose.go`. The token is minted freshly per login alongside the
-session id. Covered by the compose/settings/calendar handler tests that assert a
-4xx on a bad token, and by `TestSecurityHeadersStrictSet`'s companion CSRF
-assertions.
+**Mitigation.** For **authenticated** routes the token is a **synchronizer
+token**: random, minted per login, stored in the session row server side, and
+compared in **constant time** — never a cookie, so it cannot be fixed by the
+client. Only the anonymous login form uses a double-submit cookie, because no
+session exists yet to hold one. Every mutation route is `requireAuth` **and**
+CSRF-checked. Both cookies are `HttpOnly; Secure; SameSite=Lax`, so `SameSite` is
+an additional, independent layer under the token.
+`internal/server/login.go` (`validCSRF`, `ensureCSRFCookie`), used at e.g.
+`internal/server/compose.go`. Covered by the compose/settings/calendar handler
+tests that assert a 4xx on a bad token.
 
 ### T4 — Session theft and fixation
 
@@ -275,10 +314,15 @@ Rate limiting keys on the client IP. If the app believes a client-supplied
 `X-Forwarded-For`, an attacker rotates the header and defeats the lockout
 entirely.
 
-**Mitigation.** The forwarded header is honoured **only** for networks listed in
-`server.trusted_proxies`; by default (empty) the transport peer is always used.
-`internal/config/config.go` (`TrustedProxies`, `TrustedProxyPrefixes`),
-`internal/store/ratelimit.go`.
+**Mitigation.** The forwarded header is honoured **only** when the transport peer
+is inside a network listed in `server.trusted_proxies`; with the default (empty)
+list the peer address is always used. The counter key then folds in the
+**submitted username** as well as the address, so an attacker cannot detonate the
+limiter against a victim's address alone, and an attacker behind a trusted proxy
+cannot bypass it by rotating the header.
+`internal/server/login.go` (`clientIP`, `ipInPrefixes`, `failureKey`),
+`internal/config/config.go` (`TrustedProxyPrefixes` parses the list),
+`internal/store/ratelimit.go` (the counter store itself).
 Covered by `TestCreateStoresNullIPForZeroAddress` and the proxy-prefix tests.
 
 **Residual:** trusting a proxy you do not control is a configuration error with a
@@ -299,14 +343,17 @@ than ambient credentials.
 
 Stated as accepted rather than omitted, each with its reason:
 
-| Risk | Why accepted |
-| --- | --- |
-| Unsigned invitations can be forged (T8) | No S/MIME in 1.0 (ADR-0013); the flow confirms rather than auto-applies |
-| A stolen session cookie is valid until expiry (T4) | Short TTLs and a per-user cap bound it; no device binding in 1.0 |
-| Distributed password guessing is not stopped (T6) | Per-IP limiting only; the operator's own perimeter is the real control |
-| The v1.0 scale envelope is unstated | Better measured under real users than guessed; see `docs/compatibility.md` |
-| Live `QUOTA`/ManageSieve are untested | No server in this environment exposes them; declared unsupported, degradation tested |
-| Calendar sharing/ACLs absent | The reference DAV server exposes no `access-control` |
+| Risk | Why accepted | Recorded in |
+| --- | --- | --- |
+| Unsigned invitations can be forged (T8) | No S/MIME in 1.0; the flow confirms rather than auto-applies | ADR-0013 |
+| A stolen session cookie is valid until expiry (T4) | Short TTLs and a per-user cap bound it; no device binding in 1.0 | this document (the v1.0 threat model) |
+| Distributed password guessing is not stopped (T6) | The key is address + username, so it is not per-IP alone; the operator's perimeter is the real control | this document |
+| The v1.0 scale envelope is unstated | Better measured under real users than guessed | [`docs/compatibility.md`](../compatibility.md) |
+| Live `QUOTA`/ManageSieve are untested | No server in this environment exposes them; declared unsupported with the degradation tested | [`docs/compatibility.md`](../compatibility.md) |
+| Calendar sharing/ACLs absent | The reference DAV server exposes no `access-control` | ADR-0013, `docs/compatibility.md` |
+
+Every row is a decision with a name against it, not an unexamined default. A risk
+with no row here is a gap, not an acceptance.
 
 ## Known gaps
 
@@ -320,6 +367,21 @@ Stated as accepted rather than omitted, each with its reason:
   `TestSVGDescendantSurvivalBlockedByRenderBody` proves the render path blocks it.
   **It is safe only because of T1's second layer**; if the frame ever gains
   script or origin access, this gap becomes live.
+
+## Follow-ups
+
+The model is worth little if it does not change what gets built, so every item it
+surfaced has a destination:
+
+| Surfaced | Disposition |
+| --- | --- |
+| `internal/dav` measured **5.5%** coverage while carrying the T11 SSRF boundary (cross-origin redirect refusal) | **Ticketed** — the v1.0 quality-gate work raises the module floor to 80%, starting with `internal/dav` |
+| A stolen session cookie stays valid until expiry; no per-session revocation or device binding (T4) | **Accepted**, row above; a candidate for 1.x |
+| The SVG descendant-survival gap is safe *only* because of the frame CSP (Known gaps) | **Accepted and pinned** by two tests; revisit if the frame ever gains script or origin access |
+| Unsigned invitations can be forged (T8) | **Accepted**, ADR-0013; S/MIME is the 1.x path |
+| Live `QUOTA`/ManageSieve carry untested code paths | **Ticketed** — declared unsupported, degradation tested |
+| The scale envelope is unstated | **Deferred to 1.x**, recorded in `docs/compatibility.md` |
+| No code mitigation was found to be missing | — |
 
 ## How this model is attacked
 
