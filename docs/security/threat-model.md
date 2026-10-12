@@ -1,0 +1,331 @@
+# Threat model
+
+What this document is: the assets the webmail holds, the boundaries it crosses,
+the abuse cases against it, and — for each mitigation claimed — where it lives in
+the code and which test covers it. It exists because the v1.0 release blocker was
+settled as *credential or mail-data compromise*, so the v1.0 release is gated on
+these mitigations being attacked rather than asserted.
+
+## Scope
+
+**In scope:** the code and configuration as shipped — the HTTP surface, the
+sanitizer and render boundary, the session/vault path, the mail clients (IMAP,
+SMTP, ManageSieve), the DAV clients, the iMIP path, and the two storage backends.
+
+**Out of scope** (not because it does not matter, but because the webmail does
+not control it — the operator does):
+
+- TLS termination and certificate management, and the reverse proxy itself.
+- The Dovecot/Postfix configuration, including the operator's choice of
+  authentication backend. `mail_max_userip_connections`, IDLE intervals and
+  special-use folder configuration are the operator's to get right
+  (`docs/deployment.md`).
+- The DAV server's own authentication and authorization. The webmail authenticates
+  to it with the user's mail credentials and trusts its authorization decisions.
+- The browser, the operating system, and the user's device.
+- Denial of service by resource exhaustion at the network/disk level (the app
+  bounds what it can; it cannot bound what the kernel accepts).
+
+## Assets
+
+| Asset | Where it lives | Why it matters |
+| --- | --- | --- |
+| Mail content (bodies, attachments, envelopes) | IMAP server; envelope cache in Postgres/SQLite | The user's private correspondence |
+| IMAP/SMTP credentials | AES-256-GCM sealed in `sessions.encrypted_password` | **Full mailbox access** if recovered — the primary asset |
+| Vault encryption key | `WEBMAIL_SESSION_ENCRYPTION_KEY` (env) | Unseals every stored credential |
+| Session cookie | Browser, HttpOnly | Impersonation for the session's lifetime |
+| CSRF token | Server-side session row | Authorizes state-changing requests |
+| Address book and calendar | DAV server; calendar prefs in the DB | Personal data, and an invitation is a social-engineering vector |
+| The database itself | Postgres or SQLite | Everything above, except the vault key |
+
+## Trust boundaries
+
+```text
+  browser ──(1)── reverse proxy ──(1)── webmail ──(2)── IMAP / SMTP / ManageSieve
+                                          │
+                                          ├──(3)── CardDAV / CalDAV
+                                          │
+                                          └──(4)── Postgres | SQLite
+```
+
+1. **Browser ↔ app.** Mail HTML, MIME parts, attachment filenames and calendar
+   payloads are attacker-controlled and cross here. Every inbound byte is
+   untrusted; this is the busiest boundary.
+2. **App ↔ mail servers.** The app holds the user's credentials and speaks IMAP
+   and SMTP. Server responses are untrusted input too (a hostile or compromised
+   mail server is a real, if lesser, adversary).
+3. **App ↔ DAV servers.** The app sends the user's mail credentials to a
+   configured endpoint, discovered via `/.well-known/` and principal redirects.
+   **A redirect chain is an SSRF surface**, and the endpoint URL comes from
+   configuration.
+4. **App ↔ database.** If an attacker reaches the DB they hold the envelope
+   cache and calendar data in plaintext, and the vault in ciphertext only.
+
+## Threats and mitigations
+
+Each entry names the abuse case, the mitigation, its implementation, the test
+that covers it, and the residual risk. "Covered by" is a real test in the tree;
+the accepted risks are collected separately below.
+
+### T1 — Script execution in mail HTML (XSS)
+
+Untrusted email HTML reaches the DOM on every message open. Executing script
+there would expose the session, the CSRF token, and the mailbox through the
+user's own authenticated session.
+
+**Mitigation is two independent layers, per ADR-0005** — the sanitizer is *not*
+the authority:
+
+- **Sanitize.** bluemonday with a custom EMAIL policy: UGCPolicy plus document
+  and table structure, an `http`/`https`/`mailto` scheme allowlist requiring
+  parseable URLs, **no `<style>` element**, never `AllowUnsafe`, and an inline
+  style property allowlist that excludes the CSS trust-transition primitives
+  (`url()`, `image-set()`, `var()`, `env()`, positioning escapes).
+  `internal/sanitize/policy.go`, `internal/sanitize/css.go`.
+  Covered by `TestHostileProbes`, `TestHostileProbesThroughRenderBody`,
+  `TestInlineStyleRejectsPositioning`, `TestNoSrcsetOrPing`.
+- **Render in an opaque-origin sandbox.** The body is wrapped in its own document
+  and delivered via `srcdoc` to `<iframe sandbox="">` — the empty sandbox token
+  list, so no scripts, no forms, no same-origin access — with its own stricter
+  CSP (`default-src 'none'; img-src 'self' data:`), unaffected by the parent
+  response's frame policy. `internal/server/message.go`, ADR-0009.
+  Covered by `TestMessageViewRendersSandboxedFrame`,
+  `TestMessageFrameRemovesJavascriptLinks`, `TestMessageScopeCSPNamesRequestOrigin`,
+  `TestMessageScopeCSPEmptyIsDataOnly`.
+
+The outer document is additionally covered by the app-global CSP
+(`default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline';
+script-src 'self'; frame-ancestors 'none'`, `internal/server/middleware.go`), so
+even a sanitizer bypass cannot load a script from elsewhere.
+
+**Residual:** see *Known gaps* — an SVG-wrapper stripping gap is accepted because
+the render boundary blocks what survives it.
+
+### T2 — Remote content as a tracking or exfiltration channel
+
+A remote image in a message reports to the sender that the mail was opened, from
+the reader's IP, and can be used as a beacon.
+
+**Mitigation.** Remote images are blocked by default and rewritten to a
+same-origin placeholder; loading them is an explicit per-message user action
+(`POST /mail/message/images`). Inline `cid:` references resolve to internal part
+URLs, and a part URL is refused unless it is same-origin.
+`internal/sanitize/remote.go`, `internal/server/message.go`.
+Covered by `TestRenderBodyBlocksRemoteImagesByDefault`,
+`TestRenderBodyRefusesOffOriginPartURL`, `TestRenderBodyStripsSrcset`,
+`TestRenderBodyUnknownCIDIsBlocked`, and the integration test
+`TestSanitizeRemoteImageBlocked` (`tests/integration/sanitize_test.go`).
+
+### T3 — Cross-site request forgery
+
+A hostile page submits a state-changing request using the user's ambient session:
+send mail, delete mail, cancel a calendar event, RSVP.
+
+**Mitigation.** A per-session random CSRF token, double-submit validated server
+side; every mutation route is `requireAuth` **and** CSRF-checked.
+`internal/server/login.go` (`validCSRF`), used at e.g.
+`internal/server/compose.go`. The token is minted freshly per login alongside the
+session id. Covered by the compose/settings/calendar handler tests that assert a
+4xx on a bad token, and by `TestSecurityHeadersStrictSet`'s companion CSRF
+assertions.
+
+### T4 — Session theft and fixation
+
+A stolen cookie impersonates the user; a pre-set fixed id would let an attacker
+choose the identifier that later guards an authenticated session.
+
+**Mitigation.** Opaque, server-side sessions: the id is random and is not derived
+from anything the client controls, and an unknown id is simply not found rather
+than trusted. `rotateSession` **destroys whatever cookie was presented before the
+authenticated session is minted**, so the id guarding the anonymous login form
+never guards the authenticated session. Sessions have both an absolute TTL and an
+idle TTL, and concurrent sessions per user are capped.
+`internal/server/login.go` (`rotateSession`, `createSession`,
+`setSessionCookie`).
+Covered by `TestGetUnknownSessionIsNotFound`, `TestGetExpiredSessionIsNotFound`,
+`TestPurgeExpiredRemovesOnlyExpired`, `TestCapSessionsPerUserKeepsMostRecent`.
+
+**Residual:** a stolen cookie is valid until it expires; there is no
+device-fingerprint binding and no per-session revocation UI in 1.0.
+
+### T5 — Credential compromise at rest
+
+The vault holds credentials that grant full mailbox access. A database dump — a
+backup, a replica, a SQL-injection elsewhere — must not yield the passwords.
+
+**Mitigation.** AES-256-GCM, a fresh random nonce per record, and an envelope
+whose version and key id are **authenticated as additional data**, so tampering
+with the header fails closed rather than selecting the wrong key. The key comes
+from the environment, never the database. Plaintext never leaves the process: no
+error or log path includes the password. Rotation re-encrypts rows under a new
+active key while retired keys stay decryption-only, so an interrupted rotation
+leaves every row readable. `internal/session/vault.go`,
+`internal/session/rotate.go`, ADR-0003, ADR-0010.
+Covered by `TestVaultEncryptUsesFreshNoncePerRecord`,
+`TestVaultDecryptRejectsWrongKeyMaterial`, `TestVaultDecryptRejectsRewrittenEnvelopeKeyID`,
+`TestVaultDecryptRejectsUnknownKeyID`, `TestVaultDecryptsRowsSealedUnderRetiredKey`,
+`TestRotateKeySkipsRowsAlreadyUnderActiveKey`,
+`TestRotateKeyLeavesVaultReadableAfterPartialFailure`.
+
+**Residual:** the envelope protects the password, not the mailbox. Anyone who
+obtains the vault key *and* the database recovers every credential — which is why
+the key is separate from the store and why rotation exists.
+
+### T6 — Login brute force and user enumeration
+
+Unlimited login attempts turn a weak password into a mailbox; a
+different error for unknown users enumerates accounts.
+
+**Mitigation.** Per-IP failed-attempt accounting with a bounded lockout, and a
+**single generic error for every credential failure**, so a wrong password and an
+unknown user are indistinguishable. `internal/store/ratelimit.go`,
+`internal/server/login.go` (`genericLoginError`).
+Covered by `TestIncrementFailureAccumulatesWithinWindow`,
+`TestPurgeStaleFailuresKeepsActiveLockout`, `TestPurgeStaleFailuresIsBounded`.
+
+**Residual:** rate limiting is per client IP, so a distributed attempt is not
+stopped — and the client IP is only as trustworthy as `server.trusted_proxies`
+(see T13). Login latency still differs between a local check and a remote IMAP
+round trip.
+
+### T7 — Hostile MIME
+
+Decompression bombs, deeply nested multiparts, malformed boundaries, and long or
+hostile header values are all cheap to send and expensive to process.
+
+**Mitigation.** Bounded reads while parsing, a per-part byte cap, per-part MIME
+failures collected rather than failing the whole message, and a global
+request-body cap (`http.MaxBytesReader`) so no route can be streamed an unbounded
+body. `internal/mailparse/parse.go` (`readBytesBounded`, `maxPartBytes`),
+`internal/server/middleware.go` (`BodyLimit`).
+Covered by `TestBodyLimitRejectsOversizedBody` and the MIME corpus tests.
+
+### T8 — Spoofed calendar invitations
+
+iMIP invitations are **unsigned**. Anyone who can send mail can forge a
+`text/calendar` part claiming to be from an organizer, and a reply leaks the
+recipient's participation.
+
+**Mitigation.** Invitations are never applied silently: the message carries an
+explicit prompt, the attendee must confirm, and the intent is derived from the
+payload rather than trusted from the subject. Revision handling rejects stale
+requests by revision sequence and DTSTAMP so a replayed old REQUEST cannot
+overwrite a newer reply state.
+`internal/server/invitation.go`, ADR-0013.
+Covered by the invitation tests including
+`TestCalendarEditKeepsReplyLedgerRejectsSupersededReply` and the stale-revision
+tests.
+
+**Residual — accepted:** without S/MIME, an unsigned invitation can be forged.
+This is recorded in ADR-0013 and is why the flow confirms rather than
+auto-applies. The user must exercise judgement about the sender.
+
+### T9 — Attachment handling
+
+A hostile `Content-Disposition` filename or a sniffed content type could write a
+path, escape the download directory, or be rendered inline as active content.
+
+**Mitigation.** Attachments are served with an explicit
+`Content-Disposition: attachment` built by `mime.FormatMediaType` (so a non-ASCII
+or adversarial filename is encoded, not concatenated), and responses carry
+`X-Content-Type-Options: nosniff` globally so a browser cannot upgrade a served
+part to a script type. Nothing is written to a user-controlled path — parts are
+addressed by index into the message, not by filename.
+`internal/server/part.go`, `internal/server/middleware.go`.
+Covered by the part/attachment handler tests and `TestSecurityHeadersStrictSet`.
+
+### T10 — Injection into the store
+
+Search terms, folder names, UIDs and calendar identifiers reach SQL.
+
+**Mitigation.** All persistence goes through the `internal/storage` seam with
+parameterized statements; the only dynamically-built SQL is a fixed FTS5 match
+against a bound parameter (SQLite) or a scan (Postgres), never interpolated user
+text. Both backends are validated by one shared conformance suite. ADR-0015.
+
+### T11 — SSRF through DAV discovery
+
+The DAV endpoint is discovered by following `/.well-known/` and principal
+redirects. A malicious or compromised server could redirect the app — which
+sends the user's **mail credentials** — to an arbitrary host.
+
+**Mitigation.** Cross-origin redirects are refused; every request runs under a
+bounded timeout; URLs are redacted before they reach a log line.
+`internal/dav/discovery.go` ("refusing cross-origin redirect"),
+`internal/addressbook/addressbook.go` (`defaultTimeout`), `dav.RedactedURL`.
+
+**Residual:** the initially-configured endpoint is operator-supplied and is
+trusted by definition. A deployment that points `[carddav].url` at a hostile host
+has made that choice.
+
+### T12 — Information disclosure in logs and errors
+
+Credentials, vault material and session ids must not reach logs; internal errors
+must not be reflected to the user.
+
+**Mitigation.** Generic user-facing errors on credential failure and on internal
+errors; the vault's error paths never include the password; DAV URLs are redacted
+in log records; panics are recovered and rendered as a generic error with the
+request id, not a stack trace. `internal/server/middleware.go` (`Recover`,
+`renderError`), `internal/dav/url.go`.
+
+### T13 — Client-IP trust
+
+Rate limiting keys on the client IP. If the app believes a client-supplied
+`X-Forwarded-For`, an attacker rotates the header and defeats the lockout
+entirely.
+
+**Mitigation.** The forwarded header is honoured **only** for networks listed in
+`server.trusted_proxies`; by default (empty) the transport peer is always used.
+`internal/config/config.go` (`TrustedProxies`, `TrustedProxyPrefixes`),
+`internal/store/ratelimit.go`.
+Covered by `TestCreateStoresNullIPForZeroAddress` and the proxy-prefix tests.
+
+**Residual:** trusting a proxy you do not control is a configuration error with a
+security consequence; `docs/compatibility.md` calls the key out for that reason.
+
+### T14 — Supply chain and build integrity
+
+A compromised dependency, or a build that silently gains a CGO requirement,
+weakens every promise above.
+
+**Mitigation.** Dependencies are pinned in `go.mod`/`go.sum`; the shipped binary
+must be **CGO-free**, enforced on the release build so the static-binary property
+cannot regress silently; and the dependency choices are recorded with their
+rationale (ADR-0001, ADR-0015). CI checks out with a repository secret rather
+than ambient credentials.
+
+## Accepted risks
+
+Stated as accepted rather than omitted, each with its reason:
+
+| Risk | Why accepted |
+| --- | --- |
+| Unsigned invitations can be forged (T8) | No S/MIME in 1.0 (ADR-0013); the flow confirms rather than auto-applies |
+| A stolen session cookie is valid until expiry (T4) | Short TTLs and a per-user cap bound it; no device binding in 1.0 |
+| Distributed password guessing is not stopped (T6) | Per-IP limiting only; the operator's own perimeter is the real control |
+| The v1.0 scale envelope is unstated | Better measured under real users than guessed; see `docs/compatibility.md` |
+| Live `QUOTA`/ManageSieve are untested | No server in this environment exposes them; declared unsupported, degradation tested |
+| Calendar sharing/ACLs absent | The reference DAV server exposes no `access-control` |
+
+## Known gaps
+
+- **SVG descendant survival.** Removing a disallowed `<svg>` container leaves its
+  allowed `<img>` child in place, so a remote image element survives raw
+  sanitization. This is *accepted* because the sanitizer is not the boundary: the
+  sandboxed frame's CSP blocks the load and the render path rewrites the remote
+  image to the same-origin placeholder anyway. Two tests pin this —
+  `TestSVGDescendantSurvivalDocumentedGap` records the raw policy output so a
+  policy change shows up as a visible diff, and
+  `TestSVGDescendantSurvivalBlockedByRenderBody` proves the render path blocks it.
+  **It is safe only because of T1's second layer**; if the frame ever gains
+  script or origin access, this gap becomes live.
+
+## How this model is attacked
+
+This document is the input to the v1.0 security work, not its conclusion: a
+decision-consistency pass checks it against the ADRs and the code, a separate
+adversarial pass attacks each mitigation claimed above, and a self-contained
+brief is prepared for the external human review that this environment cannot
+perform. Every mitigation claimed here is expected to be attacked at least once,
+and anything broken becomes a ticket rather than a footnote.
