@@ -48,6 +48,13 @@ jobs:
           esac
       - name: build sanity gate
         run: go build ./...
+      # A release must not be cut from a tree whose tests were removed. The
+      # coverage floor needs the DB-backed suite and this runner has no services
+      # for it (./scripts/ci.sh is the pre-release gate for that number); the
+      # test-presence check needs nothing, so it runs here at the last moment
+      # before publishing.
+      - name: quality gate (every package has tests)
+        run: ./scripts/check-gate.sh --shrinkage-only
       - name: cross-build
         run: |
           mkdir -p dist

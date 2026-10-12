@@ -104,9 +104,35 @@ Module total: **78.34% → 80.5%** (7531/9352 statements, 49 of margin).
    `./internal/deps` went unchecked and a new test-less package passed. Caught by
    demonstrating the failure rather than trusting the `GATE OK`.
 
-**Where it runs.** `./scripts/ci.sh` enforces both checks (it sources `dev.env`,
-so the DB-backed tests contribute and the number is comparable). The Gitea
-workflow runs the test-presence check only: the floor needs services its hermetic
-runner does not have, and a floor measured without them would be a different,
-lower number. `docs/coverage.md` now carries the real per-package table, says the
-floor is enforced, and records that the old table was wrong.
+**Review.** A bounded `reviewer` pass confirmed the floor propagates as a
+non-zero exit, the comparison is numeric and the right way round, the shrinkage
+check fires for both a package losing all its tests and a new test-less package,
+the exemption cannot leak, and — the check that mattered most — **no test was
+weakened and no production code was moved to game the number**.
+
+Its findings were handled:
+
+- **P2, accepted and fixed.** `docs/coverage.md`'s "Coverage added by this
+ticket" table was v0.1-era and now contradicted the table above it (`sanitize`
+94.8% vs the real 91.9%, `imap` 85.9% vs 85.3%, `mailparse` 94.9% vs 94.6%). It
+was not merely stale but misleading, since repeating those figures is how the
+document came to carry a wrong module total for nine releases. Replaced with the
+measured v1.0 contribution, and the v0.1 pass kept only as history with its
+numbers deliberately not restated.
+- **P3, accepted and fixed.** The release workflow ran no tests and no gate — a
+`v*` tag would publish a tree nobody had checked. It now runs the test-presence
+check, which needs no services. (The coverage floor stays in `ci.sh`, which has
+them.)
+- **P2, checked and did not reproduce.** The reviewer suspected the scan loop
+could exit non-zero if an exempt directory sorted last, because the loop returns
+its last body command's status. Tested directly with an exempt directory sorting
+last: the loop exits **0**, because the body always ends on `continue` or the
+trailing `if` (both status 0), and `set -e` does not fire on the non-final
+operand of an `&&` list. Left as written rather than churning working code; the
+behaviour is now on the record.
+- The executable bit on `scripts/check-gate.sh` is recorded (`100755`), which the
+reviewer could not check.
+
+A scripted check now compares every percentage in the document's table against a
+fresh profile, which is how the remaining 0.1 rounding drift on `internal/imap`
+was found and fixed.

@@ -55,7 +55,7 @@ order so the thin packages are visible:
 | `internal/config` | 81.9% |
 | `internal/compose` | 82.0% |
 | `internal/cache` | 84.1% |
-| `internal/imap` | 85.3% |
+| `internal/imap` | 85.4% |
 | `internal/storage` | 86.4% |
 | `internal/addressbook` | 87.0% |
 | `internal/session` | 87.7% |
@@ -115,26 +115,41 @@ go test ./internal/mailparse -run '^$' -fuzz FuzzParseHeaderValueNoLeak -fuzztim
 go test ./internal/mailparse -run '^$' -fuzz FuzzParseMessageNoPanic -fuzztime 60s
 ```
 
-## Coverage added by this ticket
+## What the v1.0 work added
 
-The named areas already had tests; the gap-closing pass added branch coverage
-where the profile showed genuinely untested behaviour (measured per package on
-the dev stack, before → after):
+Before the floor could be enforced, its premise had to be corrected: the module
+total was **78.34%**, not the 81.9% this document had claimed. Rather than lower
+the floor, the gap was closed:
 
 | Package | Before | After |
 | --- | --- | --- |
-| `internal/sanitize` | 93.4% | 94.8% |
-| `internal/mailparse` | 94.4% | 94.9% |
-| `internal/imap` | 85.1% | 85.9% |
-| `internal/server` | 76.0% | 77.3% |
+| `internal/dav` | 5.5% | 95.9% |
+| `internal/storage` | 49.1% | 86.4% |
+| `internal/server` | 77.4% | 78.7% |
+| **module total** | **78.34%** | **80.5%** |
 
-New tests: `ParseRemotePolicy`'s safe default for unknown/empty preferences
-(`internal/sanitize/remote_policy_test.go`); `PartError`'s section label and
-`errors.Is` unwrap (`internal/mailparse/model_test.go`); `mailMessages` /
-`addressLabel` decoding a cached envelope document (date preference, flag
-bitmask, corrupt JSON) and `responseWriter.Unwrap` reaching the wrapped writer
-(`internal/server`); `SyncBranch` and `ExpungePath` log labels
-(`internal/imap/branch_string_test.go`).
+`internal/dav` mattered most: it carries the T11 SSRF boundary — discovery
+refuses a cross-origin redirect because basic auth is replayed on re-issue — and
+it had two test functions for 472 lines. The `internal/server` gain is
+concentrated in the progressive-sync read path and its adapters (`ListMessages`,
+`envelopeWriter`, `indexWriter`), which had no tests at all.
+
+### The v0.1 gap-closing pass (history)
+
+An earlier pass closed unit-coverage gaps in the areas named above. Its
+before/after figures are deliberately **not** restated: they measure a tree that
+no longer exists, and repeating them is how this document came to carry a wrong
+module total for nine releases. What that pass left behind are the tests:
+
+- `ParseRemotePolicy`'s safe default for unknown/empty preferences
+  (`internal/sanitize/remote_policy_test.go`);
+- `PartError`'s section label and `errors.Is` unwrap
+  (`internal/mailparse/model_test.go`);
+- `mailMessages` / `addressLabel` decoding a cached envelope document (date
+  preference, flag bitmask, corrupt JSON) and `responseWriter.Unwrap` reaching the
+  wrapped writer (`internal/server`);
+- `SyncBranch` and `ExpungePath` log labels
+  (`internal/imap/branch_string_test.go`).
 
 ## Known thin spots
 
