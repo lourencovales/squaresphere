@@ -9,7 +9,8 @@ Deployment is documented in [`docs/deployment.md`](docs/deployment.md); the
 schema, the deprecation policy and the support envelope — is
 [`docs/compatibility.md`](docs/compatibility.md); what
 shipped in this release and its known limitations are in
-[`docs/release-notes-v0.9.md`](docs/release-notes-v0.9.md) (the v0.8 baseline is
+[`docs/release-notes-v1.0.md`](docs/release-notes-v1.0.md) (the v0.9 baseline is
+[`docs/release-notes-v0.9.md`](docs/release-notes-v0.9.md), the v0.8 baseline is
 [`docs/release-notes-v0.8.md`](docs/release-notes-v0.8.md), the v0.7 baseline is
 [`docs/release-notes-v0.7.md`](docs/release-notes-v0.7.md), the v0.6 baseline is
 [`docs/release-notes-v0.6.md`](docs/release-notes-v0.6.md), and the v0.5, v0.4,
@@ -49,8 +50,13 @@ upgrades) is `docs/deployment.md`.
 
 ## Feature matrix
 
-How v0.9 compares with a Roundcube-class deployment. "Partial" means the
+How v1.0 compares with a Roundcube-class deployment. "Partial" means the
 feature works but with a documented limitation.
+
+v1.0 adds no feature — it is the release where the interfaces freeze. The rows
+that changed are the operability ones (health endpoints, the enforced quality
+gate, the documented support envelope); everything else is the v0.9 surface, now
+promised rather than merely present.
 
 | Capability | Webmail v0.9 | Roundcube |
 | --- | --- | --- |
@@ -79,6 +85,7 @@ feature works but with a documented limitation.
 | Send-as identities / aliases | Yes (display name + From + Reply-To) | Yes |
 | Sieve / filter editing (ManageSieve) | Yes (config-gated; live verify deferred) | Yes |
 | Session encryption key rotation | Yes (`webmail-rotate-key`) | Yes |
+| Health/readiness endpoints (`/healthz`, `/readyz`) | Yes | No |
 | OpenPGP / S/MIME | No | Via plugins |
 | Plugin loading | No (compile-time seams + hook bus only) | Yes |
 | Application-UI internationalisation, spell check | No | Yes |

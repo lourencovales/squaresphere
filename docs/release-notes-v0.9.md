@@ -86,6 +86,13 @@ dependency note are [ADR-0014](adr/0014-offline-service-worker.md).
   ADR** to [ADR-0014](adr/0014-offline-service-worker.md). `v0.2-5` (live
   `QUOTA`/ManageSieve verification) stays deferred — blocked on the reference
   server, not on code — and the `inherent` limitations are unchanged.
+
+  > **Update (v1.0):** this sentence was true when written and is left as the
+  > record. `v0.2-5`'s two tasks are no longer **deferred** — v1.0 declared live
+  > `QUOTA` and ManageSieve **unsupported**, which says what "deferred" only
+  > implied: the code stays, the live paths were never verified against a server
+  > that provides them, and nothing is planned to close that. See
+  > [`docs/release-notes-v1.0.md`](release-notes-v1.0.md).
 - [ADR-0014](adr/0014-offline-service-worker.md) gains an **Update (v0.9)**
   section making that dependency explicit, so the contradiction between the
   deferred task and the decision is recorded, not hidden.

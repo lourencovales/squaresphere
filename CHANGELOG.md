@@ -4,6 +4,46 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
+## [v1.0] - 2026-10-13
+
+Tenth release: **the stability promise.** v1.0 is not a feature milestone — it
+freezes the interfaces with a written deprecation policy, makes the thing
+operable (health endpoints, a tested upgrade path with a downgrade story), and
+writes down what its security rests on and then attacks it. Full notes:
+[`docs/release-notes-v1.0.md`](docs/release-notes-v1.0.md).
+
+- **The v1.0 contract.** `docs/compatibility.md` freezes the config sections, HTTP
+  routes and storage schema, states the deprecation policy, pins the support
+  envelope (Dovecot 2.3/2.4, Postfix 3.x, Postgres 14+, evergreen browsers, the
+  bundled SQLite driver), and names v0.9 as the only supported upgrade source.
+  The plugin hook API is explicitly **not** frozen, and `docs/plugins.md` is
+  relabelled a design document.
+- **Health and readiness.** `GET /healthz` (liveness, consults no dependency) and
+  `GET /readyz` (readiness, bounded to 2s, `503` when the store is unreachable).
+  Unauthenticated and constant-body, so they leak nothing.
+- **A tested upgrade path and a downgrade story.** v1.0 adds no migration, so the
+  upgrade is a binary replacement and the downgrade is a binary swap; a tripwire
+  test fails the moment a migration is added, because that ends the guarantee.
+- **Rotation gains a dry run.** `webmail-rotate-key -dry-run` reports rows per key
+  and exits non-zero when the configured keyring cannot open a row — which a real
+  rotation would stop on.
+- **The unverified paths are declared unsupported.** Live `QUOTA` and ManageSieve
+  keep their code but stop being "deferred", which implied delivery; their
+  degradation is what is tested.
+- **The quality gate is enforced.** `./scripts/ci.sh` fails below 80% module
+  coverage, and when a package ships Go code with no tests. Both demonstrated
+  failing.
+- **Five bugs found by running the plan rather than reading it:** the documented
+  Postgres upgrade segfaulted (`openPostgres` never set the migration runner, and
+  had not since v0.2); the folder pane could hang forever (the listing and quota
+  calls bypassed the pool's command timeout); a data race in that same pattern
+  across four call sites; the click-to-load remote-image feature did nothing (the
+  frame CSP ignored the policy); and coverage was flaky between identical runs.
+- **An adversarial security pass** attacked all fourteen modelled mitigations. No
+  P0/P1 — the credential/mail-data blocker held — but it falsified four claims,
+  all corrected rather than left to flatter the code. The external human review is
+  outstanding and the ticket is `ready-for-human`.
+
 ## [v0.9] - 2026-10-12
 
 Ninth release: **invitation-ledger correctness, retry UX, and hour-grid DST
