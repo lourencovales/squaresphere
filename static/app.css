@@ -552,8 +552,7 @@ kbd {
 .hourgrid-mark {
   position: absolute;
   top: var(--top);
-  right: 0.25rem;
-  transform: translateY(-50%);
+  left: 0.25rem;
   font-size: 0.7rem;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;

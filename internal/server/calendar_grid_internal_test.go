@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"io/fs"
 	"math"
 	"net/http"
@@ -61,6 +62,200 @@ func TestGridHourMarksStepOneRealHourAcrossDST(t *testing.T) {
 	}
 	if one != 2 {
 		t.Errorf("fall-back day has %d 01:00 marks, want 2 (the repeated hour)", one)
+	}
+}
+
+func TestGridHourMarksSupportAZoneWhoseDSTRemovesMidnight(t *testing.T) {
+	havana, err := time.LoadLocation("America/Havana")
+	if err != nil {
+		t.Fatalf("load location: %v", err)
+	}
+	// America/Havana 2026-03-08: the clocks jump 00:00 -> 01:00, so local
+	// midnight does not exist, the day opens at 01:00 and is 23 hours long. The
+	// key is its first real instant, which is what materializeDays builds.
+	marks := gridMarks(agendaDay{key: time.Date(2026, time.March, 8, 1, 0, 0, 0, havana)})
+	if len(marks) != 23 {
+		t.Errorf("midnight-less day has %d hour marks, want 23 (a 23-hour day)", len(marks))
+	}
+	if got := marks[0].Label; got != "01:00" {
+		t.Errorf("midnight-less day first mark = %q, want 01:00 (local midnight does not exist)", got)
+	}
+	if got := marks[len(marks)-1].Label; got != "23:00" {
+		t.Errorf("midnight-less day last mark = %q, want 23:00", got)
+	}
+	for _, m := range marks {
+		if m.Label == "00:00" {
+			t.Errorf("midnight-less day has a 00:00 mark, which does not exist locally")
+		}
+	}
+	// 03:00 is two real hours into the 23-hour day, so it sits at 2/23 down.
+	if got, want := marks[2].TopPct, 2.0/23.0*100; math.Abs(got-want) > 1e-9 {
+		t.Errorf("03:00 mark top = %v, want %v", got, want)
+	}
+	if got, want := marks[len(marks)-1].TopPct, 22.0/23.0*100; math.Abs(got-want) > 1e-9 {
+		t.Errorf("last mark top = %v, want %v", got, want)
+	}
+}
+
+func TestCalendarWeekHourLabelsFollowEachColumnAcrossDST(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatalf("load location: %v", err)
+	}
+	s := calendarViewServer(t, "")
+	user := calendarUser()
+	user.Location = loc
+
+	// 2026-03-04 is a Wednesday, so the week runs Mon 2 – Sun 8 March; Sunday is
+	// the spring-forward day, 23 real hours with no local 02:00.
+	rec := calendarRequest(t, http.MethodGet, "/calendar?view=week&date=2026-03-04", nil, user, s.handleCalendar)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+
+	spring := cellHTML(t, body, "2026-03-08")
+	if strings.Contains(spring, ">02:00</span>") {
+		t.Errorf("spring-forward column has a 02:00 label, which does not exist locally:\n%s", spring)
+	}
+	if got := strings.Count(spring, "hourgrid-mark"); got != 23 {
+		t.Errorf("spring-forward column has %d hour labels, want 23", got)
+	}
+	// 03:00 is two real hours into the 23-hour day, so its label must sit at
+	// 2/23 of the column, not the first day's 3/24.
+	wantTop := `style="--top: ` + gridPercent(2.0/23.0*100) + `">03:00</span>`
+	if !strings.Contains(spring, wantTop) {
+		t.Errorf("spring-forward column 03:00 is not at its own line position %q:\n%s", wantTop, spring)
+	}
+
+	regular := cellHTML(t, body, "2026-03-02")
+	if got := strings.Count(regular, "hourgrid-mark"); got != 24 {
+		t.Errorf("24-hour column has %d hour labels, want 24", got)
+	}
+	if !strings.Contains(regular, ">02:00</span>") {
+		t.Errorf("24-hour column is missing its 02:00 label:\n%s", regular)
+	}
+}
+
+func TestCalendarHavanaMidnightlessWeekAndDayKeepTheirHourGrid(t *testing.T) {
+	loc, err := time.LoadLocation("America/Havana")
+	if err != nil {
+		t.Fatalf("load location: %v", err)
+	}
+	s := calendarViewServer(t, "")
+	user := calendarUser()
+	user.Location = loc
+
+	// The week Mon 2 – Sun 8 March 2026 crosses the midnight-less transition, so
+	// it must still be seven columns with no repeated or missing day.
+	week := calendarRequest(t, http.MethodGet, "/calendar?view=week&date=2026-03-04", nil, user, s.handleCalendar)
+	if week.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", week.Code)
+	}
+	weekBody := week.Body.String()
+	if got := strings.Count(weekBody, `class="hourgrid-day`); got != 7 {
+		t.Errorf("DST week rendered %d day columns, want 7:\n%s", got, weekBody)
+	}
+	if !strings.Contains(weekBody, `data-date="2026-03-08"`) {
+		t.Errorf("DST week is missing the 2026-03-08 column:\n%s", weekBody)
+	}
+	spring := cellHTML(t, weekBody, "2026-03-08")
+	if !strings.Contains(spring, ">01:00</span>") || strings.Contains(spring, ">00:00</span>") {
+		t.Errorf("DST week's transition column does not open at 01:00:\n%s", spring)
+	}
+
+	// A day view opened on the transition date keeps that date and its marks.
+	day := calendarRequest(t, http.MethodGet, "/calendar?view=day&date=2026-03-08", nil, user, s.handleCalendar)
+	if day.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", day.Code)
+	}
+	dayBody := day.Body.String()
+	if !strings.Contains(dayBody, `data-date="2026-03-08"`) {
+		t.Errorf("day view of the transition date rendered the wrong day:\n%s", dayBody)
+	}
+}
+
+// retryPanel returns the markup of the form carrying the invite_retry marker,
+// so a test reads the retry panel's own fields rather than one of the other
+// forms on the page (the legend and the grid-save form also post hidden inputs).
+func retryPanel(t *testing.T, body string) string {
+	t.Helper()
+	marker := strings.Index(body, `name="invite_retry"`)
+	if marker < 0 {
+		t.Fatalf("no invite retry panel in body:\n%s", body)
+	}
+	start := strings.LastIndex(body[:marker], "<form")
+	end := strings.Index(body[marker:], "</form>")
+	if start < 0 || end < 0 {
+		t.Fatalf("invite retry panel is not a complete form:\n%s", body)
+	}
+	return body[start : marker+end]
+}
+
+// TestCalendarGridInviteRetryStaysInTheGrid proves a successful invitation
+// retry submitted from the day grid re-renders that grid rather than the
+// agenda. The retry is driven from the rendered panel's own hidden fields, so a
+// panel that fails to carry its view/date context fails the test.
+func TestCalendarGridInviteRetryStaysInTheGrid(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := time.Date(2026, time.March, 15, 9, 0, 0, 0, time.UTC)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/s.ics",
+		scheduledEventICS("s", "Planning", start, start.Add(time.Hour), ""))}
+	sender := &recordingSender{err: context.DeadlineExceeded}
+	s := invitationServer(t, fc, sender, nil)
+
+	// A time change is a significant revision, so the save resends the
+	// invitation (which fails), re-rendering the grid's retry panel.
+	moved := start.Add(time.Hour)
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"path":       {"/cal/work/s.ics"},
+		"uid":        {"s"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Planning"},
+		"timezone":   {"UTC"},
+		"from":       {moved.Format("2006-01-02T15:04")},
+		"to":         {moved.Add(time.Hour).Format("2006-01-02T15:04")},
+		"attendees":  {"bob@example.net"},
+		"organizer":  {"alice@example.org"},
+		"view":       {"day"},
+		"date":       {"2026-03-15"},
+	}, calendarUser(), s.handleCalendarSave)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, ">Retry sending</button>") {
+		t.Fatalf("failed invitation send did not render the retry panel:\n%s", body)
+	}
+
+	// Retry from the panel's own hidden fields only.
+	sender.err = nil
+	panel := retryPanel(t, body)
+	retry := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token":   {renderedHiddenInput(t, panel, "csrf_token")},
+		"path":         {renderedHiddenInput(t, panel, "path")},
+		"uid":          {renderedHiddenInput(t, panel, "uid")},
+		"invite_retry": {"1"},
+		"view":         {renderedHiddenInput(t, panel, "view")},
+		"date":         {renderedHiddenInput(t, panel, "date")},
+	}, calendarUser(), s.handleCalendarSave)
+	if retry.Code != http.StatusOK {
+		t.Fatalf("retry status = %d, want 200\n%s", retry.Code, retry.Body.String())
+	}
+	retryBody := retry.Body.String()
+	if !strings.Contains(retryBody, "Invitation sent.") {
+		t.Fatalf("retry did not report success:\n%s", retryBody)
+	}
+	if !strings.Contains(retryBody, `class="calendar-hourgrid"`) {
+		t.Errorf("successful grid retry dropped out of the hour grid:\n%s", retryBody)
+	}
+	if !strings.Contains(retryBody, `name="view" value="day"`) {
+		t.Errorf("re-rendered grid lost its view context:\n%s", retryBody)
+	}
+	if len(sender.msgs) != 1 {
+		t.Errorf("retry sent %d messages, want 1", len(sender.msgs))
 	}
 }
 

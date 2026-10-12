@@ -62,12 +62,12 @@
 {{end}}</td>{{end}}
 </tr>
 <tr class="hourgrid-hours">
-<td class="hourgrid-axis">
-{{range $.GridMarks}}<span class="hourgrid-mark" style="--top: {{.Top}}">{{.Label}}</span>
-{{end}}</td>
+<td class="hourgrid-axis"></td>
 {{range .Grid}}<td class="hourgrid-day{{if .Today}} today{{end}}" data-date="{{.Date}}" data-day-start="{{.DayStartISO}}" data-day-end="{{.DayEndISO}}">
 <a class="cell-date" href="{{.CreateURL}}" hx-get="{{.CreateURL}}" hx-target="#calendar" hx-swap="outerHTML" aria-label="New event on {{.Label}}"><span class="cell-number">+</span></a>
 {{range .Marks}}<span class="hourgrid-line" style="--top: {{.Top}}"></span>
+{{end}}
+{{range .Marks}}<span class="hourgrid-mark" style="--top: {{.Top}}">{{.Label}}</span>
 {{end}}
 {{range .GridBlocks}}<div class="grid-event{{if .Recurring}} recur{{end}}" tabindex="0"
      style="--top: {{.Top}}; --height: {{.Height}}; --left: {{.Left}}; --width: {{.Width}}; --dot: {{.Color}}"
@@ -242,6 +242,8 @@
 <input type="hidden" name="path" value="{{.Form.Path}}">
 <input type="hidden" name="uid" value="{{.Form.UID}}">
 <input type="hidden" name="invite_retry" value="1">
+<input type="hidden" name="view" value="{{.View}}">
+{{if .Grid}}<input type="hidden" name="date" value="{{(index .Grid 0).Date}}">{{end}}
 <section class="calendar-retry">
 <h2>Message not sent</h2>
 <p>The event <strong>{{.Form.Title}}</strong> was saved. Retrying sends the message that could not be delivered.</p>

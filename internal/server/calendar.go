@@ -396,10 +396,10 @@ type agendaPage struct {
 	// htmx hx-get targets that carry view and date.
 	View  string
 	Weeks [][]agendaDay
-	// Grid holds the day/week hour-grid columns (empty for agenda and month),
-	// and GridMarks the time-axis labels for them.
+	// Grid holds the day/week hour-grid columns (empty for agenda and month).
+	// Each column carries its own hour marks, so the axis is built per column and
+	// a column crossing a DST transition stays true to itself.
 	Grid      []agendaDay
-	GridMarks []gridHourMark
 	PrevURL   string
 	TodayURL  string
 	NextURL   string
@@ -597,7 +597,7 @@ func (s *Server) handleCalendarSave(w http.ResponseWriter, r *http.Request) {
 			s.renderCalendar(w, r, page)
 			return
 		}
-		sent := s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, false)
+		sent := buildPage(eventForm{Timezone: defaultTimezone(user)}, false)
 		sent.Notice = "Invitation sent."
 		s.renderCalendar(w, r, sent)
 		return
@@ -846,7 +846,7 @@ func (s *Server) calendarView(ctx context.Context, user *AuthUser, form eventFor
 func (s *Server) calendarPage(ctx context.Context, user *AuthUser, form eventForm, formOpen bool, view calendarView, anchor time.Time) agendaPage {
 	viewer := viewerLocation(user)
 	now := time.Now()
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, viewer)
+	today := dayStart(now.Year(), now.Month(), now.Day(), viewer)
 	if anchor.IsZero() {
 		anchor = today
 	}
@@ -989,14 +989,6 @@ func (s *Server) calendarPage(ctx context.Context, user *AuthUser, form eventFor
 		days := materializeDays(entries, from, to, true)
 		decorateDays(days, view, today, anchor)
 		page.Grid = layoutGrid(days)
-		if len(days) > 0 {
-			// Known cosmetic limitation, not a placement bug: the week shares one
-			// axis built from the week's first day, while each column renders its
-			// own real-duration marks. A week crossing a DST transition therefore
-			// has axis labels up to ~4% out of step with that column's lines; the
-			// blocks themselves use their own column's window and stay correct.
-			page.GridMarks = gridMarks(days[0])
-		}
 	default: // month
 		days := materializeDays(entries, from, to, false)
 		decorateDays(days, view, today, anchor)
@@ -1962,17 +1954,45 @@ func parseCalendarView(raw string) calendarView {
 
 // parseAnchorDate parses a YYYY-MM-DD anchor in the viewer's location. It
 // reports false for an empty or malformed value so the caller can fall back to
-// today.
+// today. The date is reconstructed from its components so a missing local
+// midnight (America/Havana) does not shift the anchor to the previous day.
 func parseAnchorDate(raw string, viewer *time.Location) (time.Time, bool) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return time.Time{}, false
 	}
-	t, err := time.ParseInLocation(anchorLayout, raw, viewer)
+	t, err := time.Parse(anchorLayout, raw)
 	if err != nil {
 		return time.Time{}, false
 	}
-	return t, true
+	y, m, d := t.Date()
+	return dayStart(y, m, d, viewer), true
+}
+
+// dayStart returns the first instant of the local calendar date y-m-d in loc.
+// The components are normalised first (time.Date accepts an out-of-range day or
+// month), then a DST transition that removes local midnight (America/Havana,
+// 2026-03-08) makes time.Date normalise midnight into the previous day, so this
+// steps forward to the first instant that actually falls on the date.
+func dayStart(y int, m time.Month, d int, loc *time.Location) time.Time {
+	// Noon is never inside a DST gap, so it normalises the components reliably.
+	y, m, d = time.Date(y, m, d, 12, 0, 0, 0, loc).Date()
+	start := time.Date(y, m, d, 0, 0, 0, 0, loc)
+	for {
+		sy, sm, sd := start.Date()
+		if sy == y && sm == m && sd == d {
+			return start
+		}
+		start = start.Add(time.Minute)
+	}
+}
+
+// addDays returns the first instant of the local calendar date n days after t.
+// It advances by calendar date rather than by AddDate on an instant, which
+// would repeat or skip a date where local midnight is missing.
+func addDays(t time.Time, n int) time.Time {
+	y, m, d := t.Date()
+	return dayStart(y, m, d+n, t.Location())
 }
 
 // weekStart returns the Monday midnight of the week containing t, in t's
@@ -1982,13 +2002,12 @@ func weekStart(t time.Time) time.Time {
 	if weekday == 0 {
 		weekday = 7
 	}
-	day := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
-	return day.AddDate(0, 0, -(weekday - 1))
+	return addDays(t, -(weekday - 1))
 }
 
 // firstOfMonth is the anchor month's first day at midnight in its location.
 func firstOfMonth(t time.Time) time.Time {
-	return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, t.Location())
+	return dayStart(t.Year(), t.Month(), 1, t.Location())
 }
 
 // viewWindow returns the half-open window [from, to) a view expands and queries
@@ -1998,15 +2017,15 @@ func firstOfMonth(t time.Time) time.Time {
 func viewWindow(view calendarView, anchor time.Time) (from, to time.Time) {
 	switch view {
 	case viewDay:
-		return anchor, anchor.AddDate(0, 0, 1)
+		return anchor, addDays(anchor, 1)
 	case viewWeek:
 		start := weekStart(anchor)
-		return start, start.AddDate(0, 0, 7)
+		return start, addDays(start, 7)
 	case viewMonth:
 		start := weekStart(firstOfMonth(anchor))
-		return start, start.AddDate(0, 0, monthGridDays)
+		return start, addDays(start, monthGridDays)
 	default:
-		return anchor, anchor.AddDate(0, 0, agendaWindowDays)
+		return anchor, addDays(anchor, agendaWindowDays)
 	}
 }
 
@@ -2015,13 +2034,13 @@ func viewWindow(view calendarView, anchor time.Time) (from, to time.Time) {
 func shiftAnchor(view calendarView, anchor time.Time, steps int) time.Time {
 	switch view {
 	case viewDay:
-		return anchor.AddDate(0, 0, steps)
+		return addDays(anchor, steps)
 	case viewWeek:
-		return anchor.AddDate(0, 0, 7*steps)
+		return addDays(anchor, 7*steps)
 	case viewMonth:
-		return firstOfMonth(anchor).AddDate(0, steps, 0)
+		return dayStart(anchor.Year(), anchor.Month()+time.Month(steps), 1, anchor.Location())
 	default:
-		return anchor.AddDate(0, 0, agendaWindowDays*steps)
+		return addDays(anchor, agendaWindowDays*steps)
 	}
 }
 
@@ -2042,7 +2061,7 @@ func windowLabel(view calendarView, anchor, from, to, today time.Time) string {
 	case viewDay:
 		return anchor.Format("2 January 2006")
 	case viewWeek:
-		return weekRangeLabel(from, to.AddDate(0, 0, -1))
+		return weekRangeLabel(from, addDays(to, -1))
 	case viewMonth:
 		return anchor.Format("January 2006")
 	default:
@@ -2085,9 +2104,18 @@ func calendarDateKey(t time.Time) dateKey {
 func materializeDays(entries []agendaEntry, from, to time.Time, grid bool) []agendaDay {
 	var days []agendaDay
 	index := make(map[dateKey]int)
-	for d := from; d.Before(to); d = d.AddDate(0, 0, 1) {
-		index[calendarDateKey(d)] = len(days)
-		days = append(days, agendaDay{key: d})
+	loc := from.Location()
+	y, m, d := from.Date()
+	for i := 0; ; i++ {
+		// Advance the cursor at local noon, which never falls in a DST gap, so
+		// the calendar date stays exact where local midnight is missing.
+		cy, cm, cd := time.Date(y, m, d+i, 12, 0, 0, 0, loc).Date()
+		key := dayStart(cy, cm, cd, loc)
+		if !key.Before(to) {
+			break
+		}
+		index[calendarDateKey(key)] = len(days)
+		days = append(days, agendaDay{key: key})
 	}
 	for _, entry := range entries {
 		i, ok := index[calendarDateKey(entry.day)]
@@ -2156,7 +2184,7 @@ func layoutGrid(days []agendaDay) []agendaDay {
 		day := days[i]
 		day.Weekday = day.key.Format("Mon")
 		day.DayStartISO = day.key.Format(time.RFC3339)
-		day.DayEndISO = day.key.AddDate(0, 0, 1).Format(time.RFC3339)
+		day.DayEndISO = addDays(day.key, 1).Format(time.RFC3339)
 		day.Marks = gridMarks(day)
 		assignLanes(day.GridBlocks)
 		out = append(out, day)
@@ -2165,11 +2193,13 @@ func layoutGrid(days []agendaDay) []agendaDay {
 }
 
 // gridMarks lists a day's hour lines. It steps by one real hour from local
-// midnight, so a spring-forward day skips the missing 02:00 and a fall-back day
-// repeats 01:00, keeping each mark at its true elapsed offset.
+// midnight to the next local midnight, so a spring-forward day skips the
+// missing 02:00 and a fall-back day repeats 01:00, keeping each mark at its
+// true elapsed offset. A day whose local midnight does not exist (America/Havana
+// on 2026-03-08) opens at 01:00 and is 23 hours long.
 func gridMarks(day agendaDay) []gridHourMark {
 	start := day.key
-	end := start.AddDate(0, 0, 1)
+	end := addDays(start, 1)
 	span := end.Sub(start)
 	var marks []gridHourMark
 	for t := start; t.Before(end); t = t.Add(time.Hour) {
