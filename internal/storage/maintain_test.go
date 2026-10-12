@@ -35,13 +35,6 @@ func TestMaintainSweepsExpiredRows(t *testing.T) {
 	if err := backend.Ping(t.Context()); err != nil {
 		t.Errorf("Ping on a healthy Postgres backend: %v", err)
 	}
-	// Migrate on the POSTGRES backend specifically. cmd/migrate drives this
-	// during an upgrade, and it used to panic here because openPostgres left the
-	// runner unset. The SQLite-only seam test cannot catch that: openSQLite
-	// always set the field. This assertion is what makes the regression visible.
-	if err := backend.Migrate(t.Context()); err != nil {
-		t.Errorf("Migrate through the Postgres backend: %v", err)
-	}
 	// Maintain sweeps expired sessions and stale failure windows; on a fresh
 	// database that is a no-op that must still succeed.
 	if err := backend.Maintain(t.Context()); err != nil {
@@ -76,27 +69,52 @@ func TestPingFailsClosedWithoutAProbe(t *testing.T) {
 }
 
 // TestMigrateThroughTheSeam proves the seam's Migrate works for a backend that
-// Open returned. It is a regression test for a real bug: openPostgres left the
-// field unset, so Backend.Migrate — what cmd/migrate, the documented upgrade
-// tool, calls — panicked with a nil dereference on every Postgres deployment.
-// Nothing caught it because the app never calls Migrate and cmd/migrate had no
-// test that reached it.
+// Open returned — on BOTH drivers.
+//
+// The Postgres leg is the one with history: openPostgres never set the `migrate`
+// field, so Backend.Migrate — what cmd/migrate, the documented upgrade tool,
+// calls — panicked on every Postgres deployment, while the SQLite driver had
+// always set it. A SQLite-only test therefore could not see that bug, which is
+// why this one runs the Postgres leg too (skipping without a DSN, like the
+// maintenance test).
 func TestMigrateThroughTheSeam(t *testing.T) {
-	backend, err := storage.Open(t.Context(), storage.Config{
-		Driver: storage.DriverSQLite,
-		SQLite: storage.SQLite{Path: filepath.Join(t.TempDir(), "webmail.sqlite3")},
-	})
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer backend.Close()
-
-	// Twice, because the runner must be idempotent as well as present.
-	for i := range 2 {
-		if err := backend.Migrate(t.Context()); err != nil {
-			t.Fatalf("Migrate (run %d): %v", i+1, err)
+	t.Run("sqlite", func(t *testing.T) {
+		backend, err := storage.Open(t.Context(), storage.Config{
+			Driver: storage.DriverSQLite,
+			SQLite: storage.SQLite{Path: filepath.Join(t.TempDir(), "webmail.sqlite3")},
+		})
+		if err != nil {
+			t.Fatalf("Open: %v", err)
 		}
-	}
+		defer backend.Close()
+
+		// Twice, because the runner must be idempotent as well as present.
+		for i := range 2 {
+			if err := backend.Migrate(t.Context()); err != nil {
+				t.Fatalf("Migrate (run %d): %v", i+1, err)
+			}
+		}
+	})
+
+	t.Run("postgres", func(t *testing.T) {
+		dsn := os.Getenv("WEBMAIL_POSTGRES_DSN")
+		if dsn == "" {
+			t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping the Postgres migration seam (see docs/dev-environment.md)")
+		}
+		backend, err := storage.Open(t.Context(), storage.Config{
+			Driver:   storage.DriverPostgres,
+			Postgres: storage.PostgresConfig{DSN: dsn, MaxConns: 4, MinConns: 1},
+		})
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		defer backend.Close()
+
+		// This is the call that used to nil-dereference.
+		if err := backend.Migrate(t.Context()); err != nil {
+			t.Fatalf("Migrate through the Postgres backend: %v", err)
+		}
+	})
 }
 
 // TestMigrateFailsClosedWithoutARunner proves a backend built without one reports
@@ -105,6 +123,15 @@ func TestMigrateFailsClosedWithoutARunner(t *testing.T) {
 	var backend storage.Backend
 	if err := backend.Migrate(t.Context()); err == nil {
 		t.Error("Migrate on a backend with no runner = nil, want an error")
+	}
+}
+
+// TestMaintainFailsClosedWithoutASweep keeps one convention across the seam: a
+// backend with an unset dependency is a construction error, not a nil call.
+func TestMaintainFailsClosedWithoutASweep(t *testing.T) {
+	var backend storage.Backend
+	if err := backend.Maintain(t.Context()); err == nil {
+		t.Error("Maintain on a backend with no sweep = nil, want an error")
 	}
 }
 

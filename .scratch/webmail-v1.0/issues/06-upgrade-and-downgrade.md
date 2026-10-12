@@ -98,15 +98,31 @@ rather than panicking when unset, because a segfault is a poor failure for the
 tool an operator runs mid-upgrade.
 
 **The tests I first added would not have caught it, which is the more useful
-finding.** `TestMigrateThroughTheSeam` opens a **SQLite** backend, and
+finding.** `TestMigrateThroughTheSeam` opened a **SQLite** backend, and
 `openSQLite` already set `migrate` at v0.9 (`git show v0.9^{commit}:internal/storage/sqlite.go`
 — it set `migrate` and `close`, while `openPostgres` set neither `migrate` nor
-`ping`). So that test passed against the broken code. The DSN-gated Postgres test
-now calls `Migrate` on the Postgres backend, which is the assertion that actually
-detects it; `TestMigrateFailsClosedWithoutARunner` covers the nil case for any
-backend. Claiming a regression test "would have caught it" without checking that
-the test exercises the broken path is how the original bug survived in the first
-place.
+`ping`). So that test passed against the broken code, and my first write-up
+claimed otherwise. The reviewer caught the claim independently.
+
+It now runs **both drivers**: a `sqlite` subtest (present, idempotent over two
+runs) and a `postgres` subtest that skips without `WEBMAIL_POSTGRES_DSN` and makes
+the call that used to nil-dereference. Verified red-green by removing the wiring:
+
+```text
+without `migrate: st.Migrate` in openPostgres:
+  --- FAIL: TestMigrateThroughTheSeam/postgres
+with it:
+  ok  internal/storage
+without a DSN:
+  --- PASS: .../sqlite   --- SKIP: .../postgres
+```
+
+`Backend.Maintain` also gained the same fail-closed guard, since the convention
+an unset seam is a construction error rather than a nil call should not apply to
+`Migrate` and `Ping` but not `Maintain`.
+
+Claiming a regression test "would have caught it" without checking that the test
+exercises the broken path is how the original bug survived in the first place.
 
 **Re-verified live after the fix:**
 

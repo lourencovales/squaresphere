@@ -131,7 +131,12 @@ type Backend struct {
 // failed-login windows are removed so neither table grows without bound. The
 // sweep is bounded per call so it never becomes one large, lock-heavy
 // statement.
+//
+// Like Migrate, an unset sweep is a construction error rather than a nil call.
 func (b *Backend) Maintain(ctx context.Context) error {
+	if b.maintain == nil {
+		return errors.New("storage: backend has no maintenance sweep")
+	}
 	return b.maintain(ctx)
 }
 
