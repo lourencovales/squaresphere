@@ -1660,3 +1660,112 @@ Day and week views render a real hour grid: the time axis steps one real hour (s
 - Independent reviewer pass on the release as a whole
 
 ---
+
+## Phase v0.9-1: v0.9 follow-ups: reply/CANCEL ledgers, retry affordances, hour-grid DST cosmetics, blueprint status annotation, and the release
+
+The v0.9 effort closes residuals recorded out of v0.8: the reply ledger did not survive a resource-rebuilding edit (unlike the v0.8 CANCEL ledger) and the occurrence-delete CANCEL had no retry affordance; the invitation-retry page still looked like an editor; the hour grid dropped a successful retry out of the grid and mislabelled the DST week axis and a midnight-less day. It also annotates the original 37-task MVP plan with a verified status and records this effort in the plan of record. No further behavioural change is planned beyond ticket v0.9-1.6, the docs sweep and v0.9 release closeout, which is the one task here still pending.
+
+### Tasks
+
+### v0.9-1.1 Reply ledger survives a whole-event edit
+
+**Depends on:** none
+
+calendar.ReapplyAttendeeResponseRevisions copies the stored X-WEBMAIL-RESP-SEQ/-DTSTAMP ledger from the prior body onto the matching rebuilt ATTENDEE lines and is applied on every model-rebuilding write: the whole-event edit, the occurrence save/cancel (through the shared putEventsPendingCancels seam), and the stored-copy rebuild in storeAttendeeResponse. Event.component() still strips both properties on every rebuild, so they never reach the wire.
+
+**Acceptance criteria:**
+
+- The reply ledger survives a whole-event edit, an occurrence write, and a series delete
+- After an edit, a REPLY for a superseded revision is still rejected and a newer one applied
+- Neither ledger property ever appears in an outgoing REQUEST, CANCEL or REPLY body
+
+**File targets:** `internal/calendar/event.go`, `internal/calendar/reply.go`, `internal/server/calendar.go`, `internal/server/invitation.go`
+
+### v0.9-1.2 Invitation retry is an unambiguous, non-editable action
+
+**Depends on:** none
+
+When InviteRetry is set and DeleteRetry is not, calendar-form delegates to a read-only calendar-invite-retry panel carrying only csrf_token, path, uid and invite_retry, so no edit a submit could discard exists. The delete-retry variant stays on the editable branch, and a save that failed before writing still renders editable fields. The panel copy is trigger-neutral because the same flag covers an owed removal CANCEL.
+
+**Acceptance criteria:**
+
+- A rendered invite-retry page presents no control that accepts edits and then discards them
+- Submitting the retry resends the stored invitation with the stored SEQUENCE and does not duplicate the event
+- The delete-retry affordance still works and is still distinguishable
+- A save that failed before writing still renders an editable form
+
+**File targets:** `templates/partials/calendar.html`, `static/app.css`
+
+### v0.9-1.3 Occurrence-delete retry and clear-all CANCEL identity
+
+**Depends on:** none
+
+An occurrence delete now flushes the removal-CANCEL ledger after writing the STATUS:CANCELLED override and re-renders a read-only calendar-occurrence-retry form scoped to the occurrence, so a failed CANCEL is retryable without becoming a whole-series delete. The ledger keeps one X-WEBMAIL-CANCEL-PENDING property per removed attendee, now carrying X-WEBMAIL-CANCEL-ORGANIZER and -ORGANIZER-CN so a retried clear-all CANCEL carries the same ORGANIZER, CN and From as the first attempt; a v0.8 address-only ledger still reads.
+
+**Acceptance criteria:**
+
+- An occurrence-level delete whose CANCEL failed is retryable from the rendered page, and retrying does not delete the series
+- A retried clear-all CANCEL carries the same ORGANIZER and From as the first attempt, including the CN
+- Exactly one CANCEL per removed attendee across the failed attempt and the retry; no CANCEL for an attendee who was never removed
+- The ledger property still never reaches the wire
+
+**File targets:** `internal/server/calendar.go`, `internal/server/calendar_invite.go`, `internal/calendar/reply.go`, `templates/partials/calendar.html`
+
+### v0.9-1.4 Hour-grid retry re-render and DST axis cosmetics
+
+**Depends on:** none
+
+The invitation-retry panel carries the hidden view/date fields the submitting form came from, so a successful retry from a day/week grid re-renders that grid rather than the agenda. Each hourgrid-day column builds its own hour marks, so a label always sits on the line it names across a 23- or 25-hour DST column. dayStart/addDays give calendar-date arithmetic that resolves a missing midnight to the day's first real instant, fixing America/Havana and the midnight-less day keys.
+
+**Acceptance criteria:**
+
+- A successful invitation retry submitted from the day/week grid re-renders the grid, not the agenda
+- Week-axis hour labels agree with the column they label across a DST transition (pinned test)
+- America/Havana is pinned with the correct hour marks for the transition day
+- No regression in block placement for the existing pinned zones
+
+**File targets:** `internal/server/calendar.go`, `templates/partials/calendar.html`, `static/app.css`
+
+### v0.9-1.5 Blueprint MVP status annotation
+
+**Depends on:** none
+
+Every task in the original MVP phases 1-8 carries a status verified against the tree rather than assumed, and the v0.9-1 phase records this effort. The stale AGENTS.md pointer to .scratch/webmail-v0.1/issues/ is replaced by the version-scoped .scratch/<version>/issues/ convention.
+
+**Acceptance criteria:**
+
+- Phases 1-8 tasks carry a status that matches the code, and any deliberate omission is explained in the resolution
+- v0.9-1 exists and lists this effort's tickets with their statuses
+- docs/BLUEPRINT.md is regenerated and consistent with the JSON
+- AGENTS.md no longer points at a stale effort directory
+
+**File targets:** `docs/blueprint.json`, `docs/BLUEPRINT.md`, `AGENTS.md`
+
+### v0.9-1.6 Docs sweep, release notes, and release
+
+**Depends on:** v0.9-1.1, v0.9-1.2, v0.9-1.3, v0.9-1.4, v0.9-1.5
+
+Strike what this effort shipped from the v0.6-2 deferred list and the v0.8 release-notes residuals, record the remaining ones honestly, note that offline queued actions stay deferred and need a superseding ADR, and update docs/release-notes-v0.9.md, CHANGELOG.md and the README version matrix. Run the full gate including the browser smoke harness, then independently review the whole release, tag v0.9 and publish the Gitea release.
+
+**Acceptance criteria:**
+
+- No shipped item is still listed as deferred; no deferred item is implied done
+- The ADR-0014 contradiction is recorded, not hidden
+- All gates green, including the browser smoke run
+- v0.9 tagged and published with the webmail-linux-amd64 asset
+
+**File targets:** `docs/release-notes-v0.9.md`, `CHANGELOG.md`, `README.md`, `docs/blueprint.json`, `docs/BLUEPRINT.md`
+
+### Verification Gates
+
+- Full local gate green
+  ```sh
+  ./scripts/ci.sh
+  ```
+- Browser smoke harness green against the live stack
+  ```sh
+  cd tools/browser-smoke && go run ./cmd/smoke
+  ```
+- Independent reviewer pass on the release as a whole
+
+---

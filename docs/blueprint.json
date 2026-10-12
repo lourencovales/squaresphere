@@ -9,6 +9,7 @@
         {
           "id": "1.1",
           "title": "Initialize Go module and project layout",
+          "status": "shipped",
           "description": "go mod init (e.g. github.com/<you>/webmail). Layout: cmd/webmail/main.go; internal/{config,server,session,auth,imap,cache,mailparse,sanitize,compose,smtp,web,plugins} (message model lives in mailparse; no separate internal/message package); migrations/; templates/ (base.html + partials/); static/; docs/; tests/integration/. Wire all deps.",
           "acceptance_criteria": [
             "go build ./... succeeds with all pinned deps",
@@ -30,6 +31,7 @@
         {
           "id": "1.2",
           "title": "Config package",
+          "status": "shipped",
           "description": "internal/config: load TOML+env with sections: server (listen addr, base URL, TLS), imap (host, port 993, TLS mode, pool size), smtp (host, port 587, STARTTLS, timeouts), postgres (DSN, pool), session (cookie name, TTL, encryption key + key id), limits (max message size, max attachments, page size). Validation with clear errors; secrets from env with sane dev defaults.",
           "acceptance_criteria": [
             "config parses from file + env overrides",
@@ -48,6 +50,7 @@
         {
           "id": "1.3",
           "title": "Postgres schema and store layer",
+          "status": "shipped",
           "description": "migrations/ with embedded migrations: users, sessions (encrypted_password bytea, csrf_token, expires_at, ip, user_agent), envelope_cache (user_id, mailbox, uidvalidity, uid, flags int bitmask, envelope jsonb, modseq, size, internaldate; PK (user_id, mailbox, uidvalidity, uid)), mailbox_index (user_id, mailbox, uidvalidity, uidnext, highestmodseq, exists_count, uid_list jsonb, sort_field, valid; PK (user_id, mailbox)). internal/store on pgxpool. Roundcube cache_index/cache_messages design is the reference: validated index + per-message rows with flags bitmask so flag sync is an UPDATE.",
           "acceptance_criteria": [
             "migrations apply cleanly on a fresh postgres",
@@ -67,6 +70,7 @@
         {
           "id": "1.4",
           "title": "HTTP server, middleware, htmx baseline",
+          "status": "shipped",
           "description": "internal/server: stdlib mux method+path routing; middleware chain (recover htmx-aware, slog logging + request-id, security headers, CSRF on non-GET, auth guard loading user + decrypted password into context). internal/web: render helper detecting HX-Request (fragment vs full layout); base.html with vendored htmx asset (no CDN), CSRF meta token, HX-Trigger wiring. Login/logout pages wired to placeholder auth.",
           "acceptance_criteria": [
             "GET /login renders; POST /login round-trips through placeholder auth",
@@ -93,6 +97,7 @@
         {
           "id": "1.5",
           "title": "Dev environment: provided mail server and local Postgres",
+          "status": "shipped",
           "description": "Dev environment uses the PROVIDED mail server (mail.assilvestrar.club): IMAP 993 implicit TLS, SMTP submission 587 STARTTLS, three accounts (test1/test2/test3@assilvestrar.club) whose IMAP and SMTP passwords match. Credentials come from a gitignored env file OUTSIDE the repo (/home/claude/webmail-dev/dev.env) and are never committed. INBOX is empty on all three, so the corpus is seeded by IMAP APPEND; special-use \\Sent \\Drafts \\Trash \\Junk exist. Local Postgres (cluster /home/claude/webmail-pg/data, port 55432, database webmail) replaces the docker-compose stack. Server CAPABILITY includes IDLE CONDSTORE QRESYNC SORT ESEARCH UIDPLUS MOVE SPECIAL-USE NAMESPACE NOTIFY; QUOTA is ABSENT. No docker, no docker-compose. Use one account per parallel lane so IDLE/EXPUNGE in one lane cannot disturb another.",
           "acceptance_criteria": [
             "IMAP 993 and SMTP 587 authenticate for all three accounts; credentials read from the shared env file and never committed",
@@ -135,6 +140,7 @@
         {
           "id": "2.1",
           "title": "IMAP client wrapper on go-imap/v2",
+          "status": "shipped",
           "description": "internal/imap/client.go: wrapper around imapclient.Client - dial (implicit TLS 993; also STARTTLS/plain for dev), ClientOptions{WordDecoder: charset decoder, UnilateralDataHandler with Expunge/Mailbox/Fetch callbacks feeding an update channel, DebugWriter optional}, Login/Authenticate (SASL PLAIN/LOGIN via go-sasl), capability negotiation, selected-mailbox state, read timeouts, graceful Close/Logout. Quirk: Dovecot may send unsolicited updates mid-command - route through UnilateralDataHandler, never block it (buffer slow work).",
           "acceptance_criteria": [
             "wrapper connects+logs in against the provided mail server with SASL PLAIN",
@@ -154,6 +160,7 @@
         {
           "id": "2.2",
           "title": "Bounded per-user connection pool",
+          "status": "shipped",
           "description": "internal/imap/pool.go: per-account pool holding 1 command connection + 1 idle-watcher connection (+1 transient worker), hard cap 3 (config) - respect mail_max_userip_connections=10. Checkout/checkin with context; on stale/broken connection re-dial+login, re-SELECT last mailbox, verify UIDVALIDITY unchanged (else signal cache wipe). Idle connections closed after N minutes; channel-based acquisition. Reuse across HTTP requests - Go daemon model beats Roundcube's per-request login.",
           "acceptance_criteria": [
             "pool reuses connections across requests (verified by connection-count assertion: no LOGIN per request)",
@@ -172,6 +179,7 @@
         {
           "id": "2.3",
           "title": "Login flow, session password vault, logout",
+          "status": "shipped",
           "description": "internal/auth: Authenticate(user, pass) - dial IMAP, LOGIN, close (fast fail with friendly errors). internal/session: vault AES-GCM-encrypting the password at rest in the sessions table; cookie (HttpOnly, Secure, SameSite=Lax, rotating ID). POST /login validates CSRF, authenticates, creates session, redirects to /mail. POST /logout destroys session. Session expiry + last_seen touch; max-sessions-per-user cap; failed-login rate limiting (sliding window in Postgres). The vault ciphertext records the key id used to encrypt it, so the session encryption key can be rotated in a later version without a blind re-encrypt (rotation itself is out of scope for v1).",
           "acceptance_criteria": [
             "login succeeds with valid creds against the provided mail server and creates session row with encrypted password",
@@ -197,6 +205,7 @@
         {
           "id": "2.4",
           "title": "IDLE watcher and update bus",
+          "status": "shipped",
           "description": "internal/imap/idle.go: per-user goroutine holding the idle connection; SELECT the active mailbox, issue IDLE (go-imap v2 Client.Idle), re-issue every ~29 min (RFC 2177; Dovecot sends 'Still here' every 2 min - keepalive, not error). On EXISTS/EXPUNGE/FETCH events from UnilateralDataHandler publish to an in-process update bus (internal/updates). Web layer subscribes (phase 7). Connection drop: exponential backoff, resubscribe. One watched mailbox at a time.",
           "acceptance_criteria": [
             "IDLE watcher receives new-mail EXISTS event when a message is APPENDed via a second IMAP client",
@@ -216,6 +225,7 @@
         {
           "id": "2.5",
           "title": "Per-user connection pool registry",
+          "status": "shipped",
           "description": "A concurrency-safe registry owning one imap.Pool per user: lazy create on first use, reuse across requests, CloseUser on logout, idle eviction. Implements the folder-source seam introduced by ticket 12 so production /mail lists real folders; also used by initial sync. Without this, pools are built per request and ticket 10's reuse is wasted.",
           "acceptance_criteria": [
             "no double-create race across concurrent requests; one pool per user",
@@ -253,6 +263,7 @@
         {
           "id": "3.1",
           "title": "Folder model and LIST discovery",
+          "status": "shipped",
           "description": "internal/imap/folders.go: LIST with NAMESPACE for prefix/separator; parse SPECIAL-USE (\\Sent \\Drafts \\Trash \\Junk \\Archive \\All) when advertised, else name heuristics; LIST (SPECIAL-USE) RETURN (SPECIAL-USE) efficient path. Folder tree model (children via hierarchy separator; CHILDREN \\HasChildren). Per-folder STATUS (MESSAGES, UNSEEN, UIDNEXT, UIDVALIDITY). Exclude virtual mailboxes. Folder list partial: name, children, unread badge, special-use icon.",
           "acceptance_criteria": [
             "folder list matches the provided mail server (INBOX, Sent, Drafts, Trash, Junk, Archive + a created subfolder)",
@@ -272,6 +283,7 @@
         {
           "id": "3.2",
           "title": "Cache repositories: mailbox index + envelope cache",
+          "status": "shipped",
           "description": "internal/cache: implement phase-1 stubs. mailbox_index: sorted uid_list + uidvalidity/uidnext/highestmodseq/exists_count/sort_field/valid. envelope_cache: per-message jsonb envelope (subject, from, to, cc, date, size, message-id, in-reply-to, references, bodystructure summary, preview/snippet) + flags bitmask (seen=1, deleted=2, answered=4, flagged=8, draft=16, has_attachment=65536). Validation ladder: UIDVALIDITY mismatch -> wipe; empty-vs-non-empty -> wipe; valid=0 -> rebuild; HIGHESTMODSEQ equal -> valid (fast path, zero IMAP round trips); UIDNEXT mismatch -> rebuild; EXISTS count mismatch -> rebuild; max-UID mismatch -> rebuild. TTL + GC.",
           "acceptance_criteria": [
             "Validate() implements the full ladder and returns cache state enum",
@@ -294,6 +306,7 @@
         {
           "id": "3.3",
           "title": "Initial sync and paginated list fetch",
+          "status": "shipped",
           "description": "internal/imap/sync.go: ensure index via server-side SORT (ARRIVAL) when advertised (much cheaper than FETCH-everything; fall back to UID SEARCH ALL + client sort by INTERNALDATE); fetch page with one batched UID FETCH command: (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (From To Cc Subject Date Message-ID In-Reply-To References)] BODYSTRUCTURE) - one command per page, never per message (Dovecot imapc lesson: per-message fetches are ~13-16ms each). RFC 2047 decode via configured WordDecoder; store jsonb. Pagination: fetch page_size+1 UIDs to detect more pages. modseq recorded for incremental sync.",
           "acceptance_criteria": [
             "page load issues exactly one batched FETCH when cache cold, zero when warm",
@@ -315,6 +328,7 @@
         {
           "id": "3.4",
           "title": "Incremental sync, flag changes, deletes",
+          "status": "shipped",
           "description": "internal/imap/sync.go (incremental path): after SELECT compare HIGHESTMODSEQ; if changed, UID FETCH <known uids> (FLAGS) (CHANGEDSINCE <modseq>) + VANISHED when QRESYNC available (monitor go-imap PR #757; else UID SEARCH 1:last and diff). Update flag bitmask rows; delete expunged uids from index+envelope rows. New mail: UID FETCH lastuid+1:* partial fetch, append to index. Flag ops: mark \\Seen on open (STORE +FLAGS.SILENT, update cache async), toggle \\Flagged, delete = STORE \\Deleted + UID EXPUNGE (UIDPLUS; fallback STORE+EXPUNGE+restore - Dovecot has it). NEVER use sequence numbers in commands or cache keys.",
           "acceptance_criteria": [
             "flag change made via a second IMAP client appears after sync without full refetch",
@@ -336,6 +350,7 @@
         {
           "id": "3.5",
           "title": "Message list UI",
+          "status": "shipped",
           "description": "htmx message list: rows with sender, subject (thread-arrow for replies), date, size, attachment icon, unread bold + dot; click opens message (hx-get /mail/folder/{f}/msg/{uid} target #message-pane); prev/next page buttons; folder switch re-targets list pane; unread badge via HX-Trigger after sync; empty state; loading skeleton; error toast. Row markup stable for OOB swaps in phase 7.",
           "acceptance_criteria": [
             "list renders from cache with correct states (read/unread/flagged/attachment)",
@@ -380,6 +395,7 @@
         {
           "id": "4.1",
           "title": "Message open fetch and streaming parse",
+          "status": "shipped",
           "description": "internal/imap/msg.go: open path - one command UID FETCH uid (BODY.PEEK[HEADER] BODY.PEEK[<text part from BODYSTRUCTURE>] FLAGS) with partial slicing for huge parts (SectionPartial cap ~1MB; flag truncation). internal/mailparse: go-message CreateReader streaming walk; classify inline text vs attachments (disposition=inline, or text/* without disposition -> inline); select the best text part: within multipart/alternative take text/plain whenever present (it is the universal fallback; never assume plain comes first - enmime's rule), else the last renderable part per RFC 2046; honor user preference. Never hold whole message in memory beyond config limit. Message model: headers decoded, plain body, html body (raw; sanitized in phase 5), attachments meta, inline cid map, truncated flag, mime errors list.",
           "acceptance_criteria": [
             "open fetch issues at most 1-2 FETCH commands and respects part numbers from BODYSTRUCTURE",
@@ -400,6 +416,7 @@
         {
           "id": "4.2",
           "title": "MIME robustness layer",
+          "status": "shipped",
           "description": "internal/mailparse/robust.go: (1) charset fallback chain (windows-1252 leaning; go-message charset.Reader + import _ charset; IsUnknownCharset keeps usable reader); (2) RFC 2047 via mime.WordDecoder with CharsetReader; tolerate malformed words; (3) missing CT -> text/plain; missing CTE -> passthrough, sniff base64 density when plausible; (4) RFC 2231 filename* continuations (stdlib handles only ASCII/UTF-8 single-segment - implement multi-segment assembly); fallback filename* -> filename -> name=; (5) lenient base64: strip whitespace, tolerate bad padding via RawStdEncoding, non-fatal partial on corrupt input; (6) quoted-printable: soft breaks, LWSP edge cases, line-length cap; (7) folded headers unfold, duplicates preserved, CR/LF stripped before storage/render (header injection guard). Regression corpus from enmime testdata fixtures.",
           "acceptance_criteria": [
             "corpus of ~40 broken messages parses without panic and with documented partial data",
@@ -420,6 +437,7 @@
         {
           "id": "4.3",
           "title": "Attachments: model, streaming download, cid mapping",
+          "status": "shipped",
           "description": "Attachment list from BODYSTRUCTURE (part number, filename, mime type, size, disposition, inline flag, content-id). Download endpoint /mail/msg/{uid}/part/{n}: streams via BODY.PEEK[n]<offset.size> slices with config cap (default 50MB); Content-Disposition safe filename encoding (RFC 2231 on output), Content-Type, Content-Length when known. Inline cid: parts resolved to same-origin part URLs for phase 5. message/rfc822 attachments render own headers + expandable preview. Size pre-checks.",
           "acceptance_criteria": [
             "attachment list correct for corpus messages (names decoded via RFC 2231/2047)",
@@ -440,6 +458,7 @@
         {
           "id": "4.4",
           "title": "Message view UI",
+          "status": "shipped",
           "description": "Message view: header block (subject, from with avatar initial, to/cc, date local tz, size), body area rendering text/plain (escaped) or HTML placeholder (safe renderer in phase 5), 'View as plain text' toggle, attachments strip with icons + download + inline images, reply/forward/delete action bar, unread-on-open (STORE \\Seen + cache bitmask update), previous/next navigation.",
           "acceptance_criteria": [
             "message renders from model with all header fields",
@@ -482,6 +501,7 @@
         {
           "id": "5.1",
           "title": "bluemonday email policy",
+          "status": "shipped",
           "description": "internal/sanitize/policy.go: build once (built policy safe for concurrent Sanitize). Start from UGCPolicy, allow email-structural elements (html/head/body/title, tables + cells, img, a, p, div, span, blockquote, lists, br, hr, emphasis, headings, font with limited size/color/face, table attrs), attribute allowlists per element, RequireParseableURLs(true), AllowURLSchemes(http, https, mailto), RequireNoFollowOnLinks, RequireNoReferrerOnLinks, AddTargetBlankToFullyQualifiedLinks. No <style>, no AllowUnsafe. Sanitize only on per-message render path (cached, see 5.5), never the list path. Unit tests: XSS corpus (script/iframe/object/on*=, javascript:/data:/vbscript:, entity-encoded schemes, protocol-relative, base64 svg).",
           "acceptance_criteria": [
             "XSS probe corpus sanitizes to safe markup (assert no script/on*/javascript: survives)",
@@ -500,6 +520,7 @@
         {
           "id": "5.2",
           "title": "CSS policy and style handling",
+          "status": "shipped",
           "description": "Decision: strip <style> (Gmail-style; CSS must be inline); parse inline style attributes with a property allowlist (color, background-color, font-*, text-align/decoration, line-height, margin/padding, border*, border-radius, width/height/max-width, vertical-align) + value validation; hard-block url(), image-set(), src(), var()/env() wrappers, position:fixed/sticky/absolute, any property containing a url. Small CSS declaration parser honoring quotes/parens (semicolon-split unsafe); no @import/@media. Unit tests against trace37 8-primitive bypass corpus (var(--x,url()), image-set(), position overlays, unclosed <style>, custom-property indirection, @supports beacons).",
           "acceptance_criteria": [
             "style attribute output contains no url()/image-set()/position:fixed/sticky/absolute",
@@ -518,6 +539,7 @@
         {
           "id": "5.3",
           "title": "Remote content blocking and cid resolution",
+          "status": "shipped",
           "description": "Remote images blocked by default: img[src] with http/https host -> blocked.svg placeholder (Roundcube blocked_src pattern) remembering original; srcset stripped; loading=lazy on allowed images; 'Remote images blocked' banner with hx-post /mail/msg/{uid}/load-images re-rendering with images permitted (per-message opt-in in Postgres + global user preference allow/ask/always). cid: srcs resolved to same-origin part URLs (always allowed). Tracking-pixel heuristic (1x1, off-screen) strip. background-image blocked via CSS policy.",
           "acceptance_criteria": [
             "remote images replaced with placeholder + banner",
@@ -539,6 +561,7 @@
         {
           "id": "5.4",
           "title": "Sandboxed render, CSP, link interception",
+          "status": "shipped",
           "description": "Message body rendered in iframe via srcdoc with sandbox=\"\" (no allow-scripts/allow-same-origin/allow-forms); CSP SCOPING: the sandboxed MESSAGE IFRAME (srcdoc) carries its own strict policy (default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline') - scripts are already disabled by the sandbox attribute; the PARENT app document keeps the app-global CSP from 8.1 (default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'). Keep the two scopes distinct; never weaken the parent policy for the iframe. Body height auto-fit from parent. Link interception: wrap external http(s) links at sanitize time with data-external marker + parent click handler (external-domain confirm); javascript: never survives sanitize. Plaintext fallback when no html part or output empty (escaped). html/template autoescaping everywhere; injection probe tests.",
           "acceptance_criteria": [
             "email HTML renders inside sandboxed iframe; parent CSP never relaxes",
@@ -559,6 +582,7 @@
         {
           "id": "5.5",
           "title": "Sanitizer probe suite + render cache",
+          "status": "shipped",
           "description": "tests: XSS filter-evasion corpus (OWASP samples), mXSS corpus (parser-disagreement payloads), trace37 CSS primitives, Roundcube CVE regressions (SVG feImage, SMIL animate, unquoted url() injection, position:fixed overlay). Render cache: per-message sanitized HTML in Postgres (message_render keyed (user, mailbox, uidvalidity, uid, sanitize_version, images_allowed)); invalidate on images_allowed toggle only. Benchmark: sanitize typical marketing email < 10ms.",
           "acceptance_criteria": [
             "probe suite green incl. Roundcube CVE regression payloads",
@@ -601,6 +625,7 @@
         {
           "id": "6.1",
           "title": "Compose UI (htmx)",
+          "status": "shipped",
           "description": "Compose view: To/Cc/Bcc inputs, Subject, body textarea, attach button (multiple files), draft auto-save timer, send/cancel. Validation: net/mail address parsing, required To, subject optional, attachment size cap (default 25MB, checked vs smtp SIZE capability). htmx partials: /compose, POST /compose/preview, POST /compose/send, POST /compose/draft, POST /compose/attach (temp upload), DELETE /compose/attach/{id}. Draft auto-save indicator. CSRF everywhere.",
           "acceptance_criteria": [
             "compose view renders; add/remove attachments client+server state",
@@ -621,6 +646,7 @@
         {
           "id": "6.2",
           "title": "Message writer: MIME construction + injection guards",
+          "status": "shipped",
           "description": "internal/compose/writer.go on go-message (mail.NewWriter): multipart/alternative (text/plain always; text/html when composing html or replying with quoted html), RFC 2047 subject encoding via mail.Header.Set, quoted-printable text parts (UTF-8), base64 attachments with RFC 2231 filenames, inline cid: embedding optional, RFC 5322 date. Guards: reject/encode CR/LF in any header value (header injection prevention), validate From matches user identity, cap message size via smtp SIZE. Unit tests: round-trip parse; injection payloads neutralized.",
           "acceptance_criteria": [
             "composed message parses back via go-message with correct structure (alternative parts, attachments)",
@@ -640,6 +666,7 @@
         {
           "id": "6.3",
           "title": "Reply/forward: quoting and threading headers",
+          "status": "shipped",
           "description": "internal/compose/reply.go: reply -> quoted body (attribution line + '>' quoted text) + optional quoted html; In-Reply-To: <orig id> and References: <orig references> + <orig id>; subject 'Re: ' (strip existing Re:/Fwd: before prefixing); To = original From (or Reply-To if present), Cc minus self. forward -> 'Fwd: ' subject, body with original header block + full body quoted, attachments optionally re-attached. Draft-from-reply reuses compose. Unit tests for prefix normalization and references chains.",
           "acceptance_criteria": [
             "reply subject normalizes Re: prefixes correctly",
@@ -658,6 +685,7 @@
         {
           "id": "6.4",
           "title": "SMTP send path and Sent copy",
+          "status": "shipped",
           "description": "internal/smtp/client.go on go-smtp: DialStartTLS(host:587), AUTH PLAIN (fallback LOGIN) with session password, EHLO, Mail(from) with SIZE, Rcpt(all), Data streaming writer; timeouts; 4xx/5xx mapped to friendly per-recipient errors. Sent copy: after 250, APPEND to \\Sent via IMAP. Failure UX: toast with server message, keep compose content, retry. Integration: send round-trip through the provided mail server (Sent copy + recipient INBOX), size-limit rejection handled. Uses the decrypted session password from the vault (2.3) and resolves \\Sent via special-use discovery (3.1).",
           "acceptance_criteria": [
             "send round-trip succeeds against dev environment: message in recipient INBOX + Sent copy",
@@ -705,6 +733,7 @@
         {
           "id": "7.1",
           "title": "Realtime folder/message updates",
+          "status": "shipped",
           "description": "internal/web/updates.go: SSE endpoint (or htmx polling fallback) subscribing to the update bus; on EXISTS for active folder -> re-sync (3.4) and push updated list partial via HX-Trigger/OOB swap; folder unread badges refresh for non-active folders (STATUS). Debounced (~1s) to batch bursts. Multi-tab: last-writer-wins badge updates. Graceful degradation: 30s htmx poll when SSE unsupported.",
           "acceptance_criteria": [
             "new mail in active folder appears within ~2s without manual refresh",
@@ -727,6 +756,7 @@
         {
           "id": "7.2",
           "title": "Search",
+          "status": "shipped",
           "description": "Search UI (search box in list pane, hx-get /mail/search?q=...): server-side SEARCH (SUBJECT/TO/FROM/BODY) via go-imap Search with ESEARCH when available; map results onto cached envelopes (fetch missing uids' envelopes on demand); recent searches in Postgres; all-folders search = per-folder SEARCH fan-out limited to N folders. Paginated with page-size+1 mechanism; results reuse message-row partial.",
           "acceptance_criteria": [
             "subject/from/body search returns correct results on corpus",
@@ -748,6 +778,7 @@
         {
           "id": "7.3",
           "title": "Quota display",
+          "status": "shipped",
           "description": "GETQUOTAROOT INBOX (go-imap v2 GetQuotaRoot) + STATUS; quota partial (used/total bar, percentage, threshold colors) in folder pane footer; cache result ~60s TTL; graceful absence without QUOTA capability.",
           "acceptance_criteria": [
             "quota bar renders from GETQUOTAROOT against the provided mail server",
@@ -766,6 +797,7 @@
         {
           "id": "7.4",
           "title": "UX polish",
+          "status": "shipped",
           "description": "Keyboard navigation (j/k select, o/enter open, r reply, d delete, f flag, s search) via app.js dispatching htmx events; loading skeletons; error toasts; empty states; responsive three-pane layout; light/dark theme (CSS variables + prefers-color-scheme); settings page (page size, default view html/plain, images allow/ask/never, timezone) persisted in Postgres; a11y baseline (landmarks, aria-labels, focus management).",
           "acceptance_criteria": [
             "keyboard shortcuts work and are documented",
@@ -808,6 +840,7 @@
         {
           "id": "8.1",
           "title": "Security hardening pass",
+          "status": "shipped",
           "description": "Complete and audit, don't rebuild: failed-login rate limiting is already in 2.3 (harden limits/backoff here) and 1.4 sets baseline security headers (verify them here). Session hardening (absolute+idle expiry, rotation on privilege change, cap concurrent sessions); APP-GLOBAL CSP (default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none') - the sandboxed message iframe (5.4) has its own stricter default-src 'none' policy; keep the two scopes distinct. Plus HSTS, X-Frame-Options, Referrer-Policy, Permissions-Policy; body/size limits everywhere; CSRF double-submit; SSRF hygiene documented (image proxy out of scope); secrets from env, AES-GCM nonce handling, log redaction. Attack tests: XSS probes, auth bypass, path traversal on part numbers/filenames, decompression-bomb caps.",
           "acceptance_criteria": [
             "login brute-force blocked after N attempts with backoff",
@@ -829,6 +862,7 @@
         {
           "id": "8.2",
           "title": "Test pyramid completion",
+          "status": "shipped",
           "description": "Unit: cache ladder, sanitizer, MIME corpus, header injection fuzz, writer round-trip, pool concurrency. Integration (tests/integration, provided server + local Postgres): login/auth, folder discovery, cold+warm sync, incremental sync with concurrent second client, IDLE event, send round-trip, draft save/load, flag ops, UIDVALIDITY rotation simulation, quota. scripts/ci.sh: docker compose up, migrate, go vet, go test ./... -race, integration. Coverage report.",
           "acceptance_criteria": [
             "go test ./... -race passes",
@@ -849,6 +883,7 @@
         {
           "id": "8.3",
           "title": "Benchmarks and tuning",
+          "status": "shipped",
           "description": "Benchmarks: envelope pagination p95 cold/warm on 10k-message mailbox, sanitize throughput, full open path (fetch+parse+sanitize), IDLE wake-to-UI latency. Document tuning knobs: dovecot mail_max_userip_connections, imap_idle_notify_interval, mail_always_cache_fields (imap.envelope/imap.bodystructure), sdbox vs maildir note, pool size, cache TTLs, page size. Results in docs/benchmarks.md with hardware note; >20% knobs surfaced in README.",
           "acceptance_criteria": [
             "benchmarks executable (go test -bench) and documented",
@@ -869,6 +904,7 @@
         {
           "id": "8.4",
           "title": "Plugin-ready seams + plugin architecture design doc",
+          "status": "shipped",
           "description": "Cheap hook seams at: message.render (pre/post sanitize), message.send (pre/post), folder.list, message.load, login_after, settings.render - introduce the internal typed hook bus (internal/plugins/hookbus.go) and RETROFIT it into the seams built as plain calls in earlier phases: message.render (sanitize/render.go), message.send (compose/send.go), folder.list, message.load, login_after, settings.render - the phase 5/6 call sites are updated to dispatch through the bus (a later loader swap stays behind this seam). docs/plugins.md: Roundcube-analogous design - hook registry with typed args + abort/break (exec_hook contract: $args = $ret + $args), plugin manifest (name/version/require/config - info()/composer.json equivalent), lifecycle Register->Attach (load_plugin vs init()), per-request scoping, UI extension via server-rendered partial slots + htmx OOB/HX-Trigger (template_container/register_handler equivalent), loader options: compile-time blank-import (recommended; stdlib plugin pkg documented non-option), subprocess gRPC via hashicorp/go-plugin (+4-8wk), WASM via wazero (+3-6wk); decision tree and effort. docs/frontend.md: htmx vs datastar comparison and rationale. Explicitly v1-deferred (documented, not silently forgotten): app-UI i18n, Prometheus/structured metrics beyond slog + request-id, session-encryption key rotation.",
           "acceptance_criteria": [
             "hook bus is used by >=3 real seams (message.render, message.send, folder.list) with typed args + abort",
@@ -891,6 +927,7 @@
         {
           "id": "8.5",
           "title": "Deployment docs and final review",
+          "status": "shipped",
           "description": "docs/deployment.md: systemd unit, config reference with production values (behind nginx/caddy or direct TLS), Postgres user/database setup, Dovecot notes (special-use folders, mail_max_userip_connections >= pool cap, imap_idle_notify_interval, NOTIFY needs mailbox_list_index=yes), Postfix submission verification (587 STARTTLS, relay policy), backup (Postgres dump), upgrade path (binary replace + migrations), optional Roundcube migration note. Final: run CI, review security-critical files, update README (screenshots, quickstart, feature matrix vs Roundcube), tag v0.1. Non-blocking for the v0.1 tag: 7.4 (UX polish), 8.3 (benchmarks), and 8.4 (plugin architecture design doc) may trail the tag. Explicit v1 defers: application-UI i18n and Prometheus/structured metrics do not ship in v1; session-key rotation is designed-for (vault key id) but not implemented.",
           "acceptance_criteria": [
             "deployment doc followed from clean server boots webmail against real stack",
@@ -2050,6 +2087,141 @@
         {
           "type": "custom_command",
           "description": "Browser smoke harness green against the live stack (CALENDAR-GRID)",
+          "command": "cd tools/browser-smoke && go run ./cmd/smoke"
+        },
+        "Independent reviewer pass on the release as a whole"
+      ]
+    },
+    {
+      "id": "v0.9-1",
+      "title": "v0.9 follow-ups: reply/CANCEL ledgers, retry affordances, hour-grid DST cosmetics, blueprint status annotation, and the release",
+      "description": "The v0.9 effort closes residuals recorded out of v0.8: the reply ledger did not survive a resource-rebuilding edit (unlike the v0.8 CANCEL ledger) and the occurrence-delete CANCEL had no retry affordance; the invitation-retry page still looked like an editor; the hour grid dropped a successful retry out of the grid and mislabelled the DST week axis and a midnight-less day. It also annotates the original 37-task MVP plan with a verified status and records this effort in the plan of record. No further behavioural change is planned beyond ticket v0.9-1.6, the docs sweep and v0.9 release closeout, which is the one task here still pending.",
+      "tasks": [
+        {
+          "id": "v0.9-1.1",
+          "title": "Reply ledger survives a whole-event edit",
+          "status": "shipped",
+          "description": "calendar.ReapplyAttendeeResponseRevisions copies the stored X-WEBMAIL-RESP-SEQ/-DTSTAMP ledger from the prior body onto the matching rebuilt ATTENDEE lines and is applied on every model-rebuilding write: the whole-event edit, the occurrence save/cancel (through the shared putEventsPendingCancels seam), and the stored-copy rebuild in storeAttendeeResponse. Event.component() still strips both properties on every rebuild, so they never reach the wire.",
+          "acceptance_criteria": [
+            "The reply ledger survives a whole-event edit, an occurrence write, and a series delete",
+            "After an edit, a REPLY for a superseded revision is still rejected and a newer one applied",
+            "Neither ledger property ever appears in an outgoing REQUEST, CANCEL or REPLY body"
+          ],
+          "file_targets": [
+            "internal/calendar/event.go",
+            "internal/calendar/reply.go",
+            "internal/server/calendar.go",
+            "internal/server/invitation.go"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v0.9-1.2",
+          "title": "Invitation retry is an unambiguous, non-editable action",
+          "status": "shipped",
+          "description": "When InviteRetry is set and DeleteRetry is not, calendar-form delegates to a read-only calendar-invite-retry panel carrying only csrf_token, path, uid and invite_retry, so no edit a submit could discard exists. The delete-retry variant stays on the editable branch, and a save that failed before writing still renders editable fields. The panel copy is trigger-neutral because the same flag covers an owed removal CANCEL.",
+          "acceptance_criteria": [
+            "A rendered invite-retry page presents no control that accepts edits and then discards them",
+            "Submitting the retry resends the stored invitation with the stored SEQUENCE and does not duplicate the event",
+            "The delete-retry affordance still works and is still distinguishable",
+            "A save that failed before writing still renders an editable form"
+          ],
+          "file_targets": [
+            "templates/partials/calendar.html",
+            "static/app.css"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v0.9-1.3",
+          "title": "Occurrence-delete retry and clear-all CANCEL identity",
+          "status": "shipped",
+          "description": "An occurrence delete now flushes the removal-CANCEL ledger after writing the STATUS:CANCELLED override and re-renders a read-only calendar-occurrence-retry form scoped to the occurrence, so a failed CANCEL is retryable without becoming a whole-series delete. The ledger keeps one X-WEBMAIL-CANCEL-PENDING property per removed attendee, now carrying X-WEBMAIL-CANCEL-ORGANIZER and -ORGANIZER-CN so a retried clear-all CANCEL carries the same ORGANIZER, CN and From as the first attempt; a v0.8 address-only ledger still reads.",
+          "acceptance_criteria": [
+            "An occurrence-level delete whose CANCEL failed is retryable from the rendered page, and retrying does not delete the series",
+            "A retried clear-all CANCEL carries the same ORGANIZER and From as the first attempt, including the CN",
+            "Exactly one CANCEL per removed attendee across the failed attempt and the retry; no CANCEL for an attendee who was never removed",
+            "The ledger property still never reaches the wire"
+          ],
+          "file_targets": [
+            "internal/server/calendar.go",
+            "internal/server/calendar_invite.go",
+            "internal/calendar/reply.go",
+            "templates/partials/calendar.html"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v0.9-1.4",
+          "title": "Hour-grid retry re-render and DST axis cosmetics",
+          "status": "shipped",
+          "description": "The invitation-retry panel carries the hidden view/date fields the submitting form came from, so a successful retry from a day/week grid re-renders that grid rather than the agenda. Each hourgrid-day column builds its own hour marks, so a label always sits on the line it names across a 23- or 25-hour DST column. dayStart/addDays give calendar-date arithmetic that resolves a missing midnight to the day's first real instant, fixing America/Havana and the midnight-less day keys.",
+          "acceptance_criteria": [
+            "A successful invitation retry submitted from the day/week grid re-renders the grid, not the agenda",
+            "Week-axis hour labels agree with the column they label across a DST transition (pinned test)",
+            "America/Havana is pinned with the correct hour marks for the transition day",
+            "No regression in block placement for the existing pinned zones"
+          ],
+          "file_targets": [
+            "internal/server/calendar.go",
+            "templates/partials/calendar.html",
+            "static/app.css"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v0.9-1.5",
+          "title": "Blueprint MVP status annotation",
+          "status": "shipped",
+          "description": "Every task in the original MVP phases 1-8 carries a status verified against the tree rather than assumed, and the v0.9-1 phase records this effort. The stale AGENTS.md pointer to .scratch/webmail-v0.1/issues/ is replaced by the version-scoped .scratch/<version>/issues/ convention.",
+          "acceptance_criteria": [
+            "Phases 1-8 tasks carry a status that matches the code, and any deliberate omission is explained in the resolution",
+            "v0.9-1 exists and lists this effort's tickets with their statuses",
+            "docs/BLUEPRINT.md is regenerated and consistent with the JSON",
+            "AGENTS.md no longer points at a stale effort directory"
+          ],
+          "file_targets": [
+            "docs/blueprint.json",
+            "docs/BLUEPRINT.md",
+            "AGENTS.md"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v0.9-1.6",
+          "title": "Docs sweep, release notes, and release",
+          "description": "Strike what this effort shipped from the v0.6-2 deferred list and the v0.8 release-notes residuals, record the remaining ones honestly, note that offline queued actions stay deferred and need a superseding ADR, and update docs/release-notes-v0.9.md, CHANGELOG.md and the README version matrix. Run the full gate including the browser smoke harness, then independently review the whole release, tag v0.9 and publish the Gitea release.",
+          "acceptance_criteria": [
+            "No shipped item is still listed as deferred; no deferred item is implied done",
+            "The ADR-0014 contradiction is recorded, not hidden",
+            "All gates green, including the browser smoke run",
+            "v0.9 tagged and published with the webmail-linux-amd64 asset"
+          ],
+          "file_targets": [
+            "docs/release-notes-v0.9.md",
+            "CHANGELOG.md",
+            "README.md",
+            "docs/blueprint.json",
+            "docs/BLUEPRINT.md"
+          ],
+          "dependencies": [
+            "v0.9-1.1",
+            "v0.9-1.2",
+            "v0.9-1.3",
+            "v0.9-1.4",
+            "v0.9-1.5"
+          ]
+        }
+      ],
+      "verification_gates": [
+        {
+          "type": "custom_command",
+          "description": "Full local gate green",
+          "command": "./scripts/ci.sh"
+        },
+        {
+          "type": "custom_command",
+          "description": "Browser smoke harness green against the live stack",
           "command": "cd tools/browser-smoke && go run ./cmd/smoke"
         },
         "Independent reviewer pass on the release as a whole"
