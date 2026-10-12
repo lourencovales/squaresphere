@@ -51,27 +51,82 @@ func ApplyAttendeePartStat(cal *ical.Calendar, uid, address, partStat, cn string
 // whose cal-address equals address (case-insensitively), or nil when there is no
 // such master or attendee.
 func masterAttendee(cal *ical.Calendar, uid, address string) *ical.Prop {
-	if cal == nil {
+	comp := masterComponent(cal, uid)
+	if comp == nil {
 		return nil
 	}
 	address = strings.TrimSpace(address)
+	attendees := comp.Props[ical.PropAttendee]
+	for i := range attendees {
+		if strings.EqualFold(trimMailto(attendees[i].Value), address) {
+			return &attendees[i]
+		}
+	}
+	return nil
+}
+
+// masterComponent returns the master VEVENT (the one without a RECURRENCE-ID)
+// named by uid, or nil when there is no such component.
+func masterComponent(cal *ical.Calendar, uid string) *ical.Component {
+	if cal == nil {
+		return nil
+	}
 	for _, comp := range cal.Children {
 		if comp.Name != ical.CompEvent || comp.Props.Get(ical.PropRecurrenceID) != nil {
 			continue
 		}
-		uidProp := comp.Props.Get(ical.PropUID)
-		if uidProp == nil || uidProp.Value != uid {
-			continue
+		if uidProp := comp.Props.Get(ical.PropUID); uidProp != nil && uidProp.Value == uid {
+			return comp
 		}
-		attendees := comp.Props[ical.PropAttendee]
-		for i := range attendees {
-			if strings.EqualFold(trimMailto(attendees[i].Value), address) {
-				return &attendees[i]
-			}
-		}
-		return nil
 	}
 	return nil
+}
+
+// The X- property this app writes on a stored VEVENT to remember the removal
+// CANCELs the resource still owes. It names one removed attendee per property.
+// It rides on the stored resource only: outgoing iTIP messages are built from
+// the event model, whose rebuild drops it (see Event.component), so it never
+// reaches the wire.
+const propPendingCancel = "X-WEBMAIL-CANCEL-PENDING"
+
+// PendingCancels returns the cal-addresses recorded on the master VEVENT named
+// by uid as still owing a removal CANCEL, in the order they were written. A
+// missing master or an empty ledger yields nil.
+func PendingCancels(cal *ical.Calendar, uid string) []string {
+	comp := masterComponent(cal, uid)
+	if comp == nil {
+		return nil
+	}
+	props := comp.Props[propPendingCancel]
+	if len(props) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(props))
+	for _, prop := range props {
+		if address := strings.TrimSpace(prop.Value); address != "" {
+			out = append(out, address)
+		}
+	}
+	return out
+}
+
+// SetPendingCancels replaces the removal-CANCEL ledger on the master VEVENT
+// named by uid with addresses, so a retry re-derives exactly the CANCELs still
+// owed. An empty set (or a missing master) clears the ledger.
+func SetPendingCancels(cal *ical.Calendar, uid string, addresses []string) {
+	comp := masterComponent(cal, uid)
+	if comp == nil {
+		return
+	}
+	comp.Props.Del(propPendingCancel)
+	for _, address := range addresses {
+		if address = strings.TrimSpace(address); address == "" {
+			continue
+		}
+		prop := ical.NewProp(propPendingCancel)
+		prop.Value = address
+		comp.Props.Add(prop)
+	}
 }
 
 // The X- parameters this app writes on an ATTENDEE line to remember the last

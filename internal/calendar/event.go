@@ -540,6 +540,10 @@ func (e Event) component() (*ical.Component, error) {
 		comp = ical.NewComponent(ical.CompEvent)
 	}
 	props := comp.Props
+	// The removal-CANCEL ledger rides on the stored resource only; a model rebuild
+	// must never carry it into an outgoing iTIP message, so drop it here. The
+	// server sets it on the encoded resource after Encode (putEventsPendingCancels).
+	props.Del(propPendingCancel)
 
 	props.SetText(ical.PropUID, e.UID)
 	switch {

@@ -183,6 +183,9 @@ func TestInvitationAcceptSendsReplyAndStoresEvent(t *testing.T) {
 	if org := vevent.Props.Get(ical.PropOrganizer); org == nil || org.Value != "mailto:alice@example.org" {
 		t.Errorf("REPLY ORGANIZER = %v, want alice", org)
 	}
+	if prop := vevent.Props.Get("X-WEBMAIL-CANCEL-PENDING"); prop != nil {
+		t.Errorf("REPLY leaked the pending-CANCEL ledger: %v", prop)
+	}
 
 	if len(fc.put) != 1 {
 		t.Fatalf("stored %d objects, want 1", len(fc.put))

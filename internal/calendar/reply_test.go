@@ -126,6 +126,73 @@ func TestAttendeeResponseRevisionRoundTrip(t *testing.T) {
 	SetAttendeeResponseRevision(nil, "x", "bob@example.com", 1, stamp)
 }
 
+// TestPendingCancelsRoundTrip pins the removal-CANCEL ledger: one property per
+// removed address on the master VEVENT, read back in order, cleared by an empty
+// set, and dropped by a model rebuild so it never reaches the wire.
+func TestPendingCancelsRoundTrip(t *testing.T) {
+	cal := decodeCalendar(t, []byte(delegatedICS))
+	if got := PendingCancels(cal, "delegated@example.com"); got != nil {
+		t.Fatalf("PendingCancels on a fresh resource = %v, want nil", got)
+	}
+	SetPendingCancels(cal, "delegated@example.com", []string{"carol@example.com", "dave@example.com"})
+	got := PendingCancels(cal, "delegated@example.com")
+	if len(got) != 2 || got[0] != "carol@example.com" || got[1] != "dave@example.com" {
+		t.Fatalf("PendingCancels = %v, want the two recorded addresses in order", got)
+	}
+
+	// A model rebuild must not carry the ledger into an outgoing iTIP message.
+	events, err := ParseCalendar(cal, "")
+	if err != nil {
+		t.Fatalf("ParseCalendar: %v", err)
+	}
+	comp, err := events[0].component()
+	if err != nil {
+		t.Fatalf("component: %v", err)
+	}
+	if comp.Props.Get(propPendingCancel) != nil {
+		t.Error("a model rebuild carried the pending-CANCEL ledger; it must stay on the stored resource")
+	}
+
+	SetPendingCancels(cal, "delegated@example.com", nil)
+	if got := PendingCancels(cal, "delegated@example.com"); got != nil {
+		t.Errorf("PendingCancels after clear = %v, want nil", got)
+	}
+	// An unknown uid is a no-op rather than a panic.
+	SetPendingCancels(cal, "other@example.com", []string{"x@example.com"})
+	if got := PendingCancels(cal, "other@example.com"); got != nil {
+		t.Errorf("PendingCancels for an unknown uid = %v, want nil", got)
+	}
+}
+
+// TestEncodeITIPDropsPendingCancelLedgerForEveryMethod proves the stored
+// removal-CANCEL ledger never reaches the wire on any iTIP method: a REQUEST, a
+// CANCEL, and a REPLY encoded from a resource that carries it all drop the
+// property, not only the retried CANCEL (ticket 04 review).
+func TestEncodeITIPDropsPendingCancelLedgerForEveryMethod(t *testing.T) {
+	for _, method := range []string{MethodRequest, MethodCancel, MethodReply} {
+		t.Run(method, func(t *testing.T) {
+			cal := decodeCalendar(t, []byte(delegatedICS))
+			SetPendingCancels(cal, "delegated@example.com", []string{"carol@example.com"})
+			events, err := ParseCalendar(cal, "")
+			if err != nil {
+				t.Fatalf("ParseCalendar: %v", err)
+			}
+			data, err := EncodeITIP(events, method, time.Date(2026, time.May, 20, 12, 0, 0, 0, time.UTC))
+			if err != nil {
+				t.Fatalf("EncodeITIP: %v", err)
+			}
+			for _, comp := range decodeCalendar(t, data).Children {
+				if comp.Name != ical.CompEvent {
+					continue
+				}
+				if prop := comp.Props.Get(propPendingCancel); prop != nil {
+					t.Errorf("%s VEVENT leaked the pending-CANCEL ledger: %v", method, prop)
+				}
+			}
+		})
+	}
+}
+
 // TestReplySuperseded proves the per-attendee staleness rule: a reply answering
 // an event revision older than the master is always stale, an attendee's own
 // out-of-order reply is stale, but another attendee's first reply is not.

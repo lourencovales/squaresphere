@@ -147,13 +147,19 @@ func removedAttendees(stored, current []calendar.Attendee) []calendar.Attendee {
 // formatAttendeeAddresses renders an event's attendees for the form input as a
 // comma-separated address list.
 func formatAttendeeAddresses(attendees []calendar.Attendee) string {
+	return strings.Join(attendeeAddressList(attendees), ", ")
+}
+
+// attendeeAddressList returns an attendee list's bare addresses, dropping any
+// blank entry, so a caller can persist or send to them one by one.
+func attendeeAddressList(attendees []calendar.Attendee) []string {
 	addresses := make([]string, 0, len(attendees))
 	for _, att := range attendees {
 		if address := strings.TrimSpace(att.Address); address != "" {
 			addresses = append(addresses, address)
 		}
 	}
-	return strings.Join(addresses, ", ")
+	return addresses
 }
 
 // organizerIdentity resolves the send-as identity that matches a stored
@@ -212,8 +218,9 @@ func (s *Server) sendInvitations(ctx context.Context, user *AuthUser, identity s
 
 // resendStoredInvitation resends the invitation already stored for the resource
 // a retry form names, from the stored organizer identity to every stored
-// attendee and with the stored SEQUENCE (no bump). It never rewrites the
-// resource, so it is the recovery path for a save whose SMTP send failed.
+// attendee and with the stored SEQUENCE (no bump). It rewrites the resource only
+// to clear delivered entries from the removal-CANCEL ledger, so it is the
+// recovery path for a save whose SMTP send failed.
 func (s *Server) resendStoredInvitation(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm) error {
 	path := strings.TrimSpace(form.Path)
 	if path == "" {
@@ -234,6 +241,15 @@ func (s *Server) resendStoredInvitation(ctx context.Context, user *AuthUser, act
 	if !ok {
 		return fmt.Errorf("The event could not be loaded. Please try again.")
 	}
+	// A previous save may have failed after writing the resource but before
+	// delivering every removal CANCEL. The stored ledger names exactly the
+	// attendees still owed one, so flush those before (re)sending the current
+	// attendees' REQUEST and never repeat a CANCEL that already went out.
+	if pending := calendar.PendingCancels(object.Data, master.UID); len(pending) > 0 {
+		if err := s.resendPendingCancels(ctx, user, actions, path, master, pending); err != nil {
+			return err
+		}
+	}
 	if len(master.Attendees) == 0 {
 		return nil
 	}
@@ -242,6 +258,54 @@ func (s *Server) resendStoredInvitation(ctx context.Context, user *AuthUser, act
 		return err
 	}
 	return s.sendInvitations(ctx, user, identity, master, calendar.MethodRequest)
+}
+
+// resendPendingCancels delivers the removal CANCELs the stored ledger still owes
+// (STATUS omitted, only that attendee listed, the stored SEQUENCE), clearing
+// each from the ledger as it goes so an interrupted retry resends only what is
+// left.
+func (s *Server) resendPendingCancels(ctx context.Context, user *AuthUser, actions CalendarActions, path string, master calendar.Event, pending []string) error {
+	identity, err := s.organizerIdentity(ctx, user, master.Organizer)
+	if err != nil {
+		return err
+	}
+	for i, address := range pending {
+		cancel := master
+		if cancel.Organizer == nil {
+			// A clear-all save leaves a personal master with no ORGANIZER, but a
+			// CANCEL still needs one (RFC 5546). Fall back to the resolved send-as
+			// identity, mirroring sendUpdateInvitations' first attempt.
+			cancel.Organizer = &calendar.Organizer{Address: identity.Address, CN: identity.DisplayName}
+		}
+		cancel.Status = "" // uninviting one attendee omits STATUS
+		cancel.Attendees = []calendar.Attendee{{Address: address}}
+		if err := s.sendInvitations(ctx, user, identity, cancel, calendar.MethodCancel); err != nil {
+			return err
+		}
+		if err := s.setPendingCancels(ctx, user, actions, path, master.UID, pending[i+1:]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// setPendingCancels rewrites the stored resource's removal-CANCEL ledger to
+// addresses (an empty set clears it), so a retry re-derives exactly the CANCELs
+// still outstanding.
+func (s *Server) setPendingCancels(ctx context.Context, user *AuthUser, actions CalendarActions, path, uid string, addresses []string) error {
+	object, err := actions.GetObject(ctx, path)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "calendar: load event for pending-cancel ledger",
+			"request_id", RequestID(ctx), "user", user.Username, "path", path, "error", err)
+		return fmt.Errorf("The event could not be saved. Please try again.")
+	}
+	calendar.SetPendingCancels(object.Data, uid, addresses)
+	if _, err := actions.PutObject(ctx, path, object.Data); err != nil {
+		s.logger.ErrorContext(ctx, "calendar: store pending-cancel ledger",
+			"request_id", RequestID(ctx), "user", user.Username, "path", path, "error", err)
+		return fmt.Errorf("The event could not be saved. Please try again.")
+	}
+	return nil
 }
 
 // buildInvitation renders one iTIP message: a multipart/alternative body with a
