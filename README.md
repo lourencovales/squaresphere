@@ -4,7 +4,10 @@ A self-hosted IMAP/SMTP webmail client in Go + htmx, built to sit on an existing
 postfix + dovecot + postgres mail stack. The plan of record is
 `docs/BLUEPRINT.md` (rendered from `docs/blueprint.json`); architecture
 decisions live in `docs/adr/` and domain vocabulary in `GLOSSARY.md`.
-Deployment is documented in [`docs/deployment.md`](docs/deployment.md); what
+Deployment is documented in [`docs/deployment.md`](docs/deployment.md); the
+**v1.0 compatibility and support policy** — the frozen config, routes and
+schema, the deprecation policy and the support envelope — is
+[`docs/compatibility.md`](docs/compatibility.md); what
 shipped in this release and its known limitations are in
 [`docs/release-notes-v0.9.md`](docs/release-notes-v0.9.md) (the v0.8 baseline is
 [`docs/release-notes-v0.8.md`](docs/release-notes-v0.8.md), the v0.7 baseline is

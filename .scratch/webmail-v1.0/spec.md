@@ -54,7 +54,7 @@ user overrode a recommendation are marked.
 | D2 | What 1.0 buys | A stability promise; features stay 1.x |
 | D3 | The release blocker | Credential or mail-data compromise |
 | D4 | Scope | Every ticket below; the scale envelope was dropped |
-| D5 | Session-key rotation | **Ships in 1.0** as an explicit operator CLI sweep with a dry-run |
+| D5 | Session-key rotation | **Already shipped** (v0.2, `v0.2-2.2`); 1.0 adds the **`--dry-run`** D5 promised and re-verifies the guarantees |
 | D6 | Discharging the security blocker | Threat model (02) + `oracle` consistency pass + a separate adversarial pass; the external human review stays `ready-for-human` |
 | D7 | Frozen interfaces | Config keys, HTTP routes, storage schema. The hook API is **excluded** — internal-only |
 | D8 | Upgrade risk | Gate only the **tested upgrade path**; no DR system |
@@ -69,9 +69,9 @@ user overrode a recommendation are marked.
 | D17 | Sequencing | Definition first, then hardening, **serial** (one writer per worktree; the tickets share documents) |
 
 Two implementation details taken as defaults rather than put to the user: the
-rotation command is named `webmail-rotate-session-key` (matching
-`cmd/webmail-migrate-store`), and it **extends ADR-0003** rather than adding an ADR,
-since it implements the keyring ADR-0003 already describes.
+rotation command is named `webmail-rotate-key` (it already exists, shaped like
+`cmd/webmail-migrate-store`), and its contract lives in **ADR-0010** — the
+dedicated keyring ADR — not ADR-0003, which covers the vault itself.
 
 ## Tickets
 

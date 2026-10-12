@@ -706,7 +706,7 @@ Cheap hook seams at: message.render (pre/post sanitize), message.send (pre/post)
 
 **Depends on:** 8.2
 
-docs/deployment.md: systemd unit, config reference with production values (behind nginx/caddy or direct TLS), Postgres user/database setup, Dovecot notes (special-use folders, mail_max_userip_connections >= pool cap, imap_idle_notify_interval, NOTIFY needs mailbox_list_index=yes), Postfix submission verification (587 STARTTLS, relay policy), backup (Postgres dump), upgrade path (binary replace + migrations), optional Roundcube migration note. Final: run CI, review security-critical files, update README (screenshots, quickstart, feature matrix vs Roundcube), tag v0.1. Non-blocking for the v0.1 tag: 7.4 (UX polish), 8.3 (benchmarks), and 8.4 (plugin architecture design doc) may trail the tag. Explicit v1 defers: application-UI i18n and Prometheus/structured metrics do not ship in v1; session-key rotation is designed-for (vault key id) but not implemented.
+docs/deployment.md: systemd unit, config reference with production values (behind nginx/caddy or direct TLS), Postgres user/database setup, Dovecot notes (special-use folders, mail_max_userip_connections >= pool cap, imap_idle_notify_interval, NOTIFY needs mailbox_list_index=yes), Postfix submission verification (587 STARTTLS, relay policy), backup (Postgres dump), upgrade path (binary replace + migrations), optional Roundcube migration note. Final: run CI, review security-critical files, update README (screenshots, quickstart, feature matrix vs Roundcube), tag v0.1. Non-blocking for the v0.1 tag: 7.4 (UX polish), 8.3 (benchmarks), and 8.4 (plugin architecture design doc) may trail the tag. Explicit v1 defers: application-UI i18n and Prometheus/structured metrics do not ship in v1. (Corrected during the v1.0 effort: session-key rotation IS implemented — it shipped in v0.2 as task v0.2-2.2, with the read-side keyring recorded in ADR-0010 — so the claim that it was "designed-for (vault key id) but not implemented" was stale and is withdrawn.)
 
 **Acceptance criteria:**
 
@@ -1767,5 +1767,152 @@ Strike what this effort shipped from the v0.6-2 deferred list and the v0.8 relea
   cd tools/browser-smoke && go run ./cmd/smoke
   ```
 - Independent reviewer pass on the release as a whole
+
+---
+
+## Phase v1.0-1: v1.0: the stability promise — a compatibility policy, a threat model, an upgrade path, and the release
+
+v1.0 is a stability promise, not a feature milestone: the promise is that the interfaces are frozen with a stated deprecation policy, that an operator can run and upgrade it, and that its security properties are known and attacked. This phase writes the contract (config keys, HTTP routes and storage schema frozen; the plugin hook bus explicitly excluded as an internal seam), models the threats, reviews them (a decision-consistency pass, an adversarial pass, and a prepared brief for the external human review that this environment cannot perform), adds health/readiness endpoints, enforces the quality gate in CI, proves a tested upgrade path from v0.9 with a downgrade story, resolves the long-deferred live QUOTA/ManageSieve question by declaring those paths unsupported and testing their degradation, adds the dry-run to the existing key-rotation CLI, and ships. Live QUOTA and ManageSieve stay in the tree; application-UI i18n, Prometheus metrics and the supported scale envelope are explicitly out of 1.0.
+
+### Tasks
+
+### v1.0-1.1 Define v1.0: scope, compatibility policy and support envelope
+
+**Depends on:** none
+
+Write the v1.0 contract: the frozen interfaces (config sections, HTTP routes, storage schema, with the plugin hook API explicitly excluded), the deprecation policy, the support envelope, the supported upgrade sources (v0.9 only), and the deliberately-unaddressed list (i18n/WCAG, metrics, live QUOTA/ManageSieve, queued offline actions, sharing/ACLs, plugin loading, the unstated scale envelope). Relabel docs/plugins.md as a design document rather than a contract, add the v1.0 phase to the plan of record, and link the contract from the README.
+
+**Acceptance criteria:**
+
+- The compatibility document states the frozen interfaces, the deprecation policy, the support envelope and the supported upgrade sources, and is reachable from README.md
+- Every config section, route family and migration file named in it exists in the tree
+- The hook API appears explicitly as not frozen, and docs/plugins.md no longer reads as a contract
+- The i18n/a11y non-decision and the unsupported server paths are stated rather than omitted
+
+**File targets:** `docs/compatibility.md`, `docs/plugins.md`, `README.md`, `docs/blueprint.json`, `docs/BLUEPRINT.md`
+
+### v1.0-1.2 Threat model for a credential-holding webmail
+
+**Depends on:** none
+
+Model the assets (mail content, the IMAP/SMTP credentials in the vault, the vault and session keys, the envelope cache) and the boundaries (browser, reverse proxy, IMAP/SMTP, CardDAV/CalDAV, Postgres/SQLite), with abuse cases and the mitigation each one relies on, tying mitigations to the code and the ADRs that implement them.
+
+**Acceptance criteria:**
+
+- Every asset and trust boundary is named, with the abuse cases against it
+- Each claimed mitigation names where it is implemented and which test covers it
+- Accepted risks are stated as accepted, with a reason, rather than omitted
+
+**File targets:** `docs/security/threat-model.md`, `docs/adr/`
+
+### v1.0-1.3 Independent security review
+
+**Depends on:** v1.0-1.2
+
+Attack the threat model's mitigations: a decision-consistency pass across the threat model, the ADRs and the code; a separate adversarial pass against the sanitizer, the render boundary, the session/vault path, iMIP, and the auth/rate-limiting path; and a self-contained brief so a human reviewer can start immediately, covering scope, non-goals and the exit condition.
+
+**Acceptance criteria:**
+
+- Every mitigation the threat model claims is attacked at least once, with the result and evidence recorded
+- Findings are ticketed or explicitly accepted, never left as prose
+- The human-review brief exists and names scope, non-goals and the exit condition; the ticket is labelled ready-for-human and says an agent cannot execute it
+
+**File targets:** `docs/security/`, `docs/agents/triage-labels.md`
+
+### v1.0-1.4 Health/readiness endpoint
+
+**Depends on:** v1.0-1.1
+
+Add liveness and readiness endpoints (readiness bounded by a timeout, unauthenticated and leaking nothing), document what to probe and alert on, and record that a metrics surface was deliberately not added.
+
+**Acceptance criteria:**
+
+- Liveness and readiness endpoints exist, leak no sensitive information, and document their semantics
+- Readiness has a bounded timeout and reports the not-ready case rather than hanging
+- No metrics endpoint is added and the omission is recorded
+
+**File targets:** `internal/server/routes.go`, `docs/deployment.md`
+
+### v1.0-1.5 Enforce the quality gate in CI
+
+**Depends on:** v1.0-1.1
+
+Turn the coverage report into an enforced threshold (fail below 80%) and add a shrinkage check that fails when a package loses its tests or a new package ships with none, with docs stating that the number is enforced and how to reproduce a failure.
+
+**Acceptance criteria:**
+
+- The build fails when coverage falls below 80%, demonstrated
+- The build fails when a package loses its tests, demonstrated
+- Coverage documentation states the threshold is enforced
+
+**File targets:** `scripts/ci.sh`, `.gitea/workflows/ci.yaml`, `docs/coverage.md`
+
+### v1.0-1.6 Tested upgrade path and downgrade story
+
+**Depends on:** v1.0-1.1
+
+Prove the upgrade from v0.9 on both storage backends, show the resulting schema and data match a fresh migration, and write an explicit downgrade story: what happens on a binary downgrade, how to return to the previous release, and where the boundary is.
+
+**Acceptance criteria:**
+
+- An upgrade from v0.9 is tested on both backends and matches a fresh migration
+- The downgrade story is written and its limits are stated plainly
+- The guide states that releases before v0.9 upgrade through v0.9 first
+
+**File targets:** `docs/deployment.md`, `tests/integration/`
+
+### v1.0-1.7 Resolve the unverified server paths (v0.2-5)
+
+**Depends on:** v1.0-1.1
+
+Keep the live QUOTA and ManageSieve code, declare those paths unsupported in 1.0, and test the degradation instead: a server without the quota plugin shows unavailable rather than hanging, a refused ManageSieve port reports the rules page as unavailable, and the skip reason is legible in CI.
+
+**Acceptance criteria:**
+
+- The deferred live QUOTA/ManageSieve tasks no longer read as deferred but as unsupported in 1.0, with the reason
+- Degradation is tested for both features with a bounded timeout and no silent failure
+- No skip remains that a reader could mistake for a broken test
+
+**File targets:** `docs/compatibility.md`, `docs/deployment.md`, `docs/blueprint.json`, `tests/integration/`
+
+### v1.0-1.8 Session-encryption key rotation: dry-run and verification
+
+**Depends on:** v1.0-1.1
+
+Rotation already shipped in v0.2 (v0.2-2.2, ADR-0010) with the webmail-rotate-key CLI, the read-side keyring and idempotent resume; this task adds the dry-run promised for 1.0 and demonstrates the guarantees the contract claims — idempotent skip, interrupted-run readability, key_id bookkeeping, and that plaintext never leaves the process.
+
+**Acceptance criteria:**
+
+- --dry-run reports rows per key and writes nothing, asserted by a test
+- Each claimed guarantee is backed by a named test, or reported as not held
+- ADR-0010 records the operating contract including the dry-run
+
+**File targets:** `cmd/webmail-rotate-key/main.go`, `internal/session/rotate.go`, `internal/session/rotate_test.go`, `docs/adr/0010-session-key-rotation-keyring.md`, `docs/configuration.md`
+
+### v1.0-1.9 Release v1.0
+
+**Depends on:** v1.0-1.2, v1.0-1.3, v1.0-1.4, v1.0-1.5, v1.0-1.6, v1.0-1.7, v1.0-1.8
+
+Gate the release on the promises being backed by artefacts rather than asserted, sweep the docs, update the plan of record, and publish: release notes, CHANGELOG, README matrix, tag and the static release asset.
+
+**Acceptance criteria:**
+
+- Every v1.0 promise is backed by an artefact or recorded as explicitly outstanding
+- No shipped item reads as deferred and no deferred item reads as done
+- The full gate and the browser smoke harness are green, and the published binary reports v1.0
+
+**File targets:** `docs/release-notes-v1.0.md`, `CHANGELOG.md`, `README.md`, `docs/blueprint.json`
+
+### Verification Gates
+
+- Full local gate green
+  ```sh
+  ./scripts/ci.sh
+  ```
+- Browser smoke harness green against the live stack
+  ```sh
+  cd tools/browser-smoke && go run ./cmd/smoke
+  ```
+- Independent reviewer pass on the release as a whole, partitioned by angle
 
 ---
