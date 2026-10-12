@@ -4,15 +4,24 @@
 - [01 Define v1.0: scope, compatibility policy, support envelope](issues/01-define-v1.md)
 - [02 Threat model](issues/02-threat-model.md)
 - [03 Independent security review](issues/03-independent-security-review.md)
-- [04 Health/readiness endpoint and metrics](issues/04-health-and-metrics.md)
+- [04 Health/readiness endpoint](issues/04-health-and-metrics.md)
 - [05 Enforce the quality gate in CI](issues/05-enforce-the-gate.md)
 - [06 Tested upgrade path and downgrade story](issues/06-upgrade-and-downgrade.md)
 - [07 Resolve the unverified server paths](issues/07-unverified-server-paths.md)
-- [08 Supported scale envelope](issues/08-scale-envelope.md)
-- [09 Localization and accessibility scope](issues/09-i18n-and-a11y.md)
-- [10 Release v1.0](issues/10-release.md)
+- [08 Session-encryption key rotation](issues/08-key-rotation.md)
+- [09 Release v1.0](issues/09-release.md)
 
 ## Frontier
 
-`01` is unblocked and gates the rest; `02` gates `03`; `10` depends on all others.
+Serial, per D17:
+
+1. `01` — the v1.0 definition (unblocked; everything is measured against it).
+2. `02` — the threat model (unblocked).
+3. `03` — needs `02`.
+4. `04`, `05`, `06`, `07`, `08` — independent once `01` has fixed the vocabulary.
+5. `09` — needs all of the above.
+
+## Decisions so far
+
+The scoping interview's outcomes are the decision log in [spec.md](spec.md).
 Nothing here is claimed yet.

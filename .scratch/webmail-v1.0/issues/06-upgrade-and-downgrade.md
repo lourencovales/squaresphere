@@ -19,9 +19,10 @@ mode is their production database.
 
 ## Work
 
-- Establish what "supported upgrade source" means for 1.0 (from v0.7? from the
-  last minor? every release?) — this is a decision, and it belongs in
-  `docs/compatibility.md` (ticket `01`).
+- **Supported upgrade sources (D14, settled during scoping): v0.9 only.** Anyone
+  further behind upgrades through v0.9 first, and the guide must say so plainly
+  rather than implying every historical release is a supported source. Record it
+  in `docs/compatibility.md` (ticket `01`), not only here.
 - Add tests that apply the **old schema, then the new migrations**, and assert the
   result matches a from-scratch database — for both backends. A fixture of the
   previous release's schema is the honest input; "run 0001 then 0002" is not the
@@ -38,8 +39,9 @@ mode is their production database.
 
 ## Acceptance criteria
 
-- An upgrade from each supported prior release is tested on both backends and
-  produces the same schema and data as a fresh migration.
+- An upgrade from **v0.9** is tested on both backends and produces the same
+  schema and data as a fresh migration; that is the promise, and the guide states
+  that earlier releases are upgraded through v0.9 first.
 - The downgrade story is written, decided and reproducible by an operator.
 - Anything dropped on upgrade is stated, with a reason.
 - `docs/deployment.md` §8 links to the tested path and the compatibility policy

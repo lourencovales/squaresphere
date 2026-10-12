@@ -19,13 +19,14 @@ shrink".
 
 ## Work
 
-- Turn the coverage report into a **threshold gate**: fail the run below the
-  recorded module total (with a small tolerance, or raise the recorded number and
-  ratchet), and say in `docs/coverage.md` that the number is now enforced.
-- Consider a **per-package floor** for the packages the pyramid leans on hardest
-  (`internal/sanitize`, `internal/compose`, `internal/mailparse`,
-  `internal/calendar`, `internal/storage/...`), so a well-covered package cannot
-  quietly regress behind a rising average.
+- Turn the coverage report into a **threshold gate** (D16): fail the run below
+  **80%** module total, and say in `docs/coverage.md` that the number is now
+  enforced and how to reproduce the failure. 80% is a deliberate floor rather than
+  a quality target — the measured total is 81.9%.
+- Add the **shrinkage check** D16 pairs with it: fail when a package that had
+  tests loses them, or when a new package ships with none. This catches the
+  failure the numeric threshold alone cannot — a coverage drop inside a package
+  hidden by a rising average elsewhere.
 - Make the gate **usable by a human**: print the shortfall and the command to
   reproduce, rather than a bare exit code.
 - Check the other silent gaps in the same pass: does CI fail if the integration
@@ -36,10 +37,11 @@ shrink".
 
 ## Acceptance criteria
 
-- `ci.sh` fails when coverage falls below the recorded threshold, demonstrated by
-  temporarily lowering the threshold or the coverage.
-- `docs/coverage.md` states that the number is enforced and how to reproduce the
-  failure.
+- `ci.sh` fails when coverage falls below **80%**, demonstrated by temporarily
+  lowering the threshold or the coverage.
+- `ci.sh` fails when a package loses its tests, demonstrated the same way.
+- `docs/coverage.md` states that the threshold is enforced and how to reproduce
+  the failure.
 - The release path cannot publish a tree that fails the gate (or the gap is
   documented with a reason).
 
