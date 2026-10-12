@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** —
-**Status:** open
+**Status:** resolved
 
 ## Context
 
@@ -61,4 +61,25 @@ own ledger; this is the remaining instance.
 
 ## Resolution
 
-_(pending)_
+Commits `ade99c1` (the fix) and `a68fb70` (the second write path) on `v0.9`.
+
+`calendar.ReapplyAttendeeResponseRevisions(prior, cal, uid)` copies the stored
+`X-WEBMAIL-RESP-SEQ` / `-DTSTAMP` ledger from the prior body's master onto the
+matching rebuilt `ATTENDEE` lines, per cal-address, and is applied on every
+model-rebuilding write: the whole-event edit and the occurrence save/cancel
+(through `putEventsPendingCancels`, the seam those paths share) and the
+stored-copy rebuild in `storeAttendeeResponse`, which bypasses that seam.
+`createEvent` writes a brand-new resource, so there is no prior ledger to keep;
+the series-delete path performs no rebuild write and so preserves the ledger by
+construction. `Event.component()` still strips both properties on every rebuild,
+so they never reach the wire — pinned for `REQUEST`, `CANCEL` and `REPLY`.
+
+The review earned its keep: it rejected the first commit's claim that the seam
+was the *only* model-rebuilding write, and found `storeAttendeeResponse`'s
+stored-copy branch dropping the ledger — reachable when one address is both
+organizer and attendee on the same UID. A second pass fixed that branch, added
+`TestStoreAttendeeResponseKeepsReplyLedger` (confirmed red before the fix), and
+corrected the helper's contract comment.
+
+Independently reviewed twice (findings fixed and re-verified); final verdict
+**OK**.
