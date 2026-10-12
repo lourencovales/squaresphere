@@ -49,6 +49,10 @@ type Event struct {
 	Attendees []Attendee
 	// Sequence is the VEVENT SEQUENCE revision number (0 for a new event).
 	Sequence int
+	// DTStamp is the VEVENT DTSTAMP, the revision's creation/modification time.
+	// At equal SEQUENCE it breaks the newer-wins tie (RFC 5546 §2.1.5), and it
+	// survives a parse/encode round-trip.
+	DTStamp time.Time
 
 	// Alarms holds the event's DISPLAY reminders parsed from its VALARM
 	// children. They are not encoded from this model: alarms ride on the
@@ -61,6 +65,17 @@ type Event struct {
 	// parse/encode round-trip. It is nil for a newly built event.
 	source *ical.Calendar
 	raw    *ical.Component
+}
+
+// Newer reports whether e obsoletes other as an iTIP revision: a higher
+// SEQUENCE wins, and at equal SEQUENCE the later DTSTAMP wins (RFC 5546
+// §2.1.5). It is false when the two revisions are equal, so a re-delivered
+// identical revision does not count as an update.
+func (e Event) Newer(other Event) bool {
+	if e.Sequence != other.Sequence {
+		return e.Sequence > other.Sequence
+	}
+	return e.DTStamp.After(other.DTStamp)
 }
 
 // Organizer is the VEVENT ORGANIZER (RFC 5545 §3.8.4.3). Address is a bare
@@ -285,6 +300,13 @@ func parseEvent(comp *ical.Component, calendarName string) (Event, error) {
 	if seqProp := props.Get(ical.PropSequence); seqProp != nil {
 		if seq, err := seqProp.Int(); err == nil {
 			ev.Sequence = seq
+		}
+	}
+	// A malformed DTSTAMP is advisory like a malformed SEQUENCE: keep the zero
+	// time rather than fail the event, and let the tie-break treat it as oldest.
+	if stampProp := props.Get(ical.PropDateTimeStamp); stampProp != nil {
+		if stamp, _, err := parseDateTimeProp(stampProp); err == nil {
+			ev.DTStamp = stamp.UTC()
 		}
 	}
 
@@ -519,7 +541,10 @@ func (e Event) component() (*ical.Component, error) {
 	props := comp.Props
 
 	props.SetText(ical.PropUID, e.UID)
-	if props.Get(ical.PropDateTimeStamp) == nil {
+	switch {
+	case !e.DTStamp.IsZero():
+		props.SetDateTime(ical.PropDateTimeStamp, e.DTStamp.UTC())
+	case props.Get(ical.PropDateTimeStamp) == nil:
 		props.SetDateTime(ical.PropDateTimeStamp, time.Now().UTC())
 	}
 	setOrDelText(props, ical.PropSummary, e.Summary)

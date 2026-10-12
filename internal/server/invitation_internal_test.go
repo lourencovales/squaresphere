@@ -586,3 +586,196 @@ func propertyForAttendee(t *testing.T, cal *ical.Calendar, address string) *ical
 	t.Fatalf("no ATTENDEE %q in the encoded calendar", address)
 	return nil
 }
+
+// calendarPartAt encodes an iTIP part with an explicit DTSTAMP, so a test can
+// control the equal-SEQUENCE revision tie-break.
+func calendarPartAt(t *testing.T, method string, event calendar.Event, stamp time.Time) mailparse.CalendarPart {
+	t.Helper()
+	data, err := calendar.EncodeITIP([]calendar.Event{event}, method, stamp)
+	if err != nil {
+		t.Fatalf("EncodeITIP: %v", err)
+	}
+	return mailparse.CalendarPart{Method: method, Component: "vevent", Data: data}
+}
+
+// icsEventStamped builds a one-resource VCALENDAR with an explicit DTSTAMP, so a
+// test can set the stored revision the tie-break compares against.
+func icsEventStamped(uid, summary string, start, end time.Time, stamp, extra string) string {
+	return "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\n" +
+		"BEGIN:VEVENT\r\n" +
+		"UID:" + uid + "\r\n" +
+		"DTSTAMP:" + stamp + "\r\n" +
+		"DTSTART:" + start.UTC().Format("20060102T150405Z") + "\r\n" +
+		"DTEND:" + end.UTC().Format("20060102T150405Z") + "\r\n" +
+		"SUMMARY:" + summary + "\r\n" +
+		extra +
+		"END:VEVENT\r\nEND:VCALENDAR\r\n"
+}
+
+// TestInvitationReplyEqualSequenceTieBreaksOnDTStamp proves that at equal
+// SEQUENCE the later DTSTAMP wins (RFC 5546 §2.1.5): a reply stamped before the
+// stored revision is ignored, and one stamped after it is applied and recorded
+// as the stored revision so a later out-of-order reply is rejected too.
+func TestInvitationReplyEqualSequenceTieBreaksOnDTStamp(t *testing.T) {
+	start := withinWindow(1, 9)
+	storedICS := func(stamp string) string {
+		return icsEventStamped("e-uid", "Project sync", start, start.Add(time.Hour), stamp,
+			"ORGANIZER;CN=Alice:mailto:alice@example.org\r\n"+
+				"ATTENDEE;CN=Bob;PARTSTAT=NEEDS-ACTION:mailto:bob@example.net\r\n"+
+				"SEQUENCE:2\r\n")
+	}
+	stampAt := func(s string) time.Time {
+		t.Helper()
+		ts, err := time.Parse("20060102T150405Z", s)
+		if err != nil {
+			t.Fatalf("parse stamp %q: %v", s, err)
+		}
+		return ts
+	}
+
+	t.Run("an older stamp is ignored", func(t *testing.T) {
+		fc := newFakeCalendar()
+		fc.calendars = []calendar.Calendar{workCalendar()}
+		fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics", storedICS("20260601T120000Z"))}
+		part := calendarPartAt(t, calendar.MethodReply, requestEvent("e-uid", "Project sync", 2,
+			calendar.Attendee{Address: "bob@example.net", CN: "Bob", PartStat: "ACCEPTED"}),
+			stampAt("20260601T110000Z"))
+		s := invitationServerFor(t, fc, nil, nil, invitationMessageSource(part))
+
+		rec := calendarRequest(t, http.MethodPost, "/mail/invitation?folder=INBOX&page=1&uid=1", url.Values{
+			"csrf_token": {"csrf-1"},
+			"intent":     {"apply"},
+		}, organizerUser(), s.handleMailInvitation)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if len(fc.put) != 0 {
+			t.Errorf("equal-sequence older reply wrote %d objects, want none", len(fc.put))
+		}
+		if !strings.Contains(rec.Body.String(), "older revision") {
+			t.Errorf("older reply did not report being ignored:\n%s", rec.Body.String())
+		}
+	})
+
+	t.Run("a newer stamp is applied and recorded", func(t *testing.T) {
+		fc := newFakeCalendar()
+		fc.calendars = []calendar.Calendar{workCalendar()}
+		fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics", storedICS("20260601T110000Z"))}
+		part := calendarPartAt(t, calendar.MethodReply, requestEvent("e-uid", "Project sync", 2,
+			calendar.Attendee{Address: "bob@example.net", CN: "Bob", PartStat: "ACCEPTED"}),
+			stampAt("20260601T120000Z"))
+		s := invitationServerFor(t, fc, nil, nil, invitationMessageSource(part))
+
+		rec := calendarRequest(t, http.MethodPost, "/mail/invitation?folder=INBOX&page=1&uid=1", url.Values{
+			"csrf_token": {"csrf-1"},
+			"intent":     {"apply"},
+		}, organizerUser(), s.handleMailInvitation)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+		}
+		if len(fc.put) != 1 {
+			t.Fatalf("newer reply wrote %d objects, want 1", len(fc.put))
+		}
+		if got := propertyForAttendee(t, fc.put[0].cal, "bob@example.net").Params.Get(ical.ParamParticipationStatus); got != "ACCEPTED" {
+			t.Errorf("stored PARTSTAT = %q, want ACCEPTED", got)
+		}
+		if got := findEvent(t, fc.put[0].cal, "").Props.Get(ical.PropDateTimeStamp); got == nil || got.Value != "20260601T120000Z" {
+			t.Errorf("stored DTSTAMP = %v, want the applied reply's 20260601T120000Z", got)
+		}
+	})
+}
+
+// TestInvitationCancelEqualSequenceTieBreaksOnDTStamp proves the CANCEL gate
+// uses the same tie-break: at equal SEQUENCE an older-stamped CANCEL leaves the
+// event, a newer-stamped one removes it.
+func TestInvitationCancelEqualSequenceTieBreaksOnDTStamp(t *testing.T) {
+	start := withinWindow(1, 9)
+	seed := func(fc *fakeCalendar, stamp string) {
+		fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+			icsEventStamped("e-uid", "Project sync", start, start.Add(time.Hour), stamp,
+				"ORGANIZER;CN=Alice:mailto:alice@example.org\r\n"+
+					"ATTENDEE;CN=Bob;PARTSTAT=ACCEPTED:mailto:bob@example.net\r\n"+
+					"SEQUENCE:2\r\n"))}
+	}
+	post := func(t *testing.T, fc *fakeCalendar, stamp string) *httptest.ResponseRecorder {
+		t.Helper()
+		ts, err := time.Parse("20060102T150405Z", stamp)
+		if err != nil {
+			t.Fatalf("parse stamp %q: %v", stamp, err)
+		}
+		part := calendarPartAt(t, calendar.MethodCancel, requestEvent("e-uid", "Project sync", 2,
+			calendar.Attendee{Address: "bob@example.net", CN: "Bob", PartStat: "ACCEPTED"}), ts)
+		s := invitationServerFor(t, fc, nil, nil, invitationMessageSource(part))
+		return calendarRequest(t, http.MethodPost, "/mail/invitation?folder=INBOX&page=1&uid=1", url.Values{
+			"csrf_token": {"csrf-1"},
+			"intent":     {"remove"},
+		}, invitationUser(), s.handleMailInvitation)
+	}
+
+	t.Run("an older stamp is ignored", func(t *testing.T) {
+		fc := newFakeCalendar()
+		fc.calendars = []calendar.Calendar{workCalendar()}
+		seed(fc, "20260601T120000Z")
+		rec := post(t, fc, "20260601T110000Z")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if len(fc.deleted) != 0 {
+			t.Errorf("equal-sequence older cancellation deleted %v, want nothing", fc.deleted)
+		}
+		if !strings.Contains(rec.Body.String(), "older revision") {
+			t.Errorf("older cancellation did not report being ignored:\n%s", rec.Body.String())
+		}
+	})
+
+	t.Run("a newer stamp removes the event", func(t *testing.T) {
+		fc := newFakeCalendar()
+		fc.calendars = []calendar.Calendar{workCalendar()}
+		seed(fc, "20260601T110000Z")
+		rec := post(t, fc, "20260601T120000Z")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if len(fc.deleted) != 1 || fc.deleted[0] != "/cal/work/e.ics" {
+			t.Errorf("deleted = %v, want the stored resource", fc.deleted)
+		}
+	})
+}
+
+// TestInvitationStaleRequestIgnored proves a re-delivered REQUEST older than the
+// stored revision neither rewrites the user's copy nor sends a REPLY: the
+// attendee-side gate matches the REPLY/CANCEL staleness gates.
+func TestInvitationStaleRequestIgnored(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+		icsEventStamped("e-uid", "Project sync", start, start.Add(time.Hour), "20260601T120000Z",
+			"ORGANIZER;CN=Alice:mailto:alice@example.org\r\n"+
+				"ATTENDEE;CN=Bob;PARTSTAT=ACCEPTED:mailto:bob@example.net\r\n"+
+				"SEQUENCE:2\r\n"))}
+	sender := &recordingSender{}
+	part := calendarPart(t, calendar.MethodRequest, requestEvent("e-uid", "Project sync", 1,
+		calendar.Attendee{Address: "bob@example.net", CN: "Bob", RSVP: true}))
+	s := invitationServerFor(t, fc, sender, nil, invitationMessageSource(part))
+
+	rec := calendarRequest(t, http.MethodPost, "/mail/invitation?folder=INBOX&page=1&uid=1", url.Values{
+		"csrf_token": {"csrf-1"},
+		"intent":     {"accept"},
+	}, invitationUser(), s.handleMailInvitation)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+	}
+	if len(fc.put) != 0 {
+		t.Errorf("stale request wrote %d objects, want none", len(fc.put))
+	}
+	if len(sender.msgs) != 0 {
+		t.Errorf("stale request sent %d replies, want none", len(sender.msgs))
+	}
+	if !strings.Contains(rec.Body.String(), "older revision") {
+		t.Errorf("stale request did not report being ignored:\n%s", rec.Body.String())
+	}
+}

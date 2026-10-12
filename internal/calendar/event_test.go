@@ -664,3 +664,61 @@ func mustLocation(t *testing.T, name string) *time.Location {
 	}
 	return loc
 }
+
+// TestEventNewerRevision pins the RFC 5546 §2.1.5 obsoletion rule: the higher
+// SEQUENCE wins, and at equal SEQUENCE the later DTSTAMP wins.
+func TestEventNewerRevision(t *testing.T) {
+	rev := func(seq int, stamp string) Event {
+		t.Helper()
+		ts, err := time.Parse("20060102T150405Z", stamp)
+		if err != nil {
+			t.Fatalf("parse stamp %q: %v", stamp, err)
+		}
+		return Event{UID: "u", Sequence: seq, DTStamp: ts}
+	}
+	tests := []struct {
+		name string
+		a, b Event
+		want bool
+	}{
+		{"higher sequence wins", rev(2, "20240101T000000Z"), rev(1, "20250101T000000Z"), true},
+		{"lower sequence loses", rev(1, "20250101T000000Z"), rev(2, "20240101T000000Z"), false},
+		{"equal sequence, later stamp wins", rev(2, "20250101T000000Z"), rev(2, "20240101T000000Z"), true},
+		{"equal sequence, earlier stamp loses", rev(2, "20240101T000000Z"), rev(2, "20250101T000000Z"), false},
+		{"equal sequence, equal stamp is not newer", rev(2, "20240101T000000Z"), rev(2, "20240101T000000Z"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.a.Newer(tt.b); got != tt.want {
+				t.Errorf("Newer() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestDTStampRoundTrips proves the authored DTSTAMP is parsed into the model and
+// re-encoded unchanged, so the stored revision keeps the stamp the tie-break
+// compares against.
+func TestDTStampRoundTrips(t *testing.T) {
+	events, err := Parse([]byte(lisbonRoundTripICS), "work")
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("parsed %d events, want 1", len(events))
+	}
+	want, err := time.Parse("20060102T150405Z", "20240301T120000Z")
+	if err != nil {
+		t.Fatalf("parse stamp: %v", err)
+	}
+	if !events[0].DTStamp.Equal(want) {
+		t.Fatalf("DTStamp = %s, want %s", events[0].DTStamp, want)
+	}
+	encoded, err := Encode(events)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	if !strings.Contains(string(encoded), "DTSTAMP:20240301T120000Z") {
+		t.Errorf("encoded iCalendar lost the authored DTSTAMP:\n%s", encoded)
+	}
+}

@@ -2,6 +2,7 @@ package calendar
 
 import (
 	"strings"
+	"time"
 
 	"github.com/emersion/go-ical"
 )
@@ -43,4 +44,24 @@ func ApplyAttendeePartStat(cal *ical.Calendar, uid, address, partStat, cn string
 		return false
 	}
 	return false
+}
+
+// SetMasterDTStamp sets the DTSTAMP of the master VEVENT named by uid, so the
+// stored copy records the revision last applied to it and the next same-SEQUENCE
+// reply can be compared against it. A zero stamp or an absent master is a no-op.
+func SetMasterDTStamp(cal *ical.Calendar, uid string, stamp time.Time) {
+	if cal == nil || stamp.IsZero() {
+		return
+	}
+	for _, comp := range cal.Children {
+		if comp.Name != ical.CompEvent || comp.Props.Get(ical.PropRecurrenceID) != nil {
+			continue
+		}
+		uidProp := comp.Props.Get(ical.PropUID)
+		if uidProp == nil || uidProp.Value != uid {
+			continue
+		}
+		comp.Props.SetDateTime(ical.PropDateTimeStamp, stamp.UTC())
+		return
+	}
 }

@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** —
-**Status:** open
+**Status:** resolved
 
 Deferred out of ticket 08; both are small hardening items the ticket-08 reviews
 recorded. Neither blocks v0.5.
@@ -27,3 +27,20 @@ recorded. Neither blocks v0.5.
 - Unit tests: an equal-`SEQUENCE` REPLY applies only when its `DTSTAMP` is
   newer; an older `SEQUENCE` REQUEST is ignored.
 - `gofmt`/`build`/`vet`/`test`; independent `reviewer` pass.
+
+## Resolution
+
+- **`DTSTAMP` tie-break.** Added `Event.DTStamp` (parsed, round-tripped) and
+  `Event.Newer` (RFC 5546 §2.1.5: higher `SEQUENCE`, else later `DTSTAMP`). The
+  REPLY and CANCEL gates now call `staleRevision(stored, incoming)`, which uses
+  the tie-break only when both sides carry a stamp and otherwise falls back to
+  `SEQUENCE` (a missing stamp cannot prove staleness). Applying a REPLY also
+  records its `DTSTAMP` (`calendar.SetMasterDTStamp`) so a later out-of-order
+  reply at the same `SEQUENCE` is rejected too.
+- **Stale-`REQUEST` gate.** `storeAttendeeResponse` now returns
+  `errStaleInvitation` (and sends no REPLY) when the stored copy obsoletes the
+  incoming `REQUEST`.
+- Tests: `TestEventNewerRevision`, `TestDTStampRoundTrips`,
+  `TestInvitationReplyEqualSequenceTieBreaksOnDTStamp`,
+  `TestInvitationCancelEqualSequenceTieBreaksOnDTStamp`,
+  `TestInvitationStaleRequestIgnored`.

@@ -30,6 +30,10 @@ var (
 	errCalendarLoad        = errors.New("server: the calendar could not be read")
 	errCalendarWrite       = errors.New("server: the calendar could not be written")
 	errReplyUnavailable    = errors.New("server: the reply could not be sent")
+	// errStaleInvitation marks a REQUEST for a revision the user's stored copy
+	// has already superseded; it is surfaced verbatim as the banner notice and
+	// stops the REPLY that would otherwise follow.
+	errStaleInvitation = errors.New("This invitation is for an older revision of the event and was ignored.")
 )
 
 // calendarLookupFrom and calendarLookupTo bound the by-UID search window. The
@@ -254,6 +258,11 @@ func (s *Server) storeAttendeeResponse(ctx context.Context, user *AuthUser, inv 
 	if err != nil {
 		return err
 	}
+	if stored != nil && staleRevision(stored.master, inv.master) {
+		// A re-delivered REQUEST for a revision the user already superseded must
+		// not roll the stored copy back (design §5.4's staleness rule).
+		return errStaleInvitation
+	}
 	if stored != nil {
 		cal, err := encodeCalendar([]calendar.Event{inv.master})
 		if err != nil {
@@ -369,7 +378,7 @@ func (s *Server) applyReply(ctx context.Context, user *AuthUser, inv *invitation
 	if stored == nil {
 		return "That event is not in your calendar.", nil
 	}
-	if inv.master.Sequence < stored.master.Sequence {
+	if staleRevision(stored.master, inv.master) {
 		return "That reply is for an older revision of the event and was ignored.", nil
 	}
 	if len(inv.master.Attendees) == 0 {
@@ -389,6 +398,9 @@ func (s *Server) applyReply(ctx context.Context, user *AuthUser, inv *invitation
 	if !calendar.ApplyAttendeePartStat(stored.object.Data, inv.master.UID, reply.Address, reply.PartStat, reply.CN) {
 		return "That event is not in your calendar.", nil
 	}
+	// Record the applied revision so a later out-of-order reply at the same
+	// SEQUENCE is rejected by the DTSTAMP tie-break.
+	calendar.SetMasterDTStamp(stored.object.Data, inv.master.UID, inv.master.DTStamp)
 	if _, err := calStore.PutObject(ctx, stored.path, stored.object.Data); err != nil {
 		s.logger.ErrorContext(ctx, "invitation: apply reply",
 			"request_id", RequestID(ctx), "user", user.Username, "uid", inv.master.UID, "error", err)
@@ -414,7 +426,7 @@ func (s *Server) removeCancelled(ctx context.Context, user *AuthUser, inv *invit
 			"request_id", RequestID(ctx), "user", user.Username, "uid", inv.master.UID)
 		return "That event is not in your calendar.", nil
 	}
-	if inv.master.Sequence < stored.master.Sequence {
+	if staleRevision(stored.master, inv.master) {
 		return "That cancellation is for an older revision of the event and was ignored.", nil
 	}
 	if err := calStore.DeleteObject(ctx, stored.path); err != nil {
@@ -531,6 +543,20 @@ type storedEvent struct {
 	path   string
 	object calendar.Object
 	master calendar.Event
+}
+
+// staleRevision reports whether the stored revision obsoletes incoming, so a
+// message carrying incoming must be ignored. A higher SEQUENCE always wins; at
+// equal SEQUENCE the DTSTAMP tie-break applies only when both sides carry one,
+// since a missing DTSTAMP (malformed iTIP) cannot prove staleness.
+func staleRevision(stored, incoming calendar.Event) bool {
+	if stored.Sequence != incoming.Sequence {
+		return stored.Sequence > incoming.Sequence
+	}
+	if stored.DTStamp.IsZero() || incoming.DTStamp.IsZero() {
+		return false
+	}
+	return stored.DTStamp.After(incoming.DTStamp)
 }
 
 // findStoredEvent locates the user's stored resource carrying uid. It scans
