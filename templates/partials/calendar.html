@@ -243,7 +243,7 @@
 <input type="hidden" name="uid" value="{{.Form.UID}}">
 <input type="hidden" name="invite_retry" value="1">
 <input type="hidden" name="view" value="{{.View}}">
-{{if .Grid}}<input type="hidden" name="date" value="{{(index .Grid 0).Date}}">{{end}}
+<input type="hidden" name="date" value="{{.AnchorDate}}">
 <section class="calendar-retry">
 <h2>Message not sent</h2>
 <p>The event <strong>{{.Form.Title}}</strong> was saved. Retrying sends the message that could not be delivered.</p>

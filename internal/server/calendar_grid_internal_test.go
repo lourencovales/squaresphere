@@ -259,6 +259,63 @@ func TestCalendarGridInviteRetryStaysInTheGrid(t *testing.T) {
 	}
 }
 
+// TestCalendarMonthInviteRetryStaysInTheMonth proves a successful invitation
+// retry submitted from the month view returns to the month the form came from.
+// The month grid has no Grid columns to read a date from, so the panel must
+// carry the anchor itself; anchoring on "today" instead would silently move a
+// retry out of a past month.
+func TestCalendarMonthInviteRetryStaysInTheMonth(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	// A past month, so a retry that falls back to today is visibly wrong.
+	anchor := time.Date(2026, time.March, 15, 9, 0, 0, 0, time.UTC)
+	fc.objects["/cal/work/m.ics"] = []calendar.Object{mustObject(t, "/cal/work/m.ics",
+		scheduledEventICS("m", "Review", anchor, anchor.Add(time.Hour), ""))}
+	sender := &recordingSender{err: context.DeadlineExceeded}
+	s := invitationServer(t, fc, sender, nil)
+
+	moved := anchor.Add(time.Hour)
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"path":       {"/cal/work/m.ics"},
+		"uid":        {"m"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Review"},
+		"timezone":   {"UTC"},
+		"from":       {moved.Format("2006-01-02T15:04")},
+		"to":         {moved.Add(time.Hour).Format("2006-01-02T15:04")},
+		"attendees":  {"bob@example.net"},
+		"organizer":  {"alice@example.org"},
+		"view":       {"month"},
+		"date":       {"2026-03-15"},
+	}, calendarUser(), s.handleCalendarSave)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "March 2026") {
+		t.Fatalf("save did not render the March 2026 month view:\n%s", body)
+	}
+
+	// Retry from the panel's own hidden fields only.
+	sender.err = nil
+	panel := retryPanel(t, body)
+	retry := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token":   {renderedHiddenInput(t, panel, "csrf_token")},
+		"path":         {renderedHiddenInput(t, panel, "path")},
+		"uid":          {renderedHiddenInput(t, panel, "uid")},
+		"invite_retry": {"1"},
+		"view":         {renderedHiddenInput(t, panel, "view")},
+		"date":         {renderedHiddenInput(t, panel, "date")},
+	}, calendarUser(), s.handleCalendarSave)
+	if retry.Code != http.StatusOK {
+		t.Fatalf("retry status = %d, want 200\n%s", retry.Code, retry.Body.String())
+	}
+	if retryBody := retry.Body.String(); !strings.Contains(retryBody, "March 2026") {
+		t.Errorf("successful month retry did not return to the month it came from:\n%s", retryBody)
+	}
+}
+
 func TestGridBlocksPlaceEventsByElapsedFraction(t *testing.T) {
 	loc, err := time.LoadLocation("America/New_York")
 	if err != nil {

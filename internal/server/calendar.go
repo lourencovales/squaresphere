@@ -399,14 +399,18 @@ type agendaPage struct {
 	// Grid holds the day/week hour-grid columns (empty for agenda and month).
 	// Each column carries its own hour marks, so the axis is built per column and
 	// a column crossing a DST transition stays true to itself.
-	Grid      []agendaDay
-	PrevURL   string
-	TodayURL  string
-	NextURL   string
-	AgendaURL string
-	DayURL    string
-	WeekURL   string
-	MonthURL  string
+	Grid []agendaDay
+	// AnchorDate is the view's anchor date as YYYY-MM-DD. The retry panels post
+	// it so a retry re-renders the view it was submitted from — including the
+	// month the user was looking at, which has no Grid to read a date from.
+	AnchorDate string
+	PrevURL    string
+	TodayURL   string
+	NextURL    string
+	AgendaURL  string
+	DayURL     string
+	WeekURL    string
+	MonthURL   string
 
 	// Form holds the event being created or edited; FormOpen shows it.
 	Form     eventForm
@@ -859,6 +863,7 @@ func (s *Server) calendarPage(ctx context.Context, user *AuthUser, form eventFor
 	page := agendaPage{
 		CSRFToken:   user.CSRFToken,
 		View:        string(view),
+		AnchorDate:  anchor.Format(anchorLayout),
 		WindowLabel: windowLabel(view, anchor, from, to, today),
 		PrevURL:     calendarHref(view, shiftAnchor(view, anchor, -1)),
 		TodayURL:    calendarHref(view, today),
@@ -2139,7 +2144,7 @@ func materializeDays(entries []agendaEntry, from, to time.Time, grid bool) []age
 // height are percentages of the day's real duration, so a 23- or 25-hour DST
 // day still maps an event to its true elapsed offset from local midnight.
 func (e agendaEntry) gridBlock(dayKey time.Time) gridBlock {
-	windowEnd := dayKey.AddDate(0, 0, 1)
+	windowEnd := addDays(dayKey, 1)
 	span := windowEnd.Sub(dayKey)
 	start, end := e.start, e.end
 	if !end.After(start) {
