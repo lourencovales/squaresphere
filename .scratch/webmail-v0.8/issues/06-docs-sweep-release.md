@@ -18,9 +18,10 @@ the docs, and take the release.
     right; invitations stay unsigned per ADR-0013).
   - **Strike what shipped**: `DTSTAMP` tie-break + stale-`REQUEST` gate (v0.5
     ticket 09), open-tab-only alarms (v0.6 background alarms), month/week/day
-    views, invitations, and series-edit field preservation (v0.5), live
-    `QUOTA`/ManageSieve verification (documented as graceful-unavailable), and the
-    items this effort delivers.
+    views, invitations, and series-edit field preservation (v0.5), and the
+    items this effort delivers. Leave `v0.2-5` (live `QUOTA`/ManageSieve
+    verification) **deferred**: it is documented as graceful-unavailable and has
+    never shipped, so striking it would claim a capability that does not exist.
   - Keep only genuinely open work in the deferred lists.
 - **Full docs sweep** across the repo, for accuracy and consistency: the README
   (release pointer, feature matrix, layout/library tables), `docs/deployment.md`
