@@ -501,11 +501,12 @@ The equivalent environment overrides are `WEBMAIL_STORAGE_DRIVER=sqlite` and
 `WEBMAIL_SQLITE_PATH=…`. A `config.toml` with no `[storage]` section still
 starts on Postgres, because `storage.driver` defaults to `postgres`.
 
-There is **no Postgres → SQLite data-migration tool**: SQLite is the
-fresh-install path. Adopting it means pointing the webmail at the same
-Dovecot/Postfix accounts and letting the envelope cache rebuild itself on first
-visit (the mail itself already lives in Dovecot). An existing Postgres
-deployment cannot be moved to SQLite by the app.
+There is **no migration *into* SQLite**: SQLite is the fresh-install path.
+Adopting it means pointing the webmail at the same Dovecot/Postfix accounts and
+letting the envelope cache rebuild itself on first visit (the mail itself already
+lives in Dovecot). An existing Postgres deployment is not moved to SQLite by the
+app — Postgres is the scale answer, and the supported direction is the reverse
+(SQLite → Postgres).
 
 The app creates the schema on first start, so `ExecStartPre=/usr/local/bin/webmail-migrate`
 in the systemd unit is a harmless idempotent re-run for SQLite; keep it.

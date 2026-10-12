@@ -8,4 +8,5 @@
 - [04 Dual migrations](issues/04-dual-migrations.md)
 - [05 Cross-driver conformance suite](issues/05-conformance-suite.md)
 - [06 Ops, docs, release](issues/06-ops-docs-release.md)
-- [07 Enable SQLite OFD locking in code](issues/07-ofd-locking-in-code.md)
+
+> The OFD-locking follow-up moved to the v0.8 effort ([`01`](../webmail-v0.8/issues/01-ofd-locking-in-code.md)).

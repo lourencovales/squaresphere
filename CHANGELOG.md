@@ -35,8 +35,8 @@ there is **no schema change and no configuration change**.
   [`docs/release-notes-v0.7.md`](docs/release-notes-v0.7.md)): SQLite allows one
   writer at a time (a cold sync's batched write can make a concurrent `Touch`
   wait up to the 5 s busy timeout), it must live on local disk and per file is
-  one instance (no horizontal scale-out), there is **no Postgres → SQLite
-  data-migration tool** (SQLite is for new installs), SQLite search folds case
+  one instance (no horizontal scale-out), there is **no data-migration tool in
+  either direction** (SQLite is for new, small installs), SQLite search folds case
   **ASCII-only** (a non-ASCII case-insensitive match can hit on Postgres but miss
   on SQLite), and unix-second timestamps can flip an `expires_at` comparison
   inside the final second (irrelevant at multi-hour TTLs).

@@ -216,9 +216,10 @@ Recommend **2**, with a test that asserts both sets reach the same schema versio
 and the same column set. The `pg_advisory_xact_lock` in the runner becomes a
 no-op for SQLite (SQLite serialises writers) or an application-level lock file.
 
-Data migration for an existing Postgres deployment (dump → transform → import)
-is a separate, optional deliverable; the honest default is "SQLite is for new
-installs" and Postgres users do not move.
+Data migration **out of** SQLite — a small install graduating to Postgres when it
+outgrows the embedded backend — is a separate deliverable (v0.8). Moving the
+tother way, into SQLite, is not supported: Postgres is the scale answer, so an
+existing Postgres deployment does not move.
 
 ## Tests
 
@@ -331,7 +332,8 @@ No domain-model change; no change to the IMAP/SMTP/CalDAV clients.
 4. **Small-deployment default:** keep Postgres the default (recommended, so
    existing deployments are untouched), or make SQLite the default for new
    installs.
-5. **Data migration tool** from Postgres → SQLite: build, or scope out.
+5. **Data migration tool** from SQLite → Postgres (the graduating direction):
+   build it (v0.8); migration *into* SQLite is out of scope.
 
 ## Sources
 

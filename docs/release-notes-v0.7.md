@@ -90,8 +90,9 @@ is [ADR-0015](adr/0015-sqlite-storage-backend.md); the scoping study is
   filesystem, and SQLite's own checklist warns that network-filesystem locking
   can corrupt a database. It also means **one instance per database file** —
   there is no horizontal scale-out.
-- **No Postgres → SQLite data-migration tool.** SQLite is for new installs;
-  existing Postgres deployments stay as they are.
+- **No migration tool, in either direction.** SQLite is for new, small installs;
+  an existing Postgres deployment is not moved to SQLite, and a SQLite install is
+  not moved to Postgres.
 - **SQLite search folds case ASCII-only** (`lower()`), so a non-ASCII
   case-insensitive subject/from/to match can hit on Postgres but miss on SQLite.
   The conformance suite asserts only ASCII folding for this reason.

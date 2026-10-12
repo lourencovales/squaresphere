@@ -61,9 +61,9 @@ interfaces**, and Postgres remains the default.
   dialect, convert Postgres to `database/sql`, or abstract individual queries;
   each backend's repositories stay idiomatic, and a shared conformance suite
   (ticket 05) is the guard against drift.
-- SQLite's data lives in one file per instance; sharding per user and a
-  Postgres → SQLite migration tool are out of scope — the honest default is
-  "SQLite is for new installs".
+- SQLite's data lives in one file per instance; sharding per user and migration
+  **into** SQLite are out of scope — the supported direction is SQLite →
+  Postgres, and the honest default is "SQLite is for new, small installs".
 - **Two parity differences are documented, not fixed.** SQLite's `lower()`
   folds **ASCII only**, so a non-ASCII case-insensitive subject/from/to search
   match can hit on Postgres but miss on SQLite; and SQLite stores timestamps as

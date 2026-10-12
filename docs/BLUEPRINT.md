@@ -1616,11 +1616,11 @@ Three items are consciously out of v0.7 and recorded as accepted limitations in 
 
 ### Tasks
 
-### v0.7-2.1 Postgres to SQLite data-migration tool
+### v0.7-2.1 SQLite to Postgres data-migration tool
 
 **Depends on:** none
 
-There is no tool to move an existing Postgres deployment's data to SQLite. The honest default is that SQLite is for new installs; a dump-transform-import tool is optional and separately scoped.
+There is no tool to move a small SQLite install's data to Postgres when the instance grows. Postgres is the scale answer, so the supported direction is SQLite to Postgres (moving the other way is not a path anyone needs). Lands in v0.8.
 
 **Acceptance criteria:**
 
