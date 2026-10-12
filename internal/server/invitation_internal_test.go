@@ -861,3 +861,36 @@ func TestStaleRevision(t *testing.T) {
 		})
 	}
 }
+
+// TestInvitationReplyFromNonGuestReportsGuestList proves the guest-list check
+// precedes the revision gate, so a stranger's stale reply is reported as not on
+// the guest list rather than as an old revision.
+func TestInvitationReplyFromNonGuestReportsGuestList(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+		icsEventStamped("e-uid", "Project sync", start, start.Add(time.Hour), "20260601T120000Z",
+			"ORGANIZER;CN=Alice:mailto:alice@example.org\r\n"+
+				"ATTENDEE;CN=Bob;PARTSTAT=NEEDS-ACTION:mailto:bob@example.net\r\n"+
+				"SEQUENCE:2\r\n"))}
+	// An older revision (seq 1) from carol, who is not on the guest list.
+	part := calendarPart(t, calendar.MethodReply, requestEvent("e-uid", "Project sync", 1,
+		calendar.Attendee{Address: "carol@example.org", CN: "Carol", PartStat: "ACCEPTED"}))
+	s := invitationServerFor(t, fc, nil, nil, invitationMessageSource(part))
+
+	rec := calendarRequest(t, http.MethodPost, "/mail/invitation?folder=INBOX&page=1&uid=1", url.Values{
+		"csrf_token": {"csrf-1"},
+		"intent":     {"apply"},
+	}, organizerUser(), s.handleMailInvitation)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if len(fc.put) != 0 {
+		t.Errorf("non-guest reply wrote %d objects, want none", len(fc.put))
+	}
+	if !strings.Contains(rec.Body.String(), "not on the guest list") {
+		t.Errorf("non-guest reply did not report the guest list:\n%s", rec.Body.String())
+	}
+}

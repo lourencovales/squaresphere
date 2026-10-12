@@ -389,11 +389,13 @@ func (s *Server) applyReply(ctx context.Context, user *AuthUser, inv *invitation
 			"attendees", len(inv.master.Attendees))
 	}
 	reply := inv.master.Attendees[0]
-	if calendar.ReplySuperseded(stored.object.Data, inv.master.UID, reply.Address, inv.master.Sequence, inv.master.DTStamp, stored.master.Sequence) {
-		return "That reply is for an older revision of the event and was ignored.", nil
-	}
+	// The guest-list check precedes the revision gate so a stranger's stale reply
+	// is reported as not on the guest list, not as an old revision.
 	if findAttendee(stored.master.Attendees, map[string]bool{normalizeAddress(reply.Address): true}) == nil {
 		return "That reply is from someone who is not on the guest list and was ignored.", nil
+	}
+	if calendar.ReplySuperseded(stored.object.Data, inv.master.UID, reply.Address, inv.master.Sequence, inv.master.DTStamp, stored.master.Sequence) {
+		return "That reply is for an older revision of the event and was ignored.", nil
 	}
 	if !calendar.ApplyAttendeePartStat(stored.object.Data, inv.master.UID, reply.Address, reply.PartStat, reply.CN) {
 		return "That event is not in your calendar.", nil

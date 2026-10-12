@@ -585,7 +585,13 @@ func (e Event) component() (*ical.Component, error) {
 	// The raw clone still carries the authored ORGANIZER/ATTENDEE/SEQUENCE
 	// lines, so each modelled property must be replaced, not merged. Attendees
 	// are deleted wholesale before re-adding so a no-op save neither duplicates
-	// nor reorders them.
+	// nor reorders them. Consequence: a parameter that lives only on the raw
+	// ATTENDEE line (delegation, MEMBER, DIR, LANGUAGE, and this app's own
+	// X-WEBMAIL-RESP-* reply ledger) is not carried over by a model rebuild; the
+	// REPLY path re-merges by cal-address (ApplyAttendeePartStat), but a
+	// whole-event UI edit does not, so an edit resets the reply ledger and a
+	// later out-of-order reply is applied rather than rejected (ADR-0013 records
+	// the parameter drop).
 	if e.Organizer == nil {
 		props.Del(ical.PropOrganizer)
 	} else {
