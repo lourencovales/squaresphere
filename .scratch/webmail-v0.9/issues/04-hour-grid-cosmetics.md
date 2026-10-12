@@ -49,7 +49,7 @@ pinned zones. Add it to the pinned cases with the correct expected marks.
 
 ## Resolution
 
-Commits `ff233b8` (the code) and `<resolution>` (this resolution) on `v0.9`.
+Commits `ff233b8` (the code) and `400a01d` (this resolution) on `v0.9`.
 
 **A — retry re-render.** The `calendar-invite-retry` panel now also carries the
 hidden `view` and `date` fields the submitting view needs (guarded so `date` is
