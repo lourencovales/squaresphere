@@ -34,6 +34,47 @@ the docs, and take the release.
   matrix.
 - Whole-release `reviewer` pass, then tag and publish.
 
+## Items carried in from the lane reviews
+
+Findings the per-ticket reviews routed here rather than fixing in-lane:
+
+- **`RebuildSearchIndex` is unreachable in production** (lane 03, F-2). It is
+  exposed and tested, but nothing calls it and the periodic maintenance sweep
+  must *not* — a full rebuild is O(rows) writes, not a no-op. Document the
+  operator repair one-liner (`RebuildSearchIndex`'s equivalent `UPDATE ... SET
+  envelope = envelope` via `sqlite3` on a stopped server) in
+  `docs/deployment.md` §11, matching the migration's backfill.
+- **ADR-0015's ASCII-only parity claim is now too broad** (lane 03, F-3). The
+  FTS5 **trigram** index folds Unicode case, so a ≥3-rune case-insensitive
+  subject/from/to match now hits on SQLite too; ASCII-only `lower()` remains only
+  for the <3-rune LIKE fallback. Narrow the sentence in
+  `docs/adr/0015-sqlite-storage-backend.md` and the matching comment in
+  `internal/storage/conformance/conformance.go` (around the case-folding case).
+  Consider promoting a shared non-ASCII case into the conformance contract while
+  there.
+- **Search benchmark numbers are unrecorded** (lane 03, F-4). Add a search
+  section to `docs/benchmarks.md` and cite the numbers in the ticket 03
+  resolution (they are in the lane 03 handoff: SQLite index ~2.54 ms vs scan
+  ~24.07 ms vs Postgres scan ~6.98 ms on a 10k corpus).
+- **The `char(31)` join comment overstates** (lane 03, F-1a). The migration header
+  and the `Search` comment say a *search term cannot contain* the separator; a
+  crafted IMAP literal or `%1F` URL can, so the guarantee is "no realistic term",
+  and the residual is adversarial-only and false-positive-only. Soften the
+  wording in `migrations/sqlite/0008_envelope_fts.sql` and
+  `internal/storage/sqlite/cache.go`.
+- **A preserved, undelivered `CANCEL` is flushed only by the explicit invitation
+  retry** (lane 04) — *fixed in-lane*: the whole-series delete path now delivers
+  the outstanding ledger before removing the resource, and a save that leaves a
+  non-empty ledger surfaces the retry affordance. What remains is a **P3**: a
+  retried clear-all `CANCEL` can carry a different ORGANIZER/From than the first
+  attempt when a non-account send-as identity was used, because the ledger stores
+  only the address. Closing it needs a ledger-encoding change; record it as a
+  known limitation (with the CN omission on retry, the same root cause).
+- **Browser verification of the hour grid** (lane 05) is the release gate: the
+  `CALENDAR-GRID` harness check must actually pass against the live stack, and
+  the week-axis DST labelling nit (labels from the week's first day while each
+  column is placed exactly) should be stated as a known cosmetic limitation.
+
 ## Acceptance criteria
 
 - No deferred phase claims as open something that has shipped or is inherently
