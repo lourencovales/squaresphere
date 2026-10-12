@@ -1576,9 +1576,42 @@ func checkCalendarGrid(ctx context.Context, base string) {
 		return
 	}
 
+	// Keyboard moves (ticket 05 P2): focus the block and press ArrowDown twice.
+	// Each press submits through htmx and swaps #calendar, destroying the
+	// focused block, so focus restoration must put the cursor back on the same
+	// block. If it drops to body, the second press is a no-op and the times do
+	// not advance again, which the check catches as a failed second move.
+	if err := focusGridBlockElement(ctx, title); err != nil {
+		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf("could not focus the grid block: %v", err))
+		return
+	}
+	afterKey1, ok := pressArrowAndWait(ctx, title, afterResize.Start, 900*1000)
+	if !ok {
+		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf(
+			"keyboard move did not persist a fifteen-minute shift (start %d -> %d ms)", afterResize.Start, afterKey1.Start))
+		return
+	}
+	if !waitGridBlockFocused(ctx, title, 10*time.Second) {
+		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf(
+			"focus was not restored to %q after a keyboard move: the htmx swap dropped it from the block", title))
+		return
+	}
+	afterKey2, ok := pressArrowAndWait(ctx, title, afterKey1.Start, 900*1000)
+	if !ok {
+		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf(
+			"second keyboard move failed after the first swap (start %d -> %d ms); focus was lost between moves", afterKey1.Start, afterKey2.Start))
+		return
+	}
+	if !waitGridBlockFocused(ctx, title, 10*time.Second) {
+		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf(
+			"focus was not restored to %q after the second keyboard move", title))
+		return
+	}
+
 	addResult("CALENDAR-GRID", "PASS", fmt.Sprintf(
-		"dragged %q down one hour (start shifted %d ms) and dragged its resize handle down another (end shifted %d ms); the server-rendered block reflects the persisted times",
-		title, afterMove.Start-before.Start, afterResize.End-afterMove.End))
+		"dragged %q down one hour (start shifted %d ms) and dragged its resize handle down another (end shifted %d ms); two keyboard moves advanced the start %d then %d ms with focus retained on the block across both swaps; the server-rendered block reflects the persisted times",
+		title, afterMove.Start-before.Start, afterResize.End-afterMove.End,
+		afterKey1.Start-afterResize.Start, afterKey2.Start-afterKey1.Start))
 }
 
 // waitGridBlock polls the block probe until the focusable block appears.
@@ -1641,6 +1674,72 @@ func abs64(v int64) int64 {
 		return -v
 	}
 	return v
+}
+
+// gridFocusState reports whether the probe block currently holds DOM focus.
+// The browser harness drives keyboard moves through chromedp.KeyEvent, which
+// goes to document.activeElement, so this is how it observes focus retention
+// across an htmx swap.
+type gridFocusState struct {
+	Focused bool `json:"focused"`
+}
+
+// gridFocusProbeJS returns a probe that reports whether the block with the
+// given title link text is document.activeElement.
+func gridFocusProbeJS(title string) string {
+	return fmt.Sprintf(`(() => {
+		const block = Array.prototype.slice.call(document.querySelectorAll('#calendar .calendar-hourgrid .grid-event')).find(b => {
+			const a = b.querySelector('a.title');
+			return a && a.textContent.trim() === %q;
+		});
+		return {focused: !!block && document.activeElement === block};
+	})()`, title)
+}
+
+// focusGridBlockElement focuses the probe block in the page so a following
+// chromedp.KeyEvent lands on it.
+func focusGridBlockElement(ctx context.Context, title string) error {
+	ok, err := evalJSON[bool](ctx, 5*time.Second, fmt.Sprintf(`(() => {
+		const block = Array.prototype.slice.call(document.querySelectorAll('#calendar .calendar-hourgrid .grid-event')).find(b => {
+			const a = b.querySelector('a.title');
+			return a && a.textContent.trim() === %q;
+		});
+		if (!block) return false;
+		block.focus();
+		return document.activeElement === block;
+	})()`, title))
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("block %q was not focusable", title)
+	}
+	return nil
+}
+
+// waitGridBlockFocused polls until the probe block holds focus again, which is
+// what the post-swap focus restoration must achieve.
+func waitGridBlockFocused(ctx context.Context, title string, d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for {
+		st, err := evalJSON[gridFocusState](ctx, 5*time.Second, gridFocusProbeJS(title))
+		if err == nil && st.Focused {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// pressArrowAndWait presses ArrowDown on the focused block and waits for the
+// re-rendered block's start to advance by the expected snap increment.
+func pressArrowAndWait(ctx context.Context, title string, originalStart, delta int64) (gridBlockState, bool) {
+	if err := doSteps(ctx, 5*time.Second, chromedp.KeyEvent("ArrowDown")); err != nil {
+		return gridBlockState{}, false
+	}
+	return waitGridBlockShifted(ctx, title, originalStart, delta)
 }
 
 // dragGridBlock dispatches a left-button press, a move of dy pixels, and a

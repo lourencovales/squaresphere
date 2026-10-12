@@ -74,7 +74,7 @@ func TestGridBlocksPlaceEventsByElapsedFraction(t *testing.T) {
 	day := time.Date(2026, time.March, 8, 0, 0, 0, 0, loc)
 	start := time.Date(2026, time.March, 8, 3, 0, 0, 0, loc)
 	entry := agendaEntry{day: day, start: start, end: start.Add(time.Hour), view: agendaEvent{Title: "Early"}}
-	days := materializeDays([]agendaEntry{entry}, day, day.AddDate(0, 0, 1))
+	days := materializeDays([]agendaEntry{entry}, day, day.AddDate(0, 0, 1), true)
 	if len(days) != 1 || len(days[0].GridBlocks) != 1 {
 		t.Fatalf("materialized %d day(s) with %d block(s), want one of each", len(days), len(days[0].GridBlocks))
 	}
@@ -92,7 +92,7 @@ func TestGridBlocksClampToTheDayAndKeepMinimumHeight(t *testing.T) {
 	// a zero-length event still gets a snap-sized block.
 	spansMidnight := agendaEntry{day: day, start: day.Add(23 * time.Hour), end: day.Add(25 * time.Hour), view: agendaEvent{Title: "Overnight"}}
 	zero := agendaEntry{day: day, start: day.Add(9 * time.Hour), end: day.Add(9 * time.Hour), view: agendaEvent{Title: "Zero"}}
-	days := materializeDays([]agendaEntry{spansMidnight, zero}, day, day.AddDate(0, 0, 1))
+	days := materializeDays([]agendaEntry{spansMidnight, zero}, day, day.AddDate(0, 0, 1), true)
 	blocks := days[0].GridBlocks
 	if len(blocks) != 2 {
 		t.Fatalf("got %d blocks, want 2", len(blocks))
@@ -100,6 +100,26 @@ func TestGridBlocksClampToTheDayAndKeepMinimumHeight(t *testing.T) {
 	approx(t, blocks[0].TopPct, 23.0/24.0*100)
 	approx(t, blocks[0].HeightPct, 1.0/24.0*100)
 	approx(t, blocks[1].HeightPct, float64(gridSnapMinutes)/float64(24*60)*100)
+}
+
+func TestMaterializeDaysSkipsGridPlacementWhenNoGridRenders(t *testing.T) {
+	day := time.Date(2026, time.March, 15, 0, 0, 0, 0, time.UTC)
+	// One timed and one all-day occurrence: the month view lists both in Events
+	// but must not pay to build the hour-grid blocks and all-day band it never
+	// renders.
+	timed := agendaEntry{day: day, start: day.Add(9 * time.Hour), end: day.Add(10 * time.Hour), view: agendaEvent{Title: "Standup"}}
+	allDay := agendaEntry{day: day, start: day, allDay: true, view: agendaEvent{Title: "Holiday"}}
+	days := materializeDays([]agendaEntry{timed, allDay}, day, day.AddDate(0, 0, 1), false)
+	if len(days) != 1 {
+		t.Fatalf("materialized %d days, want 1", len(days))
+	}
+	if len(days[0].Events) != 2 {
+		t.Errorf("month materialization kept %d events, want both listed", len(days[0].Events))
+	}
+	if len(days[0].GridBlocks) != 0 || len(days[0].AllDay) != 0 {
+		t.Errorf("month materialization built grid fields (blocks=%d allday=%d), want neither",
+			len(days[0].GridBlocks), len(days[0].AllDay))
+	}
 }
 
 func TestAssignLanesSplitsOverlappingEventsSideBySide(t *testing.T) {

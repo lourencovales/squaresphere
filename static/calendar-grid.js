@@ -22,6 +22,12 @@
   var MOVE_THRESHOLD = 3;
   var drag = null;
 
+  // pendingFocus is the block a keyboard move/resize just submitted; the swap
+  // that replaces #calendar destroys the focused element, so the next
+  // htmx:after:swap re-focuses the re-rendered block that carries the same
+  // identity. It is null after a pointer drag, which must not steal focus.
+  var pendingFocus = null;
+
   function saveForm() {
     return document.querySelector("#calendar .calendar-grid-save");
   }
@@ -35,7 +41,9 @@
 
   // wall renders an instant as the local wall-clock value (YYYY-MM-DDTHH:MM)
   // the save path parses in the event's timezone. It falls back to the
-  // browser's own zone when the stored TZID is not one Intl recognises.
+  // browser's own zone when the stored TZID is not one Intl recognises; persist
+  // pairs it with effectiveZone so the posted timezone field matches the wall
+  // time it produces.
   function wall(ms, timeZone) {
     var base = { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false };
     var fmt;
@@ -51,6 +59,23 @@
     }
     var hour = o.hour === "24" ? "00" : o.hour;
     return o.year + "-" + o.month + "-" + o.day + "T" + hour + ":" + o.minute;
+  }
+
+  // effectiveZone returns the timezone the drag should post: the stored TZID
+  // when Intl accepts it, otherwise the browser's own resolved zone. wall()
+  // falls back to that zone for the wall time, so the posted timezone field
+  // must fall back with it or the server would parse a browser-zone wall time
+  // in an unresolvable zone.
+  function effectiveZone(timeZone) {
+    if (timeZone) {
+      try {
+        new Intl.DateTimeFormat("en-US", { timeZone: timeZone });
+        return timeZone;
+      } catch {
+        // Fall through to the browser zone.
+      }
+    }
+    return Intl.DateTimeFormat().resolvedOptions().timeZone;
   }
 
   function snap(ms) {
@@ -99,11 +124,13 @@
   }
 
   // persist fills the hidden save form from the block and submits it through
-  // htmx, which swaps the re-rendered view back into #calendar.
-  function persist(block, start, end) {
+  // htmx, which swaps the re-rendered view back into #calendar. restoreFocus
+  // records the block's identity so the after-swap handler can return keyboard
+  // focus to the re-rendered block.
+  function persist(block, start, end, restoreFocus) {
     var form = saveForm();
     if (!form) return;
-    var tz = block.getAttribute("data-timezone") || "UTC";
+    var tz = effectiveZone(block.getAttribute("data-timezone"));
     setField(form, "path", block.getAttribute("data-path"), true);
     setField(form, "uid", block.getAttribute("data-uid"), true);
     setField(form, "calendar", block.getAttribute("data-calendar"), true);
@@ -114,18 +141,45 @@
 
     // A recurring occurrence is edited as a single instance (scope occurrence);
     // the stored attendee list and organizer ride along so a time change still
-    // follows the invitation rules. A personal event sends neither.
+    // follows the invitation rules. A personal event sends neither. The scope
+    // the block carries is read back rather than assumed, so the metadata the
+    // template emits and the field the save path receives stay one contract.
     var recurring = block.getAttribute("data-recurring") === "1";
     var recurrenceID = block.getAttribute("data-recurrence-id") || "";
+    var scope = block.getAttribute("data-scope") || "occurrence";
     setField(form, "recurring", "1", recurring);
     setField(form, "recurrence_id", recurrenceID, recurring && recurrenceID !== "");
-    setField(form, "scope", "occurrence", recurring);
+    setField(form, "scope", scope, recurring && scope !== "");
     var attendees = block.getAttribute("data-attendees") || "";
     setField(form, "attendees", attendees, attendees !== "");
     var organizer = block.getAttribute("data-organizer") || "";
     setField(form, "organizer", organizer, organizer !== "");
 
+    if (restoreFocus) {
+      pendingFocus = {
+        uid: block.getAttribute("data-uid") || "",
+        recurrenceID: recurrenceID,
+      };
+    }
     form.requestSubmit();
+  }
+
+  // onAfterSwap returns keyboard focus to the re-rendered block after a
+  // keyboard move/resize swapped #calendar. It matches on uid and
+  // recurrence-id so a recurring occurrence re-focuses its own override and a
+  // non-recurring event matches on the empty recurrence id.
+  function onAfterSwap() {
+    var target = pendingFocus;
+    pendingFocus = null;
+    if (!target) return;
+    var blocks = document.querySelectorAll("#calendar .grid-event");
+    for (var i = 0; i < blocks.length; i++) {
+      if ((blocks[i].getAttribute("data-uid") || "") === target.uid &&
+        (blocks[i].getAttribute("data-recurrence-id") || "") === target.recurrenceID) {
+        blocks[i].focus();
+        return;
+      }
+    }
   }
 
   function onPointerDown(event) {
@@ -193,7 +247,7 @@
       end = d.win.end;
       start = Math.min(start, end - SNAP_MS);
     }
-    persist(d.block, start, end);
+    persist(d.block, start, end, false);
   }
 
   function onClick(event) {
@@ -234,7 +288,7 @@
       end = moved.start + duration;
     }
     paint(block, win, start, end);
-    persist(block, start, end);
+    persist(block, start, end, true);
   }
 
   document.addEventListener("pointerdown", onPointerDown, true);
@@ -243,4 +297,5 @@
   document.addEventListener("pointercancel", onPointerUp, true);
   document.addEventListener("click", onClick, true);
   document.addEventListener("keydown", onKeyDown);
+  document.addEventListener("htmx:after:swap", onAfterSwap);
 })();

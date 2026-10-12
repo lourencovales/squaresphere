@@ -930,14 +930,19 @@ func (s *Server) calendarPage(ctx context.Context, user *AuthUser, form eventFor
 	case viewAgenda:
 		page.Days = groupDays(entries, today)
 	case viewDay, viewWeek:
-		days := materializeDays(entries, from, to)
+		days := materializeDays(entries, from, to, true)
 		decorateDays(days, view, today, anchor)
 		page.Grid = layoutGrid(days)
 		if len(days) > 0 {
+			// Known cosmetic limitation, not a placement bug: the week shares one
+			// axis built from the week's first day, while each column renders its
+			// own real-duration marks. A week crossing a DST transition therefore
+			// has axis labels up to ~4% out of step with that column's lines; the
+			// blocks themselves use their own column's window and stay correct.
 			page.GridMarks = gridMarks(days[0])
 		}
 	default: // month
-		days := materializeDays(entries, from, to)
+		days := materializeDays(entries, from, to, false)
 		decorateDays(days, view, today, anchor)
 		page.Weeks = weeksOf(days, 7)
 	}
@@ -1875,8 +1880,10 @@ func calendarDateKey(t time.Time) dateKey {
 // materializeDays returns every local day in [from, to) as an agendaDay, whether
 // or not it holds events, so a grid has a cell for every day. Occurrences are
 // placed by calendar date, which keeps an all-day event (authored in UTC) in
-// its cell when the viewer is elsewhere.
-func materializeDays(entries []agendaEntry, from, to time.Time) []agendaDay {
+// its cell when the viewer is elsewhere. grid gates the hour-grid fields: only
+// the day and week views render a column, so the month grid skips building
+// GridBlocks and AllDay rather than formatting blocks it never draws.
+func materializeDays(entries []agendaEntry, from, to time.Time, grid bool) []agendaDay {
 	var days []agendaDay
 	index := make(map[dateKey]int)
 	for d := from; d.Before(to); d = d.AddDate(0, 0, 1) {
@@ -1889,6 +1896,9 @@ func materializeDays(entries []agendaEntry, from, to time.Time) []agendaDay {
 			continue
 		}
 		days[i].Events = append(days[i].Events, entry.view)
+		if !grid {
+			continue
+		}
 		if entry.allDay {
 			days[i].AllDay = append(days[i].AllDay, entry.view)
 			continue
