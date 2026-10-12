@@ -3,12 +3,14 @@
 // Strategy (see .scratch/webmail-v0.6/spec.md decision 3):
 //   * precached shell/static assets -> cache-first
 //   * same-origin navigations      -> network-first, cache fallback
-//   * htmx fragment requests       -> stale-while-revalidate
-//   * everything else, and every non-GET -> network only, never cached
+//   * everything else, every non-GET, and every htmx fragment -> network only
 //
-// The app is server-rendered, so "offline data" is the rendered pages the user
-// has visited: read-only, shown with the offline banner. Mutations are never
-// cached or replayed.
+// htmx fragment requests are deliberately NOT intercepted. A fragment is an
+// interactive response — a search, a calendar "Next", a validation error — and
+// serving one from a cache would show the previous result for every click. The
+// browser smoke harness caught exactly that, so only whole pages are cached.
+// Offline data is therefore the rendered *pages* the user has visited.
+// Mutations are never cached or replayed.
 //
 // Two caches, because one of them is sensitive. The shell holds only public
 // static assets and is shared safely; the page cache holds rendered mail and is
@@ -42,12 +44,15 @@ const SHELL_ASSETS = [
 
 // strategyFor picks the fetch strategy for a same-origin GET. It is pure (no
 // worker state) so it is easy to reason about and to exercise from a test.
+// Only static assets and whole-page navigations are intercepted; a dynamic
+// fragment or background request is left to the network, so an online user
+// never sees a cached answer.
 function strategyFor(pathname, mode, isHTMX) {
   if (pathname.startsWith("/static/")) {
     return "cache-first";
   }
   if (isHTMX) {
-    return "swr";
+    return "network-only";
   }
   if (mode === "navigate") {
     return "network-first";
@@ -210,9 +215,6 @@ self.addEventListener("fetch", function (event) {
     case "cache-first":
       event.respondWith(cacheFirst(request));
       break;
-    case "swr":
-      event.respondWith(staleWhileRevalidate(event));
-      break;
     case "network-first":
       event.respondWith(networkFirst(request));
       break;
@@ -261,39 +263,6 @@ async function networkFirst(request) {
     }
     return plainResponse(503, "Offline");
   }
-}
-
-// staleWhileRevalidate answers an htmx fragment from the cache immediately and
-// refreshes it in the background, so fragments feel instant and stay fresh.
-function staleWhileRevalidate(event) {
-  const request = event.request;
-  const fresh = fetch(request)
-    .then(function (response) {
-      // A redirected or sign-in response means the session has ended (an htmx
-      // fragment fetch bounced to the login page). Drop the previous session's
-      // pages, or the next user's fragments would flash them from the cache.
-      if (response.redirected || isLoginResponse(response)) {
-        return purgePages().then(function () {
-          return response;
-        });
-      }
-      return putIfCacheable(request, response, PAGES_CACHE).then(function () {
-        return response;
-      });
-    })
-    .catch(function () {
-      return undefined;
-    });
-  // Keep the refresh alive after the response has been handed to the page.
-  event.waitUntil(fresh);
-  return caches.match(request).then(function (cached) {
-    return (
-      cached ||
-      fresh.then(function (response) {
-        return response || plainResponse(503, "Offline");
-      })
-    );
-  });
 }
 
 // putIfCacheable stores a response unless it is an error, a redirect (an expired

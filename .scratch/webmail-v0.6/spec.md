@@ -26,9 +26,13 @@ and useful on a flaky or absent network, and moves alarms to the service worker.
    `periodicsync`. Notification Triggers are not broadly available, so this is
    documented as best-effort rather than a guarantee.
 3. **Request policy:** navigations are **network-first with a cache fallback**
-   (a webmail must not show stale mail while online); htmx fragments are
-   **stale-while-revalidate**; precached shell/static assets are
-   **cache-first**. **Mutations (`POST`) are never cached or replayed.**
+   (a webmail must not show stale mail while online); precached shell/static
+   assets are **cache-first**; **htmx fragments are not intercepted at all**.
+   A fragment is an interactive response — a search, a calendar `Next`, a
+   validation error — and serving one from a cache shows the previous result for
+   every click; the browser smoke harness caught exactly that on the first
+   build, so only whole pages are cached. **Mutations (`POST`) are never cached
+   or replayed.**
 4. **The service worker is served from `/sw.js`** so its scope is the whole
    origin, and the app-global CSP gains explicit `worker-src 'self'` and
    `manifest-src 'self'` (both currently fall back to `default-src 'self'`, so
