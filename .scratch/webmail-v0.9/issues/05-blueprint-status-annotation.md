@@ -170,3 +170,11 @@ frozen effort.
 re-running is byte-identical (`md5sum` unchanged across runs). The renderer does
 not emit the `status` field, so the 37 MVP annotations change only the JSON; the
 new `v0.9-1` phase adds the rendered phase.
+
+**Review fix.** The review passed (a falsification attempt on the eight
+highest-risk tasks found no `shipped` unearned) and raised one P2: tasks 3.5 and
+7.4 are shipped while two of their planned deliverables (`static/app.js`,
+`docs/keybindings.md`) never existed, and that deviation was disclosed only in
+this resolution rather than in the plan of record. Each description now carries a
+one-line landing note naming where the deliverable actually lives, so the plan
+tells the truth on its own. Re-rendered; the render stays idempotent.

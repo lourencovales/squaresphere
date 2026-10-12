@@ -269,7 +269,7 @@ internal/imap/sync.go (incremental path): after SELECT compare HIGHESTMODSEQ; if
 
 **Depends on:** 3.4
 
-htmx message list: rows with sender, subject (thread-arrow for replies), date, size, attachment icon, unread bold + dot; click opens message (hx-get /mail/folder/{f}/msg/{uid} target #message-pane); prev/next page buttons; folder switch re-targets list pane; unread badge via HX-Trigger after sync; empty state; loading skeleton; error toast. Row markup stable for OOB swaps in phase 7.
+htmx message list: rows with sender, subject (thread-arrow for replies), date, size, attachment icon, unread bold + dot; click opens message (hx-get /mail/folder/{f}/msg/{uid} target #message-pane); prev/next page buttons; folder switch re-targets list pane; unread badge via HX-Trigger after sync; empty state; loading skeleton; error toast. Row markup stable for OOB swaps in phase 7. Landing note: message-row.html and pagination.html were folded into message-list.html, and static/app.js was never written - the list is server-rendered htmx with keyboard handling in static/keyboard.js.
 
 **Acceptance criteria:**
 
@@ -611,7 +611,7 @@ GETQUOTAROOT INBOX (go-imap v2 GetQuotaRoot) + STATUS; quota partial (used/total
 
 **Depends on:** 7.1, 7.2
 
-Keyboard navigation (j/k select, o/enter open, r reply, d delete, f flag, s search) via app.js dispatching htmx events; loading skeletons; error toasts; empty states; responsive three-pane layout; light/dark theme (CSS variables + prefers-color-scheme); settings page (page size, default view html/plain, images allow/ask/never, timezone) persisted in Postgres; a11y baseline (landmarks, aria-labels, focus management).
+Keyboard navigation (j/k select, o/enter open, r reply, d delete, f flag, s search) via app.js dispatching htmx events; loading skeletons; error toasts; empty states; responsive three-pane layout; light/dark theme (CSS variables + prefers-color-scheme); settings page (page size, default view html/plain, images allow/ask/never, timezone) persisted in Postgres; a11y baseline (landmarks, aria-labels, focus management). Landing note: keyboard handling shipped in static/keyboard.js (not app.js), settings in internal/server/settings.go with internal/store/settings.go (not internal/store/prefs.go), and the shortcut reference in templates/partials/keyboard-shortcuts.html (docs/keybindings.md was never written).
 
 **Acceptance criteria:**
 
