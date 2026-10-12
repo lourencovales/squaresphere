@@ -8,15 +8,18 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"git.assilvestrar.club/lourenco/webmail/migrations"
 )
 
 // This file keeps the two migration sets honest. It parses the DDL of both
 // dialects into a normalized description — table names, column names, primary
-// keys, and explicit indexes — rather than string-comparing raw SQL, and fails
-// if the sets describe different schemas. It needs no database, so it guards
-// every `go test ./...` run, Postgres or not.
+// keys, explicit indexes, column nullability, and every foreign key's delete
+// action — rather than string-comparing raw SQL, and fails if the sets describe
+// different schemas. It needs no database, so it guards every `go test ./...`
+// run, Postgres or not. Column defaults differ by design (now() vs unixepoch(),
+// jsonb vs TEXT) and are deliberately excluded.
 
 var (
 	reCreateTable = regexp.MustCompile(`(?is)^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\((.*)\)$`)
@@ -24,21 +27,55 @@ var (
 	reDropTable   = regexp.MustCompile(`(?is)^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)`)
 	reRenameTable = regexp.MustCompile(`(?is)^ALTER\s+TABLE\s+([A-Za-z_][A-Za-z0-9_]*)\s+RENAME\s+TO\s+([A-Za-z_][A-Za-z0-9_]*)`)
 	reCreateIndex = regexp.MustCompile(`(?is)^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+ON\s+([A-Za-z_][A-Za-z0-9_]*)\s*\((.*)\)$`)
+	// Both dialects put the cascade inline on the referencing column
+	// ("user_id ... REFERENCES users (id) ON DELETE CASCADE"), but the action is
+	// optional syntax, so it is captured separately and defaulted to NO ACTION.
+	reReferences = regexp.MustCompile(`(?is)\bREFERENCES\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)(?:\s+ON\s+DELETE\s+(CASCADE|RESTRICT|SET\s+NULL|SET\s+DEFAULT|NO\s+ACTION))?`)
+	reNotNull    = regexp.MustCompile(`(?is)\bNOT\s+NULL\b`)
 )
 
 // schema is a normalized description of one dialect's migrations.
 type schema struct {
-	tables  map[string]map[string]bool // table -> column names
-	pk      map[string]map[string]bool // table -> primary-key column names
-	indexes map[string]string          // index name -> "table(col1, col2 ...)"
+	tables   map[string]map[string]bool // table -> column names
+	pk       map[string]map[string]bool // table -> primary-key column names
+	indexes  map[string]string          // index name -> "table(col1, col2 ...)"
+	nullable map[string]map[string]bool // table -> nullable column names
+	fk       map[string]string          // "table.column" -> "reftable(refcol) on delete <action>"
 }
 
 func newSchema() *schema {
 	return &schema{
-		tables:  map[string]map[string]bool{},
-		pk:      map[string]map[string]bool{},
-		indexes: map[string]string{},
+		tables:   map[string]map[string]bool{},
+		pk:       map[string]map[string]bool{},
+		indexes:  map[string]string{},
+		nullable: map[string]map[string]bool{},
+		fk:       map[string]string{},
 	}
+}
+
+// setNullable records column as nullable in table unless it is a primary-key
+// column, which is NOT NULL in both dialects even without the words.
+func (s *schema) setNullable(table, column, def string) {
+	if reNotNull.MatchString(def) {
+		return
+	}
+	if s.nullable[table] == nil {
+		s.nullable[table] = map[string]bool{}
+	}
+	s.nullable[table][column] = true
+}
+
+// setForeignKey records the foreign key on table.column, if def declares one.
+func (s *schema) setForeignKey(table, column, def string) {
+	m := reReferences.FindStringSubmatch(def)
+	if m == nil {
+		return
+	}
+	action := "no action"
+	if m[3] != "" {
+		action = strings.Join(strings.Fields(strings.ToLower(m[3])), " ")
+	}
+	s.fk[table+"."+column] = strings.ToLower(m[1]) + "(" + strings.ToLower(m[2]) + ") on delete " + action
 }
 
 // apply folds one statement into the schema. Statements that do not describe a
@@ -60,8 +97,13 @@ func (s *schema) apply(stmt string) {
 				for _, c := range parenColumns(def) {
 					pk[c] = true
 				}
+			case strings.HasPrefix(upper, "FOREIGN KEY"):
+				// A table-level foreign key: record its delete action against the
+				// referencing column named in the local column list.
+				if columns := parenColumns(def); len(columns) > 0 {
+					s.setForeignKey(name, columns[0], def)
+				}
 			case strings.HasPrefix(upper, "UNIQUE"),
-				strings.HasPrefix(upper, "FOREIGN KEY"),
 				strings.HasPrefix(upper, "CHECK"),
 				strings.HasPrefix(upper, "CONSTRAINT"):
 				// A table-level constraint; it does not add a column.
@@ -71,9 +113,14 @@ func (s *schema) apply(stmt string) {
 					continue
 				}
 				cols[col] = true
-				if strings.Contains(upper, "PRIMARY KEY") {
+				isPK := strings.Contains(upper, "PRIMARY KEY")
+				if isPK {
 					pk[col] = true
 				}
+				if !isPK {
+					s.setNullable(name, col, def)
+				}
+				s.setForeignKey(name, col, def)
 			}
 		}
 		s.tables[name] = cols
@@ -91,10 +138,18 @@ func (s *schema) apply(stmt string) {
 			s.tables[name] = map[string]bool{}
 		}
 		s.tables[name][col] = true
+		s.setNullable(name, col, m[2])
+		s.setForeignKey(name, col, m[2])
 	case reDropTable.MatchString(stmt):
 		name := strings.ToLower(reDropTable.FindStringSubmatch(stmt)[1])
 		delete(s.tables, name)
 		delete(s.pk, name)
+		delete(s.nullable, name)
+		for key := range s.fk {
+			if strings.HasPrefix(key, name+".") {
+				delete(s.fk, key)
+			}
+		}
 	case reRenameTable.MatchString(stmt):
 		m := reRenameTable.FindStringSubmatch(stmt)
 		from, to := strings.ToLower(m[1]), strings.ToLower(m[2])
@@ -105,6 +160,16 @@ func (s *schema) apply(stmt string) {
 		if pk, ok := s.pk[from]; ok {
 			s.pk[to] = pk
 			delete(s.pk, from)
+		}
+		if nullable, ok := s.nullable[from]; ok {
+			s.nullable[to] = nullable
+			delete(s.nullable, from)
+		}
+		for key, def := range s.fk {
+			if column, ok := strings.CutPrefix(key, from+"."); ok {
+				delete(s.fk, key)
+				s.fk[to+"."+column] = def
+			}
 		}
 	case reCreateIndex.MatchString(stmt):
 		m := reCreateIndex.FindStringSubmatch(stmt)
@@ -123,6 +188,12 @@ func (s *schema) lines() []string {
 	}
 	for name, def := range s.indexes {
 		out = append(out, fmt.Sprintf("index %s: %s", name, def))
+	}
+	for name, cols := range s.nullable {
+		out = append(out, fmt.Sprintf("nullable %s: %s", name, sortedKeys(cols)))
+	}
+	for key, def := range s.fk {
+		out = append(out, fmt.Sprintf("fk %s: %s", key, def))
 	}
 	sort.Strings(out)
 	return out
@@ -273,6 +344,27 @@ func diffLines(a, b []string) string {
 	return out.String()
 }
 
+// checkUserForeignKeys returns how many parsed foreign keys reference users and
+// which of those do not delete the child row with it. The migration sets say
+// nothing about a missing cascade on both sides, so this absolute assertion is
+// what catches it; the equality test only catches a difference between them.
+func checkUserForeignKeys(lines []string) (total int, missingCascade []string) {
+	for _, line := range lines {
+		name, def, ok := strings.Cut(line, ": ")
+		if !ok || !strings.HasPrefix(name, "fk ") {
+			continue
+		}
+		if _, ok := strings.CutPrefix(def, "users("); !ok {
+			continue
+		}
+		total++
+		if !strings.HasSuffix(def, " on delete cascade") {
+			missingCascade = append(missingCascade, name)
+		}
+	}
+	return total, missingCascade
+}
+
 func TestMigrationSetsInLockstep(t *testing.T) {
 	postgres := migrationNames(t, migrations.Postgres())
 	sqlite := migrationNames(t, migrations.SQLite())
@@ -292,6 +384,28 @@ func TestMigrationSetsMatchSchema(t *testing.T) {
 	}
 }
 
+// TestEveryUserForeignKeyCascades pins nullability's counterpart: every table
+// that points at users must delete its rows with the user. A cascade dropped on
+// both dialects at once would still satisfy TestMigrationSetsMatchSchema, so
+// this checks the absolute contract, not only the drift.
+func TestEveryUserForeignKeyCascades(t *testing.T) {
+	// The schema has seven tables with a user_id foreign key. Assert the floor
+	// so a parser regression cannot make the check vacuously pass.
+	const wantUserForeignKeys = 7
+	for name, fsys := range map[string]fs.FS{
+		"postgres": migrations.Postgres(),
+		"sqlite":   migrations.SQLite(),
+	} {
+		total, missing := checkUserForeignKeys(readSchema(t, fsys))
+		if total != wantUserForeignKeys {
+			t.Errorf("%s: parsed %d foreign keys to users, want %d", name, total, wantUserForeignKeys)
+		}
+		for _, fk := range missing {
+			t.Errorf("%s: %s references users but does not ON DELETE CASCADE", name, fk)
+		}
+	}
+}
+
 // TestSchemaParserReadsKnownSchema guards the equality test itself: if the
 // parser silently stopped reading a set, the comparison would pass trivially.
 func TestSchemaParserReadsKnownSchema(t *testing.T) {
@@ -305,10 +419,45 @@ func TestSchemaParserReadsKnownSchema(t *testing.T) {
 			"table sessions: created_at, csrf_token, encrypted_password, expires_at, id, ip, key_id, last_seen, user_agent, user_id",
 			"pk envelope_cache: mailbox, uid, uidvalidity, user_id",
 			"index envelope_cache_date_idx: envelope_cache(user_id, mailbox, uidvalidity, internaldate desc)",
+			"nullable sessions: ip",
+			"nullable envelope_cache: internaldate",
+			"fk sessions.user_id: users(id) on delete cascade",
+			"fk calendar_prefs.user_id: users(id) on delete cascade",
 		} {
 			if !slices.Contains(lines, want) {
 				t.Errorf("%s schema is missing %q; parsed:\n%s", name, want, strings.Join(lines, "\n"))
 			}
 		}
+	}
+}
+
+// TestSchemaDriftChecksCatchDrift guards the drift checks themselves: a dropped
+// NOT NULL or a dropped cascade must change the parsed schema, or the
+// nullability/cascade assertions would be tautological.
+func TestSchemaDriftChecksCatchDrift(t *testing.T) {
+	withNotNull := fstest.MapFS{"0001_init.sql": {Data: []byte(`
+CREATE TABLE users (id INTEGER PRIMARY KEY);
+CREATE TABLE notes (body TEXT NOT NULL);`)}}
+	withoutNotNull := fstest.MapFS{"0001_init.sql": {Data: []byte(`
+CREATE TABLE users (id INTEGER PRIMARY KEY);
+CREATE TABLE notes (body TEXT);`)}}
+	if slices.Equal(readSchema(t, withNotNull), readSchema(t, withoutNotNull)) {
+		t.Error("dropping NOT NULL did not change the parsed schema; nullability is not compared")
+	}
+
+	cascading := fstest.MapFS{"0001_init.sql": {Data: []byte(`
+CREATE TABLE users (id INTEGER PRIMARY KEY);
+CREATE TABLE sessions (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE);`)}}
+	dropped := fstest.MapFS{"0001_init.sql": {Data: []byte(`
+CREATE TABLE users (id INTEGER PRIMARY KEY);
+CREATE TABLE sessions (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users (id));`)}}
+	if slices.Equal(readSchema(t, cascading), readSchema(t, dropped)) {
+		t.Error("dropping ON DELETE CASCADE did not change the parsed schema; cascades are not compared")
+	}
+	if total, missing := checkUserForeignKeys(readSchema(t, cascading)); total != 1 || len(missing) != 0 {
+		t.Errorf("cascading schema: checkUserForeignKeys = (%d, %v), want (1, none)", total, missing)
+	}
+	if total, missing := checkUserForeignKeys(readSchema(t, dropped)); total != 1 || len(missing) != 1 {
+		t.Errorf("schema with a dropped cascade: checkUserForeignKeys = (%d, %v), want (1, one offender)", total, missing)
 	}
 }

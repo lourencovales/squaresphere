@@ -1,0 +1,1048 @@
+// Package conformance is the cross-driver behaviour contract for the storage
+// seam: one table of cases, run against every backend, so the Postgres and
+// SQLite implementations cannot silently diverge. It is the centrepiece of the
+// dual-backend decision (docs/research/sqlite-backend-study.md, Option C).
+//
+// The suite is driven through the seam interfaces (storage.UserStore,
+// storage.SessionStore, cache.EnvelopeStore, …) rather than a
+// *storage.Backend, so a Postgres invocation can point the repositories at a
+// private schema through CREATE SCHEMA + search_path exactly as
+// tests/integration does, while the SQLite invocation runs hermetically against
+// a temp file in CI.
+//
+// A case returns the first divergence it observes as an error rather than
+// calling testing.T directly, so the same case function can be run against a
+// deliberately broken store to prove the suite can fail (see the invocation
+// tests). Run is the only testing-aware entry point.
+package conformance
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"reflect"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/cache"
+	"git.assilvestrar.club/lourenco/webmail/internal/session"
+	"git.assilvestrar.club/lourenco/webmail/internal/storage"
+	"git.assilvestrar.club/lourenco/webmail/internal/store"
+)
+
+// Store is the whole seam the suite exercises. Every field is one of the
+// consumer interfaces, so the suite never names a driver.
+type Store struct {
+	Users         storage.UserStore
+	Failures      storage.FailureStore
+	Sessions      storage.SessionStore
+	Settings      storage.SettingsStore
+	CalendarPrefs storage.CalendarPrefStore
+	Identities    storage.IdentityStore
+	Index         cache.IndexStore
+	Envelopes     cache.EnvelopeStore
+	Render        storage.RenderStore
+}
+
+// Case is one named behavioural contract check. Check returns a non-nil error
+// describing the first divergence, or nil when the driver conforms.
+type Case struct {
+	Name  string
+	Check func(ctx context.Context, s Store) error
+}
+
+// flag bits mirroring internal/imap's FlagSeen and FlagFlagged, so the search
+// and flag cases exercise the same bitmask the server stores.
+const (
+	flagSeen    int32 = 1 << 0
+	flagFlagged int32 = 1 << 3
+)
+
+// Cases returns the contract, in a fixed order. The invocation tests run them
+// all with Run.
+func Cases() []Case {
+	return []Case{
+		{"user_upsert_and_lookup", caseUserUpsertAndLookup},
+		{"session_create_and_get", caseSessionCreateAndGet},
+		{"session_touch_and_cap", caseSessionTouchAndCap},
+		{"session_expire_and_purge", caseSessionExpireAndPurge},
+		{"session_delete_is_idempotent", caseSessionDeleteIsIdempotent},
+		{"rate_limit_windows_and_concurrency", caseRateLimitWindowsAndConcurrency},
+		{"settings_default_and_replace", caseSettingsDefaultAndReplace},
+		{"calendar_prefs_replace_and_order", caseCalendarPrefsReplaceAndOrder},
+		{"identities_round_trip_and_unique_violation", caseIdentitiesRoundTripAndUniqueViolation},
+		{"render_cache_round_trip_and_invalidation", caseRenderCacheRoundTripAndInvalidation},
+		{"mailbox_index_upsert_is_idempotent", caseMailboxIndexUpsertIsIdempotent},
+		{"envelope_upsert_is_idempotent", caseEnvelopeUpsertIsIdempotent},
+		{"envelope_upsert_batch_is_idempotent", caseEnvelopeUpsertBatchIsIdempotent},
+		{"envelope_list_order_and_null_internaldate", caseEnvelopeListOrderAndNullInternalDate},
+		{"envelope_set_flag_delete_and_mailbox_wipe", caseEnvelopeSetFlagDeleteAndMailboxWipe},
+		{"list_and_search_reject_invalid_paging", caseListAndSearchRejectInvalidPaging},
+		{"search_matches_subject_from_to", caseSearchMatchesSubjectFromTo},
+		{"search_date_range", caseSearchDateRange},
+		{"search_flags", caseSearchFlags},
+		{"search_scopes_to_mailbox_and_uidvalidity", caseSearchScopesToMailboxAndUIDValidity},
+	}
+}
+
+// Run executes every case against s as a subtest. Cases are not parallel: the
+// suite shares one store, and a maintenance-style call (PurgeExpired) is
+// global, so a serial run is the honest contract.
+func Run(t *testing.T, s Store) {
+	t.Helper()
+	cases := Cases()
+	t.Logf("running %d conformance cases", len(cases))
+	for _, c := range cases {
+		t.Run(c.Name, func(t *testing.T) {
+			if err := c.Check(t.Context(), s); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// ensureUser resolves the id of username, failing if the backend cannot.
+func ensureUser(ctx context.Context, s Store, username string) (int64, error) {
+	id, err := s.Users.EnsureUser(ctx, username)
+	if err != nil {
+		return 0, fmt.Errorf("ensure user %q: %w", username, err)
+	}
+	if id == 0 {
+		return 0, fmt.Errorf("ensure user %q returned id 0", username)
+	}
+	return id, nil
+}
+
+func caseUserUpsertAndLookup(ctx context.Context, s Store) error {
+	const username = "conformance-users@example.org"
+	first, err := s.Users.EnsureUser(ctx, username)
+	if err != nil {
+		return fmt.Errorf("EnsureUser: %w", err)
+	}
+	second, err := s.Users.EnsureUser(ctx, username)
+	if err != nil {
+		return fmt.Errorf("second EnsureUser: %w", err)
+	}
+	if first != second {
+		return fmt.Errorf("EnsureUser returned id %d then %d for the same account; the upsert must be idempotent", first, second)
+	}
+	u, err := s.Users.GetUser(ctx, first)
+	if err != nil {
+		return fmt.Errorf("GetUser(%d): %w", first, err)
+	}
+	if u.ID != first || u.Username != username {
+		return fmt.Errorf("GetUser = %+v, want id %d, username %q", u, first, username)
+	}
+	// An unknown id must error. The suite deliberately does not assert which
+	// sentinel (pgx.ErrNoRows vs sql.ErrNoRows): the seam does not define a
+	// shared one, and pinning a dialect here would be a false divergence.
+	if _, err := s.Users.GetUser(ctx, first+1_000_000); err == nil {
+		return fmt.Errorf("GetUser(unknown id) returned no error")
+	}
+	return nil
+}
+
+// sessionFor builds an unexpired session for userID. ExpiresAt is a whole
+// second so it round-trips exactly on both drivers (SQLite stores unix
+// seconds).
+func sessionFor(id string, userID int64, expires time.Time) session.Session {
+	return session.Session{
+		ID:                id,
+		UserID:            userID,
+		EncryptedPassword: []byte("sealed-secret"),
+		KeyID:             "key-1",
+		CSRFToken:         "csrf-" + id,
+		IP:                netip.MustParseAddr("192.0.2.77"),
+		UserAgent:         "conformance-agent",
+		ExpiresAt:         expires,
+	}
+}
+
+func caseSessionCreateAndGet(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-session@example.org")
+	if err != nil {
+		return err
+	}
+	expires := time.Now().Truncate(time.Second).Add(time.Hour)
+	in := sessionFor("conformance-session-1", userID, expires)
+
+	created, err := s.Sessions.Create(ctx, in)
+	if err != nil {
+		return fmt.Errorf("Create: %w", err)
+	}
+	if created.ID != in.ID {
+		return fmt.Errorf("Create returned id %q, want %q", created.ID, in.ID)
+	}
+	if created.CreatedAt.IsZero() {
+		return fmt.Errorf("Create returned a zero CreatedAt; the database must assign it")
+	}
+	if created.LastSeen.IsZero() {
+		return fmt.Errorf("Create returned a zero LastSeen; the database must assign it")
+	}
+	now := time.Now()
+	for name, ts := range map[string]time.Time{"CreatedAt": created.CreatedAt, "LastSeen": created.LastSeen} {
+		if ts.Before(now.Add(-time.Minute)) || ts.After(now.Add(time.Minute)) {
+			return fmt.Errorf("Create %s = %v, want roughly now", name, ts)
+		}
+	}
+
+	got, err := s.Sessions.Get(ctx, in.ID)
+	if err != nil {
+		return fmt.Errorf("Get: %w", err)
+	}
+	if got.UserID != userID || got.KeyID != in.KeyID || got.CSRFToken != in.CSRFToken || got.UserAgent != in.UserAgent {
+		return fmt.Errorf("session = %+v, want the stored identity fields", got)
+	}
+	if got.IP != in.IP {
+		return fmt.Errorf("session IP = %v, want %v", got.IP, in.IP)
+	}
+	if !bytes.Equal(got.EncryptedPassword, in.EncryptedPassword) {
+		return fmt.Errorf("session EncryptedPassword = %q, want %q", got.EncryptedPassword, in.EncryptedPassword)
+	}
+	if !got.ExpiresAt.Equal(in.ExpiresAt) {
+		return fmt.Errorf("session ExpiresAt = %v, want %v", got.ExpiresAt, in.ExpiresAt)
+	}
+	if _, err := s.Sessions.Get(ctx, "conformance-missing-session"); !errors.Is(err, session.ErrNotFound) {
+		return fmt.Errorf("Get(unknown) error = %v, want session.ErrNotFound", err)
+	}
+	return nil
+}
+
+func caseSessionTouchAndCap(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-cap@example.org")
+	if err != nil {
+		return err
+	}
+	expires := time.Now().Truncate(time.Second).Add(time.Hour)
+	for _, id := range []string{"conformance-cap-old", "conformance-cap-new"} {
+		if _, err := s.Sessions.Create(ctx, sessionFor(id, userID, expires)); err != nil {
+			return fmt.Errorf("create session %s: %w", id, err)
+		}
+	}
+	// Timestamps have one-second resolution on SQLite, so sleep past a second
+	// before touching: the touch must move old's last_seen past new's creation
+	// time for the cap's eviction order to prove Touch actually advanced it.
+	time.Sleep(1100 * time.Millisecond)
+	if err := s.Sessions.Touch(ctx, "conformance-cap-old"); err != nil {
+		return fmt.Errorf("Touch: %w", err)
+	}
+	deleted, err := s.Sessions.CapSessionsPerUser(ctx, userID, 1)
+	if err != nil {
+		return fmt.Errorf("CapSessionsPerUser: %w", err)
+	}
+	if deleted != 1 {
+		return fmt.Errorf("CapSessionsPerUser deleted %d sessions, want 1", deleted)
+	}
+	if _, err := s.Sessions.Get(ctx, "conformance-cap-old"); err != nil {
+		return fmt.Errorf("the most recently seen session was evicted: %w", err)
+	}
+	if _, err := s.Sessions.Get(ctx, "conformance-cap-new"); !errors.Is(err, session.ErrNotFound) {
+		return fmt.Errorf("Get(stale session) error = %v, want session.ErrNotFound", err)
+	}
+	if _, err := s.Sessions.CapSessionsPerUser(ctx, userID, 0); err == nil {
+		return fmt.Errorf("CapSessionsPerUser(max=0) returned no error; max must be at least 1")
+	}
+	return nil
+}
+
+func caseSessionExpireAndPurge(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-expiry@example.org")
+	if err != nil {
+		return err
+	}
+	// Expiry is asserted at whole-minute granularity on purpose: SQLite stores
+	// timestamps as unix seconds, so its truncation can flip an expires_at
+	// comparison inside the final second of a TTL. That known difference (the
+	// ticket-03 review finding, documented in ADR-0015 by ticket 06) is not part
+	// of the shared contract at real TTLs; a sub-second assertion here would be
+	// a false divergence. The touch/cap case sleeps past a second for the same
+	// reason.
+	expired := sessionFor("conformance-expired", userID, time.Now().Truncate(time.Second).Add(-time.Minute))
+	if _, err := s.Sessions.Create(ctx, expired); err != nil {
+		return fmt.Errorf("create expired session: %w", err)
+	}
+	if _, err := s.Sessions.Get(ctx, expired.ID); !errors.Is(err, session.ErrNotFound) {
+		return fmt.Errorf("Get(expired session) error = %v, want session.ErrNotFound", err)
+	}
+	live := sessionFor("conformance-live", userID, time.Now().Truncate(time.Second).Add(time.Hour))
+	if _, err := s.Sessions.Create(ctx, live); err != nil {
+		return fmt.Errorf("create live session: %w", err)
+	}
+	purged, err := s.Sessions.PurgeExpired(ctx)
+	if err != nil {
+		return fmt.Errorf("PurgeExpired: %w", err)
+	}
+	if purged < 1 {
+		return fmt.Errorf("PurgeExpired removed %d sessions, want at least the expired one", purged)
+	}
+	if _, err := s.Sessions.Get(ctx, live.ID); err != nil {
+		return fmt.Errorf("Get(live session) after purge: %w", err)
+	}
+	if _, err := s.Sessions.Get(ctx, expired.ID); !errors.Is(err, session.ErrNotFound) {
+		return fmt.Errorf("Get(expired session) after purge = %v, want session.ErrNotFound", err)
+	}
+	return nil
+}
+
+func caseSessionDeleteIsIdempotent(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-logout@example.org")
+	if err != nil {
+		return err
+	}
+	in := sessionFor("conformance-logout", userID, time.Now().Truncate(time.Second).Add(time.Hour))
+	if _, err := s.Sessions.Create(ctx, in); err != nil {
+		return fmt.Errorf("Create: %w", err)
+	}
+	if err := s.Sessions.Delete(ctx, in.ID); err != nil {
+		return fmt.Errorf("Delete: %w", err)
+	}
+	if _, err := s.Sessions.Get(ctx, in.ID); !errors.Is(err, session.ErrNotFound) {
+		return fmt.Errorf("Get(deleted session) error = %v, want session.ErrNotFound", err)
+	}
+	if err := s.Sessions.Delete(ctx, in.ID); err != nil {
+		return fmt.Errorf("second Delete must be a no-op, got %w", err)
+	}
+	if err := s.Sessions.Touch(ctx, in.ID); !errors.Is(err, session.ErrNotFound) {
+		return fmt.Errorf("Touch(unknown) error = %v, want session.ErrNotFound", err)
+	}
+	return nil
+}
+
+func caseRateLimitWindowsAndConcurrency(ctx context.Context, s Store) error {
+	key := "conformance:login:ip:192.0.2.1"
+	window := time.Date(2026, time.July, 1, 12, 0, 0, 0, time.UTC)
+	if n, err := s.Failures.FailureCount(ctx, key, window); err != nil || n != 0 {
+		return fmt.Errorf("FailureCount(empty window) = (%d, %v), want (0, nil)", n, err)
+	}
+	for want := 1; want <= 3; want++ {
+		got, err := s.Failures.IncrementFailure(ctx, key, window)
+		if err != nil {
+			return fmt.Errorf("IncrementFailure #%d: %w", want, err)
+		}
+		if got != want {
+			return fmt.Errorf("IncrementFailure #%d returned %d, want %d", want, got, want)
+		}
+	}
+	next := window.Add(time.Hour)
+	got, err := s.Failures.IncrementFailure(ctx, key, next)
+	if err != nil {
+		return fmt.Errorf("IncrementFailure next window: %w", err)
+	}
+	if got != 1 {
+		return fmt.Errorf("IncrementFailure in a new window returned %d, want 1", got)
+	}
+	if n, err := s.Failures.FailureCount(ctx, key, window); err != nil || n != 3 {
+		return fmt.Errorf("FailureCount(first window) = (%d, %v), want (3, nil)", n, err)
+	}
+	if n, err := s.Failures.FailureCount(ctx, key, next); err != nil || n != 1 {
+		return fmt.Errorf("FailureCount(next window) = (%d, %v), want (1, nil)", n, err)
+	}
+
+	// Concurrent increments must not lose an update: the single upsert is what
+	// keeps a burst of failed logins counted correctly on either driver.
+	const callers = 8
+	concurrentKey := "conformance:login:ip:198.51.100.1"
+	counts := make([]int, callers)
+	errs := make([]error, callers)
+	var wg sync.WaitGroup
+	for i := range callers {
+		wg.Go(func() { counts[i], errs[i] = s.Failures.IncrementFailure(ctx, concurrentKey, window) })
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			return fmt.Errorf("concurrent IncrementFailure caller %d: %w", i, err)
+		}
+	}
+	slices.Sort(counts)
+	for i, got := range counts {
+		if got != i+1 {
+			return fmt.Errorf("concurrent IncrementFailure counts = %v, want each of 1..%d once", counts, callers)
+		}
+	}
+	if n, err := s.Failures.FailureCount(ctx, concurrentKey, window); err != nil || n != callers {
+		return fmt.Errorf("FailureCount after concurrent increments = (%d, %v), want (%d, nil)", n, err, callers)
+	}
+
+	if err := s.Failures.ClearFailures(ctx, key); err != nil {
+		return fmt.Errorf("ClearFailures: %w", err)
+	}
+	for _, start := range []time.Time{window, next} {
+		if n, err := s.Failures.FailureCount(ctx, key, start); err != nil || n != 0 {
+			return fmt.Errorf("FailureCount after ClearFailures = (%d, %v), want (0, nil)", n, err)
+		}
+	}
+	return nil
+}
+
+func caseSettingsDefaultAndReplace(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-settings@example.org")
+	if err != nil {
+		return err
+	}
+	def, err := s.Settings.GetUserSettings(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("GetUserSettings (no row): %w", err)
+	}
+	if want := store.DefaultUserSettings(userID); def != want {
+		return fmt.Errorf("default settings = %+v, want %+v", def, want)
+	}
+	saved := store.UserSettings{
+		UserID:         userID,
+		PageSize:       25,
+		BodyPreference: "html",
+		RemotePolicy:   "never",
+		Timezone:       "Europe/Lisbon",
+	}
+	if err := s.Settings.SaveUserSettings(ctx, saved); err != nil {
+		return fmt.Errorf("SaveUserSettings: %w", err)
+	}
+	got, err := s.Settings.GetUserSettings(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("GetUserSettings: %w", err)
+	}
+	if got != saved {
+		return fmt.Errorf("settings = %+v, want %+v", got, saved)
+	}
+	// A second save replaces the row rather than accumulating history.
+	saved.PageSize = 100
+	if err := s.Settings.SaveUserSettings(ctx, saved); err != nil {
+		return fmt.Errorf("second SaveUserSettings: %w", err)
+	}
+	got, err = s.Settings.GetUserSettings(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("GetUserSettings after replace: %w", err)
+	}
+	if got != saved {
+		return fmt.Errorf("settings after replace = %+v, want %+v", got, saved)
+	}
+	return nil
+}
+
+func caseCalendarPrefsReplaceAndOrder(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-calendar@example.org")
+	if err != nil {
+		return err
+	}
+	prefs, err := s.CalendarPrefs.GetCalendarPrefs(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("GetCalendarPrefs (no rows): %w", err)
+	}
+	if len(prefs) != 0 {
+		return fmt.Errorf("calendar prefs = %+v, want none for a fresh user", prefs)
+	}
+	// Saved out of order to prove the read orders by calendar path.
+	all := []store.CalendarPref{
+		{CalendarPath: "/cal/z", Color: "#00ff00", Visible: false},
+		{CalendarPath: "/cal/a", Color: "#ff0000", Visible: true},
+	}
+	if err := s.CalendarPrefs.SaveCalendarPrefs(ctx, userID, all); err != nil {
+		return fmt.Errorf("SaveCalendarPrefs: %w", err)
+	}
+	got, err := s.CalendarPrefs.GetCalendarPrefs(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("GetCalendarPrefs: %w", err)
+	}
+	want := []store.CalendarPref{all[1], all[0]}
+	if !slices.Equal(got, want) {
+		return fmt.Errorf("calendar prefs = %+v, want %+v (ordered by path)", got, want)
+	}
+	// A save replaces the whole set, so a removed calendar leaves no row.
+	if err := s.CalendarPrefs.SaveCalendarPrefs(ctx, userID, all[:1]); err != nil {
+		return fmt.Errorf("SaveCalendarPrefs (subset): %w", err)
+	}
+	got, err = s.CalendarPrefs.GetCalendarPrefs(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("GetCalendarPrefs after replace: %w", err)
+	}
+	if !slices.Equal(got, all[:1]) {
+		return fmt.Errorf("calendar prefs after replace = %+v, want %+v", got, all[:1])
+	}
+	if err := s.CalendarPrefs.SaveCalendarPrefs(ctx, userID, nil); err != nil {
+		return fmt.Errorf("SaveCalendarPrefs(empty): %w", err)
+	}
+	if got, err = s.CalendarPrefs.GetCalendarPrefs(ctx, userID); err != nil || len(got) != 0 {
+		return fmt.Errorf("calendar prefs after clearing = (%+v, %v), want none", got, err)
+	}
+	return nil
+}
+
+func caseIdentitiesRoundTripAndUniqueViolation(ctx context.Context, s Store) error {
+	alice, err := ensureUser(ctx, s, "conformance-identities@example.org")
+	if err != nil {
+		return err
+	}
+	bob, err := ensureUser(ctx, s, "conformance-identities-other@example.org")
+	if err != nil {
+		return err
+	}
+	created, err := s.Identities.SaveIdentity(ctx, store.Identity{
+		UserID:      alice,
+		DisplayName: "Alice Alias",
+		Address:     "alias@example.org",
+		ReplyTo:     "replies@example.org",
+	})
+	if err != nil {
+		return fmt.Errorf("SaveIdentity insert: %w", err)
+	}
+	if created.ID == 0 {
+		return fmt.Errorf("SaveIdentity insert returned id 0")
+	}
+	list, err := s.Identities.ListIdentities(ctx, alice)
+	if err != nil {
+		return fmt.Errorf("ListIdentities: %w", err)
+	}
+	if len(list) != 1 || list[0] != created {
+		return fmt.Errorf("identities = %+v, want [%+v]", list, created)
+	}
+
+	updated := created
+	updated.DisplayName = "Alice Renamed"
+	updated.ReplyTo = ""
+	stored, err := s.Identities.SaveIdentity(ctx, updated)
+	if err != nil {
+		return fmt.Errorf("SaveIdentity update: %w", err)
+	}
+	if stored != updated {
+		return fmt.Errorf("updated identity = %+v, want %+v", stored, updated)
+	}
+	if list, err = s.Identities.ListIdentities(ctx, alice); err != nil || len(list) != 1 || list[0] != updated {
+		return fmt.Errorf("identities after update = (%+v, %v), want one updated row", list, err)
+	}
+
+	// A duplicate (user_id, address) must surface an error both drivers map
+	// through storage.IsUniqueViolation, without the suite naming a driver.
+	_, err = s.Identities.SaveIdentity(ctx, store.Identity{UserID: alice, Address: "alias@example.org"})
+	if err == nil {
+		return fmt.Errorf("SaveIdentity with a duplicate address returned no error")
+	}
+	if !storage.IsUniqueViolation(err) {
+		return fmt.Errorf("duplicate identity address error = %v, want storage.IsUniqueViolation to report true", err)
+	}
+	// An update is scoped to the owning user, so a guessed id cannot rewrite
+	// another user's identity. Only "it errors" is asserted: the two drivers
+	// wrap different not-found sentinels.
+	if _, err := s.Identities.SaveIdentity(ctx, store.Identity{ID: created.ID, UserID: bob, Address: "bob@example.org"}); err == nil {
+		return fmt.Errorf("SaveIdentity for another user's id returned no error")
+	}
+
+	if err := s.Identities.DeleteIdentity(ctx, alice, created.ID); err != nil {
+		return fmt.Errorf("DeleteIdentity: %w", err)
+	}
+	if list, err = s.Identities.ListIdentities(ctx, alice); err != nil || len(list) != 0 {
+		return fmt.Errorf("identities after delete = (%+v, %v), want none", list, err)
+	}
+	if err := s.Identities.DeleteIdentity(ctx, alice, created.ID); err != nil {
+		return fmt.Errorf("second DeleteIdentity must be a no-op, got %w", err)
+	}
+	return nil
+}
+
+func caseRenderCacheRoundTripAndInvalidation(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-render@example.org")
+	if err != nil {
+		return err
+	}
+	key := cache.RenderKey{UserID: userID, Mailbox: "INBOX", UID: 10, SanitizeVersion: 1}
+
+	// Without a mailbox index row there is no UIDVALIDITY to key on, so Put is
+	// a no-op and Get misses rather than serving a guessed key.
+	if err := s.Render.Put(ctx, key, cache.RenderEntry{Body: "<p>hi</p>", Blocked: true}); err != nil {
+		return fmt.Errorf("Put without a mailbox index row: %w", err)
+	}
+	if _, ok, err := s.Render.Get(ctx, key); err != nil || ok {
+		return fmt.Errorf("Get without a mailbox index row = (ok=%v, err=%v), want a miss", ok, err)
+	}
+
+	if err := s.Index.Update(ctx, cache.MailboxState{
+		UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UIDNext: 11, Exists: 1,
+	}); err != nil {
+		return fmt.Errorf("mailbox index Update: %w", err)
+	}
+	want := cache.RenderEntry{Body: "<p>hi</p>", Blocked: true}
+	if err := s.Render.Put(ctx, key, want); err != nil {
+		return fmt.Errorf("Put: %w", err)
+	}
+	got, ok, err := s.Render.Get(ctx, key)
+	if err != nil || !ok {
+		return fmt.Errorf("Get = (ok=%v, err=%v), want a hit", ok, err)
+	}
+	if got != want {
+		return fmt.Errorf("render entry = %+v, want %+v", got, want)
+	}
+	// A repeat Put replaces the row.
+	if err := s.Render.Put(ctx, key, cache.RenderEntry{Body: "<p>updated</p>"}); err != nil {
+		return fmt.Errorf("second Put: %w", err)
+	}
+	if got, ok, err = s.Render.Get(ctx, key); err != nil || !ok || got.Body != "<p>updated</p>" || got.Blocked {
+		return fmt.Errorf("render entry after replace = (%+v, ok=%v, err=%v), want the updated body", got, ok, err)
+	}
+	// images_allowed and sanitize_version are part of the key.
+	otherImages := key
+	otherImages.ImagesAllowed = true
+	if _, ok, err := s.Render.Get(ctx, otherImages); err != nil || ok {
+		return fmt.Errorf("Get(other images_allowed) = (ok=%v, err=%v), want a miss", ok, err)
+	}
+	otherVersion := key
+	otherVersion.SanitizeVersion = 2
+	if _, ok, err := s.Render.Get(ctx, otherVersion); err != nil || ok {
+		return fmt.Errorf("Get(other sanitize_version) = (ok=%v, err=%v), want a miss", ok, err)
+	}
+	// A UIDVALIDITY bump under the same mailbox makes every older render
+	// unreachable.
+	if err := s.Index.Update(ctx, cache.MailboxState{
+		UserID: userID, Mailbox: "INBOX", UIDValidity: 2000, UIDNext: 11, Exists: 1,
+	}); err != nil {
+		return fmt.Errorf("mailbox index Update (UIDVALIDITY bump): %w", err)
+	}
+	if _, ok, err := s.Render.Get(ctx, key); err != nil || ok {
+		return fmt.Errorf("Get after UIDVALIDITY bump = (ok=%v, err=%v), want a miss", ok, err)
+	}
+	return nil
+}
+
+func caseMailboxIndexUpsertIsIdempotent(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-index@example.org")
+	if err != nil {
+		return err
+	}
+	if _, err := s.Index.Get(ctx, userID, "INBOX"); !errors.Is(err, cache.ErrNotFound) {
+		return fmt.Errorf("Get(unsynced mailbox) error = %v, want cache.ErrNotFound", err)
+	}
+	first := cache.MailboxState{
+		UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UIDNext: 10,
+		HighestModSeq: 5, Exists: 9, Syncing: true,
+	}
+	if err := s.Index.Update(ctx, first); err != nil {
+		return fmt.Errorf("first Update: %w", err)
+	}
+	if got, err := s.Index.Get(ctx, userID, "INBOX"); err != nil || got != first {
+		return fmt.Errorf("index = (%+v, %v), want %+v", got, err, first)
+	}
+	// A second update replaces the sync values rather than inserting a second
+	// row: the primary key makes a duplicate an error, and the read-back proves
+	// the newest values won.
+	second := first
+	second.UIDNext = 20
+	second.HighestModSeq = 6
+	second.Exists = 19
+	second.Syncing = false
+	if err := s.Index.Update(ctx, second); err != nil {
+		return fmt.Errorf("second Update: %w", err)
+	}
+	if got, err := s.Index.Get(ctx, userID, "INBOX"); err != nil || got != second {
+		return fmt.Errorf("index after update = (%+v, %v), want %+v", got, err, second)
+	}
+	return nil
+}
+
+// envelope builds a fully-populated cache envelope so a round-trip proves every
+// column survives.
+func envelope(userID int64, mailbox string, uidValidity, uid uint32, internalDate time.Time) cache.Envelope {
+	return cache.Envelope{
+		UserID:       userID,
+		Mailbox:      mailbox,
+		UIDValidity:  uidValidity,
+		UID:          uid,
+		Flags:        9,
+		Envelope:     []byte(`{"subject":"hello"}`),
+		ModSeq:       123456789,
+		Size:         4096,
+		InternalDate: internalDate,
+	}
+}
+
+// sameEnvelope compares every field. Envelope metadata is compared as decoded
+// JSON, not as bytes: Postgres stores it in a jsonb column, which canonicalises
+// whitespace and key order, while SQLite keeps the TEXT verbatim. The seam
+// contract is the metadata a consumer decodes, so the two encodings are
+// equivalent and the raw bytes are not part of it. InternalDate is compared as
+// an instant, since Postgres returns it in the session time zone.
+func sameEnvelope(a, b cache.Envelope) bool {
+	return a.UserID == b.UserID &&
+		a.Mailbox == b.Mailbox &&
+		a.UIDValidity == b.UIDValidity &&
+		a.UID == b.UID &&
+		a.Flags == b.Flags &&
+		sameJSON(a.Envelope, b.Envelope) &&
+		a.ModSeq == b.ModSeq &&
+		a.Size == b.Size &&
+		a.InternalDate.Equal(b.InternalDate)
+}
+
+// sameJSON reports whether two JSON documents decode to the same value. It
+// falls back to a byte comparison for a document that does not decode.
+func sameJSON(a, b []byte) bool {
+	var av, bv any
+	if err := json.Unmarshal(a, &av); err != nil {
+		return bytes.Equal(a, b)
+	}
+	if err := json.Unmarshal(b, &bv); err != nil {
+		return bytes.Equal(a, b)
+	}
+	return reflect.DeepEqual(av, bv)
+}
+
+func uidsOf(envelopes []cache.Envelope) []uint32 {
+	uids := make([]uint32, 0, len(envelopes))
+	for _, e := range envelopes {
+		uids = append(uids, e.UID)
+	}
+	return uids
+}
+
+func caseEnvelopeUpsertIsIdempotent(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-envelope@example.org")
+	if err != nil {
+		return err
+	}
+	when := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	first := envelope(userID, "INBOX", 1000, 10, when)
+	if err := s.Envelopes.Upsert(ctx, first); err != nil {
+		return fmt.Errorf("first Upsert: %w", err)
+	}
+	if n, err := s.Envelopes.Count(ctx, userID, "INBOX", 1000); err != nil || n != 1 {
+		return fmt.Errorf("Count = (%d, %v), want (1, nil)", n, err)
+	}
+	second := first
+	second.Envelope = []byte(`{"subject":"updated"}`)
+	second.Flags = 1
+	second.ModSeq = 2
+	second.Size = 99
+	if err := s.Envelopes.Upsert(ctx, second); err != nil {
+		return fmt.Errorf("second Upsert: %w", err)
+	}
+	if n, err := s.Envelopes.Count(ctx, userID, "INBOX", 1000); err != nil || n != 1 {
+		return fmt.Errorf("Count after re-upsert = (%d, %v), want (1, nil)", n, err)
+	}
+	got, err := s.Envelopes.List(ctx, userID, "INBOX", 1000, 10, 0)
+	if err != nil {
+		return fmt.Errorf("List: %w", err)
+	}
+	if len(got) != 1 || !sameEnvelope(got[0], second) {
+		return fmt.Errorf("row = %+v, want the second upsert's values %+v", got, second)
+	}
+	return nil
+}
+
+func caseEnvelopeUpsertBatchIsIdempotent(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-envelope-batch@example.org")
+	if err != nil {
+		return err
+	}
+	when := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	batch := []cache.Envelope{
+		envelope(userID, "INBOX", 1000, 10, when),
+		envelope(userID, "INBOX", 1000, 11, when),
+	}
+	if err := s.Envelopes.UpsertBatch(ctx, batch); err != nil {
+		return fmt.Errorf("first UpsertBatch: %w", err)
+	}
+	if err := s.Envelopes.UpsertBatch(ctx, batch); err != nil {
+		return fmt.Errorf("second UpsertBatch: %w", err)
+	}
+	if n, err := s.Envelopes.Count(ctx, userID, "INBOX", 1000); err != nil || n != len(batch) {
+		return fmt.Errorf("Count after re-batch = (%d, %v), want (%d, nil)", n, err, len(batch))
+	}
+	if err := s.Envelopes.UpsertBatch(ctx, nil); err != nil {
+		return fmt.Errorf("empty UpsertBatch: %w", err)
+	}
+	return nil
+}
+
+func caseEnvelopeListOrderAndNullInternalDate(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-list@example.org")
+	if err != nil {
+		return err
+	}
+	base := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	// uid 11 and 13 share an internal date (so the UID tie-break is exercised),
+	// and uid 12 has none (so NULLS LAST is exercised).
+	rows := []cache.Envelope{
+		envelope(userID, "INBOX", 1000, 10, base),
+		envelope(userID, "INBOX", 1000, 11, base.Add(time.Hour)),
+		envelope(userID, "INBOX", 1000, 13, base.Add(time.Hour)),
+		envelope(userID, "INBOX", 1000, 12, time.Time{}),
+	}
+	for _, e := range rows {
+		if err := s.Envelopes.Upsert(ctx, e); err != nil {
+			return fmt.Errorf("upsert uid %d: %w", e.UID, err)
+		}
+	}
+	got, err := s.Envelopes.List(ctx, userID, "INBOX", 1000, 50, 0)
+	if err != nil {
+		return fmt.Errorf("List: %w", err)
+	}
+	want := []uint32{13, 11, 10, 12}
+	if !slices.Equal(uidsOf(got), want) {
+		return fmt.Errorf("List uids = %v, want %v (newest first, UID tie-break, NULL last)", uidsOf(got), want)
+	}
+	if !got[3].InternalDate.IsZero() {
+		return fmt.Errorf("undated row InternalDate = %v, want the zero time", got[3].InternalDate)
+	}
+	if n, err := s.Envelopes.Count(ctx, userID, "INBOX", 1000); err != nil || n != len(rows) {
+		return fmt.Errorf("Count = (%d, %v), want (%d, nil)", n, err, len(rows))
+	}
+	paged, err := s.Envelopes.List(ctx, userID, "INBOX", 1000, 2, 1)
+	if err != nil {
+		return fmt.Errorf("List with offset: %w", err)
+	}
+	if want := []uint32{11, 10}; !slices.Equal(uidsOf(paged), want) {
+		return fmt.Errorf("paged List uids = %v, want %v", uidsOf(paged), want)
+	}
+	return nil
+}
+
+func caseEnvelopeSetFlagDeleteAndMailboxWipe(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-flags@example.org")
+	if err != nil {
+		return err
+	}
+	when := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	e := envelope(userID, "INBOX", 1000, 10, when)
+	e.Flags = flagSeen
+	if err := s.Envelopes.Upsert(ctx, e); err != nil {
+		return fmt.Errorf("Upsert: %w", err)
+	}
+	if err := s.Envelopes.SetFlag(ctx, userID, "INBOX", 1000, 10, flagFlagged, true); err != nil {
+		return fmt.Errorf("SetFlag on: %w", err)
+	}
+	got, err := s.Envelopes.List(ctx, userID, "INBOX", 1000, 1, 0)
+	if err != nil {
+		return fmt.Errorf("List: %w", err)
+	}
+	if len(got) != 1 || got[0].Flags != flagSeen|flagFlagged {
+		return fmt.Errorf("flags = %+v, want seen|flagged", got)
+	}
+	if err := s.Envelopes.SetFlag(ctx, userID, "INBOX", 1000, 10, flagSeen, false); err != nil {
+		return fmt.Errorf("SetFlag off: %w", err)
+	}
+	if got, err = s.Envelopes.List(ctx, userID, "INBOX", 1000, 1, 0); err != nil || got[0].Flags != flagFlagged {
+		return fmt.Errorf("flags after clearing seen = (%+v, %v), want only flagged", got, err)
+	}
+	// A flag change for a row that is gone is not an error: the authoritative
+	// IMAP STORE has already happened.
+	if err := s.Envelopes.SetFlag(ctx, userID, "INBOX", 1000, 999, flagSeen, true); err != nil {
+		return fmt.Errorf("SetFlag on a missing row: %w", err)
+	}
+
+	if err := s.Envelopes.Delete(ctx, userID, "INBOX", 1000, 10); err != nil {
+		return fmt.Errorf("Delete: %w", err)
+	}
+	if err := s.Envelopes.Delete(ctx, userID, "INBOX", 1000, 10); err != nil {
+		return fmt.Errorf("second Delete must be a no-op, got %w", err)
+	}
+	if n, err := s.Envelopes.Count(ctx, userID, "INBOX", 1000); err != nil || n != 0 {
+		return fmt.Errorf("Count after delete = (%d, %v), want (0, nil)", n, err)
+	}
+
+	// DeleteMailbox ignores UIDVALIDITY, wiping rows cached under both values.
+	for _, uidValidity := range []uint32{1000, 2000} {
+		if err := s.Envelopes.Upsert(ctx, envelope(userID, "INBOX", uidValidity, 20, when)); err != nil {
+			return fmt.Errorf("upsert for uidvalidity %d: %w", uidValidity, err)
+		}
+	}
+	deleted, err := s.Envelopes.DeleteMailbox(ctx, userID, "INBOX")
+	if err != nil {
+		return fmt.Errorf("DeleteMailbox: %w", err)
+	}
+	if deleted != 2 {
+		return fmt.Errorf("DeleteMailbox deleted %d rows, want 2 (both UIDVALIDITYs)", deleted)
+	}
+	for _, uidValidity := range []uint32{1000, 2000} {
+		if n, err := s.Envelopes.Count(ctx, userID, "INBOX", uidValidity); err != nil || n != 0 {
+			return fmt.Errorf("Count for uidvalidity %d after wipe = (%d, %v), want (0, nil)", uidValidity, n, err)
+		}
+	}
+	return nil
+}
+
+func caseListAndSearchRejectInvalidPaging(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-paging@example.org")
+	if err != nil {
+		return err
+	}
+	if _, err := s.Envelopes.List(ctx, userID, "INBOX", 1000, 0, 0); err == nil {
+		return fmt.Errorf("List(limit=0) returned no error")
+	}
+	if _, err := s.Envelopes.List(ctx, userID, "INBOX", 1000, 10, -1); err == nil {
+		return fmt.Errorf("List(offset=-1) returned no error")
+	}
+	if _, err := s.Envelopes.Search(ctx, userID, "INBOX", 1000, cache.SearchFilter{}, 0, 0); err == nil {
+		return fmt.Errorf("Search(limit=0) returned no error")
+	}
+	if _, err := s.Envelopes.Search(ctx, userID, "INBOX", 1000, cache.SearchFilter{}, 10, -1); err == nil {
+		return fmt.Errorf("Search(offset=-1) returned no error")
+	}
+	return nil
+}
+
+// envelopeJSON builds the address-array envelope document the search paths read
+// from the cached JSON.
+func envelopeJSON(subject, fromName, fromMailbox, toName, toMailbox string) []byte {
+	return fmt.Appendf(nil,
+		`{"subject":%q,"from":[{"name":%q,"mailbox":%q,"host":"example.test"}],"to":[{"name":%q,"mailbox":%q,"host":"example.test"}]}`,
+		subject, fromName, fromMailbox, toName, toMailbox)
+}
+
+// seedSearchRows stores a small fixed set of envelopes for the search cases.
+// They are returned newest internal date first: uid 12, 11, 10.
+func seedSearchRows(ctx context.Context, s Store, userID int64, uidValidity uint32, base time.Time) error {
+	rows := []cache.Envelope{
+		{
+			UserID: userID, Mailbox: "INBOX", UIDValidity: uidValidity, UID: 10,
+			Flags:        flagSeen,
+			Envelope:     envelopeJSON("Quarterly report", "Alice Example", "alice", "Bob Example", "bob"),
+			InternalDate: base.Add(time.Hour), Size: 100,
+		},
+		{
+			UserID: userID, Mailbox: "INBOX", UIDValidity: uidValidity, UID: 11,
+			Flags:        flagSeen | flagFlagged,
+			Envelope:     envelopeJSON("Weekly sync notes", "Carol Example", "carol", "Bob Example", "bob"),
+			InternalDate: base.Add(2 * time.Hour), Size: 200,
+		},
+		{
+			UserID: userID, Mailbox: "INBOX", UIDValidity: uidValidity, UID: 12,
+			Flags:        0,
+			Envelope:     envelopeJSON("Unrelated invoice", "Dave Example", "dave", "Erin Example", "erin"),
+			InternalDate: base.Add(3 * time.Hour), Size: 300,
+		},
+	}
+	for _, e := range rows {
+		if err := s.Envelopes.Upsert(ctx, e); err != nil {
+			return fmt.Errorf("upsert search seed uid %d: %w", e.UID, err)
+		}
+	}
+	return nil
+}
+
+func caseSearchMatchesSubjectFromTo(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-search@example.org")
+	if err != nil {
+		return err
+	}
+	base := time.Date(2026, time.May, 1, 12, 0, 0, 0, time.UTC)
+	if err := seedSearchRows(ctx, s, userID, 1000, base); err != nil {
+		return err
+	}
+	// Only ASCII case folding is asserted: SQLite's lower() folds ASCII only, so
+	// a non-ASCII case-insensitive match can hit on Postgres but miss on SQLite.
+	// That known difference (the ticket-03 review finding, documented in
+	// ADR-0015 by ticket 06) is deliberately outside the shared contract.
+	cases := []struct {
+		name   string
+		filter cache.SearchFilter
+		want   []uint32
+	}{
+		{"subject substring", cache.SearchFilter{Subject: "report"}, []uint32{10}},
+		{"subject case-insensitive", cache.SearchFilter{Subject: "REPORT"}, []uint32{10}},
+		{"subject no match", cache.SearchFilter{Subject: "absent"}, nil},
+		{"from display name", cache.SearchFilter{From: "carol"}, []uint32{11}},
+		{"from address host", cache.SearchFilter{From: "example.test"}, []uint32{12, 11, 10}},
+		{"to mailbox", cache.SearchFilter{To: "bob"}, []uint32{11, 10}},
+	}
+	for _, tc := range cases {
+		got, err := s.Envelopes.Search(ctx, userID, "INBOX", 1000, tc.filter, 50, 0)
+		if err != nil {
+			return fmt.Errorf("%s: Search: %w", tc.name, err)
+		}
+		if !slices.Equal(uidsOf(got), tc.want) {
+			return fmt.Errorf("%s: uids = %v, want %v", tc.name, uidsOf(got), tc.want)
+		}
+	}
+	return nil
+}
+
+func caseSearchDateRange(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-search-date@example.org")
+	if err != nil {
+		return err
+	}
+	base := time.Date(2026, time.May, 1, 12, 0, 0, 0, time.UTC)
+	if err := seedSearchRows(ctx, s, userID, 1000, base); err != nil {
+		return err
+	}
+	// Since is inclusive and Before exclusive, so this window holds only uid 11.
+	got, err := s.Envelopes.Search(ctx, userID, "INBOX", 1000,
+		cache.SearchFilter{Since: base.Add(2 * time.Hour), Before: base.Add(3 * time.Hour)}, 50, 0)
+	if err != nil {
+		return fmt.Errorf("Search: %w", err)
+	}
+	if want := []uint32{11}; !slices.Equal(uidsOf(got), want) {
+		return fmt.Errorf("date-range uids = %v, want %v", uidsOf(got), want)
+	}
+	return nil
+}
+
+func caseSearchFlags(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-search-flags@example.org")
+	if err != nil {
+		return err
+	}
+	base := time.Date(2026, time.May, 1, 12, 0, 0, 0, time.UTC)
+	if err := seedSearchRows(ctx, s, userID, 1000, base); err != nil {
+		return err
+	}
+	unread, err := s.Envelopes.Search(ctx, userID, "INBOX", 1000, cache.SearchFilter{NotFlags: flagSeen}, 50, 0)
+	if err != nil {
+		return fmt.Errorf("search unread: %w", err)
+	}
+	if want := []uint32{12}; !slices.Equal(uidsOf(unread), want) {
+		return fmt.Errorf("unread uids = %v, want %v", uidsOf(unread), want)
+	}
+	flagged, err := s.Envelopes.Search(ctx, userID, "INBOX", 1000, cache.SearchFilter{HasFlags: flagFlagged}, 50, 0)
+	if err != nil {
+		return fmt.Errorf("search flagged: %w", err)
+	}
+	if want := []uint32{11}; !slices.Equal(uidsOf(flagged), want) {
+		return fmt.Errorf("flagged uids = %v, want %v", uidsOf(flagged), want)
+	}
+	return nil
+}
+
+func caseSearchScopesToMailboxAndUIDValidity(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-search-scope@example.org")
+	if err != nil {
+		return err
+	}
+	other, err := ensureUser(ctx, s, "conformance-search-scope-other@example.org")
+	if err != nil {
+		return err
+	}
+	base := time.Date(2026, time.May, 1, 12, 0, 0, 0, time.UTC)
+	if err := seedSearchRows(ctx, s, userID, 1000, base); err != nil {
+		return err
+	}
+	for _, tc := range []struct {
+		name        string
+		userID      int64
+		mailbox     string
+		uidValidity uint32
+	}{
+		{"another mailbox", userID, "Archive", 1000},
+		{"another UIDVALIDITY", userID, "INBOX", 2000},
+		{"another user", other, "INBOX", 1000},
+	} {
+		got, err := s.Envelopes.Search(ctx, tc.userID, tc.mailbox, tc.uidValidity, cache.SearchFilter{}, 50, 0)
+		if err != nil {
+			return fmt.Errorf("%s: Search: %w", tc.name, err)
+		}
+		if len(got) != 0 {
+			return fmt.Errorf("%s: Search returned %d rows, want 0", tc.name, len(got))
+		}
+	}
+	// Paging follows the same newest-first order as List.
+	paged, err := s.Envelopes.Search(ctx, userID, "INBOX", 1000, cache.SearchFilter{}, 1, 1)
+	if err != nil {
+		return fmt.Errorf("paged Search: %w", err)
+	}
+	if want := []uint32{11}; !slices.Equal(uidsOf(paged), want) {
+		return fmt.Errorf("paged Search uids = %v, want %v", uidsOf(paged), want)
+	}
+	return nil
+}
