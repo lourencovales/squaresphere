@@ -259,18 +259,26 @@ func TestServiceWorkerPurgesPageCacheOnSessionEnd(t *testing.T) {
 	if strings.Contains(body, `const PAGES_CACHE = "webmail-shell-`) {
 		t.Error("the page cache reuses the shell cache name")
 	}
+	// Both the navigation path and the htmx-fragment path must notice an expired
+	// session, or a fragment fetch can leave the previous session's pages cached.
+	if got := strings.Count(body, "isLoginResponse(response)"); got < 2 {
+		t.Errorf("isLoginResponse(response) appears %d times, want it on both the navigation and the fragment path", got)
+	}
+	if got := strings.Count(body, "purgePages("); got < 2 {
+		t.Errorf("purgePages( appears %d times, want the session-end signal and the bounced-request paths", got)
+	}
 }
 
-// TestPwaScriptSignalsSessionEndOnLogout proves the client tells the worker when
-// the logout form is submitted, since logout is an htmx POST the worker never
-// sees as a navigation.
-func TestPwaScriptSignalsSessionEndOnLogout(t *testing.T) {
+// TestPwaScriptSignalsSessionBoundaries proves the client tells the worker when a
+// session starts or ends, since both logout and sign-in are htmx POSTs the
+// worker never sees as a navigation.
+func TestPwaScriptSignalsSessionBoundaries(t *testing.T) {
 	rec := get(t, "/static/pwa.js")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"session-ended", "/logout", "postMessage", `"submit"`} {
+	for _, want := range []string{"session-ended", "/logout", "/login", "postMessage", `"submit"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("pwa.js missing %q:\n%s", want, body)
 		}

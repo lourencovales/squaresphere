@@ -17,23 +17,25 @@
 
   // The worker keeps rendered mail in a cache; that cache must not outlive the
   // session, or the next user on this browser profile could be served the
-  // previous user's pages. Logout is an htmx POST, so the browser never
-  // navigates anywhere the worker could notice — signal it directly.
+  // previous user's pages. Both logout and sign-in are htmx POSTs, so the
+  // browser never navigates anywhere the worker could notice — signal it
+  // directly, on either boundary.
   function signalSessionEnd() {
     if (navigator.serviceWorker && navigator.serviceWorker.controller) {
       navigator.serviceWorker.controller.postMessage({ type: "session-ended" });
     }
   }
 
-  function isLogoutForm(form) {
+  function isSessionBoundary(form) {
     if (!form || !form.getAttribute) {
       return false;
     }
-    return form.getAttribute("action") === "/logout" || form.getAttribute("hx-post") === "/logout";
+    var target = form.getAttribute("action") || form.getAttribute("hx-post");
+    return target === "/logout" || target === "/login";
   }
 
-  function onLogoutSubmit(event) {
-    if (isLogoutForm(event.target)) {
+  function onSessionBoundarySubmit(event) {
+    if (isSessionBoundary(event.target)) {
       signalSessionEnd();
     }
   }
@@ -58,7 +60,7 @@
     window.addEventListener("online", updateBanner);
     window.addEventListener("offline", updateBanner);
     // Capture phase, so the purge is queued before htmx sends the request.
-    document.addEventListener("submit", onLogoutSubmit, true);
+    document.addEventListener("submit", onSessionBoundarySubmit, true);
   }
 
   if (document.readyState === "loading") {

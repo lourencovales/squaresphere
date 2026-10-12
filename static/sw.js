@@ -182,6 +182,14 @@ function staleWhileRevalidate(event) {
   const request = event.request;
   const fresh = fetch(request)
     .then(function (response) {
+      // A redirected or sign-in response means the session has ended (an htmx
+      // fragment fetch bounced to the login page). Drop the previous session's
+      // pages, or the next user's fragments would flash them from the cache.
+      if (response.redirected || isLoginResponse(response)) {
+        return purgePages().then(function () {
+          return response;
+        });
+      }
       return putIfCacheable(request, response, PAGES_CACHE).then(function () {
         return response;
       });
