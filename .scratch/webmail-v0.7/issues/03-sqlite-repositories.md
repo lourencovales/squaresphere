@@ -1,7 +1,7 @@
 # 03: SQLite repositories
 
 **Type:** task
-**Blocked by:** 02
+**Blocked by:** 04 (the repositories need the SQLite schema to exist)
 **Status:** open
 
 Implement the SQLite counterpart of every repository the app consumes, using
@@ -19,6 +19,13 @@ Implement the SQLite counterpart of every repository the app consumes, using
   (ticket 04's dual migrations) and `cmd/webmail-rotate-key` (vault rotation over
   the sessions table). Rotation must keep working against SQLite, so the session
   repository it drives has to be reachable through the seam.
+- **Route both CLIs through the seam.** `cmd/webmail-rotate-key` and
+  `cmd/migrate` import `internal/store` directly today, so a SQLite deployment
+  could not rotate its vault key or run migrations. Extend the session seam with
+  the rotation operations (`RotationRows`/`RewritePassword`) and have both CLIs
+  open the backend via `storage.Open`, so either driver works. Add tests: a
+  rotation round-trip against SQLite (a session sealed under key A is readable
+  under key B afterwards), and `cmd/migrate` selecting the configured driver.
 
 ## Dialect work
 
@@ -36,7 +43,25 @@ Implement the SQLite counterpart of every repository the app consumes, using
   state is not reset between borrowers), call `StrictPragmas(true)` because the
   DSN comes from config, and **bound the pool** (`SetMaxOpenConns`/
   `SetMaxIdleConns`) — `database/sql` is otherwise unbounded and each connection
-  carries its own page cache.
+  carries its own page cache. Open with `_txlock=immediate` and
+  `_pragma=foreign_keys(1)` as `MigrateSQLite` documents, plus
+  `_time_integer_format=unix` + `_inttotime` (ticket 04's schema stores
+timestamps as unix seconds).
+
+## `last_seen` is application-supplied on SQLite
+
+Ticket 04's SQLite schema cannot give `sessions.last_seen` a real timestamp
+default (`ALTER TABLE … ADD COLUMN` refuses `unixepoch()`/`CURRENT_TIMESTAMP`), so
+the column is `DEFAULT 0`. The Postgres repository relies on the opposite —
+`internal/session/session.go` omits `last_seen` on insert and lets
+`DEFAULT now()` fill it. A verbatim port would therefore write **0**, breaking
+idle-vs-active reporting and `ORDER BY last_seen DESC`.
+
+So the SQLite session repository **must** insert `last_seen` explicitly and use
+`unixepoch()` in `Touch` where Postgres uses `now()`.
+
+- Acceptance: a test asserts a freshly created session has a **non-zero**
+  `last_seen`, and that a touched session's `last_seen` advances.
 
 ## Acceptance criteria
 

@@ -13,6 +13,11 @@ drifting, so it is the centrepiece of the dual-backend decision.
   and a SQLite store: user upsert, session create/touch/expire/delete, the sync
   validation ladder (mailbox index + envelope upsert idempotence and ordering),
   rate-limit windows, settings/identity round-trips, render-cache reads, search.
+- **Schema drift beyond tables and primary keys:** ticket 04's migration-level
+  equality test compares tables, primary keys, and indexes (defaults differ by
+  design, so they are excluded). Cover the rest here — **nullability** and every
+  `ON DELETE CASCADE` — so a missing cascade on any table but `sessions` cannot
+  pass unnoticed.
 - Per-dialect test hooks: Postgres keeps `CREATE SCHEMA` + `search_path
   isolation`; SQLite uses a **temp file per test** (or `:memory:` where file
   semantics are not under test).

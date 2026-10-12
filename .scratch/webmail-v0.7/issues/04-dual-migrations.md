@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** 02
-**Status:** open
+**Status:** resolved
 
 The migrator embeds raw `.sql` per dialect and takes
 `pg_advisory_xact_lock` to serialise runners. SQLite needs its own set and a
@@ -30,3 +30,17 @@ different lock story.
 ## Verification
 
 - Migration tests for both dialects; an independent `reviewer` pass.
+
+## Resolution
+
+Implemented in `768dbfb`; reviewer verdict **OK** (no P0/P1). The seven Postgres
+migrations moved to `migrations/postgres/` **byte-identical** (sha256 compared
+across the move, and independently re-checked); `migrations/sqlite/` mirrors them
+in lockstep; the runner is now dialect-aware (`migrationTx` + a lock hook, with
+`pg_advisory_xact_lock` kept for Postgres and a no-op for SQLite) and
+the `schema_migrations` table is unchanged in effect. `modernc.org/sqlite
+v1.60.1` is added and `CGO_ENABLED=0 go build ./...` still passes.
+Review P2s: the **`sessions.last_seen` insert requirement** is now recorded in
+ticket 03 with a pinning test (a verbatim port would write 0 and break idle
+reporting); the migration-level equality test's blind spot (nullability and
+`ON DELETE` actions beyond `sessions`) is assigned to ticket 05.
