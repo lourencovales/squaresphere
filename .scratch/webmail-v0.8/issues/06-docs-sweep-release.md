@@ -65,11 +65,21 @@ Findings the per-ticket reviews routed here rather than fixing in-lane:
 - **A preserved, undelivered `CANCEL` is flushed only by the explicit invitation
   retry** (lane 04) — *fixed in-lane*: the whole-series delete path now delivers
   the outstanding ledger before removing the resource, and a save that leaves a
-  non-empty ledger surfaces the retry affordance. What remains is a **P3**: a
-  retried clear-all `CANCEL` can carry a different ORGANIZER/From than the first
-  attempt when a non-account send-as identity was used, because the ledger stores
-  only the address. Closing it needs a ledger-encoding change; record it as a
-  known limitation (with the CN omission on retry, the same root cause).
+  non-empty ledger surfaces the retry affordance. Two follow-ups remain:
+  - **The surfaced retry form is fully editable and shows Save changes, but a
+    resubmit goes through `resendStoredInvitation`, which ignores every field —
+    so editing a field there and saving silently discards the edits.** This trap
+    predates v0.8 (the ticket-07 failure re-render had it) but the success-path
+    surface widens its exposure. Fix in the template (a distinct retry control,
+    or disabled fields) once lane 05's `calendar.html` is merged.
+  - **P3:** an occurrence-level delete writes a `STATUS:CANCELLED` override and
+    surfaces no retry affordance, though the ledger is preserved and the next
+    whole-series delete now flushes it.
+  - **P3:** a retried clear-all `CANCEL` can carry a different ORGANIZER/From
+    than the first attempt when a non-account send-as identity was used, because
+    the ledger stores only the address. Closing it needs a ledger-encoding
+    change; record it as a known limitation, together with the CN omission on
+    retry (same root cause).
 - **Browser verification of the hour grid** (lane 05) is the release gate: the
   `CALENDAR-GRID` harness check must actually pass against the live stack, and
   the week-axis DST labelling nit (labels from the week's first day while each
