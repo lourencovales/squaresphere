@@ -1,6 +1,11 @@
 // Command migrate applies pending database migrations and exits. It is the
-// deployment counterpart to the migration runner in internal/store: startup
-// wiring stays in cmd/webmail, while schema changes run as their own step.
+// deployment counterpart to the storage seam's migration runner: startup wiring
+// stays in cmd/webmail, while schema changes run as their own step.
+//
+// The backend is selected by the configuration (storage.driver), exactly as the
+// server selects it, so a Postgres or SQLite deployment uses the same command.
+// The -dsn flag remains a Postgres shortcut: when set it forces the Postgres
+// driver, so existing Postgres deployments need no config change.
 package main
 
 import (
@@ -11,31 +16,64 @@ import (
 	"os/signal"
 	"syscall"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/webmail/internal/config"
+	"git.assilvestrar.club/lourenco/webmail/internal/storage"
 )
 
+// configEnv names the environment variable that points at the TOML config file,
+// matching the webmail server.
+const configEnv = "WEBMAIL_CONFIG"
+
 func main() {
-	dsn := flag.String("dsn", os.Getenv("WEBMAIL_POSTGRES_DSN"), "Postgres DSN (defaults to $WEBMAIL_POSTGRES_DSN)")
+	configPath := flag.String("config", os.Getenv(configEnv), "path to the TOML config file (defaults to $WEBMAIL_CONFIG)")
+	dsn := flag.String("dsn", "", "Postgres DSN shortcut (overrides the configured backend with postgres)")
 	flag.Parse()
 
-	if *dsn == "" {
-		slog.Error("no Postgres DSN: pass -dsn or set WEBMAIL_POSTGRES_DSN")
+	storageCfg, err := migrationConfig(*configPath, *dsn)
+	if err != nil {
+		slog.Error("failed to load configuration", "error", err)
 		os.Exit(2)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	st, err := store.Open(ctx, *dsn)
+	backend, err := storage.Open(ctx, storageCfg)
 	if err != nil {
-		slog.Error("connect to postgres", "error", err)
+		slog.Error("open storage", "error", err)
 		os.Exit(1)
 	}
-	defer st.Close()
+	defer backend.Close()
 
-	if err := st.Migrate(ctx); err != nil {
+	if err := backend.Migrate(ctx); err != nil {
 		slog.Error("apply migrations", "error", err)
 		os.Exit(1)
 	}
-	slog.Info("migrations applied")
+	slog.Info("migrations applied", "driver", storageCfg.Driver)
+}
+
+// migrationConfig resolves the backend the command opens. A non-empty -dsn
+// forces the Postgres driver with that DSN (the historical
+// `webmail-migrate -dsn ...` invocation); otherwise it loads the config file,
+// which also honours WEBMAIL_POSTGRES_DSN and the other environment overrides.
+func migrationConfig(configPath, dsn string) (storage.Config, error) {
+	if dsn != "" {
+		return storage.Config{
+			Driver:   storage.DriverPostgres,
+			Postgres: storage.PostgresConfig{DSN: dsn},
+		}, nil
+	}
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		return storage.Config{}, err
+	}
+	return storage.Config{
+		Driver: cfg.Storage.Driver,
+		Postgres: storage.PostgresConfig{
+			DSN:      cfg.Postgres.DSN,
+			MaxConns: cfg.Postgres.MaxConns,
+			MinConns: cfg.Postgres.MinConns,
+		},
+		SQLite: storage.SQLite{Path: cfg.SQLite.Path},
+	}, nil
 }

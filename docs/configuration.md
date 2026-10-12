@@ -62,8 +62,7 @@ The submission server used to send mail.
 
 The persistence backend. **Postgres is the default**, so an existing
 deployment is untouched by upgrading. SQLite is opt-in for small, single-instance
-installs; the CGO-free driver lands in v0.7 tickets 03/04 and selecting it
-currently fails at startup with an actionable error. See
+installs, using the CGO-free driver. See
 [`docs/adr/0015-sqlite-storage-backend.md`](adr/0015-sqlite-storage-backend.md).
 
 | Key | Env | Default | Notes |
@@ -85,11 +84,9 @@ validated when another driver is selected.
 ## `[sqlite]`
 
 Settings for the embedded SQLite backend, used when
-`storage.driver = "sqlite"`. The driver lands in v0.7 tickets 03/04; until then
-this block only validates, and startup fails with a clear "not implemented"
-error. Put the file on local disk — SQLite's WAL mode does not work over a
-network filesystem — and back it up with `VACUUM INTO`, not a plain `cp` while
-the server runs.
+`storage.driver = "sqlite"`. Put the file on local disk — SQLite's WAL mode does
+not work over a network filesystem — and back it up with `VACUUM INTO`, not a
+plain `cp`, while the server runs.
 
 | Key | Env | Default | Notes |
 | --- | --- | --- | --- |

@@ -35,9 +35,8 @@ dial_timeout = "10s"
 
 [storage]
 # Persistence backend: "postgres" (the default) or "sqlite".
-# The SQLite driver is not implemented yet (v0.7 tickets 03/04); selecting it
-# fails at startup with an actionable error. Postgres remains the default so
-# existing deployments are untouched.
+# SQLite is the embedded, CGO-free backend for small single-instance installs;
+# Postgres remains the default so existing deployments are untouched.
 driver = "postgres"
 
 [postgres]

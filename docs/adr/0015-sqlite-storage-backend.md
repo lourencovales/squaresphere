@@ -24,11 +24,10 @@ interfaces**, and Postgres remains the default.
    `Maintain(ctx)` and `Close()`. `storage.Open(ctx, cfg)` selects the driver;
    `cmd/webmail` is the only place that names it. Consumers keep their narrow
    interfaces — no query became an interface, and Postgres keeps pgx.
-2. **Postgres is the default and the only implemented backend.** The config's
-   `storage.driver` defaults to `postgres`, so an existing deployment is
-   untouched. `sqlite` is a recognised value that fails at startup with a clear
-   "not implemented yet" error until tickets 03/04 land the driver; the config
-   is validated now so the shape is fixed.
+2. **Postgres is the default.** The config's `storage.driver` defaults to
+   `postgres`, so an existing deployment is untouched. `sqlite` is a recognised
+   value selecting the embedded backend (implemented in v0.7 ticket 03); the
+   config is validated so the shape is fixed.
 3. **The driver is CGO-free: `modernc.org/sqlite`.** The release workflow
    cross-compiles with no C toolchain and nothing in the repo imports `"C"`, so
    `mattn/go-sqlite3` is excluded and the build pins `CGO_ENABLED=0`. The

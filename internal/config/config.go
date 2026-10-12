@@ -144,8 +144,8 @@ type Storage struct {
 }
 
 // SQLite configures the embedded SQLite backend selected by
-// storage.driver = "sqlite". The driver lands in v0.7 tickets 03/04; until then
-// selecting it fails at startup with an actionable error.
+// storage.driver = "sqlite". Path is the database file, required for that
+// backend.
 type SQLite struct {
 	Path string `toml:"path"`
 }

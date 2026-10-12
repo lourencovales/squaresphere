@@ -19,7 +19,7 @@ import (
 
 	"git.assilvestrar.club/lourenco/webmail/internal/config"
 	"git.assilvestrar.club/lourenco/webmail/internal/session"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/webmail/internal/storage"
 )
 
 // configEnv names the environment variable that points at the TOML config
@@ -51,18 +51,22 @@ func main() {
 
 	connectCtx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
-	st, err := store.OpenWithConfig(connectCtx, store.Config{
-		DSN:      cfg.Postgres.DSN,
-		MaxConns: cfg.Postgres.MaxConns,
-		MinConns: cfg.Postgres.MinConns,
+	backend, err := storage.Open(connectCtx, storage.Config{
+		Driver: cfg.Storage.Driver,
+		Postgres: storage.PostgresConfig{
+			DSN:      cfg.Postgres.DSN,
+			MaxConns: cfg.Postgres.MaxConns,
+			MinConns: cfg.Postgres.MinConns,
+		},
+		SQLite: storage.SQLite{Path: cfg.SQLite.Path},
 	})
 	if err != nil {
 		slog.Error("failed to open database", "error", err)
 		os.Exit(1)
 	}
-	defer st.Close()
+	defer backend.Close()
 
-	rotated, err := session.New(st.Pool()).RotateKey(ctx, keyring)
+	rotated, err := session.RotateKey(ctx, backend.Sessions, keyring)
 	if err != nil {
 		// Rows are rewritten one at a time, so a failed run leaves the vault
 		// readable under the active or a retired key. Re-running resumes.
