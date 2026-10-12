@@ -897,3 +897,67 @@ func TestInvitationReplyFromNonGuestReportsGuestList(t *testing.T) {
 		t.Errorf("non-guest reply did not report the guest list:\n%s", rec.Body.String())
 	}
 }
+
+// TestCalendarEditKeepsReplyLedgerRejectsSupersededReply proves a whole-event
+// edit rebuilds the resource from the model without destroying the stored
+// per-attendee reply ledger, so a REPLY for a superseded revision is still
+// rejected after the edit rather than overwriting the newer decision.
+func TestCalendarEditKeepsReplyLedgerRejectsSupersededReply(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+		icsEventStamped("e-uid", "Project sync", start, start.Add(time.Hour), "20260601T120000Z",
+			"ORGANIZER;CN=Alice:mailto:alice@example.org\r\n"+
+				"ATTENDEE;CN=Bob;PARTSTAT=ACCEPTED:mailto:bob@example.net\r\n"+
+				"SEQUENCE:2\r\n"))}
+	// Record the reply ledger on the stored body, as a prior applied REPLY would.
+	applied := time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC)
+	calendar.SetAttendeeResponseRevision(fc.objects["/cal/work"][0].Data, "e-uid", "bob@example.net", 2, applied)
+
+	s := invitationServerFor(t, fc, nil, nil, nil)
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"path":       {"/cal/work/e.ics"},
+		"uid":        {"e-uid"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Project sync (edited)"},
+		"from":       {start.Format("2006-01-02T15:04")},
+		"to":         {start.Add(time.Hour).Format("2006-01-02T15:04")},
+		"timezone":   {"UTC"},
+	}, organizerUser(), s.handleCalendarSave)
+
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Event saved.") {
+		t.Fatalf("edit failed: code=%d\n%s", rec.Code, rec.Body.String())
+	}
+	if len(fc.put) != 1 {
+		t.Fatalf("edit wrote %d objects, want 1", len(fc.put))
+	}
+	seq, got, ok := calendar.AttendeeResponseRevision(fc.put[0].cal, "e-uid", "bob@example.net")
+	if !ok || seq != 2 || !got.Equal(applied) {
+		t.Fatalf("reply ledger after the edit = (%d, %s, %v), want (2, %s, true)", seq, got, ok, applied)
+	}
+
+	// A REPLY with the same SEQUENCE but an older stamp is superseded and must
+	// be rejected rather than overwriting the newer recorded decision.
+	part := calendarPartAt(t, calendar.MethodReply, requestEvent("e-uid", "Project sync", 2,
+		calendar.Attendee{Address: "bob@example.net", CN: "Bob", PartStat: "DECLINED"}),
+		applied.Add(-time.Hour))
+	apply := invitationServerFor(t, fc, nil, nil, invitationMessageSource(part))
+	replyRec := calendarRequest(t, http.MethodPost, "/mail/invitation?folder=INBOX&page=1&uid=1", url.Values{
+		"csrf_token": {"csrf-1"},
+		"intent":     {"apply"},
+	}, organizerUser(), apply.handleMailInvitation)
+	if replyRec.Code != http.StatusOK {
+		t.Fatalf("reply status = %d, want 200\n%s", replyRec.Code, replyRec.Body.String())
+	}
+	if !strings.Contains(replyRec.Body.String(), "older revision") {
+		t.Errorf("superseded reply was not rejected:\n%s", replyRec.Body.String())
+	}
+	if len(fc.put) != 1 {
+		t.Errorf("superseded reply wrote the resource: %d puts", len(fc.put))
+	}
+	if got := propertyForAttendee(t, fc.objects["/cal/work"][0].Data, "bob@example.net").Params.Get(ical.ParamParticipationStatus); got != "ACCEPTED" {
+		t.Errorf("superseded reply changed the stored PARTSTAT to %q, want ACCEPTED", got)
+	}
+}

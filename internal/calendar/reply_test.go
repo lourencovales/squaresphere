@@ -193,6 +193,79 @@ func TestEncodeITIPDropsPendingCancelLedgerForEveryMethod(t *testing.T) {
 	}
 }
 
+// TestReapplyAttendeeResponseRevisions proves a stored per-attendee reply ledger
+// can be re-applied onto a rebuilt resource: the model rebuild drops the
+// X-WEBMAIL-RESP-* parameters, so copying them back per cal-address is what
+// keeps the ledger across an edit. An address no longer attending must not
+// resurrect a stale entry.
+func TestReapplyAttendeeResponseRevisions(t *testing.T) {
+	stamp := time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC)
+	prior := decodeCalendar(t, []byte(delegatedICS))
+	SetAttendeeResponseRevision(prior, "delegated@example.com", "bob@example.com", 2, stamp)
+
+	events, err := ParseCalendar(prior, "")
+	if err != nil {
+		t.Fatalf("ParseCalendar: %v", err)
+	}
+	data, err := Encode(events)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	rebuilt := decodeCalendar(t, data)
+	if _, _, ok := AttendeeResponseRevision(rebuilt, "delegated@example.com", "bob@example.com"); ok {
+		t.Fatal("the rebuilt component already carried the ledger; the test cannot prove a re-apply")
+	}
+
+	ReapplyAttendeeResponseRevisions(prior, rebuilt, "delegated@example.com")
+	seq, got, ok := AttendeeResponseRevision(rebuilt, "delegated@example.com", "bob@example.com")
+	if !ok || seq != 2 || !got.Equal(stamp) {
+		t.Fatalf("re-applied revision = (%d, %s, %v), want (2, %s, true)", seq, got, ok, stamp)
+	}
+
+	// An attendee removed by the rebuild must not get its old entry back.
+	withoutBob := decodeCalendar(t, []byte(delegatedICS))
+	withoutBob.Children[0].Props.Del(ical.PropAttendee)
+	ReapplyAttendeeResponseRevisions(prior, withoutBob, "delegated@example.com")
+	if _, _, ok := AttendeeResponseRevision(withoutBob, "delegated@example.com", "bob@example.com"); ok {
+		t.Error("a re-apply resurrected a ledger entry for an address that is no longer an attendee")
+	}
+	// A nil prior or an unknown uid is a no-op rather than a panic.
+	ReapplyAttendeeResponseRevisions(nil, withoutBob, "delegated@example.com")
+	ReapplyAttendeeResponseRevisions(prior, withoutBob, "other@example.com")
+}
+
+// TestEncodeITIPDropsReplyLedgerForEveryMethod proves the stored per-attendee
+// reply ledger never reaches the wire on any iTIP method: a REQUEST, a CANCEL
+// and a REPLY encoded from a resource that carries it all rebuild the ATTENDEE
+// lines from the model and so drop the parameters.
+func TestEncodeITIPDropsReplyLedgerForEveryMethod(t *testing.T) {
+	for _, method := range []string{MethodRequest, MethodCancel, MethodReply} {
+		t.Run(method, func(t *testing.T) {
+			cal := decodeCalendar(t, []byte(delegatedICS))
+			SetAttendeeResponseRevision(cal, "delegated@example.com", "bob@example.com", 2,
+				time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC))
+			events, err := ParseCalendar(cal, "")
+			if err != nil {
+				t.Fatalf("ParseCalendar: %v", err)
+			}
+			data, err := EncodeITIP(events, method, time.Date(2026, time.May, 20, 12, 0, 0, 0, time.UTC))
+			if err != nil {
+				t.Fatalf("EncodeITIP: %v", err)
+			}
+			for _, comp := range decodeCalendar(t, data).Children {
+				if comp.Name != ical.CompEvent {
+					continue
+				}
+				for _, att := range comp.Props.Values(ical.PropAttendee) {
+					if att.Params.Get(paramResponseSequence) != "" || att.Params.Get(paramResponseDTStamp) != "" {
+						t.Errorf("%s VEVENT leaked the reply ledger on %s", method, att.Value)
+					}
+				}
+			}
+		})
+	}
+}
+
 // TestReplySuperseded proves the per-attendee staleness rule: a reply answering
 // an event revision older than the master is always stale, an attendee's own
 // out-of-order reply is stale, but another attendee's first reply is not.

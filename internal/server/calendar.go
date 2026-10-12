@@ -699,7 +699,7 @@ func (s *Server) handleCalendarDelete(w http.ResponseWriter, r *http.Request) {
 		// Preserve any undelivered removal-CANCEL ledger this resource still owes
 		// across the override write (the model rebuild drops the property).
 		priorPending := calendar.PendingCancels(object.Data, master.UID)
-		if err := s.cancelOccurrence(r.Context(), user, actions, path, master, events, recurrenceValue, priorPending); err != nil {
+		if err := s.cancelOccurrence(r.Context(), user, actions, path, master, events, recurrenceValue, priorPending, object.Data); err != nil {
 			s.logger.ErrorContext(r.Context(), "calendar: cancel occurrence",
 				"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
 			page.Error = "The event could not be deleted. Please try again."
@@ -1114,7 +1114,7 @@ func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions Calend
 		return saveResult{}, fmt.Errorf("Choose whether to change this occurrence or the whole series.")
 	}
 	if form.Scope == scopeOccurrence {
-		pending, err := s.saveOccurrence(ctx, user, actions, form, name, master, existing, uid, start, end, priorPending)
+		pending, err := s.saveOccurrence(ctx, user, actions, form, name, master, existing, uid, start, end, priorPending, object.Data)
 		if err != nil {
 			return saveResult{}, err
 		}
@@ -1186,7 +1186,7 @@ func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions Calend
 	// must not overwrite an earlier undelivered CANCEL, and a save that does not
 	// touch the attendees must not drop it either (ticket 04 review).
 	pending := mergePendingCancels(priorPending, attendeeAddressList(removed), event.Attendees)
-	if err := s.putEventsPendingCancels(ctx, user, actions, form.Path, events, uid, pending); err != nil {
+	if err := s.putEventsPendingCancels(ctx, user, actions, form.Path, events, uid, pending, object.Data); err != nil {
 		return saveResult{}, err
 	}
 	result := saveResult{path: form.Path, uid: uid}
@@ -1253,8 +1253,10 @@ func pendingMinusDelivered(pending, delivered []string) []string {
 // putEventsPendingCancels writes the resource and, in the same PUT, records the
 // removal-CANCEL ledger (the attendees whose CANCEL the send path still owes).
 // Storing the ledger with the event makes the outstanding CANCELs re-derivable
-// if the send fails; the send path clears each entry as it delivers.
-func (s *Server) putEventsPendingCancels(ctx context.Context, user *AuthUser, actions CalendarActions, path string, events []calendar.Event, uid string, pending []string) error {
+// if the send fails; the send path clears each entry as it delivers. prior is
+// the resource body as stored before this write: its per-attendee reply ledger
+// is re-applied onto the rebuilt master so an edit cannot destroy it.
+func (s *Server) putEventsPendingCancels(ctx context.Context, user *AuthUser, actions CalendarActions, path string, events []calendar.Event, uid string, pending []string, prior *ical.Calendar) error {
 	cal, err := encodeCalendar(events)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "calendar: encode event",
@@ -1262,6 +1264,7 @@ func (s *Server) putEventsPendingCancels(ctx context.Context, user *AuthUser, ac
 		return fmt.Errorf("The event could not be saved. Please try again.")
 	}
 	calendar.SetPendingCancels(cal, uid, pending)
+	calendar.ReapplyAttendeeResponseRevisions(prior, cal, uid)
 	if _, err := actions.PutObject(ctx, path, cal); err != nil {
 		s.logger.ErrorContext(ctx, "calendar: put event",
 			"request_id", RequestID(ctx), "user", user.Username, "error", err)
@@ -1312,9 +1315,10 @@ func (s *Server) sendUpdateInvitations(ctx context.Context, user *AuthUser, acti
 
 // saveOccurrence writes a RECURRENCE-ID override for the instance the form was
 // opened on, leaving the master's rule and every other instance untouched.
-// priorPending carries the resource's outstanding removal-CANCEL ledger so the
-// write does not drop it.
-func (s *Server) saveOccurrence(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, name string, master calendar.Event, existing []calendar.Event, uid string, start, end time.Time, priorPending []string) ([]string, error) {
+// priorPending carries the resource's outstanding removal-CANCEL ledger, and
+// prior the resource body it was read from, so the write drops neither that
+// ledger nor the per-attendee reply ledger.
+func (s *Server) saveOccurrence(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, name string, master calendar.Event, existing []calendar.Event, uid string, start, end time.Time, priorPending []string, prior *ical.Calendar) ([]string, error) {
 	original, err := parseRecurrenceID(form.RecurrenceID, master.AllDay, master.Start.Location())
 	if err != nil || original.IsZero() {
 		return nil, fmt.Errorf("Choose which occurrence to change.")
@@ -1323,7 +1327,7 @@ func (s *Server) saveOccurrence(ctx context.Context, user *AuthUser, actions Cal
 	override.RecurrenceID = original
 	events := append(replaceOverride(existing, uid, original), override)
 	pending := mergePendingCancels(priorPending, nil, master.Attendees)
-	return pending, s.putEventsPendingCancels(ctx, user, actions, form.Path, events, uid, pending)
+	return pending, s.putEventsPendingCancels(ctx, user, actions, form.Path, events, uid, pending, prior)
 }
 
 // cancelOccurrence writes a STATUS:CANCELLED override for one instance of a
@@ -1332,7 +1336,7 @@ func (s *Server) saveOccurrence(ctx context.Context, user *AuthUser, actions Cal
 // delete only fetches the object once. A cancelled override is dropped from
 // expansion, so the instance disappears from the agenda while the resource
 // stays.
-func (s *Server) cancelOccurrence(ctx context.Context, user *AuthUser, actions CalendarActions, path string, master calendar.Event, events []calendar.Event, recurrenceValue string, priorPending []string) error {
+func (s *Server) cancelOccurrence(ctx context.Context, user *AuthUser, actions CalendarActions, path string, master calendar.Event, events []calendar.Event, recurrenceValue string, priorPending []string, prior *ical.Calendar) error {
 	original, err := parseRecurrenceID(recurrenceValue, master.AllDay, master.Start.Location())
 	if err != nil {
 		return fmt.Errorf("calendar: recurrence id %q: %w", recurrenceValue, err)
@@ -1356,7 +1360,7 @@ func (s *Server) cancelOccurrence(ctx context.Context, user *AuthUser, actions C
 	}
 	events = append(replaceOverride(events, master.UID, original), cancelled)
 	pending := mergePendingCancels(priorPending, nil, master.Attendees)
-	return s.putEventsPendingCancels(ctx, user, actions, path, events, master.UID, pending)
+	return s.putEventsPendingCancels(ctx, user, actions, path, events, master.UID, pending, prior)
 }
 
 // eventFromForm builds one VEVENT from the submitted form values.

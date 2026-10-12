@@ -1417,3 +1417,52 @@ func TestCalendarSaveSurfacesRetryForPreservedOutstandingCancel(t *testing.T) {
 		}
 	})
 }
+
+// TestCalendarSeriesDeleteKeepsReplyLedger proves a whole-series delete that
+// cannot deliver its CANCEL leaves the resource — and its per-attendee reply
+// ledger — intact for a retry, and that neither the attempted CANCEL nor the
+// stored body leaks the ledger onto the wire.
+func TestCalendarSeriesDeleteKeepsReplyLedger(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	obj := mustObject(t, "/cal/work/e.ics",
+		scheduledEventICS("e-uid", "Project sync", start, start.Add(time.Hour), ""))
+	applied := time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC)
+	calendar.SetAttendeeResponseRevision(obj.Data, "e-uid", "bob@example.net", 2, applied)
+	fc.objects["/cal/work"] = []calendar.Object{obj}
+
+	var attempted []*smtp.Message
+	sender := &recordingSender{fail: func(msg *smtp.Message) error {
+		attempted = append(attempted, msg)
+		return context.DeadlineExceeded
+	}}
+	s := invitationServer(t, fc, sender, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/delete", url.Values{
+		"csrf_token": {"csrf-1"},
+		"path":       {"/cal/work/e.ics"},
+	}, calendarUser(), s.handleCalendarDelete)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+	}
+	if len(fc.deleted) != 0 {
+		t.Fatalf("failed delete removed the resource: %v", fc.deleted)
+	}
+	seq, got, ok := calendar.AttendeeResponseRevision(fc.objects["/cal/work"][0].Data, "e-uid", "bob@example.net")
+	if !ok || seq != 2 || !got.Equal(applied) {
+		t.Fatalf("reply ledger after the failed series delete = (%d, %s, %v), want (2, %s, true)", seq, got, ok, applied)
+	}
+	if len(attempted) == 0 {
+		t.Fatal("the delete attempted no CANCEL")
+	}
+	for _, msg := range attempted {
+		_, vevent, _ := sentCalendar(t, msg.Data)
+		for _, att := range vevent.Props.Values(ical.PropAttendee) {
+			if att.Params.Get("X-WEBMAIL-RESP-SEQ") != "" || att.Params.Get("X-WEBMAIL-RESP-DTSTAMP") != "" {
+				t.Errorf("CANCEL leaked the reply ledger on %s", att.Value)
+			}
+		}
+	}
+}

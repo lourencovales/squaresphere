@@ -180,6 +180,30 @@ func SetAttendeeResponseRevision(cal *ical.Calendar, uid, address string, seq in
 	prop.Params.Set(paramResponseDTStamp, stamp.UTC().Format(responseStampLayout))
 }
 
+// ReapplyAttendeeResponseRevisions copies the per-attendee reply ledger
+// (X-WEBMAIL-RESP-SEQ / -DTSTAMP) recorded on prior's master VEVENT named by uid
+// onto the matching ATTENDEE lines of cal. A write that rebuilds the resource
+// from the event model drops those parameters (see Event.component), so the
+// caller re-applies the stored ledger afterwards; without it a whole-event edit
+// or an occurrence write resets the ledger and a later out-of-order REPLY is
+// applied instead of rejected (ADR-0013). Only addresses still present as
+// attendees in cal receive a record, so a removed attendee's entry is dropped
+// rather than resurrected.
+func ReapplyAttendeeResponseRevisions(prior, cal *ical.Calendar, uid string) {
+	dst := masterComponent(cal, uid)
+	if dst == nil || prior == nil {
+		return
+	}
+	for _, att := range dst.Props[ical.PropAttendee] {
+		address := trimMailto(att.Value)
+		seq, stamp, ok := AttendeeResponseRevision(prior, uid, address)
+		if !ok {
+			continue
+		}
+		SetAttendeeResponseRevision(cal, uid, address, seq, stamp)
+	}
+}
+
 // ReplySuperseded reports whether an organizer-side REPLY for address at
 // (seq, stamp) is an older revision that must be ignored: either it answers an
 // event revision older than masterSeq, or it is out of order for the attendee's
