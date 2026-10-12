@@ -344,11 +344,14 @@ type eventForm struct {
 	Attendees string
 	Organizer string
 
-	// InviteRetry marks a form re-rendered after an invitation send failed: a
-	// submission carrying it resends the already-stored invitation with the
-	// stored SEQUENCE instead of saving the event again. For a create the form
-	// also carries the written resource's path, so the retry edits it rather
-	// than making a duplicate.
+	// InviteRetry marks a form re-rendered when a message this event still owes
+	// could not be delivered: either an invitation send failed, or a removal
+	// CANCEL is still outstanding. A submission carrying it flushes the pending
+	// CANCELs and resends the already-stored invitation with the stored SEQUENCE
+	// instead of saving the event again, so the page renders a read-only retry
+	// panel rather than the editable form. The page's error line names which
+	// trigger fired. For a create the form also carries the written resource's
+	// path, so the retry edits it rather than making a duplicate.
 	InviteRetry bool
 
 	// DeleteRetry marks the form re-rendered after a cancellation send failed:

@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** —
-**Status:** open
+**Status:** resolved
 
 ## Context
 
@@ -58,4 +58,29 @@ or disabled fields)."*
 
 ## Resolution
 
-_(pending)_
+Commits `25ac222` (the panel), `8ceb84b` (trigger-neutral copy) and `6478d7b`
+(the `InviteRetry` field doc and this resolution) on `v0.9`.
+
+When `InviteRetry` is set and `DeleteRetry` is not, `calendar-form` now
+delegates to a new `calendar-invite-retry` template: a form carrying only
+`csrf_token`, `path`, `uid` and `invite_retry`, one **Retry sending** submit and a
+Cancel control. No editable field and no Save button exists in that state, so
+there is no edit a submit could discard — a submission goes straight to
+`resendStoredInvitation`, which reads only `path`. The
+`and .Form.InviteRetry (not .Form.DeleteRetry)` guard keeps the delete-retry
+variant on the editable branch (Save hidden, Delete reachable) and leaves a save
+that failed *before* the write editable.
+
+The panel copy is deliberately **trigger-neutral** ("Message not sent",
+"Retrying sends the message that could not be delivered."): the same flag covers
+both a failed invitation send and an owed removal `CANCEL`, and the page's error
+line names the specific reason. Review caught the first cut's copy naming an
+invitation, which would have been wrong on the cancellation path; the assertions
+now pin the neutral copy and the specific reason separately.
+
+**Recorded, not changed:** on a *partial* send failure the retry re-sends to all
+stored attendees rather than only those whose delivery failed. That is
+pre-existing retry semantics and is out of scope here.
+
+Independently reviewed twice (the P2 fixed and re-verified); final verdict
+**OK**.
