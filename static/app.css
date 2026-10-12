@@ -477,6 +477,162 @@ kbd {
   flex: 0 0 auto;
 }
 
+/* Hour grid (v0.8 ticket 05). The day and week views position each timed event
+ * absolutely inside a fixed-height day column; the server renders a block's
+ * top/height/left/width as percentages of the column, so placement stays true
+ * on a 23- or 25-hour DST day. The all-day band is a separate row. */
+.calendar-hourgrid {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.calendar-hourgrid caption {
+  text-align: left;
+  font-weight: 700;
+  padding-bottom: 0.4rem;
+}
+
+.calendar-hourgrid th {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  text-align: left;
+  padding: 0.2rem 0.3rem;
+}
+
+.calendar-hourgrid .hourgrid-axis-head {
+  width: 3.5rem;
+}
+
+.calendar-hourgrid .hourgrid-allday-label {
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.calendar-hourgrid .hourgrid-allday-cell {
+  border: 1px solid var(--border);
+  padding: 0.15rem 0.25rem;
+  font-size: 0.8rem;
+  vertical-align: top;
+}
+
+.calendar-hourgrid .hourgrid-allday-cell .title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-right: 0.5rem;
+}
+
+.calendar-hourgrid .hourgrid-hours td {
+  height: 24rem;
+}
+
+.calendar-hourgrid .hourgrid-axis {
+  position: relative;
+  vertical-align: top;
+  padding: 0;
+}
+
+.calendar-hourgrid .hourgrid-day {
+  position: relative;
+  vertical-align: top;
+  padding: 0;
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.calendar-hourgrid .hourgrid-day.today {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.hourgrid-mark {
+  position: absolute;
+  top: var(--top);
+  right: 0.25rem;
+  transform: translateY(-50%);
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.hourgrid-line {
+  position: absolute;
+  top: var(--top);
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--border);
+  opacity: 0.6;
+}
+
+/* The per-day create affordance stays in the hour grid, so the no-JS cell-click
+ * path that a month/day cell offers is not lost. */
+.hourgrid-day .cell-date {
+  position: absolute;
+  top: 0.1rem;
+  right: 0.2rem;
+  z-index: 2;
+  font-size: 0.75rem;
+  text-decoration: none;
+}
+
+.grid-event {
+  position: absolute;
+  top: var(--top);
+  left: var(--left);
+  width: var(--width);
+  height: var(--height);
+  box-sizing: border-box;
+  background: var(--surface-muted);
+  border-left: 3px solid var(--dot, var(--accent));
+  border-radius: var(--radius);
+  padding: 0.1rem 0.25rem;
+  overflow: hidden;
+  font-size: 0.75rem;
+  line-height: 1.2;
+  cursor: grab;
+}
+
+.grid-event .title {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.grid-event .time {
+  display: block;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.grid-event:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.grid-event.dragging {
+  cursor: grabbing;
+  opacity: 0.85;
+  z-index: 5;
+}
+
+.grid-resize {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 6px;
+  cursor: ns-resize;
+}
+
 .calendar-day {
   font-size: 0.8rem;
   text-transform: uppercase;

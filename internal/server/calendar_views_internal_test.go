@@ -65,7 +65,7 @@ func TestViewWindowMonthIsFortyTwoDayGrid(t *testing.T) {
 			from.Format(anchorLayout), to.Format(anchorLayout), wantFrom.Format(anchorLayout), wantTo.Format(anchorLayout))
 	}
 
-	days := materializeDays(nil, from, to)
+	days := materializeDays(nil, from, to, false)
 	if len(days) != monthGridDays {
 		t.Fatalf("materialized %d days, want %d", len(days), monthGridDays)
 	}
@@ -116,7 +116,7 @@ func TestMaterializeDaysFillsEveryDayAndPlacesOccurrences(t *testing.T) {
 		start: dateAt(t, time.UTC, 2026, time.March, 10).Add(9 * time.Hour),
 		view:  agendaEvent{Title: "Standup"},
 	}}
-	days := materializeDays(entries, from, to)
+	days := materializeDays(entries, from, to, false)
 	if len(days) != 3 {
 		t.Fatalf("materialized %d days, want 3", len(days))
 	}
@@ -141,7 +141,7 @@ func TestMaterializeDaysPlacesAllDayEventByDateAcrossLocations(t *testing.T) {
 		start: dateAt(t, time.UTC, 2026, time.March, 15),
 		view:  agendaEvent{Title: "Holiday"},
 	}}
-	days := materializeDays(entries, from, to)
+	days := materializeDays(entries, from, to, false)
 	if len(days) != 1 || len(days[0].Events) != 1 || days[0].Events[0].Title != "Holiday" {
 		t.Fatalf("all-day event not placed in its local cell: %+v", days)
 	}

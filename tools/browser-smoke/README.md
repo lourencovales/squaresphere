@@ -44,6 +44,12 @@ Provision it without npm: read the Chrome for Testing
 
 (`chromePath` in each `main.go`; change it there if you provision elsewhere.)
 
+The checks are known-good against **Chrome for Testing 155.0.8059.39**
+(`chrome-headless-shell-linux64`). Record or pin that version when provisioning:
+a Chrome/chromedp change can alter the synthetic-input behaviour the
+`CALENDAR-GRID` check relies on (see the gotcha below), which would surface as a
+product `FAIL`.
+
 System libraries (Arch): `nss nspr at-spi2-core libxcomposite libxdamage`.
 Confirm with `ldd <binary> | grep 'not found'` (must be empty).
 
@@ -60,7 +66,7 @@ for the full procedure.
 
 ```sh
 cd tools/browser-smoke
-go run ./cmd/smoke   # expect 18 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
+go run ./cmd/smoke   # expect 19 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
 go run ./cmd/diag    # expect all PASS
 ```
 
@@ -68,9 +74,15 @@ The smoke probe appends and then expunges a real IMAP message for the realtime
 OOB check, appends and expunges an iMIP REQUEST for the invitation (IMIP) check,
 and creates/deletes a CalDAV event, so reruns are idempotent. Its
 `CALENDAR-VIEWS` check switches the calendar between month, week, and day,
-asserts the grid cell counts, navigates Next/Prev, and opens the prefilled
-create form from a day cell; it leaves the create form open, which the later
-compose check does not depend on. Its `ALARMS` check grants the notifications
+asserts the grid cell counts (the month grid's 42 cells and the week hour
+columns), navigates Next/Prev, and opens the prefilled create form from a day
+cell; it leaves the create form open, which the later compose check does not
+depend on. Its `CALENDAR-GRID` check creates a probe event through that same
+form, opens the day hour grid for it, drags the block down an hour and then
+drags its resize handle down another, then presses ArrowDown twice to confirm a
+keyboard move persists and keeps focus on the block across the htmx swap, and
+asserts the re-rendered block reflects the persisted times before deleting the
+event. Its `ALARMS` check grants the notifications
 permission over CDP, then asserts the calendar page carries the reminders
 consent control, loads `calendar-alarms.js`, and reports the granted state.
 Actual OS notification display is not observable over CDP, so the check is
@@ -96,5 +108,13 @@ stale-fragment cache policy (see ADR-0014).
   the integration suite resets `test1`'s INBOX; after re-seeding, restart the app
   so its first long poll reconciles the cache before you run the probes (it does
   so in well under a second).
+- **`CALENDAR-GRID` drives the drag over CDP mouse input**
+  (`chromedp.MouseEvent` press/move/release), and depends on Chrome synthesising
+  the matching `pointerdown`/`pointermove`/`pointerup` events the grid script
+  listens for. A Chrome for Testing or chromedp upgrade that changed that
+  synthesis would fail the check for an environment reason and misattribute it
+  to the product. The checks are known-good against Chrome for Testing
+  **155.0.8059.39**; if the drag assertion starts failing after a toolchain
+  change, confirm the version before filing a product bug.
 - This tool is **on demand**. Do not add it to `go test`, and keep it in this
   nested module so the main module stays free of browser tooling.
