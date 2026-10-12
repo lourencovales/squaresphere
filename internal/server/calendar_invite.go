@@ -218,8 +218,9 @@ func (s *Server) sendInvitations(ctx context.Context, user *AuthUser, identity s
 
 // resendStoredInvitation resends the invitation already stored for the resource
 // a retry form names, from the stored organizer identity to every stored
-// attendee and with the stored SEQUENCE (no bump). It never rewrites the
-// resource, so it is the recovery path for a save whose SMTP send failed.
+// attendee and with the stored SEQUENCE (no bump). It rewrites the resource only
+// to clear delivered entries from the removal-CANCEL ledger, so it is the
+// recovery path for a save whose SMTP send failed.
 func (s *Server) resendStoredInvitation(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm) error {
 	path := strings.TrimSpace(form.Path)
 	if path == "" {
@@ -270,6 +271,12 @@ func (s *Server) resendPendingCancels(ctx context.Context, user *AuthUser, actio
 	}
 	for i, address := range pending {
 		cancel := master
+		if cancel.Organizer == nil {
+			// A clear-all save leaves a personal master with no ORGANIZER, but a
+			// CANCEL still needs one (RFC 5546). Fall back to the resolved send-as
+			// identity, mirroring sendUpdateInvitations' first attempt.
+			cancel.Organizer = &calendar.Organizer{Address: identity.Address, CN: identity.DisplayName}
+		}
 		cancel.Status = "" // uninviting one attendee omits STATUS
 		cancel.Attendees = []calendar.Attendee{{Address: address}}
 		if err := s.sendInvitations(ctx, user, identity, cancel, calendar.MethodCancel); err != nil {
