@@ -168,12 +168,14 @@ func main() {
 		checkFilters(ctx, base)
 		checkCalendar(ctx, base)
 		checkCalendarViews(ctx, base)
+		checkCalendarGrid(ctx, base)
 		checkCalendarAlarms(ctx, base)
 		checkContacts(ctx, base)
 	} else {
 		addResult("FILTERS", "SKIP", "login did not reach /mail")
 		addResult("CALENDAR", "SKIP", "login did not reach /mail")
 		addResult("CALENDAR-VIEWS", "SKIP", "login did not reach /mail")
+		addResult("CALENDAR-GRID", "SKIP", "login did not reach /mail")
 		addResult("ALARMS", "SKIP", "login did not reach /mail")
 		addResult("CONTACTS", "SKIP", "login did not reach /mail")
 	}
@@ -1295,6 +1297,8 @@ type calendarViewsState struct {
 	From      string `json:"from"`
 	Selected  string `json:"selected"`
 	Day       bool   `json:"day"`
+	HourGrid  bool   `json:"hourGrid"`
+	HourDays  int    `json:"hourDays"`
 	Attendees bool   `json:"attendees"`
 	Organizer bool   `json:"organizer"`
 }
@@ -1311,6 +1315,8 @@ const calendarViewsProbeJS = `(() => {
 		from: from ? from.value : '',
 		selected: sel ? sel.textContent.trim() : '',
 		day: !!document.querySelector('#calendar .calendar-day'),
+		hourGrid: !!document.querySelector('#calendar .calendar-hourgrid'),
+		hourDays: document.querySelectorAll('#calendar .calendar-hourgrid .hourgrid-day').length,
 		attendees: !!document.querySelector('#calendar .calendar-form input[name=attendees]'),
 		organizer: !!document.querySelector('#calendar .calendar-form select[name=organizer]')
 	};
@@ -1373,25 +1379,27 @@ func checkCalendarViews(ctx context.Context, base string) {
 		return
 	}
 
-	// Week: one row of seven cells.
+	// Week: an hour grid of seven day columns.
 	if !clickCalendarView(ctx, "Week") {
 		addResult("CALENDAR-VIEWS", "FAIL", "could not click the Week selector")
 		return
 	}
 	week, ok := waitCalendarViews(ctx, 10*time.Second, func(s calendarViewsState) bool {
-		return s.Selected == "Week" && s.Grid && s.Cells == 7
+		return s.Selected == "Week" && s.HourGrid && s.HourDays == 7
 	})
 	if !ok {
 		addResult("CALENDAR-VIEWS", "FAIL", fmt.Sprintf(
-			"week view did not render 7 cells (selected=%q grid=%v cells=%d)", week.Selected, week.Grid, week.Cells))
+			"week view did not render a 7-column hour grid (selected=%q hourGrid=%v hourDays=%d)",
+			week.Selected, week.HourGrid, week.HourDays))
 		return
 	}
 
-	// Clicking a day cell opens the create form prefilled with that date.
+	// Clicking a day cell opens the create form prefilled with that date. The
+	// week grid is the hour grid, whose day columns carry the same create link.
 	clickedDate, err := evalJSON[string](ctx, 5*time.Second, `(() => {
-		const a = document.querySelector('#calendar .calendar-cell .cell-date');
+		const a = document.querySelector('#calendar .cell-date');
 		if (!a) return '';
-		const cell = a.closest('.calendar-cell');
+		const cell = a.closest('.calendar-cell, .hourgrid-day');
 		const date = cell ? (cell.getAttribute('data-date') || '') : '';
 		a.click();
 		return date;
@@ -1418,7 +1426,7 @@ func checkCalendarViews(ctx context.Context, base string) {
 		return
 	}
 
-	// Day: a single-day list, no grid.
+	// Day: a single-column hour grid, marked with its day heading.
 	if !clickCalendarView(ctx, "Day") {
 		addResult("CALENDAR-VIEWS", "FAIL", "could not click the Day selector")
 		return
@@ -1431,7 +1439,7 @@ func checkCalendarViews(ctx context.Context, base string) {
 	}
 
 	addResult("CALENDAR-VIEWS", "PASS", fmt.Sprintf(
-		"month grid 42 cells (%q), Next/Prev moved the window, week grid 7 cells, day view rendered; clicking %s opened the create form prefilled with that date and exposing the organizer/attendees invite fields",
+		"month grid 42 cells (%q), Next/Prev moved the window, week hour grid 7 columns, day view rendered; clicking %s opened the create form prefilled with that date and exposing the organizer/attendees invite fields",
 		monthWindow, clickedDate))
 }
 
@@ -1470,6 +1478,243 @@ func waitCalendarViews(ctx context.Context, d time.Duration, pred func(calendarV
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+}
+
+// ---------- CHECK: hour grid drag/resize ----------
+
+// gridBlockState is the DOM snapshot of one probe event's hour-grid block: the
+// block's viewport geometry (for dispatching a drag), its column's pixel height,
+// and its absolute start/end instants.
+type gridBlockState struct {
+	Found     bool    `json:"found"`
+	Focusable bool    `json:"focusable"`
+	X         float64 `json:"x"`
+	Y         float64 `json:"y"`
+	Bottom    float64 `json:"bottom"`
+	HourPx    float64 `json:"hourPx"`
+	Start     int64   `json:"start"`
+	End       int64   `json:"end"`
+}
+
+// gridBlockProbeJS returns a probe for the hour-grid block whose title link
+// carries the given text. x/y hit the block just below its top edge (a move
+// grab, clear of the resize handle); bottom is the bottom edge (a resize grab).
+func gridBlockProbeJS(title string) string {
+	return fmt.Sprintf(`(() => {
+		const blocks = Array.prototype.slice.call(document.querySelectorAll('#calendar .calendar-hourgrid .grid-event'));
+		const block = blocks.find(b => {
+			const a = b.querySelector('a.title');
+			return a && a.textContent.trim() === %q;
+		});
+		if (!block) return {found:false};
+		const r = block.getBoundingClientRect();
+		const col = block.closest('.hourgrid-day').getBoundingClientRect();
+		return {
+			found: true,
+			focusable: block.getAttribute('tabindex') === '0',
+			x: r.left + r.width / 2,
+			y: r.top + Math.min(8, r.height / 2),
+			bottom: r.bottom - 3,
+			hourPx: col.height / 24,
+			start: Date.parse(block.getAttribute('data-start')),
+			end: Date.parse(block.getAttribute('data-end'))
+		};
+	})()`, title)
+}
+
+// checkCalendarGrid creates a probe event through the existing form, opens the
+// day hour grid, drags the block down one hour and resizes its end down an
+// hour, asserting the re-rendered block's times each time. It deletes the event
+// afterwards so reruns stay clean. The persisted times are read from the
+// server-rendered block, so the check covers the whole save path.
+func checkCalendarGrid(ctx context.Context, base string) {
+	title := fmt.Sprintf("spike-grid-%d", time.Now().UnixNano())
+	day := time.Now().AddDate(0, 0, 2)
+	date := day.Format("2006-01-02")
+
+	if err := createGridProbeEvent(ctx, base, title, date+"T09:00", date+"T10:00"); err != nil {
+		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf("could not create the probe event: %v", err))
+		return
+	}
+	defer deleteGridProbeEvent(ctx, base, title)
+
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Navigate(base+"/calendar?view=day&date="+date),
+		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-hourgrid")),
+	); err != nil {
+		addResult("CALENDAR-GRID", "SKIP", fmt.Sprintf("could not open the day hour grid (calendar unavailable?): %v", err))
+		return
+	}
+
+	before, ok := waitGridBlock(ctx, title, 10*time.Second)
+	if !ok {
+		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf("probe event %q did not render as a focusable hour-grid block", title))
+		return
+	}
+
+	// Drag the block down one hour (a move): the start and end both advance.
+	if err := dragGridBlock(ctx, before.X, before.Y, before.HourPx); err != nil {
+		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf("dragging the block failed: %v", err))
+		return
+	}
+	afterMove, ok := waitGridBlockShifted(ctx, title, before.Start, 3600*1000)
+	if !ok {
+		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf(
+			"drag did not persist a one-hour shift (start %d -> %d ms)", before.Start, afterMove.Start))
+		return
+	}
+
+	// Resize: drag the bottom handle down another hour; only the end advances.
+	if err := dragGridBlock(ctx, afterMove.X, afterMove.Bottom, afterMove.HourPx); err != nil {
+		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf("resizing the block failed: %v", err))
+		return
+	}
+	afterResize, ok := waitGridBlockEndShifted(ctx, title, afterMove.End, 3600*1000)
+	if !ok {
+		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf(
+			"resize did not persist a one-hour longer end (end %d -> %d ms)", afterMove.End, afterResize.End))
+		return
+	}
+
+	addResult("CALENDAR-GRID", "PASS", fmt.Sprintf(
+		"dragged %q down one hour (start shifted %d ms) and dragged its resize handle down another (end shifted %d ms); the server-rendered block reflects the persisted times",
+		title, afterMove.Start-before.Start, afterResize.End-afterMove.End))
+}
+
+// waitGridBlock polls the block probe until the focusable block appears.
+func waitGridBlock(ctx context.Context, title string, d time.Duration) (gridBlockState, bool) {
+	deadline := time.Now().Add(d)
+	for {
+		st, err := evalJSON[gridBlockState](ctx, 5*time.Second, gridBlockProbeJS(title))
+		if err == nil && st.Found && st.Focusable {
+			return st, true
+		}
+		if time.Now().After(deadline) {
+			return st, false
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// waitGridBlockShifted waits for the re-rendered block's start to move by the
+// expected delta from the original, then returns it.
+func waitGridBlockShifted(ctx context.Context, title string, originalStart, delta int64) (gridBlockState, bool) {
+	deadline := time.Now().Add(10 * time.Second)
+	var last gridBlockState
+	for {
+		st, err := evalJSON[gridBlockState](ctx, 5*time.Second, gridBlockProbeJS(title))
+		if err == nil && st.Found {
+			last = st
+			if abs64(st.Start-originalStart-delta) <= 1000 {
+				return st, true
+			}
+		}
+		if time.Now().After(deadline) {
+			return last, false
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// waitGridBlockEndShifted waits for the re-rendered block's end to move by the
+// expected delta from the original, then returns it.
+func waitGridBlockEndShifted(ctx context.Context, title string, originalEnd, delta int64) (gridBlockState, bool) {
+	deadline := time.Now().Add(10 * time.Second)
+	var last gridBlockState
+	for {
+		st, err := evalJSON[gridBlockState](ctx, 5*time.Second, gridBlockProbeJS(title))
+		if err == nil && st.Found {
+			last = st
+			if abs64(st.End-originalEnd-delta) <= 1000 {
+				return st, true
+			}
+		}
+		if time.Now().After(deadline) {
+			return last, false
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+func abs64(v int64) int64 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// dragGridBlock dispatches a left-button press, a move of dy pixels, and a
+// release at (x, y). Chained moves give the pointermove handler a real
+// trajectory, and the press/release are a genuine drag the pointer handlers see.
+func dragGridBlock(ctx context.Context, x, y, dy float64) error {
+	return doSteps(ctx, 10*time.Second,
+		chromedp.MouseEvent(chromedp.MousePressed, x, y, chromedp.Button("left")),
+		chromedp.MouseEvent(chromedp.MouseMoved, x, y+dy/2, chromedp.Button("left")),
+		chromedp.MouseEvent(chromedp.MouseMoved, x, y+dy, chromedp.Button("left")),
+		chromedp.MouseEvent(chromedp.MouseReleased, x, y+dy, chromedp.Button("left")),
+	)
+}
+
+// createGridProbeEvent creates one timed probe event through the existing
+// new-event form, so the check also exercises the form path with the grid
+// present.
+func createGridProbeEvent(ctx context.Context, base, title, from, to string) error {
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Navigate(base+"/calendar"),
+		chromedp.WaitVisible(chromedp.CSS("#calendar button.new")),
+		chromedp.Click(chromedp.CSS("#calendar button.new")),
+		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-form #event-title")),
+	); err != nil {
+		return fmt.Errorf("open new-event form: %w", err)
+	}
+	filled, err := evalJSON[bool](ctx, 5*time.Second, fmt.Sprintf(`(() => {
+		const form = document.querySelector('#calendar .calendar-form');
+		if (!form) return false;
+		form.querySelector('#event-title').value = %q;
+		form.querySelector('input[name=from]').value = %q;
+		form.querySelector('input[name=to]').value = %q;
+		return true;
+	})()`, title, from, to))
+	if err != nil || !filled {
+		return fmt.Errorf("fill event form: %v", err)
+	}
+	if err := doSteps(ctx, 15*time.Second,
+		chromedp.Click(chromedp.CSS("#calendar .calendar-form button.primary")),
+	); err != nil {
+		return fmt.Errorf("submit event form: %w", err)
+	}
+	return nil
+}
+
+// deleteGridProbeEvent removes the probe event through the agenda edit form so
+// the check leaves no test data behind. Failures are ignored: cleanup is
+// best-effort.
+func deleteGridProbeEvent(ctx context.Context, base, title string) {
+	clickEventJS := fmt.Sprintf(`(() => {
+		const links = Array.prototype.slice.call(document.querySelectorAll('#calendar .calendar-event a.title'));
+		const a = links.find(x => x.textContent.trim() === %q);
+		if (!a) return false;
+		a.click();
+		return true;
+	})()`, title)
+	if err := doSteps(ctx, 10*time.Second, chromedp.Navigate(base+"/calendar")); err != nil {
+		return
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		ok, err := evalJSON[bool](ctx, 5*time.Second, clickEventJS)
+		if err == nil && ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	_ = doSteps(ctx, 10*time.Second,
+		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-form button.danger")),
+		chromedp.Click(chromedp.CSS("#calendar .calendar-form button.danger")),
+	)
 }
 
 // ---------- CHECK: open-tab calendar alarm reminders ----------

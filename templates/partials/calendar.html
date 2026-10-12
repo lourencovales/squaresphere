@@ -45,7 +45,67 @@
 </ul>
 </div>
 {{if .FormOpen}}{{template "calendar-form" .}}{{end}}
-{{if .Weeks}}
+{{if .Grid}}
+<table class="calendar-hourgrid">
+<caption>{{.WindowLabel}}</caption>
+<thead>
+<tr>
+<th scope="col" class="hourgrid-axis-head"><span class="visually-hidden">Time</span></th>
+{{range .Grid}}<th scope="col"{{if $.GridSingleDay}} class="calendar-day"{{end}}>{{.Weekday}}</th>{{end}}
+</tr>
+</thead>
+<tbody>
+<tr class="hourgrid-allday">
+<th scope="row" class="hourgrid-allday-label">All day</th>
+{{range .Grid}}<td class="hourgrid-allday-cell" data-allday-date="{{.Date}}">
+{{range .AllDay}}<a class="title" href="{{.EditURL}}" hx-get="{{.EditURL}}" hx-target="#calendar" hx-swap="outerHTML"><span class="dot" style="--dot: {{.Color}}"></span>{{.Title}}</a>
+{{end}}</td>{{end}}
+</tr>
+<tr class="hourgrid-hours">
+<td class="hourgrid-axis">
+{{range $.GridMarks}}<span class="hourgrid-mark" style="--top: {{.Top}}">{{.Label}}</span>
+{{end}}</td>
+{{range .Grid}}<td class="hourgrid-day{{if .Today}} today{{end}}" data-date="{{.Date}}" data-day-start="{{.DayStartISO}}" data-day-end="{{.DayEndISO}}">
+<a class="cell-date" href="{{.CreateURL}}" hx-get="{{.CreateURL}}" hx-target="#calendar" hx-swap="outerHTML" aria-label="New event on {{.Label}}"><span class="cell-number">+</span></a>
+{{range .Marks}}<span class="hourgrid-line" style="--top: {{.Top}}"></span>
+{{end}}
+{{range .GridBlocks}}<div class="grid-event{{if .Recurring}} recur{{end}}" tabindex="0"
+     style="--top: {{.Top}}; --height: {{.Height}}; --left: {{.Left}}; --width: {{.Width}}; --dot: {{.Color}}"
+     data-path="{{.Path}}" data-calendar="{{.CalendarPath}}" data-uid="{{.UID}}" data-title="{{.Title}}"
+     data-timezone="{{.Timezone}}" data-start="{{.StartISO}}" data-end="{{.EndISO}}"
+     data-recurring="{{if .Recurring}}1{{end}}"
+     data-recurrence-id="{{.RecurrenceID}}" data-scope="{{.Scope}}"
+     data-attendees="{{.Attendees}}" data-organizer="{{.Organizer}}"
+     aria-label="{{.Title}}, {{.TimeLabel}}">
+<a class="title" href="{{.EditURL}}" hx-get="{{.EditURL}}" hx-target="#calendar" hx-swap="outerHTML">{{.Title}}</a>
+<time class="time">{{.TimeLabel}}</time>
+<span class="grid-resize" data-grid-resize aria-hidden="true"></span>
+</div>{{end}}
+</td>{{end}}
+</tr>
+</tbody>
+</table>
+<form class="calendar-grid-save" data-grid-save hidden method="post" action="/calendar/save"
+      hx-post="/calendar/save" hx-target="#calendar" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="view" value="{{.View}}">
+<input type="hidden" name="date" value="{{(index .Grid 0).Date}}">
+<input type="hidden" name="path">
+<input type="hidden" name="uid">
+<input type="hidden" name="calendar">
+<input type="hidden" name="title">
+<input type="hidden" name="timezone">
+<input type="hidden" name="from">
+<input type="hidden" name="to">
+<input type="hidden" name="all_day" disabled>
+<input type="hidden" name="recurring" disabled>
+<input type="hidden" name="recurrence_id" disabled>
+<input type="hidden" name="scope" disabled>
+<input type="hidden" name="attendees" disabled>
+<input type="hidden" name="organizer" disabled>
+</form>
+<script src="/static/calendar-grid.js" defer></script>
+{{else if .Weeks}}
 <table class="calendar-grid">
 <caption>{{.WindowLabel}}</caption>
 <thead>

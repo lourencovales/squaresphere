@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -224,14 +225,94 @@ type agendaDay struct {
 	Outside   bool   // a leading/trailing day in the month grid
 	Today     bool
 	CreateURL string // opens the create form for this day
+
+	// The day and week views render an hour grid instead of the event list:
+	// GridBlocks are the timed occurrences positioned in the day's column,
+	// AllDay the all-day occurrences for the day's all-day band, Marks the
+	// hour lines, and DayStartISO/DayEndISO the local-midnight window the
+	// client's drag maths measures against. Filled by layoutGrid, so they are
+	// empty for the agenda and month views.
+	GridBlocks  []gridBlock
+	AllDay      []agendaEvent
+	Marks       []gridHourMark
+	Weekday     string // short weekday name ("Mon") for the hour-grid header
+	DayStartISO string
+	DayEndISO   string
 }
 
 // agendaEntry is one occurrence paired with the day it sorts and groups under.
 type agendaEntry struct {
-	day   time.Time
-	start time.Time
-	view  agendaEvent
+	day    time.Time
+	start  time.Time
+	end    time.Time
+	allDay bool
+	view   agendaEvent
+
+	// The remaining fields carry what a grid drag needs to reuse the edit
+	// form's save path: the resource it writes back to and the form fields the
+	// event contributes (its own timezone, and the invitees already stored, so
+	// a time change still follows the ticket-07/08 invitation rules).
+	path         string
+	calendarPath string
+	uid          string
+	timezone     string
+	recurrenceID string
+	scope        string
+	attendees    string
+	organizer    string
 }
+
+// gridHourMark is one hour line on an hour grid's time axis: its local clock
+// label and its position as a percentage of the day's real duration.
+type gridHourMark struct {
+	Label  string
+	TopPct float64
+}
+
+// Top renders the mark's position as a CSS length for the template.
+func (m gridHourMark) Top() string { return gridPercent(m.TopPct) }
+
+// gridBlock is one timed occurrence placed in a day column: its absolute
+// start/end (for a drag to persist), the vertical position and height as
+// percentages of the day's real duration, and its horizontal split against
+// other overlapping events. It embeds agendaEvent for the title, colour and
+// edit link the block renders.
+type gridBlock struct {
+	agendaEvent
+
+	Start, End       time.Time
+	StartISO, EndISO string
+	TopPct           float64
+	HeightPct        float64
+	LeftPct          float64
+	WidthPct         float64
+
+	// Persistence fields the drag handler posts back through /calendar/save.
+	Path         string
+	CalendarPath string
+	UID          string
+	Timezone     string
+	RecurrenceID string
+	Scope        string
+	Attendees    string
+	Organizer    string
+}
+
+// gridSnapMinutes is the increment a drag or a keyboard move/resize snaps to.
+const gridSnapMinutes = 15
+
+// gridPercent formats a position as a CSS percentage. The template actions are
+// single values so html/template's style context and the app's CSS tooling both
+// read a well-formed declaration.
+func gridPercent(v float64) string {
+	return strconv.FormatFloat(v, 'f', -1, 64) + "%"
+}
+
+// Top, Height, Left and Width render the block's geometry as CSS lengths.
+func (b gridBlock) Top() string    { return gridPercent(b.TopPct) }
+func (b gridBlock) Height() string { return gridPercent(b.HeightPct) }
+func (b gridBlock) Left() string   { return gridPercent(b.LeftPct) }
+func (b gridBlock) Width() string  { return gridPercent(b.WidthPct) }
 
 // The scope of an edit or delete on a recurring event: one instance or the
 // whole series. "This and future" is out (ticket 04: Radicale has no
@@ -304,8 +385,12 @@ type agendaPage struct {
 	// View is the active view (agenda|day|week|month); Weeks holds the
 	// week/month grid rows (empty for agenda and day). The navigation URLs are
 	// htmx hx-get targets that carry view and date.
-	View      string
-	Weeks     [][]agendaDay
+	View  string
+	Weeks [][]agendaDay
+	// Grid holds the day/week hour-grid columns (empty for agenda and month),
+	// and GridMarks the time-axis labels for them.
+	Grid      []agendaDay
+	GridMarks []gridHourMark
 	PrevURL   string
 	TodayURL  string
 	NextURL   string
@@ -351,6 +436,10 @@ func (p agendaPage) AgendaCurrent() bool { return p.View == string(viewAgenda) }
 func (p agendaPage) DayCurrent() bool    { return p.View == string(viewDay) }
 func (p agendaPage) WeekCurrent() bool   { return p.View == string(viewWeek) }
 func (p agendaPage) MonthCurrent() bool  { return p.View == string(viewMonth) }
+
+// GridSingleDay reports whether the hour grid holds a single day column (the
+// day view), which the template marks with the day heading.
+func (p agendaPage) GridSingleDay() bool { return len(p.Grid) == 1 }
 
 // handleCalendar renders the calendar for the requested view and anchor date.
 func (s *Server) handleCalendar(w http.ResponseWriter, r *http.Request) {
@@ -468,7 +557,18 @@ func (s *Server) handleCalendarSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	form := eventFormFromRequest(r)
-	page := s.calendarView(r.Context(), user, form, true)
+	// A day/week grid drag posts the view and anchor it acted in, so the save
+	// re-renders that hour grid; the edit form posts neither and defaults to the
+	// agenda, so its behaviour is unchanged.
+	gridView := parseCalendarView(r.FormValue("view"))
+	gridAnchor, _ := parseAnchorDate(r.FormValue("date"), viewerLocation(user))
+	buildPage := func(form eventForm, open bool) agendaPage {
+		if gridView == viewAgenda {
+			return s.calendarView(r.Context(), user, form, open)
+		}
+		return s.calendarPage(r.Context(), user, form, open, gridView, gridAnchor)
+	}
+	page := buildPage(form, true)
 	if page.Unavailable {
 		s.renderCalendar(w, r, page)
 		return
@@ -509,9 +609,9 @@ func (s *Server) handleCalendarSave(w http.ResponseWriter, r *http.Request) {
 		s.renderCalendar(w, r, page)
 		return
 	}
-	// Rebuild the agenda after the write so the rendered list reflects the
+	// Rebuild the view after the write so the rendered grid reflects the
 	// mutation; the pre-built page above is only the validation/error echo.
-	saved := s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, false)
+	saved := buildPage(eventForm{Timezone: defaultTimezone(user)}, false)
 	saved.Notice = "Event saved."
 	s.renderCalendar(w, r, saved)
 }
@@ -775,15 +875,32 @@ func (s *Server) calendarPage(ctx context.Context, user *AuthUser, form eventFor
 				continue
 			}
 			editURL := "/calendar/event?path=" + url.QueryEscape(object.Path) + "&calendar=" + url.QueryEscape(cal.Path)
+			// The master carries the invitees a drag must resubmit so a time
+			// change still sends an updated invitation (design §4.1).
+			attendees, organizer := "", ""
+			if master, ok := masterEvent(events); ok {
+				attendees = formatAttendeeAddresses(master.Attendees)
+				if master.Organizer != nil {
+					organizer = master.Organizer.Address
+				}
+			}
 			for _, occurrence := range occurrences {
 				day := occurrenceDay(occurrence, viewer)
 				occurrenceURL := editURL
 				if !occurrence.RecurrenceID.IsZero() {
 					occurrenceURL += "&recurrence_id=" + url.QueryEscape(formatRecurrenceID(occurrence.RecurrenceID, occurrence.AllDay))
 				}
-				entries = append(entries, agendaEntry{
-					day:   day,
-					start: occurrence.Start,
+				entry := agendaEntry{
+					day:          day,
+					start:        occurrence.Start,
+					end:          occurrence.End,
+					allDay:       occurrence.AllDay,
+					path:         object.Path,
+					calendarPath: cal.Path,
+					uid:          occurrence.UID,
+					timezone:     occurrence.TZID,
+					attendees:    attendees,
+					organizer:    organizer,
 					view: agendaEvent{
 						TimeLabel: timeLabel(occurrence),
 						Title:     occurrenceTitle(occurrence),
@@ -792,7 +909,19 @@ func (s *Server) calendarPage(ctx context.Context, user *AuthUser, form eventFor
 						Recurring: !occurrence.RecurrenceID.IsZero(),
 						EditURL:   occurrenceURL,
 					},
-				})
+				}
+				// The grid's drag maths formats wall-clock times in the event's
+				// own timezone; an event authored without a TZID is stored as the
+				// viewer's default timezone (occurrence times are already
+				// displayed there).
+				if entry.timezone == "" {
+					entry.timezone = defaultTimezone(user)
+				}
+				if !occurrence.RecurrenceID.IsZero() {
+					entry.recurrenceID = formatRecurrenceID(occurrence.RecurrenceID, occurrence.AllDay)
+					entry.scope = scopeOccurrence
+				}
+				entries = append(entries, entry)
 				reminders = append(reminders, pendingReminders(occurrence, now, horizon)...)
 			}
 		}
@@ -800,11 +929,14 @@ func (s *Server) calendarPage(ctx context.Context, user *AuthUser, form eventFor
 	switch view {
 	case viewAgenda:
 		page.Days = groupDays(entries, today)
-	case viewDay:
+	case viewDay, viewWeek:
 		days := materializeDays(entries, from, to)
 		decorateDays(days, view, today, anchor)
-		page.Days = days
-	default: // week, month
+		page.Grid = layoutGrid(days)
+		if len(days) > 0 {
+			page.GridMarks = gridMarks(days[0])
+		}
+	default: // month
 		days := materializeDays(entries, from, to)
 		decorateDays(days, view, today, anchor)
 		page.Weeks = weeksOf(days, 7)
@@ -1752,11 +1884,149 @@ func materializeDays(entries []agendaEntry, from, to time.Time) []agendaDay {
 		days = append(days, agendaDay{key: d})
 	}
 	for _, entry := range entries {
-		if i, ok := index[calendarDateKey(entry.day)]; ok {
-			days[i].Events = append(days[i].Events, entry.view)
+		i, ok := index[calendarDateKey(entry.day)]
+		if !ok {
+			continue
 		}
+		days[i].Events = append(days[i].Events, entry.view)
+		if entry.allDay {
+			days[i].AllDay = append(days[i].AllDay, entry.view)
+			continue
+		}
+		days[i].GridBlocks = append(days[i].GridBlocks, entry.gridBlock(days[i].key))
 	}
 	return days
+}
+
+// gridBlock places one timed occurrence in its day's column. Position and
+// height are percentages of the day's real duration, so a 23- or 25-hour DST
+// day still maps an event to its true elapsed offset from local midnight.
+func (e agendaEntry) gridBlock(dayKey time.Time) gridBlock {
+	windowEnd := dayKey.AddDate(0, 0, 1)
+	span := windowEnd.Sub(dayKey)
+	start, end := e.start, e.end
+	if !end.After(start) {
+		end = start.Add(gridSnapMinutes * time.Minute)
+	}
+	top, bottom := start, end
+	if top.Before(dayKey) {
+		top = dayKey
+	}
+	if bottom.After(windowEnd) {
+		bottom = windowEnd
+	}
+	block := gridBlock{
+		agendaEvent:  e.view,
+		Start:        start,
+		End:          end,
+		StartISO:     start.Format(time.RFC3339),
+		EndISO:       end.Format(time.RFC3339),
+		WidthPct:     100,
+		Path:         e.path,
+		CalendarPath: e.calendarPath,
+		UID:          e.uid,
+		Timezone:     e.timezone,
+		RecurrenceID: e.recurrenceID,
+		Scope:        e.scope,
+		Attendees:    e.attendees,
+		Organizer:    e.organizer,
+	}
+	if span > 0 && bottom.After(top) {
+		block.TopPct = float64(top.Sub(dayKey)) / float64(span) * 100
+		block.HeightPct = float64(bottom.Sub(top)) / float64(span) * 100
+	}
+	return block
+}
+
+// layoutGrid turns the materialised days into hour-grid columns: it assigns
+// each day's overlapping events side by side, computes its hour lines, and
+// records the local-midnight window the client's drag maths measures against.
+func layoutGrid(days []agendaDay) []agendaDay {
+	out := make([]agendaDay, 0, len(days))
+	for i := range days {
+		day := days[i]
+		day.Weekday = day.key.Format("Mon")
+		day.DayStartISO = day.key.Format(time.RFC3339)
+		day.DayEndISO = day.key.AddDate(0, 0, 1).Format(time.RFC3339)
+		day.Marks = gridMarks(day)
+		assignLanes(day.GridBlocks)
+		out = append(out, day)
+	}
+	return out
+}
+
+// gridMarks lists a day's hour lines. It steps by one real hour from local
+// midnight, so a spring-forward day skips the missing 02:00 and a fall-back day
+// repeats 01:00, keeping each mark at its true elapsed offset.
+func gridMarks(day agendaDay) []gridHourMark {
+	start := day.key
+	end := start.AddDate(0, 0, 1)
+	span := end.Sub(start)
+	var marks []gridHourMark
+	for t := start; t.Before(end); t = t.Add(time.Hour) {
+		marks = append(marks, gridHourMark{
+			Label:  t.Format("15:04"),
+			TopPct: float64(t.Sub(start)) / float64(span) * 100,
+		})
+	}
+	return marks
+}
+
+// assignLanes splits a day's overlapping events horizontally. Events are swept
+// in start order into a cluster of mutually-overlapping events; within a
+// cluster each event takes the first free lane and every event gets an equal
+// share of the width, so two concurrent events sit side by side and a lone
+// event spans the column.
+func assignLanes(blocks []gridBlock) {
+	order := make([]int, len(blocks))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		if c := blocks[a].Start.Compare(blocks[b].Start); c != 0 {
+			return c
+		}
+		// Longer events first, so a long event sits in the left lane.
+		return blocks[b].End.Compare(blocks[a].End)
+	})
+	laneOf := make([]int, len(blocks))
+	var group []int
+	var laneEnds []time.Time
+	var groupEnd time.Time
+	flush := func() {
+		n := len(laneEnds)
+		for _, idx := range group {
+			blocks[idx].LeftPct = float64(laneOf[idx]) / float64(n) * 100
+			blocks[idx].WidthPct = 100 / float64(n)
+		}
+		group = group[:0]
+		laneEnds = laneEnds[:0]
+		groupEnd = time.Time{}
+	}
+	for _, idx := range order {
+		block := blocks[idx]
+		if len(group) > 0 && !block.Start.Before(groupEnd) {
+			flush()
+		}
+		lane := -1
+		for i := range laneEnds {
+			if !block.Start.Before(laneEnds[i]) {
+				lane = i
+				laneEnds[i] = block.End
+				break
+			}
+		}
+		if lane == -1 {
+			lane = len(laneEnds)
+			laneEnds = append(laneEnds, block.End)
+		}
+		laneOf[idx] = lane
+		group = append(group, idx)
+		if block.End.After(groupEnd) {
+			groupEnd = block.End
+		}
+	}
+	flush()
 }
 
 // decorateDays fills the display fields of materialised days: their date and
