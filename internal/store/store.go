@@ -1,5 +1,8 @@
 // Package store is the Postgres persistence layer for webmail: the pgxpool
-// connection wrapper and the migration runner that applies the embedded schema.
+// connection wrapper and the migration runner. The runner applies either
+// embedded migration set — Store.Migrate the Postgres one over pgx, and
+// MigrateSQLite the SQLite one over database/sql — from shared ordering and
+// schema_migrations logic.
 //
 // Table names are unqualified and resolve through the connection's search_path,
 // which lets tests run against a private schema without touching shared data.

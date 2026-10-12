@@ -1,12 +1,41 @@
-// Package migrations embeds the SQL migration files applied by
-// internal/store's migration runner. Files are named
-// <version>_<name>.sql and applied in ascending version order.
+// Package migrations embeds the SQL migration files applied by internal/store's
+// migration runner. Files are named <version>_<name>.sql and applied in
+// ascending version order.
+//
+// There are two sets, one per SQL dialect — postgres/ and sqlite/ — versioned
+// in lockstep: the same versions and names, describing the same tables and
+// columns. The schema-equality test in this package fails if either set drifts.
 package migrations
 
-import "embed"
+import (
+	"embed"
+	"io/fs"
+)
 
-// FS holds the embedded migration files. It is the single source of truth for
-// the schema; the runner reads it and never touches the filesystem.
+// postgresFS and sqliteFS hold the two embedded migration sets. They are the
+// single source of truth for each schema; the runner reads them and never
+// touches the filesystem.
 //
-//go:embed *.sql
-var FS embed.FS
+//go:embed postgres/*.sql
+var postgresFS embed.FS
+
+//go:embed sqlite/*.sql
+var sqliteFS embed.FS
+
+// Postgres returns the Postgres migration set, rooted at the files themselves
+// (0001_init.sql, not postgres/0001_init.sql), so a runner can read "." the
+// same way for either set.
+func Postgres() fs.FS { return sub(postgresFS, "postgres") }
+
+// SQLite returns the SQLite migration set, rooted at the files themselves.
+func SQLite() fs.FS { return sub(sqliteFS, "sqlite") }
+
+// sub descends into dir. The directory is embedded above, so the only possible
+// error is a programming mistake; panic rather than hand the caller a nil FS.
+func sub(fsys fs.FS, dir string) fs.FS {
+	sub, err := fs.Sub(fsys, dir)
+	if err != nil {
+		panic(err)
+	}
+	return sub
+}

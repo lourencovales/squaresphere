@@ -3,27 +3,42 @@ package store
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"fmt"
 	"io/fs"
 	"regexp"
 	"slices"
 	"strconv"
 
+	"github.com/jackc/pgx/v5"
+
 	"git.assilvestrar.club/lourenco/webmail/migrations"
 )
 
 // migrationLockKey is an arbitrary advisory-lock key that serializes
-// concurrent migration runs so two processes cannot apply the same migration.
-// The value spells "webmail" in hex.
+// concurrent Postgres migration runs so two processes cannot apply the same
+// migration. The value spells "webmail" in hex. SQLite needs no equivalent:
+// it permits a single writer, and the migration transaction holds that write
+// lock for the whole batch.
 const migrationLockKey int64 = 0x7765626d61696c
 
-// schemaMigrationsDDL tracks applied migrations. The runner creates it on
-// demand, so it is not part of any migration file.
-const schemaMigrationsDDL = `
+// postgresSchemaMigrationsDDL tracks applied migrations in Postgres. The runner
+// creates it on demand, so it is not part of any migration file.
+const postgresSchemaMigrationsDDL = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
     version    bigint PRIMARY KEY,
     name       text NOT NULL,
     applied_at timestamptz NOT NULL DEFAULT now()
+)`
+
+// sqliteSchemaMigrationsDDL is the SQLite counterpart. version and name match
+// Postgres exactly; applied_at is unix seconds, like every other timestamp in
+// the SQLite set.
+const sqliteSchemaMigrationsDDL = `
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version    INTEGER PRIMARY KEY,
+    name       TEXT NOT NULL,
+    applied_at INTEGER NOT NULL DEFAULT (unixepoch())
 )`
 
 // migration is one embedded SQL migration, ordered by version.
@@ -36,9 +51,9 @@ type migration struct {
 // migrationFile matches embedded migration filenames such as 0001_init.sql.
 var migrationFile = regexp.MustCompile(`^(\d+)_([a-zA-Z0-9_-]+)\.sql$`)
 
-// loadMigrations reads and parses the embedded migrations.
+// loadMigrations reads and parses the embedded Postgres migrations.
 func loadMigrations() ([]migration, error) {
-	return loadMigrationsFrom(migrations.FS)
+	return loadMigrationsFrom(migrations.Postgres())
 }
 
 // loadMigrationsFrom reads and parses every migration in fsys, returning them
@@ -77,64 +92,184 @@ func loadMigrationsFrom(fsys fs.FS) ([]migration, error) {
 	return out, nil
 }
 
-// Migrate applies every embedded migration whose version is not yet recorded
-// in schema_migrations, in ascending version order. It is idempotent: a second
-// call applies nothing. The whole batch runs in one transaction under an
-// advisory lock, so a failure leaves the schema and the version table
-// unchanged, and concurrent runners cannot double-apply.
-func (s *Store) Migrate(ctx context.Context) error {
-	ms, err := loadMigrations()
+// migrationTx is the slice of a transaction the runner needs: run a statement,
+// and read the versions already recorded. pgx.Tx and database/sql's *sql.Tx
+// satisfy it through the adapters below, so one runner drives both backends.
+type migrationTx interface {
+	exec(ctx context.Context, query string, args ...any) error
+	appliedVersions(ctx context.Context, query string) (map[int64]bool, error)
+}
+
+// migrationDialect holds the SQL that differs between the two backends so the
+// runner itself is shared. The version order, the skip-if-applied logic, and
+// the schema_migrations rows are identical across dialects; only the
+// bookkeeping DDL, the placeholder style, and the concurrency lock differ.
+type migrationDialect struct {
+	// createSchemaMigrations creates the schema_migrations table if absent.
+	createSchemaMigrations string
+	// selectVersions reads every recorded version, in any order.
+	selectVersions string
+	// insertVersion records one applied migration; it takes (version, name).
+	insertVersion string
+	// lock serialises concurrent runners inside the migration transaction.
+	// Postgres takes an advisory xact lock; SQLite's writes are already
+	// serialised by the database, so its hook does nothing.
+	lock func(ctx context.Context, tx migrationTx) error
+}
+
+// postgresDialect applies the Postgres set, keeping the advisory lock the
+// runner has always taken.
+var postgresDialect = migrationDialect{
+	createSchemaMigrations: postgresSchemaMigrationsDDL,
+	selectVersions:         `SELECT version FROM schema_migrations`,
+	insertVersion:          `INSERT INTO schema_migrations (version, name) VALUES ($1, $2)`,
+	lock: func(ctx context.Context, tx migrationTx) error {
+		return tx.exec(ctx, `SELECT pg_advisory_xact_lock($1)`, migrationLockKey)
+	},
+}
+
+// sqliteDialect applies the SQLite set. It takes no lock: SQLite allows a
+// single writer, and the migration transaction is that writer.
+var sqliteDialect = migrationDialect{
+	createSchemaMigrations: sqliteSchemaMigrationsDDL,
+	selectVersions:         `SELECT version FROM schema_migrations`,
+	insertVersion:          `INSERT INTO schema_migrations (version, name) VALUES (?, ?)`,
+	lock:                   func(context.Context, migrationTx) error { return nil },
+}
+
+// applyMigrations applies every migration in fsys not yet recorded, using the
+// dialect's bookkeeping SQL. The caller owns the transaction, so the whole
+// batch commits or rolls back as one and a failure leaves the schema and the
+// version table unchanged.
+func applyMigrations(ctx context.Context, tx migrationTx, fsys fs.FS, d migrationDialect) error {
+	ms, err := loadMigrationsFrom(fsys)
 	if err != nil {
 		return err
 	}
+	if err := d.lock(ctx, tx); err != nil {
+		return fmt.Errorf("acquire migration lock: %w", err)
+	}
+	if err := tx.exec(ctx, d.createSchemaMigrations); err != nil {
+		return fmt.Errorf("create schema_migrations: %w", err)
+	}
+	applied, err := tx.appliedVersions(ctx, d.selectVersions)
+	if err != nil {
+		return fmt.Errorf("read applied migrations: %w", err)
+	}
+	for _, m := range ms {
+		if applied[m.version] {
+			continue
+		}
+		if err := tx.exec(ctx, m.sql); err != nil {
+			return fmt.Errorf("apply migration %04d_%s: %w", m.version, m.name, err)
+		}
+		if err := tx.exec(ctx, d.insertVersion, m.version, m.name); err != nil {
+			return fmt.Errorf("record migration %04d_%s: %w", m.version, m.name, err)
+		}
+	}
+	return nil
+}
 
+// Migrate applies every embedded Postgres migration whose version is not yet
+// recorded in schema_migrations, in ascending version order. It is idempotent:
+// a second call applies nothing. The whole batch runs in one transaction under
+// an advisory lock, so a failure leaves the schema and the version table
+// unchanged, and concurrent runners cannot double-apply.
+func (s *Store) Migrate(ctx context.Context) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin migration transaction: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // best-effort rollback; Commit below is authoritative
 
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, migrationLockKey); err != nil {
-		return fmt.Errorf("acquire migration lock: %w", err)
+	if err := applyMigrations(ctx, pgxMigrationTx{tx}, migrations.Postgres(), postgresDialect); err != nil {
+		return err
 	}
-	if _, err := tx.Exec(ctx, schemaMigrationsDDL); err != nil {
-		return fmt.Errorf("create schema_migrations: %w", err)
-	}
-
-	applied := make(map[int64]bool, len(ms))
-	rows, err := tx.Query(ctx, `SELECT version FROM schema_migrations`)
-	if err != nil {
-		return fmt.Errorf("read applied migrations: %w", err)
-	}
-	for rows.Next() {
-		var version int64
-		if err := rows.Scan(&version); err != nil {
-			rows.Close()
-			return fmt.Errorf("scan applied migration: %w", err)
-		}
-		applied[version] = true
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return fmt.Errorf("read applied migrations: %w", err)
-	}
-	rows.Close()
-
-	for _, m := range ms {
-		if applied[m.version] {
-			continue
-		}
-		if _, err := tx.Exec(ctx, m.sql); err != nil {
-			return fmt.Errorf("apply migration %04d_%s: %w", m.version, m.name, err)
-		}
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO schema_migrations (version, name) VALUES ($1, $2)`, m.version, m.name); err != nil {
-			return fmt.Errorf("record migration %04d_%s: %w", m.version, m.name, err)
-		}
-	}
-
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit migrations: %w", err)
 	}
 	return nil
+}
+
+// MigrateSQLite applies every embedded SQLite migration whose version is not
+// yet recorded in schema_migrations, in ascending version order, over
+// database/sql. It is the SQLite counterpart to Store.Migrate and shares its
+// runner: same ordering, same skip-if-applied logic, same schema_migrations
+// rows. SQLite needs no advisory lock, so the whole batch runs in one
+// transaction that holds the database's write lock.
+//
+// db is the caller's; MigrateSQLite borrows it and leaves it open. The caller
+// should open the database with a DSN that sets `_txlock=immediate` (and
+// `_pragma=foreign_keys(1)`), so the transaction locks up front rather than
+// failing to upgrade mid-run.
+func MigrateSQLite(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin migration transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // best-effort rollback; Commit below is authoritative
+
+	if err := applyMigrations(ctx, sqlMigrationTx{tx}, migrations.SQLite(), sqliteDialect); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit migrations: %w", err)
+	}
+	return nil
+}
+
+// pgxMigrationTx adapts a pgx transaction to migrationTx.
+type pgxMigrationTx struct{ tx pgx.Tx }
+
+func (a pgxMigrationTx) exec(ctx context.Context, query string, args ...any) error {
+	_, err := a.tx.Exec(ctx, query, args...)
+	return err
+}
+
+func (a pgxMigrationTx) appliedVersions(ctx context.Context, query string) (map[int64]bool, error) {
+	rows, err := a.tx.Query(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]bool{}
+	for rows.Next() {
+		var version int64
+		if err := rows.Scan(&version); err != nil {
+			return nil, err
+		}
+		out[version] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// sqlMigrationTx adapts a database/sql transaction to migrationTx.
+type sqlMigrationTx struct{ tx *sql.Tx }
+
+func (a sqlMigrationTx) exec(ctx context.Context, query string, args ...any) error {
+	_, err := a.tx.ExecContext(ctx, query, args...)
+	return err
+}
+
+func (a sqlMigrationTx) appliedVersions(ctx context.Context, query string) (map[int64]bool, error) {
+	rows, err := a.tx.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]bool{}
+	for rows.Next() {
+		var version int64
+		if err := rows.Scan(&version); err != nil {
+			return nil, err
+		}
+		out[version] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
