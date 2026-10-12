@@ -1404,7 +1404,7 @@ Extend the browser smoke harness with service-worker and offline checks, record 
 
 ## Phase v0.6-2: Deferred out of v0.6 (accepted limitations)
 
-The v0.6 deferred items are recorded as accepted limitations in docs/release-notes-v0.6.md. Queued actions/client-side calendar sync and the whole-event reply-ledger gap are genuine open work (status "deferred"); guaranteed background reminders are reclassified as inherent (status "inherent") — no planned work.
+The v0.6 deferred items are recorded as accepted limitations in docs/release-notes-v0.6.md. The whole-event reply-ledger gap shipped in v0.9 (task v0.6-2.3). Queued actions/client-side calendar sync remains genuine open work (status "deferred") and is blocked on superseding ADR-0014, whose decision rules out IndexedDB, a client renderer, and queued actions and whose consequences say a client store "would be a new ADR"; guaranteed background reminders are inherent (status "inherent") — no planned work.
 
 ### Tasks
 
@@ -1412,7 +1412,7 @@ The v0.6 deferred items are recorded as accepted limitations in docs/release-not
 
 **Depends on:** none
 
-Open work, not shipped. Offline is read-only and page-shaped: no Background Sync of compose/flags/RSVP, no IndexedDB store, and no client-side calendar kept fresh by sync-collection/sync-token. A client data layer would need its own ADR.
+Open work, not shipped. Offline is read-only and page-shaped: no Background Sync of compose/flags/RSVP, no IndexedDB store, and no client-side calendar kept fresh by sync-collection/sync-token. Implementing it requires superseding ADR-0014, whose decision point 1 rules out IndexedDB, a client renderer, and queued actions, and whose consequences say a client store "would be a new ADR" — so this stays deferred until that ADR is written, not merely coded.
 
 **Acceptance criteria:**
 
@@ -1436,7 +1436,7 @@ Inherent, not deferred. Browsers do not guarantee background or alarm delivery: 
 
 **Depends on:** none
 
-A documented, accepted limitation and genuine open work. A whole-event edit rebuilds the ATTENDEE lines wholesale in internal/calendar/event.go, so the per-attendee X-WEBMAIL-RESP-* reply ledger is dropped and a later out-of-order REPLY is applied rather than rejected (benign last-applied-wins). ADR-0013 also records that parameters on rebuilt ORGANIZER/ATTENDEE lines are dropped on re-encode. v0.8 fixed the analogous CANCEL ledger (task v0.8-1.4), not this one.
+Shipped in v0.9 (task v0.9-1.1). A whole-event edit rebuilds the ATTENDEE lines wholesale in internal/calendar/event.go, so the per-attendee X-WEBMAIL-RESP-* reply ledger was dropped and a later out-of-order REPLY was applied rather than rejected (benign last-applied-wins); ADR-0013 also records that parameters on rebuilt ORGANIZER/ATTENDEE lines are dropped on re-encode. calendar.ReapplyAttendeeResponseRevisions now copies the stored X-WEBMAIL-RESP-SEQ/-DTSTAMP ledger from the prior body onto the matching rebuilt ATTENDEE lines on every model-rebuilding write — the whole-event edit, the occurrence save/cancel through the shared putEventsPendingCancels seam, and the stored-copy rebuild in storeAttendeeResponse — while Event.component() still strips both properties on every rebuild, so they never reach the wire. v0.8 had fixed only the analogous CANCEL ledger (task v0.8-1.4).
 
 **Acceptance criteria:**
 
@@ -1663,7 +1663,7 @@ Day and week views render a real hour grid: the time axis steps one real hour (s
 
 ## Phase v0.9-1: v0.9 follow-ups: reply/CANCEL ledgers, retry affordances, hour-grid DST cosmetics, blueprint status annotation, and the release
 
-The v0.9 effort closes residuals recorded out of v0.8: the reply ledger did not survive a resource-rebuilding edit (unlike the v0.8 CANCEL ledger) and the occurrence-delete CANCEL had no retry affordance; the invitation-retry page still looked like an editor; the hour grid dropped a successful retry out of the grid and mislabelled the DST week axis and a midnight-less day. It also annotates the original 37-task MVP plan with a verified status and records this effort in the plan of record. No further behavioural change is planned beyond ticket v0.9-1.6, the docs sweep and v0.9 release closeout, which is the one task here still pending.
+The v0.9 effort closes residuals recorded out of v0.8: the reply ledger did not survive a resource-rebuilding edit (unlike the v0.8 CANCEL ledger) and the occurrence-delete CANCEL had no retry affordance; the invitation-retry page still looked like an editor; the hour grid dropped a successful retry out of the grid and mislabelled the DST week axis and a midnight-less day. It also annotates the original 37-task MVP plan with a verified status and records this effort in the plan of record. The docs sweep and v0.9 release closeout (ticket v0.9-1.6) completes the effort.
 
 ### Tasks
 
@@ -1745,7 +1745,7 @@ Every task in the original MVP phases 1-8 carries a status verified against the 
 
 **Depends on:** v0.9-1.1, v0.9-1.2, v0.9-1.3, v0.9-1.4, v0.9-1.5
 
-Strike what this effort shipped from the v0.6-2 deferred list and the v0.8 release-notes residuals, record the remaining ones honestly, note that offline queued actions stay deferred and need a superseding ADR, and update docs/release-notes-v0.9.md, CHANGELOG.md and the README version matrix. Run the full gate including the browser smoke harness, then independently review the whole release, tag v0.9 and publish the Gitea release.
+Strike what this effort shipped from the v0.6-2 deferred list and the v0.8 release-notes residuals, record the remaining ones honestly, note that offline queued actions stay deferred and need a superseding ADR, and update docs/release-notes-v0.9.md, CHANGELOG.md and the README version matrix. Run the full gate including the browser smoke harness; the tag and Gitea publish follow this commit.
 
 **Acceptance criteria:**
 
