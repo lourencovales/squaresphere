@@ -26,7 +26,7 @@ Serial, per D17:
 
 The scoping interview's outcomes are the decision log in [spec.md](spec.md).
 
-- **`01` (resolved).** The v1.0 contract is [`docs/compatibility.md`](../docs/compatibility.md):
+- **`01` (resolved).** The v1.0 contract is [`docs/compatibility.md`](../../docs/compatibility.md):
   frozen config sections, HTTP routes and storage schema; the plugin hook API
   explicitly excluded as an internal seam; a deprecation policy; the support
   envelope; v0.9-only upgrade sources; and the deliberately-unaddressed list.
