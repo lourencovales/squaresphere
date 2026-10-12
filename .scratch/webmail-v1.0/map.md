@@ -20,9 +20,9 @@ Serial, per D17:
 2. ~~`02` — the threat model~~ **resolved** — `docs/security/threat-model.md`;
    no mitigation failed falsification.
 3. `03` — needs `02` (now unblocked).
-4. `04`, `05`, `06`, `07` — independent once `01` has fixed the vocabulary. The
-   coverage gate (`05`) lands **after** `04` and `08`, so the 80% floor sits
-   above reality with margin rather than at a knife edge.
+4. `05`, `06`, `07` — independent once `01` has fixed the vocabulary. The
+   coverage gate (`05`) lands **after** the remaining code changes, so the 80%
+   floor sits above reality with real margin rather than at a knife edge.
 5. `09` — needs all of the above.
 
 ## Decisions so far
@@ -65,3 +65,10 @@ The scoping interview's outcomes are the decision log in [spec.md](spec.md).
 a **flaky coverage source** was found and fixed — `RenderCache.Put`'s
   replace-existing-entry path was only reached when a concurrency test happened
   to interleave that way, so 5 statements varied between identical runs.
+- **`04` (resolved).** `GET /healthz` (liveness, consults no dependency) and
+  `GET /readyz` (readiness, bounded to 2s), both unauthenticated and both
+  answering a constant body so a driver error cannot leak. The storage seam grew
+  `Backend.Ping`, wired on both backends and **failing closed** on a nil probe.
+  Verified against a real database outage: `/healthz` stayed 200 while `/readyz`
+  returned 503 in 0.6ms and recovered afterwards. Metrics deliberately not added
+  (D12). The reviewer's P3 on the fail-open default was acted on, not noted.

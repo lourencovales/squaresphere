@@ -6,6 +6,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -152,9 +153,13 @@ func (b *Backend) Close() {
 // probe asks of the process — a server that can render pages but cannot reach
 // its store is not ready — and the caller supplies the deadline, because a
 // readiness check that can hang is worse than none.
+//
+// A backend with no probe is a construction error, not "nothing to check": Open
+// always sets one, so failing closed here surfaces the mistake instead of
+// reporting a readiness the backend cannot verify.
 func (b *Backend) Ping(ctx context.Context) error {
 	if b.ping == nil {
-		return nil
+		return errors.New("storage: backend has no database probe")
 	}
 	return b.ping(ctx)
 }

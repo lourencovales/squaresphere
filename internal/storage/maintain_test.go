@@ -58,6 +58,16 @@ func TestOpenSQLiteFailsOnAnUnusablePath(t *testing.T) {
 	}
 }
 
+// TestPingFailsClosedWithoutAProbe proves a backend built without a probe reports
+// not-ready rather than ready. A readiness check that cannot verify anything must
+// not claim that it did.
+func TestPingFailsClosedWithoutAProbe(t *testing.T) {
+	var backend storage.Backend
+	if err := backend.Ping(t.Context()); err == nil {
+		t.Error("Ping on a backend with no probe = nil, want an error (fail closed)")
+	}
+}
+
 // TestPingReportsReachability proves the seam's Ping answers for a healthy
 // backend. It is the readiness endpoint's dependency, so a silent failure here
 // would make readiness meaningless.

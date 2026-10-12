@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** 01
-**Status:** open
+**Status:** resolved
 
 ## Context
 
@@ -52,4 +52,44 @@ request-id". Do not add a metrics surface in this ticket.
 
 ## Resolution
 
-_(pending)_
+**Resolved.** Two unauthenticated endpoints:
+
+| Endpoint | Behaviour |
+| --- | --- |
+| `GET /healthz` | liveness: `200` whenever the process is serving, consulting **no** dependency |
+| `GET /readyz` | readiness: `200` when the storage backend answers within 2s, `503` otherwise |
+
+Both answer a constant body (`ok` / `unavailable`). They are unauthenticated by
+necessity, so a driver error — which can carry a DSN, a host or a path — goes to
+the log with its request id and never to the response.
+
+The storage seam grew `Backend.Ping`, because nothing existed to ask the database
+whether it was reachable. It is wired on **both** backends (`pgxpool.Ping`,
+`PingContext`), and it **fails closed**: a backend with no probe returns an error
+rather than reporting ready, so readiness cannot claim a state it did not verify.
+
+**Verified live**, against the running app and a real database outage rather than
+in unit tests alone:
+
+```text
+healthy:               /healthz 200, /readyz 200
+Postgres stopped:      /healthz 200 (!),  /readyz 503 in 0.6ms   (no hang)
+reason:                logged as readiness probe failed request_id=… error="…"
+Postgres restarted:    /readyz recovers to 200
+```
+
+The first live attempt returned 404 because the running binary predated the
+change; it was rebuilt and re-run.
+
+**Metrics were deliberately not added** (D12): observability stays health plus
+`slog`, and the omission is recorded rather than left looking incomplete.
+
+**Review.** A bounded `reviewer` pass confirmed all seven falsification checks
+(no leak, readiness bounded, liveness untouched, no session required, `Ping`
+wired on both backends, no metrics route, no route regression) with **no
+P0/P1/P2**. Its P3 — that `Backend.Ping` failed open on a nil probe — was acted
+on rather than noted: it now fails closed, which is the right default for a
+readiness check. The second P3 was that this ticket had not been closed.
+
+`docs/compatibility.md` now lists both routes in the **frozen** table rather than
+describing them as "expected during 1.x", since they ship in v1.0.
