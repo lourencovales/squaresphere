@@ -35,9 +35,9 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
 )
 
-// Backend names a Store's driver. Most cases must behave identically and leave
-// it empty; a case that pins a documented divergence reads it to branch rather
-// than asserting one answer for both.
+// Backend names a Store's driver. Every case asserts one answer for both
+// drivers, so no case reads it today; it is set by each driver's invocation and
+// is kept for a future case that has to branch on a documented divergence.
 const (
 	BackendPostgres = "postgres"
 	BackendSQLite   = "sqlite"
@@ -47,7 +47,7 @@ const (
 // consumer interfaces, so the suite never names a driver.
 type Store struct {
 	// Backend is the driver behind the repositories: BackendPostgres or
-	// BackendSQLite. Only the cases that assert a documented divergence read it.
+	// BackendSQLite.
 	Backend       string
 	Users         storage.UserStore
 	Failures      storage.FailureStore
@@ -99,7 +99,7 @@ func Cases() []Case {
 		{"search_flags", caseSearchFlags},
 		{"search_scopes_to_mailbox_and_uidvalidity", caseSearchScopesToMailboxAndUIDValidity},
 		{"search_partial_word_matches", caseSearchPartialWordMatches},
-		{"search_address_span_divergence", caseSearchAddressSpanDivergence},
+		{"search_address_span_matches_single_address", caseSearchAddressSpanMatchesSingleAddress},
 	}
 }
 
@@ -1113,14 +1113,15 @@ func caseSearchPartialWordMatches(ctx context.Context, s Store) error {
 	return nil
 }
 
-// caseSearchAddressSpanDivergence pins the one way SQLite's trigram index does
-// not reproduce the scan. The index concatenates an address list's display
-// names into a single column, so a term can match across two addresses where the
-// scan (and Postgres) match each address separately: "Alice Bravo" is a
-// substring of the joined names but of no single name or mailbox@host. The
-// divergence is asserted here rather than left silent; it is documented at the
-// SQLite Search call site and in migrations/sqlite/0008_envelope_fts.sql.
-func caseSearchAddressSpanDivergence(ctx context.Context, s Store) error {
+// caseSearchAddressSpanMatchesSingleAddress pins that an address criterion
+// matches a substring of one address, never of two joined together. The row's
+// From is {"Alice"},{"Bravo"} and its To is {"Carol"},{"Delta"}: each single
+// name matches, but "Alice Bravo" and "Carol Delta" must not, on either
+// backend. The scan and Postgres match each address separately; the SQLite
+// trigram index joins an address list with char(31), the ASCII unit separator,
+// so a space-containing term cannot reach across the join either. One answer
+// for both drivers is the contract.
+func caseSearchAddressSpanMatchesSingleAddress(ctx context.Context, s Store) error {
 	userID, err := ensureUser(ctx, s, "conformance-search-span@example.org")
 	if err != nil {
 		return err
@@ -1130,30 +1131,32 @@ func caseSearchAddressSpanDivergence(ctx context.Context, s Store) error {
 		UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UID: 20, Size: 10,
 		Envelope: []byte(`{"subject":"Span probe",` +
 			`"from":[{"name":"Alice","mailbox":"alice","host":"example.test"},` +
-			`{"name":"Bravo","mailbox":"bravo","host":"example.test"}],"to":[]}`),
+			`{"name":"Bravo","mailbox":"bravo","host":"example.test"}],` +
+			`"to":[{"name":"Carol","mailbox":"carol","host":"example.test"},` +
+			`{"name":"Delta","mailbox":"delta","host":"example.test"}]}`),
 		InternalDate: base,
 	}
 	if err := s.Envelopes.Upsert(ctx, row); err != nil {
 		return fmt.Errorf("upsert span row: %w", err)
 	}
-	got, err := s.Envelopes.Search(ctx, userID, "INBOX", 1000, cache.SearchFilter{From: "Alice Bravo"}, 50, 0)
-	if err != nil {
-		return fmt.Errorf("Search: %w", err)
-	}
-	var want int
-	switch s.Backend {
-	case BackendSQLite:
-		// The trigram index matches the joined display names.
-		want = 1
-	case BackendPostgres:
-		// Neither name nor mailbox@host contains the term, so the scan matches
-		// nothing.
-		want = 0
-	default:
-		return fmt.Errorf("unknown backend %q: the divergence case cannot pick an expectation", s.Backend)
-	}
-	if len(got) != want {
-		return fmt.Errorf("Search(From=%q) returned %d rows on %s, want %d", "Alice Bravo", len(got), s.Backend, want)
+	for _, tc := range []struct {
+		name   string
+		filter cache.SearchFilter
+		want   int
+	}{
+		{"from single address matches", cache.SearchFilter{From: "Alice"}, 1},
+		{"from names do not span", cache.SearchFilter{From: "Alice Bravo"}, 0},
+		{"from term across the join does not span", cache.SearchFilter{From: "ice Br"}, 0},
+		{"to single address matches", cache.SearchFilter{To: "Carol"}, 1},
+		{"to names do not span", cache.SearchFilter{To: "Carol Delta"}, 0},
+	} {
+		got, err := s.Envelopes.Search(ctx, userID, "INBOX", 1000, tc.filter, 50, 0)
+		if err != nil {
+			return fmt.Errorf("%s: Search: %w", tc.name, err)
+		}
+		if len(got) != tc.want {
+			return fmt.Errorf("%s: Search(%+v) returned %d rows, want %d", tc.name, tc.filter, len(got), tc.want)
+		}
 	}
 	return nil
 }

@@ -361,7 +361,7 @@ func TestEnvelopeSearchShortTermFallsBackToScan(t *testing.T) {
 	}
 }
 
-// TestEnvelopeSearchIndexTracksWrites pins the trigger maintenance: a chnaged
+// TestEnvelopeSearchIndexTracksWrites pins the trigger maintenance: a changed
 // envelope replaces its index row, a deleted one is gone, and a flag change is
 // visible to the flag filter without reindexing the text.
 func TestEnvelopeSearchIndexTracksWrites(t *testing.T) {

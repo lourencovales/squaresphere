@@ -173,12 +173,9 @@ func (r *EnvelopeRepository) Count(ctx context.Context, userID int64, mailbox st
 // whole-token match the way the default tokenizer would be. A term shorter than
 // three characters has no trigram to look up, so its criterion falls back to
 // the scan — see ftsPhrase, which also quotes the term so FTS5's operators and
-// punctuation stay literal.
-//
-// One residual difference from Postgres is that the index joins the display
-// names of an address list into a single column, so a term may span two names
-// where the scan matched each address separately. The conformance suite asserts
-// that divergence (search_address_span) rather than hiding it.
+// punctuation stay literal. An address list joins its entries with char(31),
+// the ASCII unit separator, so a multi-word term matches a substring of one
+// address and cannot span two; the conformance suite pins that.
 func (r *EnvelopeRepository) Search(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f cache.SearchFilter, limit, offset int) ([]cache.Envelope, error) {
 	if limit < 1 {
 		return nil, fmt.Errorf("search envelopes %d/%q: limit must be at least 1, got %d", userID, mailbox, limit)

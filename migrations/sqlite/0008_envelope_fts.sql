@@ -41,20 +41,24 @@ CREATE VIRTUAL TABLE envelope_fts USING fts5(
 );
 
 -- One index row per envelope_cache row. The from/to columns hold the display
--- names and the mailbox@host addresses of the envelope's address arrays,
--- space-joined; a scalar (legacy) address array is skipped exactly as the scan
--- skips it, so the index and the fallback agree.
+-- names and the mailbox@host addresses of the envelope's address arrays, joined
+-- with char(31), the ASCII unit separator. A search term cannot contain that
+-- byte, so a multi-word term can never span two addresses through the join: a
+-- term matches a substring of exactly one name or mailbox@host, the same
+-- address-at-a-time semantics the scan and Postgres use. A scalar (legacy)
+-- address array is skipped exactly as the scan skips it, so the index and the
+-- fallback agree.
 CREATE TRIGGER envelope_cache_fts_ai AFTER INSERT ON envelope_cache BEGIN
     INSERT INTO envelope_fts(rowid, subject, from_names, from_addrs, to_names, to_addrs) VALUES (
         new.rowid,
         json_extract(new.envelope, '$.subject'),
-        (SELECT group_concat(coalesce(json_extract(a.value, '$.name'), ''), ' ')
+        (SELECT group_concat(coalesce(json_extract(a.value, '$.name'), ''), char(31))
            FROM json_each(CASE WHEN json_type(new.envelope, '$.from') = 'array' THEN json_extract(new.envelope, '$.from') ELSE '[]' END) AS a),
-        (SELECT group_concat(coalesce(json_extract(a.value, '$.mailbox'), '') || '@' || coalesce(json_extract(a.value, '$.host'), ''), ' ')
+        (SELECT group_concat(coalesce(json_extract(a.value, '$.mailbox'), '') || '@' || coalesce(json_extract(a.value, '$.host'), ''), char(31))
            FROM json_each(CASE WHEN json_type(new.envelope, '$.from') = 'array' THEN json_extract(new.envelope, '$.from') ELSE '[]' END) AS a),
-        (SELECT group_concat(coalesce(json_extract(a.value, '$.name'), ''), ' ')
+        (SELECT group_concat(coalesce(json_extract(a.value, '$.name'), ''), char(31))
            FROM json_each(CASE WHEN json_type(new.envelope, '$.to') = 'array' THEN json_extract(new.envelope, '$.to') ELSE '[]' END) AS a),
-        (SELECT group_concat(coalesce(json_extract(a.value, '$.mailbox'), '') || '@' || coalesce(json_extract(a.value, '$.host'), ''), ' ')
+        (SELECT group_concat(coalesce(json_extract(a.value, '$.mailbox'), '') || '@' || coalesce(json_extract(a.value, '$.host'), ''), char(31))
            FROM json_each(CASE WHEN json_type(new.envelope, '$.to') = 'array' THEN json_extract(new.envelope, '$.to') ELSE '[]' END) AS a)
     );
 END;
@@ -68,13 +72,13 @@ CREATE TRIGGER envelope_cache_fts_au AFTER UPDATE OF envelope ON envelope_cache 
     INSERT INTO envelope_fts(rowid, subject, from_names, from_addrs, to_names, to_addrs) VALUES (
         new.rowid,
         json_extract(new.envelope, '$.subject'),
-        (SELECT group_concat(coalesce(json_extract(a.value, '$.name'), ''), ' ')
+        (SELECT group_concat(coalesce(json_extract(a.value, '$.name'), ''), char(31))
            FROM json_each(CASE WHEN json_type(new.envelope, '$.from') = 'array' THEN json_extract(new.envelope, '$.from') ELSE '[]' END) AS a),
-        (SELECT group_concat(coalesce(json_extract(a.value, '$.mailbox'), '') || '@' || coalesce(json_extract(a.value, '$.host'), ''), ' ')
+        (SELECT group_concat(coalesce(json_extract(a.value, '$.mailbox'), '') || '@' || coalesce(json_extract(a.value, '$.host'), ''), char(31))
            FROM json_each(CASE WHEN json_type(new.envelope, '$.from') = 'array' THEN json_extract(new.envelope, '$.from') ELSE '[]' END) AS a),
-        (SELECT group_concat(coalesce(json_extract(a.value, '$.name'), ''), ' ')
+        (SELECT group_concat(coalesce(json_extract(a.value, '$.name'), ''), char(31))
            FROM json_each(CASE WHEN json_type(new.envelope, '$.to') = 'array' THEN json_extract(new.envelope, '$.to') ELSE '[]' END) AS a),
-        (SELECT group_concat(coalesce(json_extract(a.value, '$.mailbox'), '') || '@' || coalesce(json_extract(a.value, '$.host'), ''), ' ')
+        (SELECT group_concat(coalesce(json_extract(a.value, '$.mailbox'), '') || '@' || coalesce(json_extract(a.value, '$.host'), ''), char(31))
            FROM json_each(CASE WHEN json_type(new.envelope, '$.to') = 'array' THEN json_extract(new.envelope, '$.to') ELSE '[]' END) AS a)
     );
 END;
