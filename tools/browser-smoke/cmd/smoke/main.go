@@ -149,10 +149,13 @@ func main() {
 		checkInvitation(ctx, base, env)
 		// CHECK: j/k move the row selection and ? toggles the shortcut help.
 		checkKeyboard(ctx, base)
+		// CHECK: the PWA service worker registers and controls the page.
+		checkServiceWorker(ctx, base)
 	} else {
 		addResult("SEARCH", "SKIP", "login did not reach /mail")
 		addResult("IMIP", "SKIP", "login did not reach /mail")
 		addResult("KEYBOARD", "SKIP", "login did not reach /mail")
+		addResult("SW-REGISTERED", "SKIP", "login did not reach /mail")
 	}
 
 	// CHECK: failed login re-renders the fragment in place.
@@ -178,6 +181,14 @@ func main() {
 	// CHECK 4: compose upload indicator. Runs last because it leaves the
 	// compose form open (and its draft autosave may fire).
 	checkComposeIndicator(ctx, base)
+
+	// CHECK: a visited page stays readable with the network cut (the service
+	// worker's page cache). Runs last because it goes offline and reloads.
+	if loggedIn {
+		checkOfflinePage(ctx, base)
+	} else {
+		addResult("OFFLINE-PAGE", "SKIP", "login did not reach /mail")
+	}
 
 	printSummary()
 
@@ -1805,4 +1816,114 @@ func headerValue(h network.Headers, name string) string {
 		}
 	}
 	return ""
+}
+
+// ---------- CHECK: service worker registered ----------
+
+type swState struct {
+	Controller bool   `json:"controller"`
+	Scope      string `json:"scope"`
+	State      string `json:"state"`
+}
+
+// checkServiceWorker proves the app registers its offline service worker and
+// that it controls the page. The worker calls clients.claim(), so it takes over
+// the page that loaded it and this is observable without a reload.
+func checkServiceWorker(ctx context.Context, base string) {
+	_ = base
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		st, err := evalJSON[swState](ctx, 5*time.Second, `(() => ({
+			controller: !!(navigator.serviceWorker && navigator.serviceWorker.controller),
+			scope: (navigator.serviceWorker && navigator.serviceWorker.controller) ? navigator.serviceWorker.controller.scriptURL : '',
+			state: (navigator.serviceWorker && navigator.serviceWorker.controller) ? navigator.serviceWorker.controller.state : ''
+		}))()`)
+		if err == nil && st.Controller {
+			addResult("SW-REGISTERED", "PASS", fmt.Sprintf(
+				"service worker controlling the page: %s (%s)", st.Scope, st.State))
+			return
+		}
+		if time.Now().After(deadline) {
+			addResult("SW-REGISTERED", "FAIL", "no service worker controller within 20s")
+			return
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+// ---------- CHECK: offline page from the cache ----------
+
+type offlineState struct {
+	Folder bool `json:"folder"`
+	Banner bool `json:"banner"`
+	Online bool `json:"online"`
+}
+
+// setOffline cuts (or restores) the network at the CDP layer while leaving a
+// service worker free to answer from its cache, and flips navigator.onLine so
+// the page's offline banner reacts. This cdproto version has no plain
+// EmulateNetworkConditions: a global network-conditions rule does the blocking
+// and OverrideNetworkState does the navigator state.
+func setOffline(off bool) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+		if _, err := cdp.Call(ctx, t, network.EmulateNetworkConditionsByRule,
+			network.EmulateNetworkConditionsByRuleParams{
+				MatchedNetworkConditions: []*network.Conditions{{
+					URLPattern:         "",
+					Offline:            off,
+					DownloadThroughput: -1,
+					UploadThroughput:   -1,
+				}},
+			}); err != nil {
+			return err
+		}
+		_, err := cdp.Call(ctx, t, network.OverrideNetworkState, network.OverrideNetworkStateParams{
+			Offline:            off,
+			DownloadThroughput: -1,
+			UploadThroughput:   -1,
+		})
+		return err
+	})
+}
+
+// checkOfflinePage proves a visited page stays readable with the network cut and
+// says so: it loads /mail online (so the worker caches the whole page), goes
+// offline, reloads, and expects the cached folder list plus the offline banner.
+// It restores the network before returning.
+func checkOfflinePage(ctx context.Context, base string) {
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Navigate(base+"/mail"),
+		chromedp.WaitVisible(chromedp.CSS("#folder-list, .folder-list")),
+	); err != nil {
+		addResult("OFFLINE-PAGE", "FAIL", fmt.Sprintf("could not cache /mail online first: %v", err))
+		return
+	}
+	if err := chromedp.Do(ctx, setOffline(true)); err != nil {
+		addResult("OFFLINE-PAGE", "SKIP", fmt.Sprintf("cannot emulate offline: %v", err))
+		return
+	}
+	defer func() { _ = chromedp.Do(ctx, setOffline(false)) }()
+
+	// The worker answers the navigation from its page cache, so this succeeds
+	// even though the network is cut.
+	if err := chromedp.Do(ctx, chromedp.Navigate(base+"/mail")); err != nil {
+		addResult("OFFLINE-PAGE", "FAIL", fmt.Sprintf("offline reload of /mail failed: %v", err))
+		return
+	}
+	st, err := evalJSON[offlineState](ctx, 10*time.Second, `(() => ({
+		folder: !!document.querySelector('#folder-list, .folder-list'),
+		banner: !!(document.getElementById('offline-banner') && !document.getElementById('offline-banner').hidden),
+		online: navigator.onLine
+	}))()`)
+	if err != nil {
+		addResult("OFFLINE-PAGE", "FAIL", fmt.Sprintf("could not read the offline page state: %v", err))
+		return
+	}
+	if st.Folder && st.Banner {
+		addResult("OFFLINE-PAGE", "PASS", fmt.Sprintf(
+			"offline reload served the cached page (folder list present) and the offline banner is visible (navigator.onLine=%v)", st.Online))
+		return
+	}
+	addResult("OFFLINE-PAGE", "FAIL", fmt.Sprintf(
+		"offline reload did not serve the cached page with a banner: folder=%v banner=%v online=%v", st.Folder, st.Banner, st.Online))
 }
