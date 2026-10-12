@@ -528,6 +528,40 @@ func TestInvitationGroupAttendeeSkipped(t *testing.T) {
 	})
 }
 
+// TestStoreAttendeeResponseKeepsReplyLedger proves that recording an attendee's
+// own response onto an already-stored resource rebuilds it without destroying
+// the stored per-attendee reply ledger, so a later out-of-order REPLY is still
+// rejected. This is the one model-rebuilding write that does not go through
+// putEventsPendingCancels.
+func TestStoreAttendeeResponseKeepsReplyLedger(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+		icsEvent("keep-ledger-uid", "Project sync", start, start.Add(time.Hour),
+			"ATTENDEE;CN=Bob;PARTSTAT=NEEDS-ACTION:mailto:bob@example.net\r\n"))}
+	// Record the reply ledger on the stored body, as a prior applied REPLY would.
+	applied := time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC)
+	calendar.SetAttendeeResponseRevision(fc.objects["/cal/work"][0].Data, "keep-ledger-uid", "bob@example.net", 2, applied)
+
+	s := invitationServerFor(t, fc, nil, nil, nil)
+	inv := &invitation{
+		method:   calendar.MethodRequest,
+		master:   requestEvent("keep-ledger-uid", "Project sync", 0, calendar.Attendee{Address: "bob@example.net", RSVP: true}),
+		attendee: &calendar.Attendee{Address: "bob@example.net"},
+	}
+	if err := s.storeAttendeeResponse(t.Context(), invitationUser(), inv, "ACCEPTED"); err != nil {
+		t.Fatalf("storeAttendeeResponse error = %v", err)
+	}
+	if len(fc.put) != 1 {
+		t.Fatalf("wrote %d objects, want 1", len(fc.put))
+	}
+	seq, got, ok := calendar.AttendeeResponseRevision(fc.put[0].cal, "keep-ledger-uid", "bob@example.net")
+	if !ok || seq != 2 || !got.Equal(applied) {
+		t.Fatalf("reply ledger after the accept = (%d, %s, %v), want (2, %s, true)", seq, got, ok, applied)
+	}
+}
+
 // TestInvitationRefusesToDuplicateStoredResource proves the create-at-\n// calendars[0] fallback is refused (and logged) when a stored copy already
 // exists but the rebuilt invitation no longer names the user, so no second
 // resource with the same UID is written.

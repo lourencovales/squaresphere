@@ -280,6 +280,10 @@ func (s *Server) storeAttendeeResponse(ctx context.Context, user *AuthUser, inv 
 				"stored_path", stored.path, "address", inv.attendee.Address)
 			return errCalendarWrite
 		}
+		// The rebuild above goes through the event model and so drops the
+		// per-attendee reply ledger; re-apply the stored one, or a later
+		// out-of-order REPLY would be applied instead of rejected.
+		calendar.ReapplyAttendeeResponseRevisions(stored.object.Data, cal, inv.master.UID)
 		if _, err := calStore.PutObject(ctx, stored.path, cal); err != nil {
 			s.logger.ErrorContext(ctx, "invitation: store attendee response",
 				"request_id", RequestID(ctx), "user", user.Username, "uid", inv.master.UID, "error", err)

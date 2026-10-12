@@ -184,9 +184,10 @@ func SetAttendeeResponseRevision(cal *ical.Calendar, uid, address string, seq in
 // (X-WEBMAIL-RESP-SEQ / -DTSTAMP) recorded on prior's master VEVENT named by uid
 // onto the matching ATTENDEE lines of cal. A write that rebuilds the resource
 // from the event model drops those parameters (see Event.component), so the
-// caller re-applies the stored ledger afterwards; without it a whole-event edit
-// or an occurrence write resets the ledger and a later out-of-order REPLY is
-// applied instead of rejected (ADR-0013). Only addresses still present as
+// caller re-applies the stored ledger afterwards; without it a whole-event edit,
+// an occurrence write, or the stored-copy rebuild in storeAttendeeResponse
+// resets the ledger and a later out-of-order REPLY is applied instead of
+// rejected (ADR-0013). Only addresses still present as
 // attendees in cal receive a record, so a removed attendee's entry is dropped
 // rather than resurrected.
 func ReapplyAttendeeResponseRevisions(prior, cal *ical.Calendar, uid string) {
