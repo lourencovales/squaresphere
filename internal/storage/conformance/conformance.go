@@ -35,9 +35,20 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
 )
 
+// Backend names a Store's driver. Every case asserts one answer for both
+// drivers, so no case reads it today; it is set by each driver's invocation and
+// is kept for a future case that has to branch on a documented divergence.
+const (
+	BackendPostgres = "postgres"
+	BackendSQLite   = "sqlite"
+)
+
 // Store is the whole seam the suite exercises. Every field is one of the
 // consumer interfaces, so the suite never names a driver.
 type Store struct {
+	// Backend is the driver behind the repositories: BackendPostgres or
+	// BackendSQLite.
+	Backend       string
 	Users         storage.UserStore
 	Failures      storage.FailureStore
 	Sessions      storage.SessionStore
@@ -87,6 +98,8 @@ func Cases() []Case {
 		{"search_date_range", caseSearchDateRange},
 		{"search_flags", caseSearchFlags},
 		{"search_scopes_to_mailbox_and_uidvalidity", caseSearchScopesToMailboxAndUIDValidity},
+		{"search_partial_word_matches", caseSearchPartialWordMatches},
+		{"search_address_span_matches_single_address", caseSearchAddressSpanMatchesSingleAddress},
 	}
 }
 
@@ -1063,6 +1076,87 @@ func caseSearchScopesToMailboxAndUIDValidity(ctx context.Context, s Store) error
 	}
 	if want := []uint32{11}; !slices.Equal(uidsOf(paged), want) {
 		return fmt.Errorf("paged Search uids = %v, want %v", uidsOf(paged), want)
+	}
+	return nil
+}
+
+// caseSearchPartialWordMatches pins substring semantics for a partial word: a
+// term that occurs inside a word but is not a whole token ("exam" in
+// "example.test", "eport" in "report"). Both drivers must match it — an FTS
+// index over this field must tokenize into substrings (FTS5's trigram
+// tokenizer), not whole words, or a search would silently narrow.
+func caseSearchPartialWordMatches(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-search-partial@example.org")
+	if err != nil {
+		return err
+	}
+	base := time.Date(2026, time.May, 1, 12, 0, 0, 0, time.UTC)
+	if err := seedSearchRows(ctx, s, userID, 1000, base); err != nil {
+		return err
+	}
+	for _, tc := range []struct {
+		name   string
+		filter cache.SearchFilter
+		want   []uint32
+	}{
+		{"from partial word", cache.SearchFilter{From: "exam"}, []uint32{12, 11, 10}},
+		{"subject partial word", cache.SearchFilter{Subject: "eport"}, []uint32{10}},
+	} {
+		got, err := s.Envelopes.Search(ctx, userID, "INBOX", 1000, tc.filter, 50, 0)
+		if err != nil {
+			return fmt.Errorf("%s: Search: %w", tc.name, err)
+		}
+		if !slices.Equal(uidsOf(got), tc.want) {
+			return fmt.Errorf("%s: uids = %v, want %v", tc.name, uidsOf(got), tc.want)
+		}
+	}
+	return nil
+}
+
+// caseSearchAddressSpanMatchesSingleAddress pins that an address criterion
+// matches a substring of one address, never of two joined together. The row's
+// From is {"Alice"},{"Bravo"} and its To is {"Carol"},{"Delta"}: each single
+// name matches, but "Alice Bravo" and "Carol Delta" must not, on either
+// backend. The scan and Postgres match each address separately; the SQLite
+// trigram index joins an address list with char(31), the ASCII unit separator,
+// so a space-containing term cannot reach across the join either. One answer
+// for both drivers is the contract.
+func caseSearchAddressSpanMatchesSingleAddress(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-search-span@example.org")
+	if err != nil {
+		return err
+	}
+	base := time.Date(2026, time.May, 1, 12, 0, 0, 0, time.UTC)
+	row := cache.Envelope{
+		UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UID: 20, Size: 10,
+		Envelope: []byte(`{"subject":"Span probe",` +
+			`"from":[{"name":"Alice","mailbox":"alice","host":"example.test"},` +
+			`{"name":"Bravo","mailbox":"bravo","host":"example.test"}],` +
+			`"to":[{"name":"Carol","mailbox":"carol","host":"example.test"},` +
+			`{"name":"Delta","mailbox":"delta","host":"example.test"}]}`),
+		InternalDate: base,
+	}
+	if err := s.Envelopes.Upsert(ctx, row); err != nil {
+		return fmt.Errorf("upsert span row: %w", err)
+	}
+	for _, tc := range []struct {
+		name   string
+		filter cache.SearchFilter
+		want   int
+	}{
+		{"from single address matches", cache.SearchFilter{From: "Alice"}, 1},
+		{"from names do not span", cache.SearchFilter{From: "Alice Bravo"}, 0},
+		{"from term across the join does not span", cache.SearchFilter{From: "ice Br"}, 0},
+		{"to single address matches", cache.SearchFilter{To: "Carol"}, 1},
+		{"to names do not span", cache.SearchFilter{To: "Carol Delta"}, 0},
+	} {
+		got, err := s.Envelopes.Search(ctx, userID, "INBOX", 1000, tc.filter, 50, 0)
+		if err != nil {
+			return fmt.Errorf("%s: Search: %w", tc.name, err)
+		}
+		if len(got) != tc.want {
+			return fmt.Errorf("%s: Search(%+v) returned %d rows, want %d", tc.name, tc.filter, len(got), tc.want)
+		}
 	}
 	return nil
 }

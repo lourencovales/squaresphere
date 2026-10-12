@@ -365,14 +365,40 @@ func checkUserForeignKeys(lines []string) (total int, missingCascade []string) {
 	return total, missingCascade
 }
 
+// sqliteOnlyMigrations names the migrations SQLite carries and Postgres does
+// not. The FTS5 search index (0008) is a SQLite-only capability — Postgres keeps
+// its cache scan — so it has no Postgres counterpart. Every other migration must
+// land in both sets, and this allowlist is the only escape: a new shared
+// migration still fails TestMigrationSetsInLockstep until it exists in both,
+// and an entry that no longer matches a real file fails too.
+var sqliteOnlyMigrations = []string{"0008_envelope_fts.sql"}
+
 func TestMigrationSetsInLockstep(t *testing.T) {
 	postgres := migrationNames(t, migrations.Postgres())
 	sqlite := migrationNames(t, migrations.SQLite())
-	if !slices.Equal(postgres, sqlite) {
-		t.Fatalf("migration sets are not in lockstep:\n postgres: %v\n sqlite:   %v", postgres, sqlite)
-	}
 	if len(postgres) == 0 {
 		t.Fatal("no migrations embedded")
+	}
+	// Every Postgres migration must exist in SQLite, so the shared schema cannot
+	// drift and a Postgres-only migration is caught here.
+	for _, name := range postgres {
+		if !slices.Contains(sqlite, name) {
+			t.Errorf("Postgres migration %s is missing from the SQLite set", name)
+		}
+	}
+	// A SQLite migration with no Postgres counterpart must be an allowlisted,
+	// deliberate SQLite-only file.
+	for _, name := range sqlite {
+		if !slices.Contains(postgres, name) && !slices.Contains(sqliteOnlyMigrations, name) {
+			t.Errorf("SQLite-only migration %s is not in sqliteOnlyMigrations; a shared migration must exist in both sets", name)
+		}
+	}
+	// The allowlist must not name a migration that is not there, or it would
+	// silently stop guarding the set.
+	for _, name := range sqliteOnlyMigrations {
+		if !slices.Contains(sqlite, name) {
+			t.Errorf("allowlisted SQLite-only migration %s is not in the SQLite set", name)
+		}
 	}
 }
 
@@ -402,6 +428,18 @@ func TestEveryUserForeignKeyCascades(t *testing.T) {
 		}
 		for _, fk := range missing {
 			t.Errorf("%s: %s references users but does not ON DELETE CASCADE", name, fk)
+		}
+	}
+}
+
+// TestFTSMigrationIsIgnoredBySchemaParser guards the blind spot in the equality
+// test: the SQLite-only FTS migration must not add a table, column, or index to
+// the parsed schema, or the two sets would describe different app schemas and
+// TestMigrationSetsMatchSchema would fail for the wrong reason.
+func TestFTSMigrationIsIgnoredBySchemaParser(t *testing.T) {
+	for _, line := range readSchema(t, migrations.SQLite()) {
+		if strings.Contains(line, "envelope_fts") {
+			t.Errorf("the FTS migration leaked into the parsed schema: %s", line)
 		}
 	}
 }

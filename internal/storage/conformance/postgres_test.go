@@ -65,6 +65,7 @@ func TestConformancePostgres(t *testing.T) {
 	}
 
 	Run(t, Store{
+		Backend:       BackendPostgres,
 		Users:         st,
 		Failures:      st,
 		Sessions:      session.New(pool),

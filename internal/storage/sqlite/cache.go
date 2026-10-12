@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
+	"unicode/utf8"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/cache"
 )
@@ -161,11 +163,19 @@ func (r *EnvelopeRepository) Count(ctx context.Context, userID int64, mailbox st
 }
 
 // Search returns up to limit envelopes for (userID, mailbox, uidValidity) that
-// match f, in the same order List pages them. Matching reads the envelope JSON
-// with SQLite's JSON1 functions: json_extract for the subject and json_each for
-// the from/to address arrays, guarded by json_type so a legacy scalar is
-// skipped rather than failing the search. A criterion left at its zero value is
-// not applied.
+// match f, in the same order List pages them.
+//
+// A text criterion is answered by the envelope_fts trigram index when the term
+// is three or more characters long, and by the JSON scan otherwise. The trigram
+// tokenizer indexes overlapping three-character windows, so an indexed MATCH is
+// the same case-insensitive substring match the scan computes with
+// instr(lower(...), lower(...)); it is not re-checked, because it is not a
+// whole-token match the way the default tokenizer would be. A term shorter than
+// three characters has no trigram to look up, so its criterion falls back to
+// the scan — see ftsPhrase, which also quotes the term so FTS5's operators and
+// punctuation stay literal. An address list joins its entries with char(31),
+// the ASCII unit separator, so a multi-word term matches a substring of one
+// address and cannot span two; the conformance suite pins that.
 func (r *EnvelopeRepository) Search(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f cache.SearchFilter, limit, offset int) ([]cache.Envelope, error) {
 	if limit < 1 {
 		return nil, fmt.Errorf("search envelopes %d/%q: limit must be at least 1, got %d", userID, mailbox, limit)
@@ -173,34 +183,47 @@ func (r *EnvelopeRepository) Search(ctx context.Context, userID int64, mailbox s
 	if offset < 0 {
 		return nil, fmt.Errorf("search envelopes %d/%q: offset must not be negative, got %d", userID, mailbox, offset)
 	}
+
+	conds := []string{"user_id = ?", "mailbox = ?", "uidvalidity = ?"}
+	args := []any{userID, mailbox, uidValidity}
+	// addText applies one text criterion: through the trigram index when the
+	// term is long enough, else through the given JSON-scan condition.
+	addText := func(term, ftsColumns, scanCond string, scanArgs ...any) {
+		if term == "" {
+			return
+		}
+		if phrase, ok := ftsPhrase(term); ok {
+			conds = append(conds, "envelope_cache.rowid IN (SELECT rowid FROM envelope_fts WHERE envelope_fts MATCH ?)")
+			args = append(args, ftsColumns+" : "+phrase)
+			return
+		}
+		conds = append(conds, scanCond)
+		args = append(args, scanArgs...)
+	}
+	addText(f.Subject, "subject",
+		"instr(lower(json_extract(envelope, '$.subject')), lower(?)) > 0", f.Subject)
+	addText(f.From, "{from_names from_addrs}", addressScanCond("$.from"), f.From, f.From)
+	addText(f.To, "{to_names to_addrs}", addressScanCond("$.to"), f.To, f.To)
+
+	if !f.Since.IsZero() {
+		conds = append(conds, "internaldate >= ?")
+		args = append(args, unixSeconds(f.Since))
+	}
+	if !f.Before.IsZero() {
+		conds = append(conds, "internaldate < ?")
+		args = append(args, unixSeconds(f.Before))
+	}
+	conds = append(conds, "(flags & ?) = ?", "(flags & ?) = 0")
+	args = append(args, f.HasFlags, f.HasFlags, f.NotFlags)
+
 	query := `SELECT ` + envelopeColumns + `
 FROM envelope_cache
-WHERE user_id = ? AND mailbox = ? AND uidvalidity = ?
-  AND (? = '' OR instr(lower(json_extract(envelope, '$.subject')), lower(?)) > 0)
-  AND (? = '' OR EXISTS (
-        SELECT 1 FROM json_each(CASE WHEN json_type(envelope, '$.from') = 'array' THEN json_extract(envelope, '$.from') ELSE '[]' END) AS a
-        WHERE instr(lower(coalesce(json_extract(a.value, '$.name'), '')), lower(?)) > 0
-           OR instr(lower(coalesce(json_extract(a.value, '$.mailbox'), '') || '@' || coalesce(json_extract(a.value, '$.host'), '')), lower(?)) > 0))
-  AND (? = '' OR EXISTS (
-        SELECT 1 FROM json_each(CASE WHEN json_type(envelope, '$.to') = 'array' THEN json_extract(envelope, '$.to') ELSE '[]' END) AS a
-        WHERE instr(lower(coalesce(json_extract(a.value, '$.name'), '')), lower(?)) > 0
-           OR instr(lower(coalesce(json_extract(a.value, '$.mailbox'), '') || '@' || coalesce(json_extract(a.value, '$.host'), '')), lower(?)) > 0))
-  AND (? IS NULL OR internaldate >= ?)
-  AND (? IS NULL OR internaldate < ?)
-  AND (flags & ?) = ?
-  AND (flags & ?) = 0
+WHERE ` + strings.Join(conds, "\n  AND ") + `
 ORDER BY internaldate DESC NULLS LAST, uid DESC
 LIMIT ? OFFSET ?`
-	rows, err := r.db.QueryContext(ctx, query, userID, mailbox, uidValidity,
-		f.Subject, f.Subject,
-		f.From, f.From, f.From,
-		f.To, f.To, f.To,
-		nullableUnix(f.Since), nullableUnix(f.Since),
-		nullableUnix(f.Before), nullableUnix(f.Before),
-		f.HasFlags, f.HasFlags,
-		f.NotFlags,
-		limit, offset,
-	)
+	args = append(args, limit, offset)
+
+	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("search envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
 	}
@@ -211,6 +234,57 @@ LIMIT ? OFFSET ?`
 		return nil, fmt.Errorf("search envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
 	}
 	return out, nil
+}
+
+// ftsPhrase returns term as an FTS5 phrase and reports whether the trigram
+// index can answer it. The trigram tokenizer indexes three-character windows,
+// so a term shorter than three characters has no trigram to match and the
+// caller must use the JSON scan instead. Quoting the term makes FTS5 treat its
+// punctuation and operator words (AND, OR, NOT, NEAR, *) literally, with an
+// embedded double quote escaped by doubling it.
+func ftsPhrase(term string) (string, bool) {
+	if utf8.RuneCountInString(term) < 3 {
+		return "", false
+	}
+	return `"` + strings.ReplaceAll(term, `"`, `""`) + `"`, true
+}
+
+// addressScanCond is the JSON-scan condition for a from/to criterion: a
+// substring of any address's display name or mailbox@host, guarded by json_type
+// so a legacy scalar address is skipped rather than failing the search. field is
+// the envelope JSON path, "$.from" or "$.to".
+func addressScanCond(field string) string {
+	return `EXISTS (
+        SELECT 1 FROM json_each(CASE WHEN json_type(envelope, '` + field + `') = 'array' THEN json_extract(envelope, '` + field + `') ELSE '[]' END) AS a
+        WHERE instr(lower(coalesce(json_extract(a.value, '$.name'), '')), lower(?)) > 0
+           OR instr(lower(coalesce(json_extract(a.value, '$.mailbox'), '') || '@' || coalesce(json_extract(a.value, '$.host'), '')), lower(?)) > 0)`
+}
+
+// RebuildSearchIndex drops every row of the envelope_fts index and rebuilds it
+// from envelope_cache. The triggers keep the index in step on every write, so
+// this is needed only to repair it — for example after an in-place VACUUM, which
+// can renumber envelope_cache rowids and leave an index row pointing at the
+// wrong envelope. It rewrites every envelope row, so it is a maintenance-time
+// call, not a request-path one.
+func (r *EnvelopeRepository) RebuildSearchIndex(ctx context.Context) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin rebuild search index: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // rollback after commit is a no-op
+	if _, err := tx.ExecContext(ctx, `DELETE FROM envelope_fts`); err != nil {
+		return fmt.Errorf("clear search index: %w", err)
+	}
+	// A self-update fires the AFTER UPDATE OF envelope trigger once per row,
+	// which rebuilds the index from the trigger's definition of the searchable
+	// fields rather than repeating those expressions here.
+	if _, err := tx.ExecContext(ctx, `UPDATE envelope_cache SET envelope = envelope`); err != nil {
+		return fmt.Errorf("rebuild search index: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit rebuild search index: %w", err)
+	}
+	return nil
 }
 
 // SetFlag sets or clears the bits in flag on the envelope keyed by

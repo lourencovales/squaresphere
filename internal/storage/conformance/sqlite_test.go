@@ -32,6 +32,7 @@ func newSQLiteStore(t *testing.T) Store {
 	}
 	st := sqlite.NewStore(db)
 	return Store{
+		Backend:       BackendSQLite,
 		Users:         st,
 		Failures:      st,
 		Sessions:      sqlite.NewSessionRepository(db),
