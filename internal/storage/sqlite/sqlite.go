@@ -18,7 +18,9 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"time"
 
@@ -41,6 +43,14 @@ const (
 	maxIdleConns = 8
 )
 
+// ofdLocking and openDB are the driver's process-wide OFD-lock switch and
+// database/sql's Open, indirected so tests can pin the call order and the
+// errors that must not fail startup.
+var (
+	ofdLocking = sqlite.OFDLocking
+	openDB     = sql.Open
+)
+
 // DB owns the *sql.DB every SQLite repository borrows. The repositories never
 // close it; the caller that opened it does.
 type DB struct {
@@ -58,11 +68,15 @@ func (d *DB) sql() *sql.DB { return d.db }
 // migration runner in one place (internal/storage.openSQLite does exactly
 // that).
 func Open(ctx context.Context, path string) (*DB, error) {
+	// Process-wide and one-shot, so it cannot be a DSN parameter like the
+	// PRAGMAs below: it must run before the first connection is opened.
+	enableOFDLocking(slog.Default())
+
 	// The DSN may come from config, so a _pragma value must be a single
 	// statement; StrictPragmas is process-wide and idempotent.
 	sqlite.StrictPragmas(true)
 
-	db, err := sql.Open("sqlite", DSN(path))
+	db, err := openDB("sqlite", DSN(path))
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite database %q: %w", path, err)
 	}
@@ -77,6 +91,34 @@ func Open(ctx context.Context, path string) (*DB, error) {
 
 // Close releases the pool.
 func (d *DB) Close() { d.db.Close() }
+
+// enableOFDLocking turns on Linux open-file-description locks for this process
+// before the first connection is opened (ADR-0015). It is a hardening measure,
+// not a requirement: a POSIX record lock belongs to the (process, inode) pair,
+// so any close of any descriptor for the database file anywhere in the process
+// strips SQLite's transaction locks, while an OFD lock belongs to the open file
+// description and survives it.
+//
+// The switch is process-wide and one-shot, and it overrides the driver's
+// MODERNC_SQLITE_OFD_LOCK environment variable, which the library reads once at
+// initialization; that variable stays only as an escape hatch. OFD locks exist
+// on Linux only, and a kernel or filesystem may reject them and fall back to
+// POSIX locks permanently, so a failure here is logged and never fatal.
+func enableOFDLocking(logger *slog.Logger) {
+	prev, err := ofdLocking(true)
+	switch {
+	case err == nil:
+		if !prev {
+			logger.Debug("sqlite: OFD locking enabled")
+		}
+	case errors.Is(err, sqlite.ErrOFDLockingUnavailable):
+		logger.Info("sqlite: OFD locking unavailable; keeping POSIX record locks", "error", err)
+	case errors.Is(err, sqlite.ErrOFDLockingTooLate):
+		logger.Warn("sqlite: OFD locking requested after the first connection; POSIX record locks remain", "error", err)
+	default:
+		logger.Warn("sqlite: OFD locking not enabled", "error", err)
+	}
+}
 
 // Migrate applies every pending SQLite migration through the shared runner in
 // internal/store. It is idempotent: a second call applies nothing.

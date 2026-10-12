@@ -545,9 +545,15 @@ every pooled connection: `journal_mode=WAL` (readers do not block the writer),
 (the usual WAL pairing: durable across a process crash, with a small window
 across power loss). The pool is bounded (8 open / 8 idle).
 
-On Linux, set `MODERNC_SQLITE_OFD_LOCK=1` in the service environment so the
-driver uses OFD locks: without it, an unrelated `os.File.Close()` anywhere in
-the process can silently strip SQLite's transaction locks.
+The app enables **OFD locks** itself, before the first connection opens, on
+Linux. That matters because a POSIX record lock belongs to the `(process,
+inode)` pair: an unrelated `os.File.Close()` anywhere in the process can
+silently strip SQLite's transaction locks, while an OFD lock belongs to the open
+file description and survives the close. Where OFD locks are unavailable (any
+other platform, or a kernel/filesystem that rejects them) the driver keeps POSIX
+locks and startup continues; the app logs which mode is in effect. Setting
+`MODERNC_SQLITE_OFD_LOCK=1` in the service environment remains an escape hatch,
+but it is no longer required — the code is the default.
 
 ### Backup
 
