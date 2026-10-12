@@ -1757,7 +1757,9 @@ func pressArrowAndWait(ctx context.Context, title string, originalStart, delta i
 // passing a name such as "ArrowDown" would type those nine letters instead of
 // pressing the key, and a keydown handler matching event.key === "ArrowDown"
 // would never fire. vk is the Windows virtual-key code CDP expects alongside the
-// name (ArrowDown is 40).
+// name (ArrowDown is 40). This helper is for named, non-printable keys whose DOM
+// code equals the key name (arrows, function keys); a printable key would need
+// its real code ("a" -> "KeyA") instead of Code: key.
 func pressKey(key string, vk int64) chromedp.Action[chromedp.Void] {
 	return chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
 		for _, typ := range []input.DispatchKeyEventType{
@@ -1864,11 +1866,14 @@ func deleteGridProbeEvent(ctx context.Context, base, title string) {
 	}
 	deadline := time.Now().Add(15 * time.Second)
 	for {
+		// Check the deadline at the top so the click-retry branch below cannot loop
+		// forever if the link stays present but a.click() never navigates — that
+		// would hang the whole run after the result was already recorded.
+		if time.Now().After(deadline) {
+			return
+		}
 		present, err := evalJSON[bool](ctx, 5*time.Second, titleLinkJS)
 		if err != nil || !present {
-			if time.Now().After(deadline) {
-				return
-			}
 			time.Sleep(300 * time.Millisecond)
 			continue
 		}
