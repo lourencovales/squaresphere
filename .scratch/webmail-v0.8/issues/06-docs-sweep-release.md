@@ -84,6 +84,18 @@ Findings the per-ticket reviews routed here rather than fixing in-lane:
   `CALENDAR-GRID` harness check must actually pass against the live stack, and
   the week-axis DST labelling nit (labels from the week's first day while each
   column is placed exactly) should be stated as a known cosmetic limitation.
+- **Hour-grid items that only exist in the merged tree or are cosmetic** (lane 05):
+  - The `InviteRetry` success path re-renders via `calendarView` (agenda) even
+    when the retry came from a day/week grid save, dropping the user out of the
+    grid. Cosmetic; it is lane 04's code, so it can only be fixed after the merge.
+  - Week view builds one shared `GridMarks` axis from the week's first day while
+    each column draws its own real-duration lines, so a DST week's labels drift
+    from that column by up to ~4%. Blocks are placed correctly; record it as a
+    known cosmetic limitation (a code comment now says so).
+  - Zones whose DST transition removes local midnight (e.g. `America/Havana`)
+    normalise `time.Date(..., 0:00, ...)` to a non-midnight instant, so the hour
+    marks could start at 01:00. Not covered by tests and not in the pinned zones;
+    flag for awareness.
 
 ## Acceptance criteria
 
