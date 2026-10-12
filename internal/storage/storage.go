@@ -1,13 +1,11 @@
 // Package storage is the persistence seam: it selects the storage backend at
 // startup and exposes the repositories the app consumes as interfaces, so the
-// rest of the program never names a driver. Postgres is the only implemented
-// backend and the default; the CGO-free SQLite driver lands in v0.7 tickets
-// 03/04.
+// rest of the program never names a driver. Postgres is the default backend;
+// opt-in SQLite (internal/storage/sqlite) is selected by storage.driver.
 package storage
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -22,10 +20,8 @@ const (
 	DriverSQLite   = "sqlite"
 )
 
-// ErrSQLiteNotImplemented reports that storage.driver is "sqlite": the choice is
-// understood, but the driver has not landed yet. Open wraps it so a caller can
-// detect the case with errors.Is.
-var ErrSQLiteNotImplemented = errors.New("sqlite storage backend is not implemented yet")
+// ErrSQLiteNotImplemented used to report that storage.driver = "sqlite" was not
+// available yet; the SQLite backend now ships, so the driver is opened.
 
 // Config carries the values Open needs to select and open a backend. It mirrors
 // the connection settings from the config file's [storage], [postgres], and
@@ -47,8 +43,7 @@ type PostgresConfig struct {
 }
 
 // SQLite holds the embedded SQLite settings. Path is the database file, required
-// when the driver is DriverSQLite. The driver itself lands in v0.7 tickets
-// 03/04.
+// when the driver is DriverSQLite.
 type SQLite struct {
 	Path string
 }
@@ -68,7 +63,8 @@ type FailureStore interface {
 }
 
 // SessionStore is the server-side session table, including the activity,
-// per-user cap, and expiry sweep the server drives.
+// per-user cap, and expiry sweep the server drives, plus the vault-rotation
+// operations the offline webmail-rotate-key command drives through the seam.
 type SessionStore interface {
 	Create(ctx context.Context, s session.Session) (session.Session, error)
 	Get(ctx context.Context, id string) (session.Session, error)
@@ -76,6 +72,11 @@ type SessionStore interface {
 	Touch(ctx context.Context, id string) error
 	CapSessionsPerUser(ctx context.Context, userID int64, max int) (int64, error)
 	PurgeExpired(ctx context.Context) (int64, error)
+
+	// RotationRows and RewritePassword re-encrypt the password vault without a
+	// blind re-encrypt (ADR-0003); session.RotateKey drives them.
+	RotationRows(ctx context.Context) ([]session.RotationRow, error)
+	RewritePassword(ctx context.Context, id string, ciphertext []byte, keyID string) error
 }
 
 // SettingsStore is the per-user UI preferences table.
@@ -118,6 +119,7 @@ type Backend struct {
 	Render        RenderStore
 
 	maintain func(context.Context) error
+	migrate  func(context.Context) error
 	close    func()
 }
 
@@ -127,6 +129,13 @@ type Backend struct {
 // statement.
 func (b *Backend) Maintain(ctx context.Context) error {
 	return b.maintain(ctx)
+}
+
+// Migrate applies the backend's pending migrations. SQLite applies its schema
+// at Open, so this is an idempotent re-run; Postgres runs the pgx migration
+// runner. cmd/migrate drives migrations through this seam for either driver.
+func (b *Backend) Migrate(ctx context.Context) error {
+	return b.migrate(ctx)
 }
 
 // Close releases the backend's resources.
@@ -144,8 +153,7 @@ func Open(ctx context.Context, cfg Config) (*Backend, error) {
 	case DriverPostgres:
 		return openPostgres(ctx, cfg.Postgres)
 	case DriverSQLite:
-		return nil, fmt.Errorf("storage driver %q: %w; run with storage.driver = %q until v0.7 tickets 03/04 add it",
-			cfg.Driver, ErrSQLiteNotImplemented, DriverPostgres)
+		return openSQLite(ctx, cfg.SQLite)
 	default:
 		return nil, fmt.Errorf("storage driver %q is not recognised: must be %q or %q", cfg.Driver, DriverPostgres, DriverSQLite)
 	}

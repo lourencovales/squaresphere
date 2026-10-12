@@ -60,7 +60,7 @@ func (r *Repository) Create(ctx context.Context, s Session) (Session, error) {
 INSERT INTO sessions (id, user_id, encrypted_password, key_id, csrf_token, ip, user_agent, expires_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING created_at, last_seen`
-	s.UserAgent = truncateUserAgent(s.UserAgent)
+	s.UserAgent = TruncateUserAgent(s.UserAgent)
 	if err := r.pool.QueryRow(ctx, query,
 		s.ID, s.UserID, s.EncryptedPassword, s.KeyID, s.CSRFToken, s.IP, s.UserAgent, s.ExpiresAt,
 	).Scan(&s.CreatedAt, &s.LastSeen); err != nil {
@@ -69,10 +69,12 @@ RETURNING created_at, last_seen`
 	return s, nil
 }
 
-// truncateUserAgent returns ua shortened to at most maxUserAgentLen bytes. A
+// TruncateUserAgent returns ua shortened to at most maxUserAgentLen bytes. A
 // cut is pulled back to a rune boundary so a multi-byte character is not split
-// into invalid UTF-8 that Postgres would reject.
-func truncateUserAgent(ua string) string {
+// into invalid UTF-8 that Postgres would reject. It is exported so both the
+// Postgres and SQLite session repositories cap the untrusted User-Agent header
+// identically.
+func TruncateUserAgent(ua string) string {
 	if len(ua) <= maxUserAgentLen {
 		return ua
 	}

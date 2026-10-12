@@ -1,0 +1,345 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/cache"
+)
+
+// IndexRepository is the SQLite implementation of cache.IndexStore: the
+// mailbox_index sync bookkeeping. Queries are unqualified; the database is
+// single-schema.
+type IndexRepository struct {
+	db *sql.DB
+}
+
+// NewIndexRepository returns an IndexRepository backed by db.
+func NewIndexRepository(db *DB) *IndexRepository { return &IndexRepository{db: db.sql()} }
+
+// Get loads the mailbox index for (userID, mailbox). An unsynced mailbox
+// returns cache.ErrNotFound.
+func (r *IndexRepository) Get(ctx context.Context, userID int64, mailbox string) (cache.MailboxState, error) {
+	const query = `
+SELECT user_id, mailbox, uidvalidity, uidnext, highestmodseq, exists_count, syncing
+FROM mailbox_index WHERE user_id = ? AND mailbox = ?`
+	var s cache.MailboxState
+	err := r.db.QueryRowContext(ctx, query, userID, mailbox).Scan(
+		&s.UserID, &s.Mailbox, &s.UIDValidity, &s.UIDNext, &s.HighestModSeq, &s.Exists, &s.Syncing,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return cache.MailboxState{}, cache.ErrNotFound
+	}
+	if err != nil {
+		return cache.MailboxState{}, fmt.Errorf("get mailbox index %d/%q: %w", userID, mailbox, err)
+	}
+	return s, nil
+}
+
+// Update writes the mailbox index for s, inserting it when the mailbox has not
+// been synced yet and replacing the sync values when it has. Columns owned by
+// later sync stages are left at their defaults or untouched.
+func (r *IndexRepository) Update(ctx context.Context, s cache.MailboxState) error {
+	const query = `
+INSERT INTO mailbox_index (user_id, mailbox, uidvalidity, uidnext, highestmodseq, exists_count, syncing)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (user_id, mailbox) DO UPDATE SET
+	uidvalidity   = excluded.uidvalidity,
+	uidnext       = excluded.uidnext,
+	highestmodseq = excluded.highestmodseq,
+	exists_count  = excluded.exists_count,
+	syncing       = excluded.syncing`
+	if _, err := r.db.ExecContext(ctx, query,
+		s.UserID, s.Mailbox, s.UIDValidity, s.UIDNext, s.HighestModSeq, s.Exists, s.Syncing,
+	); err != nil {
+		return fmt.Errorf("update mailbox index %d/%q: %w", s.UserID, s.Mailbox, err)
+	}
+	return nil
+}
+
+// EnvelopeRepository is the SQLite implementation of cache.EnvelopeStore: the
+// envelope_cache list metadata, including search.
+type EnvelopeRepository struct {
+	db *sql.DB
+}
+
+// NewEnvelopeRepository returns an EnvelopeRepository backed by db.
+func NewEnvelopeRepository(db *DB) *EnvelopeRepository { return &EnvelopeRepository{db: db.sql()} }
+
+// envelopeColumns is the projection every read shares, in scan order.
+const envelopeColumns = `user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate`
+
+// upsertEnvelope is the single-row upsert shared by Upsert and UpsertBatch.
+const upsertEnvelope = `
+INSERT INTO envelope_cache (user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (user_id, mailbox, uidvalidity, uid) DO UPDATE SET
+	flags        = excluded.flags,
+	envelope     = excluded.envelope,
+	modseq       = excluded.modseq,
+	size         = excluded.size,
+	internaldate = excluded.internaldate`
+
+// Upsert stores e, replacing the cached metadata of a row already present under
+// the same (user_id, mailbox, uidvalidity, uid) key. A zero InternalDate is
+// stored as SQL NULL.
+func (r *EnvelopeRepository) Upsert(ctx context.Context, e cache.Envelope) error {
+	if _, err := r.db.ExecContext(ctx, upsertEnvelope,
+		e.UserID, e.Mailbox, e.UIDValidity, e.UID, e.Flags, string(e.Envelope),
+		e.ModSeq, e.Size, nullableUnix(e.InternalDate),
+	); err != nil {
+		return fmt.Errorf("upsert envelope %d/%q/%d/%d: %w", e.UserID, e.Mailbox, e.UIDValidity, e.UID, err)
+	}
+	return nil
+}
+
+// UpsertBatch stores every envelope in records in one transaction, issuing the
+// same per-row upsert as Upsert. An empty batch is a no-op.
+func (r *EnvelopeRepository) UpsertBatch(ctx context.Context, records []cache.Envelope) error {
+	if len(records) == 0 {
+		return nil
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin upsert batch: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // rollback after commit is a no-op
+	for _, e := range records {
+		if _, err := tx.ExecContext(ctx, upsertEnvelope,
+			e.UserID, e.Mailbox, e.UIDValidity, e.UID, e.Flags, string(e.Envelope),
+			e.ModSeq, e.Size, nullableUnix(e.InternalDate),
+		); err != nil {
+			return fmt.Errorf("upsert envelope %d/%q/%d/%d: %w", e.UserID, e.Mailbox, e.UIDValidity, e.UID, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit upsert batch: %w", err)
+	}
+	return nil
+}
+
+// List returns up to limit envelopes for (userID, mailbox, uidValidity), newest
+// internal date first with the UID breaking ties. Rows with a NULL INTERNALDATE
+// sort last, which SQLite's default NULL ordering already does for DESC. offset
+// skips that many leading rows.
+func (r *EnvelopeRepository) List(ctx context.Context, userID int64, mailbox string, uidValidity uint32, limit, offset int) ([]cache.Envelope, error) {
+	if limit < 1 {
+		return nil, fmt.Errorf("list envelopes %d/%q: limit must be at least 1, got %d", userID, mailbox, limit)
+	}
+	if offset < 0 {
+		return nil, fmt.Errorf("list envelopes %d/%q: offset must not be negative, got %d", userID, mailbox, offset)
+	}
+	query := `SELECT ` + envelopeColumns + `
+FROM envelope_cache
+WHERE user_id = ? AND mailbox = ? AND uidvalidity = ?
+ORDER BY internaldate DESC NULLS LAST, uid DESC
+LIMIT ? OFFSET ?`
+	rows, err := r.db.QueryContext(ctx, query, userID, mailbox, uidValidity, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("list envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	defer rows.Close()
+
+	out, err := scanEnvelopes(rows)
+	if err != nil {
+		return nil, fmt.Errorf("list envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	return out, nil
+}
+
+// Count returns the number of envelope rows cached for (userID, mailbox,
+// uidValidity).
+func (r *EnvelopeRepository) Count(ctx context.Context, userID int64, mailbox string, uidValidity uint32) (int, error) {
+	const query = `SELECT count(*) FROM envelope_cache WHERE user_id = ? AND mailbox = ? AND uidvalidity = ?`
+	var n int
+	if err := r.db.QueryRowContext(ctx, query, userID, mailbox, uidValidity).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	return n, nil
+}
+
+// Search returns up to limit envelopes for (userID, mailbox, uidValidity) that
+// match f, in the same order List pages them. Matching reads the envelope JSON
+// with SQLite's JSON1 functions: json_extract for the subject and json_each for
+// the from/to address arrays, guarded by json_type so a legacy scalar is
+// skipped rather than failing the search. A criterion left at its zero value is
+// not applied.
+func (r *EnvelopeRepository) Search(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f cache.SearchFilter, limit, offset int) ([]cache.Envelope, error) {
+	if limit < 1 {
+		return nil, fmt.Errorf("search envelopes %d/%q: limit must be at least 1, got %d", userID, mailbox, limit)
+	}
+	if offset < 0 {
+		return nil, fmt.Errorf("search envelopes %d/%q: offset must not be negative, got %d", userID, mailbox, offset)
+	}
+	query := `SELECT ` + envelopeColumns + `
+FROM envelope_cache
+WHERE user_id = ? AND mailbox = ? AND uidvalidity = ?
+  AND (? = '' OR instr(lower(json_extract(envelope, '$.subject')), lower(?)) > 0)
+  AND (? = '' OR EXISTS (
+        SELECT 1 FROM json_each(CASE WHEN json_type(envelope, '$.from') = 'array' THEN json_extract(envelope, '$.from') ELSE '[]' END) AS a
+        WHERE instr(lower(coalesce(json_extract(a.value, '$.name'), '')), lower(?)) > 0
+           OR instr(lower(coalesce(json_extract(a.value, '$.mailbox'), '') || '@' || coalesce(json_extract(a.value, '$.host'), '')), lower(?)) > 0))
+  AND (? = '' OR EXISTS (
+        SELECT 1 FROM json_each(CASE WHEN json_type(envelope, '$.to') = 'array' THEN json_extract(envelope, '$.to') ELSE '[]' END) AS a
+        WHERE instr(lower(coalesce(json_extract(a.value, '$.name'), '')), lower(?)) > 0
+           OR instr(lower(coalesce(json_extract(a.value, '$.mailbox'), '') || '@' || coalesce(json_extract(a.value, '$.host'), '')), lower(?)) > 0))
+  AND (? IS NULL OR internaldate >= ?)
+  AND (? IS NULL OR internaldate < ?)
+  AND (flags & ?) = ?
+  AND (flags & ?) = 0
+ORDER BY internaldate DESC NULLS LAST, uid DESC
+LIMIT ? OFFSET ?`
+	rows, err := r.db.QueryContext(ctx, query, userID, mailbox, uidValidity,
+		f.Subject, f.Subject,
+		f.From, f.From, f.From,
+		f.To, f.To, f.To,
+		nullableUnix(f.Since), nullableUnix(f.Since),
+		nullableUnix(f.Before), nullableUnix(f.Before),
+		f.HasFlags, f.HasFlags,
+		f.NotFlags,
+		limit, offset,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("search envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	defer rows.Close()
+
+	out, err := scanEnvelopes(rows)
+	if err != nil {
+		return nil, fmt.Errorf("search envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	return out, nil
+}
+
+// SetFlag sets or clears the bits in flag on the envelope keyed by
+// (userID, mailbox, uidValidity, uid). A missing row is not an error.
+func (r *EnvelopeRepository) SetFlag(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, flag int32, on bool) error {
+	const query = `
+UPDATE envelope_cache
+SET flags = CASE WHEN ? THEN flags | ? ELSE flags & ~? END
+WHERE user_id = ? AND mailbox = ? AND uidvalidity = ? AND uid = ?`
+	if _, err := r.db.ExecContext(ctx, query, on, flag, flag, userID, mailbox, uidValidity, uid); err != nil {
+		return fmt.Errorf("set envelope flag %d/%q/%d/%d: %w", userID, mailbox, uidValidity, uid, err)
+	}
+	return nil
+}
+
+// Delete removes the envelope keyed by (userID, mailbox, uidValidity, uid). It
+// is idempotent.
+func (r *EnvelopeRepository) Delete(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32) error {
+	const query = `DELETE FROM envelope_cache WHERE user_id = ? AND mailbox = ? AND uidvalidity = ? AND uid = ?`
+	if _, err := r.db.ExecContext(ctx, query, userID, mailbox, uidValidity, uid); err != nil {
+		return fmt.Errorf("delete envelope %d/%q/%d/%d: %w", userID, mailbox, uidValidity, uid, err)
+	}
+	return nil
+}
+
+// DeleteMailbox removes every cached envelope for (userID, mailbox) and returns
+// the number deleted. It ignores UIDVALIDITY on purpose: a UIDVALIDITY change
+// invalidates the whole mailbox.
+func (r *EnvelopeRepository) DeleteMailbox(ctx context.Context, userID int64, mailbox string) (int64, error) {
+	const query = `DELETE FROM envelope_cache WHERE user_id = ? AND mailbox = ?`
+	res, err := r.db.ExecContext(ctx, query, userID, mailbox)
+	if err != nil {
+		return 0, fmt.Errorf("delete mailbox envelopes %d/%q: %w", userID, mailbox, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("delete mailbox envelopes %d/%q: %w", userID, mailbox, err)
+	}
+	return n, nil
+}
+
+// RenderRepository is the SQLite implementation of storage.RenderStore: the
+// persisted message_render second-level render cache.
+type RenderRepository struct {
+	db *sql.DB
+}
+
+// NewRenderRepository returns a RenderRepository backed by db.
+func NewRenderRepository(db *DB) *RenderRepository { return &RenderRepository{db: db.sql()} }
+
+// Get loads the cached render for key under the mailbox's current UIDVALIDITY.
+// It reports ok=false when there is no row, or when the mailbox has no index row
+// yet.
+func (r *RenderRepository) Get(ctx context.Context, key cache.RenderKey) (cache.RenderEntry, bool, error) {
+	const query = `
+SELECT r.body, r.blocked
+FROM message_render r
+WHERE r.user_id = ?
+  AND r.mailbox = ?
+  AND r.uid = ?
+  AND r.sanitize_version = ?
+  AND r.images_allowed = ?
+  AND r.uidvalidity = (
+      SELECT m.uidvalidity FROM mailbox_index m
+      WHERE m.user_id = ? AND m.mailbox = ?
+  )`
+	var e cache.RenderEntry
+	err := r.db.QueryRowContext(ctx, query,
+		key.UserID, key.Mailbox, key.UID, key.SanitizeVersion, key.ImagesAllowed,
+		key.UserID, key.Mailbox,
+	).Scan(&e.Body, &e.Blocked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return cache.RenderEntry{}, false, nil
+	}
+	if err != nil {
+		return cache.RenderEntry{}, false, fmt.Errorf("get render %d/%q/%d: %w", key.UserID, key.Mailbox, key.UID, err)
+	}
+	return e, true, nil
+}
+
+// Put stores e for key under the mailbox's current UIDVALIDITY, replacing any
+// render already cached under the same key. It is a no-op when the mailbox has
+// no index row.
+func (r *RenderRepository) Put(ctx context.Context, key cache.RenderKey, e cache.RenderEntry) error {
+	const query = `
+INSERT INTO message_render (user_id, mailbox, uidvalidity, uid, sanitize_version, images_allowed, body, blocked)
+SELECT ?, ?, m.uidvalidity, ?, ?, ?, ?, ?
+FROM mailbox_index m
+WHERE m.user_id = ? AND m.mailbox = ?
+ON CONFLICT (user_id, mailbox, uidvalidity, uid, sanitize_version, images_allowed) DO UPDATE SET
+	body       = excluded.body,
+	blocked    = excluded.blocked,
+	updated_at = unixepoch()`
+	if _, err := r.db.ExecContext(ctx, query,
+		key.UserID, key.Mailbox, key.UID, key.SanitizeVersion, key.ImagesAllowed, e.Body, e.Blocked,
+		key.UserID, key.Mailbox,
+	); err != nil {
+		return fmt.Errorf("put render %d/%q/%d: %w", key.UserID, key.Mailbox, key.UID, err)
+	}
+	return nil
+}
+
+// scanEnvelopes reads every row into a cache.Envelope. internaldate is nullable,
+// so it is read through sql.NullInt64 and left zero when the row has no
+// INTERNALDATE.
+func scanEnvelopes(rows *sql.Rows) ([]cache.Envelope, error) {
+	var out []cache.Envelope
+	for rows.Next() {
+		var e cache.Envelope
+		var internalDate sql.NullInt64
+		if err := rows.Scan(
+			&e.UserID, &e.Mailbox, &e.UIDValidity, &e.UID, &e.Flags, &e.Envelope,
+			&e.ModSeq, &e.Size, &internalDate,
+		); err != nil {
+			return nil, fmt.Errorf("scan envelope: %w", err)
+		}
+		if internalDate.Valid {
+			e.InternalDate = timeFromUnix(internalDate.Int64)
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Compile-time proof the SQLite cache repositories satisfy the seam interfaces.
+var (
+	_ cache.IndexStore    = (*IndexRepository)(nil)
+	_ cache.EnvelopeStore = (*EnvelopeRepository)(nil)
+)

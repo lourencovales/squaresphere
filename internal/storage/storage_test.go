@@ -1,30 +1,39 @@
 package storage_test
 
 import (
-	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/storage"
 )
 
-// TestOpenRejectsSQLiteWithClearError proves the SQLite driver is recognised but
-// not yet available, and that the error names the driver and the way out.
-func TestOpenRejectsSQLiteWithClearError(t *testing.T) {
-	_, err := storage.Open(t.Context(), storage.Config{
+// TestOpenSQLiteCreatesSchemaAndRepositories proves the sqlite driver is
+// selected, its schema is migrated at Open, and a repository works end to end
+// against a file database.
+func TestOpenSQLiteCreatesSchemaAndRepositories(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "webmail.sqlite3")
+	backend, err := storage.Open(t.Context(), storage.Config{
 		Driver: storage.DriverSQLite,
-		SQLite: storage.SQLite{Path: "/var/lib/webmail/webmail.sqlite3"},
+		SQLite: storage.SQLite{Path: path},
 	})
-	if err == nil {
-		t.Fatal("Open: want a not-implemented error, got nil")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
 	}
-	if !errors.Is(err, storage.ErrSQLiteNotImplemented) {
-		t.Errorf("Open error = %v, want it to wrap ErrSQLiteNotImplemented", err)
+	defer backend.Close()
+
+	id, err := backend.Users.EnsureUser(t.Context(), "alice@example.org")
+	if err != nil {
+		t.Fatalf("EnsureUser: %v", err)
 	}
-	for _, want := range []string{"sqlite", "postgres"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("Open error = %v, want it to mention %q", err, want)
-		}
+	if id == 0 {
+		t.Fatalf("EnsureUser returned id 0")
+	}
+	if err := backend.Maintain(t.Context()); err != nil {
+		t.Errorf("Maintain: %v", err)
+	}
+	if err := backend.Migrate(t.Context()); err != nil {
+		t.Errorf("Migrate (idempotent re-run): %v", err)
 	}
 }
 
@@ -43,8 +52,8 @@ func TestOpenRejectsUnknownDriver(t *testing.T) {
 }
 
 // TestOpenSelectsPostgresDriver proves the postgres branch is taken: a DSN the
-// driver cannot parse fails from the Postgres driver, not from driver selection,
-// and does not surface the SQLite error. It needs no live database.
+// driver cannot parse fails from the Postgres driver, not from driver selection.
+// It needs no live database.
 func TestOpenSelectsPostgresDriver(t *testing.T) {
 	_, err := storage.Open(t.Context(), storage.Config{
 		Driver:   storage.DriverPostgres,
@@ -52,9 +61,6 @@ func TestOpenSelectsPostgresDriver(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("Open: want a parse error for a bad DSN, got nil")
-	}
-	if errors.Is(err, storage.ErrSQLiteNotImplemented) {
-		t.Errorf("Open error = %v, want the Postgres branch, not the SQLite one", err)
 	}
 	if !strings.Contains(err.Error(), "postgres") {
 		t.Errorf("Open error = %v, want it to come from the Postgres driver", err)
