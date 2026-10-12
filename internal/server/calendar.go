@@ -512,6 +512,21 @@ func (s *Server) handleCalendarSave(w http.ResponseWriter, r *http.Request) {
 	// Rebuild the agenda after the write so the rendered list reflects the
 	// mutation; the pre-built page above is only the validation/error echo.
 	saved := s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, false)
+	if len(result.pending) > 0 {
+		// An earlier save left a removal CANCEL undelivered and this save did not
+		// flush it. Reporting a plain "Event saved." would rebuild a fresh form
+		// with no invite_retry marker, leaving the owed CANCEL with no reachable
+		// retry, so re-render the saved event as an edit carrying the same retry
+		// affordance the send-failure path renders.
+		saved.Form = form
+		saved.Form.Path = result.path
+		saved.Form.UID = result.uid
+		saved.Form.InviteRetry = true
+		saved.FormOpen = true
+		saved.Error = "The event was saved, but a cancellation email is still owed. Please try again."
+		s.renderCalendar(w, r, saved)
+		return
+	}
 	saved.Notice = "Event saved."
 	s.renderCalendar(w, r, saved)
 }
@@ -595,6 +610,21 @@ func (s *Server) handleCalendarDelete(w http.ResponseWriter, r *http.Request) {
 		// Whole-series delete. A scheduled event notifies its attendees with
 		// method=CANCEL before the resource is removed, so a send failure leaves
 		// the event in place and the delete can be retried.
+		//
+		// A prior save may have left a removal CANCEL undelivered in the resource's
+		// ledger; deleting the resource would destroy that debt, so flush the
+		// ledger first (clearing each entry as it is delivered). A failure here
+		// again leaves the event in place for a retry.
+		if pending := calendar.PendingCancels(object.Data, master.UID); len(pending) > 0 {
+			if err := s.resendPendingCancels(r.Context(), user, actions, path, master, pending); err != nil {
+				s.logger.ErrorContext(r.Context(), "calendar: send pending cancellation",
+					"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
+				page.Form = deleteRetryForm(path, user, master)
+				page.Error = "The event was not deleted because the cancellation email could not be sent. Please try again."
+				s.renderCalendar(w, r, page)
+				return
+			}
+		}
 		if len(master.Attendees) > 0 {
 			identity, err := s.organizerIdentity(r.Context(), user, master.Organizer)
 			if err != nil {
@@ -847,10 +877,13 @@ func pendingReminders(occurrence calendar.Occurrence, now, horizon time.Time) []
 
 // saveResult identifies the resource a save wrote, so a failed invitation send
 // can re-render the form as an edit of what was already written (a create that
-// failed to send must not be saved again as a duplicate).
+// failed to send must not be saved again as a duplicate). pending is the
+// removal-CANCEL ledger the written resource still owes, so a successful save
+// can surface the retry affordance when an earlier undelivered CANCEL survives.
 type saveResult struct {
-	path string
-	uid  string
+	path    string
+	uid     string
+	pending []string
 }
 
 // saveEvent validates form and writes it as an event. Creating picks a fresh
@@ -944,10 +977,11 @@ func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions Calend
 		return saveResult{}, fmt.Errorf("Choose whether to change this occurrence or the whole series.")
 	}
 	if form.Scope == scopeOccurrence {
-		if err := s.saveOccurrence(ctx, user, actions, form, name, master, existing, uid, start, end, priorPending); err != nil {
+		pending, err := s.saveOccurrence(ctx, user, actions, form, name, master, existing, uid, start, end, priorPending)
+		if err != nil {
 			return saveResult{}, err
 		}
-		return saveResult{path: form.Path, uid: uid}, nil
+		return saveResult{path: form.Path, uid: uid, pending: pending}, nil
 	}
 
 	// Whole-series edit. A form that did not submit a recurrence field at all
@@ -1020,9 +1054,17 @@ func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions Calend
 	}
 	result := saveResult{path: form.Path, uid: uid}
 	if !sendInvite && len(removed) == 0 {
+		result.pending = pending
 		return result, nil
 	}
-	return result, s.sendUpdateInvitations(ctx, user, actions, form.Path, invite, master, event, removed, pending, sendInvite)
+	if err := s.sendUpdateInvitations(ctx, user, actions, form.Path, invite, master, event, removed, pending, sendInvite); err != nil {
+		return saveResult{}, err
+	}
+	// sendUpdateInvitations clears each delivered CANCEL from the ledger, so what
+	// remains is still owed (a CANCEL from an earlier save this edit did not
+	// touch) and the handler can surface the retry affordance for it.
+	result.pending = pendingMinusDelivered(pending, attendeeAddressList(removed))
+	return result, nil
 }
 
 // mergePendingCancels is the removal-CANCEL ledger to persist with a resource
@@ -1131,16 +1173,16 @@ func (s *Server) sendUpdateInvitations(ctx context.Context, user *AuthUser, acti
 // opened on, leaving the master's rule and every other instance untouched.
 // priorPending carries the resource's outstanding removal-CANCEL ledger so the
 // write does not drop it.
-func (s *Server) saveOccurrence(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, name string, master calendar.Event, existing []calendar.Event, uid string, start, end time.Time, priorPending []string) error {
+func (s *Server) saveOccurrence(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, name string, master calendar.Event, existing []calendar.Event, uid string, start, end time.Time, priorPending []string) ([]string, error) {
 	original, err := parseRecurrenceID(form.RecurrenceID, master.AllDay, master.Start.Location())
 	if err != nil || original.IsZero() {
-		return fmt.Errorf("Choose which occurrence to change.")
+		return nil, fmt.Errorf("Choose which occurrence to change.")
 	}
 	override := eventFromForm(form, name, uid, start, end, "")
 	override.RecurrenceID = original
 	events := append(replaceOverride(existing, uid, original), override)
 	pending := mergePendingCancels(priorPending, nil, master.Attendees)
-	return s.putEventsPendingCancels(ctx, user, actions, form.Path, events, uid, pending)
+	return pending, s.putEventsPendingCancels(ctx, user, actions, form.Path, events, uid, pending)
 }
 
 // cancelOccurrence writes a STATUS:CANCELLED override for one instance of a
