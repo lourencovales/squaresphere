@@ -31,6 +31,7 @@ import (
 
 	"github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 )
@@ -1548,6 +1549,14 @@ func checkCalendarGrid(ctx context.Context, base string) {
 
 	before, ok := waitGridBlock(ctx, title, 10*time.Second)
 	if !ok {
+		// A freshly written event can lag one render behind the navigation that
+		// immediately follows the save; reload the day view once before declaring
+		// the block absent. The block probe reads the loaded page, so a reload is
+		// the only way a late write can be observed.
+		_ = doSteps(ctx, 20*time.Second, chromedp.Navigate(base+"/calendar?view=day&date="+date))
+		before, ok = waitGridBlock(ctx, title, 10*time.Second)
+	}
+	if !ok {
 		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf("probe event %q did not render as a focusable hour-grid block", title))
 		return
 	}
@@ -1736,10 +1745,37 @@ func waitGridBlockFocused(ctx context.Context, title string, d time.Duration) bo
 // pressArrowAndWait presses ArrowDown on the focused block and waits for the
 // re-rendered block's start to advance by the expected snap increment.
 func pressArrowAndWait(ctx context.Context, title string, originalStart, delta int64) (gridBlockState, bool) {
-	if err := doSteps(ctx, 5*time.Second, chromedp.KeyEvent("ArrowDown")); err != nil {
+	if err := doSteps(ctx, 5*time.Second, pressKey("ArrowDown", 40)); err != nil {
 		return gridBlockState{}, false
 	}
 	return waitGridBlockShifted(ctx, title, originalStart, delta)
+}
+
+// pressKey dispatches a named key to the focused element, as keydown then keyup.
+// chromedp.KeyEvent takes a string of RUNES — it encodes each rune through
+// kb.Encode, and chromedp encodes special keys as obscure single runes — so
+// passing a name such as "ArrowDown" would type those nine letters instead of
+// pressing the key, and a keydown handler matching event.key === "ArrowDown"
+// would never fire. vk is the Windows virtual-key code CDP expects alongside the
+// name (ArrowDown is 40).
+func pressKey(key string, vk int64) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+		for _, typ := range []input.DispatchKeyEventType{
+			input.DispatchKeyEventTypeKeyDown,
+			input.DispatchKeyEventTypeKeyUp,
+		} {
+			if _, err := cdp.Call(ctx, t, input.DispatchKeyEvent, input.DispatchKeyEventParams{
+				Type:                  typ,
+				Key:                   key,
+				Code:                  key,
+				WindowsVirtualKeyCode: vk,
+				NativeVirtualKeyCode:  vk,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // dragGridBlock dispatches a left-button press, a move of dy pixels, and a
@@ -1782,38 +1818,90 @@ func createGridProbeEvent(ctx context.Context, base, title, from, to string) err
 	); err != nil {
 		return fmt.Errorf("submit event form: %w", err)
 	}
+	// The submit is fire-and-forget: htmx swaps #calendar asynchronously, so the
+	// click returns before the write reaches the server. Wait for the save to be
+	// reflected before the caller navigates away. Without this the caller can
+	// load a day view that predates the event, and because the block probe polls
+	// the already-loaded page it would never see the event appear.
+	if !waitCalendarTitle(ctx, title, 15*time.Second) {
+		return fmt.Errorf("created event %q did not appear in the calendar after the save", title)
+	}
 	return nil
+}
+
+// waitCalendarTitle polls the current calendar view for an event link carrying
+// the given title, which is how the app reflects a completed save.
+func waitCalendarTitle(ctx context.Context, title string, d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for {
+		found, err := evalJSON[bool](ctx, 5*time.Second, fmt.Sprintf(`(() => {
+			const links = Array.prototype.slice.call(document.querySelectorAll('#calendar a.title'));
+			return links.some(a => a.textContent.trim() === %q);
+		})()`, title))
+		if err == nil && found {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 // deleteGridProbeEvent removes the probe event through the agenda edit form so
 // the check leaves no test data behind. Failures are ignored: cleanup is
-// best-effort.
+// best-effort, but it waits for the event to actually disappear so a failed
+// delete is not silently left behind for the next run.
 func deleteGridProbeEvent(ctx context.Context, base, title string) {
-	clickEventJS := fmt.Sprintf(`(() => {
-		const links = Array.prototype.slice.call(document.querySelectorAll('#calendar .calendar-event a.title'));
-		const a = links.find(x => x.textContent.trim() === %q);
-		if (!a) return false;
-		a.click();
-		return true;
+	// Any event-title link works: the agenda uses .calendar-event a.title and the
+	// hour grid uses .grid-event a.title, so match the shared a.title in #calendar.
+	titleLinkJS := fmt.Sprintf(`(() => {
+		const links = Array.prototype.slice.call(document.querySelectorAll('#calendar a.title'));
+		return links.some(a => a.textContent.trim() === %q);
 	})()`, title)
 	if err := doSteps(ctx, 10*time.Second, chromedp.Navigate(base+"/calendar")); err != nil {
 		return
 	}
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		ok, err := evalJSON[bool](ctx, 5*time.Second, clickEventJS)
-		if err == nil && ok {
+		present, err := evalJSON[bool](ctx, 5*time.Second, titleLinkJS)
+		if err != nil || !present {
+			if time.Now().After(deadline) {
+				return
+			}
+			time.Sleep(300 * time.Millisecond)
+			continue
+		}
+		clicked, cerr := evalJSON[bool](ctx, 5*time.Second, fmt.Sprintf(`(() => {
+			const links = Array.prototype.slice.call(document.querySelectorAll('#calendar a.title'));
+			const a = links.find(x => x.textContent.trim() === %q);
+			if (!a) return false;
+			a.click();
+			return true;
+		})()`, title))
+		if cerr == nil && clicked {
 			break
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	if err := doSteps(ctx, 10*time.Second,
+		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-form button.danger")),
+		chromedp.Click(chromedp.CSS("#calendar .calendar-form button.danger")),
+	); err != nil {
+		return
+	}
+	// The delete is fire-and-forget too; wait until the link is gone.
+	deadline = time.Now().Add(15 * time.Second)
+	for {
+		remaining, err := evalJSON[bool](ctx, 5*time.Second, titleLinkJS)
+		if err == nil && !remaining {
+			return
 		}
 		if time.Now().After(deadline) {
 			return
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
-	_ = doSteps(ctx, 10*time.Second,
-		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-form button.danger")),
-		chromedp.Click(chromedp.CSS("#calendar .calendar-form button.danger")),
-	)
 }
 
 // ---------- CHECK: open-tab calendar alarm reminders ----------
