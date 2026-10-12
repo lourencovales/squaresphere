@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** 01
-**Status:** open
+**Status:** resolved
 
 ## Context
 
@@ -57,4 +57,46 @@ degradation path is what gets tested.
 
 ## Resolution
 
-_(pending)_
+**Resolved — the code stays, the claim changes.**
+
+Dovecot with the quota plugin and Pigeonhole on 4190 are both standard on the
+postfix+dovecot stack v1.0 targets, so deleting the features would remove working
+capability from deployments that have them. What changes is that they stop being
+advertised as pending.
+
+**The plan of record no longer says "deferred"**, which implied delivery was
+planned. `v0.2-5.1` (live QUOTA) and `v0.2-5.2` (live ManageSieve) are now status
+**`unsupported`**, with descriptions saying the code ships, the live path was
+never verified against a server that provides it, and nothing is planned to close
+it. They were the last two `deferred` tasks apart from `v0.6-2.1` (the offline
+queue, which correctly stays deferred pending a superseding ADR-0014).
+
+`docs/compatibility.md` already said so in the support envelope (ticket 01);
+`docs/deployment.md` now tells the operator directly, with what is and is not
+tested.
+
+**What is tested is the degradation**, because that is what a deployment without
+these capabilities actually hits:
+
+```text
+quota:  --- PASS: TestQuotaGracefulUnavailable   (against the real server, which has no QUOTA plugin)
+        asserts the unavailable state with no error, so the folder pane degrades
+        instead of failing to load
+
+sieve:  --- PASS: TestFiltersPageReportsAnUnreachableServer   (NEW)
+        a refused connection renders "could not be reached", not an empty script
+        list — which would be indistinguishable from a working server with
+        nothing configured
+
+        --- SKIP: TestManageSieveFilterRoundTrip
+        "ManageSieve at localhost:4190 is unavailable (the reference server's 4190
+         status is unverified): ... connection refused"
+```
+
+The handler test closes a real gap: the existing filters tests covered only a nil
+store and a server-side compile error, so the connection-refused path — the one
+the support envelope is about — had no coverage at all.
+
+Both live paths are bounded, so neither can hang: ManageSieve dials with a 10s
+timeout and bounds a command exchange at 30s, and QUOTA runs under the pool's
+command timeout.
