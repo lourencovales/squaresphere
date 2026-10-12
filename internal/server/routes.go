@@ -43,6 +43,11 @@ func (s *Server) routes(static fs.FS) {
 	}
 
 	// The root has no page of its own yet; send visitors to the entry page.
+	// Health endpoints are unauthenticated by necessity — a probe cannot log in —
+	// so they answer with a status code and a constant body only.
+	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
+	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
+
 	s.mux.HandleFunc("GET /{$}", s.handleIndex)
 	s.mux.HandleFunc("GET /login", s.handleLogin)
 	s.mux.HandleFunc("POST /login", s.handleLoginPost)

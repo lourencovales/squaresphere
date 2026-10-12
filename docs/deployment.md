@@ -267,6 +267,32 @@ Two supported shapes:
 - **Direct TLS.** Set `server.tls.enabled = true` with `tls.cert_file` and
   `tls.key_file`, and `listen_addr` on the public interface.
 
+### Health checks
+
+Two unauthenticated endpoints, so a probe never needs a session:
+
+| Endpoint | Meaning | Behaviour |
+| --- | --- | --- |
+| `GET /healthz` | **Liveness** — is the process serving? | Always `200 ok`. It deliberately does not touch the database: a liveness probe that depends on a backing service turns that service's outage into a restart loop that destroys in-flight work without fixing anything. |
+| `GET /readyz` | **Readiness** — can it serve usefully? | `200 ok` when the storage backend answers within 2s; `503 unavailable` otherwise. |
+
+Both answer with a constant body and nothing else. They are unauthenticated by
+necessity, so they disclose no version, no dependency name and no error text; a
+readiness failure is logged with its request id instead.
+
+What to wire them to:
+
+- **systemd**: use `/healthz` for a watchdog or `ExecStartPre` check. Do *not*
+  restart on `/readyz` — a database outage should not bounce the process.
+- **A load balancer or reverse proxy**: probe `/readyz` and take the instance out
+  of rotation on `503`, then alert if it stays not-ready.
+- **Uptime monitoring**: `/healthz` answers "is it up", `/readyz` answers "is it
+  useful".
+
+`200` from `/healthz` together with `503` from `/readyz` means the process is
+fine and its database is not: check Postgres (or, on SQLite, disk space and file
+permissions) rather than the webmail.
+
 ## 5. Dovecot notes
 
 The webmail connects as a normal IMAP user with the credentials the user typed

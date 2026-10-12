@@ -73,6 +73,8 @@ Unauthenticated (needed before a session exists, and by the service worker):
 | `GET /static/` | static assets |
 | `GET /sw.js` | service worker |
 | `GET /manifest.webmanifest` | PWA manifest |
+| `GET /healthz` | liveness probe: `200` whenever the process is serving, consulting no dependency |
+| `GET /readyz` | readiness probe: `200` when the storage backend answers within 2s, `503` otherwise |
 
 Authenticated:
 
@@ -98,8 +100,11 @@ Authenticated:
 | `GET /help` | keyboard-shortcut help |
 | `POST /logout` | sign out |
 
-Two additions are expected during 1.x and are **additive**: the health and
-readiness endpoints, whose work is recorded in the v1.0 plan of record.
+The health endpoints are part of the v1.0 surface, not a later addition: both are
+frozen alongside the rest of the route table, they are unauthenticated (a probe
+cannot sign in), and they answer with a constant body so they disclose nothing.
+Their semantics — liveness never consults storage, readiness is bounded by a
+timeout — are documented in [`docs/deployment.md`](deployment.md).
 
 ### Storage schema
 

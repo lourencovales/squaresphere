@@ -121,6 +121,9 @@ type Backend struct {
 	maintain func(context.Context) error
 	migrate  func(context.Context) error
 	close    func()
+	// ping reports whether the database answers. It backs the readiness probe,
+	// so Open always sets it.
+	ping func(context.Context) error
 }
 
 // Maintain runs one bounded maintenance sweep: expired sessions and long-stale
@@ -143,6 +146,17 @@ func (b *Backend) Close() {
 	if b.close != nil {
 		b.close()
 	}
+}
+
+// Ping reports whether the backend's database answers. It is what the readiness
+// probe asks of the process — a server that can render pages but cannot reach
+// its store is not ready — and the caller supplies the deadline, because a
+// readiness check that can hang is worse than none.
+func (b *Backend) Ping(ctx context.Context) error {
+	if b.ping == nil {
+		return nil
+	}
+	return b.ping(ctx)
 }
 
 // Open selects the backend named by cfg.Driver and returns its repositories. It

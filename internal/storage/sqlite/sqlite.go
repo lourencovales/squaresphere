@@ -62,6 +62,12 @@ type DB struct {
 // own queries. It is unexported: the seam hands out repositories, not the pool.
 func (d *DB) sql() *sql.DB { return d.db }
 
+// Ping reports whether the database file answers. It backs the readiness probe,
+// and the caller supplies the deadline.
+func (d *DB) Ping(ctx context.Context) error {
+	return d.db.PingContext(ctx)
+}
+
 // Open opens the SQLite database at path, applies the connection parameters
 // through the DSN, bounds the pool, and verifies connectivity before returning.
 //

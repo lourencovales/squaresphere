@@ -1,6 +1,7 @@
 package storage_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -30,6 +31,10 @@ func TestMaintainSweepsExpiredRows(t *testing.T) {
 	if _, err := backend.Users.EnsureUser(t.Context(), "maintain@example.org"); err != nil {
 		t.Fatalf("EnsureUser: %v", err)
 	}
+	// The backend Ping is what the readiness endpoint asks of the process.
+	if err := backend.Ping(t.Context()); err != nil {
+		t.Errorf("Ping on a healthy Postgres backend: %v", err)
+	}
 	// Maintain sweeps expired sessions and stale failure windows; on a fresh
 	// database that is a no-op that must still succeed.
 	if err := backend.Maintain(t.Context()); err != nil {
@@ -50,5 +55,30 @@ func TestOpenSQLiteFailsOnAnUnusablePath(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("Open must fail when the SQLite file cannot be created")
+	}
+}
+
+// TestPingReportsReachability proves the seam's Ping answers for a healthy
+// backend. It is the readiness endpoint's dependency, so a silent failure here
+// would make readiness meaningless.
+func TestPingReportsReachability(t *testing.T) {
+	backend, err := storage.Open(t.Context(), storage.Config{
+		Driver: storage.DriverSQLite,
+		SQLite: storage.SQLite{Path: filepath.Join(t.TempDir(), "webmail.sqlite3")},
+	})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer backend.Close()
+
+	if err := backend.Ping(t.Context()); err != nil {
+		t.Errorf("Ping on a healthy backend = %v, want nil", err)
+	}
+	// A cancelled context must surface rather than be swallowed, or a probe could
+	// report ready after the client has gone.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := backend.Ping(ctx); err == nil {
+		t.Error("Ping with a cancelled context = nil, want an error")
 	}
 }
