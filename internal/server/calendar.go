@@ -1058,7 +1058,11 @@ func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions Calend
 		return result, nil
 	}
 	if err := s.sendUpdateInvitations(ctx, user, actions, form.Path, invite, master, event, removed, pending, sendInvite); err != nil {
-		return saveResult{}, err
+		// The resource is already written. Return the populated result so the
+		// handler's errInvitationSend branch re-renders the form as an edit of
+		// it (path/uid set) carrying invite_retry; a zero result would leave
+		// the retry form's hidden fields empty and loop on the same error.
+		return result, err
 	}
 	// sendUpdateInvitations clears each delivered CANCEL from the ledger, so what
 	// remains is still owed (a CANCEL from an earlier save this edit did not

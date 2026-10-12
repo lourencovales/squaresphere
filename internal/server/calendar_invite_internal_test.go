@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/mail"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -907,6 +908,13 @@ func TestCalendarEditRemovedAttendeeCancelRetriedExactlyOnce(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "invitation email could not be sent") {
 		t.Errorf("failed removal did not surface a retryable send error:\n%s", rec.Body.String())
 	}
+	// The re-rendered retry form must carry the written resource's path. A
+	// zero saveResult on the failure path empties this hidden field and the
+	// resubmit posts path="", which the retry rejects. This is the assertion
+	// that catches the regression at the UI boundary.
+	if !strings.Contains(rec.Body.String(), `name="path" value="/cal/work/e.ics"`) {
+		t.Errorf("failed send re-rendered an empty resource path, so the retry form would post path=\"\":\n%s", rec.Body.String())
+	}
 	if len(sender.msgs) != 0 {
 		t.Fatalf("save delivered %d messages despite the failed CANCEL, want 0", len(sender.msgs))
 	}
@@ -958,6 +966,98 @@ func TestCalendarEditRemovedAttendeeCancelRetriedExactlyOnce(t *testing.T) {
 	}
 	if got := calendar.PendingCancels(fc.objects["/cal/work"][0].Data, "e-uid"); len(got) != 0 {
 		t.Errorf("pending CANCELs after the retry = %v, want none", got)
+	}
+}
+
+// renderedHiddenInput returns the value of the rendered form's hidden input
+// named name. A test uses it to drive a retry from the form the server actually
+// rendered, rather than a hand-built request that would paper over an empty
+// rendered field.
+func renderedHiddenInput(t *testing.T, body, name string) string {
+	t.Helper()
+	re := regexp.MustCompile(`<input[^>]*name="` + regexp.QuoteMeta(name) + `"[^>]*value="([^"]*)"`)
+	m := re.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("rendered form has no hidden input %q:\n%s", name, body)
+	}
+	return m[1]
+}
+
+// TestCalendarEditRemovedAttendeeRetryDrivesFromRenderedForm is the guard the
+// review asked for: rather than hand-building the retry request (which hid the
+// fact that a failed update rendered an empty path), it reads the failed
+// response's own hidden fields and posts exactly those back. A regression that
+// zeroes the saveResult on the send-failure path leaves path="" here; the
+// resendStoredInvitation rejects it and this test fails.
+func TestCalendarEditRemovedAttendeeRetryDrivesFromRenderedForm(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+		scheduledEventICSWithAttendees("e-uid", "Project sync", start, start.Add(time.Hour),
+			"bob@example.net", "carol@example.org"))}
+	failed := false
+	sender := &recordingSender{fail: func(msg *smtp.Message) error {
+		if !failed && len(msg.Recipients) == 1 && msg.Recipients[0] == "carol@example.org" {
+			failed = true
+			return context.DeadlineExceeded
+		}
+		return nil
+	}}
+	s := invitationServer(t, fc, sender, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"path":       {"/cal/work/e.ics"},
+		"uid":        {"e-uid"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Project sync"},
+		"from":       {start.Format("2006-01-02T15:04")},
+		"to":         {start.Add(time.Hour).Format("2006-01-02T15:04")},
+		"timezone":   {"UTC"},
+		"attendees":  {"bob@example.net"},
+	}, calendarUser(), s.handleCalendarSave)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+	}
+	if len(sender.msgs) != 0 {
+		t.Fatalf("save delivered %d messages despite the failed CANCEL, want 0", len(sender.msgs))
+	}
+
+	// Build the retry only from what the server rendered: the hidden path/uid
+	// and the invite_retry marker. Nothing here is carried over from the save
+	// request, so a broken rendered form is caught.
+	body := rec.Body.String()
+	if !strings.Contains(body, `name="invite_retry"`) {
+		t.Fatalf("failed send did not render the invite_retry marker:\n%s", body)
+	}
+	retry := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token":   {"csrf-1"},
+		"path":         {renderedHiddenInput(t, body, "path")},
+		"uid":          {renderedHiddenInput(t, body, "uid")},
+		"invite_retry": {"1"},
+	}, calendarUser(), s.handleCalendarSave)
+	if retry.Code != http.StatusOK {
+		t.Fatalf("retry status = %d, want 200\n%s", retry.Code, retry.Body.String())
+	}
+	if strings.Contains(retry.Body.String(), "invitation email could not be sent") {
+		t.Fatalf("retry from the rendered form was rejected:\n%s", retry.Body.String())
+	}
+
+	cancels := 0
+	for _, msg := range sender.msgs {
+		if method, _, _ := sentCalendar(t, msg.Data); method == calendar.MethodCancel {
+			if len(msg.Recipients) != 1 || msg.Recipients[0] != "carol@example.org" {
+				t.Errorf("CANCEL recipients = %v, want [carol@example.org]", msg.Recipients)
+			}
+			cancels++
+		}
+	}
+	if cancels != 1 {
+		t.Fatalf("delivered %d CANCELs from the rendered-form retry, want exactly 1", cancels)
+	}
+	if got := calendar.PendingCancels(fc.objects["/cal/work"][0].Data, "e-uid"); len(got) != 0 {
+		t.Errorf("pending CANCELs after the rendered-form retry = %v, want none", got)
 	}
 }
 
