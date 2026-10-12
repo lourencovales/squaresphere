@@ -162,6 +162,7 @@
 {{end}}
 
 {{define "calendar-form"}}
+{{if and .Form.InviteRetry (not .Form.DeleteRetry)}}{{template "calendar-invite-retry" .}}{{else}}
 <form class="calendar-form" method="post" action="/calendar/save"
       hx-post="/calendar/save" hx-target="#calendar" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -228,6 +229,25 @@
 {{if not .Form.DeleteRetry}}<button type="submit" class="primary">{{if .Form.Path}}Save changes{{else}}Create event{{end}}</button>{{end}}
 {{if .Form.Path}}<button type="submit" class="danger" formaction="/calendar/delete"
         hx-post="/calendar/delete" hx-target="#calendar" hx-swap="outerHTML">Delete</button>{{end}}
+<button type="button" hx-get="/calendar" hx-target="#calendar" hx-swap="outerHTML">Cancel</button>
+</div>
+</form>
+{{end}}
+{{end}}
+
+{{define "calendar-invite-retry"}}
+<form class="calendar-form" method="post" action="/calendar/save"
+      hx-post="/calendar/save" hx-target="#calendar" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="path" value="{{.Form.Path}}">
+<input type="hidden" name="uid" value="{{.Form.UID}}">
+<input type="hidden" name="invite_retry" value="1">
+<section class="calendar-retry">
+<h2>Invitation not sent</h2>
+<p>The event <strong>{{.Form.Title}}</strong> was saved, but its invitation email could not be sent. Retrying resends the saved invitation.</p>
+</section>
+<div class="actions">
+<button type="submit" class="primary">Retry sending invitation</button>
 <button type="button" hx-get="/calendar" hx-target="#calendar" hx-swap="outerHTML">Cancel</button>
 </div>
 </form>

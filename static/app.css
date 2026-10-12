@@ -715,6 +715,23 @@ kbd {
   margin-bottom: 0.6rem;
 }
 
+.calendar-retry {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.6rem 0.8rem;
+  margin-bottom: 0.6rem;
+}
+
+.calendar-retry h2 {
+  margin: 0 0 0.25rem;
+  font-size: 1rem;
+}
+
+.calendar-retry p {
+  margin: 0;
+}
+
 .calendar-form fieldset {
   border: 1px solid var(--border);
   border-radius: var(--radius);

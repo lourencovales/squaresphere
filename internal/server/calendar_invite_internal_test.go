@@ -1061,6 +1061,105 @@ func TestCalendarEditRemovedAttendeeRetryDrivesFromRenderedForm(t *testing.T) {
 	}
 }
 
+// TestCalendarInviteRetryRendersNonEditablePanel proves a failed invitation send
+// renders a read-only retry panel rather than the editable event form, so an
+// edit typed into the re-rendered fields cannot be silently discarded: the panel
+// carries only csrf_token, path, uid and invite_retry. The retry is then driven
+// from the panel's own hidden fields, so an empty or missing rendered field
+// fails the test rather than being papered over by a hand-built request.
+func TestCalendarInviteRetryRendersNonEditablePanel(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	sender := &recordingSender{err: context.DeadlineExceeded}
+	s := invitationServer(t, fc, sender, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Project sync"},
+		"from":       {"2026-06-01T15:00"},
+		"to":         {"2026-06-01T15:30"},
+		"timezone":   {"UTC"},
+		"attendees":  {"bob@example.net"},
+	}, calendarUser(), s.handleCalendarSave)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+
+	// The retry state must present no control that accepts edits: every editable
+	// field and the Save button are gone, replaced by one explicit retry action.
+	for _, field := range []string{`name="title"`, `name="from"`, `name="to"`, `name="attendees"`, `name="notes"`, `name="calendar"`} {
+		if strings.Contains(body, field) {
+			t.Errorf("invite retry rendered editable field %s, which a save would discard:\n%s", field, body)
+		}
+	}
+	if strings.Contains(body, "Save changes") {
+		t.Errorf("invite retry rendered a Save changes button:\n%s", body)
+	}
+	if !strings.Contains(body, "Retry sending invitation") {
+		t.Errorf("invite retry has no explicit retry control:\n%s", body)
+	}
+	if !strings.Contains(body, `name="invite_retry" value="1"`) {
+		t.Errorf("invite retry panel lost its invite_retry marker:\n%s", body)
+	}
+	if !strings.Contains(body, "<strong>Project sync</strong>") {
+		t.Errorf("invite retry panel does not name the saved event:\n%s", body)
+	}
+
+	// Drive the retry from the rendered panel's own hidden fields only.
+	sender.err = nil
+	retry := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token":   {renderedHiddenInput(t, body, "csrf_token")},
+		"path":         {renderedHiddenInput(t, body, "path")},
+		"uid":          {renderedHiddenInput(t, body, "uid")},
+		"invite_retry": {"1"},
+	}, calendarUser(), s.handleCalendarSave)
+	if retry.Code != http.StatusOK {
+		t.Fatalf("retry status = %d, want 200\n%s", retry.Code, retry.Body.String())
+	}
+	if strings.Contains(retry.Body.String(), "could not be sent") {
+		t.Fatalf("retry from the rendered panel was rejected:\n%s", retry.Body.String())
+	}
+	if len(sender.msgs) != 1 {
+		t.Fatalf("retry sent %d messages, want 1", len(sender.msgs))
+	}
+	if len(fc.put) != 1 {
+		t.Errorf("retry wrote the resource again: put called %d times, want 1", len(fc.put))
+	}
+}
+
+// TestCalendarSaveFailureBeforeWriteKeepsEditableForm proves a save rejected
+// before the resource is written (here, a missing title) still re-renders the
+// editable form: that validation path needs its fields back, and it must not be
+// replaced by the read-only retry panel.
+func TestCalendarSaveFailureBeforeWriteKeepsEditableForm(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	s := invitationServer(t, fc, &recordingSender{}, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"calendar":   {"/cal/work"},
+		"from":       {"2026-06-01T15:00"},
+		"to":         {"2026-06-01T15:30"},
+		"timezone":   {"UTC"},
+	}, calendarUser(), s.handleCalendarSave)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `name="title"`) {
+		t.Errorf("pre-write validation failure did not re-render an editable field:\n%s", body)
+	}
+	if strings.Contains(body, `name="invite_retry"`) {
+		t.Errorf("pre-write validation failure wrongly rendered the retry marker:\n%s", body)
+	}
+	if strings.Contains(body, "Retry sending invitation") {
+		t.Errorf("pre-write validation failure wrongly rendered the retry panel:\n%s", body)
+	}
+}
+
 // TestCalendarEditClearingAttendeesCancelsAll proves clearing the attendee list
 // cancels every prior attendee (rather than sending nothing) and leaves a
 // personal event behind.
