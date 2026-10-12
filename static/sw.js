@@ -85,16 +85,96 @@ self.addEventListener("activate", function (event) {
       .then(function () {
         return self.clients.claim();
       })
+      .then(function () {
+        // A restarted worker has no schedule; ask any open page for its alarms.
+        return requestAlarms();
+      })
   );
 });
 
 // the page may tell the worker the session has ended (logout), which must drop
-// the previous session's rendered pages.
+// the previous session's rendered pages and its reminders.
 self.addEventListener("message", function (event) {
   const data = event.data || {};
-  if (data.type === "session-ended") {
-    event.waitUntil(purgePages());
+  switch (data.type) {
+    case "session-ended":
+      clearAlarms();
+      event.waitUntil(purgePages());
+      break;
+    case "schedule-alarms":
+      scheduleAlarms(data.alarms);
+      break;
   }
+});
+
+// BEST-EFFORT background reminders. The page hands the worker its pending-alarm
+// list; the worker schedules them with timers and raises a notification when one
+// is due. A worker can be suspended by the browser between events, so this is
+// not a guarantee — the periodic sync below re-asks an open page to refresh the
+// schedule, and the release notes record the limitation.
+const alarmTimers = new Map();
+
+function clearAlarms() {
+  alarmTimers.forEach(function (id) {
+    clearTimeout(id);
+  });
+  alarmTimers.clear();
+}
+
+function scheduleAlarms(alarms) {
+  clearAlarms();
+  const now = Date.now();
+  (alarms || []).forEach(function (alarm, index) {
+    const delay = Date.parse(alarm.at) - now;
+    if (!Number.isFinite(delay) || delay < 0) {
+      return;
+    }
+    const key = String(alarm.at) + "|" + String(alarm.title || "") + "|" + index;
+    const id = setTimeout(function () {
+      alarmTimers.delete(key);
+      self.registration
+        .showNotification(alarm.title || "Reminder", {
+          body: alarm.description || "",
+          tag: "webmail-alarm",
+          data: { path: "/calendar" },
+        })
+        .catch(function () {
+          // Permission was revoked: nothing to show.
+        });
+    }, delay);
+    alarmTimers.set(key, id);
+  });
+}
+
+// requestAlarms asks every open page to re-post its pending-alarm list.
+function requestAlarms() {
+  return self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (clients) {
+    clients.forEach(function (client) {
+      client.postMessage({ type: "request-alarms" });
+    });
+  });
+}
+
+// periodicsync is registered by the page when the API exists; it lets the worker
+// refresh its schedule without a tab doing the work.
+self.addEventListener("periodicsync", function (event) {
+  event.waitUntil(requestAlarms());
+});
+
+// Clicking a reminder focuses the app (or opens the calendar).
+self.addEventListener("notificationclick", function (event) {
+  event.notification.close();
+  const path = (event.notification.data && event.notification.data.path) || "/calendar";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (clients) {
+      for (let i = 0; i < clients.length; i++) {
+        if (clients[i].url.startsWith(self.location.origin)) {
+          return clients[i].focus();
+        }
+      }
+      return self.clients.openWindow(path);
+    })
+  );
 });
 
 // purgePages drops the rendered-page cache. The shell is public and stays.

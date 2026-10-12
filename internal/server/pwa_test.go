@@ -247,7 +247,7 @@ func TestServiceWorkerPurgesPageCacheOnSessionEnd(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		`const PAGES_CACHE = "webmail-pages-`, // a cache distinct from the shell
-		`data.type === "session-ended"`,       // the purge trigger
+		`"session-ended"`,                     // the purge trigger
 		"caches.delete(PAGES_CACHE)",          // the purge itself
 		"purgePages",                          // used on a bounced navigation too
 	} {
@@ -281,6 +281,51 @@ func TestPwaScriptSignalsSessionBoundaries(t *testing.T) {
 	for _, want := range []string{"session-ended", "/logout", "/login", "postMessage", `"submit"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("pwa.js missing %q:\n%s", want, body)
+		}
+	}
+}
+
+// TestServiceWorkerSchedulesBackgroundAlarms proves the worker can take the
+// page's pending-alarm list, raise the notification, refresh the schedule when
+// it restarts or a periodic sync fires, and focus the app on click (ticket 03).
+func TestServiceWorkerSchedulesBackgroundAlarms(t *testing.T) {
+	rec := get(t, "/sw.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`"schedule-alarms"`,
+		`"request-alarms"`,
+		"showNotification",
+		`"notificationclick"`,
+		`"periodicsync"`,
+		"clearAlarms()",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("sw.js missing %q:\n%s", want, body)
+		}
+	}
+}
+
+// TestCalendarAlarmsHandOffToWorker proves the alarm script posts the schedule
+// to a controlling worker, answers the worker's refresh request, and keeps the
+// open-tab fallback for browsers without one.
+func TestCalendarAlarmsHandOffToWorker(t *testing.T) {
+	rec := get(t, "/static/calendar-alarms.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`"schedule-alarms"`,
+		`"request-alarms"`,
+		"postMessage",
+		"new Notification(", // the no-worker fallback must survive
+		"Number.isFinite",   // and its timer path
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("calendar-alarms.js missing %q:\n%s", want, body)
 		}
 	}
 }
