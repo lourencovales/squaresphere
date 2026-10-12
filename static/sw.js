@@ -135,7 +135,9 @@ function scheduleAlarms(alarms) {
       self.registration
         .showNotification(alarm.title || "Reminder", {
           body: alarm.description || "",
-          tag: "webmail-alarm",
+          // One tag per alarm: a constant tag would make a second due alarm
+          // silently replace the first.
+          tag: "webmail-alarm-" + key,
           data: { path: "/calendar" },
         })
         .catch(function () {
@@ -147,6 +149,11 @@ function scheduleAlarms(alarms) {
 }
 
 // requestAlarms asks every open page to re-post its pending-alarm list.
+//
+// On activate this can lose the reply: a just-claimed client may not have
+// attached its message listener yet. In practice the page also posts its
+// schedule on load and after every htmx swap, so the schedule is never absent
+// for long; the periodic sync below covers the rest.
 function requestAlarms() {
   return self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (clients) {
     clients.forEach(function (client) {

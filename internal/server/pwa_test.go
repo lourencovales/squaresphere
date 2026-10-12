@@ -301,6 +301,7 @@ func TestServiceWorkerSchedulesBackgroundAlarms(t *testing.T) {
 		`"notificationclick"`,
 		`"periodicsync"`,
 		"clearAlarms()",
+		`tag: "webmail-alarm-" + key`, // per-alarm tag, so due alarms do not collapse
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("sw.js missing %q:\n%s", want, body)
