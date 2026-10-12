@@ -3,6 +3,7 @@ package sqlite
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -290,6 +291,187 @@ func seedSearchRows(t *testing.T, repo *EnvelopeRepository, userID int64, uidVal
 		if err := repo.Upsert(t.Context(), e); err != nil {
 			t.Fatalf("upsert uid %d: %v", e.UID, err)
 		}
+	}
+}
+
+// TestEnvelopeSearchPartialWordMatches is the regression guard for the change
+// from the substr scan to the trigram index: a term that is only part of a word
+// ("exam" inside "example.test", "eport" inside "report") must still match. A
+// whole-token index (unicode61) would drop these.
+func TestEnvelopeSearchPartialWordMatches(t *testing.T) {
+	db := newTestDB(t)
+	st := NewStore(db)
+	repo := NewEnvelopeRepository(db)
+	ctx := t.Context()
+	userID := newUser(t, st, "partial@example.org")
+	base := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	seedSearchRows(t, repo, userID, 1000, base)
+
+	for _, tc := range []struct {
+		name   string
+		filter cache.SearchFilter
+		want   []uint32
+	}{
+		{"from partial word", cache.SearchFilter{From: "exam"}, []uint32{12, 11, 10}},
+		{"subject partial word", cache.SearchFilter{Subject: "eport"}, []uint32{10}},
+		{"subject mid-word", cache.SearchFilter{Subject: "port"}, []uint32{10}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := repo.Search(ctx, userID, "INBOX", 1000, tc.filter, 50, 0)
+			if err != nil {
+				t.Fatalf("Search: %v", err)
+			}
+			uids := make([]uint32, 0, len(got))
+			for _, e := range got {
+				uids = append(uids, e.UID)
+			}
+			if !slices.Equal(uids, tc.want) {
+				t.Fatalf("uids = %v, want %v", uids, tc.want)
+			}
+		})
+	}
+}
+
+// TestEnvelopeSearchShortTermFallsBackToScan covers the criteria the trigram
+// index cannot answer: a term shorter than three characters has no trigram, so
+// Search must fall back to the JSON scan and still match it as a substring.
+func TestEnvelopeSearchShortTermFallsBackToScan(t *testing.T) {
+	db := newTestDB(t)
+	st := NewStore(db)
+	repo := NewEnvelopeRepository(db)
+	ctx := t.Context()
+	userID := newUser(t, st, "shortterm@example.org")
+	base := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	seedSearchRows(t, repo, userID, 1000, base)
+
+	// "po" is a substring of "report" but too short to index; "bo" of "bob".
+	subject, err := repo.Search(ctx, userID, "INBOX", 1000, cache.SearchFilter{Subject: "po"}, 50, 0)
+	if err != nil {
+		t.Fatalf("short subject search: %v", err)
+	}
+	if len(subject) != 1 || subject[0].UID != 10 {
+		t.Fatalf("short subject search = %+v, want only uid 10", subject)
+	}
+	to, err := repo.Search(ctx, userID, "INBOX", 1000, cache.SearchFilter{To: "bo"}, 50, 0)
+	if err != nil {
+		t.Fatalf("short to search: %v", err)
+	}
+	if len(to) != 2 || to[0].UID != 11 || to[1].UID != 10 {
+		t.Fatalf("short to search = %+v, want uids 11, 10", to)
+	}
+}
+
+// TestEnvelopeSearchIndexTracksWrites pins the trigger maintenance: a chnaged
+// envelope replaces its index row, a deleted one is gone, and a flag change is
+// visible to the flag filter without reindexing the text.
+func TestEnvelopeSearchIndexTracksWrites(t *testing.T) {
+	db := newTestDB(t)
+	st := NewStore(db)
+	repo := NewEnvelopeRepository(db)
+	ctx := t.Context()
+	userID := newUser(t, st, "track@example.org")
+	base := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	seedSearchRows(t, repo, userID, 1000, base)
+
+	search := func(f cache.SearchFilter) []uint32 {
+		t.Helper()
+		got, err := repo.Search(ctx, userID, "INBOX", 1000, f, 50, 0)
+		if err != nil {
+			t.Fatalf("Search: %v", err)
+		}
+		uids := make([]uint32, 0, len(got))
+		for _, e := range got {
+			uids = append(uids, e.UID)
+		}
+		return uids
+	}
+
+	// A re-upsert with a new subject drops the old text from the index.
+	e := cache.Envelope{
+		UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UID: 10,
+		Flags: cacheFlagSeen, Envelope: searchEnvelope("Island holiday", "Alice Example", "alice", "Bob Example", "bob"),
+		InternalDate: base.Add(time.Hour), Size: 100,
+	}
+	if err := repo.Upsert(ctx, e); err != nil {
+		t.Fatalf("re-upsert: %v", err)
+	}
+	if got := search(cache.SearchFilter{Subject: "report"}); len(got) != 0 {
+		t.Errorf("search for the replaced subject = %v, want none", got)
+	}
+	if got := search(cache.SearchFilter{Subject: "holiday"}); len(got) != 1 || got[0] != 10 {
+		t.Errorf("search for the new subject = %v, want [10]", got)
+	}
+
+	// Deleting an envelope removes it from a later search.
+	if err := repo.Delete(ctx, userID, "INBOX", 1000, 11); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if got := search(cache.SearchFilter{Subject: "sync"}); len(got) != 0 {
+		t.Errorf("search for a deleted envelope's subject = %v, want none", got)
+	}
+	// DeleteMailbox empties the index for the mailbox.
+	if _, err := repo.DeleteMailbox(ctx, userID, "INBOX"); err != nil {
+		t.Fatalf("DeleteMailbox: %v", err)
+	}
+	if got := search(cache.SearchFilter{Subject: "holiday"}); len(got) != 0 {
+		t.Errorf("search after DeleteMailbox = %v, want none", got)
+	}
+
+	// A flag change moves a row in and out of the flag-filtered result without
+	// touching the text index.
+	seedSearchRows(t, repo, userID, 1000, base)
+	if got := search(cache.SearchFilter{NotFlags: cacheFlagSeen}); len(got) != 1 || got[0] != 12 {
+		t.Fatalf("unread before flag change = %v, want [12]", got)
+	}
+	if err := repo.SetFlag(ctx, userID, "INBOX", 1000, 12, cacheFlagSeen, true); err != nil {
+		t.Fatalf("SetFlag: %v", err)
+	}
+	if got := search(cache.SearchFilter{NotFlags: cacheFlagSeen}); len(got) != 0 {
+		t.Errorf("unread after marking uid 12 seen = %v, want none", got)
+	}
+	// The text index is untouched by the flag write.
+	if got := search(cache.SearchFilter{Subject: "invoice"}); len(got) != 1 || got[0] != 12 {
+		t.Errorf("subject search after flag change = %v, want [12]", got)
+	}
+}
+
+// TestRebuildSearchIndexReproducesIndex clears the index behind the
+// repository's back and proves RebuildSearchIndex reconstructs it from
+// envelope_cache.
+func TestRebuildSearchIndexReproducesIndex(t *testing.T) {
+	db := newTestDB(t)
+	st := NewStore(db)
+	repo := NewEnvelopeRepository(db)
+	ctx := t.Context()
+	userID := newUser(t, st, "rebuild@example.org")
+	base := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	seedSearchRows(t, repo, userID, 1000, base)
+
+	uids := func(f cache.SearchFilter) []uint32 {
+		t.Helper()
+		got, err := repo.Search(ctx, userID, "INBOX", 1000, f, 50, 0)
+		if err != nil {
+			t.Fatalf("Search: %v", err)
+		}
+		out := make([]uint32, 0, len(got))
+		for _, e := range got {
+			out = append(out, e.UID)
+		}
+		return out
+	}
+
+	before := uids(cache.SearchFilter{From: "carol"})
+	if _, err := db.sql().ExecContext(ctx, `DELETE FROM envelope_fts`); err != nil {
+		t.Fatalf("clear index: %v", err)
+	}
+	if got := uids(cache.SearchFilter{From: "carol"}); len(got) != 0 {
+		t.Fatalf("search with a cleared index = %v, want none", got)
+	}
+	if err := repo.RebuildSearchIndex(ctx); err != nil {
+		t.Fatalf("RebuildSearchIndex: %v", err)
+	}
+	if got := uids(cache.SearchFilter{From: "carol"}); !slices.Equal(got, before) {
+		t.Errorf("search after rebuild = %v, want the pre-rebuild %v", got, before)
 	}
 }
 

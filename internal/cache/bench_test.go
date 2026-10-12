@@ -213,6 +213,64 @@ FROM generate_series(1::bigint, $4::bigint) AS g`
 	}
 }
 
+// benchSearchTerm is the selective subject term the search benchmark looks for,
+// mirroring internal/storage/sqlite's search benchmark so the SQLite trigram
+// index and the Postgres scan are measured on the same results. Every 200th
+// envelope in the corpus carries it, so a 10k mailbox holds ~50 matches.
+const benchSearchTerm = "Falcon"
+
+// seedSearchEnvelopeCache fills one mailbox with a 10k-envelope corpus in which
+// every 200th subject is benchSearchTerm's phrase. It is benchmark setup, and,
+// unlike seedEnvelopeCache, carries the rare term the search benchmark needs.
+func seedSearchEnvelopeCache(b *testing.B, pool *pgxpool.Pool, userID int64, uidValidity uint32, n int) {
+	b.Helper()
+	const query = `
+INSERT INTO envelope_cache
+    (user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate)
+SELECT $1, 'INBOX', $2, g, (g % 2),
+       jsonb_build_object(
+           'subject', CASE WHEN g % 200 = 0 THEN 'Project Falcon status' ELSE 'Message ' || g END,
+           'from', '[{"name":"Alice Example","mailbox":"alice","host":"example.test"}]'::jsonb,
+           'to',   '[{"name":"Bob Example","mailbox":"bob","host":"example.test"}]'::jsonb),
+       g, 4096 + g,
+       $3::timestamptz - (g * interval '1 minute')
+FROM generate_series(1::bigint, $4::bigint) AS g`
+	ctx, cancel := context.WithTimeout(b.Context(), 30*time.Second)
+	defer cancel()
+	if _, err := pool.Exec(ctx, query, userID, uidValidity, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), n); err != nil {
+		b.Fatalf("seed %d search envelope rows: %v", n, err)
+	}
+}
+
+// BenchmarkEnvelopeSearchWarm measures a warm-cache search over a 10k-envelope
+// mailbox on Postgres. Postgres has no full-text index over the envelope
+// fields, so its Search scans the cached envelopes; this is the number the
+// SQLite envelope_fts trigram index is compared against (the two share the
+// corpus shape and the searched term).
+func BenchmarkEnvelopeSearchWarm(b *testing.B) {
+	pool := testPool(b)
+	userID := createUser(b, pool, "bench-search")
+	const uidValidity = 4100
+	seedSearchEnvelopeCache(b, pool, userID, uidValidity, benchMailboxSize)
+
+	repo := NewEnvelopeRepository(pool)
+	ctx := b.Context()
+	durations := make([]time.Duration, 0, b.N)
+	for b.Loop() {
+		start := time.Now()
+		rows, err := repo.Search(ctx, userID, "INBOX", uidValidity, SearchFilter{Subject: benchSearchTerm}, 51, 0)
+		elapsed := time.Since(start)
+		if err != nil {
+			b.Fatalf("search: %v", err)
+		}
+		if len(rows) == 0 {
+			b.Fatal("search returned no rows")
+		}
+		durations = append(durations, elapsed)
+	}
+	reportLatency(b, durations)
+}
+
 // reportLatency records the p50 and p95 of the measured per-iteration durations
 // as benchmark metrics, because a page-latency target is a percentile rather
 // than a mean. The values are already per iteration, so ReportMetric must not

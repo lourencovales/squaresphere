@@ -35,9 +35,20 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
 )
 
+// Backend names a Store's driver. Most cases must behave identically and leave
+// it empty; a case that pins a documented divergence reads it to branch rather
+// than asserting one answer for both.
+const (
+	BackendPostgres = "postgres"
+	BackendSQLite   = "sqlite"
+)
+
 // Store is the whole seam the suite exercises. Every field is one of the
 // consumer interfaces, so the suite never names a driver.
 type Store struct {
+	// Backend is the driver behind the repositories: BackendPostgres or
+	// BackendSQLite. Only the cases that assert a documented divergence read it.
+	Backend       string
 	Users         storage.UserStore
 	Failures      storage.FailureStore
 	Sessions      storage.SessionStore
@@ -87,6 +98,8 @@ func Cases() []Case {
 		{"search_date_range", caseSearchDateRange},
 		{"search_flags", caseSearchFlags},
 		{"search_scopes_to_mailbox_and_uidvalidity", caseSearchScopesToMailboxAndUIDValidity},
+		{"search_partial_word_matches", caseSearchPartialWordMatches},
+		{"search_address_span_divergence", caseSearchAddressSpanDivergence},
 	}
 }
 
@@ -1063,6 +1076,84 @@ func caseSearchScopesToMailboxAndUIDValidity(ctx context.Context, s Store) error
 	}
 	if want := []uint32{11}; !slices.Equal(uidsOf(paged), want) {
 		return fmt.Errorf("paged Search uids = %v, want %v", uidsOf(paged), want)
+	}
+	return nil
+}
+
+// caseSearchPartialWordMatches pins substring semantics for a partial word: a
+// term that occurs inside a word but is not a whole token ("exam" in
+// "example.test", "eport" in "report"). Both drivers must match it — an FTS
+// index over this field must tokenize into substrings (FTS5's trigram
+// tokenizer), not whole words, or a search would silently narrow.
+func caseSearchPartialWordMatches(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-search-partial@example.org")
+	if err != nil {
+		return err
+	}
+	base := time.Date(2026, time.May, 1, 12, 0, 0, 0, time.UTC)
+	if err := seedSearchRows(ctx, s, userID, 1000, base); err != nil {
+		return err
+	}
+	for _, tc := range []struct {
+		name   string
+		filter cache.SearchFilter
+		want   []uint32
+	}{
+		{"from partial word", cache.SearchFilter{From: "exam"}, []uint32{12, 11, 10}},
+		{"subject partial word", cache.SearchFilter{Subject: "eport"}, []uint32{10}},
+	} {
+		got, err := s.Envelopes.Search(ctx, userID, "INBOX", 1000, tc.filter, 50, 0)
+		if err != nil {
+			return fmt.Errorf("%s: Search: %w", tc.name, err)
+		}
+		if !slices.Equal(uidsOf(got), tc.want) {
+			return fmt.Errorf("%s: uids = %v, want %v", tc.name, uidsOf(got), tc.want)
+		}
+	}
+	return nil
+}
+
+// caseSearchAddressSpanDivergence pins the one way SQLite's trigram index does
+// not reproduce the scan. The index concatenates an address list's display
+// names into a single column, so a term can match across two addresses where the
+// scan (and Postgres) match each address separately: "Alice Bravo" is a
+// substring of the joined names but of no single name or mailbox@host. The
+// divergence is asserted here rather than left silent; it is documented at the
+// SQLite Search call site and in migrations/sqlite/0008_envelope_fts.sql.
+func caseSearchAddressSpanDivergence(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-search-span@example.org")
+	if err != nil {
+		return err
+	}
+	base := time.Date(2026, time.May, 1, 12, 0, 0, 0, time.UTC)
+	row := cache.Envelope{
+		UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UID: 20, Size: 10,
+		Envelope: []byte(`{"subject":"Span probe",` +
+			`"from":[{"name":"Alice","mailbox":"alice","host":"example.test"},` +
+			`{"name":"Bravo","mailbox":"bravo","host":"example.test"}],"to":[]}`),
+		InternalDate: base,
+	}
+	if err := s.Envelopes.Upsert(ctx, row); err != nil {
+		return fmt.Errorf("upsert span row: %w", err)
+	}
+	got, err := s.Envelopes.Search(ctx, userID, "INBOX", 1000, cache.SearchFilter{From: "Alice Bravo"}, 50, 0)
+	if err != nil {
+		return fmt.Errorf("Search: %w", err)
+	}
+	var want int
+	switch s.Backend {
+	case BackendSQLite:
+		// The trigram index matches the joined display names.
+		want = 1
+	case BackendPostgres:
+		// Neither name nor mailbox@host contains the term, so the scan matches
+		// nothing.
+		want = 0
+	default:
+		return fmt.Errorf("unknown backend %q: the divergence case cannot pick an expectation", s.Backend)
+	}
+	if len(got) != want {
+		return fmt.Errorf("Search(From=%q) returned %d rows on %s, want %d", "Alice Bravo", len(got), s.Backend, want)
 	}
 	return nil
 }

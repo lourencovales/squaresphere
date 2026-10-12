@@ -45,12 +45,15 @@ func sqliteMemoryDSN(t *testing.T) string {
 	return "file:" + t.Name() + "?mode=memory&cache=shared&_pragma=foreign_keys(1)&_txlock=immediate"
 }
 
-// sqliteTables lists the user tables in the database, excluding SQLite's
-// internal tables.
+// sqliteTables lists the database's ordinary tables. It ignores SQLite's
+// internal tables and any virtual/shadow tables — notably the FTS5 search
+// index and its shadow tables — so the enumerated app schema is the schema the
+// migrations describe. pragma_table_list reports each object's type, so a
+// second FTS index would need no change here.
 func sqliteTables(t *testing.T, db *sql.DB) []string {
 	t.Helper()
 	rows, err := db.QueryContext(t.Context(),
-		`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
+		`SELECT name FROM pragma_table_list WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
 	if err != nil {
 		t.Fatalf("list sqlite tables: %v", err)
 	}
