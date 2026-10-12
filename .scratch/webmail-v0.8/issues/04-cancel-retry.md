@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** —
-**Status:** open
+**Status:** resolved
 
 The v0.5 ticket-07 review recorded a gap: when an organizer removes an attendee
 and saves, the resource is written **before** the `CANCEL` mails go out. If a
@@ -37,3 +37,33 @@ state stays correct.
 
 - Red-green tests around the failure-then-retry path; independent `reviewer`
   pass.
+
+## Resolution
+
+Commits `51fa354`, `a410f04`, `e415f35` and `9b76d50` on `v0.8-04`, merged into
+`v0.8` (`b1c84a7`).
+
+The outstanding set is stored on the resource as `X-WEBMAIL-CANCEL-PENDING`, one
+address per property, written in the **same PUT** as the edit (so it is durable
+before any mail leaves) and cleared **per attendee** as each `CANCEL` is
+delivered. Ordering is send-then-clear, which bounds a crash to a duplicate
+`CANCEL` — benign under RFC 5546 newer-wins — never a loss. The retry reads the
+ledger from the stored body, and every write re-applies
+`mergePendingCancels(priorPending, removed, currentAttendees)`, so an unrelated
+edit, a later removal, an occurrence write or a whole-series delete can no longer
+destroy it. The property never reaches the wire: `Event.component()` strips it on
+every rebuild, pinned for REQUEST, CANCEL and REPLY.
+
+The reviews earned their keep: the first pass found the ledger was destroyed by
+the next write (the exact failure class this ticket exists to close), the second
+found the delete path discarding it and the retry having no reachable
+UI affordance, and the third caught a regression introduced while fixing the
+second (a zero `saveResult` on send failure emptied the rendered retry form's
+path, so the retry looped). That last one also exposed why the tests had missed
+it — they hand-built retry requests — so the retry is now driven from the
+rendered form's own hidden fields.
+
+Independently reviewed, each fix re-verified; final verdict **OK**. Remaining
+follow-ups (the editable retry form silently discarding edits, the occurrence-
+delete affordance, and the retried clear-all `CANCEL` organizer identity) are
+recorded in ticket 06.
