@@ -303,7 +303,8 @@ func parseEvent(comp *ical.Component, calendarName string) (Event, error) {
 		}
 	}
 	// A malformed DTSTAMP is advisory like a malformed SEQUENCE: keep the zero
-	// time rather than fail the event, and let the tie-break treat it as oldest.
+	// time rather than fail the event, so callers treat a missing stamp as unable
+	// to prove staleness rather than as the oldest revision.
 	if stampProp := props.Get(ical.PropDateTimeStamp); stampProp != nil {
 		if stamp, _, err := parseDateTimeProp(stampProp); err == nil {
 			ev.DTStamp = stamp.UTC()

@@ -1,6 +1,7 @@
 package calendar
 
 import (
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,13 +47,14 @@ func ApplyAttendeePartStat(cal *ical.Calendar, uid, address, partStat, cn string
 	return false
 }
 
-// SetMasterDTStamp sets the DTSTAMP of the master VEVENT named by uid, so the
-// stored copy records the revision last applied to it and the next same-SEQUENCE
-// reply can be compared against it. A zero stamp or an absent master is a no-op.
-func SetMasterDTStamp(cal *ical.Calendar, uid string, stamp time.Time) {
-	if cal == nil || stamp.IsZero() {
-		return
+// masterAttendee returns the ATTENDEE property of the master VEVENT named by uid
+// whose cal-address equals address (case-insensitively), or nil when there is no
+// such master or attendee.
+func masterAttendee(cal *ical.Calendar, uid, address string) *ical.Prop {
+	if cal == nil {
+		return nil
 	}
+	address = strings.TrimSpace(address)
 	for _, comp := range cal.Children {
 		if comp.Name != ical.CompEvent || comp.Props.Get(ical.PropRecurrenceID) != nil {
 			continue
@@ -61,7 +63,87 @@ func SetMasterDTStamp(cal *ical.Calendar, uid string, stamp time.Time) {
 		if uidProp == nil || uidProp.Value != uid {
 			continue
 		}
-		comp.Props.SetDateTime(ical.PropDateTimeStamp, stamp.UTC())
+		attendees := comp.Props[ical.PropAttendee]
+		for i := range attendees {
+			if strings.EqualFold(trimMailto(attendees[i].Value), address) {
+				return &attendees[i]
+			}
+		}
+		return nil
+	}
+	return nil
+}
+
+// The X- parameters this app writes on an ATTENDEE line to remember the last
+// REPLY it applied for that attendee. Namespaced and advisory, they ride on the
+// line so no separate store is needed.
+const (
+	paramResponseSequence = "X-WEBMAIL-RESP-SEQ"
+	paramResponseDTStamp  = "X-WEBMAIL-RESP-DTSTAMP"
+)
+
+// responseStampLayout is the iCalendar UTC DATE-TIME form for the recorded
+// response stamp.
+const responseStampLayout = "20060102T150405Z"
+
+// AttendeeResponseRevision returns the SEQUENCE and DTSTAMP of the last REPLY
+// this app applied for the attendee, recorded on the ATTENDEE line. ok is false
+// when there is no master, no such attendee, or no recorded revision.
+func AttendeeResponseRevision(cal *ical.Calendar, uid, address string) (int, time.Time, bool) {
+	prop := masterAttendee(cal, uid, address)
+	if prop == nil {
+		return 0, time.Time{}, false
+	}
+	seqValue := prop.Params.Get(paramResponseSequence)
+	stampValue := prop.Params.Get(paramResponseDTStamp)
+	if seqValue == "" || stampValue == "" {
+		return 0, time.Time{}, false
+	}
+	seq, err := strconv.Atoi(seqValue)
+	if err != nil {
+		return 0, time.Time{}, false
+	}
+	stamp, err := time.Parse(responseStampLayout, stampValue)
+	if err != nil {
+		return 0, time.Time{}, false
+	}
+	return seq, stamp, true
+}
+
+// SetAttendeeResponseRevision records the revision of the REPLY just applied for
+// the attendee, so a later out-of-order reply from that attendee is rejected. A
+// zero stamp or an absent master/attendee is a no-op.
+func SetAttendeeResponseRevision(cal *ical.Calendar, uid, address string, seq int, stamp time.Time) {
+	prop := masterAttendee(cal, uid, address)
+	if prop == nil || stamp.IsZero() {
 		return
 	}
+	if prop.Params == nil {
+		prop.Params = ical.Params{}
+	}
+	prop.Params.Set(paramResponseSequence, strconv.Itoa(seq))
+	prop.Params.Set(paramResponseDTStamp, stamp.UTC().Format(responseStampLayout))
+}
+
+// ReplySuperseded reports whether an organizer-side REPLY for address at
+// (seq, stamp) is an older revision that must be ignored: either it answers an
+// event revision older than masterSeq, or it is out of order for the attendee's
+// own last recorded response. The comparison is per attendee, so a delayed first
+// reply from one attendee is never dropped because another attendee replied
+// later. A missing stamp on either side cannot prove staleness.
+func ReplySuperseded(cal *ical.Calendar, uid, address string, seq int, stamp time.Time, masterSeq int) bool {
+	if seq < masterSeq {
+		return true
+	}
+	recSeq, recStamp, ok := AttendeeResponseRevision(cal, uid, address)
+	if !ok {
+		return false
+	}
+	if recSeq != seq {
+		return recSeq > seq
+	}
+	if recStamp.IsZero() || stamp.IsZero() {
+		return false
+	}
+	return recStamp.After(stamp)
 }

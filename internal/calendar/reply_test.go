@@ -100,3 +100,66 @@ func TestParseITIPReturnsMethodAndEvents(t *testing.T) {
 		t.Fatalf("events = %+v, want the encoded event", events)
 	}
 }
+
+// TestAttendeeResponseRevisionRoundTrip proves the recorded response revision is
+// written to and read back from the attendee's line, and that a missing record,
+// an unknown attendee, or a nil calendar reports no record.
+func TestAttendeeResponseRevisionRoundTrip(t *testing.T) {
+	cal := decodeCalendar(t, []byte(delegatedICS))
+	stamp := time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC)
+	if _, _, ok := AttendeeResponseRevision(cal, "delegated@example.com", "bob@example.com"); ok {
+		t.Fatal("AttendeeResponseRevision reported a record before any was set")
+	}
+	SetAttendeeResponseRevision(cal, "delegated@example.com", "bob@example.com", 2, stamp)
+	seq, got, ok := AttendeeResponseRevision(cal, "delegated@example.com", "bob@example.com")
+	if !ok || seq != 2 || !got.Equal(stamp) {
+		t.Fatalf("AttendeeResponseRevision = (%d, %s, %v), want (2, %s, true)", seq, got, ok, stamp)
+	}
+	if _, _, ok := AttendeeResponseRevision(cal, "delegated@example.com", "nobody@example.com"); ok {
+		t.Error("AttendeeResponseRevision reported a record for an unknown attendee")
+	}
+	// A zero stamp is a no-op, and a nil calendar is safe.
+	SetAttendeeResponseRevision(cal, "delegated@example.com", "bob@example.com", 9, time.Time{})
+	if seq, _, _ := AttendeeResponseRevision(cal, "delegated@example.com", "bob@example.com"); seq != 2 {
+		t.Errorf("a zero stamp overwrote the record (seq = %d)", seq)
+	}
+	SetAttendeeResponseRevision(nil, "x", "bob@example.com", 1, stamp)
+}
+
+// TestReplySuperseded proves the per-attendee staleness rule: a reply answering
+// an event revision older than the master is always stale, an attendee's own
+// out-of-order reply is stale, but another attendee's first reply is not.
+func TestReplySuperseded(t *testing.T) {
+	stamp := func(s string) time.Time {
+		t.Helper()
+		ts, err := time.Parse(responseStampLayout, s)
+		if err != nil {
+			t.Fatalf("parse %q: %v", s, err)
+		}
+		return ts
+	}
+	cal := decodeCalendar(t, []byte(delegatedICS))
+	SetAttendeeResponseRevision(cal, "delegated@example.com", "bob@example.com", 2, stamp("20260601T120000Z"))
+
+	tests := []struct {
+		name      string
+		address   string
+		seq       int
+		stamp     time.Time
+		masterSeq int
+		want      bool
+	}{
+		{"reply answering an older master revision", "bob@example.com", 1, stamp("20260601T130000Z"), 2, true},
+		{"same attendee, older stamp", "bob@example.com", 2, stamp("20260601T110000Z"), 2, true},
+		{"same attendee, newer stamp", "bob@example.com", 2, stamp("20260601T130000Z"), 2, false},
+		{"same attendee, equal stamp", "bob@example.com", 2, stamp("20260601T120000Z"), 2, false},
+		{"another attendee's first reply", "carol@example.com", 2, stamp("20260601T110000Z"), 2, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ReplySuperseded(cal, "delegated@example.com", tt.address, tt.seq, tt.stamp, tt.masterSeq); got != tt.want {
+				t.Errorf("ReplySuperseded() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

@@ -378,9 +378,6 @@ func (s *Server) applyReply(ctx context.Context, user *AuthUser, inv *invitation
 	if stored == nil {
 		return "That event is not in your calendar.", nil
 	}
-	if staleRevision(stored.master, inv.master) {
-		return "That reply is for an older revision of the event and was ignored.", nil
-	}
 	if len(inv.master.Attendees) == 0 {
 		return "That reply names no attendee and was ignored.", nil
 	}
@@ -392,15 +389,19 @@ func (s *Server) applyReply(ctx context.Context, user *AuthUser, inv *invitation
 			"attendees", len(inv.master.Attendees))
 	}
 	reply := inv.master.Attendees[0]
+	if calendar.ReplySuperseded(stored.object.Data, inv.master.UID, reply.Address, inv.master.Sequence, inv.master.DTStamp, stored.master.Sequence) {
+		return "That reply is for an older revision of the event and was ignored.", nil
+	}
 	if findAttendee(stored.master.Attendees, map[string]bool{normalizeAddress(reply.Address): true}) == nil {
 		return "That reply is from someone who is not on the guest list and was ignored.", nil
 	}
 	if !calendar.ApplyAttendeePartStat(stored.object.Data, inv.master.UID, reply.Address, reply.PartStat, reply.CN) {
 		return "That event is not in your calendar.", nil
 	}
-	// Record the applied revision so a later out-of-order reply at the same
-	// SEQUENCE is rejected by the DTSTAMP tie-break.
-	calendar.SetMasterDTStamp(stored.object.Data, inv.master.UID, inv.master.DTStamp)
+	// Record the applied revision on the attendee's line so a later out-of-order
+	// reply from that attendee is rejected, without a reply from one attendee
+	// suppressing another's first reply.
+	calendar.SetAttendeeResponseRevision(stored.object.Data, inv.master.UID, reply.Address, inv.master.Sequence, inv.master.DTStamp)
 	if _, err := calStore.PutObject(ctx, stored.path, stored.object.Data); err != nil {
 		s.logger.ErrorContext(ctx, "invitation: apply reply",
 			"request_id", RequestID(ctx), "user", user.Username, "uid", inv.master.UID, "error", err)
@@ -548,15 +549,13 @@ type storedEvent struct {
 // staleRevision reports whether the stored revision obsoletes incoming, so a
 // message carrying incoming must be ignored. A higher SEQUENCE always wins; at
 // equal SEQUENCE the DTSTAMP tie-break applies only when both sides carry one,
-// since a missing DTSTAMP (malformed iTIP) cannot prove staleness.
+// since a missing DTSTAMP (malformed iTIP) cannot prove staleness. It delegates
+// the comparison to calendar.Event.Newer.
 func staleRevision(stored, incoming calendar.Event) bool {
-	if stored.Sequence != incoming.Sequence {
-		return stored.Sequence > incoming.Sequence
-	}
-	if stored.DTStamp.IsZero() || incoming.DTStamp.IsZero() {
+	if stored.Sequence == incoming.Sequence && (stored.DTStamp.IsZero() || incoming.DTStamp.IsZero()) {
 		return false
 	}
-	return stored.DTStamp.After(incoming.DTStamp)
+	return stored.Newer(incoming)
 }
 
 // findStoredEvent locates the user's stored resource carrying uid. It scans

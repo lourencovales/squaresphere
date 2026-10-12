@@ -612,11 +612,11 @@ func icsEventStamped(uid, summary string, start, end time.Time, stamp, extra str
 		"END:VEVENT\r\nEND:VCALENDAR\r\n"
 }
 
-// TestInvitationReplyEqualSequenceTieBreaksOnDTStamp proves that at equal
-// SEQUENCE the later DTSTAMP wins (RFC 5546 §2.1.5): a reply stamped before the
-// stored revision is ignored, and one stamped after it is applied and recorded
-// as the stored revision so a later out-of-order reply is rejected too.
-func TestInvitationReplyEqualSequenceTieBreaksOnDTStamp(t *testing.T) {
+// TestInvitationReplyRecordsAppliedRevision proves an applied reply records its
+// revision on the attendee's line (RFC 5546 §2.1.5), which is what rejects a
+// later out-of-order reply from that attendee (see
+// TestInvitationReplyRecordsRevisionPerAttendee).
+func TestInvitationReplyRecordsAppliedRevision(t *testing.T) {
 	start := withinWindow(1, 9)
 	storedICS := func(stamp string) string {
 		return icsEventStamped("e-uid", "Project sync", start, start.Add(time.Hour), stamp,
@@ -632,31 +632,6 @@ func TestInvitationReplyEqualSequenceTieBreaksOnDTStamp(t *testing.T) {
 		}
 		return ts
 	}
-
-	t.Run("an older stamp is ignored", func(t *testing.T) {
-		fc := newFakeCalendar()
-		fc.calendars = []calendar.Calendar{workCalendar()}
-		fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics", storedICS("20260601T120000Z"))}
-		part := calendarPartAt(t, calendar.MethodReply, requestEvent("e-uid", "Project sync", 2,
-			calendar.Attendee{Address: "bob@example.net", CN: "Bob", PartStat: "ACCEPTED"}),
-			stampAt("20260601T110000Z"))
-		s := invitationServerFor(t, fc, nil, nil, invitationMessageSource(part))
-
-		rec := calendarRequest(t, http.MethodPost, "/mail/invitation?folder=INBOX&page=1&uid=1", url.Values{
-			"csrf_token": {"csrf-1"},
-			"intent":     {"apply"},
-		}, organizerUser(), s.handleMailInvitation)
-
-		if rec.Code != http.StatusOK {
-			t.Fatalf("status = %d, want 200", rec.Code)
-		}
-		if len(fc.put) != 0 {
-			t.Errorf("equal-sequence older reply wrote %d objects, want none", len(fc.put))
-		}
-		if !strings.Contains(rec.Body.String(), "older revision") {
-			t.Errorf("older reply did not report being ignored:\n%s", rec.Body.String())
-		}
-	})
 
 	t.Run("a newer stamp is applied and recorded", func(t *testing.T) {
 		fc := newFakeCalendar()
@@ -681,8 +656,11 @@ func TestInvitationReplyEqualSequenceTieBreaksOnDTStamp(t *testing.T) {
 		if got := propertyForAttendee(t, fc.put[0].cal, "bob@example.net").Params.Get(ical.ParamParticipationStatus); got != "ACCEPTED" {
 			t.Errorf("stored PARTSTAT = %q, want ACCEPTED", got)
 		}
-		if got := findEvent(t, fc.put[0].cal, "").Props.Get(ical.PropDateTimeStamp); got == nil || got.Value != "20260601T120000Z" {
-			t.Errorf("stored DTSTAMP = %v, want the applied reply's 20260601T120000Z", got)
+		if got := propertyForAttendee(t, fc.put[0].cal, "bob@example.net").Params.Get("X-WEBMAIL-RESP-DTSTAMP"); got != "20260601T120000Z" {
+			t.Errorf("recorded response DTSTAMP = %q, want 20260601T120000Z", got)
+		}
+		if got := propertyForAttendee(t, fc.put[0].cal, "bob@example.net").Params.Get("X-WEBMAIL-RESP-SEQ"); got != "2" {
+			t.Errorf("recorded response SEQUENCE = %q, want 2", got)
 		}
 	})
 }
@@ -777,5 +755,109 @@ func TestInvitationStaleRequestIgnored(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "older revision") {
 		t.Errorf("stale request did not report being ignored:\n%s", rec.Body.String())
+	}
+}
+
+// TestInvitationReplyRecordsRevisionPerAttendee proves a reply is judged against
+// the replying attendee's own last response, not a shared stamp: a delayed first
+// reply from bob is applied even after carol replied later, while bob's own
+// out-of-order re-reply is ignored.
+func TestInvitationReplyRecordsRevisionPerAttendee(t *testing.T) {
+	seed := func(t *testing.T) *fakeCalendar {
+		t.Helper()
+		fc := newFakeCalendar()
+		fc.calendars = []calendar.Calendar{workCalendar()}
+		start := withinWindow(1, 9)
+		fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+			icsEventStamped("e-uid", "Project sync", start, start.Add(time.Hour), "20260601T100000Z",
+				"ORGANIZER;CN=Alice:mailto:alice@example.org\r\n"+
+					"ATTENDEE;CN=Bob;PARTSTAT=NEEDS-ACTION:mailto:bob@example.net\r\n"+
+					"ATTENDEE;CN=Carol;PARTSTAT=NEEDS-ACTION:mailto:carol@example.org\r\n"+
+					"SEQUENCE:2\r\n"))}
+		return fc
+	}
+	post := func(t *testing.T, fc *fakeCalendar, reply calendar.Attendee, stamp string) *httptest.ResponseRecorder {
+		t.Helper()
+		ts, err := time.Parse("20060102T150405Z", stamp)
+		if err != nil {
+			t.Fatalf("parse stamp %q: %v", stamp, err)
+		}
+		part := calendarPartAt(t, calendar.MethodReply, requestEvent("e-uid", "Project sync", 2, reply), ts)
+		s := invitationServerFor(t, fc, nil, nil, invitationMessageSource(part))
+		return calendarRequest(t, http.MethodPost, "/mail/invitation?folder=INBOX&page=1&uid=1", url.Values{
+			"csrf_token": {"csrf-1"},
+			"intent":     {"apply"},
+		}, organizerUser(), s.handleMailInvitation)
+	}
+	partStatOf := func(t *testing.T, fc *fakeCalendar, address string) string {
+		t.Helper()
+		if len(fc.put) == 0 {
+			t.Fatal("no calendar write to inspect")
+		}
+		return propertyForAttendee(t, fc.put[len(fc.put)-1].cal, address).Params.Get(ical.ParamParticipationStatus)
+	}
+
+	t.Run("a delayed first reply is not suppressed by another attendee", func(t *testing.T) {
+		fc := seed(t)
+		if rec := post(t, fc, calendar.Attendee{Address: "carol@example.org", CN: "Carol", PartStat: "ACCEPTED"}, "20260601T120500Z"); rec.Code != http.StatusOK {
+			t.Fatalf("carol status = %d, want 200", rec.Code)
+		}
+		if rec := post(t, fc, calendar.Attendee{Address: "bob@example.net", CN: "Bob", PartStat: "ACCEPTED"}, "20260601T120000Z"); rec.Code != http.StatusOK {
+			t.Fatalf("bob status = %d, want 200", rec.Code)
+		}
+		if got := partStatOf(t, fc, "bob@example.net"); got != "ACCEPTED" {
+			t.Errorf("bob PARTSTAT = %q, want ACCEPTED (a delayed first reply must apply)", got)
+		}
+	})
+
+	t.Run("an attendee's own out-of-order re-reply is ignored", func(t *testing.T) {
+		fc := seed(t)
+		post(t, fc, calendar.Attendee{Address: "bob@example.net", CN: "Bob", PartStat: "ACCEPTED"}, "20260601T120000Z")
+		if got := partStatOf(t, fc, "bob@example.net"); got != "ACCEPTED" {
+			t.Fatalf("bob PARTSTAT after first reply = %q, want ACCEPTED", got)
+		}
+		rec := post(t, fc, calendar.Attendee{Address: "bob@example.net", CN: "Bob", PartStat: "DECLINED"}, "20260601T110000Z")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if !strings.Contains(rec.Body.String(), "older revision") {
+			t.Errorf("out-of-order re-reply did not report being ignored:\n%s", rec.Body.String())
+		}
+		if got := partStatOf(t, fc, "bob@example.net"); got != "ACCEPTED" {
+			t.Errorf("bob PARTSTAT = %q, want ACCEPTED (the stale DECLINED must not apply)", got)
+		}
+	})
+}
+
+// TestStaleRevision pins the event-level staleness rule used by the CANCEL and
+// REQUEST gates: SEQUENCE decides, and at equal SEQUENCE the DTSTAMP tie-break
+// applies only when both sides carry a stamp.
+func TestStaleRevision(t *testing.T) {
+	stamp := func(s string) time.Time {
+		t.Helper()
+		ts, err := time.Parse("20060102T150405Z", s)
+		if err != nil {
+			t.Fatalf("parse stamp %q: %v", s, err)
+		}
+		return ts
+	}
+	tests := []struct {
+		name             string
+		stored, incoming calendar.Event
+		want             bool
+	}{
+		{"higher stored sequence is stale", calendar.Event{Sequence: 2}, calendar.Event{Sequence: 1}, true},
+		{"lower stored sequence is not stale", calendar.Event{Sequence: 1}, calendar.Event{Sequence: 2}, false},
+		{"equal sequence, later stored stamp is stale", calendar.Event{Sequence: 2, DTStamp: stamp("20260601T120000Z")}, calendar.Event{Sequence: 2, DTStamp: stamp("20260601T110000Z")}, true},
+		{"equal sequence, earlier stored stamp is not stale", calendar.Event{Sequence: 2, DTStamp: stamp("20260601T110000Z")}, calendar.Event{Sequence: 2, DTStamp: stamp("20260601T120000Z")}, false},
+		{"equal sequence, missing incoming stamp cannot prove staleness", calendar.Event{Sequence: 2, DTStamp: stamp("20260601T120000Z")}, calendar.Event{Sequence: 2}, false},
+		{"equal sequence, missing stored stamp cannot prove staleness", calendar.Event{Sequence: 2}, calendar.Event{Sequence: 2, DTStamp: stamp("20260601T120000Z")}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := staleRevision(tt.stored, tt.incoming); got != tt.want {
+				t.Errorf("staleRevision() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
