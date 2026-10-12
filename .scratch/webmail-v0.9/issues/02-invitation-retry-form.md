@@ -58,8 +58,9 @@ or disabled fields)."*
 
 ## Resolution
 
-Commits `25ac222` (the panel), `8ceb84b` (trigger-neutral copy) and `6478d7b`
-(the `InviteRetry` field doc and this resolution) on `v0.9`.
+Commits `25ac222` (the panel) and `8ceb84b` (trigger-neutral copy) on `v0.9`; a
+follow-up commit in the same effort documents the `InviteRetry` field's two
+triggers and resolves this ticket.
 
 When `InviteRetry` is set and `DeleteRetry` is not, `calendar-form` now
 delegates to a new `calendar-invite-retry` template: a form carrying only
