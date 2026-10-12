@@ -53,15 +53,16 @@ v0.8 build if cheap to do; if not, say so and justify it.
 
 ## Resolution
 
-Commit `2f98da0` on `v0.9`.
+Commits `bd46111` (the code) and `1db493b` (this resolution) on `v0.9`.
 
 **Part A.** Reproduced first: with an owed removal `CANCEL` in the ledger and a
 failing sender, an occurrence delete rendered the ordinary agenda ("Event
 deleted.") and offered no control that could flush the `CANCEL` — only a later
 whole-series delete would. The occurrence path now flushes the ledger after
 writing the `STATUS:CANCELLED` override; on failure it re-renders
-`calendar-occurrence-retry`, a read-only form whose only control
-(**Retry cancellation**) re-runs the occurrence delete. The form carries only
+`calendar-occurrence-retry`, a read-only form whose controls are
+(**Retry cancellation**) and a dismiss **Cancel** button; the retry re-runs the
+occurrence delete. The form carries only
 `csrf_token`, `path`, `uid`, `scope=occurrence` and `recurrence_id` as hidden
 fields, so the retry is scoped to the occurrence and can never turn into the
 whole-series delete the user did not ask for.
