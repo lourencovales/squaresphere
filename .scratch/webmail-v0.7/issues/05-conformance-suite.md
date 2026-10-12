@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** 03, 04
-**Status:** open
+**Status:** resolved
 
 One behaviour contract, two drivers. This is what keeps the backends from
 drifting, so it is the centrepiece of the dual-backend decision.
@@ -36,3 +36,19 @@ drifting, so it is the centrepiece of the dual-backend decision.
 ## Verification
 
 - The suite itself is the evidence; an independent `reviewer` pass.
+
+## Resolution
+
+Implemented in `b1be6a9`; reviewer verdict **OK with notes**. One behaviour
+contract (`internal/storage/conformance`) with **20 cases**, passing on both
+drivers; the SQLite half is hermetic (temp file) so CI runs it, and the Postgres
+half skips cleanly without a DSN. Schema-drift checks in `migrations/schema_test.go`
+now cover nullability and every `ON DELETE` across both dialects.
+The suite found no behavioural divergence; only representation differences
+(Postgres `jsonb` canonicalises, `timestamptz` returns in the session zone),
+compared semantically.
+Review P2s fixed in `10b98ff` (tests-only, self-verified: gofmt/build/vet clean,
+20 cases per driver, `./scripts/ci.sh` OK): the batch-idempotence case now compares
+stored values and not just the row count, and the divergence guard additionally
+runs the whole suite against a broken store in a child process and requires a
+failure.
