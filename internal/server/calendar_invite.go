@@ -264,21 +264,32 @@ func (s *Server) resendStoredInvitation(ctx context.Context, user *AuthUser, act
 // (STATUS omitted, only that attendee listed, the stored SEQUENCE), clearing
 // each from the ledger as it goes so an interrupted retry resends only what is
 // left.
-func (s *Server) resendPendingCancels(ctx context.Context, user *AuthUser, actions CalendarActions, path string, master calendar.Event, pending []string) error {
-	identity, err := s.organizerIdentity(ctx, user, master.Organizer)
-	if err != nil {
-		return err
-	}
-	for i, address := range pending {
+func (s *Server) resendPendingCancels(ctx context.Context, user *AuthUser, actions CalendarActions, path string, master calendar.Event, pending []calendar.PendingCancel) error {
+	for i, entry := range pending {
+		// Prefer the send identity the first attempt recorded on the ledger: a
+		// clear-all leaves the stored master personal, so re-deriving from it
+		// would send a different ORGANIZER/From than the first attempt (ticket
+		// 03). Fall back to the stored master's organizer, which a v0.8 ledger
+		// (address only) or a removal that left the organizer still relies on.
+		organizer := master.Organizer
+		if entry.Organizer != "" {
+			organizer = &calendar.Organizer{Address: entry.Organizer, CN: entry.OrganizerCN}
+		}
+		identity, err := s.organizerIdentity(ctx, user, organizer)
+		if err != nil {
+			return err
+		}
 		cancel := master
-		if cancel.Organizer == nil {
-			// A clear-all save leaves a personal master with no ORGANIZER, but a
-			// CANCEL still needs one (RFC 5546). Fall back to the resolved send-as
-			// identity, mirroring sendUpdateInvitations' first attempt.
+		if organizer != nil {
+			cancel.Organizer = organizer
+		} else {
+			// A CANCEL still needs an ORGANIZER (RFC 5546). Fall back to the
+			// resolved send-as identity, mirroring sendUpdateInvitations' first
+			// attempt.
 			cancel.Organizer = &calendar.Organizer{Address: identity.Address, CN: identity.DisplayName}
 		}
 		cancel.Status = "" // uninviting one attendee omits STATUS
-		cancel.Attendees = []calendar.Attendee{{Address: address}}
+		cancel.Attendees = []calendar.Attendee{{Address: entry.Address}}
 		if err := s.sendInvitations(ctx, user, identity, cancel, calendar.MethodCancel); err != nil {
 			return err
 		}
@@ -290,16 +301,16 @@ func (s *Server) resendPendingCancels(ctx context.Context, user *AuthUser, actio
 }
 
 // setPendingCancels rewrites the stored resource's removal-CANCEL ledger to
-// addresses (an empty set clears it), so a retry re-derives exactly the CANCELs
-// still outstanding.
-func (s *Server) setPendingCancels(ctx context.Context, user *AuthUser, actions CalendarActions, path, uid string, addresses []string) error {
+// pending (an empty set clears it), so a retry re-derives exactly the CANCELs
+// still outstanding and the identity each was first sent with.
+func (s *Server) setPendingCancels(ctx context.Context, user *AuthUser, actions CalendarActions, path, uid string, pending []calendar.PendingCancel) error {
 	object, err := actions.GetObject(ctx, path)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "calendar: load event for pending-cancel ledger",
 			"request_id", RequestID(ctx), "user", user.Username, "path", path, "error", err)
 		return fmt.Errorf("The event could not be saved. Please try again.")
 	}
-	calendar.SetPendingCancels(object.Data, uid, addresses)
+	calendar.SetPendingCancels(object.Data, uid, pending)
 	if _, err := actions.PutObject(ctx, path, object.Data); err != nil {
 		s.logger.ErrorContext(ctx, "calendar: store pending-cancel ledger",
 			"request_id", RequestID(ctx), "user", user.Username, "path", path, "error", err)

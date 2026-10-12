@@ -127,17 +127,25 @@ func TestAttendeeResponseRevisionRoundTrip(t *testing.T) {
 }
 
 // TestPendingCancelsRoundTrip pins the removal-CANCEL ledger: one property per
-// removed address on the master VEVENT, read back in order, cleared by an empty
-// set, and dropped by a model rebuild so it never reaches the wire.
+// removed address on the master VEVENT carrying the send identity the first
+// attempt used (ticket 03), read back in order, cleared by an empty set, and
+// dropped by a model rebuild so it never reaches the wire.
 func TestPendingCancelsRoundTrip(t *testing.T) {
 	cal := decodeCalendar(t, []byte(delegatedICS))
 	if got := PendingCancels(cal, "delegated@example.com"); got != nil {
 		t.Fatalf("PendingCancels on a fresh resource = %v, want nil", got)
 	}
-	SetPendingCancels(cal, "delegated@example.com", []string{"carol@example.com", "dave@example.com"})
+	SetPendingCancels(cal, "delegated@example.com", []PendingCancel{{
+		Address:     "carol@example.com",
+		Organizer:   "alice@example.com",
+		OrganizerCN: "Alice",
+	}, {Address: "dave@example.com"}})
 	got := PendingCancels(cal, "delegated@example.com")
-	if len(got) != 2 || got[0] != "carol@example.com" || got[1] != "dave@example.com" {
+	if len(got) != 2 || got[0].Address != "carol@example.com" || got[1].Address != "dave@example.com" {
 		t.Fatalf("PendingCancels = %v, want the two recorded addresses in order", got)
+	}
+	if got[0].Organizer != "alice@example.com" || got[0].OrganizerCN != "Alice" {
+		t.Errorf("PendingCancels organizer = %q/%q, want alice@example.com/Alice", got[0].Organizer, got[0].OrganizerCN)
 	}
 
 	// A model rebuild must not carry the ledger into an outgoing iTIP message.
@@ -158,9 +166,20 @@ func TestPendingCancelsRoundTrip(t *testing.T) {
 		t.Errorf("PendingCancels after clear = %v, want nil", got)
 	}
 	// An unknown uid is a no-op rather than a panic.
-	SetPendingCancels(cal, "other@example.com", []string{"x@example.com"})
+	SetPendingCancels(cal, "other@example.com", []PendingCancel{{Address: "x@example.com"}})
 	if got := PendingCancels(cal, "other@example.com"); got != nil {
 		t.Errorf("PendingCancels for an unknown uid = %v, want nil", got)
+	}
+
+	// A ledger written by a v0.8 build carries only the address; it must still
+	// read, as an entry with no recorded organizer.
+	master := masterComponent(cal, "delegated@example.com")
+	legacy := ical.NewProp(propPendingCancel)
+	legacy.Value = "legacy@example.com"
+	master.Props.Add(legacy)
+	got = PendingCancels(cal, "delegated@example.com")
+	if len(got) != 1 || got[0].Address != "legacy@example.com" || got[0].Organizer != "" {
+		t.Errorf("v0.8 ledger read = %v, want [legacy@example.com] with no organizer", got)
 	}
 }
 
@@ -172,7 +191,7 @@ func TestEncodeITIPDropsPendingCancelLedgerForEveryMethod(t *testing.T) {
 	for _, method := range []string{MethodRequest, MethodCancel, MethodReply} {
 		t.Run(method, func(t *testing.T) {
 			cal := decodeCalendar(t, []byte(delegatedICS))
-			SetPendingCancels(cal, "delegated@example.com", []string{"carol@example.com"})
+			SetPendingCancels(cal, "delegated@example.com", []PendingCancel{{Address: "carol@example.com"}})
 			events, err := ParseCalendar(cal, "")
 			if err != nil {
 				t.Fatalf("ParseCalendar: %v", err)
