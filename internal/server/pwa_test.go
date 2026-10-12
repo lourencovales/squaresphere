@@ -1,7 +1,10 @@
 package server_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"image/png"
 	"net/http"
 	"strings"
 	"testing"
@@ -41,15 +44,19 @@ func TestManifestServedAndValid(t *testing.T) {
 	if ct := rec.Header().Get("Content-Type"); ct != "application/manifest+json" {
 		t.Errorf("Content-Type = %q, want application/manifest+json", ct)
 	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
+		t.Errorf("Cache-Control = %q, want no-cache", cc)
+	}
 
 	var m struct {
-		Name       string `json:"name"`
-		ShortName  string `json:"short_name"`
-		StartURL   string `json:"start_url"`
-		Scope      string `json:"scope"`
-		Display    string `json:"display"`
-		ThemeColor string `json:"theme_color"`
-		Icons      []struct {
+		Name            string `json:"name"`
+		ShortName       string `json:"short_name"`
+		StartURL        string `json:"start_url"`
+		Scope           string `json:"scope"`
+		Display         string `json:"display"`
+		ThemeColor      string `json:"theme_color"`
+		BackgroundColor string `json:"background_color"`
+		Icons           []struct {
 			Src     string `json:"src"`
 			Sizes   string `json:"sizes"`
 			Type    string `json:"type"`
@@ -74,6 +81,9 @@ func TestManifestServedAndValid(t *testing.T) {
 	if m.ThemeColor == "" {
 		t.Error("theme_color is empty")
 	}
+	if m.BackgroundColor == "" {
+		t.Error("background_color is empty")
+	}
 
 	var have192, have512, haveMaskable bool
 	for _, icon := range m.Icons {
@@ -81,9 +91,23 @@ func TestManifestServedAndValid(t *testing.T) {
 			t.Errorf("icon with empty src: %+v", icon)
 			continue
 		}
-		// Every declared icon must be servable, or the install prompt fails.
-		if rec := get(t, icon.Src); rec.Code != http.StatusOK {
+		// Every declared icon must be servable at the declared size, or the
+		// install prompt rejects the manifest.
+		rec := get(t, icon.Src)
+		if rec.Code != http.StatusOK {
 			t.Errorf("icon %s -> status %d, want 200", icon.Src, rec.Code)
+			continue
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != "image/png" {
+			t.Errorf("icon %s Content-Type = %q, want image/png", icon.Src, ct)
+		}
+		cfg, err := png.DecodeConfig(bytes.NewReader(rec.Body.Bytes()))
+		if err != nil {
+			t.Errorf("icon %s is not a decodable PNG: %v", icon.Src, err)
+			continue
+		}
+		if got := fmt.Sprintf("%dx%d", cfg.Width, cfg.Height); got != icon.Sizes {
+			t.Errorf("icon %s is %s, manifest declares %s", icon.Src, got, icon.Sizes)
 		}
 		switch icon.Sizes {
 		case "192x192":
