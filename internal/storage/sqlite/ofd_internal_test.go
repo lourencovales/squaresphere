@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"modernc.org/sqlite"
@@ -35,10 +36,43 @@ func swapOpenDB(t *testing.T, fn func(string, string) (*sql.DB, error)) {
 	t.Cleanup(func() { openDB = prev })
 }
 
+// unsetEnv removes key for one test and restores it, so a developer or CI
+// environment that set the OFD escape hatch cannot change what a test observes.
+// (t.Setenv cannot unset.)
+func unsetEnv(t *testing.T, key string) {
+	t.Helper()
+	value, ok := os.LookupEnv(key)
+	if !ok {
+		return
+	}
+	if err := os.Unsetenv(key); err != nil {
+		t.Fatalf("unset %s: %v", key, err)
+	}
+	t.Cleanup(func() {
+		if err := os.Setenv(key, value); err != nil {
+			t.Errorf("restore %s: %v", key, err)
+		}
+	})
+}
+
+// envWithout returns env with every entry for key removed.
+func envWithout(env []string, key string) []string {
+	kept := make([]string, 0, len(env))
+	for _, kv := range env {
+		if strings.HasPrefix(kv, key+"=") {
+			continue
+		}
+		kept = append(kept, kv)
+	}
+	return kept
+}
+
 // TestOpenEnablesOFDLockingBeforeConnecting pins the ordering: the switch is
 // process-wide and one-shot, so Open must flip it before the driver opens (and
 // locks) the database file.
 func TestOpenEnablesOFDLockingBeforeConnecting(t *testing.T) {
+	unsetEnv(t, envOFDLocking)
+
 	opened := false
 	called := false
 	swapOpenDB(t, func(driver, dsn string) (*sql.DB, error) {
@@ -94,6 +128,27 @@ func TestOpenToleratesLateOFDLocking(t *testing.T) {
 	defer db.Close()
 }
 
+// TestOpenHonoursExplicitOFDLockingEnv pins the escape hatch: when an operator
+// has set MODERNC_SQLITE_OFD_LOCK, the driver already decided at initialization
+// and Open must not override it, so =0 really does switch OFD locks off.
+func TestOpenHonoursExplicitOFDLockingEnv(t *testing.T) {
+	t.Setenv(envOFDLocking, "0")
+	called := false
+	swapOFDLocking(t, func(bool) (bool, error) {
+		called = true
+		return false, nil
+	})
+
+	db, err := Open(t.Context(), filepath.Join(t.TempDir(), "webmail.sqlite3"))
+	if err != nil {
+		t.Fatalf("Open with an explicit OFD setting: %v", err)
+	}
+	defer db.Close()
+	if called {
+		t.Error("Open overrode an explicit MODERNC_SQLITE_OFD_LOCK setting")
+	}
+}
+
 const ofdChildEnv = "WEBMAIL_TEST_OFD_CHILD"
 
 // TestOpenEnablesOFDLockingInFreshProcess proves, against the real driver, that
@@ -105,8 +160,9 @@ func TestOpenEnablesOFDLockingInFreshProcess(t *testing.T) {
 	if os.Getenv(ofdChildEnv) != "" {
 		t.Skip("only runs as the re-exec'd child")
 	}
+	unsetEnv(t, envOFDLocking)
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestOFDLockingChildProcess$")
-	cmd.Env = append(os.Environ(), ofdChildEnv+"=1")
+	cmd.Env = append(envWithout(os.Environ(), envOFDLocking), ofdChildEnv+"=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("child process: %v\n%s", err, out)
 	}
@@ -118,6 +174,7 @@ func TestOFDLockingChildProcess(t *testing.T) {
 	if os.Getenv(ofdChildEnv) == "" {
 		t.Skip("only runs as the re-exec'd child of TestOpenEnablesOFDLockingInFreshProcess")
 	}
+	unsetEnv(t, envOFDLocking)
 	path := filepath.Join(t.TempDir(), "webmail.sqlite3")
 	db, err := Open(t.Context(), path)
 	if err != nil {

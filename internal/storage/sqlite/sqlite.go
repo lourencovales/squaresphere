@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"os"
 	"time"
 
 	"modernc.org/sqlite"
@@ -68,9 +69,11 @@ func (d *DB) sql() *sql.DB { return d.db }
 // migration runner in one place (internal/storage.openSQLite does exactly
 // that).
 func Open(ctx context.Context, path string) (*DB, error) {
+	logger := slog.Default()
+
 	// Process-wide and one-shot, so it cannot be a DSN parameter like the
 	// PRAGMAs below: it must run before the first connection is opened.
-	enableOFDLocking(slog.Default())
+	enableOFDLocking(logger)
 
 	// The DSN may come from config, so a _pragma value must be a single
 	// statement; StrictPragmas is process-wide and idempotent.
@@ -86,11 +89,20 @@ func Open(ctx context.Context, path string) (*DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("ping sqlite database %q: %w", path, err)
 	}
+	// Report the mode actually in effect: the process's first lock attempt
+	// happens during the ping, so a filesystem that rejected OFD locks has
+	// silently fallen back by now.
+	logger.Debug("sqlite: connected", "ofd_locking", sqlite.OFDLockingEnabled())
 	return &DB{db: db}, nil
 }
 
 // Close releases the pool.
 func (d *DB) Close() { d.db.Close() }
+
+// envOFDLocking is the driver's own switch for Linux OFD locks. The driver
+// reads it once, when the package initializes, so webmail honours it as an
+// escape hatch instead of overriding it (see enableOFDLocking).
+const envOFDLocking = "MODERNC_SQLITE_OFD_LOCK"
 
 // enableOFDLocking turns on Linux open-file-description locks for this process
 // before the first connection is opened (ADR-0015). It is a hardening measure,
@@ -99,12 +111,16 @@ func (d *DB) Close() { d.db.Close() }
 // strips SQLite's transaction locks, while an OFD lock belongs to the open file
 // description and survives it.
 //
-// The switch is process-wide and one-shot, and it overrides the driver's
-// MODERNC_SQLITE_OFD_LOCK environment variable, which the library reads once at
-// initialization; that variable stays only as an escape hatch. OFD locks exist
-// on Linux only, and a kernel or filesystem may reject them and fall back to
-// POSIX locks permanently, so a failure here is logged and never fatal.
+// OFD locks exist on Linux only, and a kernel or filesystem may reject them and
+// fall back to POSIX locks permanently, so a failure here is logged and never
+// fatal. MODERNC_SQLITE_OFD_LOCK stays a real escape hatch: when an operator has
+// set it, the driver already decided at initialization and this leaves that
+// decision alone, so MODERNC_SQLITE_OFD_LOCK=0 still switches OFD locks off.
 func enableOFDLocking(logger *slog.Logger) {
+	if _, ok := os.LookupEnv(envOFDLocking); ok {
+		logger.Debug("sqlite: " + envOFDLocking + " is set; leaving the OFD locking decision to the driver")
+		return
+	}
 	prev, err := ofdLocking(true)
 	switch {
 	case err == nil:
