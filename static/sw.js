@@ -9,12 +9,19 @@
 // The app is server-rendered, so "offline data" is the rendered pages the user
 // has visited: read-only, shown with the offline banner. Mutations are never
 // cached or replayed.
+//
+// Two caches, because one of them is sensitive. The shell holds only public
+// static assets and is shared safely; the page cache holds rendered mail and is
+// purged whenever the session ends, so a second user on the same browser profile
+// can never be served the first user's pages (see purgePages).
 "use strict";
 
-// Bump the version to drop every previous shell cache on activate.
+// Bump a version to drop the matching previous cache on activate.
 const SHELL_CACHE = "webmail-shell-v1";
-const SHELL_PREFIX = "webmail-shell-";
+const PAGES_CACHE = "webmail-pages-v1";
+const CACHE_PREFIX = "webmail-";
 const OFFLINE_URL = "/static/offline.html";
+const LOGIN_PATH = "/login";
 
 // The shell: everything needed to render a cached page offline. Every entry is
 // public, so precaching works before the user signs in.
@@ -68,7 +75,7 @@ self.addEventListener("activate", function (event) {
       .then(function (names) {
         return Promise.all(
           names.map(function (name) {
-            if (name !== SHELL_CACHE && name.indexOf(SHELL_PREFIX) === 0) {
+            if (name.startsWith(CACHE_PREFIX) && name !== SHELL_CACHE && name !== PAGES_CACHE) {
               return caches.delete(name);
             }
             return undefined;
@@ -80,6 +87,20 @@ self.addEventListener("activate", function (event) {
       })
   );
 });
+
+// the page may tell the worker the session has ended (logout), which must drop
+// the previous session's rendered pages.
+self.addEventListener("message", function (event) {
+  const data = event.data || {};
+  if (data.type === "session-ended") {
+    event.waitUntil(purgePages());
+  }
+});
+
+// purgePages drops the rendered-page cache. The shell is public and stays.
+function purgePages() {
+  return caches.delete(PAGES_CACHE);
+}
 
 self.addEventListener("fetch", function (event) {
   const request = event.request;
@@ -121,7 +142,7 @@ async function cacheFirst(request) {
     return cached;
   }
   const response = await fetch(request);
-  await putIfCacheable(request, response);
+  await putIfCacheable(request, response, SHELL_CACHE);
   return response;
 }
 
@@ -130,7 +151,17 @@ async function cacheFirst(request) {
 async function networkFirst(request) {
   try {
     const response = await fetch(request);
-    await putIfCacheable(request, response);
+    // A redirected navigation was bounced to the sign-in page: the session has
+    // ended, so the previous session's cached pages must not survive.
+    if (response.redirected) {
+      await purgePages();
+      return response;
+    }
+    if (isLoginResponse(response)) {
+      await purgePages();
+      return response;
+    }
+    await putIfCacheable(request, response, PAGES_CACHE);
     return response;
   } catch {
     const cached = await caches.match(request);
@@ -141,10 +172,7 @@ async function networkFirst(request) {
     if (offline) {
       return offline;
     }
-    return new Response("Offline", {
-      status: 503,
-      headers: { "Content-Type": "text/plain; charset=utf-8" },
-    });
+    return plainResponse(503, "Offline");
   }
 }
 
@@ -154,7 +182,7 @@ function staleWhileRevalidate(event) {
   const request = event.request;
   const fresh = fetch(request)
     .then(function (response) {
-      return putIfCacheable(request, response).then(function () {
+      return putIfCacheable(request, response, PAGES_CACHE).then(function () {
         return response;
       });
     })
@@ -167,33 +195,41 @@ function staleWhileRevalidate(event) {
     return (
       cached ||
       fresh.then(function (response) {
-        return response || offlineResponse();
+        return response || plainResponse(503, "Offline");
       })
     );
   });
 }
 
 // putIfCacheable stores a response unless it is an error, a redirect (an expired
-// session bouncing to /login), or explicitly uncacheable.
-async function putIfCacheable(request, response) {
+// session bouncing to /login), or explicitly uncacheable. The sign-in page is
+// never stored, so a logged-out navigation cannot feed the page cache.
+async function putIfCacheable(request, response, cacheName) {
   if (!response || !response.ok || response.redirected) {
     return;
   }
-  const control = response.headers.get("Cache-Control") || "";
-  if (control.indexOf("no-store") !== -1) {
+  if (isLoginResponse(response)) {
     return;
   }
-  const cache = await caches.open(SHELL_CACHE);
+  const control = response.headers.get("Cache-Control") || "";
+  if (control.includes("no-store")) {
+    return;
+  }
+  const cache = await caches.open(cacheName);
   await cache.put(request, response.clone());
 }
 
-async function offlineResponse() {
-  const offline = await caches.match(OFFLINE_URL);
-  if (offline) {
-    return offline;
+function isLoginResponse(response) {
+  try {
+    return new URL(response.url).pathname === LOGIN_PATH;
+  } catch {
+    return false;
   }
-  return new Response("Offline", {
-    status: 503,
+}
+
+function plainResponse(status, body) {
+  return new Response(body, {
+    status: status,
     headers: { "Content-Type": "text/plain; charset=utf-8" },
   });
 }

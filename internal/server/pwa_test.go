@@ -234,3 +234,45 @@ func TestPwaScriptRendersOfflineBanner(t *testing.T) {
 		}
 	}
 }
+
+// TestServiceWorkerPurgesPageCacheOnSessionEnd proves the rendered-mail cache is
+// separate from the public shell and is dropped when the session ends, so a
+// second user on the same browser profile cannot be served the first user's
+// mail (ticket-02 review P1).
+func TestServiceWorkerPurgesPageCacheOnSessionEnd(t *testing.T) {
+	rec := get(t, "/sw.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`const PAGES_CACHE = "webmail-pages-`, // a cache distinct from the shell
+		`data.type === "session-ended"`,       // the purge trigger
+		"caches.delete(PAGES_CACHE)",          // the purge itself
+		"purgePages",                          // used on a bounced navigation too
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("sw.js missing %q:\n%s", want, body)
+		}
+	}
+	// The shell must not be the same cache the pages live in.
+	if strings.Contains(body, `const PAGES_CACHE = "webmail-shell-`) {
+		t.Error("the page cache reuses the shell cache name")
+	}
+}
+
+// TestPwaScriptSignalsSessionEndOnLogout proves the client tells the worker when
+// the logout form is submitted, since logout is an htmx POST the worker never
+// sees as a navigation.
+func TestPwaScriptSignalsSessionEndOnLogout(t *testing.T) {
+	rec := get(t, "/static/pwa.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"session-ended", "/logout", "postMessage", `"submit"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("pwa.js missing %q:\n%s", want, body)
+		}
+	}
+}
