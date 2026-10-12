@@ -1097,8 +1097,15 @@ func TestCalendarInviteRetryRendersNonEditablePanel(t *testing.T) {
 	if strings.Contains(body, "Save changes") {
 		t.Errorf("invite retry rendered a Save changes button:\n%s", body)
 	}
-	if !strings.Contains(body, "Retry sending invitation") {
+	if !strings.Contains(body, ">Retry sending</button>") {
 		t.Errorf("invite retry has no explicit retry control:\n%s", body)
+	}
+	// The panel copy must be trigger-neutral: the same invite_retry flag is set
+	// when an invitation send fails AND when a removal CANCEL is still owed, and
+	// only the page's error line names which. Copy that says "invitation" is
+	// wrong on the cancellation path.
+	if !strings.Contains(body, "Retrying sends the message that could not be delivered.") {
+		t.Errorf("retry panel copy is not trigger-neutral:\n%s", body)
 	}
 	if !strings.Contains(body, `name="invite_retry" value="1"`) {
 		t.Errorf("invite retry panel lost its invite_retry marker:\n%s", body)
@@ -1155,7 +1162,7 @@ func TestCalendarSaveFailureBeforeWriteKeepsEditableForm(t *testing.T) {
 	if strings.Contains(body, `name="invite_retry"`) {
 		t.Errorf("pre-write validation failure wrongly rendered the retry marker:\n%s", body)
 	}
-	if strings.Contains(body, "Retry sending invitation") {
+	if strings.Contains(body, `class="calendar-retry"`) {
 		t.Errorf("pre-write validation failure wrongly rendered the retry panel:\n%s", body)
 	}
 }
@@ -1460,6 +1467,14 @@ func TestCalendarSaveSurfacesRetryForPreservedOutstandingCancel(t *testing.T) {
 		body := rec.Body.String()
 		if !strings.Contains(body, `name="invite_retry" value="1"`) {
 			t.Errorf("save preserving an outstanding CANCEL did not surface the retry affordance:\n%s", body)
+		}
+		// The owed-CANCEL path shares the invite_retry flag, so the panel must not
+		// claim an invitation was involved; the error line names the cancellation.
+		if !strings.Contains(body, "Retrying sends the message that could not be delivered.") {
+			t.Errorf("owed-CANCEL retry panel copy is not trigger-neutral:\n%s", body)
+		}
+		if !strings.Contains(body, "a cancellation email is still owed") {
+			t.Errorf("owed-CANCEL save did not report the specific reason:\n%s", body)
 		}
 		if !strings.Contains(body, `name="path" value="/cal/work/e.ics"`) {
 			t.Errorf("retry affordance does not name the saved resource:\n%s", body)

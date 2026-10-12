@@ -243,11 +243,11 @@
 <input type="hidden" name="uid" value="{{.Form.UID}}">
 <input type="hidden" name="invite_retry" value="1">
 <section class="calendar-retry">
-<h2>Invitation not sent</h2>
-<p>The event <strong>{{.Form.Title}}</strong> was saved, but its invitation email could not be sent. Retrying resends the saved invitation.</p>
+<h2>Message not sent</h2>
+<p>The event <strong>{{.Form.Title}}</strong> was saved. Retrying sends the message that could not be delivered.</p>
 </section>
 <div class="actions">
-<button type="submit" class="primary">Retry sending invitation</button>
+<button type="submit" class="primary">Retry sending</button>
 <button type="button" hx-get="/calendar" hx-target="#calendar" hx-swap="outerHTML">Cancel</button>
 </div>
 </form>
