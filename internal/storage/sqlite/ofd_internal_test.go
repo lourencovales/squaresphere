@@ -103,6 +103,7 @@ func TestOpenEnablesOFDLockingBeforeConnecting(t *testing.T) {
 // TestOpenToleratesUnavailableOFDLocking pins that a platform or filesystem
 // without OFD locks does not fail startup: the driver falls back to POSIX locks.
 func TestOpenToleratesUnavailableOFDLocking(t *testing.T) {
+	unsetEnv(t, envOFDLocking)
 	swapOFDLocking(t, func(bool) (bool, error) {
 		return false, sqlite.ErrOFDLockingUnavailable
 	})
@@ -117,6 +118,7 @@ func TestOpenToleratesUnavailableOFDLocking(t *testing.T) {
 // TestOpenToleratesLateOFDLocking pins that a caller which already opened a
 // database file does not crash the process when Open tries to enable the switch.
 func TestOpenToleratesLateOFDLocking(t *testing.T) {
+	unsetEnv(t, envOFDLocking)
 	swapOFDLocking(t, func(bool) (bool, error) {
 		return false, sqlite.ErrOFDLockingTooLate
 	})

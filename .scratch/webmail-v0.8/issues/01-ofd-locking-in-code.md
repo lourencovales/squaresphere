@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** —
-**Status:** open
+**Status:** resolved
 
 The v0.7 whole-release review found a hardening gap: the ops docs tell an
 operator to set `MODERNC_SQLITE_OFD_LOCK=1`, but nothing in the code enables it,
@@ -40,3 +40,20 @@ forget.
 
 - Unit test for ordering/handling; the existing gate; an independent `reviewer`
   pass.
+
+## Resolution
+
+Commits `431c077` (implementation) and `e4a27df` (review fixes) on `v0.8`.
+
+`sqlite.Open` now calls `enableOFDLocking` before the first connection, so a
+SQLite deployment takes OFD locks with no environment variable. `Unavailable`
+and `TooLate` are logged and never fatal. Actioned from review: the escape hatch
+is real — an explicit `MODERNC_SQLITE_OFD_LOCK` is left to the driver, so `=0`
+still switches OFD locks off — and `Open` logs the mode actually in effect (the
+query runs after the ping, so a filesystem that rejects F_OFD has already fallen
+back). Tests pin the call order, both tolerated errors, the hatch, and the
+ordering against the real driver in a re-exec'd child process, and neutralise an
+ambient `MODERNC_SQLITE_OFD_LOCK` so they cannot pass vacuously.
+
+Independently reviewed twice (the second pass re-verified the fixes against the
+driver source); verdict **OK**.
