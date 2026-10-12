@@ -920,9 +920,9 @@ Close the release: refresh the v0.1 debt ledger, add the CHANGELOG v0.2 section 
 
 ---
 
-## Phase v0.2-5: Deferred out of v0.2 (accepted limitations)
+## Phase v0.2-5: Declared unsupported in 1.0 (not deferred)
 
-Two operator-scoped verifications were consciously re-scoped out of v0.2 and recorded as accepted limitations in docs/release-notes-v0.2.md. The client code and its graceful/fallback paths ship and are tested; only the live-server proof is deferred.
+Two operator-scoped verifications were re-scoped out of v0.2. Until the v1.0 effort they read as "deferred", which implies delivery is planned; it is not. They are now declared **unsupported in 1.0**: the client code ships and its degradation path is tested, but the live paths have never been exercised against a server that provides them. Dovecot with the quota plugin and Pigeonhole on 4190 are both standard, so the code is kept for deployments that have them, and the operator carries the risk. The provisioning checklists are retained in .scratch/webmail-v0.2/.
 
 ### Tasks
 
@@ -930,7 +930,7 @@ Two operator-scoped verifications were consciously re-scoped out of v0.2 and rec
 
 **Depends on:** none
 
-The operator does not run the Dovecot quota plugin and defers enabling it, so live QUOTA/GETQUOTAROOT verification is deferred. The quota footer keeps its unit-tested graceful-unavailable path; the provisioning checklist is retained in .scratch/webmail-v0.2/issues/09-dev-quota-server.md.
+**Unsupported in 1.0.** The quota client and its footer ship, and its graceful-unavailable path is unit- and integration-tested (the reference server does not advertise QUOTA, so the folder pane degrades to an unavailable state instead of failing the folder load). Live QUOTA/GETQUOTAROOT against a server that DOES advertise it has never been run: the operator here does not enable the Dovecot quota plugin. A deployment that has the plugin may use the footer, on its own. The provisioning checklist is retained in .scratch/webmail-v0.2/issues/09-dev-quota-server.md. Not deferred: nothing is planned to close it.
 
 **Acceptance criteria:**
 
@@ -943,7 +943,7 @@ The operator does not run the Dovecot quota plugin and defers enabling it, so li
 
 **Depends on:** none
 
-mail.assilvestrar.club:4190 is connection-refused, so the ManageSieve client and UI ship config-gated and fake-verified only; the integration test skips when 4190 does not answer. The Pigeonhole provisioning checklist is retained in .scratch/webmail-v0.2/issues/21-managesieve-impl.md.
+**Unsupported in 1.0.** The ManageSieve client, the rules builder and the raw Sieve editor ship, config-gated, verified against fakes only. mail.assilvestrar.club:4190 is connection-refused, so the integration test skips when 4190 does not answer, and the rules page reports unavailable rather than appearing to have no scripts. A deployment running Pigeonhole may use it, on its own. The provisioning checklist is retained in .scratch/webmail-v0.2/issues/21-managesieve-impl.md. Not deferred: nothing is planned to close it.
 
 **Acceptance criteria:**
 

@@ -373,6 +373,30 @@ Mailbox format (`maildir` vs `sdbox`) is invisible to the client over IMAP, but
 `sdbox` batches multi-message `FETCH`es better; there is no webmail setting for
 this, it is a Dovecot-side choice.
 
+### Quota and ManageSieve are unsupported
+
+Two features ship but are **not supported in 1.0**, because neither live path has
+ever been exercised against a server that provides it:
+
+| Feature | What ships | Why unsupported |
+| --- | --- | --- |
+| Quota footer (`QUOTA` / `GETQUOTAROOT`) | The client and the footer, with a tested graceful-unavailable path | The reference server runs without the Dovecot quota plugin, so live verification has never run |
+| Rules editing (ManageSieve, port 4190) | The client, the rules builder and the raw Sieve editor, config-gated | The reference server refuses 4190, so the client is verified against fakes only |
+
+Both are standard on a postfix + dovecot stack — the Dovecot quota plugin, and
+Pigeonhole on 4190 — so the code is kept, and a deployment that has them can use
+it. That use is **on you**: a bug in either path will not be caught here.
+
+What *is* tested is the degradation, which is what a deployment without them
+hits. A server that does not advertise `QUOTA` produces an unavailable footer
+rather than a failed folder load, and a refused ManageSieve port reports the
+rules page as unavailable rather than showing no scripts. Neither path hangs:
+both are bounded by a timeout.
+
+[`docs/compatibility.md`](compatibility.md) records this in the support envelope,
+and the plan of record marks both `unsupported` rather than `deferred`, because
+nothing is planned to close them.
+
 ## 6. Postfix submission verification
 
 The webmail submits through the same account it reads with, over STARTTLS on
