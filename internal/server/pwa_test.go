@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image/png"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -172,5 +173,64 @@ func TestRegistrationScriptIsFeatureDetected(t *testing.T) {
 	}
 	if !strings.Contains(body, "catch") {
 		t.Errorf("pwa.js does not tolerate a registration failure:\n%s", body)
+	}
+}
+
+// TestServiceWorkerShellAssetsAreServable proves every path the worker precaches
+// is actually served: cache.addAll rejects the whole shell if one entry 404s, so
+// a typo here would silently disable offline support.
+func TestServiceWorkerShellAssetsAreServable(t *testing.T) {
+	rec := get(t, "/sw.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	start := strings.Index(body, "const SHELL_ASSETS = [")
+	if start < 0 {
+		t.Fatal("sw.js has no SHELL_ASSETS precache list")
+	}
+	list := body[start:]
+	if end := strings.Index(list, "];"); end >= 0 {
+		list = list[:end]
+	}
+	matches := regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(list, -1)
+	if len(matches) < 5 {
+		t.Fatalf("precache list has %d entries, want the shell", len(matches))
+	}
+	for _, match := range matches {
+		path := match[1]
+		if rec := get(t, path); rec.Code != http.StatusOK {
+			t.Errorf("precached asset %s -> status %d, want 200 (cache.addAll would fail the install)", path, rec.Code)
+		}
+	}
+}
+
+// TestOfflineFallbackIsPublic proves the fallback document the worker serves for
+// an uncached navigation is reachable without a session.
+func TestOfflineFallbackIsPublic(t *testing.T) {
+	rec := get(t, "/static/offline.html")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Errorf("Content-Type = %q, want text/html", ct)
+	}
+	if !strings.Contains(rec.Body.String(), "offline") {
+		t.Errorf("offline fallback does not say it is offline:\n%s", rec.Body.String())
+	}
+}
+
+// TestPwaScriptRendersOfflineBanner proves the client script still registers the
+// worker and wires the offline banner to the online/offline events.
+func TestPwaScriptRendersOfflineBanner(t *testing.T) {
+	rec := get(t, "/static/pwa.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"offline-banner", `"online"`, `"offline"`, "navigator.onLine", "/sw.js"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("pwa.js missing %q:\n%s", want, body)
+		}
 	}
 }

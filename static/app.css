@@ -564,3 +564,28 @@ kbd {
   border-radius: var(--radius);
   padding: 0.8rem;
 }
+
+/* Offline banner (static/pwa.js). Shown while the browser reports offline, so a
+   page served from the service-worker cache is not mistaken for live mail. */
+.offline-banner {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  padding: 0.5rem 1rem;
+  text-align: center;
+  font-size: 0.875rem;
+  color: var(--text);
+  background: var(--surface-muted);
+  border-bottom: 1px solid var(--border);
+}
+
+.offline-banner[hidden] {
+  display: none;
+}
+
+/* The offline fallback document the worker serves for an uncached navigation. */
+.offline-fallback {
+  max-width: 32rem;
+  margin: 4rem auto;
+  padding: 0 1rem;
+}
