@@ -749,6 +749,26 @@ func caseEnvelopeUpsertBatchIsIdempotent(ctx context.Context, s Store) error {
 	if n, err := s.Envelopes.Count(ctx, userID, "INBOX", 1000); err != nil || n != len(batch) {
 		return fmt.Errorf("Count after re-batch = (%d, %v), want (%d, nil)", n, err, len(batch))
 	}
+	// Idempotence means the re-batch re-applies the same values, not merely
+	// that the row count stayed put: a driver that skipped the second write
+	// and left stale rows behind must be caught.
+	got, err := s.Envelopes.List(ctx, userID, "INBOX", 1000, len(batch)+1, 0)
+	if err != nil {
+		return fmt.Errorf("List after re-batch: %w", err)
+	}
+	if len(got) != len(batch) {
+		return fmt.Errorf("listed %d rows after re-batch, want %d", len(got), len(batch))
+	}
+	byUID := make(map[uint32]cache.Envelope, len(got))
+	for _, e := range got {
+		byUID[e.UID] = e
+	}
+	for _, want := range batch {
+		stored, ok := byUID[want.UID]
+		if !ok || !sameEnvelope(stored, want) {
+			return fmt.Errorf("row uid %d after re-batch = (%+v, present=%v), want %+v", want.UID, stored, ok, want)
+		}
+	}
 	if err := s.Envelopes.UpsertBatch(ctx, nil); err != nil {
 		return fmt.Errorf("empty UpsertBatch: %w", err)
 	}

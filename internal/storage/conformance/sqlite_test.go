@@ -3,6 +3,8 @@ package conformance
 import (
 	"context"
 	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -73,11 +75,21 @@ func (d divergentSessions) Create(ctx context.Context, s session.Session) (sessi
 	return out, nil
 }
 
-// TestConformanceSuiteCatchesDivergence proves the suite is not tautological: a
-// store that violates a contract must make the matching case fail. Without this
-// guard a table of always-green cases would prove nothing. It uses fresh stores
-// on each side so the baseline run cannot make the divergent run fail for an
-// unrelated reason (such as a primary-key clash).
+// brokenStoreEnv, when set, tells the test binary to run the whole conformance
+// suite against a deliberately divergent store. It marks the re-exec'd child of
+// TestConformanceSuiteCatchesDivergence.
+const brokenStoreEnv = "CONFORMANCE_BROKEN_STORE"
+
+// TestConformanceSuiteCatchesDivergence proves the suite is not tautological in
+// two ways. For the two named cases below it breaks the matching contract and
+// checks that case fails through findCase. It then re-execs the test binary with
+// brokenStoreEnv set so the whole suite (Run) runs against a divergent store and
+// must exit non-zero — at least one case fails. The named cases show the
+// matching case reports the break; the whole-suite run shows the suite's
+// sensitivity is not limited to those two cases. Without this guard a table of
+// always-green cases would prove nothing. It uses fresh stores on each side so
+// the baseline run cannot make the divergent run fail for an unrelated reason
+// (such as a primary-key clash).
 func TestConformanceSuiteCatchesDivergence(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -102,6 +114,30 @@ func TestConformanceSuiteCatchesDivergence(t *testing.T) {
 			}
 		})
 	}
+
+	// The targeted cases above prove only those two are sensitive. Run the whole
+	// suite against a divergent store in a child process so its expected failure
+	// (at least one case) does not fail this test by being observed in-process.
+	t.Run("whole_suite", func(t *testing.T) {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestConformanceBrokenStoreHelper$")
+		cmd.Env = append(os.Environ(), brokenStoreEnv+"=1")
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Fatalf("whole conformance suite passed against a divergent store; the suite is tautological\n%s", out)
+		}
+	})
+}
+
+// TestConformanceBrokenStoreHelper is not a test of its own: it is the child
+// process TestConformanceSuiteCatchesDivergence re-execs with brokenStoreEnv set
+// to run the whole suite against a divergent store. It skips in a normal run.
+func TestConformanceBrokenStoreHelper(t *testing.T) {
+	if os.Getenv(brokenStoreEnv) == "" {
+		t.Skip("only runs as the re-exec'd child of TestConformanceSuiteCatchesDivergence")
+	}
+	s := newSQLiteStore(t)
+	s.Users = &divergentUsers{UserStore: s.Users}
+	Run(t, s)
 }
 
 // findCase returns the named case, failing the test when the name is unknown so
