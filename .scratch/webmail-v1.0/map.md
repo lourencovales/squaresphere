@@ -25,6 +25,24 @@ Serial, per D17:
 5. `06`, `07` — independent once `01` has fixed the vocabulary.
 6. `09` — needs all of the above.
 
+## Outcome
+
+**Released.** `v1.0` @ `a04a4c6`, published with a verified static asset.
+
+- `01` `02` `04` `05` `06` `07` `08` `09` — resolved and reviewed.
+- `03` — **`ready-for-human`**: both agent passes ran (no P0/P1; four claims
+  falsified and corrected, one of them a dead feature), and
+  [`docs/security/security-review-brief.md`](../../docs/security/security-review-brief.md)
+  is ready for a person. An agent VM cannot discharge it.
+- `10` — open: the security follow-ups the adversarial pass left behind.
+
+The effort's most reusable lesson is not in the product. **Four times a reviewer
+caught a false claim in my own writing, and three of those were real defects**:
+rotation's premise, the coverage floor's premise, "the regression test would have
+caught it", and "both paths are bounded by a timeout". Every one came from
+writing a claim while *reading* code rather than *running* it. Two of them had
+been shipping since v0.2.
+
 ## Decisions so far
 
 The scoping interview's outcomes are the decision log in [spec.md](spec.md).

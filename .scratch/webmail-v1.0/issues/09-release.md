@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** 01, 02, 03, 04, 05, 06, 07, 08
-**Status:** open
+**Status:** resolved
 
 ## Context
 
@@ -68,4 +68,44 @@ also the checkpoint that none of them is merely asserted.
 
 ## Resolution
 
-_(pending)_
+**Released.** `v1.0` is tagged at `a04a4c6` and published; the asset
+`webmail-linux-amd64` (35,198,785 bytes) is verified **statically linked**
+(`ldd` → "not a dynamic executable"), reports `v1.0`, and contains the new
+`/healthz`/`/readyz` routes. The release body is the `## [v1.0]` CHANGELOG
+section, as the workflow expects.
+
+### Gated on the promises, not just the tests
+
+Each v1.0 promise was checked against an artefact rather than asserted:
+
+| Promise | Backed by |
+| --- | --- |
+| Interfaces frozen, deprecation policy, support envelope, v0.9-only sources | `docs/compatibility.md`, linked from the README |
+| Security properties known and attacked | `docs/security/threat-model.md`, the two agent passes, and the human brief |
+| Runnable and upgradable | `/healthz` + `/readyz` (live-verified against a real Postgres outage), the tested upgrade path and downgrade story |
+| Rotation operable | `webmail-rotate-key -dry-run`, its guarantees pinned by named tests, contract in ADR-0010 |
+| The gate enforces | `scripts/check-gate.sh`, both checks demonstrated failing |
+| Nothing silently unverified | live `QUOTA`/ManageSieve declared `unsupported` with their degradation tested |
+
+Plan of record: `v1.0-1.1/2/4/5/6/7/8` are `shipped`; **`1.3` is left unstatused
+because it awaits a human**, and `1.9` because it is this ticket. A new `v1.0-2`
+phase records the open security follow-ups so they live in the plan of record and
+not only in a scratch ticket.
+
+### What the release says about itself
+
+`docs/release-notes-v1.0.md` leads with the reframing — a promise, not a feature
+count — and is explicit about what is **not** finished: the external security
+review (ticket `03`, `ready-for-human`), i18n and WCAG conformance (a recorded
+decision), metrics, and the scale envelope. It also lists the five bugs the effort
+found by *running* what the plan described instead of reading it.
+
+`docs/release-notes-v0.9.md` gained the signpost the reviewer asked for — an
+annotation, not a rewrite, since "stays deferred" was true when written and the
+record should stay the record.
+
+### Final gate
+
+`gofmt` clean; `CGO_ENABLED=0 go build ./...`; `go vet ./...`; `go test ./...`;
+`./scripts/ci.sh` → **CI OK**; module coverage **80.6%** with the floor enforced;
+the v0.9 dev stack still serving `/healthz 200 /readyz 200` afterwards.
