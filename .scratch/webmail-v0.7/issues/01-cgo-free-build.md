@@ -40,6 +40,8 @@ cgo-free, so the constraint lives on the build steps.
 
 Implemented in `5f57b91`. The reviewer's P1 (the `v0.7` branch was missing from
 `ci.yaml`'s filters, so the new build step never ran here) and both P2s are fixed
-in the follow-up commit: `v0.7` added to both branch lists, ticket 03 now names
+in the follow-up commit: `v0.7` was added to both branch lists at the time (the
+list was later replaced by the self-maintaining `v*` glob in `ab05eeb`), ticket
+03 now names
 `StrictPragmas(true)` and bounded-pool work, and the spec records FTS5/benchmarks
 as out of scope.

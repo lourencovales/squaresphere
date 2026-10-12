@@ -51,7 +51,7 @@ CREATE DATABASE webmail OWNER webmail;
 SQL
 ```
 
-Then apply the migrations. They live in `migrations/` (embedded in the
+Then apply the migrations. They live in `migrations/postgres/` (embedded in the
 `webmail-migrate` binary), are applied in ascending version order, and are
 idempotent — the runner records applied versions in a `schema_migrations` table
 and skips them on later runs.
@@ -68,7 +68,7 @@ two forms are equivalent:
 /usr/local/bin/webmail-migrate -dsn 'postgres://...'
 ```
 
-The schema created by `migrations/0001_init.sql` … `0007_calendar_prefs.sql`
+The schema created by `migrations/postgres/0001_init.sql` … `0007_calendar_prefs.sql`
 covers `users`, `sessions` (the encrypted password vault), `mailbox_index`
 (with the v0.2 `syncing` marker), the `envelope_cache`, login rate-limit
 counters, per-user settings, the persisted `message_render` cache, the v0.2
