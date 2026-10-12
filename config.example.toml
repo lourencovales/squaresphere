@@ -33,10 +33,22 @@ starttls = true
 timeout = "30s"
 dial_timeout = "10s"
 
+[storage]
+# Persistence backend: "postgres" (the default) or "sqlite".
+# The SQLite driver is not implemented yet (v0.7 tickets 03/04); selecting it
+# fails at startup with an actionable error. Postgres remains the default so
+# existing deployments are untouched.
+driver = "postgres"
+
 [postgres]
 dsn = "postgres://webmail:webmail@localhost:5432/webmail?sslmode=disable"
 max_conns = 10
 min_conns = 1
+
+[sqlite]
+# SQLite database file, used only when storage.driver = "sqlite". Put it on
+# local disk (never a network filesystem) and back it up with VACUUM INTO.
+path = ""
 
 [session]
 cookie_name = "webmail_session"

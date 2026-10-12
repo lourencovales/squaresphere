@@ -15,13 +15,13 @@ import (
 // list row.
 type CachedSearchStore struct {
 	registry  *imap.Registry
-	index     *cache.IndexRepository
-	envelopes *cache.EnvelopeRepository
+	index     cache.IndexStore
+	envelopes cache.EnvelopeStore
 }
 
 // NewCachedSearchStore wires the connection registry and the cache repositories
 // into the SearchStore seam.
-func NewCachedSearchStore(registry *imap.Registry, index *cache.IndexRepository, envelopes *cache.EnvelopeRepository) *CachedSearchStore {
+func NewCachedSearchStore(registry *imap.Registry, index cache.IndexStore, envelopes cache.EnvelopeStore) *CachedSearchStore {
 	return &CachedSearchStore{registry: registry, index: index, envelopes: envelopes}
 }
 

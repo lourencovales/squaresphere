@@ -2,9 +2,9 @@
 //
 // It loads and validates the configuration at startup so that a bad
 // configuration fails fast, before any listener or connection is opened, then
-// wires the login dependencies (Postgres pool, session repository, password
-// vault, IMAP authenticator) and serves the HTTP surface. Further IMAP/SMTP
-// wiring is added by later tickets.
+// opens the configured storage backend, wires the login dependencies (session
+// repository, password vault, IMAP authenticator) and serves the HTTP surface.
+// Further IMAP/SMTP wiring is added by later tickets.
 package main
 
 import (
@@ -20,7 +20,6 @@ import (
 	"git.assilvestrar.club/lourenco/webmail"
 	"git.assilvestrar.club/lourenco/webmail/internal/addressbook"
 	"git.assilvestrar.club/lourenco/webmail/internal/auth"
-	"git.assilvestrar.club/lourenco/webmail/internal/cache"
 	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
 	"git.assilvestrar.club/lourenco/webmail/internal/config"
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
@@ -28,7 +27,7 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/server"
 	"git.assilvestrar.club/lourenco/webmail/internal/session"
 	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/webmail/internal/storage"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
@@ -86,16 +85,20 @@ func main() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), startupTimeout)
 	defer cancel()
-	st, err := store.OpenWithConfig(ctx, store.Config{
-		DSN:      cfg.Postgres.DSN,
-		MaxConns: cfg.Postgres.MaxConns,
-		MinConns: cfg.Postgres.MinConns,
+	backend, err := storage.Open(ctx, storage.Config{
+		Driver: cfg.Storage.Driver,
+		Postgres: storage.PostgresConfig{
+			DSN:      cfg.Postgres.DSN,
+			MaxConns: cfg.Postgres.MaxConns,
+			MinConns: cfg.Postgres.MinConns,
+		},
+		SQLite: storage.SQLite{Path: cfg.SQLite.Path},
 	})
 	if err != nil {
-		slog.Error("failed to open database", "error", err)
+		slog.Error("failed to open storage", "error", err)
 		os.Exit(1)
 	}
-	defer st.Close()
+	defer backend.Close()
 
 	registry, err := imap.NewRegistry(
 		imap.Config{Host: cfg.IMAP.Host, Port: cfg.IMAP.Port},
@@ -145,16 +148,10 @@ func main() {
 		MaxRecipients:  cfg.Limits.MaxRecipients,
 	})
 
-	sessions := session.New(st.Pool())
-
 	// The envelope cache serves both the list (MessageStore) and the message
 	// view's delete/star mutations (MessageActions), so one instance is wired to
 	// both seams.
-	messages := server.NewCachedMessageStore(
-		registry,
-		cache.NewIndexRepository(st.Pool()),
-		cache.NewEnvelopeRepository(st.Pool()),
-	)
+	messages := server.NewCachedMessageStore(registry, backend.Index, backend.Envelopes)
 
 	srv := server.New(slog.Default(), renderer, webmail.Static(),
 		server.WithFolders(server.NewPoolFolderSource(registry)),
@@ -162,18 +159,14 @@ func main() {
 		server.WithMessages(messages),
 		server.WithMessageActions(messages),
 		server.WithMessageSource(server.NewPoolMessageSource(registry)),
-		server.WithSearch(server.NewCachedSearchStore(
-			registry,
-			cache.NewIndexRepository(st.Pool()),
-			cache.NewEnvelopeRepository(st.Pool()),
-		)),
+		server.WithSearch(server.NewCachedSearchStore(registry, backend.Index, backend.Envelopes)),
 		server.WithComposeLimits(cfg.Limits.MaxMessageSize, cfg.Limits.MaxAttachments),
 		server.WithAuth(server.AuthConfig{
-			Sessions:   sessions,
+			Sessions:   backend.Sessions,
 			Vault:      vault,
 			Auth:       auth.New(imap.Config{Host: cfg.IMAP.Host, Port: cfg.IMAP.Port}),
-			Users:      st,
-			Failures:   st,
+			Users:      backend.Users,
+			Failures:   backend.Failures,
 			Pools:      registry,
 			CookieName: cfg.Session.CookieName,
 			TTL:        cfg.Session.TTL.Std(),
@@ -186,9 +179,9 @@ func main() {
 		server.WithRealtime(realtimeWatchers),
 		server.WithSender(smtpTransport),
 		server.WithSentFiler(server.NewPoolSentFiler(registry)),
-		// Per-user UI preferences (ticket 37): the Postgres-backed store read
+		// Per-user UI preferences (ticket 37): the storage-backed store read
 		// and written by the /settings handlers.
-		server.WithSettings(st),
+		server.WithSettings(backend.Settings),
 		// The Compose autocomplete and contacts page's CardDAV address book
 		// (ticket 16). CardDAV is the source of truth; requests authenticate
 		// with the session's mail password, never a second credential.
@@ -200,22 +193,22 @@ func main() {
 		server.WithCalendar(calendar.NewFactory(cfg.CalDAV.URL).
 			WithCalendarName(cfg.CalDAV.CalendarName)),
 		// Per-user calendar visibility and colour (ticket 09), persisted in
-		// the same Postgres store as the other preferences.
-		server.WithCalendarPrefs(st),
+		// the same storage backend as the other preferences.
+		server.WithCalendarPrefs(backend.CalendarPrefs),
 		// Per-user send-as identities (tickets 17, 18): the store the settings
 		// page edits and compose/reply select a From from. SMTP still
 		// authenticates with the session password.
-		server.WithIdentities(st),
+		server.WithIdentities(backend.Identities),
 		// ManageSieve filter editing (ticket 21): the per-user script store
 		// over the ManageSieve connection manager.
 		server.WithFilters(server.NewPoolFilterStore(sieveManager)),
 		// Persisted render cache (ticket 45): the second level behind the
 		// in-memory sanitize.RenderCache, so a restart does not re-sanitize.
-		server.WithRenderStore(cache.NewRenderRepository(st.Pool())),
+		server.WithRenderStore(backend.Render),
 	)
 	// Background maintenance: expired sessions and long-stale failed-login
 	// windows are swept periodically so neither table grows without bound.
-	stopMaintenance := startMaintenance(st, sessions, slog.Default())
+	stopMaintenance := startMaintenance(backend, slog.Default())
 	defer stopMaintenance()
 
 	httpSrv := &http.Server{
@@ -243,19 +236,19 @@ func main() {
 // windows are drained in bounded batches, so maintenance never becomes one
 // large, lock-heavy statement. A sweep error is logged and the loop continues,
 // so a transient database failure cannot take the server down.
-func startMaintenance(st *store.Store, sessions *session.Repository, logger *slog.Logger) (stop func()) {
+func startMaintenance(backend *storage.Backend, logger *slog.Logger) (stop func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		ticker := time.NewTicker(maintenanceInterval)
 		defer ticker.Stop()
-		sweep(ctx, st, sessions, logger)
+		sweep(ctx, backend, logger)
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				sweep(ctx, st, sessions, logger)
+				sweep(ctx, backend, logger)
 			}
 		}
 	})
@@ -265,20 +258,10 @@ func startMaintenance(st *store.Store, sessions *session.Repository, logger *slo
 	}
 }
 
-// sweep runs one bounded maintenance pass.
-func sweep(ctx context.Context, st *store.Store, sessions *session.Repository, logger *slog.Logger) {
-	if _, err := sessions.PurgeExpired(ctx); err != nil {
-		logger.Error("maintenance: purge expired sessions", "error", err)
-	}
-	cutoff := time.Now().Add(-staleFailureRetention)
-	for {
-		n, err := st.PurgeStaleFailures(ctx, cutoff, store.DefaultStaleFailureBatch)
-		if err != nil {
-			logger.Error("maintenance: purge stale failure counters", "error", err)
-			return
-		}
-		if n < store.DefaultStaleFailureBatch {
-			return
-		}
+// sweep runs one bounded maintenance pass. A sweep error is logged and the loop
+// continues, so a transient database failure cannot take the server down.
+func sweep(ctx context.Context, backend *storage.Backend, logger *slog.Logger) {
+	if err := backend.Maintain(ctx); err != nil {
+		logger.Error("maintenance: sweep", "error", err)
 	}
 }

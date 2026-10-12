@@ -27,6 +27,20 @@ type Envelope struct {
 	InternalDate time.Time // zero stores SQL NULL
 }
 
+// EnvelopeStore is the envelope_cache surface the server's message list,
+// search, and sync path read and write through. *EnvelopeRepository is the
+// Postgres implementation; a second backend supplies its own.
+type EnvelopeStore interface {
+	Upsert(ctx context.Context, e Envelope) error
+	UpsertBatch(ctx context.Context, records []Envelope) error
+	List(ctx context.Context, userID int64, mailbox string, uidValidity uint32, limit, offset int) ([]Envelope, error)
+	Count(ctx context.Context, userID int64, mailbox string, uidValidity uint32) (int, error)
+	Search(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f SearchFilter, limit, offset int) ([]Envelope, error)
+	SetFlag(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, flag int32, on bool) error
+	Delete(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32) error
+	DeleteMailbox(ctx context.Context, userID int64, mailbox string) (int64, error)
+}
+
 // EnvelopeRepository reads and writes the envelope_cache table.
 type EnvelopeRepository struct {
 	pool *pgxpool.Pool
@@ -196,6 +210,9 @@ func (r *EnvelopeRepository) DeleteMailbox(ctx context.Context, userID int64, ma
 	}
 	return tag.RowsAffected(), nil
 }
+
+// Compile-time proof the Postgres repository satisfies the seam.
+var _ EnvelopeStore = (*EnvelopeRepository)(nil)
 
 // nullableTime returns t as a SQL NULL when it is the zero time, so a message
 // with no reported INTERNALDATE stores NULL rather than year 1. It is kept

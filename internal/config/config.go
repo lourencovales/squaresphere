@@ -55,7 +55,9 @@ type Config struct {
 	IMAP        IMAP        `toml:"imap"`
 	ManageSieve ManageSieve `toml:"managesieve"`
 	SMTP        SMTP        `toml:"smtp"`
+	Storage     Storage     `toml:"storage"`
 	Postgres    Postgres    `toml:"postgres"`
+	SQLite      SQLite      `toml:"sqlite"`
 	Session     Session     `toml:"session"`
 	Limits      Limits      `toml:"limits"`
 	CardDAV     CardDAV     `toml:"carddav"`
@@ -132,6 +134,20 @@ type SMTP struct {
 	StartTLS    bool     `toml:"starttls"`
 	Timeout     Duration `toml:"timeout"`
 	DialTimeout Duration `toml:"dial_timeout"`
+}
+
+// Storage selects the persistence backend. Postgres is the default; SQLite is
+// opt-in and configured by the [sqlite] section. The value is one of the driver
+// names in internal/storage.
+type Storage struct {
+	Driver string `toml:"driver"` // postgres or sqlite
+}
+
+// SQLite configures the embedded SQLite backend selected by
+// storage.driver = "sqlite". The driver lands in v0.7 tickets 03/04; until then
+// selecting it fails at startup with an actionable error.
+type SQLite struct {
+	Path string `toml:"path"`
 }
 
 // Postgres configures the connection pool to the envelope/session database.
@@ -234,6 +250,9 @@ func Defaults() Config {
 			StartTLS:    true,
 			Timeout:     Duration(30 * time.Second),
 			DialTimeout: Duration(10 * time.Second),
+		},
+		Storage: Storage{
+			Driver: "postgres",
 		},
 		Postgres: Postgres{
 			DSN:      "postgres://webmail:webmail@localhost:5432/webmail?sslmode=disable",
@@ -458,6 +477,8 @@ func applyEnv(cfg *Config) error {
 		return err
 	}
 
+	envString("WEBMAIL_STORAGE_DRIVER", &cfg.Storage.Driver)
+
 	envString("WEBMAIL_POSTGRES_DSN", &cfg.Postgres.DSN)
 	if err := envInt32("WEBMAIL_POSTGRES_MAX_CONNS", &cfg.Postgres.MaxConns); err != nil {
 		return err
@@ -465,6 +486,8 @@ func applyEnv(cfg *Config) error {
 	if err := envInt32("WEBMAIL_POSTGRES_MIN_CONNS", &cfg.Postgres.MinConns); err != nil {
 		return err
 	}
+
+	envString("WEBMAIL_SQLITE_PATH", &cfg.SQLite.Path)
 
 	envString("WEBMAIL_SESSION_COOKIE_NAME", &cfg.Session.CookieName)
 	if err := envDuration("WEBMAIL_SESSION_TTL", &cfg.Session.TTL); err != nil {
@@ -562,17 +585,26 @@ func (c *Config) validate() error {
 		errs = append(errs, errors.New("smtp.dial_timeout must be positive"))
 	}
 
-	if c.Postgres.DSN == "" {
-		errs = append(errs, errors.New("postgres.dsn must not be empty"))
-	}
-	if c.Postgres.MaxConns < 1 {
-		errs = append(errs, fmt.Errorf("postgres.max_conns %d must be at least 1", c.Postgres.MaxConns))
-	}
-	if c.Postgres.MinConns < 0 {
-		errs = append(errs, fmt.Errorf("postgres.min_conns %d must not be negative", c.Postgres.MinConns))
-	}
-	if c.Postgres.MinConns > c.Postgres.MaxConns {
-		errs = append(errs, fmt.Errorf("postgres.min_conns %d must not exceed postgres.max_conns %d", c.Postgres.MinConns, c.Postgres.MaxConns))
+	switch c.Storage.Driver {
+	case "postgres":
+		if c.Postgres.DSN == "" {
+			errs = append(errs, errors.New("postgres.dsn must not be empty when storage.driver is \"postgres\""))
+		}
+		if c.Postgres.MaxConns < 1 {
+			errs = append(errs, fmt.Errorf("postgres.max_conns %d must be at least 1", c.Postgres.MaxConns))
+		}
+		if c.Postgres.MinConns < 0 {
+			errs = append(errs, fmt.Errorf("postgres.min_conns %d must not be negative", c.Postgres.MinConns))
+		}
+		if c.Postgres.MinConns > c.Postgres.MaxConns {
+			errs = append(errs, fmt.Errorf("postgres.min_conns %d must not exceed postgres.max_conns %d", c.Postgres.MinConns, c.Postgres.MaxConns))
+		}
+	case "sqlite":
+		if c.SQLite.Path == "" {
+			errs = append(errs, errors.New("sqlite.path is required when storage.driver is \"sqlite\""))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("storage.driver %q must be one of postgres, sqlite", c.Storage.Driver))
 	}
 
 	if c.Session.CookieName == "" {

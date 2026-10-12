@@ -49,15 +49,6 @@ func (a registryAcquirer) Acquire(ctx context.Context, username, password string
 	return lease, nil
 }
 
-// mailboxIndex is the mailbox_index read/write seam the store reads sync state
-// through and the Syncer records bookkeeping through. *cache.IndexRepository
-// satisfies it; the store holds the interface so a test can drive a cold folder
-// without Postgres.
-type mailboxIndex interface {
-	Get(ctx context.Context, userID int64, mailbox string) (cache.MailboxState, error)
-	Update(ctx context.Context, state cache.MailboxState) error
-}
-
 // folderSyncer is the sync command surface the store drives over one lease.
 // *imap.Syncer satisfies it; a test injects a fake to observe that the
 // background fill is detached from the request context and shared by
@@ -75,15 +66,15 @@ type folderSyncer interface {
 // fills older pages while concurrent requests share it through flight.
 type CachedMessageStore struct {
 	leases    leaseAcquirer
-	index     mailboxIndex
-	envelopes *cache.EnvelopeRepository
+	index     cache.IndexStore
+	envelopes cache.EnvelopeStore
 	flight    *singleFlight
 	syncer    folderSyncer
 }
 
 // NewCachedMessageStore wires the connection registry and the cache
 // repositories into the MessageStore seam.
-func NewCachedMessageStore(registry *imap.Registry, index *cache.IndexRepository, envelopes *cache.EnvelopeRepository) *CachedMessageStore {
+func NewCachedMessageStore(registry *imap.Registry, index cache.IndexStore, envelopes cache.EnvelopeStore) *CachedMessageStore {
 	return &CachedMessageStore{
 		leases:    registryAcquirer{registry: registry},
 		index:     index,
@@ -211,7 +202,7 @@ func (s *CachedMessageStore) fillColdSync(ctx context.Context, q MessageQuery, c
 
 // envelopeWriter adapts the ticket-13 envelope repository to the Syncer's
 // EnvelopeWriter seam.
-type envelopeWriter struct{ repo *cache.EnvelopeRepository }
+type envelopeWriter struct{ repo cache.EnvelopeStore }
 
 // Upsert stores one synced message's list metadata in the envelope cache.
 func (w envelopeWriter) Upsert(ctx context.Context, r imap.EnvelopeRecord) error {
@@ -255,7 +246,7 @@ func (w envelopeWriter) DeleteMailbox(ctx context.Context, userID int64, mailbox
 
 // indexWriter adapts the ticket-13 index repository to the Syncer's IndexStore
 // seam.
-type indexWriter struct{ repo *cache.IndexRepository }
+type indexWriter struct{ repo cache.IndexStore }
 
 // Update records a mailbox's sync bookkeeping in the mailbox index.
 func (w indexWriter) Update(ctx context.Context, s imap.MailboxState) error {

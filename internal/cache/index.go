@@ -41,6 +41,14 @@ type MailboxState struct {
 	Syncing bool
 }
 
+// IndexStore is the mailbox_index surface the server's message list and sync
+// path read and write through. *IndexRepository is the Postgres implementation;
+// a second backend supplies its own.
+type IndexStore interface {
+	Get(ctx context.Context, userID int64, mailbox string) (MailboxState, error)
+	Update(ctx context.Context, s MailboxState) error
+}
+
 // IndexRepository reads and writes the mailbox_index table.
 type IndexRepository struct {
 	pool *pgxpool.Pool
@@ -91,3 +99,6 @@ ON CONFLICT (user_id, mailbox) DO UPDATE SET
 	}
 	return nil
 }
+
+// Compile-time proof the Postgres repository satisfies the seam.
+var _ IndexStore = (*IndexRepository)(nil)

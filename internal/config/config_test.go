@@ -72,6 +72,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.SMTP.Port != 587 || !cfg.SMTP.StartTLS {
 		t.Errorf("smtp defaults = %+v", cfg.SMTP)
 	}
+	if cfg.Storage.Driver != "postgres" {
+		t.Errorf("storage.driver = %q, want the postgres default", cfg.Storage.Driver)
+	}
 	if cfg.Session.CookieName != "webmail_session" || cfg.Session.TTL.Std() != 24*time.Hour {
 		t.Errorf("session defaults = %+v", cfg.Session)
 	}
@@ -384,6 +387,16 @@ func TestLoadInvalidConfig(t *testing.T) {
 			wantSub: "ttl",
 		},
 		{
+			name:    "bad storage driver",
+			body:    "[storage]\ndriver = \"mysql\"\n",
+			wantSub: "storage.driver",
+		},
+		{
+			name:    "sqlite without a path",
+			body:    "[storage]\ndriver = \"sqlite\"\n",
+			wantSub: "sqlite.path",
+		},
+		{
 			name:    "invalid env bool",
 			body:    "",
 			env:     map[string]string{"WEBMAIL_SMTP_STARTTLS": "maybe"},
@@ -507,6 +520,53 @@ func TestLoadSessionHardeningAndTrustedProxies(t *testing.T) {
 	}
 	if got := cfg.Server.TrustedProxyPrefixes(); !slices.Equal(got, want) {
 		t.Errorf("trusted proxies = %v, want %v", got, want)
+	}
+}
+
+// TestLoadSQLiteBackend proves the sqlite selection needs only a path: the
+// postgres DSN is not required once another driver is chosen.
+func TestLoadSQLiteBackend(t *testing.T) {
+	clearWebmailEnv(t)
+	setRequiredKey(t)
+	t.Setenv("WEBMAIL_POSTGRES_DSN", "")
+
+	path := writeConfig(t, `
+[storage]
+driver = "sqlite"
+
+[sqlite]
+path = "/var/lib/webmail/webmail.sqlite3"
+`)
+
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Storage.Driver != "sqlite" {
+		t.Errorf("storage.driver = %q, want sqlite", cfg.Storage.Driver)
+	}
+	if cfg.SQLite.Path != "/var/lib/webmail/webmail.sqlite3" {
+		t.Errorf("sqlite.path = %q, want the configured path", cfg.SQLite.Path)
+	}
+}
+
+// TestLoadStorageEnvOverrides proves the backend selector and SQLite path honour
+// the WEBMAIL_* naming convention.
+func TestLoadStorageEnvOverrides(t *testing.T) {
+	clearWebmailEnv(t)
+	setRequiredKey(t)
+	t.Setenv("WEBMAIL_STORAGE_DRIVER", "sqlite")
+	t.Setenv("WEBMAIL_SQLITE_PATH", "/srv/webmail/webmail.sqlite3")
+
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Storage.Driver != "sqlite" {
+		t.Errorf("storage.driver = %q, want the env value sqlite", cfg.Storage.Driver)
+	}
+	if cfg.SQLite.Path != "/srv/webmail/webmail.sqlite3" {
+		t.Errorf("sqlite.path = %q, want the env value", cfg.SQLite.Path)
 	}
 }
 

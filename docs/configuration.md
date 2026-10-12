@@ -58,13 +58,42 @@ The submission server used to send mail.
 | `timeout` | `WEBMAIL_SMTP_TIMEOUT` | `30s` | Overall command timeout. |
 | `dial_timeout` | `WEBMAIL_SMTP_DIAL_TIMEOUT` | `10s` | Connection timeout. |
 
-## `[postgres]`
+## `[storage]`
+
+The persistence backend. **Postgres is the default**, so an existing
+deployment is untouched by upgrading. SQLite is opt-in for small, single-instance
+installs; the CGO-free driver lands in v0.7 tickets 03/04 and selecting it
+currently fails at startup with an actionable error. See
+[`docs/adr/0015-sqlite-storage-backend.md`](adr/0015-sqlite-storage-backend.md).
 
 | Key | Env | Default | Notes |
 | --- | --- | --- | --- |
-| `dsn` | `WEBMAIL_POSTGRES_DSN` | `postgres://webmail:webmail@localhost:5432/webmail?sslmode=disable` | libpq/pgx connection string. |
+| `driver` | `WEBMAIL_STORAGE_DRIVER` | `postgres` | `postgres` or `sqlite`. Any other value fails validation. |
+
+## `[postgres]`
+
+Settings for the Postgres backend, used when `storage.driver = "postgres"`
+(the default). `dsn` is required for that backend; the pool bounds are not
+validated when another driver is selected.
+
+| Key | Env | Default | Notes |
+| --- | --- | --- | --- |
+| `dsn` | `WEBMAIL_POSTGRES_DSN` | `postgres://webmail:webmail@localhost:5432/webmail?sslmode=disable` | libpq/pgx connection string. Required when `storage.driver = "postgres"`. |
 | `max_conns` | `WEBMAIL_POSTGRES_MAX_CONNS` | `10` | Pool maximum, ≥ 1. |
 | `min_conns` | `WEBMAIL_POSTGRES_MIN_CONNS` | `1` | Pool minimum, ≥ 0 and ≤ `max_conns`. |
+
+## `[sqlite]`
+
+Settings for the embedded SQLite backend, used when
+`storage.driver = "sqlite"`. The driver lands in v0.7 tickets 03/04; until then
+this block only validates, and startup fails with a clear "not implemented"
+error. Put the file on local disk — SQLite's WAL mode does not work over a
+network filesystem — and back it up with `VACUUM INTO`, not a plain `cp` while
+the server runs.
+
+| Key | Env | Default | Notes |
+| --- | --- | --- | --- |
+| `path` | `WEBMAIL_SQLITE_PATH` | — (required for SQLite) | Path to the SQLite database file. Required when `storage.driver = "sqlite"`. |
 
 ## `[session]`
 
