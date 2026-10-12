@@ -58,7 +58,7 @@ that changed are the operability ones (health endpoints, the enforced quality
 gate, the documented support envelope); everything else is the v0.9 surface, now
 promised rather than merely present.
 
-| Capability | Webmail v0.9 | Roundcube |
+| Capability | Webmail | Roundcube |
 | --- | --- | --- |
 | IMAP login, server-side sessions, encrypted password vault | Yes | Yes |
 | Storage backend | Yes (Postgres by default; optional embedded SQLite with OFD locking for small single-instance installs) | Yes (Postgres/MySQL/SQLite) |
@@ -72,7 +72,7 @@ promised rather than merely present.
 | Compose, reply, reply-all, forward, drafts, send (587 STARTTLS), save-to-Sent | Yes | Yes |
 | Search over cached envelopes with IMAP fallback | Yes (SQLite uses an FTS5 trigram index; Postgres scans) | Yes |
 | Realtime new-mail updates | Yes (per-user+mailbox IDLE, cap 2, + long poll) | Yes |
-| Quota display | Partial (live `QUOTA` deferred in v0.2 → graceful unavailable) | Yes |
+| Quota display | Partial (live `QUOTA` deferred in v0.2, **unsupported since v1.0** → graceful unavailable) | Yes |
 | Keyboard shortcuts | Yes (`j` `k` `o`/Enter `r` `f` `d` `s` `?`) | Yes |
 | Per-user settings, light/dark theme, responsive layout | Yes | Yes |
 | Address book / contacts (CardDAV) | Yes | Yes |
@@ -83,7 +83,7 @@ promised rather than merely present.
 | Offline reading | Partial (read-only: the pages you have visited) | Partial |
 | Timezone-aware recurrence, single-occurrence vs series edits | Yes (no "this and future") | Yes |
 | Send-as identities / aliases | Yes (display name + From + Reply-To) | Yes |
-| Sieve / filter editing (ManageSieve) | Yes (config-gated; live verify deferred) | Yes |
+| Sieve / filter editing (ManageSieve) | Yes (config-gated; live verify **unsupported since v1.0**) | Yes |
 | Session encryption key rotation | Yes (`webmail-rotate-key`) | Yes |
 | Health/readiness endpoints (`/healthz`, `/readyz`) | Yes | No |
 | OpenPGP / S/MIME | No | Via plugins |
