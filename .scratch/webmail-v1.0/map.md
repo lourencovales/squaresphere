@@ -20,10 +20,10 @@ Serial, per D17:
 2. ~~`02` — the threat model~~ **resolved** — `docs/security/threat-model.md`;
    no mitigation failed falsification.
 3. `03` — needs `02` (now unblocked).
-4. `05`, `06`, `07` — independent once `01` has fixed the vocabulary. The
-   coverage gate (`05`) lands **after** the remaining code changes, so the 80%
-   floor sits above reality with real margin rather than at a knife edge.
-5. `09` — needs all of the above.
+4. ~~`05` — enforce the quality gate~~ **resolved** — `scripts/check-gate.sh`
+   enforces the 80% floor and the test-presence check; both demonstrated failing.
+5. `06`, `07` — independent once `01` has fixed the vocabulary.
+6. `09` — needs all of the above.
 
 ## Decisions so far
 
