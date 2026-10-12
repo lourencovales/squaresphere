@@ -3,8 +3,8 @@
 **Status:** open — scoping settled (see *Decisions*); the contract (ticket `01`) is
 written, the remaining tickets are not started
 **Plan of record:** `docs/blueprint.json` (the `v1.0-1` phase is in place)
-**Scoping only:** this effort writes documents and tests no product code until
-ticket `01` has landed the v1.0 definition.
+**Sequencing:** ticket `01` (the v1.0 definition) has landed; the remaining tickets
+write code and tests, run serially and definition-first.
 
 ## Why
 

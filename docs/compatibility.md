@@ -47,7 +47,7 @@ sections are frozen:
 
 The `[[session.retired_keys]]` array-of-tables is part of `[session]`, and is how
 a rotated-out key stays readable until `webmail-rotate-key` has re-encrypted
-every row.
+every row. v1.0 adds a `--dry-run` flag to that command (see *What v1.0 is*).
 
 Three keys are security-relevant and called out rather than left to the table:
 `server.trusted_proxies` (only list a reverse proxy you control, since it decides

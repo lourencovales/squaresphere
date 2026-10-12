@@ -15,8 +15,9 @@
 
 Serial, per D17:
 
-1. `01` — the v1.0 definition (unblocked; everything is measured against it).
-2. `02` — the threat model (unblocked).
+1. ~~`01` — the v1.0 definition~~ **resolved** — `docs/compatibility.md` is the
+   contract; the `v1.0-1` phase is in the plan of record.
+2. `02` — the threat model (unblocked; the next ticket).
 3. `03` — needs `02`.
 4. `04`, `05`, `06`, `07`, `08` — independent once `01` has fixed the vocabulary.
 5. `09` — needs all of the above.
@@ -24,4 +25,12 @@ Serial, per D17:
 ## Decisions so far
 
 The scoping interview's outcomes are the decision log in [spec.md](spec.md).
-Nothing here is claimed yet.
+
+- **`01` (resolved).** The v1.0 contract is [`docs/compatibility.md`](../docs/compatibility.md):
+  frozen config sections, HTTP routes and storage schema; the plugin hook API
+  explicitly excluded as an internal seam; a deprecation policy; the support
+  envelope; v0.9-only upgrade sources; and the deliberately-unaddressed list.
+  Finding worth carrying forward: **the plan of record contradicted itself about
+  key rotation** — task 8.5 (shipped) claimed it was never implemented while
+  `v0.2-2.2` (shipped) says it shipped, and the code agrees with `v0.2-2.2`.
+  Ticket `08` was re-scoped accordingly, and the false sentence withdrawn.
