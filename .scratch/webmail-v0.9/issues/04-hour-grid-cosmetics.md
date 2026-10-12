@@ -49,7 +49,8 @@ pinned zones. Add it to the pinned cases with the correct expected marks.
 
 ## Resolution
 
-Commits `ff233b8` (the code) and `400a01d` (this resolution) on `v0.9`.
+Commits `ff233b8` (the code), `400a01d`/`ea186de` (this resolution) and `4418f2d`
+(the two review fixes below) on `v0.9`.
 
 **A — retry re-render.** The `calendar-invite-retry` panel now also carries the
 hidden `view` and `date` fields the submitting view needs (guarded so `date` is
@@ -109,3 +110,15 @@ correct fix cannot be local to `gridMarks`: the hour marks inherit a day key tha
 was itself built by `AddDate` on a normalised instant. The day-start pipeline was
 repaired because otherwise the fix would not change what the page actually
 renders.
+
+**Review fixes.** Both reviews returned OK with one P2 each, and both were closed
+rather than recorded. The retry panel read its date from `(index .Grid 0)`, which
+the month view has no `Grid` for, so a month retry re-anchored to *today*;
+`agendaPage` now carries `AnchorDate` and the panel posts it unconditionally
+(`TestCalendarMonthInviteRetryStaysInTheMonth` is red before the fix and pins that
+a past month is returned to). `gridBlock` still computed its day end with a raw
+`AddDate` on a local midnight — correct only while `materializeDays` keeps feeding
+it real-midnight keys — and now uses `addDays`, removing that hidden invariant.
+One cosmetic note accepted as-is: the hour labels now hang just below their line
+rather than being vertically centred on it (the deliberate removal of
+`translateY(-50%)`).
