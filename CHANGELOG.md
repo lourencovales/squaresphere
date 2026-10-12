@@ -4,6 +4,53 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
+## [v0.9] - 2026-10-12
+
+Ninth release: **invitation-ledger correctness, retry UX, and hour-grid DST
+cosmetics**, plus the plan-of-record truth. The reply ledger survives every
+resource-rebuilding write, a failed invitation/occurrence `CANCEL` retries
+through a read-only control that cannot discard edits, a clear-all `CANCEL`
+keeps its first attempt's send-as identity, and the calendar hour grid stops
+mis-labelling DST columns. The original 37-task MVP plan now says it shipped,
+and the deferred offline work is recorded as blocked on a superseding ADR.
+
+- **Reply ledger survives every rebuild.** `ReapplyAttendeeResponseRevisions`
+  copies the stored `X-WEBMAIL-RESP-SEQ`/`-DTSTAMP` ledger onto the matching
+  rebuilt `ATTENDEE` lines on the whole-event edit, the occurrence save/cancel
+  seam, and `storeAttendeeResponse`'s stored-copy rebuild; both ledger
+  properties are still stripped from every outgoing `REQUEST`/`CANCEL`/`REPLY`.
+- **Read-only invitation retry.** A failed invitation retry renders a distinct
+  panel carrying only CSRF/path/UID/flag with one **Retry sending** control and
+  no editable field, so a resubmit can no longer silently discard edits; the
+  delete-retry branch and a pre-write failure stay editable.
+- **Occurrence-delete retry and clear-all `CANCEL` identity.** An occurrence
+  delete flushes the removal-`CANCEL` ledger and, on failure, surfaces a
+  read-only retry scoped to the occurrence (never the series). The ledger now
+  records `X-WEBMAIL-CANCEL-ORGANIZER`/`-ORGANIZER-CN`, so a retried clear-all
+  `CANCEL` carries the same `ORGANIZER` (incl. `CN`) and `From` as the first
+  attempt; a v0.8 address-only ledger still reads.
+- **Hour-grid retry re-render and DST cosmetics.** A successful retry from a
+  day/week grid re-renders that grid (a month retry returns to its month). Each
+  hour-grid column builds its own hour labels, so a label matches its line across
+  a 23-/25-hour DST column, and `dayStart`/`addDays` fix midnight-less zones such
+  as `America/Havana` (correct 23-mark day, correct day keys).
+- **Plan of record.** All 37 MVP tasks in phases 1–8 are annotated with a status
+  verified against the tree (all shipped); `v0.6-2.3` (reply ledger) is struck
+  from the deferred list; `v0.6-2.1` (queued actions/client-side calendar sync)
+  stays deferred and is recorded as needing a superseding **ADR-0014**, which
+  gains a visible `Update (v0.9)` note; `v0.2-5` stays deferred. The historical
+  `docs/release-notes-v0.8.md` points at what v0.9 closed.
+- **Verification.** `./scripts/ci.sh` `CI OK`; integration **32 PASS / 1 SKIP**;
+  conformance **22/22 on Postgres and SQLite**; browser smoke **19 PASS / 1 SKIP,
+  exit 0**; every ticket independently reviewed.
+- **Accepted limitations** (full list in
+  [`docs/release-notes-v0.9.md`](docs/release-notes-v0.9.md)): inherent —
+  unsigned invitations (no S/MIME), no sharing/ACLs, no horizontal scale-out,
+  best-effort background reminders; open — queued actions/client-side calendar
+  sync (`v0.6-2.1`), **deferred and blocked on superseding ADR-0014**;
+  `RebuildSearchIndex` operator-run; SQLite short-term search folding; and the
+  unchanged v0.7 SQLite single-writer/local-disk limits.
+
 ## [v0.8] - 2026-10-12
 
 Eighth release: **FTS5-backed SQLite search, a SQLite → Postgres store-migration

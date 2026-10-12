@@ -6,7 +6,8 @@ postfix + dovecot + postgres mail stack. The plan of record is
 decisions live in `docs/adr/` and domain vocabulary in `GLOSSARY.md`.
 Deployment is documented in [`docs/deployment.md`](docs/deployment.md); what
 shipped in this release and its known limitations are in
-[`docs/release-notes-v0.8.md`](docs/release-notes-v0.8.md) (the v0.7 baseline is
+[`docs/release-notes-v0.9.md`](docs/release-notes-v0.9.md) (the v0.8 baseline is
+[`docs/release-notes-v0.8.md`](docs/release-notes-v0.8.md), the v0.7 baseline is
 [`docs/release-notes-v0.7.md`](docs/release-notes-v0.7.md), the v0.6 baseline is
 [`docs/release-notes-v0.6.md`](docs/release-notes-v0.6.md), and the v0.5, v0.4,
 v0.3, v0.2 and v0.1 baselines are
@@ -45,10 +46,10 @@ upgrades) is `docs/deployment.md`.
 
 ## Feature matrix
 
-How v0.8 compares with a Roundcube-class deployment. "Partial" means the
+How v0.9 compares with a Roundcube-class deployment. "Partial" means the
 feature works but with a documented limitation.
 
-| Capability | Webmail v0.8 | Roundcube |
+| Capability | Webmail v0.9 | Roundcube |
 | --- | --- | --- |
 | IMAP login, server-side sessions, encrypted password vault | Yes | Yes |
 | Storage backend | Yes (Postgres by default; optional embedded SQLite with OFD locking for small single-instance installs) | Yes (Postgres/MySQL/SQLite) |
@@ -79,10 +80,14 @@ feature works but with a documented limitation.
 | Plugin loading | No (compile-time seams + hook bus only) | Yes |
 | Application-UI internationalisation, spell check | No | Yes |
 
-The remaining calendar limitations (no "this and future", sharing/ACLs, the
-week-axis DST labelling cosmetic) and the unsigned-invitation gap are recorded
-in [`docs/release-notes-v0.8.md`](docs/release-notes-v0.8.md) and
-[`docs/release-notes-v0.6.md`](docs/release-notes-v0.6.md); the v0.6 offline
+The v0.9 release closed the v0.8 residuals (the reply ledger, the editable retry
+form, the occurrence-delete retry, the retried clear-all `CANCEL` identity, and
+the hour-grid cosmetics); the remaining calendar limitations (no "this and
+future", sharing/ACLs) and the unsigned-invitation gap are recorded in
+[`docs/release-notes-v0.9.md`](docs/release-notes-v0.9.md) and
+[`docs/release-notes-v0.6.md`](docs/release-notes-v0.6.md), and the queued-actions
+/ client-side-sync item is deferred, blocked on superseding
+[ADR-0014](docs/adr/0014-offline-service-worker.md). The v0.6 offline
 limitations (read-only, page-shaped offline; best-effort background reminders)
 are in the same document; the v0.2 deferrals (live QUOTA and ManageSieve
 verification, the CardDAV/nginx edge fix, the multi-tab cap-2 IDLE behaviour)
