@@ -175,7 +175,7 @@ func Logging(logger *slog.Logger) Middleware {
 // csp is the app-global Content-Security-Policy for the outer document. The
 // sandboxed message iframe has its own stricter policy; per ADR-0005 the two
 // scopes stay distinct.
-const csp = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'"
+const csp = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'"
 
 // hstsMaxAge is the Strict-Transport-Security max-age, one year. The header is
 // sent on every response; browsers apply it only over TLS, and a

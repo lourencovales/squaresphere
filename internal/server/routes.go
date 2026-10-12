@@ -1,15 +1,45 @@
 package server
 
 import (
+	"bytes"
 	"io/fs"
 	"net/http"
+	"time"
 )
+
+// serveAsset serves one file from the embedded static tree, for files that must
+// be reachable at the origin root (/sw.js, the manifest). The caller sets the
+// content type and any cache headers.
+func serveAsset(w http.ResponseWriter, r *http.Request, static fs.FS, name string) {
+	data, err := fs.ReadFile(static, name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(data))
+}
 
 // routes registers the HTTP routes. Paths use the Go 1.22 method+path patterns
 // so a handler only fires for its method.
 func (s *Server) routes(static fs.FS) {
 	if static != nil {
 		s.mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+		// The service worker must live at the origin root so its scope is the whole
+		// app, and the browser fetches the manifest before the user is signed in, so
+		// neither route is behind requireAuth (ticket v0.6/01).
+		s.mux.HandleFunc("GET /sw.js", func(w http.ResponseWriter, r *http.Request) {
+			h := w.Header()
+			h.Set("Content-Type", "text/javascript; charset=utf-8")
+			h.Set("Service-Worker-Allowed", "/")
+			h.Set("Cache-Control", "no-cache")
+			serveAsset(w, r, static, "sw.js")
+		})
+		s.mux.HandleFunc("GET /manifest.webmanifest", func(w http.ResponseWriter, r *http.Request) {
+			h := w.Header()
+			h.Set("Content-Type", "application/manifest+json")
+			h.Set("Cache-Control", "no-cache")
+			serveAsset(w, r, static, "manifest.webmanifest")
+		})
 	}
 
 	// The root has no page of its own yet; send visitors to the entry page.
