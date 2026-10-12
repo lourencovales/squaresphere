@@ -93,6 +93,30 @@ path = "/var/lib/webmail/webmail.sqlite3"
 	}
 }
 
+// TestMigrationConfigFlagsTheWayOutOfAConfigFailure proves that when the config
+// fallback cannot load — the common case being a missing
+// WEBMAIL_SESSION_ENCRYPTION_KEY, which the copy never needs — the error points
+// the operator at -sqlite and -postgres-dsn, which skip loading the server
+// config entirely.
+func TestMigrationConfigFlagsTheWayOutOfAConfigFailure(t *testing.T) {
+	t.Setenv("WEBMAIL_SESSION_ENCRYPTION_KEY", "")
+	path := writeConfig(t, `
+[sqlite]
+path = "/var/lib/webmail/webmail.sqlite3"
+
+[postgres]
+dsn = "postgres://webmail@127.0.0.1/webmail"
+`)
+
+	_, err := migrationConfig(path, "", "", "", false, false)
+	if err == nil {
+		t.Fatal("migrationConfig = nil error, want a config-load failure")
+	}
+	if !strings.Contains(err.Error(), "-sqlite and -postgres-dsn") {
+		t.Errorf("error = %v, want it to point at -sqlite and -postgres-dsn", err)
+	}
+}
+
 // reportFixture is a two-table report: one copied, one skipped.
 func reportFixture() migratestore.Report {
 	return migratestore.Report{Tables: []migratestore.TableReport{

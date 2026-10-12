@@ -261,6 +261,12 @@ func TestMigrateCopiesEveryTable(t *testing.T) {
 	if newIdentity.ID <= fx.identityID {
 		t.Errorf("new identity id = %d, want it greater than the migrated max %d", newIdentity.ID, fx.identityID)
 	}
+
+	// The migrated state must also satisfy the cross-driver behavioural
+	// contract, not just field equality. Run it last: the suite mutates the
+	// store (it upserts its own fixtures, purges expired sessions, and deletes
+	// rows), so it would break the equality/count/identity assertions above.
+	conformance.Run(t, dst)
 }
 
 // TestMigrateRejectsRowCountMismatch proves a destination that already holds

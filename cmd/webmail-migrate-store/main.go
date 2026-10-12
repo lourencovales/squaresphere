@@ -1,6 +1,6 @@
 // Command webmail-migrate-store copies a SQLite deployment's data into
 // Postgres, the one supported migration direction. Run it offline against a
-// stopped server, as docs/deployment.md (§11) describes: take a VACUUM INTO
+// stopped server, as docs/deployment.md (§12) describes: take a VACUUM INTO
 // backup of the SQLite file, run the tool, point the config at Postgres, start.
 //
 // The tool is idempotent and resumable, so an interrupted run can simply be
@@ -93,7 +93,7 @@ func migrationConfig(configPath, sqlitePath, dsn, schema string, includeRenderCa
 
 	app, err := config.Load(configPath)
 	if err != nil {
-		return migratestore.Config{}, fmt.Errorf("load configuration: %w", err)
+		return migratestore.Config{}, fmt.Errorf("load configuration: %w; pass -sqlite and -postgres-dsn to skip loading the server config", err)
 	}
 	if cfg.SQLitePath == "" {
 		cfg.SQLitePath = app.SQLite.Path

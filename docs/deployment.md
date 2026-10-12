@@ -599,8 +599,8 @@ An instance that started on the embedded SQLite backend can graduate to
 Postgres when it grows — more users, write concurrency, or a hosted database.
 The direction is one-way: Postgres is the scale answer, and there is no
 Postgres-to-SQLite tool. The `webmail-migrate-store` command does the copy; it
-reads the SQLite file and writes through the same storage layer the server uses,
-so no hand-rolled SQL is involved.
+reuses the server's connection wiring and migration runner, but reads and writes
+rows directly with raw SQL because the repositories cannot enumerate a table.
 
 ### Procedure
 
@@ -623,6 +623,12 @@ so no hand-rolled SQL is involved.
      -sqlite /var/backups/webmail-2026-01-01.sqlite3 \
      -postgres-dsn 'postgres://webmail@db-host/webmail'
    ```
+
+   Omitting `-sqlite` or `-postgres-dsn` makes the tool fall back to the config
+   file, and loading that full server config requires
+   `WEBMAIL_SESSION_ENCRYPTION_KEY` in the environment — even though the copy
+   itself never needs the key. Passing both flags explicitly, as above, avoids
+   loading the server config and so needs no key.
 
    It copies `users`, `sessions`, `identities`, `user_settings`,
    `calendar_prefs`, `mailbox_index`, and `envelope_cache`. The session rows move
