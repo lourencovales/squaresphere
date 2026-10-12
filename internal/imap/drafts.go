@@ -29,7 +29,7 @@ const DraftMarkerHeader = "X-Webmail-Draft"
 // ambiguity but must be persisted between saves; the app stores no such state,
 // so it is deliberately deferred.
 func (c *Conn) ReplaceDraft(ctx context.Context, raw []byte, marker string) error {
-	folder, ok := c.specialUseFolder(SpecialUseDrafts)
+	folder, ok := c.specialUseFolder(ctx, SpecialUseDrafts)
 	if !ok {
 		return fmt.Errorf("imap: no \\Drafts folder discovered")
 	}
@@ -48,7 +48,7 @@ func (c *Conn) ReplaceDraft(ctx context.Context, raw []byte, marker string) erro
 // message has been sent, the saved draft must go. An account with no \Drafts
 // folder has no draft to clear, so it is not an error.
 func (c *Conn) DeleteDraft(ctx context.Context, marker string) error {
-	folder, ok := c.specialUseFolder(SpecialUseDrafts)
+	folder, ok := c.specialUseFolder(ctx, SpecialUseDrafts)
 	if !ok {
 		return nil
 	}
@@ -61,8 +61,13 @@ func (c *Conn) DeleteDraft(ctx context.Context, marker string) error {
 // specialUseFolder lists the account's mailboxes and returns the name of the
 // one with the given special-use role, resolved through LIST discovery (the
 // server's SPECIAL-USE attributes, else the name heuristics).
-func (c *Conn) specialUseFolder(use SpecialUse) (string, bool) {
-	folders, err := c.client.ListFolders()
+//
+// It goes through the bounded Conn.ListFolders, not the raw client: this runs in
+// the draft-save and send paths, so an unbounded LIST here would hang those
+// requests on a server that accepts the command and stalls — the same failure
+// the folder pane's listing was fixed for.
+func (c *Conn) specialUseFolder(ctx context.Context, use SpecialUse) (string, bool) {
+	folders, err := c.ListFolders(ctx)
 	if err != nil {
 		return "", false
 	}

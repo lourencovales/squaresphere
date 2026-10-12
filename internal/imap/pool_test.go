@@ -240,6 +240,26 @@ func TestConnQuotaRootBounded(t *testing.T) {
 	c.Release()
 }
 
+// TestReplaceDraftBoundedWhenListStalls covers the sibling path the review
+// found: the draft save discovers \Drafts through LIST, so an unbounded listing
+// here would hang the save (and the send that clears the draft) on a server that
+// accepts LIST and stalls — the same failure the folder pane's listing had.
+func TestReplaceDraftBoundedWhenListStalls(t *testing.T) {
+	srv := newFakeServer(t)
+	p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 1, CommandTimeout: 150 * time.Millisecond})
+	c := acquire(t, p)
+	srv.setStallList(true)
+
+	start := time.Now()
+	if err := c.ReplaceDraft(t.Context(), []byte("From: a@b\r\n\r\nhi"), "marker"); err == nil {
+		t.Fatal("ReplaceDraft against a stalled LIST error = nil, want a timeout error")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("ReplaceDraft took %v; want it bounded by the command timeout", elapsed)
+	}
+	c.Release()
+}
+
 // TestConnListFoldersSucceedsWhenTheServerAnswers guards the happy path: adding
 // the bound must not turn a working listing into a timeout.
 func TestConnListFoldersSucceedsWhenTheServerAnswers(t *testing.T) {

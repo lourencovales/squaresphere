@@ -14,7 +14,7 @@ import (
 // renamed or localized Sent mailbox is still found. It fails when the account
 // exposes no \Sent folder.
 func (c *Conn) AppendSent(ctx context.Context, raw []byte) error {
-	folder, ok := c.specialUseFolder(SpecialUseSent)
+	folder, ok := c.specialUseFolder(ctx, SpecialUseSent)
 	if !ok {
 		return fmt.Errorf("imap: no \\Sent folder discovered")
 	}

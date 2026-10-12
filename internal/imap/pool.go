@@ -146,10 +146,8 @@ func (c *Conn) Select(ctx context.Context, mailbox string) (*imap.SelectData, er
 		return nil, err
 	}
 	var data *imap.SelectData
-	err = boundedWait(ctx, c.pool.commandTimeout, c.client, func() error {
-		var serr error
-		data, serr = c.client.c.Select(mailbox, &imap.SelectOptions{CondStore: condStore}).Wait()
-		return serr
+	data, err = boundedValue(ctx, c.pool.commandTimeout, c.client, func() (*imap.SelectData, error) {
+		return c.client.c.Select(mailbox, &imap.SelectOptions{CondStore: condStore}).Wait()
 	})
 	if err != nil {
 		return nil, err
@@ -311,11 +309,8 @@ func (p *Pool) revive(ctx context.Context, c *Conn) error {
 		return err
 	}
 	if c.mailbox != "" {
-		var data *imap.SelectData
-		err := boundedWait(ctx, p.commandTimeout, client, func() error {
-			var serr error
-			data, serr = client.c.Select(c.mailbox, nil).Wait()
-			return serr
+		data, err := boundedValue(ctx, p.commandTimeout, client, func() (*imap.SelectData, error) {
+			return client.c.Select(c.mailbox, nil).Wait()
 		})
 		if err != nil {
 			_ = client.Close()
