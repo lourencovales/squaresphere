@@ -95,9 +95,18 @@ exercised `migrationConfig` — config parsing — never a migration run.
 
 Fixed by wiring `migrate: st.Migrate`, and `Backend.Migrate` now returns an error
 rather than panicking when unset, because a segfault is a poor failure for the
-tool an operator runs mid-upgrade. Two tests added:
-`TestMigrateThroughTheSeam` (present, and idempotent over two runs) and
-`TestMigrateFailsClosedWithoutARunner`. The first would have caught it.
+tool an operator runs mid-upgrade.
+
+**The tests I first added would not have caught it, which is the more useful
+finding.** `TestMigrateThroughTheSeam` opens a **SQLite** backend, and
+`openSQLite` already set `migrate` at v0.9 (`git show v0.9^{commit}:internal/storage/sqlite.go`
+— it set `migrate` and `close`, while `openPostgres` set neither `migrate` nor
+`ping`). So that test passed against the broken code. The DSN-gated Postgres test
+now calls `Migrate` on the Postgres backend, which is the assertion that actually
+detects it; `TestMigrateFailsClosedWithoutARunner` covers the nil case for any
+backend. Claiming a regression test "would have caught it" without checking that
+the test exercises the broken path is how the original bug survived in the first
+place.
 
 **Re-verified live after the fix:**
 

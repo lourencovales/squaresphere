@@ -35,6 +35,13 @@ func TestMaintainSweepsExpiredRows(t *testing.T) {
 	if err := backend.Ping(t.Context()); err != nil {
 		t.Errorf("Ping on a healthy Postgres backend: %v", err)
 	}
+	// Migrate on the POSTGRES backend specifically. cmd/migrate drives this
+	// during an upgrade, and it used to panic here because openPostgres left the
+	// runner unset. The SQLite-only seam test cannot catch that: openSQLite
+	// always set the field. This assertion is what makes the regression visible.
+	if err := backend.Migrate(t.Context()); err != nil {
+		t.Errorf("Migrate through the Postgres backend: %v", err)
+	}
 	// Maintain sweeps expired sessions and stale failure windows; on a fresh
 	// database that is a no-op that must still succeed.
 	if err := backend.Maintain(t.Context()); err != nil {
