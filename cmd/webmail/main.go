@@ -43,12 +43,6 @@ const startupTimeout = 10 * time.Second
 // rate-limit window, so it never contends with an in-force lockout.
 const maintenanceInterval = time.Hour
 
-// staleFailureRetention is how long an expired rate-limit window is kept before
-// the sweeper may delete it. Retaining a full day keeps a window that has
-// rolled over but could still be read by a clock-skewed node, while bounding
-// the table's growth.
-const staleFailureRetention = 24 * time.Hour
-
 // version is the build version, injected at release time with
 // -ldflags "-X main.version=<tag>". It stays "dev" for local builds.
 var version = "dev"

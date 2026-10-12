@@ -137,8 +137,8 @@ func (b *Backend) Close() {
 }
 
 // Open selects the backend named by cfg.Driver and returns its repositories. It
-// verifies connectivity before returning, and closes the backend on any later
-// failure.
+// verifies connectivity before returning; a backend that fails to open releases
+// its own resources before returning the error.
 func Open(ctx context.Context, cfg Config) (*Backend, error) {
 	switch cfg.Driver {
 	case DriverPostgres:

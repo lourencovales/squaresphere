@@ -15,6 +15,11 @@ Implement the SQLite counterpart of every repository the app consumes, using
 - `internal/cache`: mailbox index, envelope cache, render cache, search
   (implemented by `internal/cache/search.go`).
 
+- The two other `internal/store` consumers outside the server: `cmd/migrate`
+  (ticket 04's dual migrations) and `cmd/webmail-rotate-key` (vault rotation over
+  the sessions table). Rotation must keep working against SQLite, so the session
+  repository it drives has to be reachable through the seam.
+
 ## Dialect work
 
 - `$n` placeholders → SQLite's `?`/named parameters, per implementation (not a

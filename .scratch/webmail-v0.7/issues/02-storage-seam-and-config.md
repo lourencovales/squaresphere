@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** 01
-**Status:** open
+**Status:** resolved
 
 Give the app a storage boundary so a second backend can exist at all. Today
 `cmd/webmail` opens one `*pgxpool.Pool` and hands it to `store`, `session`,
@@ -33,3 +33,14 @@ interfaces exist but the pool is what is threaded through.
 ## Verification
 
 - Config validation tests; the existing suite; an independent `reviewer` pass.
+
+## Resolution
+
+Implemented in `d93ac61`; reviewer verdict **OK** (no P0/P1). The seam is
+`internal/storage` (`Backend` of interface-typed seams + `Open`), Postgres is the
+only driver and the default, and `cmd/webmail` no longer names a Postgres type
+for wiring. The new `cache.IndexStore`/`cache.EnvelopeStore` interfaces cover
+every server call site, so ticket 03 adds SQLite without touching the server.
+Review P2s fixed: `Open`'s doc no longer claims cleanup it does not do, and the
+dead `staleFailureRetention` in `cmd/webmail` is gone (the sweep and the constant
+now live in `internal/storage/postgres.go`).
