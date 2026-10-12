@@ -22,10 +22,12 @@ The module targets Go 1.27. From a clean checkout:
 ```sh
 go build -o /usr/local/bin/webmail ./cmd/webmail
 go build -o /usr/local/bin/webmail-migrate ./cmd/migrate
+go build -o /usr/local/bin/webmail-migrate-store ./cmd/webmail-migrate-store
 ```
 
 `cmd/webmail` is the server; `cmd/migrate` applies pending Postgres migrations
-and exits. The frontend assets (htmx, CSS, JS, templates) are embedded in the
+and exits; `cmd/webmail-migrate-store` copies a SQLite deployment's data into
+Postgres (§12) and is only needed for that one-time move. The frontend assets (htmx, CSS, JS, templates) are embedded in the
 server binary, so there is no asset-copy step and no npm build.
 
 To verify a checkout before installing, the one-command gate is:
@@ -590,3 +592,81 @@ sqlite3 /var/lib/webmail/webmail.sqlite3 "PRAGMA optimize;"
 sqlite3 /var/lib/webmail/webmail.sqlite3 "ANALYZE;"
 sqlite3 /var/lib/webmail/webmail.sqlite3 "PRAGMA integrity_check;"
 ```
+
+## 12. Migrating SQLite to Postgres
+
+An instance that started on the embedded SQLite backend can graduate to
+Postgres when it grows — more users, write concurrency, or a hosted database.
+The direction is one-way: Postgres is the scale answer, and there is no
+Postgres-to-SQLite tool. The `webmail-migrate-store` command does the copy; it
+reads the SQLite file and writes through the same storage layer the server uses,
+so no hand-rolled SQL is involved.
+
+### Procedure
+
+1. **Stop the server.** The copy is a consistent snapshot only while nothing is
+   writing: `sudo systemctl stop webmail`.
+2. **Keep the SQLite file.** Take a `VACUUM INTO` backup and migrate *from the
+   backup*, so the live file is never touched and you keep a rollback point:
+
+   ```sh
+   sqlite3 /var/lib/webmail/webmail.sqlite3 \
+     "VACUUM INTO '/var/backups/webmail-$(date +%F).sqlite3'"
+   ```
+
+3. **Run the tool.** It defaults to `sqlite.path` and `postgres.dsn` from the
+   config; the flags below point it at the backup and the destination explicitly:
+
+   ```sh
+   webmail-migrate-store \
+     -config /etc/webmail/config.toml \
+     -sqlite /var/backups/webmail-2026-01-01.sqlite3 \
+     -postgres-dsn 'postgres://webmail@db-host/webmail'
+   ```
+
+   It copies `users`, `sessions`, `identities`, `user_settings`,
+   `calendar_prefs`, `mailbox_index`, and `envelope_cache`. The session rows move
+   as-is: the stored password vault is AES-GCM ciphertext keyed by `key_id`, so
+   nothing is re-encrypted and the same key configuration keeps working. Two
+   tables are skipped by default and can be opted in:
+
+   - `message_render` — a cache; the app sanitizes and re-renders on first open.
+     Copy it with `-include-render-cache` if you want the cache warm.
+   - `rate_limit` — transient login counters that expire on their own. Copy it
+     with `-include-rate-limit` only if you care about the current windows.
+
+4. **Check the report.** The tool prints a per-table source/destination row
+   count and advances the Postgres identity sequences so the next created user
+   or identity gets a fresh id. If any table's counts disagree it prints the
+   table and both counts and **exits non-zero** without claiming success.
+
+   The copy is **idempotent and resumable**: every table upserts on its primary
+   key, so if a run is interrupted (or the row-count check fails), fix the cause
+   and run the same command again — it continues instead of duplicating. Run it
+   against an empty destination, or one already holding the same dataset; a
+   destination with unrelated rows can make a count mismatch (or an overwrite on
+   a colliding primary key).
+
+5. **Point the config at Postgres.** Set `storage.driver = "postgres"` (or
+   delete the `[storage]` section, since `postgres` is the default) and make sure
+   `[postgres] dsn` names the destination:
+
+   ```toml
+   [storage]
+   driver = "postgres"
+
+   [postgres]
+   dsn = "postgres://webmail@db-host/webmail"
+   ```
+
+   The `[sqlite]` settings can stay; they are ignored unless the driver is
+   `sqlite`.
+
+6. **Start the server.** `sudo systemctl start webmail`. The unit's
+   `ExecStartPre=/usr/local/bin/webmail-migrate` re-applies the Postgres
+   migrations (the store tool already did, but this is idempotent), and logins
+   resume against the same accounts, sessions, and preferences.
+
+To roll back before anyone logs in on Postgres, stop the server, set
+`storage.driver = "sqlite"` again, and start it — the original file and backup
+are untouched by the migration.
