@@ -27,6 +27,11 @@ Implement the SQLite counterpart of every repository the app consumes, using
   Go), `bytea`→`BLOB`, `inet`→`TEXT`, `timestamptz`→`INTEGER` unix seconds.
 - Timestamps: pin `_time_integer_format=unix` + `_inttotime`, and keep the
   existing nullable-time handling for `internaldate`.
+- DSN handling: set the PRAGMAs through the DSN, not `Exec` (connection-scoped
+  state is not reset between borrowers), call `StrictPragmas(true)` because the
+  DSN comes from config, and **bound the pool** (`SetMaxOpenConns`/
+  `SetMaxIdleConns`) — `database/sql` is otherwise unbounded and each connection
+  carries its own page cache.
 
 ## Acceptance criteria
 

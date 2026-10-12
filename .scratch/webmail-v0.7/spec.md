@@ -49,6 +49,9 @@ there is no `CopyFrom`/batch — so the cost is the **storage seam**, not SQLite
 - Sharding per user (`<user>.sqlite3`); one database file per instance.
 - A Postgres → SQLite data-migration tool. Optional and separately scoped; the
   honest default is "SQLite is for new installs".
+- The study's optional extras — FTS5-backed search replacing the `LIKE` scan,
+  and a benchmark/tuning pass — are **not** in v0.7. Parity first; the search
+  index would be its own effort.
 
 ## Tickets
 

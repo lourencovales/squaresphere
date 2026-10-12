@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** —
-**Status:** in-review
+**Status:** resolved
 
 Make "no CGO" an enforced property rather than an accident. Today nothing sets
 `CGO_ENABLED`, so a future cgo dependency (a SQLite driver, or anything else)
@@ -35,3 +35,11 @@ cgo-free, so the constraint lives on the build steps.
 
 - `CGO_ENABLED=0 go build ./...` and `./scripts/ci.sh` run locally;
   an independent `reviewer` pass.
+
+## Resolution
+
+Implemented in `5f57b91`. The reviewer's P1 (the `v0.7` branch was missing from
+`ci.yaml`'s filters, so the new build step never ran here) and both P2s are fixed
+in the follow-up commit: `v0.7` added to both branch lists, ticket 03 now names
+`StrictPragmas(true)` and bounded-pool work, and the spec records FTS5/benchmarks
+as out of scope.
