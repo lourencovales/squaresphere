@@ -163,6 +163,59 @@ it would add to, never subtract from, these numbers.
   for a stable p95; full population uses `-benchtime=1x` because one sample
   already costs ~1s batched (~19s per-row).
 
+## Envelope search on a 10k-message mailbox (blueprint 03 / 8.3)
+
+Search over the cached envelopes is measured on both backends so the FTS5
+index's gain is a number, not an assumption. The benchmarks:
+
+- `BenchmarkEnvelopeSearchWarm` / `BenchmarkEnvelopeSearchScan` in
+  `internal/storage/sqlite/cache_bench_test.go` — a warm-cache search over a
+  10k-envelope mailbox with ~50 matches (a selective subject term). The indexed
+  run is answered by the `envelope_fts` trigram index; the scan run searches the
+  same term's two-character prefix, too short for the trigram tokenizer, so
+  `Search` falls back to the JSON scan and reads every envelope. The two select
+  the same rows, so they compare the index and the scan on equal results.
+- `BenchmarkEnvelopeSearchWarm` in `internal/cache/bench_test.go` — the same
+  selective search on Postgres, which has no full-text index over the envelope
+  fields and scans. It needs the dev Postgres (`WEBMAIL_POSTGRES_DSN`); without
+  it the benchmark skips like the cache tests.
+
+```sh
+go test ./internal/storage/sqlite/ -run '^$' -bench 'BenchmarkEnvelopeSearch' -benchmem -benchtime=2s -count=3
+go test ./internal/cache/ -run '^$' -bench 'BenchmarkEnvelopeSearchWarm' -benchmem -benchtime=2s -count=3
+```
+
+Machine: AMD Ryzen 5 3600 (6 cores / 12 threads, `GOMAXPROCS=12`), linux/amd64,
+Go 1.27.1; Postgres 17 in the same VM on `127.0.0.1:55432`. Recorded for v0.8
+ticket 03 (the SQLite scan is the same work the pre-v0.8 search did).
+
+| Backend | Path | mean | p95 |
+| --- | --- | ---: | ---: |
+| SQLite | `envelope_fts` trigram index | 2.54 ms | 2.71 ms |
+| SQLite | JSON scan (the pre-v0.8 path) | 24.07 ms | 28.28 ms |
+| Postgres | scan (unchanged) | 6.98 ms | 7.51 ms |
+
+**Result.** On a 10k-mailbox, ~50-match search the FTS5 index is **~9.5× faster
+than the SQLite scan** (2.54 ms vs 24.07 ms) and **~2.7× faster than the
+Postgres scan**, which is left unchanged. The index does not move the Postgres
+backend; it closes the SQLite/Postgres gap for an embedded install.
+
+### Tuning knobs these exercise
+
+- **Tokenizer and term length.** The trigram tokenizer only answers terms of
+  three or more runes; a shorter term falls back to the JSON scan (`ftsPhrase`
+  in `internal/storage/sqlite/cache.go`), so a two-character query sees the
+  24 ms path, not the 2.5 ms one.
+- **`envelope_fts` maintenance.** AFTER INSERT/DELETE/UPDATE triggers keep the
+  index in step on every write, including the batched sync; a flags-only write
+  (`SetFlag`) does not churn it. A rebuild is O(rows) writes and is a
+  maintenance-time repair, not a request-path call.
+- **Result selectivity.** The corpus is deliberately selective (~50 of 10k). A
+  broader term reads more rows on the scan; the index scales with the match set,
+  not the mailbox.
+- **`-benchtime` / `-count`.** `-benchtime=2s -count=3` gives a stable p95; the
+  scan is ~10× slower per iteration, so increase `-count` for a tighter range.
+
 ## Full open path — fetch + parse + sanitize (blueprint 8.3)
 
 Blueprint 8.3 names the "full open path (fetch+parse+sanitize)". The benchmark

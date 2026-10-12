@@ -6,7 +6,8 @@ postfix + dovecot + postgres mail stack. The plan of record is
 decisions live in `docs/adr/` and domain vocabulary in `GLOSSARY.md`.
 Deployment is documented in [`docs/deployment.md`](docs/deployment.md); what
 shipped in this release and its known limitations are in
-[`docs/release-notes-v0.7.md`](docs/release-notes-v0.7.md) (the v0.6 baseline is
+[`docs/release-notes-v0.8.md`](docs/release-notes-v0.8.md) (the v0.7 baseline is
+[`docs/release-notes-v0.7.md`](docs/release-notes-v0.7.md), the v0.6 baseline is
 [`docs/release-notes-v0.6.md`](docs/release-notes-v0.6.md), and the v0.5, v0.4,
 v0.3, v0.2 and v0.1 baselines are
 [`docs/release-notes-v0.5.md`](docs/release-notes-v0.5.md),
@@ -44,13 +45,14 @@ upgrades) is `docs/deployment.md`.
 
 ## Feature matrix
 
-How v0.7 compares with a Roundcube-class deployment. "Partial" means the
+How v0.8 compares with a Roundcube-class deployment. "Partial" means the
 feature works but with a documented limitation.
 
-| Capability | Webmail v0.7 | Roundcube |
+| Capability | Webmail v0.8 | Roundcube |
 | --- | --- | --- |
 | IMAP login, server-side sessions, encrypted password vault | Yes | Yes |
-| Storage backend | Yes (Postgres by default; optional embedded SQLite for small single-instance installs) | Yes (Postgres/MySQL/SQLite) |
+| Storage backend | Yes (Postgres by default; optional embedded SQLite with OFD locking for small single-instance installs) | Yes (Postgres/MySQL/SQLite) |
+| SQLite → Postgres store migration | Yes (`webmail-migrate-store`, one-way) | n/a |
 | Folder tree with special-use mapping and unread/status badges | Yes | Yes |
 | Paginated, server-sorted message list with a Postgres envelope cache | Yes (batched cold sync + progressive first paint) | Yes |
 | On-screen delete (expunge-with-confirm) and star (`\Flagged`) | Yes (`d`/`s` shortcuts) | Yes |
@@ -58,13 +60,13 @@ feature works but with a documented limitation.
 | Plain-text fallback and charset decoding | Yes | Yes |
 | Attachments (view metadata and download) | Yes | Yes |
 | Compose, reply, reply-all, forward, drafts, send (587 STARTTLS), save-to-Sent | Yes | Yes |
-| Search over cached envelopes with IMAP fallback | Yes | Yes |
+| Search over cached envelopes with IMAP fallback | Yes (SQLite uses an FTS5 trigram index; Postgres scans) | Yes |
 | Realtime new-mail updates | Yes (per-user+mailbox IDLE, cap 2, + long poll) | Yes |
 | Quota display | Partial (live `QUOTA` deferred in v0.2 → graceful unavailable) | Yes |
 | Keyboard shortcuts | Yes (`j` `k` `o`/Enter `r` `f` `d` `s` `?`) | Yes |
 | Per-user settings, light/dark theme, responsive layout | Yes | Yes |
 | Address book / contacts (CardDAV) | Yes | Yes |
-| Calendar (CalDAV): day/week/month/agenda views, event CRUD, recurrence | Yes (config-gated; no hour grid or drag/resize) | Yes |
+| Calendar (CalDAV): day/week/month/agenda views, event CRUD, recurrence | Yes (config-gated; day/week hour grid with drag-move, drag-resize, and keyboard moves) | Yes |
 | Calendar invitations (iMIP: send request/cancel, RSVP, apply replies) | Yes (unsigned — no S/MIME; prompt/confirm) | Yes |
 | Calendar reminders (`VALARM`, notifications) | Yes (background best-effort via the service worker) | Yes |
 | Installable PWA (manifest, service worker, home-screen) | Yes | Partial |
@@ -77,14 +79,14 @@ feature works but with a documented limitation.
 | Plugin loading | No (compile-time seams + hook bus only) | Yes |
 | Application-UI internationalisation, spell check | No | Yes |
 
-The remaining calendar limitations (no "this and future", no hour grid or
-drag/resize, no calendar sharing/ACLs) and the unsigned-invitation gap are
-recorded in [`docs/release-notes-v0.6.md`](docs/release-notes-v0.6.md); the
-v0.6 offline limitations (read-only, page-shaped offline; best-effort background
-reminders) are in the same document; the v0.2 deferrals (live QUOTA and
-ManageSieve verification, the CardDAV/nginx edge fix, the multi-tab cap-2 IDLE
-behaviour) remain in
-[`docs/release-notes-v0.2.md`](docs/release-notes-v0.2.md).
+The remaining calendar limitations (no "this and future", sharing/ACLs, the
+week-axis DST labelling cosmetic) and the unsigned-invitation gap are recorded
+in [`docs/release-notes-v0.8.md`](docs/release-notes-v0.8.md) and
+[`docs/release-notes-v0.6.md`](docs/release-notes-v0.6.md); the v0.6 offline
+limitations (read-only, page-shaped offline; best-effort background reminders)
+are in the same document; the v0.2 deferrals (live QUOTA and ManageSieve
+verification, the CardDAV/nginx edge fix, the multi-tab cap-2 IDLE behaviour)
+remain in [`docs/release-notes-v0.2.md`](docs/release-notes-v0.2.md).
 
 ## Library stack
 
@@ -95,7 +97,7 @@ behaviour) remain in
 | MIME parsing | `github.com/emersion/go-message` (+ `charset`) | Streaming RFC 5322/2045/2046/2047 parser; the `charset` blank import adds charset decoding for bodies and RFC 2047 words. |
 | SASL | `github.com/emersion/go-sasl` | PLAIN/LOGIN/EXTERNAL/OAUTHBEARER mechanisms shared by IMAP and SMTP auth. |
 | Postgres | `github.com/jackc/pgx/v5` | First-class Postgres driver and `pgxpool`; the default storage backend (sessions, settings, envelope cache). |
-| SQLite (optional) | `modernc.org/sqlite` | CGO-free `database/sql` driver for the optional embedded backend; keeps the release build self-contained (see [ADR-0015](docs/adr/0015-sqlite-storage-backend.md)). |
+| SQLite (optional) | `modernc.org/sqlite` | CGO-free `database/sql` driver for the optional embedded backend; keeps the release build self-contained, and its FTS5 engine backs SQLite search (trigram tokenizer) with OFD locking enabled in code (see [ADR-0015](docs/adr/0015-sqlite-storage-backend.md)). |
 | HTML sanitizing | `github.com/microcosm-cc/bluemonday` | Policy-driven sanitizer for untrusted email HTML. |
 | HTML → text | `github.com/jaytaylor/html2text` | Plain-text fallback rendering of HTML-only mail. |
 | TOML config | `github.com/pelletier/go-toml/v2` | Strict TOML decoding (`DisallowUnknownFields`) so a typo'd key fails fast at startup. |
@@ -116,6 +118,7 @@ would not cover parsing, so new work uses `go-smtp` for sending and
 ```text
 cmd/webmail/          server entrypoint
 cmd/migrate/          Postgres migration runner
+cmd/webmail-migrate-store/  SQLite → Postgres data-migration CLI
 cmd/webmail-rotate-key/  offline session-key rotation CLI
 internal/
   config/             TOML + env configuration
@@ -127,6 +130,7 @@ internal/
   cache/              envelope cache (Postgres + SQLite backends)
   store/              user/settings/identity stores (Postgres + SQLite)
   storage/            backend seam; Postgres (pgx) and embedded SQLite
+  storage/migratestore/  SQLite → Postgres table copy behind the seam
   addressbook/        CardDAV address book client
   calendar/           CalDAV calendar client and event model
   dav/                shared DAV discovery (address book + calendar)

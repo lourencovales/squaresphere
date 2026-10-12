@@ -19,7 +19,7 @@ name: CI
 
 on:
   push:
-    # `v*` covers every version branch (v0.2 … v0.7, v0.1-integration), so a new
+    # `v*` covers every version branch (v0.2 … v0.8, v0.1-integration), so a new
     # release branch never needs an edit here. Tags are not matched: `branches`
     # is set and `tags` is not, and releases are the tag-only Release workflow's
     # job anyway. Feature branches are intentionally excluded; a PR into a

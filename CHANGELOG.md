@@ -4,6 +4,51 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
+## [v0.8] - 2026-10-12
+
+Eighth release: **FTS5-backed SQLite search, a SQLite → Postgres store-migration
+tool, OFD locking enabled in code, a re-derivable removed-attendee `CANCEL`, and
+the calendar hour grid with drag/resize and keyboard moves.** Postgres stays the
+default; for a Postgres deployment there is **no schema change and no
+configuration change**.
+
+- **SQLite OFD locking in code.** `sqlite.Open` enables OFD locking before the
+  first connection opens, so no `MODERNC_SQLITE_OFD_LOCK` variable is needed;
+  unavailable/too-late is logged, never fatal, and the effective mode is logged.
+  The variable stays an optional escape hatch.
+- **SQLite → Postgres migration tool.** `cmd/webmail-migrate-store` copies every
+  durable table (upserts keyed on real primary keys, FK order, one transaction
+  per table), preserves `users.id`/`identities.id` and advances their sequences,
+  converts representations, is idempotent/resumable, and exits non-zero on a
+  per-table row-count mismatch. `message_render`/`rate_limit` are opt-in.
+- **FTS5 SQLite search.** A SQLite-only `envelope_fts` index over
+  subject/from/to, trigger-maintained and backfilled, with the **trigram**
+  tokenizer preserving case-insensitive substring semantics (Unicode folding for
+  terms ≥3 runes; shorter terms fall back to the scan). Postgres search is
+  untouched. On a 10k corpus: **2.54 ms** indexed vs **24.07 ms** scanned
+  (Postgres scan 6.98 ms).
+- **Re-derivable removed-attendee `CANCEL`.** The outstanding set is stored on
+  the resource (`X-WEBMAIL-CANCEL-PENDING`) in the same PUT as the edit and
+  cleared per attendee as each `CANCEL` is delivered (send-then-clear), so a
+  crash bounds to a duplicate, never a loss; every write preserves it and the
+  whole-series delete flushes it.
+- **Calendar hour grid.** Day/week views position events on a real-hour axis
+  (DST-correct), with drag-to-move, drag-to-resize (15-minute snap), and keyboard
+  moves with focus restored across the swap. The form/cell-click paths still
+  work and the grid degrades without JavaScript; month/agenda views unchanged.
+- **Conformance and verification.** 22/22 conformance cases on both drivers;
+  browser harness `CALENDAR-GRID` green (**18 PASS / 2 SKIP**); each ticket
+  independently reviewed.
+- **Accepted limitations** (full list in
+  [`docs/release-notes-v0.8.md`](docs/release-notes-v0.8.md)): inherent —
+  invitations stay unsigned (no S/MIME), no calendar sharing/ACLs, no horizontal
+  scale-out, background reminders best-effort; open — a whole-event edit still
+  resets the per-attendee reply ledger, queued actions/client-side sync; and the
+  v0.8 residuals — the invitation retry form silently discards edits, an
+  occurrence-delete surfaces no retry, a retried clear-all `CANCEL` can differ in
+  ORGANIZER/From and omits the CN, and the week-axis DST label drift (~4%) is
+  cosmetic. The v0.7 limitations (one SQLite writer, local disk) are unchanged.
+
 ## [v0.7] - 2026-10-12
 
 Seventh release: an **embedded SQLite storage backend** alongside Postgres, so a

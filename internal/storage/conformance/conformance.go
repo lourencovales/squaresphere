@@ -963,10 +963,12 @@ func caseSearchMatchesSubjectFromTo(ctx context.Context, s Store) error {
 	if err := seedSearchRows(ctx, s, userID, 1000, base); err != nil {
 		return err
 	}
-	// Only ASCII case folding is asserted: SQLite's lower() folds ASCII only, so
-	// a non-ASCII case-insensitive match can hit on Postgres but miss on SQLite.
-	// That known difference (the ticket-03 review finding, documented in
-	// ADR-0015 by ticket 06) is deliberately outside the shared contract.
+	// Only ASCII case folding is asserted. Since v0.8 the SQLite FTS5 trigram
+	// index folds case across Unicode for terms of three or more runes, so a
+	// non-ASCII case-insensitive match at that length now hits on SQLite too;
+	// only the sub-three-rune LIKE fallback uses lower(), which folds ASCII
+	// only. That residual difference (documented in ADR-0015) stays outside the
+	// shared contract.
 	cases := []struct {
 		name   string
 		filter cache.SearchFilter

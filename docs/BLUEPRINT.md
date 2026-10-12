@@ -1074,50 +1074,6 @@ Close the release: CHANGELOG v0.3 section and docs/release-notes-v0.3.md, refres
 
 ---
 
-## Phase v0.3-4: Deferred out of v0.3 (accepted limitations)
-
-Four items were consciously re-scoped out of v0.3 and recorded as accepted limitations in docs/release-notes-v0.3.md. The shipped calendar is agenda-only and has no invitations, sharing, alarms, or offline cache, and a series edit does not carry every authored field.
-
-### Tasks
-
-### v0.3-4.1 Month/week/day calendar views
-
-**Depends on:** none
-
-v0.3 ships the agenda/upcoming list only; a month/week/day grid is deferred. The live calendar-query read path the grid would need already exists.
-
-**Acceptance criteria:**
-
-- deferral recorded in the v0.3 release notes
-
-**File targets:** `docs/release-notes-v0.3.md`
-
-### v0.3-4.2 Invitations, shared calendars, alarms, and offline
-
-**Depends on:** none
-
-Event invitations/RSVP (iTIP/iMIP), shared calendars and per-calendar ACLs, VALARM alarms/notifications, and calendar caching/offline (PWA) are each their own effort and are out of scope for v0.3.
-
-**Acceptance criteria:**
-
-- deferral recorded in the v0.3 release notes
-
-**File targets:** `docs/release-notes-v0.3.md`
-
-### v0.3-4.3 Series edits preserve authored fields
-
-**Depends on:** none
-
-A series edit rebuilds the master from the form model, so authored EXDATE/RDATE/STATUS are not carried over and ORGANIZER is dropped; editing a single occurrence leaves the master untouched. A follow-up could merge the form's changes onto the parsed master instead of rebuilding it.
-
-**Acceptance criteria:**
-
-- limitation recorded in the v0.3 release notes
-
-**File targets:** `docs/release-notes-v0.3.md`
-
----
-
 ## Phase v0.4-1: htmx 4.0.0 runtime upgrade
 
 Upgrade the vendored, self-hosted htmx bundle from 2.0.4 to 4.0.0 with no build step or npm dependency, apply the mechanical 4.0 port (explicit attribute inheritance and the htmx:phase:action event scheme), adopt 4.0's swap-all error-response handling with server-rendered fragments, and replace the removed upload-progress bar with an in-flight indicator. Behaviour-preserving: no user-visible feature, schema, or config change.
@@ -1339,57 +1295,33 @@ Release notes, CHANGELOG, blueprint phase, README matrix, ADR-0013, and the tag/
 
 ## Phase v0.5-3: Deferred out of v0.5 (accepted limitations)
 
-Recorded as accepted limitations in docs/release-notes-v0.5.md; none is a silent omission.
+What remains of the v0.5 deferred list is recorded as accepted limitations in docs/release-notes-v0.5.md and, where inherent, in docs/release-notes-v0.8.md. It no longer reads as a backlog: the DTSTAMP tie-break/stale-REQUEST gate and the removed-attendee CANCEL gap shipped in v0.8 (task v0.8-1.4), and the month/week/day views, invitations, and series-edit field preservation shipped in v0.5. A task with status "inherent" is a permanent limitation with no planned work; "deferred" is genuine open work.
 
 ### Tasks
-
-### v0.5-3.1 DTSTAMP tie-break and a stale-REQUEST gate
-
-**Depends on:** none
-
-Equal-SEQUENCE replies fall back to last-applied-wins (no DTSTAMP tie-break), and the attendee-side REQUEST has no staleness gate, so a re-delivered older REQUEST could roll the stored copy back. Both are follow-up ticket 09 in .scratch/webmail-v0.5/.
-
-**Acceptance criteria:**
-
-- limitation recorded in the v0.5 release notes
-
-**File targets:** `docs/release-notes-v0.5.md`
 
 ### v0.5-3.2 Unsigned invitations (no S/MIME)
 
 **Depends on:** none
 
-RFC 6047 requires S/MIME authentication, which this app cannot do, so an invitation is only as trustworthy as the mail; an organizer’s reply requires confirmation and only identity-matched addresses are honoured (ADR-0013).
+Inherent, not deferred. RFC 6047 requires S/MIME authentication for iMIP, and certificate handling, trust, and UI are a project of their own; the app sends and receives unsigned invitations per ADR-0013, mitigated by identity correlation and a confirmation step. There is no planned work to sign them.
 
 **Acceptance criteria:**
 
 - limitation recorded in the v0.5 release notes
 
-**File targets:** `docs/release-notes-v0.5.md`
+**File targets:** `docs/release-notes-v0.5.md`, `docs/adr/0013-imip-invitations.md`
 
-### v0.5-3.3 Removed-attendee CANCEL is not re-derivable after a retry
+### v0.5-3.4 Calendar sharing and per-calendar ACLs
 
 **Depends on:** none
 
-Because the resource is written before the mail is sent, an update whose per-removed-attendee CANCEL fails cannot re-derive those CANCELs from a retry; the remaining attendees’ state stays correct.
+Inherent, not deferred. The reference CalDAV server (Radicale) advertises no DAV access-control, no schedule-inbox/outbox, and no calendarserver-sharing (docs/research/v0.5/radicale-calendar-capabilities.md), so per-calendar sharing and ACLs are not buildable against it. The old bundle also listed open-tab alarms and the missing hour grid: alarms are now background/best-effort (v0.6) and the hour grid with drag/resize and keyboard moves shipped in v0.8 (task v0.8-1.5).
 
 **Acceptance criteria:**
 
 - limitation recorded in the v0.5 release notes
 
-**File targets:** `docs/release-notes-v0.5.md`
-
-### v0.5-3.4 Open-tab alarms; no hour grid, drag/resize, or sharing/ACLs
-
-**Depends on:** none
-
-Alarms fire only while a tab is open (background delivery needs a service worker); the month/week views are list-in-cell grids with no hour grid or drag/resize; sharing and per-calendar ACLs are not buildable against the reference server (no DAV access-control).
-
-**Acceptance criteria:**
-
-- limitation recorded in the v0.5 release notes
-
-**File targets:** `docs/release-notes-v0.5.md`
+**File targets:** `docs/release-notes-v0.5.md`, `docs/research/v0.5/radicale-calendar-capabilities.md`
 
 ---
 
@@ -1472,7 +1404,7 @@ Extend the browser smoke harness with service-worker and offline checks, record 
 
 ## Phase v0.6-2: Deferred out of v0.6 (accepted limitations)
 
-Recorded as accepted limitations in docs/release-notes-v0.6.md; none is a silent omission.
+The v0.6 deferred items are recorded as accepted limitations in docs/release-notes-v0.6.md. Queued actions/client-side calendar sync and the whole-event reply-ledger gap are genuine open work (status "deferred"); guaranteed background reminders are reclassified as inherent (status "inherent") — no planned work.
 
 ### Tasks
 
@@ -1480,7 +1412,7 @@ Recorded as accepted limitations in docs/release-notes-v0.6.md; none is a silent
 
 **Depends on:** none
 
-Offline is read-only and page-shaped: no Background Sync of compose/flags/RSVP, no IndexedDB store, and no client-side calendar kept fresh by sync-collection/sync-token. A client data layer would need its own ADR.
+Open work, not shipped. Offline is read-only and page-shaped: no Background Sync of compose/flags/RSVP, no IndexedDB store, and no client-side calendar kept fresh by sync-collection/sync-token. A client data layer would need its own ADR.
 
 **Acceptance criteria:**
 
@@ -1492,7 +1424,7 @@ Offline is read-only and page-shaped: no Background Sync of compose/flags/RSVP, 
 
 **Depends on:** none
 
-Background reminders are best-effort: the worker can be suspended between events, and there is no push channel or Notification Triggers support. A missed reminder while no tab is open is possible.
+Inherent, not deferred. Browsers do not guarantee background or alarm delivery: the service worker can be suspended between events, and there is no push channel or Notification Triggers support, so a reminder can be missed while no tab is open. v0.6 ships best-effort periodic-sync alarms; there is no planned work to make delivery guaranteed.
 
 **Acceptance criteria:**
 
@@ -1504,7 +1436,7 @@ Background reminders are best-effort: the worker can be suspended between events
 
 **Depends on:** none
 
-A whole-event calendar edit rebuilds the ATTENDEE lines and resets the per-attendee reply ledger, so a later out-of-order reply is applied rather than rejected (a benign last-applied-wins).
+A documented, accepted limitation and genuine open work. A whole-event edit rebuilds the ATTENDEE lines wholesale in internal/calendar/event.go, so the per-attendee X-WEBMAIL-RESP-* reply ledger is dropped and a later out-of-order REPLY is applied rather than rejected (benign last-applied-wins). ADR-0013 also records that parameters on rebuilt ORGANIZER/ATTENDEE lines are dropped on re-encode. v0.8 fixed the analogous CANCEL ledger (task v0.8-1.4), not this one.
 
 **Acceptance criteria:**
 
@@ -1612,44 +1544,119 @@ Give an operator what running a SQLite instance needs: a VACUUM INTO backup proc
 
 ## Phase v0.7-2: Deferred out of v0.7 (accepted limitations)
 
-Three items are consciously out of v0.7 and recorded as accepted limitations in docs/release-notes-v0.7.md; none is a silent omission. Postgres remains the default and the better answer for write-heavy or multi-instance deployments.
+What remains of the v0.7 deferred list is recorded as accepted limitations in docs/release-notes-v0.7.md and docs/release-notes-v0.8.md. It no longer reads as a backlog: the SQLite-to-Postgres migration tool and FTS5 search shipped in v0.8 (tasks v0.8-1.2 and v0.8-1.3), and multi-writer/horizontal scale-out is reclassified as inherent (status "inherent"). Postgres remains the default and the scale answer.
 
 ### Tasks
-
-### v0.7-2.1 SQLite to Postgres data-migration tool
-
-**Depends on:** none
-
-There is no tool to move a small SQLite install's data to Postgres when the instance grows. Postgres is the scale answer, so the supported direction is SQLite to Postgres (moving the other way is not a path anyone needs). Lands in v0.8.
-
-**Acceptance criteria:**
-
-- limitation recorded in the v0.7 release notes
-
-**File targets:** `docs/release-notes-v0.7.md`
-
-### v0.7-2.2 FTS5-backed search and benchmark tuning
-
-**Depends on:** none
-
-The study's optional extras are not in v0.7: replacing the LIKE-over-cached-envelope search with an FTS5 index, and a benchmark/tuning pass. Parity first; the search index would be its own effort.
-
-**Acceptance criteria:**
-
-- limitation recorded in the v0.7 release notes
-
-**File targets:** `docs/release-notes-v0.7.md`
 
 ### v0.7-2.3 Multi-writer and horizontal scale-out
 
 **Depends on:** none
 
-SQLite allows one writer at a time and one instance per database file; a cold sync's batched write can make a concurrent session Touch wait up to the busy timeout (5 s, non-fatal). Postgres remains the backend for write-heavy or multi-instance deployments.
+Inherent, not deferred. SQLite is one writer per database file by design and its WAL mode belongs on local disk, so a single instance cannot be horizontally scaled out; a cold sync's batched write can make a concurrent session Touch wait up to the busy timeout (5 s, non-fatal). Postgres is the scale answer — scaling an install is choosing Postgres, and the v0.8 migration tool (task v0.8-1.2) moves it there. No planned work.
 
 **Acceptance criteria:**
 
 - limitation recorded in the v0.7 release notes
 
-**File targets:** `docs/release-notes-v0.7.md`
+**File targets:** `docs/release-notes-v0.7.md`, `docs/release-notes-v0.8.md`
+
+---
+
+## Phase v0.8-1: FTS5 search, store migration, OFD locking, re-derivable CANCEL, and the calendar hour grid
+
+Close the v0.7 debt and the last substantial v0.5 calendar item: enable SQLite OFD locking in code rather than by an operator variable, add a SQLite-to-Postgres data-migration tool so a small install can graduate, back SQLite search with an FTS5 trigram index, make a failed removed-attendee CANCEL re-derivable, and give the day/week calendar a real hour grid with drag-move, drag-resize, and keyboard moves. Postgres remains the default; for a Postgres deployment there is no schema or configuration change.
+
+### Tasks
+
+### v0.8-1.1 Enable SQLite OFD locking in code
+
+**Depends on:** none
+
+Call sqlite.OFDLocking(true) before the first connection opens, so a SQLite deployment takes OFD locks with no environment variable. A POSIX record lock belongs to the (process, inode) pair, so any unrelated close() could strip SQLite's transaction locks, while an OFD lock survives it. ErrOFDLockingUnavailable and ErrOFDLockingTooLate are logged, never fatal, and the mode actually in effect is logged after the ping. MODERNC_SQLITE_OFD_LOCK stays a real escape hatch (=0 switches OFD locks off).
+
+**Acceptance criteria:**
+
+- A SQLite deployment takes OFD locks without any environment variable
+- Startup still succeeds where OFD locks are unavailable
+- docs/deployment.md no longer presents the variable as required
+- Tests pin the call order, both tolerated errors, and the escape hatch
+
+**File targets:** `internal/storage/sqlite/sqlite.go`, `internal/storage/sqlite/ofd_internal_test.go`, `docs/deployment.md`
+
+### v0.8-1.2 SQLite to Postgres data-migration tool
+
+**Depends on:** none
+
+cmd/webmail-migrate-store over internal/storage/migratestore copies every durable table through upserts keyed on the real primary keys, in FK order, one transaction per table, so a re-run is idempotent and an interrupted run resumes. users.id and identities.id keep their values (OVERRIDING SYSTEM VALUE) and both identity sequences are advanced, so the next created row cannot collide. bytea, jsonb, inet, and boolean conversions are pinned by tests, and a per-table row-count mismatch exits non-zero. The migrated state passes the cross-driver conformance suite. message_render and rate_limit are opt-in (-include-render-cache, -include-rate-limit).
+
+**Acceptance criteria:**
+
+- The app starts against Postgres with the same users, sessions, identities, preferences, cached envelopes, and rendered messages
+- A re-run is a no-op and an interrupted run resumes
+- The identity sequence is left correct (no collision, no id reuse)
+- A row-count mismatch exits non-zero with a clear message
+- The migrated state passes the cross-driver conformance suite
+
+**File targets:** `cmd/webmail-migrate-store/main.go`, `internal/storage/migratestore/`, `docs/deployment.md`
+
+### v0.8-1.3 FTS5-backed SQLite search
+
+**Depends on:** none
+
+A SQLite-only FTS5 index (migrations/sqlite/0008_envelope_fts.sql) over subject, from, and to, maintained by AFTER INSERT/DELETE/UPDATE OF envelope triggers so a flags-only write never churns it. The trigram tokenizer keeps MATCH a case-insensitive substring match and folds Unicode case for terms of three or more runes; terms shorter than three runes fall back to the original JSON scan. Postgres search is untouched. Measured on a 10k-envelope corpus: the index is ~2.54 ms vs ~24.07 ms for the scan, against ~6.98 ms for the Postgres scan.
+
+**Acceptance criteria:**
+
+- A SQLite search returns the same rows as before for the patterns the conformance suite exercises
+- Rebuilding the FTS index from scratch reproduces the index
+- Benchmarks run under go test -bench for both backends
+- A deleted or flag-changed envelope is not returned by a later search
+
+**File targets:** `migrations/sqlite/0008_envelope_fts.sql`, `internal/storage/sqlite/cache.go`, `internal/storage/conformance/conformance.go`, `docs/benchmarks.md`
+
+### v0.8-1.4 Re-derivable removed-attendee CANCEL
+
+**Depends on:** none
+
+The outstanding removed-attendee CANCELs are stored on the resource as X-WEBMAIL-CANCEL-PENDING, one address per property, written in the same PUT as the edit (durable before any mail leaves) and cleared per attendee as each CANCEL is delivered; ordering is send-then-clear, bounding a crash to a duplicate CANCEL (benign under RFC 5546 newer-wins) rather than a loss. Every write re-applies mergePendingCancels, so an unrelated edit, a later removal, an occurrence write, or a whole-series delete cannot destroy the ledger, and the property is stripped on every rebuild (REQUEST, CANCEL, REPLY). A save that leaves a non-empty ledger surfaces an invitation retry, and the whole-series delete flushes the outstanding ledger before removing the resource.
+
+**Acceptance criteria:**
+
+- A failed removed-attendee CANCEL is re-derivable and retryable
+- Exactly one CANCEL is sent per removed attendee across save and retry
+- No CANCEL is sent for an attendee who was never removed
+
+**File targets:** `internal/calendar/`, `internal/server/calendar_invite.go`, `templates/partials/calendar.html`
+
+### v0.8-1.5 Calendar hour grid with drag, resize, and keyboard moves
+
+**Depends on:** none
+
+Day and week views render a real hour grid: the time axis steps one real hour (spring-forward skips 02:00, fall-back repeats 01:00) and an event is placed by the elapsed fraction of its column's local-midnight window, exact across a 23- or 25-hour DST day. Events drag to move and drag a bottom handle to resize, snapping to 15 minutes, with the same moves from the keyboard and focus restored across the htmx swap. The grid is an enhancement: the form and cell-click paths still work and it degrades without JavaScript (no inline script under script-src 'self'). The browser harness CALENDAR-GRID check exercises drag, resize, and two keyboard moves against the live stack.
+
+**Acceptance criteria:**
+
+- Day/week events render at their true position and height, including across a DST transition day
+- Dragging and resizing persist the new times (browser harness) and an invitation-bearing event still follows the invitation rules
+- The form path still works with the grid present and the grid is keyboard reachable
+- Month and agenda views are unchanged
+
+**File targets:** `internal/server/calendar.go`, `templates/partials/calendar.html`, `static/calendar-grid.js`, `tools/browser-smoke/`
+
+### Verification Gates
+
+- Full local gate green
+  ```sh
+  ./scripts/ci.sh
+  ```
+- Cross-driver conformance suite green for both drivers
+  ```sh
+  go test ./internal/storage/conformance/...
+  ```
+- Browser smoke harness green against the live stack (CALENDAR-GRID)
+  ```sh
+  cd tools/browser-smoke && go run ./cmd/smoke
+  ```
+- Independent reviewer pass on the release as a whole
 
 ---

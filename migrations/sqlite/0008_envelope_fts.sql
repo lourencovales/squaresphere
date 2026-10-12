@@ -42,12 +42,14 @@ CREATE VIRTUAL TABLE envelope_fts USING fts5(
 
 -- One index row per envelope_cache row. The from/to columns hold the display
 -- names and the mailbox@host addresses of the envelope's address arrays, joined
--- with char(31), the ASCII unit separator. A search term cannot contain that
--- byte, so a multi-word term can never span two addresses through the join: a
--- term matches a substring of exactly one name or mailbox@host, the same
--- address-at-a-time semantics the scan and Postgres use. A scalar (legacy)
--- address array is skipped exactly as the scan skips it, so the index and the
--- fallback agree.
+-- with char(31), the ASCII unit separator. No realistic search term contains
+-- that byte, so a multi-word term does not span two addresses through the join:
+-- a term matches a substring of exactly one name or mailbox@host, the same
+-- address-at-a-time semantics the scan and Postgres use. A crafted term (an IMAP
+-- literal or a %1F URL) could embed the separator, but the residual is
+-- adversarial-only and false-positive-only — it can match across two addresses,
+-- never hide a real match. A scalar (legacy) address array is skipped exactly as
+-- the scan skips it, so the index and the fallback agree.
 CREATE TRIGGER envelope_cache_fts_ai AFTER INSERT ON envelope_cache BEGIN
     INSERT INTO envelope_fts(rowid, subject, from_names, from_addrs, to_names, to_addrs) VALUES (
         new.rowid,

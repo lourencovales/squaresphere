@@ -64,10 +64,14 @@ interfaces**, and Postgres remains the default.
 - SQLite's data lives in one file per instance; sharding per user and migration
   **into** SQLite are out of scope — the supported direction is SQLite →
   Postgres, and the honest default is "SQLite is for new, small installs".
-- **Two parity differences are documented, not fixed.** SQLite's `lower()`
-  folds **ASCII only**, so a non-ASCII case-insensitive subject/from/to search
-  match can hit on Postgres but miss on SQLite; and SQLite stores timestamps as
-  unix **seconds**, so its truncation can flip an `expires_at` comparison inside
-  the final second of a TTL (irrelevant at multi-hour TTLs). Both are outside
-  the shared contract: the conformance suite asserts only ASCII case folding and
-  checks expiry at whole-minute granularity, so neither is a silent divergence.
+- **Two parity differences are documented, not fixed.** SQLite search (v0.8)
+  is backed by an FTS5 **trigram** index, which folds case across Unicode for
+  terms of three or more runes, so a non-ASCII case-insensitive subject/from/to
+  match at that length now hits on SQLite too; only the **sub-three-rune** `LIKE`
+  fallback uses `lower()`, which folds **ASCII only**, so a shorter non-ASCII
+  case-insensitive match can still hit on Postgres but miss on SQLite. And
+  SQLite stores timestamps as unix **seconds**, so its truncation can flip an
+  `expires_at` comparison inside the final second of a TTL (irrelevant at
+  multi-hour TTLs). Both are outside the shared contract: the conformance suite
+  asserts only ASCII case folding and checks expiry at whole-minute granularity,
+  so neither is a silent divergence.

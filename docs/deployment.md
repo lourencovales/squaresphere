@@ -595,6 +595,22 @@ sqlite3 /var/lib/webmail/webmail.sqlite3 "ANALYZE;"
 sqlite3 /var/lib/webmail/webmail.sqlite3 "PRAGMA integrity_check;"
 ```
 
+- **Search index repair.** The FTS5 search index (`envelope_fts`) is maintained
+  by triggers on every write, so it needs no periodic maintenance. If it is ever
+  suspected wrong — the classic case is an in-place `VACUUM` that renumbered
+  `envelope_cache` rowids — rebuild it on a **stopped** server by re-firing the
+  same trigger the migration's backfill uses:
+
+  ```sh
+  sqlite3 /var/lib/webmail/webmail.sqlite3 "UPDATE envelope_cache SET envelope = envelope;"
+  ```
+
+  This is the CLI equivalent of the app's `RebuildSearchIndex`. Nothing wires a
+  rebuild into the periodic sweep and nothing should: it rewrites every row
+  (O(rows) writes), not a no-op, so it stays an operator-run repair. The
+  documented backup path (`VACUUM INTO`) does not rewrite the source, so a
+  normal backup never needs this.
+
 ## 12. Migrating SQLite to Postgres
 
 An instance that started on the embedded SQLite backend can graduate to
@@ -630,7 +646,10 @@ rows directly with raw SQL because the repositories cannot enumerate a table.
    file, and loading that full server config requires
    `WEBMAIL_SESSION_ENCRYPTION_KEY` in the environment — even though the copy
    itself never needs the key. Passing both flags explicitly, as above, avoids
-   loading the server config and so needs no key.
+   loading the server config and so needs no key. A `-postgres-schema` flag
+   directs the migration into a named Postgres schema (its `search_path`); the
+   schema must already exist and the tool creates its tables there, so omit it
+   for the default `public`.
 
    It copies `users`, `sessions`, `identities`, `user_settings`,
    `calendar_prefs`, `mailbox_index`, and `envelope_cache`. The session rows move

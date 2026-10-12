@@ -65,8 +65,12 @@ A single VEVENT: title, time window, all-day flag, timezone, location, notes, an
 _Avoid_: appointment, entry, item.
 
 **Agenda**:
-The upcoming-events view: events over a fixed window, grouped by day with per-calendar colour dots. A list, not a grid — v0.3 ships no month/week/day views.
-_Avoid_: calendar view, schedule, month view.
+The upcoming-events view: events over a fixed window, grouped by day with per-calendar colour dots. A list, not a grid; the day/week/month views (v0.5) and the day/week hour grid (v0.8) are separate views.
+_Avoid_: calendar view, schedule, month view. _See also_: hour grid.
+
+**Hour grid**:
+The day/week calendar view that positions each event by its start and end on a real-hour axis, with drag-to-move, drag-to-resize, and keyboard moves. It is an enhancement over the create/edit form, not a replacement — the form and cell-click paths still work, and it degrades without JavaScript.
+_Avoid_: time grid, timeline, day view.
 
 **Occurrence**:
 One concrete instance of a recurring event, identified by its original start time (`RECURRENCE-ID`). Editing or deleting one occurrence writes an override and leaves the series intact.
@@ -127,8 +131,8 @@ _Avoid_: external images, trackers.
 ### Development
 
 **Dev mail stack**:
-The docker-compose postfix + dovecot + postgres stack that integration tests and manual smoke tests run against.
-_Avoid_: test environment, mock server.
+The provided postfix + dovecot server (mail.assilvestrar.club) plus a local Postgres cluster on 127.0.0.1:55432 that integration tests and manual smoke tests run against. No Docker is involved.
+_Avoid_: test environment, mock server, docker-compose stack.
 
 **Fake tier**:
 The in-process IMAP and SMTP servers that let the client's protocol paths run with no external services, under a plain `go test`.

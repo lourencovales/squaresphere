@@ -175,7 +175,9 @@ func (r *EnvelopeRepository) Count(ctx context.Context, userID int64, mailbox st
 // the scan — see ftsPhrase, which also quotes the term so FTS5's operators and
 // punctuation stay literal. An address list joins its entries with char(31),
 // the ASCII unit separator, so a multi-word term matches a substring of one
-// address and cannot span two; the conformance suite pins that.
+// address rather than spanning two; the conformance suite pins that. A crafted
+// term (an IMAP literal or a %1F URL) could embed the separator, but the
+// residual is adversarial-only and false-positive-only.
 func (r *EnvelopeRepository) Search(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f cache.SearchFilter, limit, offset int) ([]cache.Envelope, error) {
 	if limit < 1 {
 		return nil, fmt.Errorf("search envelopes %d/%q: limit must be at least 1, got %d", userID, mailbox, limit)
