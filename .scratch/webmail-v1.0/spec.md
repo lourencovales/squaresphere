@@ -1,8 +1,8 @@
 # webmail v1.0 — the stability, operability and security release
 
-**Status:** open — scoping settled (see *Decisions*), implementation not started
-**Plan of record:** `docs/blueprint.json` (a `v1.0-1` phase is added when the work
-lands)
+**Status:** open — scoping settled (see *Decisions*); the contract (ticket `01`) is
+written, the remaining tickets are not started
+**Plan of record:** `docs/blueprint.json` (the `v1.0-1` phase is in place)
 **Scoping only:** this effort writes documents and tests no product code until
 ticket `01` has landed the v1.0 definition.
 
@@ -84,7 +84,7 @@ dedicated keyring ADR — not ADR-0003, which covers the vault itself.
 | `05` | Enforce the quality gate in CI |
 | `06` | Tested upgrade path and an explicit downgrade story |
 | `07` | Resolve the unverified server paths (`v0.2-5`) |
-| `08` | Session-encryption key rotation (`webmail-rotate-session-key`) |
+| `08` | Session-encryption key rotation (`webmail-rotate-key`): add the dry-run |
 | `09` | Release v1.0: docs sweep, release notes, tag and publish |
 
 Sequenced `01` → `02` → the rest → `09`, run serially.

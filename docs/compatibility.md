@@ -19,7 +19,8 @@ v1.0 is **a stability promise, not a feature milestone**. It means:
 3. The security properties are known: a threat model, an adversarial pass against
    its mitigations, and a recorded external review.
 
-New features arrive as 1.x. v1.0 adds no new user-facing capability.
+New features arrive as 1.x. v1.0 adds no new feature surface beyond the additive
+endpoints and tooling named below.
 
 ## Frozen interfaces
 
@@ -67,7 +68,7 @@ Unauthenticated (needed before a session exists, and by the service worker):
 
 | Route | Purpose |
 | --- | --- |
-| `GET /` | landing page (redirects to the mailbox when signed in) |
+| `GET /` | landing page (redirects to the sign-in form) |
 | `GET /login`, `POST /login` | sign-in form and submission |
 | `GET /static/` | static assets |
 | `GET /sw.js` | service worker |
@@ -98,7 +99,7 @@ Authenticated:
 | `POST /logout` | sign out |
 
 Two additions are expected during 1.x and are **additive**: the health and
-readiness endpoints (ticket `04`).
+readiness endpoints, whose work is recorded in the v1.0 plan of record.
 
 ### Storage schema
 
@@ -173,8 +174,11 @@ Specifically: Dovecot older than 2.3, non-Postfix submission servers, Postgres
 below 14, other database engines, and browsers without service-worker support.
 
 The **scale envelope is deliberately unstated**. No user count, mailbox size or
-concurrency figure is promised in 1.0; the numbers behind the design are not
-measurements. Sizing guidance is deferred to 1.x.
+concurrency figure is promised in 1.0, and none of the numbers behind the design
+is a sizing measurement. The per-operation latencies in
+[`docs/benchmarks.md`](benchmarks.md) *are* measured, and are reported as
+latency with their hardware caveat, not as capacity guidance. Sizing guidance is
+deferred to 1.x.
 
 ## Supported upgrade sources
 
@@ -184,8 +188,9 @@ rather than implied because an untested multi-version jump is where data loss
 happens.
 
 The tested path, its verification on both backends, and the downgrade story are
-ticket `06`'s deliverable; this section records *which* sources are promised, not
-how the path is tested.
+delivered by the v1.0 upgrade-path work and recorded in
+[`docs/deployment.md`](deployment.md); this section records *which* sources are
+promised, not how the path is tested.
 
 ## Deliberately not addressed in v1.0
 
@@ -209,8 +214,8 @@ Recorded so that a reader can tell a decision from an oversight:
 
 ## How this document is maintained
 
-This file is the contract the other v1.0 tickets are measured against. A change
+This file is the contract the rest of the v1.0 work is measured against. A change
 to what is frozen, to the deprecation policy, or to the support envelope is a
-decision, not an edit: it needs an ADR, and ticket `09` checks this file against
-the tree before the release is tagged. Every interface named above is verified
-against the source rather than recalled.
+decision, not an edit: it needs an ADR, and the v1.0 release checklist checks
+this file against the tree before the release is tagged. Every interface named
+above is verified against the source rather than recalled.
