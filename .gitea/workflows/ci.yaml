@@ -19,13 +19,18 @@ name: CI
 
 on:
   push:
-    branches: [main, v0.2, v0.3, v0.4, v0.5, v0.6, v0.7]
+    # `v*` covers every version branch (v0.2 … v0.7, v0.1-integration), so a new
+    # release branch never needs an edit here. Tags are not matched: `branches`
+    # is set and `tags` is not, and releases are the tag-only Release workflow's
+    # job anyway. Feature branches are intentionally excluded; a PR into a
+    # version branch still runs CI through the `pull_request` filter below.
+    branches: [main, 'v*']
     paths-ignore: &noncode
       - '**.md'
       - '.scratch/**'
       - 'docs/**'
   pull_request:
-    branches: [main, v0.2, v0.3, v0.4, v0.5, v0.6, v0.7]
+    branches: [main, 'v*']
     paths-ignore: *noncode
 
 jobs:
