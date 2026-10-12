@@ -41,7 +41,12 @@ jobs:
           if [ -n "$unformatted" ]; then
             echo "not gofmt-clean:"; echo "$unformatted"; exit 1
           fi
-      - name: build
+      # CGO-free is a hard requirement for the shipped binary. The race
+      # detector below needs cgo, so the constraint is enforced here at build
+      # time, not for the whole job.
+      - name: build (cgo-free)
+        env:
+          CGO_ENABLED: "0"
         run: go build ./...
       - name: vet
         run: go vet ./...
@@ -60,5 +65,7 @@ jobs:
       - uses: lourenco/actions/checkout@v1
         with:
           token: ${{ secrets.REPO_SECRET }}
-      - name: build
+      - name: build (cgo-free)
+        env:
+          CGO_ENABLED: "0"
         run: go build ./...

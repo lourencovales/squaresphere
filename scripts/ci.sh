@@ -14,6 +14,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# CGO-free is a hard requirement for the shipped binary (v0.7 ticket 01). The
+# build is what proves it; the race detector below needs cgo, so this is not a
+# global export.
+cgo_free() { CGO_ENABLED=0 "$@"; }
+
 dev_env=/home/claude/webmail-dev/dev.env
 if [[ -f "$dev_env" ]]; then
   set -a
@@ -30,11 +35,11 @@ if [[ -n "$unformatted" ]]; then
   exit 1
 fi
 
-echo "==> go build ./..."
-go build ./...
+echo "==> go build ./... (CGO_ENABLED=0)"
+cgo_free go build ./...
 
 echo "==> go vet ./..."
-go vet ./...
+CGO_ENABLED=0 go vet ./...
 
 # The coverage profile is written outside the repo by default so a CI run does
 # not dirty the working tree; set COVERAGE_OUT to keep the report.

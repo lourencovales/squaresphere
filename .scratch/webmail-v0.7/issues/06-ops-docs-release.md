@@ -1,0 +1,33 @@
+# 06: Ops, docs, release
+
+**Type:** task
+**Blocked by:** 03, 04, 05
+**Status:** open
+
+Close v0.7 the way v0.5 and v0.6 were closed, and give an operator what running
+a SQLite instance actually needs.
+
+## Work
+
+- **Ops runbook** (`docs/deployment.md` section or a sibling): backup with
+  `VACUUM INTO` (not `cp` while running), the `-wal`/`-shm` files travel with the
+  database, `PRAGMA optimize` on shutdown, `ANALYZE` after large syncs,
+  `PRAGMA integrity_check`, file permissions (the file holds the encrypted vault),
+  local-disk-only, one instance per file.
+- Config/docs: the backend choice, and the SQLite defaults
+  (`journal_mode=WAL`, `busy_timeout`, `_txlock=immediate`,
+  `synchronous=NORMAL`, bounded pool, OFD locking note).
+- Release notes `docs/release-notes-v0.7.md` with the accepted limitations
+  (single writer, local disk, no data-migration tool), a `CHANGELOG.md`
+  `## [v0.7]` section, a `v0.7-1` blueprint phase, and the README matrix.
+- Whole-release reviewer pass, then tag and publish.
+
+## Acceptance criteria
+
+- Every doc above is updated and consistent with what shipped.
+- `gofmt`/build/vet/`go test ./...` (incl. integration) pass; the cgo-free
+  build step is green; the whole-release review passes.
+
+## Verification
+
+- Independent `reviewer` pass.
