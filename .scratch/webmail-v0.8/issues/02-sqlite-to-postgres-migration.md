@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** —
-**Status:** open
+**Status:** resolved
 
 Let a small instance **graduate**: start on the embedded SQLite backend, then
 move the data to Postgres when the instance grows (more users, write concurrency,
@@ -56,3 +56,23 @@ ticket makes the supported direction a command.
   schema-isolated Postgres, and asserts equality through the seam (the
   conformance suite can be reused as the comparison). An independent `reviewer`
   pass.
+
+## Resolution
+
+`cmd/webmail-migrate-store` over `internal/storage/migratestore`, commits
+`a2ee395` and `9f581a6` on `v0.8-02`, merged into `v0.8` (`470002a`).
+
+Copies every durable table through upserts keyed on the real primary keys, in FK
+order, one transaction per table, so a re-run is idempotent and an interrupted
+run resumes. `users.id` and `identities.id` keep their values (`OVERRIDING
+SYSTEM VALUE`) and both sequences are advanced with `setval(seq, MAX+1, false)`,
+correct for an empty table too, so the next created row cannot collide. `bytea`,
+`jsonb`, `inet` and boolean conversions are pinned by tests, and a per-table
+row-count mismatch exits non-zero.
+
+Advice-of-review changes: the migrated state now actually runs the cross-driver
+conformance suite, not just a field comparison (which is what the acceptance
+criterion asks); the config-fallback failure is actionable rather than a dead end
+over an irrelevant vault key; and two doc statements were corrected.
+
+Independently reviewed; the fix pass was re-verified; verdict **OK**.
