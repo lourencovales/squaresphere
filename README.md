@@ -6,8 +6,9 @@ postfix + dovecot + postgres mail stack. The plan of record is
 decisions live in `docs/adr/` and domain vocabulary in `GLOSSARY.md`.
 Deployment is documented in [`docs/deployment.md`](docs/deployment.md); what
 shipped in this release and its known limitations are in
-[`docs/release-notes-v0.5.md`](docs/release-notes-v0.5.md) (the v0.4, v0.3, v0.2
-and v0.1 baselines are
+[`docs/release-notes-v0.6.md`](docs/release-notes-v0.6.md) (the v0.5, v0.4, v0.3,
+v0.2 and v0.1 baselines are
+[`docs/release-notes-v0.5.md`](docs/release-notes-v0.5.md),
 [`docs/release-notes-v0.4.md`](docs/release-notes-v0.4.md),
 [`docs/release-notes-v0.3.md`](docs/release-notes-v0.3.md),
 [`docs/release-notes-v0.2.md`](docs/release-notes-v0.2.md) and
@@ -42,10 +43,10 @@ upgrades) is `docs/deployment.md`.
 
 ## Feature matrix
 
-How v0.5 compares with a Roundcube-class deployment. "Partial" means the
+How v0.6 compares with a Roundcube-class deployment. "Partial" means the
 feature works but with a documented limitation.
 
-| Capability | Webmail v0.5 | Roundcube |
+| Capability | Webmail v0.6 | Roundcube |
 | --- | --- | --- |
 | IMAP login, server-side sessions, encrypted password vault | Yes | Yes |
 | Folder tree with special-use mapping and unread/status badges | Yes | Yes |
@@ -63,7 +64,9 @@ feature works but with a documented limitation.
 | Address book / contacts (CardDAV) | Yes | Yes |
 | Calendar (CalDAV): day/week/month/agenda views, event CRUD, recurrence | Yes (config-gated; no hour grid or drag/resize) | Yes |
 | Calendar invitations (iMIP: send request/cancel, RSVP, apply replies) | Yes (unsigned — no S/MIME; prompt/confirm) | Yes |
-| Calendar reminders (`VALARM`, notifications) | Partial (open tab only; no background delivery) | Yes |
+| Calendar reminders (`VALARM`, notifications) | Yes (background best-effort via the service worker) | Yes |
+| Installable PWA (manifest, service worker, home-screen) | Yes | Partial |
+| Offline reading | Partial (read-only: the pages you have visited) | Partial |
 | Timezone-aware recurrence, single-occurrence vs series edits | Yes (no "this and future") | Yes |
 | Send-as identities / aliases | Yes (display name + From + Reply-To) | Yes |
 | Sieve / filter editing (ManageSieve) | Yes (config-gated; live verify deferred) | Yes |
@@ -73,10 +76,12 @@ feature works but with a documented limitation.
 | Application-UI internationalisation, spell check | No | Yes |
 
 The remaining calendar limitations (no "this and future", no hour grid or
-drag/resize, no calendar sharing/ACLs, no offline/PWA) and the unsigned-invitation
-gap are recorded in [`docs/release-notes-v0.5.md`](docs/release-notes-v0.5.md);
-the v0.2 deferrals (live QUOTA and ManageSieve verification, the CardDAV/nginx
-edge fix, the multi-tab cap-2 IDLE behaviour) remain in
+drag/resize, no calendar sharing/ACLs) and the unsigned-invitation gap are
+recorded in [`docs/release-notes-v0.6.md`](docs/release-notes-v0.6.md); the
+v0.6 offline limitations (read-only, page-shaped offline; best-effort background
+reminders) are in the same document; the v0.2 deferrals (live QUOTA and
+ManageSieve verification, the CardDAV/nginx edge fix, the multi-tab cap-2 IDLE
+behaviour) remain in
 [`docs/release-notes-v0.2.md`](docs/release-notes-v0.2.md).
 
 ## Library stack

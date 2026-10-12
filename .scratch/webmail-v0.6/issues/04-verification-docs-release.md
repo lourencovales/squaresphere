@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** 01, 02, 03
-**Status:** open
+**Status:** resolved
 
 Close v0.6 the way v0.5 was closed.
 
@@ -30,3 +30,10 @@ Close v0.6 the way v0.5 was closed.
 ## Verification
 
 - Independent `reviewer` pass; the smoke harness is the UI gate.
+
+## Resolution
+
+Harness extended with `SW-REGISTERED` and `OFFLINE-PAGE` (`b1a2f2d`); the run is
+18 PASS / 1 SKIP. ADR-0014, `docs/release-notes-v0.6.md`, the CHANGELOG v0.6
+section, the `v0.6-1`/`v0.6-2` blueprint phases, the README matrix, and the
+harness/dev docs are in.

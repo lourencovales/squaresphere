@@ -60,7 +60,7 @@ for the full procedure.
 
 ```sh
 cd tools/browser-smoke
-go run ./cmd/smoke   # expect 16 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
+go run ./cmd/smoke   # expect 18 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
 go run ./cmd/diag    # expect all PASS
 ```
 
@@ -75,6 +75,11 @@ permission over CDP, then asserts the calendar page carries the reminders
 consent control, loads `calendar-alarms.js`, and reports the granted state.
 Actual OS notification display is not observable over CDP, so the check is
 honest about asserting the app's own state reporting rather than a popup.
+Its `SW-REGISTERED` check waits for the service worker to control the page, and
+its `OFFLINE-PAGE` check caches `/mail` online, cuts the network through CDP
+(network-conditions rule + `OverrideNetworkState`), reloads, and asserts the
+cached page plus the offline banner — the guard against reintroducing a
+stale-fragment cache policy (see ADR-0014).
 
 ## Gotchas
 

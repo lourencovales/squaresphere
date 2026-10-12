@@ -4,6 +4,38 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
+## [v0.6] - 2026-10-12
+
+Sixth release: **installable PWA, read-only offline, and background calendar
+reminders**, plus the v0.5 invitation hardening (ticket 09). No schema or
+configuration change.
+
+- **Installable PWA.** A web app manifest with 192/512/maskable icons and a
+  service worker at `/sw.js` (scope `/`), both public; the CSP names
+  `worker-src 'self'` and `manifest-src 'self'`.
+- **Read-only offline.** The worker precaches a versioned shell; navigations are
+  network-first with a cache fallback, static assets cache-first, and **htmx
+  fragments and all mutations are never intercepted**. An offline banner marks a
+  cached page, and the rendered-page cache is **purged when the session ends** so
+  a second user on the same profile cannot see the first user's mail.
+- **Background reminders.** The page hands the worker its pending `VALARM` list;
+  the worker raises the notification with no tab open, re-requesting the schedule
+  on `periodicsync`/restart, and focuses the app on click. Best-effort; the
+  open-tab path remains the fallback.
+- **Invitation hardening (ticket 09).** Equal-`SEQUENCE` revisions break the tie
+  on `DTSTAMP` (RFC 5546 §2.1.5), applied per attendee, so a delayed first reply
+  is not dropped by another attendee's reply; a stale `REQUEST` is ignored and
+  sends no REPLY.
+- **Browser harness.** `tools/browser-smoke/cmd/smoke` gains `SW-REGISTERED` and
+  `OFFLINE-PAGE`; the run is 18 PASS / 1 SKIP.
+- **Accepted v0.6 limitations** (full list in
+  [`docs/release-notes-v0.6.md`](docs/release-notes-v0.6.md)): offline is
+  read-only and page-shaped (no queued actions, no client-side calendar sync);
+  background reminders are best-effort (no push, no Notification Triggers); a
+  whole-event edit resets the per-attendee reply ledger; and the v0.5
+  limitations (unsigned invitations, remove-only `CANCEL`, no hour grid, no
+  sharing/ACLs) are unchanged.
+
 ## [v0.5] - 2026-10-11
 
 Fifth release: **calendar depth, calendar alarms, and email-based invitations

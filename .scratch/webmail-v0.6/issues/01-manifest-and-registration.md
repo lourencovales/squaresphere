@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** —
-**Status:** open
+**Status:** resolved
 
 Make the app an installable PWA on the server side: a manifest, icons, a
 service worker served at the root scope, and the registration hook in the

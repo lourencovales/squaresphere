@@ -197,7 +197,7 @@ scripts/seed-mail.sh test1
 
 # 4. Run the probes (from the nested module)
 cd tools/browser-smoke
-go run ./cmd/smoke   # 12 PASS / 2 SKIP on a healthy dev app
+go run ./cmd/smoke   # 18 PASS / 1 SKIP on a healthy dev app
 go run ./cmd/diag    # all PASS
 ```
 
@@ -210,8 +210,9 @@ opaque origin; the `/mail/updates` long poll held open; **realtime OOB** (it
 appends a real IMAP message mid-poll and waits for the out-of-band swap, then
 expunges it so reruns are idempotent); search; `j`/`k`/`?` keyboard nav; login
 failure (the 4xx fragment swaps); CSRF failure (a rendered error fragment, not
-plain text); filters; calendar (create + delete via CalDAV); contacts; and the
-compose upload indicator.
+plain text); filters; calendar (create + delete via CalDAV); contacts; the
+compose upload indicator; the service worker controlling the page; and an
+offline reload of a visited page from the worker's cache.
 `cmd/diag` is diagnostic (a `FAIL` is a finding, not a crash): iframe auto-fit
 height, a console crawl, a malicious email, no-JS browsing, htmx semantics,
 compose autosave, and full keyboard nav.

@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** 01
-**Status:** open
+**Status:** resolved
 
 Deliver `VALARM` notifications even when no tab is open, closing the v0.5
 limitation. Best-effort at the service-worker level (see the spec non-goals).

@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** 01
-**Status:** open
+**Status:** resolved
 
 Give the worker a cache policy so a visited page stays readable offline, and
 tell the user when they are looking at cached data.
@@ -41,3 +41,13 @@ tell the user when they are looking at cached data.
   module the browser smoke test and a JS test can exercise; the rest is covered
   by the browser harness.
 - `gofmt`/`build`/`vet`/`test`; an independent `reviewer` pass.
+
+## Resolution
+
+Shipped in `2e1a5c8`, `0ed639a`, `13e3b48`, `eef3b52`. Two review rounds fixed a
+cross-account page-cache leak (a per-session purge) and its session-expiry gap;
+the browser harness then showed that stale-while-revalidate on htmx fragments
+served the previous answer for every interaction (search, calendar `Next`,
+error fragments), so fragments are no longer intercepted at all (`eef3b52`, spec
+decision 3, ADR-0014). Rejected alternatives, including the client data store,
+are in ADR-0014.

@@ -1392,3 +1392,124 @@ Alarms fire only while a tab is open (background delivery needs a service worker
 **File targets:** `docs/release-notes-v0.5.md`
 
 ---
+
+## Phase v0.6-1: Offline / PWA and background calendar alarms
+
+Make the app installable and useful on a flaky or absent network, and move calendar reminders to the service worker. Offline is a service worker caching rendered pages (no client data layer), and only whole pages are cached after the browser smoke harness showed that stale-while-revalidate on htmx fragments served the previous answer for every interaction. No schema or configuration change.
+
+### Tasks
+
+### v0.6-1.1 Web app manifest, registration, installability
+
+**Depends on:** none
+
+Serve /sw.js at the origin root and /manifest.webmanifest with a 192/512/maskable icon set; link the manifest and theme-color from the layout, load a failure-tolerant registration script, and name worker-src/manifest-src in the CSP.
+
+**Acceptance criteria:**
+
+- Both routes are public with the right content types and headers
+- The manifest parses with 192/512/maskable icons that exist
+- The CSP names worker and manifest sources
+
+**File targets:** `static/manifest.webmanifest`, `static/sw.js`, `static/pwa.js`, `internal/server/routes.go`, `internal/server/middleware.go`, `templates/base.html`
+
+### v0.6-1.2 App-shell cache, read-only offline, offline banner
+
+**Depends on:** none
+
+Versioned shell precache; navigations network-first with a cache fallback; static cache-first; htmx fragments and mutations never intercepted; the rendered-page cache is separate and purged when the session ends.
+
+**Acceptance criteria:**
+
+- An offline reload serves the cached page with the banner
+- A POST is never cached or replayed
+- The page cache is purged on session end so a second user cannot read the first user's mail
+- Old shell caches are dropped on activate
+
+**File targets:** `static/sw.js`, `static/pwa.js`, `static/offline.html`, `static/app.css`, `internal/server/pwa_test.go`
+
+### v0.6-1.3 Background calendar alarms
+
+**Depends on:** none
+
+The page posts its pending-alarm list to the worker, which schedules it and raises the notification with no tab open; the worker re-requests the schedule on activate and periodicsync, focuses the app on click, and clears the schedule on session end.
+
+**Acceptance criteria:**
+
+- A due alarm shows a notification with no tab open (best-effort)
+- Clicking it focuses the app or opens /calendar
+- No notification without permission
+- The schedule is re-requested so an edited event is not kept
+
+**File targets:** `static/sw.js`, `static/calendar-alarms.js`
+
+### v0.6-1.4 Verification, ADR, docs, release
+
+**Depends on:** none
+
+Extend the browser smoke harness with service-worker and offline checks, record ADR-0014 and the release notes, and close the release.
+
+**Acceptance criteria:**
+
+- The browser smoke run is green with the new checks
+- ADR-0014 and the docs are consistent with what shipped
+- The whole-release review passes
+
+**File targets:** `tools/browser-smoke/cmd/smoke/main.go`, `docs/adr/0014-offline-service-worker.md`, `docs/release-notes-v0.6.md`, `CHANGELOG.md`
+
+### Verification Gates
+
+- Full local gate green
+  ```sh
+  ./scripts/ci.sh
+  ```
+- Browser smoke harness green
+  ```sh
+  cd tools/browser-smoke && go run ./cmd/smoke
+  ```
+
+---
+
+## Phase v0.6-2: Deferred out of v0.6 (accepted limitations)
+
+Recorded as accepted limitations in docs/release-notes-v0.6.md; none is a silent omission.
+
+### Tasks
+
+### v0.6-2.1 Queued actions and client-side calendar sync
+
+**Depends on:** none
+
+Offline is read-only and page-shaped: no Background Sync of compose/flags/RSVP, no IndexedDB store, and no client-side calendar kept fresh by sync-collection/sync-token. A client data layer would need its own ADR.
+
+**Acceptance criteria:**
+
+- limitation recorded in the v0.6 release notes
+
+**File targets:** `docs/release-notes-v0.6.md`
+
+### v0.6-2.2 Guaranteed background reminders
+
+**Depends on:** none
+
+Background reminders are best-effort: the worker can be suspended between events, and there is no push channel or Notification Triggers support. A missed reminder while no tab is open is possible.
+
+**Acceptance criteria:**
+
+- limitation recorded in the v0.6 release notes
+
+**File targets:** `docs/release-notes-v0.6.md`
+
+### v0.6-2.3 Reply ledger survives a whole-event edit
+
+**Depends on:** none
+
+A whole-event calendar edit rebuilds the ATTENDEE lines and resets the per-attendee reply ledger, so a later out-of-order reply is applied rather than rejected (a benign last-applied-wins).
+
+**Acceptance criteria:**
+
+- limitation recorded in the v0.6 release notes
+
+**File targets:** `docs/release-notes-v0.6.md`
+
+---

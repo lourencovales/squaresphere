@@ -62,6 +62,16 @@ The file ships with the binary (ADR-0006); no CDN is referenced at runtime.
 - Revisit if the realtime surface grows past what a long poll plus OOB swaps
   handles cleanly; the server-rendered fragments would carry over either way.
 
+## Service worker
+
+The client is otherwise deliberately thin (ADR-0006), but v0.6 adds one
+browser-side component: a service worker (`static/sw.js`, see
+[ADR-0014](adr/0014-offline-service-worker.md)). It precaches the shell and
+whole-page navigations so a visited page stays readable offline; it never
+intercepts htmx fragments or mutations, because a fragment is an interactive
+answer and a cached one would show the previous result for every click. A failed
+fragment therefore surfaces as a network error, not a stale pane.
+
 ## Consequence for plugins
 
 Because the transport is HTML fragments, a plugin contributes UI by serving a
