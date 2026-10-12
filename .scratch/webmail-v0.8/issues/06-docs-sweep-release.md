@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** 01, 02, 03, 04, 05
-**Status:** open
+**Status:** resolved
 
 Close v0.8: reconcile every deferred list with what has actually shipped, sweep
 the docs, and take the release.
@@ -110,3 +110,32 @@ Findings the per-ticket reviews routed here rather than fixing in-lane:
 ## Verification
 
 - Independent `reviewer` pass.
+
+## Resolution
+
+Commit `be5944f` (reconciliation, docs sweep, release artefacts) and the ticket
+corrections on `v0.8`.
+
+The deferred phases no longer read as a backlog. A shipped `v0.8-1` phase records
+the five tasks; the v0.3-4 phase is gone (all of it shipped in v0.5); and the
+remaining deferred lists either became inherent limitations with a stated reason
+(sharing/ACLs — the reference CalDAV server advertises no DAV `access-control`;
+multi-writer/scale-out — SQLite is one writer per file, so scaling is choosing
+Postgres; signed invitations — S/MIME is its own project) or stayed genuinely
+open (`v0.6-2.1` queued actions/client sync; `v0.6-2.3` the reply ledger dropped
+by a whole-event edit, stated as an *accepted limitation* and explicitly not
+fixed — v0.8 fixed the analogous CANCEL ledger only). `v0.2-5` (live
+`QUOTA`/ManageSieve verification) stayed deferred: it has never shipped, so
+striking it would claim a capability that does not exist.
+
+The sweep corrected real drift rather than restating old prose: ADR-0015's
+ASCII-only case-folding claim is now narrowed to the sub-3-rune fallback (the
+trigram index folds Unicode case), the `char(31)` separator comments no longer
+claim a search term cannot contain the byte, the unreachable `RebuildSearchIndex`
+is documented as an operator one-liner with an explicit warning not to wire a
+rebuild into the periodic sweep, `docs/benchmarks.md` gained the measured search
+numbers, and the GLOSSARY's long-stale calendar and dev-stack entries were fixed.
+
+Whole-release review verdict **OK**. The pre-release gate is green:
+`./scripts/ci.sh`, 22/22 conformance cases on **both** drivers (re-run on
+Postgres rather than inferred), and the browser harness at 18 PASS / 2 SKIP.

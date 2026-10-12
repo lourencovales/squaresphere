@@ -46,8 +46,9 @@ configuration change**.
   resets the per-attendee reply ledger, queued actions/client-side sync; and the
   v0.8 residuals — the invitation retry form silently discards edits, an
   occurrence-delete surfaces no retry, a retried clear-all `CANCEL` can differ in
-  ORGANIZER/From and omits the CN, and the week-axis DST label drift (~4%) is
-  cosmetic. The v0.7 limitations (one SQLite writer, local disk) are unchanged.
+  ORGANIZER/From and omits the CN, and the week-axis DST label drift (~4%) and a
+  DST zone that removes local midnight (e.g. `America/Havana`) are cosmetic. The
+  v0.7 limitations (one SQLite writer, local disk) are unchanged.
 
 ## [v0.7] - 2026-10-12
 
