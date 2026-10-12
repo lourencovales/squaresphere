@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** —
-**Status:** open
+**Status:** resolved
 
 The day and week views are list-in-cell grids: an event is a row in the day's
 list, and the only way to change a time is the edit form. This ticket gives them
@@ -41,3 +41,36 @@ item from the v0.5 deferred list.
 
 - Unit tests for the placement/layout maths; the browser harness for the
   interaction; independent `reviewer` pass.
+
+
+## Resolution
+
+Commits `fdbcb6f` and `cca40f3` on `v0.8-05`, merged into `v0.8` (`cab1885`),
+plus harness fixes `adaee09` and the loop-bound fix on top.
+
+Day and week views render a real hour grid: the time axis steps one real hour
+(so spring-forward skips 02:00 and fall-back repeats 01:00), and an event is
+placed by the elapsed fraction of its column's local-midnight window, so a 23- or
+25-hour DST day is exact. Events are dragged to move and dragged by a bottom
+handle to resize, snapping to 15 minutes, and the same moves are available from
+the keyboard with focus restored to the moved block across the htmx swap (htmx 4
+dispatches `htmx:after:swap`, the colon form). The change persists through the
+existing save path, so SEQUENCE and the invitation rules still apply; the grid is
+an enhancement, not a replacement — the form and cell-click paths still work and
+the grid degrades cleanly without JavaScript. Month and agenda views are
+unchanged. `GridBlocks` are only built for the views that render them.
+
+Independent server-side and client-side reviews both passed with no blockers.
+The browser gate then earned its place: `CALENDAR-GRID` failed on its first real
+run, and the two causes were **both in the new check, not the grid** — a create
+that navigated away before the asynchronous save landed (so the block probe
+polled a page that predated the write), and `chromedp.KeyEvent("ArrowDown")`,
+which types the nine letters rather than pressing the key because chromedp
+encodes special keys as single runes. With those fixed the check exercises the
+drag (+3600 s), the resize (+3600 s) and two keyboard moves (+900 s each) with
+focus retained across both swaps. The live run is **18 PASS / 2 SKIP, exit 0**.
+
+Known cosmetic limitation: a week containing a DST transition shares one axis
+built from the week's first day while each column draws its own real-duration
+lines, so its labels can sit ~4% out of step with that column (blocks are placed
+correctly). Recorded in ticket 06.
