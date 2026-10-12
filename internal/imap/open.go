@@ -103,14 +103,11 @@ func (c *Conn) OpenMessage(ctx context.Context, uid goimap.UID, opts OpenOptions
 // fetchBodyStructure issues the BODYSTRUCTURE-only FETCH used when the caller
 // has no body structure to name the text part with.
 func (c *Conn) fetchBodyStructure(ctx context.Context, uid goimap.UID) (goimap.BodyStructure, error) {
-	var bufs []*imapclient.FetchMessageBuffer
-	err := boundedWait(ctx, c.pool.commandTimeout, c.client, func() error {
-		var serr error
-		bufs, serr = c.client.c.Fetch(goimap.UIDSetNum(uid), &goimap.FetchOptions{
+	bufs, err := boundedValue(ctx, c.pool.commandTimeout, c.client, func() ([]*imapclient.FetchMessageBuffer, error) {
+		return c.client.c.Fetch(goimap.UIDSetNum(uid), &goimap.FetchOptions{
 			UID:           true,
 			BodyStructure: &goimap.FetchItemBodyStructure{Extended: true},
 		}).Collect()
-		return serr
 	})
 	if err != nil {
 		return nil, fmt.Errorf("imap: open uid %d: fetch body structure: %w", uid, err)
@@ -133,15 +130,12 @@ func (c *Conn) fetchOpenSections(ctx context.Context, uid goimap.UID, parts []te
 		})
 	}
 
-	var bufs []*imapclient.FetchMessageBuffer
-	err := boundedWait(ctx, c.pool.commandTimeout, c.client, func() error {
-		var serr error
-		bufs, serr = c.client.c.Fetch(goimap.UIDSetNum(uid), &goimap.FetchOptions{
+	bufs, err := boundedValue(ctx, c.pool.commandTimeout, c.client, func() ([]*imapclient.FetchMessageBuffer, error) {
+		return c.client.c.Fetch(goimap.UIDSetNum(uid), &goimap.FetchOptions{
 			UID:         true,
 			Flags:       true,
 			BodySection: sections,
 		}).Collect()
-		return serr
 	})
 	if err != nil {
 		return nil, fmt.Errorf("imap: open uid %d: fetch message: %w", uid, err)

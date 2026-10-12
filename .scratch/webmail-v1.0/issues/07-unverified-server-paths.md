@@ -97,6 +97,68 @@ The handler test closes a real gap: the existing filters tests covered only a ni
 store and a server-side compile error, so the connection-refused path — the one
 the support envelope is about — had no coverage at all.
 
-Both live paths are bounded, so neither can hang: ManageSieve dials with a 10s
-timeout and bounds a command exchange at 30s, and QUOTA runs under the pool's
-command timeout.
+**Review, and what it found.** The bounded `reviewer` pass confirmed the claim
+is accurate, the ManageSieve degradation test is non-vacuous in both directions,
+the QUOTA test asserts the unavailable state rather than merely "no error", the
+skip is legible, and nothing was deleted. It then found a **P1 that was a real
+bug, not a doc slip**:
+
+> *"docs/deployment.md asserts the QUOTA path is bounded by a timeout; the code
+> has no command-level bound there."*
+
+The doc sentence — "Neither path hangs: both are bounded by a timeout" — was
+false. `PoolFolderSource` called the raw `Client.QuotaRoot`, which blocks on bare
+`.Wait()` calls with no socket deadline and no pool bound, and `ListFolders` did
+the same. The folder pane renders both, so **a server that accepted the
+connection and then stalled mid-LIST or mid-GETQUOTAROOT would hold the mailbox
+page open forever** — and a stall, unlike a refusal, produces no error to time
+out on. `boundedWait` already existed and every neighbouring pooled command used
+it; these two calls simply bypassed it.
+
+Fixed by giving `Conn` bounded `ListFolders(ctx)` and `QuotaRoot(ctx, mailbox)`
+that run under the pool's command timeout *and* the caller's context, and routing
+the folder source through them. Three tests added, verified red-green:
+
+```text
+with the bound:     --- PASS: TestConnListFoldersBounded, TestConnQuotaRootBounded
+                    --- PASS: TestConnListFoldersSucceedsWhenTheServerAnswers
+without it:         the suite HANGS for the full 600s go-test timeout
+                    (conclusive: the unbounded version never returns)
+```
+
+The fake IMAP server gained `setStallList`, `setStallQuota` and `setQuota`, so
+the stall is driven at the protocol level rather than simulated.
+
+### And a data race underneath it
+
+Writing those tests exposed a second, deeper defect. Under `-race` the new tests
+failed, and the report named **my own new code**:
+
+```text
+WARNING: DATA RACE
+Write at ... by goroutine 15:   (*Conn).ListFolders.func1()   folders.go:74
+Previous read at ... by goroutine 9:  (*Conn).ListFolders()  folders.go:77
+```
+
+The cause is the shape of `boundedWait`: on timeout it returns while `fn`'s
+goroutine is still running, so a closure that writes a captured variable which
+the caller then reads races the abandoned goroutine — reachable precisely when a
+server stalls, which is the case the bound exists for. **This was not my bug
+alone**: `SearchUIDs`, `fetchBodyStructure`, `fetchOpenSections` and
+`fetchPartStream` all had it, and the race detector had never seen it because no
+test forced a timeout on a value-returning command.
+
+Fixed with `boundedValue[T]`, which carries the value over a buffered channel so
+the timeout path shares nothing with the caller, and by migrating all five
+value-returning call sites to it. Verified: three consecutive `-race` runs of
+`internal/imap` clean, where before the same configuration failed.
+
+A P2 was also fixed: `v0.2-3.3`'s historical acceptance criterion still pointed at
+"live Pigeonhole (4190) verification **deferred**" — the word this ticket set out
+to purge, surviving in prose that now resolved to a phase titled "not deferred".
+It reads "unsupported in 1.0" like the rest.
+
+**This is the fourth false claim in my own work that a reviewer caught in this
+effort**, and the third that turned out to be a real defect rather than wording.
+The pattern is consistent: claims written from reading the code are the ones that
+fail when someone checks the code.

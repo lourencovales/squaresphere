@@ -199,6 +199,60 @@ func TestConnSelectBounded(t *testing.T) {
 	c.Release()
 }
 
+// TestConnListFoldersBounded proves the folder listing is bounded. LIST is
+// issued while rendering the folder pane, and a server that accepts the command
+// and then stalls would otherwise hold that render open with no error to time
+// out on — the failure mode a refused connection does not have.
+func TestConnListFoldersBounded(t *testing.T) {
+	srv := newFakeServer(t)
+	p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 1, CommandTimeout: 150 * time.Millisecond})
+	c := acquire(t, p)
+	srv.setStallList(true)
+
+	start := time.Now()
+	if _, err := c.ListFolders(t.Context()); err == nil {
+		t.Fatal("ListFolders against a stalled server error = nil, want a timeout error")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("ListFolders took %v; want it bounded by the command timeout", elapsed)
+	}
+	c.Release()
+}
+
+// TestConnQuotaRootBounded covers the exact scenario the v1.0 support document
+// promises: a server that answers CAPABILITY advertising QUOTA, then stalls on
+// GETQUOTAROOT. The quota footer renders with the folder pane, so an unbounded
+// wait here hangs the mailbox page.
+func TestConnQuotaRootBounded(t *testing.T) {
+	srv := newFakeServer(t)
+	p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 1, CommandTimeout: 150 * time.Millisecond})
+	c := acquire(t, p)
+	srv.setQuota(true)
+	srv.setStallQuota(true)
+
+	start := time.Now()
+	if _, err := c.QuotaRoot(t.Context(), "INBOX"); err == nil {
+		t.Fatal("QuotaRoot against a stalled server error = nil, want a timeout error")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("QuotaRoot took %v; want it bounded by the command timeout", elapsed)
+	}
+	c.Release()
+}
+
+// TestConnListFoldersSucceedsWhenTheServerAnswers guards the happy path: adding
+// the bound must not turn a working listing into a timeout.
+func TestConnListFoldersSucceedsWhenTheServerAnswers(t *testing.T) {
+	srv := newFakeServer(t)
+	p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 1, CommandTimeout: 2 * time.Second})
+	c := acquire(t, p)
+	defer c.Release()
+
+	if _, err := c.ListFolders(t.Context()); err != nil {
+		t.Fatalf("ListFolders against a healthy fake: %v", err)
+	}
+}
+
 // TestConnSelectHonoursContext proves the ctx parameter on Select is real, not
 // decorative: a caller whose context is already done returns immediately rather
 // than waiting out the (much longer) command timeout.
@@ -409,8 +463,15 @@ type fakeServer struct {
 	stallLogin  bool
 	stallSelect bool
 	failSelect  bool
-	conns       map[net.Conn]struct{}
-	idleConns   map[net.Conn]struct{}
+	// advertiseQuota makes CAPABILITY include QUOTA, so a test can drive the
+	// GETQUOTAROOT path; stallList and stallQuota make the server accept a
+	// command and never answer it, which is how a stall (unlike a refusal) leaves
+	// the client with no error to time out on.
+	advertiseQuota bool
+	stallList      bool
+	stallQuota     bool
+	conns          map[net.Conn]struct{}
+	idleConns      map[net.Conn]struct{}
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -477,6 +538,27 @@ func (f *fakeServer) setStallSelect(stall bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.stallSelect = stall
+}
+
+// setStallList makes the server accept LIST but never answer it.
+func (f *fakeServer) setStallList(stall bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stallList = stall
+}
+
+// setQuota makes CAPABILITY advertise QUOTA, so GETQUOTAROOT is actually issued.
+func (f *fakeServer) setQuota(advertise bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.advertiseQuota = advertise
+}
+
+// setStallQuota makes the server accept GETQUOTAROOT but never answer it.
+func (f *fakeServer) setStallQuota(stall bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stallQuota = stall
 }
 
 // setSelectFails makes the server reject SELECT with NO.
@@ -566,7 +648,30 @@ func (f *fakeServer) serve(conn net.Conn) {
 
 		switch strings.ToUpper(command) {
 		case "CAPABILITY":
-			fmt.Fprintf(conn, "* CAPABILITY IMAP4rev1\r\n%s OK CAPABILITY completed\r\n", tag)
+			f.mu.Lock()
+			advertiseQuota := f.advertiseQuota
+			f.mu.Unlock()
+			caps := "IMAP4rev1"
+			if advertiseQuota {
+				caps += " QUOTA"
+			}
+			fmt.Fprintf(conn, "* CAPABILITY %s\r\n%s OK CAPABILITY completed\r\n", caps, tag)
+		case "LIST":
+			f.mu.Lock()
+			stall := f.stallList
+			f.mu.Unlock()
+			if stall {
+				break
+			}
+			fmt.Fprintf(conn, "%s OK completed\r\n", tag)
+		case "GETQUOTAROOT":
+			f.mu.Lock()
+			stall := f.stallQuota
+			f.mu.Unlock()
+			if stall {
+				break
+			}
+			fmt.Fprintf(conn, "%s OK completed\r\n", tag)
 		case "LOGIN":
 			f.mu.Lock()
 			f.logins++

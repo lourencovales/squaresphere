@@ -852,7 +852,7 @@ RFC 5804 client (implicit TLS/STARTTLS, SASL PLAIN with LOGIN fallback gated on 
 
 - script list/get/put/activate; compile errors surfaced, never dropped
 - covered against an in-process ManageSieve fake
-- live Pigeonhole (4190) verification deferred (see v0.2-5)
+- live Pigeonhole (4190) verification unsupported in 1.0 (see v0.2-5)
 
 **File targets:** `internal/managesieve/`, `internal/server/`, `templates/`, `docs/configuration.md`
 

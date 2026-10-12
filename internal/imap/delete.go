@@ -197,16 +197,16 @@ func (c *Conn) ExpungeAll() error {
 // UID SEARCH 1:* reports them. The fallback delete diffs two calls to recover
 // the UIDs an expunge removed.
 func (c *Conn) SearchUIDs() ([]goimap.UID, error) {
-	var uids []goimap.UID
-	err := boundedWait(context.Background(), c.pool.commandTimeout, c.client, func() error {
+	// boundedValue, not a captured variable: on timeout the closure's goroutine is
+	// still running, so writing a variable the caller then reads races it.
+	uids, err := boundedValue(context.Background(), c.pool.commandTimeout, c.client, func() ([]goimap.UID, error) {
 		var set goimap.SeqSet
 		set.AddRange(1, 0) // 1:* — every message
 		data, err := c.client.c.UIDSearch(&goimap.SearchCriteria{SeqNum: []goimap.SeqSet{set}}, nil).Wait()
 		if err != nil {
-			return err
+			return nil, err
 		}
-		uids = data.AllUIDs()
-		return nil
+		return data.AllUIDs(), nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("imap: search uids: %w", err)

@@ -361,6 +361,35 @@ func boundedWait(ctx context.Context, timeout time.Duration, client *Client, fn 
 	}
 }
 
+// boundedValue is boundedWait for a command that produces a value, and it exists
+// because the obvious shape races.
+//
+// On timeout boundedWait returns while fn's goroutine is still running. A closure
+// that writes a captured variable which the caller then reads is therefore a data
+// race against the abandoned goroutine — reachable whenever a server stalls, which
+// is exactly the case the bound exists for. Carrying the value over a buffered
+// channel means the timeout path shares nothing with the caller.
+func boundedValue[T any](ctx context.Context, timeout time.Duration, client *Client, fn func() (T, error)) (T, error) {
+	type result struct {
+		value T
+		err   error
+	}
+	// Buffered, so the abandoned goroutine can always finish its send and exit
+	// rather than blocking forever on a channel nobody will read.
+	done := make(chan result, 1)
+	waitErr := boundedWait(ctx, timeout, client, func() error {
+		v, err := fn()
+		done <- result{value: v, err: err}
+		return err
+	})
+	if waitErr != nil {
+		var zero T
+		return zero, waitErr
+	}
+	r := <-done
+	return r.value, r.err
+}
+
 // dial opens and authenticates a fresh connection. The dialer's timeout is not
 // context-aware, so ctx is only checked before dialling, and the LOGIN reply is
 // bounded by ctx (capped by the pool's command timeout) so a server that stalls
