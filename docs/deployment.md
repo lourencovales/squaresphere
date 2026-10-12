@@ -5,7 +5,9 @@ postfix + dovecot + postgres stack. The webmail is a pure protocol client: it
 reads mail over IMAP and submits mail over SMTP, and it keeps its own
 sessions/cache schema in a Postgres database that is **separate from** the mail
 server's auth database. Nothing here requires changing your mail storage or
-Dovecot/Postfix auth setup beyond the connection budget described below.
+Dovecot/Postfix auth setup beyond the connection budget described below. A
+small single-instance install can instead use the optional embedded **SQLite**
+backend in place of the Postgres service; that runbook is [section 11](#11-sqlite-backend-optional).
 
 Everything below is exercised by the same gate CI runs:
 
@@ -399,6 +401,9 @@ Two failure modes worth knowing:
 
 ## 7. Backup
 
+This section covers a Postgres-backed deployment. A SQLite deployment backs up
+with `VACUUM INTO`, not `pg_dump`; see [section 11](#11-sqlite-backend-optional).
+
 The only stateful component on the webmail side is the Postgres database
 (sessions, settings, and the envelope/render caches — the mail itself lives in
 Dovecot). Back it up with `pg_dump`:
@@ -477,3 +482,104 @@ To exercise the path before cutting a real release:
 4. Delete the throwaway tag and release:
    `git push --delete origin v0.0.0-dryrun` and remove the release in the Gitea
    UI, then revert the temporary `CHANGELOG.md` section.
+
+## 11. SQLite backend (optional)
+
+The v0.7 release adds an embedded SQLite backend for small single-instance
+installs. **Postgres remains the default**, so an existing deployment is
+untouched. Choose SQLite in config:
+
+```toml
+[storage]
+driver = "sqlite"
+
+[sqlite]
+path = "/var/lib/webmail/webmail.sqlite3"
+```
+
+The equivalent environment overrides are `WEBMAIL_STORAGE_DRIVER=sqlite` and
+`WEBMAIL_SQLITE_PATH=…`. A `config.toml` with no `[storage]` section still
+starts on Postgres, because `storage.driver` defaults to `postgres`.
+
+There is **no Postgres → SQLite data-migration tool**: SQLite is the
+fresh-install path. Adopting it means pointing the webmail at the same
+Dovecot/Postfix accounts and letting the envelope cache rebuild itself on first
+visit (the mail itself already lives in Dovecot). An existing Postgres
+deployment cannot be moved to SQLite by the app.
+
+The app creates the schema on first start, so `ExecStartPre=/usr/local/bin/webmail-migrate`
+in the systemd unit is a harmless idempotent re-run for SQLite; keep it.
+
+### Hard constraints
+
+- **Local disk only.** WAL mode does not work over a network filesystem, and
+  SQLite's own checklist warns that network-filesystem locking bugs can corrupt
+  a database. Put the file on local storage (a local disk or block device),
+  never NFS/SMB.
+- **One instance per file.** SQLite allows one writer at a time. The app is
+  already single-process, so this fits; do not run two servers against the same
+  file, and there is no horizontal scale-out.
+
+### File permissions
+
+The `sessions` table holds the **AES-GCM-encrypted password vault**, so treat
+the database file like the Postgres credentials: `0600`, owned by the service
+user, in a directory only that user can write. The `-wal` and `-shm` sidecars
+must be owned by the same user.
+
+```sh
+sudo install -d -m 0750 -o webmail -g webmail /var/lib/webmail
+sudo install -m 0600 -o webmail -g webmail /dev/null /var/lib/webmail/webmail.sqlite3
+```
+
+The app creates the schema and the sidecar files on first start.
+
+### Runtime defaults
+
+The backend pins its connection parameters through the DSN, so they apply to
+every pooled connection: `journal_mode=WAL` (readers do not block the writer),
+`busy_timeout(5000)` (a contended writer waits up to 5 s rather than failing),
+`foreign_keys(1)` (the schema's `ON DELETE` cascades are enforced),
+`_txlock=immediate` (write transactions lock up front), and `synchronous=NORMAL`
+(the usual WAL pairing: durable across a process crash, with a small window
+across power loss). The pool is bounded (8 open / 8 idle).
+
+On Linux, set `MODERNC_SQLITE_OFD_LOCK=1` in the service environment so the
+driver uses OFD locks: without it, an unrelated `os.File.Close()` anywhere in
+the process can silently strip SQLite's transaction locks.
+
+### Backup
+
+Do **not** `cp` the file while the server runs. The `-wal` and `-shm` files are
+part of the database state, so a copy of the `.sqlite3` alone can lose
+committed transactions. Use SQLite's online backup, which takes a consistent
+snapshot and also compacts it:
+
+```sh
+sqlite3 /var/lib/webmail/webmail.sqlite3 \
+  "VACUUM INTO '/var/backups/webmail-$(date +%F).sqlite3'"
+```
+
+`VACUUM INTO` is safe while the server runs. The result is an ordinary database
+file: to restore, stop the server, replace `webmail.sqlite3`, delete any stale
+`-wal`/`-shm` sidecars, and start the service.
+
+`sqlite3` here is the standard SQLite command-line tool, which is a separate
+package from the app binary; the app links the CGO-free Go driver and ships no
+CLI.
+
+### Maintenance
+
+- **`PRAGMA optimize` on shutdown** (and/or periodically) keeps the query
+  planner's statistics current. Run it against a stopped server, or take the
+  backup first.
+- **`ANALYZE` after large syncs** — a big cold sync changes the index
+  statistics the planner uses.
+- **`PRAGMA integrity_check`** as a periodic health check; anything other than
+  `ok` needs investigation before the next backup.
+
+```sh
+sqlite3 /var/lib/webmail/webmail.sqlite3 "PRAGMA optimize;"
+sqlite3 /var/lib/webmail/webmail.sqlite3 "ANALYZE;"
+sqlite3 /var/lib/webmail/webmail.sqlite3 "PRAGMA integrity_check;"
+```

@@ -4,6 +4,43 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
+## [v0.7] - 2026-10-12
+
+Seventh release: an **embedded SQLite storage backend** alongside Postgres, so a
+single-user or family install can run one binary and one file, and the CGO-free
+build is now enforced. Postgres stays the default; for a Postgres deployment
+there is **no schema change and no configuration change**.
+
+- **CGO-free enforced.** `CGO_ENABLED=0` on the CI build steps, the release job,
+  and `scripts/ci.sh`, so a future cgo dependency fails the build instead of
+  silently dropping the self-contained binary. The race detector still needs
+  cgo, so the guarantee is a **build** guarantee.
+- **Storage seam.** `internal/storage` (`Backend` of interface-typed seams +
+  `Open`) selects the driver at startup; Postgres remains the default and only
+  previously-available driver, and `cmd/webmail` no longer names a Postgres
+  type. Config gains `storage.driver` and a `[sqlite]` block.
+- **SQLite backend.** Repositories for users, sessions (and vault rotation),
+  rate limiting, settings, calendar prefs, identities, the mailbox index, the
+  envelope cache, the render cache, and search; the driver opens with WAL,
+  `busy_timeout`, `foreign_keys(1)`, `_txlock=immediate`, unix-second
+  timestamps, `StrictPragmas`, and a bounded pool. `cmd/migrate` and
+  `cmd/webmail-rotate-key` work against either backend.
+- **Dual migrations.** `migrations/postgres/` is byte-identical to before and
+  `migrations/sqlite/` mirrors it in lockstep through a dialect-aware runner;
+  `modernc.org/sqlite v1.60.1` is the first dependency in the cgo-free build.
+- **Cross-driver conformance suite.** One behaviour contract, **20 cases** run
+  against both drivers, plus schema-drift checks for nullability and every
+  `ON DELETE`.
+- **Accepted v0.7 limitations** (full list in
+  [`docs/release-notes-v0.7.md`](docs/release-notes-v0.7.md)): SQLite allows one
+  writer at a time (a cold sync's batched write can make a concurrent `Touch`
+  wait up to the 5 s busy timeout), it must live on local disk and per file is
+  one instance (no horizontal scale-out), there is **no Postgres → SQLite
+  data-migration tool** (SQLite is for new installs), SQLite search folds case
+  **ASCII-only** (a non-ASCII case-insensitive match can hit on Postgres but miss
+  on SQLite), and unix-second timestamps can flip an `expires_at` comparison
+  inside the final second (irrelevant at multi-hour TTLs).
+
 ## [v0.6] - 2026-10-12
 
 Sixth release: **installable PWA, read-only offline, and background calendar

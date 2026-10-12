@@ -1513,3 +1513,143 @@ A whole-event calendar edit rebuilds the ATTENDEE lines and resets the per-atten
 **File targets:** `docs/release-notes-v0.6.md`
 
 ---
+
+## Phase v0.7-1: Embedded SQLite backend (Postgres default, SQLite opt-in)
+
+Add a second storage backend so a small single-instance install can run one binary and one file without a database service, while keeping Postgres the default so an existing deployment is untouched. The cost is the storage seam, not SQLite: the data layer is small, the realtime bus is in-process (no LISTEN/NOTIFY), and no query uses CopyFrom/batch. The CGO-free build is made an enforced property, since the chosen driver (modernc.org/sqlite) is a C-to-Go port and the release binary must stay self-contained. One behaviour contract, held by a cross-driver conformance suite, keeps the two backends from drifting.
+
+### Tasks
+
+### v0.7-1.1 Enforce the CGO-free build
+
+**Depends on:** none
+
+Pin CGO_ENABLED=0 on the CI build steps, the whole release job, and scripts/ci.sh, so a future cgo dependency fails the build instead of failing late on a machine without a C toolchain and silently dropping the self-contained static binary. The race detector still needs cgo, so the constraint is a build guarantee, not a whole-job environment.
+
+**Acceptance criteria:**
+
+- A cgo-requiring dependency makes go build ./... fail under CGO_ENABLED=0
+- The race step still runs with cgo, so coverage/race results are unchanged
+- ./scripts/ci.sh passes end to end
+
+**File targets:** `.gitea/workflows/ci.yaml`, `.gitea/workflows/release.yaml`, `scripts/ci.sh`
+
+### v0.7-1.2 Storage seam, backend selection, and ADR-0015
+
+**Depends on:** v0.7-1.1
+
+Introduce internal/storage (a Backend of interface-typed seams plus Open) and select the driver at startup, choosing the smallest seam that lets a second backend exist without turning every query into an interface. Postgres is the default and the only previously-available driver, so a Postgres deployment is unchanged. Config gains storage.driver and a [sqlite] block, and ADR-0015 records the dual-backend decision, the CGO-free driver choice, and the single-writer/local-disk limits; the study is the evidence base.
+
+**Acceptance criteria:**
+
+- The server builds and runs unchanged against Postgres
+- config.example.toml documents both backends; an invalid selection fails validation with a clear message
+- ADR-0015 matches the shipped seam
+
+**File targets:** `internal/storage/storage.go`, `internal/storage/postgres.go`, `internal/config/config.go`, `config.example.toml`, `docs/adr/0015-sqlite-storage-backend.md`
+
+### v0.7-1.3 SQLite repositories behind the seam
+
+**Depends on:** v0.7-1.2, v0.7-1.4
+
+Implement the SQLite counterpart of every repository the app consumes (users, sessions and vault rotation, rate limiting, settings, calendar prefs, identities, the mailbox index, the envelope cache, the render cache, and search) with database/sql and modernc.org/sqlite. The driver opens with WAL, busy_timeout(5000), foreign_keys(1), _txlock=immediate, unix-second timestamps, StrictPragmas(true), and a bounded pool (8/8); connection-scoped state is set through the DSN, never Exec. cmd/migrate and cmd/webmail-rotate-key route through the seam so either driver works, and sessions.last_seen is inserted explicitly because the SQLite schema cannot default it to a real timestamp.
+
+**Acceptance criteria:**
+
+- Each repository passes its unit tests against SQLite
+- Behaviour matches Postgres on the paths the conformance suite covers
+- No pgx type leaks into the SQLite implementation
+- A SQLite vault rotation round-trips in a test
+
+**File targets:** `internal/storage/sqlite/`, `cmd/migrate/main.go`, `cmd/webmail-rotate-key/main.go`
+
+### v0.7-1.4 Dual migrations and the cross-driver conformance suite
+
+**Depends on:** v0.7-1.2
+
+Split the migrations into migrations/postgres/ (byte-identical to before) and migrations/sqlite/ in lockstep, behind a dialect-aware runner that keeps pg_advisory_xact_lock for Postgres and a no-op for SQLite, which serialises writers anyway. Then hold the two drivers to one behaviour contract with a table-driven conformance suite (20 cases) run against a Postgres store and a SQLite store, plus schema-drift checks covering nullability and every ON DELETE. The SQLite half is hermetic (a temp file per test), so CI runs it; the Postgres half stays the pre-release gate.
+
+**Acceptance criteria:**
+
+- Both migration sets reach the same schema version and table/column set
+- The conformance suite runs green for both drivers
+- A deliberate divergence in either implementation fails the suite
+- The SQLite half needs no external service
+
+**File targets:** `migrations/postgres/`, `migrations/sqlite/`, `internal/store/migrate.go`, `internal/storage/conformance/`, `migrations/schema_test.go`
+
+### v0.7-1.5 Ops runbook, docs, and the v0.7 release closeout
+
+**Depends on:** v0.7-1.3, v0.7-1.4
+
+Give an operator what running a SQLite instance needs: a VACUUM INTO backup procedure (never cp while running; the -wal/-shm files travel with the database), PRAGMA optimize on shutdown, ANALYZE after large syncs, PRAGMA integrity_check, the 0600 file permissions the encrypted vault requires, local-disk-only, and one instance per file. Record the accepted limitations (single writer, local disk, no data-migration tool, ASCII-only case folding, unix-second truncation) in ADR-0015 and the release notes, add the CHANGELOG section and README matrix row, and take an independent reviewer pass before tagging.
+
+**Acceptance criteria:**
+
+- Every doc above is updated and consistent with what shipped
+- gofmt/build/vet/go test ./... (incl. integration) pass and the cgo-free build step is green
+- The whole-release review passes
+
+**File targets:** `docs/deployment.md`, `docs/release-notes-v0.7.md`, `CHANGELOG.md`, `README.md`, `docs/configuration.md`
+
+### Verification Gates
+
+- Full local gate green
+  ```sh
+  ./scripts/ci.sh
+  ```
+- Cross-driver conformance suite green for both drivers
+  ```sh
+  go test ./internal/storage/conformance/...
+  ```
+- Browser smoke harness green against a SQLite-backed instance
+  ```sh
+  cd tools/browser-smoke && go run ./cmd/smoke
+  ```
+- Independent reviewer pass on the release as a whole
+
+---
+
+## Phase v0.7-2: Deferred out of v0.7 (accepted limitations)
+
+Three items are consciously out of v0.7 and recorded as accepted limitations in docs/release-notes-v0.7.md; none is a silent omission. Postgres remains the default and the better answer for write-heavy or multi-instance deployments.
+
+### Tasks
+
+### v0.7-2.1 Postgres to SQLite data-migration tool
+
+**Depends on:** none
+
+There is no tool to move an existing Postgres deployment's data to SQLite. The honest default is that SQLite is for new installs; a dump-transform-import tool is optional and separately scoped.
+
+**Acceptance criteria:**
+
+- limitation recorded in the v0.7 release notes
+
+**File targets:** `docs/release-notes-v0.7.md`
+
+### v0.7-2.2 FTS5-backed search and benchmark tuning
+
+**Depends on:** none
+
+The study's optional extras are not in v0.7: replacing the LIKE-over-cached-envelope search with an FTS5 index, and a benchmark/tuning pass. Parity first; the search index would be its own effort.
+
+**Acceptance criteria:**
+
+- limitation recorded in the v0.7 release notes
+
+**File targets:** `docs/release-notes-v0.7.md`
+
+### v0.7-2.3 Multi-writer and horizontal scale-out
+
+**Depends on:** none
+
+SQLite allows one writer at a time and one instance per database file; a cold sync's batched write can make a concurrent session Touch wait up to the busy timeout (5 s, non-fatal). Postgres remains the backend for write-heavy or multi-instance deployments.
+
+**Acceptance criteria:**
+
+- limitation recorded in the v0.7 release notes
+
+**File targets:** `docs/release-notes-v0.7.md`
+
+---

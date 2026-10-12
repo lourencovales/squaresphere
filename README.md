@@ -6,8 +6,9 @@ postfix + dovecot + postgres mail stack. The plan of record is
 decisions live in `docs/adr/` and domain vocabulary in `GLOSSARY.md`.
 Deployment is documented in [`docs/deployment.md`](docs/deployment.md); what
 shipped in this release and its known limitations are in
-[`docs/release-notes-v0.6.md`](docs/release-notes-v0.6.md) (the v0.5, v0.4, v0.3,
-v0.2 and v0.1 baselines are
+[`docs/release-notes-v0.7.md`](docs/release-notes-v0.7.md) (the v0.6 baseline is
+[`docs/release-notes-v0.6.md`](docs/release-notes-v0.6.md), and the v0.5, v0.4,
+v0.3, v0.2 and v0.1 baselines are
 [`docs/release-notes-v0.5.md`](docs/release-notes-v0.5.md),
 [`docs/release-notes-v0.4.md`](docs/release-notes-v0.4.md),
 [`docs/release-notes-v0.3.md`](docs/release-notes-v0.3.md),
@@ -43,12 +44,13 @@ upgrades) is `docs/deployment.md`.
 
 ## Feature matrix
 
-How v0.6 compares with a Roundcube-class deployment. "Partial" means the
+How v0.7 compares with a Roundcube-class deployment. "Partial" means the
 feature works but with a documented limitation.
 
-| Capability | Webmail v0.6 | Roundcube |
+| Capability | Webmail v0.7 | Roundcube |
 | --- | --- | --- |
 | IMAP login, server-side sessions, encrypted password vault | Yes | Yes |
+| Storage backend | Yes (Postgres by default; optional embedded SQLite for small single-instance installs) | Yes (Postgres/MySQL/SQLite) |
 | Folder tree with special-use mapping and unread/status badges | Yes | Yes |
 | Paginated, server-sorted message list with a Postgres envelope cache | Yes (batched cold sync + progressive first paint) | Yes |
 | On-screen delete (expunge-with-confirm) and star (`\Flagged`) | Yes (`d`/`s` shortcuts) | Yes |
@@ -92,7 +94,8 @@ behaviour) remain in
 | SMTP client | `github.com/emersion/go-smtp` | Maintained RFC 5321 client + server; replaces the frozen stdlib `net/smtp`. |
 | MIME parsing | `github.com/emersion/go-message` (+ `charset`) | Streaming RFC 5322/2045/2046/2047 parser; the `charset` blank import adds charset decoding for bodies and RFC 2047 words. |
 | SASL | `github.com/emersion/go-sasl` | PLAIN/LOGIN/EXTERNAL/OAUTHBEARER mechanisms shared by IMAP and SMTP auth. |
-| Postgres | `github.com/jackc/pgx/v5` | First-class Postgres driver and `pgxpool`; the envelope cache and sessions live in Postgres. |
+| Postgres | `github.com/jackc/pgx/v5` | First-class Postgres driver and `pgxpool`; the default storage backend (sessions, settings, envelope cache). |
+| SQLite (optional) | `modernc.org/sqlite` | CGO-free `database/sql` driver for the optional embedded backend; keeps the release build self-contained (see [ADR-0015](docs/adr/0015-sqlite-storage-backend.md)). |
 | HTML sanitizing | `github.com/microcosm-cc/bluemonday` | Policy-driven sanitizer for untrusted email HTML. |
 | HTML → text | `github.com/jaytaylor/html2text` | Plain-text fallback rendering of HTML-only mail. |
 | TOML config | `github.com/pelletier/go-toml/v2` | Strict TOML decoding (`DisallowUnknownFields`) so a typo'd key fails fast at startup. |
@@ -121,8 +124,9 @@ internal/
   session/            server-side sessions, password vault, key rotation
   auth/               login verification
   imap/               IMAP client, pool, sync, IDLE
-  cache/              Postgres envelope cache
-  store/              Postgres stores (settings, identities)
+  cache/              envelope cache (Postgres + SQLite backends)
+  store/              user/settings/identity stores (Postgres + SQLite)
+  storage/            backend seam; Postgres (pgx) and embedded SQLite
   addressbook/        CardDAV address book client
   calendar/           CalDAV calendar client and event model
   dav/                shared DAV discovery (address book + calendar)
@@ -134,7 +138,7 @@ internal/
   web/                render helpers and handlers
   updates/            per-user mailbox-change bus
   plugins/            v1 plugin seams (no plugins yet)
-migrations/           Postgres schema migrations
+migrations/           Postgres and SQLite schema migrations
 templates/            html/template layouts (partials/ for fragments)
 static/               vendored assets (htmx, css, js)
 tests/faketier/       hermetic in-process IMAP/SMTP fake tier

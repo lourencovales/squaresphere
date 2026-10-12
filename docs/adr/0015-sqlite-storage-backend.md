@@ -64,3 +64,10 @@ interfaces**, and Postgres remains the default.
 - SQLite's data lives in one file per instance; sharding per user and a
   Postgres → SQLite migration tool are out of scope — the honest default is
   "SQLite is for new installs".
+- **Two parity differences are documented, not fixed.** SQLite's `lower()`
+  folds **ASCII only**, so a non-ASCII case-insensitive subject/from/to search
+  match can hit on Postgres but miss on SQLite; and SQLite stores timestamps as
+  unix **seconds**, so its truncation can flip an `expires_at` comparison inside
+  the final second of a TTL (irrelevant at multi-hour TTLs). Both are outside
+  the shared contract: the conformance suite asserts only ASCII case folding and
+  checks expiry at whole-minute granularity, so neither is a silent divergence.

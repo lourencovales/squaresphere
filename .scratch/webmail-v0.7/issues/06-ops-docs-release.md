@@ -2,7 +2,7 @@
 
 **Type:** task
 **Blocked by:** 03, 04, 05
-**Status:** open
+**Status:** resolved
 
 Close v0.7 the way v0.5 and v0.6 were closed, and give an operator what running
 a SQLite instance actually needs.
@@ -36,3 +36,21 @@ a SQLite instance actually needs.
 ## Verification
 
 - Independent `reviewer` pass.
+
+## Resolution
+
+Implemented as the v0.7 closeout. `docs/release-notes-v0.7.md` mirrors the v0.6
+structure (what shipped / health and verification / known limitations / upgrade
+notes); `CHANGELOG.md` gains the `## [v0.7] - 2026-10-12` section ending with the
+accepted-limitations bullet; `docs/blueprint.json` gains the `v0.7-1` phase with
+the five shipped tasks and the `v0.7-2` deferred phase (data-migration tool,
+FTS5/benchmarking, multi-writer), and `docs/BLUEPRINT.md` is re-rendered from it;
+`README.md` points at the v0.7 notes (keeping v0.6 as a baseline) and carries the
+storage-backend matrix row; `docs/deployment.md` gains the SQLite ops runbook
+(`VACUUM INTO`, `-wal`/`-shm`, `PRAGMA optimize`/`ANALYZE`/`integrity_check`,
+0600 permissions, local-disk-only, one instance per file, backend selection); and
+ADR-0015 records the two parity differences (ASCII-only `lower()` and unix-second
+truncation) that the conformance suite already references. `docs/configuration.md`
+and `config.example.toml` were checked against the shipped `storage.driver` and
+`[sqlite]` keys and are consistent. Docs and blueprint only: no Go behaviour
+change, `gofmt`/build stay clean.
