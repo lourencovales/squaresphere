@@ -36,9 +36,15 @@ type UserStore interface {
 	GetUser(ctx context.Context, id int64) (store.User, error)
 }
 
-// FailureCounter records a failed login attempt in the rate-limit table.
+// FailureCounter records a login attempt in the rate-limit table and releases
+// a reservation that turned out not to be a credential failure. Reserving an
+// attempt before authenticating — IncrementFailure both advances the counter
+// and returns the count it produced — is what makes the lockout atomic: a
+// concurrent burst cannot all read the same pre-increment count and each reach
+// the mail server.
 type FailureCounter interface {
 	IncrementFailure(ctx context.Context, key string, windowStart time.Time) (int, error)
+	ReleaseFailure(ctx context.Context, key string, windowStart time.Time) error
 }
 
 // PoolCloser releases a user's per-connection resources when their session
@@ -97,7 +103,9 @@ const defaultMaxSessionsPerUser = 5
 
 // FailureReader reports how many failures have been recorded for key in the
 // window beginning at windowStart. It is an optional extension of
-// FailureCounter: a counter that does not implement it enforces no lockout.
+// FailureCounter: login reads the previous window through it so a burst across
+// a fixed-window boundary cannot spend the threshold twice. A counter that does
+// not implement it enforces the lockout on the current window alone.
 type FailureReader interface {
 	FailureCount(ctx context.Context, key string, windowStart time.Time) (int, error)
 }

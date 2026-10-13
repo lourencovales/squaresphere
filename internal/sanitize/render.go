@@ -18,8 +18,9 @@ import (
 // same-origin /mail/message/part inline-image URLs. We therefore name the
 // request's own origin explicitly instead of the token.
 //
-// origin is "scheme://host". When it is empty the policy allows data: images
-// only.
+// origin is "scheme://host". When it is empty no same-origin source is named in
+// img-src; the policy still widens to http: and https: under allowRemote,
+// exactly as it does for a non-empty origin.
 //
 // allowRemote widens img-src for a message whose remote content the user has
 // explicitly allowed (RemoteAllow). Without it the policy and the body disagree

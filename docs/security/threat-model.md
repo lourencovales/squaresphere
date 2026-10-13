@@ -54,6 +54,36 @@ not control it — the operator does):
 2. **App ↔ mail servers.** The app holds the user's credentials and speaks IMAP
    and SMTP. Server responses are untrusted input too (a hostile or compromised
    mail server is a real, if lesser, adversary).
+   **A stalled mail server is a named threat here.** One that completes the TLS
+   handshake and then never answers would otherwise hold a pooled connection, a
+   semaphore token, and the requesting render open forever — a failure mode a
+   refused connection does not have. Every command that runs through the bounded
+   helpers is covered: `boundedWait`/`boundedValue` (and `runBounded`, which
+   wraps them) return as soon as the command finishes or the context — capped by
+   the pool's command/probe timeout — is done, and on timeout the client is
+   closed to unblock the in-flight read, which IMAP cannot cancel any other way
+   (`internal/imap/pool.go`). That is LOGIN and the NOOP health probe, SELECT
+   (and the reconnect SELECT), LIST, GETQUOTAROOT, FETCH, SEARCH/SORT, STORE
+   (`\Deleted`, `\Flagged`), EXPUNGE/UID EXPUNGE and APPEND: the pooled paths
+   reached through `Conn.Select`, `Conn.ListFolders`, `Conn.QuotaRoot`, and the
+   draft, flag, part, quota, sync and incremental helpers. Covered by
+   `TestPoolAcquireBoundsStalledLogin`, `TestConnSelectBounded`,
+   `TestConnListFoldersBounded`, `TestConnQuotaRootBounded`, and
+   `TestReplaceDraftBoundedWhenListStalls`.
+   **It is not every pooled command, and the difference is recorded rather than
+   claimed away.** Four CAPABILITY probes are issued as a bare
+   `Capability().Wait()` outside any bound, and no connection read deadline is
+   set: `supportsCondStore` (`internal/imap/pool.go:163`, called before SELECT's
+   bound at `pool.go:149`), `SupportsUIDPlus` (`internal/imap/delete.go:161`,
+   called at `delete.go:95`), `supportsSort` (`internal/imap/sync.go:421`,
+   reached through `ListUIDs` at `sync.go:411`), and the ESEARCH probe inside
+   `searchUIDs` (`internal/imap/search.go:222`). A server that answers LOGIN and
+   then stalls on CAPABILITY therefore holds its pooled connection, and the
+   render or sync that borrowed it, with nothing in the IMAP client to end the
+   wait. That is the CAPABILITY-probe gap in *Follow-ups*: wrapping the four
+   probes, or giving the connection a read deadline, ripples through the
+   `SupportsUIDPlus` (`delete.go:65`) and `ListUIDs` (`sync.go:101`) interfaces
+   and so is deferred to its own reviewed pass.
 3. **App ↔ DAV servers.** The app sends the user's mail credentials to a
    configured endpoint, discovered via `/.well-known/` and principal redirects.
    **A redirect chain is an SSRF surface**, and the endpoint URL comes from
@@ -76,7 +106,9 @@ not control it — the operator does):
    with no such navigation leaves the previous user's pages in the cache, and the
    offline fallback can then serve them to a second user of the same profile. It
    is a privacy-of-cache issue rather than a credential one (mutations still fail
-   CSRF), and it is a tracked follow-up.
+   CSRF), and it is a tracked follow-up. **Deferred** because closing it needs a
+   client-visible session identity to key the page cache, which the service
+   worker does not yet have.
 
 ## Adversaries
 
@@ -127,9 +159,10 @@ the authority:
   list, so no scripts, no forms, no same-origin access — with its own stricter
   CSP (`default-src 'none'; img-src <request origin> data:; style-src
   'unsafe-inline'`, `sanitize.MessageScopeCSP`). The origin is named explicitly
-  rather than `'self'` because an **opaque origin never matches `'self'`**, and
-  when it is empty the policy allows `data:` images only and is never widened.
-  It is unaffected by the parent response's frame policy.
+  rather than `'self'` because an **opaque origin never matches `'self'`**.
+  When the origin is empty no same-origin source is ever named; under
+  `RemoteAllow` the policy still widens `img-src` to `http:`/`https:`, exactly as
+  it otherwise does. It is unaffected by the parent response's frame policy.
   `internal/server/message.go`, ADR-0005, ADR-0009.
   Covered by `TestMessageViewRendersSandboxedFrame`,
   `TestMessageFrameRemovesJavascriptLinks`, `TestMessageScopeCSPNamesRequestOrigin`,
@@ -178,7 +211,10 @@ send mail, delete mail, cancel a calendar event, RSVP.
 token**: random, minted per login, stored in the session row server side, and
 compared in **constant time** — never a cookie, so it cannot be fixed by the
 client. Only the anonymous login form uses a double-submit cookie, because no
-session exists yet to hold one. Every mutation route is `requireAuth` **and**
+session exists yet to hold one; that cookie is named `__Host-webmail_csrf`, and
+the `__Host-` prefix binds it to the exact origin (Secure, `Path=/`, no Domain),
+so a sibling subdomain can no longer plant or overwrite it. Every mutation route
+is `requireAuth` **and**
 CSRF-checked. Both cookies are `HttpOnly; Secure; SameSite=Lax`, so `SameSite` is
 an additional, independent layer under the token.
 `internal/server/login.go` (`validCSRF`, `ensureCSRFCookie`), used at e.g.
@@ -212,7 +248,8 @@ backup, a replica, a SQL-injection elsewhere — must not yield the passwords.
 **Mitigation.** AES-256-GCM, a fresh random nonce per record, and an envelope
 whose version and key id are **authenticated as additional data**, so tampering
 with the header fails closed rather than selecting the wrong key. The key comes
-from the environment, never the database. Plaintext never leaves the process: no
+from operator configuration (the environment or `session.encryption_key`), never
+the database. Plaintext never leaves the process: no
 error or log path includes the password. Rotation re-encrypts rows under a new
 active key while retired keys stay decryption-only, so an interrupted rotation
 leaves every row readable. `internal/session/vault.go`,
@@ -234,10 +271,23 @@ different error for unknown users enumerates accounts.
 
 **Mitigation.** Per-IP failed-attempt accounting with a bounded lockout, and a
 **single generic error for every credential failure**, so a wrong password and an
-unknown user are indistinguishable. `internal/store/ratelimit.go`,
-`internal/server/login.go` (`genericLoginError`).
-Covered by `TestIncrementFailureAccumulatesWithinWindow`,
-`TestPurgeStaleFailuresKeepsActiveLockout`, `TestPurgeStaleFailuresIsBounded`.
+unknown user are indistinguishable. The attempt is **reserved atomically before
+the mail server is touched** (`IncrementFailure` advances the counter and returns
+the count in one statement), so a concurrent burst cannot all read the same
+pre-increment count and each reach IMAP: only the threshold's worth of requests
+get a count at or below it, and every later one is refused first. The **previous
+window is counted too**, so a burst straddling a fixed-window boundary cannot
+spend the threshold twice. A reservation is **released** when the mail server is
+unreachable, so an outage neither counts toward nor triggers a lockout, and
+cleared on success. `internal/store/ratelimit.go`,
+`internal/storage/sqlite/store.go`, `internal/server/login.go`
+(`reserveAttempt`, `releaseAttempt`, `failureKey`, `genericLoginError`).
+Covered by `TestLoginConcurrentBurstRespectsLockoutThreshold`,
+`TestLoginUnreachableServerDoesNotAccrueFailuresOrLockOut`,
+`TestLoginCountsPreviousWindowAcrossBoundary`, `TestLoginLockoutAfterThreshold`,
+`TestIncrementFailureAccumulatesWithinWindow`, `TestPurgeStaleFailuresKeepsActiveLockout`,
+`TestPurgeStaleFailuresIsBounded`, and the shared
+`rate_limit_windows_and_concurrency` conformance case (both backends).
 
 **Residual:** rate limiting is per client IP, so a distributed attempt is not
 stopped — and the client IP is only as trustworthy as `server.trusted_proxies`
@@ -253,8 +303,14 @@ hostile header values are all cheap to send and expensive to process.
 failures collected rather than failing the whole message, and a global
 request-body cap (`http.MaxBytesReader`) so no route can be streamed an unbounded
 body. `internal/mailparse/parse.go` (`readBytesBounded`, `maxPartBytes`),
+`internal/mailparse/walk.go` (`maxPartDepth`, per-part `PartError` collection),
 `internal/server/middleware.go` (`BodyLimit`).
-Covered by `TestBodyLimitRejectsOversizedBody` and the MIME corpus tests.
+Covered by `TestBodyLimitRejectsOversizedBody`,
+`TestParseBombPartIsCappedAndPartErrorsCollected` (an encoded part capped and a
+malformed sibling reported per part while the message still parses),
+`TestParseTruncatesLargeBody` (the plain-body cap),
+`TestParseDeepMultipartNestingBounded` (the nesting bound),
+`TestParseMissingBoundaryNotFatal`, and the MIME corpus tests.
 
 ### T8 — Spoofed calendar invitations
 
@@ -279,7 +335,14 @@ missing stamp cannot prove staleness — so a sender can strip DTSTAMP from a
 re-delivered REQUEST and, if the user confirms again, overwrite newer reply
 state. This is not auto-apply (it needs a fresh user click) and the reply ledger
 keeps the organiser's ordering correct afterwards, but it is a real gap and is
-tracked as a follow-up rather than claimed as covered.
+recorded rather than claimed as covered.
+
+**Deferred deliberately.** The obvious code fix — reject an equal-SEQUENCE
+REQUEST whose incoming DTSTAMP is missing — is not made, because it would refuse
+a legitimate server that omits DTSTAMP from an otherwise current REQUEST. A
+missing stamp proves nothing either way, so refusing on it trades a real
+false-positive (a working server rejected) for a click-gated, ledger-corrected
+overwrite. The gap is accepted until there is a proof-bearing substitute.
 
 **Residual — accepted:** without S/MIME, an unsigned invitation can be forged.
 This is recorded in ADR-0013 and is why the flow confirms rather than
@@ -294,19 +357,29 @@ path, escape the download directory, or be rendered inline as active content.
 `Content-Disposition: attachment` built by `mime.FormatMediaType` (so a non-ASCII
 or adversarial filename is encoded, not concatenated), and responses carry
 `X-Content-Type-Options: nosniff` globally so a browser cannot upgrade a served
-part to a script type. Nothing is written to a user-controlled path — parts are
-addressed by index into the message, not by filename.
-`internal/server/part.go`, `internal/server/middleware.go`.
-Covered by the part/attachment handler tests and `TestSecurityHeadersStrictSet`.
+part to a script type. The inline part endpoint renders a part inline **only when
+its declared type is an image other than `image/svg+xml`**: an SVG is a
+scriptable document, so it is demoted to `application/octet-stream` and takes the
+same attachment path as `text/html` and `application/javascript` (matched
+case-insensitively and ignoring any `; charset=…` parameter). Nothing is written
+to a user-controlled path — parts are addressed by index into the message, not by
+filename.
+`internal/server/part.go` (`safePartContentType`, `isSVGMediaType`),
+`internal/server/middleware.go`.
+Covered by `TestPartHandlerRefusesInlineSVG`,
+`TestPartHandlerKeepsOtherImagesInline`, `TestPartHandlerRefusesActiveContent`,
+the part/attachment handler tests, and `TestSecurityHeadersStrictSet`.
 
 ### T10 — Injection into the store
 
 Search terms, folder names, UIDs and calendar identifiers reach SQL.
 
 **Mitigation.** All persistence goes through the `internal/storage` seam with
-parameterized statements; the only dynamically-built SQL is a fixed FTS5 match
-against a bound parameter (SQLite) or a scan (Postgres), never interpolated user
-text. Both backends are validated by one shared conformance suite. ADR-0015.
+parameterized statements, and **no SQL is ever built from user-controlled
+text**. The FTS5 match is a fixed statement against a bound parameter (SQLite) or
+a scan (Postgres); `internal/storage/migratestore` assembles statements from
+table- and column-name constants, while every value stays bound. Both backends
+are validated by one shared conformance suite. ADR-0015.
 
 ### T11 — SSRF through DAV discovery
 
@@ -330,8 +403,9 @@ must not be reflected to the user.
 
 **Mitigation.** Generic user-facing errors on credential failure and on internal
 errors; the vault's error paths never include the password; DAV URLs are redacted
-in log records; panics are recovered and rendered as a generic error with the
-request id, not a stack trace. `internal/server/middleware.go` (`Recover`,
+in log records; panics are recovered and rendered as a generic error — the
+request id appears in the `X-Request-Id` response header and in the server log,
+never in the response body, and never as a stack trace. `internal/server/middleware.go` (`Recover`,
 `renderError`), `internal/dav/url.go`.
 
 ### T13 — Client-IP trust
@@ -340,9 +414,12 @@ Rate limiting keys on the client IP. If the app believes a client-supplied
 `X-Forwarded-For`, an attacker rotates the header and defeats the lockout
 entirely.
 
-**Mitigation.** The forwarded header is honoured **only** when the transport peer
-is inside a network listed in `server.trusted_proxies`; with the default (empty)
-list the peer address is always used. The counter key then folds in the
+**Mitigation.** The forwarded headers are honoured **only** when the transport
+peer is inside a network listed in `server.trusted_proxies`; with the default
+(empty) list the peer address is always used. This covers both
+`X-Forwarded-For` (the rate-limit key) and `X-Forwarded-Proto` (the scheme named
+in the sandboxed frame's CSP origin), which share one `peerIsTrustedProxy` rule,
+so a direct client cannot spoof either. The counter key then folds in the
 **submitted username** as well as the address, so an attacker cannot detonate the
 limiter against a victim's address alone.
 
@@ -352,10 +429,13 @@ fresh counter per value, brute-forcing one fixed username at full speed. The
 username folding defends lockout-detonation against a victim, not this; the
 earlier claim of immunity here was false. The precondition is the configuration
 error below, which is where the residual risk belongs.
-`internal/server/login.go` (`clientIP`, `ipInPrefixes`, `failureKey`),
+`internal/server/login.go` (`clientIP`, `peerIsTrustedProxy`, `ipInPrefixes`,
+`failureKey`), `internal/server/message.go` (`requestOrigin`),
 `internal/config/config.go` (`TrustedProxyPrefixes` parses the list),
 `internal/store/ratelimit.go` (the counter store itself).
-Covered by `TestCreateStoresNullIPForZeroAddress` and the proxy-prefix tests.
+Covered by `TestCreateStoresNullIPForZeroAddress`, `TestRequestOrigin`,
+`TestClientIPUsesForwardedForFromTrustedProxy`,
+`TestClientIPIgnoresForwardedForFromUntrustedPeer`, and the proxy-prefix tests.
 
 **Residual:** trusting a proxy you do not control is a configuration error with a
 security consequence; `docs/compatibility.md` calls the key out for that reason.
@@ -424,15 +504,35 @@ gaps, all recorded here rather than quietly closed:
 | --- | --- | --- |
 | Frame CSP ignored the remote policy, so click-to-load was a **no-op** (T2) | P2 | **Fixed in v1.0** — `MessageScopeCSP` takes the policy; feature works, fails closed before |
 | T13 claimed immunity to `X-Forwarded-For` rotation behind a trusted proxy; false | P2 | **Fixed in v1.0** — the false sentence is replaced with what is actually defended |
-| T8 claimed a replayed REQUEST cannot overwrite newer reply state; false without a DTSTAMP | P2 | **Claim corrected in v1.0**; the code change is a follow-up |
-| Service-worker page cache survives a server-side session expiry with no SW-visible navigation (boundary 6) | P2 | **Follow-up**, documented above |
+| T8 claimed a replayed REQUEST cannot overwrite newer reply state; false without a DTSTAMP | P2 | **Claim corrected in v1.0**; the code change is **deferred deliberately** — see T8 and the pass below |
+| Service-worker page cache survives a server-side session expiry with no SW-visible navigation (boundary 6) | P2 | **Deferred** — needs a client-visible session identity to key the cache; see ticket 10 |
 | `image(//host/…)` passed the inline-style token allowlist | P3 | **Fixed in v1.0** — `image(` added to the forbidden tokens |
-| `image/svg+xml` parts are served inline; held only by the global CSP + nosniff | P3 | **Follow-up** — exclude from the inline list and inherit the attachment path |
-| Login lockout is check-then-act; a concurrent wave reads pre-increment counts | P3 | **Follow-up** |
-| Fixed-window limiter permits ~2×(N−1) attempts across a window boundary | P3 | **Follow-up** |
-| Vault envelope AAD does not bind row identity, so a DB-*write* attacker could relocate a sealed envelope between sessions of one key | P3 | **Follow-up**; no claim falsified (the modelled thief is read-only) |
-| T13 documented one forwarded-header policy but the frame origin honours `X-Forwarded-Proto` ungated | P2 (consistency pass) | **Follow-up** — gate it, or state the host-only constraint as the reason |
-| A stalled mail server was neither a named threat nor a claimed mitigation, though the bound now exists | P3 (consistency pass) | **Follow-up** — name the threat and claim the bound |
+| `image/svg+xml` parts are served inline; held only by the global CSP + nosniff | P3 | **Fixed** — `image/svg+xml` is demoted to an octet-stream attachment (`safePartContentType`); pinned by `TestPartHandlerRefusesInlineSVG`, `TestPartHandlerKeepsOtherImagesInline` |
+| Login lockout is check-then-act; a concurrent wave reads pre-increment counts | P3 | **Fixed** — the attempt is reserved atomically before authenticating (`reserveAttempt`); pinned by `TestLoginConcurrentBurstRespectsLockoutThreshold` |
+| Fixed-window limiter permits ~2×(N−1) attempts across a window boundary | P3 | **Fixed** — the previous window is counted in the lockout decision; pinned by `TestLoginCountsPreviousWindowAcrossBoundary` |
+| Vault envelope AAD does not bind row identity, so a DB-*write* attacker could relocate a sealed envelope between sessions of one key | P3 | **Deferred** — needs an envelope-version bump and a migration to keep existing rows readable; no claim falsified (the modelled thief is read-only). See ticket 10 |
+| T13 documented one forwarded-header policy but the frame origin honours `X-Forwarded-Proto` ungated | P2 (consistency pass) | **Fixed** — `requestOrigin` honours it only from a trusted peer (`peerIsTrustedProxy`); pinned by `TestRequestOrigin` |
+| A stalled mail server was neither a named threat nor a claimed mitigation, though the bound now exists | P3 (consistency pass) | **Fixed** — named under trust boundary 2 with, and pinned by, the `boundedWait`/`boundedValue` tests |
+| The stalled-server paragraph claimed the bound for *every* pooled command; four CAPABILITY probes run outside it — `supportsCondStore` (`internal/imap/pool.go:163`), `SupportsUIDPlus` (`internal/imap/delete.go:161`), `supportsSort` (`internal/imap/sync.go:421`), `searchUIDs`' ESEARCH probe (`internal/imap/search.go:222`) — and no connection read deadline exists | P1 (re-check) | **Claim corrected in v1.0** — boundary 2 now names the commands that are bounded and states the gap. **Deferred** with the reason: the fix is to wrap the four probes or add a connection read deadline, and both ripple through the `SupportsUIDPlus` (`delete.go:65`) and `ListUIDs` (`sync.go:101`) interfaces, so it needs its own reviewed pass. Recorded in ticket 10; no `internal/imap` code changed |
+
+### From the v1.0 executing security re-audit
+
+The agent passes above reasoned from source. A later pass executed the probes and
+tests and had the results reviewed; every finding was P2 and report-only. Each is
+closed here by a claim correction or a code fix, so none is left as an unstated
+gap:
+
+| Finding | Disposition |
+| --- | --- |
+| T1 said an empty origin "allows `data:` images only and is never widened"; `MessageScopeCSP` widens `img-src` to `http:`/`https:` under `RemoteAllow` even with an empty origin | **Claim corrected** (T1); the boundary held because `requestOrigin` always returns `scheme://host` |
+| T12 said panics render "with the request id"; the id is in the `X-Request-Id` header and the log, not the body | **Claim corrected** (T12) |
+| T5 said the vault key "comes from the environment"; it may also be `session.encryption_key` in TOML | **Claim corrected** (T5) |
+| T10 named only the FTS5 match as dynamic SQL; `internal/storage/migratestore` also assembles SQL from table/column-name constants | **Claim corrected** (T10) |
+| The anonymous login form's double-submit CSRF cookie could be fixated by an attacker controlling a sibling subdomain | **Fixed** — the cookie is now `__Host-webmail_csrf`, bound to the exact origin; T3 updated, pinned by `TestLoginCSRFCookieIsHostBound` and `TestLoginIgnoresLegacyCSRFCookie` |
+| iMIP `storeAttendeeResponse` built a DAV path from the sender-controlled `inv.master.UID` via `url.PathEscape`, so `../../victim` became `..%2F..%2Fvictim.ics` | **Fixed** — `calendarUIDComponent` refuses a separator, a leading dot, an empty UID or a control character before the path is built; pinned by `TestCalendarUIDComponent` and `TestStoreAttendeeResponseRefusesHostileUID` |
+| `HTMLBody` is not rendered by any template; a future template rendering it would put mail HTML in the outer document | **Documented** — the field comment now states `SRCDoc` is the only render path and `HTMLBody` must never be rendered directly |
+| T7 per-part bounds were verified only at the global body cap; `readBytesBounded`/`maxPartBytes` had no bomb/nesting/oversize-part test | **Test added** — `TestParseBombPartIsCappedAndPartErrorsCollected` pins the per-part cap and per-part error collection beside the existing nesting and single-part-cap tests |
+| The username-folded rate-limit key adds little against a target whose webmail username is a known e-mail address | **No drift**; recorded so the mitigation is not over-read |
 
 ## How this model is attacked
 

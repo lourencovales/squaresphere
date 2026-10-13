@@ -75,6 +75,40 @@ func TestIncrementFailureConcurrentCallsSum(t *testing.T) {
 	}
 }
 
+// TestReleaseFailureUndoesOneReservation pins the release half of the login
+// reservation path: one release removes a single reservation, and releasing the
+// last one leaves the window reading zero, so an unreachable mail server neither
+// counts nor locks a client out. A release on an absent window is a no-op, not
+// an error.
+func TestReleaseFailureUndoesOneReservation(t *testing.T) {
+	st := testStore(t)
+	ctx := t.Context()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	const key = "login:ip:203.0.113.8"
+
+	for range 3 {
+		if _, err := st.IncrementFailure(ctx, key, testWindowStart); err != nil {
+			t.Fatalf("IncrementFailure: %v", err)
+		}
+	}
+	if err := st.ReleaseFailure(ctx, key, testWindowStart); err != nil {
+		t.Fatalf("ReleaseFailure: %v", err)
+	}
+	if got, err := st.FailureCount(ctx, key, testWindowStart); err != nil || got != 2 {
+		t.Fatalf("FailureCount after release = (%d, %v), want (2, nil)", got, err)
+	}
+	for range 3 {
+		if err := st.ReleaseFailure(ctx, key, testWindowStart); err != nil {
+			t.Fatalf("ReleaseFailure to empty: %v", err)
+		}
+	}
+	if got, err := st.FailureCount(ctx, key, testWindowStart); err != nil || got != 0 {
+		t.Errorf("FailureCount after releasing all = (%d, %v), want (0, nil)", got, err)
+	}
+}
+
 // TestFailureCountAndClear pins the read/reset halves the login lockout builds
 // on: a window's count is reported, an unknown window reads zero, and clearing
 // removes every window for the key.

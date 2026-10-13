@@ -166,17 +166,31 @@ func (s *Server) servePart(w http.ResponseWriter, r *http.Request, download bool
 }
 
 // safePartContentType maps a part's declared content type to the type we are
-// willing to write. Only an image/* type keeps its own type; every other
-// declared type (notably text/html and application/javascript) falls back to
-// application/octet-stream, so a message part can never render active content
-// on the webmail's own origin. The caller pairs a non-image part with an
-// attachment Content-Disposition.
+// willing to write. Only an image/* type keeps its own type, and image/svg+xml
+// is excluded from that: an SVG is a scriptable document, so it is demoted to
+// application/octet-stream like text/html and application/javascript and the
+// caller serves it as an attachment instead of inline. Every other declared
+// type falls back to application/octet-stream, so a message part can never
+// render active content on the webmail's own origin. The caller pairs a
+// non-image part with an attachment Content-Disposition.
 func safePartContentType(declared string) string {
 	ct := strings.TrimSpace(declared)
-	if strings.HasPrefix(strings.ToLower(ct), "image/") {
+	if strings.HasPrefix(strings.ToLower(ct), "image/") && !isSVGMediaType(ct) {
 		return ct
 	}
 	return "application/octet-stream"
+}
+
+// isSVGMediaType reports whether declared's media type is image/svg+xml,
+// ignoring case and any parameters ("image/svg+xml; charset=utf-8"). The type
+// is compared on its own because a parameter must not change the decision that
+// an SVG is scriptable and must not be served inline.
+func isSVGMediaType(declared string) bool {
+	mediaType := declared
+	if i := strings.IndexByte(mediaType, ';'); i >= 0 {
+		mediaType = mediaType[:i]
+	}
+	return strings.EqualFold(strings.TrimSpace(mediaType), "image/svg+xml")
 }
 
 // setDownloadHeaders marks the response as a download and names the file with an

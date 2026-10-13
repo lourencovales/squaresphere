@@ -114,13 +114,13 @@ func (s *Server) handleMailFlag(w http.ResponseWriter, r *http.Request) {
 		if err := s.actions.SetFlagged(r.Context(), actionQuery(user, folder, uid), flagged); err != nil {
 			s.logger.ErrorContext(r.Context(), "flag message",
 				"request_id", RequestID(r.Context()), "user", user.Username, "folder", folder, "uid", uid, "error", err)
-			view := s.messageView(r.Context(), user, folder, pageNumber(r), uid, requestOrigin(r))
+			view := s.messageView(r.Context(), user, folder, pageNumber(r), uid, s.requestOrigin(r))
 			view.Error = "This message could not be updated."
 			s.renderMessage(w, r, view)
 			return
 		}
 	}
-	s.renderMessage(w, r, s.messageView(r.Context(), user, folder, pageNumber(r), uid, requestOrigin(r)))
+	s.renderMessage(w, r, s.messageView(r.Context(), user, folder, pageNumber(r), uid, s.requestOrigin(r)))
 }
 
 // renderList renders the message-list fragment for folder/page, the htmx target

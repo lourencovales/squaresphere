@@ -55,10 +55,12 @@ type UserStore interface {
 	GetUser(ctx context.Context, id int64) (store.User, error)
 }
 
-// FailureStore records and clears failed-login attempts in the rate-limit
-// table. The server asserts the reader and resetter halves at runtime.
+// FailureStore records, reads, releases, and clears failed-login attempts in
+// the rate-limit table. The server asserts the reader and resetter halves at
+// runtime; the counter and release halves are required.
 type FailureStore interface {
 	IncrementFailure(ctx context.Context, key string, windowStart time.Time) (int, error)
+	ReleaseFailure(ctx context.Context, key string, windowStart time.Time) error
 	FailureCount(ctx context.Context, key string, windowStart time.Time) (int, error)
 	ClearFailures(ctx context.Context, key string) error
 }

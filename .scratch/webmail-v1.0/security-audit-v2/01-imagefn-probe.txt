@@ -1,0 +1,28 @@
+=== RUN   TestAuditImageFnProbe
+    zz_audit_probe_test.go:21: PROBE background_image_fn
+          raw:      "<p>x</p>"
+          render:   "<html><head></head><body><p>x</p></body></html>"
+          blocked:  false
+    zz_audit_probe_test.go:21: PROBE background_image_fn_quoted
+          raw:      "<p>x</p>"
+          render:   "<html><head></head><body><p>x</p></body></html>"
+          blocked:  false
+    zz_audit_probe_test.go:21: PROBE background_url_fn
+          raw:      "<p>x</p>"
+          render:   "<html><head></head><body><p>x</p></body></html>"
+          blocked:  false
+    zz_audit_probe_test.go:21: PROBE background_image_set
+          raw:      "<p>x</p>"
+          render:   "<html><head></head><body><p>x</p></body></html>"
+          blocked:  false
+    zz_audit_probe_test.go:21: PROBE background_image_fn_https
+          raw:      "<p>x</p>"
+          render:   "<html><head></head><body><p>x</p></body></html>"
+          blocked:  false
+    zz_audit_probe_test.go:21: PROBE td_background_attr
+          raw:      "<td>x</td>"
+          render:   "<html><head></head><body>x</body></html>"
+          blocked:  false
+--- PASS: TestAuditImageFnProbe (0.00s)
+PASS
+ok  	git.assilvestrar.club/lourenco/webmail/internal/sanitize	0.005s

@@ -562,6 +562,67 @@ func TestStoreAttendeeResponseKeepsReplyLedger(t *testing.T) {
 	}
 }
 
+// TestCalendarUIDComponent pins the UID validation that guards the DAV resource
+// path: a sentinel-free, well-formed UID passes through escaped, while a
+// separator, a leading dot, an empty value or a control character is refused so
+// a sender-controlled UID can never shape the path.
+func TestCalendarUIDComponent(t *testing.T) {
+	tests := []struct {
+		name string
+		uid  string
+		want string
+		ok   bool
+	}{
+		{name: "normal", uid: "e-uid@example.org", want: "e-uid@example.org", ok: true},
+		{name: "escaped space", uid: "e uid", want: "e%20uid", ok: true},
+		{name: "traversal", uid: "../../victim", ok: false},
+		{name: "slash", uid: "a/b", ok: false},
+		{name: "backslash", uid: `..\x`, ok: false},
+		{name: "leading dot", uid: ".hidden", ok: false},
+		{name: "empty", uid: "", ok: false},
+		{name: "control", uid: "abc\x00def", ok: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := calendarUIDComponent(tt.uid)
+			if tt.ok {
+				if err != nil || got != tt.want {
+					t.Fatalf("calendarUIDComponent(%q) = (%q, %v), want (%q, nil)", tt.uid, got, err, tt.want)
+				}
+				return
+			}
+			if !errors.Is(err, errCalendarWrite) || got != "" {
+				t.Fatalf("calendarUIDComponent(%q) = (%q, %v), want (\"\", errCalendarWrite)", tt.uid, got, err)
+			}
+		})
+	}
+}
+
+// TestStoreAttendeeResponseRefusesHostileUID proves the create path refuses a
+// sender-controlled UID that could shape the resource path, rather than
+// escaping a separator into it.
+func TestStoreAttendeeResponseRefusesHostileUID(t *testing.T) {
+	for _, uid := range []string{"../../victim", "a/b", `..\x`, ".hidden"} {
+		t.Run(uid, func(t *testing.T) {
+			fc := newFakeCalendar()
+			fc.calendars = []calendar.Calendar{workCalendar()}
+			s := invitationServerFor(t, fc, nil, nil, nil)
+			inv := &invitation{
+				method:   calendar.MethodRequest,
+				master:   requestEvent(uid, "Project sync", 0, calendar.Attendee{Address: "bob@example.net", RSVP: true}),
+				attendee: &calendar.Attendee{Address: "bob@example.net"},
+			}
+			err := s.storeAttendeeResponse(t.Context(), invitationUser(), inv, "ACCEPTED")
+			if !errors.Is(err, errCalendarWrite) {
+				t.Fatalf("storeAttendeeResponse(uid=%q) error = %v, want errCalendarWrite", uid, err)
+			}
+			if len(fc.put) != 0 {
+				t.Errorf("uid=%q wrote %d objects, want 0", uid, len(fc.put))
+			}
+		})
+	}
+}
+
 // TestInvitationRefusesToDuplicateStoredResource proves the create-at-\n// calendars[0] fallback is refused (and logged) when a stored copy already
 // exists but the rebuilt invitation no longer names the user, so no second
 // resource with the same UID is written.

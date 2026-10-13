@@ -143,3 +143,157 @@ review agents, so every verdict above is reasoned from source and nothing was
 executed; the brief says so plainly at the top, and names the two probes worth
 running first. A finding is closed only by a human, and the ticket stays open
 until one confirms the review.
+
+## Comments
+
+### v1.0 executing security re-audit (2026-10-13)
+
+The two agent passes above were read-only — "nothing was executed". This pass
+closes that gap. The parent session has a shell, so it executed the probes and
+tests and fed the raw evidence to three fresh-context `reviewer` agents (one
+model, three disjoint lanes). The reviewer is read-only and judged; it did not
+execute anything.
+
+- Target: commit `d26f4679587a0b013fe605ddae58d3a888067678` (`v1.0-2-gd26f467`).
+- Evidence: [`security-audit-v2/EVIDENCE.md`](../security-audit-v2/EVIDENCE.md)
+  (commands, raw outputs, and the probes that were *not* run).
+- Executed: `go build ./...`, `go vet ./...`, `go test ./...` (30 packages ok,
+  0 FAIL); all 47 sanitizer hostile probes; a direct `image(`/`url(`/`image-set(`
+  probe; a seeded browser smoke (exit 0 — CSP, CSRF-failure, login-failure,
+  service worker, offline page, iMIP, search, realtime and keyboard PASS).
+- Lanes: (A) sanitizer / render boundary / T7 / T9; (B) session / vault / auth /
+  T13; (C) iMIP / T10 / T11 / T14 / health.
+- Verdicts: **A `OK with notes`, B `OK with notes`, C `OK with notes`. No P0/P1.**
+  The release-blocker class held again, this time under execution-backed review.
+
+Findings — all P2, all report-only by the reviewers' merge verdicts:
+
+- **F1 (P2) prose drift, T1.** `docs/security/threat-model.md` says an empty
+  origin "allows `data:` images only and is never widened"; `MessageScopeCSP`
+  (`internal/sanitize/render.go`) widens `img-src` to `http: https:` under
+  `RemoteAllow` even when `origin == ""` — and the function's own doc comment
+  repeats the drift. Not reachable (`requestOrigin` always returns
+  `scheme://host`), so the boundary holds; the sentence does not.
+- **F2 (P2) hygiene.** `internal/server/message.go:105-108,435`: `HTMLBody
+template.HTML` is not rendered by any template — `SRCDoc` is the render path
+  and `HTMLBody` is the sanitized payload the cache tests assert on. No exposure
+  today; a future template rendering it would put mail HTML in the outer document.
+- **F3 (P2) prose drift, T12.** The claim says panics render "with the request
+  id"; the id is in the `X-Request-Id` header and the log, not the response body.
+- **F4 (P2) prose drift, T5.** "The key comes from the environment" — it may also
+  be `session.encryption_key` in TOML. The load-bearing property (never the
+  database) holds.
+- **F5 (P2) login CSRF.** The anonymous login form's double-submit cookie
+  (`internal/server/login.go:494-514`) can be fixated by an attacker controlling
+  a sibling subdomain of the same registrable domain. Not claimed as defended,
+  and absent from the accepted-risks table — a gap by the model's own rule.
+- **F6 (P2) path shaping.** iMIP `storeAttendeeResponse` builds a DAV path from
+  the sender-controlled `inv.master.UID` via `url.PathEscape`
+  (`internal/server/invitation.go:304`); `../../victim` becomes
+  `..%2F..%2Fvictim.ics`, which a DAV server that decodes `%2F` could read as
+  traversal. Impact is bounded by the DAV server's authorization (out of scope),
+  but the webmail should not emit a separator-bearing UID. (`calendar.go:1082`
+  uses a generated UID and is not affected.)
+- **F7 (P2) prose drift, T10.** The claim names only the FTS5 match as dynamic
+  SQL; `internal/storage/migratestore` also assembles SQL from table/column-name
+  constants. Values are bound and identifiers are constants, so the property
+  holds; the wording is too narrow.
+- **F8 (P3) note.** The username-folded rate-limit key adds little against a
+  target whose webmail username is a known e-mail address. No drift; recorded so
+  the mitigation is not over-read.
+
+Not attacked — named probes, no claim rests on them:
+
+- **T2 click-to-load end-to-end in a browser** — no smoke check exists and
+  `SANDBOX-IFRAME` SKIPped (no HTML message on the seeded page). Probe: seed an
+  HTML message with a local-origin remote image, assert no fetch while blocked
+  and a fetch inside the frame after the click-to-load POST.
+- **T7 per-part bounds** — only the global `http.MaxBytesReader` cap was verified;
+  `readBytesBounded`/`maxPartBytes` in `internal/mailparse` need a review plus a
+  bomb/nesting/oversize-part test.
+- **T6 concurrent lockout wave and fixed-window boundary burst.**
+- **T13 `X-Forwarded-For` rotation behind a trusted proxy** (needs a configured
+  `server.trusted_proxies` prefix).
+- **T8 DTSTAMP-stripped REQUEST replay** (needs a calendar/iMIP harness).
+
+Triage: F1, F3, F4, F7 are documentation corrections; F6 is a contained
+input-validation fix; F5 is a cookie-binding fix. Each gets a worker pass with a
+test, then a fresh reviewer re-check. Part 3 (human review) remains open and
+unchanged.
+
+### Fix pass and re-verification (2026-10-13)
+
+A `worker` pass addressed F1-F7 (F2 comment-only, F8 accepted). The login-CSRF
+fix binds the anonymous cookie as `__Host-webmail_csrf`; the iMIP fix adds
+`calendarUIDComponent`, which refuses a separator, a leading dot, an empty UID
+or a control character before the DAV path is built. Both ship with tests
+(`TestLoginCSRFCookieIsHostBound`, `TestLoginIgnoresLegacyCSRFCookie`,
+`TestCalendarUIDComponent`, `TestStoreAttendeeResponseRefusesHostileUID`).
+
+The parent independently re-ran `go build ./...`, `go vet ./...` and
+`go test ./...`: 30 packages ok, 0 FAIL. A fresh-context `reviewer` then
+re-verified the uncommitted diff against F1-F7: **every finding `ADDRESSED`, no
+new finding, merge verdict `OK`** — including that the tests fail if the fixes
+are reverted and that no unprefixed `webmail_csrf` reference survives.
+
+One caveat, stated rather than hidden: the `__Host-` cookie's browser-level
+acceptance over `http://127.0.0.1` was not exercised, because the live dev app
+predates the change; the integration login/logout flow passed with the new name.
+The fixes are uncommitted on branch `v1.0`. Part 3 (external human review) is
+still the only open part of this ticket.
+
+### Hardening round from ticket 10 (2026-10-13)
+
+The remaining fixable items in [`10-security-followups.md`](10-security-followups.md)
+were worked in three worker passes, each re-verified by a fresh-context
+`reviewer` against the exact delta, and each `OK`/`OK with notes`:
+
+- **Fixed - inline SVG (T9).** `safePartContentType` demotes `image/svg+xml`
+  (case-insensitive, parameters and surrounding whitespace ignored) to
+  `application/octet-stream`, so it takes the attachment path; other `image/*`
+  stay inline. Pinned by `TestPartHandlerRefusesInlineSVG` (including the
+  whitespace variant) and `TestPartHandlerKeepsOtherImagesInline`.
+- **Fixed - ungated `X-Forwarded-Proto` (T13).** `requestOrigin` is now a
+  `*Server` method that honours the header only through the shared
+  `peerIsTrustedProxy` rule (`X-Forwarded-For`'s rule); host still from `r.Host`.
+  All seven call sites converted; `TestRequestOrigin` pins trusted/untrusted peers.
+- **Fixed - login lockout race and window (T6).** The counter is now reserved
+  atomically before authentication (`reserveAttempt` using the upsert's returned
+  count), the previous window is counted so a boundary burst cannot spend the
+  threshold twice, the reservation is released when the mail server is
+  unreachable, and cleared on success. `ReleaseFailure` was subsequently made a
+  single atomic guarded decrement on both backends. Pinned by
+  `TestLoginConcurrentBurstRespectsLockoutThreshold`,
+  `TestLoginCountsPreviousWindowAcrossBoundary`,
+  `TestLoginUnreachableServerDoesNotAccrueFailuresOrLockOut`, and the shared
+  conformance case `rate_limit_release_is_atomic`.
+- **Corrected - stalled-mail-server claim (boundary 2).** The paragraph had
+  overclaimed that *every* pooled command is bounded. It now claims only the
+  commands that run through `boundedWait`/`boundedValue`/`runBounded`, and names
+  the four unbounded `Capability().Wait()` probes (`supportsCondStore`,
+  `SupportsUIDPlus`, `supportsSort`, `searchUIDs`).
+- **Added - T7 per-part bounds test** (`TestParseBombPartIsCappedAndPartErrorsCollected`),
+  alongside the existing nesting/truncation tests.
+
+**Deferred, each with its reason recorded in both the threat model and ticket 10:**
+
+- The **four unbounded CAPABILITY probes** (new finding from this round): a
+  stalled server can hold a pool token. Wrapping them ripples through the
+  `SupportsUIDPlus`/`ListUIDs` interfaces, so it earns its own reviewed pass.
+- **Service-worker page cache** surviving a server-side session expiry (needs a
+  client-visible session identity to key the cache).
+- **Vault AAD** not binding row identity (needs an envelope-version bump and a
+  migration to keep existing rows readable).
+- The **DTSTAMP-stripped replayed REQUEST** (deliberate: rejecting an
+  equal-SEQUENCE REQUEST would refuse a legitimate server that omits DTSTAMP).
+
+**Verification.** Every pass ran `gofmt`, `go build ./...`, `go vet ./...` and
+`go test ./...` (30 packages, 0 FAIL); the lockout/store changes also ran
+`go test -race ./internal/server ./internal/store` and a DSN-enabled
+`go test ./internal/storage/...` (including
+`TestConformancePostgres/rate_limit_release_is_atomic`). The `__Host-` caveat
+above is now closed: the dev app was rebuilt and restarted with the new binary,
+and the seeded browser smoke passed end to end — `LOGIN` PASS with the
+`__Host-webmail_csrf` cookie over `http://127.0.0.1`, `SANDBOX-IFRAME` PASS
+(previously SKIPped), `CSRF-FAILURE` PASS, `SW-REGISTERED` PASS, `OFFLINE-PAGE`
+PASS, exit 0. All changes remain uncommitted on branch `v1.0`; part 3 stays open.

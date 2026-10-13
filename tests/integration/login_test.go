@@ -181,7 +181,7 @@ func (s *loginServer) csrfCookie(t *testing.T) string {
 		t.Fatalf("parse server URL: %v", err)
 	}
 	for _, c := range s.client.Jar.Cookies(u) {
-		if c.Name == "webmail_csrf" {
+		if c.Name == "__Host-webmail_csrf" {
 			return c.Value
 		}
 	}

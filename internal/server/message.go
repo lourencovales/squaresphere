@@ -103,8 +103,10 @@ type MessageView struct {
 	FlagURL   string
 
 	// HTMLBody is the sanitized, remote-content-processed HTML body, set only
-	// when the message has no plain part (ADR-0008 prefers plain). It is trusted
-	// because RenderBody sanitizes the untrusted part.
+	// when the message has no plain part (ADR-0008 prefers plain). It is the
+	// payload the render-cache tests assert on and must NEVER be rendered
+	// directly: SRCDoc is the only render path, and rendering this in the outer
+	// document would put mail HTML outside the sandboxed frame.
 	HTMLBody template.HTML
 	// RemoteBlocked reports that remote images were blocked and a click-to-load
 	// banner should be offered. RemoteNever reports that they are blocked for
@@ -185,7 +187,7 @@ func (s *Server) handleMailMessage(w http.ResponseWriter, r *http.Request) {
 	// ParseUint bounds the value to uint32, so a huge or negative ?uid= is
 	// treated as absent rather than wrapping.
 	uid, _ := strconv.ParseUint(strings.TrimSpace(r.URL.Query().Get("uid")), 10, 32)
-	view := s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), requestOrigin(r))
+	view := s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), s.requestOrigin(r))
 	s.renderMessage(w, r, view)
 }
 
@@ -229,12 +231,12 @@ func (s *Server) handleMailLoadImages(w http.ResponseWriter, r *http.Request) {
 	if s.remotePolicyFor(user) == sanitize.RemoteNever {
 		// Keep the message in the pane: the refusal is about the image load, not
 		// the message, and htmx swaps the whole target.
-		view := s.messageViewPolicy(r.Context(), user, folder, pageNumber(r), uint32(uid), sanitize.RemoteNever, requestOrigin(r))
+		view := s.messageViewPolicy(r.Context(), user, folder, pageNumber(r), uint32(uid), sanitize.RemoteNever, s.requestOrigin(r))
 		view.Error = "Remote images are disabled for this account."
 		s.renderMessageStatus(w, r, http.StatusForbidden, view)
 		return
 	}
-	view := s.messageViewPolicy(r.Context(), user, folder, pageNumber(r), uint32(uid), sanitize.RemoteAllow, requestOrigin(r))
+	view := s.messageViewPolicy(r.Context(), user, folder, pageNumber(r), uint32(uid), sanitize.RemoteAllow, s.requestOrigin(r))
 	s.renderMessage(w, r, view)
 }
 
@@ -551,16 +553,20 @@ func loadImagesURL(folder string, page int, uid uint32) string {
 // requestOrigin returns the request's own scheme and host as "scheme://host".
 // The sandboxed message frame has an opaque origin, so its CSP cannot use the
 // 'self' token and must name this origin explicitly. X-Forwarded-Proto is
-// honored (for a TLS-terminating proxy) but only http and https are accepted,
-// and the host always comes from the request, so a spoofed header can never
-// point the policy at a different host.
-func requestOrigin(r *http.Request) string {
+// honored (for a TLS-terminating proxy) only when the transport peer is a
+// configured trusted proxy — the same rule X-Forwarded-For follows — so a
+// direct client cannot spoof the scheme. Only http and https are accepted, and
+// the host always comes from the request, so even a trusted proxy's header can
+// never point the policy at a different host.
+func (s *Server) requestOrigin(r *http.Request) string {
 	scheme := "http"
 	if r.TLS != nil {
 		scheme = "https"
 	}
-	if proto := r.Header.Get("X-Forwarded-Proto"); proto == "http" || proto == "https" {
-		scheme = proto
+	if s.peerIsTrustedProxy(r) {
+		if proto := r.Header.Get("X-Forwarded-Proto"); proto == "http" || proto == "https" {
+			scheme = proto
+		}
 	}
 	return scheme + "://" + r.Host
 }
