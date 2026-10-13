@@ -4,6 +4,46 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
+## [v1.0.1] - 2026-10-13
+
+Patch release: **the security re-audit, executed this time.** v1.0's adversarial
+pass reasoned from source because the agent VM had no shell; this pass ran the
+probes and tests and had the results reviewed, then fixed what it found. No P0/P1
+— the credential/mail-data blocker held again.
+
+- **An executing re-audit.** Three reviewer lanes over the sanitizer/render
+  boundary, the session/vault/auth path, and iMIP/store/supply-chain, with the
+  probes run rather than described: the full suite under the race detector, the 47
+  hostile sanitizer probes, a direct CSS `image(`/`url(` probe, and a seeded
+  browser smoke against the rebuilt binary. Findings and evidence live in
+  `.scratch/webmail-v1.0/security-audit-v2/` and ticket `03`.
+- **The login CSRF cookie is host-bound.** The anonymous double-submit cookie is
+  renamed `__Host-webmail_csrf`, so a sibling subdomain can no longer plant or
+  overwrite it.
+- **A forged invitation cannot shape a DAV path.** `calendarUIDComponent` refuses a
+  sender-controlled UID containing a separator, a leading dot, an empty value or a
+  control character before the resource path is built.
+- **`image/svg+xml` is no longer served inline**; it takes the attachment path like
+  any other active content.
+- **`X-Forwarded-Proto` is honoured only behind a trusted proxy**, matching the
+  `X-Forwarded-For` rule.
+- **The login lockout closes its race and its window.** A slot is reserved
+  atomically before authentication, the previous window is counted so a burst
+  across a window boundary cannot spend the threshold twice, the reservation is
+  released when the mail server is unreachable, and cleared on success.
+  `ReleaseFailure` is a single atomic decrement on both storage backends.
+- **Threat-model prose corrected** where it overstated the code (T1, T3, T5, T10,
+  T12, T13 and the stalled-mail-server boundary), with the remaining gaps recorded
+  rather than left implicit.
+
+Outstanding, unchanged: the external human security review (ticket `03`, part 3).
+Deferred with reasons: the four unbounded IMAP `CAPABILITY` probes, service-worker
+page-cache keying, vault AAD row-identity binding, and the deliberate
+DTSTAMP-stripped replay acceptance.
+
+Verification: `./scripts/ci.sh` green (CGO-free build, `vet`, `-race` at the 80%
+coverage floor, integration suite), and the browser smoke passed end to end.
+
 ## [v1.0] - 2026-10-13
 
 Tenth release: **the stability promise.** v1.0 is not a feature milestone — it
