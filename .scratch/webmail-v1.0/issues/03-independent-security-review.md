@@ -275,17 +275,21 @@ were worked in three worker passes, each re-verified by a fresh-context
 - **Added - T7 per-part bounds test** (`TestParseBombPartIsCappedAndPartErrorsCollected`),
   alongside the existing nesting/truncation tests.
 
-**Deferred, each with its reason recorded in both the threat model and ticket 10:**
+**Deferred here, then all closed in v1.0.2** (a later worker/reviewer pass made
+each change; each is described in the threat model and ticket 10):
 
-- The **four unbounded CAPABILITY probes** (new finding from this round): a
-  stalled server can hold a pool token. Wrapping them ripples through the
-  `SupportsUIDPlus`/`ListUIDs` interfaces, so it earns its own reviewed pass.
-- **Service-worker page cache** surviving a server-side session expiry (needs a
-  client-visible session identity to key the cache).
-- **Vault AAD** not binding row identity (needs an envelope-version bump and a
-  migration to keep existing rows readable).
-- The **DTSTAMP-stripped replayed REQUEST** (deliberate: rejecting an
-  equal-SEQUENCE REQUEST would refuse a legitimate server that omits DTSTAMP).
+- The **four unbounded CAPABILITY probes** — now routed through the pool's
+  `boundedWait`/`boundedValue` helper with the caller's context threaded through
+  (the internal `SupportsUIDPlus`/`ListUIDs` interfaces carry it).
+- **Service-worker page cache** surviving a server-side session expiry — now
+  carries a cached-at stamp and is not served offline past the 12h idle TTL; the
+  residual (no client contact) is bounded, not eliminated.
+- **Vault AAD** not binding row identity — new rows are envelope v2 with the
+  session's user id authenticated as additional data; v1 rows stay readable and
+  rotation re-seals them.
+- The **DTSTAMP-stripped replayed REQUEST** — an equal-`SEQUENCE` `REQUEST` with a
+  missing incoming `DTSTAMP` is now refused, after a deliberate policy decision
+  (RFC 5545 requires `DTSTAMP`).
 
 **Verification.** Every pass ran `gofmt`, `go build ./...`, `go vet ./...` and
 `go test ./...` (30 packages, 0 FAIL); the lockout/store changes also ran
@@ -296,4 +300,5 @@ above is now closed: the dev app was rebuilt and restarted with the new binary,
 and the seeded browser smoke passed end to end — `LOGIN` PASS with the
 `__Host-webmail_csrf` cookie over `http://127.0.0.1`, `SANDBOX-IFRAME` PASS
 (previously SKIPped), `CSRF-FAILURE` PASS, `SW-REGISTERED` PASS, `OFFLINE-PAGE`
-PASS, exit 0. All changes remain uncommitted on branch `v1.0`; part 3 stays open.
+PASS, exit 0. This hardening round shipped in v1.0.2 (tag `v1.0.2`, commit
+`95174a6`); part 3 stays open.
