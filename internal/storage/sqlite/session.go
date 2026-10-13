@@ -141,7 +141,7 @@ WHERE user_id = ? AND id NOT IN (
 // RotationRows returns every session vault row, ordered by id for a stable
 // rotation pass.
 func (r *SessionRepository) RotationRows(ctx context.Context) ([]session.RotationRow, error) {
-	const query = `SELECT id, encrypted_password, key_id FROM sessions ORDER BY id`
+	const query = `SELECT id, user_id, encrypted_password, key_id FROM sessions ORDER BY id`
 	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("list session vault rows: %w", err)
@@ -151,7 +151,7 @@ func (r *SessionRepository) RotationRows(ctx context.Context) ([]session.Rotatio
 	var out []session.RotationRow
 	for rows.Next() {
 		var row session.RotationRow
-		if err := rows.Scan(&row.ID, &row.EncryptedPassword, &row.KeyID); err != nil {
+		if err := rows.Scan(&row.ID, &row.UserID, &row.EncryptedPassword, &row.KeyID); err != nil {
 			return nil, fmt.Errorf("scan session vault row: %w", err)
 		}
 		out = append(out, row)

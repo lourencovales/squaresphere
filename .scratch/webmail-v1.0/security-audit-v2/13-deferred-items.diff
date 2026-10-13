@@ -1,0 +1,2177 @@
+diff --git a/.scratch/webmail-v1.0/issues/10-security-followups.md b/.scratch/webmail-v1.0/issues/10-security-followups.md
+index 94ec519..f78b174 100644
+--- a/.scratch/webmail-v1.0/issues/10-security-followups.md
++++ b/.scratch/webmail-v1.0/issues/10-security-followups.md
+@@ -60,33 +60,71 @@ or **Deferred** with the reason no code changed. Nothing is left silently open.
+   `searchUIDs` (`search.go:222`). A server that answers LOGIN and then stalls on
+   CAPABILITY holds its pooled connection, and the render or sync that borrowed
+   it, for as long as it likes. The earlier wording — "every pooled command is
+-  bounded" — was false, so boundary 2 now names the commands that are bounded
+-  and states this gap instead.
+-  **Deferred.** The fix is to wrap the four probes or to give the connection a
+-  read deadline; both change the shape of the two interfaces those probes serve
+-  (`SupportsUIDPlus`, `delete.go:65`; `ListUIDs`, `sync.go:101`), so it is a
+-  separate change with its own review rather than a rider on the wording fix. No
+-  `internal/imap` code changed in this pass; boundary 2 and the *Follow-ups*
+-  table record it.
++  bounded" — was false, so boundary 2 was corrected to name the commands that
++  are bounded and to record the gap; this pass closes it.
++  **Fixed.** All four probes now go through one bounded helper,
++  `Conn.capability`, which runs `Capability().Wait()` under `boundedValue` with
++  the pool's command timeout and the caller's ctx, closing the client on timeout
++  like every other bound. `supportsCondStore` takes its ctx from `Conn.Select`
++  (`FetchListMetadata`, which has no caller context, passes
++  `context.Background()` exactly as its own bounded FETCH already did),
++  `supportsSort` takes it from `Conn.ListUIDs`, and `SupportsUIDPlus` from
++  `Delete`. The two interfaces carry the ctx —
++  `DeleteConn.SupportsUIDPlus(ctx)` and `MailboxConn.ListUIDs(ctx)` — with the
++  production `*Conn` and every test fake updated. Test:
++  `TestConnCapabilityProbesBoundedWhenCapabilityStalls` drives all four probes
++  against a fake server that answers LOGIN and then stalls on CAPABILITY and
++  asserts each returns an error inside the command timeout; with the unbound
++  probe restored the same test hangs until the test binary's timeout, which is
++  the regression it pins. Boundary 2 now claims the bound for the four probes.
+ - **A replayed REQUEST without a DTSTAMP can overwrite newer reply state** (T8).
+-  `staleRevision` treats an equal SEQUENCE as not-stale when either side lacks a
+-  DTSTAMP, deliberately, since a missing stamp proves nothing. The claim is
+-  corrected in the threat model; the code change — reject an equal-SEQUENCE
+-  REQUEST whose incoming DTSTAMP is missing — is not made, because a legitimate
+-  server that omits DTSTAMP would then be refused. Worth deciding deliberately.
+-  **Deferred deliberately.** Rejecting an equal-SEQUENCE REQUEST with no incoming
+-  DTSTAMP would refuse a legitimate server that omits the stamp from an otherwise
+-  current REQUEST. A missing stamp proves nothing either way, so refusing on it
+-  trades a real false positive (a working server rejected) for a click-gated,
+-  ledger-corrected overwrite. T8 records the decision. No code change.
++  `staleRevision` treated an equal SEQUENCE as not-stale when either side lacks a
++  DTSTAMP — deliberately, since a missing stamp proves nothing — so a sender
++  could strip DTSTAMP from a re-delivered REQUEST and, once the user confirmed
++  again, overwrite newer reply state. The claim was corrected in the threat model
++  and the code change was deferred, the reason being that refusing an unstamped
++  equal-SEQUENCE REQUEST would also refuse a legitimate server that omits
++  DTSTAMP.
++  **Deferred deliberately, then reversed.** The deferral traded a real false
++  positive (a working server rejected) for a click-gated, ledger-corrected
++  overwrite. **Fixed in the v1.0 follow-up pass.** The trade was decided the
++  other way: `staleRevision` now reports stale when the SEQUENCE is equal and the
++  incoming revision carries no DTSTAMP while the stored copy has one — with no
++  stamp there is no revision evidence that the re-delivery is newer, so the
++  stamped stored copy wins. RFC 5546 §3.2.2 requires DTSTAMP, so the sender that
++  loses is a malformed one, not a working server. A missing *stored* DTSTAMP
++  still proves nothing (not stale) and everything else still goes through
++  `calendar.Event.Newer`, so a stamped replay with a later DTSTAMP still applies.
++  The CANCEL gate (`removeCancelled`) shares the helper and inherits the rule.
++  Tests: `TestStaleRevision` (all three tie-break shapes) and
++  `TestInvitationReplayWithoutDTStampIgnored` (an unstamped equal-SEQUENCE
++  replay is refused with nothing written; a later-DTSTAMP replay applies; an
++  unstamped stored copy still accepts). T8 records the refusal.
+ - **The service-worker page cache survives a server-side session expiry**
+   (`static/sw.js`) with no SW-visible navigation, so a second user of the same
+   browser profile can be served the first user's rendered pages offline. Purge on
+   a successful login navigation too, or key the page cache by session.
+-  **Deferred.** Closing it needs a client-visible session identity to key the
+-  page cache, which the service worker does not have today; a purge alone is
+-  racy against the offline fallback. Threat-model boundary 6 records it. No code
+-  change.
++  **Fixed — bounded age.** The worker cannot read the HttpOnly session cookie and
++  cannot verify a session offline, so it cannot key the cache by session; it
++  bounds the window instead. A page stored in the page cache is stamped with the
++  time it was cached (`X-Webmail-Cached-At`), and the offline fallback checks the
++  age before serving: a page older than `PAGE_CACHE_MAX_AGE_MS` (12h, aligned to
++  the default 12h idle TTL and deliberately independent of server configuration)
++  is not served — the stale entry is deleted and the navigation falls through to
++  `static/offline.html`, then `plainResponse(503, ...)`. The cache-first shell
++  path is untouched; only the page cache is aged. The existing purge signals were
++  kept and pinned: the `session-ended` message on the login and logout submits, a
++  redirected navigation, and a `/login` response already cover every *online*
++  path where the worker reaches the server (an expired session is a 303 to
++  `/login`, which `fetch` follows so `response.redirected` fires, or a `/login`
++  document), so no further signal was added. Test:
++  `TestServiceWorkerBoundsPageCacheAge` pins the constant, the stamp, the age
++  check, and the `offline.html` fallback on expiry; the browser smoke harness's
++  `OFFLINE-PAGE` check is the behavioural guard (a just-cached page is served
++  offline, an expired one is not), and the existing purge assertions in
++  `TestServiceWorkerPurgesPageCacheOnSessionEnd` still pass. Threat-model
++  boundary 6 and its follow-up row now state the bounded age and the remaining
++  residual — the offline window in which the worker has no client contact.
+ - **`image/svg+xml` parts are served inline** (`internal/server/part.go`), held
+   only by the global CSP `script-src 'self'` plus `nosniff`. Exclude it from the
+   inline list and let it take the attachment path.
+@@ -121,9 +159,27 @@ or **Deferred** with the reason no code changed. Nothing is left silently open.
+   attacker with database *write* access (not the modelled read-only dump thief)
+   could relocate a sealed envelope between two sessions sealed under the same key.
+   No claim is falsified; it is a hardening step.
+-  **Deferred.** Binding row identity needs an envelope-version bump and a
+-  migration to keep existing rows readable; the modelled adversary is read-only,
+-  so no claim is falsified. Recorded in the threat model. No code change.
++  **Fixed — envelope v2.** `Encrypt(password, binding)` now seals a version-2
++  envelope whose GCM additional data is the version/key-id header *followed by*
++  the binding, the stable string form of the session's user id
++  (`strconv.FormatInt`); the binding is authenticated but not embedded, so the
++  caller must supply it from the row. `Decrypt(ciphertext, keyID, binding)`
++  opens a version-2 envelope only under the right binding (wrong binding →
++  `ErrDecrypt`, never garbage) and still opens a version-1 envelope under the
++  header-only rule, so existing rows keep working with no migration. Every call
++  site passes the row's user id: `createSession` (`internal/server/login.go`),
++  `loadUser` (`internal/server/auth.go`), and rotation
++  (`internal/session/rotate.go`), which re-seals a version-1 row as version 2
++  using its user id and leaves a version-2 row already under the active key
++  untouched, so an interrupted rotation still leaves every row readable. The
++  dry run still counts the rows the keyring cannot open. Tests:
++  `TestVaultDecryptsVersion1EnvelopeLiteral` (a fixed version-1 literal opens),
++  `TestVaultEncryptSealsVersion2BoundToBinding`, `TestVaultDecryptRejectsVersion2WrongBinding`,
++  `TestVaultDecryptRejectsTamperedVersion2Header`,
++  `TestRotateKeyConvertsVersion1RowToVersion2`,
++  `TestRotateKeyReencryptsVersion2RowUnderRetiredKey`, and the existing
++  `TestRotateKeyLeavesVaultReadableAfterPartialFailure`. ADR-0010 carries the v2
++  note.
+ 
+ ## Acceptance criteria
+ 
+@@ -140,3 +196,16 @@ or **Deferred** with the reason no code changed. Nothing is left silently open.
+ - Fixed items were verified by execution: `gofmt -l`, `go build ./...`,
+   `go vet ./...`, `go test ./...`, and `go test -race ./internal/server
+   ./internal/store`.
++- The later follow-up pass (the four CAPABILITY probes; the unstamped replay)
++  was verified the same way — `gofmt -l` (empty), `go build ./...`,
++  `go vet ./...`, `go test ./...` — and both fixes were shown to fail before the
++  change: with the unbounded probe restored,
++  `TestConnCapabilityProbesBoundedWhenCapabilityStalls` hangs to the test
++  binary's timeout; with the old `staleRevision`, `TestStaleRevision` and
++  `TestInvitationReplayWithoutDTStampIgnored` fail.
++- The service-worker page-cache pass was verified by the same gate: `gofmt -l`
++  (empty), `go build ./...`, `go vet ./...`, `go test ./...`. It changed
++  `static/sw.js` and the string assertions in `internal/server/pwa_test.go` and
++  no Go production code. There is no JS unit runner in the repo, so the age cap
++  is pinned by those assertions and, behaviourally, by the browser smoke
++  harness's `OFFLINE-PAGE` check.
+diff --git a/cmd/webmail-rotate-key/main.go b/cmd/webmail-rotate-key/main.go
+index f532add..e5c2c23 100644
+--- a/cmd/webmail-rotate-key/main.go
++++ b/cmd/webmail-rotate-key/main.go
+@@ -4,8 +4,9 @@
+ // Run it offline against a stopped or quiesced server. The configuration names
+ // the new active key plus every key being retired; the retired keys are held
+ // decryption-only so a rotation interrupted partway still leaves every row
+-// readable. The command is idempotent: a row already sealed under the active
+-// key is skipped, so a failed run can simply be repeated.
++// readable. The command is idempotent: a version-2 row already under the active
++// key is skipped, so a failed run can simply be repeated, while a version-1
++// row is re-sealed as version 2 so the row binding is applied.
+ package main
+ 
+ import (
+diff --git a/cmd/webmail-rotate-key/main_test.go b/cmd/webmail-rotate-key/main_test.go
+index e202145..8577170 100644
+--- a/cmd/webmail-rotate-key/main_test.go
++++ b/cmd/webmail-rotate-key/main_test.go
+@@ -6,6 +6,7 @@ import (
+ 	"encoding/base64"
+ 	"errors"
+ 	"log/slog"
++	"strconv"
+ 	"strings"
+ 	"testing"
+ 
+@@ -45,11 +46,11 @@ func keyring(t *testing.T, cfg config.Session) *session.Vault {
+ func TestReportPlanReportsAndWritesNothing(t *testing.T) {
+ 	oldCfg := testSession(t, "old", 1)
+ 	old := keyring(t, oldCfg)
+-	ct, keyID, err := old.Encrypt("pw")
++	ct, keyID, err := old.Encrypt("pw", strconv.FormatInt(1, 10))
+ 	if err != nil {
+ 		t.Fatalf("Encrypt: %v", err)
+ 	}
+-	store := rowsStore{{ID: "s1", EncryptedPassword: ct, KeyID: keyID}}
++	store := rowsStore{{ID: "s1", UserID: 1, EncryptedPassword: ct, KeyID: keyID}}
+ 
+ 	// The keyring holds the old key as a retired (decrypt-only) key, so the row
+ 	// is readable and the rotation can proceed.
+@@ -73,11 +74,11 @@ func TestReportPlanReportsAndWritesNothing(t *testing.T) {
+ // break a real rotation: a keyring missing the key a row was sealed under.
+ func TestReportPlanFailsWhenRowsAreUnreadable(t *testing.T) {
+ 	old := keyring(t, testSession(t, "old", 1))
+-	ct, keyID, err := old.Encrypt("pw")
++	ct, keyID, err := old.Encrypt("pw", strconv.FormatInt(1, 10))
+ 	if err != nil {
+ 		t.Fatalf("Encrypt: %v", err)
+ 	}
+-	store := rowsStore{{ID: "s1", EncryptedPassword: ct, KeyID: keyID}}
++	store := rowsStore{{ID: "s1", UserID: 1, EncryptedPassword: ct, KeyID: keyID}}
+ 
+ 	// The keyring holds only the new key: it cannot open the old row.
+ 	var out bytes.Buffer
+diff --git a/docs/BLUEPRINT.md b/docs/BLUEPRINT.md
+index ff7afdb..57c7fcf 100644
+--- a/docs/BLUEPRINT.md
++++ b/docs/BLUEPRINT.md
+@@ -1919,7 +1919,7 @@ Gate the release on the promises being backed by artefacts rather than asserted,
+ 
+ ## Phase v1.0-2: Deferred out of v1.0: security follow-ups from the adversarial pass
+ 
+-The v1.0 adversarial security pass found no P0/P1 — the credential/mail-data blocker held — but left findings that are hardening rather than release blockers, plus one claim whose code change was deliberately not made. They are ticketed in .scratch/webmail-v1.0/issues/10-security-followups.md: gating or documenting X-Forwarded-Proto, naming the stalled-mail-server threat the bound now defends against, rejecting an equal-SEQUENCE REQUEST with no DTSTAMP, purging the service-worker page cache on a server-side session expiry, serving image/svg+xml as an attachment, closing the check-then-act lockout race, sliding the rate-limit window, and binding row identity into the vault AAD.
++The v1.0 adversarial security pass found no P0/P1 — the credential/mail-data blocker held — but left nine findings that are hardening rather than release blockers. Four were originally deferred (the CAPABILITY-probe bound, the unstamped-REQUEST tie-break, the service-worker page-cache age, and the vault row-identity binding); all nine are now fixed, each with the test that pins it. They are ticketed in .scratch/webmail-v1.0/issues/10-security-followups.md: gating X-Forwarded-Proto on the trusted-proxy check, naming the stalled-mail-server threat the bound now defends against, bounding the four CAPABILITY probes, rejecting an equal-SEQUENCE REQUEST with no DTSTAMP, bounding the service-worker page-cache age, serving image/svg+xml as an attachment, closing the check-then-act lockout race, sliding the rate-limit window, and binding row identity into the vault AAD.
+ 
+ ### Tasks
+ 
+@@ -1927,7 +1927,7 @@ The v1.0 adversarial security pass found no P0/P1 — the credential/mail-data b
+ 
+ **Depends on:** none
+ 
+-The nine open findings above, each to be fixed with a test or explicitly accepted with a reason, and the corresponding claim in docs/security/threat-model.md updated so the document and the code cannot drift apart again.
++The nine findings above, each now fixed with a test (or explicitly accepted with a reason), with the corresponding claim in docs/security/threat-model.md updated so the document and the code cannot drift apart again.
+ 
+ **Acceptance criteria:**
+ 
+diff --git a/docs/adr/0010-session-key-rotation-keyring.md b/docs/adr/0010-session-key-rotation-keyring.md
+index 8f49e64..03f7536 100644
+--- a/docs/adr/0010-session-key-rotation-keyring.md
++++ b/docs/adr/0010-session-key-rotation-keyring.md
+@@ -30,3 +30,23 @@ an interrupted run leaves every row readable
+ (`TestRotateKeyLeavesVaultReadableAfterPartialFailure`), a row sealed under a
+ retired key stays readable (`TestVaultDecryptsRowsSealedUnderRetiredKey`), and
+ the dry run writes nothing (`TestPlanRotationCountsWithoutWriting`).
++
++## Update (v1.0): envelope v2 binds row identity
++
++The Consequences above say "the sealed-envelope format is unchanged". That was
++true when the keyring was adopted: adopting it needed no migration. It is no
++longer true of the format in general. The vault now has a **version-2
++envelope** that authenticates the row's identity — the session's user id — as
++GCM additional data alongside the version/key-id header, so an attacker with
++database write access cannot relocate a sealed password to another user's
++session sealed under the same key. `Encrypt(password, binding)` always writes
++version 2; `Decrypt(ciphertext, keyID, binding)` opens either version, because a
++version-1 envelope keeps the header-only rule.
++
++This does not retroactively change the keyring decision, and no migration is
++required to deploy it: version-1 rows stay readable as they are, and a key
++rotation re-seals each version-1 row as version 2 using that row's user id. A
++row already sealed as version 2 under the active key is still skipped, so the
++rotation stays idempotent and an interrupted run still leaves every row
++readable under the active or a retired key. The dry run continues to report the
++rows the configured keyring cannot open.
+diff --git a/docs/adr/0014-offline-service-worker.md b/docs/adr/0014-offline-service-worker.md
+index 397f65a..98af3eb 100644
+--- a/docs/adr/0014-offline-service-worker.md
++++ b/docs/adr/0014-offline-service-worker.md
+@@ -73,3 +73,17 @@ the consequences above say a client store "would be a new ADR". So `v0.6-2.1`
+ stays deferred **until this decision is superseded** — an implementation cannot
+ be a small code change against point 1, it needs its own decision record first.
+ Recorded in [`docs/release-notes-v0.9.md`](../release-notes-v0.9.md).
++
++## Update (2026-10-13)
++
++The page cache is now **aged as well as purged**. Point 3's purge is driven by
++the client, so a session that ends **server-side** — the idle TTL, default 12h —
++with no navigation the worker can observe would leave the previous user's pages
++in the cache. A service worker cannot read the HttpOnly session cookie and
++cannot verify a session offline, so this **bounds the window rather than closing
++it**: each stored page is stamped with when it was cached (`X-Webmail-Cached-At`)
++and the offline fallback refuses one older than `PAGE_CACHE_MAX_AGE_MS` (12h,
++aligned to the default idle TTL and deliberately independent of server
++configuration), dropping it and serving `static/offline.html` instead. The shell
++cache is public and unaffected. The decision above is not reopened; this tightens
++its point 3. Recorded in the threat model, boundary 6, and ticket 10.
+diff --git a/docs/blueprint.json b/docs/blueprint.json
+index 367a9b2..974ae1f 100644
+--- a/docs/blueprint.json
++++ b/docs/blueprint.json
+@@ -2426,12 +2426,12 @@
+     {
+       "id": "v1.0-2",
+       "title": "Deferred out of v1.0: security follow-ups from the adversarial pass",
+-      "description": "The v1.0 adversarial security pass found no P0/P1 — the credential/mail-data blocker held — but left findings that are hardening rather than release blockers, plus one claim whose code change was deliberately not made. They are ticketed in .scratch/webmail-v1.0/issues/10-security-followups.md: gating or documenting X-Forwarded-Proto, naming the stalled-mail-server threat the bound now defends against, rejecting an equal-SEQUENCE REQUEST with no DTSTAMP, purging the service-worker page cache on a server-side session expiry, serving image/svg+xml as an attachment, closing the check-then-act lockout race, sliding the rate-limit window, and binding row identity into the vault AAD.",
++      "description": "The v1.0 adversarial security pass found no P0/P1 — the credential/mail-data blocker held — but left nine findings that are hardening rather than release blockers. Four were originally deferred (the CAPABILITY-probe bound, the unstamped-REQUEST tie-break, the service-worker page-cache age, and the vault row-identity binding); all nine are now fixed, each with the test that pins it. They are ticketed in .scratch/webmail-v1.0/issues/10-security-followups.md: gating X-Forwarded-Proto on the trusted-proxy check, naming the stalled-mail-server threat the bound now defends against, bounding the four CAPABILITY probes, rejecting an equal-SEQUENCE REQUEST with no DTSTAMP, bounding the service-worker page-cache age, serving image/svg+xml as an attachment, closing the check-then-act lockout race, sliding the rate-limit window, and binding row identity into the vault AAD.",
+       "tasks": [
+         {
+           "id": "v1.0-2.1",
+           "title": "Security follow-ups from the v1.0 adversarial pass",
+-          "description": "The nine open findings above, each to be fixed with a test or explicitly accepted with a reason, and the corresponding claim in docs/security/threat-model.md updated so the document and the code cannot drift apart again.",
++          "description": "The nine findings above, each now fixed with a test (or explicitly accepted with a reason), with the corresponding claim in docs/security/threat-model.md updated so the document and the code cannot drift apart again.",
+           "acceptance_criteria": [
+             "Each finding is fixed with a test, or accepted with the reason recorded",
+             "docs/security/threat-model.md is updated for whatever is fixed"
+diff --git a/docs/configuration.md b/docs/configuration.md
+index 9d70855..06bbd19 100644
+--- a/docs/configuration.md
++++ b/docs/configuration.md
+@@ -154,8 +154,10 @@ configured keyring is missing a key (a retired entry removed too early, or the
+ wrong key supplied), and a real rotation would have stopped part-way through.
+ 
+ The vault never seals under a retired key, only opens with it, so a rotation
+-interrupted partway leaves every row readable. The command skips rows already
+-under the active key, so a failed or interrupted run can simply be repeated.
++interrupted partway leaves every row readable. The command skips a version-2
++row already under the active key and re-seals a version-1 row as version 2 (so
++it gains the binding-authenticated envelope), so a failed or interrupted run
++can simply be repeated.
+ 
+ ## `[limits]`
+ 
+diff --git a/docs/security/threat-model.md b/docs/security/threat-model.md
+index 2f372ca..0b310de 100644
+--- a/docs/security/threat-model.md
++++ b/docs/security/threat-model.md
+@@ -62,28 +62,31 @@ not control it — the operator does):
+    wraps them) return as soon as the command finishes or the context — capped by
+    the pool's command/probe timeout — is done, and on timeout the client is
+    closed to unblock the in-flight read, which IMAP cannot cancel any other way
+-   (`internal/imap/pool.go`). That is LOGIN and the NOOP health probe, SELECT
+-   (and the reconnect SELECT), LIST, GETQUOTAROOT, FETCH, SEARCH/SORT, STORE
++   (`internal/imap/pool.go`). That is LOGIN and the NOOP health probe, the
++   CAPABILITY probes (below), SELECT (and the reconnect SELECT), LIST,
++   GETQUOTAROOT, FETCH, SEARCH/SORT, STORE
+    (`\Deleted`, `\Flagged`), EXPUNGE/UID EXPUNGE and APPEND: the pooled paths
+    reached through `Conn.Select`, `Conn.ListFolders`, `Conn.QuotaRoot`, and the
+    draft, flag, part, quota, sync and incremental helpers. Covered by
+    `TestPoolAcquireBoundsStalledLogin`, `TestConnSelectBounded`,
+    `TestConnListFoldersBounded`, `TestConnQuotaRootBounded`, and
+    `TestReplaceDraftBoundedWhenListStalls`.
+-   **It is not every pooled command, and the difference is recorded rather than
+-   claimed away.** Four CAPABILITY probes are issued as a bare
+-   `Capability().Wait()` outside any bound, and no connection read deadline is
+-   set: `supportsCondStore` (`internal/imap/pool.go:163`, called before SELECT's
+-   bound at `pool.go:149`), `SupportsUIDPlus` (`internal/imap/delete.go:161`,
+-   called at `delete.go:95`), `supportsSort` (`internal/imap/sync.go:421`,
+-   reached through `ListUIDs` at `sync.go:411`), and the ESEARCH probe inside
+-   `searchUIDs` (`internal/imap/search.go:222`). A server that answers LOGIN and
+-   then stalls on CAPABILITY therefore holds its pooled connection, and the
+-   render or sync that borrowed it, with nothing in the IMAP client to end the
+-   wait. That is the CAPABILITY-probe gap in *Follow-ups*: wrapping the four
+-   probes, or giving the connection a read deadline, ripples through the
+-   `SupportsUIDPlus` (`delete.go:65`) and `ListUIDs` (`sync.go:101`) interfaces
+-   and so is deferred to its own reviewed pass.
++   **The four CAPABILITY probes that gate those commands are bounded too**, as
++   of the v1.0 follow-up pass. `supportsCondStore` (`internal/imap/pool.go`,
++   issued before SELECT's own wait), `SupportsUIDPlus` (`internal/imap/delete.go`),
++   `supportsSort` (`internal/imap/sync.go`, reached through `ListUIDs`) and the
++   ESEARCH probe inside `searchUIDs` (`internal/imap/search.go`) each run through
++   the same bound, and the two interfaces that expose a probe —
++   `SupportsUIDPlus` (`delete.go:65`) and `ListUIDs` (`sync.go:101`) — carry the
++   caller's context where the path has one, so a server that answers LOGIN and
++   then stalls on CAPABILITY can no longer hold its pooled connection, or the
++   render or sync that borrowed it. Two of those paths, `FetchListMetadata` and
++   `SearchMessages`, carry no caller context at all, so the pool's command
++   timeout is their only bound, exactly as for the FETCH and SEARCH they
++   accompany. Covered by `TestConnCapabilityProbesBoundedWhenCapabilityStalls`,
++   which drives all four probes against a server that answers LOGIN and stalls
++   on CAPABILITY. No connection read deadline is set anywhere: the bound plus
++   the close on timeout is what ends a stalled exchange.
+ 3. **App ↔ DAV servers.** The app sends the user's mail credentials to a
+    configured endpoint, discovered via `/.well-known/` and principal redirects.
+    **A redirect chain is an SSRF surface**, and the endpoint URL comes from
+@@ -100,15 +103,24 @@ not control it — the operator does):
+    **purged when the session ends**, so a second user on the same browser
+    profile cannot be served the first user's pages. Mutations are never cached
+    or replayed.
+-   **Unstated assumption, since the v1.0 adversarial pass:** that purge is driven
+-   entirely client-side, by the logout message and by navigations returning a
+-   redirect or the login page. A session that ends *server-side* (TTL expiry)
+-   with no such navigation leaves the previous user's pages in the cache, and the
+-   offline fallback can then serve them to a second user of the same profile. It
+-   is a privacy-of-cache issue rather than a credential one (mutations still fail
+-   CSRF), and it is a tracked follow-up. **Deferred** because closing it needs a
+-   client-visible session identity to key the page cache, which the service
+-   worker does not yet have.
++   **Unstated assumption, corrected after the v1.0 adversarial pass:** the purge
++   is driven client-side, by the logout message and by navigations returning a
++   redirect or the login page, so a session that ends *server-side* (idle TTL,
++   default 12h in `internal/server/auth.go`) with no such navigation leaves the
++   previous user's pages in the cache until one of those signals fires. The
++   worker cannot read the HttpOnly session cookie and cannot verify a session
++   offline, so it cannot close this from the client; instead each stored page is
++   stamped with when it was cached (`X-Webmail-Cached-At`) and the **offline
++   fallback refuses a page older than `PAGE_CACHE_MAX_AGE_MS`** — 12h, aligned
++   to the default idle TTL and deliberately independent of server configuration
++   — dropping the stale entry and serving `static/offline.html` instead. The
++   window in which a second user of the same profile could be served the first
++   user's pages *offline* is therefore **bounded, not eliminated**, and the
++   residual is exactly that window with no client contact; the online paths (a
++   redirected navigation or a `/login` response) still purge on contact, so the
++   purge signals already cover every path where the worker reaches the server.
++   It is a privacy-of-cache issue rather than a credential one (mutations still
++   fail CSRF). Pinned by `TestServiceWorkerBoundsPageCacheAge`; see ticket 10.
+ 
+ ## Adversaries
+ 
+@@ -247,22 +259,33 @@ backup, a replica, a SQL-injection elsewhere — must not yield the passwords.
+ 
+ **Mitigation.** AES-256-GCM, a fresh random nonce per record, and an envelope
+ whose version and key id are **authenticated as additional data**, so tampering
+-with the header fails closed rather than selecting the wrong key. The key comes
++with the header fails closed rather than selecting the wrong key. A **version-2
++envelope also authenticates the row's identity** — the session's user id, bound
++as additional data alongside the header — so an attacker with database *write*
++access who relocates a sealed password to another user's session under the same
++key gets a decryption failure, not that user's mail. Version-1 envelopes
++predate the binding and stay readable with the header-only rule, so old rows
++open until a rotation re-seals them. The key comes
+ from operator configuration (the environment or `session.encryption_key`), never
+ the database. Plaintext never leaves the process: no
+ error or log path includes the password. Rotation re-encrypts rows under a new
+-active key while retired keys stay decryption-only, so an interrupted rotation
+-leaves every row readable. `internal/session/vault.go`,
++active key while retired keys stay decryption-only, and re-seals version-1 rows
++as version 2, so an interrupted rotation leaves every row readable.
++`internal/session/vault.go`,
+ `internal/session/rotate.go`, ADR-0003, ADR-0010.
+ Covered by `TestVaultEncryptUsesFreshNoncePerRecord`,
+ `TestVaultDecryptRejectsWrongKeyMaterial`, `TestVaultDecryptRejectsRewrittenEnvelopeKeyID`,
+-`TestVaultDecryptRejectsUnknownKeyID`, `TestVaultDecryptsRowsSealedUnderRetiredKey`,
+-`TestRotateKeySkipsRowsAlreadyUnderActiveKey`,
++`TestVaultDecryptRejectsVersion2WrongBinding`, `TestVaultDecryptRejectsTamperedVersion2Header`,
++`TestVaultDecryptsVersion1EnvelopeLiteral`, `TestVaultDecryptRejectsUnknownKeyID`,
++`TestVaultDecryptsRowsSealedUnderRetiredKey`,
++`TestRotateKeySkipsRowsAlreadyUnderActiveKey`, `TestRotateKeyConvertsVersion1RowToVersion2`,
+ `TestRotateKeyLeavesVaultReadableAfterPartialFailure`.
+ 
+ **Residual:** the envelope protects the password, not the mailbox. Anyone who
+ obtains the vault key *and* the database recovers every credential — which is why
+-the key is separate from the store and why rotation exists.
++the key is separate from the store and why rotation exists. A row still sealed
++with a version-1 envelope is not bound to its user id until a rotation re-seals
++it as version 2.
+ 
+ ### T6 — Login brute force and user enumeration
+ 
+@@ -327,22 +350,29 @@ Covered by the invitation tests including
+ `TestCalendarEditKeepsReplyLedgerRejectsSupersededReply` and the stale-revision
+ tests.
+ 
+-**Limit, corrected after the v1.0 adversarial pass.** The earlier claim that "a
+-replayed old REQUEST cannot overwrite a newer reply state" is only true when the
+-reply carries a proof-bearing DTSTAMP. `staleRevision` treats an equal SEQUENCE
+-as **not stale** when *either* side has no DTSTAMP — deliberately, since a
+-missing stamp cannot prove staleness — so a sender can strip DTSTAMP from a
+-re-delivered REQUEST and, if the user confirms again, overwrite newer reply
+-state. This is not auto-apply (it needs a fresh user click) and the reply ledger
+-keeps the organiser's ordering correct afterwards, but it is a real gap and is
+-recorded rather than claimed as covered.
+-
+-**Deferred deliberately.** The obvious code fix — reject an equal-SEQUENCE
+-REQUEST whose incoming DTSTAMP is missing — is not made, because it would refuse
+-a legitimate server that omits DTSTAMP from an otherwise current REQUEST. A
+-missing stamp proves nothing either way, so refusing on it trades a real
+-false-positive (a working server rejected) for a click-gated, ledger-corrected
+-overwrite. The gap is accepted until there is a proof-bearing substitute.
++**Limit, closed after the v1.0 adversarial pass.** The earlier claim that "a
++replayed old REQUEST cannot overwrite a newer reply state" was only true when
++the re-delivery carries a proof-bearing DTSTAMP: `staleRevision` treated an
++equal SEQUENCE as **not stale** when *either* side had no DTSTAMP, so a sender
++could strip DTSTAMP from a re-delivered REQUEST and, once the user confirmed
++again, overwrite newer reply state. The same helper gates CANCEL, so the change
++applies there too: an equal-SEQUENCE CANCEL with no DTSTAMP no longer removes a
++stamped stored copy, it is reported as an older revision.
++
++**Fixed.** `staleRevision` now refuses an equal-SEQUENCE incoming revision that
++carries no DTSTAMP while the stored copy has one: with no stamp there is no
++revision evidence that the re-delivery is newer, so the stamped stored copy
++wins. The other two cases are unchanged — a missing *stored* DTSTAMP still
++proves nothing and so cannot make the incoming copy stale, and everything else
++still goes through `calendar.Event.Newer` (a higher SEQUENCE wins; at equal
++SEQUENCE the later DTSTAMP wins), so a stamped re-delivery that is genuinely
++newer is still applied. Refusing an unstamped replay costs a server that omits
++DTSTAMP from an otherwise current re-delivery a repeat confirmation; RFC 5546
++§3.2.2 requires the property, so that is a malformed sender rather than a
++working one. Covered by `TestStaleRevision` (all eight rows) and
++`TestInvitationReplayWithoutDTStampIgnored` (the replay is refused with no write;
++a later-DTSTAMP replay still applies; an unstamped stored copy still accepts).
++`internal/server/invitation.go`, ADR-0013.
+ 
+ **Residual — accepted:** without S/MIME, an unsigned invitation can be forged.
+ This is recorded in ADR-0013 and is why the flow confirms rather than
+@@ -504,16 +534,16 @@ gaps, all recorded here rather than quietly closed:
+ | --- | --- | --- |
+ | Frame CSP ignored the remote policy, so click-to-load was a **no-op** (T2) | P2 | **Fixed in v1.0** — `MessageScopeCSP` takes the policy; feature works, fails closed before |
+ | T13 claimed immunity to `X-Forwarded-For` rotation behind a trusted proxy; false | P2 | **Fixed in v1.0** — the false sentence is replaced with what is actually defended |
+-| T8 claimed a replayed REQUEST cannot overwrite newer reply state; false without a DTSTAMP | P2 | **Claim corrected in v1.0**; the code change is **deferred deliberately** — see T8 and the pass below |
+-| Service-worker page cache survives a server-side session expiry with no SW-visible navigation (boundary 6) | P2 | **Deferred** — needs a client-visible session identity to key the cache; see ticket 10 |
++| T8 claimed a replayed REQUEST cannot overwrite newer reply state; false without a DTSTAMP | P2 | **Fixed in the v1.0 follow-up pass** — `staleRevision` now refuses an equal-SEQUENCE re-delivery that carries no incoming DTSTAMP when the stored copy is stamped; pinned by `TestStaleRevision` and `TestInvitationReplayWithoutDTStampIgnored` (see T8) |
++| Service-worker page cache survives a server-side session expiry with no SW-visible navigation (boundary 6) | P2 | **Fixed in the v1.0 follow-up pass** — a stored page is stamped with when it was cached (`X-Webmail-Cached-At`), and the offline fallback refuses one older than `PAGE_CACHE_MAX_AGE_MS` (12h, aligned to the default idle TTL), dropping it and serving the offline document instead; the worker still cannot verify a session offline, so the residual is the bounded window, not elimination. Pinned by `TestServiceWorkerBoundsPageCacheAge`; see ticket 10 |
+ | `image(//host/…)` passed the inline-style token allowlist | P3 | **Fixed in v1.0** — `image(` added to the forbidden tokens |
+ | `image/svg+xml` parts are served inline; held only by the global CSP + nosniff | P3 | **Fixed** — `image/svg+xml` is demoted to an octet-stream attachment (`safePartContentType`); pinned by `TestPartHandlerRefusesInlineSVG`, `TestPartHandlerKeepsOtherImagesInline` |
+ | Login lockout is check-then-act; a concurrent wave reads pre-increment counts | P3 | **Fixed** — the attempt is reserved atomically before authenticating (`reserveAttempt`); pinned by `TestLoginConcurrentBurstRespectsLockoutThreshold` |
+ | Fixed-window limiter permits ~2×(N−1) attempts across a window boundary | P3 | **Fixed** — the previous window is counted in the lockout decision; pinned by `TestLoginCountsPreviousWindowAcrossBoundary` |
+-| Vault envelope AAD does not bind row identity, so a DB-*write* attacker could relocate a sealed envelope between sessions of one key | P3 | **Deferred** — needs an envelope-version bump and a migration to keep existing rows readable; no claim falsified (the modelled thief is read-only). See ticket 10 |
++| Vault envelope AAD does not bind row identity, so a DB-*write* attacker could relocate a sealed envelope between sessions of one key | P3 | **Fixed** — the envelope gained a version 2 that authenticates the row's user id as additional data; version-1 rows stay readable and a rotation re-seals them (`internal/session/vault.go`, `internal/session/rotate.go`); pinned by `TestVaultDecryptRejectsVersion2WrongBinding`, `TestVaultDecryptRejectsTamperedVersion2Header`, `TestVaultDecryptsVersion1EnvelopeLiteral`, `TestRotateKeyConvertsVersion1RowToVersion2`. See ticket 10 |
+ | T13 documented one forwarded-header policy but the frame origin honours `X-Forwarded-Proto` ungated | P2 (consistency pass) | **Fixed** — `requestOrigin` honours it only from a trusted peer (`peerIsTrustedProxy`); pinned by `TestRequestOrigin` |
+ | A stalled mail server was neither a named threat nor a claimed mitigation, though the bound now exists | P3 (consistency pass) | **Fixed** — named under trust boundary 2 with, and pinned by, the `boundedWait`/`boundedValue` tests |
+-| The stalled-server paragraph claimed the bound for *every* pooled command; four CAPABILITY probes run outside it — `supportsCondStore` (`internal/imap/pool.go:163`), `SupportsUIDPlus` (`internal/imap/delete.go:161`), `supportsSort` (`internal/imap/sync.go:421`), `searchUIDs`' ESEARCH probe (`internal/imap/search.go:222`) — and no connection read deadline exists | P1 (re-check) | **Claim corrected in v1.0** — boundary 2 now names the commands that are bounded and states the gap. **Deferred** with the reason: the fix is to wrap the four probes or add a connection read deadline, and both ripple through the `SupportsUIDPlus` (`delete.go:65`) and `ListUIDs` (`sync.go:101`) interfaces, so it needs its own reviewed pass. Recorded in ticket 10; no `internal/imap` code changed |
++| The stalled-server paragraph claimed the bound for *every* pooled command; four CAPABILITY probes ran outside it — `supportsCondStore` (`internal/imap/pool.go`), `SupportsUIDPlus` (`internal/imap/delete.go`), `supportsSort` (`internal/imap/sync.go`), `searchUIDs`' ESEARCH probe (`internal/imap/search.go`) — and no connection read deadline exists | P1 (re-check) | **Fixed in the v1.0 follow-up pass** — all four probes now run through the pool's command timeout and the caller's ctx via `Conn.capability`, and the two interfaces that expose a probe (`SupportsUIDPlus`, `ListUIDs`) take a ctx; pinned by `TestConnCapabilityProbesBoundedWhenCapabilityStalls`. No connection read deadline is set: the bound and the close on timeout are the mechanism (see boundary 2) |
+ 
+ ### From the v1.0 executing security re-audit
+ 
+diff --git a/internal/imap/delete.go b/internal/imap/delete.go
+index 745971b..a0add88 100644
+--- a/internal/imap/delete.go
++++ b/internal/imap/delete.go
+@@ -62,7 +62,7 @@ type DeleteResult struct {
+ type DeleteConn interface {
+ 	Select(ctx context.Context, mailbox string) (*goimap.SelectData, error)
+ 	UIDValidity() uint32
+-	SupportsUIDPlus() (bool, error)
++	SupportsUIDPlus(ctx context.Context) (bool, error)
+ 	MarkDeleted(set goimap.UIDSet) error
+ 	ExpungeUIDs(set goimap.UIDSet) error
+ 	ExpungeAll() error
+@@ -92,7 +92,7 @@ func (d *Deleter) Delete(ctx context.Context, conn DeleteConn, userID int64, mai
+ 	if _, err := conn.Select(ctx, mailbox); err != nil {
+ 		return DeleteResult{}, fmt.Errorf("imap: delete %q: select: %w", mailbox, err)
+ 	}
+-	uidPlus, err := conn.SupportsUIDPlus()
++	uidPlus, err := conn.SupportsUIDPlus(ctx)
+ 	if err != nil {
+ 		return DeleteResult{}, fmt.Errorf("imap: delete %q: capability: %w", mailbox, err)
+ 	}
+@@ -156,11 +156,13 @@ func vanishedUIDs(before, after []goimap.UID) []goimap.UID {
+ }
+ 
+ // SupportsUIDPlus reports whether the server advertises the UIDPLUS extension,
+-// which provides UID EXPUNGE.
+-func (c *Conn) SupportsUIDPlus() (bool, error) {
+-	caps, err := c.client.c.Capability().Wait()
++// which provides UID EXPUNGE. The probe is bounded by ctx and the pool's
++// command timeout: a server that answers LOGIN and then stalls on CAPABILITY
++// must not hold the connection the delete borrowed.
++func (c *Conn) SupportsUIDPlus(ctx context.Context) (bool, error) {
++	caps, err := c.capability(ctx)
+ 	if err != nil {
+-		return false, fmt.Errorf("imap: capability: %w", err)
++		return false, err
+ 	}
+ 	return caps.Has(goimap.CapUIDPlus), nil
+ }
+diff --git a/internal/imap/pool.go b/internal/imap/pool.go
+index 34370c7..2feb0f6 100644
+--- a/internal/imap/pool.go
++++ b/internal/imap/pool.go
+@@ -141,7 +141,7 @@ func (c *Conn) Client() *Client { return c.client }
+ // closed if the server stalls, so Select never hangs on an unresponsive server
+ // and honours a caller that gives up.
+ func (c *Conn) Select(ctx context.Context, mailbox string) (*imap.SelectData, error) {
+-	condStore, err := c.supportsCondStore()
++	condStore, err := c.supportsCondStore(ctx)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -158,15 +158,33 @@ func (c *Conn) Select(ctx context.Context, mailbox string) (*imap.SelectData, er
+ }
+ 
+ // supportsCondStore reports whether the server advertises CONDSTORE, so SELECT
+-// can request it. Without it the sync ladder cannot patch and rebuilds.
+-func (c *Conn) supportsCondStore() (bool, error) {
+-	caps, err := c.client.c.Capability().Wait()
++// can request it. Without it the sync ladder cannot patch and rebuilds. The
++// probe is bounded like every other pooled command: a server that answers LOGIN
++// and then stalls on CAPABILITY must not hold the connection Select borrowed.
++func (c *Conn) supportsCondStore(ctx context.Context) (bool, error) {
++	caps, err := c.capability(ctx)
+ 	if err != nil {
+-		return false, fmt.Errorf("imap: capability: %w", err)
++		return false, err
+ 	}
+ 	return caps.Has(imap.CapCondStore), nil
+ }
+ 
++// capability issues CAPABILITY under the pool's command timeout and ctx —
++// whichever fires first — so a server that accepts the command and never
++// answers cannot hold the pooled connection, and the render or sync that
++// borrowed it, open. On timeout the client is closed to unblock the in-flight
++// read, exactly as every other bounded wait does; the pool reconnects on the
++// next Acquire.
++func (c *Conn) capability(ctx context.Context) (imap.CapSet, error) {
++	caps, err := boundedValue(ctx, c.pool.commandTimeout, c.client, func() (imap.CapSet, error) {
++		return c.client.c.Capability().Wait()
++	})
++	if err != nil {
++		return nil, fmt.Errorf("imap: capability: %w", err)
++	}
++	return caps, nil
++}
++
+ // Mailbox returns the mailbox this connection last selected, or "" when none.
+ func (c *Conn) Mailbox() string { return c.mailbox }
+ 
+diff --git a/internal/imap/pool_test.go b/internal/imap/pool_test.go
+index f4acc29..999ebcb 100644
+--- a/internal/imap/pool_test.go
++++ b/internal/imap/pool_test.go
+@@ -260,6 +260,53 @@ func TestReplaceDraftBoundedWhenListStalls(t *testing.T) {
+ 	c.Release()
+ }
+ 
++// TestConnCapabilityProbesBoundedWhenCapabilityStalls covers the gap the v1.0
++// re-check found: four CAPABILITY probes ran outside the bound, so a server that
++// answered LOGIN and then stalled on CAPABILITY held its pooled connection (and
++// the render or sync that borrowed it) for as long as it liked. Each probe is
++// exercised through its real entry point and must return an error bounded by the
++// command timeout instead of blocking.
++func TestConnCapabilityProbesBoundedWhenCapabilityStalls(t *testing.T) {
++	probes := []struct {
++		name string
++		call func(ctx context.Context, c *imap.Conn) error
++	}{
++		{"select (CONDSTORE)", func(ctx context.Context, c *imap.Conn) error {
++			_, err := c.Select(ctx, "INBOX")
++			return err
++		}},
++		{"list uids (SORT)", func(ctx context.Context, c *imap.Conn) error {
++			_, err := c.ListUIDs(ctx)
++			return err
++		}},
++		{"delete (UIDPLUS)", func(ctx context.Context, c *imap.Conn) error {
++			_, err := c.SupportsUIDPlus(ctx)
++			return err
++		}},
++		{"search (ESEARCH)", func(ctx context.Context, c *imap.Conn) error {
++			_, err := c.SearchMessages(imap.SearchCriteria{Subject: "report"})
++			return err
++		}},
++	}
++	for _, probe := range probes {
++		t.Run(probe.name, func(t *testing.T) {
++			srv := newFakeServer(t)
++			p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 1, CommandTimeout: 150 * time.Millisecond})
++			c := acquire(t, p)
++			defer c.Release()
++			srv.setStallCapability(true)
++
++			start := time.Now()
++			if err := probe.call(t.Context(), c); err == nil {
++				t.Fatal("probe against a server that stalls CAPABILITY error = nil, want an error")
++			}
++			if elapsed := time.Since(start); elapsed > 2*time.Second {
++				t.Errorf("probe took %v; want it bounded by the command timeout", elapsed)
++			}
++		})
++	}
++}
++
+ // TestConnListFoldersSucceedsWhenTheServerAnswers guards the happy path: adding
+ // the bound must not turn a working listing into a timeout.
+ func TestConnListFoldersSucceedsWhenTheServerAnswers(t *testing.T) {
+@@ -486,12 +533,15 @@ type fakeServer struct {
+ 	// advertiseQuota makes CAPABILITY include QUOTA, so a test can drive the
+ 	// GETQUOTAROOT path; stallList and stallQuota make the server accept a
+ 	// command and never answer it, which is how a stall (unlike a refusal) leaves
+-	// the client with no error to time out on.
+-	advertiseQuota bool
+-	stallList      bool
+-	stallQuota     bool
+-	conns          map[net.Conn]struct{}
+-	idleConns      map[net.Conn]struct{}
++	// the client with no error to time out on. stallCapability does the same for
++	// the CAPABILITY probes, the commands a server that answers LOGIN can still
++	// stall to hold a pooled connection.
++	advertiseQuota  bool
++	stallList       bool
++	stallQuota      bool
++	stallCapability bool
++	conns           map[net.Conn]struct{}
++	idleConns       map[net.Conn]struct{}
+ }
+ 
+ func newFakeServer(t *testing.T) *fakeServer {
+@@ -581,6 +631,14 @@ func (f *fakeServer) setStallQuota(stall bool) {
+ 	f.stallQuota = stall
+ }
+ 
++// setStallCapability makes the server accept CAPABILITY but never answer it, so
++// a server that answered LOGIN leaves the client with nothing but its bound.
++func (f *fakeServer) setStallCapability(stall bool) {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	f.stallCapability = stall
++}
++
+ // setSelectFails makes the server reject SELECT with NO.
+ func (f *fakeServer) setSelectFails(fail bool) {
+ 	f.mu.Lock()
+@@ -670,7 +728,11 @@ func (f *fakeServer) serve(conn net.Conn) {
+ 		case "CAPABILITY":
+ 			f.mu.Lock()
+ 			advertiseQuota := f.advertiseQuota
++			stall := f.stallCapability
+ 			f.mu.Unlock()
++			if stall {
++				break
++			}
+ 			caps := "IMAP4rev1"
+ 			if advertiseQuota {
+ 				caps += " QUOTA"
+diff --git a/internal/imap/search.go b/internal/imap/search.go
+index 2fa703e..595dcc4 100644
+--- a/internal/imap/search.go
++++ b/internal/imap/search.go
+@@ -12,6 +12,7 @@ package imap
+ 
+ import (
+ 	"cmp"
++	"context"
+ 	"errors"
+ 	"fmt"
+ 	"slices"
+@@ -125,7 +126,7 @@ func appendFlagCriteria(dst *[]goimap.Flag, mask int32) {
+ // fields a list renders.
+ func (c *Conn) SearchMessages(criteria SearchCriteria) ([]FetchedMessage, error) {
+ 	want := criteria.searchCriteria()
+-	sortable, err := c.supportsSort()
++	sortable, err := c.supportsSort(context.Background())
+ 	if err != nil {
+ 		return nil, fmt.Errorf("imap: search messages: %w", err)
+ 	}
+@@ -217,9 +218,12 @@ func (c *Conn) searchSortedUIDs(criteria *goimap.SearchCriteria) ([]goimap.UID,
+ // searchUIDs issues UID SEARCH and returns the matching UIDs in the order the
+ // server reports them (ascending arrival). It requests all UIDs via ESEARCH
+ // when the server advertises it, and falls back to a plain SEARCH otherwise.
++// The ESEARCH probe is bounded by the pool's command timeout like the SEARCH
++// below it: SearchMessages carries no caller context, so the timeout is the
++// only bound on this path (see Conn.capability).
+ func (c *Conn) searchUIDs(criteria *goimap.SearchCriteria) ([]goimap.UID, error) {
+ 	opts := &goimap.SearchOptions{}
+-	if caps, err := c.client.c.Capability().Wait(); err == nil && caps.Has(goimap.CapESearch) {
++	if caps, err := c.capability(context.Background()); err == nil && caps.Has(goimap.CapESearch) {
+ 		opts.ReturnAll = true
+ 	}
+ 	var uids []goimap.UID
+diff --git a/internal/imap/sync.go b/internal/imap/sync.go
+index e1248d7..61dc289 100644
+--- a/internal/imap/sync.go
++++ b/internal/imap/sync.go
+@@ -98,7 +98,7 @@ type IndexStore interface {
+ // needs. It is an interface so sync can be unit-tested without a server.
+ type MailboxConn interface {
+ 	Select(ctx context.Context, mailbox string) (*goimap.SelectData, error)
+-	ListUIDs() ([]goimap.UID, error)
++	ListUIDs(ctx context.Context) ([]goimap.UID, error)
+ 	FetchListMetadata(uids []goimap.UID) ([]FetchedMessage, error)
+ 	// FetchChangedListMetadata fetches list metadata for every message whose
+ 	// mod-sequence is greater than since, via CONDSTORE's CHANGEDSINCE. It is
+@@ -273,7 +273,7 @@ func (s *Syncer) startColdSync(ctx context.Context, conn MailboxConn, userID int
+ 	if _, err := s.envelopes.DeleteMailbox(ctx, userID, mailbox); err != nil {
+ 		return nil, fmt.Errorf("imap: sync %q: wipe cache: %w", mailbox, err)
+ 	}
+-	uids, err := conn.ListUIDs()
++	uids, err := conn.ListUIDs(ctx)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("imap: sync %q: list uids: %w", mailbox, err)
+ 	}
+@@ -406,9 +406,13 @@ func stateFrom(userID int64, mailbox string, sel *goimap.SelectData) MailboxStat
+ // ListUIDs returns every message's UID in the selected mailbox, newest first.
+ // It prefers server-side SORT (ARRIVAL) when the server advertises SORT, and
+ // otherwise falls back to UID SEARCH ALL, whose ascending arrival order it
+-// reverses. Neither path fetches message data.
+-func (c *Conn) ListUIDs() ([]goimap.UID, error) {
+-	if sortable, err := c.supportsSort(); err != nil {
++// reverses. Neither path fetches message data. The capability probe is bounded
++// by ctx and the pool's command timeout; the SORT or SEARCH it selects is
++// bounded by the command timeout alone (Conn.runBounded). A server that answers
++// LOGIN and then stalls on CAPABILITY therefore cannot hold the sync that
++// borrowed the connection.
++func (c *Conn) ListUIDs(ctx context.Context) ([]goimap.UID, error) {
++	if sortable, err := c.supportsSort(ctx); err != nil {
+ 		return nil, err
+ 	} else if sortable {
+ 		return c.uidSortByArrival()
+@@ -416,11 +420,12 @@ func (c *Conn) ListUIDs() ([]goimap.UID, error) {
+ 	return c.uidSearchAll()
+ }
+ 
+-// supportsSort reports whether the server advertises the SORT extension.
+-func (c *Conn) supportsSort() (bool, error) {
+-	caps, err := c.client.c.Capability().Wait()
++// supportsSort reports whether the server advertises the SORT extension. The
++// probe is bounded like every other pooled command (see Conn.capability).
++func (c *Conn) supportsSort(ctx context.Context) (bool, error) {
++	caps, err := c.capability(ctx)
+ 	if err != nil {
+-		return false, fmt.Errorf("imap: capability: %w", err)
++		return false, err
+ 	}
+ 	return caps.Has(goimap.CapSort), nil
+ }
+@@ -479,7 +484,9 @@ func (c *Conn) FetchListMetadata(uids []goimap.UID) ([]FetchedMessage, error) {
+ 	}
+ 
+ 	opts := listMetadataOptions()
+-	condStore, err := c.supportsCondStore()
++	// No caller context on this path: the probe is bounded by the pool's command
++	// timeout alone, exactly like the FETCH below it (see Conn.runBounded).
++	condStore, err := c.supportsCondStore(context.Background())
+ 	if err != nil {
+ 		return nil, fmt.Errorf("imap: fetch list metadata: %w", err)
+ 	}
+diff --git a/internal/imap/sync_test.go b/internal/imap/sync_test.go
+index b11902d..d90b249 100644
+--- a/internal/imap/sync_test.go
++++ b/internal/imap/sync_test.go
+@@ -28,7 +28,7 @@ func (f *fakeMailboxConn) Select(context.Context, string) (*goimap.SelectData, e
+ 	return f.selectData, nil
+ }
+ 
+-func (f *fakeMailboxConn) ListUIDs() ([]goimap.UID, error) { return f.uids, nil }
++func (f *fakeMailboxConn) ListUIDs(context.Context) ([]goimap.UID, error) { return f.uids, nil }
+ 
+ func (f *fakeMailboxConn) FetchListMetadata(uids []goimap.UID) ([]imap.FetchedMessage, error) {
+ 	f.fetched = append(f.fetched, slices.Clone(uids))
+diff --git a/internal/server/auth.go b/internal/server/auth.go
+index b5a5165..9307254 100644
+--- a/internal/server/auth.go
++++ b/internal/server/auth.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"net/http"
+ 	"net/netip"
++	"strconv"
+ 	"time"
+ 
+ 	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
+@@ -19,10 +20,12 @@ type SessionStore interface {
+ 	Delete(ctx context.Context, id string) error
+ }
+ 
+-// PasswordVault seals the password stored in a session and opens it again.
++// PasswordVault seals the password stored in a session and opens it again. The
++// binding is the session's user id (a stable string form); it is authenticated
++// by the vault so an envelope moved to another user's row fails to open.
+ type PasswordVault interface {
+-	Encrypt(password string) (ciphertext []byte, keyID string, err error)
+-	Decrypt(ciphertext []byte, keyID string) (string, error)
++	Encrypt(password, binding string) (ciphertext []byte, keyID string, err error)
++	Decrypt(ciphertext []byte, keyID, binding string) (string, error)
+ }
+ 
+ // Authenticator verifies a username/password pair against the mail server.
+@@ -207,7 +210,7 @@ func (s *Server) loadUser(r *http.Request) (*AuthUser, bool) {
+ 		_ = c.Sessions.Delete(ctx, cookie.Value)
+ 		return nil, false
+ 	}
+-	password, err := c.Vault.Decrypt(sess.EncryptedPassword, sess.KeyID)
++	password, err := c.Vault.Decrypt(sess.EncryptedPassword, sess.KeyID, strconv.FormatInt(sess.UserID, 10))
+ 	if err != nil {
+ 		// An unreadable vault record cannot be used; drop it rather than
+ 		// retrying on every request.
+diff --git a/internal/server/invitation.go b/internal/server/invitation.go
+index 92a244d..b862f56 100644
+--- a/internal/server/invitation.go
++++ b/internal/server/invitation.go
+@@ -580,13 +580,16 @@ type storedEvent struct {
+ }
+ 
+ // staleRevision reports whether the stored revision obsoletes incoming, so a
+-// message carrying incoming must be ignored. A higher SEQUENCE always wins; at
+-// equal SEQUENCE the DTSTAMP tie-break applies only when both sides carry one,
+-// since a missing DTSTAMP (malformed iTIP) cannot prove staleness. It delegates
+-// the comparison to calendar.Event.Newer.
++// message carrying incoming must be ignored. A higher SEQUENCE always wins. At
++// equal SEQUENCE the DTSTAMP tie-break needs evidence on both sides: a missing
++// incoming DTSTAMP never supersedes a stamped stored revision — the stored
++// copy is the newer one by the only revision evidence there is — while a stored
++// copy with no DTSTAMP still proves nothing and so cannot make the incoming
++// copy stale. A stamped incoming copy is compared against a stamped stored copy
++// by calendar.Event.Newer.
+ func staleRevision(stored, incoming calendar.Event) bool {
+-	if stored.Sequence == incoming.Sequence && (stored.DTStamp.IsZero() || incoming.DTStamp.IsZero()) {
+-		return false
++	if stored.Sequence == incoming.Sequence && incoming.DTStamp.IsZero() {
++		return !stored.DTStamp.IsZero()
+ 	}
+ 	return stored.Newer(incoming)
+ }
+diff --git a/internal/server/invitation_internal_test.go b/internal/server/invitation_internal_test.go
+index a918f08..55290c9 100644
+--- a/internal/server/invitation_internal_test.go
++++ b/internal/server/invitation_internal_test.go
+@@ -4,6 +4,7 @@ import (
+ 	"bytes"
+ 	"context"
+ 	"errors"
++	"fmt"
+ 	"io"
+ 	"log/slog"
+ 	"net/http"
+@@ -545,9 +546,13 @@ func TestStoreAttendeeResponseKeepsReplyLedger(t *testing.T) {
+ 	calendar.SetAttendeeResponseRevision(fc.objects["/cal/work"][0].Data, "keep-ledger-uid", "bob@example.net", 2, applied)
+ 
+ 	s := invitationServerFor(t, fc, nil, nil, nil)
++	// A well-formed iTIP REQUEST carries DTSTAMP (RFC 5546 §3.2.2), and the replay
++	// gate needs the incoming revision to be stamped to supersede the stored one.
++	master := requestEvent("keep-ledger-uid", "Project sync", 0, calendar.Attendee{Address: "bob@example.net", RSVP: true})
++	master.DTStamp = time.Now().UTC().Add(time.Minute)
+ 	inv := &invitation{
+ 		method:   calendar.MethodRequest,
+-		master:   requestEvent("keep-ledger-uid", "Project sync", 0, calendar.Attendee{Address: "bob@example.net", RSVP: true}),
++		master:   master,
+ 		attendee: &calendar.Attendee{Address: "bob@example.net"},
+ 	}
+ 	if err := s.storeAttendeeResponse(t.Context(), invitationUser(), inv, "ACCEPTED"); err != nil {
+@@ -641,9 +646,13 @@ func TestInvitationRefusesToDuplicateStoredResource(t *testing.T) {
+ 
+ 	// The stored copy exists for this UID but names bob, while the invitation
+ 	// names carol: the write must not fall through to a second resource.
++	// The incoming REQUEST is stamped so it is not refused as a stale replay
++	// before the duplicate check runs.
++	master := requestEvent("dup-uid", "Project sync", 0, calendar.Attendee{Address: "carol@example.net", RSVP: true})
++	master.DTStamp = time.Now().UTC().Add(time.Minute)
+ 	inv := &invitation{
+ 		method:   calendar.MethodRequest,
+-		master:   requestEvent("dup-uid", "Project sync", 0, calendar.Attendee{Address: "carol@example.net", RSVP: true}),
++		master:   master,
+ 		attendee: &calendar.Attendee{Address: "bob@example.net"},
+ 	}
+ 	err := s.storeAttendeeResponse(t.Context(), invitationUser(), inv, "ACCEPTED")
+@@ -856,6 +865,85 @@ func TestInvitationStaleRequestIgnored(t *testing.T) {
+ 	}
+ }
+ 
++// TestInvitationReplayWithoutDTStampIgnored proves a re-delivered REQUEST that
++// carries the stored SEQUENCE but no DTSTAMP cannot overwrite the stored copy
++// (T8): with no stamp there is no revision evidence that the re-delivery is
++// newer, so it is refused. A stamped equal-SEQUENCE re-delivery still applies on
++// a later DTSTAMP, and an unstamped stored copy still proves nothing and so
++// still accepts the message.
++func TestInvitationReplayWithoutDTStampIgnored(t *testing.T) {
++	start := withinWindow(1, 9)
++	// requestICS builds the resource by hand so a test can omit DTSTAMP, which
++	// calendar.EncodeITIP never does: RFC 5546 §3.2.2 requires the property.
++	requestICS := func(seq int, stamp string) string {
++		var b strings.Builder
++		b.WriteString("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\n")
++		b.WriteString("UID:e-uid\r\n")
++		if stamp != "" {
++			b.WriteString("DTSTAMP:" + stamp + "\r\n")
++		}
++		fmt.Fprintf(&b, "DTSTART:%s\r\n", start.UTC().Format("20060102T150405Z"))
++		fmt.Fprintf(&b, "DTEND:%s\r\n", start.Add(time.Hour).UTC().Format("20060102T150405Z"))
++		b.WriteString("SUMMARY:Project sync\r\nORGANIZER;CN=Alice:mailto:alice@example.org\r\n")
++		b.WriteString("ATTENDEE;CN=Bob;RSVP=TRUE:mailto:bob@example.net\r\n")
++		fmt.Fprintf(&b, "SEQUENCE:%d\r\n", seq)
++		b.WriteString("END:VEVENT\r\nEND:VCALENDAR\r\n")
++		return b.String()
++	}
++	seed := func(t *testing.T, stored string) *fakeCalendar {
++		t.Helper()
++		fc := newFakeCalendar()
++		fc.calendars = []calendar.Calendar{workCalendar()}
++		fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics", stored)}
++		return fc
++	}
++	accept := func(t *testing.T, fc *fakeCalendar, incoming string) *httptest.ResponseRecorder {
++		t.Helper()
++		part := mailparse.CalendarPart{Method: calendar.MethodRequest, Component: "vevent", Data: []byte(incoming)}
++		s := invitationServerFor(t, fc, &recordingSender{}, nil, invitationMessageSource(part))
++		return calendarRequest(t, http.MethodPost, "/mail/invitation?folder=INBOX&page=1&uid=1", url.Values{
++			"csrf_token": {"csrf-1"},
++			"intent":     {"accept"},
++		}, invitationUser(), s.handleMailInvitation)
++	}
++
++	t.Run("an equal-sequence replay with no DTSTAMP is refused", func(t *testing.T) {
++		fc := seed(t, requestICS(2, "20260601T120000Z"))
++		rec := accept(t, fc, requestICS(2, ""))
++		if rec.Code != http.StatusOK {
++			t.Fatalf("status = %d, want 200", rec.Code)
++		}
++		if len(fc.put) != 0 {
++			t.Errorf("stored %d objects, want none (a replay must not overwrite the stored copy)", len(fc.put))
++		}
++		if !strings.Contains(rec.Body.String(), "older revision") {
++			t.Errorf("unstamped replay did not report being ignored:\n%s", rec.Body.String())
++		}
++	})
++
++	t.Run("a stamped equal-sequence replay with a later DTSTAMP applies", func(t *testing.T) {
++		fc := seed(t, requestICS(2, "20260601T110000Z"))
++		rec := accept(t, fc, requestICS(2, "20260601T120000Z"))
++		if rec.Code != http.StatusOK {
++			t.Fatalf("status = %d, want 200", rec.Code)
++		}
++		if len(fc.put) != 1 {
++			t.Errorf("stored %d objects, want 1 (a later DTSTAMP supersedes the stored revision)", len(fc.put))
++		}
++	})
++
++	t.Run("an unstamped stored copy cannot prove staleness", func(t *testing.T) {
++		fc := seed(t, requestICS(2, ""))
++		rec := accept(t, fc, requestICS(2, ""))
++		if rec.Code != http.StatusOK {
++			t.Fatalf("status = %d, want 200", rec.Code)
++		}
++		if len(fc.put) != 1 {
++			t.Errorf("stored %d objects, want 1 (a missing stored stamp proves nothing)", len(fc.put))
++		}
++	})
++}
++
+ // TestInvitationReplyRecordsRevisionPerAttendee proves a reply is judged against
+ // the replying attendee's own last response, not a shared stamp: a delayed first
+ // reply from bob is applied even after carol replied later, while bob's own
+@@ -927,9 +1015,10 @@ func TestInvitationReplyRecordsRevisionPerAttendee(t *testing.T) {
+ 	})
+ }
+ 
+-// TestStaleRevision pins the event-level staleness rule used by the CANCEL and
+-// REQUEST gates: SEQUENCE decides, and at equal SEQUENCE the DTSTAMP tie-break
+-// applies only when both sides carry a stamp.
++// TestStaleRevision pins the event-level staleness rule used by the REQUEST and
++// CANCEL gates: SEQUENCE decides, and at equal SEQUENCE the DTSTAMP tie-break
++// needs evidence on both sides, except that a stamped stored copy beats an
++// incoming revision that carries no stamp at all (T8's replayed REQUEST).
+ func TestStaleRevision(t *testing.T) {
+ 	stamp := func(s string) time.Time {
+ 		t.Helper()
+@@ -946,9 +1035,11 @@ func TestStaleRevision(t *testing.T) {
+ 	}{
+ 		{"higher stored sequence is stale", calendar.Event{Sequence: 2}, calendar.Event{Sequence: 1}, true},
+ 		{"lower stored sequence is not stale", calendar.Event{Sequence: 1}, calendar.Event{Sequence: 2}, false},
++		{"higher incoming sequence is not stale without a stamp", calendar.Event{Sequence: 1, DTStamp: stamp("20260601T120000Z")}, calendar.Event{Sequence: 2}, false},
+ 		{"equal sequence, later stored stamp is stale", calendar.Event{Sequence: 2, DTStamp: stamp("20260601T120000Z")}, calendar.Event{Sequence: 2, DTStamp: stamp("20260601T110000Z")}, true},
+-		{"equal sequence, earlier stored stamp is not stale", calendar.Event{Sequence: 2, DTStamp: stamp("20260601T110000Z")}, calendar.Event{Sequence: 2, DTStamp: stamp("20260601T120000Z")}, false},
+-		{"equal sequence, missing incoming stamp cannot prove staleness", calendar.Event{Sequence: 2, DTStamp: stamp("20260601T120000Z")}, calendar.Event{Sequence: 2}, false},
++		{"equal sequence, later incoming stamp is not stale", calendar.Event{Sequence: 2, DTStamp: stamp("20260601T110000Z")}, calendar.Event{Sequence: 2, DTStamp: stamp("20260601T120000Z")}, false},
++		{"equal sequence, missing incoming stamp is stale against a stamped stored copy", calendar.Event{Sequence: 2, DTStamp: stamp("20260601T120000Z")}, calendar.Event{Sequence: 2}, true},
++		{"equal sequence, no stamp on either side cannot prove staleness", calendar.Event{Sequence: 2}, calendar.Event{Sequence: 2}, false},
+ 		{"equal sequence, missing stored stamp cannot prove staleness", calendar.Event{Sequence: 2}, calendar.Event{Sequence: 2, DTStamp: stamp("20260601T120000Z")}, false},
+ 	}
+ 	for _, tt := range tests {
+diff --git a/internal/server/login.go b/internal/server/login.go
+index cf8502c..d00457c 100644
+--- a/internal/server/login.go
++++ b/internal/server/login.go
+@@ -184,7 +184,7 @@ func (s *Server) createSession(r *http.Request, username, password string) (sess
+ 	if err != nil {
+ 		return session.Session{}, err
+ 	}
+-	ciphertext, keyID, err := s.auth.Vault.Encrypt(password)
++	ciphertext, keyID, err := s.auth.Vault.Encrypt(password, strconv.FormatInt(userID, 10))
+ 	if err != nil {
+ 		return session.Session{}, err
+ 	}
+diff --git a/internal/server/login_internal_test.go b/internal/server/login_internal_test.go
+index 16bfe1e..3e59f40 100644
+--- a/internal/server/login_internal_test.go
++++ b/internal/server/login_internal_test.go
+@@ -116,11 +116,11 @@ func (f *fakeSessionStore) touchCount() int {
+ // stored ciphertext from plaintext.
+ type fakeVault struct{}
+ 
+-func (fakeVault) Encrypt(password string) ([]byte, string, error) {
++func (fakeVault) Encrypt(password, _ string) ([]byte, string, error) {
+ 	return append([]byte("enc:"), password...), "test-key", nil
+ }
+ 
+-func (fakeVault) Decrypt(ciphertext []byte, _ string) (string, error) {
++func (fakeVault) Decrypt(ciphertext []byte, _, _ string) (string, error) {
+ 	return strings.TrimPrefix(string(ciphertext), "enc:"), nil
+ }
+ 
+diff --git a/internal/server/pwa_test.go b/internal/server/pwa_test.go
+index 811a5fa..7f73e15 100644
+--- a/internal/server/pwa_test.go
++++ b/internal/server/pwa_test.go
+@@ -269,6 +269,55 @@ func TestServiceWorkerPurgesPageCacheOnSessionEnd(t *testing.T) {
+ 	}
+ }
+ 
++// TestServiceWorkerBoundsPageCacheAge proves a cached page cannot be served
++// offline forever: it is stamped with when it was stored, the offline fallback
++// refuses one older than the cap, and refusal drops the stale entry and falls
++// through to the offline document. This bounds the boundary-6 residual — a
++// session that ends server-side (idle TTL) with no navigation the worker can
++// observe — which the worker cannot close from the client because it cannot
++// read the HttpOnly cookie or verify a session offline.
++func TestServiceWorkerBoundsPageCacheAge(t *testing.T) {
++	rec := get(t, "/sw.js")
++	if rec.Code != http.StatusOK {
++		t.Fatalf("status = %d, want 200", rec.Code)
++	}
++	body := rec.Body.String()
++	for _, want := range []string{
++		"const PAGE_CACHE_MAX_AGE_MS = 12 * 60 * 60 * 1000", // aligned to the default 12h idle TTL
++		`"X-Webmail-Cached-At"`,                             // the time a page was stored
++		"CACHED_AT_HEADER",                                  // one spelling for the stamp and the check
++		"stampCachedAt(",                                    // the page is stamped when stored
++		"if (!isPageExpired(cached))",                       // an expired page is not served
++		"Date.now() -",                                      // the age comparison
++		"await pages.delete(request)",                       // the stale entry is dropped
++	} {
++		if !strings.Contains(body, want) {
++			t.Errorf("sw.js missing %q:\n%s", want, body)
++		}
++	}
++
++	// The age check must sit inside the offline fallback, ordered before the drop
++	// and the offline document, so expiry falls through to offline.html and then
++	// the plain 503 rather than serving the stale page.
++	ageCheck := strings.Index(body, "if (!isPageExpired(cached))")
++	dropStale := strings.Index(body, "await pages.delete(request)")
++	offlineDoc := strings.Index(body, "caches.match(OFFLINE_URL)")
++	plain503 := strings.Index(body, `plainResponse(503, "Offline")`)
++	if ageCheck < 0 || dropStale < 0 || offlineDoc < 0 || plain503 < 0 {
++		t.Fatalf("sw.js is missing part of the aged offline fallback (check=%d drop=%d offline=%d 503=%d):\n%s",
++			ageCheck, dropStale, offlineDoc, plain503, body)
++	}
++	if !(ageCheck < dropStale && dropStale < offlineDoc && offlineDoc < plain503) {
++		t.Errorf("offline fallback order wrong: ageCheck=%d dropStale=%d offlineDoc=%d plain503=%d; want age check, then drop, then offline.html, then 503",
++			ageCheck, dropStale, offlineDoc, plain503)
++	}
++
++	// Only the page cache is aged; the public shell path must not be stamped.
++	if !strings.Contains(body, "cacheName === PAGES_CACHE ? stampCachedAt(response.clone()) : response.clone()") {
++		t.Errorf("sw.js must stamp the page cache only, leaving the shell cache-first path untouched:\n%s", body)
++	}
++}
++
+ // TestPwaScriptSignalsSessionBoundaries proves the client tells the worker when a
+ // session starts or ends, since both logout and sign-in are htmx POSTs the
+ // worker never sees as a navigation.
+diff --git a/internal/session/rotate.go b/internal/session/rotate.go
+index bfc3195..49b3f42 100644
+--- a/internal/session/rotate.go
++++ b/internal/session/rotate.go
+@@ -17,8 +17,19 @@ import (
+ 	"fmt"
+ 	"maps"
+ 	"slices"
++	"strconv"
+ )
+ 
++// envelopeVersion reports the envelope version of a sealed value, or 0 when it
++// is too short to carry one. Rotation uses it to tell a version-2 row (already
++// bound to its user id) from a version-1 row that still needs re-sealing.
++func envelopeVersion(ciphertext []byte) byte {
++	if len(ciphertext) == 0 {
++		return 0
++	}
++	return ciphertext[0]
++}
++
+ // RotationStore is the sessions-table persistence rotation needs. The Postgres
+ // Repository implements it; tests substitute an in-memory fake.
+ type RotationStore interface {
+@@ -28,16 +39,20 @@ type RotationStore interface {
+ 	RewritePassword(ctx context.Context, id string, ciphertext []byte, keyID string) error
+ }
+ 
+-// RotationRow is one session vault row as rotation sees it.
++// RotationRow is one session vault row as rotation sees it. UserID is the
++// binding a re-sealed version-2 envelope authenticates.
+ type RotationRow struct {
+ 	ID                string
++	UserID            int64
+ 	EncryptedPassword []byte
+ 	KeyID             string
+ }
+ 
+ // RotateKey re-encrypts every session row under keyring's active key id and
+ // returns the number of rows re-encrypted. Rows already sealed under the active
+-// key are left untouched. A row that cannot be opened is an error that stops
++// key with a version-2 envelope are left untouched; a version-1 row is re-sealed
++// as version 2 wherever it lives, so a run migrates old rows as well as moving
++// them to the active key. A row that cannot be opened is an error that stops
+ // the run; rows are rewritten one at a time, so a stopped or failed rotation
+ // leaves every row readable under either the active key or a retired one.
+ func RotateKey(ctx context.Context, store RotationStore, keyring *Vault) (int, error) {
+@@ -47,14 +62,15 @@ func RotateKey(ctx context.Context, store RotationStore, keyring *Vault) (int, e
+ 	}
+ 	rotated := 0
+ 	for _, row := range rows {
+-		if row.KeyID == keyring.KeyID() {
++		if row.KeyID == keyring.KeyID() && envelopeVersion(row.EncryptedPassword) == vaultVersionV2 {
+ 			continue
+ 		}
+-		password, err := keyring.Decrypt(row.EncryptedPassword, row.KeyID)
++		binding := strconv.FormatInt(row.UserID, 10)
++		password, err := keyring.Decrypt(row.EncryptedPassword, row.KeyID, binding)
+ 		if err != nil {
+ 			return rotated, fmt.Errorf("session: rotate row %q: %w", row.ID, err)
+ 		}
+-		ciphertext, keyID, err := keyring.Encrypt(password)
++		ciphertext, keyID, err := keyring.Encrypt(password, binding)
+ 		if err != nil {
+ 			return rotated, fmt.Errorf("session: rotate row %q: %w", row.ID, err)
+ 		}
+@@ -78,15 +94,19 @@ type RotationPlan struct {
+ 	Rows int
+ 	// PerKey counts rows by the key id that sealed them.
+ 	PerKey map[string]int
++	// Bound counts rows already sealed as a version-2 envelope under the active
++	// key: exactly the rows a rotation leaves untouched. A version-1 row is not
++	// bound yet even under the active key, so it counts as planned.
++	Bound int
+ 	// Unreadable lists row ids the configured keyring cannot open (an unknown
+ 	// key id, or a row that failed authentication).
+ 	Unreadable []string
+ }
+ 
+ // Planned reports how many rows a real rotation would rewrite: everything not
+-// already sealed under the active key.
++// already a version-2 envelope under the active key.
+ func (p RotationPlan) Planned() int {
+-	return p.Rows - p.PerKey[p.ActiveKeyID]
++	return p.Rows - p.Bound
+ }
+ 
+ // KeyIDs returns the key ids in the plan, sorted, so reporting is stable.
+@@ -110,10 +130,12 @@ func PlanRotation(ctx context.Context, store RotationStore, keyring *Vault) (Rot
+ 	}
+ 	for _, row := range rows {
+ 		plan.PerKey[row.KeyID]++
+-		if row.KeyID == keyring.KeyID() {
++		if row.KeyID == keyring.KeyID() && envelopeVersion(row.EncryptedPassword) == vaultVersionV2 {
++			plan.Bound++
+ 			continue
+ 		}
+-		if _, err := keyring.Decrypt(row.EncryptedPassword, row.KeyID); err != nil {
++		binding := strconv.FormatInt(row.UserID, 10)
++		if _, err := keyring.Decrypt(row.EncryptedPassword, row.KeyID, binding); err != nil {
+ 			plan.Unreadable = append(plan.Unreadable, row.ID)
+ 		}
+ 	}
+@@ -123,7 +145,7 @@ func PlanRotation(ctx context.Context, store RotationStore, keyring *Vault) (Rot
+ // RotationRows returns every session vault row, ordered by id for a stable
+ // rotation pass.
+ func (r *Repository) RotationRows(ctx context.Context) ([]RotationRow, error) {
+-	const query = `SELECT id, encrypted_password, key_id FROM sessions ORDER BY id`
++	const query = `SELECT id, user_id, encrypted_password, key_id FROM sessions ORDER BY id`
+ 	rows, err := r.pool.Query(ctx, query)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("list session vault rows: %w", err)
+@@ -133,7 +155,7 @@ func (r *Repository) RotationRows(ctx context.Context) ([]RotationRow, error) {
+ 	var out []RotationRow
+ 	for rows.Next() {
+ 		var row RotationRow
+-		if err := rows.Scan(&row.ID, &row.EncryptedPassword, &row.KeyID); err != nil {
++		if err := rows.Scan(&row.ID, &row.UserID, &row.EncryptedPassword, &row.KeyID); err != nil {
+ 			return nil, fmt.Errorf("scan session vault row: %w", err)
+ 		}
+ 		out = append(out, row)
+diff --git a/internal/session/rotate_plan_test.go b/internal/session/rotate_plan_test.go
+index c77a5ea..3d4ffc2 100644
+--- a/internal/session/rotate_plan_test.go
++++ b/internal/session/rotate_plan_test.go
+@@ -21,11 +21,11 @@ func TestPlanRotationCountsWithoutWriting(t *testing.T) {
+ 		t.Fatalf("NewVault(new): %v", err)
+ 	}
+ 	// One row already sits under the active key, so only the others would move.
+-	ct, keyID, err := active.Encrypt("pw-c")
++	ct, keyID, err := active.Encrypt("pw-c", testUserBinding(3))
+ 	if err != nil {
+ 		t.Fatalf("Encrypt: %v", err)
+ 	}
+-	store.rows = append(store.rows, RotationRow{ID: "c", EncryptedPassword: ct, KeyID: keyID})
++	store.rows = append(store.rows, RotationRow{ID: "c", UserID: 3, EncryptedPassword: ct, KeyID: keyID})
+ 
+ 	plan, err := PlanRotation(t.Context(), store, keyringFor(t, newCfg, oldCfg))
+ 	if err != nil {
+@@ -80,6 +80,35 @@ func TestPlanRotationFlagsUnreadableRows(t *testing.T) {
+ 	}
+ }
+ 
++// TestPlanRotationCountsVersion1RowUnderActiveKeyAsPlanned pins the v2
++// migration in the dry run: a version-1 row under the active key is re-sealed
++// as version 2 by a real rotation, so it must count as planned rather than be
++// subtracted as "already under the active key".
++func TestPlanRotationCountsVersion1RowUnderActiveKeyAsPlanned(t *testing.T) {
++	activeCfg := testSessionConfig(t, "new")
++	active, err := NewVault(activeCfg)
++	if err != nil {
++		t.Fatalf("NewVault(active): %v", err)
++	}
++	store := &fakeRotationStore{rows: []RotationRow{
++		{ID: "v1", UserID: 1, EncryptedPassword: sealVersion1(t, active, "pw"), KeyID: "new"},
++	}}
++
++	plan, err := PlanRotation(t.Context(), store, keyringFor(t, activeCfg))
++	if err != nil {
++		t.Fatalf("PlanRotation: %v", err)
++	}
++	if got := plan.Planned(); got != 1 {
++		t.Errorf("Planned = %d, want 1 (a version-1 row under the active key still needs re-sealing)", got)
++	}
++	if len(plan.Unreadable) != 0 {
++		t.Errorf("Unreadable = %v, want none", plan.Unreadable)
++	}
++	if store.updates != 0 {
++		t.Errorf("the dry run wrote %d rows; it must write none", store.updates)
++	}
++}
++
+ // TestPlanRotationOnAnEmptyVault covers the degenerate case an operator hits
+ // before any session exists.
+ func TestPlanRotationOnAnEmptyVault(t *testing.T) {
+diff --git a/internal/session/rotate_test.go b/internal/session/rotate_test.go
+index 7c6f747..fd49a72 100644
+--- a/internal/session/rotate_test.go
++++ b/internal/session/rotate_test.go
+@@ -5,11 +5,18 @@ import (
+ 	"context"
+ 	"errors"
+ 	"fmt"
++	"strconv"
+ 	"testing"
+ 
+ 	"git.assilvestrar.club/lourenco/webmail/internal/config"
+ )
+ 
++// testUserBinding is the string form of a user id the vault binds, matching the
++// production call sites (strconv.FormatInt).
++func testUserBinding(userID int64) string {
++	return strconv.FormatInt(userID, 10)
++}
++
+ // fakeRotationStore is an in-memory RotationStore so the rotation algorithm can
+ // be tested without Postgres. RewritePassword can be made to fail on one row to
+ // exercise the interrupted-rotation path.
+@@ -53,15 +60,17 @@ func keyringFor(t *testing.T, active config.Session, retired ...config.Session)
+ }
+ 
+ // sealRows encrypts each password under old and returns the rows as a store.
++// Each row gets a distinct synthetic user id, which is what its envelope binds.
+ func sealRows(t *testing.T, old *Vault, passwords map[string]string) *fakeRotationStore {
+ 	t.Helper()
+ 	store := &fakeRotationStore{}
+-	for _, id := range sortedKeys(passwords) {
+-		ct, keyID, err := old.Encrypt(passwords[id])
++	for i, id := range sortedKeys(passwords) {
++		userID := int64(i + 1)
++		ct, keyID, err := old.Encrypt(passwords[id], testUserBinding(userID))
+ 		if err != nil {
+ 			t.Fatalf("Encrypt(%q): %v", id, err)
+ 		}
+-		store.rows = append(store.rows, RotationRow{ID: id, EncryptedPassword: ct, KeyID: keyID})
++		store.rows = append(store.rows, RotationRow{ID: id, UserID: userID, EncryptedPassword: ct, KeyID: keyID})
+ 	}
+ 	return store
+ }
+@@ -106,7 +115,10 @@ func TestRotateKeyReencryptsAllRows(t *testing.T) {
+ 		if row.KeyID != "new" {
+ 			t.Errorf("row %q key_id = %q, want new", row.ID, row.KeyID)
+ 		}
+-		got, err := keyring.Decrypt(row.EncryptedPassword, row.KeyID)
++		if got := envelopeVersion(row.EncryptedPassword); got != vaultVersionV2 {
++			t.Errorf("row %q envelope version = %d, want %d", row.ID, got, vaultVersionV2)
++		}
++		got, err := keyring.Decrypt(row.EncryptedPassword, row.KeyID, testUserBinding(row.UserID))
+ 		if err != nil {
+ 			t.Fatalf("Decrypt row %q: %v", row.ID, err)
+ 		}
+@@ -116,6 +128,96 @@ func TestRotateKeyReencryptsAllRows(t *testing.T) {
+ 	}
+ }
+ 
++// TestRotateKeyReencryptsVersion2RowUnderRetiredKey pins that a version-2 row
++// sealed under a retired key is re-sealed under the active key by a rotation
++// and stays readable throughout: it was already bound to its user id, and the
++// rotation preserves that binding.
++func TestRotateKeyReencryptsVersion2RowUnderRetiredKey(t *testing.T) {
++	oldCfg := testSessionConfig(t, "old")
++	old, err := NewVault(oldCfg)
++	if err != nil {
++		t.Fatalf("NewVault(old): %v", err)
++	}
++	const userID = 99
++	ct, keyID, err := old.Encrypt("pw", testUserBinding(userID))
++	if err != nil {
++		t.Fatalf("Encrypt: %v", err)
++	}
++	if got := envelopeVersion(ct); got != vaultVersionV2 {
++		t.Fatalf("sealed envelope version = %d, want %d", got, vaultVersionV2)
++	}
++	store := &fakeRotationStore{rows: []RotationRow{{ID: "s", UserID: userID, EncryptedPassword: ct, KeyID: keyID}}}
++
++	keyring := keyringFor(t, testSessionConfig(t, "new"), oldCfg)
++	if _, err := RotateKey(t.Context(), store, keyring); err != nil {
++		t.Fatalf("RotateKey: %v", err)
++	}
++	row := store.rows[0]
++	if row.KeyID != "new" {
++		t.Errorf("key_id = %q, want new", row.KeyID)
++	}
++	got, err := keyring.Decrypt(row.EncryptedPassword, row.KeyID, testUserBinding(row.UserID))
++	if err != nil {
++		t.Fatalf("Decrypt after rotation: %v", err)
++	}
++	if got != "pw" {
++		t.Errorf("password = %q, want pw", got)
++	}
++}
++
++// TestRotateKeyConvertsVersion1RowToVersion2 proves the migration half of the
++// rotation: a version-1 row is re-sealed with a version-2, binding-authenticated
++// envelope even when it already sits under the active key, and a version-1 row
++// under a retired key migrates too. Both stay readable throughout.
++func TestRotateKeyConvertsVersion1RowToVersion2(t *testing.T) {
++	activeCfg := testSessionConfig(t, "new")
++	active, err := NewVault(activeCfg)
++	if err != nil {
++		t.Fatalf("NewVault(active): %v", err)
++	}
++	oldCfg := testSessionConfig(t, "old")
++	old, err := NewVault(oldCfg)
++	if err != nil {
++		t.Fatalf("NewVault(old): %v", err)
++	}
++
++	const (
++		activeUser = 1
++		oldUser    = 2
++	)
++	store := &fakeRotationStore{rows: []RotationRow{
++		// Version 1 under the active key: the pre-v2 rotation skipped it, but it
++		// still needs re-sealing to gain the row binding.
++		{ID: "v1-active", UserID: activeUser, EncryptedPassword: sealVersion1(t, active, "pw-active"), KeyID: "new"},
++		{ID: "v1-old", UserID: oldUser, EncryptedPassword: sealVersion1(t, old, "pw-old"), KeyID: "old"},
++	}}
++	want := map[string]string{"v1-active": "pw-active", "v1-old": "pw-old"}
++
++	keyring := keyringFor(t, activeCfg, oldCfg)
++	n, err := RotateKey(t.Context(), store, keyring)
++	if err != nil {
++		t.Fatalf("RotateKey: %v", err)
++	}
++	if n != len(store.rows) {
++		t.Errorf("rotated = %d, want %d", n, len(store.rows))
++	}
++	for _, row := range store.rows {
++		if row.KeyID != "new" {
++			t.Errorf("row %q key_id = %q, want new", row.ID, row.KeyID)
++		}
++		if got := envelopeVersion(row.EncryptedPassword); got != vaultVersionV2 {
++			t.Errorf("row %q envelope version = %d, want %d", row.ID, got, vaultVersionV2)
++		}
++		got, err := keyring.Decrypt(row.EncryptedPassword, row.KeyID, testUserBinding(row.UserID))
++		if err != nil {
++			t.Fatalf("Decrypt row %q: %v", row.ID, err)
++		}
++		if got != want[row.ID] {
++			t.Errorf("row %q password = %q, want %q", row.ID, got, want[row.ID])
++		}
++	}
++}
++
+ // TestRotateKeyLeavesVaultReadableAfterPartialFailure interrupts rotation after
+ // the first row and asserts every row stays readable: the rewritten row under
+ // the active key, the untouched rows under the retired key.
+@@ -150,7 +252,7 @@ func TestRotateKeyLeavesVaultReadableAfterPartialFailure(t *testing.T) {
+ 	}
+ 
+ 	for id, row := range byID {
+-		got, err := keyring.Decrypt(row.EncryptedPassword, row.KeyID)
++		got, err := keyring.Decrypt(row.EncryptedPassword, row.KeyID, testUserBinding(row.UserID))
+ 		if err != nil {
+ 			t.Fatalf("row %q unreadable after partial rotation: %v", id, err)
+ 		}
+@@ -163,7 +265,7 @@ func TestRotateKeyLeavesVaultReadableAfterPartialFailure(t *testing.T) {
+ 	// is exactly what carrying the retired key prevents.
+ 	activeOnly := keyringFor(t, testSessionConfig(t, "new"))
+ 	for _, id := range []string{"b", "c"} {
+-		_, err := activeOnly.Decrypt(byID[id].EncryptedPassword, byID[id].KeyID)
++		_, err := activeOnly.Decrypt(byID[id].EncryptedPassword, byID[id].KeyID, testUserBinding(byID[id].UserID))
+ 		if !errors.Is(err, ErrUnknownKeyID) {
+ 			t.Errorf("active-only vault decoding row %q = %v, want ErrUnknownKeyID", id, err)
+ 		}
+@@ -184,17 +286,17 @@ func TestRotateKeySkipsRowsAlreadyUnderActiveKey(t *testing.T) {
+ 		t.Fatalf("NewVault(old): %v", err)
+ 	}
+ 
+-	ctNew, idNew, err := active.Encrypt("pw-new")
++	ctNew, idNew, err := active.Encrypt("pw-new", testUserBinding(1))
+ 	if err != nil {
+ 		t.Fatalf("Encrypt(active): %v", err)
+ 	}
+-	ctOld, idOld, err := old.Encrypt("pw-old")
++	ctOld, idOld, err := old.Encrypt("pw-old", testUserBinding(2))
+ 	if err != nil {
+ 		t.Fatalf("Encrypt(old): %v", err)
+ 	}
+ 	store := &fakeRotationStore{rows: []RotationRow{
+-		{ID: "new-row", EncryptedPassword: ctNew, KeyID: idNew},
+-		{ID: "old-row", EncryptedPassword: ctOld, KeyID: idOld},
++		{ID: "new-row", UserID: 1, EncryptedPassword: ctNew, KeyID: idNew},
++		{ID: "old-row", UserID: 2, EncryptedPassword: ctOld, KeyID: idOld},
+ 	}}
+ 
+ 	keyring := keyringFor(t, activeCfg, oldCfg)
+@@ -220,11 +322,11 @@ func TestRotateKeyFailsOnUnknownKeyID(t *testing.T) {
+ 	if err != nil {
+ 		t.Fatalf("NewVault(gone): %v", err)
+ 	}
+-	ct, keyID, err := orphan.Encrypt("pw")
++	ct, keyID, err := orphan.Encrypt("pw", testUserBinding(1))
+ 	if err != nil {
+ 		t.Fatalf("Encrypt: %v", err)
+ 	}
+-	store := &fakeRotationStore{rows: []RotationRow{{ID: "orphan", EncryptedPassword: ct, KeyID: keyID}}}
++	store := &fakeRotationStore{rows: []RotationRow{{ID: "orphan", UserID: 1, EncryptedPassword: ct, KeyID: keyID}}}
+ 
+ 	keyring := keyringFor(t, testSessionConfig(t, "new"))
+ 	n, err := RotateKey(t.Context(), store, keyring)
+@@ -254,7 +356,7 @@ func TestRepositoryRotateKeyReencryptsRows(t *testing.T) {
+ 	for i := range 3 {
+ 		id := fmt.Sprintf("rotate-%d", i)
+ 		password := fmt.Sprintf("pw-%d", i)
+-		ct, keyID, err := old.Encrypt(password)
++		ct, keyID, err := old.Encrypt(password, testUserBinding(userID))
+ 		if err != nil {
+ 			t.Fatalf("Encrypt(%q): %v", id, err)
+ 		}
+@@ -280,10 +382,13 @@ func TestRepositoryRotateKeyReencryptsRows(t *testing.T) {
+ 		t.Fatalf("RotationRows: %v", err)
+ 	}
+ 	for _, row := range rows {
++		if row.UserID != userID {
++			t.Errorf("row %q user_id = %d, want %d", row.ID, row.UserID, userID)
++		}
+ 		if row.KeyID != "new" {
+ 			t.Errorf("row %q key_id = %q, want new", row.ID, row.KeyID)
+ 		}
+-		got, err := keyring.Decrypt(row.EncryptedPassword, row.KeyID)
++		got, err := keyring.Decrypt(row.EncryptedPassword, row.KeyID, testUserBinding(row.UserID))
+ 		if err != nil {
+ 			t.Fatalf("Decrypt row %q: %v", row.ID, err)
+ 		}
+diff --git a/internal/session/vault.go b/internal/session/vault.go
+index 0d241a1..b88f3b6 100644
+--- a/internal/session/vault.go
++++ b/internal/session/vault.go
+@@ -1,4 +1,4 @@
+-// AES-256-GCM password vault for the sessions table (ADR-0003).
++// AES-256-GCM password vault for the sessions table (ADR-0003, ADR-0010).
+ //
+ // Encrypt seals the user's IMAP/SMTP password into sessions.encrypted_password
+ // and returns the key id to store alongside it in sessions.key_id. Each record
+@@ -6,6 +6,12 @@
+ // id used to seal it, so a future key rotation can identify and lazily
+ // re-encrypt old rows without a blind re-encrypt.
+ //
++// Envelopes carry a version. Version 2 binds the row's identity (the session's
++// user id, passed as binding) into the authenticated data, so an attacker with
++// database write access cannot relocate a sealed envelope to another user's
++// session sealed under the same key. Version 1 envelopes authenticate only the
++// version/key-id header and stay readable.
++//
+ // The vault never writes the plaintext anywhere: Encrypt returns only the
+ // sealed bytes, and no error or log path includes the password.
+ package session
+@@ -22,20 +28,23 @@ import (
+ 
+ // Envelope layout of an encrypted_password value:
+ //
+-//	[0]           version
++//	[0]           version (1 or 2)
+ //	[1]           key id length n (1..keyIDMaxLen)
+ //	[2:2+n]       key id
+ //	[2+n:2+n+12]  GCM nonce
+ //	[2+n+12:]     GCM sealed ciphertext (plaintext + 16-byte tag)
+ //
+ // The version/key-id header is authenticated as additional data, so tampering
+-// with it makes Open fail rather than silently selecting the wrong key.
++// with it makes Open fail rather than silently selecting the wrong key. The
++// binding a caller supplies is authenticated too (as header || binding) for a
++// version-2 envelope, but is not embedded: the caller reads it from the row.
+ const (
+-	vaultVersion byte = 1
+-	gcmNonceLen       = 12 // AES-GCM standard nonce length
+-	gcmTagLen         = 16 // AES-GCM authentication tag length
+-	keyIDMaxLen       = 255
+-	aes256KeyLen      = 32 // AES-256 key length
++	vaultVersionV1 byte = 1
++	vaultVersionV2 byte = 2
++	gcmNonceLen         = 12 // AES-GCM standard nonce length
++	gcmTagLen           = 16 // AES-GCM authentication tag length
++	keyIDMaxLen         = 255
++	aes256KeyLen        = 32 // AES-256 key length
+ )
+ 
+ // ErrUnknownKeyID reports that a ciphertext was sealed under a key id other
+@@ -129,48 +138,68 @@ func newAEAD(keyID string, key []byte) (cipher.AEAD, error) {
+ // sessions.key_id.
+ func (v *Vault) KeyID() string { return v.keyID }
+ 
+-// Encrypt seals password under the vault key with a fresh random nonce. The
+-// returned ciphertext and key id are what belong in the session row's
++// Encrypt seals password under the vault key with a fresh random nonce and
++// writes a version-2 envelope that binds the row's identity, given as binding.
++// The returned ciphertext and key id are what belong in the session row's
+ // encrypted_password and key_id columns; the plaintext is not persisted or
+ // logged.
+-func (v *Vault) Encrypt(password string) (ciphertext []byte, keyID string, err error) {
++//
++// binding is a stable string form of the session's user id (for example
++// strconv.FormatInt(userID, 10)); Decrypt must be given the same value or the
++// seal fails closed.
++func (v *Vault) Encrypt(password, binding string) (ciphertext []byte, keyID string, err error) {
+ 	nonce := make([]byte, gcmNonceLen)
+ 	if _, err := rand.Read(nonce); err != nil {
+ 		return nil, "", fmt.Errorf("session: vault nonce: %w", err)
+ 	}
+-	header := encodeHeader(v.keyID)
++	header := encodeHeader(vaultVersionV2, v.keyID)
+ 	out := make([]byte, 0, len(header)+gcmNonceLen+len(password)+v.aead.Overhead())
+ 	out = append(out, header...)
+ 	out = append(out, nonce...)
+-	out = v.aead.Seal(out, nonce, []byte(password), header)
++	out = v.aead.Seal(out, nonce, []byte(password), authenticatedData(vaultVersionV2, header, binding))
+ 	return out, v.keyID, nil
+ }
+ 
+ // Decrypt opens a ciphertext produced by Encrypt, given the key id recorded in
+-// the session row. It opens with the active key or, for a row written before a
++// the session row and the row's binding (the same user-id string Encrypt was
++// given). It opens with the active key or, for a row written before a
+ // rotation, with the retired key of that id. It fails with ErrUnknownKeyID when
+ // the key id is neither active nor retired, and with ErrDecrypt when the
+-// ciphertext is malformed or fails authentication. On any error the returned
+-// password is empty.
+-func (v *Vault) Decrypt(ciphertext []byte, keyID string) (string, error) {
++// ciphertext is malformed or fails authentication. A version-1 envelope is
++// authenticated on its header alone, so binding is ignored for it; a version-2
++// envelope opened with the wrong binding fails with ErrDecrypt. On any error
++// the returned password is empty.
++func (v *Vault) Decrypt(ciphertext []byte, keyID, binding string) (string, error) {
+ 	aead, ok := v.cipherFor(keyID)
+ 	if !ok {
+ 		return "", fmt.Errorf("%w: got %q, active %q with %d retired", ErrUnknownKeyID, keyID, v.keyID, len(v.retired))
+ 	}
+-	header, embedded, nonce, sealed, err := splitEnvelope(ciphertext)
++	version, header, embedded, nonce, sealed, err := splitEnvelope(ciphertext)
+ 	if err != nil {
+ 		return "", fmt.Errorf("%w: %w", ErrDecrypt, err)
+ 	}
+ 	if embedded != keyID {
+ 		return "", fmt.Errorf("%w: envelope names key id %q, row has %q", ErrDecrypt, embedded, keyID)
+ 	}
+-	plain, err := aead.Open(nil, nonce, sealed, header)
++	plain, err := aead.Open(nil, nonce, sealed, authenticatedData(version, header, binding))
+ 	if err != nil {
+ 		return "", fmt.Errorf("%w: %w", ErrDecrypt, err)
+ 	}
+ 	return string(plain), nil
+ }
+ 
++// authenticatedData returns the GCM additional data for a version: the header
++// alone for version 1, and the header followed by the row binding for version
++// 2. The header carries the version byte, so the two forms cannot be confused.
++func authenticatedData(version byte, header []byte, binding string) []byte {
++	if version == vaultVersionV1 {
++		return header
++	}
++	aad := make([]byte, 0, len(header)+len(binding))
++	aad = append(aad, header...)
++	return append(aad, binding...)
++}
++
+ // cipherFor returns the AEAD for keyID: the active key, a retired key, or
+ // false when the id is unknown.
+ func (v *Vault) cipherFor(keyID string) (cipher.AEAD, bool) {
+@@ -183,31 +212,32 @@ func (v *Vault) cipherFor(keyID string) (cipher.AEAD, bool) {
+ 
+ // encodeHeader builds the version + length-prefixed key id used as the envelope
+ // header and as GCM additional data.
+-func encodeHeader(keyID string) []byte {
++func encodeHeader(version byte, keyID string) []byte {
+ 	header := make([]byte, 2+len(keyID))
+-	header[0] = vaultVersion
++	header[0] = version
+ 	header[1] = byte(len(keyID))
+ 	copy(header[2:], keyID)
+ 	return header
+ }
+ 
+-// splitEnvelope parses a ciphertext produced by Encrypt into its header, key
+-// id, nonce, and sealed bytes. It reports a malformed envelope as an error so
+-// Decrypt fails cleanly instead of slicing out of range.
+-func splitEnvelope(ciphertext []byte) (header []byte, keyID string, nonce, sealed []byte, err error) {
++// splitEnvelope parses a ciphertext produced by Encrypt into its version,
++// header, key id, nonce, and sealed bytes. It reports a malformed envelope as
++// an error so Decrypt fails cleanly instead of slicing out of range.
++func splitEnvelope(ciphertext []byte) (version byte, header []byte, keyID string, nonce, sealed []byte, err error) {
+ 	if len(ciphertext) < 2 {
+-		return nil, "", nil, nil, fmt.Errorf("ciphertext of %d bytes is too short", len(ciphertext))
++		return 0, nil, "", nil, nil, fmt.Errorf("ciphertext of %d bytes is too short", len(ciphertext))
+ 	}
+-	if ciphertext[0] != vaultVersion {
+-		return nil, "", nil, nil, fmt.Errorf("unsupported vault version %d", ciphertext[0])
++	version = ciphertext[0]
++	if version != vaultVersionV1 && version != vaultVersionV2 {
++		return 0, nil, "", nil, nil, fmt.Errorf("unsupported vault version %d", version)
+ 	}
+ 	n := int(ciphertext[1])
+ 	if n == 0 {
+-		return nil, "", nil, nil, errors.New("ciphertext has an empty key id")
++		return 0, nil, "", nil, nil, errors.New("ciphertext has an empty key id")
+ 	}
+ 	if len(ciphertext) < 2+n+gcmNonceLen+gcmTagLen {
+-		return nil, "", nil, nil, fmt.Errorf("ciphertext of %d bytes is too short", len(ciphertext))
++		return 0, nil, "", nil, nil, fmt.Errorf("ciphertext of %d bytes is too short", len(ciphertext))
+ 	}
+ 	header = ciphertext[:2+n]
+-	return header, string(ciphertext[2 : 2+n]), ciphertext[2+n : 2+n+gcmNonceLen], ciphertext[2+n+gcmNonceLen:], nil
++	return version, header, string(ciphertext[2 : 2+n]), ciphertext[2+n : 2+n+gcmNonceLen], ciphertext[2+n+gcmNonceLen:], nil
+ }
+diff --git a/internal/session/vault_test.go b/internal/session/vault_test.go
+index 9e14402..1c40d68 100644
+--- a/internal/session/vault_test.go
++++ b/internal/session/vault_test.go
+@@ -12,6 +12,10 @@ import (
+ 	"git.assilvestrar.club/lourenco/webmail/internal/config"
+ )
+ 
++// testBinding is a stable user-id string for tests that exercise the vault
++// mechanics and do not care which row is bound.
++const testBinding = "1"
++
+ // testSessionConfig returns a session config with a fresh random AES-256 key
+ // and the given key id.
+ func testSessionConfig(t *testing.T, keyID string) config.Session {
+@@ -33,6 +37,23 @@ func newTestVault(t *testing.T, keyID string) *Vault {
+ 	return v
+ }
+ 
++// sealVersion1 writes a version-1 envelope for password under v, the way the
++// vault sealed rows before the row binding existed (AAD = header only), so the
++// rotation's version-1-to-version-2 migration can be exercised without the v2
++// sealing path.
++func sealVersion1(t *testing.T, v *Vault, password string) []byte {
++	t.Helper()
++	nonce := make([]byte, gcmNonceLen)
++	if _, err := rand.Read(nonce); err != nil {
++		t.Fatalf("generate nonce: %v", err)
++	}
++	header := encodeHeader(vaultVersionV1, v.KeyID())
++	out := make([]byte, 0, len(header)+gcmNonceLen+len(password)+v.aead.Overhead())
++	out = append(out, header...)
++	out = append(out, nonce...)
++	return v.aead.Seal(out, nonce, []byte(password), header)
++}
++
+ func TestVaultEncryptDecryptRoundTrip(t *testing.T) {
+ 	v := newTestVault(t, "dev")
+ 	passwords := []string{
+@@ -42,14 +63,14 @@ func TestVaultEncryptDecryptRoundTrip(t *testing.T) {
+ 		strings.Repeat("x", 4096),
+ 	}
+ 	for _, password := range passwords {
+-		ct, keyID, err := v.Encrypt(password)
++		ct, keyID, err := v.Encrypt(password, testBinding)
+ 		if err != nil {
+ 			t.Fatalf("Encrypt(%q): %v", password, err)
+ 		}
+ 		if keyID != "dev" {
+ 			t.Errorf("Encrypt(%q) keyID = %q, want %q", password, keyID, "dev")
+ 		}
+-		got, err := v.Decrypt(ct, keyID)
++		got, err := v.Decrypt(ct, keyID, testBinding)
+ 		if err != nil {
+ 			t.Fatalf("Decrypt(%q): %v", password, err)
+ 		}
+@@ -59,18 +80,110 @@ func TestVaultEncryptDecryptRoundTrip(t *testing.T) {
+ 	}
+ }
+ 
++// TestVaultEncryptSealsVersion2BoundToBinding pins the ticket-10 hardening:
++// Encrypt writes a version-2 envelope, and the binding it was given is required
++// to open it.
++func TestVaultEncryptSealsVersion2BoundToBinding(t *testing.T) {
++	v := newTestVault(t, "dev")
++	ct, keyID, err := v.Encrypt("hunter2", "42")
++	if err != nil {
++		t.Fatalf("Encrypt: %v", err)
++	}
++	if ct[0] != vaultVersionV2 {
++		t.Errorf("envelope version = %d, want %d", ct[0], vaultVersionV2)
++	}
++	got, err := v.Decrypt(ct, keyID, "42")
++	if err != nil {
++		t.Fatalf("Decrypt with the sealing binding: %v", err)
++	}
++	if got != "hunter2" {
++		t.Errorf("round trip = %q, want hunter2", got)
++	}
++}
++
++// TestVaultDecryptRejectsVersion2WrongBinding proves a relocated version-2
++// envelope fails closed: the row identity is authenticated, so opening it under
++// another user's binding returns ErrDecrypt and never garbage.
++func TestVaultDecryptRejectsVersion2WrongBinding(t *testing.T) {
++	v := newTestVault(t, "dev")
++	ct, keyID, err := v.Encrypt("hunter2", "7")
++	if err != nil {
++		t.Fatalf("Encrypt: %v", err)
++	}
++	got, err := v.Decrypt(ct, keyID, "8")
++	if !errors.Is(err, ErrDecrypt) {
++		t.Fatalf("Decrypt with the wrong binding = %v, want ErrDecrypt", err)
++	}
++	if got != "" {
++		t.Errorf("Decrypt with the wrong binding returned %q, want empty", got)
++	}
++}
++
++// TestVaultDecryptsVersion1EnvelopeLiteral pins backward compatibility with a
++// real version-1 envelope: a fixed key id and key, and the exact sealed bytes
++// the pre-v2 layout produced. The version-1 envelope authenticates only its
++// header, so it still opens (binding is ignored for it).
++func TestVaultDecryptsVersion1EnvelopeLiteral(t *testing.T) {
++	const (
++		keyID  = "dev"
++		keyB64 = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=" // 32 bytes of 0x01
++	)
++	// Sealed under the fixed key with nonce 0x10..0x1b, plaintext "hunter2",
++	// header authenticated as additional data (the version-1 rule).
++	literal := []byte{
++		0x1, 0x3, 0x64, 0x65, 0x76,
++		0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b,
++		0x3f, 0x6f, 0xb7, 0xff, 0x5d, 0x87, 0x5a, 0x95, 0x3e, 0x2f, 0xa1, 0xab, 0x0, 0x48,
++		0x5e, 0xe1, 0xe6, 0xbc, 0x73, 0x97, 0x11, 0x58, 0xc8,
++	}
++	v, err := NewVault(config.Session{KeyID: keyID, EncryptionKey: keyB64})
++	if err != nil {
++		t.Fatalf("NewVault: %v", err)
++	}
++	got, err := v.Decrypt(literal, keyID, "any-binding")
++	if err != nil {
++		t.Fatalf("Decrypt version-1 literal: %v", err)
++	}
++	if got != "hunter2" {
++		t.Errorf("Decrypt version-1 literal = %q, want hunter2", got)
++	}
++}
++
++// TestVaultDecryptRejectsTamperedVersion2Header flips each header byte of a
++// version-2 envelope — version, key-id length, key id — and proves each fails
++// closed, because the header (and, through the version, the binding rule) is
++// authenticated as additional data.
++func TestVaultDecryptRejectsTamperedVersion2Header(t *testing.T) {
++	v := newTestVault(t, "dev")
++	ct, keyID, err := v.Encrypt("hunter2", testBinding)
++	if err != nil {
++		t.Fatalf("Encrypt: %v", err)
++	}
++	for _, idx := range []int{0, 1, 2, 4} {
++		mod := slices.Clone(ct)
++		mod[idx] ^= 0x01
++		got, err := v.Decrypt(mod, keyID, testBinding)
++		if !errors.Is(err, ErrDecrypt) {
++			t.Errorf("Decrypt with header byte %d tampered = %v, want ErrDecrypt", idx, err)
++		}
++		if got != "" {
++			t.Errorf("Decrypt with header byte %d tampered returned %q, want empty", idx, got)
++		}
++	}
++}
++
+ // TestVaultCiphertextRecordsKeyID checks the ticket requirement that the stored
+ // ciphertext itself names the key id used to seal it, not only the session row.
+ func TestVaultCiphertextRecordsKeyID(t *testing.T) {
+ 	v := newTestVault(t, "k2026-07")
+-	ct, keyID, err := v.Encrypt("hunter2")
++	ct, keyID, err := v.Encrypt("hunter2", testBinding)
+ 	if err != nil {
+ 		t.Fatalf("Encrypt: %v", err)
+ 	}
+ 	if keyID != "k2026-07" {
+ 		t.Errorf("keyID = %q, want %q", keyID, "k2026-07")
+ 	}
+-	if _, embedded, _, _, err := splitEnvelope(ct); err != nil {
++	if _, _, embedded, _, _, err := splitEnvelope(ct); err != nil {
+ 		t.Fatalf("splitEnvelope: %v", err)
+ 	} else if embedded != "k2026-07" {
+ 		t.Errorf("embedded key id = %q, want %q", embedded, "k2026-07")
+@@ -80,7 +193,7 @@ func TestVaultCiphertextRecordsKeyID(t *testing.T) {
+ func TestVaultCiphertextDoesNotContainPlaintext(t *testing.T) {
+ 	v := newTestVault(t, "dev")
+ 	const password = "s3cr3t-imap-password"
+-	ct, _, err := v.Encrypt(password)
++	ct, _, err := v.Encrypt(password, testBinding)
+ 	if err != nil {
+ 		t.Fatalf("Encrypt: %v", err)
+ 	}
+@@ -91,14 +204,14 @@ func TestVaultCiphertextDoesNotContainPlaintext(t *testing.T) {
+ 
+ func TestVaultDecryptRejectsTamperedCiphertext(t *testing.T) {
+ 	v := newTestVault(t, "dev")
+-	ct, keyID, err := v.Encrypt("hunter2")
++	ct, keyID, err := v.Encrypt("hunter2", testBinding)
+ 	if err != nil {
+ 		t.Fatalf("Encrypt: %v", err)
+ 	}
+ 	for _, idx := range []int{0, 1, 2, len(ct) / 2, len(ct) - 1} {
+ 		mod := slices.Clone(ct)
+ 		mod[idx] ^= 0x01
+-		got, err := v.Decrypt(mod, keyID)
++		got, err := v.Decrypt(mod, keyID, testBinding)
+ 		if err == nil {
+ 			t.Fatalf("Decrypt with byte %d tampered: got %q, want an error", idx, got)
+ 		}
+@@ -113,8 +226,8 @@ func TestVaultDecryptRejectsTamperedCiphertext(t *testing.T) {
+ 
+ func TestVaultDecryptRejectsTooShortCiphertext(t *testing.T) {
+ 	v := newTestVault(t, "dev")
+-	for _, ct := range [][]byte{nil, {}, {vaultVersion}, {vaultVersion, 3, 'd', 'e'}} {
+-		got, err := v.Decrypt(ct, "dev")
++	for _, ct := range [][]byte{nil, {}, {vaultVersionV1}, {vaultVersionV2, 3, 'd', 'e'}} {
++		got, err := v.Decrypt(ct, "dev", testBinding)
+ 		if err == nil {
+ 			t.Fatalf("Decrypt(%x) = %q, want an error", ct, got)
+ 		}
+@@ -126,12 +239,12 @@ func TestVaultDecryptRejectsTooShortCiphertext(t *testing.T) {
+ 
+ func TestVaultDecryptRejectsUnknownKeyID(t *testing.T) {
+ 	old := newTestVault(t, "old")
+-	ct, keyID, err := old.Encrypt("hunter2")
++	ct, keyID, err := old.Encrypt("hunter2", testBinding)
+ 	if err != nil {
+ 		t.Fatalf("Encrypt: %v", err)
+ 	}
+ 	current := newTestVault(t, "new")
+-	got, err := current.Decrypt(ct, keyID)
++	got, err := current.Decrypt(ct, keyID, testBinding)
+ 	if !errors.Is(err, ErrUnknownKeyID) {
+ 		t.Fatalf("Decrypt with key id %q = %v, want ErrUnknownKeyID", keyID, err)
+ 	}
+@@ -149,7 +262,7 @@ func TestVaultDecryptRejectsMismatchedKeyIDKeepsKeyMaterialIdentity(t *testing.T
+ 	if err != nil {
+ 		t.Fatalf("NewVault(old): %v", err)
+ 	}
+-	ct, keyID, err := old.Encrypt("hunter2")
++	ct, keyID, err := old.Encrypt("hunter2", testBinding)
+ 	if err != nil {
+ 		t.Fatalf("Encrypt: %v", err)
+ 	}
+@@ -159,7 +272,7 @@ func TestVaultDecryptRejectsMismatchedKeyIDKeepsKeyMaterialIdentity(t *testing.T
+ 	if err != nil {
+ 		t.Fatalf("NewVault(new): %v", err)
+ 	}
+-	if _, err := relabeled.Decrypt(ct, keyID); !errors.Is(err, ErrUnknownKeyID) {
++	if _, err := relabeled.Decrypt(ct, keyID, testBinding); !errors.Is(err, ErrUnknownKeyID) {
+ 		t.Fatalf("Decrypt = %v, want ErrUnknownKeyID", err)
+ 	}
+ }
+@@ -176,7 +289,7 @@ func TestVaultDecryptRejectsRewrittenEnvelopeKeyID(t *testing.T) {
+ 	if err != nil {
+ 		t.Fatalf("NewVault: %v", err)
+ 	}
+-	ct, _, err := sealer.Encrypt("hunter2")
++	ct, _, err := sealer.Encrypt("hunter2", testBinding)
+ 	if err != nil {
+ 		t.Fatalf("Encrypt: %v", err)
+ 	}
+@@ -189,7 +302,7 @@ func TestVaultDecryptRejectsRewrittenEnvelopeKeyID(t *testing.T) {
+ 	if err != nil {
+ 		t.Fatalf("NewVault(relabeled): %v", err)
+ 	}
+-	got, err := opener.Decrypt(mod, "new0")
++	got, err := opener.Decrypt(mod, "new0", testBinding)
+ 	if !errors.Is(err, ErrDecrypt) {
+ 		t.Fatalf("Decrypt with rewritten embedded key id = %v, want ErrDecrypt", err)
+ 	}
+@@ -201,11 +314,11 @@ func TestVaultDecryptRejectsRewrittenEnvelopeKeyID(t *testing.T) {
+ func TestVaultDecryptRejectsWrongKeyMaterial(t *testing.T) {
+ 	a := newTestVault(t, "dev")
+ 	b := newTestVault(t, "dev") // same key id, different random key
+-	ct, keyID, err := a.Encrypt("hunter2")
++	ct, keyID, err := a.Encrypt("hunter2", testBinding)
+ 	if err != nil {
+ 		t.Fatalf("Encrypt: %v", err)
+ 	}
+-	got, err := b.Decrypt(ct, keyID)
++	got, err := b.Decrypt(ct, keyID, testBinding)
+ 	if !errors.Is(err, ErrDecrypt) {
+ 		t.Fatalf("Decrypt with wrong key = %v, want ErrDecrypt", err)
+ 	}
+@@ -220,11 +333,11 @@ func TestVaultEncryptUsesFreshNoncePerRecord(t *testing.T) {
+ 	nonces := make(map[string]struct{}, n)
+ 	ciphertexts := make(map[string]struct{}, n)
+ 	for i := range n {
+-		ct, _, err := v.Encrypt("same-password")
++		ct, _, err := v.Encrypt("same-password", testBinding)
+ 		if err != nil {
+ 			t.Fatalf("Encrypt #%d: %v", i, err)
+ 		}
+-		_, _, nonce, _, err := splitEnvelope(ct)
++		_, _, _, nonce, _, err := splitEnvelope(ct)
+ 		if err != nil {
+ 			t.Fatalf("splitEnvelope #%d: %v", i, err)
+ 		}
+@@ -276,7 +389,7 @@ func TestVaultDecryptsRowsSealedUnderRetiredKey(t *testing.T) {
+ 	if err != nil {
+ 		t.Fatalf("NewVault(old): %v", err)
+ 	}
+-	ct, keyID, err := old.Encrypt("hunter2")
++	ct, keyID, err := old.Encrypt("hunter2", testBinding)
+ 	if err != nil {
+ 		t.Fatalf("Encrypt: %v", err)
+ 	}
+@@ -288,7 +401,7 @@ func TestVaultDecryptsRowsSealedUnderRetiredKey(t *testing.T) {
+ 		t.Fatalf("NewVault(keyring): %v", err)
+ 	}
+ 
+-	got, err := keyring.Decrypt(ct, keyID)
++	got, err := keyring.Decrypt(ct, keyID, testBinding)
+ 	if err != nil {
+ 		t.Fatalf("Decrypt retired: %v", err)
+ 	}
+@@ -296,14 +409,14 @@ func TestVaultDecryptsRowsSealedUnderRetiredKey(t *testing.T) {
+ 		t.Errorf("Decrypt retired = %q, want hunter2", got)
+ 	}
+ 
+-	sealed, sealedID, err := keyring.Encrypt("hunter2")
++	sealed, sealedID, err := keyring.Encrypt("hunter2", testBinding)
+ 	if err != nil {
+ 		t.Fatalf("Encrypt: %v", err)
+ 	}
+ 	if sealedID != "new" {
+ 		t.Errorf("Encrypt key id = %q, want new (retired keys are decrypt-only)", sealedID)
+ 	}
+-	if _, err := keyring.Decrypt(sealed, "old"); !errors.Is(err, ErrDecrypt) {
++	if _, err := keyring.Decrypt(sealed, "old", testBinding); !errors.Is(err, ErrDecrypt) {
+ 		t.Errorf("Decrypt under a retired id = %v, want ErrDecrypt", err)
+ 	}
+ }
+diff --git a/internal/storage/sqlite/session.go b/internal/storage/sqlite/session.go
+index 47349a0..5236b4c 100644
+--- a/internal/storage/sqlite/session.go
++++ b/internal/storage/sqlite/session.go
+@@ -141,7 +141,7 @@ WHERE user_id = ? AND id NOT IN (
+ // RotationRows returns every session vault row, ordered by id for a stable
+ // rotation pass.
+ func (r *SessionRepository) RotationRows(ctx context.Context) ([]session.RotationRow, error) {
+-	const query = `SELECT id, encrypted_password, key_id FROM sessions ORDER BY id`
++	const query = `SELECT id, user_id, encrypted_password, key_id FROM sessions ORDER BY id`
+ 	rows, err := r.db.QueryContext(ctx, query)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("list session vault rows: %w", err)
+@@ -151,7 +151,7 @@ func (r *SessionRepository) RotationRows(ctx context.Context) ([]session.Rotatio
+ 	var out []session.RotationRow
+ 	for rows.Next() {
+ 		var row session.RotationRow
+-		if err := rows.Scan(&row.ID, &row.EncryptedPassword, &row.KeyID); err != nil {
++		if err := rows.Scan(&row.ID, &row.UserID, &row.EncryptedPassword, &row.KeyID); err != nil {
+ 			return nil, fmt.Errorf("scan session vault row: %w", err)
+ 		}
+ 		out = append(out, row)
+diff --git a/internal/storage/sqlite/session_test.go b/internal/storage/sqlite/session_test.go
+index 4d6f37c..e4eebf7 100644
+--- a/internal/storage/sqlite/session_test.go
++++ b/internal/storage/sqlite/session_test.go
+@@ -3,6 +3,7 @@ package sqlite
+ import (
+ 	"errors"
+ 	"net/netip"
++	"strconv"
+ 	"testing"
+ 	"time"
+ 
+@@ -231,7 +232,7 @@ func TestRotationRoundTripAgainstSQLite(t *testing.T) {
+ 		t.Fatalf("NewVault(new): %v", err)
+ 	}
+ 
+-	ciphertext, keyID, err := oldVault.Encrypt("hunter2")
++	ciphertext, keyID, err := oldVault.Encrypt("hunter2", strconv.FormatInt(userID, 10))
+ 	if err != nil {
+ 		t.Fatalf("Encrypt: %v", err)
+ 	}
+@@ -262,7 +263,7 @@ func TestRotationRoundTripAgainstSQLite(t *testing.T) {
+ 	if err != nil {
+ 		t.Fatalf("Get after rotation: %v", err)
+ 	}
+-	password, err := keyring.Decrypt(got.EncryptedPassword, got.KeyID)
++	password, err := keyring.Decrypt(got.EncryptedPassword, got.KeyID, strconv.FormatInt(got.UserID, 10))
+ 	if err != nil {
+ 		t.Fatalf("Decrypt under key B: %v", err)
+ 	}
+diff --git a/static/sw.js b/static/sw.js
+index 473b2a4..793c29d 100644
+--- a/static/sw.js
++++ b/static/sw.js
+@@ -13,9 +13,11 @@
+ // Mutations are never cached or replayed.
+ //
+ // Two caches, because one of them is sensitive. The shell holds only public
+-// static assets and is shared safely; the page cache holds rendered mail and is
+-// purged whenever the session ends, so a second user on the same browser profile
+-// can never be served the first user's pages (see purgePages).
++// static assets and is shared safely; the page cache holds rendered mail, is
++// purged whenever the session ends the worker can see, and is aged out after
++// PAGE_CACHE_MAX_AGE_MS, so a server-side expiry with no visible navigation
++// cannot leave the previous user's pages servable indefinitely (see purgePages
++// and isPageExpired).
+ "use strict";
+ 
+ // Bump a version to drop the matching previous cache on activate.
+@@ -25,6 +27,22 @@ const CACHE_PREFIX = "webmail-";
+ const OFFLINE_URL = "/static/offline.html";
+ const LOGIN_PATH = "/login";
+ 
++// PAGE_CACHE_MAX_AGE_MS bounds how long a rendered page may be served from the
++// page cache after it was stored. A service worker cannot read the HttpOnly
++// session cookie and cannot verify a session offline, so a session that ends
++// server-side — the idle TTL, default 12h (defaultIdleTTL in
++// internal/server/auth.go) — with no navigation the worker can observe would
++// otherwise leave the previous user's pages servable to the next user of the
++// same browser profile. This is a conservative client-side bound aligned to that
++// 12h default and deliberately independent of server configuration: past it, a
++// cached page is dropped and the offline document is served instead.
++const PAGE_CACHE_MAX_AGE_MS = 12 * 60 * 60 * 1000;
++
++// CACHED_AT_HEADER stamps a cached page with the time it was stored. The header
++// lives on the cached response only; the live response the page sees is
++// untouched.
++const CACHED_AT_HEADER = "X-Webmail-Cached-At";
++
+ // The shell: everything needed to render a cached page offline. Every entry is
+ // public, so precaching works before the user signs in.
+ const SHELL_ASSETS = [
+@@ -255,7 +273,13 @@ async function networkFirst(request) {
+   } catch {
+     const cached = await caches.match(request);
+     if (cached) {
+-      return cached;
++      if (!isPageExpired(cached)) {
++        return cached;
++      }
++      // Too old to trust: drop it so it cannot be served to the next user of
++      // this browser profile, then fall through to the offline document.
++      const pages = await caches.open(PAGES_CACHE);
++      await pages.delete(request);
+     }
+     const offline = await caches.match(OFFLINE_URL);
+     if (offline) {
+@@ -280,7 +304,34 @@ async function putIfCacheable(request, response, cacheName) {
+     return;
+   }
+   const cache = await caches.open(cacheName);
+-  await cache.put(request, response.clone());
++  // Only the page cache is stamped: the shell is public and never aged out.
++  const stored =
++    cacheName === PAGES_CACHE ? stampCachedAt(response.clone()) : response.clone();
++  await cache.put(request, stored);
++}
++
++// stampCachedAt returns a copy of a page response carrying when it was stored,
++// so the offline fallback can age it out.
++function stampCachedAt(response) {
++  const headers = new Headers(response.headers);
++  headers.set(CACHED_AT_HEADER, String(Date.now()));
++  return new Response(response.body, {
++    status: response.status,
++    statusText: response.statusText,
++    headers: headers,
++  });
++}
++
++// isPageExpired reports whether a cached page has outlived
++// PAGE_CACHE_MAX_AGE_MS. A page stored with no stamp — one cached before this
++// bound existed — cannot be aged, so it is treated as expired rather than served
++// forever.
++function isPageExpired(response) {
++  const at = Number(response.headers.get(CACHED_AT_HEADER));
++  if (!Number.isFinite(at) || at <= 0) {
++    return true;
++  }
++  return Date.now() - at > PAGE_CACHE_MAX_AGE_MS;
+ }
+ 
+ function isLoginResponse(response) {

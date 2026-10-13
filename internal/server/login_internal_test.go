@@ -116,11 +116,11 @@ func (f *fakeSessionStore) touchCount() int {
 // stored ciphertext from plaintext.
 type fakeVault struct{}
 
-func (fakeVault) Encrypt(password string) ([]byte, string, error) {
+func (fakeVault) Encrypt(password, _ string) ([]byte, string, error) {
 	return append([]byte("enc:"), password...), "test-key", nil
 }
 
-func (fakeVault) Decrypt(ciphertext []byte, _ string) (string, error) {
+func (fakeVault) Decrypt(ciphertext []byte, _, _ string) (string, error) {
 	return strings.TrimPrefix(string(ciphertext), "enc:"), nil
 }
 

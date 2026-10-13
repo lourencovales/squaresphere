@@ -30,3 +30,25 @@ an interrupted run leaves every row readable
 (`TestRotateKeyLeavesVaultReadableAfterPartialFailure`), a row sealed under a
 retired key stays readable (`TestVaultDecryptsRowsSealedUnderRetiredKey`), and
 the dry run writes nothing (`TestPlanRotationCountsWithoutWriting`).
+
+## Update (v1.0): envelope v2 binds row identity
+
+The Consequences above say "the sealed-envelope format is unchanged". That was
+true when the keyring was adopted: adopting it needed no migration. It is no
+longer true of the format in general. The vault now has a **version-2
+envelope** that authenticates the row's identity — the session's user id — as
+GCM additional data alongside the version/key-id header, so an attacker with
+database write access cannot relocate a sealed password to another user's
+session sealed under the same key. `Encrypt(password, binding)` always writes
+version 2 and refuses an empty binding (`ErrEmptyBinding`), since an empty one
+would authenticate nothing about the row; `Decrypt(ciphertext, keyID, binding)`
+opens either version, because a version-1 envelope keeps the header-only rule,
+and refuses an empty binding too.
+
+This does not retroactively change the keyring decision, and no migration is
+required to deploy it: version-1 rows stay readable as they are, and a key
+rotation re-seals each version-1 row as version 2 using that row's user id. A
+row already sealed as version 2 under the active key is still skipped, so the
+rotation stays idempotent and an interrupted run still leaves every row
+readable under the active or a retired key. The dry run continues to report the
+rows the configured keyring cannot open.

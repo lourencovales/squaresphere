@@ -62,28 +62,33 @@ not control it — the operator does):
    wraps them) return as soon as the command finishes or the context — capped by
    the pool's command/probe timeout — is done, and on timeout the client is
    closed to unblock the in-flight read, which IMAP cannot cancel any other way
-   (`internal/imap/pool.go`). That is LOGIN and the NOOP health probe, SELECT
-   (and the reconnect SELECT), LIST, GETQUOTAROOT, FETCH, SEARCH/SORT, STORE
+   (`internal/imap/pool.go`). That is LOGIN and the NOOP health probe, the
+   CAPABILITY probes (below), SELECT (and the reconnect SELECT), LIST,
+   GETQUOTAROOT, FETCH, SEARCH/SORT, STORE
    (`\Deleted`, `\Flagged`), EXPUNGE/UID EXPUNGE and APPEND: the pooled paths
    reached through `Conn.Select`, `Conn.ListFolders`, `Conn.QuotaRoot`, and the
    draft, flag, part, quota, sync and incremental helpers. Covered by
    `TestPoolAcquireBoundsStalledLogin`, `TestConnSelectBounded`,
    `TestConnListFoldersBounded`, `TestConnQuotaRootBounded`, and
    `TestReplaceDraftBoundedWhenListStalls`.
-   **It is not every pooled command, and the difference is recorded rather than
-   claimed away.** Four CAPABILITY probes are issued as a bare
-   `Capability().Wait()` outside any bound, and no connection read deadline is
-   set: `supportsCondStore` (`internal/imap/pool.go:163`, called before SELECT's
-   bound at `pool.go:149`), `SupportsUIDPlus` (`internal/imap/delete.go:161`,
-   called at `delete.go:95`), `supportsSort` (`internal/imap/sync.go:421`,
-   reached through `ListUIDs` at `sync.go:411`), and the ESEARCH probe inside
-   `searchUIDs` (`internal/imap/search.go:222`). A server that answers LOGIN and
-   then stalls on CAPABILITY therefore holds its pooled connection, and the
-   render or sync that borrowed it, with nothing in the IMAP client to end the
-   wait. That is the CAPABILITY-probe gap in *Follow-ups*: wrapping the four
-   probes, or giving the connection a read deadline, ripples through the
-   `SupportsUIDPlus` (`delete.go:65`) and `ListUIDs` (`sync.go:101`) interfaces
-   and so is deferred to its own reviewed pass.
+   **The four CAPABILITY probes that gate those commands are bounded too**, as
+   of the v1.0 follow-up pass. `supportsCondStore` (`internal/imap/pool.go`,
+   issued before SELECT's own wait), `SupportsUIDPlus` (`internal/imap/delete.go`),
+   `supportsSort` (`internal/imap/sync.go`, reached through `ListUIDs`) and the
+   ESEARCH probe inside `searchUIDs` (`internal/imap/search.go`) each run through
+   the same bound, and the two interfaces that expose a probe —
+   `SupportsUIDPlus` (`delete.go:65`) and `ListUIDs` (`sync.go:101`) — carry the
+   caller's context where the path has one, so a server that answers LOGIN and
+   then stalls on CAPABILITY can no longer hold its pooled connection, or the
+   render or sync that borrowed it. Two of those paths, `FetchListMetadata` and
+   `SearchMessages`, carry no caller context at all, so the pool's command
+   timeout is their only bound, exactly as for the FETCH and SEARCH they
+   accompany. Covered by `TestConnCapabilityProbesBoundedWhenCapabilityStalls`,
+   which drives all four probes against a server that answers LOGIN and stalls
+   on CAPABILITY; the search subtest answers the SORT probe's CAPABILITY first,
+   so the probe that stalls there is the ESEARCH one. No connection read
+   deadline is set anywhere: the bound plus the close on timeout is what ends a
+   stalled exchange.
 3. **App ↔ DAV servers.** The app sends the user's mail credentials to a
    configured endpoint, discovered via `/.well-known/` and principal redirects.
    **A redirect chain is an SSRF surface**, and the endpoint URL comes from
@@ -100,15 +105,24 @@ not control it — the operator does):
    **purged when the session ends**, so a second user on the same browser
    profile cannot be served the first user's pages. Mutations are never cached
    or replayed.
-   **Unstated assumption, since the v1.0 adversarial pass:** that purge is driven
-   entirely client-side, by the logout message and by navigations returning a
-   redirect or the login page. A session that ends *server-side* (TTL expiry)
-   with no such navigation leaves the previous user's pages in the cache, and the
-   offline fallback can then serve them to a second user of the same profile. It
-   is a privacy-of-cache issue rather than a credential one (mutations still fail
-   CSRF), and it is a tracked follow-up. **Deferred** because closing it needs a
-   client-visible session identity to key the page cache, which the service
-   worker does not yet have.
+   **Unstated assumption, corrected after the v1.0 adversarial pass:** the purge
+   is driven client-side, by the logout message and by navigations returning a
+   redirect or the login page, so a session that ends *server-side* (idle TTL,
+   default 12h in `internal/server/auth.go`) with no such navigation leaves the
+   previous user's pages in the cache until one of those signals fires. The
+   worker cannot read the HttpOnly session cookie and cannot verify a session
+   offline, so it cannot close this from the client; instead each stored page is
+   stamped with when it was cached (`X-Webmail-Cached-At`) and the **offline
+   fallback refuses a page older than `PAGE_CACHE_MAX_AGE_MS`** — 12h, aligned
+   to the default idle TTL and deliberately independent of server configuration
+   — dropping the stale entry and serving `static/offline.html` instead. The
+   window in which a second user of the same profile could be served the first
+   user's pages *offline* is therefore **bounded, not eliminated**, and the
+   residual is exactly that window with no client contact; the online paths (a
+   redirected navigation or a `/login` response) still purge on contact, so the
+   purge signals already cover every path where the worker reaches the server.
+   It is a privacy-of-cache issue rather than a credential one (mutations still
+   fail CSRF). Pinned by `TestServiceWorkerBoundsPageCacheAge`; see ticket 10.
 
 ## Adversaries
 
@@ -247,22 +261,35 @@ backup, a replica, a SQL-injection elsewhere — must not yield the passwords.
 
 **Mitigation.** AES-256-GCM, a fresh random nonce per record, and an envelope
 whose version and key id are **authenticated as additional data**, so tampering
-with the header fails closed rather than selecting the wrong key. The key comes
+with the header fails closed rather than selecting the wrong key. A **version-2
+envelope also authenticates the row's identity** — the session's user id, bound
+as additional data alongside the header — so an attacker with database *write*
+access who relocates a sealed password to another user's session under the same
+key gets a decryption failure, not that user's mail. The binding is required:
+`Encrypt` and `Decrypt` refuse an empty one (`session.ErrEmptyBinding`) rather
+than sealing an envelope that binds nothing. Version-1 envelopes
+predate the binding and stay readable with the header-only rule, so old rows
+open until a rotation re-seals them. The key comes
 from operator configuration (the environment or `session.encryption_key`), never
 the database. Plaintext never leaves the process: no
 error or log path includes the password. Rotation re-encrypts rows under a new
-active key while retired keys stay decryption-only, so an interrupted rotation
-leaves every row readable. `internal/session/vault.go`,
+active key while retired keys stay decryption-only, and re-seals version-1 rows
+as version 2, so an interrupted rotation leaves every row readable.
+`internal/session/vault.go`,
 `internal/session/rotate.go`, ADR-0003, ADR-0010.
 Covered by `TestVaultEncryptUsesFreshNoncePerRecord`,
 `TestVaultDecryptRejectsWrongKeyMaterial`, `TestVaultDecryptRejectsRewrittenEnvelopeKeyID`,
+`TestVaultDecryptRejectsVersion2WrongBinding`, `TestVaultDecryptRejectsTamperedVersion2Header`,
+`TestVaultRejectsEmptyBinding`, `TestVaultDecryptsVersion1EnvelopeLiteral`,
 `TestVaultDecryptRejectsUnknownKeyID`, `TestVaultDecryptsRowsSealedUnderRetiredKey`,
-`TestRotateKeySkipsRowsAlreadyUnderActiveKey`,
+`TestRotateKeySkipsRowsAlreadyUnderActiveKey`, `TestRotateKeyConvertsVersion1RowToVersion2`,
 `TestRotateKeyLeavesVaultReadableAfterPartialFailure`.
 
 **Residual:** the envelope protects the password, not the mailbox. Anyone who
 obtains the vault key *and* the database recovers every credential — which is why
-the key is separate from the store and why rotation exists.
+the key is separate from the store and why rotation exists. A row still sealed
+with a version-1 envelope is not bound to its user id until a rotation re-seals
+it as version 2.
 
 ### T6 — Login brute force and user enumeration
 
@@ -327,22 +354,29 @@ Covered by the invitation tests including
 `TestCalendarEditKeepsReplyLedgerRejectsSupersededReply` and the stale-revision
 tests.
 
-**Limit, corrected after the v1.0 adversarial pass.** The earlier claim that "a
-replayed old REQUEST cannot overwrite a newer reply state" is only true when the
-reply carries a proof-bearing DTSTAMP. `staleRevision` treats an equal SEQUENCE
-as **not stale** when *either* side has no DTSTAMP — deliberately, since a
-missing stamp cannot prove staleness — so a sender can strip DTSTAMP from a
-re-delivered REQUEST and, if the user confirms again, overwrite newer reply
-state. This is not auto-apply (it needs a fresh user click) and the reply ledger
-keeps the organiser's ordering correct afterwards, but it is a real gap and is
-recorded rather than claimed as covered.
+**Limit, closed after the v1.0 adversarial pass.** The earlier claim that "a
+replayed old REQUEST cannot overwrite a newer reply state" was only true when
+the re-delivery carries a proof-bearing DTSTAMP: `staleRevision` treated an
+equal SEQUENCE as **not stale** when *either* side had no DTSTAMP, so a sender
+could strip DTSTAMP from a re-delivered REQUEST and, once the user confirmed
+again, overwrite newer reply state. The same helper gates CANCEL, so the change
+applies there too: an equal-SEQUENCE CANCEL with no DTSTAMP no longer removes a
+stamped stored copy, it is reported as an older revision.
 
-**Deferred deliberately.** The obvious code fix — reject an equal-SEQUENCE
-REQUEST whose incoming DTSTAMP is missing — is not made, because it would refuse
-a legitimate server that omits DTSTAMP from an otherwise current REQUEST. A
-missing stamp proves nothing either way, so refusing on it trades a real
-false-positive (a working server rejected) for a click-gated, ledger-corrected
-overwrite. The gap is accepted until there is a proof-bearing substitute.
+**Fixed.** `staleRevision` now refuses an equal-SEQUENCE incoming revision that
+carries no DTSTAMP while the stored copy has one: with no stamp there is no
+revision evidence that the re-delivery is newer, so the stamped stored copy
+wins. The other two cases are unchanged — a missing *stored* DTSTAMP still
+proves nothing and so cannot make the incoming copy stale, and everything else
+still goes through `calendar.Event.Newer` (a higher SEQUENCE wins; at equal
+SEQUENCE the later DTSTAMP wins), so a stamped re-delivery that is genuinely
+newer is still applied. Refusing an unstamped replay costs a server that omits
+DTSTAMP from an otherwise current re-delivery a repeat confirmation; RFC 5546
+§3.2.2 requires the property, so that is a malformed sender rather than a
+working one. Covered by `TestStaleRevision` (all eight rows) and
+`TestInvitationReplayWithoutDTStampIgnored` (the replay is refused with no write;
+a later-DTSTAMP replay still applies; an unstamped stored copy still accepts).
+`internal/server/invitation.go`, ADR-0013.
 
 **Residual — accepted:** without S/MIME, an unsigned invitation can be forged.
 This is recorded in ADR-0013 and is why the flow confirms rather than
@@ -504,16 +538,16 @@ gaps, all recorded here rather than quietly closed:
 | --- | --- | --- |
 | Frame CSP ignored the remote policy, so click-to-load was a **no-op** (T2) | P2 | **Fixed in v1.0** — `MessageScopeCSP` takes the policy; feature works, fails closed before |
 | T13 claimed immunity to `X-Forwarded-For` rotation behind a trusted proxy; false | P2 | **Fixed in v1.0** — the false sentence is replaced with what is actually defended |
-| T8 claimed a replayed REQUEST cannot overwrite newer reply state; false without a DTSTAMP | P2 | **Claim corrected in v1.0**; the code change is **deferred deliberately** — see T8 and the pass below |
-| Service-worker page cache survives a server-side session expiry with no SW-visible navigation (boundary 6) | P2 | **Deferred** — needs a client-visible session identity to key the cache; see ticket 10 |
+| T8 claimed a replayed REQUEST cannot overwrite newer reply state; false without a DTSTAMP | P2 | **Fixed in the v1.0 follow-up pass** — `staleRevision` now refuses an equal-SEQUENCE re-delivery that carries no incoming DTSTAMP when the stored copy is stamped; pinned by `TestStaleRevision` and `TestInvitationReplayWithoutDTStampIgnored` (see T8) |
+| Service-worker page cache survives a server-side session expiry with no SW-visible navigation (boundary 6) | P2 | **Fixed in the v1.0 follow-up pass** — a stored page is stamped with when it was cached (`X-Webmail-Cached-At`), and the offline fallback refuses one older than `PAGE_CACHE_MAX_AGE_MS` (12h, aligned to the default idle TTL), dropping it and serving the offline document instead; the worker still cannot verify a session offline, so the residual is the bounded window, not elimination. Pinned by `TestServiceWorkerBoundsPageCacheAge`; see ticket 10 |
 | `image(//host/…)` passed the inline-style token allowlist | P3 | **Fixed in v1.0** — `image(` added to the forbidden tokens |
 | `image/svg+xml` parts are served inline; held only by the global CSP + nosniff | P3 | **Fixed** — `image/svg+xml` is demoted to an octet-stream attachment (`safePartContentType`); pinned by `TestPartHandlerRefusesInlineSVG`, `TestPartHandlerKeepsOtherImagesInline` |
 | Login lockout is check-then-act; a concurrent wave reads pre-increment counts | P3 | **Fixed** — the attempt is reserved atomically before authenticating (`reserveAttempt`); pinned by `TestLoginConcurrentBurstRespectsLockoutThreshold` |
 | Fixed-window limiter permits ~2×(N−1) attempts across a window boundary | P3 | **Fixed** — the previous window is counted in the lockout decision; pinned by `TestLoginCountsPreviousWindowAcrossBoundary` |
-| Vault envelope AAD does not bind row identity, so a DB-*write* attacker could relocate a sealed envelope between sessions of one key | P3 | **Deferred** — needs an envelope-version bump and a migration to keep existing rows readable; no claim falsified (the modelled thief is read-only). See ticket 10 |
+| Vault envelope AAD does not bind row identity, so a DB-*write* attacker could relocate a sealed envelope between sessions of one key | P3 | **Fixed** — the envelope gained a version 2 that authenticates the row's user id as additional data; version-1 rows stay readable and a rotation re-seals them (`internal/session/vault.go`, `internal/session/rotate.go`); pinned by `TestVaultDecryptRejectsVersion2WrongBinding`, `TestVaultDecryptRejectsTamperedVersion2Header`, `TestVaultDecryptsVersion1EnvelopeLiteral`, `TestRotateKeyConvertsVersion1RowToVersion2`. See ticket 10 |
 | T13 documented one forwarded-header policy but the frame origin honours `X-Forwarded-Proto` ungated | P2 (consistency pass) | **Fixed** — `requestOrigin` honours it only from a trusted peer (`peerIsTrustedProxy`); pinned by `TestRequestOrigin` |
 | A stalled mail server was neither a named threat nor a claimed mitigation, though the bound now exists | P3 (consistency pass) | **Fixed** — named under trust boundary 2 with, and pinned by, the `boundedWait`/`boundedValue` tests |
-| The stalled-server paragraph claimed the bound for *every* pooled command; four CAPABILITY probes run outside it — `supportsCondStore` (`internal/imap/pool.go:163`), `SupportsUIDPlus` (`internal/imap/delete.go:161`), `supportsSort` (`internal/imap/sync.go:421`), `searchUIDs`' ESEARCH probe (`internal/imap/search.go:222`) — and no connection read deadline exists | P1 (re-check) | **Claim corrected in v1.0** — boundary 2 now names the commands that are bounded and states the gap. **Deferred** with the reason: the fix is to wrap the four probes or add a connection read deadline, and both ripple through the `SupportsUIDPlus` (`delete.go:65`) and `ListUIDs` (`sync.go:101`) interfaces, so it needs its own reviewed pass. Recorded in ticket 10; no `internal/imap` code changed |
+| The stalled-server paragraph claimed the bound for *every* pooled command; four CAPABILITY probes ran outside it — `supportsCondStore` (`internal/imap/pool.go`), `SupportsUIDPlus` (`internal/imap/delete.go`), `supportsSort` (`internal/imap/sync.go`), `searchUIDs`' ESEARCH probe (`internal/imap/search.go`) — and no connection read deadline exists | P1 (re-check) | **Fixed in the v1.0 follow-up pass** — all four probes now run through the pool's command timeout and the caller's ctx via `Conn.capability`, and the two interfaces that expose a probe (`SupportsUIDPlus`, `ListUIDs`) take a ctx; pinned by `TestConnCapabilityProbesBoundedWhenCapabilityStalls`. No connection read deadline is set: the bound and the close on timeout are the mechanism (see boundary 2) |
 
 ### From the v1.0 executing security re-audit
 

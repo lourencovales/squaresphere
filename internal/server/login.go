@@ -184,7 +184,7 @@ func (s *Server) createSession(r *http.Request, username, password string) (sess
 	if err != nil {
 		return session.Session{}, err
 	}
-	ciphertext, keyID, err := s.auth.Vault.Encrypt(password)
+	ciphertext, keyID, err := s.auth.Vault.Encrypt(password, strconv.FormatInt(userID, 10))
 	if err != nil {
 		return session.Session{}, err
 	}

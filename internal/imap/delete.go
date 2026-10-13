@@ -62,7 +62,7 @@ type DeleteResult struct {
 type DeleteConn interface {
 	Select(ctx context.Context, mailbox string) (*goimap.SelectData, error)
 	UIDValidity() uint32
-	SupportsUIDPlus() (bool, error)
+	SupportsUIDPlus(ctx context.Context) (bool, error)
 	MarkDeleted(set goimap.UIDSet) error
 	ExpungeUIDs(set goimap.UIDSet) error
 	ExpungeAll() error
@@ -92,7 +92,7 @@ func (d *Deleter) Delete(ctx context.Context, conn DeleteConn, userID int64, mai
 	if _, err := conn.Select(ctx, mailbox); err != nil {
 		return DeleteResult{}, fmt.Errorf("imap: delete %q: select: %w", mailbox, err)
 	}
-	uidPlus, err := conn.SupportsUIDPlus()
+	uidPlus, err := conn.SupportsUIDPlus(ctx)
 	if err != nil {
 		return DeleteResult{}, fmt.Errorf("imap: delete %q: capability: %w", mailbox, err)
 	}
@@ -156,11 +156,13 @@ func vanishedUIDs(before, after []goimap.UID) []goimap.UID {
 }
 
 // SupportsUIDPlus reports whether the server advertises the UIDPLUS extension,
-// which provides UID EXPUNGE.
-func (c *Conn) SupportsUIDPlus() (bool, error) {
-	caps, err := c.client.c.Capability().Wait()
+// which provides UID EXPUNGE. The probe is bounded by ctx and the pool's
+// command timeout: a server that answers LOGIN and then stalls on CAPABILITY
+// must not hold the connection the delete borrowed.
+func (c *Conn) SupportsUIDPlus(ctx context.Context) (bool, error) {
+	caps, err := c.capability(ctx)
 	if err != nil {
-		return false, fmt.Errorf("imap: capability: %w", err)
+		return false, err
 	}
 	return caps.Has(goimap.CapUIDPlus), nil
 }

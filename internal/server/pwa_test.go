@@ -269,6 +269,55 @@ func TestServiceWorkerPurgesPageCacheOnSessionEnd(t *testing.T) {
 	}
 }
 
+// TestServiceWorkerBoundsPageCacheAge proves a cached page cannot be served
+// offline forever: it is stamped with when it was stored, the offline fallback
+// refuses one older than the cap, and refusal drops the stale entry and falls
+// through to the offline document. This bounds the boundary-6 residual — a
+// session that ends server-side (idle TTL) with no navigation the worker can
+// observe — which the worker cannot close from the client because it cannot
+// read the HttpOnly cookie or verify a session offline.
+func TestServiceWorkerBoundsPageCacheAge(t *testing.T) {
+	rec := get(t, "/sw.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"const PAGE_CACHE_MAX_AGE_MS = 12 * 60 * 60 * 1000", // aligned to the default 12h idle TTL
+		`"X-Webmail-Cached-At"`,                             // the time a page was stored
+		"CACHED_AT_HEADER",                                  // one spelling for the stamp and the check
+		"stampCachedAt(",                                    // the page is stamped when stored
+		"if (!isPageExpired(cached))",                       // an expired page is not served
+		"Date.now() -",                                      // the age comparison
+		"await pages.delete(request)",                       // the stale entry is dropped
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("sw.js missing %q:\n%s", want, body)
+		}
+	}
+
+	// The age check must sit inside the offline fallback, ordered before the drop
+	// and the offline document, so expiry falls through to offline.html and then
+	// the plain 503 rather than serving the stale page.
+	ageCheck := strings.Index(body, "if (!isPageExpired(cached))")
+	dropStale := strings.Index(body, "await pages.delete(request)")
+	offlineDoc := strings.Index(body, "caches.match(OFFLINE_URL)")
+	plain503 := strings.Index(body, `plainResponse(503, "Offline")`)
+	if ageCheck < 0 || dropStale < 0 || offlineDoc < 0 || plain503 < 0 {
+		t.Fatalf("sw.js is missing part of the aged offline fallback (check=%d drop=%d offline=%d 503=%d):\n%s",
+			ageCheck, dropStale, offlineDoc, plain503, body)
+	}
+	if !(ageCheck < dropStale && dropStale < offlineDoc && offlineDoc < plain503) {
+		t.Errorf("offline fallback order wrong: ageCheck=%d dropStale=%d offlineDoc=%d plain503=%d; want age check, then drop, then offline.html, then 503",
+			ageCheck, dropStale, offlineDoc, plain503)
+	}
+
+	// Only the page cache is aged; the public shell path must not be stamped.
+	if !strings.Contains(body, "cacheName === PAGES_CACHE ? stampCachedAt(response.clone()) : response.clone()") {
+		t.Errorf("sw.js must stamp the page cache only, leaving the shell cache-first path untouched:\n%s", body)
+	}
+}
+
 // TestPwaScriptSignalsSessionBoundaries proves the client tells the worker when a
 // session starts or ends, since both logout and sign-in are htmx POSTs the
 // worker never sees as a navigation.

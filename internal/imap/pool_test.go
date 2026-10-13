@@ -260,6 +260,70 @@ func TestReplaceDraftBoundedWhenListStalls(t *testing.T) {
 	c.Release()
 }
 
+// TestConnCapabilityProbesBoundedWhenCapabilityStalls covers the gap the v1.0
+// re-check found: four CAPABILITY probes ran outside the bound, so a server that
+// answered LOGIN and then stalled on CAPABILITY held its pooled connection (and
+// the render or sync that borrowed it) for as long as it liked. Each probe is
+// exercised through its real entry point and must return an error bounded by the
+// command timeout instead of blocking.
+//
+// Each subtest also counts the CAPABILITY commands the server read, so the probe
+// under test really is the one that stalls. SearchMessages probes twice —
+// supportsSort for SORT, then searchUIDs for ESEARCH — so its subtest answers
+// the first probe and stalls the second; a SearchMessages that returned before
+// the ESEARCH probe (the shape of the finding: the SORT probe stalling first)
+// would leave the count at one.
+func TestConnCapabilityProbesBoundedWhenCapabilityStalls(t *testing.T) {
+	probes := []struct {
+		name string
+		call func(ctx context.Context, c *imap.Conn) error
+		// stallAt is the 1-based index of the first CAPABILITY probe the server
+		// must leave unanswered; wantProbes is how many it must have read by the
+		// time the call returns.
+		stallAt    int
+		wantProbes int
+	}{
+		{"select (CONDSTORE)", func(ctx context.Context, c *imap.Conn) error {
+			_, err := c.Select(ctx, "INBOX")
+			return err
+		}, 1, 1},
+		{"list uids (SORT)", func(ctx context.Context, c *imap.Conn) error {
+			_, err := c.ListUIDs(ctx)
+			return err
+		}, 1, 1},
+		{"delete (UIDPLUS)", func(ctx context.Context, c *imap.Conn) error {
+			_, err := c.SupportsUIDPlus(ctx)
+			return err
+		}, 1, 1},
+		{"search (ESEARCH)", func(ctx context.Context, c *imap.Conn) error {
+			_, err := c.SearchMessages(imap.SearchCriteria{Subject: "report"})
+			return err
+		}, 2, 2},
+	}
+	for _, probe := range probes {
+		t.Run(probe.name, func(t *testing.T) {
+			srv := newFakeServer(t)
+			p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 1, CommandTimeout: 150 * time.Millisecond})
+			c := acquire(t, p)
+			defer c.Release()
+			srv.setStallCapabilityAt(probe.stallAt)
+
+			start := time.Now()
+			if err := probe.call(t.Context(), c); err == nil {
+				t.Fatal("probe against a server that stalls CAPABILITY error = nil, want an error")
+			}
+			if elapsed := time.Since(start); elapsed > time.Second {
+				t.Errorf("probe took %v; want it bounded by the command timeout", elapsed)
+			}
+			waitFor(t, time.Second, func() bool { return srv.capabilityProbeCount() >= probe.wantProbes },
+				fmt.Sprintf("server read fewer than %d CAPABILITY probes; the probe under test never reached it", probe.wantProbes))
+			if got := srv.capabilityProbeCount(); got != probe.wantProbes {
+				t.Errorf("server read %d CAPABILITY probes, want %d", got, probe.wantProbes)
+			}
+		})
+	}
+}
+
 // TestConnListFoldersSucceedsWhenTheServerAnswers guards the happy path: adding
 // the bound must not turn a working listing into a timeout.
 func TestConnListFoldersSucceedsWhenTheServerAnswers(t *testing.T) {
@@ -486,12 +550,16 @@ type fakeServer struct {
 	// advertiseQuota makes CAPABILITY include QUOTA, so a test can drive the
 	// GETQUOTAROOT path; stallList and stallQuota make the server accept a
 	// command and never answer it, which is how a stall (unlike a refusal) leaves
-	// the client with no error to time out on.
-	advertiseQuota bool
-	stallList      bool
-	stallQuota     bool
-	conns          map[net.Conn]struct{}
-	idleConns      map[net.Conn]struct{}
+	// the client with no error to time out on. stallCapabilityAt does the same for
+	// the CAPABILITY probes, the commands a server that answers LOGIN can still
+	// stall to hold a pooled connection.
+	advertiseQuota    bool
+	stallList         bool
+	stallQuota        bool
+	stallCapabilityAt int
+	capabilityProbes  int
+	conns             map[net.Conn]struct{}
+	idleConns         map[net.Conn]struct{}
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -579,6 +647,24 @@ func (f *fakeServer) setStallQuota(stall bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.stallQuota = stall
+}
+
+// setStallCapabilityAt makes the server leave the nth and every later CAPABILITY
+// probe unanswered (1 stalls the first; 0 never stalls), so a server that
+// answered LOGIN leaves the client with nothing but its bound. The search path
+// probes CAPABILITY twice, SORT then ESEARCH, so n = 2 stalls the ESEARCH probe.
+func (f *fakeServer) setStallCapabilityAt(n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stallCapabilityAt = n
+}
+
+// capabilityProbeCount reports how many CAPABILITY commands the server has read,
+// answered or stalled, so a test can prove its probe reached the server.
+func (f *fakeServer) capabilityProbeCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.capabilityProbes
 }
 
 // setSelectFails makes the server reject SELECT with NO.
@@ -670,7 +756,12 @@ func (f *fakeServer) serve(conn net.Conn) {
 		case "CAPABILITY":
 			f.mu.Lock()
 			advertiseQuota := f.advertiseQuota
+			f.capabilityProbes++
+			stall := f.stallCapabilityAt > 0 && f.capabilityProbes >= f.stallCapabilityAt
 			f.mu.Unlock()
+			if stall {
+				break
+			}
 			caps := "IMAP4rev1"
 			if advertiseQuota {
 				caps += " QUOTA"
@@ -701,7 +792,11 @@ func (f *fakeServer) serve(conn net.Conn) {
 				// Never answer; the next ReadString blocks, stalling the client.
 				break
 			}
-			fmt.Fprintf(conn, "%s OK LOGIN completed\r\n", tag)
+			// The capability data in the tagged OK is what keeps the go-imap client
+			// from re-probing CAPABILITY by itself after LOGIN, so the CAPABILITY
+			// commands the server sees are exactly the ones the code under test
+			// issues.
+			fmt.Fprintf(conn, "%s OK [CAPABILITY IMAP4rev1] LOGIN completed\r\n", tag)
 		case "SELECT":
 			f.mu.Lock()
 			f.selects++

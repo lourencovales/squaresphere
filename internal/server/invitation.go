@@ -580,13 +580,16 @@ type storedEvent struct {
 }
 
 // staleRevision reports whether the stored revision obsoletes incoming, so a
-// message carrying incoming must be ignored. A higher SEQUENCE always wins; at
-// equal SEQUENCE the DTSTAMP tie-break applies only when both sides carry one,
-// since a missing DTSTAMP (malformed iTIP) cannot prove staleness. It delegates
-// the comparison to calendar.Event.Newer.
+// message carrying incoming must be ignored. A higher SEQUENCE always wins. At
+// equal SEQUENCE the DTSTAMP tie-break needs evidence on both sides: a missing
+// incoming DTSTAMP never supersedes a stamped stored revision — the stored
+// copy is the newer one by the only revision evidence there is — while a stored
+// copy with no DTSTAMP still proves nothing and so cannot make the incoming
+// copy stale. A stamped incoming copy is compared against a stamped stored copy
+// by calendar.Event.Newer.
 func staleRevision(stored, incoming calendar.Event) bool {
-	if stored.Sequence == incoming.Sequence && (stored.DTStamp.IsZero() || incoming.DTStamp.IsZero()) {
-		return false
+	if stored.Sequence == incoming.Sequence && incoming.DTStamp.IsZero() {
+		return !stored.DTStamp.IsZero()
 	}
 	return stored.Newer(incoming)
 }

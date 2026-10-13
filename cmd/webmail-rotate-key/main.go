@@ -4,8 +4,9 @@
 // Run it offline against a stopped or quiesced server. The configuration names
 // the new active key plus every key being retired; the retired keys are held
 // decryption-only so a rotation interrupted partway still leaves every row
-// readable. The command is idempotent: a row already sealed under the active
-// key is skipped, so a failed run can simply be repeated.
+// readable. The command is idempotent: a version-2 row already under the active
+// key is skipped, so a failed run can simply be repeated, while a version-1
+// row is re-sealed as version 2 so the row binding is applied.
 package main
 
 import (

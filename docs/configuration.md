@@ -154,8 +154,10 @@ configured keyring is missing a key (a retired entry removed too early, or the
 wrong key supplied), and a real rotation would have stopped part-way through.
 
 The vault never seals under a retired key, only opens with it, so a rotation
-interrupted partway leaves every row readable. The command skips rows already
-under the active key, so a failed or interrupted run can simply be repeated.
+interrupted partway leaves every row readable. The command skips a version-2
+row already under the active key and re-seals a version-1 row as version 2 (so
+it gains the binding-authenticated envelope), so a failed or interrupted run
+can simply be repeated.
 
 ## `[limits]`
 

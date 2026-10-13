@@ -141,7 +141,7 @@ func (c *Conn) Client() *Client { return c.client }
 // closed if the server stalls, so Select never hangs on an unresponsive server
 // and honours a caller that gives up.
 func (c *Conn) Select(ctx context.Context, mailbox string) (*imap.SelectData, error) {
-	condStore, err := c.supportsCondStore()
+	condStore, err := c.supportsCondStore(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -158,13 +158,31 @@ func (c *Conn) Select(ctx context.Context, mailbox string) (*imap.SelectData, er
 }
 
 // supportsCondStore reports whether the server advertises CONDSTORE, so SELECT
-// can request it. Without it the sync ladder cannot patch and rebuilds.
-func (c *Conn) supportsCondStore() (bool, error) {
-	caps, err := c.client.c.Capability().Wait()
+// can request it. Without it the sync ladder cannot patch and rebuilds. The
+// probe is bounded like every other pooled command: a server that answers LOGIN
+// and then stalls on CAPABILITY must not hold the connection Select borrowed.
+func (c *Conn) supportsCondStore(ctx context.Context) (bool, error) {
+	caps, err := c.capability(ctx)
 	if err != nil {
-		return false, fmt.Errorf("imap: capability: %w", err)
+		return false, err
 	}
 	return caps.Has(imap.CapCondStore), nil
+}
+
+// capability issues CAPABILITY under the pool's command timeout and ctx —
+// whichever fires first — so a server that accepts the command and never
+// answers cannot hold the pooled connection, and the render or sync that
+// borrowed it, open. On timeout the client is closed to unblock the in-flight
+// read, exactly as every other bounded wait does; the pool reconnects on the
+// next Acquire.
+func (c *Conn) capability(ctx context.Context) (imap.CapSet, error) {
+	caps, err := boundedValue(ctx, c.pool.commandTimeout, c.client, func() (imap.CapSet, error) {
+		return c.client.c.Capability().Wait()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("imap: capability: %w", err)
+	}
+	return caps, nil
 }
 
 // Mailbox returns the mailbox this connection last selected, or "" when none.

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"log/slog"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -45,11 +46,11 @@ func keyring(t *testing.T, cfg config.Session) *session.Vault {
 func TestReportPlanReportsAndWritesNothing(t *testing.T) {
 	oldCfg := testSession(t, "old", 1)
 	old := keyring(t, oldCfg)
-	ct, keyID, err := old.Encrypt("pw")
+	ct, keyID, err := old.Encrypt("pw", strconv.FormatInt(1, 10))
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)
 	}
-	store := rowsStore{{ID: "s1", EncryptedPassword: ct, KeyID: keyID}}
+	store := rowsStore{{ID: "s1", UserID: 1, EncryptedPassword: ct, KeyID: keyID}}
 
 	// The keyring holds the old key as a retired (decrypt-only) key, so the row
 	// is readable and the rotation can proceed.
@@ -73,11 +74,11 @@ func TestReportPlanReportsAndWritesNothing(t *testing.T) {
 // break a real rotation: a keyring missing the key a row was sealed under.
 func TestReportPlanFailsWhenRowsAreUnreadable(t *testing.T) {
 	old := keyring(t, testSession(t, "old", 1))
-	ct, keyID, err := old.Encrypt("pw")
+	ct, keyID, err := old.Encrypt("pw", strconv.FormatInt(1, 10))
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)
 	}
-	store := rowsStore{{ID: "s1", EncryptedPassword: ct, KeyID: keyID}}
+	store := rowsStore{{ID: "s1", UserID: 1, EncryptedPassword: ct, KeyID: keyID}}
 
 	// The keyring holds only the new key: it cannot open the old row.
 	var out bytes.Buffer

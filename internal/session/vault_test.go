@@ -12,6 +12,10 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/config"
 )
 
+// testBinding is a stable user-id string for tests that exercise the vault
+// mechanics and do not care which row is bound.
+const testBinding = "1"
+
 // testSessionConfig returns a session config with a fresh random AES-256 key
 // and the given key id.
 func testSessionConfig(t *testing.T, keyID string) config.Session {
@@ -33,6 +37,23 @@ func newTestVault(t *testing.T, keyID string) *Vault {
 	return v
 }
 
+// sealVersion1 writes a version-1 envelope for password under v, the way the
+// vault sealed rows before the row binding existed (AAD = header only), so the
+// rotation's version-1-to-version-2 migration can be exercised without the v2
+// sealing path.
+func sealVersion1(t *testing.T, v *Vault, password string) []byte {
+	t.Helper()
+	nonce := make([]byte, gcmNonceLen)
+	if _, err := rand.Read(nonce); err != nil {
+		t.Fatalf("generate nonce: %v", err)
+	}
+	header := encodeHeader(vaultVersionV1, v.KeyID())
+	out := make([]byte, 0, len(header)+gcmNonceLen+len(password)+v.aead.Overhead())
+	out = append(out, header...)
+	out = append(out, nonce...)
+	return v.aead.Seal(out, nonce, []byte(password), header)
+}
+
 func TestVaultEncryptDecryptRoundTrip(t *testing.T) {
 	v := newTestVault(t, "dev")
 	passwords := []string{
@@ -42,14 +63,14 @@ func TestVaultEncryptDecryptRoundTrip(t *testing.T) {
 		strings.Repeat("x", 4096),
 	}
 	for _, password := range passwords {
-		ct, keyID, err := v.Encrypt(password)
+		ct, keyID, err := v.Encrypt(password, testBinding)
 		if err != nil {
 			t.Fatalf("Encrypt(%q): %v", password, err)
 		}
 		if keyID != "dev" {
 			t.Errorf("Encrypt(%q) keyID = %q, want %q", password, keyID, "dev")
 		}
-		got, err := v.Decrypt(ct, keyID)
+		got, err := v.Decrypt(ct, keyID, testBinding)
 		if err != nil {
 			t.Fatalf("Decrypt(%q): %v", password, err)
 		}
@@ -59,18 +80,138 @@ func TestVaultEncryptDecryptRoundTrip(t *testing.T) {
 	}
 }
 
+// TestVaultEncryptSealsVersion2BoundToBinding pins the ticket-10 hardening:
+// Encrypt writes a version-2 envelope, and the binding it was given is required
+// to open it.
+func TestVaultEncryptSealsVersion2BoundToBinding(t *testing.T) {
+	v := newTestVault(t, "dev")
+	ct, keyID, err := v.Encrypt("hunter2", "42")
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	if ct[0] != vaultVersionV2 {
+		t.Errorf("envelope version = %d, want %d", ct[0], vaultVersionV2)
+	}
+	got, err := v.Decrypt(ct, keyID, "42")
+	if err != nil {
+		t.Fatalf("Decrypt with the sealing binding: %v", err)
+	}
+	if got != "hunter2" {
+		t.Errorf("round trip = %q, want hunter2", got)
+	}
+}
+
+// TestVaultDecryptRejectsVersion2WrongBinding proves a relocated version-2
+// envelope fails closed: the row identity is authenticated, so opening it under
+// another user's binding returns ErrDecrypt and never garbage.
+func TestVaultDecryptRejectsVersion2WrongBinding(t *testing.T) {
+	v := newTestVault(t, "dev")
+	ct, keyID, err := v.Encrypt("hunter2", "7")
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	got, err := v.Decrypt(ct, keyID, "8")
+	if !errors.Is(err, ErrDecrypt) {
+		t.Fatalf("Decrypt with the wrong binding = %v, want ErrDecrypt", err)
+	}
+	if got != "" {
+		t.Errorf("Decrypt with the wrong binding returned %q, want empty", got)
+	}
+}
+
+// TestVaultRejectsEmptyBinding pins the fix for the deferred P2 finding: a
+// version-2 envelope authenticates the row binding as additional data, so an
+// empty binding authenticates nothing and leaves the sealed row relocatable.
+// Both Encrypt and Decrypt refuse it rather than sealing or opening a vacuous
+// binding.
+func TestVaultRejectsEmptyBinding(t *testing.T) {
+	v := newTestVault(t, "dev")
+	ct, keyID, err := v.Encrypt("hunter2", "")
+	if !errors.Is(err, ErrEmptyBinding) {
+		t.Errorf("Encrypt with an empty binding = %v, want ErrEmptyBinding", err)
+	}
+	if ct != nil || keyID != "" {
+		t.Errorf("Encrypt with an empty binding returned ciphertext %x key id %q, want neither", ct, keyID)
+	}
+
+	ct, keyID, err = v.Encrypt("hunter2", testBinding)
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	got, err := v.Decrypt(ct, keyID, "")
+	if !errors.Is(err, ErrEmptyBinding) {
+		t.Errorf("Decrypt with an empty binding = %v, want ErrEmptyBinding", err)
+	}
+	if got != "" {
+		t.Errorf("Decrypt with an empty binding returned %q, want empty", got)
+	}
+}
+
+// TestVaultDecryptsVersion1EnvelopeLiteral pins backward compatibility with a
+// real version-1 envelope: a fixed key id and key, and the exact sealed bytes
+// the pre-v2 layout produced. The version-1 envelope authenticates only its
+// header, so it still opens (binding is ignored for it).
+func TestVaultDecryptsVersion1EnvelopeLiteral(t *testing.T) {
+	const (
+		keyID  = "dev"
+		keyB64 = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=" // 32 bytes of 0x01
+	)
+	// Sealed under the fixed key with nonce 0x10..0x1b, plaintext "hunter2",
+	// header authenticated as additional data (the version-1 rule).
+	literal := []byte{
+		0x1, 0x3, 0x64, 0x65, 0x76,
+		0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b,
+		0x3f, 0x6f, 0xb7, 0xff, 0x5d, 0x87, 0x5a, 0x95, 0x3e, 0x2f, 0xa1, 0xab, 0x0, 0x48,
+		0x5e, 0xe1, 0xe6, 0xbc, 0x73, 0x97, 0x11, 0x58, 0xc8,
+	}
+	v, err := NewVault(config.Session{KeyID: keyID, EncryptionKey: keyB64})
+	if err != nil {
+		t.Fatalf("NewVault: %v", err)
+	}
+	got, err := v.Decrypt(literal, keyID, "any-binding")
+	if err != nil {
+		t.Fatalf("Decrypt version-1 literal: %v", err)
+	}
+	if got != "hunter2" {
+		t.Errorf("Decrypt version-1 literal = %q, want hunter2", got)
+	}
+}
+
+// TestVaultDecryptRejectsTamperedVersion2Header flips each header byte of a
+// version-2 envelope — version, key-id length, key id — and proves each fails
+// closed, because the header (and, through the version, the binding rule) is
+// authenticated as additional data.
+func TestVaultDecryptRejectsTamperedVersion2Header(t *testing.T) {
+	v := newTestVault(t, "dev")
+	ct, keyID, err := v.Encrypt("hunter2", testBinding)
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	for _, idx := range []int{0, 1, 2, 4} {
+		mod := slices.Clone(ct)
+		mod[idx] ^= 0x01
+		got, err := v.Decrypt(mod, keyID, testBinding)
+		if !errors.Is(err, ErrDecrypt) {
+			t.Errorf("Decrypt with header byte %d tampered = %v, want ErrDecrypt", idx, err)
+		}
+		if got != "" {
+			t.Errorf("Decrypt with header byte %d tampered returned %q, want empty", idx, got)
+		}
+	}
+}
+
 // TestVaultCiphertextRecordsKeyID checks the ticket requirement that the stored
 // ciphertext itself names the key id used to seal it, not only the session row.
 func TestVaultCiphertextRecordsKeyID(t *testing.T) {
 	v := newTestVault(t, "k2026-07")
-	ct, keyID, err := v.Encrypt("hunter2")
+	ct, keyID, err := v.Encrypt("hunter2", testBinding)
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)
 	}
 	if keyID != "k2026-07" {
 		t.Errorf("keyID = %q, want %q", keyID, "k2026-07")
 	}
-	if _, embedded, _, _, err := splitEnvelope(ct); err != nil {
+	if _, _, embedded, _, _, err := splitEnvelope(ct); err != nil {
 		t.Fatalf("splitEnvelope: %v", err)
 	} else if embedded != "k2026-07" {
 		t.Errorf("embedded key id = %q, want %q", embedded, "k2026-07")
@@ -80,7 +221,7 @@ func TestVaultCiphertextRecordsKeyID(t *testing.T) {
 func TestVaultCiphertextDoesNotContainPlaintext(t *testing.T) {
 	v := newTestVault(t, "dev")
 	const password = "s3cr3t-imap-password"
-	ct, _, err := v.Encrypt(password)
+	ct, _, err := v.Encrypt(password, testBinding)
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)
 	}
@@ -91,14 +232,14 @@ func TestVaultCiphertextDoesNotContainPlaintext(t *testing.T) {
 
 func TestVaultDecryptRejectsTamperedCiphertext(t *testing.T) {
 	v := newTestVault(t, "dev")
-	ct, keyID, err := v.Encrypt("hunter2")
+	ct, keyID, err := v.Encrypt("hunter2", testBinding)
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)
 	}
 	for _, idx := range []int{0, 1, 2, len(ct) / 2, len(ct) - 1} {
 		mod := slices.Clone(ct)
 		mod[idx] ^= 0x01
-		got, err := v.Decrypt(mod, keyID)
+		got, err := v.Decrypt(mod, keyID, testBinding)
 		if err == nil {
 			t.Fatalf("Decrypt with byte %d tampered: got %q, want an error", idx, got)
 		}
@@ -113,8 +254,8 @@ func TestVaultDecryptRejectsTamperedCiphertext(t *testing.T) {
 
 func TestVaultDecryptRejectsTooShortCiphertext(t *testing.T) {
 	v := newTestVault(t, "dev")
-	for _, ct := range [][]byte{nil, {}, {vaultVersion}, {vaultVersion, 3, 'd', 'e'}} {
-		got, err := v.Decrypt(ct, "dev")
+	for _, ct := range [][]byte{nil, {}, {vaultVersionV1}, {vaultVersionV2, 3, 'd', 'e'}} {
+		got, err := v.Decrypt(ct, "dev", testBinding)
 		if err == nil {
 			t.Fatalf("Decrypt(%x) = %q, want an error", ct, got)
 		}
@@ -126,12 +267,12 @@ func TestVaultDecryptRejectsTooShortCiphertext(t *testing.T) {
 
 func TestVaultDecryptRejectsUnknownKeyID(t *testing.T) {
 	old := newTestVault(t, "old")
-	ct, keyID, err := old.Encrypt("hunter2")
+	ct, keyID, err := old.Encrypt("hunter2", testBinding)
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)
 	}
 	current := newTestVault(t, "new")
-	got, err := current.Decrypt(ct, keyID)
+	got, err := current.Decrypt(ct, keyID, testBinding)
 	if !errors.Is(err, ErrUnknownKeyID) {
 		t.Fatalf("Decrypt with key id %q = %v, want ErrUnknownKeyID", keyID, err)
 	}
@@ -149,7 +290,7 @@ func TestVaultDecryptRejectsMismatchedKeyIDKeepsKeyMaterialIdentity(t *testing.T
 	if err != nil {
 		t.Fatalf("NewVault(old): %v", err)
 	}
-	ct, keyID, err := old.Encrypt("hunter2")
+	ct, keyID, err := old.Encrypt("hunter2", testBinding)
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)
 	}
@@ -159,7 +300,7 @@ func TestVaultDecryptRejectsMismatchedKeyIDKeepsKeyMaterialIdentity(t *testing.T
 	if err != nil {
 		t.Fatalf("NewVault(new): %v", err)
 	}
-	if _, err := relabeled.Decrypt(ct, keyID); !errors.Is(err, ErrUnknownKeyID) {
+	if _, err := relabeled.Decrypt(ct, keyID, testBinding); !errors.Is(err, ErrUnknownKeyID) {
 		t.Fatalf("Decrypt = %v, want ErrUnknownKeyID", err)
 	}
 }
@@ -176,7 +317,7 @@ func TestVaultDecryptRejectsRewrittenEnvelopeKeyID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewVault: %v", err)
 	}
-	ct, _, err := sealer.Encrypt("hunter2")
+	ct, _, err := sealer.Encrypt("hunter2", testBinding)
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)
 	}
@@ -189,7 +330,7 @@ func TestVaultDecryptRejectsRewrittenEnvelopeKeyID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewVault(relabeled): %v", err)
 	}
-	got, err := opener.Decrypt(mod, "new0")
+	got, err := opener.Decrypt(mod, "new0", testBinding)
 	if !errors.Is(err, ErrDecrypt) {
 		t.Fatalf("Decrypt with rewritten embedded key id = %v, want ErrDecrypt", err)
 	}
@@ -201,11 +342,11 @@ func TestVaultDecryptRejectsRewrittenEnvelopeKeyID(t *testing.T) {
 func TestVaultDecryptRejectsWrongKeyMaterial(t *testing.T) {
 	a := newTestVault(t, "dev")
 	b := newTestVault(t, "dev") // same key id, different random key
-	ct, keyID, err := a.Encrypt("hunter2")
+	ct, keyID, err := a.Encrypt("hunter2", testBinding)
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)
 	}
-	got, err := b.Decrypt(ct, keyID)
+	got, err := b.Decrypt(ct, keyID, testBinding)
 	if !errors.Is(err, ErrDecrypt) {
 		t.Fatalf("Decrypt with wrong key = %v, want ErrDecrypt", err)
 	}
@@ -220,11 +361,11 @@ func TestVaultEncryptUsesFreshNoncePerRecord(t *testing.T) {
 	nonces := make(map[string]struct{}, n)
 	ciphertexts := make(map[string]struct{}, n)
 	for i := range n {
-		ct, _, err := v.Encrypt("same-password")
+		ct, _, err := v.Encrypt("same-password", testBinding)
 		if err != nil {
 			t.Fatalf("Encrypt #%d: %v", i, err)
 		}
-		_, _, nonce, _, err := splitEnvelope(ct)
+		_, _, _, nonce, _, err := splitEnvelope(ct)
 		if err != nil {
 			t.Fatalf("splitEnvelope #%d: %v", i, err)
 		}
@@ -276,7 +417,7 @@ func TestVaultDecryptsRowsSealedUnderRetiredKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewVault(old): %v", err)
 	}
-	ct, keyID, err := old.Encrypt("hunter2")
+	ct, keyID, err := old.Encrypt("hunter2", testBinding)
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)
 	}
@@ -288,7 +429,7 @@ func TestVaultDecryptsRowsSealedUnderRetiredKey(t *testing.T) {
 		t.Fatalf("NewVault(keyring): %v", err)
 	}
 
-	got, err := keyring.Decrypt(ct, keyID)
+	got, err := keyring.Decrypt(ct, keyID, testBinding)
 	if err != nil {
 		t.Fatalf("Decrypt retired: %v", err)
 	}
@@ -296,14 +437,14 @@ func TestVaultDecryptsRowsSealedUnderRetiredKey(t *testing.T) {
 		t.Errorf("Decrypt retired = %q, want hunter2", got)
 	}
 
-	sealed, sealedID, err := keyring.Encrypt("hunter2")
+	sealed, sealedID, err := keyring.Encrypt("hunter2", testBinding)
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)
 	}
 	if sealedID != "new" {
 		t.Errorf("Encrypt key id = %q, want new (retired keys are decrypt-only)", sealedID)
 	}
-	if _, err := keyring.Decrypt(sealed, "old"); !errors.Is(err, ErrDecrypt) {
+	if _, err := keyring.Decrypt(sealed, "old", testBinding); !errors.Is(err, ErrDecrypt) {
 		t.Errorf("Decrypt under a retired id = %v, want ErrDecrypt", err)
 	}
 }

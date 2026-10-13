@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"time"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
@@ -19,10 +20,13 @@ type SessionStore interface {
 	Delete(ctx context.Context, id string) error
 }
 
-// PasswordVault seals the password stored in a session and opens it again.
+// PasswordVault seals the password stored in a session and opens it again. The
+// binding is the session's user id (a stable string form); it is authenticated
+// by the vault so an envelope moved to another user's row fails to open, and it
+// must not be empty (the vault refuses one with session.ErrEmptyBinding).
 type PasswordVault interface {
-	Encrypt(password string) (ciphertext []byte, keyID string, err error)
-	Decrypt(ciphertext []byte, keyID string) (string, error)
+	Encrypt(password, binding string) (ciphertext []byte, keyID string, err error)
+	Decrypt(ciphertext []byte, keyID, binding string) (string, error)
 }
 
 // Authenticator verifies a username/password pair against the mail server.
@@ -207,7 +211,7 @@ func (s *Server) loadUser(r *http.Request) (*AuthUser, bool) {
 		_ = c.Sessions.Delete(ctx, cookie.Value)
 		return nil, false
 	}
-	password, err := c.Vault.Decrypt(sess.EncryptedPassword, sess.KeyID)
+	password, err := c.Vault.Decrypt(sess.EncryptedPassword, sess.KeyID, strconv.FormatInt(sess.UserID, 10))
 	if err != nil {
 		// An unreadable vault record cannot be used; drop it rather than
 		// retrying on every request.

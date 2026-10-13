@@ -4,6 +4,35 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
+## [v1.0.2] - 2026-10-13
+
+Patch release: **the four deferred hardening items are closed.** Each is a
+mitigation the v1.0.x reviews recorded rather than forced; none was a release
+blocker, and each now ships with a test.
+
+- **Every IMAP `CAPABILITY` probe is bounded.** The `Select`/CONDSTORE,
+  `ListUIDs`/SORT, `SupportsUIDPlus` and ESEARCH probes now run through the same
+  `boundedWait`/`boundedValue` bound as every other pooled command, with the
+  caller's context threaded through, so a server that answers `LOGIN` and then
+  stalls on `CAPABILITY` can no longer hold a pool token.
+- **A replayed invitation cannot strip `DTSTAMP` to overwrite newer state.** An
+  equal-`SEQUENCE` `REQUEST` whose incoming `DTSTAMP` is missing is now refused;
+  `DTSTAMP` is required by RFC 5545, so a missing one is non-conformant. A stored
+  copy with no stamp still accepts (staleness cannot be proven from nothing).
+- **The vault authenticates the row's identity.** New session credentials are
+  sealed as an envelope v2 whose additional data binds the session's user id, so
+  an attacker with database *write* access can no longer relocate a sealed
+  envelope to another user's session. v1 envelopes stay readable, rotation
+  re-seals them as v2, and an empty binding is refused.
+- **The service-worker page cache is bounded in time.** Rendered pages carry a
+  cached-at stamp and are not served offline once older than the 12‑hour idle
+  session TTL; the existing purge on logout, sign-in, a redirected navigation and
+  a `/login` response is unchanged. The offline window with no client contact is
+  **bounded, not eliminated**, and the threat model says so.
+
+Verification: `./scripts/ci.sh` green (CGO-free build, `vet`, `-race` at the 80%
+coverage floor, integration suite), and the seeded browser smoke passed end to end.
+
 ## [v1.0.1] - 2026-10-13
 
 Patch release: **the security re-audit, executed this time.** v1.0's adversarial

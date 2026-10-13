@@ -21,11 +21,11 @@ func TestPlanRotationCountsWithoutWriting(t *testing.T) {
 		t.Fatalf("NewVault(new): %v", err)
 	}
 	// One row already sits under the active key, so only the others would move.
-	ct, keyID, err := active.Encrypt("pw-c")
+	ct, keyID, err := active.Encrypt("pw-c", testUserBinding(3))
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)
 	}
-	store.rows = append(store.rows, RotationRow{ID: "c", EncryptedPassword: ct, KeyID: keyID})
+	store.rows = append(store.rows, RotationRow{ID: "c", UserID: 3, EncryptedPassword: ct, KeyID: keyID})
 
 	plan, err := PlanRotation(t.Context(), store, keyringFor(t, newCfg, oldCfg))
 	if err != nil {
@@ -74,6 +74,35 @@ func TestPlanRotationFlagsUnreadableRows(t *testing.T) {
 	}
 	if want := []string{"a", "b"}; !slices.Equal(plan.Unreadable, want) {
 		t.Errorf("Unreadable = %v, want %v", plan.Unreadable, want)
+	}
+	if store.updates != 0 {
+		t.Errorf("the dry run wrote %d rows; it must write none", store.updates)
+	}
+}
+
+// TestPlanRotationCountsVersion1RowUnderActiveKeyAsPlanned pins the v2
+// migration in the dry run: a version-1 row under the active key is re-sealed
+// as version 2 by a real rotation, so it must count as planned rather than be
+// subtracted as "already under the active key".
+func TestPlanRotationCountsVersion1RowUnderActiveKeyAsPlanned(t *testing.T) {
+	activeCfg := testSessionConfig(t, "new")
+	active, err := NewVault(activeCfg)
+	if err != nil {
+		t.Fatalf("NewVault(active): %v", err)
+	}
+	store := &fakeRotationStore{rows: []RotationRow{
+		{ID: "v1", UserID: 1, EncryptedPassword: sealVersion1(t, active, "pw"), KeyID: "new"},
+	}}
+
+	plan, err := PlanRotation(t.Context(), store, keyringFor(t, activeCfg))
+	if err != nil {
+		t.Fatalf("PlanRotation: %v", err)
+	}
+	if got := plan.Planned(); got != 1 {
+		t.Errorf("Planned = %d, want 1 (a version-1 row under the active key still needs re-sealing)", got)
+	}
+	if len(plan.Unreadable) != 0 {
+		t.Errorf("Unreadable = %v, want none", plan.Unreadable)
 	}
 	if store.updates != 0 {
 		t.Errorf("the dry run wrote %d rows; it must write none", store.updates)

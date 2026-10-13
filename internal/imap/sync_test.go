@@ -28,7 +28,7 @@ func (f *fakeMailboxConn) Select(context.Context, string) (*goimap.SelectData, e
 	return f.selectData, nil
 }
 
-func (f *fakeMailboxConn) ListUIDs() ([]goimap.UID, error) { return f.uids, nil }
+func (f *fakeMailboxConn) ListUIDs(context.Context) ([]goimap.UID, error) { return f.uids, nil }
 
 func (f *fakeMailboxConn) FetchListMetadata(uids []goimap.UID) ([]imap.FetchedMessage, error) {
 	f.fetched = append(f.fetched, slices.Clone(uids))

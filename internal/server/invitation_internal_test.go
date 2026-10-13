@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -545,9 +546,13 @@ func TestStoreAttendeeResponseKeepsReplyLedger(t *testing.T) {
 	calendar.SetAttendeeResponseRevision(fc.objects["/cal/work"][0].Data, "keep-ledger-uid", "bob@example.net", 2, applied)
 
 	s := invitationServerFor(t, fc, nil, nil, nil)
+	// A well-formed iTIP REQUEST carries DTSTAMP (RFC 5546 §3.2.2), and the replay
+	// gate needs the incoming revision to be stamped to supersede the stored one.
+	master := requestEvent("keep-ledger-uid", "Project sync", 0, calendar.Attendee{Address: "bob@example.net", RSVP: true})
+	master.DTStamp = time.Now().UTC().Add(time.Minute)
 	inv := &invitation{
 		method:   calendar.MethodRequest,
-		master:   requestEvent("keep-ledger-uid", "Project sync", 0, calendar.Attendee{Address: "bob@example.net", RSVP: true}),
+		master:   master,
 		attendee: &calendar.Attendee{Address: "bob@example.net"},
 	}
 	if err := s.storeAttendeeResponse(t.Context(), invitationUser(), inv, "ACCEPTED"); err != nil {
@@ -641,9 +646,13 @@ func TestInvitationRefusesToDuplicateStoredResource(t *testing.T) {
 
 	// The stored copy exists for this UID but names bob, while the invitation
 	// names carol: the write must not fall through to a second resource.
+	// The incoming REQUEST is stamped so it is not refused as a stale replay
+	// before the duplicate check runs.
+	master := requestEvent("dup-uid", "Project sync", 0, calendar.Attendee{Address: "carol@example.net", RSVP: true})
+	master.DTStamp = time.Now().UTC().Add(time.Minute)
 	inv := &invitation{
 		method:   calendar.MethodRequest,
-		master:   requestEvent("dup-uid", "Project sync", 0, calendar.Attendee{Address: "carol@example.net", RSVP: true}),
+		master:   master,
 		attendee: &calendar.Attendee{Address: "bob@example.net"},
 	}
 	err := s.storeAttendeeResponse(t.Context(), invitationUser(), inv, "ACCEPTED")
@@ -856,6 +865,85 @@ func TestInvitationStaleRequestIgnored(t *testing.T) {
 	}
 }
 
+// TestInvitationReplayWithoutDTStampIgnored proves a re-delivered REQUEST that
+// carries the stored SEQUENCE but no DTSTAMP cannot overwrite the stored copy
+// (T8): with no stamp there is no revision evidence that the re-delivery is
+// newer, so it is refused. A stamped equal-SEQUENCE re-delivery still applies on
+// a later DTSTAMP, and an unstamped stored copy still proves nothing and so
+// still accepts the message.
+func TestInvitationReplayWithoutDTStampIgnored(t *testing.T) {
+	start := withinWindow(1, 9)
+	// requestICS builds the resource by hand so a test can omit DTSTAMP, which
+	// calendar.EncodeITIP never does: RFC 5546 §3.2.2 requires the property.
+	requestICS := func(seq int, stamp string) string {
+		var b strings.Builder
+		b.WriteString("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\n")
+		b.WriteString("UID:e-uid\r\n")
+		if stamp != "" {
+			b.WriteString("DTSTAMP:" + stamp + "\r\n")
+		}
+		fmt.Fprintf(&b, "DTSTART:%s\r\n", start.UTC().Format("20060102T150405Z"))
+		fmt.Fprintf(&b, "DTEND:%s\r\n", start.Add(time.Hour).UTC().Format("20060102T150405Z"))
+		b.WriteString("SUMMARY:Project sync\r\nORGANIZER;CN=Alice:mailto:alice@example.org\r\n")
+		b.WriteString("ATTENDEE;CN=Bob;RSVP=TRUE:mailto:bob@example.net\r\n")
+		fmt.Fprintf(&b, "SEQUENCE:%d\r\n", seq)
+		b.WriteString("END:VEVENT\r\nEND:VCALENDAR\r\n")
+		return b.String()
+	}
+	seed := func(t *testing.T, stored string) *fakeCalendar {
+		t.Helper()
+		fc := newFakeCalendar()
+		fc.calendars = []calendar.Calendar{workCalendar()}
+		fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics", stored)}
+		return fc
+	}
+	accept := func(t *testing.T, fc *fakeCalendar, incoming string) *httptest.ResponseRecorder {
+		t.Helper()
+		part := mailparse.CalendarPart{Method: calendar.MethodRequest, Component: "vevent", Data: []byte(incoming)}
+		s := invitationServerFor(t, fc, &recordingSender{}, nil, invitationMessageSource(part))
+		return calendarRequest(t, http.MethodPost, "/mail/invitation?folder=INBOX&page=1&uid=1", url.Values{
+			"csrf_token": {"csrf-1"},
+			"intent":     {"accept"},
+		}, invitationUser(), s.handleMailInvitation)
+	}
+
+	t.Run("an equal-sequence replay with no DTSTAMP is refused", func(t *testing.T) {
+		fc := seed(t, requestICS(2, "20260601T120000Z"))
+		rec := accept(t, fc, requestICS(2, ""))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if len(fc.put) != 0 {
+			t.Errorf("stored %d objects, want none (a replay must not overwrite the stored copy)", len(fc.put))
+		}
+		if !strings.Contains(rec.Body.String(), "older revision") {
+			t.Errorf("unstamped replay did not report being ignored:\n%s", rec.Body.String())
+		}
+	})
+
+	t.Run("a stamped equal-sequence replay with a later DTSTAMP applies", func(t *testing.T) {
+		fc := seed(t, requestICS(2, "20260601T110000Z"))
+		rec := accept(t, fc, requestICS(2, "20260601T120000Z"))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if len(fc.put) != 1 {
+			t.Errorf("stored %d objects, want 1 (a later DTSTAMP supersedes the stored revision)", len(fc.put))
+		}
+	})
+
+	t.Run("an unstamped stored copy cannot prove staleness", func(t *testing.T) {
+		fc := seed(t, requestICS(2, ""))
+		rec := accept(t, fc, requestICS(2, ""))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if len(fc.put) != 1 {
+			t.Errorf("stored %d objects, want 1 (a missing stored stamp proves nothing)", len(fc.put))
+		}
+	})
+}
+
 // TestInvitationReplyRecordsRevisionPerAttendee proves a reply is judged against
 // the replying attendee's own last response, not a shared stamp: a delayed first
 // reply from bob is applied even after carol replied later, while bob's own
@@ -927,9 +1015,10 @@ func TestInvitationReplyRecordsRevisionPerAttendee(t *testing.T) {
 	})
 }
 
-// TestStaleRevision pins the event-level staleness rule used by the CANCEL and
-// REQUEST gates: SEQUENCE decides, and at equal SEQUENCE the DTSTAMP tie-break
-// applies only when both sides carry a stamp.
+// TestStaleRevision pins the event-level staleness rule used by the REQUEST and
+// CANCEL gates: SEQUENCE decides, and at equal SEQUENCE the DTSTAMP tie-break
+// needs evidence on both sides, except that a stamped stored copy beats an
+// incoming revision that carries no stamp at all (T8's replayed REQUEST).
 func TestStaleRevision(t *testing.T) {
 	stamp := func(s string) time.Time {
 		t.Helper()
@@ -946,9 +1035,11 @@ func TestStaleRevision(t *testing.T) {
 	}{
 		{"higher stored sequence is stale", calendar.Event{Sequence: 2}, calendar.Event{Sequence: 1}, true},
 		{"lower stored sequence is not stale", calendar.Event{Sequence: 1}, calendar.Event{Sequence: 2}, false},
+		{"higher incoming sequence is not stale without a stamp", calendar.Event{Sequence: 1, DTStamp: stamp("20260601T120000Z")}, calendar.Event{Sequence: 2}, false},
 		{"equal sequence, later stored stamp is stale", calendar.Event{Sequence: 2, DTStamp: stamp("20260601T120000Z")}, calendar.Event{Sequence: 2, DTStamp: stamp("20260601T110000Z")}, true},
-		{"equal sequence, earlier stored stamp is not stale", calendar.Event{Sequence: 2, DTStamp: stamp("20260601T110000Z")}, calendar.Event{Sequence: 2, DTStamp: stamp("20260601T120000Z")}, false},
-		{"equal sequence, missing incoming stamp cannot prove staleness", calendar.Event{Sequence: 2, DTStamp: stamp("20260601T120000Z")}, calendar.Event{Sequence: 2}, false},
+		{"equal sequence, later incoming stamp is not stale", calendar.Event{Sequence: 2, DTStamp: stamp("20260601T110000Z")}, calendar.Event{Sequence: 2, DTStamp: stamp("20260601T120000Z")}, false},
+		{"equal sequence, missing incoming stamp is stale against a stamped stored copy", calendar.Event{Sequence: 2, DTStamp: stamp("20260601T120000Z")}, calendar.Event{Sequence: 2}, true},
+		{"equal sequence, no stamp on either side cannot prove staleness", calendar.Event{Sequence: 2}, calendar.Event{Sequence: 2}, false},
 		{"equal sequence, missing stored stamp cannot prove staleness", calendar.Event{Sequence: 2}, calendar.Event{Sequence: 2, DTStamp: stamp("20260601T120000Z")}, false},
 	}
 	for _, tt := range tests {

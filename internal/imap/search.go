@@ -12,6 +12,7 @@ package imap
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -125,7 +126,7 @@ func appendFlagCriteria(dst *[]goimap.Flag, mask int32) {
 // fields a list renders.
 func (c *Conn) SearchMessages(criteria SearchCriteria) ([]FetchedMessage, error) {
 	want := criteria.searchCriteria()
-	sortable, err := c.supportsSort()
+	sortable, err := c.supportsSort(context.Background())
 	if err != nil {
 		return nil, fmt.Errorf("imap: search messages: %w", err)
 	}
@@ -217,9 +218,12 @@ func (c *Conn) searchSortedUIDs(criteria *goimap.SearchCriteria) ([]goimap.UID, 
 // searchUIDs issues UID SEARCH and returns the matching UIDs in the order the
 // server reports them (ascending arrival). It requests all UIDs via ESEARCH
 // when the server advertises it, and falls back to a plain SEARCH otherwise.
+// The ESEARCH probe is bounded by the pool's command timeout like the SEARCH
+// below it: SearchMessages carries no caller context, so the timeout is the
+// only bound on this path (see Conn.capability).
 func (c *Conn) searchUIDs(criteria *goimap.SearchCriteria) ([]goimap.UID, error) {
 	opts := &goimap.SearchOptions{}
-	if caps, err := c.client.c.Capability().Wait(); err == nil && caps.Has(goimap.CapESearch) {
+	if caps, err := c.capability(context.Background()); err == nil && caps.Has(goimap.CapESearch) {
 		opts.ReturnAll = true
 	}
 	var uids []goimap.UID

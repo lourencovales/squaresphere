@@ -1919,7 +1919,7 @@ Gate the release on the promises being backed by artefacts rather than asserted,
 
 ## Phase v1.0-2: Deferred out of v1.0: security follow-ups from the adversarial pass
 
-The v1.0 adversarial security pass found no P0/P1 — the credential/mail-data blocker held — but left findings that are hardening rather than release blockers, plus one claim whose code change was deliberately not made. They are ticketed in .scratch/webmail-v1.0/issues/10-security-followups.md: gating or documenting X-Forwarded-Proto, naming the stalled-mail-server threat the bound now defends against, rejecting an equal-SEQUENCE REQUEST with no DTSTAMP, purging the service-worker page cache on a server-side session expiry, serving image/svg+xml as an attachment, closing the check-then-act lockout race, sliding the rate-limit window, and binding row identity into the vault AAD.
+The v1.0 adversarial security pass found no P0/P1 — the credential/mail-data blocker held — but left nine findings that are hardening rather than release blockers. Four were originally deferred (the CAPABILITY-probe bound, the unstamped-REQUEST tie-break, the service-worker page-cache age, and the vault row-identity binding); all nine are now fixed, each with the test that pins it. They are ticketed in .scratch/webmail-v1.0/issues/10-security-followups.md: gating X-Forwarded-Proto on the trusted-proxy check, naming the stalled-mail-server threat the bound now defends against, bounding the four CAPABILITY probes, rejecting an equal-SEQUENCE REQUEST with no DTSTAMP, bounding the service-worker page-cache age, serving image/svg+xml as an attachment, closing the check-then-act lockout race, sliding the rate-limit window, and binding row identity into the vault AAD.
 
 ### Tasks
 
@@ -1927,7 +1927,7 @@ The v1.0 adversarial security pass found no P0/P1 — the credential/mail-data b
 
 **Depends on:** none
 
-The nine open findings above, each to be fixed with a test or explicitly accepted with a reason, and the corresponding claim in docs/security/threat-model.md updated so the document and the code cannot drift apart again.
+The nine findings above, each now fixed with a test (or explicitly accepted with a reason), with the corresponding claim in docs/security/threat-model.md updated so the document and the code cannot drift apart again.
 
 **Acceptance criteria:**
 
