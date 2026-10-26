@@ -506,3 +506,122 @@ func TestIdentityDeleteConfirmReportsAnUnknownID(t *testing.T) {
 		t.Errorf("unknown identity still rendered a confirmation:\n%s", body)
 	}
 }
+
+// TestIdentitySectionsAreFieldsets proves each identity form is a fieldset
+// panel whose legend names the address it sends as, keeps its hidden id, its
+// delete confirmation link and a secondary Save.
+func TestIdentitySectionsAreFieldsets(t *testing.T) {
+	ids := &fakeIdentityStore{rows: []store.Identity{{
+		ID: 7, UserID: 4, DisplayName: "Alice Alias", Address: "alias@example.org",
+	}}}
+	s := identityTestServer(t, ids)
+	body := settingsGetBody(t, s, settingsUser())
+
+	row := settingsMarkupBetween(t, body, `<fieldset class="settings-identity">`, "</fieldset>")
+	for _, want := range []string{
+		"<legend>alias@example.org</legend>",
+		`<form class="identity-form" method="post" action="/settings/identities"`,
+		`hx-post="/settings/identities"`,
+		`hx-target="closest .settings"`,
+		`hx-swap="outerHTML"`,
+		`<input type="hidden" name="identity_id" value="7">`,
+		`<label for="identity-7-display-name">Display name</label>`,
+		`<input id="identity-7-display-name" name="display_name"`,
+		`href="/settings/identities/delete/confirm?identity_id=7"`,
+		">Save identity</button>",
+	} {
+		if !strings.Contains(row, want) {
+			t.Errorf("identity fieldset missing %q:\n%s", want, row)
+		}
+	}
+	if strings.Contains(row, "btn-primary") {
+		t.Errorf("identity Save is a primary action; only the preferences Save is:\n%s", row)
+	}
+
+	newIdentity := settingsMarkupBetween(t, body, "<legend>Add a send-as identity</legend>", "</fieldset>")
+	for _, want := range []string{
+		`<form class="identity-form identity-new" method="post" action="/settings/identities"`,
+		`<input type="hidden" name="identity_id" value="0">`,
+		`id="identity-new-address"`,
+		">Add identity</button>",
+	} {
+		if !strings.Contains(newIdentity, want) {
+			t.Errorf("add-identity fieldset missing %q:\n%s", want, newIdentity)
+		}
+	}
+}
+
+// TestIdentityFieldsetNamesAnAddresslessIdentity proves the legend falls back to
+// a generic name while the identity has no address, instead of rendering an
+// empty one.
+func TestIdentityFieldsetNamesAnAddresslessIdentity(t *testing.T) {
+	ren, err := web.New(webmail.Templates())
+	if err != nil {
+		t.Fatalf("web.New: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	page := settingsPage{Identities: []identityRow{{ID: 9, DisplayName: "Draft alias"}}}
+	if err := ren.Render(rec, httptest.NewRequest(http.MethodGet, "/settings", nil), "settings", page); err != nil {
+		t.Fatalf("render settings: %v", err)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "<legend>Send-as identity</legend>") {
+		t.Errorf("addressless identity has no fallback legend:\n%s", body)
+	}
+	if strings.Contains(body, "<legend></legend>") {
+		t.Errorf("addressless identity rendered an empty legend:\n%s", body)
+	}
+}
+
+// TestIdentityFieldsetKeepsErrorAssociation proves a rejected identity input
+// still names the error node describing it with aria-describedby, and the
+// delete link still reaches the confirmation fragment, inside the fieldset.
+func TestIdentityFieldsetKeepsErrorAssociation(t *testing.T) {
+	ids := &fakeIdentityStore{nextID: 1, rows: []store.Identity{
+		{ID: 1, UserID: 4, DisplayName: "Alice Alias", Address: "alias@example.org"},
+	}}
+	s := identityTestServer(t, ids)
+	form := identitySavedForm("1")
+	form.Set("address", "not-an-address")
+	rec := identitySettingsPost(t, s, settingsUser(), "/settings/identities", form)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	row := settingsMarkupBetween(t, body, `<fieldset class="settings-identity">`, "</fieldset>")
+	for _, want := range []string{
+		`aria-invalid="true" aria-describedby="identity-1-error"`,
+		`id="identity-1-error"`,
+		`role="alert"`,
+		`<label for="identity-1-address">From address</label>`,
+		`href="/settings/identities/delete/confirm?identity_id=1"`,
+	} {
+		if !strings.Contains(row, want) {
+			t.Errorf("rejected identity fieldset missing %q:\n%s", want, row)
+		}
+	}
+}
+
+// TestSettingsSaveButtonsNameTheirSectionInOrder proves each section's Save
+// says what it saves, and the preferences Save leads the identity ones down the
+// page.
+func TestSettingsSaveButtonsNameTheirSectionInOrder(t *testing.T) {
+	ids := &fakeIdentityStore{rows: []store.Identity{{
+		ID: 7, UserID: 4, DisplayName: "Alice Alias", Address: "alias@example.org",
+	}}}
+	s := identityTestServer(t, ids)
+	body := settingsGetBody(t, s, settingsUser())
+
+	previous := -1
+	for _, label := range []string{"Save preferences", "Save identity", "Add identity"} {
+		at := strings.Index(body, ">"+label+"</button>")
+		if at < 0 {
+			t.Fatalf("settings page has no %q button:\n%s", label, body)
+		}
+		if at < previous {
+			t.Errorf("%q is out of document order", label)
+		}
+		previous = at
+	}
+}

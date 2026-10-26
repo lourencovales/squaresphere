@@ -5,6 +5,8 @@
 {{if .Error}}<p class="settings-error" role="alert">{{.Error}}</p>{{end}}
 <form class="settings-form" method="post" action="/settings" hx-post="/settings" hx-target="closest .settings" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<fieldset>
+<legend>Preferences</legend>
 <p class="settings-field">
 <label for="settings-page-size">Messages per page</label>
 <input id="settings-page-size" name="page_size" type="number" min="1" max="500" step="1" value="{{.PageSize}}" required>
@@ -40,7 +42,8 @@
 <input id="settings-timezone" name="timezone" list="settings-timezones" value="{{.Timezone}}" placeholder="UTC" autocomplete="off">
 <datalist id="settings-timezones">{{range .Timezones}}<option value="{{.}}"></option>{{end}}</datalist>
 </p>
-<button type="submit" class="settings-save">Save settings</button>
+<button type="submit" class="settings-save btn-primary">Save preferences</button>
+</fieldset>
 </form>
 <section class="settings-identities" aria-labelledby="identities-title">
 <h2 id="identities-title">Send-as identities</h2>
@@ -48,38 +51,50 @@
 {{if .IdentitySaved}}<p class="settings-saved" role="status">Identity saved.</p>{{end}}
 {{if .IdentityError}}<p class="settings-error" role="alert">{{.IdentityError}}</p>{{end}}
 {{range .Identities}}
+<fieldset class="settings-identity">
+<legend>{{if .Address}}{{.Address}}{{else}}Send-as identity{{end}}</legend>
 <form class="identity-form" method="post" action="/settings/identities" hx-post="/settings/identities" hx-target="closest .settings" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <input type="hidden" name="identity_id" value="{{.ID}}">
 <p class="settings-field">
-<label>Display name <input id="identity-{{.ID}}-display-name" name="display_name" value="{{.DisplayName}}" autocomplete="off"{{.ErrorAttr "display_name"}}></label>
+<label for="identity-{{.ID}}-display-name">Display name</label>
+<input id="identity-{{.ID}}-display-name" name="display_name" value="{{.DisplayName}}" autocomplete="off"{{.ErrorAttr "display_name"}}>
 </p>
 <p class="settings-field">
-<label>From address <input id="identity-{{.ID}}-address" name="address" type="email" value="{{.Address}}" required{{.ErrorAttr "address"}}></label>
+<label for="identity-{{.ID}}-address">From address</label>
+<input id="identity-{{.ID}}-address" name="address" type="email" value="{{.Address}}" required{{.ErrorAttr "address"}}>
 </p>
 <p class="settings-field">
-<label>Reply-To <input id="identity-{{.ID}}-reply-to" name="reply_to" type="email" value="{{.ReplyTo}}" placeholder="optional"{{.ErrorAttr "reply_to"}}></label>
+<label for="identity-{{.ID}}-reply-to">Reply-To</label>
+<input id="identity-{{.ID}}-reply-to" name="reply_to" type="email" value="{{.ReplyTo}}" placeholder="optional"{{.ErrorAttr "reply_to"}}>
 </p>
 {{if .Error}}<p class="settings-field-error" id="identity-{{.ID}}-error" role="alert">{{.Error}}</p>{{end}}
 <button type="submit">Save identity</button>
 <a class="identity-delete" href="/settings/identities/delete/confirm?identity_id={{.ID}}" hx-get="/settings/identities/delete/confirm?identity_id={{.ID}}" hx-target="closest .settings" hx-swap="outerHTML">Delete identity</a>
 </form>
+</fieldset>
 {{end}}
+<fieldset class="settings-identity">
+<legend>Add a send-as identity</legend>
 <form class="identity-form identity-new" method="post" action="/settings/identities" hx-post="/settings/identities" hx-target="closest .settings" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <input type="hidden" name="identity_id" value="0">
 <p class="settings-field">
-<label>Display name <input id="identity-new-display-name" name="display_name" value="{{.NewIdentity.DisplayName}}" autocomplete="off"{{.NewIdentity.ErrorAttr "display_name"}}></label>
+<label for="identity-new-display-name">Display name</label>
+<input id="identity-new-display-name" name="display_name" value="{{.NewIdentity.DisplayName}}" autocomplete="off"{{.NewIdentity.ErrorAttr "display_name"}}>
 </p>
 <p class="settings-field">
-<label>From address <input id="identity-new-address" name="address" type="email" value="{{.NewIdentity.Address}}" required{{.NewIdentity.ErrorAttr "address"}}></label>
+<label for="identity-new-address">From address</label>
+<input id="identity-new-address" name="address" type="email" value="{{.NewIdentity.Address}}" required{{.NewIdentity.ErrorAttr "address"}}>
 </p>
 <p class="settings-field">
-<label>Reply-To <input id="identity-new-reply-to" name="reply_to" type="email" value="{{.NewIdentity.ReplyTo}}" placeholder="optional"{{.NewIdentity.ErrorAttr "reply_to"}}></label>
+<label for="identity-new-reply-to">Reply-To</label>
+<input id="identity-new-reply-to" name="reply_to" type="email" value="{{.NewIdentity.ReplyTo}}" placeholder="optional"{{.NewIdentity.ErrorAttr "reply_to"}}>
 </p>
 {{if .NewIdentity.Error}}<p class="settings-field-error" id="identity-new-error" role="alert">{{.NewIdentity.Error}}</p>{{end}}
 <button type="submit">Add identity</button>
 </form>
+</fieldset>
 </section>
 </section>
 {{end}}
