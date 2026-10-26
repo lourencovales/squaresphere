@@ -69,6 +69,11 @@ CalDAV event colours are the user's upstream choice and are **not** remapped (sp
   `[data-reminders]` and `[data-reminders-list]` but no longer ships
   `[data-reminders-enable]`; the settings page ships the consent control. Keep the check
   that the script is deferred and that no reminder markup is inline.
+- `tools/browser-smoke/cmd/smoke/main.go`: the `checkCalendarAlarms` probe moves with the
+  control. Assert the consent section on the settings page and the pending list on the
+  calendar; drop assertions on the removed `dataset.state`. The nested module must still
+  build (`cd tools/browser-smoke && go build ./...`); do not wire it into the root module or
+  CI.
 
 ## Acceptance criteria
 
