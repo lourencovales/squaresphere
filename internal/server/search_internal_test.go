@@ -74,7 +74,7 @@ func TestSearchRendersResultsAndSource(t *testing.T) {
 		`Alice Example`,
 		`Quarterly report`,
 		`2026-07-04 08:30`,
-		`1.0 KB`,
+		`class="message-unread-dot" aria-hidden="true"`,
 		`class="message-row unread"`,
 	} {
 		if !strings.Contains(body, want) {
