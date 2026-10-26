@@ -26,3 +26,29 @@ document.body.addEventListener("htmx:config:request", function (event) {
     event.detail.ctx.request.headers["X-Webmail-Composing"] = "1";
   }
 });
+
+// The native file input only shows a count, so the form lists the chosen
+// attachments by name beside it. The form is swapped into #mail-pane after this
+// script loads, so the handler is delegated from the document instead of bound
+// to an input that does not exist yet.
+document.addEventListener("change", function (event) {
+  const input = event.target;
+  if (!(input instanceof HTMLInputElement)) return;
+  if (!input.matches("[data-compose-files]")) return;
+  const list = input.form && input.form.querySelector("[data-compose-file-list]");
+  if (!list) return;
+  list.replaceChildren();
+  const files = input.files;
+  if (!files || files.length === 0) return;
+  if (files.length > 1) {
+    const count = document.createElement("li");
+    count.className = "compose-file-count";
+    count.textContent = files.length + " files selected";
+    list.append(count);
+  }
+  for (const file of files) {
+    const name = document.createElement("li");
+    name.textContent = file.name;
+    list.append(name);
+  }
+});

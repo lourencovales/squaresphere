@@ -11,31 +11,34 @@
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 {{if .InReplyTo}}<input type="hidden" name="in_reply_to" value="{{.InReplyTo}}">{{end}}
 {{if .References}}<input type="hidden" name="references" value="{{.References}}">{{end}}
+<!-- The rows are <div>s, not <p>s: the attachment row carries a <ul> of chosen
+     files, which a <p> would close before it. -->
+<div class="compose-grid">
 {{if gt (len .Identities) 1}}
-<p class="compose-field">
+<div class="compose-field">
 <label for="compose-from">From</label>
 <select id="compose-from" name="from">
 {{range .Identities}}<option value="{{.Address}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
 </select>
-</p>
+</div>
 {{end}}
-<p class="compose-field">
+<div class="compose-field">
 <label for="compose-to">To</label>
 <input id="compose-to" name="to" type="text" autocomplete="off" value="{{.To}}" required list="contact-suggestions">
-</p>
-<p class="compose-field">
+</div>
+<div class="compose-field">
 <label for="compose-cc">Cc</label>
 <input id="compose-cc" name="cc" type="text" autocomplete="off" value="{{.Cc}}" list="contact-suggestions">
-</p>
-<p class="compose-field">
+</div>
+<div class="compose-field">
 <label for="compose-bcc">Bcc</label>
 <input id="compose-bcc" name="bcc" type="text" autocomplete="off" value="{{.Bcc}}" list="contact-suggestions">
-</p>
+</div>
 {{if .Suggestions}}<datalist id="contact-suggestions">{{range .Suggestions}}<option value="{{.Email}}">{{.Name}}</option>{{end}}</datalist>{{end}}
-<p class="compose-field">
+<div class="compose-field compose-field-wide">
 <label for="compose-subject">Subject</label>
 <input id="compose-subject" name="subject" type="text" value="{{.Subject}}">
-</p>
+</div>
 <fieldset class="compose-format">
 <legend>Body format</legend>
 {{if .HTML}}<label><input type="radio" name="body_format" value="html" checked> HTML</label>
@@ -43,20 +46,28 @@
 {{else}}<label><input type="radio" name="body_format" value="text" checked> Plain text</label>
 <label><input type="radio" name="body_format" value="html"> HTML</label>{{end}}
 </fieldset>
-<p class="compose-field">
+<div class="compose-field compose-field-wide compose-field-body">
 <label for="compose-body">Message</label>
 <textarea id="compose-body" name="body" rows="12">{{.Body}}</textarea>
-</p>
-<p class="compose-field">
+</div>
+<div class="compose-field compose-field-wide">
 <label for="compose-attachments">Attachments</label>
-<input id="compose-attachments" name="attachments" type="file" multiple>
+<input class="compose-file-control" id="compose-attachments" name="attachments" type="file" multiple data-compose-files>
 <span class="compose-hint">up to {{.MaxSizeLabel}} per message</span>
-</p>
+<ul class="compose-file-list" data-compose-file-list></ul>
+</div>
+</div>
 <p id="compose-uploading" class="compose-uploading htmx-indicator" role="status">Sending…</p>
-<button type="submit">Save draft</button>
-<button type="submit" formaction="/compose/send"
+<!-- Save draft is the first submit button in document order: HTML implicit
+     submission (Enter in To or Subject) activates the first submit button, and
+     a stray Enter must save a draft rather than send the message. The row keeps
+     that order visually too, so focus order and reading order agree. -->
+<div class="compose-actions">
+<button type="submit" class="btn-secondary">Save draft</button>
+<button type="submit" class="btn-primary" formaction="/compose/send"
         hx-post="/compose/send" hx-target="#compose-status" hx-swap="innerHTML"
         hx-disable="this">Send</button>
+</div>
 </form>
 <div id="compose-status" class="compose-status" role="status">{{template "compose-status" .}}</div>
 </section>
