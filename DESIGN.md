@@ -159,7 +159,7 @@ shadow, blur or gradient: its panels separate by surface tone alone.
 ## Shapes
 
 Panels, inputs and buttons share a single corner radius, which is the only
-radius in the system; the dark control block takes its `rounded.base` from the
+radius in the system; the shared control block takes its `rounded.base` from the
 same token, so a field and a button match the panel they sit in. Badges are
 pills — a full-round radius at their own size. Circular dots mark calendar
 colours. Nothing else is rounded, and an element is never partially rounded.
