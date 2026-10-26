@@ -10,7 +10,7 @@ Five canonical roles, label strings equal to their names. See `docs/agents/triag
 
 ### Domain docs
 
-Single-context: `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+Single-context: `GLOSSARY.md` + `DESIGN.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 
 ## Working agreements
 
