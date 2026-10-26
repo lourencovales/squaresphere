@@ -1043,6 +1043,117 @@ progress {
   accent-color: var(--accent);
 }
 
+/* == surface: compose == */
+
+/* One label/field grid for the whole form, so the From/To/Cc/Bcc rows share a
+ * label column while Subject and the message take the full width. */
+.compose-grid {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.compose-field {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.25rem 1rem;
+  margin: 0;
+}
+
+/* A wide row puts its label above the control and gives the control the whole
+ * form width instead of the grid's field column. */
+.compose-field-wide {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 0.15rem;
+}
+
+/* rows="12" stays as the no-CSS fallback; with the stylesheet on, the message
+ * box is the form's dominant control and never shorter than 40vh. */
+.compose-field-body textarea {
+  min-height: 40vh;
+  resize: vertical;
+}
+
+.compose-format {
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.compose-format legend {
+  padding: 0;
+}
+
+.compose-hint {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+/* The shared input rule leaves file inputs alone, so the compose attachment
+ * control paints its own box from the control tokens; ::file-selector-button
+ * styles the inner button as a secondary control beside the chosen names. */
+.compose-file-control {
+  width: 100%;
+  padding: 0.25rem;
+  background: var(--surface-muted);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius);
+  color: var(--text);
+}
+
+.compose-file-control::file-selector-button {
+  margin-right: 0.5rem;
+  padding: 0.2rem 0.6rem;
+  background: var(--control-bg);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+/* Chosen attachments, filled by static/compose.js; the count line is the muted
+ * metadata above the file names. */
+.compose-file-list {
+  margin: 0.35rem 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.compose-file-list:empty {
+  display: none;
+}
+
+.compose-file-count {
+  color: var(--text-muted);
+}
+
+.compose-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin: 0.75rem 0 0;
+}
+
+/* Send is the compose view's primary action; Save draft stays on the surface
+ * as the secondary one so the two never compete for emphasis. */
+.compose-actions .btn-secondary {
+  background: var(--surface-muted);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius);
+  color: var(--text);
+}
+
+@media (max-width: 36rem) {
+  .compose-field {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    gap: 0.15rem;
+  }
+}
+
 /* == mobile shell == */
 
 /* One primary action per view fills with the accent and takes accent-contrast
