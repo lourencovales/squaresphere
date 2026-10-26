@@ -142,6 +142,52 @@ a {
   min-width: 8rem;
 }
 
+/* The narrow-screen menu carries what the desktop nav and the app bar hold at
+ * wide widths. These rules describe the wide layout (hidden); the max-width
+ * query below reveals it. */
+.mail-menu {
+  display: none;
+}
+
+/* A disclosure control, so its edge is the control boundary: `border-control`
+ * is declared in the dark block only, hence the light fallback to `border`.
+ * A bare var() would make the shorthand invalid in light and drop the edge. */
+.mail-menu > summary {
+  cursor: pointer;
+  padding: 0.25rem 0.6rem;
+  background: var(--surface-muted);
+  border: 1px solid var(--border-control, var(--border));
+  border-radius: var(--radius);
+}
+
+.mail-menu nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding-top: 0.4rem;
+}
+
+/* The filters ship inside <details open> so the wide layout keeps the single
+ * row the form had before: the summary is hidden and the disclosure's body is
+ * one flex row, which the form places between the subject field and the
+ * button. Styling the body rather than flattening the details keeps this clear
+ * of ::details-content, which every engine renders as a box of its own. The
+ * max-width query below restores the disclosure once the row no longer fits. */
+.mail-search .search-filters {
+  flex: 0 1 auto;
+}
+
+.mail-search .search-filters > summary {
+  display: none;
+}
+
+.mail-search .search-filters-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  align-items: end;
+}
+
 /* Three-pane layout: folders, message list, opened message. On wide screens
  * the panes sit side by side; narrow screens stack them. */
 .mail-body {
@@ -216,12 +262,17 @@ a {
   background: var(--selected);
 }
 
-.message-row.unread .message-subject {
-  font-weight: 700;
+.message-row.unread .message-link {
+  font-weight: 600;
 }
 
 .message-link {
+  font-weight: 400;
   text-decoration: none;
+}
+
+.message-date {
+  font-variant-numeric: tabular-nums;
 }
 
 /* An HTML body renders in the sandboxed message iframe. The frame has an opaque
@@ -332,13 +383,167 @@ kbd {
 }
 
 @media (max-width: 48rem) {
-  .mail-body {
-    grid-template-columns: 1fr;
+  .mail {
+    padding: 0.5rem;
   }
 
-  .message-table .message-size,
-  .message-table .message-flags {
+  .mail-toolbar {
+    gap: 0.4rem 0.5rem;
+    padding: 0.4rem 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .mail-toolbar h1 {
+    margin-right: auto;
+    font-size: 1rem;
+  }
+
+  /* Compose stays visible; the five destinations and the session controls move
+   * into the menu below. Hiding links inside the landmark leaves its accessible
+   * name, "Mail actions", on the one action a phone still shows. */
+  .mail-toolbar-actions a,
+  .mail-toolbar > .identity,
+  .mail-toolbar > .signout {
     display: none;
+  }
+
+  .mail-menu {
+    display: block;
+  }
+
+  .mail-menu[open] {
+    flex: 1 0 100%;
+  }
+
+  .mail-search {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 0.4rem 0.5rem;
+    width: 100%;
+  }
+
+  .mail-search > label {
+    grid-area: 1 / 1;
+  }
+
+  .mail-search > button {
+    grid-area: 1 / 2;
+  }
+
+  .mail-search .search-filters {
+    grid-area: 2 / 1 / 3 / 3;
+  }
+
+  .mail-search .search-filters-body {
+    display: block;
+  }
+
+  .mail-search .search-filters > summary {
+    display: list-item;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+
+  .mail-search .search-filters label:not(.search-check) {
+    margin-top: 0.4rem;
+  }
+
+  .mail-search .search-check {
+    flex-direction: row;
+    gap: 0.35rem;
+    align-items: center;
+  }
+
+  .mail-search input[type="search"],
+  .mail-search input[type="date"] {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .mail-body {
+    grid-template-columns: 1fr;
+    gap: 0.5rem;
+  }
+
+  /* The folder pane becomes one horizontally scrolling strip of chips: the two
+   * wrapper levels are flattened so every folder, at any depth, is a chip in the
+   * same row, and the pane keeps its panel but drops its padding. */
+  .folder-pane {
+    padding: 0.25rem 0.4rem;
+  }
+
+  .folder-list {
+    display: flex;
+    gap: 0.35rem;
+    overflow-x: auto;
+    padding-bottom: 0.15rem;
+  }
+
+  .folder-item,
+  .folder-children {
+    display: contents;
+  }
+
+  /* A chip is a control, not decoration, so its edge is the control boundary;
+   * `border-control` is dark-only, hence the light fallback to `border`. */
+  .folder-link {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 0.15rem 0.6rem;
+    border: 1px solid var(--border-control, var(--border));
+    border-radius: 999px;
+  }
+
+  .folder-link.selected {
+    border-color: var(--accent);
+  }
+
+  /* One row, two lines: sender and date, then the subject. */
+  .message-table,
+  .message-table tbody,
+  .message-table tr,
+  .message-table td {
+    display: block;
+  }
+
+  .message-table thead {
+    display: none;
+  }
+
+  .message-table [data-message-row] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "from date"
+      "subject subject";
+    gap: 0 0.5rem;
+    padding: 0.4rem 0.15rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .message-table td {
+    padding: 0;
+    border-bottom: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .message-from {
+    grid-area: from;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .message-date {
+    grid-area: date;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+  }
+
+  .message-subject {
+    grid-area: subject;
   }
 }
 
@@ -802,3 +1007,45 @@ kbd {
     accent-color: var(--accent);
   }
 }
+
+/* == mobile shell == */
+
+/* One primary action per view fills with the accent and takes accent-contrast
+ * ink; a destructive action carries danger ink on the surface instead of a
+ * fill, so the two variants never compete for the same emphasis. The class
+ * beats the dark-mode `button` element rule on specificity in both themes. */
+.btn-primary {
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  color: var(--accent-contrast);
+  font-weight: 600;
+}
+
+.btn-primary:hover {
+  filter: brightness(0.92);
+}
+
+.btn-danger {
+  background: transparent;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+  color: var(--danger);
+}
+
+.btn-danger:hover {
+  background: var(--surface-muted);
+}
+
+/* Unread is a dot plus a heavier subject. The weight alone was the only signal
+ * and made every unread subject read like a heading. */
+.message-unread-dot {
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
+  margin-right: 0.35rem;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+}
+

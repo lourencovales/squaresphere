@@ -121,6 +121,11 @@ narrow width while the message list takes the remaining space, with an opened
 message occupying that pane as a separate view. Panels never scroll the page
 horizontally; the pane that overflows scrolls inside itself.
 
+The one width query is `max-width: 48rem`; no other breakpoint exists. Below it
+the shell narrows rather than restacking: the app bar keeps Compose and folds
+the destinations and the session controls into a menu disclosure, the folder
+pane becomes a chip strip, and the message list renders as two-line blocks.
+
 Spacing comes from one ladder of quarter-rem steps. Gaps inside a control are
 the small steps, panel padding the middle step, and the gap between panels the
 same step as their outer margin, so panels align on a common grid.
@@ -160,7 +165,18 @@ colours. Nothing else is rounded, and an element is never partially rounded.
   text.
 - **Folder link** — full-width row; hover uses `surface-muted`, the current
   folder uses `selected` with a heavier weight, and the unread count sits in an
-  `accent` pill aligned to the trailing edge.
+  `accent` pill aligned to the trailing edge. Below `48rem` the folder pane is
+  one horizontally scrolling strip of chips instead: every folder, at any
+  depth, is a pill-shaped chip in that row, and the current chip carries
+  `selected` and `aria-current`.
+- **Message row** — one table row above `48rem`: sender, subject, date. Below
+  `48rem` it is a two-line block, sender and date on the first line and the
+  subject on the second, with no Size or Flags column in either. Unread is a
+  `600`-weight subject plus one `accent` dot; every date uses tabular figures.
+- **Button variants** — `primary` fills with `accent` and takes
+  `accent-contrast` ink; it marks the one action a surface leads with, currently
+  Compose. `danger` draws `danger` ink and border on the surface instead of a
+  fill and is reserved for destructive actions.
 - **Form control** — `border-control` edge, `control-bg` fill, `text` ink and
   `rounded.base`, with `text-muted` placeholders; a button instead fills with
   `surface-muted` and darkens to `border` on hover. In dark this is painted by

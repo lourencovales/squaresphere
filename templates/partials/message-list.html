@@ -10,20 +10,23 @@
 {{else}}{{if .Syncing}}<p class="message-syncing" role="status">{{.SyncingLabel}}</p>{{end}}
 {{if .Messages}}<table class="message-table">
 <thead>
-<tr><th scope="col">From</th><th scope="col">Subject</th><th scope="col">Date</th><th scope="col">Size</th><th scope="col">Flags</th></tr>
+<tr><th scope="col">From</th><th scope="col">Subject</th><th scope="col">Date</th></tr>
 </thead>
 <tbody>
-{{range .Messages}}<tr class="message-row{{if .Unread}} unread{{end}}" data-message-row="{{.UID}}">
-<td class="message-from">{{.From}}</td>
-<td class="message-subject"><a class="message-link" href="{{$.MessageURL .UID}}" hx-get="{{$.MessageURL .UID}}" hx-target="#mail-pane" hx-swap="innerHTML">{{if .Flagged}}<span class="message-flag" title="Flagged">Flagged</span> {{end}}{{if .HasAttachment}}<span class="message-attachment" title="Has attachment">Attachment</span> {{end}}{{.Subject}}</a></td>
-<td class="message-date">{{.DateLabel}}</td>
-<td class="message-size">{{.SizeLabel}}</td>
-<td class="message-flags">{{if .Unread}}<span class="flag-label flag-unread">Unread</span>{{end}}{{if .Flagged}}<span class="flag-label flag-flagged">Flagged</span>{{end}}</td>
-</tr>
-{{end}}</tbody>
+{{template "message-rows" .}}
+</tbody>
 </table>
 {{template "message-pager" .}}{{end}}
 {{if .Empty}}<p class="message-empty">No messages in this folder.</p>{{end}}{{end}}
+{{end}}
+
+{{define "message-rows"}}
+{{range .Messages}}<tr class="message-row{{if .Unread}} unread{{end}}" data-message-row="{{.UID}}">
+<td class="message-from">{{.From}}</td>
+<td class="message-subject">{{if .Unread}}<span class="message-unread-dot" aria-hidden="true"></span>{{end}}<a class="message-link" href="{{$.MessageURL .UID}}" hx-get="{{$.MessageURL .UID}}" hx-target="#mail-pane" hx-swap="innerHTML show:top">{{if .Flagged}}<span class="message-flag" title="Flagged">Flagged</span> {{end}}{{if .HasAttachment}}<span class="message-attachment" title="Has attachment">Attachment</span> {{end}}{{.Subject}}</a></td>
+<td class="message-date">{{.DateLabel}}</td>
+</tr>
+{{end}}
 {{end}}
 
 {{define "message-pager"}}

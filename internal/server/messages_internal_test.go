@@ -121,17 +121,13 @@ func TestMessageListRendersCachedRows(t *testing.T) {
 		`<th scope="col">From</th>`,
 		`<th scope="col">Subject</th>`,
 		`<th scope="col">Date</th>`,
-		`<th scope="col">Size</th>`,
-		`<th scope="col">Flags</th>`,
 		`Alice Example`,
 		`Hello there`,
 		`bob@example.test`,
 		`2026-03-04 05:06`,
-		`2.0 KB`,
-		`512 B`,
+		`data-message-row="42"`,
+		`class="message-unread-dot" aria-hidden="true"`,
 		`class="message-row unread"`,
-		`class="flag-label flag-unread">Unread<`,
-		`class="flag-label flag-flagged">Flagged<`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("message list missing %q:\n%s", want, body)
@@ -141,6 +137,11 @@ func TestMessageListRendersCachedRows(t *testing.T) {
 	// Only the first message is unread.
 	if got := strings.Count(body, `class="message-row unread"`); got != 1 {
 		t.Errorf("unread row count = %d, want 1", got)
+	}
+
+	// The unread dot marks the unread row alone; the read row has none.
+	if got := strings.Count(body, `class="message-unread-dot"`); got != 1 {
+		t.Errorf("unread dot count = %d, want 1", got)
 	}
 }
 
