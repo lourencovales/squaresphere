@@ -1,7 +1,7 @@
 # 04: accessibility mechanism
 
 **Type:** task
-**Status:** open
+**Status:** resolved
 **Blocked by:** `03` (both edit `static/app.css`; 03 moves the control rules)
 **Read first:** [`../brief-phase-b.md`](../brief-phase-b.md) — decisions 1–4, 6, 7.
 
@@ -42,6 +42,17 @@ Three destructive actions are unguarded: message `Delete` (`message.html`), cont
 4. **Field-level errors where identifiable.** `aria-describedby` + `aria-invalid` on: identities
    (display name / from address), compose recipients, search dates, contact fields. Login keeps
    its single generic `role="alert"` — no per-field association there, by design.
+
+   Identities and contacts render the error in the same fragment as the field, so the attributes
+   are plain template work. Compose recipients and search dates do not: their inputs live outside
+   the fragment that carries the error, so an error node opts in with
+   `data-error-for="<field id>"` and `static/ui.js` reflects `aria-invalid` / `aria-describedby`
+   onto that field after the swap — and **removes both when a later swap carries no error for
+   that field**, so a valid state never inherits a stale invalid one. The mapping stays generic;
+   only the compose and search pages gain a "which field" value. Search dates also need their
+   first validation: `parseSearchDate` currently treats a malformed date as unset, so a typo
+   silently returns unfiltered results. Add the error and a handler test; if it grows past ~15
+   lines or perturbs other tests, stop and report rather than reshaping the search handler.
 5. **Calendar colour filter** (`calendar.html`): wrap the checkbox in `<fieldset><legend>`, keep
    the dot as decoration, give the checkbox a text label.
 6. **Remove the duplicate "Keyboard shortcuts" `<details>` block** at the bottom of the mail
@@ -71,7 +82,11 @@ Three destructive actions are unguarded: message `Delete` (`message.html`), cont
   `aria-describedby` pointing at the message id, and `aria-invalid="true"` on the field; login's
   alert is unchanged.
 - The calendar colour filter is a `fieldset` with a `legend` and a text label.
-- "Keyboard shortcuts" appears once on `/mail`.
+- The inline `<details class="keyboard-help">` block is gone from `/mail`. The destination then
+  appears **once per nav** — the desktop toolbar and the mobile menu — exactly like Settings,
+  Filters, Contacts and Calendar, because that duplication is what the mobile shell deliberately
+  introduced in ticket `01`. The original wording here ("appears once") was written before that,
+  and relabelling one destination to satisfy it would be inconsistency, not correctness.
 - ADR-0016 carries the corrections section.
 - `gofmt -l .`, `CGO_ENABLED=0 go build ./...`, `go vet ./...`, `go test ./...` pass, with new
   handler tests for the three confirm routes.

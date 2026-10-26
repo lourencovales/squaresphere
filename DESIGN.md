@@ -191,6 +191,14 @@ colours. Nothing else is rounded, and an element is never partially rounded.
   `surface-muted` and darkens to `border` on hover. One shared rule block paints
   this in both themes, with no component classes. `input[type="file"]` keeps its
   native rendering in both, because its inner button cannot be styled.
+- **Confirmation view** — a panel-headed surface that replaces what it acts on:
+  a heading naming the object, one identifying line (subject, name, address —
+  never a body), and two actions, Confirm in `danger` ink and Cancel as a plain
+  button. It is a view, not a dialog: no overlay, no focus trap, and the same
+  links work with JavaScript disabled.
+- **Announcer** — two visually-hidden regions, present from first paint and
+  empty until something is announced. Listed here only so nobody styles them
+  into view; they carry no visual design.
 - **Focus ring** — a two-pixel `focus` outline (yellow in everforest) offset
   from the control, drawn by one global rule for every interactive element. No
   component overrides it.

@@ -1,7 +1,7 @@
 # 02: contrast gate and DESIGN.md drift check
 
 **Type:** task
-**Status:** open
+**Status:** resolved
 **Blocked by:** —
 **Read first:** [`../brief.md`](../brief.md) — constraints and parallel-work rules.
 

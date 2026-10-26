@@ -1937,3 +1937,61 @@ The nine findings above, each now fixed with a test (or explicitly accepted with
 **File targets:** `docs/security/threat-model.md`, `.scratch/webmail-v1.0/issues/10-security-followups.md`
 
 ---
+
+## Phase v1.2-1: The UI review and the everforest design language
+
+v1.2 is a design-language release, not a feature release. A rendered-evidence review of v1.0 (screenshots across light/dark and desktop/phone, plus WCAG measurement of every token pair) found the palette accessible and the interface structurally wrong: unusable at phone width, no persistent announcement surface, unguarded destructive actions, and controls that had no styling at all. ADR-0016 records the direction (everforest, dark first) and, unusually for an ADR here, retracts three of the review's own findings because the implementation disproved them. Dark shipped on the v1.1 branch; v1.2 adds light, the mobile shell, a contrast gate that tests both palettes, and the accessibility mechanism.
+
+### Tasks
+
+### v1.2-1.1 Mobile shell and message list
+
+**Depends on:** none
+
+One-row app bar with a native details menu, one search field with a filters disclosure, a folder chip strip, and two-line message cards below 48rem. Size and Flags columns dropped, unread carried by weight plus a dot, row markup extracted into one shared partial used by the list, search and realtime paths. Introduces .btn-primary and .btn-danger.
+
+**Acceptance criteria:**
+
+- No horizontal overflow at 390x844, first row within 260px of the top
+- 1440x900 unchanged except the intended column/unread changes
+- Existing test assertions on message-row, data-message-row and the table classes still hold
+
+### v1.2-1.2 Contrast gate and DESIGN.md drift check
+
+**Depends on:** none
+
+Parses both :root palettes out of the served stylesheet and asserts an explicit role table: text roles at 4.5, control boundaries at 3.0, --border the single documented exemption, pairs skipped only when a token is absent from that palette. A second test hand-parses DESIGN.md frontmatter and asserts it equals the dark block, so documentation drift fails CI without a YAML dependency.
+
+**Acceptance criteria:**
+
+- Every pair is reported with its measured ratio
+- A misspelt token name fails rather than being skipped
+- go.mod unchanged
+
+### v1.2-1.3 Everforest light palette
+
+**Depends on:** none
+
+The light block becomes everforest light with the same hue-preserved fitted-ink rule as dark, and the control rules leave the dark media query so both themes style inputs and buttons from tokens. Two values moved from the ADR's arithmetic because they had to satisfy a tighter background: text-muted and border-control.
+
+**Acceptance criteria:**
+
+- Light control boundary measured at 3.29 on the panel and 3.10 on the workspace
+- Dark block unchanged
+- Contrast gate asserts light boundary pairs instead of skipping them
+
+### v1.2-1.4 Accessibility mechanism
+
+**Depends on:** none
+
+Persistent polite and assertive regions fed by static/ui.js from whatever a swapped fragment announces; three server-rendered confirmation views for message, contact and identity deletion; field-level aria-describedby/aria-invalid via an opt-in data-error-for mapping that clears itself when the error goes; focus moved after the four measured swap cases and left alone on a folder switch; first validation of search dates; duplicate keyboard-shortcuts block removed.
+
+**Acceptance criteria:**
+
+- A settings save announces into the polite region
+- The delete path lands focus on its confirm heading
+- A folder switch keeps focus on the folder link
+- Login keeps its single generic alert
+- No aria-busy anywhere
+
+---

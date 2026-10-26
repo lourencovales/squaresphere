@@ -1,7 +1,7 @@
 # 03: everforest light palette
 
 **Type:** task
-**Status:** open
+**Status:** resolved
 **Blocked by:** —
 **Read first:** [`../brief-phase-b.md`](../brief-phase-b.md) — decisions 5 and 7, and the gates.
 

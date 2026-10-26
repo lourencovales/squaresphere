@@ -1,7 +1,7 @@
 # 01: mobile shell and message list
 
 **Type:** task
-**Status:** open
+**Status:** resolved
 **Blocked by:** —
 **Read first:** [`../brief.md`](../brief.md) — the seven decisions, the test constraints, and the parallel-work rules.
 

@@ -4,6 +4,19 @@
 **Inputs:** `.scratch/webmail-v1.1/review.md` (the UI review), `docs/adr/0016-ui-design-direction.md`
 **Shipped already:** v1.1 ticket `01` — everforest dark palette (ADR-0016 decision 6 and 7 included)
 
+## Status (2026-10-26)
+
+| Plan id | Ticket file | State |
+| --- | --- | --- |
+| T1 | `issues/01-mobile-shell.md` | merged (`f738ddc`, fix `b2ad0f9`; review PASS, 1 minor fixed) |
+| T8 | `issues/02-contrast-gate.md` | merged (`ab2feac`, fix `5fe7c86`; review PASS, 1 P2 fixed) |
+| T7 | `issues/03-light-palette.md` | merged (`70bbc19`, fix `8d7a4c7`; review PASS, 1 P2 fixed) |
+| T2 | `issues/04-accessibility.md` | merged (`9dfb964`, fix `337c8e6`; review PASS, 1 P1 + 1 P2 fixed) |
+| T3–T6, T9, T10 | not written yet | **not started** — v1.2 closes after ticket 04; phase C/D await a decision |
+
+The plan's ids are planning handles; the ticket files carry the real numbering and are what
+`git log` and the review briefs reference.
+
 ## How these items are grouped
 
 One ticket = **one surface** or **one cross-cutting mechanism**. That is the only grouping
