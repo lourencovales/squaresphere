@@ -348,14 +348,134 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
+/* == surface: message == */
+
+/* The message view reads top-down: a compact header block (From and the date on
+ * one row, the date pushed to its end), recipients collapsed behind a native
+ * disclosure so the addresses stay in the HTML and open with JavaScript off,
+ * and one wrapping action row under them. */
+.message-view {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.message-subject {
+  margin: 0 0 0.25rem;
+  font-size: 1.15rem;
+}
+
+.message-meta {
+  margin: 0;
+}
+
+.message-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem 0.5rem;
+}
+
+.message-meta-label {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.message-meta-value {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The date is the last cell of the From row, pushed flush right by `auto`: one
+ * visual row, not a fourth label/value pair. */
+.message-meta-date {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* `min-width: 0` lets the summary's ellipsis win inside the flex row instead of
+ * stretching the row to the longest address. */
+.message-recipients {
+  min-width: 0;
+}
+
+.message-recipients-cell {
+  margin: 0;
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.message-recipients-summary {
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-recipients-list {
+  list-style: none;
+  margin: 0.25rem 0 0;
+  padding: 0;
+}
+
+.message-recipient {
+  overflow-wrap: anywhere;
+}
+
+/* One action row directly under the headers, so Reply and Delete stay above the
+ * fold on a long message; at phone width the controls wrap instead of
+ * overflowing the pane. Each control's edge is --border-control, the measured
+ * control boundary. .btn-primary and .btn-danger are single-class rules later
+ * in this sheet, so they win over these for the two emphasised controls. */
+.message-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+
+.message-action-form {
+  display: flex;
+  margin: 0;
+}
+
+.message-reply,
+.message-reply-all,
+.message-forward,
+.message-flag,
+.message-delete {
+  padding: 0.2rem 0.65rem;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+  color: var(--text);
+  font: inherit;
+  text-decoration: none;
+}
+
+/* A plain-text body gets a readable measure instead of a full-pane line; a long
+ * unbreakable token scrolls inside the block rather than widening the pane. */
+.message-body {
+  max-width: 72ch;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  margin: 0.5rem 0;
+}
+
 /* An HTML body renders in the sandboxed message iframe. The frame has an opaque
  * origin, so message-frame.js cannot read its scrollHeight to auto-fit it: this
  * viewport-relative height is the fallback it leaves in place, and a longer
  * message scrolls inside the frame instead of clipping to the browser default
- * (~150px). */
+ * (~150px). The measure caps the frame like the plain-text body, outside the
+ * frame document: no rule here reaches inside the sandbox. */
 .message-body.message-html {
   display: block;
   width: 100%;
+  max-width: 72ch;
   height: 70vh;
   min-height: 24rem;
   border: 1px solid var(--border);
