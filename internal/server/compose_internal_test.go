@@ -175,9 +175,11 @@ func composeOpeningTag(t *testing.T, body, marker string) string {
 }
 
 // TestComposeFormActionsAreOrderedAndClassed pins the v1.3 action hierarchy:
-// Send is the primary action and renders first in document order, so the no-CSS
-// layout reads the same way as the styled one, and each button keeps the
-// posting target it had.
+// Send is the primary action, each button keeps the posting target it had, and
+// Save draft comes first in document order — HTML implicit submission (Enter in
+// To or Subject) activates the first submit button, so a stray Enter must save a
+// draft, never send the message. The stylesheet's `order` rule renders Send
+// first; compose_css_test.go pins that visual half.
 func TestComposeFormActionsAreOrderedAndClassed(t *testing.T) {
 	body := composeFragment(t)
 
@@ -197,8 +199,8 @@ func TestComposeFormActionsAreOrderedAndClassed(t *testing.T) {
 		t.Errorf("Save draft posts somewhere other than the form action: %s", save)
 	}
 
-	if strings.Index(body, send) > strings.Index(body, save) {
-		t.Errorf("Save draft renders before Send; the primary action comes first:\n%s", body)
+	if strings.Index(body, save) > strings.Index(body, send) {
+		t.Errorf("Send renders before Save draft, so implicit submission would send the message:\n%s", body)
 	}
 }
 

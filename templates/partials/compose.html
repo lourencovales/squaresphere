@@ -58,11 +58,15 @@
 </div>
 </div>
 <p id="compose-uploading" class="compose-uploading htmx-indicator" role="status">Sending…</p>
+<!-- Save draft is the first submit button in document order: HTML implicit
+     submission (Enter in To or Subject) activates the first submit button, and
+     a stray Enter must save a draft rather than send the message. CSS order
+     renders Send first. -->
 <div class="compose-actions">
+<button type="submit" class="btn-secondary">Save draft</button>
 <button type="submit" class="btn-primary" formaction="/compose/send"
         hx-post="/compose/send" hx-target="#compose-status" hx-swap="innerHTML"
         hx-disable="this">Send</button>
-<button type="submit" class="btn-secondary">Save draft</button>
 </div>
 </form>
 <div id="compose-status" class="compose-status" role="status">{{template "compose-status" .}}</div>

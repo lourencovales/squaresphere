@@ -62,6 +62,14 @@ func TestAppCSSStylesComposeSurface(t *testing.T) {
 			t.Errorf("attachment control rule missing %q:\n%s", want, control)
 		}
 	}
+
+	// Save draft comes first in the markup so implicit submission saves rather
+	// than sends; the flex order rule pulls the primary Send action back to the
+	// left so the styled layout still reads primary-first.
+	primary := composeCSSRule(t, section, ".compose-actions .btn-primary {")
+	if !strings.Contains(primary, "order: -1") {
+		t.Errorf("primary action rule does not order Send first visually:\n%s", primary)
+	}
 }
 
 // composeCSSRule returns the declarations of the first rule whose selector text

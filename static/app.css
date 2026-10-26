@@ -1137,6 +1137,12 @@ progress {
   margin: 0.75rem 0 0;
 }
 
+/* Save draft comes first in the markup so a stray Enter saves a draft instead
+ * of sending; the visual order puts the primary Send action first again. */
+.compose-actions .btn-primary {
+  order: -1;
+}
+
 /* Send is the compose view's primary action; Save draft stays on the surface
  * as the secondary one so the two never compete for emphasis. */
 .compose-actions .btn-secondary {
