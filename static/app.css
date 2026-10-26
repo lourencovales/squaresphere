@@ -1131,16 +1131,14 @@ progress {
   color: var(--text-muted);
 }
 
+/* Save draft comes first in the markup so a stray Enter saves a draft instead
+ * of sending. No `order` override: the visual order follows the document
+ * order, so keyboard focus and reading order agree — Save draft on the left,
+ * the primary Send on the right. */
 .compose-actions {
   display: flex;
   gap: 0.5rem;
   margin: 0.75rem 0 0;
-}
-
-/* Save draft comes first in the markup so a stray Enter saves a draft instead
- * of sending; the visual order puts the primary Send action first again. */
-.compose-actions .btn-primary {
-  order: -1;
 }
 
 /* Send is the compose view's primary action; Save draft stays on the surface

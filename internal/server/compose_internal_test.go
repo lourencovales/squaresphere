@@ -175,11 +175,11 @@ func composeOpeningTag(t *testing.T, body, marker string) string {
 }
 
 // TestComposeFormActionsAreOrderedAndClassed pins the v1.3 action hierarchy:
-// Send is the primary action, each button keeps the posting target it had, and
 // Save draft comes first in document order — HTML implicit submission (Enter in
 // To or Subject) activates the first submit button, so a stray Enter must save a
-// draft, never send the message. The stylesheet's `order` rule renders Send
-// first; compose_css_test.go pins that visual half.
+// draft, never send the message — and Send comes second as the only primary
+// action. The stylesheet lays the row out in that same order; compose_css_test.go
+// pins that half.
 func TestComposeFormActionsAreOrderedAndClassed(t *testing.T) {
 	body := composeFragment(t)
 
@@ -202,6 +202,29 @@ func TestComposeFormActionsAreOrderedAndClassed(t *testing.T) {
 	if strings.Index(body, save) > strings.Index(body, send) {
 		t.Errorf("Send renders before Save draft, so implicit submission would send the message:\n%s", body)
 	}
+
+	actions := composeActionsRow(t, body)
+	if got := strings.Count(actions, `type="submit"`); got != 2 {
+		t.Errorf("actions row has %d submit buttons, want Save draft and Send:\n%s", got, actions)
+	}
+	if got := strings.Count(actions, `class="btn-primary"`); got != 1 {
+		t.Errorf("actions row has %d primary buttons, want only Send:\n%s", got, actions)
+	}
+}
+
+// composeActionsRow returns the markup of the .compose-actions wrapper and its
+// buttons, so an assertion can count what the row holds.
+func composeActionsRow(t *testing.T, body string) string {
+	t.Helper()
+	start := strings.Index(body, `<div class="compose-actions">`)
+	if start < 0 {
+		t.Fatalf("compose form has no .compose-actions row:\n%s", body)
+	}
+	row := body[start:]
+	if end := strings.Index(row, "</div>"); end >= 0 {
+		row = row[:end]
+	}
+	return row
 }
 
 // TestComposeFormAttachmentHooks pins the attachment controls: the native file

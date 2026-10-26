@@ -64,11 +64,17 @@ func TestAppCSSStylesComposeSurface(t *testing.T) {
 	}
 
 	// Save draft comes first in the markup so implicit submission saves rather
-	// than sends; the flex order rule pulls the primary Send action back to the
-	// left so the styled layout still reads primary-first.
-	primary := composeCSSRule(t, section, ".compose-actions .btn-primary {")
-	if !strings.Contains(primary, "order: -1") {
-		t.Errorf("primary action rule does not order Send first visually:\n%s", primary)
+	// than sends, and the row lays the two out left to right without reordering
+	// them: a visual override would put focus order and reading order at odds.
+	actions := composeCSSRule(t, section, ".compose-actions {")
+	if !strings.Contains(actions, "display: flex") {
+		t.Errorf("compose actions row is not a flex row:\n%s", actions)
+	}
+	if !strings.Contains(actions, "gap:") {
+		t.Errorf("compose actions row has no gap between the buttons:\n%s", actions)
+	}
+	if strings.Contains(section, ".compose-actions .btn-primary {") {
+		t.Error("compose section still overrides the action order; the row should follow document order")
 	}
 }
 
