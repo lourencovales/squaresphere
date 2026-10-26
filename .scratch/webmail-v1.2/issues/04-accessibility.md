@@ -46,9 +46,7 @@ Three destructive actions are unguarded: message `Delete` (`message.html`), cont
    the dot as decoration, give the checkbox a text label.
 6. **Remove the duplicate "Keyboard shortcuts" `<details>` block** at the bottom of the mail
    surface; the app-bar link to `/help` stays.
-7. **ADR-0016 correction section**: B5 retracted (controls had no border rule at all; the UA
-   border passes), B1 restated (24 nodes exist; persistence is what is missing), B2 narrowed
-   (htmx 4 restores focus by id).
+7. ~~**ADR-0016 correction section**~~ — **already done in ticket `03`**; do not repeat it.
 
 ## Do not
 
