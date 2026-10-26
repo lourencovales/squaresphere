@@ -412,6 +412,33 @@ kbd {
   margin: 0 0 0.75rem;
 }
 
+/* == surface: settings == */
+
+/* Values are saved per section, so each section is a panel with its own legend
+ * and its own Save: the fieldset is what makes that scope visible instead of
+ * one form collecting every preference at the foot of the page. */
+.settings fieldset {
+  max-width: 30rem;
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem 1rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.settings legend {
+  padding: 0 0.35rem;
+  font-weight: 600;
+}
+
+/* The preferences section is the tall one; sticking its Save to the bottom of
+ * the viewport keeps the section's one action reachable without scrolling to
+ * the end of the list. */
+.settings-save {
+  position: sticky;
+  bottom: 0.5rem;
+}
+
 @media (max-width: 48rem) {
   .mail {
     padding: 0.5rem;

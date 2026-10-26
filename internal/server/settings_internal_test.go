@@ -316,3 +316,98 @@ func TestMessageRowsUseUserTimezone(t *testing.T) {
 		t.Errorf("DateLabel = %q, want %q", got, want)
 	}
 }
+
+// settingsGetBody renders the settings page for user and returns the markup.
+func settingsGetBody(t *testing.T, s *Server, user *AuthUser) string {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/settings", nil)
+	req = req.WithContext(context.WithValue(t.Context(), authUserKey{}, user))
+	rec := httptest.NewRecorder()
+	s.handleSettings(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	return rec.Body.String()
+}
+
+// settingsMarkupFrom returns the markup after marker, failing when it is absent.
+func settingsMarkupFrom(t *testing.T, body, marker string) string {
+	t.Helper()
+	_, after, ok := strings.Cut(body, marker)
+	if !ok {
+		t.Fatalf("settings page missing %q:\n%s", marker, body)
+	}
+	return after
+}
+
+// settingsMarkupBetween returns the markup between start and the next end
+// marker, failing when either is absent.
+func settingsMarkupBetween(t *testing.T, body, start, end string) string {
+	t.Helper()
+	section, _, ok := strings.Cut(settingsMarkupFrom(t, body, start), end)
+	if !ok {
+		t.Fatalf("settings page missing %q after %q:\n%s", end, start, body)
+	}
+	return section
+}
+
+// TestSettingsPreferencesAreOneFieldset proves the preference rows are one
+// fieldset panel with a legend, that its Save names the preferences it saves,
+// and that it is the page's only primary action.
+func TestSettingsPreferencesAreOneFieldset(t *testing.T) {
+	s := settingsTestServer(t, &fakeSettingsStore{})
+	body := settingsGetBody(t, s, settingsUser())
+
+	preferences := settingsMarkupBetween(t, body, `<form class="settings-form"`, "</form>")
+	for _, want := range []string{
+		"<fieldset>",
+		"<legend>Preferences</legend>",
+		`<label for="settings-page-size">Messages per page</label>`,
+		`<datalist id="settings-timezones">`,
+		`hx-post="/settings"`,
+		`hx-target="closest .settings"`,
+		`hx-swap="outerHTML"`,
+		`class="settings-save btn-primary"`,
+		">Save preferences</button>",
+	} {
+		if !strings.Contains(preferences, want) {
+			t.Errorf("preferences section missing %q:\n%s", want, preferences)
+		}
+	}
+	if got := strings.Count(body, "btn-primary"); got != 1 {
+		t.Errorf("primary buttons = %d, want 1 (the preferences Save):\n%s", got, body)
+	}
+}
+
+// TestSettingsSectionsPostOnlyTheirOwnFields proves a section's Save submits
+// that section alone: preferences carries no identity input, and the identity
+// section carries no preference.
+func TestSettingsSectionsPostOnlyTheirOwnFields(t *testing.T) {
+	ids := &fakeIdentityStore{rows: []store.Identity{{ID: 7, UserID: 4, Address: "alias@example.org"}}}
+	s := identityTestServer(t, ids)
+	body := settingsGetBody(t, s, settingsUser())
+
+	preferences := settingsMarkupBetween(t, body, `<form class="settings-form"`, "</form>")
+	for _, unwanted := range []string{`name="identity_id"`, "/settings/identities"} {
+		if strings.Contains(preferences, unwanted) {
+			t.Errorf("preferences form carries %q, so saving preferences would post identities:\n%s", unwanted, preferences)
+		}
+	}
+
+	identities := settingsMarkupFrom(t, body, `<section class="settings-identities"`)
+	for _, unwanted := range []string{`name="page_size"`, `name="body_preference"`, `name="remote_policy"`, `name="timezone"`} {
+		if strings.Contains(identities, unwanted) {
+			t.Errorf("identity section carries %q, so saving an identity would post preferences:\n%s", unwanted, identities)
+		}
+	}
+	for _, want := range []string{
+		`<form class="identity-form" method="post" action="/settings/identities"`,
+		`hx-post="/settings/identities"`,
+		`hx-target="closest .settings"`,
+		`hx-swap="outerHTML"`,
+	} {
+		if !strings.Contains(identities, want) {
+			t.Errorf("identity section missing %q:\n%s", want, identities)
+		}
+	}
+}
