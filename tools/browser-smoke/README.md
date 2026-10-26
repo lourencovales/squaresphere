@@ -83,10 +83,14 @@ drags its resize handle down another, then presses ArrowDown twice to confirm a
 keyboard move persists and keeps focus on the block across the htmx swap, and
 asserts the re-rendered block reflects the persisted times before deleting the
 event. Its `ALARMS` check grants the notifications
-permission over CDP, then asserts the calendar page carries the reminders
-consent control, loads `calendar-alarms.js`, and reports the granted state.
-Actual OS notification display is not observable over CDP, so the check is
-honest about asserting the app's own state reporting rather than a popup.
+permission over CDP, then asserts the settings page carries the reminder
+consent row — `.settings-reminders` with its `[data-reminders-enable]` button
+and `[data-reminders-state]` line, the button hidden once the choice is made
+and the line reporting the granted sentence — that `calendar-alarms.js` loads,
+and that the calendar keeps its hidden `[data-reminders]` container with the
+pending `[data-reminders-list]` and carries no consent button. Actual OS
+notification display is not observable over CDP, so the check is honest about
+asserting the app's own state reporting rather than a popup.
 Its `SW-REGISTERED` check waits for the service worker to control the page, and
 its `OFFLINE-PAGE` check caches `/mail` online, cuts the network through CDP
 (network-conditions rule + `OverrideNetworkState`), reloads, and asserts the

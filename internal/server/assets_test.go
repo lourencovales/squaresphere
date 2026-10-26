@@ -430,6 +430,75 @@ func TestKeyboardScriptSuppressesWhileTyping(t *testing.T) {
 	}
 }
 
+// TestAppCSSCalendarToolbarIsOneRow proves the toolbar is a three-column grid
+// rather than a space-between flex row whose children drifted onto separate
+// visual rows: the period nav, the view switcher and New event each own a
+// column, and the phone-width override is two deliberate rows.
+func TestAppCSSCalendarToolbarIsOneRow(t *testing.T) {
+	css := servedStylesheet(t)
+	banner := strings.Index(css, "/* == surface: calendar == */")
+	if banner < 0 {
+		t.Fatal("app.css has no /* == surface: calendar == */ banner")
+	}
+	if mobile := strings.Index(css, "/* == mobile shell == */"); mobile >= 0 && banner > mobile {
+		t.Errorf("the calendar banner sits at offset %d, after the mobile shell section at %d; insert it beside the calendar rules", banner, mobile)
+	}
+
+	toolbar := cssRule(t, css, ".calendar-toolbar")
+	for _, want := range []string{"display: grid", "grid-template-columns: auto 1fr auto", "align-items: center"} {
+		if !strings.Contains(toolbar, want) {
+			t.Errorf(".calendar-toolbar is missing %q:\n%s", want, toolbar)
+		}
+	}
+	for _, unwanted := range []string{"space-between", "flex-wrap"} {
+		if strings.Contains(toolbar, unwanted) {
+			t.Errorf(".calendar-toolbar still spreads its parts with %q, which is what let them drift apart:\n%s", unwanted, toolbar)
+		}
+	}
+
+	// Below 48rem the same grid becomes two rows: period nav beside New event,
+	// then the view switcher underneath.
+	const phoneHead = "\n  .calendar-toolbar {\n"
+	_, rest, found := strings.Cut(css, phoneHead)
+	if !found {
+		t.Error("app.css has no phone-width .calendar-toolbar rule")
+	} else if block, _, closed := strings.Cut(rest, "\n  }"); !closed {
+		t.Errorf("the phone-width .calendar-toolbar rule is not terminated:\n%s", rest)
+	} else if !strings.Contains(block, "grid-template-columns") {
+		t.Errorf("the phone-width .calendar-toolbar rule does not lay out its own rows:\n%s", block)
+	}
+}
+
+// TestAppCSSCalendarMicroLabelsDropLetterSpacing pins that the calendar's
+// uppercase micro-labels no longer track their type out: the four overrides
+// v1.1's review flagged are gone and no replacement tracking was added.
+func TestAppCSSCalendarMicroLabelsDropLetterSpacing(t *testing.T) {
+	css := servedStylesheet(t)
+	for _, sel := range []string{
+		".calendar-grid th",
+		".calendar-hourgrid th",
+		".calendar-day",
+		".calendar-hourgrid .hourgrid-allday-label",
+	} {
+		if rule := cssRule(t, css, sel); strings.Contains(rule, "letter-spacing") {
+			t.Errorf("%s still sets letter-spacing:\n%s", sel, rule)
+		}
+	}
+}
+
+// TestAppCSSCalendarEventColoursStayThirdParty proves the calendar keeps
+// painting the colour CalDAV gives an event rather than remapping it onto the
+// palette: both event-colour rules take the inline --dot property.
+func TestAppCSSCalendarEventColoursStayThirdParty(t *testing.T) {
+	css := servedStylesheet(t)
+	if dot := cssRule(t, css, ".calendar .dot"); !strings.Contains(dot, "background: var(--dot") {
+		t.Errorf(".calendar .dot no longer paints the colour it is given:\n%s", dot)
+	}
+	if event := cssRule(t, css, ".grid-event"); !strings.Contains(event, "var(--dot") {
+		t.Errorf(".grid-event no longer paints its event colour:\n%s", event)
+	}
+}
+
 // TestBaseIncludesCalendarAlarmsAsset proves the layout loads the open-tab
 // calendar reminders script, which the calendar page's hidden reminder list
 // depends on.
@@ -444,9 +513,11 @@ func TestBaseIncludesCalendarAlarmsAsset(t *testing.T) {
 }
 
 // TestCalendarAlarmsScriptWiresReminders proves the script targets the
-// server-rendered markers, asks for permission through a real control, and
-// reschedules after an htmx swap. The behaviour itself needs a live browser;
-// this pins the wiring that browser depends on.
+// server-rendered markers and asks for permission through a real control. The
+// consent control and the scheduling container are found independently, so the
+// settings page can hold the first and the calendar only the second. The
+// behaviour itself needs a live browser; this pins the wiring that browser
+// depends on.
 func TestCalendarAlarmsScriptWiresReminders(t *testing.T) {
 	rec := get(t, "/static/calendar-alarms.js")
 	if rec.Code != http.StatusOK {
@@ -456,6 +527,7 @@ func TestCalendarAlarmsScriptWiresReminders(t *testing.T) {
 	for _, want := range []string{
 		`[data-reminders]`,
 		`[data-reminders-enable]`,
+		`[data-reminders-state]`,
 		`[data-reminders-list]`,
 		`data-at`,
 		`Notification.requestPermission()`,
@@ -466,6 +538,27 @@ func TestCalendarAlarmsScriptWiresReminders(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("calendar-alarms.js missing %q", want)
 		}
+	}
+}
+
+// TestCalendarAlarmsScriptNeverPostsAnEmptySchedule proves the scheduler reads
+// the pending list before it posts: the settings page has the consent control
+// but no alarms, and an empty schedule-alarms message would cancel the
+// calendar's real one.
+func TestCalendarAlarmsScriptNeverPostsAnEmptySchedule(t *testing.T) {
+	body := get(t, "/static/calendar-alarms.js").Body.String()
+	for _, want := range []string{
+		"var alarms = currentAlarms(box);",
+		"if (!alarms.length) return;",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("calendar-alarms.js does not guard the schedule post with %q", want)
+		}
+	}
+	// Every message that posts a schedule is preceded by the guard in the same
+	// function body, so the count has to stay one guard per post.
+	if posted, guarded := strings.Count(body, `type: "schedule-alarms"`), strings.Count(body, "if (!alarms.length) return;"); posted != guarded {
+		t.Errorf("schedule-alarms posts = %d, empty-list guards = %d; each post needs its own guard", posted, guarded)
 	}
 }
 
