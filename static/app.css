@@ -7,7 +7,13 @@
  * file to load from /static/.
  *
  * Layout: .mail-body is a three-pane grid on wide screens (folders | list |
- * message) and collapses to a single scrolling column on narrow screens. */
+ * message) and collapses to a single scrolling column on narrow screens.
+ *
+ * Stacking: three levels, each the lowest that carries its job. The offline
+ * banner paints at 100 above everything; the skip link takes 10 so it clears
+ * page content when it takes focus; the calendar grid keeps 2 and 5 inside
+ * itself, where a cell's date link sits above the absolutely positioned events
+ * and a dragged event rises above them both. */
 
 :root {
   color-scheme: light dark;
@@ -97,6 +103,72 @@ a {
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--border);
   border-radius: var(--radius);
+}
+
+/* == surface: prose == */
+
+/* Prose keeps a readable measure: past ~72 characters the eye loses the line it
+ * is returning to. The shortcut table is the widest thing in the help page and
+ * stays inside the same measure. */
+.help {
+  max-width: 72ch;
+  margin: 2rem auto;
+  padding: 0 1rem;
+}
+
+/* == surface: login == */
+
+/* /login is the one page that is not a pane of the shell, and `--control-bg`
+ * equals `--bg` in both palettes, so a bare field there is bounded only by its
+ * border and the page reads as floating inputs. The section is the panel and
+ * also the element an htmx swap replaces (hx-target="#login"), so a swapped
+ * fragment can never nest inside a second panel. `min()` lets the measure win
+ * on a desktop and leaves a phone a 1rem inset instead of a horizontal
+ * scrollbar. */
+.login {
+  max-width: min(26rem, 100% - 2rem);
+  margin: 2rem auto;
+  padding: 1.5rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.login h1 {
+  margin: 0 0 1rem;
+  font-size: 1.25rem;
+}
+
+/* Labels sit above their fields on the same rhythm as .settings-field. The class
+ * is local so this surface's rules stay in this region. */
+.login-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0 0 0.75rem;
+}
+
+.login-field label {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.login-field input {
+  width: 100%;
+  padding: 0.4rem 0.5rem;
+}
+
+/* The one generic login error: the class is the only thing distinguishing it,
+ * and the panel is a surface, so danger ink on the surface is the measured
+ * pair. */
+.login .error {
+  margin: 0 0 1rem;
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.login button[type="submit"] {
+  width: 100%;
 }
 
 .mail {

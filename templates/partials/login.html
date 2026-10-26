@@ -4,11 +4,15 @@
 {{if .Error}}<p id="login-error" class="error" role="alert">{{.Error}}</p>{{end}}
 <form method="post" action="/login" hx-post="/login" hx-target="#login" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<p class="login-field">
 <label for="username">Email address</label>
 <input id="username" name="username" type="email" autocomplete="username" required value="{{.Username}}">
+</p>
+<p class="login-field">
 <label for="password">Password</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required>
-<button type="submit">Sign in</button>
+</p>
+<button type="submit" class="btn-primary">Sign in</button>
 </form>
 </section>
 {{end}}
