@@ -381,3 +381,56 @@ func TestComposeSuggestionsPopulateDatalist(t *testing.T) {
 		}
 	}
 }
+
+// TestContactDeleteConfirmNamesTheContact proves the contact delete
+// confirmation fragment names the card that would go, submits to the unchanged
+// POST route, and links back to the address book with the active search.
+func TestContactDeleteConfirmNamesTheContact(t *testing.T) {
+	store := seededContacts()
+	s := contactsTestServer(t, &fakeContactsFactory{store: store})
+
+	rec := getContacts(t, s, contactsUser(), "/contacts/delete/confirm?path=%2Fbook%2Fbob.vcf&q=bob", s.handleContactDeleteConfirm)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if len(store.deleted) != 0 {
+		t.Fatalf("delete confirmation deleted %v, want nothing deleted yet", store.deleted)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"data-focus-after-swap",
+		"Delete this contact?",
+		"Bob Builder",
+		"bob@example.org",
+		`action="/contacts/delete"`,
+		`hx-post="/contacts/delete"`,
+		`name="path" value="/book/bob.vcf"`,
+		`name="q" value="bob"`,
+		`href="/contacts?q=bob"`,
+		`name="csrf_token"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("delete confirmation missing %q:\n%s", want, body)
+		}
+	}
+}
+
+// TestContactDeleteConfirmReportsAnUnknownPath proves an unknown contact falls
+// back to the address book carrying an error rather than confirming a delete
+// that cannot happen.
+func TestContactDeleteConfirmReportsAnUnknownPath(t *testing.T) {
+	store := seededContacts()
+	s := contactsTestServer(t, &fakeContactsFactory{store: store})
+
+	rec := getContacts(t, s, contactsUser(), "/contacts/delete/confirm?path=%2Fbook%2Fmissing.vcf", s.handleContactDeleteConfirm)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "That contact could not be loaded.") {
+		t.Errorf("unknown contact did not surface an error:\n%s", body)
+	}
+	if strings.Contains(body, "Delete this contact?") {
+		t.Errorf("unknown contact still rendered a confirmation:\n%s", body)
+	}
+}

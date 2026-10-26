@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"html/template"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -60,10 +61,58 @@ type contactsPage struct {
 
 	Error  string
 	Notice string
+	// ErrorField is the id of the contact input the error belongs to, empty
+	// when the failure is about the form as a whole.
+	ErrorField string
 
 	// ListError is a load failure in the search fragment, which renders only
 	// the list and so cannot use the page-level Error.
 	ListError string
+}
+
+// ErrorAttr is the aria-invalid/aria-describedby pair for the contact input
+// named id, empty for the form's other inputs.
+func (p contactsPage) ErrorAttr(id string) template.HTMLAttr {
+	if p.ErrorField != id {
+		return ""
+	}
+	return template.HTMLAttr(` aria-invalid="true" aria-describedby="contact-error"`)
+}
+
+// DeleteConfirmURL is the GET confirmation endpoint for the contact loaded in
+// the form, carrying the active search so Cancel returns to the same list.
+func (p contactsPage) DeleteConfirmURL() string {
+	return contactDeleteConfirmURL(p.Form.Path, p.Query)
+}
+
+// contactDeleteConfirmView is the render model for the contact delete
+// confirmation fragment.
+type contactDeleteConfirmView struct {
+	CSRFToken string
+	Path      string
+	Query     string
+	Name      string
+	Emails    string
+	CancelURL string
+}
+
+// contactDeleteConfirmURL is the GET confirmation endpoint for one contact.
+func contactDeleteConfirmURL(path, query string) string {
+	v := url.Values{}
+	v.Set("path", path)
+	if query != "" {
+		v.Set("q", query)
+	}
+	return "/contacts/delete/confirm?" + v.Encode()
+}
+
+// contactsURL is the address book URL carrying the active search, the Cancel
+// target of the delete confirmation.
+func contactsURL(query string) string {
+	if query == "" {
+		return "/contacts"
+	}
+	return "/contacts?q=" + url.QueryEscape(query)
 }
 
 // contactForm is the create/edit form's values.
@@ -152,9 +201,10 @@ func (s *Server) handleContactSave(w http.ResponseWriter, r *http.Request) {
 		Query:     strings.TrimSpace(r.FormValue("q")),
 		Form:      formFromRequest(r),
 	}
-	contact, err := contactFromForm(page.Form)
+	contact, field, err := contactFromForm(page.Form)
 	if err != nil {
 		page.Error = err.Error()
+		page.ErrorField = field
 		s.renderContactsSection(w, r, user, page)
 		return
 	}
@@ -217,6 +267,51 @@ func (s *Server) handleContactDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	page.Notice = "Contact deleted."
 	s.renderContactsSection(w, r, user, page)
+}
+
+// handleContactDeleteConfirm renders the delete confirmation for one contact
+// into the address book region, so Delete asks before it removes the card. The
+// POST route it submits to is unchanged.
+func (s *Server) handleContactDeleteConfirm(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	path := strings.TrimSpace(r.URL.Query().Get("path"))
+	if path == "" {
+		page := contactsPage{CSRFToken: user.CSRFToken, Query: query, Error: "No contact was selected."}
+		s.renderContactsSection(w, r, user, page)
+		return
+	}
+	store, ok := s.contactStore(user)
+	if !ok {
+		page := contactsPage{CSRFToken: user.CSRFToken, Query: query, Error: "The address book is unavailable."}
+		s.renderContactsSection(w, r, user, page)
+		return
+	}
+	contact, err := store.Get(r.Context(), path)
+	if err != nil {
+		s.logger.ErrorContext(r.Context(), "contacts: load contact",
+			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
+		page := contactsPage{CSRFToken: user.CSRFToken, Query: query, Error: "That contact could not be loaded."}
+		s.renderContactsSection(w, r, user, page)
+		return
+	}
+	view := contactDeleteConfirmView{
+		CSRFToken: user.CSRFToken,
+		Path:      path,
+		Query:     query,
+		Name:      contact.DisplayName,
+		Emails:    strings.Join(contact.Emails, ", "),
+		CancelURL: contactsURL(query),
+	}
+	if err := s.render.Render(w, r, "contact-delete-confirm", view); err != nil {
+		s.logger.ErrorContext(r.Context(), "render contact delete confirmation",
+			"request_id", RequestID(r.Context()), "error", err)
+		s.renderError(w, r, http.StatusInternalServerError, "")
+	}
 }
 
 // contactStore resolves the user's address book store, or reports false when no
@@ -289,13 +384,13 @@ func formFromContact(contact addressbook.Contact) contactForm {
 
 // contactFromForm validates the form and builds a Contact. A contact must carry
 // at least a name or one email address.
-func contactFromForm(form contactForm) (addressbook.Contact, error) {
+func contactFromForm(form contactForm) (addressbook.Contact, string, error) {
 	emails, err := parseContactEmails(form.Emails)
 	if err != nil {
-		return addressbook.Contact{}, err
+		return addressbook.Contact{}, "contact-emails", err
 	}
 	if form.DisplayName == "" && len(emails) == 0 {
-		return addressbook.Contact{}, errors.New("Add a name or at least one email address.")
+		return addressbook.Contact{}, "contact-name", errors.New("Add a name or at least one email address.")
 	}
 	return addressbook.Contact{
 		Path:         form.Path,
@@ -303,7 +398,7 @@ func contactFromForm(form contactForm) (addressbook.Contact, error) {
 		DisplayName:  form.DisplayName,
 		Emails:       emails,
 		Organization: form.Organization,
-	}, nil
+	}, "", nil
 }
 
 // parseContactEmails splits a comma-separated email field and validates every

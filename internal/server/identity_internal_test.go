@@ -444,3 +444,65 @@ func TestSettingsGetRendersIdentityRows(t *testing.T) {
 		}
 	}
 }
+
+// TestIdentityDeleteConfirmNamesTheIdentity proves the identity delete
+// confirmation fragment names the send-as identity that would go, submits to
+// the unchanged POST route, and links back to the settings page.
+func TestIdentityDeleteConfirmNamesTheIdentity(t *testing.T) {
+	ids := &fakeIdentityStore{nextID: 2, rows: []store.Identity{
+		{ID: 1, UserID: 4, DisplayName: "Alice Alias", Address: "alias@example.org"},
+	}}
+	s := identityTestServer(t, ids)
+
+	req := httptest.NewRequest(http.MethodGet, "/settings/identities/delete/confirm?identity_id=1", nil)
+	req = req.WithContext(context.WithValue(t.Context(), authUserKey{}, settingsUser()))
+	rec := httptest.NewRecorder()
+	s.handleIdentityDeleteConfirm(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if len(ids.deletes) != 0 {
+		t.Fatalf("delete confirmation deleted %+v, want nothing deleted yet", ids.deletes)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"data-focus-after-swap",
+		"Delete this identity?",
+		"Alice Alias",
+		"alias@example.org",
+		`action="/settings/identities/delete"`,
+		`hx-post="/settings/identities/delete"`,
+		`name="identity_id" value="1"`,
+		`href="/settings"`,
+		`name="csrf_token"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("delete confirmation missing %q:\n%s", want, body)
+		}
+	}
+}
+
+// TestIdentityDeleteConfirmReportsAnUnknownID proves a confirmation for an
+// identity the store does not list renders the settings page with an error
+// rather than a delete button for nothing.
+func TestIdentityDeleteConfirmReportsAnUnknownID(t *testing.T) {
+	ids := &fakeIdentityStore{nextID: 2}
+	s := identityTestServer(t, ids)
+
+	req := httptest.NewRequest(http.MethodGet, "/settings/identities/delete/confirm?identity_id=9", nil)
+	req = req.WithContext(context.WithValue(t.Context(), authUserKey{}, settingsUser()))
+	rec := httptest.NewRecorder()
+	s.handleIdentityDeleteConfirm(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "That identity could not be found.") {
+		t.Errorf("unknown identity did not surface an error:\n%s", body)
+	}
+	if strings.Contains(body, "Delete this identity?") {
+		t.Errorf("unknown identity still rendered a confirmation:\n%s", body)
+	}
+}

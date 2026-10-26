@@ -207,8 +207,8 @@ func TestFlagActionClearsFlagged(t *testing.T) {
 }
 
 // TestMessageViewRendersDeleteAndStarControls proves the opened message exposes
-// both controls, with the delete control carrying the confirmation dialog, the
-// routes the handlers serve, and a CSRF token.
+// both controls: the star posts to its route, while Delete links to the
+// server-rendered confirmation instead of posting straight away.
 func TestMessageViewRendersDeleteAndStarControls(t *testing.T) {
 	src := &fakeMessageSource{opened: &OpenedMessage{UID: 5, Message: &mailparse.Message{
 		Header: mailparse.Header{Subject: "Actions"},
@@ -220,8 +220,8 @@ func TestMessageViewRendersDeleteAndStarControls(t *testing.T) {
 	for _, want := range []string{
 		`data-shortcut-action="delete"`,
 		`data-shortcut-action="flag"`,
-		`hx-confirm="Delete this message? This cannot be undone."`,
-		`hx-post="/mail/message/delete?folder=INBOX&amp;page=1&amp;uid=5"`,
+		`href="/mail/message/delete/confirm?folder=INBOX&amp;page=1&amp;uid=5"`,
+		`hx-get="/mail/message/delete/confirm?folder=INBOX&amp;page=1&amp;uid=5"`,
 		`hx-post="/mail/message/flag?folder=INBOX&amp;page=1&amp;uid=5"`,
 		`name="csrf_token"`,
 		`name="flagged"`,
@@ -229,6 +229,48 @@ func TestMessageViewRendersDeleteAndStarControls(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("message view missing %q:\n%s", want, body)
 		}
+	}
+	if strings.Contains(body, "hx-confirm") {
+		t.Errorf("message view still asks for confirmation on the control itself:\n%s", body)
+	}
+}
+
+// TestDeleteConfirmNamesTheMessage proves the delete confirmation fragment names
+// the message that would be expunged, submits to the unchanged POST route, and
+// offers a cancel back to the message view.
+func TestDeleteConfirmNamesTheMessage(t *testing.T) {
+	src := &fakeMessageSource{opened: &OpenedMessage{UID: 5, Message: &mailparse.Message{
+		Header: mailparse.Header{
+			Subject: "Quarterly report",
+			From:    []mailparse.Address{{Name: "Ada Example", Mailbox: "ada", Host: "example.test"}},
+		},
+	}}}
+	s := actionTestServer(t, &fakeMessageStore{}, src, &fakeMessageActions{})
+
+	rec := httptest.NewRecorder()
+	s.handleMailDeleteConfirm(rec, viewRequest(t, "/mail/message/delete/confirm?folder=INBOX&page=2&uid=5"))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`id="message-delete-confirm"`,
+		`data-focus-after-swap`,
+		"Delete this message?",
+		"Quarterly report",
+		"Ada Example",
+		`action="/mail/message/delete?folder=INBOX&amp;page=2&amp;uid=5"`,
+		`hx-post="/mail/message/delete?folder=INBOX&amp;page=2&amp;uid=5"`,
+		`href="/mail/message?folder=INBOX&amp;page=2&amp;uid=5"`,
+		`name="csrf_token"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("delete confirmation missing %q:\n%s", want, body)
+		}
+	}
+	if src.calls != 1 || src.lastQuery.Mailbox != "INBOX" || src.lastQuery.UID != 5 {
+		t.Errorf("opener calls = %d, last query = %+v, want one open of INBOX/5", src.calls, src.lastQuery)
 	}
 }
 

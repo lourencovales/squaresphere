@@ -55,6 +55,9 @@ func (s *Server) routes(static fs.FS) {
 	s.mux.Handle("GET /mail/messages", s.requireAuth(http.HandlerFunc(s.handleMailMessages)))
 	s.mux.Handle("GET /mail/message", s.requireAuth(http.HandlerFunc(s.handleMailMessage)))
 	s.mux.Handle("POST /mail/message/images", s.requireAuth(http.HandlerFunc(s.handleMailLoadImages)))
+	// The delete control opens a server-rendered confirmation fragment first
+	// (ticket v1.2/04); the POST below is unchanged and still does the work.
+	s.mux.Handle("GET /mail/message/delete/confirm", s.requireAuth(http.HandlerFunc(s.handleMailDeleteConfirm)))
 	s.mux.Handle("POST /mail/message/delete", s.requireAuth(http.HandlerFunc(s.handleMailDelete)))
 	s.mux.Handle("POST /mail/message/flag", s.requireAuth(http.HandlerFunc(s.handleMailFlag)))
 	// Ticket 08: the message view's RSVP banner (accept/tentative/decline, apply
@@ -77,6 +80,7 @@ func (s *Server) routes(static fs.FS) {
 	s.mux.Handle("POST /settings", s.requireAuth(http.HandlerFunc(s.handleSettingsPost)))
 	// Tickets 17, 18: send-as identity management from the settings page.
 	s.mux.Handle("POST /settings/identities", s.requireAuth(http.HandlerFunc(s.handleIdentitySave)))
+	s.mux.Handle("GET /settings/identities/delete/confirm", s.requireAuth(http.HandlerFunc(s.handleIdentityDeleteConfirm)))
 	s.mux.Handle("POST /settings/identities/delete", s.requireAuth(http.HandlerFunc(s.handleIdentityDelete)))
 	s.mux.Handle("GET /help", s.requireAuth(http.HandlerFunc(s.handleHelp)))
 
@@ -85,6 +89,7 @@ func (s *Server) routes(static fs.FS) {
 	s.mux.Handle("GET /contacts/list", s.requireAuth(http.HandlerFunc(s.handleContactList)))
 	s.mux.Handle("GET /contacts/edit", s.requireAuth(http.HandlerFunc(s.handleContactEdit)))
 	s.mux.Handle("POST /contacts/save", s.requireAuth(http.HandlerFunc(s.handleContactSave)))
+	s.mux.Handle("GET /contacts/delete/confirm", s.requireAuth(http.HandlerFunc(s.handleContactDeleteConfirm)))
 	s.mux.Handle("POST /contacts/delete", s.requireAuth(http.HandlerFunc(s.handleContactDelete)))
 
 	// Ticket 09: the CalDAV-backed agenda and its event CRUD. Every write is

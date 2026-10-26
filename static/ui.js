@@ -1,0 +1,125 @@
+// Live-region announcements, post-swap focus, and the field/error pairing.
+//
+// #announce-polite and #announce-assertive live in base.html, outside every
+// htmx target, so they exist before any content changes: a screen reader only
+// announces text inserted into a region that was already there. Every htmx
+// settlement mirrors the role="status"/.saved and role="alert" text of the
+// nodes it just inserted into the matching region, and the regions are emptied
+// when the next request starts so a repeated message announces again.
+//
+// A fragment that replaces the control which opened it records
+// data-focus-after-swap on its root; focus then moves to its first heading (or
+// #main), because the control the user was on no longer exists. The marker is
+// opt-in per surface: a folder switch only re-renders the list under the link,
+// so htmx restores focus to that link and nothing here fires.
+//
+// An error node that cannot share a fragment with the field it describes
+// (compose status, search results) names that field with
+// data-error-for="<field id>". The pairing is moved onto the field here, and
+// dropped again once its error node has been swapped away.
+(function () {
+  "use strict";
+
+  var POLITE = "announce-polite";
+  var ASSERTIVE = "announce-assertive";
+  var MARKER = "[data-focus-after-swap]";
+
+  function region(id) {
+    return document.getElementById(id);
+  }
+
+  // collect returns the elements of nodes that match selector, including the
+  // nodes themselves: a settled fragment's top-level node may be the status.
+  function collect(nodes, selector) {
+    var found = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      if (!node || node.nodeType !== 1) continue;
+      if (node.matches(selector)) found.push(node);
+      found.push.apply(found, node.querySelectorAll(selector));
+    }
+    return found;
+  }
+
+  // message returns the first announcing node's text that is neither hidden nor
+  // one of the announcer's own children.
+  function message(nodes, selector) {
+    var found = collect(nodes, selector);
+    for (var i = 0; i < found.length; i++) {
+      var node = found[i];
+      if (node.closest("#" + POLITE + ", #" + ASSERTIVE)) continue;
+      if (node.closest(".htmx-indicator, [aria-hidden=\"true\"]")) continue;
+      var text = (node.textContent || "").replace(/\s+/g, " ").trim();
+      if (text) return text;
+    }
+    return "";
+  }
+
+  function announce(id, text) {
+    var target = region(id);
+    if (target && text) target.textContent = text;
+  }
+
+  function clearAnnouncements() {
+    var polite = region(POLITE);
+    var assertive = region(ASSERTIVE);
+    if (polite) polite.textContent = "";
+    if (assertive) assertive.textContent = "";
+  }
+
+  // focusMarked moves focus into a region that replaced the control which
+  // opened it. A region that already contains the focus is left alone.
+  function focusMarked(nodes) {
+    var marked = collect(nodes, MARKER);
+    for (var i = 0; i < marked.length; i++) {
+      if (marked[i].contains(document.activeElement)) continue;
+      var target = marked[i].querySelector("h1, h2, h3") || region("main");
+      if (!target) continue;
+      if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+      target.focus();
+      return;
+    }
+  }
+
+  // fieldErrors pairs a field with the error node currently describing it.
+  var fieldErrors = [];
+
+  // clearResolved drops the pairing of an error node that a swap has removed,
+  // so a corrected field does not keep a stale aria-invalid.
+  function clearResolved() {
+    fieldErrors = fieldErrors.filter(function (pair) {
+      if (pair.error.isConnected) return true;
+      pair.field.removeAttribute("aria-invalid");
+      pair.field.removeAttribute("aria-describedby");
+      return false;
+    });
+  }
+
+  function applyFieldErrors(nodes) {
+    var errors = collect(nodes, "[data-error-for]");
+    for (var i = 0; i < errors.length; i++) {
+      var field = document.getElementById(errors[i].getAttribute("data-error-for"));
+      if (!field || !errors[i].id) continue;
+      fieldErrors = fieldErrors.filter(function (pair) { return pair.field !== field; });
+      field.setAttribute("aria-invalid", "true");
+      field.setAttribute("aria-describedby", errors[i].id);
+      fieldErrors.push({ field: field, error: errors[i] });
+    }
+  }
+
+  document.addEventListener("htmx:before:request", clearAnnouncements);
+
+  // The settlement event, not htmx:after:swap, is the one that names the nodes
+  // the swap inserted (detail.newContent); after:swap carries only the request
+  // context, so it cannot tell a fresh fragment from a region that was already
+  // on the page.
+  document.addEventListener("htmx:after:settle", function (event) {
+    var nodes = (event.detail && event.detail.newContent) || [];
+    if (!nodes.length) return;
+    announce(ASSERTIVE, message(nodes, "[role=\"alert\"]"));
+    announce(POLITE, message(nodes, "[role=\"status\"], .saved"));
+    clearResolved();
+    applyFieldErrors(nodes);
+    focusMarked(nodes);
+  });
+})();
