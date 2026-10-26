@@ -10,12 +10,17 @@ change outside its ownership it reports the need instead of editing.
 
 | Ticket | Owns |
 | --- | --- |
-| `01` message view | `templates/partials/message.html`, `templates/partials/message-body.html` (markup only), `static/app.css` (message region) |
-| `02` compose | `templates/partials/compose.html`, `static/compose.js`, `static/app.css` (compose region) |
-| `03` settings | `templates/partials/settings.html`, `static/app.css` (settings region) |
-| `04` calendar | `templates/partials/calendar.html`, `templates/partials/settings.html` (reminder section only, after 03), `static/calendar-alarms.js`, `static/app.css` (calendar region), `internal/server/calendar.go` (default view only), `internal/server/settings.go` (reminder view only), `internal/server/assets_test.go` (reminder assertions) |
-| `05` login/prose | `templates/partials/login.html`, `templates/partials/help.html` (markup only), `static/app.css` (base + login regions) |
+| `01` message view | `templates/partials/message.html`, `templates/partials/message-body.html` (markup only), `static/app.css` (message region), `internal/server/message_internal_test.go`, a **new** message CSS test file |
+| `02` compose | `templates/partials/compose.html`, `static/compose.js`, `static/app.css` (compose region), `internal/server/compose_internal_test.go`, a **new** compose CSS test file |
+| `03` settings | `templates/partials/settings.html`, `static/app.css` (settings region), `internal/server/settings_internal_test.go`, `internal/server/identity_internal_test.go`, a **new** settings CSS test file |
+| `04` calendar | `templates/partials/calendar.html`, `templates/partials/settings.html` (reminder section only, after 03), `static/calendar-alarms.js`, `static/app.css` (calendar region), `internal/server/calendar.go` (default view only), `internal/server/assets_test.go` (reminder assertions), calendar view tests |
+| `05` login/prose | `templates/partials/login.html`, `templates/partials/help.html` (markup only), `static/app.css` (base + login regions), `internal/server/login_internal_test.go`, a **new** login CSS test file |
 | `06` close | `docs/blueprint.json`, `docs/BLUEPRINT.md` (generated), `CHANGELOG.md`, `docs/release-notes-v1.3.md`, `DESIGN.md`, `.scratch/webmail-v1.3/**` |
+
+**`internal/server/assets_test.go` is owned by ticket `04` alone.** Every other lane puts new
+stylesheet-contract assertions in its own new test file (package `server_test`, reusing the
+`get()` helper). This is the test-file equivalent of the one-writer-per-region rule: the
+lanes run in parallel worktrees and must not share a file.
 
 `app.css` is one file. Each worker inserts its rules **beside the existing rules for its
 surface**, never at end of file, under a banner:
