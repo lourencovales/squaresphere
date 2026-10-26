@@ -5,21 +5,6 @@ import (
 	"testing"
 )
 
-// cssRule returns the declaration block of the exact selector, failing when the
-// served stylesheet has no such rule.
-func cssRule(t *testing.T, css, selector string) string {
-	t.Helper()
-	_, after, ok := strings.Cut(css, selector+" {")
-	if !ok {
-		t.Fatalf("app.css has no %q rule", selector)
-	}
-	block, _, ok := strings.Cut(after, "}")
-	if !ok {
-		t.Fatalf("the %q rule is not brace-delimited", selector)
-	}
-	return block
-}
-
 // TestAppCSSSettingsSectionPanels proves the settings sections are drawn as
 // panels with a real legend, and that the preferences Save sticks to the bottom
 // of its section so a tall form keeps one reachable action per section.
