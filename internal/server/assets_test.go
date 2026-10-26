@@ -468,3 +468,25 @@ func TestCalendarAlarmsScriptWiresReminders(t *testing.T) {
 		}
 	}
 }
+
+// TestBaseIncludesLiveRegions proves the shell carries the two live regions
+// before any content changes, empty and outside #main, and loads ui.js: a
+// screen reader only announces text inserted into a region that was already
+// present, so where the regions sit in the document is the mechanism.
+func TestBaseIncludesLiveRegions(t *testing.T) {
+	body := get(t, "/login").Body.String()
+	for _, want := range []string{
+		`<div id="announce-polite" class="visually-hidden" role="status" aria-atomic="true"></div>`,
+		`<div id="announce-assertive" class="visually-hidden" role="alert" aria-atomic="true"></div>`,
+		`src="/static/ui.js"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("layout missing %q:\n%s", want, body)
+		}
+	}
+	polite := strings.Index(body, `id="announce-polite"`)
+	main := strings.Index(body, `<main id="main"`)
+	if polite < 0 || main < 0 || polite > main {
+		t.Errorf("live regions are not before #main, so a swap of it could remove them:\n%s", body)
+	}
+}

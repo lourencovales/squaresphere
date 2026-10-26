@@ -324,3 +324,23 @@ func TestCachedSearchStoreFilterAndPaging(t *testing.T) {
 		t.Errorf("flagged HasFlags = %d, want %d", f.HasFlags, imap.FlagFlagged)
 	}
 }
+
+// TestSearchRejectsUnparseableDate proves a date the form submitted but the
+// parser could not read is reported against its input instead of silently
+// returning unfiltered results.
+func TestSearchRejectsUnparseableDate(t *testing.T) {
+	store := &fakeSearchStore{}
+	s := searchTestServer(t, store)
+
+	body := renderSearch(t, s, "/mail/search?folder=INBOX&since=31%2F02%2F2026")
+
+	if store.calls != 0 {
+		t.Errorf("search ran %d times, want 0 for an unreadable date", store.calls)
+	}
+	if !strings.Contains(body, "The Since date is not a valid date.") {
+		t.Errorf("body missing the date validation message:\n%s", body)
+	}
+	if !strings.Contains(body, `id="search-error"`) || !strings.Contains(body, `data-error-for="search-since"`) {
+		t.Errorf("date error is not associated with the Since input:\n%s", body)
+	}
+}

@@ -49,21 +49,22 @@ func TestHelpDocumentsKeyboardShortcuts(t *testing.T) {
 	}
 }
 
-// TestMailPageIncludesShortcutHelp proves the mailbox exposes the same help
-// inline and links to settings and help.
-func TestMailPageIncludesShortcutHelp(t *testing.T) {
+// TestMailPageLinksToShortcutHelp proves the mailbox links to the shortcut help
+// page and no longer repeats it inline: the duplicate <details> block went in
+// ticket v1.2/04, so the text appears only on the app-bar destination links.
+func TestMailPageLinksToShortcutHelp(t *testing.T) {
 	s := folderTestServer(t, nil)
 	body := renderMail(t, s, "/mail", false)
 
-	for _, want := range []string{
-		`class="keyboard-help"`,
-		`<kbd>j</kbd>`,
-		"Keyboard shortcuts",
-		`href="/settings"`,
-		`href="/help"`,
-	} {
+	for _, want := range []string{"Keyboard shortcuts", `href="/help"`, `href="/settings"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("mail page missing %q:\n%s", want, body)
 		}
+	}
+	if strings.Contains(body, `class="keyboard-help"`) {
+		t.Errorf("mail page still renders the inline keyboard-help block:\n%s", body)
+	}
+	if strings.Contains(body, "<kbd>j</kbd>") {
+		t.Errorf("mail page still renders the inline shortcut table:\n%s", body)
 	}
 }

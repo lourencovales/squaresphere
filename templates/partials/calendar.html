@@ -5,7 +5,8 @@
 {{if .Warning}}<p class="calendar-warning" role="status">{{.Warning}}</p>{{end}}
 {{if .Notice}}<p class="calendar-notice" role="status">{{.Notice}}</p>{{end}}
 {{if .Calendars}}
-<div class="calendar-legend" aria-label="Calendars">
+<fieldset class="calendar-legend">
+<legend>Calendars</legend>
 {{range .Calendars}}
 <form class="calendar-legend-item" method="post" action="/calendar/visibility"
       hx-post="/calendar/visibility" hx-target="#calendar" hx-swap="outerHTML" hx-trigger="change">
@@ -13,10 +14,10 @@
 <input type="hidden" name="calendar_path" value="{{.Path}}">
 <input type="hidden" name="color" value="{{.Color}}">
 <label><input type="checkbox" name="visible" value="1" {{if .Visible}}checked{{end}}>
-<span class="dot" style="--dot: {{.Color}}"></span> {{.Name}}</label>
+<span class="dot" aria-hidden="true" style="--dot: {{.Color}}"></span> Show {{.Name}}</label>
 </form>
 {{end}}
-</div>
+</fieldset>
 {{end}}
 {{if .Unavailable}}
 <p class="calendar-unavailable">The calendar is unavailable.</p>

@@ -39,8 +39,8 @@
 <label>From <input type="search" name="from"></label>
 <label>To <input type="search" name="to"></label>
 <label>Body <input type="search" name="text"></label>
-<label>Since <input type="date" name="since"></label>
-<label>Before <input type="date" name="before"></label>
+<label>Since <input id="search-since" type="date" name="since"></label>
+<label>Before <input id="search-before" type="date" name="before"></label>
 <label class="search-check"><input type="checkbox" name="unread" value="1"> Unread</label>
 <label class="search-check"><input type="checkbox" name="flagged" value="1"> Flagged</label>
 </div>
@@ -63,9 +63,5 @@
 </section>
 </div>
 {{template "realtime" .Messages}}
-<details class="keyboard-help">
-<summary>Keyboard shortcuts</summary>
-{{template "keyboard-shortcuts" .Shortcuts}}
-</details>
 </section>
 {{end}}

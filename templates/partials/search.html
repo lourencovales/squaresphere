@@ -1,7 +1,8 @@
 {{define "search"}}
-<div class="search-results" id="search-results" data-source="{{.Source}}">
-{{if .Error}}<p class="search-error" role="alert">{{.Error}}</p>
-{{else if .Empty}}<p class="search-empty">No messages match your search.</p>
+<div class="search-results" id="search-results" data-source="{{.Source}}" data-focus-after-swap>
+<h2 class="visually-hidden" id="search-results-title">Search results</h2>
+{{if .Error}}<p class="search-error" id="search-error" role="alert"{{.ErrorFieldAttr}}>{{.Error}}</p>
+{{else if .Empty}}<p class="search-empty" role="status">No messages match your search.</p>
 {{else}}<table class="message-table search-table">
 <thead>
 <tr><th scope="col">From</th><th scope="col">Subject</th><th scope="col">Date</th></tr>

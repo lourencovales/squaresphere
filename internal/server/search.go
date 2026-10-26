@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"html/template"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -34,6 +35,10 @@ type SearchQuery struct {
 	// Before includes messages with an internal date strictly before it; zero
 	// is unset.
 	Before time.Time
+	// SinceRaw and BeforeRaw are the submitted date fields before parsing, so
+	// an unparseable one can be reported against the input that carried it.
+	SinceRaw  string
+	BeforeRaw string
 	// Unread restricts the search to unseen messages.
 	Unread bool
 	// Flagged restricts the search to flagged messages.
@@ -128,6 +133,18 @@ type SearchPage struct {
 	Source string
 	// Error is set when the search could not run at all.
 	Error string
+	// ErrorField is the id of the search input the error belongs to, empty when
+	// the failure is about the query as a whole.
+	ErrorField string
+}
+
+// ErrorFieldAttr names the search input an error belongs to, for static/ui.js
+// to pair it with aria-invalid and aria-describedby.
+func (p SearchPage) ErrorFieldAttr() template.HTMLAttr {
+	if p.ErrorField == "" {
+		return ""
+	}
+	return template.HTMLAttr(` data-error-for="` + p.ErrorField + `"`)
 }
 
 // Empty reports whether the search returned no rows. An error page is not
@@ -207,18 +224,20 @@ func searchQuery(r *http.Request, user *AuthUser) SearchQuery {
 		folder = defaultFolder
 	}
 	return SearchQuery{
-		UserID:   user.ID,
-		Username: user.Username,
-		Password: user.Password,
-		Mailbox:  folder,
-		Subject:  strings.TrimSpace(vals.Get("subject")),
-		From:     strings.TrimSpace(vals.Get("from")),
-		To:       strings.TrimSpace(vals.Get("to")),
-		Text:     strings.TrimSpace(vals.Get("text")),
-		Since:    parseSearchDate(vals.Get("since")),
-		Before:   parseSearchDate(vals.Get("before")),
-		Unread:   vals.Has("unread"),
-		Flagged:  vals.Has("flagged"),
+		UserID:    user.ID,
+		Username:  user.Username,
+		Password:  user.Password,
+		Mailbox:   folder,
+		Subject:   strings.TrimSpace(vals.Get("subject")),
+		From:      strings.TrimSpace(vals.Get("from")),
+		To:        strings.TrimSpace(vals.Get("to")),
+		Text:      strings.TrimSpace(vals.Get("text")),
+		Since:     parseSearchDate(vals.Get("since")),
+		Before:    parseSearchDate(vals.Get("before")),
+		SinceRaw:  strings.TrimSpace(vals.Get("since")),
+		BeforeRaw: strings.TrimSpace(vals.Get("before")),
+		Unread:    vals.Has("unread"),
+		Flagged:   vals.Has("flagged"),
 	}
 }
 
@@ -251,6 +270,17 @@ func (s *Server) searchPage(ctx context.Context, user *AuthUser, q SearchQuery, 
 		Unread:  q.Unread,
 		Flagged: q.Flagged,
 		Page:    page,
+	}
+	// A date the form submitted but the parser could not read is reported
+	// against its input rather than silently dropped: returning unfiltered
+	// results would tell the user nothing about their typo.
+	if q.SinceRaw != "" && q.Since.IsZero() {
+		out.Error, out.ErrorField = "The Since date is not a valid date.", "search-since"
+		return out
+	}
+	if q.BeforeRaw != "" && q.Before.IsZero() {
+		out.Error, out.ErrorField = "The Before date is not a valid date.", "search-before"
+		return out
 	}
 	if !q.HasCriteria() {
 		out.Error = "Enter a search term."

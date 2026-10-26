@@ -1,5 +1,5 @@
 {{define "settings"}}
-<section class="settings" aria-labelledby="settings-title">
+<section class="settings" data-focus-after-swap aria-labelledby="settings-title">
 <h1 id="settings-title">Settings</h1>
 {{if .Saved}}<p class="settings-saved" role="status">Settings saved.</p>{{end}}
 {{if .Error}}<p class="settings-error" role="alert">{{.Error}}</p>{{end}}
@@ -52,32 +52,47 @@
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <input type="hidden" name="identity_id" value="{{.ID}}">
 <p class="settings-field">
-<label>Display name <input name="display_name" value="{{.DisplayName}}" autocomplete="off"></label>
+<label>Display name <input id="identity-{{.ID}}-display-name" name="display_name" value="{{.DisplayName}}" autocomplete="off"{{.ErrorAttr "display_name"}}></label>
 </p>
 <p class="settings-field">
-<label>From address <input name="address" type="email" value="{{.Address}}" required></label>
+<label>From address <input id="identity-{{.ID}}-address" name="address" type="email" value="{{.Address}}" required{{.ErrorAttr "address"}}></label>
 </p>
 <p class="settings-field">
-<label>Reply-To <input name="reply_to" type="email" value="{{.ReplyTo}}" placeholder="optional"></label>
+<label>Reply-To <input id="identity-{{.ID}}-reply-to" name="reply_to" type="email" value="{{.ReplyTo}}" placeholder="optional"{{.ErrorAttr "reply_to"}}></label>
 </p>
+{{if .Error}}<p class="settings-field-error" id="identity-{{.ID}}-error" role="alert">{{.Error}}</p>{{end}}
 <button type="submit">Save identity</button>
-<button type="submit" formaction="/settings/identities/delete" hx-post="/settings/identities/delete" hx-target="closest .settings" hx-swap="outerHTML">Delete</button>
+<a class="identity-delete" href="/settings/identities/delete/confirm?identity_id={{.ID}}" hx-get="/settings/identities/delete/confirm?identity_id={{.ID}}" hx-target="closest .settings" hx-swap="outerHTML">Delete identity</a>
 </form>
 {{end}}
 <form class="identity-form identity-new" method="post" action="/settings/identities" hx-post="/settings/identities" hx-target="closest .settings" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <input type="hidden" name="identity_id" value="0">
 <p class="settings-field">
-<label>Display name <input name="display_name" value="{{.NewIdentity.DisplayName}}" autocomplete="off"></label>
+<label>Display name <input id="identity-new-display-name" name="display_name" value="{{.NewIdentity.DisplayName}}" autocomplete="off"{{.NewIdentity.ErrorAttr "display_name"}}></label>
 </p>
 <p class="settings-field">
-<label>From address <input name="address" type="email" value="{{.NewIdentity.Address}}" required></label>
+<label>From address <input id="identity-new-address" name="address" type="email" value="{{.NewIdentity.Address}}" required{{.NewIdentity.ErrorAttr "address"}}></label>
 </p>
 <p class="settings-field">
-<label>Reply-To <input name="reply_to" type="email" value="{{.NewIdentity.ReplyTo}}" placeholder="optional"></label>
+<label>Reply-To <input id="identity-new-reply-to" name="reply_to" type="email" value="{{.NewIdentity.ReplyTo}}" placeholder="optional"{{.NewIdentity.ErrorAttr "reply_to"}}></label>
 </p>
+{{if .NewIdentity.Error}}<p class="settings-field-error" id="identity-new-error" role="alert">{{.NewIdentity.Error}}</p>{{end}}
 <button type="submit">Add identity</button>
 </form>
 </section>
+</section>
+{{end}}
+
+{{define "identity-delete-confirm"}}
+<section class="settings confirm-delete" data-focus-after-swap aria-labelledby="identity-delete-title">
+<h2 id="identity-delete-title" tabindex="-1">Delete this identity?</h2>
+<p>{{if .Address}}&ldquo;{{if .DisplayName}}{{.DisplayName}} &lt;{{end}}{{.Address}}{{if .DisplayName}}&gt;{{end}}&rdquo; will be removed, and messages will no longer be sent from it.{{else}}This identity will be removed.{{end}} This cannot be undone.</p>
+<form method="post" action="/settings/identities/delete" hx-post="/settings/identities/delete" hx-target="closest .settings" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="identity_id" value="{{.ID}}">
+<button type="submit" class="btn-danger">Delete identity</button>
+<a class="confirm-cancel" href="{{.CancelURL}}" hx-get="{{.CancelURL}}" hx-target="closest .settings" hx-swap="outerHTML">Cancel</a>
+</form>
 </section>
 {{end}}

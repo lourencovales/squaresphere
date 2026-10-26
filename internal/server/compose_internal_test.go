@@ -267,19 +267,28 @@ func TestComposeDraftFailureRendersStatusOnly(t *testing.T) {
 
 func TestComposeDraftValidation(t *testing.T) {
 	tests := []struct {
-		name   string
-		fields map[string]string
-		want   string
+		name      string
+		fields    map[string]string
+		want      string
+		wantField string
 	}{
 		{
-			name:   "no recipient",
-			fields: map[string]string{"csrf_token": "csrf-1", "body": "text"},
-			want:   "at least one recipient",
+			name:      "no recipient",
+			fields:    map[string]string{"csrf_token": "csrf-1", "body": "text"},
+			want:      "at least one recipient",
+			wantField: "compose-to",
 		},
 		{
-			name:   "invalid recipient",
-			fields: map[string]string{"csrf_token": "csrf-1", "to": "not-an-address", "body": "text"},
-			want:   "not valid",
+			name:      "invalid recipient",
+			fields:    map[string]string{"csrf_token": "csrf-1", "to": "not-an-address", "body": "text"},
+			want:      "not valid",
+			wantField: "compose-to",
+		},
+		{
+			name:      "invalid cc",
+			fields:    map[string]string{"csrf_token": "csrf-1", "to": "bob@example.org", "cc": "nope", "body": "text"},
+			want:      "not valid",
+			wantField: "compose-cc",
 		},
 	}
 	for _, tt := range tests {
@@ -297,8 +306,17 @@ func TestComposeDraftValidation(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d, want 200", rec.Code)
 			}
-			if !strings.Contains(rec.Body.String(), tt.want) {
-				t.Errorf("body missing %q:\n%s", tt.want, rec.Body.String())
+			bodyText := rec.Body.String()
+			if !strings.Contains(bodyText, tt.want) {
+				t.Errorf("body missing %q:\n%s", tt.want, bodyText)
+			}
+			// The status fragment cannot share the form, so the error names the
+			// input static/ui.js must mark aria-invalid.
+			if !strings.Contains(bodyText, `id="compose-error"`) {
+				t.Errorf("error has no id for aria-describedby:\n%s", bodyText)
+			}
+			if !strings.Contains(bodyText, `data-error-for="`+tt.wantField+`"`) {
+				t.Errorf("error does not name %q:\n%s", tt.wantField, bodyText)
 			}
 			if saver.calls != 0 {
 				t.Errorf("SaveDraft called %d times on invalid input, want 0", saver.calls)

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"html/template"
 	"net/http"
 	"net/mail"
 	"strconv"
@@ -89,6 +90,17 @@ type settingsPage struct {
 	IdentitySaved bool
 }
 
+// identityDeleteConfirmView is the render model for the identity delete
+// confirmation fragment: which identity would go, the POST that deletes it, and
+// the link back to the settings page.
+type identityDeleteConfirmView struct {
+	CSRFToken   string
+	ID          int64
+	DisplayName string
+	Address     string
+	CancelURL   string
+}
+
 // identityRow is one editable identity in the settings list: the stored values,
 // or the submitted values when that row was just rejected.
 type identityRow struct {
@@ -96,6 +108,27 @@ type identityRow struct {
 	DisplayName string
 	Address     string
 	ReplyTo     string
+
+	// Error and ErrorField carry the validation failure for this row, so the
+	// message is rendered inside the form that failed and its input can point
+	// at it with aria-describedby.
+	Error      string
+	ErrorField string
+}
+
+// ErrorAttr is the aria-invalid/aria-describedby pair for the input named
+// field, empty for the row's other inputs.
+func (r identityRow) ErrorAttr(field string) template.HTMLAttr {
+	return identityFieldAttr("identity-"+strconv.FormatInt(r.ID, 10), r.ErrorField, field)
+}
+
+// identityFieldAttr renders the aria attributes that tie an identity input to
+// its inline error message, or nothing when another field failed.
+func identityFieldAttr(prefix, failed, field string) template.HTMLAttr {
+	if failed != field {
+		return ""
+	}
+	return template.HTMLAttr(` aria-invalid="true" aria-describedby="` + prefix + `-error"`)
 }
 
 // identityForm is the add-identity form's values, echoed back on rejection.
@@ -103,7 +136,30 @@ type identityForm struct {
 	DisplayName string
 	Address     string
 	ReplyTo     string
+
+	// Error and ErrorField carry a validation failure for the new-identity
+	// form, as identityRow does for a stored one.
+	Error      string
+	ErrorField string
 }
+
+// ErrorAttr is the aria-invalid/aria-describedby pair for the input named
+// field, empty for the form's other inputs.
+func (f identityForm) ErrorAttr(field string) template.HTMLAttr {
+	return identityFieldAttr("identity-new", f.ErrorField, field)
+}
+
+// identityFieldError is a rejected identity form value together with the input
+// it belongs to, so the settings template can associate the message with that
+// input rather than showing it only above the whole form.
+type identityFieldError struct {
+	// Field is the input name: display_name, address or reply_to.
+	Field   string
+	Message string
+}
+
+// Error renders the validation message.
+func (e *identityFieldError) Error() string { return e.Message }
 
 // identitySubmission is one parsed identity form post, before validation is
 // separated from persistence: UserID scopes the write, ID zero means insert.
@@ -280,13 +336,13 @@ func (s *Server) handleIdentitySave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	draft, err := parseIdentitySubmission(r, user.ID)
-	if err != nil {
-		s.renderIdentityError(w, r, user, draft, err.Error())
+	draft, fieldErr := parseIdentitySubmission(r, user.ID)
+	if fieldErr != nil {
+		s.renderIdentityError(w, r, user, draft, fieldErr.Field, fieldErr.Message)
 		return
 	}
 	if s.identities == nil {
-		s.renderIdentityError(w, r, user, draft, "Saving identities is unavailable.")
+		s.renderIdentityError(w, r, user, draft, "", "Saving identities is unavailable.")
 		return
 	}
 	if _, err := s.identities.SaveIdentity(r.Context(), store.Identity{
@@ -299,10 +355,10 @@ func (s *Server) handleIdentitySave(w http.ResponseWriter, r *http.Request) {
 		s.logger.ErrorContext(r.Context(), "save identity",
 			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
 		if storage.IsUniqueViolation(err) {
-			s.renderIdentityError(w, r, user, draft, "You already have an identity for that address.")
+			s.renderIdentityError(w, r, user, draft, "", "You already have an identity for that address.")
 			return
 		}
-		s.renderIdentityError(w, r, user, draft, "Your identity could not be saved. Please try again.")
+		s.renderIdentityError(w, r, user, draft, "", "Your identity could not be saved. Please try again.")
 		return
 	}
 	view := s.settingsView(user)
@@ -324,17 +380,17 @@ func (s *Server) handleIdentityDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := strconv.ParseInt(strings.TrimSpace(r.FormValue("identity_id")), 10, 64)
 	if err != nil || id == 0 {
-		s.renderIdentityError(w, r, user, identitySubmission{}, "That identity could not be identified. Please reload the page and try again.")
+		s.renderIdentityError(w, r, user, identitySubmission{}, "", "That identity could not be identified. Please reload the page and try again.")
 		return
 	}
 	if s.identities == nil {
-		s.renderIdentityError(w, r, user, identitySubmission{}, "Saving identities is unavailable.")
+		s.renderIdentityError(w, r, user, identitySubmission{}, "", "Saving identities is unavailable.")
 		return
 	}
 	if err := s.identities.DeleteIdentity(r.Context(), user.ID, id); err != nil {
 		s.logger.ErrorContext(r.Context(), "delete identity",
 			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
-		s.renderIdentityError(w, r, user, identitySubmission{}, "Your identity could not be deleted. Please try again.")
+		s.renderIdentityError(w, r, user, identitySubmission{}, "", "Your identity could not be deleted. Please try again.")
 		return
 	}
 	view := s.settingsView(user)
@@ -343,11 +399,72 @@ func (s *Server) handleIdentityDelete(w http.ResponseWriter, r *http.Request) {
 	s.renderSettings(w, r, view, http.StatusOK)
 }
 
+// handleIdentityDeleteConfirm renders the delete confirmation for one send-as
+// identity into the settings region, so Delete asks before it acts. The POST
+// route it submits to is unchanged.
+func (s *Server) handleIdentityDeleteConfirm(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	id, err := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("identity_id")), 10, 64)
+	if err != nil || id == 0 {
+		s.renderIdentityError(w, r, user, identitySubmission{}, "", "That identity could not be identified. Please reload the page and try again.")
+		return
+	}
+	view := identityDeleteConfirmView{CSRFToken: user.CSRFToken, ID: id, CancelURL: "/settings"}
+	identities, listErr := s.userIdentities(r.Context(), user)
+	if listErr != nil {
+		s.logger.ErrorContext(r.Context(), "load identities",
+			"request_id", RequestID(r.Context()), "user", user.Username, "error", listErr)
+	}
+	for _, identity := range identities {
+		if identity.ID == id {
+			view.DisplayName, view.Address = identity.DisplayName, identity.Address
+			break
+		}
+	}
+	if view.Address == "" {
+		s.renderIdentityError(w, r, user, identitySubmission{}, "", "That identity could not be found. Please reload the page and try again.")
+		return
+	}
+	if err := s.render.Render(w, r, "identity-delete-confirm", view); err != nil {
+		s.logger.ErrorContext(r.Context(), "render identity delete confirmation",
+			"request_id", RequestID(r.Context()), "error", err)
+		s.renderError(w, r, http.StatusInternalServerError, "")
+	}
+}
+
 // renderIdentityError re-renders the settings page with the rejected identity
-// submission echoed back and the error shown.
-func (s *Server) renderIdentityError(w http.ResponseWriter, r *http.Request, user *AuthUser, draft identitySubmission, message string) {
+// submission echoed back and the error shown. A field names the input the
+// message belongs to, so the message is rendered inside that form and the input
+// can point at it with aria-describedby; an empty field is a failure about the
+// form as a whole and stays above the list.
+func (s *Server) renderIdentityError(w http.ResponseWriter, r *http.Request, user *AuthUser, draft identitySubmission, field, message string) {
 	view := s.settingsView(user)
 	applyIdentityDraft(&view, s.identityStoreRows(r.Context(), user), draft)
+	if field == "" {
+		view.IdentityError = message
+		s.renderSettings(w, r, view, http.StatusOK)
+		return
+	}
+	if draft.ID == 0 {
+		view.NewIdentity.Error = message
+		view.NewIdentity.ErrorField = field
+		s.renderSettings(w, r, view, http.StatusOK)
+		return
+	}
+	for i := range view.Identities {
+		if view.Identities[i].ID == draft.ID {
+			view.Identities[i].Error = message
+			view.Identities[i].ErrorField = field
+			s.renderSettings(w, r, view, http.StatusOK)
+			return
+		}
+	}
+	// The submitted row is not in the list any more: report the failure above
+	// the form rather than dropping it.
 	view.IdentityError = message
 	s.renderSettings(w, r, view, http.StatusOK)
 }
@@ -355,7 +472,7 @@ func (s *Server) renderIdentityError(w http.ResponseWriter, r *http.Request, use
 // parseIdentitySubmission validates one identity form post. The address is
 // required and both addresses are parsed to bare addr-specs, so a display name
 // has its own field and cannot be smuggled into the address.
-func parseIdentitySubmission(r *http.Request, userID int64) (identitySubmission, error) {
+func parseIdentitySubmission(r *http.Request, userID int64) (identitySubmission, *identityFieldError) {
 	id, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("identity_id")), 10, 64)
 	draft := identitySubmission{
 		ID:          id,
@@ -369,17 +486,17 @@ func parseIdentitySubmission(r *http.Request, userID int64) (identitySubmission,
 	// The display name becomes an iCalendar CN parameter, and go-ical writes
 	// parameter values raw, so a line break here could split a property line.
 	if strings.ContainsAny(draft.DisplayName, "\r\n\x00") {
-		return draft, fmt.Errorf("The display name cannot contain line breaks.")
+		return draft, &identityFieldError{Field: "display_name", Message: "The display name cannot contain line breaks."}
 	}
 	address, err := parseIdentityAddress("From address", draft.Address)
 	if err != nil {
-		return draft, err
+		return draft, &identityFieldError{Field: "address", Message: err.Error()}
 	}
 	draft.Address = address
 	if draft.ReplyTo != "" {
 		replyTo, err := parseIdentityAddress("Reply-To", draft.ReplyTo)
 		if err != nil {
-			return draft, err
+			return draft, &identityFieldError{Field: "reply_to", Message: err.Error()}
 		}
 		draft.ReplyTo = replyTo
 	}

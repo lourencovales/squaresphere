@@ -63,5 +63,5 @@
 {{end}}
 
 {{define "compose-status"}}
-{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{else if .Status}}<p class="saved">{{.Status}}</p>{{end}}
+{{if .Error}}<p class="error" id="compose-error" role="alert"{{.ErrorFieldAttr}}>{{.Error}}</p>{{else if .Status}}<p class="saved">{{.Status}}</p>{{end}}
 {{end}}
