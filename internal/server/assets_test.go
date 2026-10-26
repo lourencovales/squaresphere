@@ -61,6 +61,12 @@ type colourPair struct {
 	minRatio   float64
 }
 
+// tokens returns the tokens the pair names, both sides, so the spelling guard
+// can walk them without caring which one is the foreground.
+func (p colourPair) tokens() []string {
+	return []string{p.foreground, p.background}
+}
+
 // contrastPairs is the role table from ADR-0016: text roles need WCAG AA 4.5:1
 // for normal text, boundary roles 3:1 for non-text contrast.
 var contrastPairs = []colourPair{
@@ -87,11 +93,19 @@ func TestAppCSSTokenContrast(t *testing.T) {
 	palettes := colourPalettes(t, rec.Body.String())
 
 	for _, token := range slices.Sorted(maps.Keys(decorativeTokens)) {
-		if !slices.ContainsFunc(palettes, func(p colourPalette) bool {
-			_, ok := p.props[token]
-			return ok
-		}) {
+		if !paletteDefines(palettes, token) {
 			t.Errorf("%s is exempted but defined in no palette; drop the stale exemption", token)
+		}
+	}
+
+	// The per-palette skip below is right for a token a palette never had, but
+	// the same branch would swallow a misspelt token name forever: every token
+	// the role table names must exist in at least one palette.
+	for _, pair := range contrastPairs {
+		for _, token := range pair.tokens() {
+			if !paletteDefines(palettes, token) {
+				t.Errorf("contrastPairs names %s, which no palette defines; check the spelling", token)
+			}
 		}
 	}
 
@@ -150,6 +164,14 @@ func TestDesignMDMatchesAppCSS(t *testing.T) {
 			t.Errorf("app.css dark %s = %s is missing from DESIGN.md colours", token, dark.props[token])
 		}
 	}
+}
+
+// paletteDefines reports whether any palette declares token.
+func paletteDefines(palettes []colourPalette, token string) bool {
+	return slices.ContainsFunc(palettes, func(p colourPalette) bool {
+		_, ok := p.props[token]
+		return ok
+	})
 }
 
 // colourPalette is one custom-property block of the stylesheet.
