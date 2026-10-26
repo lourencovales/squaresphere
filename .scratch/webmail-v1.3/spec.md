@@ -1,6 +1,6 @@
 # webmail v1.3 — phase C: the four surfaces and the login panel
 
-**Status:** agreed — decisions grilled 2026-10-26, tickets written, implementation next
+**Status:** resolved — all five surface tickets merged and reviewed; artefacts closed
 **Plan of record:** `docs/blueprint.json` phase `v1.3-1` (added when this spec was written)
 **Predecessor:** v1.2 is closed; nothing here reopens the palette (tickets `v1.2/03`) or the
 control rules (`v1.2/04`).

@@ -1,7 +1,7 @@
 # 01: message view — one-line headers, one action row, a 72ch measure
 
 **Type:** task
-**Status:** open
+**Status:** resolved
 **Blocked by:** —
 **Read first:** [`../brief.md`](../brief.md) — file ownership, the `app.css` banner rule, gates.
 

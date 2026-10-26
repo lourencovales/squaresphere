@@ -119,6 +119,10 @@ cells step down from body size. Subject lines and folder names truncate instead
 of wrapping, and numeric columns — counts, sizes, timestamps — use tabular
 figures so they align down the column.
 
+Reading measures are `72ch`: the message body (on the plain-text element and on
+the HTML frame element) and help prose. A quoted reply keeps its own layout
+inside the sandboxed frame; the measure stops at the frame boundary.
+
 Headings balance their line breaks and body copy balances ragged edges; spacing
 between letters is never adjusted by hand.
 
@@ -138,6 +142,12 @@ pane becomes a chip strip, and the message list renders as two-line blocks.
 Spacing comes from one ladder of quarter-rem steps. Gaps inside a control are
 the small steps, panel padding the middle step, and the gap between panels the
 same step as their outer margin, so panels align on a common grid.
+
+Each surface has one measure. Login is a centred `26rem`-capped panel; settings
+sections are `30rem` panels; compose uses a `7rem` label column with full-width
+subject and message rows; the message and help surfaces use the `72ch` reading
+measure. The calendar toolbar is a three-column grid — period navigation, view
+switcher, new event — that becomes two deliberate rows below `48rem`.
 
 Layering is a short, closed stack: in-grid affordances, an element being
 dragged, the skip link, and the sticky offline banner, in that order. Nothing
@@ -183,14 +193,33 @@ colours. Nothing else is rounded, and an element is never partially rounded.
   subject on the second, with no Size or Flags column in either. Unread is a
   `600`-weight subject plus one `accent` dot; every date uses tabular figures.
 - **Button variants** — `primary` fills with `accent` and takes
-  `accent-contrast` ink; it marks the one action a surface leads with, currently
-  Compose. `danger` draws `danger` ink and border on the surface instead of a
-  fill and is reserved for destructive actions.
+  `accent-contrast` ink; it marks the one action a surface leads with — Compose,
+  Send, Reply, Sign in, the preference Save. `danger` draws `danger` ink and
+  border on the surface instead of a fill and is reserved for destructive
+  actions. A secondary action uses `surface-muted` with a `border-control`
+  edge. Where implicit submission could be destructive, the safe action is
+  first in DOM order and the primary follows: compose renders Save draft then
+  Send, so Enter never sends.
 - **Form control** — `border-control` edge, `control-bg` fill, `text` ink and
   `rounded.base`, with `text-muted` placeholders; a button instead fills with
   `surface-muted` and darkens to `border` on hover. One shared rule block paints
-  this in both themes, with no component classes. `input[type="file"]` keeps its
-  native rendering in both, because its inner button cannot be styled.
+  this in both themes, with no component classes. A file input paints the same
+  box and styles its `::file-selector-button` from the control tokens; compose
+  lists the chosen names beside it.
+- **Login panel** — the login section is itself the panel the error swap
+  replaces: `surface` on `bg`, a centred `26rem` measure, labels above fields,
+  one primary action and one generic error. Never nest a second panel inside
+  it.
+- **Settings section** — a `30rem` fieldset panel with a real legend and labels
+  above fields. Each section saves itself; only the preference section carries
+  a primary Save, which sticks to the bottom of its section.
+- **Reminder consent** — a settings section, not calendar chrome. The consent
+  button and its state live there; the calendar keeps only the hidden pending
+  list the scheduler reads.
+- **Calendar toolbar** — a three-column grid: period navigation, view switcher,
+  New event. Month is the default view; Agenda, Day and Week are explicit. The
+  colour filter is a fieldset whose dot is decoration; event colours come from
+  CalDAV and are deliberately not mapped onto the palette.
 - **Confirmation view** — a panel-headed surface that replaces what it acts on:
   a heading naming the object, one identifying line (subject, name, address —
   never a body), and two actions, Confirm in `danger` ink and Cancel as a plain

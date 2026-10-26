@@ -1,7 +1,7 @@
 # 06: close v1.3 — plan of record, changelog, release notes, DESIGN
 
 **Type:** task
-**Status:** open
+**Status:** resolved
 **Blocked by:** `01`, `02`, `03`, `04`, `05`
 **Read first:** [`../spec.md`](../spec.md), [`../brief.md`](../brief.md#definition-of-done-for-the-version)
 

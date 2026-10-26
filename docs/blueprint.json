@@ -2506,8 +2506,8 @@
         {
           "id": "v1.3-1.1",
           "title": "Message view: one-line headers, one action row, 72ch measure",
-          "status": "in_progress",
-          "description": "Compact one-line header rows with a right-aligned date and To/Cc behind a native details; the action row moves below the headers so Reply, Forward and Delete are visible without scrolling. Reply becomes the primary action, Delete the danger ghost, all keeping their existing routes and confirm fragment. The measure is a container rule on the plain-text pre and the iframe element only; nothing is injected into the sandboxed srcdoc.",
+          "status": "shipped",
+          "description": "Compact one-line header rows with a right-aligned date and To/Cc behind a native details; the action row moves below the headers so Reply, Forward and Delete are visible without scrolling. Reply becomes the primary action, Delete the danger ghost, all keeping their existing routes and confirm fragment. The measure is a container rule on the plain-text pre and the iframe element only; nothing is injected into the sandboxed srcdoc. Shipped with a review fix: the recipients row is omitted when neither To nor Cc exists, and a negative-control test pins it. The full-address summary plus expanded list is an accepted duplicate announcement.",
           "acceptance_criteria": [
             "Plain-text and HTML bodies are capped at 72ch; actions are visible before the body",
             "From is one line, the date is right-aligned, To/Cc expand natively and stay in the HTML",
@@ -2523,8 +2523,8 @@
         {
           "id": "v1.3-1.2",
           "title": "Compose: field grid, primary Send, styled attachment input",
-          "status": "in_progress",
-          "description": "A shared label/field grid with full-width subject and a textarea of at least 40vh; Send becomes the primary action and Save draft the secondary one. The native multiple file input is styled from the control tokens and compose.js lists the chosen names. Autosave, the sent guard and the composing header are unchanged.",
+          "status": "shipped",
+          "description": "A shared label/field grid with full-width subject and a textarea of at least 40vh; Send becomes the primary action and Save draft the secondary one. The native multiple file input is styled from the control tokens and compose.js lists the chosen names. Autosave, the sent guard and the composing header are unchanged. Shipped with a safety review fix: Save draft is first in DOM and visual order and Send is the accent-filled primary to its right, so implicit submission (Enter in a field) saves a draft instead of sending, and focus order matches the screen. The native file input is styled and listed by static/compose.js.",
           "acceptance_criteria": [
             "Fields align on a grid; subject and textarea span the width; textarea at least 40vh",
             "Send primary, Save draft secondary; both still post to their existing routes",
@@ -2541,8 +2541,8 @@
         {
           "id": "v1.3-1.3",
           "title": "Settings: one form idiom, section fieldsets, per-section Save",
-          "status": "in_progress",
-          "description": "Preferences, each send-as identity and the add-identity form become fieldsets with legends and labels above fields. Each section keeps its own Save inside the fieldset; the preference Save is the only primary and stays sticky in its section. Identity error association and the delete-confirm path are preserved.",
+          "status": "shipped",
+          "description": "Preferences, each send-as identity and the add-identity form become fieldsets with legends and labels above fields. Each section keeps its own Save inside the fieldset; the preference Save is the only primary and stays sticky in its section. Identity error association and the delete-confirm path are preserved. Shipped as one fieldset idiom per section with per-section Save; the preferences Save is the only primary and stays sticky. Identity error association and the delete-confirm path are preserved. The sticky overlay while scrolling is accepted.",
           "acceptance_criteria": [
             "Every group is a fieldset with a non-empty legend",
             "Saving preferences does not post identities and vice versa",
@@ -2558,8 +2558,8 @@
         {
           "id": "v1.3-1.4",
           "title": "Calendar: one toolbar row, month default, reminder consent in settings",
-          "status": "in_progress",
-          "description": "The period nav, view switcher and New event share one toolbar row at desktop and wrap deliberately at phone width. parseCalendarView falls back to month; agenda remains an explicit view. Reminder consent moves to a settings section while the pending-alarm list and scheduler stay on the calendar; calendar-alarms.js separates consent from scheduling and never posts an empty schedule. The calendar letter-spacing overrides are removed. CalDAV event colours are left untouched.",
+          "status": "shipped",
+          "description": "The period nav, view switcher and New event share one toolbar row at desktop and wrap deliberately at phone width. parseCalendarView falls back to month; agenda remains an explicit view. Reminder consent moves to a settings section while the pending-alarm list and scheduler stay on the calendar; calendar-alarms.js separates consent from scheduling and never posts an empty schedule. The calendar letter-spacing overrides are removed. CalDAV event colours are left untouched. Shipped: month is the default view and the save path still reads the posted view, so an edit with no view re-renders the agenda (pinned by test). The toolbar is one grid row at desktop and two deliberate rows at phone width. Reminder consent lives in settings while the pending list and scheduler stay on the calendar; calendar-alarms.js guards both schedule posts against an empty list. The smoke probe moved with the control. The four calendar letter-spacing overrides were removed; CalDAV event colours are untouched.",
           "acceptance_criteria": [
             "Bare /calendar renders month and marks Month current; ?view=agenda still works",
             "One toolbar row at 1440x900 and at most two deliberate rows at 390x844",
@@ -2582,8 +2582,8 @@
         {
           "id": "v1.3-1.5",
           "title": "Login panel, prose measure, z-index scale",
-          "status": "in_progress",
-          "description": "Login gains a centred panel with a readable measure and a primary Sign in, keeping the generic anti-enumeration alert and the fragment swap contract. Help prose gets a 72ch measure. The stacking scale is documented once; no value changes without a stated collision.",
+          "status": "shipped",
+          "description": "Login gains a centred panel with a readable measure and a primary Sign in, keeping the generic anti-enumeration alert and the fragment swap contract. Help prose gets a 72ch measure. The stacking scale is documented once; no value changes without a stated collision. Shipped: login is a single centred panel that is its own swap target, prose is capped at 72ch, and the stacking scale is documented without changing a value.",
           "acceptance_criteria": [
             "Login is a single centred panel on both themes and both widths",
             "The htmx error path swaps in place without nesting a second panel",
@@ -2600,8 +2600,8 @@
         {
           "id": "v1.3-1.6",
           "title": "Close v1.3: plan of record, changelog, release notes, DESIGN",
-          "status": "in_progress",
-          "description": "All surface tasks are marked shipped in the blueprint and BLUEPRINT.md is regenerated. The changelog and release notes record every user-visible change and accepted limitation, including the month default and the reminder-consent move. DESIGN.md describes the shipped measures and reminder location without touching the palette tables. Final gate runs on the merged branch; tagging remains the maintainer's call.",
+          "status": "shipped",
+          "description": "All surface tasks are marked shipped in the blueprint and BLUEPRINT.md is regenerated. The changelog and release notes record every user-visible change and accepted limitation, including the month default and the reminder-consent move. DESIGN.md describes the shipped measures and reminder location without touching the palette tables. Final gate runs on the merged branch; tagging remains the maintainer's call. The close: blueprint statuses, rendered BLUEPRINT.md, changelog, release notes and DESIGN.md updated; full gate green on the merged branch. Tagging remains the maintainer call.",
           "acceptance_criteria": [
             "All v1.3-1.x tasks shipped with descriptions matching the merged code",
             "BLUEPRINT.md is generated and drift-free",

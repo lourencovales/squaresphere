@@ -1,7 +1,7 @@
 # 04: calendar — one toolbar row, month by default, reminder consent in settings
 
 **Type:** task
-**Status:** open
+**Status:** resolved
 **Blocked by:** `03` (the reminder consent section lives in `settings.html`; `03` owns that file first)
 **Read first:** [`../brief.md`](../brief.md) — file ownership, the `app.css` banner rule, gates.
 

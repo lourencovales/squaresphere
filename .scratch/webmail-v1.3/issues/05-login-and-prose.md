@@ -1,7 +1,7 @@
 # 05: login and prose — a panel, a measure, and a note on z-index
 
 **Type:** task
-**Status:** open
+**Status:** resolved
 **Blocked by:** —
 **Read first:** [`../brief.md`](../brief.md) — file ownership, the `app.css` banner rule, gates.
 

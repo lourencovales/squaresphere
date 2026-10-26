@@ -1385,7 +1385,7 @@ progress {
   color: var(--text);
 }
 
-@media (max-width: 36rem) {
+@media (max-width: 48rem) {
   .compose-field {
     grid-template-columns: minmax(0, 1fr);
     align-items: stretch;

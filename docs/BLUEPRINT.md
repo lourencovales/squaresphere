@@ -2006,7 +2006,7 @@ v1.2 closed the palette, the mobile shell, the contrast gate and the accessibili
 
 **Depends on:** none
 
-Compact one-line header rows with a right-aligned date and To/Cc behind a native details; the action row moves below the headers so Reply, Forward and Delete are visible without scrolling. Reply becomes the primary action, Delete the danger ghost, all keeping their existing routes and confirm fragment. The measure is a container rule on the plain-text pre and the iframe element only; nothing is injected into the sandboxed srcdoc.
+Compact one-line header rows with a right-aligned date and To/Cc behind a native details; the action row moves below the headers so Reply, Forward and Delete are visible without scrolling. Reply becomes the primary action, Delete the danger ghost, all keeping their existing routes and confirm fragment. The measure is a container rule on the plain-text pre and the iframe element only; nothing is injected into the sandboxed srcdoc. Shipped with a review fix: the recipients row is omitted when neither To nor Cc exists, and a negative-control test pins it. The full-address summary plus expanded list is an accepted duplicate announcement.
 
 **Acceptance criteria:**
 
@@ -2021,7 +2021,7 @@ Compact one-line header rows with a right-aligned date and To/Cc behind a native
 
 **Depends on:** none
 
-A shared label/field grid with full-width subject and a textarea of at least 40vh; Send becomes the primary action and Save draft the secondary one. The native multiple file input is styled from the control tokens and compose.js lists the chosen names. Autosave, the sent guard and the composing header are unchanged.
+A shared label/field grid with full-width subject and a textarea of at least 40vh; Send becomes the primary action and Save draft the secondary one. The native multiple file input is styled from the control tokens and compose.js lists the chosen names. Autosave, the sent guard and the composing header are unchanged. Shipped with a safety review fix: Save draft is first in DOM and visual order and Send is the accent-filled primary to its right, so implicit submission (Enter in a field) saves a draft instead of sending, and focus order matches the screen. The native file input is styled and listed by static/compose.js.
 
 **Acceptance criteria:**
 
@@ -2036,7 +2036,7 @@ A shared label/field grid with full-width subject and a textarea of at least 40v
 
 **Depends on:** none
 
-Preferences, each send-as identity and the add-identity form become fieldsets with legends and labels above fields. Each section keeps its own Save inside the fieldset; the preference Save is the only primary and stays sticky in its section. Identity error association and the delete-confirm path are preserved.
+Preferences, each send-as identity and the add-identity form become fieldsets with legends and labels above fields. Each section keeps its own Save inside the fieldset; the preference Save is the only primary and stays sticky in its section. Identity error association and the delete-confirm path are preserved. Shipped as one fieldset idiom per section with per-section Save; the preferences Save is the only primary and stays sticky. Identity error association and the delete-confirm path are preserved. The sticky overlay while scrolling is accepted.
 
 **Acceptance criteria:**
 
@@ -2051,7 +2051,7 @@ Preferences, each send-as identity and the add-identity form become fieldsets wi
 
 **Depends on:** v1.3-1.3
 
-The period nav, view switcher and New event share one toolbar row at desktop and wrap deliberately at phone width. parseCalendarView falls back to month; agenda remains an explicit view. Reminder consent moves to a settings section while the pending-alarm list and scheduler stay on the calendar; calendar-alarms.js separates consent from scheduling and never posts an empty schedule. The calendar letter-spacing overrides are removed. CalDAV event colours are left untouched.
+The period nav, view switcher and New event share one toolbar row at desktop and wrap deliberately at phone width. parseCalendarView falls back to month; agenda remains an explicit view. Reminder consent moves to a settings section while the pending-alarm list and scheduler stay on the calendar; calendar-alarms.js separates consent from scheduling and never posts an empty schedule. The calendar letter-spacing overrides are removed. CalDAV event colours are left untouched. Shipped: month is the default view and the save path still reads the posted view, so an edit with no view re-renders the agenda (pinned by test). The toolbar is one grid row at desktop and two deliberate rows at phone width. Reminder consent lives in settings while the pending list and scheduler stay on the calendar; calendar-alarms.js guards both schedule posts against an empty list. The smoke probe moved with the control. The four calendar letter-spacing overrides were removed; CalDAV event colours are untouched.
 
 **Acceptance criteria:**
 
@@ -2067,7 +2067,7 @@ The period nav, view switcher and New event share one toolbar row at desktop and
 
 **Depends on:** none
 
-Login gains a centred panel with a readable measure and a primary Sign in, keeping the generic anti-enumeration alert and the fragment swap contract. Help prose gets a 72ch measure. The stacking scale is documented once; no value changes without a stated collision.
+Login gains a centred panel with a readable measure and a primary Sign in, keeping the generic anti-enumeration alert and the fragment swap contract. Help prose gets a 72ch measure. The stacking scale is documented once; no value changes without a stated collision. Shipped: login is a single centred panel that is its own swap target, prose is capped at 72ch, and the stacking scale is documented without changing a value.
 
 **Acceptance criteria:**
 
@@ -2082,7 +2082,7 @@ Login gains a centred panel with a readable measure and a primary Sign in, keepi
 
 **Depends on:** v1.3-1.1, v1.3-1.2, v1.3-1.3, v1.3-1.4, v1.3-1.5
 
-All surface tasks are marked shipped in the blueprint and BLUEPRINT.md is regenerated. The changelog and release notes record every user-visible change and accepted limitation, including the month default and the reminder-consent move. DESIGN.md describes the shipped measures and reminder location without touching the palette tables. Final gate runs on the merged branch; tagging remains the maintainer's call.
+All surface tasks are marked shipped in the blueprint and BLUEPRINT.md is regenerated. The changelog and release notes record every user-visible change and accepted limitation, including the month default and the reminder-consent move. DESIGN.md describes the shipped measures and reminder location without touching the palette tables. Final gate runs on the merged branch; tagging remains the maintainer's call. The close: blueprint statuses, rendered BLUEPRINT.md, changelog, release notes and DESIGN.md updated; full gate green on the merged branch. Tagging remains the maintainer call.
 
 **Acceptance criteria:**
 
