@@ -1909,13 +1909,70 @@ func deleteGridProbeEvent(ctx context.Context, base, title string) {
 	}
 }
 
-// ---------- CHECK: open-tab calendar alarm reminders ----------
+// ---------- CHECK: reminder consent in settings, scheduling on the calendar ----------
 
-// checkCalendarAlarms verifies the calendar page carries the reminders consent
-// control and loads the scheduler script, and that with notification permission
-// granted the control reports the granted state. It grants the permission
-// through CDP before navigating. Actual OS notification display is not
-// observable over CDP, so this asserts the app's own state reporting instead.
+// reminderGrantedText is the sentence calendar-alarms.js paints into
+// [data-reminders-state] once the browser grants notifications.
+const reminderGrantedText = "Reminders are on."
+
+// reminderConsentState is the settings DOM snapshot the consent half of the
+// ALARMS check asserts against: the consent section with its button and state
+// hooks, the button hidden because the choice is already made, and the state
+// line reporting the granted sentence.
+type reminderConsentState struct {
+	Section      bool   `json:"section"`
+	Button       bool   `json:"button"`
+	ButtonHidden bool   `json:"buttonHidden"`
+	State        bool   `json:"state"`
+	StateText    string `json:"stateText"`
+	ScriptLoaded bool   `json:"scriptLoaded"`
+}
+
+const reminderConsentProbeJS = `(() => {
+	const section = document.querySelector('.settings-reminders');
+	const button = section ? section.querySelector('[data-reminders-enable]') : null;
+	const line = section ? section.querySelector('[data-reminders-state]') : null;
+	return {
+		section: !!section,
+		button: !!button,
+		buttonHidden: button ? button.hidden : false,
+		state: !!line,
+		stateText: line ? line.textContent.trim() : '',
+		scriptLoaded: performance.getEntriesByType('resource').some(e => e.name.indexOf('/static/calendar-alarms.js') >= 0)
+	};
+})()`
+
+// reminderScheduleState is the calendar DOM snapshot the scheduling half of the
+// ALARMS check asserts against: the container and its pending list are rendered
+// but hidden, and no consent button came with them.
+type reminderScheduleState struct {
+	Container       bool `json:"container"`
+	ContainerHidden bool `json:"containerHidden"`
+	List            bool `json:"list"`
+	ListHidden      bool `json:"listHidden"`
+	Consent         bool `json:"consent"`
+}
+
+const reminderScheduleProbeJS = `(() => {
+	const box = document.querySelector('#calendar [data-reminders]');
+	const list = box ? box.querySelector('[data-reminders-list]') : null;
+	return {
+		container: !!box,
+		containerHidden: box ? box.hidden : false,
+		list: !!list,
+		listHidden: list ? list.hidden : false,
+		consent: !!document.querySelector('#calendar [data-reminders-enable]')
+	};
+})()`
+
+// checkCalendarAlarms verifies the v1.3 split of the reminder roles: consent is
+// a settings row and the pending-alarm list stays on the calendar. It grants the
+// notification permission through CDP before navigating, then asserts the
+// settings page carries the consent section with its button and state hooks and
+// reports the granted state, and that the calendar carries the hidden pending
+// list, loads the scheduler script, and has no consent button. Actual OS
+// notification display is not observable over CDP, so this asserts the app's own
+// state reporting instead.
 func checkCalendarAlarms(ctx context.Context, base string) {
 	if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
 		_, err := cdp.Call(ctx, t, browser.SetPermission, browser.SetPermissionParams{
@@ -1930,44 +1987,80 @@ func checkCalendarAlarms(ctx context.Context, base string) {
 	}
 
 	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Navigate(base+"/settings"),
+		chromedp.WaitVisible(chromedp.CSS(".settings-reminders")),
+	); err != nil {
+		addResult("ALARMS", "FAIL", fmt.Sprintf("could not open /settings: %v", err))
+		return
+	}
+
+	consent, ok := waitReminderConsent(ctx, 10*time.Second)
+	if !ok {
+		addResult("ALARMS", "FAIL", fmt.Sprintf(
+			"settings section=%v button=%v buttonHidden=%v state=%v stateText=%q script=%v (want the consent section, its button and state hooks, the button hidden and stateText=%q)",
+			consent.Section, consent.Button, consent.ButtonHidden, consent.State, consent.StateText, consent.ScriptLoaded, reminderGrantedText))
+		return
+	}
+
+	if err := doSteps(ctx, 20*time.Second,
 		chromedp.Navigate(base+"/calendar"),
-		chromedp.WaitVisible(chromedp.CSS("#calendar [data-reminders]")),
+		// The pending list is hidden markup, so wait for it in the DOM rather
+		// than for a rendered box it never has.
+		chromedp.WaitReady(chromedp.CSS("#calendar [data-reminders-list]")),
 	); err != nil {
 		addResult("ALARMS", "FAIL", fmt.Sprintf("could not open /calendar: %v", err))
 		return
 	}
 
-	type alarmsState struct {
-		Control bool   `json:"control"`
-		State   string `json:"state"`
-		Script  bool   `json:"script"`
+	schedule, ok := waitReminderSchedule(ctx, 10*time.Second)
+	if !ok {
+		addResult("ALARMS", "FAIL", fmt.Sprintf(
+			"calendar container=%v containerHidden=%v list=%v listHidden=%v consentButton=%v (want the hidden container and list, and no consent button)",
+			schedule.Container, schedule.ContainerHidden, schedule.List, schedule.ListHidden, schedule.Consent))
+		return
 	}
-	probe := `(() => {
-		const box = document.querySelector('#calendar [data-reminders]');
-		return {
-			control: !!document.querySelector('#calendar [data-reminders-enable]'),
-			state: box ? (box.dataset.state || '') : '',
-			script: performance.getEntriesByType('resource').some(e => e.name.indexOf('/static/calendar-alarms.js') >= 0)
-		};
-	})()`
 
-	deadline := time.Now().Add(10 * time.Second)
-	var last alarmsState
+	addResult("ALARMS", "PASS", fmt.Sprintf(
+		"settings carries the reminder consent row, reports %q with the button hidden, and loads calendar-alarms.js; the calendar keeps the hidden pending list and has no consent button",
+		consent.StateText))
+}
+
+// waitReminderConsent polls the settings page until the consent section shows
+// the granted state, returning the last snapshot either way.
+func waitReminderConsent(ctx context.Context, d time.Duration) (reminderConsentState, bool) {
+	deadline := time.Now().Add(d)
+	var last reminderConsentState
 	for {
-		st, err := evalJSON[alarmsState](ctx, 5*time.Second, probe)
+		st, err := evalJSON[reminderConsentState](ctx, 5*time.Second, reminderConsentProbeJS)
 		if err == nil {
 			last = st
-			if st.Control && st.Script && st.State == "granted" {
-				addResult("ALARMS", "PASS", fmt.Sprintf(
-					"calendar carries the consent control and loads calendar-alarms.js; with notifications granted the control reports state=%q",
-					st.State))
-				return
+			if st.Section && st.Button && st.ButtonHidden && st.State && st.StateText == reminderGrantedText && st.ScriptLoaded {
+				return last, true
 			}
 		}
 		if time.Now().After(deadline) {
-			addResult("ALARMS", "FAIL", fmt.Sprintf(
-				"control=%v script=%v state=%q (want control+script+state=granted)", last.Control, last.Script, last.State))
-			return
+			return last, false
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// waitReminderSchedule polls the calendar page until its hidden pending list is
+// present with no consent button beside it, returning the last snapshot either
+// way.
+func waitReminderSchedule(ctx context.Context, d time.Duration) (reminderScheduleState, bool) {
+	deadline := time.Now().Add(d)
+	var last reminderScheduleState
+	for {
+		st, err := evalJSON[reminderScheduleState](ctx, 5*time.Second, reminderScheduleProbeJS)
+		if err == nil {
+			last = st
+			if st.Container && st.ContainerHidden && st.List && st.ListHidden && !st.Consent {
+				return last, true
+			}
+		}
+		if time.Now().After(deadline) {
+			return last, false
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
