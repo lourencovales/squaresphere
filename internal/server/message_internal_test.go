@@ -111,6 +111,155 @@ func TestMessageViewRendersHeadersAndPlainBody(t *testing.T) {
 	}
 }
 
+// metaRowContaining returns the .message-meta-row block around marker, so a test
+// can assert two values share one visual row without parsing HTML.
+func metaRowContaining(t *testing.T, body, marker string) string {
+	t.Helper()
+	i := strings.Index(body, marker)
+	if i < 0 {
+		t.Fatalf("message view has no %q:\n%s", marker, body)
+	}
+	start := strings.LastIndex(body[:i], `<div class="message-meta-row`)
+	if start < 0 {
+		t.Fatalf("%q is in no message-meta-row:\n%s", marker, body)
+	}
+	end := strings.Index(body[i:], "</div>")
+	if end < 0 {
+		t.Fatalf("the row around %q is unterminated:\n%s", marker, body)
+	}
+	return body[start : i+end]
+}
+
+// quietHeaderSource is a one-message source whose header carries the given
+// addresses, for the header-shape tests.
+func quietHeaderSource(header mailparse.Header) *fakeMessageSource {
+	header.Subject = "Quarterly report"
+	return &fakeMessageSource{opened: &OpenedMessage{UID: 2, Message: &mailparse.Message{
+		Header: header,
+		Plain:  "body",
+	}}}
+}
+
+// TestMessageViewHeadersRenderOnOneLine pins the compact header: From and the
+// date share one visual row (the date is the last cell, so CSS can push it
+// flush right), and To/Cc collapse into a native disclosure whose summary
+// carries the addresses.
+func TestMessageViewHeadersRenderOnOneLine(t *testing.T) {
+	src := quietHeaderSource(mailparse.Header{
+		From: []mailparse.Address{{Name: "Alice", Mailbox: "alice", Host: "example.test"}},
+		To:   []mailparse.Address{{Mailbox: "bob", Host: "example.test"}},
+		Cc:   []mailparse.Address{{Name: "Carol", Mailbox: "carol", Host: "example.test"}},
+		Date: time.Date(2026, 3, 4, 5, 6, 0, 0, time.UTC),
+	})
+	s := messageViewServer(t, &fakeMessageStore{}, src)
+
+	body := renderMessageView(t, s, "/mail/message?folder=INBOX&uid=2")
+
+	row := metaRowContaining(t, body, "message-from")
+	for _, want := range []string{
+		"Alice &lt;alice@example.test&gt;",
+		`<dd class="message-meta-value message-meta-date">`,
+		"2026-03-04 05:06",
+	} {
+		if !strings.Contains(row, want) {
+			t.Errorf("from row is missing %q, so From and the date no longer share a row:\n%s", want, row)
+		}
+	}
+	if strings.LastIndex(row, "message-meta-date") < strings.LastIndex(row, "message-from") {
+		t.Errorf("the date comes before the From value in the row, so it cannot sit flush right:\n%s", row)
+	}
+
+	for _, want := range []string{
+		`<details class="message-recipients">`,
+		`<summary class="message-recipients-summary">To bob@example.test &middot; Cc Carol &lt;carol@example.test&gt;</summary>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("message view missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, `<dt class="message-meta-label">To</dt>`) {
+		t.Errorf("To is still a label row in the stack:\n%s", body)
+	}
+}
+
+// TestMessageViewRecipientsDisclosureWithoutCc: a message with no Cc collapses
+// to the To recipients alone, with no empty Cc row left behind.
+func TestMessageViewRecipientsDisclosureWithoutCc(t *testing.T) {
+	src := quietHeaderSource(mailparse.Header{
+		To: []mailparse.Address{{Mailbox: "bob", Host: "example.test"}},
+	})
+	s := messageViewServer(t, &fakeMessageStore{}, src)
+
+	body := renderMessageView(t, s, "/mail/message?folder=INBOX&uid=2")
+
+	want := `<summary class="message-recipients-summary">To bob@example.test</summary>`
+	if !strings.Contains(body, want) {
+		t.Errorf("message view missing %q:\n%s", want, body)
+	}
+	if strings.Contains(body, "message-cc") {
+		t.Errorf("a message without Cc rendered a Cc row:\n%s", body)
+	}
+}
+
+// TestMessageViewActionsRowPrecedesBody pins the action row directly under the
+// headers: Reply/Forward/Delete used to sit after the body, so on a long
+// message they were below the fold.
+func TestMessageViewActionsRowPrecedesBody(t *testing.T) {
+	src := &fakeMessageSource{opened: &OpenedMessage{UID: 2, Message: &mailparse.Message{
+		Header: mailparse.Header{Subject: "Long message"},
+		Plain:  strings.Repeat("a long plain-text line\n", 200),
+	}}}
+	s := messageViewServer(t, &fakeMessageStore{}, src)
+
+	body := renderMessageView(t, s, "/mail/message?folder=INBOX&uid=2")
+
+	headers := strings.Index(body, "</header>")
+	actions := strings.Index(body, `class="message-actions"`)
+	messageBody := strings.Index(body, `class="message-body"`)
+	if headers < 0 || actions < 0 || messageBody < 0 {
+		t.Fatalf("message view is missing its headers, actions or body:\n%s", body)
+	}
+	if actions < headers {
+		t.Errorf("action row at %d renders inside or above the headers (header ends at %d)", actions, headers)
+	}
+	if actions > messageBody {
+		t.Errorf("action row at %d renders after the body at %d, so it is below the fold", actions, messageBody)
+	}
+}
+
+// TestMessageViewActionEmphasis pins one primary action: Reply fills with the
+// accent, Delete is the danger variant, and Forward/Reply all stay secondary
+// links.
+func TestMessageViewActionEmphasis(t *testing.T) {
+	src := &fakeMessageSource{opened: &OpenedMessage{UID: 5, Message: &mailparse.Message{
+		Header: mailparse.Header{Subject: "Actions"},
+	}}}
+	s := actionTestServer(t, &fakeMessageStore{rows: []MailMessage{{UID: 5}}}, src, &fakeMessageActions{})
+
+	body := renderMessageView(t, s, "/mail/message?folder=INBOX&page=1&uid=5")
+
+	for _, want := range []string{
+		`<a class="message-reply btn-primary"`,
+		`<a class="message-reply-all"`,
+		`<a class="message-forward"`,
+		`<a class="message-delete btn-danger"`,
+		`data-shortcut-action="reply"`,
+		`data-shortcut-action="forward"`,
+		`data-shortcut-action="delete"`,
+		`aria-label="Message actions"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("message view missing %q:\n%s", want, body)
+		}
+	}
+	if got := strings.Count(body, "btn-primary"); got != 1 {
+		t.Errorf("primary controls = %d, want exactly the Reply link:\n%s", got, body)
+	}
+	if got := strings.Count(body, "btn-danger"); got != 1 {
+		t.Errorf("danger controls = %d, want exactly the Delete link:\n%s", got, body)
+	}
+}
+
 // TestMessageViewHTMLFallbackSanitized covers the fallback: a message that
 // carries only HTML renders it sanitized rather than as converted text. Remote
 // content is rewritten by policy; this input carries none.
