@@ -3,17 +3,19 @@ version: alpha
 name: Webmail
 description: A server-rendered htmx mail client with a token-driven light/dark theme and a flat, single-stylesheet visual system.
 colors:
-  bg: "#f5f6f8"
-  surface: "#ffffff"
-  surface-muted: "#eef0f4"
-  text: "#1b1f24"
-  text-muted: "#5a6472"
-  border: "#d6dae0"
-  accent: "#2354a8"
-  accent-contrast: "#ffffff"
-  selected: "#dbe6fb"
-  danger: "#a4232a"
-  focus: "#b45309"
+  bg: "#232a2e"
+  surface: "#2d353b"
+  surface-muted: "#343f44"
+  text: "#d3c6aa"
+  text-muted: "#9da9a0"
+  border: "#475258"
+  border-control: "#859289"
+  control-bg: "#232a2e"
+  accent: "#7fbbb3"
+  accent-contrast: "#232a2e"
+  selected: "#3a515d"
+  danger: "#f48a8c"
+  focus: "#dbbc7f"
 typography:
   body:
     fontFamily: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif
@@ -37,16 +39,25 @@ following the operating system's light/dark preference instead.
 ## Colors
 
 `bg` is the workspace behind everything; panels sit on `surface`, and
-`surface-muted` marks a hovered row or a recessed strip inside a panel. `text`
-carries content, `text-muted` carries metadata that is present but secondary
-(timestamps, sizes, help text) — never primary content. `border` is the only
-separator: every panel edge is a one-pixel border, not a shadow.
+`surface-muted` marks a hovered row, a recessed strip inside a panel, or a
+button's fill. `text` carries content, `text-muted` carries metadata that is
+present but secondary (timestamps, sizes, help text) — never primary content.
+`border` is the decorative separator: every panel edge and divider is a
+one-pixel border, not a shadow. It is deliberately low-contrast, so it is never
+the boundary of a control.
+
+`border-control` is that boundary — the outline of an input, select, textarea or
+button — and `control-bg` is the fill of a field. Both exist in the dark palette
+only, because there the browser's own control chrome is a grey from outside the
+palette; light keeps the native rendering.
 
 `accent` marks the one primary action or current link on a surface, paired with
 `accent-contrast` for text drawn on top of it. `selected` is a filled background
-for the current folder or row and is not used for emphasis elsewhere. `danger`
+for the current folder or row (everforest `bg_blue`, so a selected row reads
+tinted rather than monochrome) and is not used for emphasis elsewhere. `danger`
 is reserved for destructive intent and error text. `focus` belongs to the focus
-ring alone and must not be borrowed as a decorative colour.
+ring alone — yellow in everforest — and must not be borrowed as a decorative
+colour.
 
 Use at most one accent-bearing element per view. A second accent is a design
 change, not a detail.
@@ -54,25 +65,38 @@ change, not a detail.
 ## Themes
 
 The theme follows `prefers-color-scheme`; there is no in-app switch and no
-JavaScript involved. A token declared in the light palette must be given a dark
-counterpart, and only these two palettes may exist.
+JavaScript involved. **Dark is the design language**: everforest, pinned at the
+`medium` step, as decided in ADR-0016. **Light is legacy** — today's blue,
+kept pixel-identical until its own ticket lands. The two themes therefore look
+like different products for one release; that is deliberate, not drift.
 
-| Token | Light | Dark |
+A token declared in the light palette must be given a dark counterpart, and only
+these two palettes may exist. The converse does not hold: `border-control` and
+`control-bg` are declared in the dark block alone, and every rule that consumes
+them sits inside the dark media query, so leaving them unset in light is safe.
+
+| Token | Light (legacy) | Dark (everforest) |
 | --- | --- | --- |
-| `bg` | `#f5f6f8` | `#14171b` |
-| `surface` | `#ffffff` | `#1d2127` |
-| `surface-muted` | `#eef0f4` | `#262b33` |
-| `text` | `#1b1f24` | `#e8eaed` |
-| `text-muted` | `#5a6472` | `#a3acba` |
-| `border` | `#d6dae0` | `#3a4048` |
-| `accent` | `#2354a8` | `#7aa5ee` |
-| `accent-contrast` | `#ffffff` | `#10131a` |
-| `selected` | `#dbe6fb` | `#2a3a58` |
-| `danger` | `#a4232a` | `#f0a0a5` |
-| `focus` | `#b45309` | `#f0b866` |
+| `bg` | `#f5f6f8` | `#232a2e` |
+| `surface` | `#ffffff` | `#2d353b` |
+| `surface-muted` | `#eef0f4` | `#343f44` |
+| `text` | `#1b1f24` | `#d3c6aa` |
+| `text-muted` | `#5a6472` | `#9da9a0` |
+| `border` | `#d6dae0` | `#475258` |
+| `border-control` | — | `#859289` |
+| `control-bg` | — | `#232a2e` |
+| `accent` | `#2354a8` | `#7fbbb3` |
+| `accent-contrast` | `#ffffff` | `#232a2e` |
+| `selected` | `#dbe6fb` | `#3a515d` |
+| `danger` | `#a4232a` | `#f48a8c` |
+| `focus` | `#b45309` | `#dbbc7f` |
 
 `color-scheme` is declared on the document so form controls and scrollbars
 follow the same choice as the tokens.
+
+Form controls are **token-styled in dark** by one media-scoped block and stay
+**UA-styled in light**: the light theme has no rule for an input, select,
+textarea or button, so it renders exactly as it did before dark existed.
 
 ## Typography
 
@@ -111,17 +135,20 @@ use dynamic viewport units so mobile browser chrome cannot clip them.
 ## Elevation & Depth
 
 There is no elevation: no shadows, no blurs, no gradients. Separation is a
-one-pixel `border` plus `rounded.base` on a `surface` panel against `bg`.
+one-pixel `border` plus `rounded.base` on a `surface` panel against `bg`;
+a control's separation is its `border-control` edge and `control-bg` fill.
 Anything that needs to read as raised uses `surface` on top of `surface-muted`,
 not a shadow. An element that needs to read as transient (the offline banner)
-positions itself, it does not float.
+positions itself, it does not float. The everforest dark palette added no
+shadow, blur or gradient: its panels separate by surface tone alone.
 
 ## Shapes
 
 Panels, inputs and buttons share a single corner radius, which is the only
-radius in the system. Badges are pills — a full-round radius at their own size.
-Circular dots mark calendar colours. Nothing else is rounded, and an element is
-never partially rounded.
+radius in the system; the dark control block takes its `rounded.base` from the
+same token, so a field and a button match the panel they sit in. Badges are
+pills — a full-round radius at their own size. Circular dots mark calendar
+colours. Nothing else is rounded, and an element is never partially rounded.
 
 ## Components
 
@@ -134,8 +161,15 @@ never partially rounded.
 - **Folder link** — full-width row; hover uses `surface-muted`, the current
   folder uses `selected` with a heavier weight, and the unread count sits in an
   `accent` pill aligned to the trailing edge.
-- **Focus ring** — a two-pixel `focus` outline offset from the control, drawn
-  by one global rule for every interactive element. No component overrides it.
+- **Form control** — `border-control` edge, `control-bg` fill, `text` ink and
+  `rounded.base`, with `text-muted` placeholders; a button instead fills with
+  `surface-muted` and darkens to `border` on hover. In dark this is painted by
+  one media-scoped rule block, with no component classes; in light the browser
+  renders the control natively. `input[type="file"]` keeps its native
+  rendering in both, because its inner button cannot be styled.
+- **Focus ring** — a two-pixel `focus` outline (yellow in everforest) offset
+  from the control, drawn by one global rule for every interactive element. No
+  component overrides it.
 - **Empty state** — a muted line of text plus exactly one next action. It
   occupies the pane it replaces and never collapses the layout.
 - **Error state** — `danger` text placed at the point of failure, with the
@@ -143,8 +177,9 @@ never partially rounded.
 
 ## Do's and Don'ts
 
-- Do add a new colour as a named token in both palettes; don't write a literal
-  colour into a component rule.
+- Do add a new colour as a named token; a light token needs a dark
+  counterpart, and a dark-only token stays inside the dark media query. Don't
+  write a literal colour into a component rule.
 - Do express separation with the border and the surface palette; don't add a
   shadow or a blur to make something stand out.
 - Do keep one accent per view; don't introduce a second accent or a gradient.
