@@ -201,6 +201,31 @@ func TestMessageViewRecipientsDisclosureWithoutCc(t *testing.T) {
 	}
 }
 
+// TestMessageViewRecipientsDisclosureWithoutRecipients: a message carrying
+// neither To nor Cc has nothing honest to disclose, so it drops the recipients
+// row instead of rendering a bare "To " summary over an empty list.
+func TestMessageViewRecipientsDisclosureWithoutRecipients(t *testing.T) {
+	src := quietHeaderSource(mailparse.Header{
+		From: []mailparse.Address{{Name: "Alice", Mailbox: "alice", Host: "example.test"}},
+	})
+	s := messageViewServer(t, &fakeMessageStore{}, src)
+
+	body := renderMessageView(t, s, "/mail/message?folder=INBOX&uid=2")
+
+	if !strings.Contains(body, "Alice &lt;alice@example.test&gt;") {
+		t.Errorf("message view lost the From value:\n%s", body)
+	}
+	for _, unwanted := range []string{
+		`class="message-recipients"`,
+		`class="message-recipients-summary"`,
+		`class="message-to"`,
+	} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("a message without To/Cc rendered %q, leaving an empty disclosure:\n%s", unwanted, body)
+		}
+	}
+}
+
 // TestMessageViewActionsRowPrecedesBody pins the action row directly under the
 // headers: Reply/Forward/Delete used to sit after the body, so on a long
 // message they were below the fold.

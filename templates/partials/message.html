@@ -9,18 +9,18 @@
 {{if .Date}}<dt class="visually-hidden">Date</dt>
 <dd class="message-meta-value message-meta-date">{{.Date}}</dd>{{end}}
 </div>
-<div class="message-meta-row">
+{{if or .To .Cc}}<div class="message-meta-row">
 <dt class="visually-hidden">Recipients</dt>
 <dd class="message-recipients-cell">
 <details class="message-recipients">
-<summary class="message-recipients-summary">To {{.To}}{{if .Cc}} &middot; Cc {{.Cc}}{{end}}</summary>
+<summary class="message-recipients-summary">{{if .To}}To {{.To}}{{end}}{{if and .To .Cc}} &middot; {{end}}{{if .Cc}}Cc {{.Cc}}{{end}}</summary>
 <ul class="message-recipients-list">
-<li class="message-recipient"><span class="visually-hidden">To </span><span class="message-to">{{.To}}</span></li>
+{{if .To}}<li class="message-recipient"><span class="visually-hidden">To </span><span class="message-to">{{.To}}</span></li>{{end}}
 {{if .Cc}}<li class="message-recipient"><span class="visually-hidden">Cc </span><span class="message-cc">{{.Cc}}</span></li>{{end}}
 </ul>
 </details>
 </dd>
-</div>
+</div>{{end}}
 </dl>
 </header>
 <nav class="message-actions" aria-label="Message actions">
