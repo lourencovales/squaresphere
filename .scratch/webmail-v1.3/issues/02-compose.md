@@ -30,8 +30,11 @@ and the `formaction="/compose/send"` on Send. The v1.2 field-error reflection
   `data-compose-files` and add an empty `<ul class="compose-file-list" data-compose-file-list>`
   after it.
 - Actions: Send becomes the primary (`class="btn-primary"`), Save draft becomes secondary
-  (a real class, not inline styling). Send stays first in visual order; Save draft follows.
-  Keep the posting targets, `formaction`, `hx-disable` and the status region exactly.
+  (a real class, not inline styling). **Save draft comes first in DOM and visual order; Send
+  sits to its right with the accent fill.** That keeps implicit submission (Enter in a field)
+  on Save draft instead of sending the message, and keeps the keyboard focus order identical
+  to the visual order. Keep the posting targets, `formaction`, `hx-disable` and the status
+  region exactly.
 
 **Script (`static/compose.js`)**
 
@@ -53,8 +56,9 @@ and the `formaction="/compose/send"` on Send. The v1.2 field-error reflection
 
 1. At 1440×900 the fields align on a shared label/field grid, Subject and the textarea are
    full width, and the textarea is at least `40vh` tall.
-2. Send is visually primary and Save draft secondary; with CSS off both still post to their
-   existing routes.
+2. Save draft is visibly secondary and comes first in both DOM and visual order; Send is the
+   accent-filled primary to its right. With CSS off both still post to their existing routes,
+   and Enter in a field still activates Save draft (never Send).
 3. Choosing one or more files lists their names; choosing none leaves the list empty. With
    JS off the native input still works.
 4. Autosave still fires on input after 3s, Send still prevents a later draft save, and the
