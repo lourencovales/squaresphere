@@ -149,11 +149,14 @@ a {
   display: none;
 }
 
+/* A disclosure control, so its edge is the control boundary: `border-control`
+ * is declared in the dark block only, hence the light fallback to `border`.
+ * A bare var() would make the shorthand invalid in light and drop the edge. */
 .mail-menu > summary {
   cursor: pointer;
   padding: 0.25rem 0.6rem;
   background: var(--surface-muted);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-control, var(--border));
   border-radius: var(--radius);
 }
 
@@ -483,11 +486,13 @@ kbd {
     display: contents;
   }
 
+  /* A chip is a control, not decoration, so its edge is the control boundary;
+   * `border-control` is dark-only, hence the light fallback to `border`. */
   .folder-link {
     flex: 0 0 auto;
     white-space: nowrap;
     padding: 0.15rem 0.6rem;
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-control, var(--border));
     border-radius: 999px;
   }
 
