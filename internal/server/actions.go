@@ -122,8 +122,9 @@ func (s *Server) handleMailDeleteConfirm(w http.ResponseWriter, r *http.Request)
 // handleMailDelete expunges the message named by folder/uid and re-renders the
 // folder's list so the row disappears. Auth is enforced by the route; the CSRF
 // token is checked before any IMAP work, matching the other message POSTs. The
-// confirmation dialog is rendered on the control (hx-confirm), so a request
-// only reaches here after the user has confirmed.
+// confirmation is a separate server-rendered view (GET .../delete/confirm), so
+// a request normally reaches here only after the user has confirmed; the POST
+// stays idempotent-safe for a replayed form.
 func (s *Server) handleMailDelete(w http.ResponseWriter, r *http.Request) {
 	user, ok := UserFromContext(r.Context())
 	if !ok {
