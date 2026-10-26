@@ -790,6 +790,15 @@ func TestCalendarSaveRendersPostMutationAgenda(t *testing.T) {
 	if !strings.Contains(body, "Event saved.") {
 		t.Fatalf("response missing the saved notice:\n%s", body)
 	}
+	// The event title alone would also appear in a month grid, so pin the
+	// no-view branch to the rendered agenda: its 30-day window label, and no
+	// grid table.
+	if !strings.Contains(body, "Next 30 days") {
+		t.Errorf("save did not render the agenda; the 30-day window label is missing:\n%s", body)
+	}
+	if strings.Contains(body, `<table class="calendar-grid">`) {
+		t.Errorf("no-view save rendered the month grid; want the agenda:\n%s", body)
+	}
 	if !strings.Contains(body, "Dentist") {
 		t.Errorf("save rendered the pre-mutation agenda; new event missing:\n%s", body)
 	}
@@ -811,6 +820,14 @@ func TestCalendarDeleteRendersPostMutationAgenda(t *testing.T) {
 	body := rec.Body.String()
 	if !strings.Contains(body, "Event deleted.") {
 		t.Fatalf("response missing the deleted notice:\n%s", body)
+	}
+	// As for save, absence of the title does not prove the agenda rendered;
+	// pin it to the agenda window and off the month grid.
+	if !strings.Contains(body, "Next 30 days") {
+		t.Errorf("delete did not render the agenda; the 30-day window label is missing:\n%s", body)
+	}
+	if strings.Contains(body, `<table class="calendar-grid">`) {
+		t.Errorf("delete rendered the month grid; want the agenda:\n%s", body)
 	}
 	if strings.Contains(body, "Standup") {
 		t.Errorf("delete rendered the pre-mutation agenda; deleted event still present:\n%s", body)

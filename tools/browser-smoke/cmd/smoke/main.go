@@ -1944,7 +1944,9 @@ const reminderConsentProbeJS = `(() => {
 
 // reminderScheduleState is the calendar DOM snapshot the scheduling half of the
 // ALARMS check asserts against: the container and its pending list are rendered
-// but hidden, and no consent button came with them.
+// but hidden, and no consent button came with them. The container stays hidden
+// after scheduling too — its only child is the permanently hidden list, so the
+// scheduler never unhides it and revealing it would show nothing.
 type reminderScheduleState struct {
 	Container       bool `json:"container"`
 	ContainerHidden bool `json:"containerHidden"`

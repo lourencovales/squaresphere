@@ -908,7 +908,8 @@ func (s *Server) calendarPage(ctx context.Context, user *AuthUser, form eventFor
 	horizon := now.Add(reminderHorizon)
 	// Reminders are collected from the occurrences of the rendered view, so a
 	// view anchored away from today can omit a reminder that fires within the
-	// horizon (ticket-04 review P2). The default agenda covers the horizon;
+	// horizon (ticket-04 review P2). The default month grid covers a calendar
+	// month, not the 30-day agenda horizon, so only the agenda view spans it;
 	// collecting the horizon independently of the view is a follow-up.
 	warned := false
 	for i, cal := range calendars {

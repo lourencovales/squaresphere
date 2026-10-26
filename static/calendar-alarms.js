@@ -121,14 +121,15 @@
 
   // schedule hands the alarms to the worker when one controls the page, so they
   // fire in the background; otherwise it schedules open-tab timers. A page with
-  // no pending list — every page but the calendar — posts nothing.
+  // no pending list — every page but the calendar — posts nothing. The
+  // container stays as the server rendered it (hidden): its only child is the
+  // permanently hidden list, so revealing it would show nothing.
   function schedule() {
     clearTimers();
     var box = container();
     if (!box) return;
     var alarms = currentAlarms(box);
     if (!alarms.length) return;
-    box.hidden = false;
     var worker = controller();
     if (worker) {
       worker.postMessage({ type: "schedule-alarms", alarms: alarms });
