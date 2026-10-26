@@ -19,10 +19,21 @@
 #   git push --delete origin v0.0.0-dryrun   # plus delete it in the Gitea UI
 # and revert the temporary CHANGELOG.md section.
 #
-# Needs REPO_SECRET for checkout and RELEASE_SECRET (a token allowed to create
-# the release) for publishing. The body is the CHANGELOG section matching the
-# tag, so a release needs a `## [vX.Y.Z]` heading.
+# Auth: both checkout and release creation use the job's built-in GITEA_TOKEN,
+# which is scoped to this repository and expires with the job. No REPO_SECRET or
+# RELEASE_SECRET is involved — those were hand-made personal access tokens that
+# outlived the job and could span every repository the user could see.
+# Publishing needs `contents: write` (code + releases); under the restricted
+# default mode the built-in token is otherwise read-only, which is what broke
+# the release lane.
+# The body is the CHANGELOG section matching the tag, so a release needs a
+# `## [vX.Y.Z]` heading.
 name: Release
+
+# Publishing a release is the one place that writes: it creates the release and
+# attaches the asset. Nothing else here needs more than read.
+permissions:
+  contents: write
 
 on:
   push:
@@ -38,7 +49,7 @@ jobs:
     steps:
       - uses: lourenco/actions/checkout@v1
         with:
-          token: ${{ secrets.REPO_SECRET }}
+          token: ${{ secrets.GITEA_TOKEN }}
       - name: validate tag name
         run: |
           case "$RELEASE_TAG" in
@@ -71,7 +82,7 @@ jobs:
       - name: create release
         uses: lourenco/actions/release@05a2a1fb129717e1a140c3e2cfaf7586585745b6
         with:
-          token: ${{ secrets.RELEASE_SECRET }}
+          token: ${{ secrets.GITEA_TOKEN }}
           tag: ${{ env.RELEASE_TAG }}
           files: dist/webmail-linux-amd64
           body_path: release_notes.txt

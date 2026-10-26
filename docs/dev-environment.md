@@ -30,10 +30,20 @@ print, copy into the repo, or log the values.
 
 | File | Purpose |
 | --- | --- |
-| `gitea.token` | Gitea user token with repo write. Push over HTTPS with username `lourenco` and this token as the password. |
-| `repo.secret` | Value of the `REPO_SECRET` Gitea Actions secret (the workflows' checkout step). |
-| `release.secret` | Value of the `RELEASE_SECRET` Gitea Actions secret (the release workflow creates the release with it). |
-| `release.token` | Empty/legacy; unused. |
+| `gitea.token` | Gitea **granular** user token with `write:repository` for this repo only (repo-scoped, short expiry). Push over HTTPS with username `lourenco` and this token as the password. It is *only* for pushes: no workflow reads it, so rotating it cannot break CI. |
+
+The CI workflows need **no repository secret**. Both check out and the release
+job publishes with the job's built-in `GITEA_TOKEN` (`${{ secrets.GITEA_TOKEN }}`),
+which Gitea scopes to the job's repository and expires with the job; the
+workflows declare what it may do with `permissions:` (`contents: read` in CI,
+`contents: write` for the release). Earlier revisions used hand-made personal
+access tokens stored as `REPO_SECRET` / `RELEASE_SECRET`; those are gone on
+purpose — such a token outlives the job and reaches every repository the user
+can see, and deleting it takes CI down with it with the misleading error
+`could not read Username for 'https://git.assilvestrar.club'` (the checkout's
+basic-auth header is rejected, git falls back to an interactive prompt, and a
+headless runner has no TTY). If you ever see that error again, the credential
+being fed to git is gone or lacks `code: read`.
 
 Push without exposing the token, using a throwaway askpass helper:
 
