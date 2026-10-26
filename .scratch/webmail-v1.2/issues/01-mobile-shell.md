@@ -50,6 +50,22 @@ row, and `Size` earns a column it does not deserve.
   the chip strip in `## Components`; note the single breakpoint in `## Layout`. Do not change
   the frontmatter colours.
 
+## Scope amendment (2026-10-26, during implementation)
+
+Dropping the `Size` and `Flags` columns invalidates two presentation assertions no ticket
+owned, so ticket `01` also updates **exactly** these:
+
+- `internal/server/messages_internal_test.go` (`TestMessageListRendersCachedRows`) — remove the
+  `Size`/`Flags` header, `2.0 KB` / `512 B` and `flag-label flag-unread`/`flag-flagged`
+  expectations; keep and keep asserting `class="message-row unread"`, `data-message-row`, the
+  sender, the subject and the date. Add an assertion for the new unread dot and its
+  `aria-hidden="true"`.
+- `internal/server/search_internal_test.go` (`TestSearchRendersResultsAndSource`) — remove the
+  `1.0 KB` expectation, keep the rest.
+
+No other assertions may be weakened or removed. `internal/server/assets_test.go` still belongs
+to ticket `02`.
+
 ## Do not
 
 - Do not edit `internal/server/assets_test.go` (ticket `02` owns it).
