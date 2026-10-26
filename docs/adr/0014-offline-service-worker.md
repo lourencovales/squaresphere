@@ -1,6 +1,7 @@
 # Offline support is a service worker caching rendered pages
 
-**Status:** accepted (v0.6)
+**Status:** accepted (v0.6). Scope unchanged; the v0.9 pointer below records a
+new decision dependency, it does not reopen this one.
 
 ## Context
 
@@ -60,3 +61,29 @@ client data model.
   out of scope here.
 - No `sync-collection`/`sync-token` client store is needed while offline data is
   page-shaped; adding one later would be a new ADR.
+
+## Update (v0.9)
+
+This decision is not reopened, but it is now explicitly load-bearing for a
+**deferred** plan-of-record task. `v0.6-2.1` ("queued actions and client-side
+calendar sync", status `deferred` in
+[`docs/blueprint.json`](../blueprint.json)) cannot be implemented while this ADR
+stands: point 1 rules out IndexedDB, a client renderer, and queued actions, and
+the consequences above say a client store "would be a new ADR". So `v0.6-2.1`
+stays deferred **until this decision is superseded** — an implementation cannot
+be a small code change against point 1, it needs its own decision record first.
+Recorded in [`docs/release-notes-v0.9.md`](../release-notes-v0.9.md).
+
+## Update (2026-10-13)
+
+The page cache is now **aged as well as purged**. Point 3's purge is driven by
+the client, so a session that ends **server-side** — the idle TTL, default 12h —
+with no navigation the worker can observe would leave the previous user's pages
+in the cache. A service worker cannot read the HttpOnly session cookie and
+cannot verify a session offline, so this **bounds the window rather than closing
+it**: each stored page is stamped with when it was cached (`X-Webmail-Cached-At`)
+and the offline fallback refuses one older than `PAGE_CACHE_MAX_AGE_MS` (12h,
+aligned to the default idle TTL and deliberately independent of server
+configuration), dropping it and serving `static/offline.html` instead. The shell
+cache is public and unaffected. The decision above is not reopened; this tightens
+its point 3. Recorded in the threat model, boundary 6, and ticket 10.

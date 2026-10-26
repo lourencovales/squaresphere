@@ -5,10 +5,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"testing"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/config"
 )
+
+// testUserBinding is the string form of a user id the vault binds, matching the
+// production call sites (strconv.FormatInt).
+func testUserBinding(userID int64) string {
+	return strconv.FormatInt(userID, 10)
+}
 
 // fakeRotationStore is an in-memory RotationStore so the rotation algorithm can
 // be tested without Postgres. RewritePassword can be made to fail on one row to
@@ -53,15 +60,17 @@ func keyringFor(t *testing.T, active config.Session, retired ...config.Session) 
 }
 
 // sealRows encrypts each password under old and returns the rows as a store.
+// Each row gets a distinct synthetic user id, which is what its envelope binds.
 func sealRows(t *testing.T, old *Vault, passwords map[string]string) *fakeRotationStore {
 	t.Helper()
 	store := &fakeRotationStore{}
-	for _, id := range sortedKeys(passwords) {
-		ct, keyID, err := old.Encrypt(passwords[id])
+	for i, id := range sortedKeys(passwords) {
+		userID := int64(i + 1)
+		ct, keyID, err := old.Encrypt(passwords[id], testUserBinding(userID))
 		if err != nil {
 			t.Fatalf("Encrypt(%q): %v", id, err)
 		}
-		store.rows = append(store.rows, RotationRow{ID: id, EncryptedPassword: ct, KeyID: keyID})
+		store.rows = append(store.rows, RotationRow{ID: id, UserID: userID, EncryptedPassword: ct, KeyID: keyID})
 	}
 	return store
 }
@@ -106,12 +115,105 @@ func TestRotateKeyReencryptsAllRows(t *testing.T) {
 		if row.KeyID != "new" {
 			t.Errorf("row %q key_id = %q, want new", row.ID, row.KeyID)
 		}
-		got, err := keyring.Decrypt(row.EncryptedPassword, row.KeyID)
+		if got := envelopeVersion(row.EncryptedPassword); got != vaultVersionV2 {
+			t.Errorf("row %q envelope version = %d, want %d", row.ID, got, vaultVersionV2)
+		}
+		got, err := keyring.Decrypt(row.EncryptedPassword, row.KeyID, testUserBinding(row.UserID))
 		if err != nil {
 			t.Fatalf("Decrypt row %q: %v", row.ID, err)
 		}
 		if got != passwords[row.ID] {
 			t.Errorf("row %q password = %q, want %q", row.ID, got, passwords[row.ID])
+		}
+	}
+}
+
+// TestRotateKeyReencryptsVersion2RowUnderRetiredKey pins that a version-2 row
+// sealed under a retired key is re-sealed under the active key by a rotation
+// and stays readable throughout: it was already bound to its user id, and the
+// rotation preserves that binding.
+func TestRotateKeyReencryptsVersion2RowUnderRetiredKey(t *testing.T) {
+	oldCfg := testSessionConfig(t, "old")
+	old, err := NewVault(oldCfg)
+	if err != nil {
+		t.Fatalf("NewVault(old): %v", err)
+	}
+	const userID = 99
+	ct, keyID, err := old.Encrypt("pw", testUserBinding(userID))
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	if got := envelopeVersion(ct); got != vaultVersionV2 {
+		t.Fatalf("sealed envelope version = %d, want %d", got, vaultVersionV2)
+	}
+	store := &fakeRotationStore{rows: []RotationRow{{ID: "s", UserID: userID, EncryptedPassword: ct, KeyID: keyID}}}
+
+	keyring := keyringFor(t, testSessionConfig(t, "new"), oldCfg)
+	if _, err := RotateKey(t.Context(), store, keyring); err != nil {
+		t.Fatalf("RotateKey: %v", err)
+	}
+	row := store.rows[0]
+	if row.KeyID != "new" {
+		t.Errorf("key_id = %q, want new", row.KeyID)
+	}
+	got, err := keyring.Decrypt(row.EncryptedPassword, row.KeyID, testUserBinding(row.UserID))
+	if err != nil {
+		t.Fatalf("Decrypt after rotation: %v", err)
+	}
+	if got != "pw" {
+		t.Errorf("password = %q, want pw", got)
+	}
+}
+
+// TestRotateKeyConvertsVersion1RowToVersion2 proves the migration half of the
+// rotation: a version-1 row is re-sealed with a version-2, binding-authenticated
+// envelope even when it already sits under the active key, and a version-1 row
+// under a retired key migrates too. Both stay readable throughout.
+func TestRotateKeyConvertsVersion1RowToVersion2(t *testing.T) {
+	activeCfg := testSessionConfig(t, "new")
+	active, err := NewVault(activeCfg)
+	if err != nil {
+		t.Fatalf("NewVault(active): %v", err)
+	}
+	oldCfg := testSessionConfig(t, "old")
+	old, err := NewVault(oldCfg)
+	if err != nil {
+		t.Fatalf("NewVault(old): %v", err)
+	}
+
+	const (
+		activeUser = 1
+		oldUser    = 2
+	)
+	store := &fakeRotationStore{rows: []RotationRow{
+		// Version 1 under the active key: the pre-v2 rotation skipped it, but it
+		// still needs re-sealing to gain the row binding.
+		{ID: "v1-active", UserID: activeUser, EncryptedPassword: sealVersion1(t, active, "pw-active"), KeyID: "new"},
+		{ID: "v1-old", UserID: oldUser, EncryptedPassword: sealVersion1(t, old, "pw-old"), KeyID: "old"},
+	}}
+	want := map[string]string{"v1-active": "pw-active", "v1-old": "pw-old"}
+
+	keyring := keyringFor(t, activeCfg, oldCfg)
+	n, err := RotateKey(t.Context(), store, keyring)
+	if err != nil {
+		t.Fatalf("RotateKey: %v", err)
+	}
+	if n != len(store.rows) {
+		t.Errorf("rotated = %d, want %d", n, len(store.rows))
+	}
+	for _, row := range store.rows {
+		if row.KeyID != "new" {
+			t.Errorf("row %q key_id = %q, want new", row.ID, row.KeyID)
+		}
+		if got := envelopeVersion(row.EncryptedPassword); got != vaultVersionV2 {
+			t.Errorf("row %q envelope version = %d, want %d", row.ID, got, vaultVersionV2)
+		}
+		got, err := keyring.Decrypt(row.EncryptedPassword, row.KeyID, testUserBinding(row.UserID))
+		if err != nil {
+			t.Fatalf("Decrypt row %q: %v", row.ID, err)
+		}
+		if got != want[row.ID] {
+			t.Errorf("row %q password = %q, want %q", row.ID, got, want[row.ID])
 		}
 	}
 }
@@ -150,7 +252,7 @@ func TestRotateKeyLeavesVaultReadableAfterPartialFailure(t *testing.T) {
 	}
 
 	for id, row := range byID {
-		got, err := keyring.Decrypt(row.EncryptedPassword, row.KeyID)
+		got, err := keyring.Decrypt(row.EncryptedPassword, row.KeyID, testUserBinding(row.UserID))
 		if err != nil {
 			t.Fatalf("row %q unreadable after partial rotation: %v", id, err)
 		}
@@ -163,7 +265,7 @@ func TestRotateKeyLeavesVaultReadableAfterPartialFailure(t *testing.T) {
 	// is exactly what carrying the retired key prevents.
 	activeOnly := keyringFor(t, testSessionConfig(t, "new"))
 	for _, id := range []string{"b", "c"} {
-		_, err := activeOnly.Decrypt(byID[id].EncryptedPassword, byID[id].KeyID)
+		_, err := activeOnly.Decrypt(byID[id].EncryptedPassword, byID[id].KeyID, testUserBinding(byID[id].UserID))
 		if !errors.Is(err, ErrUnknownKeyID) {
 			t.Errorf("active-only vault decoding row %q = %v, want ErrUnknownKeyID", id, err)
 		}
@@ -184,17 +286,17 @@ func TestRotateKeySkipsRowsAlreadyUnderActiveKey(t *testing.T) {
 		t.Fatalf("NewVault(old): %v", err)
 	}
 
-	ctNew, idNew, err := active.Encrypt("pw-new")
+	ctNew, idNew, err := active.Encrypt("pw-new", testUserBinding(1))
 	if err != nil {
 		t.Fatalf("Encrypt(active): %v", err)
 	}
-	ctOld, idOld, err := old.Encrypt("pw-old")
+	ctOld, idOld, err := old.Encrypt("pw-old", testUserBinding(2))
 	if err != nil {
 		t.Fatalf("Encrypt(old): %v", err)
 	}
 	store := &fakeRotationStore{rows: []RotationRow{
-		{ID: "new-row", EncryptedPassword: ctNew, KeyID: idNew},
-		{ID: "old-row", EncryptedPassword: ctOld, KeyID: idOld},
+		{ID: "new-row", UserID: 1, EncryptedPassword: ctNew, KeyID: idNew},
+		{ID: "old-row", UserID: 2, EncryptedPassword: ctOld, KeyID: idOld},
 	}}
 
 	keyring := keyringFor(t, activeCfg, oldCfg)
@@ -220,11 +322,11 @@ func TestRotateKeyFailsOnUnknownKeyID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewVault(gone): %v", err)
 	}
-	ct, keyID, err := orphan.Encrypt("pw")
+	ct, keyID, err := orphan.Encrypt("pw", testUserBinding(1))
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)
 	}
-	store := &fakeRotationStore{rows: []RotationRow{{ID: "orphan", EncryptedPassword: ct, KeyID: keyID}}}
+	store := &fakeRotationStore{rows: []RotationRow{{ID: "orphan", UserID: 1, EncryptedPassword: ct, KeyID: keyID}}}
 
 	keyring := keyringFor(t, testSessionConfig(t, "new"))
 	n, err := RotateKey(t.Context(), store, keyring)
@@ -254,7 +356,7 @@ func TestRepositoryRotateKeyReencryptsRows(t *testing.T) {
 	for i := range 3 {
 		id := fmt.Sprintf("rotate-%d", i)
 		password := fmt.Sprintf("pw-%d", i)
-		ct, keyID, err := old.Encrypt(password)
+		ct, keyID, err := old.Encrypt(password, testUserBinding(userID))
 		if err != nil {
 			t.Fatalf("Encrypt(%q): %v", id, err)
 		}
@@ -280,10 +382,13 @@ func TestRepositoryRotateKeyReencryptsRows(t *testing.T) {
 		t.Fatalf("RotationRows: %v", err)
 	}
 	for _, row := range rows {
+		if row.UserID != userID {
+			t.Errorf("row %q user_id = %d, want %d", row.ID, row.UserID, userID)
+		}
 		if row.KeyID != "new" {
 			t.Errorf("row %q key_id = %q, want new", row.ID, row.KeyID)
 		}
-		got, err := keyring.Decrypt(row.EncryptedPassword, row.KeyID)
+		got, err := keyring.Decrypt(row.EncryptedPassword, row.KeyID, testUserBinding(row.UserID))
 		if err != nil {
 			t.Fatalf("Decrypt row %q: %v", row.ID, err)
 		}

@@ -97,6 +97,28 @@ func TestRenderCacheBoundHoldsManyKeys(t *testing.T) {
 	}
 }
 
+// TestRenderCachePutReplacesAnExistingEntry pins replacement: a second Put under
+// the same key updates the stored value in place rather than adding a second
+// entry. It is deterministic on purpose — only the concurrent test reached this
+// path, and only when a particular interleaving happened, which made the
+// package's coverage vary between otherwise identical runs.
+func TestRenderCachePutReplacesAnExistingEntry(t *testing.T) {
+	c := NewRenderCache(4)
+	c.Put("m", RenderEntry{Body: "first"})
+	c.Put("m", RenderEntry{Body: "second", Blocked: true})
+
+	got, ok := c.Get("m")
+	if !ok {
+		t.Fatal("Get(m) missed after a replacing Put")
+	}
+	if got.Body != "second" || !got.Blocked {
+		t.Errorf("Get(m) = %+v, want the replacement entry", got)
+	}
+	if n := c.Len(); n != 1 {
+		t.Errorf("Len = %d, want 1: a replacing Put must not duplicate the key", n)
+	}
+}
+
 // TestRenderCacheVersionBumpInvalidates pins policy-version invalidation: an
 // entry stored under one SanitizeVersion is a miss once the version changes.
 func TestRenderCacheVersionBumpInvalidates(t *testing.T) {

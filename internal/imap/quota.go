@@ -1,6 +1,7 @@
 package imap
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/emersion/go-imap/v2"
@@ -43,4 +44,18 @@ func (c *Client) QuotaRoot(mailbox string) (Quota, error) {
 		}
 	}
 	return Quota{}, nil
+}
+
+// QuotaRoot returns the STORAGE quota for mailbox under the pool's command
+// timeout, and under ctx — whichever fires first — bounding BOTH the CAPABILITY
+// probe and GETQUOTAROOT.
+//
+// The quota footer renders with the folder pane, so a server that answers
+// CAPABILITY and then stalls on GETQUOTAROOT would otherwise hang the mailbox
+// page with no error to time out on. The unbounded Client.QuotaRoot stays for
+// callers that manage their own deadlines (the integration test dials directly).
+func (c *Conn) QuotaRoot(ctx context.Context, mailbox string) (Quota, error) {
+	return boundedValue(ctx, c.pool.commandTimeout, c.client, func() (Quota, error) {
+		return c.client.QuotaRoot(mailbox)
+	})
 }

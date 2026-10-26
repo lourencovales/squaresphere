@@ -180,9 +180,16 @@ func (c *Conn) fetchPartStream(ctx context.Context, uid goimap.UID, path []int, 
 		Peek:    true,
 	}}
 
-	var buf bytes.Buffer
-	var read int64
-	err := boundedWait(ctx, c.pool.commandTimeout, c.client, func() error {
+	// The buffer is built inside the closure and returned through boundedValue:
+	// a captured bytes.Buffer written by the abandoned goroutine after a timeout
+	// would race the caller reading it.
+	type streamed struct {
+		body      []byte
+		truncated bool
+	}
+	out, err := boundedValue(ctx, c.pool.commandTimeout, c.client, func() (streamed, error) {
+		var buf bytes.Buffer
+		var read int64
 		cmd := c.client.c.Fetch(goimap.UIDSetNum(uid), &goimap.FetchOptions{
 			UID:         true,
 			BodySection: sections,
@@ -194,11 +201,14 @@ func (c *Conn) fetchPartStream(ctx context.Context, uid goimap.UID, path []int, 
 					continue
 				}
 				if _, err := io.Copy(newCappedWriter(&buf, limit, &read), section.Literal); err != nil {
-					return err
+					return streamed{}, err
 				}
 			}
 		}
-		return cmd.Close()
+		if err := cmd.Close(); err != nil {
+			return streamed{}, err
+		}
+		return streamed{body: buf.Bytes(), truncated: read > limit}, nil
 	})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
@@ -206,7 +216,7 @@ func (c *Conn) fetchPartStream(ctx context.Context, uid goimap.UID, path []int, 
 		}
 		return nil, false, fmt.Errorf("imap: download uid %d part %s: fetch: %w", uid, sectionLabel(path), err)
 	}
-	return buf.Bytes(), read > limit, nil
+	return out.body, out.truncated, nil
 }
 
 // cappedWriter stores at most limit bytes in dst while counting every byte it

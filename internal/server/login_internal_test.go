@@ -116,22 +116,40 @@ func (f *fakeSessionStore) touchCount() int {
 // stored ciphertext from plaintext.
 type fakeVault struct{}
 
-func (fakeVault) Encrypt(password string) ([]byte, string, error) {
+func (fakeVault) Encrypt(password, _ string) ([]byte, string, error) {
 	return append([]byte("enc:"), password...), "test-key", nil
 }
 
-func (fakeVault) Decrypt(ciphertext []byte, _ string) (string, error) {
+func (fakeVault) Decrypt(ciphertext []byte, _, _ string) (string, error) {
 	return strings.TrimPrefix(string(ciphertext), "enc:"), nil
 }
 
 type fakeAuthenticator struct {
+	mu    sync.Mutex
 	err   error
 	calls int
+	// delay holds each Authenticate call open, so a concurrency test can widen
+	// the window a check-then-act lockout would race in.
+	delay time.Duration
 }
 
 func (f *fakeAuthenticator) Authenticate(context.Context, string, string) error {
+	f.mu.Lock()
 	f.calls++
-	return f.err
+	err, delay := f.err, f.delay
+	f.mu.Unlock()
+	if delay > 0 {
+		time.Sleep(delay)
+	}
+	return err
+}
+
+// callCount returns how many times authentication was reached. It is safe to
+// call while a burst of logins is running.
+func (f *fakeAuthenticator) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
 }
 
 type fakeUserStore struct{ username string }
@@ -158,6 +176,18 @@ func (f *fakeFailureCounter) IncrementFailure(_ context.Context, key string, win
 	wk := failureWindowKey(key, windowStart)
 	f.counts[wk]++
 	return f.counts[wk], nil
+}
+
+func (f *fakeFailureCounter) ReleaseFailure(_ context.Context, key string, windowStart time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	wk := failureWindowKey(key, windowStart)
+	if f.counts[wk] <= 1 {
+		delete(f.counts, wk)
+		return nil
+	}
+	f.counts[wk]--
+	return nil
 }
 
 func (f *fakeFailureCounter) FailureCount(_ context.Context, key string, windowStart time.Time) (int, error) {
@@ -303,6 +333,42 @@ func TestLoginGetIssuesCSRFCookie(t *testing.T) {
 	if !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteLaxMode {
 		t.Errorf("csrf cookie flags = httponly:%v secure:%v samesite:%v, want true/true/Lax",
 			cookie.HttpOnly, cookie.Secure, cookie.SameSite)
+	}
+}
+
+// TestLoginCSRFCookieIsHostBound pins the __Host- prefix that binds the
+// double-submit cookie to the exact origin, so a cookie planted by an attacker
+// controlling a sibling subdomain can never be read back as the login token.
+// The prefix only matches a cookie that is Secure, Path=/, and has no Domain.
+func TestLoginCSRFCookieIsHostBound(t *testing.T) {
+	if !strings.HasPrefix(csrfCookieName, "__Host-") {
+		t.Fatalf("csrf cookie name = %q, want a __Host- prefix", csrfCookieName)
+	}
+	f := newLoginFixture(t)
+	_, cookie := f.csrfToken(t)
+	if cookie.Name != csrfCookieName || !cookie.Secure || cookie.Path != "/" || cookie.Domain != "" {
+		t.Fatalf("csrf cookie = %+v, want name %q, Secure, Path=/, no Domain", cookie, csrfCookieName)
+	}
+	if cookie.SameSite != http.SameSiteLaxMode {
+		t.Errorf("csrf cookie SameSite = %v, want Lax", cookie.SameSite)
+	}
+}
+
+// TestLoginIgnoresLegacyCSRFCookie proves a request presenting only the old,
+// unprefixed cookie name is treated as having no token, so a sibling subdomain
+// that can set `webmail_csrf` cannot fixate the anonymous login form's CSRF.
+func TestLoginIgnoresLegacyCSRFCookie(t *testing.T) {
+	f := newLoginFixture(t)
+	req := httptest.NewRequest(http.MethodGet, "/login", nil)
+	req.AddCookie(&http.Cookie{Name: "webmail_csrf", Value: "legacy-fixated"})
+	rec := httptest.NewRecorder()
+	f.srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /login status = %d, want 200", rec.Code)
+	}
+	fresh := cookieNamed(t, rec, csrfCookieName)
+	if fresh.Value == "" || fresh.Value == "legacy-fixated" {
+		t.Fatalf("login reused the legacy cookie: issued %q", fresh.Value)
 	}
 }
 
@@ -579,7 +645,7 @@ func TestLoginLockoutAfterThreshold(t *testing.T) {
 		}
 	}
 
-	callsBefore := f.auth.calls
+	callsBefore := f.auth.callCount()
 	token, cookie := f.csrfToken(t)
 	rec := f.post(t, "/login", url.Values{
 		"csrf_token": {token},
@@ -593,14 +659,158 @@ func TestLoginLockoutAfterThreshold(t *testing.T) {
 	if rec.Header().Get("Retry-After") == "" {
 		t.Error("429 response is missing Retry-After")
 	}
-	if f.auth.calls != callsBefore {
-		t.Errorf("authenticator was called %d extra times while locked out", f.auth.calls-callsBefore)
+	if got := f.auth.callCount(); got != callsBefore {
+		t.Errorf("authenticator was called %d extra times while locked out", got-callsBefore)
 	}
 	if f.sessions.count() != 0 {
 		t.Error("a session was created while locked out")
 	}
 	if strings.Contains(rec.Body.String(), genericLoginError) {
 		t.Error("locked-out response shows the credentials error instead of the lockout error")
+	}
+}
+
+// TestLoginConcurrentBurstRespectsLockoutThreshold proves the lockout is no
+// longer check-then-act: a burst of simultaneous logins for one (ip, username)
+// key cannot all read the pre-increment count and reach the mail server. The
+// reservation is made and counted atomically before Authenticate, so exactly
+// the threshold's worth of requests authenticate and every other one is refused
+// with 429 first.
+func TestLoginConcurrentBurstRespectsLockoutThreshold(t *testing.T) {
+	const threshold = 3
+	f := newLoginFixture(t, func(c *AuthConfig) { c.LockoutThreshold = threshold })
+	f.auth.err = auth.ErrInvalidCredentials
+	// Hold each authentication open a moment, so a check-then-act lockout would
+	// let the whole burst through before the first failure is recorded.
+	f.auth.delay = 5 * time.Millisecond
+	token, cookie := f.csrfToken(t)
+
+	const burst = 32
+	var (
+		wg         sync.WaitGroup
+		mu         sync.Mutex
+		unauth     int
+		lockedOut  int
+		unexpected int
+	)
+	start := make(chan struct{})
+	for range burst {
+		wg.Go(func() {
+			<-start
+			req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(url.Values{
+				"csrf_token": {token},
+				"username":   {"alice@example.org"},
+				"password":   {"wrong"},
+			}.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.AddCookie(cookie)
+			rec := httptest.NewRecorder()
+			f.srv.Handler().ServeHTTP(rec, req)
+			mu.Lock()
+			defer mu.Unlock()
+			switch rec.Code {
+			case http.StatusUnauthorized:
+				unauth++
+			case http.StatusTooManyRequests:
+				lockedOut++
+			default:
+				unexpected++
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	if got := f.auth.callCount(); got > threshold {
+		t.Errorf("IMAP authentication was reached %d times in one burst, want at most the lockout threshold %d", got, threshold)
+	}
+	if unauth != threshold {
+		t.Errorf("credential-rejection responses = %d, want the threshold %d", unauth, threshold)
+	}
+	if lockedOut != burst-threshold {
+		t.Errorf("lockout responses = %d, want %d", lockedOut, burst-threshold)
+	}
+	if unexpected != 0 {
+		t.Errorf("unexpected status codes = %d, want 0", unexpected)
+	}
+}
+
+// TestLoginUnreachableServerDoesNotAccrueFailuresOrLockOut proves a mail server
+// that cannot be reached neither counts toward the client's failures nor
+// consumes the threshold: each attempt releases its reservation, so a later
+// attempt with the server back can still sign in.
+//
+// It is a regression guard for the release path, not a falsifier of it: the
+// release here is serial, so the test also passes against the pre-fix
+// delete-then-decrement release. The release revert-falsifier is the store
+// conformance case rate_limit_release_is_atomic (SQLite in the default
+// `go test ./...`; its Postgres half needs a DSN), which fails the
+// delete-then-decrement shape.
+func TestLoginUnreachableServerDoesNotAccrueFailuresOrLockOut(t *testing.T) {
+	f := newLoginFixture(t, func(c *AuthConfig) { c.LockoutThreshold = 2 })
+	f.auth.err = errors.New("dial tcp: connection refused")
+	key := "login:ip:192.0.2.1|user:alice@example.org"
+
+	for i := range 4 {
+		token, cookie := f.csrfToken(t)
+		rec := f.post(t, "/login", url.Values{
+			"csrf_token": {token},
+			"username":   {"alice@example.org"},
+			"password":   {"s3cret"},
+		}, cookie)
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("unreachable attempt %d status = %d, want 502", i+1, rec.Code)
+		}
+	}
+	if got := f.failures.countFor(key, time.Now().Truncate(f.srv.rateWindow())); got != 0 {
+		t.Errorf("failure count after unreachable attempts = %d, want 0", got)
+	}
+
+	f.auth.err = nil
+	token, cookie := f.csrfToken(t)
+	rec := f.post(t, "/login", url.Values{
+		"csrf_token": {token},
+		"username":   {"alice@example.org"},
+		"password":   {"s3cret"},
+	}, cookie)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("login after the outage status = %d, want 303 (the outage must not have locked the client out)", rec.Code)
+	}
+}
+
+// TestLoginCountsPreviousWindowAcrossBoundary proves the fixed-window lockout
+// counts the previous window as well as the current one, so a burst straddling
+// a window boundary cannot spend the threshold twice (the ~2x gap). Two failures
+// late in the previous window plus one in the new window reach the threshold of
+// three, and the next attempt is refused without authenticating.
+func TestLoginCountsPreviousWindowAcrossBoundary(t *testing.T) {
+	f := newLoginFixture(t, func(c *AuthConfig) { c.LockoutThreshold = 3 })
+	f.auth.err = auth.ErrInvalidCredentials
+	window := f.srv.rateWindow()
+	key := "login:ip:192.0.2.1|user:alice@example.org"
+	prevStart := time.Now().Truncate(window).Add(-window)
+	for range 2 {
+		if _, err := f.failures.IncrementFailure(t.Context(), key, prevStart); err != nil {
+			t.Fatalf("seed the previous window: %v", err)
+		}
+	}
+
+	post := func() int {
+		token, cookie := f.csrfToken(t)
+		return f.post(t, "/login", url.Values{
+			"csrf_token": {token},
+			"username":   {"alice@example.org"},
+			"password":   {"wrong"},
+		}, cookie).Code
+	}
+	if code := post(); code != http.StatusUnauthorized {
+		t.Fatalf("first attempt across the boundary = %d, want 401 (2 previous + 1 now = the threshold)", code)
+	}
+	if code := post(); code != http.StatusTooManyRequests {
+		t.Errorf("second attempt across the boundary = %d, want 429", code)
+	}
+	if got := f.auth.callCount(); got != 1 {
+		t.Errorf("IMAP authentication was reached %d times, want 1: the previous window must count", got)
 	}
 }
 

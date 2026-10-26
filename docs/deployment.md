@@ -267,6 +267,32 @@ Two supported shapes:
 - **Direct TLS.** Set `server.tls.enabled = true` with `tls.cert_file` and
   `tls.key_file`, and `listen_addr` on the public interface.
 
+### Health checks
+
+Two unauthenticated endpoints, so a probe never needs a session:
+
+| Endpoint | Meaning | Behaviour |
+| --- | --- | --- |
+| `GET /healthz` | **Liveness** — is the process serving? | Always `200 ok`. It deliberately does not touch the database: a liveness probe that depends on a backing service turns that service's outage into a restart loop that destroys in-flight work without fixing anything. |
+| `GET /readyz` | **Readiness** — can it serve usefully? | `200 ok` when the storage backend answers within 2s; `503 unavailable` otherwise. |
+
+Both answer with a constant body and nothing else. They are unauthenticated by
+necessity, so they disclose no version, no dependency name and no error text; a
+readiness failure is logged with its request id instead.
+
+What to wire them to:
+
+- **systemd**: use `/healthz` for a watchdog or `ExecStartPre` check. Do *not*
+  restart on `/readyz` — a database outage should not bounce the process.
+- **A load balancer or reverse proxy**: probe `/readyz` and take the instance out
+  of rotation on `503`, then alert if it stays not-ready.
+- **Uptime monitoring**: `/healthz` answers "is it up", `/readyz` answers "is it
+  useful".
+
+`200` from `/healthz` together with `503` from `/readyz` means the process is
+fine and its database is not: check Postgres (or, on SQLite, disk space and file
+permissions) rather than the webmail.
+
 ## 5. Dovecot notes
 
 The webmail connects as a normal IMAP user with the credentials the user typed
@@ -346,6 +372,30 @@ mail_always_cache_fields = imap.envelope imap.bodystructure
 Mailbox format (`maildir` vs `sdbox`) is invisible to the client over IMAP, but
 `sdbox` batches multi-message `FETCH`es better; there is no webmail setting for
 this, it is a Dovecot-side choice.
+
+### Quota and ManageSieve are unsupported
+
+Two features ship but are **not supported in 1.0**, because neither live path has
+ever been exercised against a server that provides it:
+
+| Feature | What ships | Why unsupported |
+| --- | --- | --- |
+| Quota footer (`QUOTA` / `GETQUOTAROOT`) | The client and the footer, with a tested graceful-unavailable path | The reference server runs without the Dovecot quota plugin, so live verification has never run |
+| Rules editing (ManageSieve, port 4190) | The client, the rules builder and the raw Sieve editor, config-gated | The reference server refuses 4190, so the client is verified against fakes only |
+
+Both are standard on a postfix + dovecot stack — the Dovecot quota plugin, and
+Pigeonhole on 4190 — so the code is kept, and a deployment that has them can use
+it. That use is **on you**: a bug in either path will not be caught here.
+
+What *is* tested is the degradation, which is what a deployment without them
+hits. A server that does not advertise `QUOTA` produces an unavailable footer
+rather than a failed folder load, and a refused ManageSieve port reports the
+rules page as unavailable rather than showing no scripts. Neither path hangs:
+both are bounded by a timeout.
+
+[`docs/compatibility.md`](compatibility.md) records this in the support envelope,
+and the plan of record marks both `unsupported` rather than `deferred`, because
+nothing is planned to close them.
 
 ## 6. Postfix submission verification
 
@@ -435,19 +485,57 @@ so a pure cache backup is not necessary.
 
 ## 8. Upgrade path
 
-1. Build the new binaries (step 1) or drop the release binaries in place.
-2. Run migrations: `/usr/local/bin/webmail-migrate` (or let the unit's
-   `ExecStartPre` do it).
-3. `sudo systemctl restart webmail`.
+**Supported sources: v0.9 only.** An installation older than v0.9 upgrades
+through v0.9 first, then to v1.0. Anything further back is not a tested source
+(see [`docs/compatibility.md`](compatibility.md)); an untested multi-version jump
+is where data loss happens.
 
-Migrations are forward-only and idempotent. Rolling back the binary does not
-roll back the schema, so a downgrade needs a schema that the older binary can
-still read; keep the previous binaries and a pre-upgrade `pg_dump` for that
-case. Because sessions and caches live in Postgres, a restart does not log users
-out (their vault ciphertext is intact) and does not re-sync mailboxes.
+To upgrade from v0.9:
 
-Ships-ahead notes: the v0.1 feature set and its known limitations are recorded
-in `docs/release-notes-v0.1.md`.
+1. Take a backup (`pg_dump`, or `VACUUM INTO` on SQLite) — step 7.
+2. Stop the service.
+3. Build the new binaries (step 1) or drop the release binaries in place.
+4. Run migrations: `/usr/local/bin/webmail-migrate` (or let the unit's
+   `ExecStartPre` do it). On SQLite the schema is applied at startup instead.
+5. `sudo systemctl restart webmail`.
+6. Check `GET /readyz` returns `200` before putting the instance back in rotation.
+7. Keep the v0.9 binaries and that backup until you are satisfied.
+
+### The v1.0 upgrade changes no schema
+
+**v1.0 adds no migration.** The migration set is byte-for-byte the v0.9 set (seven
+shared migrations, plus the SQLite-only FTS index), so step 4 is a no-op that
+succeeds and writes nothing, and the schema is identical before and after. The
+upgrade is therefore a **binary replacement**: no data migration, no downtime
+beyond the restart, and no re-sync (sessions and caches live in the database, so
+users stay signed in — the vault ciphertext is untouched).
+
+### Downgrading to v0.9
+
+Because the schema did not change, **a v0.9 binary reads a v1.0 database as-is.**
+Downgrading is:
+
+1. Stop the service.
+2. Put the v0.9 binaries back.
+3. Start it. There is no schema rollback to perform, because none happened.
+
+Two things to know:
+
+- **Migrations are forward-only**, so this safety comes from v1.0 having added
+  none — not from being able to undo one. A future 1.x release that adds a
+  migration ends the plain binary-swap downgrade; that release's notes must say
+  so, and `migrations/schema_test.go`'s `TestMigrationSetIsTheV1GoldenSet` fails
+  the moment a migration is added, precisely so that cannot go unnoticed.
+- **A session vault key rotated under v1.0 needs its retired key available to a
+  v0.9 binary** if you want old rows readable. v0.9 supports
+  `[[session.retired_keys]]` the same way, so this means keeping the config,
+  not changing it.
+
+### Rolling back without downgrading
+
+If v1.0 misbehaves, the schema lets you stop rather than revert: stop the
+service, restore your pre-upgrade dump only if you need the data as it was, and
+otherwise simply keep running v0.9 against the current database.
 
 ## 9. Optional: migrating from Roundcube
 

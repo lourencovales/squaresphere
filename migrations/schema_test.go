@@ -402,6 +402,39 @@ func TestMigrationSetsInLockstep(t *testing.T) {
 	}
 }
 
+// TestMigrationSetIsTheV1GoldenSet pins the migration set the v1.0 upgrade path
+// was tested against. v1.0 adds no schema change, so an upgrade from v0.9 is a
+// binary replacement and a downgrade needs no schema work — that is the promise
+// docs/deployment.md makes to operators.
+//
+// This test is the tripwire for it. Adding a migration breaks that promise: the
+// schema becomes something an older binary may not read, so the upgrade and
+// downgrade story has to be rewritten before this list is extended deliberately.
+func TestMigrationSetIsTheV1GoldenSet(t *testing.T) {
+	want := []string{
+		"0001_init.sql",
+		"0002_sessions_last_seen.sql",
+		"0003_user_settings.sql",
+		"0004_message_render.sql",
+		"0005_sync_state.sql",
+		"0006_identities.sql",
+		"0007_calendar_prefs.sql",
+	}
+
+	got := migrationNames(t, migrations.Postgres())
+	if !slices.Equal(got, want) {
+		t.Errorf("the Postgres migration set changed:\n got %v\nwant %v\n\n"+
+			"A new migration ends v1.0's plain binary-swap upgrade: update the upgrade and "+
+			"downgrade story in docs/deployment.md, then extend this list on purpose.", got, want)
+	}
+
+	// SQLite is the same set plus the one deliberate, SQLite-only FTS index.
+	sqliteWant := append(slices.Clone(want), sqliteOnlyMigrations...)
+	if got := migrationNames(t, migrations.SQLite()); !slices.Equal(got, sqliteWant) {
+		t.Errorf("the SQLite migration set changed:\n got %v\nwant %v", got, sqliteWant)
+	}
+}
+
 func TestMigrationSetsMatchSchema(t *testing.T) {
 	postgres := readSchema(t, migrations.Postgres())
 	sqlite := readSchema(t, migrations.SQLite())

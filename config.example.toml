@@ -7,6 +7,11 @@
 [server]
 listen_addr = ":8080"
 base_url = "http://localhost:8080"
+# Reverse-proxy networks (CIDR, or a bare IP meaning a single host) whose
+# X-Forwarded-For header is trusted when deriving the client IP for login rate
+# limiting. Empty means the transport peer is always used. Only list a proxy
+# you control.
+trusted_proxies = []
 
 [server.tls]
 enabled = false
@@ -52,6 +57,10 @@ path = ""
 [session]
 cookie_name = "webmail_session"
 ttl = "24h"
+# A session unused for this long is dropped.
+idle_ttl = "12h"
+# Concurrent sessions allowed per user; must be at least 1.
+max_per_user = 5
 key_id = "dev"
 # Required, and best supplied via WEBMAIL_SESSION_ENCRYPTION_KEY rather than
 # this file. Generate one with: openssl rand -base64 32

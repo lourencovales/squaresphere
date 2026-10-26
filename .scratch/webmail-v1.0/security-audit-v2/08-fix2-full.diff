@@ -1,0 +1,1708 @@
+diff --git a/.scratch/webmail-v1.0/issues/03-independent-security-review.md b/.scratch/webmail-v1.0/issues/03-independent-security-review.md
+index b2eca72..8bc4c0a 100644
+--- a/.scratch/webmail-v1.0/issues/03-independent-security-review.md
++++ b/.scratch/webmail-v1.0/issues/03-independent-security-review.md
+@@ -143,3 +143,101 @@ review agents, so every verdict above is reasoned from source and nothing was
+ executed; the brief says so plainly at the top, and names the two probes worth
+ running first. A finding is closed only by a human, and the ticket stays open
+ until one confirms the review.
++
++## Comments
++
++### v1.0 executing security re-audit (2026-10-13)
++
++The two agent passes above were read-only — "nothing was executed". This pass
++closes that gap. The parent session has a shell, so it executed the probes and
++tests and fed the raw evidence to three fresh-context `reviewer` agents (one
++model, three disjoint lanes). The reviewer is read-only and judged; it did not
++execute anything.
++
++- Target: commit `d26f4679587a0b013fe605ddae58d3a888067678` (`v1.0-2-gd26f467`).
++- Evidence: [`security-audit-v2/EVIDENCE.md`](../security-audit-v2/EVIDENCE.md)
++  (commands, raw outputs, and the probes that were *not* run).
++- Executed: `go build ./...`, `go vet ./...`, `go test ./...` (30 packages ok,
++  0 FAIL); all 47 sanitizer hostile probes; a direct `image(`/`url(`/`image-set(`
++  probe; a seeded browser smoke (exit 0 — CSP, CSRF-failure, login-failure,
++  service worker, offline page, iMIP, search, realtime and keyboard PASS).
++- Lanes: (A) sanitizer / render boundary / T7 / T9; (B) session / vault / auth /
++  T13; (C) iMIP / T10 / T11 / T14 / health.
++- Verdicts: **A `OK with notes`, B `OK with notes`, C `OK with notes`. No P0/P1.**
++  The release-blocker class held again, this time under execution-backed review.
++
++Findings — all P2, all report-only by the reviewers' merge verdicts:
++
++- **F1 (P2) prose drift, T1.** `docs/security/threat-model.md` says an empty
++  origin "allows `data:` images only and is never widened"; `MessageScopeCSP`
++  (`internal/sanitize/render.go`) widens `img-src` to `http: https:` under
++  `RemoteAllow` even when `origin == ""` — and the function's own doc comment
++  repeats the drift. Not reachable (`requestOrigin` always returns
++  `scheme://host`), so the boundary holds; the sentence does not.
++- **F2 (P2) hygiene.** `internal/server/message.go:105-108,435`: `HTMLBody
++template.HTML` is not rendered by any template — `SRCDoc` is the render path
++  and `HTMLBody` is the sanitized payload the cache tests assert on. No exposure
++  today; a future template rendering it would put mail HTML in the outer document.
++- **F3 (P2) prose drift, T12.** The claim says panics render "with the request
++  id"; the id is in the `X-Request-Id` header and the log, not the response body.
++- **F4 (P2) prose drift, T5.** "The key comes from the environment" — it may also
++  be `session.encryption_key` in TOML. The load-bearing property (never the
++  database) holds.
++- **F5 (P2) login CSRF.** The anonymous login form's double-submit cookie
++  (`internal/server/login.go:494-514`) can be fixated by an attacker controlling
++  a sibling subdomain of the same registrable domain. Not claimed as defended,
++  and absent from the accepted-risks table — a gap by the model's own rule.
++- **F6 (P2) path shaping.** iMIP `storeAttendeeResponse` builds a DAV path from
++  the sender-controlled `inv.master.UID` via `url.PathEscape`
++  (`internal/server/invitation.go:304`); `../../victim` becomes
++  `..%2F..%2Fvictim.ics`, which a DAV server that decodes `%2F` could read as
++  traversal. Impact is bounded by the DAV server's authorization (out of scope),
++  but the webmail should not emit a separator-bearing UID. (`calendar.go:1082`
++  uses a generated UID and is not affected.)
++- **F7 (P2) prose drift, T10.** The claim names only the FTS5 match as dynamic
++  SQL; `internal/storage/migratestore` also assembles SQL from table/column-name
++  constants. Values are bound and identifiers are constants, so the property
++  holds; the wording is too narrow.
++- **F8 (P3) note.** The username-folded rate-limit key adds little against a
++  target whose webmail username is a known e-mail address. No drift; recorded so
++  the mitigation is not over-read.
++
++Not attacked — named probes, no claim rests on them:
++
++- **T2 click-to-load end-to-end in a browser** — no smoke check exists and
++  `SANDBOX-IFRAME` SKIPped (no HTML message on the seeded page). Probe: seed an
++  HTML message with a local-origin remote image, assert no fetch while blocked
++  and a fetch inside the frame after the click-to-load POST.
++- **T7 per-part bounds** — only the global `http.MaxBytesReader` cap was verified;
++  `readBytesBounded`/`maxPartBytes` in `internal/mailparse` need a review plus a
++  bomb/nesting/oversize-part test.
++- **T6 concurrent lockout wave and fixed-window boundary burst.**
++- **T13 `X-Forwarded-For` rotation behind a trusted proxy** (needs a configured
++  `server.trusted_proxies` prefix).
++- **T8 DTSTAMP-stripped REQUEST replay** (needs a calendar/iMIP harness).
++
++Triage: F1, F3, F4, F7 are documentation corrections; F6 is a contained
++input-validation fix; F5 is a cookie-binding fix. Each gets a worker pass with a
++test, then a fresh reviewer re-check. Part 3 (human review) remains open and
++unchanged.
++
++### Fix pass and re-verification (2026-10-13)
++
++A `worker` pass addressed F1-F7 (F2 comment-only, F8 accepted). The login-CSRF
++fix binds the anonymous cookie as `__Host-webmail_csrf`; the iMIP fix adds
++`calendarUIDComponent`, which refuses a separator, a leading dot, an empty UID
++or a control character before the DAV path is built. Both ship with tests
++(`TestLoginCSRFCookieIsHostBound`, `TestLoginIgnoresLegacyCSRFCookie`,
++`TestCalendarUIDComponent`, `TestStoreAttendeeResponseRefusesHostileUID`).
++
++The parent independently re-ran `go build ./...`, `go vet ./...` and
++`go test ./...`: 30 packages ok, 0 FAIL. A fresh-context `reviewer` then
++re-verified the uncommitted diff against F1-F7: **every finding `ADDRESSED`, no
++new finding, merge verdict `OK`** — including that the tests fail if the fixes
++are reverted and that no unprefixed `webmail_csrf` reference survives.
++
++One caveat, stated rather than hidden: the `__Host-` cookie's browser-level
++acceptance over `http://127.0.0.1` was not exercised, because the live dev app
++predates the change; the integration login/logout flow passed with the new name.
++The fixes are uncommitted on branch `v1.0`. Part 3 (external human review) is
++still the only open part of this ticket.
+diff --git a/.scratch/webmail-v1.0/issues/10-security-followups.md b/.scratch/webmail-v1.0/issues/10-security-followups.md
+index 59e3ebe..1c340fa 100644
+--- a/.scratch/webmail-v1.0/issues/10-security-followups.md
++++ b/.scratch/webmail-v1.0/issues/10-security-followups.md
+@@ -2,7 +2,7 @@
+ 
+ **Type:** task
+ **Blocked by:** —
+-**Status:** open
++**Status:** resolved
+ **Triage:** ready-for-agent
+ 
+ ## Context
+@@ -19,6 +19,9 @@ not by severity label.
+ 
+ ## Work
+ 
++Each item below now carries its disposition: **Fixed** with the test that pins it,
++or **Deferred** with the reason no code changed. Nothing is left silently open.
++
+ - **The frame origin honours `X-Forwarded-Proto` ungated** (`internal/server/message.go`,
+   `requestOrigin`). `X-Forwarded-For` is gated behind `server.trusted_proxies`;
+   this header is not, so a reader of T13 concludes forwarded headers are uniformly
+@@ -27,34 +30,80 @@ not by severity label.
+   request, so a spoof cannot point the policy at another host — but the asymmetry
+   is undocumented. Either gate it on the same trusted-proxy check, or state the
+   host-only constraint as the reason it is safe ungated.
++  **Fixed — gated.** `requestOrigin` is now a method (`func (s *Server) requestOrigin`)
++  that honours `X-Forwarded-Proto` only when `peerIsTrustedProxy` reports the
++  transport peer inside `server.trusted_proxies` — the same rule `clientIP` uses
++  for `X-Forwarded-For`; only `http`/`https` are accepted and the host always
++  comes from `r.Host`. Callers in `message.go`, `invitation.go` and `actions.go`
++  updated. Test: `TestRequestOrigin` (untrusted peer + `X-Forwarded-Proto: https`
++  → the request's own scheme; trusted peer → honoured).
+ - **A stalled mail server is neither a named threat nor a claimed mitigation**
+   (threat model, boundary 2). The bound now exists on every pooled command
+   (`boundedWait`/`boundedValue`, including the v1.0 `ListFolders`/`QuotaRoot`/
+-  `specialUseFolder` work), so this is drift in the code's favour: name the threat
+-  and claim the mitigation.
++  `specialUseFolder` work), so this is drift in the code's favour: name the
++  threat and claim the mitigation.
++  **Fixed — documented.** Trust boundary 2 in `docs/security/threat-model.md`
++  now names the stalled mail server and claims the `boundedWait`/`boundedValue`
++  bound, citing `internal/imap/pool.go` and the existing tests
++  (`TestPoolAcquireBoundsStalledLogin`, `TestConnSelectBounded`,
++  `TestConnListFoldersBounded`, `TestConnQuotaRootBounded`,
++  `TestReplaceDraftBoundedWhenListStalls`). Code unchanged.
+ - **A replayed REQUEST without a DTSTAMP can overwrite newer reply state** (T8).
+   `staleRevision` treats an equal SEQUENCE as not-stale when either side lacks a
+   DTSTAMP, deliberately, since a missing stamp proves nothing. The claim is
+   corrected in the threat model; the code change — reject an equal-SEQUENCE
+   REQUEST whose incoming DTSTAMP is missing — is not made, because a legitimate
+   server that omits DTSTAMP would then be refused. Worth deciding deliberately.
++  **Deferred deliberately.** Rejecting an equal-SEQUENCE REQUEST with no incoming
++  DTSTAMP would refuse a legitimate server that omits the stamp from an otherwise
++  current REQUEST. A missing stamp proves nothing either way, so refusing on it
++  trades a real false positive (a working server rejected) for a click-gated,
++  ledger-corrected overwrite. T8 records the decision. No code change.
+ - **The service-worker page cache survives a server-side session expiry**
+   (`static/sw.js`) with no SW-visible navigation, so a second user of the same
+   browser profile can be served the first user's rendered pages offline. Purge on
+   a successful login navigation too, or key the page cache by session.
++  **Deferred.** Closing it needs a client-visible session identity to key the
++  page cache, which the service worker does not have today; a purge alone is
++  racy against the offline fallback. Threat-model boundary 6 records it. No code
++  change.
+ - **`image/svg+xml` parts are served inline** (`internal/server/part.go`), held
+   only by the global CSP `script-src 'self'` plus `nosniff`. Exclude it from the
+   inline list and let it take the attachment path.
++  **Fixed.** `safePartContentType` now demotes `image/svg+xml` (case-insensitive,
++  ignoring any `; charset=…` parameter) to `application/octet-stream`, so it
++  takes the attachment path; every other `image/*` stays inline. Tests:
++  `TestPartHandlerRefusesInlineSVG`, `TestPartHandlerKeepsOtherImagesInline`.
+ - **Login lockout is check-then-act** (`internal/server/login.go`): a concurrent
+   wave reads the pre-increment count, so N simultaneous attempts all reach the
+   mail server before the lock engages.
++  **Fixed.** `reserveAttempt` reserves the slot atomically before `Authenticate` —
++  `IncrementFailure` advances the counter and returns the count in one statement,
++  so only the threshold's worth of requests get a count at or below it and every
++  later one is refused first. A reservation for an unreachable server is released
++  (`releaseAttempt`), so an outage neither counts toward nor triggers a lockout;
++  a success clears the client's failures as before. Tests:
++  `TestLoginConcurrentBurstRespectsLockoutThreshold` (a 32-request burst lets at
++  most the threshold through to a fake authenticator that counts the reaches),
++  `TestLoginUnreachableServerDoesNotAccrueFailuresOrLockOut`.
+ - **The limiter is fixed-window**, so ~2×(N−1) attempts are possible across a
+   window boundary in a short burst. A sliding window would close it.
++  **Fixed.** The lockout decision sums the current window's reserved count with
++  the previous window's count (`FailureReader`), so a burst straddling the
++  boundary cannot spend the threshold twice. Tests:
++  `TestLoginCountsPreviousWindowAcrossBoundary`. The new store support
++  (`ReleaseFailure`, added to the `FailureCounter`/`storage.FailureStore` seam and
++  both backends) is covered by `TestReleaseFailureUndoesOneReservation`
++  (Postgres and SQLite) and the shared `rate_limit_windows_and_concurrency`
++  conformance case, which now exercises release on both drivers.
+ - **Vault AAD does not bind row identity** (`internal/session/vault.go`): the
+   version and key id are authenticated, but not the session or user id, so an
+   attacker with database *write* access (not the modelled read-only dump thief)
+   could relocate a sealed envelope between two sessions sealed under the same key.
+   No claim is falsified; it is a hardening step.
++  **Deferred.** Binding row identity needs an envelope-version bump and a
++  migration to keep existing rows readable; the modelled adversary is read-only,
++  so no claim is falsified. Recorded in the threat model. No code change.
+ 
+ ## Acceptance criteria
+ 
+@@ -68,3 +117,6 @@ not by severity label.
+ - The adversarial pass's method is recorded in ticket `03`: attacks reasoned from
+   source, not executed, because the agent VM has no shell. **Anything fixed here
+   must be verified by execution**, not by a second reading.
++- Fixed items were verified by execution: `gofmt -l`, `go build ./...`,
++  `go vet ./...`, `go test ./...`, and `go test -race ./internal/server
++  ./internal/store`.
+diff --git a/docs/security/threat-model.md b/docs/security/threat-model.md
+index b6036d5..cdf78b2 100644
+--- a/docs/security/threat-model.md
++++ b/docs/security/threat-model.md
+@@ -54,6 +54,17 @@ not control it — the operator does):
+ 2. **App ↔ mail servers.** The app holds the user's credentials and speaks IMAP
+    and SMTP. Server responses are untrusted input too (a hostile or compromised
+    mail server is a real, if lesser, adversary).
++   **A stalled mail server is a named threat here.** One that completes the TLS
++   handshake and then never answers would otherwise hold a pooled connection, a
++   semaphore token, and the requesting render open forever — a failure mode a
++   refused connection does not have. Every pooled command is bounded:
++   `boundedWait`/`boundedValue` return as soon as the command finishes or the
++   context (capped by the pool's command/probe timeout) is done, and on timeout
++   the client is closed to unblock the in-flight read, which IMAP cannot cancel
++   any other way (`internal/imap/pool.go`). Covered by
++   `TestPoolAcquireBoundsStalledLogin`, `TestConnSelectBounded`,
++   `TestConnListFoldersBounded`, `TestConnQuotaRootBounded`, and
++   `TestReplaceDraftBoundedWhenListStalls`.
+ 3. **App ↔ DAV servers.** The app sends the user's mail credentials to a
+    configured endpoint, discovered via `/.well-known/` and principal redirects.
+    **A redirect chain is an SSRF surface**, and the endpoint URL comes from
+@@ -76,7 +87,9 @@ not control it — the operator does):
+    with no such navigation leaves the previous user's pages in the cache, and the
+    offline fallback can then serve them to a second user of the same profile. It
+    is a privacy-of-cache issue rather than a credential one (mutations still fail
+-   CSRF), and it is a tracked follow-up.
++   CSRF), and it is a tracked follow-up. **Deferred** because closing it needs a
++   client-visible session identity to key the page cache, which the service
++   worker does not yet have.
+ 
+ ## Adversaries
+ 
+@@ -127,9 +140,10 @@ the authority:
+   list, so no scripts, no forms, no same-origin access — with its own stricter
+   CSP (`default-src 'none'; img-src <request origin> data:; style-src
+   'unsafe-inline'`, `sanitize.MessageScopeCSP`). The origin is named explicitly
+-  rather than `'self'` because an **opaque origin never matches `'self'`**, and
+-  when it is empty the policy allows `data:` images only and is never widened.
+-  It is unaffected by the parent response's frame policy.
++  rather than `'self'` because an **opaque origin never matches `'self'`**.
++  When the origin is empty no same-origin source is ever named; under
++  `RemoteAllow` the policy still widens `img-src` to `http:`/`https:`, exactly as
++  it otherwise does. It is unaffected by the parent response's frame policy.
+   `internal/server/message.go`, ADR-0005, ADR-0009.
+   Covered by `TestMessageViewRendersSandboxedFrame`,
+   `TestMessageFrameRemovesJavascriptLinks`, `TestMessageScopeCSPNamesRequestOrigin`,
+@@ -178,7 +192,10 @@ send mail, delete mail, cancel a calendar event, RSVP.
+ token**: random, minted per login, stored in the session row server side, and
+ compared in **constant time** — never a cookie, so it cannot be fixed by the
+ client. Only the anonymous login form uses a double-submit cookie, because no
+-session exists yet to hold one. Every mutation route is `requireAuth` **and**
++session exists yet to hold one; that cookie is named `__Host-webmail_csrf`, and
++the `__Host-` prefix binds it to the exact origin (Secure, `Path=/`, no Domain),
++so a sibling subdomain can no longer plant or overwrite it. Every mutation route
++is `requireAuth` **and**
+ CSRF-checked. Both cookies are `HttpOnly; Secure; SameSite=Lax`, so `SameSite` is
+ an additional, independent layer under the token.
+ `internal/server/login.go` (`validCSRF`, `ensureCSRFCookie`), used at e.g.
+@@ -212,7 +229,8 @@ backup, a replica, a SQL-injection elsewhere — must not yield the passwords.
+ **Mitigation.** AES-256-GCM, a fresh random nonce per record, and an envelope
+ whose version and key id are **authenticated as additional data**, so tampering
+ with the header fails closed rather than selecting the wrong key. The key comes
+-from the environment, never the database. Plaintext never leaves the process: no
++from operator configuration (the environment or `session.encryption_key`), never
++the database. Plaintext never leaves the process: no
+ error or log path includes the password. Rotation re-encrypts rows under a new
+ active key while retired keys stay decryption-only, so an interrupted rotation
+ leaves every row readable. `internal/session/vault.go`,
+@@ -234,10 +252,23 @@ different error for unknown users enumerates accounts.
+ 
+ **Mitigation.** Per-IP failed-attempt accounting with a bounded lockout, and a
+ **single generic error for every credential failure**, so a wrong password and an
+-unknown user are indistinguishable. `internal/store/ratelimit.go`,
+-`internal/server/login.go` (`genericLoginError`).
+-Covered by `TestIncrementFailureAccumulatesWithinWindow`,
+-`TestPurgeStaleFailuresKeepsActiveLockout`, `TestPurgeStaleFailuresIsBounded`.
++unknown user are indistinguishable. The attempt is **reserved atomically before
++the mail server is touched** (`IncrementFailure` advances the counter and returns
++the count in one statement), so a concurrent burst cannot all read the same
++pre-increment count and each reach IMAP: only the threshold's worth of requests
++get a count at or below it, and every later one is refused first. The **previous
++window is counted too**, so a burst straddling a fixed-window boundary cannot
++spend the threshold twice. A reservation is **released** when the mail server is
++unreachable, so an outage neither counts toward nor triggers a lockout, and
++cleared on success. `internal/store/ratelimit.go`,
++`internal/storage/sqlite/store.go`, `internal/server/login.go`
++(`reserveAttempt`, `releaseAttempt`, `failureKey`, `genericLoginError`).
++Covered by `TestLoginConcurrentBurstRespectsLockoutThreshold`,
++`TestLoginUnreachableServerDoesNotAccrueFailuresOrLockOut`,
++`TestLoginCountsPreviousWindowAcrossBoundary`, `TestLoginLockoutAfterThreshold`,
++`TestIncrementFailureAccumulatesWithinWindow`, `TestPurgeStaleFailuresKeepsActiveLockout`,
++`TestPurgeStaleFailuresIsBounded`, and the shared
++`rate_limit_windows_and_concurrency` conformance case (both backends).
+ 
+ **Residual:** rate limiting is per client IP, so a distributed attempt is not
+ stopped — and the client IP is only as trustworthy as `server.trusted_proxies`
+@@ -253,8 +284,14 @@ hostile header values are all cheap to send and expensive to process.
+ failures collected rather than failing the whole message, and a global
+ request-body cap (`http.MaxBytesReader`) so no route can be streamed an unbounded
+ body. `internal/mailparse/parse.go` (`readBytesBounded`, `maxPartBytes`),
++`internal/mailparse/walk.go` (`maxPartDepth`, per-part `PartError` collection),
+ `internal/server/middleware.go` (`BodyLimit`).
+-Covered by `TestBodyLimitRejectsOversizedBody` and the MIME corpus tests.
++Covered by `TestBodyLimitRejectsOversizedBody`,
++`TestParseBombPartIsCappedAndPartErrorsCollected` (an encoded part capped and a
++malformed sibling reported per part while the message still parses),
++`TestParseTruncatesLargeBody` (the plain-body cap),
++`TestParseDeepMultipartNestingBounded` (the nesting bound),
++`TestParseMissingBoundaryNotFatal`, and the MIME corpus tests.
+ 
+ ### T8 — Spoofed calendar invitations
+ 
+@@ -279,7 +316,14 @@ missing stamp cannot prove staleness — so a sender can strip DTSTAMP from a
+ re-delivered REQUEST and, if the user confirms again, overwrite newer reply
+ state. This is not auto-apply (it needs a fresh user click) and the reply ledger
+ keeps the organiser's ordering correct afterwards, but it is a real gap and is
+-tracked as a follow-up rather than claimed as covered.
++recorded rather than claimed as covered.
++
++**Deferred deliberately.** The obvious code fix — reject an equal-SEQUENCE
++REQUEST whose incoming DTSTAMP is missing — is not made, because it would refuse
++a legitimate server that omits DTSTAMP from an otherwise current REQUEST. A
++missing stamp proves nothing either way, so refusing on it trades a real
++false-positive (a working server rejected) for a click-gated, ledger-corrected
++overwrite. The gap is accepted until there is a proof-bearing substitute.
+ 
+ **Residual — accepted:** without S/MIME, an unsigned invitation can be forged.
+ This is recorded in ADR-0013 and is why the flow confirms rather than
+@@ -294,19 +338,29 @@ path, escape the download directory, or be rendered inline as active content.
+ `Content-Disposition: attachment` built by `mime.FormatMediaType` (so a non-ASCII
+ or adversarial filename is encoded, not concatenated), and responses carry
+ `X-Content-Type-Options: nosniff` globally so a browser cannot upgrade a served
+-part to a script type. Nothing is written to a user-controlled path — parts are
+-addressed by index into the message, not by filename.
+-`internal/server/part.go`, `internal/server/middleware.go`.
+-Covered by the part/attachment handler tests and `TestSecurityHeadersStrictSet`.
++part to a script type. The inline part endpoint renders a part inline **only when
++its declared type is an image other than `image/svg+xml`**: an SVG is a
++scriptable document, so it is demoted to `application/octet-stream` and takes the
++same attachment path as `text/html` and `application/javascript` (matched
++case-insensitively and ignoring any `; charset=…` parameter). Nothing is written
++to a user-controlled path — parts are addressed by index into the message, not by
++filename.
++`internal/server/part.go` (`safePartContentType`, `isSVGMediaType`),
++`internal/server/middleware.go`.
++Covered by `TestPartHandlerRefusesInlineSVG`,
++`TestPartHandlerKeepsOtherImagesInline`, `TestPartHandlerRefusesActiveContent`,
++the part/attachment handler tests, and `TestSecurityHeadersStrictSet`.
+ 
+ ### T10 — Injection into the store
+ 
+ Search terms, folder names, UIDs and calendar identifiers reach SQL.
+ 
+ **Mitigation.** All persistence goes through the `internal/storage` seam with
+-parameterized statements; the only dynamically-built SQL is a fixed FTS5 match
+-against a bound parameter (SQLite) or a scan (Postgres), never interpolated user
+-text. Both backends are validated by one shared conformance suite. ADR-0015.
++parameterized statements, and **no SQL is ever built from user-controlled
++text**. The FTS5 match is a fixed statement against a bound parameter (SQLite) or
++a scan (Postgres); `internal/storage/migratestore` assembles statements from
++table- and column-name constants, while every value stays bound. Both backends
++are validated by one shared conformance suite. ADR-0015.
+ 
+ ### T11 — SSRF through DAV discovery
+ 
+@@ -330,8 +384,9 @@ must not be reflected to the user.
+ 
+ **Mitigation.** Generic user-facing errors on credential failure and on internal
+ errors; the vault's error paths never include the password; DAV URLs are redacted
+-in log records; panics are recovered and rendered as a generic error with the
+-request id, not a stack trace. `internal/server/middleware.go` (`Recover`,
++in log records; panics are recovered and rendered as a generic error — the
++request id appears in the `X-Request-Id` response header and in the server log,
++never in the response body, and never as a stack trace. `internal/server/middleware.go` (`Recover`,
+ `renderError`), `internal/dav/url.go`.
+ 
+ ### T13 — Client-IP trust
+@@ -340,9 +395,12 @@ Rate limiting keys on the client IP. If the app believes a client-supplied
+ `X-Forwarded-For`, an attacker rotates the header and defeats the lockout
+ entirely.
+ 
+-**Mitigation.** The forwarded header is honoured **only** when the transport peer
+-is inside a network listed in `server.trusted_proxies`; with the default (empty)
+-list the peer address is always used. The counter key then folds in the
++**Mitigation.** The forwarded headers are honoured **only** when the transport
++peer is inside a network listed in `server.trusted_proxies`; with the default
++(empty) list the peer address is always used. This covers both
++`X-Forwarded-For` (the rate-limit key) and `X-Forwarded-Proto` (the scheme named
++in the sandboxed frame's CSP origin), which share one `peerIsTrustedProxy` rule,
++so a direct client cannot spoof either. The counter key then folds in the
+ **submitted username** as well as the address, so an attacker cannot detonate the
+ limiter against a victim's address alone.
+ 
+@@ -352,10 +410,13 @@ fresh counter per value, brute-forcing one fixed username at full speed. The
+ username folding defends lockout-detonation against a victim, not this; the
+ earlier claim of immunity here was false. The precondition is the configuration
+ error below, which is where the residual risk belongs.
+-`internal/server/login.go` (`clientIP`, `ipInPrefixes`, `failureKey`),
++`internal/server/login.go` (`clientIP`, `peerIsTrustedProxy`, `ipInPrefixes`,
++`failureKey`), `internal/server/message.go` (`requestOrigin`),
+ `internal/config/config.go` (`TrustedProxyPrefixes` parses the list),
+ `internal/store/ratelimit.go` (the counter store itself).
+-Covered by `TestCreateStoresNullIPForZeroAddress` and the proxy-prefix tests.
++Covered by `TestCreateStoresNullIPForZeroAddress`, `TestRequestOrigin`,
++`TestClientIPUsesForwardedForFromTrustedProxy`,
++`TestClientIPIgnoresForwardedForFromUntrustedPeer`, and the proxy-prefix tests.
+ 
+ **Residual:** trusting a proxy you do not control is a configuration error with a
+ security consequence; `docs/compatibility.md` calls the key out for that reason.
+@@ -424,15 +485,34 @@ gaps, all recorded here rather than quietly closed:
+ | --- | --- | --- |
+ | Frame CSP ignored the remote policy, so click-to-load was a **no-op** (T2) | P2 | **Fixed in v1.0** — `MessageScopeCSP` takes the policy; feature works, fails closed before |
+ | T13 claimed immunity to `X-Forwarded-For` rotation behind a trusted proxy; false | P2 | **Fixed in v1.0** — the false sentence is replaced with what is actually defended |
+-| T8 claimed a replayed REQUEST cannot overwrite newer reply state; false without a DTSTAMP | P2 | **Claim corrected in v1.0**; the code change is a follow-up |
+-| Service-worker page cache survives a server-side session expiry with no SW-visible navigation (boundary 6) | P2 | **Follow-up**, documented above |
++| T8 claimed a replayed REQUEST cannot overwrite newer reply state; false without a DTSTAMP | P2 | **Claim corrected in v1.0**; the code change is **deferred deliberately** — see T8 and the pass below |
++| Service-worker page cache survives a server-side session expiry with no SW-visible navigation (boundary 6) | P2 | **Deferred** — needs a client-visible session identity to key the cache; see ticket 10 |
+ | `image(//host/…)` passed the inline-style token allowlist | P3 | **Fixed in v1.0** — `image(` added to the forbidden tokens |
+-| `image/svg+xml` parts are served inline; held only by the global CSP + nosniff | P3 | **Follow-up** — exclude from the inline list and inherit the attachment path |
+-| Login lockout is check-then-act; a concurrent wave reads pre-increment counts | P3 | **Follow-up** |
+-| Fixed-window limiter permits ~2×(N−1) attempts across a window boundary | P3 | **Follow-up** |
+-| Vault envelope AAD does not bind row identity, so a DB-*write* attacker could relocate a sealed envelope between sessions of one key | P3 | **Follow-up**; no claim falsified (the modelled thief is read-only) |
+-| T13 documented one forwarded-header policy but the frame origin honours `X-Forwarded-Proto` ungated | P2 (consistency pass) | **Follow-up** — gate it, or state the host-only constraint as the reason |
+-| A stalled mail server was neither a named threat nor a claimed mitigation, though the bound now exists | P3 (consistency pass) | **Follow-up** — name the threat and claim the bound |
++| `image/svg+xml` parts are served inline; held only by the global CSP + nosniff | P3 | **Fixed** — `image/svg+xml` is demoted to an octet-stream attachment (`safePartContentType`); pinned by `TestPartHandlerRefusesInlineSVG`, `TestPartHandlerKeepsOtherImagesInline` |
++| Login lockout is check-then-act; a concurrent wave reads pre-increment counts | P3 | **Fixed** — the attempt is reserved atomically before authenticating (`reserveAttempt`); pinned by `TestLoginConcurrentBurstRespectsLockoutThreshold` |
++| Fixed-window limiter permits ~2×(N−1) attempts across a window boundary | P3 | **Fixed** — the previous window is counted in the lockout decision; pinned by `TestLoginCountsPreviousWindowAcrossBoundary` |
++| Vault envelope AAD does not bind row identity, so a DB-*write* attacker could relocate a sealed envelope between sessions of one key | P3 | **Deferred** — needs an envelope-version bump and a migration to keep existing rows readable; no claim falsified (the modelled thief is read-only). See ticket 10 |
++| T13 documented one forwarded-header policy but the frame origin honours `X-Forwarded-Proto` ungated | P2 (consistency pass) | **Fixed** — `requestOrigin` honours it only from a trusted peer (`peerIsTrustedProxy`); pinned by `TestRequestOrigin` |
++| A stalled mail server was neither a named threat nor a claimed mitigation, though the bound now exists | P3 (consistency pass) | **Fixed** — named under trust boundary 2 with, and pinned by, the `boundedWait`/`boundedValue` tests |
++
++### From the v1.0 executing security re-audit
++
++The agent passes above reasoned from source. A later pass executed the probes and
++tests and had the results reviewed; every finding was P2 and report-only. Each is
++closed here by a claim correction or a code fix, so none is left as an unstated
++gap:
++
++| Finding | Disposition |
++| --- | --- |
++| T1 said an empty origin "allows `data:` images only and is never widened"; `MessageScopeCSP` widens `img-src` to `http:`/`https:` under `RemoteAllow` even with an empty origin | **Claim corrected** (T1); the boundary held because `requestOrigin` always returns `scheme://host` |
++| T12 said panics render "with the request id"; the id is in the `X-Request-Id` header and the log, not the body | **Claim corrected** (T12) |
++| T5 said the vault key "comes from the environment"; it may also be `session.encryption_key` in TOML | **Claim corrected** (T5) |
++| T10 named only the FTS5 match as dynamic SQL; `internal/storage/migratestore` also assembles SQL from table/column-name constants | **Claim corrected** (T10) |
++| The anonymous login form's double-submit CSRF cookie could be fixated by an attacker controlling a sibling subdomain | **Fixed** — the cookie is now `__Host-webmail_csrf`, bound to the exact origin; T3 updated, pinned by `TestLoginCSRFCookieIsHostBound` and `TestLoginIgnoresLegacyCSRFCookie` |
++| iMIP `storeAttendeeResponse` built a DAV path from the sender-controlled `inv.master.UID` via `url.PathEscape`, so `../../victim` became `..%2F..%2Fvictim.ics` | **Fixed** — `calendarUIDComponent` refuses a separator, a leading dot, an empty UID or a control character before the path is built; pinned by `TestCalendarUIDComponent` and `TestStoreAttendeeResponseRefusesHostileUID` |
++| `HTMLBody` is not rendered by any template; a future template rendering it would put mail HTML in the outer document | **Documented** — the field comment now states `SRCDoc` is the only render path and `HTMLBody` must never be rendered directly |
++| T7 per-part bounds were verified only at the global body cap; `readBytesBounded`/`maxPartBytes` had no bomb/nesting/oversize-part test | **Test added** — `TestParseBombPartIsCappedAndPartErrorsCollected` pins the per-part cap and per-part error collection beside the existing nesting and single-part-cap tests |
++| The username-folded rate-limit key adds little against a target whose webmail username is a known e-mail address | **No drift**; recorded so the mitigation is not over-read |
+ 
+ ## How this model is attacked
+ 
+diff --git a/internal/sanitize/render.go b/internal/sanitize/render.go
+index e8412f1..a5e4b0c 100644
+--- a/internal/sanitize/render.go
++++ b/internal/sanitize/render.go
+@@ -18,8 +18,9 @@ import (
+ // same-origin /mail/message/part inline-image URLs. We therefore name the
+ // request's own origin explicitly instead of the token.
+ //
+-// origin is "scheme://host". When it is empty the policy allows data: images
+-// only.
++// origin is "scheme://host". When it is empty no same-origin source is named in
++// img-src; the policy still widens to http: and https: under allowRemote,
++// exactly as it does for a non-empty origin.
+ //
+ // allowRemote widens img-src for a message whose remote content the user has
+ // explicitly allowed (RemoteAllow). Without it the policy and the body disagree
+diff --git a/internal/server/actions.go b/internal/server/actions.go
+index 79b4693..e7eeecc 100644
+--- a/internal/server/actions.go
++++ b/internal/server/actions.go
+@@ -114,13 +114,13 @@ func (s *Server) handleMailFlag(w http.ResponseWriter, r *http.Request) {
+ 		if err := s.actions.SetFlagged(r.Context(), actionQuery(user, folder, uid), flagged); err != nil {
+ 			s.logger.ErrorContext(r.Context(), "flag message",
+ 				"request_id", RequestID(r.Context()), "user", user.Username, "folder", folder, "uid", uid, "error", err)
+-			view := s.messageView(r.Context(), user, folder, pageNumber(r), uid, requestOrigin(r))
++			view := s.messageView(r.Context(), user, folder, pageNumber(r), uid, s.requestOrigin(r))
+ 			view.Error = "This message could not be updated."
+ 			s.renderMessage(w, r, view)
+ 			return
+ 		}
+ 	}
+-	s.renderMessage(w, r, s.messageView(r.Context(), user, folder, pageNumber(r), uid, requestOrigin(r)))
++	s.renderMessage(w, r, s.messageView(r.Context(), user, folder, pageNumber(r), uid, s.requestOrigin(r)))
+ }
+ 
+ // renderList renders the message-list fragment for folder/page, the htmx target
+diff --git a/internal/server/auth.go b/internal/server/auth.go
+index b19dd6c..b5a5165 100644
+--- a/internal/server/auth.go
++++ b/internal/server/auth.go
+@@ -36,9 +36,15 @@ type UserStore interface {
+ 	GetUser(ctx context.Context, id int64) (store.User, error)
+ }
+ 
+-// FailureCounter records a failed login attempt in the rate-limit table.
++// FailureCounter records a login attempt in the rate-limit table and releases
++// a reservation that turned out not to be a credential failure. Reserving an
++// attempt before authenticating — IncrementFailure both advances the counter
++// and returns the count it produced — is what makes the lockout atomic: a
++// concurrent burst cannot all read the same pre-increment count and each reach
++// the mail server.
+ type FailureCounter interface {
+ 	IncrementFailure(ctx context.Context, key string, windowStart time.Time) (int, error)
++	ReleaseFailure(ctx context.Context, key string, windowStart time.Time) error
+ }
+ 
+ // PoolCloser releases a user's per-connection resources when their session
+@@ -97,7 +103,9 @@ const defaultMaxSessionsPerUser = 5
+ 
+ // FailureReader reports how many failures have been recorded for key in the
+ // window beginning at windowStart. It is an optional extension of
+-// FailureCounter: a counter that does not implement it enforces no lockout.
++// FailureCounter: login reads the previous window through it so a burst across
++// a fixed-window boundary cannot spend the threshold twice. A counter that does
++// not implement it enforces the lockout on the current window alone.
+ type FailureReader interface {
+ 	FailureCount(ctx context.Context, key string, windowStart time.Time) (int, error)
+ }
+diff --git a/internal/server/invitation.go b/internal/server/invitation.go
+index 7290002..92a244d 100644
+--- a/internal/server/invitation.go
++++ b/internal/server/invitation.go
+@@ -8,6 +8,7 @@ import (
+ 	"strconv"
+ 	"strings"
+ 	"time"
++	"unicode"
+ 
+ 	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
+ 	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
+@@ -239,6 +240,26 @@ func formatPerson(p *calendar.Organizer) string {
+ 	}
+ }
+ 
++// calendarUIDComponent validates a calendar UID before it is used as a DAV
++// resource path component and returns the path-escaped component. A UID is
++// sender-controlled in the iMIP path, so a separator, a leading dot, an empty
++// value, or a control character is refused: url.PathEscape would leave a
++// separator as `%2F`/`%5C`, which a DAV server that decodes it could read as a
++// traversal, and a dot-prefixed name is not a resource the webmail wrote. The
++// error is errCalendarWrite so the caller refuses the write as it would any
++// other failed store operation.
++func calendarUIDComponent(uid string) (string, error) {
++	if uid == "" || strings.HasPrefix(uid, ".") {
++		return "", errCalendarWrite
++	}
++	for _, r := range uid {
++		if r == '/' || r == '\\' || unicode.IsControl(r) {
++			return "", errCalendarWrite
++		}
++	}
++	return url.PathEscape(uid), nil
++}
++
+ // storeAttendeeResponse writes the user's chosen PARTSTAT to their stored copy
+ // of the event, creating the resource when it is absent (design §5.3).
+ //
+@@ -301,7 +322,13 @@ func (s *Server) storeAttendeeResponse(ctx context.Context, user *AuthUser, inv
+ 	}
+ 	event := inv.master
+ 	updateAttendee(&event, inv.attendee.Address, partStat)
+-	path := strings.TrimSuffix(calendars[0].Path, "/") + "/" + url.PathEscape(inv.master.UID) + ".ics"
++	uid, err := calendarUIDComponent(inv.master.UID)
++	if err != nil {
++		s.logger.ErrorContext(ctx, "invitation: refusing a hostile calendar UID",
++			"request_id", RequestID(ctx), "user", user.Username, "uid", inv.master.UID)
++		return errCalendarWrite
++	}
++	path := strings.TrimSuffix(calendars[0].Path, "/") + "/" + uid + ".ics"
+ 	return s.putEvents(ctx, user, calStore, path, []calendar.Event{event})
+ }
+ 
+@@ -478,13 +505,13 @@ func (s *Server) handleMailInvitation(w http.ResponseWriter, r *http.Request) {
+ 	if err != nil || opened == nil || opened.Message == nil {
+ 		s.logger.ErrorContext(r.Context(), "invitation: open message",
+ 			"request_id", RequestID(r.Context()), "user", user.Username, "uid", uid, "error", err)
+-		s.renderMessage(w, r, s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), requestOrigin(r)))
++		s.renderMessage(w, r, s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), s.requestOrigin(r)))
+ 		return
+ 	}
+ 	inv := s.resolveInvitation(r.Context(), user, opened.Message)
+ 	notice, actionErr := s.runInvitationIntent(r.Context(), user, inv, intent)
+ 
+-	view := s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), requestOrigin(r))
++	view := s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), s.requestOrigin(r))
+ 	if view.Invitation != nil {
+ 		view.Invitation.Handled = true
+ 		view.Invitation.Notice = notice
+diff --git a/internal/server/invitation_internal_test.go b/internal/server/invitation_internal_test.go
+index d54672f..a918f08 100644
+--- a/internal/server/invitation_internal_test.go
++++ b/internal/server/invitation_internal_test.go
+@@ -562,6 +562,67 @@ func TestStoreAttendeeResponseKeepsReplyLedger(t *testing.T) {
+ 	}
+ }
+ 
++// TestCalendarUIDComponent pins the UID validation that guards the DAV resource
++// path: a sentinel-free, well-formed UID passes through escaped, while a
++// separator, a leading dot, an empty value or a control character is refused so
++// a sender-controlled UID can never shape the path.
++func TestCalendarUIDComponent(t *testing.T) {
++	tests := []struct {
++		name string
++		uid  string
++		want string
++		ok   bool
++	}{
++		{name: "normal", uid: "e-uid@example.org", want: "e-uid@example.org", ok: true},
++		{name: "escaped space", uid: "e uid", want: "e%20uid", ok: true},
++		{name: "traversal", uid: "../../victim", ok: false},
++		{name: "slash", uid: "a/b", ok: false},
++		{name: "backslash", uid: `..\x`, ok: false},
++		{name: "leading dot", uid: ".hidden", ok: false},
++		{name: "empty", uid: "", ok: false},
++		{name: "control", uid: "abc\x00def", ok: false},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			got, err := calendarUIDComponent(tt.uid)
++			if tt.ok {
++				if err != nil || got != tt.want {
++					t.Fatalf("calendarUIDComponent(%q) = (%q, %v), want (%q, nil)", tt.uid, got, err, tt.want)
++				}
++				return
++			}
++			if !errors.Is(err, errCalendarWrite) || got != "" {
++				t.Fatalf("calendarUIDComponent(%q) = (%q, %v), want (\"\", errCalendarWrite)", tt.uid, got, err)
++			}
++		})
++	}
++}
++
++// TestStoreAttendeeResponseRefusesHostileUID proves the create path refuses a
++// sender-controlled UID that could shape the resource path, rather than
++// escaping a separator into it.
++func TestStoreAttendeeResponseRefusesHostileUID(t *testing.T) {
++	for _, uid := range []string{"../../victim", "a/b", `..\x`, ".hidden"} {
++		t.Run(uid, func(t *testing.T) {
++			fc := newFakeCalendar()
++			fc.calendars = []calendar.Calendar{workCalendar()}
++			s := invitationServerFor(t, fc, nil, nil, nil)
++			inv := &invitation{
++				method:   calendar.MethodRequest,
++				master:   requestEvent(uid, "Project sync", 0, calendar.Attendee{Address: "bob@example.net", RSVP: true}),
++				attendee: &calendar.Attendee{Address: "bob@example.net"},
++			}
++			err := s.storeAttendeeResponse(t.Context(), invitationUser(), inv, "ACCEPTED")
++			if !errors.Is(err, errCalendarWrite) {
++				t.Fatalf("storeAttendeeResponse(uid=%q) error = %v, want errCalendarWrite", uid, err)
++			}
++			if len(fc.put) != 0 {
++				t.Errorf("uid=%q wrote %d objects, want 0", uid, len(fc.put))
++			}
++		})
++	}
++}
++
+ // TestInvitationRefusesToDuplicateStoredResource proves the create-at-\n// calendars[0] fallback is refused (and logged) when a stored copy already
+ // exists but the rebuilt invitation no longer names the user, so no second
+ // resource with the same UID is written.
+diff --git a/internal/server/login.go b/internal/server/login.go
+index e20c03d..cf8502c 100644
+--- a/internal/server/login.go
++++ b/internal/server/login.go
+@@ -24,8 +24,11 @@ import (
+ // freshly minted at login and stored in the session row, and is what guards
+ // authenticated mutations such as logout.
+ const (
+-	csrfFormField  = "csrf_token"
+-	csrfCookieName = "webmail_csrf"
++	csrfFormField = "csrf_token"
++	// csrfCookieName uses the __Host- prefix so the browser binds the cookie to
++	// the exact origin: the prefix is only honoured for a Secure, Path=/,
++	// Domain-less cookie, so a sibling subdomain cannot plant or overwrite it.
++	csrfCookieName = "__Host-webmail_csrf"
+ 	csrfCookieTTL  = time.Hour
+ )
+ 
+@@ -111,29 +114,38 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
+ 
+ 	username := strings.TrimSpace(r.PostFormValue("username"))
+ 	password := r.PostFormValue("password")
+-
+-	// Enforce the failed-login lockout before touching the mail server, so a
+-	// locked-out client cannot keep spending IMAP connections. The key includes
+-	// the submitted username (see failureKey), so an attacker inside a trusted
+-	// proxy network cannot weaponize the limiter by spoofing X-Forwarded-For for
+-	// a victim's address alone.
+-	if retryAfter, locked := s.loginLockedOut(r, username); locked {
+-		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+-		s.loginError(w, r, http.StatusTooManyRequests, lockoutError, "")
++	if username == "" || password == "" {
++		s.loginError(w, r, http.StatusBadRequest, genericLoginError, username)
+ 		return
+ 	}
+ 
+-	if username == "" || password == "" {
+-		s.loginError(w, r, http.StatusBadRequest, genericLoginError, username)
++	// Reserve a failure slot atomically before touching the mail server. The
++	// reservation both advances the counter and yields the count it produced, so a
++	// concurrent burst cannot all read the same pre-increment count and each
++	// reach the mail server: only the lockout threshold's worth of requests get a
++	// count at or below the threshold, and every later one is refused before it
++	// authenticates. The previous window is counted too, so a burst straddling a
++	// fixed-window boundary cannot spend the threshold twice. The key includes the
++	// submitted username (see failureKey), so an attacker inside a trusted proxy
++	// network cannot weaponize the limiter by spoofing X-Forwarded-For for a
++	// victim's address alone.
++	reservation, locked := s.reserveAttempt(r, username)
++	if locked {
++		w.Header().Set("Retry-After", strconv.Itoa(s.retryAfter(reservation.windowStart)))
++		s.loginError(w, r, http.StatusTooManyRequests, lockoutError, "")
+ 		return
+ 	}
+ 
+ 	if err := s.auth.Auth.Authenticate(r.Context(), username, password); err != nil {
+ 		if errors.Is(err, auth.ErrInvalidCredentials) {
+-			s.recordFailure(r, username)
++			// The attempt was reserved above, so this failure is already counted.
+ 			s.loginError(w, r, http.StatusUnauthorized, genericLoginError, username)
+ 			return
+ 		}
++		// An unreachable mail server says nothing about the credentials, so the
++		// reserved slot is released: an outage neither counts toward a lockout nor
++		// locks a user out.
++		s.releaseAttempt(r.Context(), reservation)
+ 		s.logger.ErrorContext(r.Context(), "login: cannot reach mail server",
+ 			"request_id", RequestID(r.Context()), "error", err)
+ 		s.loginError(w, r, http.StatusBadGateway, "Cannot reach the mail server. Please try again.", username)
+@@ -327,18 +339,76 @@ func (s *Server) loginError(w http.ResponseWriter, r *http.Request, status int,
+ 	}
+ }
+ 
+-// recordFailure advances the fixed-window counter for the client's address and
+-// username. A failure to record must not turn a rejected login into a server
+-// error.
+-func (s *Server) recordFailure(r *http.Request, username string) {
++// failureReservation is one authentication attempt's reserved slot in the
++// failure counter, and the window it was reserved in. The zero value is
++// "nothing reserved": it is what a server with no failure counter yields, and
++// releaseAttempt is a no-op for it.
++type failureReservation struct {
++	key         string
++	windowStart time.Time
++	reserved    bool
++}
++
++// reserveAttempt atomically reserves one failure slot for the client's address
++// and username before the mail server is touched, and reports whether the
++// client is now past the lockout threshold. Reserving before authenticating is
++// what closes the check-then-act race: IncrementFailure advances the counter and
++// returns the count in one statement, so of a concurrent burst only the
++// threshold's worth of requests get a count at or below it, and every later one
++// is refused without authenticating. The previous window is added in too, so a
++// burst straddling the fixed-window boundary cannot spend the threshold twice.
++// A reservation for a client that is over the threshold is deliberately left in
++// place: it keeps the lock engaged while the client keeps knocking.
++func (s *Server) reserveAttempt(r *http.Request, username string) (res failureReservation, locked bool) {
+ 	if s.auth.Failures == nil {
+-		return
++		return failureReservation{}, false
+ 	}
+-	windowStart := time.Now().Truncate(s.rateWindow())
+-	if _, err := s.auth.Failures.IncrementFailure(r.Context(), s.failureKey(r, username), windowStart); err != nil {
+-		s.logger.ErrorContext(r.Context(), "login: record failure",
++	window := s.rateWindow()
++	start := time.Now().Truncate(window)
++	key := s.failureKey(r, username)
++	count, err := s.auth.Failures.IncrementFailure(r.Context(), key, start)
++	if err != nil {
++		// A counter that cannot be written cannot enforce a lockout; the same
++		// fail-open the counters have always had, so a store outage does not
++		// take the login page down with it.
++		s.logger.ErrorContext(r.Context(), "login: reserve failure slot",
+ 			"request_id", RequestID(r.Context()), "error", err)
++		return failureReservation{}, false
++	}
++	res = failureReservation{key: key, windowStart: start, reserved: true}
++	if reader, ok := s.auth.Failures.(FailureReader); ok {
++		prev, err := reader.FailureCount(r.Context(), key, start.Add(-window))
++		if err != nil {
++			s.logger.ErrorContext(r.Context(), "login: read previous-window failures",
++				"request_id", RequestID(r.Context()), "error", err)
++		} else {
++			count += prev
++		}
+ 	}
++	return res, count > s.lockoutThreshold()
++}
++
++// releaseAttempt undoes the reservation for an attempt that never reached the
++// mail server, so an outage neither counts toward a lockout nor locks a client
++// out. A release failure is logged and not surfaced: the request has already
++// failed for its own reason.
++func (s *Server) releaseAttempt(ctx context.Context, res failureReservation) {
++	if !res.reserved {
++		return
++	}
++	if err := s.auth.Failures.ReleaseFailure(ctx, res.key, res.windowStart); err != nil {
++		s.logger.ErrorContext(ctx, "login: release failure slot", "error", err)
++	}
++}
++
++// retryAfter returns how many seconds remain in the fixed window that began at
++// windowStart, at least one, for the lockout response's Retry-After header.
++func (s *Server) retryAfter(windowStart time.Time) int {
++	remaining := int(time.Until(windowStart.Add(s.rateWindow())).Seconds())
++	if remaining < 1 {
++		return 1
++	}
++	return remaining
+ }
+ 
+ // failureKey names the fixed-window counter a client's failures accumulate in.
+@@ -351,34 +421,6 @@ func (s *Server) failureKey(r *http.Request, username string) string {
+ 	return "login:ip:" + s.clientIP(r) + "|user:" + strings.ToLower(strings.TrimSpace(username))
+ }
+ 
+-// loginLockedOut reports whether the client has reached the failure threshold
+-// in the current fixed window, and how many seconds remain in that window. The
+-// count is keyed by client IP and username, so a locked-out client recovers when
+-// the window rolls over and a successful login from another client is
+-// unaffected.
+-func (s *Server) loginLockedOut(r *http.Request, username string) (retryAfter int, locked bool) {
+-	reader, ok := s.auth.Failures.(FailureReader)
+-	if !ok {
+-		return 0, false
+-	}
+-	window := s.rateWindow()
+-	start := time.Now().Truncate(window)
+-	count, err := reader.FailureCount(r.Context(), s.failureKey(r, username), start)
+-	if err != nil {
+-		s.logger.ErrorContext(r.Context(), "login: read failure counter",
+-			"request_id", RequestID(r.Context()), "error", err)
+-		return 0, false
+-	}
+-	if count < s.lockoutThreshold() {
+-		return 0, false
+-	}
+-	remaining := int(time.Until(start.Add(window)).Seconds())
+-	if remaining < 1 {
+-		remaining = 1
+-	}
+-	return remaining, true
+-}
+-
+ // clearFailures drops the client's failure history after a successful login, so
+ // a legitimate user who mistyped a few times is not pushed toward a lockout.
+ func (s *Server) clearFailures(r *http.Request, username string) {
+@@ -548,7 +590,7 @@ func clientIP(r *http.Request) string {
+ // its address by sending the header directly.
+ func (s *Server) clientIP(r *http.Request) string {
+ 	peer := clientIP(r)
+-	if len(s.auth.TrustedProxies) == 0 || !ipInPrefixes(peer, s.auth.TrustedProxies) {
++	if !s.peerIsTrustedProxy(r) {
+ 		return peer
+ 	}
+ 	xff := r.Header.Get("X-Forwarded-For")
+@@ -571,6 +613,17 @@ func (s *Server) clientIP(r *http.Request) string {
+ 	return strings.TrimSpace(parts[0])
+ }
+ 
++// peerIsTrustedProxy reports whether the request's transport peer is inside a
++// configured trusted-proxy network, which is what lets a forwarded header be
++// honored. With no configured prefixes the answer is always false, so the peer
++// address and the request's own TLS state are the only sources.
++func (s *Server) peerIsTrustedProxy(r *http.Request) bool {
++	if len(s.auth.TrustedProxies) == 0 {
++		return false
++	}
++	return ipInPrefixes(clientIP(r), s.auth.TrustedProxies)
++}
++
+ // ipInPrefixes reports whether ip, a host string without a port, parses and
+ // falls in one of prefixes.
+ func ipInPrefixes(ip string, prefixes []netip.Prefix) bool {
+diff --git a/internal/server/login_internal_test.go b/internal/server/login_internal_test.go
+index 0f12344..f002af0 100644
+--- a/internal/server/login_internal_test.go
++++ b/internal/server/login_internal_test.go
+@@ -125,13 +125,31 @@ func (fakeVault) Decrypt(ciphertext []byte, _ string) (string, error) {
+ }
+ 
+ type fakeAuthenticator struct {
++	mu    sync.Mutex
+ 	err   error
+ 	calls int
++	// delay holds each Authenticate call open, so a concurrency test can widen
++	// the window a check-then-act lockout would race in.
++	delay time.Duration
+ }
+ 
+ func (f *fakeAuthenticator) Authenticate(context.Context, string, string) error {
++	f.mu.Lock()
+ 	f.calls++
+-	return f.err
++	err, delay := f.err, f.delay
++	f.mu.Unlock()
++	if delay > 0 {
++		time.Sleep(delay)
++	}
++	return err
++}
++
++// callCount returns how many times authentication was reached. It is safe to
++// call while a burst of logins is running.
++func (f *fakeAuthenticator) callCount() int {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	return f.calls
+ }
+ 
+ type fakeUserStore struct{ username string }
+@@ -160,6 +178,18 @@ func (f *fakeFailureCounter) IncrementFailure(_ context.Context, key string, win
+ 	return f.counts[wk], nil
+ }
+ 
++func (f *fakeFailureCounter) ReleaseFailure(_ context.Context, key string, windowStart time.Time) error {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	wk := failureWindowKey(key, windowStart)
++	if f.counts[wk] <= 1 {
++		delete(f.counts, wk)
++		return nil
++	}
++	f.counts[wk]--
++	return nil
++}
++
+ func (f *fakeFailureCounter) FailureCount(_ context.Context, key string, windowStart time.Time) (int, error) {
+ 	f.mu.Lock()
+ 	defer f.mu.Unlock()
+@@ -306,6 +336,42 @@ func TestLoginGetIssuesCSRFCookie(t *testing.T) {
+ 	}
+ }
+ 
++// TestLoginCSRFCookieIsHostBound pins the __Host- prefix that binds the
++// double-submit cookie to the exact origin, so a cookie planted by an attacker
++// controlling a sibling subdomain can never be read back as the login token.
++// The prefix only matches a cookie that is Secure, Path=/, and has no Domain.
++func TestLoginCSRFCookieIsHostBound(t *testing.T) {
++	if !strings.HasPrefix(csrfCookieName, "__Host-") {
++		t.Fatalf("csrf cookie name = %q, want a __Host- prefix", csrfCookieName)
++	}
++	f := newLoginFixture(t)
++	_, cookie := f.csrfToken(t)
++	if cookie.Name != csrfCookieName || !cookie.Secure || cookie.Path != "/" || cookie.Domain != "" {
++		t.Fatalf("csrf cookie = %+v, want name %q, Secure, Path=/, no Domain", cookie, csrfCookieName)
++	}
++	if cookie.SameSite != http.SameSiteLaxMode {
++		t.Errorf("csrf cookie SameSite = %v, want Lax", cookie.SameSite)
++	}
++}
++
++// TestLoginIgnoresLegacyCSRFCookie proves a request presenting only the old,
++// unprefixed cookie name is treated as having no token, so a sibling subdomain
++// that can set `webmail_csrf` cannot fixate the anonymous login form's CSRF.
++func TestLoginIgnoresLegacyCSRFCookie(t *testing.T) {
++	f := newLoginFixture(t)
++	req := httptest.NewRequest(http.MethodGet, "/login", nil)
++	req.AddCookie(&http.Cookie{Name: "webmail_csrf", Value: "legacy-fixated"})
++	rec := httptest.NewRecorder()
++	f.srv.Handler().ServeHTTP(rec, req)
++	if rec.Code != http.StatusOK {
++		t.Fatalf("GET /login status = %d, want 200", rec.Code)
++	}
++	fresh := cookieNamed(t, rec, csrfCookieName)
++	if fresh.Value == "" || fresh.Value == "legacy-fixated" {
++		t.Fatalf("login reused the legacy cookie: issued %q", fresh.Value)
++	}
++}
++
+ func TestLoginPostRejectsMissingCSRF(t *testing.T) {
+ 	f := newLoginFixture(t)
+ 	rec := f.post(t, "/login", url.Values{"username": {"alice@example.org"}, "password": {"s3cret"}})
+@@ -579,7 +645,7 @@ func TestLoginLockoutAfterThreshold(t *testing.T) {
+ 		}
+ 	}
+ 
+-	callsBefore := f.auth.calls
++	callsBefore := f.auth.callCount()
+ 	token, cookie := f.csrfToken(t)
+ 	rec := f.post(t, "/login", url.Values{
+ 		"csrf_token": {token},
+@@ -593,8 +659,8 @@ func TestLoginLockoutAfterThreshold(t *testing.T) {
+ 	if rec.Header().Get("Retry-After") == "" {
+ 		t.Error("429 response is missing Retry-After")
+ 	}
+-	if f.auth.calls != callsBefore {
+-		t.Errorf("authenticator was called %d extra times while locked out", f.auth.calls-callsBefore)
++	if got := f.auth.callCount(); got != callsBefore {
++		t.Errorf("authenticator was called %d extra times while locked out", got-callsBefore)
+ 	}
+ 	if f.sessions.count() != 0 {
+ 		t.Error("a session was created while locked out")
+@@ -604,6 +670,143 @@ func TestLoginLockoutAfterThreshold(t *testing.T) {
+ 	}
+ }
+ 
++// TestLoginConcurrentBurstRespectsLockoutThreshold proves the lockout is no
++// longer check-then-act: a burst of simultaneous logins for one (ip, username)
++// key cannot all read the pre-increment count and reach the mail server. The
++// reservation is made and counted atomically before Authenticate, so exactly
++// the threshold's worth of requests authenticate and every other one is refused
++// with 429 first.
++func TestLoginConcurrentBurstRespectsLockoutThreshold(t *testing.T) {
++	const threshold = 3
++	f := newLoginFixture(t, func(c *AuthConfig) { c.LockoutThreshold = threshold })
++	f.auth.err = auth.ErrInvalidCredentials
++	// Hold each authentication open a moment, so a check-then-act lockout would
++	// let the whole burst through before the first failure is recorded.
++	f.auth.delay = 5 * time.Millisecond
++	token, cookie := f.csrfToken(t)
++
++	const burst = 32
++	var (
++		wg         sync.WaitGroup
++		mu         sync.Mutex
++		unauth     int
++		lockedOut  int
++		unexpected int
++	)
++	start := make(chan struct{})
++	for range burst {
++		wg.Go(func() {
++			<-start
++			req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(url.Values{
++				"csrf_token": {token},
++				"username":   {"alice@example.org"},
++				"password":   {"wrong"},
++			}.Encode()))
++			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
++			req.AddCookie(cookie)
++			rec := httptest.NewRecorder()
++			f.srv.Handler().ServeHTTP(rec, req)
++			mu.Lock()
++			defer mu.Unlock()
++			switch rec.Code {
++			case http.StatusUnauthorized:
++				unauth++
++			case http.StatusTooManyRequests:
++				lockedOut++
++			default:
++				unexpected++
++			}
++		})
++	}
++	close(start)
++	wg.Wait()
++
++	if got := f.auth.callCount(); got > threshold {
++		t.Errorf("IMAP authentication was reached %d times in one burst, want at most the lockout threshold %d", got, threshold)
++	}
++	if unauth != threshold {
++		t.Errorf("credential-rejection responses = %d, want the threshold %d", unauth, threshold)
++	}
++	if lockedOut != burst-threshold {
++		t.Errorf("lockout responses = %d, want %d", lockedOut, burst-threshold)
++	}
++	if unexpected != 0 {
++		t.Errorf("unexpected status codes = %d, want 0", unexpected)
++	}
++}
++
++// TestLoginUnreachableServerDoesNotAccrueFailuresOrLockOut proves a mail server
++// that cannot be reached neither counts toward the client's failures nor
++// consumes the threshold: each attempt releases its reservation, so a later
++// attempt with the server back can still sign in.
++func TestLoginUnreachableServerDoesNotAccrueFailuresOrLockOut(t *testing.T) {
++	f := newLoginFixture(t, func(c *AuthConfig) { c.LockoutThreshold = 2 })
++	f.auth.err = errors.New("dial tcp: connection refused")
++	key := "login:ip:192.0.2.1|user:alice@example.org"
++
++	for i := range 4 {
++		token, cookie := f.csrfToken(t)
++		rec := f.post(t, "/login", url.Values{
++			"csrf_token": {token},
++			"username":   {"alice@example.org"},
++			"password":   {"s3cret"},
++		}, cookie)
++		if rec.Code != http.StatusBadGateway {
++			t.Fatalf("unreachable attempt %d status = %d, want 502", i+1, rec.Code)
++		}
++	}
++	if got := f.failures.countFor(key, time.Now().Truncate(f.srv.rateWindow())); got != 0 {
++		t.Errorf("failure count after unreachable attempts = %d, want 0", got)
++	}
++
++	f.auth.err = nil
++	token, cookie := f.csrfToken(t)
++	rec := f.post(t, "/login", url.Values{
++		"csrf_token": {token},
++		"username":   {"alice@example.org"},
++		"password":   {"s3cret"},
++	}, cookie)
++	if rec.Code != http.StatusSeeOther {
++		t.Fatalf("login after the outage status = %d, want 303 (the outage must not have locked the client out)", rec.Code)
++	}
++}
++
++// TestLoginCountsPreviousWindowAcrossBoundary proves the fixed-window lockout
++// counts the previous window as well as the current one, so a burst straddling
++// a window boundary cannot spend the threshold twice (the ~2x gap). Two failures
++// late in the previous window plus one in the new window reach the threshold of
++// three, and the next attempt is refused without authenticating.
++func TestLoginCountsPreviousWindowAcrossBoundary(t *testing.T) {
++	f := newLoginFixture(t, func(c *AuthConfig) { c.LockoutThreshold = 3 })
++	f.auth.err = auth.ErrInvalidCredentials
++	window := f.srv.rateWindow()
++	key := "login:ip:192.0.2.1|user:alice@example.org"
++	prevStart := time.Now().Truncate(window).Add(-window)
++	for range 2 {
++		if _, err := f.failures.IncrementFailure(t.Context(), key, prevStart); err != nil {
++			t.Fatalf("seed the previous window: %v", err)
++		}
++	}
++
++	post := func() int {
++		token, cookie := f.csrfToken(t)
++		return f.post(t, "/login", url.Values{
++			"csrf_token": {token},
++			"username":   {"alice@example.org"},
++			"password":   {"wrong"},
++		}, cookie).Code
++	}
++	if code := post(); code != http.StatusUnauthorized {
++		t.Fatalf("first attempt across the boundary = %d, want 401 (2 previous + 1 now = the threshold)", code)
++	}
++	if code := post(); code != http.StatusTooManyRequests {
++		t.Errorf("second attempt across the boundary = %d, want 429", code)
++	}
++	if got := f.auth.callCount(); got != 1 {
++		t.Errorf("IMAP authentication was reached %d times, want 1: the previous window must count", got)
++	}
++}
++
+ // TestLoginBelowThresholdAllowsLegitimateLogin proves the lockout does not bite
+ // a user who has made a few mistakes: the correct password below the threshold
+ // still signs in, and the failure history is cleared.
+diff --git a/internal/server/message.go b/internal/server/message.go
+index 88d8f7c..bc7ec4f 100644
+--- a/internal/server/message.go
++++ b/internal/server/message.go
+@@ -103,8 +103,10 @@ type MessageView struct {
+ 	FlagURL   string
+ 
+ 	// HTMLBody is the sanitized, remote-content-processed HTML body, set only
+-	// when the message has no plain part (ADR-0008 prefers plain). It is trusted
+-	// because RenderBody sanitizes the untrusted part.
++	// when the message has no plain part (ADR-0008 prefers plain). It is the
++	// payload the render-cache tests assert on and must NEVER be rendered
++	// directly: SRCDoc is the only render path, and rendering this in the outer
++	// document would put mail HTML outside the sandboxed frame.
+ 	HTMLBody template.HTML
+ 	// RemoteBlocked reports that remote images were blocked and a click-to-load
+ 	// banner should be offered. RemoteNever reports that they are blocked for
+@@ -185,7 +187,7 @@ func (s *Server) handleMailMessage(w http.ResponseWriter, r *http.Request) {
+ 	// ParseUint bounds the value to uint32, so a huge or negative ?uid= is
+ 	// treated as absent rather than wrapping.
+ 	uid, _ := strconv.ParseUint(strings.TrimSpace(r.URL.Query().Get("uid")), 10, 32)
+-	view := s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), requestOrigin(r))
++	view := s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), s.requestOrigin(r))
+ 	s.renderMessage(w, r, view)
+ }
+ 
+@@ -229,12 +231,12 @@ func (s *Server) handleMailLoadImages(w http.ResponseWriter, r *http.Request) {
+ 	if s.remotePolicyFor(user) == sanitize.RemoteNever {
+ 		// Keep the message in the pane: the refusal is about the image load, not
+ 		// the message, and htmx swaps the whole target.
+-		view := s.messageViewPolicy(r.Context(), user, folder, pageNumber(r), uint32(uid), sanitize.RemoteNever, requestOrigin(r))
++		view := s.messageViewPolicy(r.Context(), user, folder, pageNumber(r), uint32(uid), sanitize.RemoteNever, s.requestOrigin(r))
+ 		view.Error = "Remote images are disabled for this account."
+ 		s.renderMessageStatus(w, r, http.StatusForbidden, view)
+ 		return
+ 	}
+-	view := s.messageViewPolicy(r.Context(), user, folder, pageNumber(r), uint32(uid), sanitize.RemoteAllow, requestOrigin(r))
++	view := s.messageViewPolicy(r.Context(), user, folder, pageNumber(r), uint32(uid), sanitize.RemoteAllow, s.requestOrigin(r))
+ 	s.renderMessage(w, r, view)
+ }
+ 
+@@ -551,16 +553,20 @@ func loadImagesURL(folder string, page int, uid uint32) string {
+ // requestOrigin returns the request's own scheme and host as "scheme://host".
+ // The sandboxed message frame has an opaque origin, so its CSP cannot use the
+ // 'self' token and must name this origin explicitly. X-Forwarded-Proto is
+-// honored (for a TLS-terminating proxy) but only http and https are accepted,
+-// and the host always comes from the request, so a spoofed header can never
+-// point the policy at a different host.
+-func requestOrigin(r *http.Request) string {
++// honored (for a TLS-terminating proxy) only when the transport peer is a
++// configured trusted proxy — the same rule X-Forwarded-For follows — so a
++// direct client cannot spoof the scheme. Only http and https are accepted, and
++// the host always comes from the request, so even a trusted proxy's header can
++// never point the policy at a different host.
++func (s *Server) requestOrigin(r *http.Request) string {
+ 	scheme := "http"
+ 	if r.TLS != nil {
+ 		scheme = "https"
+ 	}
+-	if proto := r.Header.Get("X-Forwarded-Proto"); proto == "http" || proto == "https" {
+-		scheme = proto
++	if s.peerIsTrustedProxy(r) {
++		if proto := r.Header.Get("X-Forwarded-Proto"); proto == "http" || proto == "https" {
++			scheme = proto
++		}
+ 	}
+ 	return scheme + "://" + r.Host
+ }
+diff --git a/internal/server/message_origin_internal_test.go b/internal/server/message_origin_internal_test.go
+index 1ef8089..45b5721 100644
+--- a/internal/server/message_origin_internal_test.go
++++ b/internal/server/message_origin_internal_test.go
+@@ -4,20 +4,27 @@ import (
+ 	"crypto/tls"
+ 	"net/http"
+ 	"net/http/httptest"
++	"net/netip"
+ 	"testing"
+ )
+ 
+-// TestRequestOrigin pins the two spoofing boundaries of requestOrigin: only the
+-// http and https X-Forwarded-Proto values are honored (a javascript: or ftp:
+-// scheme falls back to the request's own, so it can never reach the CSP), and
+-// the host always comes from r.Host, never X-Forwarded-Host.
++// TestRequestOrigin pins the three spoofing boundaries of requestOrigin: only
++// the http and https X-Forwarded-Proto values are honored (a javascript: or
++// ftp: scheme falls back to the request's own, so it can never reach the CSP),
++// the host always comes from r.Host, never X-Forwarded-Host, and the header is
++// trusted only when the transport peer is a configured trusted proxy — the same
++// rule X-Forwarded-For follows. A direct client sending X-Forwarded-Proto gets
++// the request's own scheme, so it cannot spoof the frame's CSP origin.
+ func TestRequestOrigin(t *testing.T) {
++	trustedPeers := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
++
+ 	cases := []struct {
+ 		name    string
+ 		proto   string
+ 		fwdHost string
+ 		tls     bool
+ 		host    string
++		trusted bool
+ 		want    string
+ 	}{
+ 		{
+@@ -32,41 +39,69 @@ func TestRequestOrigin(t *testing.T) {
+ 			want: "https://webmail.test",
+ 		},
+ 		{
+-			name:  "forwarded https honored",
++			name:  "forwarded https ignored from an untrusted peer",
+ 			proto: "https",
+ 			host:  "webmail.test",
+-			want:  "https://webmail.test",
++			want:  "http://webmail.test",
+ 		},
+ 		{
+-			name:  "forwarded http honored",
++			name:  "forwarded http ignored from an untrusted peer",
+ 			proto: "http",
+ 			tls:   true,
+ 			host:  "webmail.test",
+-			want:  "http://webmail.test",
++			want:  "https://webmail.test",
+ 		},
+ 		{
+-			name:  "javascript scheme rejected",
+-			proto: "javascript:",
+-			host:  "webmail.test",
+-			want:  "http://webmail.test",
++			name:    "forwarded https honored from a trusted peer",
++			proto:   "https",
++			host:    "webmail.test",
++			trusted: true,
++			want:    "https://webmail.test",
+ 		},
+ 		{
+-			name:  "ftp scheme rejected",
+-			proto: "ftp:",
+-			host:  "webmail.test",
+-			want:  "http://webmail.test",
++			name:    "forwarded http honored from a trusted peer",
++			proto:   "http",
++			tls:     true,
++			host:    "webmail.test",
++			trusted: true,
++			want:    "http://webmail.test",
++		},
++		{
++			name:    "javascript scheme rejected",
++			proto:   "javascript:",
++			host:    "webmail.test",
++			trusted: true,
++			want:    "http://webmail.test",
++		},
++		{
++			name:    "ftp scheme rejected",
++			proto:   "ftp:",
++			host:    "webmail.test",
++			trusted: true,
++			want:    "http://webmail.test",
+ 		},
+ 		{
+ 			name:    "forwarded host ignored",
+ 			fwdHost: "evil.test",
+ 			host:    "webmail.test",
++			trusted: true,
+ 			want:    "http://webmail.test",
+ 		},
+ 	}
+ 	for _, tc := range cases {
+ 		t.Run(tc.name, func(t *testing.T) {
++			// A server with no configured proxies treats every peer as
++			// untrusted; the trusted cases configure one and set the peer.
++			var s Server
++			if tc.trusted {
++				s.auth.TrustedProxies = trustedPeers
++			}
+ 			r := httptest.NewRequest(http.MethodGet, "http://"+tc.host+"/mail/message", nil)
+ 			r.Host = tc.host
++			r.RemoteAddr = "198.51.100.9:5000"
++			if tc.trusted {
++				r.RemoteAddr = "10.0.0.5:5000"
++			}
+ 			if tc.proto != "" {
+ 				r.Header.Set("X-Forwarded-Proto", tc.proto)
+ 			}
+@@ -76,7 +111,7 @@ func TestRequestOrigin(t *testing.T) {
+ 			if tc.tls {
+ 				r.TLS = &tls.ConnectionState{}
+ 			}
+-			if got := requestOrigin(r); got != tc.want {
++			if got := s.requestOrigin(r); got != tc.want {
+ 				t.Errorf("requestOrigin = %q, want %q", got, tc.want)
+ 			}
+ 		})
+diff --git a/internal/server/part.go b/internal/server/part.go
+index 34f4f7e..13e1037 100644
+--- a/internal/server/part.go
++++ b/internal/server/part.go
+@@ -166,19 +166,33 @@ func (s *Server) servePart(w http.ResponseWriter, r *http.Request, download bool
+ }
+ 
+ // safePartContentType maps a part's declared content type to the type we are
+-// willing to write. Only an image/* type keeps its own type; every other
+-// declared type (notably text/html and application/javascript) falls back to
+-// application/octet-stream, so a message part can never render active content
+-// on the webmail's own origin. The caller pairs a non-image part with an
+-// attachment Content-Disposition.
++// willing to write. Only an image/* type keeps its own type, and image/svg+xml
++// is excluded from that: an SVG is a scriptable document, so it is demoted to
++// application/octet-stream like text/html and application/javascript and the
++// caller serves it as an attachment instead of inline. Every other declared
++// type falls back to application/octet-stream, so a message part can never
++// render active content on the webmail's own origin. The caller pairs a
++// non-image part with an attachment Content-Disposition.
+ func safePartContentType(declared string) string {
+ 	ct := strings.TrimSpace(declared)
+-	if strings.HasPrefix(strings.ToLower(ct), "image/") {
++	if strings.HasPrefix(strings.ToLower(ct), "image/") && !isSVGMediaType(ct) {
+ 		return ct
+ 	}
+ 	return "application/octet-stream"
+ }
+ 
++// isSVGMediaType reports whether declared's media type is image/svg+xml,
++// ignoring case and any parameters ("image/svg+xml; charset=utf-8"). The type
++// is compared on its own because a parameter must not change the decision that
++// an SVG is scriptable and must not be served inline.
++func isSVGMediaType(declared string) bool {
++	mediaType := declared
++	if i := strings.IndexByte(mediaType, ';'); i >= 0 {
++		mediaType = mediaType[:i]
++	}
++	return strings.EqualFold(strings.TrimSpace(mediaType), "image/svg+xml")
++}
++
+ // setDownloadHeaders marks the response as a download and names the file with an
+ // RFC 2231 Content-Disposition, so a non-ASCII filename survives intact and a
+ // hostile type cannot render inline from our origin.
+diff --git a/internal/server/part_internal_test.go b/internal/server/part_internal_test.go
+index ae408b8..5f90df0 100644
+--- a/internal/server/part_internal_test.go
++++ b/internal/server/part_internal_test.go
+@@ -13,6 +13,61 @@ import (
+ 	"git.assilvestrar.club/lourenco/webmail/internal/web"
+ )
+ 
++// TestPartHandlerRefusesInlineSVG proves the inline cid-image endpoint never
++// serves image/svg+xml inline: an SVG is a scriptable document, so it is
++// demoted to an octet-stream attachment (like text/html) instead of rendering
++// on the webmail's own origin. Every other image/* type stays inline, and the
++// declared media type is matched case-insensitively and with any parameters.
++func TestPartHandlerRefusesInlineSVG(t *testing.T) {
++	svgTypes := []string{
++		"image/svg+xml",
++		"image/SVG+XML",
++		"image/svg+xml; charset=utf-8",
++	}
++	for _, declared := range svgTypes {
++		t.Run(declared, func(t *testing.T) {
++			parts := &fakePartSource{data: &PartData{ContentType: declared, Bytes: []byte("<svg onload='alert(1)'/>")}}
++			s := remoteServer(t, &fakeMessageSource{}, parts)
++
++			rec := httptest.NewRecorder()
++			s.handleMailPart(rec, authedRequest(t, http.MethodGet,
++				"/mail/message/part?folder=INBOX&uid=7&section=2", "", remoteUser("")))
++
++			if rec.Code != http.StatusOK {
++				t.Fatalf("handleMailPart status = %d, want 200", rec.Code)
++			}
++			if got := rec.Header().Get("Content-Type"); got != "application/octet-stream" {
++				t.Errorf("Content-Type = %q, want application/octet-stream", got)
++			}
++			if got := rec.Header().Get("Content-Disposition"); !strings.HasPrefix(got, "attachment;") {
++				t.Errorf("Content-Disposition = %q, want an attachment", got)
++			}
++		})
++	}
++}
++
++// TestPartHandlerKeepsOtherImagesInline proves the SVG exclusion does not
++// demote the other image types: a png still renders inline with its own type
++// and no attachment disposition.
++func TestPartHandlerKeepsOtherImagesInline(t *testing.T) {
++	parts := &fakePartSource{data: &PartData{ContentType: "image/png", Bytes: []byte("PNGDATA")}}
++	s := remoteServer(t, &fakeMessageSource{}, parts)
++
++	rec := httptest.NewRecorder()
++	s.handleMailPart(rec, authedRequest(t, http.MethodGet,
++		"/mail/message/part?folder=INBOX&uid=7&section=2", "", remoteUser("")))
++
++	if rec.Code != http.StatusOK {
++		t.Fatalf("handleMailPart status = %d, want 200", rec.Code)
++	}
++	if got := rec.Header().Get("Content-Type"); got != "image/png" {
++		t.Errorf("Content-Type = %q, want image/png", got)
++	}
++	if got := rec.Header().Get("Content-Disposition"); got != "" {
++		t.Errorf("Content-Disposition = %q, want none for an inline image", got)
++	}
++}
++
+ // TestPartHandlerReportsDecodeError proves the part handler surfaces a damaged
+ // part (review-13): the lenient decoder's recovered bytes are still served, but
+ // the decode error reaches the log instead of dead-ending in the adapter.
+diff --git a/internal/storage/conformance/conformance.go b/internal/storage/conformance/conformance.go
+index 4af59f5..3df7554 100644
+--- a/internal/storage/conformance/conformance.go
++++ b/internal/storage/conformance/conformance.go
+@@ -382,6 +382,31 @@ func caseRateLimitWindowsAndConcurrency(ctx context.Context, s Store) error {
+ 		return fmt.Errorf("FailureCount after concurrent increments = (%d, %v), want (%d, nil)", n, err, callers)
+ 	}
+ 
++	// ReleaseFailure undoes one reservation without disturbing the rest, and
++	// removes the row when it held the only one: an unreachable mail server
++	// releases its reservation rather than counting a failure. A release on an
++	// already-absent window is a no-op, not an error.
++	releaseKey := "conformance:login:ip:203.0.113.9"
++	for range 3 {
++		if _, err := s.Failures.IncrementFailure(ctx, releaseKey, window); err != nil {
++			return fmt.Errorf("IncrementFailure for release: %w", err)
++		}
++	}
++	if err := s.Failures.ReleaseFailure(ctx, releaseKey, window); err != nil {
++		return fmt.Errorf("ReleaseFailure: %w", err)
++	}
++	if n, err := s.Failures.FailureCount(ctx, releaseKey, window); err != nil || n != 2 {
++		return fmt.Errorf("FailureCount after ReleaseFailure = (%d, %v), want (2, nil)", n, err)
++	}
++	for range 3 {
++		if err := s.Failures.ReleaseFailure(ctx, releaseKey, window); err != nil {
++			return fmt.Errorf("ReleaseFailure to empty: %w", err)
++		}
++	}
++	if n, err := s.Failures.FailureCount(ctx, releaseKey, window); err != nil || n != 0 {
++		return fmt.Errorf("FailureCount after releasing all = (%d, %v), want (0, nil)", n, err)
++	}
++
+ 	if err := s.Failures.ClearFailures(ctx, key); err != nil {
+ 		return fmt.Errorf("ClearFailures: %w", err)
+ 	}
+diff --git a/internal/storage/sqlite/store.go b/internal/storage/sqlite/store.go
+index 07192ea..b6a0294 100644
+--- a/internal/storage/sqlite/store.go
++++ b/internal/storage/sqlite/store.go
+@@ -61,6 +61,26 @@ RETURNING count`
+ 	return count, nil
+ }
+ 
++// ReleaseFailure undoes one reserved failure slot for key in the window
++// beginning at windowStart, removing the row when it held the only reservation.
++// A reservation is released when the attempt never reached the mail server (an
++// unreachable server), so an outage neither counts toward a lockout nor locks a
++// client out. The delete then decrement pair keeps the counter non-negative and
++// is a no-op when the window has no row.
++func (s *Store) ReleaseFailure(ctx context.Context, key string, windowStart time.Time) error {
++	if _, err := s.db.ExecContext(ctx,
++		`DELETE FROM rate_limit WHERE key = ? AND window_start = ? AND count <= 1`,
++		key, unixSeconds(windowStart)); err != nil {
++		return fmt.Errorf("release failure counter %q: %w", key, err)
++	}
++	if _, err := s.db.ExecContext(ctx,
++		`UPDATE rate_limit SET count = count - 1 WHERE key = ? AND window_start = ? AND count > 1`,
++		key, unixSeconds(windowStart)); err != nil {
++		return fmt.Errorf("release failure counter %q: %w", key, err)
++	}
++	return nil
++}
++
+ // FailureCount returns the failures recorded for key in the window beginning at
+ // windowStart, or zero when that window has no row.
+ func (s *Store) FailureCount(ctx context.Context, key string, windowStart time.Time) (int, error) {
+diff --git a/internal/storage/sqlite/store_test.go b/internal/storage/sqlite/store_test.go
+index 9027dd9..b265744 100644
+--- a/internal/storage/sqlite/store_test.go
++++ b/internal/storage/sqlite/store_test.go
+@@ -98,6 +98,37 @@ func TestIncrementFailureConcurrentCallsSum(t *testing.T) {
+ 	}
+ }
+ 
++// TestReleaseFailureUndoesOneReservation pins the release half of the login
++// reservation path on the SQLite driver: one release removes a single
++// reservation, releasing the last one removes the row, and a release on an
++// absent window is a no-op rather than an error.
++func TestReleaseFailureUndoesOneReservation(t *testing.T) {
++	db := newTestDB(t)
++	st := NewStore(db)
++	ctx := t.Context()
++	const key = "login:ip:203.0.113.8"
++
++	for range 3 {
++		if _, err := st.IncrementFailure(ctx, key, testWindowStart); err != nil {
++			t.Fatalf("IncrementFailure: %v", err)
++		}
++	}
++	if err := st.ReleaseFailure(ctx, key, testWindowStart); err != nil {
++		t.Fatalf("ReleaseFailure: %v", err)
++	}
++	if got, err := st.FailureCount(ctx, key, testWindowStart); err != nil || got != 2 {
++		t.Fatalf("FailureCount after release = (%d, %v), want (2, nil)", got, err)
++	}
++	for range 3 {
++		if err := st.ReleaseFailure(ctx, key, testWindowStart); err != nil {
++			t.Fatalf("ReleaseFailure to empty: %v", err)
++		}
++	}
++	if got, err := st.FailureCount(ctx, key, testWindowStart); err != nil || got != 0 {
++		t.Errorf("FailureCount after releasing all = (%d, %v), want (0, nil)", got, err)
++	}
++}
++
+ // TestFailureCountAndClear pins the read/reset halves the login lockout builds
+ // on: a window's count is reported, an unknown window reads zero, and clearing
+ // removes every window for the key.
+diff --git a/internal/storage/storage.go b/internal/storage/storage.go
+index 2540fcb..12ff06c 100644
+--- a/internal/storage/storage.go
++++ b/internal/storage/storage.go
+@@ -55,10 +55,12 @@ type UserStore interface {
+ 	GetUser(ctx context.Context, id int64) (store.User, error)
+ }
+ 
+-// FailureStore records and clears failed-login attempts in the rate-limit
+-// table. The server asserts the reader and resetter halves at runtime.
++// FailureStore records, reads, releases, and clears failed-login attempts in
++// the rate-limit table. The server asserts the reader and resetter halves at
++// runtime; the counter and release halves are required.
+ type FailureStore interface {
+ 	IncrementFailure(ctx context.Context, key string, windowStart time.Time) (int, error)
++	ReleaseFailure(ctx context.Context, key string, windowStart time.Time) error
+ 	FailureCount(ctx context.Context, key string, windowStart time.Time) (int, error)
+ 	ClearFailures(ctx context.Context, key string) error
+ }
+diff --git a/internal/store/ratelimit.go b/internal/store/ratelimit.go
+index 4460ea4..457d0db 100644
+--- a/internal/store/ratelimit.go
++++ b/internal/store/ratelimit.go
+@@ -26,6 +26,26 @@ RETURNING count`
+ 	return count, nil
+ }
+ 
++// ReleaseFailure undoes one reserved failure slot for key in the window
++// beginning at windowStart, removing the row when it held the only reservation.
++// A reservation is released when the attempt never reached the mail server (an
++// unreachable server), so an outage neither counts toward a lockout nor locks a
++// client out. The delete then decrement pair keeps the counter non-negative and
++// is a no-op when the window has no row.
++func (s *Store) ReleaseFailure(ctx context.Context, key string, windowStart time.Time) error {
++	if _, err := s.pool.Exec(ctx,
++		`DELETE FROM rate_limit WHERE key = $1 AND window_start = $2 AND count <= 1`,
++		key, windowStart); err != nil {
++		return fmt.Errorf("release failure counter %q: %w", key, err)
++	}
++	if _, err := s.pool.Exec(ctx,
++		`UPDATE rate_limit SET count = count - 1 WHERE key = $1 AND window_start = $2 AND count > 1`,
++		key, windowStart); err != nil {
++		return fmt.Errorf("release failure counter %q: %w", key, err)
++	}
++	return nil
++}
++
+ // FailureCount returns the failures recorded for key in the window beginning at
+ // windowStart, or zero when that window has no row. It lets the login handler
+ // enforce a lockout threshold without changing the counter.
+diff --git a/internal/store/ratelimit_test.go b/internal/store/ratelimit_test.go
+index 85465d6..08ad86c 100644
+--- a/internal/store/ratelimit_test.go
++++ b/internal/store/ratelimit_test.go
+@@ -75,6 +75,39 @@ func TestIncrementFailureConcurrentCallsSum(t *testing.T) {
+ 	}
+ }
+ 
++// TestReleaseFailureUndoesOneReservation pins the release half of the login
++// reservation path: one release removes a single reservation, and releasing the
++// last one removes the row, so an unreachable mail server neither counts nor
++// locks a client out. A release on an absent window is a no-op, not an error.
++func TestReleaseFailureUndoesOneReservation(t *testing.T) {
++	st := testStore(t)
++	ctx := t.Context()
++	if err := st.Migrate(ctx); err != nil {
++		t.Fatalf("migrate: %v", err)
++	}
++	const key = "login:ip:203.0.113.8"
++
++	for range 3 {
++		if _, err := st.IncrementFailure(ctx, key, testWindowStart); err != nil {
++			t.Fatalf("IncrementFailure: %v", err)
++		}
++	}
++	if err := st.ReleaseFailure(ctx, key, testWindowStart); err != nil {
++		t.Fatalf("ReleaseFailure: %v", err)
++	}
++	if got, err := st.FailureCount(ctx, key, testWindowStart); err != nil || got != 2 {
++		t.Fatalf("FailureCount after release = (%d, %v), want (2, nil)", got, err)
++	}
++	for range 3 {
++		if err := st.ReleaseFailure(ctx, key, testWindowStart); err != nil {
++			t.Fatalf("ReleaseFailure to empty: %v", err)
++		}
++	}
++	if got, err := st.FailureCount(ctx, key, testWindowStart); err != nil || got != 0 {
++		t.Errorf("FailureCount after releasing all = (%d, %v), want (0, nil)", got, err)
++	}
++}
++
+ // TestFailureCountAndClear pins the read/reset halves the login lockout builds
+ // on: a window's count is reported, an unknown window reads zero, and clearing
+ // removes every window for the key.
+diff --git a/tests/integration/compose_test.go b/tests/integration/compose_test.go
+index 34723dc..977bced 100644
+--- a/tests/integration/compose_test.go
++++ b/tests/integration/compose_test.go
+@@ -220,7 +220,7 @@ func (s *composeTestServer) loginCSRFToken(t *testing.T) string {
+ 		t.Fatalf("parse server URL: %v", err)
+ 	}
+ 	for _, c := range s.client.Jar.Cookies(u) {
+-		if c.Name == "webmail_csrf" {
++		if c.Name == "__Host-webmail_csrf" {
+ 			return c.Value
+ 		}
+ 	}
+diff --git a/tests/integration/login_test.go b/tests/integration/login_test.go
+index 92bdd20..50ecc7a 100644
+--- a/tests/integration/login_test.go
++++ b/tests/integration/login_test.go
+@@ -181,7 +181,7 @@ func (s *loginServer) csrfCookie(t *testing.T) string {
+ 		t.Fatalf("parse server URL: %v", err)
+ 	}
+ 	for _, c := range s.client.Jar.Cookies(u) {
+-		if c.Name == "webmail_csrf" {
++		if c.Name == "__Host-webmail_csrf" {
+ 			return c.Value
+ 		}
+ 	}
+diff --git a/tests/integration/sent_copy_test.go b/tests/integration/sent_copy_test.go
+index 540822f..51a1c6a 100644
+--- a/tests/integration/sent_copy_test.go
++++ b/tests/integration/sent_copy_test.go
+@@ -219,7 +219,7 @@ func (s *sentCopyServer) loginCSRFToken(t *testing.T) string {
+ 		t.Fatalf("parse server URL: %v", err)
+ 	}
+ 	for _, c := range s.client.Jar.Cookies(u) {
+-		if c.Name == "webmail_csrf" {
++		if c.Name == "__Host-webmail_csrf" {
+ 			return c.Value
+ 		}
+ 	}

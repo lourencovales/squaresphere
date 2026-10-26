@@ -4,6 +4,162 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
+## [v1.0.2] - 2026-10-13
+
+Patch release: **the four deferred hardening items are closed.** Each is a
+mitigation the v1.0.x reviews recorded rather than forced; none was a release
+blocker, and each now ships with a test.
+
+- **Every IMAP `CAPABILITY` probe is bounded.** The `Select`/CONDSTORE,
+  `ListUIDs`/SORT, `SupportsUIDPlus` and ESEARCH probes now run through the same
+  `boundedWait`/`boundedValue` bound as every other pooled command, with the
+  caller's context threaded through, so a server that answers `LOGIN` and then
+  stalls on `CAPABILITY` can no longer hold a pool token.
+- **A replayed invitation cannot strip `DTSTAMP` to overwrite newer state.** An
+  equal-`SEQUENCE` `REQUEST` whose incoming `DTSTAMP` is missing is now refused;
+  `DTSTAMP` is required by RFC 5545, so a missing one is non-conformant. A stored
+  copy with no stamp still accepts (staleness cannot be proven from nothing).
+- **The vault authenticates the row's identity.** New session credentials are
+  sealed as an envelope v2 whose additional data binds the session's user id, so
+  an attacker with database *write* access can no longer relocate a sealed
+  envelope to another user's session. v1 envelopes stay readable, rotation
+  re-seals them as v2, and an empty binding is refused.
+- **The service-worker page cache is bounded in time.** Rendered pages carry a
+  cached-at stamp and are not served offline once older than the 12‑hour idle
+  session TTL; the existing purge on logout, sign-in, a redirected navigation and
+  a `/login` response is unchanged. The offline window with no client contact is
+  **bounded, not eliminated**, and the threat model says so.
+
+Verification: `./scripts/ci.sh` green (CGO-free build, `vet`, `-race` at the 80%
+coverage floor, integration suite), and the seeded browser smoke passed end to end.
+
+## [v1.0.1] - 2026-10-13
+
+Patch release: **the security re-audit, executed this time.** v1.0's adversarial
+pass reasoned from source because the agent VM had no shell; this pass ran the
+probes and tests and had the results reviewed, then fixed what it found. No P0/P1
+— the credential/mail-data blocker held again.
+
+- **An executing re-audit.** Three reviewer lanes over the sanitizer/render
+  boundary, the session/vault/auth path, and iMIP/store/supply-chain, with the
+  probes run rather than described: the full suite under the race detector, the 47
+  hostile sanitizer probes, a direct CSS `image(`/`url(` probe, and a seeded
+  browser smoke against the rebuilt binary. Findings and evidence live in
+  `.scratch/webmail-v1.0/security-audit-v2/` and ticket `03`.
+- **The login CSRF cookie is host-bound.** The anonymous double-submit cookie is
+  renamed `__Host-webmail_csrf`, so a sibling subdomain can no longer plant or
+  overwrite it.
+- **A forged invitation cannot shape a DAV path.** `calendarUIDComponent` refuses a
+  sender-controlled UID containing a separator, a leading dot, an empty value or a
+  control character before the resource path is built.
+- **`image/svg+xml` is no longer served inline**; it takes the attachment path like
+  any other active content.
+- **`X-Forwarded-Proto` is honoured only behind a trusted proxy**, matching the
+  `X-Forwarded-For` rule.
+- **The login lockout closes its race and its window.** A slot is reserved
+  atomically before authentication, the previous window is counted so a burst
+  across a window boundary cannot spend the threshold twice, the reservation is
+  released when the mail server is unreachable, and cleared on success.
+  `ReleaseFailure` is a single atomic decrement on both storage backends.
+- **Threat-model prose corrected** where it overstated the code (T1, T3, T5, T10,
+  T12, T13 and the stalled-mail-server boundary), with the remaining gaps recorded
+  rather than left implicit.
+
+Outstanding, unchanged: the external human security review (ticket `03`, part 3).
+Deferred with reasons: the four unbounded IMAP `CAPABILITY` probes, service-worker
+page-cache keying, vault AAD row-identity binding, and the deliberate
+DTSTAMP-stripped replay acceptance.
+
+Verification: `./scripts/ci.sh` green (CGO-free build, `vet`, `-race` at the 80%
+coverage floor, integration suite), and the browser smoke passed end to end.
+
+## [v1.0] - 2026-10-13
+
+Tenth release: **the stability promise.** v1.0 is not a feature milestone — it
+freezes the interfaces with a written deprecation policy, makes the thing
+operable (health endpoints, a tested upgrade path with a downgrade story), and
+writes down what its security rests on and then attacks it. Full notes:
+[`docs/release-notes-v1.0.md`](docs/release-notes-v1.0.md).
+
+- **The v1.0 contract.** `docs/compatibility.md` freezes the config sections, HTTP
+  routes and storage schema, states the deprecation policy, pins the support
+  envelope (Dovecot 2.3/2.4, Postfix 3.x, Postgres 14+, evergreen browsers, the
+  bundled SQLite driver), and names v0.9 as the only supported upgrade source.
+  The plugin hook API is explicitly **not** frozen, and `docs/plugins.md` is
+  relabelled a design document.
+- **Health and readiness.** `GET /healthz` (liveness, consults no dependency) and
+  `GET /readyz` (readiness, bounded to 2s, `503` when the store is unreachable).
+  Unauthenticated and constant-body, so they leak nothing.
+- **A tested upgrade path and a downgrade story.** v1.0 adds no migration, so the
+  upgrade is a binary replacement and the downgrade is a binary swap; a tripwire
+  test fails the moment a migration is added, because that ends the guarantee.
+- **Rotation gains a dry run.** `webmail-rotate-key -dry-run` reports rows per key
+  and exits non-zero when the configured keyring cannot open a row — which a real
+  rotation would stop on.
+- **The unverified paths are declared unsupported.** Live `QUOTA` and ManageSieve
+  keep their code but stop being "deferred", which implied delivery; their
+  degradation is what is tested.
+- **The quality gate is enforced.** `./scripts/ci.sh` fails below 80% module
+  coverage, and when a package ships Go code with no tests. Both demonstrated
+  failing.
+- **Five bugs found by running the plan rather than reading it:** the documented
+  Postgres upgrade segfaulted (`openPostgres` never set the migration runner, and
+  had not since v0.2); the folder pane could hang forever (the listing and quota
+  calls bypassed the pool's command timeout); a data race in that same pattern
+  across four call sites; the click-to-load remote-image feature did nothing (the
+  frame CSP ignored the policy); and coverage was flaky between identical runs.
+- **An adversarial security pass** attacked all fourteen modelled mitigations. No
+  P0/P1 — the credential/mail-data blocker held — but it falsified four claims,
+  all corrected rather than left to flatter the code. The external human review is
+  outstanding and the ticket is `ready-for-human`.
+
+## [v0.9] - 2026-10-12
+
+Ninth release: **invitation-ledger correctness, retry UX, and hour-grid DST
+cosmetics**, plus the plan-of-record truth. The reply ledger survives every
+resource-rebuilding write, a failed invitation/occurrence `CANCEL` retries
+through a read-only control that cannot discard edits, a clear-all `CANCEL`
+keeps its first attempt's send-as identity, and the calendar hour grid stops
+mis-labelling DST columns. The original 37-task MVP plan now says it shipped,
+and the deferred offline work is recorded as blocked on a superseding ADR.
+
+- **Reply ledger survives every rebuild.** `ReapplyAttendeeResponseRevisions`
+  copies the stored `X-WEBMAIL-RESP-SEQ`/`-DTSTAMP` ledger onto the matching
+  rebuilt `ATTENDEE` lines on the whole-event edit, the occurrence save/cancel
+  seam, and `storeAttendeeResponse`'s stored-copy rebuild; both ledger
+  properties are still stripped from every outgoing `REQUEST`/`CANCEL`/`REPLY`.
+- **Read-only invitation retry.** A failed invitation retry renders a distinct
+  panel carrying only CSRF/path/UID/flag with one **Retry sending** control and
+  no editable field, so a resubmit can no longer silently discard edits; the
+  delete-retry branch and a pre-write failure stay editable.
+- **Occurrence-delete retry and clear-all `CANCEL` identity.** An occurrence
+  delete flushes the removal-`CANCEL` ledger and, on failure, surfaces a
+  read-only retry scoped to the occurrence (never the series). The ledger now
+  records `X-WEBMAIL-CANCEL-ORGANIZER`/`-ORGANIZER-CN`, so a retried clear-all
+  `CANCEL` carries the same `ORGANIZER` (incl. `CN`) and `From` as the first
+  attempt; a v0.8 address-only ledger still reads.
+- **Hour-grid retry re-render and DST cosmetics.** A successful retry from a
+  day/week grid re-renders that grid (a month retry returns to its month). Each
+  hour-grid column builds its own hour labels, so a label matches its line across
+  a 23-/25-hour DST column, and `dayStart`/`addDays` fix midnight-less zones such
+  as `America/Havana` (correct 23-mark day, correct day keys).
+- **Plan of record.** All 37 MVP tasks in phases 1–8 are annotated with a status
+  verified against the tree (all shipped); `v0.6-2.3` (reply ledger) is struck
+  from the deferred list; `v0.6-2.1` (queued actions/client-side calendar sync)
+  stays deferred and is recorded as needing a superseding **ADR-0014**, which
+  gains a visible `Update (v0.9)` note; `v0.2-5` stays deferred. The historical
+  `docs/release-notes-v0.8.md` points at what v0.9 closed.
+- **Verification.** `./scripts/ci.sh` `CI OK`; integration **32 PASS / 1 SKIP**;
+  conformance **22/22 on Postgres and SQLite**; browser smoke **19 PASS / 1 SKIP,
+  exit 0**; every ticket independently reviewed.
+- **Accepted limitations** (full list in
+  [`docs/release-notes-v0.9.md`](docs/release-notes-v0.9.md)): inherent —
+  unsigned invitations (no S/MIME), no sharing/ACLs, no horizontal scale-out,
+  best-effort background reminders; open — queued actions/client-side calendar
+  sync (`v0.6-2.1`), **deferred and blocked on superseding ADR-0014**;
+  `RebuildSearchIndex` operator-run; SQLite short-term search folding; and the
+  unchanged v0.7 SQLite single-writer/local-disk limits.
+
 ## [v0.8] - 2026-10-12
 
 Eighth release: **FTS5-backed SQLite search, a SQLite → Postgres store-migration

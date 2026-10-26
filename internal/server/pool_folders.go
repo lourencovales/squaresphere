@@ -28,11 +28,11 @@ func (s *PoolFolderSource) ListFolders(ctx context.Context, username, password s
 	}
 	defer lease.Release()
 
-	folders, err := lease.Client().ListFolders()
+	folderList, err := lease.ListFolders(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return folderNodes(folders), nil
+	return folderNodes(folderList), nil
 }
 
 // Compile-time proof the adapter satisfies the seam.
@@ -48,7 +48,7 @@ func (s *PoolFolderSource) Quota(ctx context.Context, username, password string)
 	}
 	defer lease.Release()
 
-	return lease.Client().QuotaRoot(defaultFolder)
+	return lease.QuotaRoot(ctx, defaultFolder)
 }
 
 // Compile-time proof the adapter also satisfies the quota extension.

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -143,6 +144,30 @@ func TestFiltersPageRendersLifecycle(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("page missing %q:\n%s", want, body)
 		}
+	}
+}
+
+// TestFiltersPageReportsAnUnreachableServer pins the degradation the v1.0 support
+// envelope promises for ManageSieve. The reference server refuses port 4190, so a
+// deployment without Pigeonhole must be told the filter server could not be
+// reached — not shown an empty rules list, which reads as "you have no scripts"
+// and is indistinguishable from a working server with nothing configured.
+func TestFiltersPageReportsAnUnreachableServer(t *testing.T) {
+	store := testFilterStore()
+	store.loadErr = fmt.Errorf("dial tcp 127.0.0.1:4190: connect: connection refused: %w", managesieve.ErrDial)
+
+	s := filtersTestServer(t, store)
+	rec := filtersRequest(t, s, http.MethodGet, "/filters", nil, s.handleFilters)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: the page degrades, it does not error", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "could not be reached") {
+		t.Errorf("an unreachable filter server must say so; body:\n%s", body)
+	}
+	if strings.Contains(body, "work (active)") {
+		t.Errorf("the page rendered scripts even though the load failed:\n%s", body)
 	}
 }
 

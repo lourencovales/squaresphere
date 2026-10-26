@@ -591,11 +591,12 @@ func (e Event) component() (*ical.Component, error) {
 	// are deleted wholesale before re-adding so a no-op save neither duplicates
 	// nor reorders them. Consequence: a parameter that lives only on the raw
 	// ATTENDEE line (delegation, MEMBER, DIR, LANGUAGE, and this app's own
-	// X-WEBMAIL-RESP-* reply ledger) is not carried over by a model rebuild; the
-	// REPLY path re-merges by cal-address (ApplyAttendeePartStat), but a
-	// whole-event UI edit does not, so an edit resets the reply ledger and a
-	// later out-of-order reply is applied rather than rejected (ADR-0013 records
-	// the parameter drop).
+	// X-WEBMAIL-RESP-* reply ledger) is not carried by a model rebuild — which
+	// is what keeps those advisory parameters off the wire, but would also drop
+	// the reply ledger from a stored write. The server therefore re-applies the
+	// stored ledger per cal-address after encoding a rebuild
+	// (ReapplyAttendeeResponseRevisions), and the REPLY path re-merges it with
+	// ApplyAttendeePartStat (ADR-0013 records the parameter drop).
 	if e.Organizer == nil {
 		props.Del(ical.PropOrganizer)
 	} else {

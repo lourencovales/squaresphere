@@ -98,7 +98,7 @@ type IndexStore interface {
 // needs. It is an interface so sync can be unit-tested without a server.
 type MailboxConn interface {
 	Select(ctx context.Context, mailbox string) (*goimap.SelectData, error)
-	ListUIDs() ([]goimap.UID, error)
+	ListUIDs(ctx context.Context) ([]goimap.UID, error)
 	FetchListMetadata(uids []goimap.UID) ([]FetchedMessage, error)
 	// FetchChangedListMetadata fetches list metadata for every message whose
 	// mod-sequence is greater than since, via CONDSTORE's CHANGEDSINCE. It is
@@ -273,7 +273,7 @@ func (s *Syncer) startColdSync(ctx context.Context, conn MailboxConn, userID int
 	if _, err := s.envelopes.DeleteMailbox(ctx, userID, mailbox); err != nil {
 		return nil, fmt.Errorf("imap: sync %q: wipe cache: %w", mailbox, err)
 	}
-	uids, err := conn.ListUIDs()
+	uids, err := conn.ListUIDs(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("imap: sync %q: list uids: %w", mailbox, err)
 	}
@@ -406,9 +406,13 @@ func stateFrom(userID int64, mailbox string, sel *goimap.SelectData) MailboxStat
 // ListUIDs returns every message's UID in the selected mailbox, newest first.
 // It prefers server-side SORT (ARRIVAL) when the server advertises SORT, and
 // otherwise falls back to UID SEARCH ALL, whose ascending arrival order it
-// reverses. Neither path fetches message data.
-func (c *Conn) ListUIDs() ([]goimap.UID, error) {
-	if sortable, err := c.supportsSort(); err != nil {
+// reverses. Neither path fetches message data. The capability probe is bounded
+// by ctx and the pool's command timeout; the SORT or SEARCH it selects is
+// bounded by the command timeout alone (Conn.runBounded). A server that answers
+// LOGIN and then stalls on CAPABILITY therefore cannot hold the sync that
+// borrowed the connection.
+func (c *Conn) ListUIDs(ctx context.Context) ([]goimap.UID, error) {
+	if sortable, err := c.supportsSort(ctx); err != nil {
 		return nil, err
 	} else if sortable {
 		return c.uidSortByArrival()
@@ -416,11 +420,12 @@ func (c *Conn) ListUIDs() ([]goimap.UID, error) {
 	return c.uidSearchAll()
 }
 
-// supportsSort reports whether the server advertises the SORT extension.
-func (c *Conn) supportsSort() (bool, error) {
-	caps, err := c.client.c.Capability().Wait()
+// supportsSort reports whether the server advertises the SORT extension. The
+// probe is bounded like every other pooled command (see Conn.capability).
+func (c *Conn) supportsSort(ctx context.Context) (bool, error) {
+	caps, err := c.capability(ctx)
 	if err != nil {
-		return false, fmt.Errorf("imap: capability: %w", err)
+		return false, err
 	}
 	return caps.Has(goimap.CapSort), nil
 }
@@ -479,7 +484,9 @@ func (c *Conn) FetchListMetadata(uids []goimap.UID) ([]FetchedMessage, error) {
 	}
 
 	opts := listMetadataOptions()
-	condStore, err := c.supportsCondStore()
+	// No caller context on this path: the probe is bounded by the pool's command
+	// timeout alone, exactly like the FETCH below it (see Conn.runBounded).
+	condStore, err := c.supportsCondStore(context.Background())
 	if err != nil {
 		return nil, fmt.Errorf("imap: fetch list metadata: %w", err)
 	}

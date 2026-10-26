@@ -634,7 +634,7 @@ func TestCalendarEditRemovingAttendeeSendsCancel(t *testing.T) {
 	var ledgerWhenSending []string
 	sender.fail = func(msg *smtp.Message) error {
 		if len(ledgerWhenSending) == 0 && len(msg.Recipients) == 1 && msg.Recipients[0] == "carol@example.org" {
-			ledgerWhenSending = calendar.PendingCancels(fc.objects["/cal/work"][0].Data, "e-uid")
+			ledgerWhenSending = pendingAddresses(t, fc.objects["/cal/work"][0].Data, "e-uid")
 		}
 		return nil
 	}
@@ -667,7 +667,7 @@ func TestCalendarEditRemovingAttendeeSendsCancel(t *testing.T) {
 	if stored := findEvent(t, final, ""); stored.Props.Get(ical.PropSequence) == nil || stored.Props.Get(ical.PropSequence).Value != "1" {
 		t.Errorf("stored SEQUENCE = %v, want 1", stored.Props.Get(ical.PropSequence))
 	}
-	if got := calendar.PendingCancels(final, "e-uid"); len(got) != 0 {
+	if got := pendingAddresses(t, final, "e-uid"); len(got) != 0 {
 		t.Errorf("pending CANCELs after a delivered CANCEL = %v, want none", got)
 	}
 
@@ -719,7 +719,7 @@ func TestCalendarUnrelatedEditPreservesOutstandingCancel(t *testing.T) {
 			"bob@example.net"))
 	// An earlier save removed carol but its CANCEL was never delivered, so the
 	// resource still owes it.
-	calendar.SetPendingCancels(obj.Data, "e-uid", []string{"carol@example.org"})
+	calendar.SetPendingCancels(obj.Data, "e-uid", pendingCancels("carol@example.org"))
 	fc.objects["/cal/work"] = []calendar.Object{obj}
 	sender := &recordingSender{}
 	s := invitationServer(t, fc, sender, nil)
@@ -742,7 +742,7 @@ func TestCalendarUnrelatedEditPreservesOutstandingCancel(t *testing.T) {
 	if len(sender.msgs) != 0 {
 		t.Fatalf("unrelated edit sent %d messages, want none", len(sender.msgs))
 	}
-	if got := calendar.PendingCancels(fc.objects["/cal/work"][0].Data, "e-uid"); len(got) != 1 || got[0] != "carol@example.org" {
+	if got := pendingAddresses(t, fc.objects["/cal/work"][0].Data, "e-uid"); len(got) != 1 || got[0] != "carol@example.org" {
 		t.Fatalf("pending CANCELs after an unrelated edit = %v, want [carol@example.org]", got)
 	}
 }
@@ -758,7 +758,7 @@ func TestCalendarLaterRemovalPreservesPriorOutstandingCancel(t *testing.T) {
 	obj := mustObject(t, "/cal/work/e.ics",
 		scheduledEventICSWithAttendees("e-uid", "Project sync", start, start.Add(time.Hour),
 			"bob@example.net", "dave@example.com"))
-	calendar.SetPendingCancels(obj.Data, "e-uid", []string{"carol@example.org"})
+	calendar.SetPendingCancels(obj.Data, "e-uid", pendingCancels("carol@example.org"))
 	fc.objects["/cal/work"] = []calendar.Object{obj}
 	sender := &recordingSender{}
 	// Snapshot the ledger while the event write is still stored, before the
@@ -766,7 +766,7 @@ func TestCalendarLaterRemovalPreservesPriorOutstandingCancel(t *testing.T) {
 	var written []string
 	sender.fail = func(msg *smtp.Message) error {
 		if len(msg.Recipients) == 1 && msg.Recipients[0] == "dave@example.com" {
-			written = calendar.PendingCancels(fc.objects["/cal/work"][0].Data, "e-uid")
+			written = pendingAddresses(t, fc.objects["/cal/work"][0].Data, "e-uid")
 		}
 		return nil
 	}
@@ -793,7 +793,7 @@ func TestCalendarLaterRemovalPreservesPriorOutstandingCancel(t *testing.T) {
 		t.Fatalf("written pending CANCELs = %v, want [carol@example.org dave@example.com]", written)
 	}
 	// Delivering dave's CANCEL must leave carol outstanding, not clear it.
-	if got := calendar.PendingCancels(fc.objects["/cal/work"][0].Data, "e-uid"); len(got) != 1 || got[0] != "carol@example.org" {
+	if got := pendingAddresses(t, fc.objects["/cal/work"][0].Data, "e-uid"); len(got) != 1 || got[0] != "carol@example.org" {
 		t.Fatalf("pending CANCELs after the later removal = %v, want [carol@example.org]", got)
 	}
 	var cancels []*smtp.Message
@@ -863,7 +863,7 @@ func TestCalendarClearAllRetriedCancelCarriesOrganizer(t *testing.T) {
 			t.Errorf("retried clear-all CANCEL ORGANIZER = %v, want mailto:alice@example.org", org)
 		}
 	}
-	if got := calendar.PendingCancels(fc.objects["/cal/work"][0].Data, "e-uid"); len(got) != 0 {
+	if got := pendingAddresses(t, fc.objects["/cal/work"][0].Data, "e-uid"); len(got) != 0 {
 		t.Errorf("pending CANCELs after the retry = %v, want none", got)
 	}
 }
@@ -921,7 +921,7 @@ func TestCalendarEditRemovedAttendeeCancelRetriedExactlyOnce(t *testing.T) {
 
 	// The ledger survives the storage round trip: the failed save left the
 	// outstanding CANCEL on the resource body, not in memory only.
-	pending := calendar.PendingCancels(fc.objects["/cal/work"][0].Data, "e-uid")
+	pending := pendingAddresses(t, fc.objects["/cal/work"][0].Data, "e-uid")
 	if len(pending) != 1 || pending[0] != "carol@example.org" {
 		t.Fatalf("stored pending CANCELs = %v, want [carol@example.org]", pending)
 	}
@@ -964,7 +964,7 @@ func TestCalendarEditRemovedAttendeeCancelRetriedExactlyOnce(t *testing.T) {
 			t.Error("CANCEL delivered to an attendee who was never removed")
 		}
 	}
-	if got := calendar.PendingCancels(fc.objects["/cal/work"][0].Data, "e-uid"); len(got) != 0 {
+	if got := pendingAddresses(t, fc.objects["/cal/work"][0].Data, "e-uid"); len(got) != 0 {
 		t.Errorf("pending CANCELs after the retry = %v, want none", got)
 	}
 }
@@ -1056,8 +1056,114 @@ func TestCalendarEditRemovedAttendeeRetryDrivesFromRenderedForm(t *testing.T) {
 	if cancels != 1 {
 		t.Fatalf("delivered %d CANCELs from the rendered-form retry, want exactly 1", cancels)
 	}
-	if got := calendar.PendingCancels(fc.objects["/cal/work"][0].Data, "e-uid"); len(got) != 0 {
+	if got := pendingAddresses(t, fc.objects["/cal/work"][0].Data, "e-uid"); len(got) != 0 {
 		t.Errorf("pending CANCELs after the rendered-form retry = %v, want none", got)
+	}
+}
+
+// TestCalendarInviteRetryRendersNonEditablePanel proves a failed invitation send
+// renders a read-only retry panel rather than the editable event form, so an
+// edit typed into the re-rendered fields cannot be silently discarded: the panel
+// carries only csrf_token, path, uid and invite_retry. The retry is then driven
+// from the panel's own hidden fields, so an empty or missing rendered field
+// fails the test rather than being papered over by a hand-built request.
+func TestCalendarInviteRetryRendersNonEditablePanel(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	sender := &recordingSender{err: context.DeadlineExceeded}
+	s := invitationServer(t, fc, sender, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Project sync"},
+		"from":       {"2026-06-01T15:00"},
+		"to":         {"2026-06-01T15:30"},
+		"timezone":   {"UTC"},
+		"attendees":  {"bob@example.net"},
+	}, calendarUser(), s.handleCalendarSave)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+
+	// The retry state must present no control that accepts edits: every editable
+	// field and the Save button are gone, replaced by one explicit retry action.
+	for _, field := range []string{`name="title"`, `name="from"`, `name="to"`, `name="attendees"`, `name="notes"`, `name="calendar"`} {
+		if strings.Contains(body, field) {
+			t.Errorf("invite retry rendered editable field %s, which a save would discard:\n%s", field, body)
+		}
+	}
+	if strings.Contains(body, "Save changes") {
+		t.Errorf("invite retry rendered a Save changes button:\n%s", body)
+	}
+	if !strings.Contains(body, ">Retry sending</button>") {
+		t.Errorf("invite retry has no explicit retry control:\n%s", body)
+	}
+	// The panel copy must be trigger-neutral: the same invite_retry flag is set
+	// when an invitation send fails AND when a removal CANCEL is still owed, and
+	// only the page's error line names which. Copy that says "invitation" is
+	// wrong on the cancellation path.
+	if !strings.Contains(body, "Retrying sends the message that could not be delivered.") {
+		t.Errorf("retry panel copy is not trigger-neutral:\n%s", body)
+	}
+	if !strings.Contains(body, `name="invite_retry" value="1"`) {
+		t.Errorf("invite retry panel lost its invite_retry marker:\n%s", body)
+	}
+	if !strings.Contains(body, "<strong>Project sync</strong>") {
+		t.Errorf("invite retry panel does not name the saved event:\n%s", body)
+	}
+
+	// Drive the retry from the rendered panel's own hidden fields only.
+	sender.err = nil
+	retry := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token":   {renderedHiddenInput(t, body, "csrf_token")},
+		"path":         {renderedHiddenInput(t, body, "path")},
+		"uid":          {renderedHiddenInput(t, body, "uid")},
+		"invite_retry": {"1"},
+	}, calendarUser(), s.handleCalendarSave)
+	if retry.Code != http.StatusOK {
+		t.Fatalf("retry status = %d, want 200\n%s", retry.Code, retry.Body.String())
+	}
+	if strings.Contains(retry.Body.String(), "could not be sent") {
+		t.Fatalf("retry from the rendered panel was rejected:\n%s", retry.Body.String())
+	}
+	if len(sender.msgs) != 1 {
+		t.Fatalf("retry sent %d messages, want 1", len(sender.msgs))
+	}
+	if len(fc.put) != 1 {
+		t.Errorf("retry wrote the resource again: put called %d times, want 1", len(fc.put))
+	}
+}
+
+// TestCalendarSaveFailureBeforeWriteKeepsEditableForm proves a save rejected
+// before the resource is written (here, a missing title) still re-renders the
+// editable form: that validation path needs its fields back, and it must not be
+// replaced by the read-only retry panel.
+func TestCalendarSaveFailureBeforeWriteKeepsEditableForm(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	s := invitationServer(t, fc, &recordingSender{}, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"calendar":   {"/cal/work"},
+		"from":       {"2026-06-01T15:00"},
+		"to":         {"2026-06-01T15:30"},
+		"timezone":   {"UTC"},
+	}, calendarUser(), s.handleCalendarSave)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `name="title"`) {
+		t.Errorf("pre-write validation failure did not re-render an editable field:\n%s", body)
+	}
+	if strings.Contains(body, `name="invite_retry"`) {
+		t.Errorf("pre-write validation failure wrongly rendered the retry marker:\n%s", body)
+	}
+	if strings.Contains(body, `class="calendar-retry"`) {
+		t.Errorf("pre-write validation failure wrongly rendered the retry panel:\n%s", body)
 	}
 }
 
@@ -1255,7 +1361,7 @@ func TestCalendarDeleteDeliversOutstandingCancel(t *testing.T) {
 			"bob@example.net"))
 	// An earlier save removed carol but its CANCEL was never delivered, so the
 	// resource still owes it.
-	calendar.SetPendingCancels(obj.Data, "e-uid", []string{"carol@example.org"})
+	calendar.SetPendingCancels(obj.Data, "e-uid", pendingCancels("carol@example.org"))
 	fc.objects["/cal/work"] = []calendar.Object{obj}
 	sender := &recordingSender{}
 	s := invitationServer(t, fc, sender, nil)
@@ -1298,7 +1404,7 @@ func TestCalendarDeleteKeepsOutstandingCancelOnSendFailure(t *testing.T) {
 	obj := mustObject(t, "/cal/work/e.ics",
 		scheduledEventICSWithAttendees("e-uid", "Project sync", start, start.Add(time.Hour),
 			"bob@example.net"))
-	calendar.SetPendingCancels(obj.Data, "e-uid", []string{"carol@example.org"})
+	calendar.SetPendingCancels(obj.Data, "e-uid", pendingCancels("carol@example.org"))
 	fc.objects["/cal/work"] = []calendar.Object{obj}
 	sender := &recordingSender{err: context.DeadlineExceeded}
 	s := invitationServer(t, fc, sender, nil)
@@ -1317,7 +1423,7 @@ func TestCalendarDeleteKeepsOutstandingCancelOnSendFailure(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `formaction="/calendar/delete"`) {
 		t.Errorf("failed cancellation did not re-render the Delete control to retry:\n%s", rec.Body.String())
 	}
-	if got := calendar.PendingCancels(fc.objects["/cal/work"][0].Data, "e-uid"); len(got) != 1 || got[0] != "carol@example.org" {
+	if got := pendingAddresses(t, fc.objects["/cal/work"][0].Data, "e-uid"); len(got) != 1 || got[0] != "carol@example.org" {
 		t.Errorf("pending CANCELs after the failed delete = %v, want [carol@example.org]", got)
 	}
 }
@@ -1349,7 +1455,7 @@ func TestCalendarSaveSurfacesRetryForPreservedOutstandingCancel(t *testing.T) {
 		obj := mustObject(t, "/cal/work/e.ics",
 			scheduledEventICSWithAttendees("e-uid", "Project sync", start, start.Add(time.Hour),
 				"bob@example.net"))
-		calendar.SetPendingCancels(obj.Data, "e-uid", []string{"carol@example.org"})
+		calendar.SetPendingCancels(obj.Data, "e-uid", pendingCancels("carol@example.org"))
 		fc.objects["/cal/work"] = []calendar.Object{obj}
 		sender := &recordingSender{}
 		s := invitationServer(t, fc, sender, nil)
@@ -1362,13 +1468,21 @@ func TestCalendarSaveSurfacesRetryForPreservedOutstandingCancel(t *testing.T) {
 		if !strings.Contains(body, `name="invite_retry" value="1"`) {
 			t.Errorf("save preserving an outstanding CANCEL did not surface the retry affordance:\n%s", body)
 		}
+		// The owed-CANCEL path shares the invite_retry flag, so the panel must not
+		// claim an invitation was involved; the error line names the cancellation.
+		if !strings.Contains(body, "Retrying sends the message that could not be delivered.") {
+			t.Errorf("owed-CANCEL retry panel copy is not trigger-neutral:\n%s", body)
+		}
+		if !strings.Contains(body, "a cancellation email is still owed") {
+			t.Errorf("owed-CANCEL save did not report the specific reason:\n%s", body)
+		}
 		if !strings.Contains(body, `name="path" value="/cal/work/e.ics"`) {
 			t.Errorf("retry affordance does not name the saved resource:\n%s", body)
 		}
 		if len(sender.msgs) != 0 {
 			t.Fatalf("preserving save sent %d messages, want none", len(sender.msgs))
 		}
-		if got := calendar.PendingCancels(fc.objects["/cal/work"][0].Data, "e-uid"); len(got) != 1 || got[0] != "carol@example.org" {
+		if got := pendingAddresses(t, fc.objects["/cal/work"][0].Data, "e-uid"); len(got) != 1 || got[0] != "carol@example.org" {
 			t.Fatalf("pending CANCELs after the save = %v, want [carol@example.org]", got)
 		}
 
@@ -1390,7 +1504,7 @@ func TestCalendarSaveSurfacesRetryForPreservedOutstandingCancel(t *testing.T) {
 		if len(cancels) != 1 || cancels[0] != "carol@example.org" {
 			t.Errorf("retry CANCEL recipients = %v, want [carol@example.org]", cancels)
 		}
-		if got := calendar.PendingCancels(fc.objects["/cal/work"][0].Data, "e-uid"); len(got) != 0 {
+		if got := pendingAddresses(t, fc.objects["/cal/work"][0].Data, "e-uid"); len(got) != 0 {
 			t.Errorf("pending CANCELs after the retry = %v, want none", got)
 		}
 	})
@@ -1416,4 +1530,256 @@ func TestCalendarSaveSurfacesRetryForPreservedOutstandingCancel(t *testing.T) {
 			t.Errorf("ordinary save did not report success:\n%s", rec.Body.String())
 		}
 	})
+}
+
+// TestCalendarSeriesDeleteKeepsReplyLedger proves a whole-series delete that
+// cannot deliver its CANCEL leaves the resource — and its per-attendee reply
+// ledger — intact for a retry, and that neither the attempted CANCEL nor the
+// stored body leaks the ledger onto the wire.
+func TestCalendarSeriesDeleteKeepsReplyLedger(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	obj := mustObject(t, "/cal/work/e.ics",
+		scheduledEventICS("e-uid", "Project sync", start, start.Add(time.Hour), ""))
+	applied := time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC)
+	calendar.SetAttendeeResponseRevision(obj.Data, "e-uid", "bob@example.net", 2, applied)
+	fc.objects["/cal/work"] = []calendar.Object{obj}
+
+	var attempted []*smtp.Message
+	sender := &recordingSender{fail: func(msg *smtp.Message) error {
+		attempted = append(attempted, msg)
+		return context.DeadlineExceeded
+	}}
+	s := invitationServer(t, fc, sender, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/delete", url.Values{
+		"csrf_token": {"csrf-1"},
+		"path":       {"/cal/work/e.ics"},
+	}, calendarUser(), s.handleCalendarDelete)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+	}
+	if len(fc.deleted) != 0 {
+		t.Fatalf("failed delete removed the resource: %v", fc.deleted)
+	}
+	seq, got, ok := calendar.AttendeeResponseRevision(fc.objects["/cal/work"][0].Data, "e-uid", "bob@example.net")
+	if !ok || seq != 2 || !got.Equal(applied) {
+		t.Fatalf("reply ledger after the failed series delete = (%d, %s, %v), want (2, %s, true)", seq, got, ok, applied)
+	}
+	if len(attempted) == 0 {
+		t.Fatal("the delete attempted no CANCEL")
+	}
+	for _, msg := range attempted {
+		_, vevent, _ := sentCalendar(t, msg.Data)
+		for _, att := range vevent.Props.Values(ical.PropAttendee) {
+			if att.Params.Get("X-WEBMAIL-RESP-SEQ") != "" || att.Params.Get("X-WEBMAIL-RESP-DTSTAMP") != "" {
+				t.Errorf("CANCEL leaked the reply ledger on %s", att.Value)
+			}
+		}
+	}
+}
+
+// pendingCancels builds a removal-CANCEL ledger from bare addresses, for a test
+// that seeds one without a recorded send identity (the v0.8 ledger shape).
+func pendingCancels(addresses ...string) []calendar.PendingCancel {
+	out := make([]calendar.PendingCancel, 0, len(addresses))
+	for _, address := range addresses {
+		out = append(out, calendar.PendingCancel{Address: address})
+	}
+	return out
+}
+
+// pendingAddresses reads a stored removal-CANCEL ledger's addresses, so a test
+// can assert on the ledger without caring about the recorded send identity.
+func pendingAddresses(t *testing.T, data *ical.Calendar, uid string) []string {
+	t.Helper()
+	entries := calendar.PendingCancels(data, uid)
+	out := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, entry.Address)
+	}
+	return out
+}
+
+// messageFrom reads the single From address (name and address) of an outgoing
+// message, so a test can compare the retried CANCEL's From to the first
+// attempt's.
+func messageFrom(t *testing.T, raw []byte) *mail.Address {
+	t.Helper()
+	e, err := gomessage.Read(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("read sent message: %v", err)
+	}
+	addrs, err := mail.ParseAddressList(e.Header.Get("From"))
+	if err != nil || len(addrs) != 1 {
+		t.Fatalf("From %q is not one address (err %v)", e.Header.Get("From"), err)
+	}
+	return addrs[0]
+}
+
+// TestCalendarClearAllRetryKeepsSendAsIdentity proves a clear-all CANCEL
+// retried later carries the same ORGANIZER (including its CN) and From as the
+// first attempt when a non-account send-as identity was used. Because a
+// clear-all leaves the stored master personal (no ORGANIZER to re-derive from),
+// the ledger must record the identity the first attempt used (ticket 03).
+func TestCalendarClearAllRetryKeepsSendAsIdentity(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+		icsEvent("e-uid", "Project sync", start, start.Add(time.Hour),
+			"ORGANIZER;CN=Alias Display:mailto:alias@example.org\r\n"+
+				"ATTENDEE;CN=Bob;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:bob@example.net\r\n"+
+				"SEQUENCE:0\r\n"))}
+	ids := &fakeIdentityStore{rows: []store.Identity{{
+		ID: 1, UserID: 9, DisplayName: "Alice Alias", Address: "alias@example.org",
+	}}}
+	var firstAttempt []*smtp.Message
+	failed := false
+	sender := &recordingSender{fail: func(msg *smtp.Message) error {
+		firstAttempt = append(firstAttempt, msg)
+		if failed {
+			return nil
+		}
+		failed = true
+		return context.DeadlineExceeded
+	}}
+	s := invitationServer(t, fc, sender, ids)
+
+	save := url.Values{
+		"csrf_token": {"csrf-1"},
+		"path":       {"/cal/work/e.ics"},
+		"uid":        {"e-uid"},
+		"calendar":   {"/cal/work"},
+		"title":      {"Project sync"},
+		"from":       {start.Format("2006-01-02T15:04")},
+		"to":         {start.Add(time.Hour).Format("2006-01-02T15:04")},
+		"timezone":   {"UTC"},
+		"attendees":  {""},
+		"organizer":  {"alias@example.org"},
+	}
+	rec := calendarRequest(t, http.MethodPost, "/calendar/save", save, calendarUser(), s.handleCalendarSave)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+	}
+	if len(firstAttempt) != 1 {
+		t.Fatalf("first attempt made %d sends, want 1 failed CANCEL", len(firstAttempt))
+	}
+	firstMethod, firstEvent, _ := sentCalendar(t, firstAttempt[0].Data)
+	if firstMethod != calendar.MethodCancel {
+		t.Fatalf("first attempt METHOD = %q, want CANCEL", firstMethod)
+	}
+	firstOrg := firstEvent.Props.Get(ical.PropOrganizer)
+	if firstOrg == nil || firstOrg.Value != "mailto:alias@example.org" || firstOrg.Params.Get(ical.ParamCommonName) != "Alias Display" {
+		t.Fatalf("first attempt ORGANIZER = %v, want mailto:alias@example.org CN=Alias Display", firstOrg)
+	}
+	firstFrom := messageFrom(t, firstAttempt[0].Data)
+	if firstFrom.Address != "alias@example.org" || firstFrom.Name != "Alice Alias" {
+		t.Fatalf("first attempt From = %v, want Alice Alias <alias@example.org>", firstFrom)
+	}
+
+	retryForm := url.Values{}
+	for key, values := range save {
+		retryForm[key] = slices.Clone(values)
+	}
+	retryForm.Set("invite_retry", "1")
+	retry := calendarRequest(t, http.MethodPost, "/calendar/save", retryForm, calendarUser(), s.handleCalendarSave)
+	if retry.Code != http.StatusOK {
+		t.Fatalf("retry status = %d, want 200\n%s", retry.Code, retry.Body.String())
+	}
+	if len(sender.msgs) != 1 {
+		t.Fatalf("retry sent %d messages, want 1 CANCEL", len(sender.msgs))
+	}
+	retryMethod, retryEvent, _ := sentCalendar(t, sender.msgs[0].Data)
+	if retryMethod != calendar.MethodCancel {
+		t.Fatalf("retry METHOD = %q, want CANCEL", retryMethod)
+	}
+	retryOrg := retryEvent.Props.Get(ical.PropOrganizer)
+	if retryOrg == nil || retryOrg.Value != firstOrg.Value ||
+		retryOrg.Params.Get(ical.ParamCommonName) != firstOrg.Params.Get(ical.ParamCommonName) {
+		t.Errorf("retried CANCEL ORGANIZER = %v, want the first attempt's %v", retryOrg, firstOrg)
+	}
+	retryFrom := messageFrom(t, sender.msgs[0].Data)
+	if retryFrom.Address != firstFrom.Address || retryFrom.Name != firstFrom.Name {
+		t.Errorf("retried CANCEL From = %v, want the first attempt's %v", retryFrom, firstFrom)
+	}
+}
+
+// TestCalendarOccurrenceDeleteSurfacesCancelRetry proves an occurrence delete
+// that owes a removal CANCEL renders a reachable retry scoped to the
+// occurrence, so retrying flushes the CANCEL without deleting the series
+// (ticket 03).
+func TestCalendarOccurrenceDeleteSurfacesCancelRetry(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	obj := mustObject(t, "/cal/work/r.ics",
+		icsEvent("r", "Standup", start, start.Add(time.Hour),
+			"RRULE:FREQ=DAILY;COUNT=3\r\n"+
+				"ORGANIZER;CN=Alice:mailto:alice@example.org\r\n"+
+				"ATTENDEE;CN=Bob;PARTSTAT=ACCEPTED:mailto:bob@example.net\r\n"+
+				"SEQUENCE:2\r\n"))
+	calendar.SetPendingCancels(obj.Data, "r", pendingCancels("carol@example.org"))
+	fc.objects["/cal/work"] = []calendar.Object{obj}
+	sender := &recordingSender{err: context.DeadlineExceeded}
+	s := invitationServer(t, fc, sender, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/delete", url.Values{
+		"csrf_token":    {"csrf-1"},
+		"path":          {"/cal/work/r.ics"},
+		"scope":         {"occurrence"},
+		"recurrence_id": {recurrenceStamp(start)},
+	}, calendarUser(), s.handleCalendarDelete)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+	}
+	if len(fc.deleted) != 0 {
+		t.Fatalf("occurrence delete removed the series resource: %v", fc.deleted)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "Retry cancellation") {
+		t.Fatalf("occurrence delete with an owed CANCEL rendered no retry control:\n%s", body)
+	}
+	if !strings.Contains(body, `name="scope" value="occurrence"`) {
+		t.Errorf("occurrence retry form is not scoped to the occurrence:\n%s", body)
+	}
+
+	// Drive the retry from the rendered form's own hidden fields.
+	sender.err = nil
+	retry := calendarRequest(t, http.MethodPost, "/calendar/delete", url.Values{
+		"csrf_token":    {renderedHiddenInput(t, body, "csrf_token")},
+		"path":          {renderedHiddenInput(t, body, "path")},
+		"uid":           {renderedHiddenInput(t, body, "uid")},
+		"scope":         {renderedHiddenInput(t, body, "scope")},
+		"recurrence_id": {renderedHiddenInput(t, body, "recurrence_id")},
+	}, calendarUser(), s.handleCalendarDelete)
+	if retry.Code != http.StatusOK {
+		t.Fatalf("retry status = %d, want 200\n%s", retry.Code, retry.Body.String())
+	}
+	cancels := 0
+	for _, msg := range sender.msgs {
+		if method, _, _ := sentCalendar(t, msg.Data); method == calendar.MethodCancel {
+			if len(msg.Recipients) != 1 || msg.Recipients[0] != "carol@example.org" {
+				t.Errorf("retry CANCEL recipients = %v, want [carol@example.org]", msg.Recipients)
+			}
+			cancels++
+		}
+	}
+	if cancels != 1 {
+		t.Fatalf("retry delivered %d CANCELs, want exactly 1", cancels)
+	}
+	if got := pendingAddresses(t, fc.objects["/cal/work"][0].Data, "r"); len(got) != 0 {
+		t.Errorf("pending CANCELs after the retry = %v, want none", got)
+	}
+	if len(fc.deleted) != 0 {
+		t.Errorf("retry deleted the series resource: %v", fc.deleted)
+	}
+	if len(fc.put) == 0 {
+		t.Fatal("the occurrence delete wrote no resource")
+	}
+	if rule := findEvent(t, fc.put[len(fc.put)-1].cal, "").Props.Get(ical.PropRecurrenceRule); rule == nil {
+		t.Errorf("retry removed the series rule from the master")
+	}
 }

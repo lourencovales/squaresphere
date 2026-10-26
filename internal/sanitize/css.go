@@ -21,6 +21,12 @@ import (
 var forbiddenStyleTokens = []string{
 	"url(",
 	"image-set(",
+	// image() is the older CSS Image Values function. It loads a resource with
+	// the same shape as url(), but a scheme-less argument (image(//host/a.png))
+	// carries no http:/https: token for the scheme check to catch, so the token
+	// itself has to be refused. No current browser implements it; that is not a
+	// reason to allow it.
+	"image(",
 	"var(",
 	"env(",
 	"attr(",

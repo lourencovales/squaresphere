@@ -53,6 +53,9 @@ echo "==> coverage report ($coverage_out)"
 # whole-module total, and docs/coverage.md records the expected picture.
 go tool cover -func="$coverage_out" | tail -n 1
 
+echo "==> quality gate (coverage floor + every package has tests)"
+./scripts/check-gate.sh "$coverage_out"
+
 echo "==> integration suite (tests/integration)"
 go test ./tests/integration/ -count=1 -v
 

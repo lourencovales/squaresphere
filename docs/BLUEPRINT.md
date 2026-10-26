@@ -269,7 +269,7 @@ internal/imap/sync.go (incremental path): after SELECT compare HIGHESTMODSEQ; if
 
 **Depends on:** 3.4
 
-htmx message list: rows with sender, subject (thread-arrow for replies), date, size, attachment icon, unread bold + dot; click opens message (hx-get /mail/folder/{f}/msg/{uid} target #message-pane); prev/next page buttons; folder switch re-targets list pane; unread badge via HX-Trigger after sync; empty state; loading skeleton; error toast. Row markup stable for OOB swaps in phase 7.
+htmx message list: rows with sender, subject (thread-arrow for replies), date, size, attachment icon, unread bold + dot; click opens message (hx-get /mail/folder/{f}/msg/{uid} target #message-pane); prev/next page buttons; folder switch re-targets list pane; unread badge via HX-Trigger after sync; empty state; loading skeleton; error toast. Row markup stable for OOB swaps in phase 7. Landing note: message-row.html and pagination.html were folded into message-list.html, and static/app.js was never written - the list is server-rendered htmx with keyboard handling in static/keyboard.js.
 
 **Acceptance criteria:**
 
@@ -611,7 +611,7 @@ GETQUOTAROOT INBOX (go-imap v2 GetQuotaRoot) + STATUS; quota partial (used/total
 
 **Depends on:** 7.1, 7.2
 
-Keyboard navigation (j/k select, o/enter open, r reply, d delete, f flag, s search) via app.js dispatching htmx events; loading skeletons; error toasts; empty states; responsive three-pane layout; light/dark theme (CSS variables + prefers-color-scheme); settings page (page size, default view html/plain, images allow/ask/never, timezone) persisted in Postgres; a11y baseline (landmarks, aria-labels, focus management).
+Keyboard navigation (j/k select, o/enter open, r reply, d delete, f flag, s search) via app.js dispatching htmx events; loading skeletons; error toasts; empty states; responsive three-pane layout; light/dark theme (CSS variables + prefers-color-scheme); settings page (page size, default view html/plain, images allow/ask/never, timezone) persisted in Postgres; a11y baseline (landmarks, aria-labels, focus management). Landing note: keyboard handling shipped in static/keyboard.js (not app.js), settings in internal/server/settings.go with internal/store/settings.go (not internal/store/prefs.go), and the shortcut reference in templates/partials/keyboard-shortcuts.html (docs/keybindings.md was never written).
 
 **Acceptance criteria:**
 
@@ -706,7 +706,7 @@ Cheap hook seams at: message.render (pre/post sanitize), message.send (pre/post)
 
 **Depends on:** 8.2
 
-docs/deployment.md: systemd unit, config reference with production values (behind nginx/caddy or direct TLS), Postgres user/database setup, Dovecot notes (special-use folders, mail_max_userip_connections >= pool cap, imap_idle_notify_interval, NOTIFY needs mailbox_list_index=yes), Postfix submission verification (587 STARTTLS, relay policy), backup (Postgres dump), upgrade path (binary replace + migrations), optional Roundcube migration note. Final: run CI, review security-critical files, update README (screenshots, quickstart, feature matrix vs Roundcube), tag v0.1. Non-blocking for the v0.1 tag: 7.4 (UX polish), 8.3 (benchmarks), and 8.4 (plugin architecture design doc) may trail the tag. Explicit v1 defers: application-UI i18n and Prometheus/structured metrics do not ship in v1; session-key rotation is designed-for (vault key id) but not implemented.
+docs/deployment.md: systemd unit, config reference with production values (behind nginx/caddy or direct TLS), Postgres user/database setup, Dovecot notes (special-use folders, mail_max_userip_connections >= pool cap, imap_idle_notify_interval, NOTIFY needs mailbox_list_index=yes), Postfix submission verification (587 STARTTLS, relay policy), backup (Postgres dump), upgrade path (binary replace + migrations), optional Roundcube migration note. Final: run CI, review security-critical files, update README (screenshots, quickstart, feature matrix vs Roundcube), tag v0.1. Non-blocking for the v0.1 tag: 7.4 (UX polish), 8.3 (benchmarks), and 8.4 (plugin architecture design doc) may trail the tag. Explicit v1 defers: application-UI i18n and Prometheus/structured metrics do not ship in v1. (Corrected during the v1.0 effort: session-key rotation IS implemented — it shipped in v0.2 as task v0.2-2.2, with the read-side keyring recorded in ADR-0010 — so the claim that it was "designed-for (vault key id) but not implemented" was stale and is withdrawn.)
 
 **Acceptance criteria:**
 
@@ -852,7 +852,7 @@ RFC 5804 client (implicit TLS/STARTTLS, SASL PLAIN with LOGIN fallback gated on 
 
 - script list/get/put/activate; compile errors surfaced, never dropped
 - covered against an in-process ManageSieve fake
-- live Pigeonhole (4190) verification deferred (see v0.2-5)
+- live Pigeonhole (4190) verification unsupported in 1.0 (see v0.2-5)
 
 **File targets:** `internal/managesieve/`, `internal/server/`, `templates/`, `docs/configuration.md`
 
@@ -920,9 +920,9 @@ Close the release: refresh the v0.1 debt ledger, add the CHANGELOG v0.2 section 
 
 ---
 
-## Phase v0.2-5: Deferred out of v0.2 (accepted limitations)
+## Phase v0.2-5: Declared unsupported in 1.0 (not deferred)
 
-Two operator-scoped verifications were consciously re-scoped out of v0.2 and recorded as accepted limitations in docs/release-notes-v0.2.md. The client code and its graceful/fallback paths ship and are tested; only the live-server proof is deferred.
+Two operator-scoped verifications were re-scoped out of v0.2. Until the v1.0 effort they read as "deferred", which implies delivery is planned; it is not. They are now declared **unsupported in 1.0**: the client code ships and its degradation path is tested, but the live paths have never been exercised against a server that provides them. Dovecot with the quota plugin and Pigeonhole on 4190 are both standard, so the code is kept for deployments that have them, and the operator carries the risk. The provisioning checklists are retained in .scratch/webmail-v0.2/.
 
 ### Tasks
 
@@ -930,7 +930,7 @@ Two operator-scoped verifications were consciously re-scoped out of v0.2 and rec
 
 **Depends on:** none
 
-The operator does not run the Dovecot quota plugin and defers enabling it, so live QUOTA/GETQUOTAROOT verification is deferred. The quota footer keeps its unit-tested graceful-unavailable path; the provisioning checklist is retained in .scratch/webmail-v0.2/issues/09-dev-quota-server.md.
+**Unsupported in 1.0.** The quota client and its footer ship, and its graceful-unavailable path is unit- and integration-tested (the reference server does not advertise QUOTA, so the folder pane degrades to an unavailable state instead of failing the folder load). Live QUOTA/GETQUOTAROOT against a server that DOES advertise it has never been run: the operator here does not enable the Dovecot quota plugin. A deployment that has the plugin may use the footer, on its own. The provisioning checklist is retained in .scratch/webmail-v0.2/issues/09-dev-quota-server.md. Not deferred: nothing is planned to close it.
 
 **Acceptance criteria:**
 
@@ -943,7 +943,7 @@ The operator does not run the Dovecot quota plugin and defers enabling it, so li
 
 **Depends on:** none
 
-mail.assilvestrar.club:4190 is connection-refused, so the ManageSieve client and UI ship config-gated and fake-verified only; the integration test skips when 4190 does not answer. The Pigeonhole provisioning checklist is retained in .scratch/webmail-v0.2/issues/21-managesieve-impl.md.
+**Unsupported in 1.0.** The ManageSieve client, the rules builder and the raw Sieve editor ship, config-gated, verified against fakes only. mail.assilvestrar.club:4190 is connection-refused, so the integration test skips when 4190 does not answer, and the rules page reports unavailable rather than appearing to have no scripts. A deployment running Pigeonhole may use it, on its own. The provisioning checklist is retained in .scratch/webmail-v0.2/issues/21-managesieve-impl.md. Not deferred: nothing is planned to close it.
 
 **Acceptance criteria:**
 
@@ -1404,7 +1404,7 @@ Extend the browser smoke harness with service-worker and offline checks, record 
 
 ## Phase v0.6-2: Deferred out of v0.6 (accepted limitations)
 
-The v0.6 deferred items are recorded as accepted limitations in docs/release-notes-v0.6.md. Queued actions/client-side calendar sync and the whole-event reply-ledger gap are genuine open work (status "deferred"); guaranteed background reminders are reclassified as inherent (status "inherent") — no planned work.
+The v0.6 deferred items are recorded as accepted limitations in docs/release-notes-v0.6.md. The whole-event reply-ledger gap shipped in v0.9 (task v0.6-2.3). Queued actions/client-side calendar sync remains genuine open work (status "deferred") and is blocked on superseding ADR-0014, whose decision rules out IndexedDB, a client renderer, and queued actions and whose consequences say a client store "would be a new ADR"; guaranteed background reminders are inherent (status "inherent") — no planned work.
 
 ### Tasks
 
@@ -1412,7 +1412,7 @@ The v0.6 deferred items are recorded as accepted limitations in docs/release-not
 
 **Depends on:** none
 
-Open work, not shipped. Offline is read-only and page-shaped: no Background Sync of compose/flags/RSVP, no IndexedDB store, and no client-side calendar kept fresh by sync-collection/sync-token. A client data layer would need its own ADR.
+Open work, not shipped. Offline is read-only and page-shaped: no Background Sync of compose/flags/RSVP, no IndexedDB store, and no client-side calendar kept fresh by sync-collection/sync-token. Implementing it requires superseding ADR-0014, whose decision point 1 rules out IndexedDB, a client renderer, and queued actions, and whose consequences say a client store "would be a new ADR" — so this stays deferred until that ADR is written, not merely coded.
 
 **Acceptance criteria:**
 
@@ -1436,7 +1436,7 @@ Inherent, not deferred. Browsers do not guarantee background or alarm delivery: 
 
 **Depends on:** none
 
-A documented, accepted limitation and genuine open work. A whole-event edit rebuilds the ATTENDEE lines wholesale in internal/calendar/event.go, so the per-attendee X-WEBMAIL-RESP-* reply ledger is dropped and a later out-of-order REPLY is applied rather than rejected (benign last-applied-wins). ADR-0013 also records that parameters on rebuilt ORGANIZER/ATTENDEE lines are dropped on re-encode. v0.8 fixed the analogous CANCEL ledger (task v0.8-1.4), not this one.
+Shipped in v0.9 (task v0.9-1.1). A whole-event edit rebuilds the ATTENDEE lines wholesale in internal/calendar/event.go, so the per-attendee X-WEBMAIL-RESP-* reply ledger was dropped and a later out-of-order REPLY was applied rather than rejected (benign last-applied-wins); ADR-0013 also records that parameters on rebuilt ORGANIZER/ATTENDEE lines are dropped on re-encode. calendar.ReapplyAttendeeResponseRevisions now copies the stored X-WEBMAIL-RESP-SEQ/-DTSTAMP ledger from the prior body onto the matching rebuilt ATTENDEE lines on every model-rebuilding write — the whole-event edit, the occurrence save/cancel through the shared putEventsPendingCancels seam, and the stored-copy rebuild in storeAttendeeResponse — while Event.component() still strips both properties on every rebuild, so they never reach the wire. v0.8 had fixed only the analogous CANCEL ledger (task v0.8-1.4).
 
 **Acceptance criteria:**
 
@@ -1658,5 +1658,282 @@ Day and week views render a real hour grid: the time axis steps one real hour (s
   cd tools/browser-smoke && go run ./cmd/smoke
   ```
 - Independent reviewer pass on the release as a whole
+
+---
+
+## Phase v0.9-1: v0.9 follow-ups: reply/CANCEL ledgers, retry affordances, hour-grid DST cosmetics, blueprint status annotation, and the release
+
+The v0.9 effort closes residuals recorded out of v0.8: the reply ledger did not survive a resource-rebuilding edit (unlike the v0.8 CANCEL ledger) and the occurrence-delete CANCEL had no retry affordance; the invitation-retry page still looked like an editor; the hour grid dropped a successful retry out of the grid and mislabelled the DST week axis and a midnight-less day. It also annotates the original 37-task MVP plan with a verified status and records this effort in the plan of record. The docs sweep and v0.9 release closeout (ticket v0.9-1.6) completes the effort.
+
+### Tasks
+
+### v0.9-1.1 Reply ledger survives a whole-event edit
+
+**Depends on:** none
+
+calendar.ReapplyAttendeeResponseRevisions copies the stored X-WEBMAIL-RESP-SEQ/-DTSTAMP ledger from the prior body onto the matching rebuilt ATTENDEE lines and is applied on every model-rebuilding write: the whole-event edit, the occurrence save/cancel (through the shared putEventsPendingCancels seam), and the stored-copy rebuild in storeAttendeeResponse. Event.component() still strips both properties on every rebuild, so they never reach the wire.
+
+**Acceptance criteria:**
+
+- The reply ledger survives a whole-event edit, an occurrence write, and a series delete
+- After an edit, a REPLY for a superseded revision is still rejected and a newer one applied
+- Neither ledger property ever appears in an outgoing REQUEST, CANCEL or REPLY body
+
+**File targets:** `internal/calendar/event.go`, `internal/calendar/reply.go`, `internal/server/calendar.go`, `internal/server/invitation.go`
+
+### v0.9-1.2 Invitation retry is an unambiguous, non-editable action
+
+**Depends on:** none
+
+When InviteRetry is set and DeleteRetry is not, calendar-form delegates to a read-only calendar-invite-retry panel carrying only csrf_token, path, uid and invite_retry, so no edit a submit could discard exists. The delete-retry variant stays on the editable branch, and a save that failed before writing still renders editable fields. The panel copy is trigger-neutral because the same flag covers an owed removal CANCEL.
+
+**Acceptance criteria:**
+
+- A rendered invite-retry page presents no control that accepts edits and then discards them
+- Submitting the retry resends the stored invitation with the stored SEQUENCE and does not duplicate the event
+- The delete-retry affordance still works and is still distinguishable
+- A save that failed before writing still renders an editable form
+
+**File targets:** `templates/partials/calendar.html`, `static/app.css`
+
+### v0.9-1.3 Occurrence-delete retry and clear-all CANCEL identity
+
+**Depends on:** none
+
+An occurrence delete now flushes the removal-CANCEL ledger after writing the STATUS:CANCELLED override and re-renders a read-only calendar-occurrence-retry form scoped to the occurrence, so a failed CANCEL is retryable without becoming a whole-series delete. The ledger keeps one X-WEBMAIL-CANCEL-PENDING property per removed attendee, now carrying X-WEBMAIL-CANCEL-ORGANIZER and -ORGANIZER-CN so a retried clear-all CANCEL carries the same ORGANIZER, CN and From as the first attempt; a v0.8 address-only ledger still reads.
+
+**Acceptance criteria:**
+
+- An occurrence-level delete whose CANCEL failed is retryable from the rendered page, and retrying does not delete the series
+- A retried clear-all CANCEL carries the same ORGANIZER and From as the first attempt, including the CN
+- Exactly one CANCEL per removed attendee across the failed attempt and the retry; no CANCEL for an attendee who was never removed
+- The ledger property still never reaches the wire
+
+**File targets:** `internal/server/calendar.go`, `internal/server/calendar_invite.go`, `internal/calendar/reply.go`, `templates/partials/calendar.html`
+
+### v0.9-1.4 Hour-grid retry re-render and DST axis cosmetics
+
+**Depends on:** none
+
+The invitation-retry panel carries the hidden view/date fields the submitting form came from, so a successful retry from a day/week grid re-renders that grid rather than the agenda. Each hourgrid-day column builds its own hour marks, so a label always sits on the line it names across a 23- or 25-hour DST column. dayStart/addDays give calendar-date arithmetic that resolves a missing midnight to the day's first real instant, fixing America/Havana and the midnight-less day keys.
+
+**Acceptance criteria:**
+
+- A successful invitation retry submitted from the day/week grid re-renders the grid, not the agenda
+- Week-axis hour labels agree with the column they label across a DST transition (pinned test)
+- America/Havana is pinned with the correct hour marks for the transition day
+- No regression in block placement for the existing pinned zones
+
+**File targets:** `internal/server/calendar.go`, `templates/partials/calendar.html`, `static/app.css`
+
+### v0.9-1.5 Blueprint MVP status annotation
+
+**Depends on:** none
+
+Every task in the original MVP phases 1-8 carries a status verified against the tree rather than assumed, and the v0.9-1 phase records this effort. The stale AGENTS.md pointer to .scratch/webmail-v0.1/issues/ is replaced by the version-scoped .scratch/<version>/issues/ convention.
+
+**Acceptance criteria:**
+
+- Phases 1-8 tasks carry a status that matches the code, and any deliberate omission is explained in the resolution
+- v0.9-1 exists and lists this effort's tickets with their statuses
+- docs/BLUEPRINT.md is regenerated and consistent with the JSON
+- AGENTS.md no longer points at a stale effort directory
+
+**File targets:** `docs/blueprint.json`, `docs/BLUEPRINT.md`, `AGENTS.md`
+
+### v0.9-1.6 Docs sweep, release notes, and release
+
+**Depends on:** v0.9-1.1, v0.9-1.2, v0.9-1.3, v0.9-1.4, v0.9-1.5
+
+Strike what this effort shipped from the v0.6-2 deferred list and the v0.8 release-notes residuals, record the remaining ones honestly, note that offline queued actions stay deferred and need a superseding ADR, and update docs/release-notes-v0.9.md, CHANGELOG.md and the README version matrix. Run the full gate including the browser smoke harness; the tag and Gitea publish follow this commit.
+
+**Acceptance criteria:**
+
+- No shipped item is still listed as deferred; no deferred item is implied done
+- The ADR-0014 contradiction is recorded, not hidden
+- All gates green, including the browser smoke run
+- v0.9 tagged and published with the webmail-linux-amd64 asset
+
+**File targets:** `docs/release-notes-v0.9.md`, `CHANGELOG.md`, `README.md`, `docs/blueprint.json`, `docs/BLUEPRINT.md`
+
+### Verification Gates
+
+- Full local gate green
+  ```sh
+  ./scripts/ci.sh
+  ```
+- Browser smoke harness green against the live stack
+  ```sh
+  cd tools/browser-smoke && go run ./cmd/smoke
+  ```
+- Independent reviewer pass on the release as a whole
+
+---
+
+## Phase v1.0-1: v1.0: the stability promise — a compatibility policy, a threat model, an upgrade path, and the release
+
+v1.0 is a stability promise, not a feature milestone: the promise is that the interfaces are frozen with a stated deprecation policy, that an operator can run and upgrade it, and that its security properties are known and attacked. This phase writes the contract (config keys, HTTP routes and storage schema frozen; the plugin hook bus explicitly excluded as an internal seam), models the threats, reviews them (a decision-consistency pass, an adversarial pass, and a prepared brief for the external human review that this environment cannot perform), adds health/readiness endpoints, enforces the quality gate in CI, proves a tested upgrade path from v0.9 with a downgrade story, resolves the long-deferred live QUOTA/ManageSieve question by declaring those paths unsupported and testing their degradation, adds the dry-run to the existing key-rotation CLI, and ships. Live QUOTA and ManageSieve stay in the tree; application-UI i18n, Prometheus metrics and the supported scale envelope are explicitly out of 1.0.
+
+### Tasks
+
+### v1.0-1.1 Define v1.0: scope, compatibility policy and support envelope
+
+**Depends on:** none
+
+Write the v1.0 contract: the frozen interfaces (config sections, HTTP routes, storage schema, with the plugin hook API explicitly excluded), the deprecation policy, the support envelope, the supported upgrade sources (v0.9 only), and the deliberately-unaddressed list (i18n/WCAG, metrics, live QUOTA/ManageSieve, queued offline actions, sharing/ACLs, plugin loading, the unstated scale envelope). Relabel docs/plugins.md as a design document rather than a contract, add the v1.0 phase to the plan of record, and link the contract from the README.
+
+**Acceptance criteria:**
+
+- The compatibility document states the frozen interfaces, the deprecation policy, the support envelope and the supported upgrade sources, and is reachable from README.md
+- Every config section, route family and migration file named in it exists in the tree
+- The hook API appears explicitly as not frozen, and docs/plugins.md no longer reads as a contract
+- The i18n/a11y non-decision and the unsupported server paths are stated rather than omitted
+
+**File targets:** `docs/compatibility.md`, `docs/plugins.md`, `README.md`, `docs/blueprint.json`, `docs/BLUEPRINT.md`
+
+### v1.0-1.2 Threat model for a credential-holding webmail
+
+**Depends on:** none
+
+Model the assets (mail content, the IMAP/SMTP credentials in the vault, the vault and session keys, the envelope cache) and the boundaries (browser, reverse proxy, IMAP/SMTP, CardDAV/CalDAV, Postgres/SQLite), with abuse cases and the mitigation each one relies on, tying mitigations to the code and the ADRs that implement them.
+
+**Acceptance criteria:**
+
+- Every asset and trust boundary is named, with the abuse cases against it
+- Each claimed mitigation names where it is implemented and which test covers it
+- Accepted risks are stated as accepted, with a reason, rather than omitted
+
+**File targets:** `docs/security/threat-model.md`, `docs/adr/`
+
+### v1.0-1.3 Independent security review
+
+**Depends on:** v1.0-1.2
+
+Attack the threat model's mitigations: a decision-consistency pass across the threat model, the ADRs and the code; a separate adversarial pass against the sanitizer, the render boundary, the session/vault path, iMIP, and the auth/rate-limiting path; and a self-contained brief so a human reviewer can start immediately, covering scope, non-goals and the exit condition.
+
+**Acceptance criteria:**
+
+- Every mitigation the threat model claims is attacked at least once, with the result and evidence recorded
+- Findings are ticketed or explicitly accepted, never left as prose
+- The human-review brief exists and names scope, non-goals and the exit condition; the ticket is labelled ready-for-human and says an agent cannot execute it
+
+**File targets:** `docs/security/`, `docs/agents/triage-labels.md`
+
+### v1.0-1.4 Health/readiness endpoint
+
+**Depends on:** v1.0-1.1
+
+Add liveness and readiness endpoints (readiness bounded by a timeout, unauthenticated and leaking nothing), document what to probe and alert on, and record that a metrics surface was deliberately not added.
+
+**Acceptance criteria:**
+
+- Liveness and readiness endpoints exist, leak no sensitive information, and document their semantics
+- Readiness has a bounded timeout and reports the not-ready case rather than hanging
+- No metrics endpoint is added and the omission is recorded
+
+**File targets:** `internal/server/routes.go`, `docs/deployment.md`
+
+### v1.0-1.5 Enforce the quality gate in CI
+
+**Depends on:** v1.0-1.1
+
+Turn the coverage report into an enforced threshold (fail below 80%) and add a shrinkage check that fails when a package loses its tests or a new package ships with none, with docs stating that the number is enforced and how to reproduce a failure.
+
+**Acceptance criteria:**
+
+- The build fails when coverage falls below 80%, demonstrated
+- The build fails when a package loses its tests, demonstrated
+- Coverage documentation states the threshold is enforced
+
+**File targets:** `scripts/ci.sh`, `.gitea/workflows/ci.yaml`, `docs/coverage.md`
+
+### v1.0-1.6 Tested upgrade path and downgrade story
+
+**Depends on:** v1.0-1.1
+
+Prove the upgrade from v0.9 on both storage backends, show the resulting schema and data match a fresh migration, and write an explicit downgrade story: what happens on a binary downgrade, how to return to the previous release, and where the boundary is.
+
+**Acceptance criteria:**
+
+- An upgrade from v0.9 is tested on both backends and matches a fresh migration
+- The downgrade story is written and its limits are stated plainly
+- The guide states that releases before v0.9 upgrade through v0.9 first
+
+**File targets:** `docs/deployment.md`, `tests/integration/`
+
+### v1.0-1.7 Resolve the unverified server paths (v0.2-5)
+
+**Depends on:** v1.0-1.1
+
+Keep the live QUOTA and ManageSieve code, declare those paths unsupported in 1.0, and test the degradation instead: a server without the quota plugin shows unavailable rather than hanging, a refused ManageSieve port reports the rules page as unavailable, and the skip reason is legible in CI.
+
+**Acceptance criteria:**
+
+- The deferred live QUOTA/ManageSieve tasks no longer read as deferred but as unsupported in 1.0, with the reason
+- Degradation is tested for both features with a bounded timeout and no silent failure
+- No skip remains that a reader could mistake for a broken test
+
+**File targets:** `docs/compatibility.md`, `docs/deployment.md`, `docs/blueprint.json`, `tests/integration/`
+
+### v1.0-1.8 Session-encryption key rotation: dry-run and verification
+
+**Depends on:** v1.0-1.1
+
+Rotation already shipped in v0.2 (v0.2-2.2, ADR-0010) with the webmail-rotate-key CLI, the read-side keyring and idempotent resume; this task adds the dry-run promised for 1.0 and demonstrates the guarantees the contract claims — idempotent skip, interrupted-run readability, key_id bookkeeping, and that plaintext never leaves the process.
+
+**Acceptance criteria:**
+
+- --dry-run reports rows per key and writes nothing, asserted by a test
+- Each claimed guarantee is backed by a named test, or reported as not held
+- ADR-0010 records the operating contract including the dry-run
+
+**File targets:** `cmd/webmail-rotate-key/main.go`, `internal/session/rotate.go`, `internal/session/rotate_test.go`, `docs/adr/0010-session-key-rotation-keyring.md`, `docs/configuration.md`
+
+### v1.0-1.9 Release v1.0
+
+**Depends on:** v1.0-1.2, v1.0-1.3, v1.0-1.4, v1.0-1.5, v1.0-1.6, v1.0-1.7, v1.0-1.8
+
+Gate the release on the promises being backed by artefacts rather than asserted, sweep the docs, update the plan of record, and publish: release notes, CHANGELOG, README matrix, tag and the static release asset.
+
+**Acceptance criteria:**
+
+- Every v1.0 promise is backed by an artefact or recorded as explicitly outstanding
+- No shipped item reads as deferred and no deferred item reads as done
+- The full gate and the browser smoke harness are green, and the published binary reports v1.0
+
+**File targets:** `docs/release-notes-v1.0.md`, `CHANGELOG.md`, `README.md`, `docs/blueprint.json`
+
+### Verification Gates
+
+- Full local gate green
+  ```sh
+  ./scripts/ci.sh
+  ```
+- Browser smoke harness green against the live stack
+  ```sh
+  cd tools/browser-smoke && go run ./cmd/smoke
+  ```
+- Independent reviewer pass on the release as a whole, partitioned by angle
+
+---
+
+## Phase v1.0-2: Deferred out of v1.0: security follow-ups from the adversarial pass
+
+The v1.0 adversarial security pass found no P0/P1 — the credential/mail-data blocker held — but left nine findings that are hardening rather than release blockers. Four were originally deferred (the CAPABILITY-probe bound, the unstamped-REQUEST tie-break, the service-worker page-cache age, and the vault row-identity binding); all nine are now fixed, each with the test that pins it. They are ticketed in .scratch/webmail-v1.0/issues/10-security-followups.md: gating X-Forwarded-Proto on the trusted-proxy check, naming the stalled-mail-server threat the bound now defends against, bounding the four CAPABILITY probes, rejecting an equal-SEQUENCE REQUEST with no DTSTAMP, bounding the service-worker page-cache age, serving image/svg+xml as an attachment, closing the check-then-act lockout race, sliding the rate-limit window, and binding row identity into the vault AAD.
+
+### Tasks
+
+### v1.0-2.1 Security follow-ups from the v1.0 adversarial pass
+
+**Depends on:** none
+
+The nine findings above, each now fixed with a test (or explicitly accepted with a reason), with the corresponding claim in docs/security/threat-model.md updated so the document and the code cannot drift apart again.
+
+**Acceptance criteria:**
+
+- Each finding is fixed with a test, or accepted with the reason recorded
+- docs/security/threat-model.md is updated for whatever is fixed
+
+**File targets:** `docs/security/threat-model.md`, `.scratch/webmail-v1.0/issues/10-security-followups.md`
 
 ---

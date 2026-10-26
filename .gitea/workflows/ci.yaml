@@ -15,7 +15,16 @@
 #
 # Non-code changes (markdown anywhere, .scratch/, docs/) are ignored: they skip
 # CI entirely.
+#
+# Auth: checkout uses the job's built-in GITEA_TOKEN, which is scoped to this
+# repository and expires with the job. There is deliberately no REPO_SECRET any
+# more — a hand-made personal access token outlives the job, can span every
+# repository the user can see, and silently breaks CI when it is rotated.
 name: CI
+
+# CI only ever reads the repository (build, vet, test).
+permissions:
+  contents: read
 
 on:
   push:
@@ -39,7 +48,7 @@ jobs:
     steps:
       - uses: lourenco/actions/checkout@v1
         with:
-          token: ${{ secrets.REPO_SECRET }}
+          token: ${{ secrets.GITEA_TOKEN }}
       - name: gofmt
         run: |
           unformatted="$(gofmt -l .)"
@@ -61,6 +70,13 @@ jobs:
             -coverprofile=/tmp/webmail-coverage.out
       - name: coverage total
         run: go tool cover -func=/tmp/webmail-coverage.out | tail -n 1
+      # The coverage floor (80%) is enforced by ./scripts/ci.sh, which runs the
+      # DB-backed tests this hermetic runner has no services for — the same run
+      # produces the comparable number. The test-presence half needs no
+      # services, so it runs here and catches a package that ships without tests
+      # at the earliest point.
+      - name: quality gate (every package has tests)
+        run: ./scripts/check-gate.sh --shrinkage-only
 
   build:
     runs-on: linux-amd64
@@ -69,7 +85,7 @@ jobs:
     steps:
       - uses: lourenco/actions/checkout@v1
         with:
-          token: ${{ secrets.REPO_SECRET }}
+          token: ${{ secrets.GITEA_TOKEN }}
       - name: build (cgo-free)
         env:
           CGO_ENABLED: "0"

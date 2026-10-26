@@ -1,11 +1,19 @@
-# Plugin architecture
+# Plugin architecture (design document, not a contract)
+
+> **This is a design document, not a contract.** No plugin loading exists in any
+> release, and none is planned for 1.x. The hook bus in `internal/plugins` is an
+> **internal seam** and is explicitly *excluded* from the v1.0 frozen interfaces
+> — see [`docs/compatibility.md`](compatibility.md). Nothing described here may
+> be relied upon, and the API may change without notice. This file exists
+> because the v0.1 objective asked for a design doc for a Roundcube-like plugin
+> system.
 
 Webmail v0.1 loads no plugins. Per [ADR-0004](adr/0004-plugin-seams-not-plugins.md)
 the module boundaries a Roundcube-like plugin system needs are drawn up front —
 compile-time Go interfaces (*seams*) and a typed runtime *hook bus* — so a later
 loader can be added without retrofitting call sites. This document is the design
-of record for that system. It becomes load-bearing in v0.2+, when the first
-loader lands.
+of record for that system. It is **not load-bearing**: nine releases have shipped
+without a loader, and none is planned for 1.x.
 
 ## The two layers
 
@@ -150,4 +158,5 @@ implemented in v1.
 - No UI slot rendering.
 
 These are documented here rather than left implicit, per ADR-0004 and the
-Phase 8 scope in `docs/BLUEPRINT.md`.
+Phase 8 scope in `docs/BLUEPRINT.md`. All remain absent in 1.0, and the hook bus
+stays outside the frozen interfaces in [compatibility.md](compatibility.md).

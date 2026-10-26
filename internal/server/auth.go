@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"time"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
@@ -19,10 +20,13 @@ type SessionStore interface {
 	Delete(ctx context.Context, id string) error
 }
 
-// PasswordVault seals the password stored in a session and opens it again.
+// PasswordVault seals the password stored in a session and opens it again. The
+// binding is the session's user id (a stable string form); it is authenticated
+// by the vault so an envelope moved to another user's row fails to open, and it
+// must not be empty (the vault refuses one with session.ErrEmptyBinding).
 type PasswordVault interface {
-	Encrypt(password string) (ciphertext []byte, keyID string, err error)
-	Decrypt(ciphertext []byte, keyID string) (string, error)
+	Encrypt(password, binding string) (ciphertext []byte, keyID string, err error)
+	Decrypt(ciphertext []byte, keyID, binding string) (string, error)
 }
 
 // Authenticator verifies a username/password pair against the mail server.
@@ -36,9 +40,15 @@ type UserStore interface {
 	GetUser(ctx context.Context, id int64) (store.User, error)
 }
 
-// FailureCounter records a failed login attempt in the rate-limit table.
+// FailureCounter records a login attempt in the rate-limit table and releases
+// a reservation that turned out not to be a credential failure. Reserving an
+// attempt before authenticating — IncrementFailure both advances the counter
+// and returns the count it produced — is what makes the lockout atomic: a
+// concurrent burst cannot all read the same pre-increment count and each reach
+// the mail server.
 type FailureCounter interface {
 	IncrementFailure(ctx context.Context, key string, windowStart time.Time) (int, error)
+	ReleaseFailure(ctx context.Context, key string, windowStart time.Time) error
 }
 
 // PoolCloser releases a user's per-connection resources when their session
@@ -97,7 +107,9 @@ const defaultMaxSessionsPerUser = 5
 
 // FailureReader reports how many failures have been recorded for key in the
 // window beginning at windowStart. It is an optional extension of
-// FailureCounter: a counter that does not implement it enforces no lockout.
+// FailureCounter: login reads the previous window through it so a burst across
+// a fixed-window boundary cannot spend the threshold twice. A counter that does
+// not implement it enforces the lockout on the current window alone.
 type FailureReader interface {
 	FailureCount(ctx context.Context, key string, windowStart time.Time) (int, error)
 }
@@ -199,7 +211,7 @@ func (s *Server) loadUser(r *http.Request) (*AuthUser, bool) {
 		_ = c.Sessions.Delete(ctx, cookie.Value)
 		return nil, false
 	}
-	password, err := c.Vault.Decrypt(sess.EncryptedPassword, sess.KeyID)
+	password, err := c.Vault.Decrypt(sess.EncryptedPassword, sess.KeyID, strconv.FormatInt(sess.UserID, 10))
 	if err != nil {
 		// An unreadable vault record cannot be used; drop it rather than
 		// retrying on every request.

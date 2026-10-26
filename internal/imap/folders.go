@@ -1,6 +1,7 @@
 package imap
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -56,6 +57,20 @@ func (c *Client) ListFolders() ([]*Folder, error) {
 		return nil, fmt.Errorf("imap: list mailboxes: %w", err)
 	}
 	return buildFolderTree(data), nil
+}
+
+// ListFolders lists the account's mailboxes under the pool's command timeout,
+// and under ctx — whichever fires first.
+//
+// The bound is the point. LIST is issued while rendering the folder pane, so a
+// server that accepts the connection and then stalls mid-LIST would otherwise
+// hold that render open indefinitely — and, unlike a refused connection, a stall
+// never produces an error to time out on. This mirrors every other pooled
+// command (see boundedWait).
+func (c *Conn) ListFolders(ctx context.Context) ([]*Folder, error) {
+	return boundedValue(ctx, c.pool.commandTimeout, c.client, func() ([]*Folder, error) {
+		return c.client.ListFolders()
+	})
 }
 
 // buildFolderTree links the flat LIST response into a tree using each mailbox's

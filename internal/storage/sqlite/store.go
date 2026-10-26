@@ -61,6 +61,23 @@ RETURNING count`
 	return count, nil
 }
 
+// ReleaseFailure undoes one reserved failure slot for key in the window
+// beginning at windowStart. A reservation is released when the attempt never
+// reached the mail server (an unreachable server), so an outage neither counts
+// toward a lockout nor locks a client out. The whole release is a single atomic
+// statement: the guarded decrement lets concurrent releases each subtract
+// exactly one — a delete-then-decrement pair could read the same count twice and
+// lose a release — never takes the counter below zero, and is a no-op when the
+// window has no row. Releasing the last reservation leaves the row at zero,
+// which FailureCount still reports as zero.
+func (s *Store) ReleaseFailure(ctx context.Context, key string, windowStart time.Time) error {
+	const query = `UPDATE rate_limit SET count = count - 1 WHERE key = ? AND window_start = ? AND count > 0`
+	if _, err := s.db.ExecContext(ctx, query, key, unixSeconds(windowStart)); err != nil {
+		return fmt.Errorf("release failure counter %q: %w", key, err)
+	}
+	return nil
+}
+
 // FailureCount returns the failures recorded for key in the window beginning at
 // windowStart, or zero when that window has no row.
 func (s *Store) FailureCount(ctx context.Context, key string, windowStart time.Time) (int, error) {

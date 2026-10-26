@@ -127,17 +127,25 @@ func TestAttendeeResponseRevisionRoundTrip(t *testing.T) {
 }
 
 // TestPendingCancelsRoundTrip pins the removal-CANCEL ledger: one property per
-// removed address on the master VEVENT, read back in order, cleared by an empty
-// set, and dropped by a model rebuild so it never reaches the wire.
+// removed address on the master VEVENT carrying the send identity the first
+// attempt used (ticket 03), read back in order, cleared by an empty set, and
+// dropped by a model rebuild so it never reaches the wire.
 func TestPendingCancelsRoundTrip(t *testing.T) {
 	cal := decodeCalendar(t, []byte(delegatedICS))
 	if got := PendingCancels(cal, "delegated@example.com"); got != nil {
 		t.Fatalf("PendingCancels on a fresh resource = %v, want nil", got)
 	}
-	SetPendingCancels(cal, "delegated@example.com", []string{"carol@example.com", "dave@example.com"})
+	SetPendingCancels(cal, "delegated@example.com", []PendingCancel{{
+		Address:     "carol@example.com",
+		Organizer:   "alice@example.com",
+		OrganizerCN: "Alice",
+	}, {Address: "dave@example.com"}})
 	got := PendingCancels(cal, "delegated@example.com")
-	if len(got) != 2 || got[0] != "carol@example.com" || got[1] != "dave@example.com" {
+	if len(got) != 2 || got[0].Address != "carol@example.com" || got[1].Address != "dave@example.com" {
 		t.Fatalf("PendingCancels = %v, want the two recorded addresses in order", got)
+	}
+	if got[0].Organizer != "alice@example.com" || got[0].OrganizerCN != "Alice" {
+		t.Errorf("PendingCancels organizer = %q/%q, want alice@example.com/Alice", got[0].Organizer, got[0].OrganizerCN)
 	}
 
 	// A model rebuild must not carry the ledger into an outgoing iTIP message.
@@ -158,9 +166,20 @@ func TestPendingCancelsRoundTrip(t *testing.T) {
 		t.Errorf("PendingCancels after clear = %v, want nil", got)
 	}
 	// An unknown uid is a no-op rather than a panic.
-	SetPendingCancels(cal, "other@example.com", []string{"x@example.com"})
+	SetPendingCancels(cal, "other@example.com", []PendingCancel{{Address: "x@example.com"}})
 	if got := PendingCancels(cal, "other@example.com"); got != nil {
 		t.Errorf("PendingCancels for an unknown uid = %v, want nil", got)
+	}
+
+	// A ledger written by a v0.8 build carries only the address; it must still
+	// read, as an entry with no recorded organizer.
+	master := masterComponent(cal, "delegated@example.com")
+	legacy := ical.NewProp(propPendingCancel)
+	legacy.Value = "legacy@example.com"
+	master.Props.Add(legacy)
+	got = PendingCancels(cal, "delegated@example.com")
+	if len(got) != 1 || got[0].Address != "legacy@example.com" || got[0].Organizer != "" {
+		t.Errorf("v0.8 ledger read = %v, want [legacy@example.com] with no organizer", got)
 	}
 }
 
@@ -172,7 +191,7 @@ func TestEncodeITIPDropsPendingCancelLedgerForEveryMethod(t *testing.T) {
 	for _, method := range []string{MethodRequest, MethodCancel, MethodReply} {
 		t.Run(method, func(t *testing.T) {
 			cal := decodeCalendar(t, []byte(delegatedICS))
-			SetPendingCancels(cal, "delegated@example.com", []string{"carol@example.com"})
+			SetPendingCancels(cal, "delegated@example.com", []PendingCancel{{Address: "carol@example.com"}})
 			events, err := ParseCalendar(cal, "")
 			if err != nil {
 				t.Fatalf("ParseCalendar: %v", err)
@@ -187,6 +206,79 @@ func TestEncodeITIPDropsPendingCancelLedgerForEveryMethod(t *testing.T) {
 				}
 				if prop := comp.Props.Get(propPendingCancel); prop != nil {
 					t.Errorf("%s VEVENT leaked the pending-CANCEL ledger: %v", method, prop)
+				}
+			}
+		})
+	}
+}
+
+// TestReapplyAttendeeResponseRevisions proves a stored per-attendee reply ledger
+// can be re-applied onto a rebuilt resource: the model rebuild drops the
+// X-WEBMAIL-RESP-* parameters, so copying them back per cal-address is what
+// keeps the ledger across an edit. An address no longer attending must not
+// resurrect a stale entry.
+func TestReapplyAttendeeResponseRevisions(t *testing.T) {
+	stamp := time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC)
+	prior := decodeCalendar(t, []byte(delegatedICS))
+	SetAttendeeResponseRevision(prior, "delegated@example.com", "bob@example.com", 2, stamp)
+
+	events, err := ParseCalendar(prior, "")
+	if err != nil {
+		t.Fatalf("ParseCalendar: %v", err)
+	}
+	data, err := Encode(events)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	rebuilt := decodeCalendar(t, data)
+	if _, _, ok := AttendeeResponseRevision(rebuilt, "delegated@example.com", "bob@example.com"); ok {
+		t.Fatal("the rebuilt component already carried the ledger; the test cannot prove a re-apply")
+	}
+
+	ReapplyAttendeeResponseRevisions(prior, rebuilt, "delegated@example.com")
+	seq, got, ok := AttendeeResponseRevision(rebuilt, "delegated@example.com", "bob@example.com")
+	if !ok || seq != 2 || !got.Equal(stamp) {
+		t.Fatalf("re-applied revision = (%d, %s, %v), want (2, %s, true)", seq, got, ok, stamp)
+	}
+
+	// An attendee removed by the rebuild must not get its old entry back.
+	withoutBob := decodeCalendar(t, []byte(delegatedICS))
+	withoutBob.Children[0].Props.Del(ical.PropAttendee)
+	ReapplyAttendeeResponseRevisions(prior, withoutBob, "delegated@example.com")
+	if _, _, ok := AttendeeResponseRevision(withoutBob, "delegated@example.com", "bob@example.com"); ok {
+		t.Error("a re-apply resurrected a ledger entry for an address that is no longer an attendee")
+	}
+	// A nil prior or an unknown uid is a no-op rather than a panic.
+	ReapplyAttendeeResponseRevisions(nil, withoutBob, "delegated@example.com")
+	ReapplyAttendeeResponseRevisions(prior, withoutBob, "other@example.com")
+}
+
+// TestEncodeITIPDropsReplyLedgerForEveryMethod proves the stored per-attendee
+// reply ledger never reaches the wire on any iTIP method: a REQUEST, a CANCEL
+// and a REPLY encoded from a resource that carries it all rebuild the ATTENDEE
+// lines from the model and so drop the parameters.
+func TestEncodeITIPDropsReplyLedgerForEveryMethod(t *testing.T) {
+	for _, method := range []string{MethodRequest, MethodCancel, MethodReply} {
+		t.Run(method, func(t *testing.T) {
+			cal := decodeCalendar(t, []byte(delegatedICS))
+			SetAttendeeResponseRevision(cal, "delegated@example.com", "bob@example.com", 2,
+				time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC))
+			events, err := ParseCalendar(cal, "")
+			if err != nil {
+				t.Fatalf("ParseCalendar: %v", err)
+			}
+			data, err := EncodeITIP(events, method, time.Date(2026, time.May, 20, 12, 0, 0, 0, time.UTC))
+			if err != nil {
+				t.Fatalf("EncodeITIP: %v", err)
+			}
+			for _, comp := range decodeCalendar(t, data).Children {
+				if comp.Name != ical.CompEvent {
+					continue
+				}
+				for _, att := range comp.Props.Values(ical.PropAttendee) {
+					if att.Params.Get(paramResponseSequence) != "" || att.Params.Get(paramResponseDTStamp) != "" {
+						t.Errorf("%s VEVENT leaked the reply ledger on %s", method, att.Value)
+					}
 				}
 			}
 		})

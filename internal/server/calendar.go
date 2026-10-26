@@ -344,17 +344,26 @@ type eventForm struct {
 	Attendees string
 	Organizer string
 
-	// InviteRetry marks a form re-rendered after an invitation send failed: a
-	// submission carrying it resends the already-stored invitation with the
-	// stored SEQUENCE instead of saving the event again. For a create the form
-	// also carries the written resource's path, so the retry edits it rather
-	// than making a duplicate.
+	// InviteRetry marks a form re-rendered when a message this event still owes
+	// could not be delivered: either an invitation send failed, or a removal
+	// CANCEL is still outstanding. A submission carrying it flushes the pending
+	// CANCELs and resends the already-stored invitation with the stored SEQUENCE
+	// instead of saving the event again, so the page renders a read-only retry
+	// panel rather than the editable form. The page's error line names which
+	// trigger fired. For a create the form also carries the written resource's
+	// path, so the retry edits it rather than making a duplicate.
 	InviteRetry bool
 
 	// DeleteRetry marks the form re-rendered after a cancellation send failed:
 	// the event still exists, so only the Delete control is offered and Save is
 	// hidden — a Save would resend an invitation the user meant to cancel.
 	DeleteRetry bool
+
+	// OccurrenceRetry marks the read-only form re-rendered after an occurrence
+	// delete left a removal CANCEL undelivered. It offers only a retry scoped to
+	// that occurrence (scopeOccurrence), so flushing the CANCEL never deletes the
+	// whole series the user did not ask to remove.
+	OccurrenceRetry bool
 
 	// Recurring reports whether the edited event has a series, which is what
 	// opens the scope prompt. RecurrenceID is the original start of the
@@ -387,17 +396,21 @@ type agendaPage struct {
 	// htmx hx-get targets that carry view and date.
 	View  string
 	Weeks [][]agendaDay
-	// Grid holds the day/week hour-grid columns (empty for agenda and month),
-	// and GridMarks the time-axis labels for them.
-	Grid      []agendaDay
-	GridMarks []gridHourMark
-	PrevURL   string
-	TodayURL  string
-	NextURL   string
-	AgendaURL string
-	DayURL    string
-	WeekURL   string
-	MonthURL  string
+	// Grid holds the day/week hour-grid columns (empty for agenda and month).
+	// Each column carries its own hour marks, so the axis is built per column and
+	// a column crossing a DST transition stays true to itself.
+	Grid []agendaDay
+	// AnchorDate is the view's anchor date as YYYY-MM-DD. The retry panels post
+	// it so a retry re-renders the view it was submitted from — including the
+	// month the user was looking at, which has no Grid to read a date from.
+	AnchorDate string
+	PrevURL    string
+	TodayURL   string
+	NextURL    string
+	AgendaURL  string
+	DayURL     string
+	WeekURL    string
+	MonthURL   string
 
 	// Form holds the event being created or edited; FormOpen shows it.
 	Form     eventForm
@@ -588,7 +601,7 @@ func (s *Server) handleCalendarSave(w http.ResponseWriter, r *http.Request) {
 			s.renderCalendar(w, r, page)
 			return
 		}
-		sent := s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, false)
+		sent := buildPage(eventForm{Timezone: defaultTimezone(user)}, false)
 		sent.Notice = "Invitation sent."
 		s.renderCalendar(w, r, sent)
 		return
@@ -699,12 +712,26 @@ func (s *Server) handleCalendarDelete(w http.ResponseWriter, r *http.Request) {
 		// Preserve any undelivered removal-CANCEL ledger this resource still owes
 		// across the override write (the model rebuild drops the property).
 		priorPending := calendar.PendingCancels(object.Data, master.UID)
-		if err := s.cancelOccurrence(r.Context(), user, actions, path, master, events, recurrenceValue, priorPending); err != nil {
+		if err := s.cancelOccurrence(r.Context(), user, actions, path, master, events, recurrenceValue, priorPending, object.Data); err != nil {
 			s.logger.ErrorContext(r.Context(), "calendar: cancel occurrence",
 				"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
 			page.Error = "The event could not be deleted. Please try again."
 			s.renderCalendar(w, r, page)
 			return
+		}
+		// The override write preserved the resource's outstanding removal-CANCEL
+		// ledger. Flush it now, so an undelivered CANCEL stays reachable without a
+		// later whole-series delete; on failure re-render a retry scoped to this
+		// occurrence, so retrying flushes the CANCEL without deleting the series.
+		if len(priorPending) > 0 {
+			if err := s.resendPendingCancels(r.Context(), user, actions, path, master, priorPending); err != nil {
+				s.logger.ErrorContext(r.Context(), "calendar: send pending cancellation",
+					"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
+				page.Form = occurrenceDeleteRetryForm(path, user, master, recurrenceValue)
+				page.Error = "The occurrence was deleted, but the cancellation email could not be sent. Please try again."
+				s.renderCalendar(w, r, page)
+				return
+			}
 		}
 	} else {
 		// Whole-series delete. A scheduled event notifies its attendees with
@@ -823,7 +850,7 @@ func (s *Server) calendarView(ctx context.Context, user *AuthUser, form eventFor
 func (s *Server) calendarPage(ctx context.Context, user *AuthUser, form eventForm, formOpen bool, view calendarView, anchor time.Time) agendaPage {
 	viewer := viewerLocation(user)
 	now := time.Now()
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, viewer)
+	today := dayStart(now.Year(), now.Month(), now.Day(), viewer)
 	if anchor.IsZero() {
 		anchor = today
 	}
@@ -836,6 +863,7 @@ func (s *Server) calendarPage(ctx context.Context, user *AuthUser, form eventFor
 	page := agendaPage{
 		CSRFToken:   user.CSRFToken,
 		View:        string(view),
+		AnchorDate:  anchor.Format(anchorLayout),
 		WindowLabel: windowLabel(view, anchor, from, to, today),
 		PrevURL:     calendarHref(view, shiftAnchor(view, anchor, -1)),
 		TodayURL:    calendarHref(view, today),
@@ -966,14 +994,6 @@ func (s *Server) calendarPage(ctx context.Context, user *AuthUser, form eventFor
 		days := materializeDays(entries, from, to, true)
 		decorateDays(days, view, today, anchor)
 		page.Grid = layoutGrid(days)
-		if len(days) > 0 {
-			// Known cosmetic limitation, not a placement bug: the week shares one
-			// axis built from the week's first day, while each column renders its
-			// own real-duration marks. A week crossing a DST transition therefore
-			// has axis labels up to ~4% out of step with that column's lines; the
-			// blocks themselves use their own column's window and stay correct.
-			page.GridMarks = gridMarks(days[0])
-		}
 	default: // month
 		days := materializeDays(entries, from, to, false)
 		decorateDays(days, view, today, anchor)
@@ -1020,7 +1040,7 @@ func pendingReminders(occurrence calendar.Occurrence, now, horizon time.Time) []
 type saveResult struct {
 	path    string
 	uid     string
-	pending []string
+	pending []calendar.PendingCancel
 }
 
 // saveEvent validates form and writes it as an event. Creating picks a fresh
@@ -1114,7 +1134,7 @@ func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions Calend
 		return saveResult{}, fmt.Errorf("Choose whether to change this occurrence or the whole series.")
 	}
 	if form.Scope == scopeOccurrence {
-		pending, err := s.saveOccurrence(ctx, user, actions, form, name, master, existing, uid, start, end, priorPending)
+		pending, err := s.saveOccurrence(ctx, user, actions, form, name, master, existing, uid, start, end, priorPending, object.Data)
 		if err != nil {
 			return saveResult{}, err
 		}
@@ -1184,9 +1204,11 @@ func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions Calend
 	// Persist the ledger as the union of what was already outstanding and what
 	// this edit removes, minus anyone who is still an attendee. A later removal
 	// must not overwrite an earlier undelivered CANCEL, and a save that does not
-	// touch the attendees must not drop it either (ticket 04 review).
-	pending := mergePendingCancels(priorPending, attendeeAddressList(removed), event.Attendees)
-	if err := s.putEventsPendingCancels(ctx, user, actions, form.Path, events, uid, pending); err != nil {
+	// touch the attendees must not drop it either (ticket 04 review). Each new
+	// entry records the stored organizer the first attempt's CANCEL carries, so a
+	// retry reproduces its ORGANIZER (with CN) and From (ticket 03).
+	pending := mergePendingCancels(priorPending, pendingCancelsFor(removed, master.Organizer), event.Attendees)
+	if err := s.putEventsPendingCancels(ctx, user, actions, form.Path, events, uid, pending, object.Data); err != nil {
 		return saveResult{}, err
 	}
 	result := saveResult{path: form.Path, uid: uid}
@@ -1212,21 +1234,43 @@ func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions Calend
 // write: the CANCELs already outstanding plus the ones this edit newly removes,
 // minus any address that is still an attendee (being back on the list clears the
 // debt). Preserving the outstanding entries is what lets an undelivered CANCEL
-// survive an unrelated save (ticket 04 review).
-func mergePendingCancels(outstanding, removed []string, attendees []calendar.Attendee) []string {
+// survive an unrelated save, and preserving each entry's send identity is what
+// lets a clear-all retry send what the first attempt would have sent (ticket 03).
+func mergePendingCancels(outstanding, removed []calendar.PendingCancel, attendees []calendar.Attendee) []calendar.PendingCancel {
 	current := make(map[string]bool, len(attendees))
 	for _, att := range attendees {
 		current[strings.ToLower(strings.TrimSpace(att.Address))] = true
 	}
 	seen := make(map[string]bool, len(outstanding)+len(removed))
-	out := make([]string, 0, len(outstanding)+len(removed))
-	for _, address := range slices.Concat(outstanding, removed) {
-		key := strings.ToLower(strings.TrimSpace(address))
+	out := make([]calendar.PendingCancel, 0, len(outstanding)+len(removed))
+	for _, entry := range slices.Concat(outstanding, removed) {
+		key := strings.ToLower(strings.TrimSpace(entry.Address))
 		if key == "" || current[key] || seen[key] {
 			continue
 		}
 		seen[key] = true
-		out = append(out, strings.TrimSpace(address))
+		out = append(out, entry)
+	}
+	return out
+}
+
+// pendingCancelsFor records the removal CANCELs a save newly owes for removed,
+// carrying the organizer identity the first attempt's CANCELs use so a retry
+// reproduces their ORGANIZER and From (ticket 03). A nil organizer leaves the
+// entries without one, matching a CANCEL sent with no ORGANIZER.
+func pendingCancelsFor(removed []calendar.Attendee, organizer *calendar.Organizer) []calendar.PendingCancel {
+	out := make([]calendar.PendingCancel, 0, len(removed))
+	for _, att := range removed {
+		address := strings.TrimSpace(att.Address)
+		if address == "" {
+			continue
+		}
+		entry := calendar.PendingCancel{Address: address}
+		if organizer != nil {
+			entry.Organizer = strings.TrimSpace(organizer.Address)
+			entry.OrganizerCN = organizer.CN
+		}
+		out = append(out, entry)
 	}
 	return out
 }
@@ -1234,18 +1278,18 @@ func mergePendingCancels(outstanding, removed []string, attendees []calendar.Att
 // pendingMinusDelivered returns pending without the addresses already delivered,
 // preserving order and comparing case-insensitively, so an interrupted send
 // leaves exactly the still-owed CANCELs in the ledger.
-func pendingMinusDelivered(pending, delivered []string) []string {
+func pendingMinusDelivered(pending []calendar.PendingCancel, delivered []string) []calendar.PendingCancel {
 	drop := make(map[string]bool, len(delivered))
 	for _, address := range delivered {
 		drop[strings.ToLower(strings.TrimSpace(address))] = true
 	}
-	out := make([]string, 0, len(pending))
-	for _, address := range pending {
-		key := strings.ToLower(strings.TrimSpace(address))
+	out := make([]calendar.PendingCancel, 0, len(pending))
+	for _, entry := range pending {
+		key := strings.ToLower(strings.TrimSpace(entry.Address))
 		if key == "" || drop[key] {
 			continue
 		}
-		out = append(out, address)
+		out = append(out, entry)
 	}
 	return out
 }
@@ -1253,8 +1297,10 @@ func pendingMinusDelivered(pending, delivered []string) []string {
 // putEventsPendingCancels writes the resource and, in the same PUT, records the
 // removal-CANCEL ledger (the attendees whose CANCEL the send path still owes).
 // Storing the ledger with the event makes the outstanding CANCELs re-derivable
-// if the send fails; the send path clears each entry as it delivers.
-func (s *Server) putEventsPendingCancels(ctx context.Context, user *AuthUser, actions CalendarActions, path string, events []calendar.Event, uid string, pending []string) error {
+// if the send fails; the send path clears each entry as it delivers. prior is
+// the resource body as stored before this write: its per-attendee reply ledger
+// is re-applied onto the rebuilt master so an edit cannot destroy it.
+func (s *Server) putEventsPendingCancels(ctx context.Context, user *AuthUser, actions CalendarActions, path string, events []calendar.Event, uid string, pending []calendar.PendingCancel, prior *ical.Calendar) error {
 	cal, err := encodeCalendar(events)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "calendar: encode event",
@@ -1262,6 +1308,7 @@ func (s *Server) putEventsPendingCancels(ctx context.Context, user *AuthUser, ac
 		return fmt.Errorf("The event could not be saved. Please try again.")
 	}
 	calendar.SetPendingCancels(cal, uid, pending)
+	calendar.ReapplyAttendeeResponseRevisions(prior, cal, uid)
 	if _, err := actions.PutObject(ctx, path, cal); err != nil {
 		s.logger.ErrorContext(ctx, "calendar: put event",
 			"request_id", RequestID(ctx), "user", user.Username, "error", err)
@@ -1276,7 +1323,7 @@ func (s *Server) putEventsPendingCancels(ctx context.Context, user *AuthUser, ac
 // already written, so a failure leaves the stored revision in place for a retry.
 // Each delivered CANCEL is dropped from the resource's pending-CANCEL ledger
 // before the next send, so a retry resends only the outstanding CANCELs.
-func (s *Server) sendUpdateInvitations(ctx context.Context, user *AuthUser, actions CalendarActions, path string, invite inviteeInput, master, event calendar.Event, removed []calendar.Attendee, pending []string, sendInvite bool) error {
+func (s *Server) sendUpdateInvitations(ctx context.Context, user *AuthUser, actions CalendarActions, path string, invite inviteeInput, master, event calendar.Event, removed []calendar.Attendee, pending []calendar.PendingCancel, sendInvite bool) error {
 	if len(removed) > 0 {
 		identity, err := s.organizerIdentity(ctx, user, master.Organizer)
 		if err != nil {
@@ -1312,9 +1359,10 @@ func (s *Server) sendUpdateInvitations(ctx context.Context, user *AuthUser, acti
 
 // saveOccurrence writes a RECURRENCE-ID override for the instance the form was
 // opened on, leaving the master's rule and every other instance untouched.
-// priorPending carries the resource's outstanding removal-CANCEL ledger so the
-// write does not drop it.
-func (s *Server) saveOccurrence(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, name string, master calendar.Event, existing []calendar.Event, uid string, start, end time.Time, priorPending []string) ([]string, error) {
+// priorPending carries the resource's outstanding removal-CANCEL ledger, and
+// prior the resource body it was read from, so the write drops neither that
+// ledger nor the per-attendee reply ledger.
+func (s *Server) saveOccurrence(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, name string, master calendar.Event, existing []calendar.Event, uid string, start, end time.Time, priorPending []calendar.PendingCancel, prior *ical.Calendar) ([]calendar.PendingCancel, error) {
 	original, err := parseRecurrenceID(form.RecurrenceID, master.AllDay, master.Start.Location())
 	if err != nil || original.IsZero() {
 		return nil, fmt.Errorf("Choose which occurrence to change.")
@@ -1323,7 +1371,7 @@ func (s *Server) saveOccurrence(ctx context.Context, user *AuthUser, actions Cal
 	override.RecurrenceID = original
 	events := append(replaceOverride(existing, uid, original), override)
 	pending := mergePendingCancels(priorPending, nil, master.Attendees)
-	return pending, s.putEventsPendingCancels(ctx, user, actions, form.Path, events, uid, pending)
+	return pending, s.putEventsPendingCancels(ctx, user, actions, form.Path, events, uid, pending, prior)
 }
 
 // cancelOccurrence writes a STATUS:CANCELLED override for one instance of a
@@ -1332,7 +1380,7 @@ func (s *Server) saveOccurrence(ctx context.Context, user *AuthUser, actions Cal
 // delete only fetches the object once. A cancelled override is dropped from
 // expansion, so the instance disappears from the agenda while the resource
 // stays.
-func (s *Server) cancelOccurrence(ctx context.Context, user *AuthUser, actions CalendarActions, path string, master calendar.Event, events []calendar.Event, recurrenceValue string, priorPending []string) error {
+func (s *Server) cancelOccurrence(ctx context.Context, user *AuthUser, actions CalendarActions, path string, master calendar.Event, events []calendar.Event, recurrenceValue string, priorPending []calendar.PendingCancel, prior *ical.Calendar) error {
 	original, err := parseRecurrenceID(recurrenceValue, master.AllDay, master.Start.Location())
 	if err != nil {
 		return fmt.Errorf("calendar: recurrence id %q: %w", recurrenceValue, err)
@@ -1356,7 +1404,7 @@ func (s *Server) cancelOccurrence(ctx context.Context, user *AuthUser, actions C
 	}
 	events = append(replaceOverride(events, master.UID, original), cancelled)
 	pending := mergePendingCancels(priorPending, nil, master.Attendees)
-	return s.putEventsPendingCancels(ctx, user, actions, path, events, master.UID, pending)
+	return s.putEventsPendingCancels(ctx, user, actions, path, events, master.UID, pending, prior)
 }
 
 // eventFromForm builds one VEVENT from the submitted form values.
@@ -1631,6 +1679,20 @@ func deleteRetryForm(path string, user *AuthUser, master calendar.Event) eventFo
 	return form
 }
 
+// occurrenceDeleteRetryForm builds the read-only retry the occurrence-delete
+// path renders after the override write left a removal CANCEL undelivered. It
+// names the resource and the exact occurrence and carries OccurrenceRetry, so
+// the rendered control re-runs the occurrence delete (flushing the CANCEL) and
+// never the whole-series delete the user did not ask for.
+func occurrenceDeleteRetryForm(path string, user *AuthUser, master calendar.Event, recurrenceValue string) eventForm {
+	form := eventFormFromEvent(eventForm{Path: path, Timezone: defaultTimezone(user)}, master)
+	form.OccurrenceRetry = true
+	form.Recurring = true
+	form.Scope = scopeOccurrence
+	form.RecurrenceID = recurrenceValue
+	return form
+}
+
 // eventFormFromRequest echoes the submitted event form for re-rendering.
 func eventFormFromRequest(r *http.Request) eventForm {
 	_, repeatsSet := r.Form["repeats"]
@@ -1897,17 +1959,45 @@ func parseCalendarView(raw string) calendarView {
 
 // parseAnchorDate parses a YYYY-MM-DD anchor in the viewer's location. It
 // reports false for an empty or malformed value so the caller can fall back to
-// today.
+// today. The date is reconstructed from its components so a missing local
+// midnight (America/Havana) does not shift the anchor to the previous day.
 func parseAnchorDate(raw string, viewer *time.Location) (time.Time, bool) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return time.Time{}, false
 	}
-	t, err := time.ParseInLocation(anchorLayout, raw, viewer)
+	t, err := time.Parse(anchorLayout, raw)
 	if err != nil {
 		return time.Time{}, false
 	}
-	return t, true
+	y, m, d := t.Date()
+	return dayStart(y, m, d, viewer), true
+}
+
+// dayStart returns the first instant of the local calendar date y-m-d in loc.
+// The components are normalised first (time.Date accepts an out-of-range day or
+// month), then a DST transition that removes local midnight (America/Havana,
+// 2026-03-08) makes time.Date normalise midnight into the previous day, so this
+// steps forward to the first instant that actually falls on the date.
+func dayStart(y int, m time.Month, d int, loc *time.Location) time.Time {
+	// Noon is never inside a DST gap, so it normalises the components reliably.
+	y, m, d = time.Date(y, m, d, 12, 0, 0, 0, loc).Date()
+	start := time.Date(y, m, d, 0, 0, 0, 0, loc)
+	for {
+		sy, sm, sd := start.Date()
+		if sy == y && sm == m && sd == d {
+			return start
+		}
+		start = start.Add(time.Minute)
+	}
+}
+
+// addDays returns the first instant of the local calendar date n days after t.
+// It advances by calendar date rather than by AddDate on an instant, which
+// would repeat or skip a date where local midnight is missing.
+func addDays(t time.Time, n int) time.Time {
+	y, m, d := t.Date()
+	return dayStart(y, m, d+n, t.Location())
 }
 
 // weekStart returns the Monday midnight of the week containing t, in t's
@@ -1917,13 +2007,12 @@ func weekStart(t time.Time) time.Time {
 	if weekday == 0 {
 		weekday = 7
 	}
-	day := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
-	return day.AddDate(0, 0, -(weekday - 1))
+	return addDays(t, -(weekday - 1))
 }
 
 // firstOfMonth is the anchor month's first day at midnight in its location.
 func firstOfMonth(t time.Time) time.Time {
-	return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, t.Location())
+	return dayStart(t.Year(), t.Month(), 1, t.Location())
 }
 
 // viewWindow returns the half-open window [from, to) a view expands and queries
@@ -1933,15 +2022,15 @@ func firstOfMonth(t time.Time) time.Time {
 func viewWindow(view calendarView, anchor time.Time) (from, to time.Time) {
 	switch view {
 	case viewDay:
-		return anchor, anchor.AddDate(0, 0, 1)
+		return anchor, addDays(anchor, 1)
 	case viewWeek:
 		start := weekStart(anchor)
-		return start, start.AddDate(0, 0, 7)
+		return start, addDays(start, 7)
 	case viewMonth:
 		start := weekStart(firstOfMonth(anchor))
-		return start, start.AddDate(0, 0, monthGridDays)
+		return start, addDays(start, monthGridDays)
 	default:
-		return anchor, anchor.AddDate(0, 0, agendaWindowDays)
+		return anchor, addDays(anchor, agendaWindowDays)
 	}
 }
 
@@ -1950,13 +2039,13 @@ func viewWindow(view calendarView, anchor time.Time) (from, to time.Time) {
 func shiftAnchor(view calendarView, anchor time.Time, steps int) time.Time {
 	switch view {
 	case viewDay:
-		return anchor.AddDate(0, 0, steps)
+		return addDays(anchor, steps)
 	case viewWeek:
-		return anchor.AddDate(0, 0, 7*steps)
+		return addDays(anchor, 7*steps)
 	case viewMonth:
-		return firstOfMonth(anchor).AddDate(0, steps, 0)
+		return dayStart(anchor.Year(), anchor.Month()+time.Month(steps), 1, anchor.Location())
 	default:
-		return anchor.AddDate(0, 0, agendaWindowDays*steps)
+		return addDays(anchor, agendaWindowDays*steps)
 	}
 }
 
@@ -1977,7 +2066,7 @@ func windowLabel(view calendarView, anchor, from, to, today time.Time) string {
 	case viewDay:
 		return anchor.Format("2 January 2006")
 	case viewWeek:
-		return weekRangeLabel(from, to.AddDate(0, 0, -1))
+		return weekRangeLabel(from, addDays(to, -1))
 	case viewMonth:
 		return anchor.Format("January 2006")
 	default:
@@ -2020,9 +2109,18 @@ func calendarDateKey(t time.Time) dateKey {
 func materializeDays(entries []agendaEntry, from, to time.Time, grid bool) []agendaDay {
 	var days []agendaDay
 	index := make(map[dateKey]int)
-	for d := from; d.Before(to); d = d.AddDate(0, 0, 1) {
-		index[calendarDateKey(d)] = len(days)
-		days = append(days, agendaDay{key: d})
+	loc := from.Location()
+	y, m, d := from.Date()
+	for i := 0; ; i++ {
+		// Advance the cursor at local noon, which never falls in a DST gap, so
+		// the calendar date stays exact where local midnight is missing.
+		cy, cm, cd := time.Date(y, m, d+i, 12, 0, 0, 0, loc).Date()
+		key := dayStart(cy, cm, cd, loc)
+		if !key.Before(to) {
+			break
+		}
+		index[calendarDateKey(key)] = len(days)
+		days = append(days, agendaDay{key: key})
 	}
 	for _, entry := range entries {
 		i, ok := index[calendarDateKey(entry.day)]
@@ -2046,7 +2144,7 @@ func materializeDays(entries []agendaEntry, from, to time.Time, grid bool) []age
 // height are percentages of the day's real duration, so a 23- or 25-hour DST
 // day still maps an event to its true elapsed offset from local midnight.
 func (e agendaEntry) gridBlock(dayKey time.Time) gridBlock {
-	windowEnd := dayKey.AddDate(0, 0, 1)
+	windowEnd := addDays(dayKey, 1)
 	span := windowEnd.Sub(dayKey)
 	start, end := e.start, e.end
 	if !end.After(start) {
@@ -2091,7 +2189,7 @@ func layoutGrid(days []agendaDay) []agendaDay {
 		day := days[i]
 		day.Weekday = day.key.Format("Mon")
 		day.DayStartISO = day.key.Format(time.RFC3339)
-		day.DayEndISO = day.key.AddDate(0, 0, 1).Format(time.RFC3339)
+		day.DayEndISO = addDays(day.key, 1).Format(time.RFC3339)
 		day.Marks = gridMarks(day)
 		assignLanes(day.GridBlocks)
 		out = append(out, day)
@@ -2100,11 +2198,13 @@ func layoutGrid(days []agendaDay) []agendaDay {
 }
 
 // gridMarks lists a day's hour lines. It steps by one real hour from local
-// midnight, so a spring-forward day skips the missing 02:00 and a fall-back day
-// repeats 01:00, keeping each mark at its true elapsed offset.
+// midnight to the next local midnight, so a spring-forward day skips the
+// missing 02:00 and a fall-back day repeats 01:00, keeping each mark at its
+// true elapsed offset. A day whose local midnight does not exist (America/Havana
+// on 2026-03-08) opens at 01:00 and is 23 hours long.
 func gridMarks(day agendaDay) []gridHourMark {
 	start := day.key
-	end := start.AddDate(0, 0, 1)
+	end := addDays(start, 1)
 	span := end.Sub(start)
 	var marks []gridHourMark
 	for t := start; t.Before(end); t = t.Add(time.Hour) {

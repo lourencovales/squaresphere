@@ -64,6 +64,7 @@ func openSQLite(ctx context.Context, cfg SQLite) (*Backend, error) {
 		},
 		close:   db.Close,
 		migrate: db.Migrate,
+		ping:    db.Ping,
 	}, nil
 }
 

@@ -113,6 +113,20 @@ is [ADR-0015](adr/0015-sqlite-storage-backend.md); the invitation model is
 Accepted limitations, inherent (no planned work) and open, plus the residual
 gaps v0.8 introduces:
 
+> **v0.9 update — some of these are closed.** [`docs/release-notes-v0.9.md`](release-notes-v0.9.md)
+> closes five of the open items below: the whole-event reply ledger now
+> survives a rebuild; the invitation retry is a read-only action with no
+> editable form to discard; an occurrence-level delete surfaces its own retry;
+> a retried clear-all `CANCEL` carries the same `ORGANIZER`/`CN`/`From` as the
+> first attempt; and the hour-grid cosmetics are fixed (a grid retry
+> re-renders the grid, DST hour labels are per column, and a midnight-less day
+> such as `America/Havana` keys correctly). This file remains the historical
+> v0.8 record. **Still genuinely open here:** *queued actions and client-side
+> calendar sync* — deferred, and blocked on superseding
+> [ADR-0014](adr/0014-offline-service-worker.md); *`RebuildSearchIndex` is
+> operator-run*; *SQLite search short terms*; and everything marked **inherent**
+> or carried forward from v0.7.
+
 - **Inherent: unsigned invitations (no S/MIME).** RFC 6047 requires S/MIME
   authentication for iMIP; certificate handling, trust, and UI are a project of
   their own, so invitations stay unsigned per [ADR-0013](adr/0013-imip-invitations.md),

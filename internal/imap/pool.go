@@ -141,15 +141,13 @@ func (c *Conn) Client() *Client { return c.client }
 // closed if the server stalls, so Select never hangs on an unresponsive server
 // and honours a caller that gives up.
 func (c *Conn) Select(ctx context.Context, mailbox string) (*imap.SelectData, error) {
-	condStore, err := c.supportsCondStore()
+	condStore, err := c.supportsCondStore(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var data *imap.SelectData
-	err = boundedWait(ctx, c.pool.commandTimeout, c.client, func() error {
-		var serr error
-		data, serr = c.client.c.Select(mailbox, &imap.SelectOptions{CondStore: condStore}).Wait()
-		return serr
+	data, err = boundedValue(ctx, c.pool.commandTimeout, c.client, func() (*imap.SelectData, error) {
+		return c.client.c.Select(mailbox, &imap.SelectOptions{CondStore: condStore}).Wait()
 	})
 	if err != nil {
 		return nil, err
@@ -160,13 +158,31 @@ func (c *Conn) Select(ctx context.Context, mailbox string) (*imap.SelectData, er
 }
 
 // supportsCondStore reports whether the server advertises CONDSTORE, so SELECT
-// can request it. Without it the sync ladder cannot patch and rebuilds.
-func (c *Conn) supportsCondStore() (bool, error) {
-	caps, err := c.client.c.Capability().Wait()
+// can request it. Without it the sync ladder cannot patch and rebuilds. The
+// probe is bounded like every other pooled command: a server that answers LOGIN
+// and then stalls on CAPABILITY must not hold the connection Select borrowed.
+func (c *Conn) supportsCondStore(ctx context.Context) (bool, error) {
+	caps, err := c.capability(ctx)
 	if err != nil {
-		return false, fmt.Errorf("imap: capability: %w", err)
+		return false, err
 	}
 	return caps.Has(imap.CapCondStore), nil
+}
+
+// capability issues CAPABILITY under the pool's command timeout and ctx —
+// whichever fires first — so a server that accepts the command and never
+// answers cannot hold the pooled connection, and the render or sync that
+// borrowed it, open. On timeout the client is closed to unblock the in-flight
+// read, exactly as every other bounded wait does; the pool reconnects on the
+// next Acquire.
+func (c *Conn) capability(ctx context.Context) (imap.CapSet, error) {
+	caps, err := boundedValue(ctx, c.pool.commandTimeout, c.client, func() (imap.CapSet, error) {
+		return c.client.c.Capability().Wait()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("imap: capability: %w", err)
+	}
+	return caps, nil
 }
 
 // Mailbox returns the mailbox this connection last selected, or "" when none.
@@ -311,11 +327,8 @@ func (p *Pool) revive(ctx context.Context, c *Conn) error {
 		return err
 	}
 	if c.mailbox != "" {
-		var data *imap.SelectData
-		err := boundedWait(ctx, p.commandTimeout, client, func() error {
-			var serr error
-			data, serr = client.c.Select(c.mailbox, nil).Wait()
-			return serr
+		data, err := boundedValue(ctx, p.commandTimeout, client, func() (*imap.SelectData, error) {
+			return client.c.Select(c.mailbox, nil).Wait()
 		})
 		if err != nil {
 			_ = client.Close()
@@ -359,6 +372,35 @@ func boundedWait(ctx context.Context, timeout time.Duration, client *Client, fn 
 		_ = client.Close()
 		return waitCtx.Err()
 	}
+}
+
+// boundedValue is boundedWait for a command that produces a value, and it exists
+// because the obvious shape races.
+//
+// On timeout boundedWait returns while fn's goroutine is still running. A closure
+// that writes a captured variable which the caller then reads is therefore a data
+// race against the abandoned goroutine — reachable whenever a server stalls, which
+// is exactly the case the bound exists for. Carrying the value over a buffered
+// channel means the timeout path shares nothing with the caller.
+func boundedValue[T any](ctx context.Context, timeout time.Duration, client *Client, fn func() (T, error)) (T, error) {
+	type result struct {
+		value T
+		err   error
+	}
+	// Buffered, so the abandoned goroutine can always finish its send and exit
+	// rather than blocking forever on a channel nobody will read.
+	done := make(chan result, 1)
+	waitErr := boundedWait(ctx, timeout, client, func() error {
+		v, err := fn()
+		done <- result{value: v, err: err}
+		return err
+	})
+	if waitErr != nil {
+		var zero T
+		return zero, waitErr
+	}
+	r := <-done
+	return r.value, r.err
 }
 
 // dial opens and authenticates a fresh connection. The dialer's timeout is not

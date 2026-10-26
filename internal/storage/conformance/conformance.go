@@ -84,6 +84,7 @@ func Cases() []Case {
 		{"session_expire_and_purge", caseSessionExpireAndPurge},
 		{"session_delete_is_idempotent", caseSessionDeleteIsIdempotent},
 		{"rate_limit_windows_and_concurrency", caseRateLimitWindowsAndConcurrency},
+		{"rate_limit_release_is_atomic", caseRateLimitReleaseIsAtomic},
 		{"settings_default_and_replace", caseSettingsDefaultAndReplace},
 		{"calendar_prefs_replace_and_order", caseCalendarPrefsReplaceAndOrder},
 		{"identities_round_trip_and_unique_violation", caseIdentitiesRoundTripAndUniqueViolation},
@@ -382,12 +383,96 @@ func caseRateLimitWindowsAndConcurrency(ctx context.Context, s Store) error {
 		return fmt.Errorf("FailureCount after concurrent increments = (%d, %v), want (%d, nil)", n, err, callers)
 	}
 
+	// ReleaseFailure undoes one reservation without disturbing the rest, and
+	// takes the counter to zero when it held the only one: an unreachable mail
+	// server releases its reservation rather than counting a failure. A release
+	// on an already-absent window is a no-op, not an error. (The zeroed row may
+	// remain, which FailureCount reports as the contract's zero.)
+	releaseKey := "conformance:login:ip:203.0.113.9"
+	for range 3 {
+		if _, err := s.Failures.IncrementFailure(ctx, releaseKey, window); err != nil {
+			return fmt.Errorf("IncrementFailure for release: %w", err)
+		}
+	}
+	if err := s.Failures.ReleaseFailure(ctx, releaseKey, window); err != nil {
+		return fmt.Errorf("ReleaseFailure: %w", err)
+	}
+	if n, err := s.Failures.FailureCount(ctx, releaseKey, window); err != nil || n != 2 {
+		return fmt.Errorf("FailureCount after ReleaseFailure = (%d, %v), want (2, nil)", n, err)
+	}
+	for range 3 {
+		if err := s.Failures.ReleaseFailure(ctx, releaseKey, window); err != nil {
+			return fmt.Errorf("ReleaseFailure to empty: %w", err)
+		}
+	}
+	if n, err := s.Failures.FailureCount(ctx, releaseKey, window); err != nil || n != 0 {
+		return fmt.Errorf("FailureCount after releasing all = (%d, %v), want (0, nil)", n, err)
+	}
+
 	if err := s.Failures.ClearFailures(ctx, key); err != nil {
 		return fmt.Errorf("ClearFailures: %w", err)
 	}
 	for _, start := range []time.Time{window, next} {
 		if n, err := s.Failures.FailureCount(ctx, key, start); err != nil || n != 0 {
 			return fmt.Errorf("FailureCount after ClearFailures = (%d, %v), want (0, nil)", n, err)
+		}
+	}
+	return nil
+}
+
+// caseRateLimitReleaseIsAtomic pins the release half of the login reservation
+// path under concurrency: two releases racing on a two-slot window must
+// decrement it twice, not once. The predecessor ran the release as a delete
+// followed by a decrement, so both racers could read count = 2, both no-op the
+// delete, and only one decrement land — a released reservation stayed behind and
+// counted toward a lockout. The window is refilled each round and must read zero
+// after every pair, which also pins that a release of the last slot is not an
+// error and that the emptied window is reusable. A release against a window that
+// was never incremented is checked first: it must be a no-op, not an error.
+func caseRateLimitReleaseIsAtomic(ctx context.Context, s Store) error {
+	key := "conformance:login:ip:203.0.113.11"
+	window := time.Date(2026, time.July, 1, 12, 0, 0, 0, time.UTC)
+
+	// The guarded decrement matches no row here, so the release simply does
+	// nothing — including creating no row FailureCount would then report.
+	untouched := window.Add(-time.Hour)
+	if err := s.Failures.ReleaseFailure(ctx, key, untouched); err != nil {
+		return fmt.Errorf("ReleaseFailure on an absent window: %w", err)
+	}
+	if n, err := s.Failures.FailureCount(ctx, key, untouched); err != nil || n != 0 {
+		return fmt.Errorf("FailureCount after releasing an absent window = (%d, %v), want (0, nil)", n, err)
+	}
+
+	const rounds = 8
+	for round := range rounds {
+		for range 2 {
+			if _, err := s.Failures.IncrementFailure(ctx, key, window); err != nil {
+				return fmt.Errorf("round %d: IncrementFailure: %w", round, err)
+			}
+		}
+		// Both releases are released from the same start signal so the race the
+		// two-statement release lost is actually presented, not just possible. The
+		// interleaving is presented, not forced: a single green run against a
+		// reverted release is not proof of safety, which is why the assertion is
+		// exact (the count must reach zero) and repeated across rounds.
+		start := make(chan struct{})
+		errs := make([]error, 2)
+		var wg sync.WaitGroup
+		for i := range errs {
+			wg.Go(func() {
+				<-start
+				errs[i] = s.Failures.ReleaseFailure(ctx, key, window)
+			})
+		}
+		close(start)
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				return fmt.Errorf("round %d: concurrent ReleaseFailure caller %d: %w", round, i, err)
+			}
+		}
+		if n, err := s.Failures.FailureCount(ctx, key, window); err != nil || n != 0 {
+			return fmt.Errorf("round %d: FailureCount after two concurrent releases = (%d, %v), want (0, nil)", round, n, err)
 		}
 	}
 	return nil

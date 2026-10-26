@@ -1,7 +1,7 @@
 # Test coverage
 
-This is the coverage picture for the v0.1 test pyramid: what is measured, how to
-reproduce it, and where coverage is deliberately thin because a unit test cannot
+This is the coverage picture: what is measured, how to reproduce it, where it is
+**enforced**, and where coverage is deliberately thin because a unit test cannot
 reach the code.
 
 ## How to run
@@ -36,28 +36,65 @@ expected; the integration suite is what proves those paths (see
 
 ## Current picture
 
-Measured on the dev stack (Go 1.27, `-race`):
+Measured on the dev stack (Go 1.27, `-race`) at the v1.0 work, in ascending
+order so the thin packages are visible:
 
 | Package | Statements |
 | --- | --- |
-| `internal/auth` | 84.6% |
-| `internal/cache` | 87.6% |
-| `internal/compose` | 86.6% |
-| `internal/config` | 79.0% |
-| `internal/imap` | 85.9% |
-| `internal/mailparse` | 94.9% |
-| `internal/plugins` | 95.6% |
-| `internal/sanitize` | 94.8% |
-| `internal/server` | 77.3% |
-| `internal/session` | 89.2% |
-| `internal/smtp` | 84.0% |
-| `internal/store` | 76.7% |
-| `internal/updates` | 96.0% |
+| `cmd/webmail` | 1.8% |
+| `cmd/migrate` | 20.8% |
+| `cmd/webmail-rotate-key` | 23.7% |
+| `cmd/webmail-migrate-store` | 47.9% |
+| `internal/storage/conformance` | 66.8% |
+| `internal/store` | 77.6% |
+| `internal/server` | 78.7% |
+| `internal/managesieve` | 79.0% |
+| `internal/storage/migratestore` | 79.4% |
+| `internal/storage/sqlite` | 80.2% |
+| `internal/smtp` | 81.3% |
+| `internal/config` | 81.9% |
+| `internal/compose` | 82.0% |
+| `internal/cache` | 84.1% |
+| `internal/imap` | 85.4% |
+| `internal/storage` | 86.4% |
+| `internal/addressbook` | 87.0% |
+| `internal/session` | 87.7% |
+| `internal/calendar` | 88.9% |
 | `internal/web` | 89.5% |
-| **module total** | **81.9%** |
+| `internal/sanitize` | 91.9% |
+| `internal/auth` | 92.3% |
+| `internal/mailparse` | 94.6% |
+| `internal/plugins` | 94.9% |
+| `internal/dav` | 95.9% |
+| `internal/updates` | 96.0% |
+| **module total** | **80.5%** |
 
-`cmd/webmail`, `cmd/migrate` and the embedded-asset helpers are wiring covered
-end to end by the integration suite and a manual `ci.sh` run, not by unit tests.
+The `cmd/*` packages are wiring — flag parsing, config loading, and handing the
+result to the libraries that do the work — and are exercised end to end by the
+integration suite and by manual runs rather than by unit tests. That is why they
+sit low, and why `internal/dav` at 95.9% matters more to this number than
+`cmd/webmail` at 1.8% does.
+
+**This table replaced one that was wrong.** Until the v1.0 work it showed a
+81.9% module total from the v0.1 test pyramid, and omitted every package added
+since — `calendar`, `dav`, `addressbook`, `storage`, `managesieve` and the SQLite
+backend. The real total was 78.34%. A coverage floor chosen from that number
+would have failed on arrival.
+
+## Enforcement
+
+The floor is enforced, not reported (see `scripts/check-gate.sh`):
+
+- **`./scripts/ci.sh`** fails when the module total is below **80%**, and fails
+  when a package that ships Go code has no tests at all.
+- The **Gitea CI workflow** runs the test-presence check but not the floor: the
+  floor needs the DB-backed tests, which the hermetic CI runner cannot run. It is
+  a pre-release gate, which is where `ci.sh` runs.
+
+Why two checks: a percentage cannot catch a package whose tests were deleted
+while a well-covered package elsewhere rose to compensate, so "no package is
+untested" is checked separately. Note the granularity — the check fires when a
+package loses **all** of its tests, not when a single test file is removed.
 
 ## The named areas
 
@@ -78,26 +115,41 @@ go test ./internal/mailparse -run '^$' -fuzz FuzzParseHeaderValueNoLeak -fuzztim
 go test ./internal/mailparse -run '^$' -fuzz FuzzParseMessageNoPanic -fuzztime 60s
 ```
 
-## Coverage added by this ticket
+## What the v1.0 work added
 
-The named areas already had tests; the gap-closing pass added branch coverage
-where the profile showed genuinely untested behaviour (measured per package on
-the dev stack, before → after):
+Before the floor could be enforced, its premise had to be corrected: the module
+total was **78.34%**, not the 81.9% this document had claimed. Rather than lower
+the floor, the gap was closed:
 
 | Package | Before | After |
 | --- | --- | --- |
-| `internal/sanitize` | 93.4% | 94.8% |
-| `internal/mailparse` | 94.4% | 94.9% |
-| `internal/imap` | 85.1% | 85.9% |
-| `internal/server` | 76.0% | 77.3% |
+| `internal/dav` | 5.5% | 95.9% |
+| `internal/storage` | 49.1% | 86.4% |
+| `internal/server` | 77.4% | 78.7% |
+| **module total** | **78.34%** | **80.5%** |
 
-New tests: `ParseRemotePolicy`'s safe default for unknown/empty preferences
-(`internal/sanitize/remote_policy_test.go`); `PartError`'s section label and
-`errors.Is` unwrap (`internal/mailparse/model_test.go`); `mailMessages` /
-`addressLabel` decoding a cached envelope document (date preference, flag
-bitmask, corrupt JSON) and `responseWriter.Unwrap` reaching the wrapped writer
-(`internal/server`); `SyncBranch` and `ExpungePath` log labels
-(`internal/imap/branch_string_test.go`).
+`internal/dav` mattered most: it carries the T11 SSRF boundary — discovery
+refuses a cross-origin redirect because basic auth is replayed on re-issue — and
+it had two test functions for 472 lines. The `internal/server` gain is
+concentrated in the progressive-sync read path and its adapters (`ListMessages`,
+`envelopeWriter`, `indexWriter`), which had no tests at all.
+
+### The v0.1 gap-closing pass (history)
+
+An earlier pass closed unit-coverage gaps in the areas named above. Its
+before/after figures are deliberately **not** restated: they measure a tree that
+no longer exists, and repeating them is how this document came to carry a wrong
+module total for nine releases. What that pass left behind are the tests:
+
+- `ParseRemotePolicy`'s safe default for unknown/empty preferences
+  (`internal/sanitize/remote_policy_test.go`);
+- `PartError`'s section label and `errors.Is` unwrap
+  (`internal/mailparse/model_test.go`);
+- `mailMessages` / `addressLabel` decoding a cached envelope document (date
+  preference, flag bitmask, corrupt JSON) and `responseWriter.Unwrap` reaching the
+  wrapped writer (`internal/server`);
+- `SyncBranch` and `ExpungePath` log labels
+  (`internal/imap/branch_string_test.go`).
 
 ## Known thin spots
 

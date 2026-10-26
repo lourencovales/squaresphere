@@ -62,7 +62,7 @@ type DeleteResult struct {
 type DeleteConn interface {
 	Select(ctx context.Context, mailbox string) (*goimap.SelectData, error)
 	UIDValidity() uint32
-	SupportsUIDPlus() (bool, error)
+	SupportsUIDPlus(ctx context.Context) (bool, error)
 	MarkDeleted(set goimap.UIDSet) error
 	ExpungeUIDs(set goimap.UIDSet) error
 	ExpungeAll() error
@@ -92,7 +92,7 @@ func (d *Deleter) Delete(ctx context.Context, conn DeleteConn, userID int64, mai
 	if _, err := conn.Select(ctx, mailbox); err != nil {
 		return DeleteResult{}, fmt.Errorf("imap: delete %q: select: %w", mailbox, err)
 	}
-	uidPlus, err := conn.SupportsUIDPlus()
+	uidPlus, err := conn.SupportsUIDPlus(ctx)
 	if err != nil {
 		return DeleteResult{}, fmt.Errorf("imap: delete %q: capability: %w", mailbox, err)
 	}
@@ -156,11 +156,13 @@ func vanishedUIDs(before, after []goimap.UID) []goimap.UID {
 }
 
 // SupportsUIDPlus reports whether the server advertises the UIDPLUS extension,
-// which provides UID EXPUNGE.
-func (c *Conn) SupportsUIDPlus() (bool, error) {
-	caps, err := c.client.c.Capability().Wait()
+// which provides UID EXPUNGE. The probe is bounded by ctx and the pool's
+// command timeout: a server that answers LOGIN and then stalls on CAPABILITY
+// must not hold the connection the delete borrowed.
+func (c *Conn) SupportsUIDPlus(ctx context.Context) (bool, error) {
+	caps, err := c.capability(ctx)
 	if err != nil {
-		return false, fmt.Errorf("imap: capability: %w", err)
+		return false, err
 	}
 	return caps.Has(goimap.CapUIDPlus), nil
 }
@@ -197,16 +199,16 @@ func (c *Conn) ExpungeAll() error {
 // UID SEARCH 1:* reports them. The fallback delete diffs two calls to recover
 // the UIDs an expunge removed.
 func (c *Conn) SearchUIDs() ([]goimap.UID, error) {
-	var uids []goimap.UID
-	err := boundedWait(context.Background(), c.pool.commandTimeout, c.client, func() error {
+	// boundedValue, not a captured variable: on timeout the closure's goroutine is
+	// still running, so writing a variable the caller then reads races it.
+	uids, err := boundedValue(context.Background(), c.pool.commandTimeout, c.client, func() ([]goimap.UID, error) {
 		var set goimap.SeqSet
 		set.AddRange(1, 0) // 1:* — every message
 		data, err := c.client.c.UIDSearch(&goimap.SearchCriteria{SeqNum: []goimap.SeqSet{set}}, nil).Wait()
 		if err != nil {
-			return err
+			return nil, err
 		}
-		uids = data.AllUIDs()
-		return nil
+		return data.AllUIDs(), nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("imap: search uids: %w", err)

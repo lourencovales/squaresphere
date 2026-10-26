@@ -3,6 +3,7 @@ package sqlite
 import (
 	"errors"
 	"net/netip"
+	"strconv"
 	"testing"
 	"time"
 
@@ -231,7 +232,7 @@ func TestRotationRoundTripAgainstSQLite(t *testing.T) {
 		t.Fatalf("NewVault(new): %v", err)
 	}
 
-	ciphertext, keyID, err := oldVault.Encrypt("hunter2")
+	ciphertext, keyID, err := oldVault.Encrypt("hunter2", strconv.FormatInt(userID, 10))
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)
 	}
@@ -262,7 +263,7 @@ func TestRotationRoundTripAgainstSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get after rotation: %v", err)
 	}
-	password, err := keyring.Decrypt(got.EncryptedPassword, got.KeyID)
+	password, err := keyring.Decrypt(got.EncryptedPassword, got.KeyID, strconv.FormatInt(got.UserID, 10))
 	if err != nil {
 		t.Fatalf("Decrypt under key B: %v", err)
 	}

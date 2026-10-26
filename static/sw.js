@@ -13,9 +13,11 @@
 // Mutations are never cached or replayed.
 //
 // Two caches, because one of them is sensitive. The shell holds only public
-// static assets and is shared safely; the page cache holds rendered mail and is
-// purged whenever the session ends, so a second user on the same browser profile
-// can never be served the first user's pages (see purgePages).
+// static assets and is shared safely; the page cache holds rendered mail, is
+// purged whenever the session ends the worker can see, and is aged out after
+// PAGE_CACHE_MAX_AGE_MS, so a server-side expiry with no visible navigation
+// cannot leave the previous user's pages servable indefinitely (see purgePages
+// and isPageExpired).
 "use strict";
 
 // Bump a version to drop the matching previous cache on activate.
@@ -24,6 +26,22 @@ const PAGES_CACHE = "webmail-pages-v1";
 const CACHE_PREFIX = "webmail-";
 const OFFLINE_URL = "/static/offline.html";
 const LOGIN_PATH = "/login";
+
+// PAGE_CACHE_MAX_AGE_MS bounds how long a rendered page may be served from the
+// page cache after it was stored. A service worker cannot read the HttpOnly
+// session cookie and cannot verify a session offline, so a session that ends
+// server-side — the idle TTL, default 12h (defaultIdleTTL in
+// internal/server/auth.go) — with no navigation the worker can observe would
+// otherwise leave the previous user's pages servable to the next user of the
+// same browser profile. This is a conservative client-side bound aligned to that
+// 12h default and deliberately independent of server configuration: past it, a
+// cached page is dropped and the offline document is served instead.
+const PAGE_CACHE_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+
+// CACHED_AT_HEADER stamps a cached page with the time it was stored. The header
+// lives on the cached response only; the live response the page sees is
+// untouched.
+const CACHED_AT_HEADER = "X-Webmail-Cached-At";
 
 // The shell: everything needed to render a cached page offline. Every entry is
 // public, so precaching works before the user signs in.
@@ -255,7 +273,13 @@ async function networkFirst(request) {
   } catch {
     const cached = await caches.match(request);
     if (cached) {
-      return cached;
+      if (!isPageExpired(cached)) {
+        return cached;
+      }
+      // Too old to trust: drop it so it cannot be served to the next user of
+      // this browser profile, then fall through to the offline document.
+      const pages = await caches.open(PAGES_CACHE);
+      await pages.delete(request);
     }
     const offline = await caches.match(OFFLINE_URL);
     if (offline) {
@@ -280,7 +304,34 @@ async function putIfCacheable(request, response, cacheName) {
     return;
   }
   const cache = await caches.open(cacheName);
-  await cache.put(request, response.clone());
+  // Only the page cache is stamped: the shell is public and never aged out.
+  const stored =
+    cacheName === PAGES_CACHE ? stampCachedAt(response.clone()) : response.clone();
+  await cache.put(request, stored);
+}
+
+// stampCachedAt returns a copy of a page response carrying when it was stored,
+// so the offline fallback can age it out.
+function stampCachedAt(response) {
+  const headers = new Headers(response.headers);
+  headers.set(CACHED_AT_HEADER, String(Date.now()));
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: headers,
+  });
+}
+
+// isPageExpired reports whether a cached page has outlived
+// PAGE_CACHE_MAX_AGE_MS. A page stored with no stamp — one cached before this
+// bound existed — cannot be aged, so it is treated as expired rather than served
+// forever.
+function isPageExpired(response) {
+  const at = Number(response.headers.get(CACHED_AT_HEADER));
+  if (!Number.isFinite(at) || at <= 0) {
+    return true;
+  }
+  return Date.now() - at > PAGE_CACHE_MAX_AGE_MS;
 }
 
 function isLoginResponse(response) {

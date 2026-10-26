@@ -24,8 +24,11 @@ import (
 // freshly minted at login and stored in the session row, and is what guards
 // authenticated mutations such as logout.
 const (
-	csrfFormField  = "csrf_token"
-	csrfCookieName = "webmail_csrf"
+	csrfFormField = "csrf_token"
+	// csrfCookieName uses the __Host- prefix so the browser binds the cookie to
+	// the exact origin: the prefix is only honoured for a Secure, Path=/,
+	// Domain-less cookie, so a sibling subdomain cannot plant or overwrite it.
+	csrfCookieName = "__Host-webmail_csrf"
 	csrfCookieTTL  = time.Hour
 )
 
@@ -111,29 +114,38 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 
 	username := strings.TrimSpace(r.PostFormValue("username"))
 	password := r.PostFormValue("password")
-
-	// Enforce the failed-login lockout before touching the mail server, so a
-	// locked-out client cannot keep spending IMAP connections. The key includes
-	// the submitted username (see failureKey), so an attacker inside a trusted
-	// proxy network cannot weaponize the limiter by spoofing X-Forwarded-For for
-	// a victim's address alone.
-	if retryAfter, locked := s.loginLockedOut(r, username); locked {
-		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
-		s.loginError(w, r, http.StatusTooManyRequests, lockoutError, "")
-		return
-	}
-
 	if username == "" || password == "" {
 		s.loginError(w, r, http.StatusBadRequest, genericLoginError, username)
 		return
 	}
 
+	// Reserve a failure slot atomically before touching the mail server. The
+	// reservation both advances the counter and yields the count it produced, so a
+	// concurrent burst cannot all read the same pre-increment count and each
+	// reach the mail server: only the lockout threshold's worth of requests get a
+	// count at or below the threshold, and every later one is refused before it
+	// authenticates. The previous window is counted too, so a burst straddling a
+	// fixed-window boundary cannot spend the threshold twice. The key includes the
+	// submitted username (see failureKey), so an attacker inside a trusted proxy
+	// network cannot weaponize the limiter by spoofing X-Forwarded-For for a
+	// victim's address alone.
+	reservation, locked := s.reserveAttempt(r, username)
+	if locked {
+		w.Header().Set("Retry-After", strconv.Itoa(s.retryAfter(reservation.windowStart)))
+		s.loginError(w, r, http.StatusTooManyRequests, lockoutError, "")
+		return
+	}
+
 	if err := s.auth.Auth.Authenticate(r.Context(), username, password); err != nil {
 		if errors.Is(err, auth.ErrInvalidCredentials) {
-			s.recordFailure(r, username)
+			// The attempt was reserved above, so this failure is already counted.
 			s.loginError(w, r, http.StatusUnauthorized, genericLoginError, username)
 			return
 		}
+		// An unreachable mail server says nothing about the credentials, so the
+		// reserved slot is released: an outage neither counts toward a lockout nor
+		// locks a user out.
+		s.releaseAttempt(r.Context(), reservation)
 		s.logger.ErrorContext(r.Context(), "login: cannot reach mail server",
 			"request_id", RequestID(r.Context()), "error", err)
 		s.loginError(w, r, http.StatusBadGateway, "Cannot reach the mail server. Please try again.", username)
@@ -172,7 +184,7 @@ func (s *Server) createSession(r *http.Request, username, password string) (sess
 	if err != nil {
 		return session.Session{}, err
 	}
-	ciphertext, keyID, err := s.auth.Vault.Encrypt(password)
+	ciphertext, keyID, err := s.auth.Vault.Encrypt(password, strconv.FormatInt(userID, 10))
 	if err != nil {
 		return session.Session{}, err
 	}
@@ -327,18 +339,76 @@ func (s *Server) loginError(w http.ResponseWriter, r *http.Request, status int, 
 	}
 }
 
-// recordFailure advances the fixed-window counter for the client's address and
-// username. A failure to record must not turn a rejected login into a server
-// error.
-func (s *Server) recordFailure(r *http.Request, username string) {
+// failureReservation is one authentication attempt's reserved slot in the
+// failure counter, and the window it was reserved in. The zero value is
+// "nothing reserved": it is what a server with no failure counter yields, and
+// releaseAttempt is a no-op for it.
+type failureReservation struct {
+	key         string
+	windowStart time.Time
+	reserved    bool
+}
+
+// reserveAttempt atomically reserves one failure slot for the client's address
+// and username before the mail server is touched, and reports whether the
+// client is now past the lockout threshold. Reserving before authenticating is
+// what closes the check-then-act race: IncrementFailure advances the counter and
+// returns the count in one statement, so of a concurrent burst only the
+// threshold's worth of requests get a count at or below it, and every later one
+// is refused without authenticating. The previous window is added in too, so a
+// burst straddling the fixed-window boundary cannot spend the threshold twice.
+// A reservation for a client that is over the threshold is deliberately left in
+// place: it keeps the lock engaged while the client keeps knocking.
+func (s *Server) reserveAttempt(r *http.Request, username string) (res failureReservation, locked bool) {
 	if s.auth.Failures == nil {
+		return failureReservation{}, false
+	}
+	window := s.rateWindow()
+	start := time.Now().Truncate(window)
+	key := s.failureKey(r, username)
+	count, err := s.auth.Failures.IncrementFailure(r.Context(), key, start)
+	if err != nil {
+		// A counter that cannot be written cannot enforce a lockout; the same
+		// fail-open the counters have always had, so a store outage does not
+		// take the login page down with it.
+		s.logger.ErrorContext(r.Context(), "login: reserve failure slot",
+			"request_id", RequestID(r.Context()), "error", err)
+		return failureReservation{}, false
+	}
+	res = failureReservation{key: key, windowStart: start, reserved: true}
+	if reader, ok := s.auth.Failures.(FailureReader); ok {
+		prev, err := reader.FailureCount(r.Context(), key, start.Add(-window))
+		if err != nil {
+			s.logger.ErrorContext(r.Context(), "login: read previous-window failures",
+				"request_id", RequestID(r.Context()), "error", err)
+		} else {
+			count += prev
+		}
+	}
+	return res, count > s.lockoutThreshold()
+}
+
+// releaseAttempt undoes the reservation for an attempt that never reached the
+// mail server, so an outage neither counts toward a lockout nor locks a client
+// out. A release failure is logged and not surfaced: the request has already
+// failed for its own reason.
+func (s *Server) releaseAttempt(ctx context.Context, res failureReservation) {
+	if !res.reserved {
 		return
 	}
-	windowStart := time.Now().Truncate(s.rateWindow())
-	if _, err := s.auth.Failures.IncrementFailure(r.Context(), s.failureKey(r, username), windowStart); err != nil {
-		s.logger.ErrorContext(r.Context(), "login: record failure",
-			"request_id", RequestID(r.Context()), "error", err)
+	if err := s.auth.Failures.ReleaseFailure(ctx, res.key, res.windowStart); err != nil {
+		s.logger.ErrorContext(ctx, "login: release failure slot", "error", err)
 	}
+}
+
+// retryAfter returns how many seconds remain in the fixed window that began at
+// windowStart, at least one, for the lockout response's Retry-After header.
+func (s *Server) retryAfter(windowStart time.Time) int {
+	remaining := int(time.Until(windowStart.Add(s.rateWindow())).Seconds())
+	if remaining < 1 {
+		return 1
+	}
+	return remaining
 }
 
 // failureKey names the fixed-window counter a client's failures accumulate in.
@@ -349,34 +419,6 @@ func (s *Server) recordFailure(r *http.Request, username string) {
 // trimmed so case or whitespace cannot split one client's windows.
 func (s *Server) failureKey(r *http.Request, username string) string {
 	return "login:ip:" + s.clientIP(r) + "|user:" + strings.ToLower(strings.TrimSpace(username))
-}
-
-// loginLockedOut reports whether the client has reached the failure threshold
-// in the current fixed window, and how many seconds remain in that window. The
-// count is keyed by client IP and username, so a locked-out client recovers when
-// the window rolls over and a successful login from another client is
-// unaffected.
-func (s *Server) loginLockedOut(r *http.Request, username string) (retryAfter int, locked bool) {
-	reader, ok := s.auth.Failures.(FailureReader)
-	if !ok {
-		return 0, false
-	}
-	window := s.rateWindow()
-	start := time.Now().Truncate(window)
-	count, err := reader.FailureCount(r.Context(), s.failureKey(r, username), start)
-	if err != nil {
-		s.logger.ErrorContext(r.Context(), "login: read failure counter",
-			"request_id", RequestID(r.Context()), "error", err)
-		return 0, false
-	}
-	if count < s.lockoutThreshold() {
-		return 0, false
-	}
-	remaining := int(time.Until(start.Add(window)).Seconds())
-	if remaining < 1 {
-		remaining = 1
-	}
-	return remaining, true
 }
 
 // clearFailures drops the client's failure history after a successful login, so
@@ -548,7 +590,7 @@ func clientIP(r *http.Request) string {
 // its address by sending the header directly.
 func (s *Server) clientIP(r *http.Request) string {
 	peer := clientIP(r)
-	if len(s.auth.TrustedProxies) == 0 || !ipInPrefixes(peer, s.auth.TrustedProxies) {
+	if !s.peerIsTrustedProxy(r) {
 		return peer
 	}
 	xff := r.Header.Get("X-Forwarded-For")
@@ -569,6 +611,17 @@ func (s *Server) clientIP(r *http.Request) string {
 	}
 	// Every element is a trusted hop; the leftmost is the original client.
 	return strings.TrimSpace(parts[0])
+}
+
+// peerIsTrustedProxy reports whether the request's transport peer is inside a
+// configured trusted-proxy network, which is what lets a forwarded header be
+// honored. With no configured prefixes the answer is always false, so the peer
+// address and the request's own TLS state are the only sources.
+func (s *Server) peerIsTrustedProxy(r *http.Request) bool {
+	if len(s.auth.TrustedProxies) == 0 {
+		return false
+	}
+	return ipInPrefixes(clientIP(r), s.auth.TrustedProxies)
 }
 
 // ipInPrefixes reports whether ip, a host string without a port, parses and

@@ -76,7 +76,8 @@ record is [`docs/BLUEPRINT.md`](BLUEPRINT.md). The v0.5 baseline is
 - **A whole-event calendar edit resets the per-attendee reply ledger**
   (the edit rebuilds the `ATTENDEE` lines), so a later out-of-order reply is then
   applied rather than rejected — a benign last-applied-wins, never a
-  wrong-direction drop.
+  wrong-direction drop. **Closed in v0.9** (the ledger now survives every
+  rebuild) — see [`docs/release-notes-v0.9.md`](release-notes-v0.9.md).
 - Unchanged from v0.5: invitations are unsigned (no S/MIME); calendar `CANCEL`
   is remove-only; no hour grid/drag-resize; no calendar sharing/ACLs.
 

@@ -148,6 +148,7 @@ func main() {
 	messages := server.NewCachedMessageStore(registry, backend.Index, backend.Envelopes)
 
 	srv := server.New(slog.Default(), renderer, webmail.Static(),
+		server.WithHealthProbe(backend),
 		server.WithFolders(server.NewPoolFolderSource(registry)),
 		server.WithDraftSaver(server.NewPoolDraftSaver(registry)),
 		server.WithMessages(messages),

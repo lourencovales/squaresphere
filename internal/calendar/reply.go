@@ -84,15 +84,35 @@ func masterComponent(cal *ical.Calendar, uid string) *ical.Component {
 
 // The X- property this app writes on a stored VEVENT to remember the removal
 // CANCELs the resource still owes. It names one removed attendee per property.
-// It rides on the stored resource only: outgoing iTIP messages are built from
-// the event model, whose rebuild drops it (see Event.component), so it never
-// reaches the wire.
-const propPendingCancel = "X-WEBMAIL-CANCEL-PENDING"
+// Two X- parameters carry the send identity the first attempt used, so a retry
+// after a clear-all (which leaves the master personal, with no ORGANIZER left to
+// re-derive from) sends what the first attempt would have sent (ticket 03). They
+// ride on the stored resource only: outgoing iTIP messages are built from the
+// event model, whose rebuild drops them (see Event.component), so they never
+// reach the wire.
+const (
+	propPendingCancel             = "X-WEBMAIL-CANCEL-PENDING"
+	paramPendingCancelOrganizer   = "X-WEBMAIL-CANCEL-ORGANIZER"
+	paramPendingCancelOrganizerCN = "X-WEBMAIL-CANCEL-ORGANIZER-CN"
+)
 
-// PendingCancels returns the cal-addresses recorded on the master VEVENT named
-// by uid as still owing a removal CANCEL, in the order they were written. A
-// missing master or an empty ledger yields nil.
-func PendingCancels(cal *ical.Calendar, uid string) []string {
+// PendingCancel is one removal CANCEL the stored resource still owes: the
+// removed attendee's cal-address together with the ORGANIZER/From identity the
+// first attempt used. Organizer is the CANCEL's ORGANIZER cal-address and is
+// empty when the first attempt's CANCEL carried none; OrganizerCN is its display
+// name. The From identity is re-derived from Organizer on retry (organizerIdentity
+// resolves the same send-as identity), so the address and CN are enough.
+type PendingCancel struct {
+	Address     string
+	Organizer   string
+	OrganizerCN string
+}
+
+// PendingCancels returns the removal CANCELs recorded on the master VEVENT named
+// by uid as still owed, in the order they were written. A missing master or an
+// empty ledger yields nil. A v0.8 ledger carries only the address, which decodes
+// to an entry with an empty Organizer, so an old ledger still reads.
+func PendingCancels(cal *ical.Calendar, uid string) []PendingCancel {
 	comp := masterComponent(cal, uid)
 	if comp == nil {
 		return nil
@@ -101,30 +121,41 @@ func PendingCancels(cal *ical.Calendar, uid string) []string {
 	if len(props) == 0 {
 		return nil
 	}
-	out := make([]string, 0, len(props))
+	out := make([]PendingCancel, 0, len(props))
 	for _, prop := range props {
 		if address := strings.TrimSpace(prop.Value); address != "" {
-			out = append(out, address)
+			out = append(out, PendingCancel{
+				Address:     address,
+				Organizer:   strings.TrimSpace(prop.Params.Get(paramPendingCancelOrganizer)),
+				OrganizerCN: prop.Params.Get(paramPendingCancelOrganizerCN),
+			})
 		}
 	}
 	return out
 }
 
 // SetPendingCancels replaces the removal-CANCEL ledger on the master VEVENT
-// named by uid with addresses, so a retry re-derives exactly the CANCELs still
+// named by uid with pending, so a retry re-derives exactly the CANCELs still
 // owed. An empty set (or a missing master) clears the ledger.
-func SetPendingCancels(cal *ical.Calendar, uid string, addresses []string) {
+func SetPendingCancels(cal *ical.Calendar, uid string, pending []PendingCancel) {
 	comp := masterComponent(cal, uid)
 	if comp == nil {
 		return
 	}
 	comp.Props.Del(propPendingCancel)
-	for _, address := range addresses {
-		if address = strings.TrimSpace(address); address == "" {
+	for _, entry := range pending {
+		address := strings.TrimSpace(entry.Address)
+		if address == "" {
 			continue
 		}
 		prop := ical.NewProp(propPendingCancel)
 		prop.Value = address
+		if organizer := strings.TrimSpace(entry.Organizer); organizer != "" {
+			prop.Params.Set(paramPendingCancelOrganizer, safeParamValue(organizer))
+			if entry.OrganizerCN != "" {
+				prop.Params.Set(paramPendingCancelOrganizerCN, safeParamValue(entry.OrganizerCN))
+			}
+		}
 		comp.Props.Add(prop)
 	}
 }
@@ -178,6 +209,31 @@ func SetAttendeeResponseRevision(cal *ical.Calendar, uid, address string, seq in
 	}
 	prop.Params.Set(paramResponseSequence, strconv.Itoa(seq))
 	prop.Params.Set(paramResponseDTStamp, stamp.UTC().Format(responseStampLayout))
+}
+
+// ReapplyAttendeeResponseRevisions copies the per-attendee reply ledger
+// (X-WEBMAIL-RESP-SEQ / -DTSTAMP) recorded on prior's master VEVENT named by uid
+// onto the matching ATTENDEE lines of cal. A write that rebuilds the resource
+// from the event model drops those parameters (see Event.component), so the
+// caller re-applies the stored ledger afterwards; without it a whole-event edit,
+// an occurrence write, or the stored-copy rebuild in storeAttendeeResponse
+// resets the ledger and a later out-of-order REPLY is applied instead of
+// rejected (ADR-0013). Only addresses still present as
+// attendees in cal receive a record, so a removed attendee's entry is dropped
+// rather than resurrected.
+func ReapplyAttendeeResponseRevisions(prior, cal *ical.Calendar, uid string) {
+	dst := masterComponent(cal, uid)
+	if dst == nil || prior == nil {
+		return
+	}
+	for _, att := range dst.Props[ical.PropAttendee] {
+		address := trimMailto(att.Value)
+		seq, stamp, ok := AttendeeResponseRevision(prior, uid, address)
+		if !ok {
+			continue
+		}
+		SetAttendeeResponseRevision(cal, uid, address, seq, stamp)
+	}
 }
 
 // ReplySuperseded reports whether an organizer-side REPLY for address at

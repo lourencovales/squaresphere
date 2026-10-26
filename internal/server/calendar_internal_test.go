@@ -1635,3 +1635,74 @@ func TestPendingRemindersHorizonAndOrder(t *testing.T) {
 		t.Errorf("order = [%s, %s], want [soon, at-horizon]", reminders[0].Title, reminders[1].Title)
 	}
 }
+
+// TestCalendarOccurrenceWritesKeepReplyLedger proves the RECURRENCE-ID override
+// write paths — an occurrence edit and an occurrence delete, both of which
+// rebuild the resource from the model — preserve the stored per-attendee reply
+// ledger on the master.
+func TestCalendarOccurrenceWritesKeepReplyLedger(t *testing.T) {
+	start := withinWindow(1, 9)
+	applied := time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC)
+	seed := func(t *testing.T) *fakeCalendar {
+		t.Helper()
+		fc := newFakeCalendar()
+		fc.calendars = []calendar.Calendar{workCalendar()}
+		fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/r.ics",
+			icsEvent("r", "Standup", start, start.Add(time.Hour),
+				"RRULE:FREQ=DAILY;COUNT=3\r\n"+
+					"ORGANIZER;CN=Alice:mailto:alice@example.org\r\n"+
+					"ATTENDEE;CN=Bob;PARTSTAT=ACCEPTED:mailto:bob@example.net\r\n"+
+					"SEQUENCE:2\r\n"))}
+		calendar.SetAttendeeResponseRevision(fc.objects["/cal/work"][0].Data, "r", "bob@example.net", 2, applied)
+		return fc
+	}
+	assertKept := func(t *testing.T, fc *fakeCalendar) {
+		t.Helper()
+		if len(fc.put) == 0 {
+			t.Fatal("no write to inspect")
+		}
+		seq, got, ok := calendar.AttendeeResponseRevision(fc.put[len(fc.put)-1].cal, "r", "bob@example.net")
+		if !ok || seq != 2 || !got.Equal(applied) {
+			t.Fatalf("reply ledger after the write = (%d, %s, %v), want (2, %s, true)", seq, got, ok, applied)
+		}
+	}
+
+	t.Run("occurrence save", func(t *testing.T) {
+		fc := seed(t)
+		s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+		moved := start.Add(2 * time.Hour)
+		rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+			"csrf_token":    {"csrf-1"},
+			"path":          {"/cal/work/r.ics"},
+			"uid":           {"r"},
+			"calendar":      {"/cal/work"},
+			"title":         {"Standup (moved)"},
+			"from":          {moved.Format("2006-01-02T15:04")},
+			"to":            {moved.Add(time.Hour).Format("2006-01-02T15:04")},
+			"timezone":      {"UTC"},
+			"recurring":     {"1"},
+			"recurrence_id": {recurrenceStamp(start)},
+			"scope":         {"occurrence"},
+			"repeats":       {"FREQ=DAILY;COUNT=3"},
+		}, calendarUser(), s.handleCalendarSave)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Event saved.") {
+			t.Fatalf("occurrence save failed: code=%d\n%s", rec.Code, rec.Body.String())
+		}
+		assertKept(t, fc)
+	})
+
+	t.Run("occurrence delete", func(t *testing.T) {
+		fc := seed(t)
+		s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+		rec := calendarRequest(t, http.MethodPost, "/calendar/delete", url.Values{
+			"csrf_token":    {"csrf-1"},
+			"path":          {"/cal/work/r.ics"},
+			"scope":         {"occurrence"},
+			"recurrence_id": {recurrenceStamp(start)},
+		}, calendarUser(), s.handleCalendarDelete)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Event deleted.") {
+			t.Fatalf("occurrence delete failed: code=%d\n%s", rec.Code, rec.Body.String())
+		}
+		assertKept(t, fc)
+	})
+}

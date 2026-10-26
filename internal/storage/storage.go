@@ -6,6 +6,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -54,10 +55,12 @@ type UserStore interface {
 	GetUser(ctx context.Context, id int64) (store.User, error)
 }
 
-// FailureStore records and clears failed-login attempts in the rate-limit
-// table. The server asserts the reader and resetter halves at runtime.
+// FailureStore records, reads, releases, and clears failed-login attempts in
+// the rate-limit table. The server asserts the reader and resetter halves at
+// runtime; the counter and release halves are required.
 type FailureStore interface {
 	IncrementFailure(ctx context.Context, key string, windowStart time.Time) (int, error)
+	ReleaseFailure(ctx context.Context, key string, windowStart time.Time) error
 	FailureCount(ctx context.Context, key string, windowStart time.Time) (int, error)
 	ClearFailures(ctx context.Context, key string) error
 }
@@ -121,20 +124,35 @@ type Backend struct {
 	maintain func(context.Context) error
 	migrate  func(context.Context) error
 	close    func()
+	// ping reports whether the database answers. It backs the readiness probe,
+	// so Open always sets it.
+	ping func(context.Context) error
 }
 
 // Maintain runs one bounded maintenance sweep: expired sessions and long-stale
 // failed-login windows are removed so neither table grows without bound. The
 // sweep is bounded per call so it never becomes one large, lock-heavy
 // statement.
+//
+// Like Migrate, an unset sweep is a construction error rather than a nil call.
 func (b *Backend) Maintain(ctx context.Context) error {
+	if b.maintain == nil {
+		return errors.New("storage: backend has no maintenance sweep")
+	}
 	return b.maintain(ctx)
 }
 
 // Migrate applies the backend's pending migrations. SQLite applies its schema
 // at Open, so this is an idempotent re-run; Postgres runs the pgx migration
 // runner. cmd/migrate drives migrations through this seam for either driver.
+//
+// A backend with no runner is a construction error rather than a nil call: an
+// unset field here used to panic, and a panic is a poor failure for the tool an
+// operator runs during an upgrade.
 func (b *Backend) Migrate(ctx context.Context) error {
+	if b.migrate == nil {
+		return errors.New("storage: backend has no migration runner")
+	}
 	return b.migrate(ctx)
 }
 
@@ -143,6 +161,21 @@ func (b *Backend) Close() {
 	if b.close != nil {
 		b.close()
 	}
+}
+
+// Ping reports whether the backend's database answers. It is what the readiness
+// probe asks of the process — a server that can render pages but cannot reach
+// its store is not ready — and the caller supplies the deadline, because a
+// readiness check that can hang is worse than none.
+//
+// A backend with no probe is a construction error, not "nothing to check": Open
+// always sets one, so failing closed here surfaces the mistake instead of
+// reporting a readiness the backend cannot verify.
+func (b *Backend) Ping(ctx context.Context) error {
+	if b.ping == nil {
+		return errors.New("storage: backend has no database probe")
+	}
+	return b.ping(ctx)
 }
 
 // Open selects the backend named by cfg.Driver and returns its repositories. It

@@ -1,0 +1,355 @@
+diff --git a/docs/security/threat-model.md b/docs/security/threat-model.md
+index b6036d5..ae3e255 100644
+--- a/docs/security/threat-model.md
++++ b/docs/security/threat-model.md
+@@ -127,9 +127,10 @@ the authority:
+   list, so no scripts, no forms, no same-origin access — with its own stricter
+   CSP (`default-src 'none'; img-src <request origin> data:; style-src
+   'unsafe-inline'`, `sanitize.MessageScopeCSP`). The origin is named explicitly
+-  rather than `'self'` because an **opaque origin never matches `'self'`**, and
+-  when it is empty the policy allows `data:` images only and is never widened.
+-  It is unaffected by the parent response's frame policy.
++  rather than `'self'` because an **opaque origin never matches `'self'`**.
++  When the origin is empty no same-origin source is ever named; under
++  `RemoteAllow` the policy still widens `img-src` to `http:`/`https:`, exactly as
++  it otherwise does. It is unaffected by the parent response's frame policy.
+   `internal/server/message.go`, ADR-0005, ADR-0009.
+   Covered by `TestMessageViewRendersSandboxedFrame`,
+   `TestMessageFrameRemovesJavascriptLinks`, `TestMessageScopeCSPNamesRequestOrigin`,
+@@ -178,7 +179,10 @@ send mail, delete mail, cancel a calendar event, RSVP.
+ token**: random, minted per login, stored in the session row server side, and
+ compared in **constant time** — never a cookie, so it cannot be fixed by the
+ client. Only the anonymous login form uses a double-submit cookie, because no
+-session exists yet to hold one. Every mutation route is `requireAuth` **and**
++session exists yet to hold one; that cookie is named `__Host-webmail_csrf`, and
++the `__Host-` prefix binds it to the exact origin (Secure, `Path=/`, no Domain),
++so a sibling subdomain can no longer plant or overwrite it. Every mutation route
++is `requireAuth` **and**
+ CSRF-checked. Both cookies are `HttpOnly; Secure; SameSite=Lax`, so `SameSite` is
+ an additional, independent layer under the token.
+ `internal/server/login.go` (`validCSRF`, `ensureCSRFCookie`), used at e.g.
+@@ -212,7 +216,8 @@ backup, a replica, a SQL-injection elsewhere — must not yield the passwords.
+ **Mitigation.** AES-256-GCM, a fresh random nonce per record, and an envelope
+ whose version and key id are **authenticated as additional data**, so tampering
+ with the header fails closed rather than selecting the wrong key. The key comes
+-from the environment, never the database. Plaintext never leaves the process: no
++from operator configuration (the environment or `session.encryption_key`), never
++the database. Plaintext never leaves the process: no
+ error or log path includes the password. Rotation re-encrypts rows under a new
+ active key while retired keys stay decryption-only, so an interrupted rotation
+ leaves every row readable. `internal/session/vault.go`,
+@@ -304,9 +309,11 @@ Covered by the part/attachment handler tests and `TestSecurityHeadersStrictSet`.
+ Search terms, folder names, UIDs and calendar identifiers reach SQL.
+ 
+ **Mitigation.** All persistence goes through the `internal/storage` seam with
+-parameterized statements; the only dynamically-built SQL is a fixed FTS5 match
+-against a bound parameter (SQLite) or a scan (Postgres), never interpolated user
+-text. Both backends are validated by one shared conformance suite. ADR-0015.
++parameterized statements, and **no SQL is ever built from user-controlled
++text**. The FTS5 match is a fixed statement against a bound parameter (SQLite) or
++a scan (Postgres); `internal/storage/migratestore` assembles statements from
++table- and column-name constants, while every value stays bound. Both backends
++are validated by one shared conformance suite. ADR-0015.
+ 
+ ### T11 — SSRF through DAV discovery
+ 
+@@ -330,8 +337,9 @@ must not be reflected to the user.
+ 
+ **Mitigation.** Generic user-facing errors on credential failure and on internal
+ errors; the vault's error paths never include the password; DAV URLs are redacted
+-in log records; panics are recovered and rendered as a generic error with the
+-request id, not a stack trace. `internal/server/middleware.go` (`Recover`,
++in log records; panics are recovered and rendered as a generic error — the
++request id appears in the `X-Request-Id` response header and in the server log,
++never in the response body, and never as a stack trace. `internal/server/middleware.go` (`Recover`,
+ `renderError`), `internal/dav/url.go`.
+ 
+ ### T13 — Client-IP trust
+@@ -434,6 +442,24 @@ gaps, all recorded here rather than quietly closed:
+ | T13 documented one forwarded-header policy but the frame origin honours `X-Forwarded-Proto` ungated | P2 (consistency pass) | **Follow-up** — gate it, or state the host-only constraint as the reason |
+ | A stalled mail server was neither a named threat nor a claimed mitigation, though the bound now exists | P3 (consistency pass) | **Follow-up** — name the threat and claim the bound |
+ 
++### From the v1.0 executing security re-audit
++
++The agent passes above reasoned from source. A later pass executed the probes and
++tests and had the results reviewed; every finding was P2 and report-only. Each is
++closed here by a claim correction or a code fix, so none is left as an unstated
++gap:
++
++| Finding | Disposition |
++| --- | --- |
++| T1 said an empty origin "allows `data:` images only and is never widened"; `MessageScopeCSP` widens `img-src` to `http:`/`https:` under `RemoteAllow` even with an empty origin | **Claim corrected** (T1); the boundary held because `requestOrigin` always returns `scheme://host` |
++| T12 said panics render "with the request id"; the id is in the `X-Request-Id` header and the log, not the body | **Claim corrected** (T12) |
++| T5 said the vault key "comes from the environment"; it may also be `session.encryption_key` in TOML | **Claim corrected** (T5) |
++| T10 named only the FTS5 match as dynamic SQL; `internal/storage/migratestore` also assembles SQL from table/column-name constants | **Claim corrected** (T10) |
++| The anonymous login form's double-submit CSRF cookie could be fixated by an attacker controlling a sibling subdomain | **Fixed** — the cookie is now `__Host-webmail_csrf`, bound to the exact origin; T3 updated, pinned by `TestLoginCSRFCookieIsHostBound` and `TestLoginIgnoresLegacyCSRFCookie` |
++| iMIP `storeAttendeeResponse` built a DAV path from the sender-controlled `inv.master.UID` via `url.PathEscape`, so `../../victim` became `..%2F..%2Fvictim.ics` | **Fixed** — `calendarUIDComponent` refuses a separator, a leading dot, an empty UID or a control character before the path is built; pinned by `TestCalendarUIDComponent` and `TestStoreAttendeeResponseRefusesHostileUID` |
++| `HTMLBody` is not rendered by any template; a future template rendering it would put mail HTML in the outer document | **Documented** — the field comment now states `SRCDoc` is the only render path and `HTMLBody` must never be rendered directly |
++| The username-folded rate-limit key adds little against a target whose webmail username is a known e-mail address | **No drift**; recorded so the mitigation is not over-read |
++
+ ## How this model is attacked
+ 
+ This document is the input to the v1.0 security work, not its conclusion: a
+diff --git a/internal/sanitize/render.go b/internal/sanitize/render.go
+index e8412f1..a5e4b0c 100644
+--- a/internal/sanitize/render.go
++++ b/internal/sanitize/render.go
+@@ -18,8 +18,9 @@ import (
+ // same-origin /mail/message/part inline-image URLs. We therefore name the
+ // request's own origin explicitly instead of the token.
+ //
+-// origin is "scheme://host". When it is empty the policy allows data: images
+-// only.
++// origin is "scheme://host". When it is empty no same-origin source is named in
++// img-src; the policy still widens to http: and https: under allowRemote,
++// exactly as it does for a non-empty origin.
+ //
+ // allowRemote widens img-src for a message whose remote content the user has
+ // explicitly allowed (RemoteAllow). Without it the policy and the body disagree
+diff --git a/internal/server/invitation.go b/internal/server/invitation.go
+index 7290002..f9f2e39 100644
+--- a/internal/server/invitation.go
++++ b/internal/server/invitation.go
+@@ -8,6 +8,7 @@ import (
+ 	"strconv"
+ 	"strings"
+ 	"time"
++	"unicode"
+ 
+ 	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
+ 	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
+@@ -239,6 +240,26 @@ func formatPerson(p *calendar.Organizer) string {
+ 	}
+ }
+ 
++// calendarUIDComponent validates a calendar UID before it is used as a DAV
++// resource path component and returns the path-escaped component. A UID is
++// sender-controlled in the iMIP path, so a separator, a leading dot, an empty
++// value, or a control character is refused: url.PathEscape would leave a
++// separator as `%2F`/`%5C`, which a DAV server that decodes it could read as a
++// traversal, and a dot-prefixed name is not a resource the webmail wrote. The
++// error is errCalendarWrite so the caller refuses the write as it would any
++// other failed store operation.
++func calendarUIDComponent(uid string) (string, error) {
++	if uid == "" || strings.HasPrefix(uid, ".") {
++		return "", errCalendarWrite
++	}
++	for _, r := range uid {
++		if r == '/' || r == '\\' || unicode.IsControl(r) {
++			return "", errCalendarWrite
++		}
++	}
++	return url.PathEscape(uid), nil
++}
++
+ // storeAttendeeResponse writes the user's chosen PARTSTAT to their stored copy
+ // of the event, creating the resource when it is absent (design §5.3).
+ //
+@@ -301,7 +322,13 @@ func (s *Server) storeAttendeeResponse(ctx context.Context, user *AuthUser, inv
+ 	}
+ 	event := inv.master
+ 	updateAttendee(&event, inv.attendee.Address, partStat)
+-	path := strings.TrimSuffix(calendars[0].Path, "/") + "/" + url.PathEscape(inv.master.UID) + ".ics"
++	uid, err := calendarUIDComponent(inv.master.UID)
++	if err != nil {
++		s.logger.ErrorContext(ctx, "invitation: refusing a hostile calendar UID",
++			"request_id", RequestID(ctx), "user", user.Username, "uid", inv.master.UID)
++		return errCalendarWrite
++	}
++	path := strings.TrimSuffix(calendars[0].Path, "/") + "/" + uid + ".ics"
+ 	return s.putEvents(ctx, user, calStore, path, []calendar.Event{event})
+ }
+ 
+diff --git a/internal/server/invitation_internal_test.go b/internal/server/invitation_internal_test.go
+index d54672f..a918f08 100644
+--- a/internal/server/invitation_internal_test.go
++++ b/internal/server/invitation_internal_test.go
+@@ -562,6 +562,67 @@ func TestStoreAttendeeResponseKeepsReplyLedger(t *testing.T) {
+ 	}
+ }
+ 
++// TestCalendarUIDComponent pins the UID validation that guards the DAV resource
++// path: a sentinel-free, well-formed UID passes through escaped, while a
++// separator, a leading dot, an empty value or a control character is refused so
++// a sender-controlled UID can never shape the path.
++func TestCalendarUIDComponent(t *testing.T) {
++	tests := []struct {
++		name string
++		uid  string
++		want string
++		ok   bool
++	}{
++		{name: "normal", uid: "e-uid@example.org", want: "e-uid@example.org", ok: true},
++		{name: "escaped space", uid: "e uid", want: "e%20uid", ok: true},
++		{name: "traversal", uid: "../../victim", ok: false},
++		{name: "slash", uid: "a/b", ok: false},
++		{name: "backslash", uid: `..\x`, ok: false},
++		{name: "leading dot", uid: ".hidden", ok: false},
++		{name: "empty", uid: "", ok: false},
++		{name: "control", uid: "abc\x00def", ok: false},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			got, err := calendarUIDComponent(tt.uid)
++			if tt.ok {
++				if err != nil || got != tt.want {
++					t.Fatalf("calendarUIDComponent(%q) = (%q, %v), want (%q, nil)", tt.uid, got, err, tt.want)
++				}
++				return
++			}
++			if !errors.Is(err, errCalendarWrite) || got != "" {
++				t.Fatalf("calendarUIDComponent(%q) = (%q, %v), want (\"\", errCalendarWrite)", tt.uid, got, err)
++			}
++		})
++	}
++}
++
++// TestStoreAttendeeResponseRefusesHostileUID proves the create path refuses a
++// sender-controlled UID that could shape the resource path, rather than
++// escaping a separator into it.
++func TestStoreAttendeeResponseRefusesHostileUID(t *testing.T) {
++	for _, uid := range []string{"../../victim", "a/b", `..\x`, ".hidden"} {
++		t.Run(uid, func(t *testing.T) {
++			fc := newFakeCalendar()
++			fc.calendars = []calendar.Calendar{workCalendar()}
++			s := invitationServerFor(t, fc, nil, nil, nil)
++			inv := &invitation{
++				method:   calendar.MethodRequest,
++				master:   requestEvent(uid, "Project sync", 0, calendar.Attendee{Address: "bob@example.net", RSVP: true}),
++				attendee: &calendar.Attendee{Address: "bob@example.net"},
++			}
++			err := s.storeAttendeeResponse(t.Context(), invitationUser(), inv, "ACCEPTED")
++			if !errors.Is(err, errCalendarWrite) {
++				t.Fatalf("storeAttendeeResponse(uid=%q) error = %v, want errCalendarWrite", uid, err)
++			}
++			if len(fc.put) != 0 {
++				t.Errorf("uid=%q wrote %d objects, want 0", uid, len(fc.put))
++			}
++		})
++	}
++}
++
+ // TestInvitationRefusesToDuplicateStoredResource proves the create-at-\n// calendars[0] fallback is refused (and logged) when a stored copy already
+ // exists but the rebuilt invitation no longer names the user, so no second
+ // resource with the same UID is written.
+diff --git a/internal/server/login.go b/internal/server/login.go
+index e20c03d..4c8fe36 100644
+--- a/internal/server/login.go
++++ b/internal/server/login.go
+@@ -24,8 +24,11 @@ import (
+ // freshly minted at login and stored in the session row, and is what guards
+ // authenticated mutations such as logout.
+ const (
+-	csrfFormField  = "csrf_token"
+-	csrfCookieName = "webmail_csrf"
++	csrfFormField = "csrf_token"
++	// csrfCookieName uses the __Host- prefix so the browser binds the cookie to
++	// the exact origin: the prefix is only honoured for a Secure, Path=/,
++	// Domain-less cookie, so a sibling subdomain cannot plant or overwrite it.
++	csrfCookieName = "__Host-webmail_csrf"
+ 	csrfCookieTTL  = time.Hour
+ )
+ 
+diff --git a/internal/server/login_internal_test.go b/internal/server/login_internal_test.go
+index 0f12344..8bc14a1 100644
+--- a/internal/server/login_internal_test.go
++++ b/internal/server/login_internal_test.go
+@@ -306,6 +306,42 @@ func TestLoginGetIssuesCSRFCookie(t *testing.T) {
+ 	}
+ }
+ 
++// TestLoginCSRFCookieIsHostBound pins the __Host- prefix that binds the
++// double-submit cookie to the exact origin, so a cookie planted by an attacker
++// controlling a sibling subdomain can never be read back as the login token.
++// The prefix only matches a cookie that is Secure, Path=/, and has no Domain.
++func TestLoginCSRFCookieIsHostBound(t *testing.T) {
++	if !strings.HasPrefix(csrfCookieName, "__Host-") {
++		t.Fatalf("csrf cookie name = %q, want a __Host- prefix", csrfCookieName)
++	}
++	f := newLoginFixture(t)
++	_, cookie := f.csrfToken(t)
++	if cookie.Name != csrfCookieName || !cookie.Secure || cookie.Path != "/" || cookie.Domain != "" {
++		t.Fatalf("csrf cookie = %+v, want name %q, Secure, Path=/, no Domain", cookie, csrfCookieName)
++	}
++	if cookie.SameSite != http.SameSiteLaxMode {
++		t.Errorf("csrf cookie SameSite = %v, want Lax", cookie.SameSite)
++	}
++}
++
++// TestLoginIgnoresLegacyCSRFCookie proves a request presenting only the old,
++// unprefixed cookie name is treated as having no token, so a sibling subdomain
++// that can set `webmail_csrf` cannot fixate the anonymous login form's CSRF.
++func TestLoginIgnoresLegacyCSRFCookie(t *testing.T) {
++	f := newLoginFixture(t)
++	req := httptest.NewRequest(http.MethodGet, "/login", nil)
++	req.AddCookie(&http.Cookie{Name: "webmail_csrf", Value: "legacy-fixated"})
++	rec := httptest.NewRecorder()
++	f.srv.Handler().ServeHTTP(rec, req)
++	if rec.Code != http.StatusOK {
++		t.Fatalf("GET /login status = %d, want 200", rec.Code)
++	}
++	fresh := cookieNamed(t, rec, csrfCookieName)
++	if fresh.Value == "" || fresh.Value == "legacy-fixated" {
++		t.Fatalf("login reused the legacy cookie: issued %q", fresh.Value)
++	}
++}
++
+ func TestLoginPostRejectsMissingCSRF(t *testing.T) {
+ 	f := newLoginFixture(t)
+ 	rec := f.post(t, "/login", url.Values{"username": {"alice@example.org"}, "password": {"s3cret"}})
+diff --git a/internal/server/message.go b/internal/server/message.go
+index 88d8f7c..ddc4004 100644
+--- a/internal/server/message.go
++++ b/internal/server/message.go
+@@ -103,8 +103,10 @@ type MessageView struct {
+ 	FlagURL   string
+ 
+ 	// HTMLBody is the sanitized, remote-content-processed HTML body, set only
+-	// when the message has no plain part (ADR-0008 prefers plain). It is trusted
+-	// because RenderBody sanitizes the untrusted part.
++	// when the message has no plain part (ADR-0008 prefers plain). It is the
++	// payload the render-cache tests assert on and must NEVER be rendered
++	// directly: SRCDoc is the only render path, and rendering this in the outer
++	// document would put mail HTML outside the sandboxed frame.
+ 	HTMLBody template.HTML
+ 	// RemoteBlocked reports that remote images were blocked and a click-to-load
+ 	// banner should be offered. RemoteNever reports that they are blocked for
+diff --git a/tests/integration/compose_test.go b/tests/integration/compose_test.go
+index 34723dc..977bced 100644
+--- a/tests/integration/compose_test.go
++++ b/tests/integration/compose_test.go
+@@ -220,7 +220,7 @@ func (s *composeTestServer) loginCSRFToken(t *testing.T) string {
+ 		t.Fatalf("parse server URL: %v", err)
+ 	}
+ 	for _, c := range s.client.Jar.Cookies(u) {
+-		if c.Name == "webmail_csrf" {
++		if c.Name == "__Host-webmail_csrf" {
+ 			return c.Value
+ 		}
+ 	}
+diff --git a/tests/integration/login_test.go b/tests/integration/login_test.go
+index 92bdd20..50ecc7a 100644
+--- a/tests/integration/login_test.go
++++ b/tests/integration/login_test.go
+@@ -181,7 +181,7 @@ func (s *loginServer) csrfCookie(t *testing.T) string {
+ 		t.Fatalf("parse server URL: %v", err)
+ 	}
+ 	for _, c := range s.client.Jar.Cookies(u) {
+-		if c.Name == "webmail_csrf" {
++		if c.Name == "__Host-webmail_csrf" {
+ 			return c.Value
+ 		}
+ 	}
+diff --git a/tests/integration/sent_copy_test.go b/tests/integration/sent_copy_test.go
+index 540822f..51a1c6a 100644
+--- a/tests/integration/sent_copy_test.go
++++ b/tests/integration/sent_copy_test.go
+@@ -219,7 +219,7 @@ func (s *sentCopyServer) loginCSRFToken(t *testing.T) string {
+ 		t.Fatalf("parse server URL: %v", err)
+ 	}
+ 	for _, c := range s.client.Jar.Cookies(u) {
+-		if c.Name == "webmail_csrf" {
++		if c.Name == "__Host-webmail_csrf" {
+ 			return c.Value
+ 		}
+ 	}

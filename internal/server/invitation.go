@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
 	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
@@ -239,6 +240,26 @@ func formatPerson(p *calendar.Organizer) string {
 	}
 }
 
+// calendarUIDComponent validates a calendar UID before it is used as a DAV
+// resource path component and returns the path-escaped component. A UID is
+// sender-controlled in the iMIP path, so a separator, a leading dot, an empty
+// value, or a control character is refused: url.PathEscape would leave a
+// separator as `%2F`/`%5C`, which a DAV server that decodes it could read as a
+// traversal, and a dot-prefixed name is not a resource the webmail wrote. The
+// error is errCalendarWrite so the caller refuses the write as it would any
+// other failed store operation.
+func calendarUIDComponent(uid string) (string, error) {
+	if uid == "" || strings.HasPrefix(uid, ".") {
+		return "", errCalendarWrite
+	}
+	for _, r := range uid {
+		if r == '/' || r == '\\' || unicode.IsControl(r) {
+			return "", errCalendarWrite
+		}
+	}
+	return url.PathEscape(uid), nil
+}
+
 // storeAttendeeResponse writes the user's chosen PARTSTAT to their stored copy
 // of the event, creating the resource when it is absent (design §5.3).
 //
@@ -280,6 +301,10 @@ func (s *Server) storeAttendeeResponse(ctx context.Context, user *AuthUser, inv 
 				"stored_path", stored.path, "address", inv.attendee.Address)
 			return errCalendarWrite
 		}
+		// The rebuild above goes through the event model and so drops the
+		// per-attendee reply ledger; re-apply the stored one, or a later
+		// out-of-order REPLY would be applied instead of rejected.
+		calendar.ReapplyAttendeeResponseRevisions(stored.object.Data, cal, inv.master.UID)
 		if _, err := calStore.PutObject(ctx, stored.path, cal); err != nil {
 			s.logger.ErrorContext(ctx, "invitation: store attendee response",
 				"request_id", RequestID(ctx), "user", user.Username, "uid", inv.master.UID, "error", err)
@@ -297,7 +322,13 @@ func (s *Server) storeAttendeeResponse(ctx context.Context, user *AuthUser, inv 
 	}
 	event := inv.master
 	updateAttendee(&event, inv.attendee.Address, partStat)
-	path := strings.TrimSuffix(calendars[0].Path, "/") + "/" + url.PathEscape(inv.master.UID) + ".ics"
+	uid, err := calendarUIDComponent(inv.master.UID)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "invitation: refusing a hostile calendar UID",
+			"request_id", RequestID(ctx), "user", user.Username, "uid", inv.master.UID)
+		return errCalendarWrite
+	}
+	path := strings.TrimSuffix(calendars[0].Path, "/") + "/" + uid + ".ics"
 	return s.putEvents(ctx, user, calStore, path, []calendar.Event{event})
 }
 
@@ -474,13 +505,13 @@ func (s *Server) handleMailInvitation(w http.ResponseWriter, r *http.Request) {
 	if err != nil || opened == nil || opened.Message == nil {
 		s.logger.ErrorContext(r.Context(), "invitation: open message",
 			"request_id", RequestID(r.Context()), "user", user.Username, "uid", uid, "error", err)
-		s.renderMessage(w, r, s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), requestOrigin(r)))
+		s.renderMessage(w, r, s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), s.requestOrigin(r)))
 		return
 	}
 	inv := s.resolveInvitation(r.Context(), user, opened.Message)
 	notice, actionErr := s.runInvitationIntent(r.Context(), user, inv, intent)
 
-	view := s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), requestOrigin(r))
+	view := s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), s.requestOrigin(r))
 	if view.Invitation != nil {
 		view.Invitation.Handled = true
 		view.Invitation.Notice = notice
@@ -549,13 +580,16 @@ type storedEvent struct {
 }
 
 // staleRevision reports whether the stored revision obsoletes incoming, so a
-// message carrying incoming must be ignored. A higher SEQUENCE always wins; at
-// equal SEQUENCE the DTSTAMP tie-break applies only when both sides carry one,
-// since a missing DTSTAMP (malformed iTIP) cannot prove staleness. It delegates
-// the comparison to calendar.Event.Newer.
+// message carrying incoming must be ignored. A higher SEQUENCE always wins. At
+// equal SEQUENCE the DTSTAMP tie-break needs evidence on both sides: a missing
+// incoming DTSTAMP never supersedes a stamped stored revision — the stored
+// copy is the newer one by the only revision evidence there is — while a stored
+// copy with no DTSTAMP still proves nothing and so cannot make the incoming
+// copy stale. A stamped incoming copy is compared against a stamped stored copy
+// by calendar.Event.Newer.
 func staleRevision(stored, incoming calendar.Event) bool {
-	if stored.Sequence == incoming.Sequence && (stored.DTStamp.IsZero() || incoming.DTStamp.IsZero()) {
-		return false
+	if stored.Sequence == incoming.Sequence && incoming.DTStamp.IsZero() {
+		return !stored.DTStamp.IsZero()
 	}
 	return stored.Newer(incoming)
 }
