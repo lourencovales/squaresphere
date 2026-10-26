@@ -53,21 +53,78 @@ func actionTarget(r *http.Request) (folder string, uid uint32) {
 	return folder, uint32(u)
 }
 
-// messageActionURL builds the POST endpoint for one action on one message. The
-// folder, page and uid travel in the query string so the handler can re-render
-// the list or the message view at the right position; the CSRF token travels in
-// the form body.
-func messageActionURL(action, folder string, page int, uid uint32) string {
-	return "/mail/message/" + action + "?folder=" + url.QueryEscape(folder) +
+// messageActionQuery is the query string that places one message action: the
+// folder, page and uid travel there so the handler can re-render the list or the
+// message view at the right position.
+func messageActionQuery(folder string, page int, uid uint32) string {
+	return "?folder=" + url.QueryEscape(folder) +
 		"&page=" + strconv.Itoa(page) +
 		"&uid=" + strconv.FormatUint(uint64(uid), 10)
+}
+
+// messageActionURL builds the POST endpoint for one action on one message. The
+// CSRF token travels in the form body.
+func messageActionURL(action, folder string, page int, uid uint32) string {
+	return "/mail/message/" + action + messageActionQuery(folder, page, uid)
+}
+
+// messageDeleteConfirmURL is the GET endpoint that renders the delete
+// confirmation for one message at the same position.
+func messageDeleteConfirmURL(folder string, page int, uid uint32) string {
+	return "/mail/message/delete/confirm" + messageActionQuery(folder, page, uid)
+}
+
+// MessageDeleteConfirmView is the render model for the message delete
+// confirmation fragment: what would be deleted, the POST that deletes it, and
+// the link back to the message.
+type MessageDeleteConfirmView struct {
+	Subject   string
+	From      string
+	DeleteURL string
+	CancelURL string
+	CSRFToken string
+}
+
+// handleMailDeleteConfirm renders the delete confirmation for one message into
+// the pane, so Delete asks before it expunges. The POST handler it submits to is
+// unchanged, and the subject and sender are loaded through the same opener the
+// message view uses so the confirmation can name the message.
+func (s *Server) handleMailDeleteConfirm(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	folder, uid := actionTarget(r)
+	page := pageNumber(r)
+	view := MessageDeleteConfirmView{
+		DeleteURL: messageActionURL("delete", folder, page, uid),
+		CancelURL: messageURL(folder, page, uid),
+		CSRFToken: user.CSRFToken,
+	}
+	if s.opener != nil && uid != 0 {
+		opened, err := s.opener.OpenMessage(r.Context(), actionQuery(user, folder, uid))
+		if err != nil {
+			s.logger.ErrorContext(r.Context(), "delete confirmation: open message",
+				"request_id", RequestID(r.Context()), "user", user.Username, "folder", folder, "uid", uid, "error", err)
+		} else if opened != nil && opened.Message != nil {
+			view.Subject = opened.Message.Header.Subject
+			view.From = addressList(opened.Message.Header.From)
+		}
+	}
+	if err := s.render.Render(w, r, "message-delete-confirm", view); err != nil {
+		s.logger.ErrorContext(r.Context(), "render message delete confirmation",
+			"request_id", RequestID(r.Context()), "error", err)
+		s.renderError(w, r, http.StatusInternalServerError, "")
+	}
 }
 
 // handleMailDelete expunges the message named by folder/uid and re-renders the
 // folder's list so the row disappears. Auth is enforced by the route; the CSRF
 // token is checked before any IMAP work, matching the other message POSTs. The
-// confirmation dialog is rendered on the control (hx-confirm), so a request
-// only reaches here after the user has confirmed.
+// confirmation is a separate server-rendered view (GET .../delete/confirm), so
+// a request normally reaches here only after the user has confirmed; the POST
+// stays idempotent-safe for a replayed form.
 func (s *Server) handleMailDelete(w http.ResponseWriter, r *http.Request) {
 	user, ok := UserFromContext(r.Context())
 	if !ok {

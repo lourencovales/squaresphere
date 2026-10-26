@@ -14,11 +14,19 @@
 <script src="/static/compose.js" defer></script>
 <script src="/static/message-frame.js" defer></script>
 <script src="/static/keyboard.js" defer></script>
+<script src="/static/nav.js" defer></script>
+<script src="/static/ui.js" defer></script>
 <script src="/static/calendar-alarms.js" defer></script>
 <script src="/static/pwa.js" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to main content</a>
+<!-- The two live regions live outside every htmx target, so they exist before
+     any content changes: a screen reader only announces text inserted into a
+     region that was already there. static/ui.js mirrors the text of the
+     role="status"/.saved and role="alert" nodes a swap inserts into them. -->
+<div id="announce-polite" class="visually-hidden" role="status" aria-atomic="true"></div>
+<div id="announce-assertive" class="visually-hidden" role="alert" aria-atomic="true"></div>
 <main id="main" tabindex="-1">
 {{.Body}}
 </main>

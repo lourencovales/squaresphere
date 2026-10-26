@@ -4,6 +4,45 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
+## [v1.2] - 2026-10-26
+
+Design-language release: **the UI review's direction lands.** No mail, calendar or storage
+behaviour changed; what changed is how the app looks, how it behaves at phone width, and
+what it announces.
+
+- **The palette is everforest, in both themes.** Dark first (ADR-0016), then light, with one
+  rule in both directions: where upstream's colour fails the text contrast minimum, the hue
+  is kept and only the lightness moves — `--danger`, `--text-muted`, `--border-control`,
+  `--accent` and `--focus` are all fitted inks. Raw everforest light measures 2.1–3.1:1 on
+  its own background, so a literal port would have traded a 7.2:1 link for a 3.1:1 one.
+- **Controls joined the token system.** They had no styling at all: dark mode rendered
+  `#3b3b3b` inputs and `#6b6b6b` buttons on a `#1d2127` page, i.e. browser chrome from
+  outside the palette. One shared rule block now paints them from `--control-bg`,
+  `--border-control`, `--surface-muted` and `--text` in both themes.
+- **The app is usable at phone width.** A one-row bar with a native menu, one search field
+  with a filters disclosure, a folder strip instead of a stacked pane, and the message list
+  as two-line cards. `Size` and `Flags` columns are gone; unread is weight plus a dot.
+- **The palette is a test, not a paragraph.** `TestAppCSSTokenContrast` parses both `:root`
+  blocks out of the served stylesheet and asserts every text pair at 4.5 and every control
+  boundary at 3.0, with `--border` the single documented decorative exemption.
+  `TestDesignMDMatchesAppCSS` fails if `DESIGN.md` drifts from the dark block.
+- **Announcements survive the swap.** The app already had 32 `role=status`/`role=alert`
+  nodes, but every one was inserted by the swap that produced it. Two persistent regions now
+  receive what a fragment announces.
+- **Destructive actions ask first.** Message, contact and send-as identity deletion each get
+  a server-rendered confirmation view; the links still work with JavaScript disabled.
+- **Field errors are associated with their field** where the server knows which field failed
+  (`aria-describedby` + `aria-invalid`), and the login form keeps its single generic error so
+  per-field markup cannot become a username oracle.
+- **Focus follows a surface change.** Pager, settings, filters, search and the confirm views
+  move focus to their heading; a folder switch deliberately keeps focus on the folder link.
+- **A malformed search date is reported instead of ignored.** It used to return unfiltered
+  results in silence.
+
+Known, and deliberate: `theme-color`, the manifest and the app icons still hardcode
+`#2b6cb0`; the message/compose/settings/calendar rewrites are not in this release; and the
+column headers leave the accessibility tree on phones (the cells describe themselves).
+
 ## [v1.0.2] - 2026-10-13
 
 Patch release: **the four deferred hardening items are closed.** Each is a

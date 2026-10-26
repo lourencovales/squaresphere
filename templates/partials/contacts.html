@@ -2,7 +2,7 @@
 <section class="contacts" id="contacts" aria-labelledby="contacts-title">
 <h1 id="contacts-title">Contacts</h1>
 {{if .Notice}}<p class="contacts-notice" role="status">{{.Notice}}</p>{{end}}
-{{if .Error}}<p class="contacts-error" role="alert">{{.Error}}</p>{{end}}
+{{if .Error}}{{if .ErrorField}}<p class="contacts-error" id="contact-error" role="alert">{{.Error}}</p>{{else}}<p class="contacts-error" role="alert">{{.Error}}</p>{{end}}{{end}}
 <form class="contacts-search" method="get" action="/contacts" role="search">
 <label for="contacts-query">Search</label>
 <input id="contacts-query" type="search" name="q" value="{{.Query}}"
@@ -18,19 +18,18 @@
 <input type="hidden" name="q" value="{{.Query}}">
 <p class="contact-field">
 <label for="contact-name">Name</label>
-<input id="contact-name" name="display_name" type="text" value="{{.Form.DisplayName}}">
+<input id="contact-name" name="display_name" type="text" value="{{.Form.DisplayName}}"{{.ErrorAttr "contact-name"}}>
 </p>
 <p class="contact-field">
 <label for="contact-emails">Emails</label>
-<input id="contact-emails" name="emails" type="text" value="{{.Form.Emails}}" placeholder="comma-separated">
+<input id="contact-emails" name="emails" type="text" value="{{.Form.Emails}}" placeholder="comma-separated"{{.ErrorAttr "contact-emails"}}>
 </p>
 <p class="contact-field">
 <label for="contact-org">Organization</label>
 <input id="contact-org" name="organization" type="text" value="{{.Form.Organization}}">
 </p>
 <button type="submit">{{if .Form.Path}}Save contact{{else}}Add contact{{end}}</button>
-{{if .Form.Path}}<button type="submit" formaction="/contacts/delete"
-        hx-post="/contacts/delete" hx-target="#contacts" hx-swap="outerHTML">Delete</button>{{end}}
+{{if .Form.Path}}<a class="contact-delete" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-target="#contacts" hx-swap="outerHTML">Delete contact</a>{{end}}
 </form>
 {{template "contacts-list" .}}
 </section>
@@ -49,4 +48,18 @@
 {{end}}</ul>
 {{else}}<p class="contacts-empty">No contacts.</p>{{end}}
 </div>
+{{end}}
+
+{{define "contact-delete-confirm"}}
+<section class="contacts confirm-delete" data-focus-after-swap aria-labelledby="contact-delete-title">
+<h2 id="contact-delete-title" tabindex="-1">Delete this contact?</h2>
+<p>{{if .Name}}&ldquo;{{.Name}}&rdquo;{{if .Emails}} ({{.Emails}}){{end}} will be removed from your address book.{{else}}This contact will be removed from your address book.{{end}} This cannot be undone.</p>
+<form method="post" action="/contacts/delete" hx-post="/contacts/delete" hx-target="closest .contacts" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="path" value="{{.Path}}">
+<input type="hidden" name="q" value="{{.Query}}">
+<button type="submit" class="btn-danger">Delete contact</button>
+<a class="confirm-cancel" href="{{.CancelURL}}" hx-get="{{.CancelURL}}" hx-target="closest .contacts" hx-swap="outerHTML">Cancel</a>
+</form>
+</section>
 {{end}}

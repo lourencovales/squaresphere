@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html/template"
 	"io"
 	"net/http"
 	"net/mail"
@@ -39,6 +40,12 @@ type composePage struct {
 	Error     string
 	Status    string
 
+	// ErrorField is the id of the recipient input the error belongs to, empty
+	// when the failure is about the message as a whole. The status fragment is
+	// swapped without the form, so static/ui.js pairs this field with the error
+	// message.
+	ErrorField string
+
 	// From is the address the message is sent as: the chosen identity's From
 	// address, or the session account's own address when no identity is chosen.
 	From string
@@ -56,6 +63,15 @@ type composePage struct {
 	// Suggestions populate the recipient fields' datalist so the browser
 	// autocompletes from the user's address book (ticket 16).
 	Suggestions []contactSuggestion
+}
+
+// ErrorFieldAttr names the recipient input an error belongs to, for
+// static/ui.js to pair it with aria-invalid and aria-describedby.
+func (p composePage) ErrorFieldAttr() template.HTMLAttr {
+	if p.ErrorField == "" {
+		return ""
+	}
+	return template.HTMLAttr(` data-error-for="` + p.ErrorField + `"`)
 }
 
 // MaxSizeLabel renders the message-size cap as whole megabytes for the form's
@@ -195,21 +211,21 @@ func (s *Server) buildMessage(user *AuthUser, identities []store.Identity, r *ht
 
 	to, err := parseRecipients("to", page.To)
 	if err != nil {
-		page.Error = err.Error()
+		page.Error, page.ErrorField = err.Error(), "compose-to"
 		return nil, page
 	}
 	if len(to) == 0 {
-		page.Error = "Add at least one recipient."
+		page.Error, page.ErrorField = "Add at least one recipient.", "compose-to"
 		return nil, page
 	}
 	cc, err := parseRecipients("cc", page.Cc)
 	if err != nil {
-		page.Error = err.Error()
+		page.Error, page.ErrorField = err.Error(), "compose-cc"
 		return nil, page
 	}
 	bcc, err := parseRecipients("bcc", page.Bcc)
 	if err != nil {
-		page.Error = err.Error()
+		page.Error, page.ErrorField = err.Error(), "compose-bcc"
 		return nil, page
 	}
 	attachments, err := s.readAttachments(r)

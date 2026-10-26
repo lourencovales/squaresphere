@@ -27,10 +27,7 @@
 <input type="hidden" name="flagged" value="{{if .Flagged}}0{{else}}1{{end}}">
 <button type="submit" class="message-flag" data-shortcut-action="flag" aria-pressed="{{if .Flagged}}true{{else}}false{{end}}">{{if .Flagged}}Unflag{{else}}Flag{{end}}</button>
 </form>{{end}}
-{{if .DeleteURL}}<form class="message-action-form" method="post" action="{{.DeleteURL}}" hx-post="{{.DeleteURL}}" hx-target="#mail-pane" hx-swap="innerHTML" hx-confirm="Delete this message? This cannot be undone.">
-<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-<button type="submit" class="message-delete" data-shortcut-action="delete">Delete</button>
-</form>{{end}}
+{{if .DeleteURL}}<a class="message-delete" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-target="#mail-pane" hx-swap="innerHTML" data-shortcut-action="delete">Delete</a>{{end}}
 </nav>
 <nav class="message-nav" aria-label="Message navigation">
 {{if .HasPrev}}<a class="message-prev" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Previous</a>{{end}}
@@ -38,4 +35,17 @@
 <a class="message-back" href="{{.BackURL}}" hx-get="{{.BackURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Back to list</a>
 </nav>
 </article>
+{{end}}
+
+{{define "message-delete-confirm"}}
+<section class="confirm-delete" id="message-delete-confirm" data-focus-after-swap aria-labelledby="message-delete-title">
+<h2 id="message-delete-title" tabindex="-1">Delete this message?</h2>
+{{if .Subject}}<p>&ldquo;{{.Subject}}&rdquo;{{if .From}}, from {{.From}},{{end}} will be permanently deleted. This cannot be undone.</p>
+{{else}}<p>This message will be permanently deleted. This cannot be undone.</p>{{end}}
+<form method="post" action="{{.DeleteURL}}" hx-post="{{.DeleteURL}}" hx-target="#mail-pane" hx-swap="innerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<button type="submit" class="btn-danger">Delete message</button>
+<a class="confirm-cancel" href="{{.CancelURL}}" hx-get="{{.CancelURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Cancel</a>
+</form>
+</section>
 {{end}}

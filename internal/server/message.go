@@ -97,10 +97,12 @@ type MessageView struct {
 	Flagged bool
 
 	// DeleteURL and FlagURL are the POST endpoints the delete and star controls
-	// submit to. They are empty when the server has no MessageActions, so the
+	// submit to. DeleteConfirmURL is the GET confirmation the delete control
+	// opens first. They are empty when the server has no MessageActions, so the
 	// view never advertises an action it cannot perform.
-	DeleteURL string
-	FlagURL   string
+	DeleteURL        string
+	DeleteConfirmURL string
+	FlagURL          string
 
 	// HTMLBody is the sanitized, remote-content-processed HTML body, set only
 	// when the message has no plain part (ADR-0008 prefers plain). It is the
@@ -258,6 +260,7 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 		view.ForwardURL = composePrefillURL("forward", folder, uid)
 		if s.actions != nil {
 			view.DeleteURL = messageActionURL("delete", folder, page, uid)
+			view.DeleteConfirmURL = messageDeleteConfirmURL(folder, page, uid)
 			view.FlagURL = messageActionURL("flag", folder, page, uid)
 		}
 	}
