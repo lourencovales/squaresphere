@@ -341,16 +341,108 @@ func TestCalendarNewFromDayCellPrefillsDateAndKeepsView(t *testing.T) {
 	}
 }
 
-func TestCalendarAgendaViewIsDefault(t *testing.T) {
+// viewLinkHTML returns the selector anchor for one view label, so a test can
+// assert where the current marker sits instead of counting markers on the page.
+func viewLinkHTML(t *testing.T, body, label string) string {
+	t.Helper()
+	end := strings.Index(body, ">"+label+"</a>")
+	if end < 0 {
+		t.Fatalf("no view link labelled %q:\n%s", label, body)
+	}
+	start := strings.LastIndex(body[:end], "<a ")
+	if start < 0 {
+		t.Fatalf("view link %q has no opening tag:\n%s", label, body)
+	}
+	return body[start : end+len(label)+6]
+}
+
+// TestCalendarMonthViewIsDefault pins the v1.3 decision: an empty or unknown
+// view renders the month grid and marks Month in the view switcher, while an
+// explicit ?view=agenda still selects the agenda.
+func TestCalendarMonthViewIsDefault(t *testing.T) {
 	start := withinWindow(1, 9)
 	s := calendarViewServer(t, icsEvent("a", "Standup", start, start.Add(time.Hour), ""))
+
 	rec := calendarRequest(t, http.MethodGet, "/calendar", nil, calendarUser(), s.handleCalendar)
 	body := rec.Body.String()
-	if !strings.Contains(body, "Next 30 days") {
-		t.Errorf("default view should be the agenda:\n%s", body)
+	if !strings.Contains(body, `<table class="calendar-grid">`) {
+		t.Errorf("default view should render the month grid:\n%s", body)
 	}
-	if strings.Contains(body, `class="calendar-grid"`) {
-		t.Errorf("default view should not render a grid:\n%s", body)
+	if got := strings.Count(body, "data-date="); got != monthGridDays {
+		t.Errorf("default month grid rendered %d cells, want %d", got, monthGridDays)
+	}
+	if month := viewLinkHTML(t, body, "Month"); !strings.Contains(month, `aria-current="page"`) {
+		t.Errorf("default view does not mark Month as current: %s", month)
+	}
+	if agenda := viewLinkHTML(t, body, "Agenda"); strings.Contains(agenda, `aria-current="page"`) {
+		t.Errorf("default view marks Agenda as current: %s", agenda)
+	}
+	if strings.Contains(body, "Next 30 days") {
+		t.Errorf("default view should not be the agenda:\n%s", body)
+	}
+
+	// Month is the default, not the only view: an explicit agenda still wins.
+	rec = calendarRequest(t, http.MethodGet, "/calendar?view=agenda", nil, calendarUser(), s.handleCalendar)
+	body = rec.Body.String()
+	if !strings.Contains(body, "Next 30 days") {
+		t.Errorf("?view=agenda should render the agenda:\n%s", body)
+	}
+	if strings.Contains(body, `<table class="calendar-grid">`) {
+		t.Errorf("?view=agenda should not render the month grid:\n%s", body)
+	}
+	if agenda := viewLinkHTML(t, body, "Agenda"); !strings.Contains(agenda, `aria-current="page"`) {
+		t.Errorf("?view=agenda does not mark Agenda as current: %s", agenda)
+	}
+}
+
+// toolbarHTML returns the calendar toolbar's markup, which holds the period
+// nav, the view switcher and the new-event button and no nested <div>.
+func toolbarHTML(t *testing.T, body string) string {
+	t.Helper()
+	const open = `<div class="calendar-toolbar">`
+	_, after, ok := strings.Cut(body, open)
+	if !ok {
+		t.Fatalf("calendar page has no toolbar:\n%s", body)
+	}
+	toolbar, _, ok := strings.Cut(after, "</div>")
+	if !ok {
+		t.Fatalf("calendar toolbar is not closed:\n%s", body)
+	}
+	return toolbar
+}
+
+// TestCalendarToolbarIsOneRowOfThreeParts proves the toolbar holds exactly the
+// three parts the stylesheet lays out in one grid row, in source order: the
+// period nav, then the view switcher, then New event. The CSS that gives them
+// one row is asserted against the served stylesheet in assets_test.go.
+func TestCalendarToolbarIsOneRowOfThreeParts(t *testing.T) {
+	s := calendarViewServer(t, "")
+	body := calendarRequest(t, http.MethodGet, "/calendar", nil, calendarUser(), s.handleCalendar).Body.String()
+	toolbar := toolbarHTML(t, body)
+
+	for _, want := range []string{
+		`<nav class="calendar-nav" aria-label="Calendar period">`,
+		`<nav class="calendar-views" aria-label="Calendar view">`,
+		`<button type="button" class="new" hx-get="/calendar/new"`,
+		`aria-label="Previous period"`,
+		`aria-label="Next period"`,
+	} {
+		if !strings.Contains(toolbar, want) {
+			t.Errorf("toolbar missing %q:\n%s", want, toolbar)
+		}
+	}
+
+	nav := strings.Index(toolbar, `<nav class="calendar-nav"`)
+	views := strings.Index(toolbar, `<nav class="calendar-views"`)
+	newEvent := strings.Index(toolbar, `class="new"`)
+	if nav < 0 || views < 0 || newEvent < 0 || !(nav < views && views < newEvent) {
+		t.Errorf("toolbar parts out of order (period %d, views %d, new event %d):\n%s", nav, views, newEvent, toolbar)
+	}
+	if got := strings.Count(toolbar, "<nav "); got != 2 {
+		t.Errorf("toolbar has %d navs, want 2 (period and views):\n%s", got, toolbar)
+	}
+	if got := strings.Count(toolbar, "<button"); got != 1 {
+		t.Errorf("toolbar has %d buttons, want 1 (New event):\n%s", got, toolbar)
 	}
 }
 

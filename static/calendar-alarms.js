@@ -1,25 +1,50 @@
 // Calendar reminders.
 //
-// The calendar page renders pending alarms as a hidden list of
-// <li data-at data-title data-description> elements. This script asks for
-// notification permission through an "Enable reminders" control, then hands the
-// list to the service worker, which schedules it and raises the notification —
-// so a reminder can fire with no tab open (best-effort; the worker may be
-// suspended, which the release notes record). Without a controlling worker it
-// falls back to open-tab timers, so reminders still work where workers are
-// unavailable.
+// Two independent roles, because they no longer live on the same page since
+// v1.3:
 //
-// It re-reads and reschedules after an htmx swap of the calendar pane,
-// cancelling stale timers, and degrades silently when Notification is
-// unsupported or permission is denied (the container reports the state in its
-// data-state attribute and stays hidden).
+//   - the consent control ([data-reminders-enable] with its state line,
+//     [data-reminders-state]) is a settings row. It asks for notification
+//     permission and reports what the browser decided.
+//   - the scheduling container ([data-reminders], holding the pending
+//     [data-reminders-list] of <li data-at data-title data-description>) is the
+//     calendar page. It hands the list to the service worker, which schedules
+//     it and raises the notification — so a reminder can fire with no tab open
+//     (best-effort; the worker may be suspended, which the release notes
+//     record). Without a controlling worker it falls back to open-tab timers,
+//     so reminders still work where workers are unavailable.
+//
+// Either half may be absent: the settings page has no alarms to schedule, and
+// the calendar has no consent control. Both are found independently, and the
+// scheduler never posts an empty schedule — that would cancel the calendar's
+// real one.
+//
+// It re-reads and reschedules after an htmx swap, cancelling stale timers, and
+// degrades silently when Notification is unsupported or permission is denied.
 (function () {
   "use strict";
 
   var timers = [];
 
+  // The sentence the settings row shows for each permission state, in the
+  // user's terms rather than the Permissions API's.
+  var consentText = {
+    granted: "Reminders are on.",
+    denied: "Notifications are blocked for this site. Allow them in your browser's site settings to get reminders.",
+    unsupported: "This browser cannot show notifications.",
+    default: "Reminders are off.",
+  };
+
   function container() {
     return document.querySelector("[data-reminders]");
+  }
+
+  function enableButton() {
+    return document.querySelector("[data-reminders-enable]");
+  }
+
+  function stateLine() {
+    return document.querySelector("[data-reminders-state]");
   }
 
   function clearTimers() {
@@ -29,12 +54,26 @@
     timers = [];
   }
 
-  // setState records the reminder state on the container and shows the consent
-  // button only when permission has not been decided yet.
-  function setState(box, state) {
-    box.dataset.state = state;
-    var button = box.querySelector("[data-reminders-enable]");
-    if (button) button.hidden = state !== "default";
+  // reflectConsent paints the permission state into the settings row: a plain
+  // sentence in the state line, and the button only while the choice is still
+  // open. The click handler is attached once per element and again after an
+  // htmx swap replaces the section.
+  function reflectConsent(state) {
+    var button = enableButton();
+    if (button) {
+      button.hidden = state !== "default";
+      if (button.dataset.remindersWired !== "1") {
+        button.dataset.remindersWired = "1";
+        button.addEventListener("click", function () {
+          Notification.requestPermission().then(refresh);
+        });
+      }
+    }
+    var line = stateLine();
+    if (line) {
+      line.hidden = false;
+      line.textContent = consentText[state] || consentText.default;
+    }
   }
 
   // permissionState reports the notification permission as the browser sees
@@ -81,10 +120,15 @@
   }
 
   // schedule hands the alarms to the worker when one controls the page, so they
-  // fire in the background; otherwise it schedules open-tab timers.
-  function schedule(box) {
+  // fire in the background; otherwise it schedules open-tab timers. A page with
+  // no pending list — every page but the calendar — posts nothing.
+  function schedule() {
     clearTimers();
+    var box = container();
+    if (!box) return;
     var alarms = currentAlarms(box);
+    if (!alarms.length) return;
+    box.hidden = false;
     var worker = controller();
     if (worker) {
       worker.postMessage({ type: "schedule-alarms", alarms: alarms });
@@ -99,15 +143,23 @@
   }
 
   // A worker that restarted (or woke for a periodic sync) has no schedule and
-  // asks the page to re-post it.
+  // asks the page to re-post it, so it gets the same guards as a fresh load.
+  function repostSchedule() {
+    var box = container();
+    var worker = controller();
+    if (!box || !worker) return;
+    permissionState().then(function (state) {
+      if (state !== "granted") return;
+      var alarms = currentAlarms(box);
+      if (!alarms.length) return;
+      worker.postMessage({ type: "schedule-alarms", alarms: alarms });
+    });
+  }
+
   function onWorkerMessage(event) {
     var data = event.data || {};
     if (data.type !== "request-alarms") return;
-    var box = container();
-    var worker = controller();
-    if (box && worker && box.dataset.state === "granted") {
-      worker.postMessage({ type: "schedule-alarms", alarms: currentAlarms(box) });
-    }
+    repostSchedule();
   }
 
   // Periodic background sync lets the worker refresh its own schedule; it is
@@ -125,25 +177,13 @@
   }
 
   function refresh() {
-    var box = container();
-    if (!box) return;
-    box.hidden = false;
     permissionState().then(function (state) {
+      reflectConsent(state);
       if (state === "granted") {
-        setState(box, "granted");
-        schedule(box);
+        schedule();
         return;
       }
       clearTimers();
-      setState(box, state === "denied" || state === "unsupported" ? state : "default");
-      if (state === "denied" || state === "unsupported") return;
-      var button = box.querySelector("[data-reminders-enable]");
-      if (button && button.dataset.remindersWired !== "1") {
-        button.dataset.remindersWired = "1";
-        button.addEventListener("click", function () {
-          Notification.requestPermission().then(refresh);
-        });
-      }
     });
   }
 
@@ -152,7 +192,8 @@
   }
   registerPeriodicSync();
 
-  if (container()) refresh();
-  else document.addEventListener("DOMContentLoaded", refresh);
+  // The script is deferred, so the document is parsed and both halves can be
+  // looked up now; the swap listener redoes the work when htmx replaces either.
+  refresh();
   document.body.addEventListener("htmx:after:swap", refresh);
 })();
