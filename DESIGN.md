@@ -47,9 +47,9 @@ one-pixel border, not a shadow. It is deliberately low-contrast, so it is never
 the boundary of a control.
 
 `border-control` is that boundary — the outline of an input, select, textarea or
-button — and `control-bg` is the fill of a field. Both exist in the dark palette
-only, because there the browser's own control chrome is a grey from outside the
-palette; light keeps the native rendering.
+button — and `control-bg` is the fill of a field. Both palettes declare them,
+because the browser's own control chrome is a grey from outside the palette in
+either theme.
 
 `accent` marks the one primary action or current link on a surface, paired with
 `accent-contrast` for text drawn on top of it. `selected` is a filled background
@@ -65,38 +65,47 @@ change, not a detail.
 ## Themes
 
 The theme follows `prefers-color-scheme`; there is no in-app switch and no
-JavaScript involved. **Dark is the design language**: everforest, pinned at the
-`medium` step, as decided in ADR-0016. **Light is legacy** — today's blue,
-kept pixel-identical until its own ticket lands. The two themes therefore look
-like different products for one release; that is deliberate, not drift.
+JavaScript involved. Both palettes are everforest, pinned at the `medium` step,
+as decided in ADR-0016: **dark is the design language**, and light is its
+daylight counterpart, not a second identity.
 
-A token declared in the light palette must be given a dark counterpart, and only
-these two palettes may exist. The converse does not hold: `border-control` and
-`control-bg` are declared in the dark block alone, and every rule that consumes
-them sits inside the dark media query, so leaving them unset in light is safe.
-
-| Token | Light (legacy) | Dark (everforest) |
+| Token | Light (everforest) | Dark (everforest) |
 | --- | --- | --- |
-| `bg` | `#f5f6f8` | `#232a2e` |
-| `surface` | `#ffffff` | `#2d353b` |
-| `surface-muted` | `#eef0f4` | `#343f44` |
-| `text` | `#1b1f24` | `#d3c6aa` |
-| `text-muted` | `#5a6472` | `#9da9a0` |
-| `border` | `#d6dae0` | `#475258` |
-| `border-control` | — | `#859289` |
-| `control-bg` | — | `#232a2e` |
-| `accent` | `#2354a8` | `#7fbbb3` |
-| `accent-contrast` | `#ffffff` | `#232a2e` |
-| `selected` | `#dbe6fb` | `#3a515d` |
-| `danger` | `#a4232a` | `#f48a8c` |
-| `focus` | `#b45309` | `#dbbc7f` |
+| `bg` | `#f4f0d9` | `#232a2e` |
+| `surface` | `#fdf6e3` | `#2d353b` |
+| `surface-muted` | `#efebd4` | `#343f44` |
+| `text` | `#5c6a72` | `#d3c6aa` |
+| `text-muted` | `#5f6e5f` | `#9da9a0` |
+| `border` | `#e0dcc7` | `#475258` |
+| `border-control` | `#7d8c7c` | `#859289` |
+| `control-bg` | `#efebd4` | `#232a2e` |
+| `accent` | `#1177a6` | `#7fbbb3` |
+| `accent-contrast` | `#fdf6e3` | `#232a2e` |
+| `selected` | `#e9f0e9` | `#3a515d` |
+| `danger` | `#d22e33` | `#f48a8c` |
+| `focus` | `#c07800` | `#dbbc7f` |
 
-`color-scheme` is declared on the document so form controls and scrollbars
-follow the same choice as the tokens.
+Every token is declared in both palettes, so any rule may consume any token in
+either theme and no `var()` fallback is needed. `color-scheme` is declared on
+the document so form controls and scrollbars follow the same choice as the
+tokens.
 
-Form controls are **token-styled in dark** by one media-scoped block and stay
-**UA-styled in light**: the light theme has no rule for an input, select,
-textarea or button, so it renders exactly as it did before dark existed.
+Light cannot take the raw everforest values literally either — every raw light
+accent measures 2.1–3.1:1 on `bg0` — so five light tokens are **fitted inks**
+under the same rule dark uses for `danger`: same hue, lightness moved, measured.
+`text-muted` and `border-control` are fitted `grey2`, `accent` fitted blue,
+`danger` fitted red and `focus` fitted yellow. Two of the fits moved from the
+values ADR-0016 recorded: `text-muted` had to reach 4.5:1 on `control-bg` as
+well as the surface, and `border-control` had to reach 3.0:1 on the workspace as
+well as the panel — both kept their hue, only lightness moved. `selected` is
+only 1.08:1 against the surface, so it never carries the state alone: weight
+and, on mobile, the `accent` border do.
+
+Form controls are **token-styled in both themes** by one shared block, with no
+component classes: an input, select or textarea takes a `control-bg` fill, a
+`border-control` edge, `text` ink and `text-muted` placeholders; a button fills
+with `surface-muted`; the platform's own checkbox, radio and progress chrome is
+tinted with `accent`.
 
 ## Typography
 
@@ -150,7 +159,7 @@ shadow, blur or gradient: its panels separate by surface tone alone.
 ## Shapes
 
 Panels, inputs and buttons share a single corner radius, which is the only
-radius in the system; the dark control block takes its `rounded.base` from the
+radius in the system; the shared control block takes its `rounded.base` from the
 same token, so a field and a button match the panel they sit in. Badges are
 pills — a full-round radius at their own size. Circular dots mark calendar
 colours. Nothing else is rounded, and an element is never partially rounded.
@@ -179,10 +188,9 @@ colours. Nothing else is rounded, and an element is never partially rounded.
   fill and is reserved for destructive actions.
 - **Form control** — `border-control` edge, `control-bg` fill, `text` ink and
   `rounded.base`, with `text-muted` placeholders; a button instead fills with
-  `surface-muted` and darkens to `border` on hover. In dark this is painted by
-  one media-scoped rule block, with no component classes; in light the browser
-  renders the control natively. `input[type="file"]` keeps its native
-  rendering in both, because its inner button cannot be styled.
+  `surface-muted` and darkens to `border` on hover. One shared rule block paints
+  this in both themes, with no component classes. `input[type="file"]` keeps its
+  native rendering in both, because its inner button cannot be styled.
 - **Focus ring** — a two-pixel `focus` outline (yellow in everforest) offset
   from the control, drawn by one global rule for every interactive element. No
   component overrides it.
@@ -193,9 +201,8 @@ colours. Nothing else is rounded, and an element is never partially rounded.
 
 ## Do's and Don'ts
 
-- Do add a new colour as a named token; a light token needs a dark
-  counterpart, and a dark-only token stays inside the dark media query. Don't
-  write a literal colour into a component rule.
+- Do add a new colour as a named token in both palettes; don't define a token
+  in one theme only, or write a literal colour into a component rule.
 - Do express separation with the border and the surface palette; don't add a
   shadow or a blur to make something stand out.
 - Do keep one accent per view; don't introduce a second accent or a gradient.
