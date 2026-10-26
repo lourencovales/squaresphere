@@ -11,17 +11,19 @@
 
 :root {
   color-scheme: light dark;
-  --bg: #f5f6f8;
-  --surface: #ffffff;
-  --surface-muted: #eef0f4;
-  --text: #1b1f24;
-  --text-muted: #5a6472;
-  --border: #d6dae0;
-  --accent: #2354a8;
-  --accent-contrast: #ffffff;
-  --selected: #dbe6fb;
-  --danger: #a4232a;
-  --focus: #b45309;
+  --bg: #f4f0d9;
+  --surface: #fdf6e3;
+  --surface-muted: #efebd4;
+  --text: #5c6a72;
+  --text-muted: #5f6e5f;
+  --border: #e0dcc7;
+  --border-control: #7d8c7c;
+  --control-bg: #efebd4;
+  --accent: #1177a6;
+  --accent-contrast: #fdf6e3;
+  --selected: #e9f0e9;
+  --danger: #d22e33;
+  --focus: #c07800;
   --radius: 6px;
 }
 
@@ -149,14 +151,13 @@ a {
   display: none;
 }
 
-/* A disclosure control, so its edge is the control boundary: `border-control`
- * is declared in the dark block only, hence the light fallback to `border`.
- * A bare var() would make the shorthand invalid in light and drop the edge. */
+/* A disclosure control, so its edge is the control boundary: `border-control`,
+ * which both palettes declare. */
 .mail-menu > summary {
   cursor: pointer;
   padding: 0.25rem 0.6rem;
   background: var(--surface-muted);
-  border: 1px solid var(--border-control, var(--border));
+  border: 1px solid var(--border-control);
   border-radius: var(--radius);
 }
 
@@ -486,13 +487,13 @@ kbd {
     display: contents;
   }
 
-  /* A chip is a control, not decoration, so its edge is the control boundary;
-   * `border-control` is dark-only, hence the light fallback to `border`. */
+  /* A chip is a control, not decoration, so its edge is the control boundary,
+   * which both palettes declare. */
   .folder-link {
     flex: 0 0 auto;
     white-space: nowrap;
     padding: 0.15rem 0.6rem;
-    border: 1px solid var(--border-control, var(--border));
+    border: 1px solid var(--border-control);
     border-radius: 999px;
   }
 
@@ -969,43 +970,41 @@ kbd {
   padding: 0 1rem;
 }
 
-/* Form controls carry no component styling of their own, so on dark they
-   would fall back to the browser's grey. Paint them from the palette instead.
-   Every rule here is inside the dark query: the light theme keeps its UA
-   rendering unchanged, and `--border-control`/`--control-bg` stay dark-only.
-   `input[type="file"]` is left alone on purpose: its inner button is not
-   styleable, so recolouring the outer box would half-paint it. */
-@media (prefers-color-scheme: dark) {
-  input:not([type="file"]),
-  select,
-  textarea {
-    background: var(--control-bg);
-    border: 1px solid var(--border-control);
-    color: var(--text);
-    border-radius: var(--radius);
-  }
+/* Form controls carry no component styling of their own, so they would fall
+ * back to the browser's chrome, which is a grey from outside either palette.
+ * Paint them from the tokens instead; both palettes declare every token here,
+ * so one shared block serves both themes.
+ * `input[type="file"]` is left alone on purpose: its inner button is not
+ * styleable, so recolouring the outer box would half-paint it. */
+input:not([type="file"]),
+select,
+textarea {
+  background: var(--control-bg);
+  border: 1px solid var(--border-control);
+  color: var(--text);
+  border-radius: var(--radius);
+}
 
-  input::placeholder,
-  textarea::placeholder {
-    color: var(--text-muted);
-  }
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-muted);
+}
 
-  button {
-    background: var(--surface-muted);
-    border: 1px solid var(--border-control);
-    color: var(--text);
-    border-radius: var(--radius);
-  }
+button {
+  background: var(--surface-muted);
+  border: 1px solid var(--border-control);
+  color: var(--text);
+  border-radius: var(--radius);
+}
 
-  button:hover {
-    background: var(--border);
-  }
+button:hover {
+  background: var(--border);
+}
 
-  input[type="checkbox"],
-  input[type="radio"],
-  progress {
-    accent-color: var(--accent);
-  }
+input[type="checkbox"],
+input[type="radio"],
+progress {
+  accent-color: var(--accent);
 }
 
 /* == mobile shell == */
@@ -1013,7 +1012,7 @@ kbd {
 /* One primary action per view fills with the accent and takes accent-contrast
  * ink; a destructive action carries danger ink on the surface instead of a
  * fill, so the two variants never compete for the same emphasis. The class
- * beats the dark-mode `button` element rule on specificity in both themes. */
+ * beats the shared `button` element rule on specificity in both themes. */
 .btn-primary {
   background: var(--accent);
   border: 1px solid var(--accent);

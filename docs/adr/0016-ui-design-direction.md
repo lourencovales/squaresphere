@@ -132,3 +132,39 @@ The direction, in ten parts:
 | Delete/Sign out confirmation and danger affordances (P1) | Prerequisite work |
 | Message/compose/settings/calendar rewrites (P2) | The review records the specific defects; each is its own ticket |
 | `theme-color`, manifest, icon marks | Branding ticket; today all four hardcode `#2b6cb0` |
+
+## Corrections from implementation
+
+The v1.0 review (`.scratch/webmail-v1.1/review.md`) keeps its original text: what it got
+wrong is part of the record. Three of its findings were wrong or imprecise, and the v1.2
+accessibility and palette work built to the measured version rather than the review's
+wording.
+
+**B5, "border-only controls fail WCAG 1.4.11 at 1.55:1" — retracted.** The finding assumed
+the app drew a control border from `--border`. It drew none: at v1.0 `static/app.css` had no
+rule for `input`, `select`, `textarea` or `button` at all, so every control rendered as
+browser chrome, and Chrome's UA border measures 3.38:1 against an everforest panel.
+`--border`'s 1.55 is only ever used on panels, table cells, fieldsets, `kbd` and the message
+iframe, which are decorative. The real defect was that controls carried no styling at all,
+which is what decision 6 — a `--border-control` boundary and a `--control-bg` fill — was for.
+**Lives in:** the Context section above, and `DESIGN.md`.
+
+**B1, "no live regions anywhere" — restated.** The finding counted zero
+`aria-live`/`aria-busy`/`role="status"` nodes. That was true of v1.0 and is no longer true:
+`templates/` carries 18 `role="status"` and 14 `role="alert"` nodes across 12 files in this
+tree. What is missing is not the attribute but a region that exists *before* the content
+changes — an in-fragment status node is silent when the swap inserts it, and a swap that
+replaces the region removes it. **Lives in:** v1.2 ticket `04-accessibility.md`, which adds
+two persistent regions in `base.html` and mirrors swapped status text into them, instead of
+adding more attributes to more fragments.
+
+**B2, "swaps destroy focus" — narrowed.** The finding implies that every htmx swap drops
+focus. htmx 4 restores focus to an element whose `id` survives the swap (see
+`static/htmx.min.js`, the focus-restore path), so focus is lost only where the *trigger*
+sits inside the replaced fragment: the pager links, settings save and the filters.
+**Lives in:** the v1.2 plan's corrected scope, and ticket `04`, which measures those cases
+and fixes them rather than adding a global after-swap hook.
+
+Decisions 6 and 9 above are superseded, not corrected: light joined the palette in v1.2
+(`DESIGN.md`, `## Themes`), so controls are painted from tokens in both themes and light is
+no longer the legacy blue this ADR described.
