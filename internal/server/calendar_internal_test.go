@@ -305,7 +305,7 @@ func TestCalendarAgendaGroupsEventsByDay(t *testing.T) {
 	factory := &fakeCalendarFactory{store: fc}
 	s := calendarTestServer(t, factory, nil)
 
-	rec := calendarRequest(t, http.MethodGet, "/calendar", nil, calendarUser(), s.handleCalendar)
+	rec := calendarRequest(t, http.MethodGet, "/calendar?view=agenda", nil, calendarUser(), s.handleCalendar)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
@@ -346,7 +346,7 @@ func TestCalendarAgendaEmptyState(t *testing.T) {
 	fc.calendars = []calendar.Calendar{workCalendar()}
 	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
 
-	rec := calendarRequest(t, http.MethodGet, "/calendar", nil, calendarUser(), s.handleCalendar)
+	rec := calendarRequest(t, http.MethodGet, "/calendar?view=agenda", nil, calendarUser(), s.handleCalendar)
 	if !strings.Contains(rec.Body.String(), "No events in the next 30 days.") {
 		t.Errorf("agenda missing the empty state:\n%s", rec.Body.String())
 	}
@@ -359,7 +359,7 @@ func TestCalendarAgendaLegendShowsCalendars(t *testing.T) {
 
 	rec := calendarRequest(t, http.MethodGet, "/calendar", nil, calendarUser(), s.handleCalendar)
 	body := rec.Body.String()
-	for _, want := range []string{"Work", "Personal", `class="calendar-legend"`, `style="--dot: #3b82f6"`} {
+	for _, want := range []string{"Work", "Personal", `<fieldset class="calendar-legend">`, `<legend>Calendars</legend>`, `class="calendar-legend"`, `style="--dot: #3b82f6"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("legend missing %q:\n%s", want, body)
 		}
@@ -752,7 +752,7 @@ func TestCalendarAgendaQueriesTheLiveWindow(t *testing.T) {
 	fc.calendars = []calendar.Calendar{workCalendar()}
 	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
 
-	rec := calendarRequest(t, http.MethodGet, "/calendar", nil, calendarUser(), s.handleCalendar)
+	rec := calendarRequest(t, http.MethodGet, "/calendar?view=agenda", nil, calendarUser(), s.handleCalendar)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
@@ -790,6 +790,15 @@ func TestCalendarSaveRendersPostMutationAgenda(t *testing.T) {
 	if !strings.Contains(body, "Event saved.") {
 		t.Fatalf("response missing the saved notice:\n%s", body)
 	}
+	// The event title alone would also appear in a month grid, so pin the
+	// no-view branch to the rendered agenda: its 30-day window label, and no
+	// grid table.
+	if !strings.Contains(body, "Next 30 days") {
+		t.Errorf("save did not render the agenda; the 30-day window label is missing:\n%s", body)
+	}
+	if strings.Contains(body, `<table class="calendar-grid">`) {
+		t.Errorf("no-view save rendered the month grid; want the agenda:\n%s", body)
+	}
 	if !strings.Contains(body, "Dentist") {
 		t.Errorf("save rendered the pre-mutation agenda; new event missing:\n%s", body)
 	}
@@ -811,6 +820,14 @@ func TestCalendarDeleteRendersPostMutationAgenda(t *testing.T) {
 	body := rec.Body.String()
 	if !strings.Contains(body, "Event deleted.") {
 		t.Fatalf("response missing the deleted notice:\n%s", body)
+	}
+	// As for save, absence of the title does not prove the agenda rendered;
+	// pin it to the agenda window and off the month grid.
+	if !strings.Contains(body, "Next 30 days") {
+		t.Errorf("delete did not render the agenda; the 30-day window label is missing:\n%s", body)
+	}
+	if strings.Contains(body, `<table class="calendar-grid">`) {
+		t.Errorf("delete rendered the month grid; want the agenda:\n%s", body)
 	}
 	if strings.Contains(body, "Standup") {
 		t.Errorf("delete rendered the pre-mutation agenda; deleted event still present:\n%s", body)
@@ -1563,7 +1580,9 @@ func TestRepeatLabelNamesAuthoredRule(t *testing.T) {
 
 // TestCalendarAgendaRendersPendingReminders verifies the page exposes pending
 // alarms within the 24h horizon as hidden scheduler elements (data-at/title/
-// description), and that an alarm outside the horizon is not rendered.
+// description), and that an alarm outside the horizon is not rendered. The
+// consent control lives on the settings page since v1.3, so the calendar ships
+// the pending list alone.
 func TestCalendarAgendaRendersPendingReminders(t *testing.T) {
 	fc := newFakeCalendar()
 	fc.calendars = []calendar.Calendar{workCalendar()}
@@ -1594,12 +1613,48 @@ func TestCalendarAgendaRendersPendingReminders(t *testing.T) {
 	if !strings.Contains(body, `data-description="Starts soon"`) {
 		t.Errorf("reminder element missing its description:\n%s", body)
 	}
-	if !strings.Contains(body, "data-reminders-enable") {
-		t.Errorf("calendar missing the reminders consent control:\n%s", body)
+	if !strings.Contains(body, "data-reminders") {
+		t.Errorf("calendar missing the reminder scheduling container:\n%s", body)
+	}
+	if !strings.Contains(body, "data-reminders-list") {
+		t.Errorf("calendar missing the pending reminder list:\n%s", body)
+	}
+	if strings.Contains(body, "data-reminders-enable") {
+		t.Errorf("calendar should not carry the reminder consent control; it lives in settings:\n%s", body)
 	}
 	outsideAt := far.Add(-15 * time.Minute).Format(time.RFC3339)
 	if strings.Contains(body, `data-at="`+outsideAt+`"`) {
 		t.Errorf("alarm outside the 24h horizon was rendered:\n%s", body)
+	}
+}
+
+// TestSettingsRendersReminderConsent proves the reminder consent control moved
+// to the settings page in v1.3: the permission request and its state line are
+// settings markup, and the script wires them without a scheduling container
+// beside them. It lives here rather than in settings_internal_test.go because
+// the reminder split belongs to this ticket.
+func TestSettingsRendersReminderConsent(t *testing.T) {
+	s := settingsTestServer(t, &fakeSettingsStore{})
+	body := settingsGetBody(t, s, settingsUser())
+
+	section := settingsMarkupBetween(t, body, `<section class="settings-reminders"`, "</section>")
+	for _, want := range []string{
+		`aria-labelledby="reminders-title"`,
+		`<h2 id="reminders-title">`,
+		"Reminders fire while a webmail tab or the installed app is open.",
+		`<button type="button" data-reminders-enable hidden>Enable reminders</button>`,
+		`<p data-reminders-state hidden></p>`,
+	} {
+		if !strings.Contains(section, want) {
+			t.Errorf("settings reminder section missing %q:\n%s", want, section)
+		}
+	}
+	// The state is browser-owned: no form posts it and no scheduling container
+	// sits beside it, so the settings page has nothing to schedule.
+	for _, unwanted := range []string{"data-reminders-list", `name="reminders`} {
+		if strings.Contains(section, unwanted) {
+			t.Errorf("settings reminder section carries %q:\n%s", unwanted, section)
+		}
 	}
 }
 

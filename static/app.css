@@ -7,7 +7,13 @@
  * file to load from /static/.
  *
  * Layout: .mail-body is a three-pane grid on wide screens (folders | list |
- * message) and collapses to a single scrolling column on narrow screens. */
+ * message) and collapses to a single scrolling column on narrow screens.
+ *
+ * Stacking: three levels, each the lowest that carries its job. The offline
+ * banner paints at 100 above everything; the skip link takes 10 so it clears
+ * page content when it takes focus; the calendar grid keeps 2 and 5 inside
+ * itself, where a cell's date link sits above the absolutely positioned events
+ * and a dragged event rises above them both. */
 
 :root {
   color-scheme: light dark;
@@ -97,6 +103,72 @@ a {
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--border);
   border-radius: var(--radius);
+}
+
+/* == surface: prose == */
+
+/* Prose keeps a readable measure: past ~72 characters the eye loses the line it
+ * is returning to. The shortcut table is the widest thing in the help page and
+ * stays inside the same measure. */
+.help {
+  max-width: 72ch;
+  margin: 2rem auto;
+  padding: 0 1rem;
+}
+
+/* == surface: login == */
+
+/* /login is the one page that is not a pane of the shell, and `--control-bg`
+ * equals `--bg` in both palettes, so a bare field there is bounded only by its
+ * border and the page reads as floating inputs. The section is the panel and
+ * also the element an htmx swap replaces (hx-target="#login"), so a swapped
+ * fragment can never nest inside a second panel. `min()` lets the measure win
+ * on a desktop and leaves a phone a 1rem inset instead of a horizontal
+ * scrollbar. */
+.login {
+  max-width: min(26rem, 100% - 2rem);
+  margin: 2rem auto;
+  padding: 1.5rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.login h1 {
+  margin: 0 0 1rem;
+  font-size: 1.25rem;
+}
+
+/* Labels sit above their fields on the same rhythm as .settings-field. The class
+ * is local so this surface's rules stay in this region. */
+.login-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0 0 0.75rem;
+}
+
+.login-field label {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.login-field input {
+  width: 100%;
+  padding: 0.4rem 0.5rem;
+}
+
+/* The one generic login error: the class is the only thing distinguishing it,
+ * and the panel is a surface, so danger ink on the surface is the measured
+ * pair. */
+.login .error {
+  margin: 0 0 1rem;
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.login button[type="submit"] {
+  width: 100%;
 }
 
 .mail {
@@ -276,14 +348,134 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
+/* == surface: message == */
+
+/* The message view reads top-down: a compact header block (From and the date on
+ * one row, the date pushed to its end), recipients collapsed behind a native
+ * disclosure so the addresses stay in the HTML and open with JavaScript off,
+ * and one wrapping action row under them. */
+.message-view {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.message-subject {
+  margin: 0 0 0.25rem;
+  font-size: 1.15rem;
+}
+
+.message-meta {
+  margin: 0;
+}
+
+.message-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem 0.5rem;
+}
+
+.message-meta-label {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.message-meta-value {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The date is the last cell of the From row, pushed flush right by `auto`: one
+ * visual row, not a fourth label/value pair. */
+.message-meta-date {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* `min-width: 0` lets the summary's ellipsis win inside the flex row instead of
+ * stretching the row to the longest address. */
+.message-recipients {
+  min-width: 0;
+}
+
+.message-recipients-cell {
+  margin: 0;
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.message-recipients-summary {
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-recipients-list {
+  list-style: none;
+  margin: 0.25rem 0 0;
+  padding: 0;
+}
+
+.message-recipient {
+  overflow-wrap: anywhere;
+}
+
+/* One action row directly under the headers, so Reply and Delete stay above the
+ * fold on a long message; at phone width the controls wrap instead of
+ * overflowing the pane. Each control's edge is --border-control, the measured
+ * control boundary. .btn-primary and .btn-danger are single-class rules later
+ * in this sheet, so they win over these for the two emphasised controls. */
+.message-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+
+.message-action-form {
+  display: flex;
+  margin: 0;
+}
+
+.message-reply,
+.message-reply-all,
+.message-forward,
+.message-flag,
+.message-delete {
+  padding: 0.2rem 0.65rem;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+  color: var(--text);
+  font: inherit;
+  text-decoration: none;
+}
+
+/* A plain-text body gets a readable measure instead of a full-pane line; a long
+ * unbreakable token scrolls inside the block rather than widening the pane. */
+.message-body {
+  max-width: 72ch;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  margin: 0.5rem 0;
+}
+
 /* An HTML body renders in the sandboxed message iframe. The frame has an opaque
  * origin, so message-frame.js cannot read its scrollHeight to auto-fit it: this
  * viewport-relative height is the fallback it leaves in place, and a longer
  * message scrolls inside the frame instead of clipping to the browser default
- * (~150px). */
+ * (~150px). The measure caps the frame like the plain-text body, outside the
+ * frame document: no rule here reaches inside the sandbox. */
 .message-body.message-html {
   display: block;
   width: 100%;
+  max-width: 72ch;
   height: 70vh;
   min-height: 24rem;
   border: 1px solid var(--border);
@@ -410,6 +602,33 @@ kbd {
   flex-direction: column;
   gap: 0.25rem;
   margin: 0 0 0.75rem;
+}
+
+/* == surface: settings == */
+
+/* Values are saved per section, so each section is a panel with its own legend
+ * and its own Save: the fieldset is what makes that scope visible instead of
+ * one form collecting every preference at the foot of the page. */
+.settings fieldset {
+  max-width: 30rem;
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem 1rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.settings legend {
+  padding: 0 0.35rem;
+  font-weight: 600;
+}
+
+/* The preferences section is the tall one; sticking its Save to the bottom of
+ * the viewport keeps the section's one action reachable without scrolling to
+ * the end of the list. */
+.settings-save {
+  position: sticky;
+  bottom: 0.5rem;
 }
 
 @media (max-width: 48rem) {
@@ -577,6 +796,8 @@ kbd {
   }
 }
 
+/* == surface: calendar == */
+
 /* Agenda view (ticket 09). The colour dot flows from the --dot custom
  * property each row sets inline, so the palette and any per-user colour share
  * one rule. */
@@ -601,6 +822,9 @@ kbd {
   gap: 0.35rem;
 }
 
+/* Event colours arrive from CalDAV as the colour the user chose upstream, so
+ * this surface deliberately does not map them onto the palette: every rule that
+ * paints an event colour takes the inline --dot property and leaves it alone. */
 .calendar .dot {
   display: inline-block;
   width: 0.7rem;
@@ -610,19 +834,47 @@ kbd {
 }
 
 .calendar-toolbar {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: 0.5rem 1rem;
-  flex-wrap: wrap;
   margin-bottom: 0.5rem;
 }
 
 .calendar-nav,
 .calendar-views {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.6rem;
   align-items: center;
+}
+
+/* The middle column is the 1fr one, so the view switcher sits centred between
+ * the period nav and the one action, and the three parts stay on one row. */
+.calendar-views {
+  justify-content: center;
+}
+
+/* Below 48rem the same grid becomes two deliberate rows: the period nav beside
+ * New event, then the view switcher underneath. */
+@media (max-width: 48rem) {
+  .calendar-toolbar {
+    grid-template-columns: 1fr auto;
+    gap: 0.4rem 0.5rem;
+  }
+
+  .calendar-nav {
+    grid-area: 1 / 1;
+  }
+
+  .calendar-toolbar .new {
+    grid-area: 1 / 2;
+  }
+
+  .calendar-views {
+    grid-area: 2 / 1 / 3 / 3;
+    justify-content: flex-start;
+  }
 }
 
 .calendar-views a[aria-current="page"] {
@@ -635,25 +887,12 @@ kbd {
   margin-bottom: 0.5rem;
 }
 
-/* Open-tab alarm reminders (ticket 04). The container is hidden until the
- * client script finds it and can show the consent control; the reminders
- * themselves stay off-screen as a data list the scheduler reads. */
+/* Pending alarms (ticket 04). The container is hidden until the client script
+ * finds it and the list holds at least one alarm; the consent control that asks
+ * for notification permission is a settings row since v1.3, so nothing here
+ * has to be visible for the scheduler to read the list. */
 .calendar-reminders {
   margin-bottom: 0.5rem;
-}
-
-.calendar-reminders .reminders-enable {
-  font: inherit;
-  padding: 0.3rem 0.6rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface-muted);
-  color: inherit;
-  cursor: pointer;
-}
-
-.calendar-reminders .reminders-enable:hover {
-  border-color: var(--accent);
 }
 
 /* Month/week grid (ticket 03). Cells are real table cells so the grid keeps
@@ -674,7 +913,6 @@ kbd {
 .calendar-grid th {
   font-size: 0.75rem;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
   color: var(--text-muted);
   text-align: left;
   padding: 0.2rem 0.3rem;
@@ -740,7 +978,6 @@ kbd {
 .calendar-hourgrid th {
   font-size: 0.75rem;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
   color: var(--text-muted);
   text-align: left;
   padding: 0.2rem 0.3rem;
@@ -753,7 +990,6 @@ kbd {
 .calendar-hourgrid .hourgrid-allday-label {
   font-weight: 400;
   text-transform: none;
-  letter-spacing: 0;
 }
 
 .calendar-hourgrid .hourgrid-allday-cell {
@@ -879,7 +1115,6 @@ kbd {
 .calendar-day {
   font-size: 0.8rem;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
   color: var(--text-muted);
   border-bottom: 1px solid var(--border);
   padding-bottom: 0.2rem;
@@ -1041,6 +1276,121 @@ input[type="checkbox"],
 input[type="radio"],
 progress {
   accent-color: var(--accent);
+}
+
+/* == surface: compose == */
+
+/* One label/field grid for the whole form, so the From/To/Cc/Bcc rows share a
+ * label column while Subject and the message take the full width. */
+.compose-grid {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.compose-field {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.25rem 1rem;
+  margin: 0;
+}
+
+/* A wide row puts its label above the control and gives the control the whole
+ * form width instead of the grid's field column. */
+.compose-field-wide {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 0.15rem;
+}
+
+/* rows="12" stays as the no-CSS fallback; with the stylesheet on, the message
+ * box is the form's dominant control and never shorter than 40vh. */
+.compose-field-body textarea {
+  min-height: 40vh;
+  resize: vertical;
+}
+
+.compose-format {
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.compose-format legend {
+  padding: 0;
+}
+
+.compose-hint {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+/* The shared input rule leaves file inputs alone, so the compose attachment
+ * control paints its own box from the control tokens; ::file-selector-button
+ * styles the inner button as a secondary control beside the chosen names. */
+.compose-file-control {
+  width: 100%;
+  padding: 0.25rem;
+  background: var(--surface-muted);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius);
+  color: var(--text);
+}
+
+.compose-file-control::file-selector-button {
+  margin-right: 0.5rem;
+  padding: 0.2rem 0.6rem;
+  background: var(--control-bg);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+/* Chosen attachments, filled by static/compose.js; the count line is the muted
+ * metadata above the file names. */
+.compose-file-list {
+  margin: 0.35rem 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.compose-file-list:empty {
+  display: none;
+}
+
+.compose-file-count {
+  color: var(--text-muted);
+}
+
+/* Save draft comes first in the markup so a stray Enter saves a draft instead
+ * of sending. No `order` override: the visual order follows the document
+ * order, so keyboard focus and reading order agree — Save draft on the left,
+ * the primary Send on the right. */
+.compose-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin: 0.75rem 0 0;
+}
+
+/* Send is the compose view's primary action; Save draft stays on the surface
+ * as the secondary one so the two never compete for emphasis. */
+.compose-actions .btn-secondary {
+  background: var(--surface-muted);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius);
+  color: var(--text);
+}
+
+@media (max-width: 48rem) {
+  .compose-field {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    gap: 0.15rem;
+  }
 }
 
 /* == mobile shell == */

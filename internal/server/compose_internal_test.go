@@ -141,6 +141,183 @@ func TestComposeFormAutosaveTrigger(t *testing.T) {
 	}
 }
 
+// composeFragment renders the compose form as htmx receives it, so the render
+// assertions below can name the fragment's own elements.
+func composeFragment(t *testing.T) string {
+	t.Helper()
+	s := composeTestServer(t, &fakeDraftSaver{})
+
+	rec := httptest.NewRecorder()
+	req := composeRequest(http.MethodGet, "/compose", nil)
+	req.Header.Set("HX-Request", "true")
+	s.handleCompose(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("handleCompose status = %d, want 200", rec.Code)
+	}
+	return rec.Body.String()
+}
+
+// composeOpeningTag returns the opening tag of the first element carrying
+// marker, so an assertion can name that element's own attributes.
+func composeOpeningTag(t *testing.T, body, marker string) string {
+	t.Helper()
+	at := strings.Index(body, marker)
+	if at < 0 {
+		t.Fatalf("compose form has no element carrying %q:\n%s", marker, body)
+	}
+	start := strings.LastIndex(body[:at], "<")
+	end := at + strings.Index(body[at:], ">") + 1
+	if start < 0 || end <= at {
+		t.Fatalf("no complete opening tag around %q:\n%s", marker, body)
+	}
+	return body[start:end]
+}
+
+// TestComposeFormActionsAreOrderedAndClassed pins the v1.3 action hierarchy:
+// Save draft comes first in document order — HTML implicit submission (Enter in
+// To or Subject) activates the first submit button, so a stray Enter must save a
+// draft, never send the message — and Send comes second as the only primary
+// action. The stylesheet lays the row out in that same order; compose_css_test.go
+// pins that half.
+func TestComposeFormActionsAreOrderedAndClassed(t *testing.T) {
+	body := composeFragment(t)
+
+	send := composeOpeningTag(t, body, "formaction=\"/compose/send\"")
+	if !strings.Contains(send, `class="btn-primary"`) {
+		t.Errorf("Send button is not the primary action: %s", send)
+	}
+	if !strings.Contains(send, `hx-disable="this"`) {
+		t.Errorf("Send button lost its in-flight disable: %s", send)
+	}
+
+	save := composeOpeningTag(t, body, ">Save draft</button>")
+	if !strings.Contains(save, `class="btn-secondary"`) {
+		t.Errorf("Save draft is not a secondary action: %s", save)
+	}
+	if strings.Contains(save, "formaction") {
+		t.Errorf("Save draft posts somewhere other than the form action: %s", save)
+	}
+
+	if strings.Index(body, save) > strings.Index(body, send) {
+		t.Errorf("Send renders before Save draft, so implicit submission would send the message:\n%s", body)
+	}
+
+	actions := composeActionsRow(t, body)
+	if got := strings.Count(actions, `type="submit"`); got != 2 {
+		t.Errorf("actions row has %d submit buttons, want Save draft and Send:\n%s", got, actions)
+	}
+	if got := strings.Count(actions, `class="btn-primary"`); got != 1 {
+		t.Errorf("actions row has %d primary buttons, want only Send:\n%s", got, actions)
+	}
+}
+
+// composeActionsRow returns the markup of the .compose-actions wrapper and its
+// buttons, so an assertion can count what the row holds.
+func composeActionsRow(t *testing.T, body string) string {
+	t.Helper()
+	start := strings.Index(body, `<div class="compose-actions">`)
+	if start < 0 {
+		t.Fatalf("compose form has no .compose-actions row:\n%s", body)
+	}
+	row := body[start:]
+	if end := strings.Index(row, "</div>"); end >= 0 {
+		row = row[:end]
+	}
+	return row
+}
+
+// TestComposeFormAttachmentHooks pins the attachment controls: the native file
+// input still works without the script, and the empty list beside it is what
+// static/compose.js fills with the chosen file names.
+func TestComposeFormAttachmentHooks(t *testing.T) {
+	body := composeFragment(t)
+
+	input := composeOpeningTag(t, body, `id="compose-attachments"`)
+	for _, want := range []string{`type="file"`, "multiple", `name="attachments"`, "data-compose-files"} {
+		if !strings.Contains(input, want) {
+			t.Errorf("attachment input missing %q: %s", want, input)
+		}
+	}
+
+	list := composeOpeningTag(t, body, "data-compose-file-list")
+	if !strings.HasPrefix(list, "<ul") {
+		t.Errorf("file list is not a <ul>: %s", list)
+	}
+	if !strings.Contains(list, "compose-file-list") {
+		t.Errorf("file list carries no compose-file-list class: %s", list)
+	}
+	if strings.Index(body, list) < strings.Index(body, input) {
+		t.Error("the file list renders before the file input it describes")
+	}
+	after := body[strings.Index(body, list)+len(list):]
+	end := strings.Index(after, "</ul>")
+	if end < 0 {
+		t.Fatalf("file list is not closed with </ul>:\n%s", after)
+	}
+	if inner := strings.TrimSpace(after[:end]); inner != "" {
+		t.Errorf("file list starts with %q, want empty until a file is chosen", inner)
+	}
+
+	if !strings.Contains(body, `class="compose-hint"`) {
+		t.Error("attachment size hint lost its compose-hint class")
+	}
+	// The layout loads /static/compose.js on every page; an inline block here
+	// would be a second, independent copy of the behaviour.
+	if strings.Contains(body, "<script") {
+		t.Errorf("compose fragment inlines a script:\n%s", body)
+	}
+}
+
+// composeRowTag returns the opening tag of the <div> row wrapping the field
+// carrying marker, so an assertion can name the grid row a field sits in.
+func composeRowTag(t *testing.T, body, marker string) string {
+	t.Helper()
+	at := strings.Index(body, marker)
+	if at < 0 {
+		t.Fatalf("compose form has no field carrying %q:\n%s", marker, body)
+	}
+	start := strings.LastIndex(body[:at], "<div ")
+	if start < 0 {
+		t.Fatalf("field %q has no <div> row wrapper:\n%s", marker, body)
+	}
+	return body[start : start+strings.Index(body[start:], ">")+1]
+}
+
+// TestComposeFormGridHooks pins the markup the compose grid styles: the field
+// rows, the full-width subject and message rows, and the rows=12 fallback that
+// keeps the message box usable with CSS off.
+func TestComposeFormGridHooks(t *testing.T) {
+	body := composeFragment(t)
+
+	if !strings.Contains(body, `class="compose-grid"`) {
+		t.Error("compose form has no compose-grid wrapper")
+	}
+	// The From row renders only when the account has aliases; it carries the same
+	// compose-field class in templates/partials/compose.html.
+	for _, field := range []string{`id="compose-to"`, `id="compose-cc"`, `id="compose-bcc"`} {
+		row := composeRowTag(t, body, field)
+		if !strings.Contains(row, `class="compose-field"`) {
+			t.Errorf("%s is not in a compose-field row: %s", field, row)
+		}
+		if strings.Contains(row, "compose-field-wide") {
+			t.Errorf("%s takes the full width; it belongs on the shared label/field grid: %s", field, row)
+		}
+	}
+	for _, wide := range []string{`id="compose-subject"`, `id="compose-body"`} {
+		row := composeRowTag(t, body, wide)
+		if !strings.Contains(row, "compose-field-wide") {
+			t.Errorf("%s is not in a full-width compose-field-wide row: %s", wide, row)
+		}
+	}
+	if !strings.Contains(body, `rows="12"`) {
+		t.Error("message textarea lost its rows=12 no-CSS fallback")
+	}
+	if !strings.Contains(body, `class="compose-format"`) || !strings.Contains(body, "<legend>Body format</legend>") {
+		t.Error("body-format fieldset/legend is gone")
+	}
+}
+
 func TestComposeRequiresAuth(t *testing.T) {
 	s := composeTestServer(t, &fakeDraftSaver{})
 

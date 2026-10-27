@@ -571,9 +571,13 @@ func (s *Server) handleCalendarSave(w http.ResponseWriter, r *http.Request) {
 	}
 	form := eventFormFromRequest(r)
 	// A day/week grid drag posts the view and anchor it acted in, so the save
-	// re-renders that hour grid; the edit form posts neither and defaults to the
-	// agenda, so its behaviour is unchanged.
-	gridView := parseCalendarView(r.FormValue("view"))
+	// re-renders that hour grid; the edit form posts neither and re-renders the
+	// agenda. An absent view is not the calendar's default view, so it is read
+	// here rather than through parseCalendarView's fallback.
+	gridView := viewAgenda
+	if posted := strings.TrimSpace(r.FormValue("view")); posted != "" {
+		gridView = parseCalendarView(posted)
+	}
 	gridAnchor, _ := parseAnchorDate(r.FormValue("date"), viewerLocation(user))
 	buildPage := func(form eventForm, open bool) agendaPage {
 		if gridView == viewAgenda {
@@ -904,7 +908,8 @@ func (s *Server) calendarPage(ctx context.Context, user *AuthUser, form eventFor
 	horizon := now.Add(reminderHorizon)
 	// Reminders are collected from the occurrences of the rendered view, so a
 	// view anchored away from today can omit a reminder that fires within the
-	// horizon (ticket-04 review P2). The default agenda covers the horizon;
+	// horizon (ticket-04 review P2). The default month grid covers a calendar
+	// month, not the 30-day agenda horizon, so only the agenda view spans it;
 	// collecting the horizon independently of the view is a follow-up.
 	warned := false
 	for i, cal := range calendars {
@@ -1928,8 +1933,8 @@ func newCalendarUID() string {
 }
 
 // calendarView names one of the calendar's window modes. An unknown or empty
-// query value falls back to viewAgenda, so the pre-views behaviour is the
-// default.
+// query value falls back to viewMonth, the month grid being the view the
+// calendar opens on; agenda and the hour grids stay explicit choices.
 type calendarView string
 
 const (
@@ -1947,13 +1952,13 @@ const anchorLayout = "2006-01-02"
 const monthGridDays = 42
 
 // parseCalendarView maps a query value to a known view, defaulting to the
-// agenda for anything else.
+// month grid for anything else.
 func parseCalendarView(raw string) calendarView {
 	switch calendarView(strings.TrimSpace(raw)) {
-	case viewDay, viewWeek, viewMonth:
+	case viewDay, viewWeek, viewMonth, viewAgenda:
 		return calendarView(strings.TrimSpace(raw))
 	default:
-		return viewAgenda
+		return viewMonth
 	}
 }
 

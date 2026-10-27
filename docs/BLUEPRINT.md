@@ -1995,3 +1995,115 @@ Persistent polite and assertive regions fed by static/ui.js from whatever a swap
 - No aria-busy anywhere
 
 ---
+
+## Phase v1.3-1: Phase C: the four surfaces, the login panel, and the reminder move
+
+v1.2 closed the palette, the mobile shell, the contrast gate and the accessibility mechanism, and deliberately stopped before the four remaining surfaces. v1.3 gives each surface its own ticket: one-line message headers with a single action row and a container-only 72ch measure; a compose field grid with a primary Send, a secondary Save draft and a styled native attachment input; one settings form idiom grouped by fieldsets with per-section Save; a one-row calendar toolbar, month as the default view, and reminder consent moved from the calendar to settings while the scheduler stays where alarms are computed; and a login panel with prose measures. CalDAV event colours are deliberately left as the user chose them upstream. No palette or control-token change: the v1.2 contrast gate must stay green untouched.
+
+### Tasks
+
+### v1.3-1.1 Message view: one-line headers, one action row, 72ch measure
+
+**Depends on:** none
+
+Compact one-line header rows with a right-aligned date and To/Cc behind a native details; the action row moves below the headers so Reply, Forward and Delete are visible without scrolling. Reply becomes the primary action, Delete the danger ghost, all keeping their existing routes and confirm fragment. The measure is a container rule on the plain-text pre and the iframe element only; nothing is injected into the sandboxed srcdoc. Shipped with a review fix: the recipients row is omitted when neither To nor Cc exists, and a negative-control test pins it. The full-address summary plus expanded list is an accepted duplicate announcement.
+
+**Acceptance criteria:**
+
+- Plain-text and HTML bodies are capped at 72ch; actions are visible before the body
+- From is one line, the date is right-aligned, To/Cc expand natively and stay in the HTML
+- No horizontal overflow at 390x844; the delete link still reaches the confirmation
+- The exact iframe opening tag is unchanged (frame tests pass)
+
+**File targets:** `templates/partials/message.html`, `static/app.css`
+
+### v1.3-1.2 Compose: field grid, primary Send, styled attachment input
+
+**Depends on:** none
+
+A shared label/field grid with full-width subject and a textarea of at least 40vh; Send becomes the primary action and Save draft the secondary one. The native multiple file input is styled from the control tokens and compose.js lists the chosen names. Autosave, the sent guard and the composing header are unchanged. Shipped with a safety review fix: Save draft is first in DOM and visual order and Send is the accent-filled primary to its right, so implicit submission (Enter in a field) saves a draft instead of sending, and focus order matches the screen. The native file input is styled and listed by static/compose.js.
+
+**Acceptance criteria:**
+
+- Fields align on a grid; subject and textarea span the width; textarea at least 40vh
+- Send primary, Save draft secondary; both still post to their existing routes
+- Chosen files are listed; the native input still works with JS off
+- Autosave and the no-draft-after-send guard still hold
+
+**File targets:** `templates/partials/compose.html`, `static/compose.js`, `static/app.css`
+
+### v1.3-1.3 Settings: one form idiom, section fieldsets, per-section Save
+
+**Depends on:** none
+
+Preferences, each send-as identity and the add-identity form become fieldsets with legends and labels above fields. Each section keeps its own Save inside the fieldset; the preference Save is the only primary and stays sticky in its section. Identity error association and the delete-confirm path are preserved. Shipped as one fieldset idiom per section with per-section Save; the preferences Save is the only primary and stays sticky. Identity error association and the delete-confirm path are preserved. The sticky overlay while scrolling is accepted.
+
+**Acceptance criteria:**
+
+- Every group is a fieldset with a non-empty legend
+- Saving preferences does not post identities and vice versa
+- Identity aria-describedby/aria-invalid and the delete-confirm link still work
+- The v1.2 announcement and focus hooks still fire
+
+**File targets:** `templates/partials/settings.html`, `static/app.css`
+
+### v1.3-1.4 Calendar: one toolbar row, month default, reminder consent in settings
+
+**Depends on:** v1.3-1.3
+
+The period nav, view switcher and New event share one toolbar row at desktop and wrap deliberately at phone width. parseCalendarView falls back to month; agenda remains an explicit view. Reminder consent moves to a settings section while the pending-alarm list and scheduler stay on the calendar; calendar-alarms.js separates consent from scheduling and never posts an empty schedule. The calendar letter-spacing overrides are removed. CalDAV event colours are left untouched. Shipped: month is the default view and the save path still reads the posted view, so an edit with no view re-renders the agenda (pinned by test). The toolbar is one grid row at desktop and two deliberate rows at phone width. Reminder consent lives in settings while the pending list and scheduler stay on the calendar; calendar-alarms.js guards both schedule posts against an empty list. The smoke probe moved with the control. The four calendar letter-spacing overrides were removed; CalDAV event colours are untouched.
+
+**Acceptance criteria:**
+
+- Bare /calendar renders month and marks Month current; ?view=agenda still works
+- One toolbar row at 1440x900 and at most two deliberate rows at 390x844
+- Settings shows the reminder consent and its state; a settings page never posts an empty schedule
+- Reminders still fire from the calendar after permission is granted in settings
+- The colour filter stays a fieldset/legend and event colours are unchanged
+
+**File targets:** `templates/partials/calendar.html`, `templates/partials/settings.html`, `static/calendar-alarms.js`, `static/app.css`, `internal/server/calendar.go`, `internal/server/assets_test.go`
+
+### v1.3-1.5 Login panel, prose measure, z-index scale
+
+**Depends on:** none
+
+Login gains a centred panel with a readable measure and a primary Sign in, keeping the generic anti-enumeration alert and the fragment swap contract. Help prose gets a 72ch measure. The stacking scale is documented once; no value changes without a stated collision. Shipped: login is a single centred panel that is its own swap target, prose is capped at 72ch, and the stacking scale is documented without changing a value.
+
+**Acceptance criteria:**
+
+- Login is a single centred panel on both themes and both widths
+- The htmx error path swaps in place without nesting a second panel
+- Help prose is capped at 72ch
+- The z-index scale is documented and unchanged unless a collision is reported
+
+**File targets:** `templates/partials/login.html`, `templates/partials/help.html`, `static/app.css`
+
+### v1.3-1.6 Close v1.3: plan of record, changelog, release notes, DESIGN
+
+**Depends on:** v1.3-1.1, v1.3-1.2, v1.3-1.3, v1.3-1.4, v1.3-1.5
+
+All surface tasks are marked shipped in the blueprint and BLUEPRINT.md is regenerated. The changelog and release notes record every user-visible change and accepted limitation, including the month default and the reminder-consent move. DESIGN.md describes the shipped measures and reminder location without touching the palette tables. Final gate runs on the merged branch; tagging remains the maintainer's call. The close: blueprint statuses, rendered BLUEPRINT.md, changelog, release notes and DESIGN.md updated; full gate green on the merged branch. Tagging remains the maintainer call.
+
+**Acceptance criteria:**
+
+- All v1.3-1.x tasks shipped with descriptions matching the merged code
+- BLUEPRINT.md is generated and drift-free
+- Changelog and release notes cover the changes and limitations
+- DESIGN.md reflects measures and reminder location; drift check green
+- Full gate green on the merged branch
+
+**File targets:** `docs/blueprint.json`, `docs/BLUEPRINT.md`, `CHANGELOG.md`, `docs/release-notes-v1.3.md`, `DESIGN.md`
+
+### Verification Gates
+
+- Formatting, build and vet
+  ```sh
+  gofmt -l . && CGO_ENABLED=0 go build ./... && go vet ./...
+  ```
+- Full test suite, including the contrast gate and accessibility tests
+  ```sh
+  go test ./...
+  ```
+- Independent reviewer pass per ticket, bounded to the commit and acceptance criteria
+
+---

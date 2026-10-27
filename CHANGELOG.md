@@ -4,6 +4,43 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
+## [v1.3] - 2026-10-26
+
+Surface release: **the four remaining surfaces and the login page get their structure.** No
+mail, calendar, storage or security behaviour changed, with one deliberate exception — the
+calendar now opens on the month view and reminder consent moved to Settings.
+
+- **The message view reads as a message.** Headers are compact one-line rows with a
+  right-aligned date; To/Cc sit behind a native disclosure; the action row moved above the
+  body so Reply, Forward and Delete are visible without scrolling. Reply is the primary
+  action, Delete the danger ghost. The body is capped at `72ch` on both the plain-text and
+  the HTML-iframe container — the sandboxed document itself is untouched.
+- **Compose is a form, not a list of paragraphs.** A shared label/field grid, a full-width
+  subject, a message box of at least `40vh`, a primary Send and a secondary Save draft, and a
+  styled native attachment input with a list of the chosen file names. Save draft is first in
+  both DOM and visual order, so pressing Enter in a field still saves a draft and never sends;
+  Send sits to its right with the accent fill.
+- **Settings uses one idiom.** Preferences and every identity form are fieldsets with legends
+  and labels above their fields; each section saves itself, the preference Save is the only
+  primary and stays reachable in a tall form. Identity field errors keep their associations,
+  and the delete-confirm path is unchanged.
+- **The calendar is one row and opens on the month.** Period navigation, view switcher and New
+  event share one toolbar row at desktop and wrap into two deliberate rows on a phone. The
+  four tracked-out micro-label overrides are gone. CalDAV event colours remain exactly as the
+  user chose them upstream and are documented as the one third-party palette.
+- **Reminder consent moved to Settings.** The “Enable reminders” control and its state now
+  live in a Settings section; the pending-alarm list and the scheduler stay on the calendar,
+  where alarms are computed. The client never posts an empty schedule, so opening Settings
+  cannot cancel the calendar’s alarms. Users who had already granted permission need do
+  nothing; users who had not will find the control in Settings.
+- **Login is a panel.** A centred, measured panel with labels above fields and a primary Sign
+  in, in both themes. The single generic error is intentionally unchanged. Help prose is
+  capped at `72ch`.
+- **Accepted limitations.** HTML mail inside the sandboxed frame keeps its own layout — the
+  `72ch` measure applies to the frame element, not its document. Compose attachments are a
+  styled native input, not a drag-and-drop zone. The duplicate To/Cc announcement when the
+  recipient disclosure is open is deliberate.
+
 ## [v1.2] - 2026-10-26
 
 Design-language release: **the UI review's direction lands.** No mail, calendar or storage

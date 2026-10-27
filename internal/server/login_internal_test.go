@@ -18,6 +18,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"git.assilvestrar.club/lourenco/webmail"
 	"git.assilvestrar.club/lourenco/webmail/internal/auth"
 	"git.assilvestrar.club/lourenco/webmail/internal/session"
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
@@ -1101,6 +1102,94 @@ func TestLoginFailureDoesNotLogPassword(t *testing.T) {
 
 	if strings.Contains(logs.String(), password) {
 		t.Errorf("password leaked into the logs:\n%s", logs.String())
+	}
+}
+
+// renderShippedLogin renders the login template the binary ships: as the htmx
+// fragment a swap receives when fragment is true, and inside the base layout
+// otherwise. The login fixture above renders a stand-in template, so the panel
+// markup these tests pin is checked against the real one.
+func renderShippedLogin(t *testing.T, page loginPage, fragment bool) string {
+	t.Helper()
+	ren, err := web.New(webmail.Templates())
+	if err != nil {
+		t.Fatalf("web.New: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/login", nil)
+	if fragment {
+		req.Header.Set("HX-Request", "true")
+	}
+	rec := httptest.NewRecorder()
+	if err := ren.Render(rec, req, "login", page); err != nil {
+		t.Fatalf("render login: %v", err)
+	}
+	return rec.Body.String()
+}
+
+// TestLoginRendersOnePanelWithLabelsAndPrimaryAction proves the login surface is
+// a single panel: the section the htmx target replaces is the bounded panel
+// itself, so a swap can never nest a second one, every label sits above its
+// field, and one primary action submits.
+func TestLoginRendersOnePanelWithLabelsAndPrimaryAction(t *testing.T) {
+	frag := renderShippedLogin(t, loginPage{CSRFToken: "csrf-1"}, true)
+
+	if got := strings.Count(frag, `id="login"`); got != 1 {
+		t.Fatalf("login fragment has %d elements with id=\"login\", want 1:\n%s", got, frag)
+	}
+	if got := strings.Count(frag, `class="login"`); got != 1 {
+		t.Errorf("login fragment has %d panels, want 1:\n%s", got, frag)
+	}
+	for _, want := range []string{
+		`aria-labelledby="login-title"`,
+		`hx-target="#login"`,
+		`hx-swap="outerHTML"`,
+		`<button type="submit" class="btn-primary">Sign in</button>`,
+	} {
+		if !strings.Contains(frag, want) {
+			t.Errorf("login fragment missing %q:\n%s", want, frag)
+		}
+	}
+	if strings.Contains(frag, `role="alert"`) {
+		t.Errorf("a login fragment with no error still carries an alert node:\n%s", frag)
+	}
+	// Each label is read before the field it names, so the field is not an
+	// unlabelled control in the reading order.
+	for _, field := range []string{"username", "password"} {
+		label := strings.Index(frag, `<label for="`+field+`">`)
+		input := strings.Index(frag, `id="`+field+`"`)
+		if label < 0 || input < 0 {
+			t.Fatalf("login fragment missing the %s label (%d) or field (%d):\n%s", field, label, input, frag)
+		}
+		if label > input {
+			t.Errorf("the %s label comes after its field, want it above:\n%s", field, frag)
+		}
+	}
+}
+
+// TestLoginErrorSwapsOnePanelAndKeepsTheGenericAlert proves a rejected sign-in
+// swaps the same single panel and announces through the one persistent alert
+// node. The node names no field on purpose: an error that pointed at the
+// password box would say the account exists, which is the enumeration the
+// generic message exists to prevent.
+func TestLoginErrorSwapsOnePanelAndKeepsTheGenericAlert(t *testing.T) {
+	page := loginPage{CSRFToken: "csrf-1", Username: "alice@example.org", Error: genericLoginError}
+	frag := renderShippedLogin(t, page, true)
+
+	if got := strings.Count(frag, `class="login"`); got != 1 {
+		t.Errorf("login error fragment has %d panels, want 1:\n%s", got, frag)
+	}
+	if got := strings.Count(frag, `role="alert"`); got != 1 {
+		t.Errorf("login error fragment has %d alert nodes, want 1:\n%s", got, frag)
+	}
+	if want := `<p id="login-error" class="error" role="alert">` + genericLoginError + `</p>`; !strings.Contains(frag, want) {
+		t.Errorf("login error fragment missing %q:\n%s", want, frag)
+	}
+	if strings.Contains(frag, "aria-invalid") {
+		t.Errorf("a rejected login marks a field invalid, which names the field that was wrong:\n%s", frag)
+	}
+	// The no-JS path renders the same panel inside the layout, once.
+	if full := renderShippedLogin(t, page, false); strings.Count(full, `class="login"`) != 1 {
+		t.Errorf("login page has %d panels, want 1:\n%s", strings.Count(full, `class="login"`), full)
 	}
 }
 
