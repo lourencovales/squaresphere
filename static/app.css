@@ -602,11 +602,6 @@ kbd {
   flex-direction: column;
   gap: 0.25rem;
   margin: 0 0 0.75rem;
-  /* The preferences Save docks above the viewport's bottom edge, which is where
-   * a focus scroll would otherwise leave the field it just focused. The margin
-   * is the docked button plus its offset, so every field comes to rest clear of
-   * it instead of under it. */
-  scroll-margin-bottom: 4rem;
 }
 
 /* == surface: settings == */
@@ -628,11 +623,19 @@ kbd {
   font-weight: 600;
 }
 
+/* The preferences Save is sticky at the bottom of its section (below), so it can
+ * sit over a field that comes to rest at the viewport edge — which is exactly
+ * where a focus scroll leaves it. Every settings field therefore carries the
+ * dock's height as a scroll margin, so it stops clear of the button. Scoping the
+ * rule here rather than on the shared .settings-field keeps the login panel,
+ * which uses the same field class, untouched. */
+.settings .settings-field {
+  scroll-margin-bottom: 4rem;
+}
+
 /* The preferences section is the tall one; sticking its Save to the bottom of
  * the viewport keeps the section's one action reachable without scrolling to
- * the end of the list. It can therefore sit over a field that comes to rest at
- * the viewport edge, so the fields carry a scroll-margin-bottom (see
- * .settings-field) that keeps a focused field out from under it. */
+ * the end of the list. */
 .settings-save {
   position: sticky;
   bottom: 0.5rem;

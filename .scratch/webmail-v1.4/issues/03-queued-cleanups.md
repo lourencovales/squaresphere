@@ -27,9 +27,11 @@ type. Pre-existing, cosmetic, and cheap to fix while the file is in nobody else'
 
 - Keep `.settings-save` sticky at `bottom: 0.5rem`. Change the docking edge only if you find a
   real collision; report it instead of redesigning the section.
-- Give the section's fields `scroll-margin-bottom` at least as large as the docked button plus
-  its offset (`4rem` covers the current button height and `0.5rem` gap with margin). Put it
-  beside the existing settings rules, under the `/* == surface: settings == */` banner.
+- Give the section's fields, scoped as `.settings .settings-field`, a `scroll-margin-bottom`
+  larger than the Save's sticky offset (`4rem` covers the button height and its `0.5rem` gap
+  with margin). Put it beside the existing settings rules, under the
+  `/* == surface: settings == */` banner. Scoping it to `.settings` leaves the login panel,
+  which reuses the shared field class, unchanged.
 - Extend the comment on `.settings-save` to say what keeps a field from coming to rest under
   it, so the next reader does not read the sticky rule as an oversight.
 - Do not change a colour, a token, `--border`, or any rule outside the settings region.
@@ -38,7 +40,8 @@ type. Pre-existing, cosmetic, and cheap to fix while the file is in nobody else'
 
 - Keep the existing assertions (the banner's position, the fieldset panel, legend weight, the
   Save's sticky positioning and offset) and add: the fields carry a `scroll-margin-bottom`
-  that is at least the sticky offset, so a focused field clears the dock.
+  larger than the sticky offset, so a focused field clears the dock, and a missing or
+  non-`rem` declaration fails rather than silently skipping the comparison.
 - Read the rule from the served stylesheet with the shared `cssRule` helper, not a substring
   guess.
 
@@ -52,7 +55,7 @@ type. Pre-existing, cosmetic, and cheap to fix while the file is in nobody else'
 1. The preferences Save is still sticky within its section and still the only primary button
    there; each identity Save stays secondary.
 2. A field focused near the bottom of the viewport is scrolled clear of the dock
-   (`scroll-margin-bottom` at least the sticky offset), pinned by the CSS test.
+   (`scroll-margin-bottom` larger than the sticky offset), pinned by the CSS test.
 3. The duplicated `fakeIdentityStore` comment appears once, and `go vet` stays quiet.
 4. No palette, control-token or non-settings rule changed; the contrast gate and
    `TestDesignMDMatchesAppCSS` still pass.
