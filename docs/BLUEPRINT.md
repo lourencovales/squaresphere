@@ -2107,3 +2107,84 @@ All surface tasks are marked shipped in the blueprint and BLUEPRINT.md is regene
 - Independent reviewer pass per ticket, bounded to the commit and acceptance criteria
 
 ---
+
+## Phase v1.4-1: Phase D: branding chrome and the carried cleanups
+
+v1.2 changed the palette and v1.3 the surfaces; both left the browser-facing chrome on the pre-everforest placeholder. ADR-0016 decision 8 deferred the theme-color meta, the manifest colours and the icon marks on purpose, so this is the last recorded follow-up from that direction. v1.4 makes the tab strip, the PWA title bar, the splash and the installed icon carry everforest tokens; derives the expected values from static/app.css in a test instead of a second colour table; and closes the two v1.3 findings that merged report-only (a sticky preferences Save that can dock over a focused field, and a duplicated test doc comment). It also corrects the one stale blueprint status left from v1.0. No mail, calendar, storage or protocol behaviour changes, and no palette or control token moves.
+
+### Tasks
+
+### v1.4-1.1 Chrome colours: media-scoped theme-color in both documents, manifest to everforest
+
+**Depends on:** none
+
+templates/base.html and static/offline.html carry an un-scoped dark --bg theme-color first and a media=(prefers-color-scheme: light) light --bg second, so a browser without media support falls back to the dark-normative value. The manifest's background_color and theme_color become the dark workspace, because a manifest cannot follow the OS theme. A new test derives the expected values from the served static/app.css so a palette change that forgets the chrome fails instead of drifting.
+
+**Acceptance criteria:**
+
+- Both documents carry the two theme-color metas in the required order with --bg values
+- The manifest names the dark workspace for theme_color and background_color; every other field is unchanged
+- The new test fails if a --bg token changes without the chrome changing with it
+- No #2b6cb0 remains in a served resource; existing PWA tests pass untouched
+
+**File targets:** `templates/base.html`, `static/offline.html`, `static/manifest.webmanifest`, `internal/server/branding_test.go`
+
+### v1.4-1.2 Icon mark: recolour the three PNGs, keep the geometry
+
+**Depends on:** none
+
+The three icons are a flat #2b6cb0 square with a white envelope, exactly two hard-edged colours, with no drawing source in the repo and no SVG rasteriser in the dev environment. The shipped geometry is recoloured rather than redesigned: surface #2d353b and envelope #d3c6aa, at the same sizes and mode, with the maskable safe zone untouched. scripts/recolour-icons.py records the one-shot mapping, and a pixel test pins the two colours (derived from app.css) and proves the maskable envelope stays inside the safe zone.
+
+**Acceptance criteria:**
+
+- All three PNGs carry exactly the surface/text pair at their original dimensions and mode
+- The maskable variant's envelope stays inside the safe zone, proven from the pixels
+- The script reproduces the committed bytes from the pre-change images and refuses an unexpected colour
+- The manifest icon declarations and TestManifestServedAndValid are unchanged
+
+**File targets:** `static/icons/icon-192.png`, `static/icons/icon-512.png`, `static/icons/icon-maskable-512.png`, `scripts/recolour-icons.py`, `internal/server/icons_test.go`
+
+### v1.4-1.3 Carried cleanups: sticky Save scroll clearance and the duplicate doc comment
+
+**Depends on:** none
+
+The two v1.3 findings that merged report-only. The settings fields gain scroll-margin-bottom at least the docked button's height plus its offset, so a field that comes to rest at the viewport edge is scrolled clear of the sticky preferences Save; the Save keeps its edge and remains the section's only primary. The duplicated fakeIdentityStore doc comment is removed. No palette, token or non-settings rule changes.
+
+**Acceptance criteria:**
+
+- The preferences Save is still sticky, still the only primary in its section, and identity Saves stay secondary
+- A field focused near the viewport bottom clears the dock, pinned by the stylesheet test
+- The fakeIdentityStore comment appears once and go vet stays quiet
+- No palette or non-settings rule changed; the contrast gate and DESIGN.md drift check pass
+
+**File targets:** `static/app.css`, `internal/server/settings_css_test.go`, `internal/server/identity_internal_test.go`
+
+### v1.4-1.4 Close v1.4: blueprint, ADR correction, changelog, release notes, DESIGN
+
+**Depends on:** v1.4-1.1, v1.4-1.2, v1.4-1.3
+
+All branding tasks are marked shipped in the blueprint and BLUEPRINT.md is regenerated. ADR-0016 records the branding outcome beside its original deferral instead of replacing it. The changelog and release notes name the tab and PWA chrome, the splash, the icon palette and the settings focus clearance, and record that a manifest cannot follow the OS theme. DESIGN.md gains the chrome without touching the tokens the drift check reads. The stale v1.0-2.1 task moves to shipped because its issue file is resolved with every finding fixed or accepted; v1.0-1.3 stays unset with its outstanding external human review stated. Final gate runs on the merged branch; tagging remains the maintainer's call.
+
+**Acceptance criteria:**
+
+- The v1.4-1.x tasks are shipped with descriptions matching the merged code; BLUEPRINT.md is generated and drift-free
+- v1.0-2.1 is shipped and matches its resolved issue file; v1.0-1.3 states the outstanding human review and keeps no status
+- ADR-0016 records the outcome beside the deferral, and DESIGN.md describes the chrome without touching drifting tokens
+- Changelog and release notes cover the changes and the accepted limitation; no secret appears
+- Full gate green on the merged branch
+
+**File targets:** `docs/blueprint.json`, `docs/BLUEPRINT.md`, `docs/adr/0016-ui-design-direction.md`, `CHANGELOG.md`, `docs/release-notes-v1.4.md`, `DESIGN.md`
+
+### Verification Gates
+
+- Formatting, build and vet
+  ```sh
+  gofmt -l . && CGO_ENABLED=0 go build ./... && go vet ./...
+  ```
+- Full test suite, including the contrast gate and the accessibility tests
+  ```sh
+  go test ./...
+  ```
+- Independent reviewer pass per ticket, bounded to the commit and acceptance criteria
+
+---
