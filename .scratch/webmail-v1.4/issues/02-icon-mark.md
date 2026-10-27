@@ -1,7 +1,7 @@
 # 02: icon mark — recolour the three PNGs, keep the geometry
 
 **Type:** task
-**Status:** open
+**Status:** resolved
 **Blocked by:** —
 **Read first:** [`../spec.md`](../spec.md#decisions) (decisions 3, 4) and
 [`../brief.md`](../brief.md#file-ownership)
@@ -67,5 +67,4 @@ the blue placeholder before the script runs.
 
 ## Evidence
 
-The script's output, the test output, and a note on why there is no SVG source: the geometry
-shipped as raster, and this ticket deliberately does not redesign it.
+The review (bounded to `0cbd518`) returned PASS with findings: pixels, safe circle, script refusal path and the untouched manifest declarations all verified by inspection. Its P3 — byte-for-byte reproduction depends on the Pillow version — is fixed in `f05de98`, which prints the version the committed bytes were produced with. Reproducibility was verified directly: the pre-change icons from `0cbd518^` were restored, the script re-run, and the result matched the committed bytes exactly (`git status` clean for `static/icons/`).

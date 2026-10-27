@@ -1,6 +1,7 @@
 # webmail v1.4 — phase D: branding chrome
 
-**Status:** open — spec resolved, tickets written
+**Status:** resolved — all three lanes merged and reviewed; the version is closed
+(tagging is the maintainer's call)
 **Plan of record:** `docs/blueprint.json` phase `v1.4-1`
 **Predecessor:** v1.3 is closed (six tickets shipped; not tagged — tagging is the
 maintainer's call)

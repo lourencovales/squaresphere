@@ -4,6 +4,42 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
+## [v1.4] - 2026-10-27
+
+Branding release: **the browser chrome joins the palette.** No mail, calendar,
+storage or protocol behaviour changed. The tab strip, the PWA title bar, the
+splash screen and the home-screen icon were the last surfaces still painted the
+pre-everforest placeholder blue.
+
+- **The tab strip follows the theme.** Both the app layout and the offline
+document carry two `theme-color` metas: the dark workspace `#232a2e` as the
+un-scoped default and the light `#f4f0d9` scoped to
+`prefers-color-scheme: light`. A browser that ignores the `media` attribute
+falls back to the dark value, so no browser gets a colour from outside the
+palette.
+- **The manifest carries the dark workspace.** `background_color` and
+`theme_color` are `#232a2e`. A manifest takes one value and cannot follow the
+OS theme, so the installed app's splash and title bar are dark in both themes —
+the one deliberate mismatch, recorded rather than hidden.
+- **The icon mark is everforest.** The three PNGs keep their shipped geometry
+and are recoloured from tokens: the tile is `--surface` `#2d353b` and the
+envelope is `--text` `#d3c6aa`, at the same sizes, with the maskable variant
+still inside the safe circle a launcher may crop to. `scripts/recolour-icons.py`
+records how the binaries were produced; nothing in the build runs it.
+- **The settings Save no longer traps a field.** The preferences Save stays
+sticky at the bottom of its section, and every field now carries a
+`scroll-margin-bottom` equal to the dock, so a field that comes to rest at the
+viewport edge is scrolled clear of the button instead of under it. The button
+remains the section's only primary action.
+- **Chrome colours are tested against the stylesheet, not a second table.** Four
+tests derive the expected values from `static/app.css`, so a palette change that
+forgets the chrome fails instead of drifting.
+- **Accepted limitations.** A manifest cannot follow `prefers-color-scheme`. The
+icon mark is a recolour of the shipped placeholder, not a designed mark — there
+is no drawing source in the repo and this version does not invent one. The
+external human security review (`v1.0-1.3`, part 3) remains outstanding and is
+not claimed by this release.
+
 ## [v1.3] - 2026-10-26
 
 Surface release: **the four remaining surfaces and the login page get their structure.** No

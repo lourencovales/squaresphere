@@ -1,7 +1,7 @@
 # 04: close v1.4 — blueprint, ADR correction, changelog, release notes, DESIGN
 
 **Type:** task
-**Status:** open
+**Status:** resolved
 **Blocked by:** `01`, `02`, `03`
 **Read first:** [`../spec.md`](../spec.md), [`../brief.md`](../brief.md#definition-of-done-for-the-version),
 [`../webmail-v1.3/issues/06-version-close.md`](../../webmail-v1.3/issues/06-version-close.md)

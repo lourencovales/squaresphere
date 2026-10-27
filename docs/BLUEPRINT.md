@@ -1809,7 +1809,7 @@ Model the assets (mail content, the IMAP/SMTP credentials in the vault, the vaul
 
 **Depends on:** v1.0-1.2
 
-Attack the threat model's mitigations: a decision-consistency pass across the threat model, the ADRs and the code; a separate adversarial pass against the sanitizer, the render boundary, the session/vault path, iMIP, and the auth/rate-limiting path; and a self-contained brief so a human reviewer can start immediately, covering scope, non-goals and the exit condition.
+Attack the threat model's mitigations: a decision-consistency pass across the threat model, the ADRs and the code; a separate adversarial pass against the sanitizer, the render boundary, the session/vault path, iMIP, and the auth/rate-limiting path; and a self-contained brief so a human reviewer can start immediately, covering scope, non-goals and the exit condition. Parts 1 and 2 ran and their findings were resolved or recorded (see v1.0-2.1). No status is set on purpose: part 3, the external human review, cannot be performed in an agent environment and must not be claimed. Ticket 03 in .scratch/webmail-v1.0/issues/ is ready-for-human for the same reason.
 
 **Acceptance criteria:**
 
@@ -1927,7 +1927,7 @@ The v1.0 adversarial security pass found no P0/P1 — the credential/mail-data b
 
 **Depends on:** none
 
-The nine findings above, each now fixed with a test (or explicitly accepted with a reason), with the corresponding claim in docs/security/threat-model.md updated so the document and the code cannot drift apart again.
+The nine findings above, each now fixed with a test (or explicitly accepted with a reason), with the corresponding claim in docs/security/threat-model.md updated so the document and the code cannot drift apart again. Shipped: the issue file .scratch/webmail-v1.0/issues/10-security-followups.md is resolved, and every finding is either fixed with the test that pins it or accepted with a recorded reason, with the corresponding claim in docs/security/threat-model.md corrected.
 
 **Acceptance criteria:**
 
@@ -2118,7 +2118,7 @@ v1.2 changed the palette and v1.3 the surfaces; both left the browser-facing chr
 
 **Depends on:** none
 
-templates/base.html and static/offline.html carry an un-scoped dark --bg theme-color first and a media=(prefers-color-scheme: light) light --bg second, so a browser without media support falls back to the dark-normative value. The manifest's background_color and theme_color become the dark workspace, because a manifest cannot follow the OS theme. A new test derives the expected values from the served static/app.css so a palette change that forgets the chrome fails instead of drifting.
+templates/base.html and static/offline.html carry an un-scoped dark --bg theme-color first and a media=(prefers-color-scheme: light) light --bg second, so a browser without media support falls back to the dark-normative value. The manifest's background_color and theme_color become the dark workspace, because a manifest cannot follow the OS theme. A new test derives the expected values from the served static/app.css so a palette change that forgets the chrome fails instead of drifting. Shipped: two media-scoped theme-color metas in base.html and offline.html (un-scoped dark first, light override second), the manifest's background_color and theme_color at the dark workspace, and a new branding test that derives every expected value from the served static/app.css so a palette change cannot leave the chrome behind.
 
 **Acceptance criteria:**
 
@@ -2133,7 +2133,7 @@ templates/base.html and static/offline.html carry an un-scoped dark --bg theme-c
 
 **Depends on:** none
 
-The three icons are a flat #2b6cb0 square with a white envelope, exactly two hard-edged colours, with no drawing source in the repo and no SVG rasteriser in the dev environment. The shipped geometry is recoloured rather than redesigned: surface #2d353b and envelope #d3c6aa, at the same sizes and mode, with the maskable safe zone untouched. scripts/recolour-icons.py records the one-shot mapping, and a pixel test pins the two colours (derived from app.css) and proves the maskable envelope stays inside the safe zone.
+The three icons are a flat #2b6cb0 square with a white envelope, exactly two hard-edged colours, with no drawing source in the repo and no SVG rasteriser in the dev environment. The shipped geometry is recoloured rather than redesigned: surface #2d353b and envelope #d3c6aa, at the same sizes and mode, with the maskable safe zone untouched. scripts/recolour-icons.py records the one-shot mapping, and a pixel test pins the two colours (derived from app.css) and proves the maskable envelope stays inside the safe zone. Shipped: the three icons recoloured to the dark --surface/--text pair at their original sizes and RGB mode, maskable padding untouched, with scripts/recolour-icons.py recording the one-shot mapping (it refuses an unexpected colour) and a pixel test pinning both the palette and the safe circle.
 
 **Acceptance criteria:**
 
@@ -2148,7 +2148,7 @@ The three icons are a flat #2b6cb0 square with a white envelope, exactly two har
 
 **Depends on:** none
 
-The two v1.3 findings that merged report-only. The settings fields gain scroll-margin-bottom at least the docked button's height plus its offset, so a field that comes to rest at the viewport edge is scrolled clear of the sticky preferences Save; the Save keeps its edge and remains the section's only primary. The duplicated fakeIdentityStore doc comment is removed. No palette, token or non-settings rule changes.
+The two v1.3 findings that merged report-only. The settings fields, scoped as .settings .settings-field so the login panel keeps its default scroll behaviour, gain a scroll-margin-bottom larger than the Save's sticky offset, so a field that comes to rest at the viewport edge is scrolled clear of the sticky preferences Save; the Save keeps its edge and remains the section's only primary. The duplicated fakeIdentityStore doc comment is removed. No palette, token or non-settings rule changes. Shipped: .settings .settings-field carries a scroll-margin-bottom larger than the Save's sticky offset so a field cannot come to rest under the dock; the rule is scoped to settings so the login panel, which reuses the field class, is unchanged. The duplicated fakeIdentityStore comment is gone. Review follow-up made the stylesheet test fail on a missing or unparseable offset instead of silently skipping the comparison.
 
 **Acceptance criteria:**
 
@@ -2163,7 +2163,7 @@ The two v1.3 findings that merged report-only. The settings fields gain scroll-m
 
 **Depends on:** v1.4-1.1, v1.4-1.2, v1.4-1.3
 
-All branding tasks are marked shipped in the blueprint and BLUEPRINT.md is regenerated. ADR-0016 records the branding outcome beside its original deferral instead of replacing it. The changelog and release notes name the tab and PWA chrome, the splash, the icon palette and the settings focus clearance, and record that a manifest cannot follow the OS theme. DESIGN.md gains the chrome without touching the tokens the drift check reads. The stale v1.0-2.1 task moves to shipped because its issue file is resolved with every finding fixed or accepted; v1.0-1.3 stays unset with its outstanding external human review stated. Final gate runs on the merged branch; tagging remains the maintainer's call.
+All branding tasks are marked shipped in the blueprint and BLUEPRINT.md is regenerated. ADR-0016 records the branding outcome beside its original deferral instead of replacing it. The changelog and release notes name the tab and PWA chrome, the splash, the icon palette and the settings focus clearance, and record that a manifest cannot follow the OS theme. DESIGN.md gains the chrome without touching the tokens the drift check reads. The stale v1.0-2.1 task moves to shipped because its issue file is resolved with every finding fixed or accepted; v1.0-1.3 stays unset with its outstanding external human review stated. Final gate runs on the merged branch; tagging remains the maintainer's call. Shipped: blueprint phase and statuses, the regenerated BLUEPRINT.md, the ADR-0016 resolution beside its original deferral, a chrome section in DESIGN.md, the v1.4 changelog entry and release notes, and the plan/spec statuses. v1.0-2.1 was corrected to shipped; v1.0-1.3 keeps no status because its part 3, the external human review, is still outstanding. Full gate green; tagging remains the maintainer's call.
 
 **Acceptance criteria:**
 

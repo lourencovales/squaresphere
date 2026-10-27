@@ -1,7 +1,7 @@
 # 03: queued cleanups — sticky Save scroll clearance, duplicate doc comment
 
 **Type:** task
-**Status:** open
+**Status:** resolved
 **Blocked by:** —
 **Read first:** [`../plan.md`](../plan.md#carried-findings-from-v13),
 [`../brief.md`](../brief.md#file-ownership)
@@ -69,5 +69,4 @@ Seam: `internal/server/settings_css_test.go` over the served stylesheet. Write t
 
 ## Evidence
 
-The stylesheet rule as served, the updating test output, and a note on what happens at phone
-width, where the section is shorter than the viewport.
+The review (bounded to `91d13ed`) returned PASS with findings. Two P3s were fixed in `b550259`: the scroll margin is now scoped as `.settings .settings-field` under the settings banner so the login panel keeps its default scroll behaviour, and the stylesheet test fails on a missing or unparseable offset instead of skipping the comparison. The ticket's "at least the offset" wording was corrected to "larger than the offset", matching what the test requires. The reviewer's P2 — that the no-palette-change claim could not be diffed without a shell — is discharged by the supervisor: `git show 91d13ed -- static/app.css` shows only the settings-region additions and the comment rewrite, no token or `--border` line.

@@ -1,7 +1,7 @@
 # 01: chrome colours — `theme-color` in both documents, manifest to everforest
 
 **Type:** task
-**Status:** open
+**Status:** resolved
 **Blocked by:** —
 **Read first:** [`../spec.md`](../spec.md#decisions) (decisions 1, 2, 5) and
 [`../brief.md`](../brief.md#file-ownership)
@@ -71,5 +71,4 @@ markup changes.
 
 ## Evidence
 
-The test output showing the two metas and the manifest colours, plus a one-line note on what a
-browser without `media` support falls back to.
+The review (bounded to `e40bf9c`) returned PASS with findings: every acceptance criterion verified against the files, no unrelated change. Its one P2 was that the behavioural claims rest on reading rather than execution — discharged by the close's full gate, which runs the three new tests. Note that the reviewer agent has no shell, so it verified the commit by file state at the review HEAD, not by `git show`.

@@ -107,6 +107,29 @@ component classes: an input, select or textarea takes a `control-bg` fill, a
 with `surface-muted`; the platform's own checkbox, radio and progress chrome is
 tinted with `accent`.
 
+### Browser chrome
+
+Four surfaces sit outside the document, and all four carry the palette rather
+than a colour of their own:
+
+| Surface | Value |
+| --- | --- |
+| `<meta name="theme-color">`, dark (un-scoped default) | `--bg` dark, `#232a2e` |
+| `<meta name="theme-color">`, light override | `--bg` light, `#f4f0d9`, scoped to `(prefers-color-scheme: light)` |
+| Manifest `background_color` and `theme_color` | `--bg` dark, `#232a2e` |
+| Icon tile / icon envelope | `--surface` dark `#2d353b` / `--text` dark `#d3c6aa` |
+
+The un-scoped `theme-color` comes first so a browser that ignores the `media`
+attribute still gets the dark-normative value. A manifest takes one value and
+cannot follow `prefers-color-scheme`: the splash and the installed title bar are
+therefore dark in both themes, which is the one deliberate mismatch in the
+system. The icon mark keeps its shipped geometry — a tile with an envelope —
+recoloured from tokens rather than redrawn; the maskable variant keeps the mark
+inside the safe circle a launcher may crop to. `TestChromeThemeColourFollowsThePalette`,
+`TestManifestChromeMatchesDarkWorkspace`, `TestIconMarkCarriesThePalette` and
+`TestMaskableIconStaysInTheSafeZone` derive these values from `static/app.css`,
+so the chrome cannot drift from the tokens.
+
 ## Typography
 
 There is one body scale and one mono stack. Body text sets the rhythm for the
