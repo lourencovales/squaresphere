@@ -21,9 +21,6 @@ import (
 // fakeIdentityStore is the IdentityStore seam stand-in: it keeps an in-memory
 // list, records writes, and can be made to fail, so the handlers can be tested
 // without Postgres.
-// fakeIdentityStore is the IdentityStore seam stand-in: it keeps an in-memory
-// list, records writes, and can be made to fail, so the handlers can be tested
-// without Postgres.
 type fakeIdentityStore struct {
 	rows      []store.Identity
 	listErr   error
