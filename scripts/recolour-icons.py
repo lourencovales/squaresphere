@@ -26,6 +26,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import PIL
 from PIL import Image
 
 ICONS = Path(__file__).resolve().parent.parent / "static" / "icons"
@@ -67,6 +68,10 @@ def recolour(path: Path) -> str:
 
 
 def main() -> int:
+    # The committed bytes were produced with Pillow 13.0.0; a different version
+    # may encode the same pixels with different compression. That is acceptable
+    # for a one-shot record, so the version is printed rather than pinned.
+    print(f"Pillow {PIL.__version__}")
     for name in FILES:
         print(recolour(ICONS / name))
     return 0
