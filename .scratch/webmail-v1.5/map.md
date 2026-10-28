@@ -1,8 +1,14 @@
 # Map: v1.5 — triage & attention
 
-**Status:** settled; artifacts written. Spec, ADR-0017, eleven tickets, and the `v1.5-1` blueprint phase exist. Implementation has not started.
+**Status:** resolved — closed with the version. Every decision below stands as
+taken, tickets 01–10 are merged and reviewed, ticket 11 records the close, and
+the `v1.5-1` tasks are shipped in `docs/blueprint.json`. Tagging is the
+maintainer's call.
 **Source:** [`docs/research/06-external-mail-client-ui-patterns.md`](../../docs/research/06-external-mail-client-ui-patterns.md)
-**Started:** 2026-10-28 · **Last updated:** 2026-10-28
+**Started:** 2026-10-28 · **Last updated:** 2026-10-28 (closed)
+**Record:** the design tree and D1–D31 below are the settled record, not a plan;
+where the code departed from a decision it is recorded as a correction in
+[`docs/adr/0017-v1.5-interaction-model.md`](../../docs/adr/0017-v1.5-interaction-model.md#corrections-from-implementation), never by rewriting the decision here.
 
 ## Why this effort exists
 
@@ -271,9 +277,10 @@ Root: how does v1.5 make the list a triage surface without
 
 ## Frontier — none
 
-All design decisions are settled and the artifacts are written. The next step is
-implementation in cluster order: Core (01–05), Move (06–07), Attention (08),
-Search (09–10), Close (11).
+All design decisions are settled, the artifacts are written, and the clusters
+shipped in order: Core (01–05), Move (06–07), Attention (08), Search (09–10),
+Close (11). Nothing here is open work; the follow-ups that survived the release
+are listed in ADR-0017 and in [`docs/release-notes-v1.5.md`](../../docs/release-notes-v1.5.md).
 
 ## Implementation constraint — htmx 4, minimal JS
 

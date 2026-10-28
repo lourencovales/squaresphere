@@ -1,6 +1,14 @@
 # webmail v1.5 — triage & attention
 
-**Status:** spec — grilling complete, tickets not started
+**Status:** resolved — tickets 01–10 merged and reviewed, the close ticket
+(11) is resolved, and the version is closed; tagging is the maintainer's call
+(sign-off: [`issues/11-close.md`](issues/11-close.md))
+**Outcome:** every cluster shipped — Core (01–05), Move (06–07), Attention (08),
+Search (09–10). No cluster was cut, so there is no half-shipped lane; the
+implementation corrections are recorded in
+[`docs/adr/0017-v1.5-interaction-model.md`](../../docs/adr/0017-v1.5-interaction-model.md#corrections-from-implementation)
+and the accepted limitations in
+[`docs/release-notes-v1.5.md`](../../docs/release-notes-v1.5.md)
 **Plan of record:** `docs/blueprint.json` phase `v1.5-1`;
 `docs/BLUEPRINT.md` is generated from it
 **Direction:** [`docs/adr/0017-v1.5-interaction-model.md`](../../docs/adr/0017-v1.5-interaction-model.md)

@@ -4,6 +4,79 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
+## [v1.5] - 2026-10-28
+
+Triage release: **the list becomes a place to act.** No protocol, storage or
+security behaviour changed, with the deliberate exceptions named below — mail can
+now be moved with IMAP `MOVE`, and two folders can be created by using them. The
+visual language is untouched: no token, no second accent, no shadow.
+
+- **The list header carries the folder, its count and a quick filter.** The mail
+  pane names the current folder and shows the folder total, plus `N matches`
+  while filtering. One text field and three state chips (Unread, Flagged,
+  Attachments) query the folder **on the server**, reset to page 1, combine, and
+  write themselves to the URL so a filtered view is linkable and survives a
+  reload. An empty result and an empty folder keep separate messages, and a
+  filtered list says so.
+- **Density is a preference, and unread mail is separated from read mail.** A new
+  Settings choice, `List density` (`Auto`, `Compact`, `Comfortable`), fixes the
+  list's shape at every width instead of following the viewport; `Auto` is the
+  behaviour the app already had. On page 1 an `Earlier` divider is drawn after the
+  last unread row — date order and the row model are unchanged, and there is no
+  divider on later pages or while filtering.
+- **Rows can be selected, and a contextual action bar acts on the set.** Each row
+  has a checkbox; checked rows raise a bar with the count, Flag, Unflag, Delete,
+  `Move to…` and Clear. It is sticky under the list header on a desktop and
+  docked above the safe area on a phone. Flag and unflag are one `UID STORE`;
+  delete asks first, naming the count and the folder; a realtime refresh keeps
+  the rows you selected and drops the ones that are gone. Selection is keyed by
+  folder and UID, so a UID reused in another folder starts unchecked.
+- **`?` opens a keyboard map, and seven bindings were added.** `/` focuses the
+  quick filter, `x` toggles a row, `;` jumps to the action bar, `Esc` closes the
+  help dialog or clears the selection, `Ctrl+K` opens search, and `l`/`a` move to
+  the two attention folders. The dialog is a native `<dialog>` grouped into
+  Navigation, Reading, Actions and Bulk; `/help` shows the same table. Page
+  shortcuts do not fire behind the open dialog.
+- **A one-line status footer reports connectivity.** Every page ends with an
+  `Online` or `Offline` line outside every htmx target, updated from the browser's
+  own events: no polling, no endpoint, no new request.
+- **Mail can be moved.** A `Move to…` native folder select sits in the action bar
+  and sends one RFC 6851 `UID MOVE` for the whole selection, then reports
+  `Moved N to X` and returns to the page and filter you were on. Without the
+  server extension there is no move control at all — there is no COPY+DELETE
+  fallback that could duplicate a message.
+- **`Reply Later` and `Set Aside` are real folders.** `l` and `a`, the message
+  actions and the action bar move mail into two top-level folders that are
+  created the first time they are used (`LIST` first, then an idempotent `CREATE`,
+  reusing a folder that already has the name). They are visible to every other
+  client because they are ordinary IMAP folders. If creating one fails the
+  message stays where it was and the error is shown; a server without `MOVE` does
+  not offer the actions at all.
+- **Search is a page, not a permanent form.** `Ctrl+K` opens a dedicated search
+  page whose criteria are removable chips. Subject, from, to, dates and flags
+  search **every folder** from the envelope cache, and each result names the
+  folder it was found in. A body term needs `This folder` — the page says so
+  rather than silently ignoring it — and the last scope is remembered. The
+  seven-field form left the mail header; the quick filter stays.
+- **The message header answers "what else has this person sent me?"** `From this
+  sender` opens the search page filtered by that exact address across all folders,
+  and `Add to contacts` appears when CardDAV is available and does not already
+  hold the address, opening the prefilled contact form.
+- **One migration.** `user_settings.list_density` is added by
+  `migrations/postgres/0008_user_density.sql` and
+  `migrations/sqlite/0009_user_density.sql`, additive and defaulted to `auto`, so
+  existing settings read back unchanged. It also retires the plain binary-swap
+  downgrade: take a dump and keep the previous binaries.
+- **Accepted limitations.** Move requires RFC 6851 (Dovecot advertises it; a
+  server that does not loses move and the attention actions together). There is
+  no undo — delete is confirmed and then permanent, a wrong move is recovered by
+  moving back. The two attention folders are created by the app on first use,
+  which is a write to the user's mailbox and visible in every other client. Body
+  search needs a folder, and the no-JavaScript delete confirmation carries the
+  session's CSRF token in its URL (it writes nothing; the POST validates its own
+  token). Folder unread badges remain the pre-existing `0`. No threading, no
+  Trash semantics, no focus page.
+
 ## [v1.4] - 2026-10-27
 
 Branding release: **the browser chrome joins the palette.** No mail, calendar,

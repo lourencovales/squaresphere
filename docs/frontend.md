@@ -62,6 +62,88 @@ The file ships with the binary (ADR-0006); no CDN is referenced at runtime.
 - Revisit if the realtime surface grows past what a long poll plus OOB swaps
   handles cleanly; the server-rendered fragments would carry over either way.
 
+## The v1.5 boundary: fragments, native controls, one script
+
+v1.5 turned the list into a triage surface (ADR-0017) without moving the client
+model. The rule it applied, and the rule a later ticket should apply, is: a
+server-rendered fragment first, a native control second, JavaScript only where
+neither can express the state.
+
+### What is a fragment
+
+- **The list.** `GET /mail/messages` returns the `message-list` partial: the
+  count line, the quick filter's Clear link, the rows, the Earlier divider, the
+  pager, and the action bar's form. The quick filter swaps it with
+  `hx-target="#message-list" hx-swap="outerHTML" hx-replace-url="true"`, which is
+  why the filter state lives in the URL and why the count and the way out of the
+  filter cannot go stale in the header above it.
+- **Batch results.** Flag, Unflag, delete, move and the attention endpoints all
+  answer with the re-rendered list, so the partition, the page, the active filter
+  and the counts are the server's answer and not a client bookkeeping problem.
+- **The confirmation.** Batch delete answers a **GET** with a confirmation view
+  that replaces the pane and names the count and folder; the POST that follows
+  renders the list. Nothing client-side decides what is about to be destroyed.
+- **The search page.** `GET /mail/search` returns a whole page for a plain
+  request and the results fragment for an htmx request, from the same result
+  partial the pager and the chip links swap into `#mail-pane`, so the two render
+  paths cannot drift.
+- **The sidebar after a move.** The attention response carries the folder tree as
+  an out-of-band swap beside the list (`hx-swap-oob`), the same mechanism the
+  realtime poll already used, so a folder created by the click appears without a
+  reload.
+
+### What is native
+
+The controls are the platform's, which is why the release adds so little script:
+the help map is a `<dialog>` with `method="dialog"`; the move destination is a
+nested, indented `<select>`; row selection is `<input type="checkbox">` inside the
+list's form; the quick filter's chips are checkboxes behind pill labels; the
+search page's extra criteria sit behind `<details>`; and every one of them has a
+plain `href`/`method="get"` path for a browser with JavaScript off (Apply filter,
+Search, the delete confirmation, a chip's removal, the pager).
+
+### What `static/selection.js` owns
+
+Exactly one piece of state: the selected UIDs, as a `Set` of the values the
+checkboxes already carry, plus the folder they belong to. The script syncs the
+boxes, writes the count, shows and hides the action bar, announces every change
+of count through `#announce-polite`, and re-checks boxes after an htmx settle. It
+posts nothing — the list's form does that — and it is not a store, a router or a
+framework (ADR-0006, ADR-0017). `static/keyboard.js` reaches it through two
+events (`webmail:selection-toggle` with a row, `webmail:selection-clear`) so `x`,
+`;` and `Esc` take the same code path as the checkbox and the Clear button.
+
+Selection is keyed by **folder + UID**, not by UID: the list root carries
+`data-folder`, the folder is recorded when the set becomes non-empty, and a swap
+into another folder clears the set first. A second mailbox that reuses a UID
+therefore starts unchecked instead of inheriting a selection whose Flag would act
+on the wrong message.
+
+### Why a realtime OOB swap preserves the selection
+
+The long poll re-renders the whole list out of band, so every checkbox in the DOM
+is a new element and arrives unchecked. The `Set` does not live in the DOM, so it
+survives; after `htmx:after:settle` the script re-checks the boxes for UIDs the
+new list still shows and drops the ones it does not. That gives the two
+behaviours the release promises: a refresh that only adds mail leaves a selection
+being built intact, and a row that was deleted (here or elsewhere) leaves the set
+silently instead of lingering to be acted on. A swap that leaves no list on
+screen — an opened message, the delete confirmation — keeps the set, because the
+rows are not gone, the list is only not rendered.
+
+### The rest of the client additions
+
+- `static/keyboard.js`: the new keys (`/`, `x`, `;`, `Esc`, `l`, `a`, `Ctrl+K`),
+  the native help dialog's open/close and focus return, and the gate that makes an
+  open dialog own the keyboard.
+- `static/ui.js`: the footer's online/offline line, read from `navigator.onLine`
+  and the browser's two events — no polling, no endpoint, no announcement of a
+  state that did not change.
+
+No new client state beyond that ephemeral selection: the filter, the page, the
+search criteria and the remembered scope are URL parameters or a server-set
+cookie, and every answer is HTML from the server.
+
 ## Service worker
 
 The client is otherwise deliberately thin (ADR-0006), but v0.6 adds one

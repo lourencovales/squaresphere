@@ -120,6 +120,67 @@ Schema changes ship as migrations in `migrations/postgres/` and
   Postgres set does not — the FTS5 envelope index — because Postgres searches by
   scan instead.
 
+### Additions after v1.0: v1.5 remains additive
+
+v1.5 (the triage release) added to this surface without changing any meaning
+frozen above. Everything listed here is part of the contract from v1.5 onward
+and follows the same deprecation policy; nothing here renames, removes or
+retargets a v1.0 route, column or behaviour.
+
+**Routes.** Registered like the others in `internal/server/routes.go`, all
+authenticated and all additive:
+
+| Route | Purpose |
+| --- | --- |
+| `POST /mail/bulk/flag` | batch flag or unflag the checked set in one UID STORE; the button names its intent in `action=flag\|unflag` |
+| `GET /mail/bulk/delete/confirm` | renders the batch delete confirmation, naming the count and folder; a GET that writes nothing |
+| `POST /mail/bulk/delete` | expunges the checked set, the same UID EXPUNGE path a single delete uses |
+| `POST /mail/bulk/move` | UID MOVE (RFC 6851) the checked set into a destination validated against the current folder tree |
+| `POST /mail/attention` | ensures `Reply Later` or `Set Aside` (idempotent IMAP CREATE, chosen by `which=reply-later\|set-aside`) and moves the set into it |
+
+The bulk routes cap the set at one page (`maxBulkUIDs`) and validate CSRF before
+any IMAP command. Where the server does not advertise MOVE, `/mail/bulk/move`
+and `/mail/attention` report that they cannot act and the client does not render
+the controls; no route is removed or hidden from the table above.
+
+The existing `GET /mail/messages` list route also gained optional `q`,
+`unread`, `flagged`, and `attachments` query parameters in v1.5 (the quick
+filter). They are additive: a request without them is the v1.0 route, and they
+are part of the contract from v1.5 onward because the list writes them into
+linkable URLs.
+
+**One route renders differently, with the same path and parameters.**
+`GET /mail/search` now answers a plain request with a full page (dedicated
+search page) and an htmx request with the results fragment; its query parameters
+(`folder`, `subject`, `from`, `to`, `text`, `since`, `before`, `unread`,
+`flagged`, `scope`, `page`) keep their meaning. The seven-field search form left
+the mail header, which is markup and explicitly not a contract.
+
+**Schema.** One additive column, in lockstep on both backends:
+
+| Migration | Change |
+| --- | --- |
+| `migrations/postgres/0008_user_density.sql` | `user_settings.list_density text NOT NULL DEFAULT 'auto'` |
+| `migrations/sqlite/0009_user_density.sql` | the same column (this set's `0008` is the SQLite-only FTS index) |
+
+It is defaulted, so a row written before it reads back as `auto` — exactly the
+behaviour it already had. `migrations/schema_test.go` pins the migration set, so
+another migration cannot land without that decision being taken on purpose.
+
+**Delete semantics are unchanged.** Per-message delete is still
+`POST /mail/message/delete` behind a confirmation, and batch delete is the same
+UID EXPUNGE on a set behind its own confirmation. No Trash folder is used, no
+`\Trash` move happens, and there is no undo: delete is permanent in v1.5 exactly
+as it was in v1.0. Move is a new action beside delete, not a replacement for it.
+
+**Upgrade and downgrade consequence.** v1.5 is the first release since v1.0 to
+add a migration, so the plain binary-swap downgrade ends here: migrations are
+forward-only, so an operator should take a dump (`pg_dump`, or `VACUUM INTO` on
+SQLite) and keep the pre-v1.5 binaries before upgrading. The new column happens
+to be readable by a pre-v1.5 binary, but that is luck rather than a promise and
+does not extend to the next migration. The procedure, and the explicit v1.5
+notes, are in [`docs/deployment.md`](deployment.md#v15-adds-a-migration-so-the-plain-binary-swap-ends-here).
+
 ### What is deliberately *not* frozen
 
 Saying what is frozen is only useful next to what is not:

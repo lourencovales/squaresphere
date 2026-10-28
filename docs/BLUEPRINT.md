@@ -2199,7 +2199,7 @@ v1.4 finished the visual language and the browser chrome; the list was still a r
 
 **Depends on:** none
 
-The mail header names the current folder and its total, and adds a quick filter scoped to that folder: one text input plus Unread/Flagged/Attachments chips. The filter runs server-side through a new EnvelopeStore.ListFiltered/CountFiltered pair (subject-or-from text, flag masks, attachment bit), resets the page to 1, writes q and the chips to the URL, and shows N matches while filtering. Both Postgres and SQLite implement the pair and share conformance cases. The existing advanced search form stays in the header until the dedicated search page lands.
+The mail header names the current folder and its total, and adds a quick filter scoped to that folder: one text input plus Unread/Flagged/Attachments chips. The filter runs server-side through a new EnvelopeStore.ListFiltered/CountFiltered pair (subject-or-from text, flag masks, attachment bit), resets the page to 1, writes q and the chips to the URL, and shows N matches while filtering. Both Postgres and SQLite implement the pair and share conformance cases. The existing advanced search form stays in the header until the dedicated search page lands. Shipped: the mail header names the folder and its total, and the quick filter — one text field plus Unread/Flagged/Attachments chips — swaps only #message-list on a debounced `input delay:250ms, search, change` trigger, resets the page to 1, writes q and the chips to the URL with hx-replace-url, and shows `N matches`. New EnvelopeStore.ListFiltered/CountFiltered pairs serve both backends and share conformance cases, and the Clear link rides in the swapped list fragment so it appears and disappears with the filter.
 
 **Acceptance criteria:**
 
@@ -2215,7 +2215,7 @@ The mail header names the current folder and its total, and adds a quick filter 
 
 **Depends on:** none
 
-Add a server-side list_density preference (auto/compact/comfortable) to user_settings, with a migration for both backends, validation, and a Settings select. The list renders data-density on its root; auto keeps today's compact-wide/comfortable-narrow behaviour and the explicit values override at every width. Add an Earlier divider after the last unread row on page 1 only, in date order, hidden when there is no unread, on later pages, or while filtering.
+Add a server-side list_density preference (auto/compact/comfortable) to user_settings, with a migration for both backends, validation, and a Settings select. The list renders data-density on its root; auto keeps today's compact-wide/comfortable-narrow behaviour and the explicit values override at every width. Add an Earlier divider after the last unread row on page 1 only, in date order, hidden when there is no unread, on later pages, or while filtering. Shipped: `user_settings.list_density` (`auto`/`compact`/`comfortable`) arrives as an additive defaulted column in migrations/postgres/0008_user_density.sql and migrations/sqlite/0009_user_density.sql, is validated and saved in Settings, and renders as `data-density` on the list root, where the explicit values out-specify the viewport rule at every width. The Earlier divider is one labelled row after the last unread row on page 1 and is not drawn on later pages or while filtering. `webmail-migrate-store` migrates a pre-v1.5 SQLite source before copying, so the new column cannot break a v1.4 backup.
 
 **Acceptance criteria:**
 
@@ -2231,7 +2231,7 @@ Add a server-side list_density preference (auto/compact/comfortable) to user_set
 
 **Depends on:** none
 
-Add a leading checkbox to the shared row partial and a contextual action bar that appears with a selection. Batch flag uses one UID STORE; batch delete uses the existing UIDPLUS/EXPUNGE path with one confirm that names the count and folder. Selection is keyed by folder+UID and preserved across a realtime OOB swap; a small static/selection.js owns the count, the bar's visibility, x/;/Esc integration, and the live-region announcement. The bar is sticky under the list header on desktop and fixed above the safe area on mobile.
+Add a leading checkbox to the shared row partial and a contextual action bar that appears with a selection. Batch flag uses one UID STORE; batch delete uses the existing UIDPLUS/EXPUNGE path with one confirm that names the count and folder. Selection is keyed by folder+UID and preserved across a realtime OOB swap; a small static/selection.js owns the count, the bar's visibility, x/;/Esc integration, and the live-region announcement. The bar is sticky under the list header on desktop and fixed above the safe area on mobile. Shipped: every row gains a leading checkbox and the list a contextual action bar (sticky under the header, fixed above the safe area at 48rem and below) with Flag, Unflag, Delete and Clear. static/selection.js owns the selection: a Set keyed by folder + UID taken from the list root's `data-folder`, the checkbox sync, the count, the bar's visibility, the `#announce-polite` announcement, and its preservation across a realtime OOB swap. Batch flag is one UID STORE and updates the cached flags; batch delete renders a confirmation naming the count and folder before it expunges. The no-JS confirmation is a GET that carries the CSRF token in its URL, recorded as an accepted limitation because the route writes nothing.
 
 **Acceptance criteria:**
 
@@ -2248,7 +2248,7 @@ Add a leading checkbox to the shared row partial and a contextual action bar tha
 
 **Depends on:** v1.5-1.1, v1.5-1.3
 
-Extend keyboard.js with / (quick filter), x (selection), ; (action bar), and Esc (close the help dialog when it is open, otherwise clear the selection), and add a native dialog grouped Navigation/Reading/Actions/Bulk to the mail page. keyboardShortcuts gains a Group field and the new rows; /help and the dialog share the same table. The existing activate-a-real-control pattern and the observable webmail:shortcut event stay intact. Ctrl+K, l, and a are added by the tickets that own their features.
+Extend keyboard.js with / (quick filter), x (selection), ; (action bar), and Esc (close the help dialog when it is open, otherwise clear the selection), and add a native dialog grouped Navigation/Reading/Actions/Bulk to the mail page. keyboardShortcuts gains a Group field and the new rows; /help and the dialog share the same table. The existing activate-a-real-control pattern and the observable webmail:shortcut event stay intact. Ctrl+K, l, and a are added by the tickets that own their features. Shipped: static/keyboard.js gains `/` (quick filter), `x` (selection), `;` (action bar), `Esc`, `l` (Reply Later), `a` (Set Aside) and `Ctrl+K` (search), and `?` opens a native `<dialog>` whose map is grouped Navigation/Reading/Actions/Bulk from the same `keyboardShortcuts` rows /help renders. An open dialog owns the keyboard — only `?` and `Esc` pass through — and `Esc` closes the dialog before it touches the selection, which supersedes the modal case of this ticket's acceptance wording.
 
 **Acceptance criteria:**
 
@@ -2264,7 +2264,7 @@ Extend keyboard.js with / (quick filter), x (selection), ; (action bar), and Esc
 
 **Depends on:** none
 
-Add a footer outside every htmx target with a role=status line that reads Online or Offline. A few lines in ui.js read navigator.onLine and listen for the online/offline events; there is no polling and no endpoint. The footer uses existing tokens and normal flow so it does not compete with the mobile action bar.
+Add a footer outside every htmx target with a role=status line that reads Online or Offline. A few lines in ui.js read navigator.onLine and listen for the online/offline events; there is no polling and no endpoint. The footer uses existing tokens and normal flow so it does not compete with the mobile action bar. Shipped: one `<footer class="app-footer">` outside #main and every htmx target carries a `role="status"` line that static/ui.js mirrors from `navigator.onLine` at load and on the browser's online/offline events. There is no polling, no request and no endpoint, the words carry the state rather than a colour, and the in-flow footer reserves the docked action bar's height while a selection is on screen.
 
 **Acceptance criteria:**
 
@@ -2279,7 +2279,7 @@ Add a footer outside every htmx target with a role=status line that reads Online
 
 **Depends on:** none
 
-Add internal/imap/move.go with a Mover seam, UID MOVE, and ErrMoveUnsupported. The Mover selects the source once, sends one UID MOVE, removes the source cache rows, and invalidates the destination mailbox index so the next open cold-syncs. A MoveAvailable probe exposes the capability to the server; the fake tier advertises CapMove and covers single and batch moves plus the unsupported path. There is no COPY+DELETE fallback.
+Add internal/imap/move.go with a Mover seam, UID MOVE, and ErrMoveUnsupported. The Mover selects the source once, sends one UID MOVE, removes the source cache rows, and invalidates the destination mailbox index so the next open cold-syncs. A MoveAvailable probe exposes the capability to the server; the fake tier advertises CapMove and covers single and batch moves plus the unsupported path. There is no COPY+DELETE fallback. Shipped: internal/imap/move.go adds the Mover seam, one RFC 6851 UID MOVE and ErrMoveUnsupported. The capability answer is asked once per pooled connection and cleared in `Pool.revive`; `Conn.Move` refuses without a prior successful probe, which is what keeps go-imap's silent COPY+STORE+EXPUNGE fallback unreachable. Source cache rows are deleted under the just-selected UIDVALIDITY, the destination mailbox index is invalidated, and a cleanup failure returns the move result together with the error.
 
 **Acceptance criteria:**
 
@@ -2295,7 +2295,7 @@ Add internal/imap/move.go with a Mover seam, UID MOVE, and ErrMoveUnsupported. T
 
 **Depends on:** v1.5-1.3, v1.5-1.6
 
-When MoveAvailable, the action bar renders a native, indented folder select and a Move button. POST /mail/bulk/move validates the destination against the current tree, rejects the source folder, the empty set, and an oversized set, calls the Mover, re-renders the list preserving the quick filter/page, and announces Moved N to X. Without MOVE the control is absent. Batch move is immediate; only batch delete confirms.
+When MoveAvailable, the action bar renders a native, indented folder select and a Move button. POST /mail/bulk/move validates the destination against the current tree, rejects the source folder, the empty set, and an oversized set, calls the Mover, re-renders the list preserving the quick filter/page, and announces Moved N to X. Without MOVE the control is absent. Batch move is immediate; only batch delete confirms. Shipped: the action bar renders an indented native folder select and a Move button only when the server advertises MOVE, and POST /mail/bulk/move validates the destination against the current tree before any command, keeps the quick filter, page and selection, and reports `Moved N to X` — with a warning rather than a failure when the destination index could not be invalidated. A full /mail render pays one extra folder LIST for the destination options, and only when MOVE is available.
 
 **Acceptance criteria:**
 
@@ -2312,7 +2312,7 @@ When MoveAvailable, the action bar renders a native, indented folder select and 
 
 **Depends on:** v1.5-1.4, v1.5-1.6
 
-Add IMAP CREATE and an EnsureAttentionFolder helper. Reply Later and Set Aside are top-level folders created idempotently on first use, pinned after INBOX, and reached from the message actions and l/a. POST /mail/attention ensures the folder and moves the set with the Mover. When MOVE is unavailable the actions are hidden; existing folders remain ordinary folders. There is no focus page and no keyword model.
+Add IMAP CREATE and an EnsureAttentionFolder helper. Reply Later and Set Aside are top-level folders created idempotently on first use, pinned after INBOX, and reached from the message actions and l/a. POST /mail/attention ensures the folder and moves the set with the Mover. When MOVE is unavailable the actions are hidden; existing folders remain ordinary folders. There is no focus page and no keyword model. Shipped: POST /mail/attention?which=reply-later|set-aside ensures the top-level folder with a LIST-first, idempotent IMAP CREATE and then sends one UID MOVE for the set; the two folders are pinned after INBOX in the sidebar and reached from the message actions and from `l`/`a`. Without MOVE neither the actions nor the shortcuts render, a CREATE failure leaves the message in place and reports the error, and there is no focus page and no keyword model.
 
 **Acceptance criteria:**
 
@@ -2329,7 +2329,7 @@ Add IMAP CREATE and an EnsureAttentionFolder helper. Reply Later and Set Aside a
 
 **Depends on:** v1.5-1.1
 
-Turn /mail/search into a dedicated page (full page on a normal request, fragment on htmx) and remove the seven-field form from the mail header. Add SearchAll to the envelope cache for cross-mailbox subject/from/to/date/flag queries, with results carrying their folder. A body term requires This folder and renders a clear scope error otherwise; there is no IMAP fan-out. Active criteria render as removable chips, paging preserves them, the last scope is remembered in a SameSite cookie, and Ctrl+K opens the page while / remains the quick filter.
+Turn /mail/search into a dedicated page (full page on a normal request, fragment on htmx) and remove the seven-field form from the mail header. Add SearchAll to the envelope cache for cross-mailbox subject/from/to/date/flag queries, with results carrying their folder. A body term requires This folder and renders a clear scope error otherwise; there is no IMAP fan-out. Active criteria render as removable chips, paging preserves them, the last scope is remembered in a SameSite cookie, and Ctrl+K opens the page while / remains the quick filter. Shipped: GET /mail/search renders a full page for a plain request and the results fragment for htmx from one shared result partial. SearchAll answers subject/from/to/date/flag queries across mailboxes from the envelope cache and carries each row's folder, a body term is refused unless `This folder` is chosen, active criteria render as removable chips that re-run from page 1, and the last scope is remembered in a SameSite cookie. The advanced form left the mail header, which keeps the quick filter; `/` and Ctrl+K split as decided.
 
 **Acceptance criteria:**
 
@@ -2346,7 +2346,7 @@ Turn /mail/search into a dedicated page (full page on a normal request, fragment
 
 **Depends on:** v1.5-1.9
 
-Add FromAddress and a From this sender link to MessageView, opening the search page filtered by the exact address across all folders. Add an Add to contacts action only when the address is absent from the CardDAV address book and the book is available; it opens the contacts form prefilled. No dedicated sender page and no automatic contact creation.
+Add FromAddress and a From this sender link to MessageView, opening the search page filtered by the exact address across all folders. Add an Add to contacts action only when the address is absent from the CardDAV address book and the book is available; it opens the contacts form prefilled. No dedicated sender page and no automatic contact creation. Shipped: MessageView carries FromAddress and a `From this sender` link that opens the search page filtered by the exact sender across all folders, plus `Add to contacts` only when CardDAV is available and lacks the address, prefilling the contacts form. Both are plain links on the From line, so they work with JavaScript off; the header row, the recipient disclosure and the 72ch measure are untouched.
 
 **Acceptance criteria:**
 
@@ -2362,7 +2362,7 @@ Add FromAddress and a From this sender link to MessageView, opening the search p
 
 **Depends on:** v1.5-1.1, v1.5-1.2, v1.5-1.3, v1.5-1.4, v1.5-1.5, v1.5-1.6, v1.5-1.7, v1.5-1.8, v1.5-1.9, v1.5-1.10
 
-Mark every v1.5-1.x task shipped whose ticket is resolved and reviewed, regenerate BLUEPRINT.md, and close the spec and map. DESIGN.md documents the new components without touching the colour contract; frontend.md records the selection script and the htmx boundary; compatibility.md lists the additive routes and column and states that delete semantics are unchanged. ADR-0017 records implementation corrections beside the original decision. CHANGELOG and release notes name every change and the accepted limitations (MOVE-only, no undo, auto-created folders, body search needs a folder). The full gate runs on the merged branch; tagging remains the maintainer's call.
+Mark every v1.5-1.x task shipped whose ticket is resolved and reviewed, regenerate BLUEPRINT.md, and close the spec and map. DESIGN.md documents the new components without touching the colour contract; frontend.md records the selection script and the htmx boundary; compatibility.md lists the additive routes and column and states that delete semantics are unchanged. ADR-0017 records implementation corrections beside the original decision. CHANGELOG and release notes name every change and the accepted limitations (MOVE-only, no undo, auto-created folders, body search needs a folder). The full gate runs on the merged branch; tagging remains the maintainer's call. Shipped: every v1.5-1.x task carries `status: "shipped"` with a description matching the merged code, and docs/BLUEPRINT.md is regenerated by scripts/render-blueprint.py. The spec and map are closed; DESIGN.md documents the new components without touching the colour contract; docs/frontend.md records the selection script and the htmx boundary; docs/compatibility.md lists the additive routes and column and the unchanged delete semantics; ADR-0017 gains a Corrections from implementation section; CHANGELOG.md and docs/release-notes-v1.5.md name every user-visible change and accepted limitation. The full gate is green on the merged branch; tagging remains the maintainer's call.
 
 **Acceptance criteria:**
 

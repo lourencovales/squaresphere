@@ -174,10 +174,17 @@ switcher, new event — that becomes two deliberate rows below `48rem`.
 
 Layering is a short, closed stack: in-grid affordances, an element being
 dragged, the skip link, and the sticky offline banner, in that order. Nothing
-else takes a layer.
+else takes a layer. The action bar below `48rem` is positioned (`sticky`, then
+`fixed`) and declares no `z-index`, so it paints above the in-flow rows without
+joining the stack.
 
 Sticky and fixed elements respect the device safe area. Full-height surfaces
-use dynamic viewport units so mobile browser chrome cannot clip them.
+use dynamic viewport units so mobile browser chrome cannot clip them. The
+docked action bar's height is declared once, as `--bulk-bar-height` on `:root`
+inside the narrow-width query, and reserved by both consumers — the list's last
+row and the in-flow footer, which is a sibling of `#main` and cannot inherit
+the token from the list. The declared height covers the two rows the bar wraps
+to at phone width; a one-row reserve would let the bar cover the last message.
 
 ## Elevation & Depth
 
@@ -215,6 +222,60 @@ colours. Nothing else is rounded, and an element is never partially rounded.
   `48rem` it is a two-line block, sender and date on the first line and the
   subject on the second, with no Size or Flags column in either. Unread is a
   `600`-weight subject plus one `accent` dot; every date uses tabular figures.
+- **List header** — the mail pane's control strip, and the only place the folder
+  names itself: the folder name as the surface heading, then one muted line of
+  tabular figures with the folder total and, while filtering, `N matches`
+  separated by a rule rather than a second colour; the quick filter sits under
+  it, directly above the rows. The count line and the filter's Clear link live
+  in the fragment the filter swaps, so the numbers and the way out of the filter
+  appear and disappear together. When a folder is empty or the filter matches
+  nothing, the header still stands and only the rows are replaced by the empty
+  state.
+- **Quick filter and chip** — one labelled search field plus the three state
+  chips (Unread, Flagged, Attachments). A chip is the platform checkbox behind a
+  `control-bg` pill with a `border-control` edge, so the box stays visible and a
+  checked chip also takes a heavier label: the state is never colour alone, and
+  the chip's edge remains the control boundary. Chips are a group inside the
+  filter's form, not links, and they wrap rather than overflow the pane.
+- **Earlier divider** — one labelled row in the table body, `text-muted` at the
+  small step and ruled with `border`, marking where the unread run on page 1
+  ends. It is a separator, not a heading and not a second grouping: the rows stay
+  in date order and the row model is unchanged. It is absent when the page holds
+  no unread, on later pages, and while filtering.
+- **Selection checkbox and action bar** — a leading column holding the platform
+  checkbox, always visible because touch and keyboard both need it and never a
+  hover-only affordance; the column is narrow enough that the sender, subject and
+  date keep the width they had. The bar appears only while something is selected:
+  `surface` fill, `border` edge, `rounded.base`, the count in muted tabular
+  figures, then Flag, Unflag, Delete and Clear, with the Move group — a labelled
+  native `<select>` of the folder tree and its button — last so it wraps onto its
+  own row on a phone. It is sticky under the list header above `48rem` and fixed
+  full-bleed above the safe area below it: one edge, no radius, no shadow, no
+  `z-index`. Delete is the bar's only `danger` control; the docked bar also
+  carries the hidden attention actions the `l` and `a` keys submit, and those are
+  rendered only where the server can move.
+- **Help dialog** — the native `<dialog>` opened by `?`: a `surface` panel with a
+  `border` edge and `rounded.base` on a backdrop mixed from `text` rather than a
+  new colour. The browser owns the focus trap, `Esc`, the backdrop and the return
+  of focus to the trigger, so the component adds no layer, no shadow and no
+  focus code of its own. Its table is the same grouped table `/help` renders.
+- **Status footer** — the last in-flow element on every page, outside `#main` and
+  every htmx target so no swap can remove the line it reports on: `border-top` on
+  `bg`, muted text at the small step, centred, carrying exactly one
+  `role="status"` word, Online or Offline. The word carries the state, so the ink
+  stays the metadata tone and the footer never becomes a second banner; it takes
+  no layer and, while a selection is on screen, reserves the docked bar's height.
+- **Search page** — one column: a toolbar with the way back and the heading, the
+  criteria form as a `surface` panel capped at `42rem` whose less-used fields sit
+  behind a native `<details>`, a scope fieldset, then the results inside the same
+  `.mail-pane` panel the message list uses, so the two surfaces share one result
+  table. Active criteria are removable chips: `control-bg` pills with a
+  `border-control` edge, a muted `×` and a visually hidden "(remove)"; a
+  cross-mailbox result row names its folder in muted ink ahead of the date.
+- **Sender links** — `From this sender` and `Add to contacts` sit on the message's
+  From line as a wrapping pair of plain links one step below body size, with no
+  border and no fill: they are secondary context, so Reply stays the view's one
+  emphasised control.
 - **Button variants** — `primary` fills with `accent` and takes
   `accent-contrast` ink; it marks the one action a surface leads with — Compose,
   Send, Reply, Sign in, the preference Save. `danger` draws `danger` ink and
@@ -258,6 +319,22 @@ colours. Nothing else is rounded, and an element is never partially rounded.
   occupies the pane it replaces and never collapses the layout.
 - **Error state** — `danger` text placed at the point of failure, with the
   control that caused it still visible and correctable.
+
+### v1.5 adds no token
+
+The triage components above change no part of the colour contract. Every value
+they use — `bg`, `surface`, `surface-muted`, `text`, `text-muted`, `border`,
+`border-control`, `control-bg`, `accent`, `danger`, `focus` — is a token already
+declared in both palettes in `## Themes`; v1.5 adds no name to either palette and
+changes no value, so the table and its contrast measurements are exactly as
+v1.2–v1.4 left them. The new surfaces introduce no shadow, blur or gradient
+(separation stays a one-pixel `border` plus surface tone), no second accent (the
+quick filter, action bar and search page lead with the same single primary a
+surface already had), and no layer. The one state they add — which rows are
+selected, which chips are on — is carried by the platform checkbox and by
+weight, never by colour alone; `selected` keeps its existing meaning as the
+filled background of the current folder or row and is not borrowed as a
+selection tint.
 
 ## Do's and Don'ts
 
