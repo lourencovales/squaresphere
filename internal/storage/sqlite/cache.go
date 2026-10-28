@@ -162,6 +162,71 @@ func (r *EnvelopeRepository) Count(ctx context.Context, userID int64, mailbox st
 	return n, nil
 }
 
+// ListFiltered returns one page of cached envelopes matching f, newest first,
+// with the same total order as List. The text criterion matches the Subject or
+// any From display name/mailbox@host; the two are ORed so the quick filter is
+// one field. It uses the trigram index for terms long enough to have one and
+// the JSON scan otherwise, exactly as Search does.
+func (r *EnvelopeRepository) ListFiltered(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f cache.ListFilter, limit, offset int) ([]cache.Envelope, error) {
+	if limit < 1 {
+		return nil, fmt.Errorf("list filtered envelopes %d/%q: limit must be at least 1, got %d", userID, mailbox, limit)
+	}
+	if offset < 0 {
+		return nil, fmt.Errorf("list filtered envelopes %d/%q: offset must not be negative, got %d", userID, mailbox, offset)
+	}
+
+	conds, args := listFilterConds(userID, mailbox, uidValidity, f)
+	query := `SELECT ` + envelopeColumns + `
+FROM envelope_cache
+WHERE ` + strings.Join(conds, "\n  AND ") + `
+ORDER BY internaldate DESC NULLS LAST, uid DESC
+LIMIT ? OFFSET ?`
+	args = append(args, limit, offset)
+
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list filtered envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	defer rows.Close()
+
+	out, err := scanEnvelopes(rows)
+	if err != nil {
+		return nil, fmt.Errorf("list filtered envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	return out, nil
+}
+
+// CountFiltered counts the cached envelopes matching f, using the same
+// predicates as ListFiltered so a page and its match count cannot disagree.
+func (r *EnvelopeRepository) CountFiltered(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f cache.ListFilter) (int, error) {
+	conds, args := listFilterConds(userID, mailbox, uidValidity, f)
+	query := `SELECT count(*) FROM envelope_cache WHERE ` + strings.Join(conds, "\n  AND ")
+	var n int
+	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count filtered envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	return n, nil
+}
+
+// listFilterConds builds the shared WHERE predicates and arguments for a
+// filtered list and its count, so the two cannot drift.
+func listFilterConds(userID int64, mailbox string, uidValidity uint32, f cache.ListFilter) ([]string, []any) {
+	conds := []string{"user_id = ?", "mailbox = ?", "uidvalidity = ?"}
+	args := []any{userID, mailbox, uidValidity}
+	if f.Text != "" {
+		if phrase, ok := ftsPhrase(f.Text); ok {
+			conds = append(conds, "envelope_cache.rowid IN (SELECT rowid FROM envelope_fts WHERE envelope_fts MATCH ?)")
+			args = append(args, "(subject : "+phrase+" OR {from_names from_addrs} : "+phrase+")")
+		} else {
+			conds = append(conds, "(instr(lower(json_extract(envelope, '$.subject')), lower(?)) > 0 OR "+addressScanCond("$.from")+")")
+			args = append(args, f.Text, f.Text, f.Text)
+		}
+	}
+	conds = append(conds, "(flags & ?) = ?", "(flags & ?) = 0")
+	args = append(args, f.HasFlags, f.HasFlags, f.NotFlags)
+	return conds, args
+}
+
 // Search returns up to limit envelopes for (userID, mailbox, uidValidity) that
 // match f, in the same order List pages them.
 //

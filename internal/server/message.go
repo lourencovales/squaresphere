@@ -155,9 +155,10 @@ func (p MessagePage) MessageURL(uid uint32) string {
 
 // UpdatesURL is the realtime long-poll endpoint for the folder page this
 // message list is showing, so the mail page subscribes to the mailbox it is
-// displaying.
+// displaying — and to the quick filter it is showing, so an incoming message
+// does not quietly replace a filtered list with the whole folder.
 func (p MessagePage) UpdatesURL() string {
-	return "/mail/updates?folder=" + url.QueryEscape(p.Folder) + "&page=" + strconv.Itoa(p.Page)
+	return "/mail/updates?" + p.listValues(p.Page).Encode()
 }
 
 // messageURL builds the message-view URL for one folder, page and UID.
@@ -273,7 +274,7 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 		// so this can cold-sync the folder on the first hit. That is accepted
 		// behaviour: messagePage bounds the sync with coldSyncTimeout, so a huge
 		// first folder cannot hang the request.
-		pageData := s.messagePage(ctx, user, folder, page)
+		pageData := s.messagePage(ctx, user, folder, page, listFilter{})
 		view.HasPrev, view.HasNext, view.PrevURL, view.NextURL = neighborLinks(pageData.Messages, folder, page, uid)
 	}
 	if s.opener == nil {

@@ -9,6 +9,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/cache"
+	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 )
 
 // ErrFolderNotSynced reports that a folder has no mailbox-index row, so its
@@ -37,6 +40,11 @@ type MessageQuery struct {
 	Mailbox  string
 	Page     int
 	PageSize int
+	// Filter narrows the list to cached rows matching the quick filter; the
+	// zero value lists the whole folder. Filtering reports that it is set, so
+	// the store reads the filtered query rather than the plain one.
+	Filter    cache.ListFilter
+	Filtering bool
 	// Location localizes the rendered dates; nil means UTC. It does not change
 	// the cache query, only how the rows are labelled.
 	Location *time.Location
@@ -81,6 +89,73 @@ func (m MailMessage) SizeLabel() string {
 	return humanSize(m.Size)
 }
 
+// listFilter is the quick filter a message-list request carries: one text term
+// plus the three chips, which AND with it. It is parsed from the query string,
+// turned into the envelope-cache filter, and rendered back into the list
+// header's form so the state survives a reload and a copied URL.
+type listFilter struct {
+	Text        string
+	Unread      bool
+	Flagged     bool
+	Attachments bool
+}
+
+// active reports whether any part of the filter is set. A blank term and no
+// chips is the plain folder list, not a filter that happens to match
+// everything: the two states read differently and page differently.
+func (f listFilter) active() bool {
+	return f.Text != "" || f.Unread || f.Flagged || f.Attachments
+}
+
+// storeFilter is the envelope-cache filter this state asks for. Text is the one
+// term matched against Subject or From; each chip sets its cached flag bit, with
+// Unread in the negation mask because it selects messages whose \Seen bit is
+// clear.
+func (f listFilter) storeFilter() cache.ListFilter {
+	out := cache.ListFilter{Text: f.Text}
+	if f.Unread {
+		out.NotFlags |= imap.FlagSeen
+	}
+	if f.Flagged {
+		out.HasFlags |= imap.FlagFlagged
+	}
+	if f.Attachments {
+		out.HasFlags |= imap.FlagHasAttachment
+	}
+	return out
+}
+
+// setValues writes the set parts of the filter into v, so every URL that has to
+// carry the filter — pagination, the realtime poll — spells it the same way. The
+// chips are written as `1`, the convention the search form's checkboxes already
+// submit.
+func (f listFilter) setValues(v url.Values) {
+	if f.Text != "" {
+		v.Set("q", f.Text)
+	}
+	if f.Unread {
+		v.Set("unread", "1")
+	}
+	if f.Flagged {
+		v.Set("flagged", "1")
+	}
+	if f.Attachments {
+		v.Set("attachments", "1")
+	}
+}
+
+// listFilterFromQuery reads the quick filter from a message-list request. The
+// chips are present-or-absent parameters, the same convention the search form
+// uses, so a URL without them is unfiltered.
+func listFilterFromQuery(vals url.Values) listFilter {
+	return listFilter{
+		Text:        strings.TrimSpace(vals.Get("q")),
+		Unread:      vals.Has("unread"),
+		Flagged:     vals.Has("flagged"),
+		Attachments: vals.Has("attachments"),
+	}
+}
+
 // MessagePage is the render model for one page of a folder's message list.
 type MessagePage struct {
 	Folder   string
@@ -89,6 +164,27 @@ type MessagePage struct {
 	HasPrev  bool
 	HasNext  bool
 	Error    string
+
+	// Total is the folder's message count from the mailbox index, shown beside
+	// the folder name as "N messages". It is the same EXISTS count the syncing
+	// label counts up to.
+	Total int
+	// Matches is how many cached messages match the quick filter. It is shown as
+	// "N matches" only while Filtering is true, because the folder total is the
+	// honest count otherwise.
+	Matches int
+	// Query, Unread, Flagged and Attachments are the quick-filter state the
+	// header's form renders with, so a reload or a shared URL keeps it. Filtering
+	// reports that any of them is set.
+	Query       string
+	Unread      bool
+	Flagged     bool
+	Attachments bool
+	Filtering   bool
+	// NoMatches reports that a filter matched nothing. That is a different state
+	// from an empty folder: the list names the filter as the reason and offers a
+	// clear link instead of claiming the folder is empty.
+	NoMatches bool
 
 	// Syncing reports that older pages are still being fetched, so the list
 	// shows progress rather than a phantom empty state. Cached and Exists are N
@@ -99,10 +195,13 @@ type MessagePage struct {
 	Exists  int
 }
 
-// Empty reports whether the folder has no messages to show. An error page and
-// a still-syncing page are not empty: the error and progress notices win over
-// the empty state, so a cold folder never flashes "no messages".
-func (p MessagePage) Empty() bool { return len(p.Messages) == 0 && p.Error == "" && !p.Syncing }
+// Empty reports whether the folder has no messages to show. An error page, a
+// still-syncing page, and a filter that matched nothing are not empty: the
+// error, progress and no-match notices each win over the folder-empty state, so
+// a cold or filtered folder never claims to be empty.
+func (p MessagePage) Empty() bool {
+	return len(p.Messages) == 0 && p.Error == "" && !p.Syncing && !p.NoMatches
+}
 
 // SyncingLabel is the honest progress line shown while a cold folder is still
 // being populated: how many messages are cached of how many the server holds.
@@ -115,8 +214,33 @@ func (p MessagePage) SyncingLabel() string {
 func (p MessagePage) PrevURL() string { return p.pageURL(p.Page - 1) }
 func (p MessagePage) NextURL() string { return p.pageURL(p.Page + 1) }
 
+// ClearFilterURL is the mail page for this folder with no quick filter. It is a
+// page URL rather than a list fragment: clearing the filter has to empty the
+// header's own fields too, which a swap of the list alone cannot do.
+func (p MessagePage) ClearFilterURL() string {
+	return "/mail?folder=" + url.QueryEscape(p.Folder)
+}
+
+// pageURL rebuilds the list fragment URL for one page, carrying the active
+// quick filter so paging neither loses it nor lands on a different filter than
+// the one the page count belongs to.
 func (p MessagePage) pageURL(page int) string {
-	return "/mail/messages?folder=" + url.QueryEscape(p.Folder) + "&page=" + strconv.Itoa(page)
+	return "/mail/messages?" + p.listValues(page).Encode()
+}
+
+// listValues is the query every list URL carries: the folder, one page, and the
+// active quick filter.
+func (p MessagePage) listValues(page int) url.Values {
+	v := url.Values{}
+	v.Set("folder", p.Folder)
+	v.Set("page", strconv.Itoa(page))
+	listFilter{
+		Text:        p.Query,
+		Unread:      p.Unread,
+		Flagged:     p.Flagged,
+		Attachments: p.Attachments,
+	}.setValues(v)
+	return v
 }
 
 // CachedPage is one page of a folder's cached message list plus the folder's
@@ -128,6 +252,9 @@ type CachedPage struct {
 	Syncing  bool
 	Cached   int
 	Exists   int
+	// Matches is how many cached rows match a query's filter, counted by the
+	// same predicates that produced the page. It is zero on an unfiltered read.
+	Matches int
 }
 
 // MessageStore is the narrow seam the list handler reads the envelope cache
@@ -178,7 +305,7 @@ func (s *Server) handleMailMessages(w http.ResponseWriter, r *http.Request) {
 	if folder == "" {
 		folder = defaultFolder
 	}
-	page := s.messagePage(r.Context(), user, folder, pageNumber(r))
+	page := s.messagePage(r.Context(), user, folder, pageNumber(r), listFilterFromQuery(r.URL.Query()))
 	if err := s.render.Render(w, r, "message-list", page); err != nil {
 		s.logger.ErrorContext(r.Context(), "render message list",
 			"request_id", RequestID(r.Context()), "error", err)
@@ -189,19 +316,35 @@ func (s *Server) handleMailMessages(w http.ResponseWriter, r *http.Request) {
 // messagePage lists one page of folder for user, cold-syncing the folder once
 // when it has never been cached. A store or sync failure is logged and rendered
 // as an error notice rather than failing the mail page.
-func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string, page int) MessagePage {
-	out := MessagePage{Folder: folder, Page: page}
+//
+// A filtered list always starts at page 1: matches appear and vanish as the term
+// changes, so a deep offset would skip the very rows the filter selects.
+func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string, page int, filter listFilter) MessagePage {
+	out := MessagePage{
+		Folder:      folder,
+		Page:        page,
+		Query:       filter.Text,
+		Unread:      filter.Unread,
+		Flagged:     filter.Flagged,
+		Attachments: filter.Attachments,
+		Filtering:   filter.active(),
+	}
+	if out.Filtering {
+		out.Page, page = 1, 1
+	}
 	if s.messages == nil {
 		return out
 	}
 	q := MessageQuery{
-		UserID:   user.ID,
-		Username: user.Username,
-		Password: user.Password,
-		Mailbox:  folder,
-		Page:     page,
-		PageSize: messagePageSize(user),
-		Location: user.Location,
+		UserID:    user.ID,
+		Username:  user.Username,
+		Password:  user.Password,
+		Mailbox:   folder,
+		Page:      page,
+		PageSize:  messagePageSize(user),
+		Filter:    filter.storeFilter(),
+		Filtering: out.Filtering,
+		Location:  user.Location,
 	}
 	cached, err := s.messages.ListMessages(ctx, q, q.Limit(), q.Offset())
 	if errors.Is(err, ErrFolderNotSynced) || (err == nil && cached.Syncing) {
@@ -241,6 +384,11 @@ func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string,
 	out.Syncing = cached.Syncing
 	out.Cached = cached.Cached
 	out.Exists = cached.Exists
+	out.Total = cached.Exists
+	out.Matches = cached.Matches
+	// A still-filling folder is not a no-match state: rows the filter would match
+	// may simply not be cached yet, so the progress notice stays the truth.
+	out.NoMatches = out.Filtering && len(rows) == 0 && !out.Syncing
 	return out
 }
 

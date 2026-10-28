@@ -183,7 +183,7 @@ func (s *Server) handleMailFlag(w http.ResponseWriter, r *http.Request) {
 // renderList renders the message-list fragment for folder/page, the htmx target
 // the delete control swaps into #mail-pane.
 func (s *Server) renderList(w http.ResponseWriter, r *http.Request, user *AuthUser, folder string, page int) {
-	if err := s.render.Render(w, r, "message-list", s.messagePage(r.Context(), user, folder, page)); err != nil {
+	if err := s.render.Render(w, r, "message-list", s.messagePage(r.Context(), user, folder, page, listFilterFromQuery(r.URL.Query()))); err != nil {
 		s.logger.ErrorContext(r.Context(), "render message list",
 			"request_id", RequestID(r.Context()), "error", err)
 		s.renderError(w, r, http.StatusInternalServerError, "")
@@ -193,7 +193,7 @@ func (s *Server) renderList(w http.ResponseWriter, r *http.Request, user *AuthUs
 // renderListError renders the list fragment carrying an error notice, so a
 // failed delete reports the failure in the pane the control targets.
 func (s *Server) renderListError(w http.ResponseWriter, r *http.Request, user *AuthUser, folder string, page int, msg string) {
-	list := s.messagePage(r.Context(), user, folder, page)
+	list := s.messagePage(r.Context(), user, folder, page, listFilterFromQuery(r.URL.Query()))
 	list.Error = msg
 	if err := s.render.Render(w, r, "message-list", list); err != nil {
 		s.logger.ErrorContext(r.Context(), "render message list",

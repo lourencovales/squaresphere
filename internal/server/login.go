@@ -61,6 +61,10 @@ type mailPage struct {
 	CSRFToken string
 	Folders   []*FolderNode
 	Messages  MessagePage
+	// FolderName is the selected folder's name, the list header's title. It is
+	// the folder the user is reading rather than the product name, so the header
+	// answers "where am I" at a glance.
+	FolderName string
 	// Selected is the folder the list is showing, so the toolbar search form
 	// scopes its query to the folder the user is in.
 	Selected string
@@ -256,13 +260,14 @@ func (s *Server) handleMail(w http.ResponseWriter, r *http.Request) {
 	// for an unknown name), so the list and the highlighted tree agree.
 	folders, selected := s.folderTree(r.Context(), user, current)
 	if err := s.render.Render(w, r, "mail", mailPage{
-		Username:  user.Username,
-		CSRFToken: user.CSRFToken,
-		Folders:   folders,
-		Messages:  s.messagePage(r.Context(), user, selected, pageNumber(r)),
-		Selected:  selected,
-		Quota:     s.quotaView(r.Context(), user),
-		Shortcuts: keyboardShortcuts,
+		Username:   user.Username,
+		CSRFToken:  user.CSRFToken,
+		Folders:    folders,
+		Messages:   s.messagePage(r.Context(), user, selected, pageNumber(r), listFilterFromQuery(r.URL.Query())),
+		FolderName: selected,
+		Selected:   selected,
+		Quota:      s.quotaView(r.Context(), user),
+		Shortcuts:  keyboardShortcuts,
 	}); err != nil {
 		s.logger.ErrorContext(r.Context(), "render mail page",
 			"request_id", RequestID(r.Context()), "error", err)

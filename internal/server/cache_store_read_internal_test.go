@@ -17,13 +17,17 @@ import (
 type fakeEnvelopes struct {
 	rows     []cache.Envelope
 	count    int
+	matches  int
 	listErr  error
 	countErr error
 
-	countCalls int
-	upserts    []cache.Envelope
-	batches    [][]cache.Envelope
-	deleted    []string
+	countCalls     int
+	filteredLists  int
+	filteredCounts int
+	lastFilter     cache.ListFilter
+	upserts        []cache.Envelope
+	batches        [][]cache.Envelope
+	deleted        []string
 }
 
 func (f *fakeEnvelopes) Upsert(_ context.Context, e cache.Envelope) error {
@@ -38,6 +42,18 @@ func (f *fakeEnvelopes) UpsertBatch(_ context.Context, records []cache.Envelope)
 
 func (f *fakeEnvelopes) List(context.Context, int64, string, uint32, int, int) ([]cache.Envelope, error) {
 	return f.rows, f.listErr
+}
+
+func (f *fakeEnvelopes) ListFiltered(_ context.Context, _ int64, _ string, _ uint32, filter cache.ListFilter, _, _ int) ([]cache.Envelope, error) {
+	f.filteredLists++
+	f.lastFilter = filter
+	return f.rows, f.listErr
+}
+
+func (f *fakeEnvelopes) CountFiltered(_ context.Context, _ int64, _ string, _ uint32, filter cache.ListFilter) (int, error) {
+	f.filteredCounts++
+	f.lastFilter = filter
+	return f.matches, f.countErr
 }
 
 func (f *fakeEnvelopes) Count(context.Context, int64, string, uint32) (int, error) {
@@ -104,6 +120,62 @@ func TestListMessagesReportsFolderNotSynced(t *testing.T) {
 	store := &CachedMessageStore{index: &fakeIndexRepo{err: cache.ErrNotFound}, envelopes: &fakeEnvelopes{}}
 	if _, err := store.ListMessages(t.Context(), listQuery(), 50, 0); !errors.Is(err, ErrFolderNotSynced) {
 		t.Fatalf("ListMessages = %v, want ErrFolderNotSynced", err)
+	}
+}
+
+// TestListMessagesFilteredReadsFilteredRowsAndMatchCount proves the store takes
+// the filtered query and the matching count when the request carries a quick
+// filter, so the header cannot report a number the rows disagree with.
+func TestListMessagesFilteredReadsFilteredRowsAndMatchCount(t *testing.T) {
+	env := &fakeEnvelopes{rows: []cache.Envelope{oneEnvelope(t, 5, "invoice")}, matches: 2}
+	store := &CachedMessageStore{
+		index:     &fakeIndexRepo{state: cache.MailboxState{UserID: 1, Mailbox: "INBOX", UIDValidity: 9, Exists: 12}},
+		envelopes: env,
+	}
+	q := listQuery()
+	q.Filter = cache.ListFilter{Text: "invoice", NotFlags: imap.FlagSeen}
+	q.Filtering = true
+
+	page, err := store.ListMessages(t.Context(), q, 50, 0)
+	if err != nil {
+		t.Fatalf("ListMessages: %v", err)
+	}
+	if env.filteredLists != 1 {
+		t.Errorf("filtered list queries = %d, want 1", env.filteredLists)
+	}
+	if env.filteredCounts != 1 {
+		t.Errorf("filtered count queries = %d, want 1", env.filteredCounts)
+	}
+	if env.lastFilter != q.Filter {
+		t.Errorf("store filter = %+v, want %+v", env.lastFilter, q.Filter)
+	}
+	if page.Matches != 2 {
+		t.Errorf("Matches = %d, want 2", page.Matches)
+	}
+	if page.Exists != 12 {
+		t.Errorf("Exists = %d, want the folder total 12", page.Exists)
+	}
+	// A complete folder caches the server's count; the unfiltered count query is
+	// not issued, because it would answer a different question.
+	if env.countCalls != 0 {
+		t.Errorf("unfiltered count queries = %d, want 0", env.countCalls)
+	}
+}
+
+// TestListMessagesUnfilteredSkipsTheFilteredQueries proves a plain folder list
+// costs no extra queries: the filter path is opt-in, not a second read.
+func TestListMessagesUnfilteredSkipsTheFilteredQueries(t *testing.T) {
+	env := &fakeEnvelopes{rows: []cache.Envelope{oneEnvelope(t, 5, "hi")}}
+	store := &CachedMessageStore{
+		index:     &fakeIndexRepo{state: cache.MailboxState{UserID: 1, Mailbox: "INBOX", UIDValidity: 9, Exists: 1}},
+		envelopes: env,
+	}
+
+	if _, err := store.ListMessages(t.Context(), listQuery(), 50, 0); err != nil {
+		t.Fatalf("ListMessages: %v", err)
+	}
+	if env.filteredLists != 0 || env.filteredCounts != 0 {
+		t.Errorf("filtered queries = %d list / %d count, want 0 / 0", env.filteredLists, env.filteredCounts)
 	}
 }
 

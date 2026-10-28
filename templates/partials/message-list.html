@@ -7,7 +7,11 @@
 {{define "message-list-body"}}
 <p class="message-loading htmx-indicator" id="message-list-loading" role="status">Loading messages…</p>
 {{if .Error}}<p class="message-error" role="alert">{{.Error}}</p>
-{{else}}{{if .Syncing}}<p class="message-syncing" role="status">{{.SyncingLabel}}</p>{{end}}
+{{else}}<div class="mail-count-row">
+<p class="mail-count" id="mail-count" role="status"><span class="mail-count-total">{{.Total}} messages</span>{{if .Filtering}} <span class="mail-count-matches">{{.Matches}} matches</span>{{end}}</p>
+{{if .Filtering}}<a class="quick-filter-clear" href="{{.ClearFilterURL}}" hx-get="{{.ClearFilterURL}}" hx-target="#main" hx-swap="innerHTML">Clear filter</a>{{end}}
+</div>
+{{if .Syncing}}<p class="message-syncing" role="status">{{.SyncingLabel}}</p>{{end}}
 {{if .Messages}}<table class="message-table">
 <thead>
 <tr><th scope="col">From</th><th scope="col">Subject</th><th scope="col">Date</th></tr>
@@ -17,6 +21,7 @@
 </tbody>
 </table>
 {{template "message-pager" .}}{{end}}
+{{if .NoMatches}}<p class="message-empty message-no-matches">No messages match this filter.</p>{{end}}
 {{if .Empty}}<p class="message-empty">No messages in this folder.</p>{{end}}{{end}}
 {{end}}
 

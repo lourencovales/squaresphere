@@ -277,7 +277,7 @@ func TestMessagePageHonorsUserPageSize(t *testing.T) {
 
 	user := settingsUser()
 	user.PageSize = 2
-	page := s.messagePage(t.Context(), user, "INBOX", 1)
+	page := s.messagePage(t.Context(), user, "INBOX", 1, listFilter{})
 
 	if fake.lastQuery.PageSize != 2 {
 		t.Errorf("store PageSize = %d, want 2", fake.lastQuery.PageSize)
@@ -303,7 +303,7 @@ func TestMessageRowsUseUserTimezone(t *testing.T) {
 	}
 	user := settingsUser()
 	user.Location = lisbon
-	page := s.messagePage(t.Context(), user, "INBOX", 1)
+	page := s.messagePage(t.Context(), user, "INBOX", 1, listFilter{})
 
 	if len(page.Messages) != 1 {
 		t.Fatalf("messages = %d, want 1", len(page.Messages))

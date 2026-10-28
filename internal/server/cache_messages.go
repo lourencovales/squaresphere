@@ -97,7 +97,7 @@ func (s *CachedMessageStore) ListMessages(ctx context.Context, q MessageQuery, l
 	if err != nil {
 		return CachedPage{}, err
 	}
-	rows, err := s.envelopes.List(ctx, q.UserID, q.Mailbox, state.UIDValidity, limit, offset)
+	rows, err := s.list(ctx, q, state.UIDValidity, limit, offset)
 	if err != nil {
 		return CachedPage{}, err
 	}
@@ -116,7 +116,25 @@ func (s *CachedMessageStore) ListMessages(ctx context.Context, q MessageQuery, l
 		// A complete folder caches exactly the server's message count.
 		page.Cached = int(state.Exists)
 	}
+	if q.Filtering {
+		// The match count comes from the same predicates as the page, so the
+		// header cannot report a number the rows disagree with.
+		matches, err := s.envelopes.CountFiltered(ctx, q.UserID, q.Mailbox, state.UIDValidity, q.Filter)
+		if err != nil {
+			return CachedPage{}, err
+		}
+		page.Matches = matches
+	}
 	return page, nil
+}
+
+// list reads one page of cached rows for mailbox uidValidity, taking the
+// filtered query when q carries a quick filter and the plain one otherwise.
+func (s *CachedMessageStore) list(ctx context.Context, q MessageQuery, uidValidity uint32, limit, offset int) ([]cache.Envelope, error) {
+	if q.Filtering {
+		return s.envelopes.ListFiltered(ctx, q.UserID, q.Mailbox, uidValidity, q.Filter, limit, offset)
+	}
+	return s.envelopes.List(ctx, q.UserID, q.Mailbox, uidValidity, limit, offset)
 }
 
 // SyncFolder brings q's folder up to date. A complete folder takes the

@@ -348,6 +348,94 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
+/* The count row sits between the toolbar and the rows and pairs the counts with
+ * the way out of the filter: the link lives in the fragment htmx swaps, so it
+ * appears and disappears with the filter instead of going stale in the header's
+ * own form. It wraps, so at phone width the link drops under the counts rather
+ * than squeezing them. */
+.mail-count-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.75rem;
+  margin: 0 0 0.5rem;
+}
+
+/* The count is metadata, so it takes the muted ink and tabular figures: the
+ * digits change while the user types, and a proportional count would shuffle
+ * the line as they do. */
+.mail-count {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The match count is the second number on the line, separated by a rule rather
+ * than by a second colour. */
+.mail-count-matches::before {
+  content: "·";
+  margin-right: 0.4rem;
+}
+
+.list-header {
+  margin-bottom: 0.5rem;
+}
+
+/* The quick filter is the list's own control, so it sits directly above the
+ * rows and wraps instead of overflowing the pane. */
+.quick-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.6rem;
+  align-items: center;
+}
+
+.quick-filter-label {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.quick-filter-text {
+  min-width: 10rem;
+}
+
+/* A chip is a checkbox behind a pill: the platform box stays visible and a
+ * checked chip also takes a heavier label, so the state is never colour alone
+ * and the chip's edge stays the control boundary. */
+.quick-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.quick-filter-chip {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.1rem 0.6rem;
+  background: var(--control-bg);
+  border: 1px solid var(--border-control);
+  border-radius: 999px;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.quick-filter-chip input:checked + span {
+  font-weight: 600;
+}
+
+.quick-filter-clear {
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
 /* == surface: message == */
 
 /* The message view reads top-down: a compact header block (From and the date on
@@ -719,6 +807,26 @@ kbd {
   .mail-search input[type="date"] {
     width: 100%;
     min-width: 0;
+  }
+
+  /* The label takes the row and the field fills it, so the filter stays one
+   * block above the rows instead of sharing a line with the chips. */
+  .quick-filter-label {
+    flex: 1 1 100%;
+  }
+
+  .quick-filter-text {
+    width: 100%;
+    min-width: 0;
+  }
+
+  /* The chips stay one row and scroll inside themselves rather than stacking:
+   * three stacked pills would push the count and the first rows off the screen. */
+  .quick-filter-chips {
+    flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+    padding-bottom: 0.15rem;
   }
 
   .mail-body {

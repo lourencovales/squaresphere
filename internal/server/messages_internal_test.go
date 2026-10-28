@@ -30,6 +30,7 @@ type fakeMessageStore struct {
 	syncing bool
 	cached  int
 	exists  int
+	matches int
 
 	listCalls  int
 	syncCalls  int
@@ -53,7 +54,7 @@ func (f *fakeMessageStore) ListMessages(_ context.Context, q MessageQuery, limit
 	if f.unsynced {
 		return CachedPage{}, ErrFolderNotSynced
 	}
-	return CachedPage{Messages: f.rows, Syncing: f.syncing, Cached: f.cached, Exists: f.exists}, f.listErr
+	return CachedPage{Messages: f.rows, Syncing: f.syncing, Cached: f.cached, Exists: f.exists, Matches: f.matches}, f.listErr
 }
 
 func (f *fakeMessageStore) SyncFolder(ctx context.Context, q MessageQuery) (bool, error) {

@@ -93,6 +93,7 @@ func Cases() []Case {
 		{"envelope_upsert_is_idempotent", caseEnvelopeUpsertIsIdempotent},
 		{"envelope_upsert_batch_is_idempotent", caseEnvelopeUpsertBatchIsIdempotent},
 		{"envelope_list_order_and_null_internaldate", caseEnvelopeListOrderAndNullInternalDate},
+		{"envelope_list_filtered_text_flags_and_count", caseEnvelopeListFilteredTextFlagsAndCount},
 		{"envelope_set_flag_delete_and_mailbox_wipe", caseEnvelopeSetFlagDeleteAndMailboxWipe},
 		{"list_and_search_reject_invalid_paging", caseListAndSearchRejectInvalidPaging},
 		{"search_matches_subject_from_to", caseSearchMatchesSubjectFromTo},
@@ -912,6 +913,87 @@ func caseEnvelopeListOrderAndNullInternalDate(ctx context.Context, s Store) erro
 	}
 	if want := []uint32{11, 10}; !slices.Equal(uidsOf(paged), want) {
 		return fmt.Errorf("paged List uids = %v, want %v", uidsOf(paged), want)
+	}
+	return nil
+}
+
+func caseEnvelopeListFilteredTextFlagsAndCount(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-list-filter@example.org")
+	if err != nil {
+		return err
+	}
+	base := time.Date(2026, time.May, 1, 12, 0, 0, 0, time.UTC)
+	if err := seedSearchRows(ctx, s, userID, 1000, base); err != nil {
+		return err
+	}
+
+	cases := []struct {
+		name   string
+		filter cache.ListFilter
+		want   []uint32
+	}{
+		{"subject substring", cache.ListFilter{Text: "report"}, []uint32{10}},
+		{"from display name", cache.ListFilter{Text: "alice"}, []uint32{10}},
+		{"from address host", cache.ListFilter{Text: "example.test"}, []uint32{12, 11, 10}},
+		{"subject or from", cache.ListFilter{Text: "invoice"}, []uint32{12}},
+		{"case-insensitive", cache.ListFilter{Text: "REPORT"}, []uint32{10}},
+		{"no match", cache.ListFilter{Text: "absent"}, nil},
+		{"unread", cache.ListFilter{NotFlags: flagSeen}, []uint32{12}},
+		{"flagged", cache.ListFilter{HasFlags: flagFlagged}, []uint32{11}},
+		{"text and flag", cache.ListFilter{Text: "example", HasFlags: flagSeen | flagFlagged}, []uint32{11}},
+	}
+	for _, tc := range cases {
+		got, err := s.Envelopes.ListFiltered(ctx, userID, "INBOX", 1000, tc.filter, 50, 0)
+		if err != nil {
+			return fmt.Errorf("%s: ListFiltered: %w", tc.name, err)
+		}
+		if !slices.Equal(uidsOf(got), tc.want) {
+			return fmt.Errorf("%s: uids = %v, want %v", tc.name, uidsOf(got), tc.want)
+		}
+	}
+
+	counts := []struct {
+		name   string
+		filter cache.ListFilter
+		want   int
+	}{
+		{"all matching text", cache.ListFilter{Text: "example"}, 3},
+		{"single matching text", cache.ListFilter{Text: "alice"}, 1},
+		{"unread", cache.ListFilter{NotFlags: flagSeen}, 1},
+		{"text and flag", cache.ListFilter{Text: "example", HasFlags: flagSeen | flagFlagged}, 1},
+		{"no match", cache.ListFilter{Text: "absent"}, 0},
+	}
+	for _, tc := range counts {
+		n, err := s.Envelopes.CountFiltered(ctx, userID, "INBOX", 1000, tc.filter)
+		if err != nil {
+			return fmt.Errorf("%s: CountFiltered: %w", tc.name, err)
+		}
+		if n != tc.want {
+			return fmt.Errorf("%s: count = %d, want %d", tc.name, n, tc.want)
+		}
+	}
+
+	paged, err := s.Envelopes.ListFiltered(ctx, userID, "INBOX", 1000, cache.ListFilter{Text: "example"}, 1, 1)
+	if err != nil {
+		return fmt.Errorf("paged ListFiltered: %w", err)
+	}
+	if want := []uint32{11}; !slices.Equal(uidsOf(paged), want) {
+		return fmt.Errorf("paged uids = %v, want %v", uidsOf(paged), want)
+	}
+
+	scoped, err := s.Envelopes.ListFiltered(ctx, userID, "INBOX", 2000, cache.ListFilter{Text: "example"}, 50, 0)
+	if err != nil {
+		return fmt.Errorf("scoped ListFiltered: %w", err)
+	}
+	if len(scoped) != 0 {
+		return fmt.Errorf("uidvalidity 2000 returned %d rows, want 0", len(scoped))
+	}
+
+	if _, err := s.Envelopes.ListFiltered(ctx, userID, "INBOX", 1000, cache.ListFilter{}, 0, 0); err == nil {
+		return fmt.Errorf("ListFiltered(limit=0) returned no error")
+	}
+	if _, err := s.Envelopes.ListFiltered(ctx, userID, "INBOX", 1000, cache.ListFilter{}, 10, -1); err == nil {
+		return fmt.Errorf("ListFiltered(offset=-1) returned no error")
 	}
 	return nil
 }
