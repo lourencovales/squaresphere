@@ -47,6 +47,9 @@ func (f fakeIndex) Get(context.Context, int64, string) (cache.MailboxState, erro
 // on it.
 func (f fakeIndex) Update(context.Context, cache.MailboxState) error { return nil }
 
+// Invalidate is the move flow's write; the store-level tests do not move.
+func (f fakeIndex) Invalidate(context.Context, int64, string) error { return nil }
+
 // fakeFolderSyncer is the folderSyncer seam. Its hooks let a test observe how
 // SyncFolder drives the progressive cold sync: the context the background fill
 // receives and how many begins/fills run.

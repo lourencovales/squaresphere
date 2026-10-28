@@ -15,10 +15,10 @@ dev stack.
 
 | File | What it is |
 | --- | --- |
-| `fakeimap_test.go` | `startFakeIMAP`: a `go-imap/v2` `imapserver` + `imapmemserver` over implicit TLS, advertising `IMAP4rev1`, `UIDPLUS` and `IDLE`, with the standard mailboxes seeded. |
+| `fakeimap_test.go` | `startFakeIMAP`: a `go-imap/v2` `imapserver` + `imapmemserver` over implicit TLS, advertising `IMAP4rev1`, `UIDPLUS`, `IDLE` and `MOVE`, with the standard mailboxes seeded. `startFakeIMAPWithCaps` takes the advertised set, so a test can drop an extension. |
 | `fakesmtp_test.go` | `startFakeSMTP`: an `emersion/go-smtp` in-memory backend with STARTTLS and AUTH (PLAIN, LOGIN), recording every accepted transaction. |
 | `fakecaldav_test.go` | `startFakeCalDAV`: an in-memory `gocaldav.Backend` served by go-webdav's own CalDAV handler over loopback HTTP. |
-| `fakeenv_test.go` | Per-test self-signed TLS, and the in-memory `EnvelopeWriter` / `IndexStore` / `EnvelopeDeleter` seams that stand in for the Postgres repositories. |
+| `fakeenv_test.go` | Per-test self-signed TLS, and the in-memory `EnvelopeWriter` / `IndexStore` / `EnvelopeDeleter` / `MailboxInvalidator` seams that stand in for the Postgres repositories. |
 
 Tests dial `internal/imap` with `fake.config()`, exactly as they would a real
 server, so the wrapper, pool, registry, watcher, syncer, deleter, searcher,
@@ -35,6 +35,7 @@ envelope and DATA.
 | IDLE delivery through the update bus | `TestIdleWatcherPublishesNewMail` |
 | cold initial sync (multi-page, newest-first) | `TestInitialSyncPaginates` |
 | deletes via UID EXPUNGE (UIDPLUS) | `TestDeleteExpungesAndDropsCacheRow` |
+| moves via UID MOVE (RFC 6851), and the refusal without it | `TestMoveOneMessageLeavesTheSourceAndReachesTheDestination`, `TestMoveSetMovesEverySelectedMessageInOneCommand`, `TestMoveWithoutCapabilityIsRefused` |
 | search by subject / from / flag / body | `TestSearchMessages` |
 | drafts replace+delete, Sent append | `TestReplaceDraftReplacesAndDeletes`, `TestReplaceDraftAppendsOne`, `TestAppendSent` |
 | open + attachment/inline part download | `TestOpenAndDownloadParts` |

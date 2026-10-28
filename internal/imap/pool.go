@@ -126,6 +126,13 @@ type Conn struct {
 	uidValidity uint32
 	changed     bool
 	idleSince   time.Time
+
+	// moveSupport is the MOVE (RFC 6851) answer this connection confirmed, nil
+	// until SupportsMove has asked. Capabilities cannot change on an
+	// authenticated connection, so the answer is kept for the connection's life
+	// and a repeated ask costs no CAPABILITY. revive clears it, because there
+	// the client it was read from is replaced.
+	moveSupport *bool
 }
 
 // Client returns the underlying connection for issuing IMAP commands. The
@@ -342,6 +349,7 @@ func (p *Pool) revive(ctx context.Context, c *Conn) error {
 
 	_ = c.client.Close()
 	c.client = client
+	c.moveSupport = nil
 	return nil
 }
 

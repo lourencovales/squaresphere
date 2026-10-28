@@ -47,6 +47,11 @@ type MailboxState struct {
 type IndexStore interface {
 	Get(ctx context.Context, userID int64, mailbox string) (MailboxState, error)
 	Update(ctx context.Context, s MailboxState) error
+	// Invalidate deletes the mailbox's index row, so the next open cold-syncs
+	// and learns the mailbox's current UIDVALIDITY and UIDNEXT. A move assigns
+	// the destination UIDs only the server knows, so its row is dropped rather
+	// than patched. Invalidating a mailbox with no row is not an error.
+	Invalidate(ctx context.Context, userID int64, mailbox string) error
 }
 
 // IndexRepository reads and writes the mailbox_index table.
@@ -96,6 +101,20 @@ ON CONFLICT (user_id, mailbox) DO UPDATE SET
 		s.UserID, s.Mailbox, s.UIDValidity, s.UIDNext, s.HighestModSeq, s.Exists, s.Syncing,
 	); err != nil {
 		return fmt.Errorf("update mailbox index %d/%q: %w", s.UserID, s.Mailbox, err)
+	}
+	return nil
+}
+
+// Invalidate deletes the mailbox index row for (userID, mailbox), so the next
+// open cold-syncs the folder and learns its UIDVALIDITY and UIDNEXT from the
+// server instead of trusting values the cache can no longer derive. A move
+// changes both without telling the cache which UIDs the destination now holds.
+// Deleting a row that is not there is not an error: the caller may invalidate a
+// mailbox that was never synced.
+func (r *IndexRepository) Invalidate(ctx context.Context, userID int64, mailbox string) error {
+	const query = `DELETE FROM mailbox_index WHERE user_id = $1 AND mailbox = $2`
+	if _, err := r.pool.Exec(ctx, query, userID, mailbox); err != nil {
+		return fmt.Errorf("invalidate mailbox index %d/%q: %w", userID, mailbox, err)
 	}
 	return nil
 }

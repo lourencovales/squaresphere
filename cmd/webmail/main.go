@@ -154,6 +154,9 @@ func main() {
 		server.WithMessages(messages),
 		server.WithMessageActions(messages),
 		server.WithBulkActions(messages),
+		// MOVE capability detection (v1.5 ticket 06): the list offers a move only
+		// when the account's server advertises RFC 6851, and never falls back.
+		server.WithMoveProbe(registry),
 		server.WithMessageSource(server.NewPoolMessageSource(registry)),
 		server.WithSearch(server.NewCachedSearchStore(registry, backend.Index, backend.Envelopes)),
 		server.WithComposeLimits(cfg.Limits.MaxMessageSize, cfg.Limits.MaxAttachments),

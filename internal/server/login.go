@@ -76,6 +76,12 @@ type mailPage struct {
 	Shortcuts []shortcut
 }
 
+// MoveAvailable reports whether the selected folder's server advertises MOVE, so
+// the shell can hide the move control and the attention actions together (D11).
+// It reads the list model, which probed the capability for this render, so the
+// page and its list can never disagree.
+func (p mailPage) MoveAvailable() bool { return p.Messages.MoveAvailable }
+
 // handleLogin renders the login form.
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	token, err := ensureCSRFCookie(w, r)

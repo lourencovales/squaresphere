@@ -48,11 +48,31 @@ type fakeIMAP struct {
 	tls  *tls.Config
 }
 
-// startFakeIMAP starts an imapmemserver-backed IMAP server with UIDPLUS and IDLE
-// advertised, seeds the standard mailboxes (INBOX plus the conventionally-named
+// fakeIMAPCaps is what the fake-tier IMAP server advertises: IMAP4rev1 plus the
+// extensions the fakes can honour and the client needs a capability probe for —
+// UIDPLUS (UID EXPUNGE), IDLE, and MOVE (RFC 6851, UID MOVE). CONDSTORE, QUOTA
+// and SPECIAL-USE are deliberately absent: the fake cannot serve them, so the
+// client takes its non-CONDSTORE and name-heuristic paths, and the real-stack
+// suite covers the rest (ticket 23).
+var fakeIMAPCaps = goimap.CapSet{
+	goimap.CapIMAP4rev1: {},
+	goimap.CapUIDPlus:   {},
+	goimap.CapIdle:      {},
+	goimap.CapMove:      {},
+}
+
+// startFakeIMAP starts an imapmemserver-backed IMAP server advertising
+// fakeIMAPCaps, seeds the standard mailboxes (INBOX plus the conventionally-named
 // Drafts/Sent/Trash the client discovers by name), and returns it. The server is
 // closed when the test ends.
 func startFakeIMAP(t *testing.T) *fakeIMAP {
+	t.Helper()
+	return startFakeIMAPWithCaps(t, fakeIMAPCaps)
+}
+
+// startFakeIMAPWithCaps starts the fake server advertising exactly caps, so a
+// test can drop an extension and prove the client refuses rather than falls back.
+func startFakeIMAPWithCaps(t *testing.T, caps goimap.CapSet) *fakeIMAP {
 	t.Helper()
 
 	serverTLS, clientTLS := selfSignedTLS(t)
@@ -66,19 +86,13 @@ func startFakeIMAP(t *testing.T) *fakeIMAP {
 	}
 	mem.AddUser(user)
 
-	// Advertise exactly what the fakes can honour: IMAP4rev1 plus UIDPLUS (UID
-	// EXPUNGE) and IDLE. CONDSTORE, QUOTA and SPECIAL-USE are deliberately absent
-	// — the fake cannot serve them, so the client takes its non-CONDSTORE and
-	// name-heuristic paths, and the real-stack suite covers the rest (ticket 23).
+	// Advertise exactly what the fakes can honour. imapmemserver implements
+	// MOVE, so UID MOVE runs its real path.
 	srv := imapserver.New(&imapserver.Options{
 		NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
 			return mem.NewSession(), nil, nil
 		},
-		Caps: goimap.CapSet{
-			goimap.CapIMAP4rev1: {},
-			goimap.CapUIDPlus:   {},
-			goimap.CapIdle:      {},
-		},
+		Caps: caps,
 	})
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

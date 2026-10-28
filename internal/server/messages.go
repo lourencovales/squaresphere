@@ -216,6 +216,12 @@ type MessagePage struct {
 	Bulk bool
 	// CSRFToken is the token the bulk form posts with the selection.
 	CSRFToken string
+
+	// MoveAvailable reports whether the account's server advertises MOVE (RFC
+	// 6851). The move control and the attention actions are rendered only when it
+	// is true, because D10 allows no fallback and D11 hides both together. False
+	// is not an error: it says this server cannot move messages at all.
+	MoveAvailable bool
 }
 
 // Empty reports whether the folder has no messages to show. An error page, a
@@ -313,6 +319,20 @@ func WithMessages(store MessageStore) Option {
 	return func(s *Server) { s.messages = store }
 }
 
+// MoveProbe reports whether an account's IMAP server advertises MOVE (RFC 6851).
+// *imap.Registry is the production probe; a handler test substitutes a fake so a
+// page render never dials. A server built without one reports MOVE unavailable,
+// so the list never offers a control the server cannot honour.
+type MoveProbe interface {
+	MoveAvailable(ctx context.Context, username, password string) (bool, error)
+}
+
+// WithMoveProbe supplies the MOVE capability probe the list asks once per
+// render.
+func WithMoveProbe(p MoveProbe) Option {
+	return func(s *Server) { s.moveProbe = p }
+}
+
 // pageNumber reads the 1-based page from the query, defaulting to 1 and never
 // returning less than 1, so ?page=0 or ?page=-1 still shows the first page.
 func pageNumber(r *http.Request) int {
@@ -343,6 +363,23 @@ func (s *Server) handleMailMessages(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// moveAvailable asks the capability probe whether this account's server can move
+// messages. A probe failure is logged and reported as unavailable: the list must
+// not offer a control the server may not honour, and a capability probe is never
+// a reason to fail the page.
+func (s *Server) moveAvailable(ctx context.Context, user *AuthUser) bool {
+	if s.moveProbe == nil {
+		return false
+	}
+	available, err := s.moveProbe.MoveAvailable(ctx, user.Username, user.Password)
+	if err != nil {
+		s.logger.WarnContext(ctx, "message list: probe MOVE capability",
+			"request_id", RequestID(ctx), "user", user.Username, "error", err)
+		return false
+	}
+	return available
+}
+
 // messagePage lists one page of folder for user, cold-syncing the folder once
 // when it has never been cached. A store or sync failure is logged and rendered
 // as an error notice rather than failing the mail page.
@@ -351,16 +388,17 @@ func (s *Server) handleMailMessages(w http.ResponseWriter, r *http.Request) {
 // changes, so a deep offset would skip the very rows the filter selects.
 func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string, page int, filter listFilter) MessagePage {
 	out := MessagePage{
-		Folder:      folder,
-		Page:        page,
-		Query:       filter.Text,
-		Unread:      filter.Unread,
-		Flagged:     filter.Flagged,
-		Attachments: filter.Attachments,
-		Filtering:   filter.active(),
-		Density:     listDensity(user.ListDensity),
-		Bulk:        s.bulk != nil,
-		CSRFToken:   user.CSRFToken,
+		Folder:        folder,
+		Page:          page,
+		Query:         filter.Text,
+		Unread:        filter.Unread,
+		Flagged:       filter.Flagged,
+		Attachments:   filter.Attachments,
+		Filtering:     filter.active(),
+		Density:       listDensity(user.ListDensity),
+		Bulk:          s.bulk != nil,
+		CSRFToken:     user.CSRFToken,
+		MoveAvailable: s.moveAvailable(ctx, user),
 	}
 	if out.Filtering {
 		out.Page, page = 1, 1

@@ -132,6 +132,20 @@ func (r *Registry) Acquire(ctx context.Context, username, password string) (*Lea
 	return &Lease{Conn: conn, registry: r, entry: e}, nil
 }
 
+// MoveAvailable reports whether the account's IMAP server advertises MOVE (RFC
+// 6851), so the list knows whether to offer a move at all (D11). It borrows one
+// pooled connection and asks that connection's cached capability answer, so
+// CAPABILITY is sent once per connection rather than once per render. It never
+// reports true for a capability the connection has not confirmed.
+func (r *Registry) MoveAvailable(ctx context.Context, username, password string) (bool, error) {
+	lease, err := r.Acquire(ctx, username, password)
+	if err != nil {
+		return false, err
+	}
+	defer lease.Release()
+	return lease.SupportsMove(ctx)
+}
+
 // CloseUser closes and forgets the user's pool, if any. It is idempotent and is
 // called on logout so a departing session's connections are not held open.
 // A pool created again later starts fresh.

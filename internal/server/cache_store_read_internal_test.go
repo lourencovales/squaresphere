@@ -100,6 +100,9 @@ func (f *fakeIndexRepo) Update(_ context.Context, s cache.MailboxState) error {
 	return nil
 }
 
+// Invalidate is the move flow's write; these read-path tests do not move.
+func (f *fakeIndexRepo) Invalidate(context.Context, int64, string) error { return nil }
+
 // oneEnvelope builds a cached row carrying a decodable envelope document.
 func oneEnvelope(t *testing.T, uid uint32, subject string) cache.Envelope {
 	t.Helper()

@@ -61,6 +61,18 @@ ON CONFLICT (user_id, mailbox) DO UPDATE SET
 	return nil
 }
 
+// Invalidate deletes the mailbox index row for (userID, mailbox), so the next
+// open cold-syncs the folder and learns its UIDVALIDITY and UIDNEXT from the
+// server. A move changes both without telling the cache which UIDs the
+// destination now holds. Deleting a row that is not there is not an error.
+func (r *IndexRepository) Invalidate(ctx context.Context, userID int64, mailbox string) error {
+	const query = `DELETE FROM mailbox_index WHERE user_id = ? AND mailbox = ?`
+	if _, err := r.db.ExecContext(ctx, query, userID, mailbox); err != nil {
+		return fmt.Errorf("invalidate mailbox index %d/%q: %w", userID, mailbox, err)
+	}
+	return nil
+}
+
 // EnvelopeRepository is the SQLite implementation of cache.EnvelopeStore: the
 // envelope_cache list metadata, including search.
 type EnvelopeRepository struct {

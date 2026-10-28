@@ -90,6 +90,7 @@ func Cases() []Case {
 		{"identities_round_trip_and_unique_violation", caseIdentitiesRoundTripAndUniqueViolation},
 		{"render_cache_round_trip_and_invalidation", caseRenderCacheRoundTripAndInvalidation},
 		{"mailbox_index_upsert_is_idempotent", caseMailboxIndexUpsertIsIdempotent},
+		{"mailbox_index_invalidate_drops_the_row", caseMailboxIndexInvalidateDropsTheRow},
 		{"envelope_upsert_is_idempotent", caseEnvelopeUpsertIsIdempotent},
 		{"envelope_upsert_batch_is_idempotent", caseEnvelopeUpsertBatchIsIdempotent},
 		{"envelope_list_order_and_null_internaldate", caseEnvelopeListOrderAndNullInternalDate},
@@ -738,6 +739,43 @@ func caseMailboxIndexUpsertIsIdempotent(ctx context.Context, s Store) error {
 	}
 	if got, err := s.Index.Get(ctx, userID, "INBOX"); err != nil || got != second {
 		return fmt.Errorf("index after update = (%+v, %v), want %+v", got, err, second)
+	}
+	return nil
+}
+
+// caseMailboxIndexInvalidateDropsTheRow pins the move path's cache contract:
+// invalidating a mailbox deletes its index row so the next open cold-syncs,
+// invalidating twice is not an error, and another mailbox's row is untouched.
+func caseMailboxIndexInvalidateDropsTheRow(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-index-invalidate@example.org")
+	if err != nil {
+		return err
+	}
+	destination := cache.MailboxState{
+		UserID: userID, Mailbox: "Archive", UIDValidity: 3000, UIDNext: 7, Exists: 6,
+	}
+	other := cache.MailboxState{
+		UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UIDNext: 10, Exists: 9,
+	}
+	for _, state := range []cache.MailboxState{destination, other} {
+		if err := s.Index.Update(ctx, state); err != nil {
+			return fmt.Errorf("Update(%q): %w", state.Mailbox, err)
+		}
+	}
+	if err := s.Index.Invalidate(ctx, userID, destination.Mailbox); err != nil {
+		return fmt.Errorf("Invalidate(%q): %w", destination.Mailbox, err)
+	}
+	if _, err := s.Index.Get(ctx, userID, destination.Mailbox); !errors.Is(err, cache.ErrNotFound) {
+		return fmt.Errorf("Get(%q) after Invalidate error = %v, want cache.ErrNotFound", destination.Mailbox, err)
+	}
+	if got, err := s.Index.Get(ctx, userID, other.Mailbox); err != nil || got != other {
+		return fmt.Errorf("Get(%q) after invalidating %q = (%+v, %v), want %+v",
+			other.Mailbox, destination.Mailbox, got, err, other)
+	}
+	// A second invalidation finds no row and must not report that as a failure:
+	// two moves into the same destination both invalidate it.
+	if err := s.Index.Invalidate(ctx, userID, destination.Mailbox); err != nil {
+		return fmt.Errorf("second Invalidate(%q): %w", destination.Mailbox, err)
 	}
 	return nil
 }

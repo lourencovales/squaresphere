@@ -1,7 +1,7 @@
 # 06: IMAP MOVE client and capability detection
 
 **Type:** task
-**Status:** ready-for-agent
+**Status:** resolved
 **Blocked by:** —
 **Read first:** [`../spec.md`](../spec.md), `internal/imap/delete.go`, `internal/imap/flag.go`, `internal/imap/pool.go`
 
@@ -85,3 +85,19 @@ Unit-test the `Mover` with a fake `MoveConn` for success, unsupported, and empty
 set. Fake-tier integration for single and batch. Real-stack smoke against
 Dovecot in `tests/integration` if the dev stack is available; otherwise record the
 gap and rely on the fake plus the capability probe.
+
+
+## Evidence
+
+Reviewed once, verdict PASS with no required changes. The reviewer confirmed
+from the go-imap source that `Client.Move` silently falls back to
+COPY+STORE+EXPUNGE without MOVE, and that `Conn.Move`'s per-connection guard
+makes that fallback unreachable; the probe cache is cleared in `Pool.revive`.
+Source rows are deleted under the just-selected UIDVALIDITY and the destination
+`mailbox_index` row is dropped on both backends (conformance-pinned); an
+invalidation failure returns the move result *and* the error for ticket 07's
+partial-failure path. Supervisor gate: `gofmt -l .` clean,
+`CGO_ENABLED=0 go build ./...`, `go vet ./...`, `go test ./... -count=1` green,
+both conformance backends green, and `tests/integration -run TestMove` green
+against the dev Dovecot. A minor note (not required): `Conn.Client()` can still
+reach the raw client's fallback; the supported move path does not.

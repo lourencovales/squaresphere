@@ -43,6 +43,11 @@ type Server struct {
 	// server renders no selection column and no action bar.
 	bulk BulkActions
 
+	// moveProbe reports whether the account's IMAP server advertises MOVE (RFC
+	// 6851). Nil means no capability is offered: the list renders no move control
+	// and the attention actions stay hidden.
+	moveProbe MoveProbe
+
 	// probe reports whether the storage backend answers, for the readiness
 	// endpoint. Nil means readiness consults no dependency.
 	probe HealthProbe

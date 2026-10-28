@@ -93,7 +93,7 @@ func (f *Flagger) SetFlaggedMany(ctx context.Context, conn FlagConn, userID int6
 }
 
 // uidsToIMAP widens the server's UID set into the protocol's UID type, which the
-// STORE and cache paths both address messages by.
+// STORE and MOVE commands and the cache paths all address messages by.
 func uidsToIMAP(uids []uint32) []goimap.UID {
 	out := make([]goimap.UID, len(uids))
 	for i, uid := range uids {
