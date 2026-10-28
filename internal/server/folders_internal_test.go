@@ -300,3 +300,62 @@ func TestFolderSourceErrorRendersEmptyTree(t *testing.T) {
 		t.Errorf("failed folder listing is missing the empty state:\n%s", body)
 	}
 }
+
+// TestFolderTreePinsTheAttentionFolders proves the sidebar's order (D17 with D20):
+// INBOX first, then Reply Later and Set Aside, then every other folder in the
+// order the server reported — the two pins do not reshuffle the rest.
+func TestFolderTreePinsTheAttentionFolders(t *testing.T) {
+	src := &fakeFolderSource{folders: []*FolderNode{
+		{Name: "Trash"},
+		{Name: AttentionReplyLater},
+		{Name: "INBOX"},
+		{Name: "Archive"},
+		{Name: AttentionSetAside},
+	}}
+	s := folderTestServer(t, src)
+
+	body := renderMail(t, s, "/mail", false)
+
+	want := []string{"INBOX", AttentionReplyLater, AttentionSetAside, "Trash", "Archive"}
+	at := -1
+	for _, name := range want {
+		idx := strings.Index(body, `class="folder-name">`+name+"<")
+		if idx < 0 {
+			t.Fatalf("folder %q is missing from the sidebar:\n%s", name, body)
+		}
+		if idx < at {
+			t.Errorf("folder %q renders at %d, after the folder at %d; want %v", name, idx, at, want)
+		}
+		at = idx
+	}
+}
+
+// TestAttentionFoldersStayOrdinaryFoldersWithoutMove proves D11's other half: a
+// server that cannot move still lists and reads the folders that already exist —
+// they just cannot be reached with the two actions.
+func TestAttentionFoldersStayOrdinaryFoldersWithoutMove(t *testing.T) {
+	folders := &fakeFolderSource{folders: []*FolderNode{
+		{Name: "INBOX"},
+		{Name: AttentionReplyLater, Unread: 2},
+		{Name: AttentionSetAside},
+	}}
+	s := bulkMoveTestServer(t, &fakeMessageStore{}, &fakeBulkActions{}, folders, &fakeMoveProbe{available: false})
+
+	body := renderMail(t, s, "/mail", false)
+
+	for _, want := range []string{
+		`class="folder-link" id="folder-Reply Later"`,
+		`class="folder-link" id="folder-Set Aside"`,
+		`hx-get="/mail?folder=Reply&#43;Later"`,
+		`class="unread-badge">2<`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("mail page missing %q without MOVE:\n%s", want, body)
+		}
+	}
+	for _, unwanted := range []string{`class="bulk-move"`, `data-attention-submit=`} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("mail page still offers %q without MOVE:\n%s", unwanted, body)
+		}
+	}
+}

@@ -38,6 +38,22 @@ func (s *PoolFolderSource) ListFolders(ctx context.Context, username, password s
 // Compile-time proof the adapter satisfies the seam.
 var _ FolderSource = (*PoolFolderSource)(nil)
 
+// EnsureFolder creates the top-level mailbox name through the pooled connection
+// unless the account already has it, so an attention folder is made on first use
+// and reused afterwards (D13). The connection is released either way.
+func (s *PoolFolderSource) EnsureFolder(ctx context.Context, username, password, name string) error {
+	lease, err := s.registry.Acquire(ctx, username, password)
+	if err != nil {
+		return err
+	}
+	defer lease.Release()
+
+	return imap.FolderCreator{}.Create(ctx, lease, name)
+}
+
+// Compile-time proof the adapter also ensures the attention folders.
+var _ AttentionFolderCreator = (*PoolFolderSource)(nil)
+
 // Quota returns the account's STORAGE quota through the pooled connection the
 // folder listing uses, so the folder pane can show it without a second source
 // to wire. It implements the optional QuotaSource extension of FolderSource.

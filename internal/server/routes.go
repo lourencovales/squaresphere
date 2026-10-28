@@ -67,6 +67,10 @@ func (s *Server) routes(static fs.FS) {
 	s.mux.Handle("GET /mail/bulk/delete/confirm", s.requireAuth(http.HandlerFunc(s.handleMailBulkDeleteConfirm)))
 	s.mux.Handle("POST /mail/bulk/delete", s.requireAuth(http.HandlerFunc(s.handleMailBulkDelete)))
 	s.mux.Handle("POST /mail/bulk/move", s.requireAuth(http.HandlerFunc(s.handleMailBulkMove)))
+	// v1.5 ticket 08: the two attention folders. One endpoint serves the message
+	// view's Reply Later/Set Aside actions and the list's `l`/`a` shortcuts; it
+	// creates the folder on first use and then moves the posted set into it.
+	s.mux.Handle("POST /mail/attention", s.requireAuth(http.HandlerFunc(s.handleMailAttention)))
 	// Ticket 08: the message view's RSVP banner (accept/tentative/decline, apply
 	// a reply, remove a cancelled event). CSRF-protected like the other writes.
 	s.mux.Handle("POST /mail/invitation", s.requireAuth(http.HandlerFunc(s.handleMailInvitation)))

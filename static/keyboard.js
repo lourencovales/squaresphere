@@ -10,6 +10,9 @@
 //   d          delete  (clicks [data-shortcut-action="delete"])
 //   f          forward (clicks [data-shortcut-action="forward"])
 //   s          flag    (clicks [data-shortcut-action="flag"])
+//   l          move to Reply Later: the opened message's own control when one is
+//              on screen, otherwise the list's selection
+//   a          move to Set Aside, by the same rule
 //   x          toggle the focused row's selection (dispatches
 //              webmail:selection-toggle for static/selection.js)
 //   ;          focus the list's action bar ([data-bulk-actions])
@@ -76,6 +79,30 @@
     var el = document.querySelector('[data-shortcut-action="' + action + '"]');
     if (el) {
       el.click();
+      return true;
+    }
+    document.body.dispatchEvent(
+      new CustomEvent("webmail:shortcut", { detail: { action: action }, bubbles: true })
+    );
+    return false;
+  }
+
+  // moveToAttention moves messages into one attention folder (D28). The opened
+  // message has its own control, which posts its single UID; the list has no open
+  // message, so the key submits the action bar's hidden attention button, which
+  // posts the whole selection (one UID MOVE for the set). With neither — an empty
+  // list, or a view that offers no attention control — the key dispatches the
+  // observable webmail:shortcut event like every other unbound action.
+  function moveToAttention(action) {
+    var control = document.querySelector('[data-shortcut-action="' + action + '"]');
+    if (control) {
+      control.click();
+      return true;
+    }
+    var bar = actionBar();
+    var submit = document.querySelector('[data-attention-submit="' + action + '"]');
+    if (bar && !bar.hidden && submit) {
+      submit.click();
       return true;
     }
     document.body.dispatchEvent(
@@ -222,6 +249,12 @@
         break;
       case "s":
         activate("flag");
+        break;
+      case "l":
+        moveToAttention("reply-later");
+        break;
+      case "a":
+        moveToAttention("set-aside");
         break;
       case "x":
         toggleSelection();

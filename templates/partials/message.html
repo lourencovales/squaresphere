@@ -32,6 +32,25 @@
 <input type="hidden" name="flagged" value="{{if .Flagged}}0{{else}}1{{end}}">
 <button type="submit" class="message-flag" data-shortcut-action="flag" aria-pressed="{{if .Flagged}}true{{else}}false{{end}}">{{if .Flagged}}Unflag{{else}}Flag{{end}}</button>
 </form>{{end}}
+{{/* The two attention folders (v1.5 ticket 08): one form each, because the folder
+     each one moves into is part of its own URL. They need MOVE (D11), so they
+     render only when the server advertises it; the message itself is the set,
+     one UID, and the list comes back in the pane the way it does after a
+     delete. */}}
+{{if .MoveAvailable}}<form class="message-action-form" method="post" action="{{.Attention.ReplyLater}}" hx-post="{{.Attention.ReplyLater}}" hx-target="#mail-pane" hx-swap="innerHTML">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<input type="hidden" name="folder" value="{{.Folder}}">
+<input type="hidden" name="page" value="{{.Page}}">
+<input type="hidden" name="uid" value="{{.UID}}">
+<button type="submit" class="message-attention" data-shortcut-action="reply-later">Reply Later</button>
+</form>
+<form class="message-action-form" method="post" action="{{.Attention.SetAside}}" hx-post="{{.Attention.SetAside}}" hx-target="#mail-pane" hx-swap="innerHTML">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<input type="hidden" name="folder" value="{{.Folder}}">
+<input type="hidden" name="page" value="{{.Page}}">
+<input type="hidden" name="uid" value="{{.UID}}">
+<button type="submit" class="message-attention" data-shortcut-action="set-aside">Set Aside</button>
+</form>{{end}}
 {{if .DeleteURL}}<a class="message-delete btn-danger" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-target="#mail-pane" hx-swap="innerHTML" data-shortcut-action="delete">Delete</a>{{end}}
 </nav>
 {{if .Error}}<p class="message-error" role="alert">{{.Error}}</p>

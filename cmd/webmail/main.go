@@ -147,9 +147,14 @@ func main() {
 	// both seams.
 	messages := server.NewCachedMessageStore(registry, backend.Index, backend.Envelopes)
 
+	// One folder source serves the sidebar and the attention folders' first-use
+	// CREATE (v1.5 ticket 08), so both borrow the same pooled connections.
+	folders := server.NewPoolFolderSource(registry)
+
 	srv := server.New(slog.Default(), renderer, webmail.Static(),
 		server.WithHealthProbe(backend),
-		server.WithFolders(server.NewPoolFolderSource(registry)),
+		server.WithFolders(folders),
+		server.WithAttentionFolders(folders),
 		server.WithDraftSaver(server.NewPoolDraftSaver(registry)),
 		server.WithMessages(messages),
 		server.WithMessageActions(messages),

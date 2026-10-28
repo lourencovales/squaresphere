@@ -763,6 +763,7 @@ a {
 .message-reply-all,
 .message-forward,
 .message-flag,
+.message-attention,
 .message-delete {
   padding: 0.2rem 0.65rem;
   border: 1px solid var(--border-control);

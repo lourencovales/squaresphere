@@ -104,6 +104,12 @@ type MessageView struct {
 	DeleteConfirmURL string
 	FlagURL          string
 
+	// MoveAvailable reports that the account's server advertises MOVE (RFC 6851),
+	// which is what the two attention actions need: each one is a UID MOVE into
+	// the folder it names (D10), so without the extension they are not offered at
+	// all (D11).
+	MoveAvailable bool
+
 	// HTMLBody is the sanitized, remote-content-processed HTML body, set only
 	// when the message has no plain part (ADR-0008 prefers plain). It is the
 	// payload the render-cache tests assert on and must NEVER be rendered
@@ -254,7 +260,8 @@ func (s *Server) messageView(ctx context.Context, user *AuthUser, folder string,
 // by the click-to-load endpoint to re-render with images allowed. origin is the
 // request's scheme+host, used to build the message-frame CSP.
 func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder string, page int, uid uint32, policy sanitize.RemotePolicy, origin string) MessageView {
-	view := MessageView{Folder: folder, Page: page, UID: uid, BackURL: listURL(folder, page), CSRFToken: user.CSRFToken}
+	view := MessageView{Folder: folder, Page: page, UID: uid, BackURL: listURL(folder, page), CSRFToken: user.CSRFToken,
+		MoveAvailable: s.moveAvailable(ctx, user)}
 	if uid != 0 {
 		view.ReplyURL = composePrefillURL("reply", folder, uid)
 		view.ReplyAllURL = composePrefillURL("reply-all", folder, uid)

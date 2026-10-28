@@ -1,7 +1,7 @@
 # 08: Reply Later and Set Aside folders
 
 **Type:** task
-**Status:** ready-for-agent
+**Status:** resolved
 **Blocked by:** 04, 06
 **Read first:** [`../spec.md`](../spec.md), `internal/imap/folders.go`, `internal/server/folders.go`, `static/keyboard.js`
 
@@ -82,3 +82,22 @@ see.
 Fake-tier tests for CREATE, idempotent reuse, and MOVE into the new folder. Handler
 tests for the empty set, CSRF, and failure. Render tests for the pinned order and
 the hidden actions. Browser-smoke the shortcuts and the sidebar counts.
+
+
+## Evidence
+
+Reviewed once, verdict PASS with two P2 notes. The reviewer confirmed the
+LIST-first CREATE (exact top-level name, no error-text parsing), creation only on
+first use, the handler order (CSRF → UIDs → `which` → seam → capability → ensure
+→ one UID MOVE), the hidden list submits and message-view forms, the `l`/`a`
+precedence, the stable INBOX/Reply Later/Set Aside pin, and the partial-failure
+warning path. Two notes were recorded rather than expanded into scope: the
+`AttentionActions` comment originally overstated htmx's submitter handling (the
+comment now states the URL is deterministic, not why a name would be lost), and
+`templates/partials/folder-list.html` still builds `id="folder-{{.Name}}"`, which
+becomes invalid HTML for the two new spaced names; nothing consumes those ids
+today, so it is a follow-up template cleanup. Supervisor gate: `gofmt -l .`
+clean, `CGO_ENABLED=0 go build ./...`, `go vet ./...`, `go test ./... -count=1`
+green, both conformance backends and the real-Dovecot `TestMove` green. Sidebar
+unread badges remain the pre-existing 0 until a STATUS source exists; the
+ticket's "unread badge" could not be exercised.

@@ -37,6 +37,8 @@ var keyboardShortcuts = []shortcut{
 	{Keys: "f", Action: "Forward the opened message", Group: shortcutGroupReading},
 	{Keys: "s", Action: "Toggle the flag (star) on the opened message", Group: shortcutGroupReading},
 	{Keys: "d", Action: "Delete the opened message", Group: shortcutGroupActions},
+	{Keys: "l", Action: "Move to Reply Later: the selected messages, or the opened message", Group: shortcutGroupActions},
+	{Keys: "a", Action: "Move to Set Aside: the selected messages, or the opened message", Group: shortcutGroupActions},
 	{Keys: "?", Action: "Show or hide this shortcut help", Group: shortcutGroupActions},
 	{Keys: "x", Action: "Select or deselect the current message", Group: shortcutGroupBulk},
 	{Keys: ";", Action: "Focus the action bar for the selected messages", Group: shortcutGroupBulk},

@@ -4,6 +4,16 @@
 </div>
 {{end}}
 
+{{define "attention-result"}}
+{{/* The attention endpoint's response (v1.5 ticket 08): the re-rendered source
+     list, plus the folder tree out of band so the sidebar gains the folder the
+     request just created without a reload. The list is first because it is the
+     swap's main target; the tree rides along as an out-of-band swap, the same
+     way the realtime poll refreshes the sidebar. */}}
+{{template "message-list" .MessagePage}}
+{{template "folder-list-oob" .Folders}}
+{{end}}
+
 {{define "message-list-body"}}
 <p class="message-loading htmx-indicator" id="message-list-loading" role="status">Loading messages…</p>
 {{if .Error}}<p class="message-error" role="alert">{{.Error}}</p>

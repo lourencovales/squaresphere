@@ -2,7 +2,9 @@ package imap
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/emersion/go-imap/v2"
@@ -70,6 +72,55 @@ func (c *Client) ListFolders() ([]*Folder, error) {
 func (c *Conn) ListFolders(ctx context.Context) ([]*Folder, error) {
 	return boundedValue(ctx, c.pool.commandTimeout, c.client, func() ([]*Folder, error) {
 		return c.client.ListFolders()
+	})
+}
+
+// errCreateNoName reports a CREATE with no mailbox name. A name is the whole
+// command, so an empty one is a caller bug rather than a server round trip.
+var errCreateNoName = errors.New("imap: create requires a mailbox name")
+
+// CreateConn is the connection subset creating a mailbox needs: the LIST that
+// makes CREATE idempotent and the CREATE itself. It is an interface so the flow
+// can be unit-tested, and *Conn implements it.
+type CreateConn interface {
+	ListFolders(ctx context.Context) ([]*Folder, error)
+	CreateMailbox(ctx context.Context, name string) error
+}
+
+// FolderCreator creates a mailbox that does not exist yet. It is the seam the
+// attention folders are ensured through (D8, D13): a folder already present is
+// reused instead of re-created, so a second use is not an error.
+type FolderCreator struct{}
+
+// Create makes sure a top-level mailbox named name exists. It lists first and
+// returns without a command when an existing mailbox carries exactly that name:
+// the answer to "does it already exist" comes from LIST rather than from parsing
+// the server's own already-exists error text, which every server words
+// differently. A mailbox nested under another one has a qualified name
+// ("INBOX.Reply Later"), so it does not count as the top-level name and CREATE
+// still runs.
+func (FolderCreator) Create(ctx context.Context, conn CreateConn, name string) error {
+	if name == "" {
+		return errCreateNoName
+	}
+	existing, err := conn.ListFolders(ctx)
+	if err != nil {
+		return fmt.Errorf("imap: create %q: %w", name, err)
+	}
+	if slices.ContainsFunc(existing, func(f *Folder) bool { return f.Name == name }) {
+		return nil
+	}
+	if err := conn.CreateMailbox(ctx, name); err != nil {
+		return fmt.Errorf("imap: create %q: %w", name, err)
+	}
+	return nil
+}
+
+// CreateMailbox issues IMAP CREATE for a top-level mailbox named name, bounded
+// by ctx and the pool's command timeout like every other pooled command.
+func (c *Conn) CreateMailbox(ctx context.Context, name string) error {
+	return boundedWait(ctx, c.pool.commandTimeout, c.client, func() error {
+		return c.client.c.Create(name, nil).Wait()
 	})
 }
 

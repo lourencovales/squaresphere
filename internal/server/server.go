@@ -48,6 +48,11 @@ type Server struct {
 	// and the attention actions stay hidden.
 	moveProbe MoveProbe
 
+	// attentionFolders ensures the two attention folders exist on first use
+	// (v1.5 ticket 08). Nil means an attention request reports that the folder
+	// could not be created instead of moving messages nowhere.
+	attentionFolders AttentionFolderCreator
+
 	// probe reports whether the storage backend answers, for the readiness
 	// endpoint. Nil means readiness consults no dependency.
 	probe HealthProbe

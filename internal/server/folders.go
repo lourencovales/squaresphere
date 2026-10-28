@@ -1,8 +1,10 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"net/url"
+	"slices"
 	"strings"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
@@ -154,6 +156,10 @@ func (s *Server) folderTree(ctx context.Context, user *AuthUser, current string)
 		return nil, current
 	}
 	nodes = listArgs.Folders
+	// The attention folders sit after INBOX, which the tree order has to show: an
+	// account that created them in an earlier session gets them from LIST in
+	// whatever order the server reports.
+	pinAttentionFolders(nodes)
 	if markSelected(nodes, current) {
 		return nodes, current
 	}
@@ -195,4 +201,40 @@ func markSelectedDepth(nodes []*FolderNode, current string, depth int) bool {
 		}
 	}
 	return matched
+}
+
+// The two attention folders (D8): top-level mailboxes the app creates on first
+// use, named exactly this, with no hierarchy.
+const (
+	// AttentionReplyLater is the folder `l` and the message view's Reply Later
+	// action move messages into.
+	AttentionReplyLater = "Reply Later"
+	// AttentionSetAside is the folder `a` and the message view's Set Aside
+	// action move messages into.
+	AttentionSetAside = "Set Aside"
+)
+
+// attentionFolderRank orders the folder tree's top level: INBOX first, then the
+// two attention folders, then every other folder in the server's own order
+// (D17's sidebar entries, kept to two pins by D20).
+func attentionFolderRank(name string) int {
+	switch name {
+	case defaultFolder:
+		return 0
+	case AttentionReplyLater:
+		return 1
+	case AttentionSetAside:
+		return 2
+	default:
+		return 3
+	}
+}
+
+// pinAttentionFolders puts the two attention folders after INBOX without
+// touching anything else: the sort is stable and ranks only those three names,
+// so the rest of the tree keeps the order the server reported.
+func pinAttentionFolders(nodes []*FolderNode) {
+	slices.SortStableFunc(nodes, func(a, b *FolderNode) int {
+		return cmp.Compare(attentionFolderRank(a.Name), attentionFolderRank(b.Name))
+	})
 }

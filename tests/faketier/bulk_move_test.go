@@ -116,11 +116,15 @@ func startBulkMoveStack(t *testing.T, fake *fakeIMAP) *bulkMoveStack {
 	if err != nil {
 		t.Fatalf("parse templates: %v", err)
 	}
+	// One folder source serves the sidebar and the attention folders' first-use
+	// CREATE (ticket 08), so both borrow the same pooled connections.
+	folderSource := server.NewPoolFolderSource(registry)
 	srv := server.New(slog.New(slog.NewTextHandler(io.Discard, nil)), renderer, webmail.Static(),
 		server.WithMessages(store),
 		server.WithBulkActions(store),
 		server.WithMoveProbe(registry),
-		server.WithFolders(server.NewPoolFolderSource(registry)),
+		server.WithFolders(folderSource),
+		server.WithAttentionFolders(folderSource),
 		server.WithAuth(server.AuthConfig{
 			Sessions:   sqlite.NewSessionRepository(db),
 			Vault:      vault,
@@ -173,7 +177,14 @@ func (s *bulkMoveStack) cachedUIDs(t *testing.T, mailbox string) []uint32 {
 // session cookie and the CSRF token the list rendered.
 func (s *bulkMoveStack) postMove(t *testing.T, form url.Values) (*http.Response, string) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, s.url+"/mail/bulk/move",
+	return s.postForm(t, "/mail/bulk/move", form)
+}
+
+// postForm posts one form to path over the stack's signed-in client, with the
+// session cookie and the form-encoded body the browser would send.
+func (s *bulkMoveStack) postForm(t *testing.T, path string, form url.Values) (*http.Response, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, s.url+path,
 		strings.NewReader(form.Encode()))
 	if err != nil {
 		t.Fatalf("build request: %v", err)
@@ -182,7 +193,7 @@ func (s *bulkMoveStack) postMove(t *testing.T, form url.Values) (*http.Response,
 	req.AddCookie(&http.Cookie{Name: bulkMoveCookieName, Value: s.session.ID})
 	resp, err := s.client.Do(req)
 	if err != nil {
-		t.Fatalf("POST /mail/bulk/move: %v", err)
+		t.Fatalf("POST %s: %v", path, err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
