@@ -153,6 +153,7 @@ func main() {
 		server.WithDraftSaver(server.NewPoolDraftSaver(registry)),
 		server.WithMessages(messages),
 		server.WithMessageActions(messages),
+		server.WithBulkActions(messages),
 		server.WithMessageSource(server.NewPoolMessageSource(registry)),
 		server.WithSearch(server.NewCachedSearchStore(registry, backend.Index, backend.Envelopes)),
 		server.WithComposeLimits(cfg.Limits.MaxMessageSize, cfg.Limits.MaxAttachments),

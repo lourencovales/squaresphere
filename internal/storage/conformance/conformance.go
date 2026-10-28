@@ -95,6 +95,7 @@ func Cases() []Case {
 		{"envelope_list_order_and_null_internaldate", caseEnvelopeListOrderAndNullInternalDate},
 		{"envelope_list_filtered_text_flags_and_count", caseEnvelopeListFilteredTextFlagsAndCount},
 		{"envelope_set_flag_delete_and_mailbox_wipe", caseEnvelopeSetFlagDeleteAndMailboxWipe},
+		{"envelope_set_flags_batch", caseEnvelopeSetFlagsBatch},
 		{"list_and_search_reject_invalid_paging", caseListAndSearchRejectInvalidPaging},
 		{"search_matches_subject_from_to", caseSearchMatchesSubjectFromTo},
 		{"search_date_range", caseSearchDateRange},
@@ -1059,6 +1060,69 @@ func caseEnvelopeSetFlagDeleteAndMailboxWipe(ctx context.Context, s Store) error
 		if n, err := s.Envelopes.Count(ctx, userID, "INBOX", uidValidity); err != nil || n != 0 {
 			return fmt.Errorf("Count for uidvalidity %d after wipe = (%d, %v), want (0, nil)", uidValidity, n, err)
 		}
+	}
+	return nil
+}
+
+// caseEnvelopeSetFlagsBatch proves the batch flag write is one statement over a
+// whole UID set: every listed row takes the bit, a UID with no row is not an
+// error, a UID outside the set is untouched, and the returned count is the rows
+// the statement matched rather than the size of the set asked for.
+func caseEnvelopeSetFlagsBatch(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-flags-batch@example.org")
+	if err != nil {
+		return err
+	}
+	when := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	for _, uid := range []uint32{30, 31, 32} {
+		e := envelope(userID, "INBOX", 1000, uid, when)
+		e.Flags = flagSeen
+		if err := s.Envelopes.Upsert(ctx, e); err != nil {
+			return fmt.Errorf("Upsert uid %d: %w", uid, err)
+		}
+	}
+	// 999 is in the set but has no cached row, so two rows are affected.
+	if n, err := s.Envelopes.SetFlags(ctx, userID, "INBOX", 1000, []uint32{30, 31, 999}, flagFlagged, true); err != nil {
+		return fmt.Errorf("SetFlags on: %w", err)
+	} else if n != 2 {
+		return fmt.Errorf("SetFlags on affected %d rows, want 2 (uid 999 has no row)", n)
+	}
+	rows, err := s.Envelopes.List(ctx, userID, "INBOX", 1000, 10, 0)
+	if err != nil {
+		return fmt.Errorf("List after SetFlags: %w", err)
+	}
+	got := make(map[uint32]int32, len(rows))
+	for _, row := range rows {
+		got[row.UID] = row.Flags
+	}
+	for _, uid := range []uint32{30, 31} {
+		if got[uid]&flagFlagged == 0 {
+			return fmt.Errorf("uid %d flags = %d, want \\Flagged set", uid, got[uid])
+		}
+	}
+	if got[32]&flagFlagged != 0 {
+		return fmt.Errorf("uid 32 flags = %d, want \\Flagged clear (it was not in the set)", got[32])
+	}
+	if n, err := s.Envelopes.SetFlags(ctx, userID, "INBOX", 1000, []uint32{30, 31}, flagFlagged, false); err != nil {
+		return fmt.Errorf("SetFlags off: %w", err)
+	} else if n != 2 {
+		return fmt.Errorf("SetFlags off affected %d rows, want 2", n)
+	}
+	if rows, err = s.Envelopes.List(ctx, userID, "INBOX", 1000, 10, 0); err != nil {
+		return fmt.Errorf("List after clearing SetFlags: %w", err)
+	}
+	for _, row := range rows {
+		if row.Flags&flagFlagged != 0 {
+			return fmt.Errorf("uid %d flags = %d after clearing, want \\Flagged clear", row.UID, row.Flags)
+		}
+		if row.Flags&flagSeen == 0 {
+			return fmt.Errorf("uid %d flags = %d, want the unrelated \\Seen bit preserved", row.UID, row.Flags)
+		}
+	}
+	if n, err := s.Envelopes.SetFlags(ctx, userID, "INBOX", 1000, nil, flagFlagged, true); err != nil {
+		return fmt.Errorf("SetFlags with no uids: %w", err)
+	} else if n != 0 {
+		return fmt.Errorf("SetFlags with no uids affected %d rows, want 0", n)
 	}
 	return nil
 }

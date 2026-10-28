@@ -30,8 +30,8 @@ func TestAppCSSComfortableDensityIsTwoLineCards(t *testing.T) {
 	for _, want := range []string{
 		"display: grid",
 		`grid-template-areas:
-    "from date"
-    "subject subject"`,
+    "select from date"
+    "select subject subject"`,
 		"border-bottom: 1px solid var(--border)",
 	} {
 		if !strings.Contains(row, want) {

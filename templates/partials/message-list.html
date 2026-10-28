@@ -1,5 +1,5 @@
 {{define "message-list"}}
-<div class="message-list" id="message-list" data-density="{{.Density}}" hx-indicator="#message-list-loading">
+<div class="message-list" id="message-list" data-folder="{{.Folder}}" data-density="{{.Density}}" hx-indicator="#message-list-loading">
 {{template "message-list-body" .}}
 </div>
 {{end}}
@@ -7,27 +7,34 @@
 {{define "message-list-body"}}
 <p class="message-loading htmx-indicator" id="message-list-loading" role="status">Loading messages…</p>
 {{if .Error}}<p class="message-error" role="alert">{{.Error}}</p>
-{{else}}<div class="mail-count-row">
+{{else}}{{if .Status}}<p class="message-status" role="status">{{.Status}}</p>{{end}}<div class="mail-count-row">
 <p class="mail-count" id="mail-count" role="status"><span class="mail-count-total">{{.Total}} messages</span>{{if .Filtering}} <span class="mail-count-matches">{{.Matches}} matches</span>{{end}}</p>
 {{if .Filtering}}<a class="quick-filter-clear" href="{{.ClearFilterURL}}" hx-get="{{.ClearFilterURL}}" hx-target="#main" hx-swap="innerHTML">Clear filter</a>{{end}}
 </div>
 {{if .Syncing}}<p class="message-syncing" role="status">{{.SyncingLabel}}</p>{{end}}
-{{if .Messages}}<table class="message-table">
+{{if .Messages}}{{if .Bulk}}<form id="bulk-form" class="bulk-form" method="post" action="{{.BulkFlagURL}}" hx-post="{{.BulkFlagURL}}" hx-target="#message-list" hx-swap="outerHTML" hx-indicator="#message-list-loading">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="folder" value="{{.Folder}}">
+<input type="hidden" name="page" value="{{.Page}}">
+{{template "bulk-filter-fields" .}}
+{{template "bulk-actions" .}}
+{{end}}<table class="message-table">
 <thead>
-<tr><th scope="col">From</th><th scope="col">Subject</th><th scope="col">Date</th></tr>
+<tr>{{if .Bulk}}<th scope="col" class="message-select"><span class="visually-hidden">Select</span></th>{{end}}<th scope="col">From</th><th scope="col">Subject</th><th scope="col">Date</th></tr>
 </thead>
 <tbody>
 {{template "message-rows" .}}
 </tbody>
 </table>
+{{if .Bulk}}</form>{{end}}
 {{template "message-pager" .}}{{end}}
 {{if .NoMatches}}<p class="message-empty message-no-matches">No messages match this filter.</p>{{end}}
 {{if .Empty}}<p class="message-empty">No messages in this folder.</p>{{end}}{{end}}
 {{end}}
 
 {{define "message-rows"}}
-{{range .Messages}}{{if .Earlier}}<tr class="message-divider"><td colspan="3">Earlier</td></tr>{{end}}<tr class="message-row{{if .Unread}} unread{{end}}" data-message-row="{{.UID}}">
-<td class="message-from">{{.From}}</td>
+{{range .Messages}}{{if .Earlier}}<tr class="message-divider"><td colspan="{{if $.Bulk}}4{{else}}3{{end}}">Earlier</td></tr>{{end}}<tr class="message-row{{if .Unread}} unread{{end}}" data-message-row="{{.UID}}">
+{{if $.Bulk}}<td class="message-select"><input type="checkbox" name="uid" value="{{.UID}}" form="bulk-form" aria-label="Select message from {{.From}}"></td>{{end}}<td class="message-from">{{.From}}</td>
 <td class="message-subject">{{if .Unread}}<span class="message-unread-dot" aria-hidden="true"></span>{{end}}<a class="message-link" href="{{$.MessageURL .UID}}" hx-get="{{$.MessageURL .UID}}" hx-target="#mail-pane" hx-swap="innerHTML show:top">{{if .Flagged}}<span class="message-flag" title="Flagged">Flagged</span> {{end}}{{if .HasAttachment}}<span class="message-attachment" title="Has attachment">Attachment</span> {{end}}{{.Subject}}</a></td>
 <td class="message-date">{{.DateLabel}}</td>
 </tr>

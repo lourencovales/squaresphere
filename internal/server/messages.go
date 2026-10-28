@@ -204,6 +204,18 @@ type MessagePage struct {
 	// the page because the list partial, the realtime swap, and the pager all
 	// render from this model.
 	Density string
+
+	// Status reports what a completed mutation did ("Flagged 5 messages"), so the
+	// re-rendered list says so in a live region. It is set only by the bulk
+	// actions; an ordinary render leaves it empty.
+	Status string
+
+	// Bulk reports whether the selection column and the action bar are wired, so
+	// the list never offers a checkbox and a batch action the server cannot
+	// perform.
+	Bulk bool
+	// CSRFToken is the token the bulk form posts with the selection.
+	CSRFToken string
 }
 
 // Empty reports whether the folder has no messages to show. An error page, a
@@ -245,13 +257,20 @@ func (p MessagePage) listValues(page int) url.Values {
 	v := url.Values{}
 	v.Set("folder", p.Folder)
 	v.Set("page", strconv.Itoa(page))
-	listFilter{
+	p.filter().setValues(v)
+	return v
+}
+
+// filter is the quick-filter state this page was rendered under, as the value
+// type the list reads a URL into, so a URL rebuilt from the page spells the
+// filter exactly as the request that produced it did.
+func (p MessagePage) filter() listFilter {
+	return listFilter{
 		Text:        p.Query,
 		Unread:      p.Unread,
 		Flagged:     p.Flagged,
 		Attachments: p.Attachments,
-	}.setValues(v)
-	return v
+	}
 }
 
 // CachedPage is one page of a folder's cached message list plus the folder's
@@ -340,6 +359,8 @@ func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string,
 		Attachments: filter.Attachments,
 		Filtering:   filter.active(),
 		Density:     listDensity(user.ListDensity),
+		Bulk:        s.bulk != nil,
+		CSRFToken:   user.CSRFToken,
 	}
 	if out.Filtering {
 		out.Page, page = 1, 1

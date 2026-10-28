@@ -93,6 +93,7 @@ func TestRealtimeRendersOOBRefreshForMatchingEvent(t *testing.T) {
 		`hx-get="/mail/updates?folder=INBOX&amp;page=1"`,
 		`hx-swap-oob="true"`,
 		`id="message-list"`,
+		`data-folder="INBOX"`,
 		`id="folder-list"`,
 		`live update`,
 		`class="unread-badge">2<`,

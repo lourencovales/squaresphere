@@ -17,20 +17,20 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 )
 
-// TestDeleteUsesUIDExpungeWhenUIDPlusAdvertised proves the UIDPLUS path: the
+// TestDeleteManyUsesUIDExpungeWhenUIDPlusAdvertised proves the UIDPLUS path: the
 // server sees UID STORE + UID EXPUNGE and never a plain EXPUNGE, only the
 // requested UID is expunged, and exactly that UID leaves the cache.
-func TestDeleteUsesUIDExpungeWhenUIDPlusAdvertised(t *testing.T) {
+func TestDeleteManyUsesUIDExpungeWhenUIDPlusAdvertised(t *testing.T) {
 	srv := newExpungeServer(t, true, []goimap.UID{1, 2, 3})
 	srv.preDelete(1) // an unrelated message already flagged \Deleted
 
 	store := new(fakeEnvelopeDeleter)
 	p := newExpungePool(t, srv)
 	conn := acquireExpunge(t, p)
-	res, err := imap.NewDeleter(store).Delete(t.Context(), conn, 7, "INBOX", []goimap.UID{2})
+	res, err := imap.NewDeleter(store).DeleteMany(t.Context(), conn, 7, "INBOX", []goimap.UID{2})
 	conn.Release()
 	if err != nil {
-		t.Fatalf("Delete: %v", err)
+		t.Fatalf("DeleteMany: %v", err)
 	}
 
 	if res.Path != imap.ExpungeUIDPlus {
@@ -58,21 +58,21 @@ func TestDeleteUsesUIDExpungeWhenUIDPlusAdvertised(t *testing.T) {
 	}
 }
 
-// TestDeleteFallsBackToSearchDiffWithoutUIDPlus proves the fallback path: the
+// TestDeleteManyFallsBackToSearchDiffWithoutUIDPlus proves the fallback path: the
 // server sees plain EXPUNGE (never UID EXPUNGE), and the cache rows removed are
 // exactly the UIDs a UID SEARCH 1:* diff shows vanished — including a message
 // another client had already flagged \Deleted.
-func TestDeleteFallsBackToSearchDiffWithoutUIDPlus(t *testing.T) {
+func TestDeleteManyFallsBackToSearchDiffWithoutUIDPlus(t *testing.T) {
 	srv := newExpungeServer(t, false, []goimap.UID{1, 2, 3})
 	srv.preDelete(1) // concurrently flagged \Deleted, so plain EXPUNGE takes it too
 
 	store := new(fakeEnvelopeDeleter)
 	p := newExpungePool(t, srv)
 	conn := acquireExpunge(t, p)
-	res, err := imap.NewDeleter(store).Delete(t.Context(), conn, 7, "INBOX", []goimap.UID{3})
+	res, err := imap.NewDeleter(store).DeleteMany(t.Context(), conn, 7, "INBOX", []goimap.UID{3})
 	conn.Release()
 	if err != nil {
-		t.Fatalf("Delete: %v", err)
+		t.Fatalf("DeleteMany: %v", err)
 	}
 
 	if res.Path != imap.ExpungeFallback {
@@ -103,17 +103,17 @@ func TestDeleteFallsBackToSearchDiffWithoutUIDPlus(t *testing.T) {
 	}
 }
 
-// TestDeleteNoUIDsIsNoOp proves deleting nothing issues no command and removes
+// TestDeleteManyNoUIDsIsNoOp proves deleting nothing issues no command and removes
 // no cache row.
-func TestDeleteNoUIDsIsNoOp(t *testing.T) {
+func TestDeleteManyNoUIDsIsNoOp(t *testing.T) {
 	srv := newExpungeServer(t, true, []goimap.UID{1})
 	store := new(fakeEnvelopeDeleter)
 	p := newExpungePool(t, srv)
 	conn := acquireExpunge(t, p)
-	res, err := imap.NewDeleter(store).Delete(t.Context(), conn, 7, "INBOX", nil)
+	res, err := imap.NewDeleter(store).DeleteMany(t.Context(), conn, 7, "INBOX", nil)
 	conn.Release()
 	if err != nil {
-		t.Fatalf("Delete: %v", err)
+		t.Fatalf("DeleteMany: %v", err)
 	}
 	if res.Path != imap.ExpungeUIDPlus || len(res.Expunged) != 0 {
 		t.Errorf("result = %+v, want an empty uidplus-path result", res)
@@ -437,4 +437,81 @@ func acquireExpunge(t *testing.T, p *imap.Pool) *imap.Conn {
 		t.Fatalf("Acquire: %v", err)
 	}
 	return c
+}
+
+// TestDeleteManySendsOneStoreAndOneExpunge proves a batch delete of several
+// messages is one UID STORE and one UID EXPUNGE naming the whole set, and that
+// every expunged UID leaves the cache — not one command per message.
+func TestDeleteManySendsOneStoreAndOneExpunge(t *testing.T) {
+	srv := newExpungeServer(t, true, []goimap.UID{1, 2, 3, 4})
+	store := new(fakeEnvelopeDeleter)
+	p := newExpungePool(t, srv)
+	conn := acquireExpunge(t, p)
+	res, err := imap.NewDeleter(store).DeleteMany(t.Context(), conn, 7, "INBOX", []goimap.UID{1, 2, 4})
+	conn.Release()
+	if err != nil {
+		t.Fatalf("DeleteMany: %v", err)
+	}
+
+	if res.Path != imap.ExpungeUIDPlus {
+		t.Errorf("path = %v, want uidplus", res.Path)
+	}
+	if !slices.Equal(res.Expunged, []goimap.UID{1, 2, 4}) {
+		t.Errorf("expunged = %v, want [1 2 4]", res.Expunged)
+	}
+	if got := countCommands(srv.commands(), "UID STORE"); got != 1 {
+		t.Errorf("UID STORE count = %d (%v), want 1 for the whole set", got, srv.commands())
+	}
+	if !srv.sawCommand("UID STORE 1:2,4 +FLAGS.SILENT") {
+		t.Errorf("server commands = %v, want one UID STORE of the set 1:2,4", srv.commands())
+	}
+	if got := countCommands(srv.commands(), "UID EXPUNGE"); got != 1 {
+		t.Errorf("UID EXPUNGE count = %d (%v), want 1 for the whole set", got, srv.commands())
+	}
+	if got := srv.presentUIDs(); !slices.Equal(got, []goimap.UID{3}) {
+		t.Errorf("mailbox holds %v, want [3]", got)
+	}
+	want := []deletedRow{
+		{uidValidity: srv.uidValidity, uid: 1},
+		{uidValidity: srv.uidValidity, uid: 2},
+		{uidValidity: srv.uidValidity, uid: 4},
+	}
+	if !slices.Equal(store.deleted, want) {
+		t.Errorf("cache deletes = %v, want %v", store.deleted, want)
+	}
+}
+
+// TestDeleteManyFallbackDropsTheWholeSet proves the fallback path keeps its
+// single plain EXPUNGE for a set too, and removes the cache rows of every UID
+// the expunge actually took.
+func TestDeleteManyFallbackDropsTheWholeSet(t *testing.T) {
+	srv := newExpungeServer(t, false, []goimap.UID{1, 2, 3})
+	store := new(fakeEnvelopeDeleter)
+	p := newExpungePool(t, srv)
+	conn := acquireExpunge(t, p)
+	res, err := imap.NewDeleter(store).DeleteMany(t.Context(), conn, 7, "INBOX", []goimap.UID{1, 3})
+	conn.Release()
+	if err != nil {
+		t.Fatalf("DeleteMany: %v", err)
+	}
+
+	if res.Path != imap.ExpungeFallback {
+		t.Errorf("path = %v, want fallback", res.Path)
+	}
+	if !slices.Equal(res.Expunged, []goimap.UID{1, 3}) {
+		t.Errorf("expunged = %v, want [1 3]", res.Expunged)
+	}
+	if got := countCommands(srv.commands(), "UID STORE"); got != 1 {
+		t.Errorf("UID STORE count = %d (%v), want 1 for the whole set", got, srv.commands())
+	}
+	if got := countCommands(srv.commands(), "EXPUNGE"); got != 1 || srv.sawCommand("UID EXPUNGE") {
+		t.Errorf("server commands = %v, want one plain EXPUNGE and no UID EXPUNGE", srv.commands())
+	}
+	want := []deletedRow{
+		{uidValidity: srv.uidValidity, uid: 1},
+		{uidValidity: srv.uidValidity, uid: 3},
+	}
+	if !slices.Equal(store.deleted, want) {
+		t.Errorf("cache deletes = %v, want %v", store.deleted, want)
+	}
 }

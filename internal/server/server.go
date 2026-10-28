@@ -39,6 +39,10 @@ type Server struct {
 	// the server renders no delete or star control.
 	actions MessageActions
 
+	// bulk performs the list's batch flag and delete mutations. Nil means the
+	// server renders no selection column and no action bar.
+	bulk BulkActions
+
 	// probe reports whether the storage backend answers, for the readiness
 	// endpoint. Nil means readiness consults no dependency.
 	probe HealthProbe

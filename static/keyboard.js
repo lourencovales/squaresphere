@@ -10,6 +10,10 @@
 //   d          delete  (clicks [data-shortcut-action="delete"])
 //   f          forward (clicks [data-shortcut-action="forward"])
 //   s          flag    (clicks [data-shortcut-action="flag"])
+//   x          toggle the focused row's selection (dispatches
+//              webmail:selection-toggle for static/selection.js)
+//   ;          focus the list's action bar ([data-bulk-actions])
+//   Esc        clear the selection, the first of the things it can dismiss
 //   ?          show/hide the shortcut help
 //
 // When the current view has no control for an action (for example delete on the
@@ -78,6 +82,44 @@
     return false;
   }
 
+  // toggleSelection asks static/selection.js to flip the focused row's checkbox.
+  // The row is the one j/k selected, or the first row when the user has not
+  // moved yet, so `x` works on a fresh list without a pointer.
+  function toggleSelection() {
+    var list = rows();
+    if (!list.length) return;
+    var index = selectedIndex(list);
+    var row = list[index >= 0 ? index : 0];
+    document.body.dispatchEvent(
+      new CustomEvent("webmail:selection-toggle", { detail: { row: row }, bubbles: true })
+    );
+  }
+
+  // actionBar returns the list's action bar, or null when this view has none.
+  function actionBar() {
+    return document.querySelector("[data-bulk-actions]");
+  }
+
+  // focusActions moves focus to the bar's first control. A hidden bar (nothing
+  // selected) has no control to reach, so the key does nothing there.
+  function focusActions() {
+    var bar = actionBar();
+    if (!bar || bar.hidden) return false;
+    var control = bar.querySelector("button:not([disabled]), a[href], select");
+    (control || bar).focus();
+    return true;
+  }
+
+  // clearSelection empties the selection through the same event the Clear button
+  // uses. It reports whether there was a selection to clear, so Esc can fall
+  // through to whatever else wants it when there is not.
+  function clearSelection() {
+    var bar = actionBar();
+    if (!bar || bar.hidden) return false;
+    document.body.dispatchEvent(new CustomEvent("webmail:selection-clear", { bubbles: true }));
+    return true;
+  }
+
   function toggleHelp() {
     var help = document.querySelector(".keyboard-help");
     if (help && help.tagName === "DETAILS") help.open = !help.open;
@@ -113,6 +155,17 @@
         break;
       case "s":
         activate("flag");
+        break;
+      case "x":
+        toggleSelection();
+        break;
+      case ";":
+        focusActions();
+        break;
+      case "Escape":
+        // The selection goes first; anything else Escape dismisses in a later
+        // ticket is only reached when there was nothing selected.
+        if (!clearSelection()) return;
         break;
       case "?":
         toggleHelp();

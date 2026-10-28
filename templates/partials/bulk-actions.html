@@ -1,0 +1,48 @@
+{{define "bulk-actions"}}
+{{/* The action bar for the list's selection: hidden at zero selection, then
+     rendered visible by static/selection.js with the live count. It sits inside
+     #bulk-form, so its Flag and Unflag buttons submit that form natively; Delete
+     links to the server-rendered confirmation instead of posting. The
+     data-bulk-count node is the count the script writes and announces. The
+     buttons carry the intent (action=flag|unflag) and the form's hidden fields
+     carry the view, so the quick filter's `flagged` chip and the action never
+     share a name. */}}
+<div class="bulk-actions" data-bulk-actions hidden role="group" aria-label="Selected messages">
+<p class="bulk-count" data-bulk-count>0 selected</p>
+{{/* Ticket 07 fills this slot with the Move to… control: a labelled folder
+     select posting to its own batch endpoint, hidden when MOVE is absent. It is
+     deliberately absent here rather than rendered dead. */}}
+<button type="submit" class="bulk-flag" name="action" value="flag">Flag</button>
+<button type="submit" class="bulk-unflag" name="action" value="unflag">Unflag</button>
+<button type="submit" class="bulk-delete btn-danger" formaction="{{.BulkDeleteConfirmURL}}" formmethod="get" hx-get="{{.BulkDeleteConfirmURL}}" hx-include="#bulk-form [name='uid']" hx-target="#mail-pane" hx-swap="innerHTML">Delete</button>
+<button type="button" class="bulk-clear" data-bulk-clear>Clear</button>
+</div>
+{{end}}
+
+{{define "bulk-filter-fields"}}
+{{/* The active quick filter as hidden fields, so the list a bulk action comes
+     back to is the one the user was looking at. The names and the "1" chip
+     values are ticket 01's, which is what lets the handlers read them back with
+     listFilterFromQuery. Both the action bar's form (a MessagePage) and the
+     delete confirmation (a BulkDeleteConfirmView) render this partial. */}}
+{{if .Query}}<input type="hidden" name="q" value="{{.Query}}">{{end}}
+{{if .Unread}}<input type="hidden" name="unread" value="1">{{end}}
+{{if .Flagged}}<input type="hidden" name="flagged" value="1">{{end}}
+{{if .Attachments}}<input type="hidden" name="attachments" value="1">{{end}}
+{{end}}
+
+{{define "bulk-delete-confirm"}}
+<section class="confirm-delete bulk-delete-confirm" id="bulk-delete-confirm" data-focus-after-swap aria-labelledby="bulk-delete-title">
+<h2 id="bulk-delete-title" tabindex="-1">Delete {{.Count}}?</h2>
+<p>{{.Count}} in {{.Folder}} will be permanently deleted. This cannot be undone.</p>
+<form method="post" action="{{.DeleteURL}}" hx-post="{{.DeleteURL}}" hx-target="#mail-pane" hx-swap="innerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="folder" value="{{.Folder}}">
+<input type="hidden" name="page" value="{{.Page}}">
+{{template "bulk-filter-fields" .}}
+{{range .UIDs}}<input type="hidden" name="uid" value="{{.}}">
+{{end}}<button type="submit" class="btn-danger">Delete {{.Count}}</button>
+<a class="confirm-cancel" href="{{.CancelURL}}" hx-get="{{.CancelURL}}" hx-target="#main" hx-swap="innerHTML">Cancel</a>
+</form>
+</section>
+{{end}}

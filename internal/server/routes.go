@@ -60,6 +60,11 @@ func (s *Server) routes(static fs.FS) {
 	s.mux.Handle("GET /mail/message/delete/confirm", s.requireAuth(http.HandlerFunc(s.handleMailDeleteConfirm)))
 	s.mux.Handle("POST /mail/message/delete", s.requireAuth(http.HandlerFunc(s.handleMailDelete)))
 	s.mux.Handle("POST /mail/message/flag", s.requireAuth(http.HandlerFunc(s.handleMailFlag)))
+	// v1.5 ticket 03: the list's action bar. Flag applies immediately; delete
+	// renders its confirmation first, like the per-message control above.
+	s.mux.Handle("POST /mail/bulk/flag", s.requireAuth(http.HandlerFunc(s.handleMailBulkFlag)))
+	s.mux.Handle("GET /mail/bulk/delete/confirm", s.requireAuth(http.HandlerFunc(s.handleMailBulkDeleteConfirm)))
+	s.mux.Handle("POST /mail/bulk/delete", s.requireAuth(http.HandlerFunc(s.handleMailBulkDelete)))
 	// Ticket 08: the message view's RSVP banner (accept/tentative/decline, apply
 	// a reply, remove a cancelled event). CSRF-protected like the other writes.
 	s.mux.Handle("POST /mail/invitation", s.requireAuth(http.HandlerFunc(s.handleMailInvitation)))

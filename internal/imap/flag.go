@@ -21,6 +21,10 @@ import (
 // satisfies it directly; a caller may also adapt another store to the seam.
 type EnvelopeFlagger interface {
 	SetFlag(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, flag int32, on bool) error
+	// SetFlags applies the same change to a whole UID set in one write, so a
+	// batch star toggle does not cost one cache round trip per message, and
+	// reports how many cached rows it matched.
+	SetFlags(ctx context.Context, userID int64, mailbox string, uidValidity uint32, uids []uint32, flag int32, on bool) (int64, error)
 }
 
 // FlagConn is the connection subset flag toggling needs: select the mailbox (so
@@ -59,6 +63,43 @@ func (f *Flagger) SetFlagged(ctx context.Context, conn FlagConn, userID int64, m
 		return fmt.Errorf("imap: flag %q: update cached uid %d: %w", mailbox, uid, err)
 	}
 	return nil
+}
+
+// SetFlaggedMany is SetFlagged for a selection: it selects the mailbox once,
+// sends one UID STORE naming the whole set, and applies the flag bit to every
+// cached row in one cache write. STORE is one command for the set, so a twenty-
+// message selection costs the same number of IMAP commands as a one-message
+// toggle. It returns how many cached rows the write matched: a UID the server
+// no longer holds was never cached, so the count is what the list can honestly
+// report, not simply the size of the set asked for. An empty set is a no-op:
+// nothing is selected and nothing is written. conn is borrowed and never
+// released.
+func (f *Flagger) SetFlaggedMany(ctx context.Context, conn FlagConn, userID int64, mailbox string, uids []uint32, flagged bool) (int64, error) {
+	if len(uids) == 0 {
+		return 0, nil
+	}
+	if _, err := conn.Select(ctx, mailbox); err != nil {
+		return 0, fmt.Errorf("imap: flag %q: select: %w", mailbox, err)
+	}
+	set := goimap.UIDSetNum(uidsToIMAP(uids)...)
+	if err := conn.StoreFlagged(set, flagged); err != nil {
+		return 0, fmt.Errorf("imap: flag %q: store: %w", mailbox, err)
+	}
+	n, err := f.envelopes.SetFlags(ctx, userID, mailbox, conn.UIDValidity(), uids, FlagFlagged, flagged)
+	if err != nil {
+		return 0, fmt.Errorf("imap: flag %q: update %d cached uids: %w", mailbox, len(uids), err)
+	}
+	return n, nil
+}
+
+// uidsToIMAP widens the server's UID set into the protocol's UID type, which the
+// STORE and cache paths both address messages by.
+func uidsToIMAP(uids []uint32) []goimap.UID {
+	out := make([]goimap.UID, len(uids))
+	for i, uid := range uids {
+		out[i] = goimap.UID(uid)
+	}
+	return out
 }
 
 // StoreFlagged adds or removes \Flagged on the messages in set, a UID set. It

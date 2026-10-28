@@ -68,7 +68,7 @@ func TestDeleteExpungesAndDropsCacheRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Acquire: %v", err)
 	}
-	res, err := imap.NewDeleter(store).Delete(ctx, lease, userID, expungeMailbox, []goimap.UID{target})
+	res, err := imap.NewDeleter(store).DeleteMany(ctx, lease, userID, expungeMailbox, []goimap.UID{target})
 	lease.Release()
 	if err != nil {
 		t.Fatalf("Delete: %v", err)

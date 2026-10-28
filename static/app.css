@@ -373,10 +373,10 @@ a {
 
 .message-list[data-density="comfortable"] .message-table [data-message-row] {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas:
-    "from date"
-    "subject subject";
+    "select from date"
+    "select subject subject";
   gap: 0 0.5rem;
   padding: 0.4rem 0.15rem;
   border-bottom: 1px solid var(--border);
@@ -386,6 +386,13 @@ a {
   padding: 0;
   border-bottom: 0;
   overflow-wrap: anywhere;
+}
+
+/* The box spans both card lines and stays on the sender's baseline, so it reads
+ * as the row's own control rather than a fourth field. */
+.message-list[data-density="comfortable"] .message-select {
+  grid-area: select;
+  align-self: center;
 }
 
 .message-list[data-density="comfortable"] .message-from {
@@ -440,11 +447,11 @@ a {
   border-bottom: 0;
 }
 
-.message-list[data-density="compact"] .message-table th:nth-child(1) {
+.message-list[data-density="compact"] .message-table th:nth-child(2) {
   width: 30%;
 }
 
-.message-list[data-density="compact"] .message-table th:nth-child(3) {
+.message-list[data-density="compact"] .message-table th:nth-child(4) {
   width: 9rem;
 }
 
@@ -467,6 +474,70 @@ a {
 .message-list[data-density="comfortable"] .message-table .message-divider td {
   padding: 0.6rem 0.15rem 0.2rem;
   border-bottom: 1px solid var(--border);
+}
+
+/* Selection and the action bar (v1.5, ticket 03).
+ *
+ * A row's checkbox is always visible — touch and keyboard need it, so it is
+ * never a hover-only affordance — and its column stays narrow enough that the
+ * three text columns keep the width they had. The box is the platform control,
+ * tinted by the shared accent-color rule, so a checked row is not colour-only:
+ * the box itself shows the state and .message-row[aria-selected] is left to
+ * keyboard navigation.
+ */
+.message-select {
+  width: 1.75rem;
+  padding-right: 0;
+}
+
+.message-select input {
+  margin: 0;
+  vertical-align: middle;
+}
+
+/* The bar is sticky under the list header on desktop, so the count and the
+ * actions stay reachable while the rows scroll. Separation is the border and the
+ * surface tone, never a shadow, and it takes no layer: a positioned element
+ * already paints above the in-flow rows. */
+.bulk-actions[hidden] {
+  display: none;
+}
+
+.bulk-actions {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.5rem;
+  margin: 0 0 0.4rem;
+  padding: 0.4rem 0.5rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+/* The count is text, not a state colour: a screen reader is told it through the
+ * action bar's own group, and static/selection.js announces every change. */
+.bulk-count {
+  margin: 0 auto 0 0;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.bulk-actions button {
+  padding: 0.2rem 0.65rem;
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+/* What a completed batch action did, above the count. It is ordinary metadata
+ * ink; the live region carries it to assistive tech. */
+.message-status {
+  margin: 0 0 0.5rem;
+  color: var(--text-muted);
+  font-size: 0.85rem;
 }
 
 /* The count row sits between the toolbar and the rows and pairs the counts with
@@ -1002,13 +1073,18 @@ kbd {
 
   .message-table [data-message-row] {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas:
-      "from date"
-      "subject subject";
+      "select from date"
+      "select subject subject";
     gap: 0 0.5rem;
     padding: 0.4rem 0.15rem;
     border-bottom: 1px solid var(--border);
+  }
+
+  .message-table .message-select {
+    grid-area: select;
+    align-self: center;
   }
 
   .message-table td {
@@ -1032,6 +1108,32 @@ kbd {
 
   .message-subject {
     grid-area: subject;
+  }
+
+  /* The action bar moves off the list and onto the viewport bottom, above the
+   * device safe area, so the count and the actions stay reachable with a thumb
+   * while the rows scroll. A docked, full-bleed bar keeps one edge like the
+   * offline banner: no radius, no side borders. Its height is declared once: the
+   * bar takes it as a minimum and the list reserves exactly that much, so the
+   * fixed bar never covers the last row. */
+  .message-list {
+    --bulk-bar-height: 3.25rem;
+  }
+
+  .message-list:has(.bulk-actions:not([hidden])) {
+    padding-bottom: calc(var(--bulk-bar-height) + env(safe-area-inset-bottom));
+  }
+
+  .bulk-actions {
+    position: fixed;
+    inset: auto 0 0;
+    min-height: var(--bulk-bar-height);
+    margin: 0;
+    padding: 0.4rem 0.6rem calc(0.4rem + env(safe-area-inset-bottom));
+    border-right: 0;
+    border-left: 0;
+    border-radius: 0;
+    font-size: 0.85rem;
   }
 }
 

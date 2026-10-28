@@ -367,6 +367,32 @@ WHERE user_id = ? AND mailbox = ? AND uidvalidity = ? AND uid = ?`
 	return nil
 }
 
+// SetFlags is SetFlag for a whole selection: it sets or clears the bits in flag
+// on every envelope in uids in one statement, and returns how many rows the
+// statement matched. A UID with no row is not an error and is not counted, and
+// an empty set is a no-op.
+func (r *EnvelopeRepository) SetFlags(ctx context.Context, userID int64, mailbox string, uidValidity uint32, uids []uint32, flag int32, on bool) (int64, error) {
+	if len(uids) == 0 {
+		return 0, nil
+	}
+	placeholders := make([]string, len(uids))
+	args := make([]any, 0, 5+len(uids))
+	args = append(args, on, flag, flag, userID, mailbox, uidValidity)
+	for i, uid := range uids {
+		placeholders[i] = "?"
+		args = append(args, int64(uid))
+	}
+	query := `
+UPDATE envelope_cache
+SET flags = CASE WHEN ? THEN flags | ? ELSE flags & ~? END
+WHERE user_id = ? AND mailbox = ? AND uidvalidity = ? AND uid IN (` + strings.Join(placeholders, ", ") + `)`
+	result, err := r.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, fmt.Errorf("set envelope flags %d/%q/%d (%d uids): %w", userID, mailbox, uidValidity, len(uids), err)
+	}
+	return result.RowsAffected()
+}
+
 // Delete removes the envelope keyed by (userID, mailbox, uidValidity, uid). It
 // is idempotent.
 func (r *EnvelopeRepository) Delete(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32) error {

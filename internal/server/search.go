@@ -129,6 +129,10 @@ type SearchPage struct {
 	Page     int
 	HasPrev  bool
 	HasNext  bool
+	// Bulk reports whether each row carries a selection checkbox. Batch
+	// selection belongs to the list (ticket 03) and search results do not offer
+	// it, so the shared message-rows partial always reads false here.
+	Bulk bool
 	// Source is "cache" or "server", the origin of the rendered results.
 	Source string
 	// Error is set when the search could not run at all.

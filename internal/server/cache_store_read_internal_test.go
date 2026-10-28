@@ -69,6 +69,10 @@ func (f *fakeEnvelopes) SetFlag(context.Context, int64, string, uint32, uint32, 
 	return nil
 }
 
+func (f *fakeEnvelopes) SetFlags(context.Context, int64, string, uint32, []uint32, int32, bool) (int64, error) {
+	return 0, nil
+}
+
 func (f *fakeEnvelopes) Delete(context.Context, int64, string, uint32, uint32) error { return nil }
 
 func (f *fakeEnvelopes) DeleteMailbox(_ context.Context, _ int64, mailbox string) (int64, error) {

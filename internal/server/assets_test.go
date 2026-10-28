@@ -402,6 +402,12 @@ func TestKeyboardScriptBindsShortcuts(t *testing.T) {
 		`case "d":`,
 		`case "f":`,
 		`case "s":`,
+		`case "x":`,
+		`case ";":`,
+		`case "Escape":`,
+		`"webmail:selection-toggle"`,
+		`"webmail:selection-clear"`,
+		`[data-bulk-actions]`,
 		`case "?":`,
 	} {
 		if !strings.Contains(body, want) {
@@ -572,6 +578,7 @@ func TestBaseIncludesLiveRegions(t *testing.T) {
 		`<div id="announce-polite" class="visually-hidden" role="status" aria-atomic="true"></div>`,
 		`<div id="announce-assertive" class="visually-hidden" role="alert" aria-atomic="true"></div>`,
 		`src="/static/ui.js"`,
+		`src="/static/selection.js"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("layout missing %q:\n%s", want, body)
@@ -581,5 +588,65 @@ func TestBaseIncludesLiveRegions(t *testing.T) {
 	main := strings.Index(body, `<main id="main"`)
 	if polite < 0 || main < 0 || polite > main {
 		t.Errorf("live regions are not before #main, so a swap of it could remove them:\n%s", body)
+	}
+}
+
+// TestSelectionScriptCarriesTheSelectionState proves the script is wired to the
+// server-rendered markers the list renders: the checked uid boxes, the bulk bar
+// and its count, the polite live region, the two keyboard events, and the htmx
+// settlement that re-checks the boxes a swap kept.
+func TestSelectionScriptCarriesTheSelectionState(t *testing.T) {
+	rec := get(t, "/static/selection.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`#bulk-form input[name='uid']`,
+		`[data-bulk-actions]`,
+		`[data-bulk-count]`,
+		`[data-bulk-clear]`,
+		`"announce-polite"`,
+		`"webmail:selection-toggle"`,
+		`"webmail:selection-clear"`,
+		`"htmx:after:settle"`,
+		`new Set()`,
+		`getAttribute("data-folder")`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("selection.js missing %q", want)
+		}
+	}
+	// The script updates the DOM and announces; it never posts.
+	for _, banned := range []string{"fetch(", "XMLHttpRequest", "htmx.ajax"} {
+		if strings.Contains(body, banned) {
+			t.Errorf("selection.js issues its own request (%q); the form does that", banned)
+		}
+	}
+}
+
+// TestSelectionScriptKeysTheSetToTheFolder proves the script binds the selection
+// to the folder it was made in (D14): a UID is only unique inside its mailbox, so
+// the folder is recorded when the set becomes non-empty and a swap into a list
+// for another folder clears the set before the count, the bar or a Flag can carry
+// it over. Both halves are asserted by text, because dropping either turns the
+// guard into a no-op.
+func TestSelectionScriptKeysTheSetToTheFolder(t *testing.T) {
+	body := get(t, "/static/selection.js").Body.String()
+
+	for _, want := range []string{
+		`getAttribute("data-folder")`,
+		`if (selected.size === 0) folder = listFolder();`,
+		`if (folder !== null && folder !== listFolder()) {`,
+		`selected.clear();`,
+		`folder = null;`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("selection.js does not bind the set to the folder (%q missing)", want)
+		}
+	}
+	// The guard runs on both entry points: a checkbox change and an htmx settle.
+	if got := strings.Count(body, "guard();"); got != 2 {
+		t.Errorf("guard() called %d times, want 2 (on change and on htmx:after:settle)", got)
 	}
 }

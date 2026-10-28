@@ -361,7 +361,7 @@ func (s *CachedMessageStore) DeleteMessage(ctx context.Context, q MessageOpenQue
 		return err
 	}
 	defer lease.Release()
-	_, err = imap.NewDeleter(s.envelopes).Delete(ctx, lease, q.UserID, q.Mailbox, []goimap.UID{goimap.UID(q.UID)})
+	_, err = imap.NewDeleter(s.envelopes).DeleteMany(ctx, lease, q.UserID, q.Mailbox, []goimap.UID{goimap.UID(q.UID)})
 	return err
 }
 
@@ -377,6 +377,42 @@ func (s *CachedMessageStore) SetFlagged(ctx context.Context, q MessageOpenQuery,
 	return imap.NewFlagger(s.envelopes).SetFlagged(ctx, lease, q.UserID, q.Mailbox, q.UID, flagged)
 }
 
+// SetFlaggedMany sets or clears \Flagged on a whole selection through the
+// internal/imap Flagger, which issues one UID STORE for the set and updates
+// every cached flag bit in one write, so the list shows the new state for all of
+// them without a resync. The count is the cached rows the write matched, so a
+// UID that vanished before the request is not reported as flagged.
+func (s *CachedMessageStore) SetFlaggedMany(ctx context.Context, q BulkQuery, flagged bool) (int, error) {
+	lease, err := s.leases.Acquire(ctx, q.Username, q.Password)
+	if err != nil {
+		return 0, err
+	}
+	defer lease.Release()
+	n, err := imap.NewFlagger(s.envelopes).SetFlaggedMany(ctx, lease, q.UserID, q.Mailbox, q.UIDs, flagged)
+	if err != nil {
+		return 0, err
+	}
+	return int(n), nil
+}
+
+// DeleteMany expunges a whole selection through the internal/imap Deleter: one
+// UID STORE, one UID EXPUNGE (or the search-diff fallback), and the cached rows
+// of every message that left the mailbox dropped. The list reads that same
+// cache, so the deleted rows are gone on the next render.
+func (s *CachedMessageStore) DeleteMany(ctx context.Context, q BulkQuery) (imap.DeleteResult, error) {
+	lease, err := s.leases.Acquire(ctx, q.Username, q.Password)
+	if err != nil {
+		return imap.DeleteResult{}, err
+	}
+	defer lease.Release()
+	uids := make([]goimap.UID, len(q.UIDs))
+	for i, uid := range q.UIDs {
+		uids[i] = goimap.UID(uid)
+	}
+	return imap.NewDeleter(s.envelopes).DeleteMany(ctx, lease, q.UserID, q.Mailbox, uids)
+}
+
 // Compile-time proof the adapter satisfies the seams.
 var _ MessageStore = (*CachedMessageStore)(nil)
 var _ MessageActions = (*CachedMessageStore)(nil)
+var _ BulkActions = (*CachedMessageStore)(nil)

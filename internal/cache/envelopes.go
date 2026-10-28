@@ -51,6 +51,11 @@ type EnvelopeStore interface {
 	CountFiltered(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f ListFilter) (int, error)
 	Search(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f SearchFilter, limit, offset int) ([]Envelope, error)
 	SetFlag(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, flag int32, on bool) error
+	// SetFlags applies the same change to a whole UID set in one write and
+	// reports how many cached rows it matched, so a batch action's status line
+	// counts the messages the cache actually holds rather than the UIDs asked
+	// for — a UID expunged elsewhere since the list rendered has no row.
+	SetFlags(ctx context.Context, userID int64, mailbox string, uidValidity uint32, uids []uint32, flag int32, on bool) (int64, error)
 	Delete(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32) error
 	DeleteMailbox(ctx context.Context, userID int64, mailbox string) (int64, error)
 }
@@ -269,6 +274,31 @@ WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3 AND uid = $4`
 		return fmt.Errorf("set envelope flag %d/%q/%d/%d: %w", userID, mailbox, uidValidity, uid, err)
 	}
 	return nil
+}
+
+// SetFlags is SetFlag for a whole selection: it sets or clears the bits in flag
+// on every envelope in uids, in one statement, so a batch flag change reaches
+// the cache in one round trip rather than one per message. It returns how many
+// rows the statement matched. A UID with no row is not an error, for the same
+// reason SetFlag tolerates one, and it is simply not counted. An empty set is a
+// no-op.
+func (r *EnvelopeRepository) SetFlags(ctx context.Context, userID int64, mailbox string, uidValidity uint32, uids []uint32, flag int32, on bool) (int64, error) {
+	if len(uids) == 0 {
+		return 0, nil
+	}
+	ids := make([]int64, len(uids))
+	for i, uid := range uids {
+		ids[i] = int64(uid)
+	}
+	const query = `
+UPDATE envelope_cache
+SET flags = CASE WHEN $5 THEN flags | $6 ELSE flags & ~$6 END
+WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3 AND uid = ANY($4)`
+	tag, err := r.pool.Exec(ctx, query, userID, mailbox, uidValidity, ids, on, flag)
+	if err != nil {
+		return 0, fmt.Errorf("set envelope flags %d/%q/%d (%d uids): %w", userID, mailbox, uidValidity, len(uids), err)
+	}
+	return tag.RowsAffected(), nil
 }
 
 // Delete removes the envelope keyed by (userID, mailbox, uidValidity, uid). It
