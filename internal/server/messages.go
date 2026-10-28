@@ -68,6 +68,11 @@ type MailMessage struct {
 	Flagged       bool
 	HasAttachment bool
 
+	// Earlier marks the first read row after the last unread one on page 1, so
+	// the list can draw one divider where the unread run ends. It is a marker,
+	// not a sort key: the rows keep date order.
+	Earlier bool
+
 	// Location is the timezone DateLabel renders in; nil means UTC.
 	Location *time.Location
 }
@@ -193,6 +198,12 @@ type MessagePage struct {
 	Syncing bool
 	Cached  int
 	Exists  int
+
+	// Density is the list shape the user asked for ("auto", "compact", or
+	// "comfortable"), rendered as data-density on the list root. It travels on
+	// the page because the list partial, the realtime swap, and the pager all
+	// render from this model.
+	Density string
 }
 
 // Empty reports whether the folder has no messages to show. An error page, a
@@ -328,6 +339,7 @@ func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string,
 		Flagged:     filter.Flagged,
 		Attachments: filter.Attachments,
 		Filtering:   filter.active(),
+		Density:     listDensity(user.ListDensity),
 	}
 	if out.Filtering {
 		out.Page, page = 1, 1
@@ -381,6 +393,12 @@ func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string,
 	}
 	out.HasPrev = page > 1
 	out.Messages = rows
+	// The unread/read boundary is only honest for the whole folder's page 1. A
+	// filtered list is a subset (and always page 1), so its rows say nothing
+	// about where the unread run ends.
+	if page == 1 && !out.Filtering {
+		markEarlierDivider(rows)
+	}
 	out.Syncing = cached.Syncing
 	out.Cached = cached.Cached
 	out.Exists = cached.Exists
@@ -390,6 +408,23 @@ func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string,
 	// may simply not be cached yet, so the progress notice stays the truth.
 	out.NoMatches = out.Filtering && len(rows) == 0 && !out.Syncing
 	return out
+}
+
+// markEarlierDivider flags the first read row that follows at least one unread
+// row, so the template can draw the "Earlier" divider there. It returns without
+// a flag when the page is all unread or all read, and it never reorders: the
+// rows stay in date order and the flag only adds a marker.
+func markEarlierDivider(rows []MailMessage) {
+	seenUnread := false
+	for i := range rows {
+		switch {
+		case rows[i].Unread:
+			seenUnread = true
+		case seenUnread:
+			rows[i].Earlier = true
+			return
+		}
+	}
 }
 
 // messagePageSize returns the page size for user's message list: their stored

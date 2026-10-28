@@ -20,6 +20,18 @@
 </select>
 </p>
 <p class="settings-field">
+<label for="settings-density">List density</label>
+<select id="settings-density" name="list_density">
+{{if eq .ListDensity "compact"}}<option value="auto">Auto</option>
+<option value="compact" selected>Compact</option>
+<option value="comfortable">Comfortable</option>{{else if eq .ListDensity "comfortable"}}<option value="auto">Auto</option>
+<option value="compact">Compact</option>
+<option value="comfortable" selected>Comfortable</option>{{else}}<option value="auto" selected>Auto</option>
+<option value="compact">Compact</option>
+<option value="comfortable">Comfortable</option>{{end}}
+</select>
+</p>
+<p class="settings-field">
 <label for="settings-remote">Remote images</label>
 <select id="settings-remote" name="remote_policy">
 {{if eq .RemotePolicy "ask"}}<option value="">Use server default</option>

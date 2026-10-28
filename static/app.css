@@ -348,6 +348,127 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
+/* Density (v1.5, ticket 02). The list root carries the user's choice as
+ * data-density. `auto` is the rule this sheet has always had — the table above
+ * 48rem, two-line cards below it, which the max-width: 48rem block states — so
+ * it needs no declarations here. The two explicit values say the same thing at
+ * every width, which is why they are written outside that block: a selector
+ * carrying the density attribute out-specifies the viewport rules, so the
+ * preference wins wherever the two disagree. */
+
+/* Comfortable: one card per message at every width — sender and date on the
+ * first line, subject and its indicators on the second. The card's height is
+ * the trade it makes for legibility, so the rows are the same at 390px and at
+ * 1440px. */
+.message-list[data-density="comfortable"] .message-table,
+.message-list[data-density="comfortable"] .message-table tbody,
+.message-list[data-density="comfortable"] .message-table tr,
+.message-list[data-density="comfortable"] .message-table td {
+  display: block;
+}
+
+.message-list[data-density="comfortable"] .message-table thead {
+  display: none;
+}
+
+.message-list[data-density="comfortable"] .message-table [data-message-row] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "from date"
+    "subject subject";
+  gap: 0 0.5rem;
+  padding: 0.4rem 0.15rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.message-list[data-density="comfortable"] .message-table td {
+  padding: 0;
+  border-bottom: 0;
+  overflow-wrap: anywhere;
+}
+
+.message-list[data-density="comfortable"] .message-from {
+  grid-area: from;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.message-list[data-density="comfortable"] .message-date {
+  grid-area: date;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.message-list[data-density="comfortable"] .message-subject {
+  grid-area: subject;
+}
+
+/* Compact: the table at every width, dense enough that a row stays one line.
+ * The fixed layout pins the three columns instead of letting the subject widen
+ * them, and the cells truncate rather than wrap, so a phone lists mail instead
+ * of scrolling it sideways. */
+.message-list[data-density="compact"] .message-table {
+  display: table;
+  table-layout: fixed;
+}
+
+.message-list[data-density="compact"] .message-table thead {
+  display: table-header-group;
+}
+
+.message-list[data-density="compact"] .message-table tbody {
+  display: table-row-group;
+}
+
+.message-list[data-density="compact"] .message-table tr {
+  display: table-row;
+}
+
+.message-list[data-density="compact"] .message-table td {
+  display: table-cell;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The narrow block gives a row grid padding and its own border; a compact row is
+ * a table row, so those are the cells' business again. */
+.message-list[data-density="compact"] .message-table [data-message-row] {
+  padding: 0;
+  border-bottom: 0;
+}
+
+.message-list[data-density="compact"] .message-table th:nth-child(1) {
+  width: 30%;
+}
+
+.message-list[data-density="compact"] .message-table th:nth-child(3) {
+  width: 9rem;
+}
+
+/* The Earlier divider: one full-width labelled row where the unread run ends on
+ * page 1. It is a plain text cell in both shapes — the label is content and is
+ * read once — and its separation is a border, not a fill or a shadow. It is
+ * written with the table in the selector so it keeps its padding and rule below
+ * 48rem, where a cell's own border is dropped for the card shape. */
+.message-table .message-divider td {
+  padding: 0.6rem 0.4rem 0.2rem;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+/* The comfortable cell rule above drops every cell border, and it out-specifies
+ * the base divider rule, so the comfortable divider states its border again
+ * rather than leaving the label with padding only. */
+.message-list[data-density="comfortable"] .message-table .message-divider td {
+  padding: 0.6rem 0.15rem 0.2rem;
+  border-bottom: 1px solid var(--border);
+}
+
 /* The count row sits between the toolbar and the rows and pairs the counts with
  * the way out of the filter: the link lives in the fragment htmx swaps, so it
  * appears and disappears with the filter instead of going stale in the header's

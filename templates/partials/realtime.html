@@ -4,7 +4,7 @@
 
 {{define "realtime-swaps"}}
 {{template "realtime" .}}
-<div class="message-list" id="message-list" hx-swap-oob="true">
+<div class="message-list" id="message-list" data-density="{{.Messages.Density}}" hx-swap-oob="true">
 {{template "message-list-body" .Messages}}
 </div>
 {{template "folder-list-oob" .Folders}}

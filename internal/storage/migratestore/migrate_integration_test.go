@@ -2,6 +2,7 @@ package migratestore_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/netip"
@@ -19,6 +20,7 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/storage"
 	"git.assilvestrar.club/lourenco/webmail/internal/storage/conformance"
 	"git.assilvestrar.club/lourenco/webmail/internal/storage/migratestore"
+	sqliteStore "git.assilvestrar.club/lourenco/webmail/internal/storage/sqlite"
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
 )
 
@@ -121,6 +123,7 @@ func populateSource(t *testing.T, ctx context.Context, backend *storage.Backend)
 
 	if err := backend.Settings.SaveUserSettings(ctx, store.UserSettings{
 		UserID: id, PageSize: 100, BodyPreference: "html", RemotePolicy: "never", Timezone: "Europe/Lisbon",
+		ListDensity: store.ListDensityCompact,
 	}); err != nil {
 		t.Fatalf("SaveUserSettings: %v", err)
 	}
@@ -267,6 +270,71 @@ func TestMigrateCopiesEveryTable(t *testing.T) {
 	// store (it upserts its own fixtures, purges expired sessions, and deletes
 	// rows), so it would break the equality/count/identity assertions above.
 	conformance.Run(t, dst)
+}
+
+// TestMigrateUpgradesAPreV15Source proves the tool is self-sufficient against a
+// backup taken by an older release: the copy migrates the source in place
+// before reading it, so a file without the v1.5 list_density column copies
+// instead of failing with "no such column: list_density".
+func TestMigrateUpgradesAPreV15Source(t *testing.T) {
+	dsn := requireDSN(t)
+	ctx := t.Context()
+	schema := privateSchema(t, dsn)
+
+	srcPath := filepath.Join(t.TempDir(), "webmail.sqlite3")
+	srcBackend := openSQLiteSource(t, srcPath)
+	fx := populateSource(t, ctx, srcBackend)
+	srcBackend.Close()
+
+	// Rewind the source to its pre-v1.5 shape: the column is gone, and so is the
+	// migration record that would otherwise make the runner skip it — exactly
+	// what a v1.4 backup holds.
+	db := openRawSource(t, srcPath)
+	if _, err := db.ExecContext(ctx, `ALTER TABLE user_settings DROP COLUMN list_density`); err != nil {
+		t.Fatalf("drop list_density from the source (SQLite 3.35+ is required): %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `DELETE FROM schema_migrations WHERE name = 'user_density'`); err != nil {
+		t.Fatalf("forget the density migration: %v", err)
+	}
+	db.Close()
+
+	if _, err := migratestore.Migrate(ctx, migratestore.Config{
+		SQLitePath:         srcPath,
+		PostgresDSN:        dsn,
+		PostgresSearchPath: schema,
+	}); err != nil {
+		t.Fatalf("Migrate a pre-v1.5 source: %v", err)
+	}
+
+	// The source copy carries the column again, reading back as the default for
+	// the row that predates it, and the destination holds that same value.
+	db = openRawSource(t, srcPath)
+	defer db.Close()
+	var srcDensity string
+	if err := db.QueryRowContext(ctx,
+		`SELECT list_density FROM user_settings WHERE user_id = ?`, fx.userID,
+	).Scan(&srcDensity); err != nil {
+		t.Fatalf("read list_density from the migrated source: %v", err)
+	}
+	dstSettings, err := destSeam(destPool(t, dsn, schema)).Settings.GetUserSettings(ctx, fx.userID)
+	if err != nil {
+		t.Fatalf("destination GetUserSettings: %v", err)
+	}
+	if srcDensity != store.ListDensityAuto || dstSettings.ListDensity != store.ListDensityAuto {
+		t.Errorf("list_density after the source upgrade: source %q, destination %q, want %q",
+			srcDensity, dstSettings.ListDensity, store.ListDensityAuto)
+	}
+}
+
+// openRawSource opens the SQLite source file directly, bypassing storage.Open:
+// that path applies the migrations itself and would hide whether the copy did.
+func openRawSource(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", sqliteStore.DSN(path))
+	if err != nil {
+		t.Fatalf("open sqlite source %q: %v", path, err)
+	}
+	return db
 }
 
 // TestMigrateRejectsRowCountMismatch proves a destination that already holds

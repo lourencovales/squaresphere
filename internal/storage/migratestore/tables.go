@@ -128,6 +128,7 @@ var allTables = []table{
 			{"body_preference", kindText},
 			{"remote_policy", kindText},
 			{"timezone", kindText},
+			{"list_density", kindText},
 			{"updated_at", kindUnixTime},
 		},
 		conflict: []string{"user_id"},

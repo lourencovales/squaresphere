@@ -46,6 +46,7 @@ func TestUserSettingsRoundTrip(t *testing.T) {
 		BodyPreference: "html",
 		RemotePolicy:   "allow",
 		Timezone:       "Europe/Lisbon",
+		ListDensity:    ListDensityCompact,
 	}
 	if err := st.SaveUserSettings(ctx, first); err != nil {
 		t.Fatalf("SaveUserSettings: %v", err)
@@ -64,6 +65,7 @@ func TestUserSettingsRoundTrip(t *testing.T) {
 		BodyPreference: "plain",
 		RemotePolicy:   "never",
 		Timezone:       "",
+		ListDensity:    ListDensityComfortable,
 	}
 	if err := st.SaveUserSettings(ctx, second); err != nil {
 		t.Fatalf("second SaveUserSettings: %v", err)

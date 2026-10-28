@@ -1,5 +1,5 @@
 {{define "message-list"}}
-<div class="message-list" id="message-list" hx-indicator="#message-list-loading">
+<div class="message-list" id="message-list" data-density="{{.Density}}" hx-indicator="#message-list-loading">
 {{template "message-list-body" .}}
 </div>
 {{end}}
@@ -26,7 +26,7 @@
 {{end}}
 
 {{define "message-rows"}}
-{{range .Messages}}<tr class="message-row{{if .Unread}} unread{{end}}" data-message-row="{{.UID}}">
+{{range .Messages}}{{if .Earlier}}<tr class="message-divider"><td colspan="3">Earlier</td></tr>{{end}}<tr class="message-row{{if .Unread}} unread{{end}}" data-message-row="{{.UID}}">
 <td class="message-from">{{.From}}</td>
 <td class="message-subject">{{if .Unread}}<span class="message-unread-dot" aria-hidden="true"></span>{{end}}<a class="message-link" href="{{$.MessageURL .UID}}" hx-get="{{$.MessageURL .UID}}" hx-target="#mail-pane" hx-swap="innerHTML show:top">{{if .Flagged}}<span class="message-flag" title="Flagged">Flagged</span> {{end}}{{if .HasAttachment}}<span class="message-attachment" title="Has attachment">Attachment</span> {{end}}{{.Subject}}</a></td>
 <td class="message-date">{{.DateLabel}}</td>

@@ -10,6 +10,13 @@
 // internal/store — and reuses the store migration runner, but reads and writes
 // rows directly. It does not change any storage interface.
 //
+// The source copy is migrated in place before it is read: a backup taken by an
+// older release is brought up to the current SQLite schema with the same
+// additive migrations the server applies on open, so the copy never reads a
+// table shape this release does not know. That writes to the file, so the
+// SQLite path must be writable — the documented procedure migrates from a
+// VACUUM INTO backup, never the live file.
+//
 // The copy is idempotent (every table upserts on its primary key) and
 // resumable (each table commits on its own), and it verifies per-table row
 // counts before reporting success. The one backend-specific subtlety is
@@ -26,6 +33,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
@@ -68,8 +76,8 @@ type TableReport struct {
 	Copied     bool
 }
 
-// Migrate opens the source and destination, applies the destination's pending
-// migrations, copies every selected table, advances the identity sequences, and
+// Migrate opens the source and destination, migrates both to the current
+// schema, copies every selected table, advances the identity sequences, and
 // verifies per-table row counts. It returns the first error and never reports
 // success on a count mismatch.
 func Migrate(ctx context.Context, cfg Config) (Report, error) {
@@ -85,6 +93,12 @@ func Migrate(ctx context.Context, cfg Config) (Report, error) {
 		return Report{}, err
 	}
 	defer src.Close()
+
+	// A source older than this release lacks the columns the copy selects, so
+	// the same additive migrations the server applies on open run here first.
+	if err := store.MigrateSQLite(ctx, src); err != nil {
+		return Report{}, fmt.Errorf("apply sqlite migrations to source: %w", err)
+	}
 
 	pool, err := openPostgres(ctx, cfg)
 	if err != nil {
@@ -220,10 +234,14 @@ func countRows(row interface{ Scan(...any) error }) (int64, error) {
 // advanceIdentity moves a table's identity sequence past the highest copied id
 // so the next INSERT without an explicit id gets a fresh one. is_called=false
 // makes nextval return the value, so max+1 (or 1 when the table is empty) is
-// exactly the next id.
+// exactly the next id. Both identifiers come from this package's static table
+// definitions — never from a caller — and are quoted through pgx.Identifier.
 func advanceIdentity(ctx context.Context, pool *pgxpool.Pool, t table) error {
-	const query = `SELECT setval(pg_get_serial_sequence($1, $2), COALESCE(MAX(%s), 0) + 1, false) FROM %s`
-	if _, err := pool.Exec(ctx, fmt.Sprintf(query, t.identityColumn, t.name), t.name, t.identityColumn); err != nil {
+	query := fmt.Sprintf(
+		`SELECT setval(pg_get_serial_sequence($1, $2), COALESCE(MAX(%s), 0) + 1, false) FROM %s`,
+		pgx.Identifier{t.identityColumn}.Sanitize(), pgx.Identifier{t.name}.Sanitize(),
+	)
+	if _, err := pool.Exec(ctx, query, t.name, t.identityColumn); err != nil {
 		return fmt.Errorf("advance identity sequence for %s: %w", t.name, err)
 	}
 	return nil

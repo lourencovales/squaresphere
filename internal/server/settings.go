@@ -46,6 +46,28 @@ const (
 	remotePolicyNever   = string(sanitize.RemoteNever)
 )
 
+// validListDensity reports whether density is one of the three accepted list
+// shapes. Anything else — including the empty string — is not a preference the
+// list can render.
+func validListDensity(density string) bool {
+	switch density {
+	case store.ListDensityAuto, store.ListDensityCompact, store.ListDensityComfortable:
+		return true
+	}
+	return false
+}
+
+// listDensity maps a stored or loaded value onto an accepted list shape: a row
+// written before the column existed, or edited by hand, reads as auto rather
+// than leaving the list with no shape. It is the one place the fallback lives, so
+// the settings form and the list agree.
+func listDensity(density string) string {
+	if validListDensity(density) {
+		return density
+	}
+	return store.ListDensityAuto
+}
+
 // commonTimezones populates the settings form's datalist. It is a suggestion
 // list, not a whitelist: any IANA name the host recognises is accepted.
 var commonTimezones = []string{
@@ -71,6 +93,8 @@ type settingsPage struct {
 	BodyPreference string
 	RemotePolicy   string
 	Timezone       string
+	// ListDensity is the list shape the density select shows as chosen.
+	ListDensity string
 
 	Timezones []string
 
@@ -186,6 +210,7 @@ func (s *Server) applyUserSettings(ctx context.Context, u *AuthUser) {
 	}
 	u.PageSize = st.PageSize
 	u.BodyPreference = st.BodyPreference
+	u.ListDensity = listDensity(st.ListDensity)
 	if st.RemotePolicy != "" {
 		// An explicit user choice overrides the server-wide default; the empty
 		// value keeps deferring to it.
@@ -213,6 +238,7 @@ func (s *Server) settingsView(user *AuthUser) settingsPage {
 		RemotePolicy:   string(user.RemotePolicy),
 		Timezone:       locationName(user.Location),
 		Timezones:      commonTimezones,
+		ListDensity:    listDensity(user.ListDensity),
 	}
 }
 
@@ -309,6 +335,7 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	// user's next request agree without a second store round trip.
 	user.PageSize = settings.PageSize
 	user.BodyPreference = settings.BodyPreference
+	user.ListDensity = settings.ListDensity
 	user.RemotePolicy = ""
 	if settings.RemotePolicy != "" {
 		user.RemotePolicy = sanitize.ParseRemotePolicy(settings.RemotePolicy)
@@ -538,6 +565,7 @@ func submittedSettings(r *http.Request) settingsPage {
 		RemotePolicy:   strings.TrimSpace(r.FormValue("remote_policy")),
 		Timezone:       strings.TrimSpace(r.FormValue("timezone")),
 		Timezones:      commonTimezones,
+		ListDensity:    strings.TrimSpace(r.FormValue("list_density")),
 	}
 }
 
@@ -567,11 +595,17 @@ func parseSettingsForm(r *http.Request, userID int64) (store.UserSettings, error
 			return store.UserSettings{}, fmt.Errorf("Timezone %q is not a known IANA location.", tz)
 		}
 	}
+	density := strings.ToLower(strings.TrimSpace(r.FormValue("list_density")))
+	if !validListDensity(density) {
+		return store.UserSettings{}, fmt.Errorf("List density must be %s, %s, or %s.",
+			store.ListDensityAuto, store.ListDensityCompact, store.ListDensityComfortable)
+	}
 	return store.UserSettings{
 		UserID:         userID,
 		PageSize:       pageSize,
 		BodyPreference: body,
 		RemotePolicy:   policy,
 		Timezone:       tz,
+		ListDensity:    density,
 	}, nil
 }

@@ -1,7 +1,7 @@
 # 02: density preference and the "Earlier" divider
 
 **Type:** task
-**Status:** ready-for-agent
+**Status:** resolved
 **Blocked by:** —
 **Read first:** [`../spec.md`](../spec.md), `.scratch/webmail-v1.5/map.md`, `DESIGN.md`
 
@@ -87,9 +87,76 @@ unread run ends without falsifying the sort.
 - Both database backends migrate and round-trip the value.
 - Full gate passes.
 
+## Implementation note
+
+`Density` lives on `MessagePage` only, not on `mailPage` as written above.
+`mail.html` renders the list through `{{template "message-list" .Messages}}`, and
+the realtime OOB fragment renders from `MessagePage` too, so `MessagePage` is the
+single carrier and a `mailPage.Density` field would have no reader. Approved by
+the supervisor before implementation.
+
+The migrations are numbered differently because SQLite's 0008 is the FTS index:
+`migrations/postgres/0008_user_density.sql` pairs with
+`migrations/sqlite/0009_user_density.sql`. `migrations/schema_test.go` matched the
+two sets by filename, so it gained an explicit `sqliteMigrationRenames` map — the
+narrowest way to record a shared migration under two numbers, with both files
+still required to exist and the schema equality test unchanged.
+
+Adding a migration ends v1.0's plain binary-swap downgrade, so this ticket also
+updates `docs/deployment.md` (the schema range and a "v1.5 adds a migration"
+section) and extends `TestMigrationSetIsTheV1GoldenSet` — the change its own
+failure message asks for. The v1.0 history in that document is left as written.
+
 ## Verification notes
 
 Migration tests on fresh Postgres and SQLite. Handler/render tests for the three
 densities and the divider boundaries (0 unread, all unread, all read, page 2,
 filtered). Browser-smoke the table/card switch at both widths and one realtime
 swap.
+
+## Review fix
+
+Independent review confirmed three findings, all fixed in a bounded pass:
+
+1. `webmail-migrate-store` failed on a pre-v1.5 SQLite source: it opened the
+   source and copied straight from it, and `copyTable` now selects
+   `list_density`, so a v1.4 backup died with `no such column: list_density`.
+   `Migrate` now runs `store.MigrateSQLite` on the source before reading a row —
+   the same additive migrations the server applies on open — so the tool is
+   self-sufficient. The source copy is migrated in place, so the documented
+   `VACUUM INTO` backup path is what makes that safe; the package comment and
+   `docs/deployment.md` §12 say so. `TestMigrateUpgradesAPreV15Source` drops the
+   column (raw `ALTER TABLE ... DROP COLUMN`) and its `schema_migrations` row
+   from a populated source, then asserts the copy succeeds and the column reads
+   back as `auto` on both sides; it fails with the original `no such column`
+   error when the migration call is removed.
+2. In comfortable density the Earlier divider lost its border: the comfortable
+   cell rule (`border-bottom: 0`) out-specifies the base divider rule, and the
+   comfortable divider override only restated its padding. The override now
+   carries `border-bottom: 1px solid var(--border)`, and
+   `TestAppCSSEarlierDividerIsALabelledRule` asserts it on that rule rather than
+   on the base one only.
+3. `docs/deployment.md` overstated the downgrade: it said a pre-v1.5 binary is
+   "not a drop-in replacement". Reworded to retire the binary-swap *guarantee* —
+   this column is additive and an old binary happens to tolerate it, but no
+   future migration is obliged to — keeping the forward-only/`pg_dump` advice.
+
+Not changed, per the review: the strict empty/unknown `list_density` form
+validation, and the density CSS beyond the divider border.
+
+
+## Evidence
+
+Reviewed in two passes. The first review returned CHANGES on three items: the
+`webmail-migrate-store` tool selected the new column from a pre-v1.5 SQLite
+source, the comfortable-mode Earlier divider lost its border to specificity, and
+the deployment doc overstated incompatibility for an additive column. The fix
+pass addressed all three (source migration in the tool plus a pre-v1.5 integration
+test; an explicit comfortable divider border plus a CSS contract assertion; honest
+downgrade wording), and the focused re-review returned PASS. Supervisor gate on
+the final tree: `gofmt -l .` clean, `CGO_ENABLED=0 go build ./...`, `go vet ./...`,
+`go test ./... -count=1` green (Postgres-only suites skip without a DSN; the
+worker also ran the migratestore suite against the dev Postgres and reported it
+green). Browser smoke was not run — there is no live IMAP instance in the agent
+VM; the density CSS is validated by contract tests and a throwaway geometry
+probe, not by a committed browser test.

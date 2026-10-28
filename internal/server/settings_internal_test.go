@@ -81,6 +81,7 @@ func validSettingsForm() url.Values {
 		"body_preference": {"html"},
 		"remote_policy":   {"allow"},
 		"timezone":        {"Europe/Lisbon"},
+		"list_density":    {"comfortable"},
 	}
 }
 
@@ -104,12 +105,13 @@ func TestSettingsRoundTrip(t *testing.T) {
 		BodyPreference: "html",
 		RemotePolicy:   "allow",
 		Timezone:       "Europe/Lisbon",
+		ListDensity:    store.ListDensityComfortable,
 	}
 	if st.saved != want {
 		t.Errorf("saved = %+v, want %+v", st.saved, want)
 	}
 	body := rec.Body.String()
-	for _, wantHTML := range []string{"Settings saved.", `value="20"`, `value="Europe/Lisbon"`} {
+	for _, wantHTML := range []string{"Settings saved.", `value="20"`, `value="Europe/Lisbon"`, `value="comfortable" selected`} {
 		if !strings.Contains(body, wantHTML) {
 			t.Errorf("saved page missing %q:\n%s", wantHTML, body)
 		}
@@ -130,6 +132,8 @@ func TestSettingsRejectsInvalidInput(t *testing.T) {
 		{"body preference", "body_preference", "rtf", "Message body preference"},
 		{"remote policy", "remote_policy", "sometimes", "Remote image policy"},
 		{"timezone", "timezone", "Mars/Olympus", "not a known IANA location"},
+		{"list density", "list_density", "cosy", "List density must be"},
+		{"empty list density", "list_density", "", "List density must be"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -193,6 +197,7 @@ func TestSettingsGetRendersStoredValues(t *testing.T) {
 	user.PageSize = 5
 	user.BodyPreference = "html"
 	user.RemotePolicy = "ask"
+	user.ListDensity = store.ListDensityCompact
 	lisbon, err := time.LoadLocation("Europe/Lisbon")
 	if err != nil {
 		t.Fatalf("LoadLocation: %v", err)
@@ -213,6 +218,7 @@ func TestSettingsGetRendersStoredValues(t *testing.T) {
 		`value="html" selected`,
 		`value="ask" selected`,
 		`value="Europe/Lisbon"`,
+		`value="compact" selected`,
 		`name="csrf_token" value="csrf-1"`,
 	} {
 		if !strings.Contains(body, want) {
@@ -230,6 +236,7 @@ func TestApplyUserSettingsPopulatesAuthUser(t *testing.T) {
 		BodyPreference: "html",
 		RemotePolicy:   "never",
 		Timezone:       "Europe/Lisbon",
+		ListDensity:    store.ListDensityCompact,
 	}}
 	s := settingsTestServer(t, st)
 
@@ -247,6 +254,28 @@ func TestApplyUserSettingsPopulatesAuthUser(t *testing.T) {
 	}
 	if user.Location == nil || user.Location.String() != "Europe/Lisbon" {
 		t.Errorf("Location = %v, want Europe/Lisbon", user.Location)
+	}
+	if user.ListDensity != store.ListDensityCompact {
+		t.Errorf("ListDensity = %q, want %q", user.ListDensity, store.ListDensityCompact)
+	}
+}
+
+// TestApplyUserSettingsDefaultsTheDensity proves a stored density the list cannot
+// render — an empty column from before the migration, or a hand-edited row —
+// reads as auto rather than leaving the list with no shape.
+func TestApplyUserSettingsDefaultsTheDensity(t *testing.T) {
+	for _, stored := range []string{"", "cosy", "COMFORTABLE"} {
+		t.Run("stored "+stored, func(t *testing.T) {
+			st := &fakeSettingsStore{get: store.UserSettings{UserID: 4, PageSize: 5, ListDensity: stored}}
+			s := settingsTestServer(t, st)
+
+			user := settingsUser()
+			s.applyUserSettings(t.Context(), user)
+
+			if user.ListDensity != store.ListDensityAuto {
+				t.Errorf("ListDensity = %q, want %q for stored %q", user.ListDensity, store.ListDensityAuto, stored)
+			}
+		})
 	}
 }
 
@@ -363,6 +392,8 @@ func TestSettingsPreferencesAreOneFieldset(t *testing.T) {
 		"<fieldset>",
 		"<legend>Preferences</legend>",
 		`<label for="settings-page-size">Messages per page</label>`,
+		`<label for="settings-density">List density</label>`,
+		`<select id="settings-density" name="list_density">`,
 		`<datalist id="settings-timezones">`,
 		`hx-post="/settings"`,
 		`hx-target="closest .settings"`,
@@ -395,7 +426,7 @@ func TestSettingsSectionsPostOnlyTheirOwnFields(t *testing.T) {
 	}
 
 	identities := settingsMarkupFrom(t, body, `<section class="settings-identities"`)
-	for _, unwanted := range []string{`name="page_size"`, `name="body_preference"`, `name="remote_policy"`, `name="timezone"`} {
+	for _, unwanted := range []string{`name="page_size"`, `name="body_preference"`, `name="remote_policy"`, `name="timezone"`, `name="list_density"`} {
 		if strings.Contains(identities, unwanted) {
 			t.Errorf("identity section carries %q, so saving an identity would post preferences:\n%s", unwanted, identities)
 		}
