@@ -17,6 +17,8 @@
 //              webmail:selection-toggle for static/selection.js)
 //   ;          focus the list's action bar ([data-bulk-actions])
 //   /          focus the folder's quick filter (#quick-filter-q)
+//   Ctrl+K     open the dedicated search page (Meta+K on macOS; Ctrl+Shift+K is
+//              not bound)
 //   Esc        close the help dialog when it is open, otherwise clear the
 //              selection
 //   ?          open/close the shortcut help dialog
@@ -213,7 +215,18 @@
   });
 
   document.addEventListener("keydown", function (event) {
-    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.defaultPrevented) return;
+    // Ctrl+K (Meta+K on macOS) opens the dedicated search page (D30). It is
+    // handled before the modifier guard below, which drops every other modified
+    // key, and it stays quiet while the user is typing so a text field keeps the
+    // key. Ctrl+Shift+K is deliberately not bound.
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && (event.key === "k" || event.key === "K")) {
+      if (isTyping(event.target)) return;
+      event.preventDefault();
+      window.location.assign("/mail/search");
+      return;
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (isTyping(event.target)) return;
 
     var key = event.key;

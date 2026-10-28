@@ -33,6 +33,7 @@ var keyboardShortcuts = []shortcut{
 	{Keys: "k", Action: "Select the previous message in the list", Group: shortcutGroupNavigation},
 	{Keys: "o / Enter", Action: "Open the selected message", Group: shortcutGroupNavigation},
 	{Keys: "/", Action: "Focus the quick filter for this folder", Group: shortcutGroupNavigation},
+	{Keys: "Ctrl+K", Action: "Open the search page", Group: shortcutGroupNavigation},
 	{Keys: "r", Action: "Reply to the opened message", Group: shortcutGroupReading},
 	{Keys: "f", Action: "Forward the opened message", Group: shortcutGroupReading},
 	{Keys: "s", Action: "Toggle the flag (star) on the opened message", Group: shortcutGroupReading},

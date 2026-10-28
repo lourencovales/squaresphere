@@ -667,7 +667,7 @@ func checkConsoleCrawl(ctx context.Context, base string) {
 		"/calendar",
 		"/calendar/new",
 		"/filters",
-		"/mail/search?q=Fixture",
+		"/mail/search?folder=INBOX&subject=Fixture",
 	)
 
 	var problems []string

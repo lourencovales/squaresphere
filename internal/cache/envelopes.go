@@ -50,6 +50,9 @@ type EnvelopeStore interface {
 	Count(ctx context.Context, userID int64, mailbox string, uidValidity uint32) (int, error)
 	CountFiltered(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f ListFilter) (int, error)
 	Search(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f SearchFilter, limit, offset int) ([]Envelope, error)
+	// SearchAll is Search across every mailbox cached for userID. Each row
+	// carries its own Mailbox; the same criteria and total order apply.
+	SearchAll(ctx context.Context, userID int64, f SearchFilter, limit, offset int) ([]Envelope, error)
 	SetFlag(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, flag int32, on bool) error
 	// SetFlags applies the same change to a whole UID set in one write and
 	// reports how many cached rows it matched, so a batch action's status line

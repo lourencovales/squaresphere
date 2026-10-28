@@ -1,7 +1,7 @@
 # 09: dedicated search page
 
 **Type:** task
-**Status:** ready-for-agent
+**Status:** resolved
 **Blocked by:** 01
 **Read first:** [`../spec.md`](../spec.md), `internal/server/search.go`, `internal/cache/search.go`, `templates/partials/search.html`, `templates/partials/mail.html`
 
@@ -101,3 +101,21 @@ Cache tests for cross-mailbox ordering and folder attribution in both backends.
 Handler tests for scope defaulting, body-scope error, chip removal, and cookie
 handling. Render tests for the full page and the fragment. Browser-smoke at both
 widths.
+
+
+## Evidence
+
+Reviewed once, verdict PASS with two P2s. Both were closed: criterion chips now
+use `hx-get`/`hx-target="#mail-pane"` (keeping the plain `href` fallback), so
+removal is a fragment swap as the ticket asked, and the cross-mailbox
+conformance case now seeds two rows that tie on INTERNALDATE and UID across
+different mailboxes, pinning the final `mailbox ASC` order on both drivers. A
+third P2 is recorded, not fixed: `SearchAll` trusts the envelope cache, so a
+mailbox deleted in another client keeps its rows (and dead-folder links) visible
+until that folder is next selected or rebuilt — the same staleness class the
+per-folder list already has, now reachable from any folder. The scope cookie is
+deliberately non-sensitive and lacks `Secure`, consistent with the ticket's
+"display state" framing. Supervisor gate: `gofmt -l .` clean,
+`CGO_ENABLED=0 go build ./...`, `go vet ./...`, `go test ./... -count=1` green,
+both conformance backends green, and the nested browser-smoke module builds and
+vets. Browser smoke was not run (the `:8080` instance predates this branch).

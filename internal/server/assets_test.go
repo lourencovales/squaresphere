@@ -454,6 +454,51 @@ func TestKeyboardScriptDrivesHelpDialogAndQuickFilter(t *testing.T) {
 	}
 }
 
+// TestKeyboardScriptOpensTheSearchPage proves Ctrl+K (and Meta+K on macOS)
+// opens the dedicated search page. The binding has to be handled before the
+// handler's modifier guard, which drops every other modified key, must not fire
+// while the user is typing, and must leave the unmodified keys alone.
+func TestKeyboardScriptOpensTheSearchPage(t *testing.T) {
+	rec := get(t, "/static/keyboard.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+
+	open := `window.location.assign("/mail/search");`
+	openAt := strings.Index(body, open)
+	if openAt < 0 {
+		t.Fatalf("keyboard.js does not open /mail/search")
+	}
+	bindingAt := strings.Index(body, `(event.key === "k" || event.key === "K")`)
+	if bindingAt < 0 || bindingAt > openAt {
+		t.Fatalf("the Ctrl+K condition does not precede the navigation")
+	}
+	for _, want := range []string{
+		`event.ctrlKey || event.metaKey`,
+		`!event.shiftKey`,
+		`event.key === "k"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("keyboard.js Ctrl+K binding missing %q", want)
+		}
+	}
+	guard := `if (event.ctrlKey || event.metaKey || event.altKey) return;`
+	guardAt := strings.Index(body, guard)
+	if guardAt < 0 {
+		t.Fatalf("keyboard.js lost the modifier guard %q", guard)
+	}
+	if openAt > guardAt {
+		t.Error("Ctrl+K must be handled before the modifier guard, or it never fires")
+	}
+	// The search binding must not hijack the key while a field has focus; the
+	// typing guard inside it is the same helper the rest of the handler uses.
+	binding := body[bindingAt : openAt+len(open)]
+	if !strings.Contains(binding, "isTyping(event.target)") {
+		t.Error("Ctrl+K does not yield to a focused text field")
+	}
+}
+
 // TestKeyboardScriptYieldsToOpenHelpDialog proves the keydown handler stops
 // before it dispatches any page shortcut while the help dialog is open — focus
 // then sits on the dialog's Close button, which isTyping does not recognise —

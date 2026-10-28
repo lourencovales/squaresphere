@@ -233,7 +233,8 @@ func TestMailPageHeaderNamesTheFolderAndCounts(t *testing.T) {
 
 // TestMailPageHeaderRendersTheQuickFilter proves the quick filter's controls and
 // htmx wiring: one labelled text input, three named chips, the list as the only
-// target, and the advanced search form still present until ticket 09 removes it.
+// target, and — since ticket 09 — a plain link to the dedicated search page in
+// place of the old seven-field form.
 func TestMailPageHeaderRendersTheQuickFilter(t *testing.T) {
 	s := messageTestServer(t, &fakeMessageStore{rows: []MailMessage{{UID: 1, Subject: "row"}}})
 
@@ -262,8 +263,8 @@ func TestMailPageHeaderRendersTheQuickFilter(t *testing.T) {
 		`<span>Flagged</span>`,
 		`<span>Attachments</span>`,
 		`type="hidden" name="folder" value="INBOX"`,
-		// The advanced search form stays in the header until ticket 09.
-		`class="mail-search"`,
+		// The dedicated search page replaces the header form (ticket 09).
+		`<a class="mail-search-link" href="/mail/search?folder=INBOX">Search</a>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("mail header missing %q:\n%s", want, body)
@@ -274,6 +275,42 @@ func TestMailPageHeaderRendersTheQuickFilter(t *testing.T) {
 	// (the same trap TestComposeFormAutosaveTrigger pins).
 	if strings.Contains(body, "changed") {
 		t.Errorf("quick filter still uses the htmx 4-dead `changed` trigger:\n%s", body)
+	}
+}
+
+// TestMailHeaderHasNoAdvancedSearchForm proves the seven-field form left the
+// header (ticket 09): the header now offers a plain link to the dedicated search
+// page carrying the folder, and none of the old form's fields render there. The
+// quick filter is untouched.
+func TestMailHeaderHasNoAdvancedSearchForm(t *testing.T) {
+	s := messageTestServer(t, &fakeMessageStore{rows: []MailMessage{{UID: 1}}})
+
+	rec := httptest.NewRecorder()
+	s.handleMail(rec, messageRequest(t, "/mail?folder=Archive"))
+	body := rec.Body.String()
+
+	// The header ends where the mail body starts; the search page is not part of
+	// this document, so an old field name anywhere is a leftover.
+	for _, banned := range []string{
+		`class="mail-search"`,
+		`name="subject"`,
+		`name="from"`,
+		`name="text"`,
+		`name="since"`,
+		`name="before"`,
+		`class="search-filters"`,
+	} {
+		if strings.Contains(body, banned) {
+			t.Errorf("mail page still carries the retired search form (%q):\n%s", banned, body)
+		}
+	}
+	for _, want := range []string{
+		`<a class="mail-search-link" href="/mail/search?folder=Archive">Search</a>`,
+		`id="quick-filter-q"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("mail header missing %q:\n%s", want, body)
+		}
 	}
 }
 

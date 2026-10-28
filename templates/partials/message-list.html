@@ -45,8 +45,8 @@
 {{define "message-rows"}}
 {{range .Messages}}{{if .Earlier}}<tr class="message-divider"><td colspan="{{if $.Bulk}}4{{else}}3{{end}}">Earlier</td></tr>{{end}}<tr class="message-row{{if .Unread}} unread{{end}}" data-message-row="{{.UID}}">
 {{if $.Bulk}}<td class="message-select"><input type="checkbox" name="uid" value="{{.UID}}" form="bulk-form" aria-label="Select message from {{.From}}"></td>{{end}}<td class="message-from">{{.From}}</td>
-<td class="message-subject">{{if .Unread}}<span class="message-unread-dot" aria-hidden="true"></span>{{end}}<a class="message-link" href="{{$.MessageURL .UID}}" hx-get="{{$.MessageURL .UID}}" hx-target="#mail-pane" hx-swap="innerHTML show:top">{{if .Flagged}}<span class="message-flag" title="Flagged">Flagged</span> {{end}}{{if .HasAttachment}}<span class="message-attachment" title="Has attachment">Attachment</span> {{end}}{{.Subject}}</a></td>
-<td class="message-date">{{.DateLabel}}</td>
+<td class="message-subject">{{if .Unread}}<span class="message-unread-dot" aria-hidden="true"></span>{{end}}<a class="message-link" href="{{$.MessageURL .}}" hx-get="{{$.MessageURL .}}" hx-target="#mail-pane" hx-swap="innerHTML show:top">{{if .Flagged}}<span class="message-flag" title="Flagged">Flagged</span> {{end}}{{if .HasAttachment}}<span class="message-attachment" title="Has attachment">Attachment</span> {{end}}{{.Subject}}</a></td>
+<td class="message-date">{{if .Folder}}<span class="message-folder">{{.Folder}}</span> {{end}}{{.DateLabel}}</td>
 </tr>
 {{end}}
 {{end}}

@@ -899,24 +899,53 @@ func checkInvitation(ctx context.Context, base string, env map[string]string) {
 
 // ---------- CHECK: search ----------
 
+// checkSearch drives the dedicated search page (v1.5 ticket 09). It opens it from
+// the mail header's Search link, runs one query through the page's primary input
+// and asserts the results carry removable criteria chips, follows the pager when
+// the corpus has a second page, and then asserts a body term under All folders is
+// refused with the scope notice rather than silently dropped.
 func checkSearch(ctx context.Context, base string) {
 	const query = "Fixture"
+	rows, chips, err := searchRun(ctx, base, query)
+	if err != nil {
+		addResult("SEARCH", "FAIL", err.Error())
+		return
+	}
+	paging, err := searchPaging(ctx)
+	if err != nil {
+		addResult("SEARCH", "FAIL", err.Error())
+		return
+	}
+	scopeErr, err := searchBodyScopeError(ctx, base, query)
+	if err != nil {
+		addResult("SEARCH", "FAIL", err.Error())
+		return
+	}
+	addResult("SEARCH", "PASS", fmt.Sprintf(
+		"query %q rendered %d message row(s) with %d removable criteria chip(s); %s; body term under All folders refused with %q",
+		query, rows, chips, paging, scopeErr))
+}
+
+// searchRun opens /mail, follows the header's Search link, and runs query through
+// the page's primary input. It returns the rendered row and chip counts.
+func searchRun(ctx context.Context, base, query string) (int, int, error) {
 	if err := doSteps(ctx, 20*time.Second,
 		chromedp.Navigate(base+"/mail"),
-		chromedp.WaitVisible(chromedp.CSS("form.mail-search input[name=subject]")),
-		chromedp.SendKeys(chromedp.CSS("form.mail-search input[name=subject]"), query),
-		chromedp.Click(chromedp.CSS("form.mail-search button[type=submit]")),
+		chromedp.WaitVisible(chromedp.CSS("a.mail-search-link")),
+		chromedp.Click(chromedp.CSS("a.mail-search-link")),
+		chromedp.WaitVisible(chromedp.CSS("form.search-form input[name=subject]")),
+		chromedp.SendKeys(chromedp.CSS("form.search-form input[name=subject]"), query),
+		chromedp.Click(chromedp.CSS("form.search-form button[type=submit]")),
 	); err != nil {
-		addResult("SEARCH", "FAIL", fmt.Sprintf("could not drive the search form: %v", err))
-		return
+		return 0, 0, fmt.Errorf("could not drive the search page: %w", err)
 	}
 
 	type searchState struct {
 		Results bool   `json:"results"`
 		Rows    int    `json:"rows"`
+		Chips   int    `json:"chips"`
 		Empty   bool   `json:"empty"`
 		Error   string `json:"error"`
-		Source  string `json:"source"`
 	}
 	deadline := time.Now().Add(15 * time.Second)
 	for {
@@ -925,29 +954,74 @@ func checkSearch(ctx context.Context, base string) {
 			return {
 				results: !!r,
 				rows: document.querySelectorAll('#search-results [data-message-row]').length,
+				chips: document.querySelectorAll('#search-results .search-chip').length,
 				empty: !!document.querySelector('.search-empty'),
-				error: (document.querySelector('.search-error') || {}).textContent || '',
-				source: r ? (r.getAttribute('data-source') || '') : ''
+				error: (document.querySelector('.search-error') || {}).textContent || ''
 			};
 		})()`)
 		if err == nil {
-			if st.Results && st.Rows > 0 {
-				addResult("SEARCH", "PASS", fmt.Sprintf(
-					"query %q rendered a results list with %d message row(s) (source=%s)", query, st.Rows, st.Source))
-				return
+			if st.Results && st.Rows > 0 && st.Chips > 0 {
+				return st.Rows, st.Chips, nil
 			}
 			if st.Error != "" {
-				addResult("SEARCH", "FAIL", fmt.Sprintf("query %q returned an error fragment: %q", query, strings.TrimSpace(st.Error)))
-				return
+				return 0, 0, fmt.Errorf("query %q returned an error fragment: %q", query, strings.TrimSpace(st.Error))
 			}
 			if st.Empty {
-				addResult("SEARCH", "FAIL", fmt.Sprintf("query %q matched nothing in the seeded corpus", query))
-				return
+				return 0, 0, fmt.Errorf("query %q matched nothing in the seeded corpus", query)
 			}
 		}
 		if time.Now().After(deadline) {
-			addResult("SEARCH", "FAIL", fmt.Sprintf("query %q did not render a results list within 15s", query))
-			return
+			return 0, 0, fmt.Errorf("query %q did not render a results list within 15s", query)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+// searchPaging follows the result pager's Older link when the corpus has a second
+// page. A single page leaves nothing to exercise, which is not a failure.
+func searchPaging(ctx context.Context) (string, error) {
+	older, err := evalJSON[bool](ctx, 5*time.Second, `!!document.querySelector('a.pager-older')`)
+	if err != nil || !older {
+		return "single page of results (no pager to exercise)", nil
+	}
+	if err := doSteps(ctx, 15*time.Second, chromedp.Click(chromedp.CSS("a.pager-older"))); err != nil {
+		return "", fmt.Errorf("could not follow the result pager: %w", err)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		page, err := evalJSON[string](ctx, 5*time.Second,
+			`(document.querySelector('.pager-page') || {}).textContent || ''`)
+		if err == nil && strings.Contains(page, "Page 2") {
+			return "pager reached page 2 keeping the query", nil
+		}
+		if time.Now().After(deadline) {
+			return "", fmt.Errorf("the result pager did not reach page 2")
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+// searchBodyScopeError asks for a body term under All folders and returns the
+// notice the page renders. The term must be refused, not silently ignored (D12).
+func searchBodyScopeError(ctx context.Context, base, query string) (string, error) {
+	if err := doSteps(ctx, 15*time.Second,
+		chromedp.Navigate(base+"/mail/search?folder=INBOX&scope=all&text="+query),
+	); err != nil {
+		return "", fmt.Errorf("could not open the body-scope query: %w", err)
+	}
+	var last string
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		msg, err := evalJSON[string](ctx, 5*time.Second,
+			`(document.querySelector('.search-error') || {}).textContent || ''`)
+		if err == nil {
+			last = strings.TrimSpace(msg)
+			if strings.Contains(last, "Body search needs a folder") {
+				return last, nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return "", fmt.Errorf("a body term under All folders was not refused (notice=%q)", last)
 		}
 		time.Sleep(300 * time.Millisecond)
 	}

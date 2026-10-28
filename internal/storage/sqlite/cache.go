@@ -263,10 +263,70 @@ func (r *EnvelopeRepository) Search(ctx context.Context, userID int64, mailbox s
 		return nil, fmt.Errorf("search envelopes %d/%q: offset must not be negative, got %d", userID, mailbox, offset)
 	}
 
-	conds := []string{"user_id = ?", "mailbox = ?", "uidvalidity = ?"}
-	args := []any{userID, mailbox, uidValidity}
-	// addText applies one text criterion: through the trigram index when the
-	// term is long enough, else through the given JSON-scan condition.
+	conds, args := searchConds(userID, mailbox, uidValidity, f)
+	query := `SELECT ` + envelopeColumns + `
+FROM envelope_cache
+WHERE ` + strings.Join(conds, "\n  AND ") + `
+ORDER BY internaldate DESC NULLS LAST, uid DESC
+LIMIT ? OFFSET ?`
+	args = append(args, limit, offset)
+
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("search envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	defer rows.Close()
+
+	out, err := scanEnvelopes(rows)
+	if err != nil {
+		return nil, fmt.Errorf("search envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	return out, nil
+}
+
+// SearchAll is Search across every mailbox cached for userID: the same criteria
+// and the same newest-first order, with the mailbox breaking the tie the UID
+// cannot break across folders so paging stays total. Each row carries its own
+// Mailbox, so a cross-folder result can label and link the folder it came from.
+func (r *EnvelopeRepository) SearchAll(ctx context.Context, userID int64, f cache.SearchFilter, limit, offset int) ([]cache.Envelope, error) {
+	if limit < 1 {
+		return nil, fmt.Errorf("search all envelopes %d: limit must be at least 1, got %d", userID, limit)
+	}
+	if offset < 0 {
+		return nil, fmt.Errorf("search all envelopes %d: offset must not be negative, got %d", userID, offset)
+	}
+
+	conds, args := searchConds(userID, "", 0, f)
+	query := `SELECT ` + envelopeColumns + `
+FROM envelope_cache
+WHERE ` + strings.Join(conds, "\n  AND ") + `
+ORDER BY internaldate DESC NULLS LAST, uid DESC, mailbox ASC
+LIMIT ? OFFSET ?`
+	args = append(args, limit, offset)
+
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("search all envelopes %d: %w", userID, err)
+	}
+	defer rows.Close()
+
+	out, err := scanEnvelopes(rows)
+	if err != nil {
+		return nil, fmt.Errorf("search all envelopes %d: %w", userID, err)
+	}
+	return out, nil
+}
+
+// searchConds builds the WHERE predicates and arguments the folder search and
+// the cross-mailbox search share, so the two cannot drift apart. An empty
+// mailbox scopes the query to every cached mailbox for userID.
+func searchConds(userID int64, mailbox string, uidValidity uint32, f cache.SearchFilter) ([]string, []any) {
+	conds := []string{"user_id = ?"}
+	args := []any{userID}
+	if mailbox != "" {
+		conds = append(conds, "mailbox = ?", "uidvalidity = ?")
+		args = append(args, mailbox, uidValidity)
+	}
 	addText := func(term, ftsColumns, scanCond string, scanArgs ...any) {
 		if term == "" {
 			return
@@ -294,25 +354,7 @@ func (r *EnvelopeRepository) Search(ctx context.Context, userID int64, mailbox s
 	}
 	conds = append(conds, "(flags & ?) = ?", "(flags & ?) = 0")
 	args = append(args, f.HasFlags, f.HasFlags, f.NotFlags)
-
-	query := `SELECT ` + envelopeColumns + `
-FROM envelope_cache
-WHERE ` + strings.Join(conds, "\n  AND ") + `
-ORDER BY internaldate DESC NULLS LAST, uid DESC
-LIMIT ? OFFSET ?`
-	args = append(args, limit, offset)
-
-	rows, err := r.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("search envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
-	}
-	defer rows.Close()
-
-	out, err := scanEnvelopes(rows)
-	if err != nil {
-		return nil, fmt.Errorf("search envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
-	}
-	return out, nil
+	return conds, args
 }
 
 // ftsPhrase returns term as an FTS5 phrase and reports whether the trigram

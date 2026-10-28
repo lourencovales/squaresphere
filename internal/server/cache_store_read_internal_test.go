@@ -25,6 +25,11 @@ type fakeEnvelopes struct {
 	filteredLists  int
 	filteredCounts int
 	lastFilter     cache.ListFilter
+	// searchAllCalls and lastSearch count and record the cross-mailbox search
+	// path, so a test can prove a scope choice reached SearchAll (and that a
+	// folder search did not).
+	searchAllCalls int
+	lastSearch     cache.SearchFilter
 	upserts        []cache.Envelope
 	batches        [][]cache.Envelope
 	deleted        []string
@@ -62,6 +67,12 @@ func (f *fakeEnvelopes) Count(context.Context, int64, string, uint32) (int, erro
 }
 
 func (f *fakeEnvelopes) Search(context.Context, int64, string, uint32, cache.SearchFilter, int, int) ([]cache.Envelope, error) {
+	return f.rows, f.listErr
+}
+
+func (f *fakeEnvelopes) SearchAll(_ context.Context, _ int64, filter cache.SearchFilter, _, _ int) ([]cache.Envelope, error) {
+	f.searchAllCalls++
+	f.lastSearch = filter
 	return f.rows, f.listErr
 }
 
@@ -376,6 +387,58 @@ func TestSearchSurfacesIndexError(t *testing.T) {
 	store := NewCachedSearchStore(nil, &fakeIndexRepo{err: boom}, &fakeEnvelopes{})
 	if _, err := store.Search(t.Context(), SearchQuery{UserID: 1, Mailbox: "INBOX", Subject: "hi"}, 20, 0); !errors.Is(err, boom) {
 		t.Fatalf("Search = %v, want the index error rather than a fallback", err)
+	}
+}
+
+// TestSearchAllFoldersReadsTheCrossMailboxCache proves the All folders scope is
+// answered from the envelope cache across mailboxes — no mailbox index needed,
+// no IMAP — and that each result carries the folder it came from so the page can
+// label and link it.
+func TestSearchAllFoldersReadsTheCrossMailboxCache(t *testing.T) {
+	inbox := oneEnvelope(t, 5, "Quarterly report")
+	archive := oneEnvelope(t, 9, "Quarterly report archived")
+	archive.Mailbox = "Archive"
+	archive.UIDValidity = 10
+	env := &fakeEnvelopes{rows: []cache.Envelope{archive, inbox}}
+	// No index rows: an All folders search must not need per-mailbox state.
+	store := NewCachedSearchStore(nil, &fakeIndexRepo{err: errors.New("index must not be read")}, env)
+
+	res, err := store.Search(t.Context(), SearchQuery{UserID: 1, Mailbox: "INBOX", AllFolders: true, Subject: "report"}, 20, 0)
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if res.Source != SearchSourceCache {
+		t.Errorf("Source = %v, want the cache", res.Source)
+	}
+	if env.searchAllCalls != 1 {
+		t.Errorf("SearchAll calls = %d, want 1", env.searchAllCalls)
+	}
+	if env.lastSearch.Subject != "report" {
+		t.Errorf("SearchAll filter subject = %q, want report", env.lastSearch.Subject)
+	}
+	if len(res.Messages) != 2 {
+		t.Fatalf("Messages = %+v, want both rows", res.Messages)
+	}
+	for i, want := range []string{"Archive", "INBOX"} {
+		if res.Messages[i].Folder != want {
+			t.Errorf("message %d folder = %q, want %q", i, res.Messages[i].Folder, want)
+		}
+	}
+}
+
+// TestSearchAllFoldersRefusesABodyTerm proves the store keeps the folder
+// boundary the page states: a body term has no cross-mailbox answer, so the
+// store refuses it instead of dropping the term or fanning IMAP SEARCH out.
+func TestSearchAllFoldersRefusesABodyTerm(t *testing.T) {
+	env := &fakeEnvelopes{}
+	store := NewCachedSearchStore(nil, &fakeIndexRepo{}, env)
+
+	_, err := store.Search(t.Context(), SearchQuery{UserID: 1, Mailbox: "INBOX", AllFolders: true, Text: "hello"}, 20, 0)
+	if err == nil {
+		t.Fatal("a cross-mailbox body search returned no error")
+	}
+	if env.searchAllCalls != 0 {
+		t.Errorf("SearchAll calls = %d, want 0", env.searchAllCalls)
 	}
 }
 

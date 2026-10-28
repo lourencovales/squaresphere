@@ -197,23 +197,131 @@ a {
   gap: 0.5rem;
 }
 
-.mail-search {
+/* == surface: search page ==
+ *
+ * The dedicated search page (ticket v1.5/09) is one column: the way back, one
+ * primary input, a disclosure for the rest of the criteria, the scope choice,
+ * and the results in the same .mail-pane panel the message list uses. Nothing
+ * here introduces a colour or an elevation: the chips are control-bg pills with
+ * a border-control edge, the same treatment as the quick filter's chips.
+ */
+
+.search-page {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.search-toolbar {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem 0.75rem;
-  align-items: end;
+  align-items: baseline;
 }
 
-.mail-search label {
+.search-form {
   display: flex;
   flex-direction: column;
+  gap: 0.5rem;
+  width: 100%;
+  max-width: 42rem;
+  padding: 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.search-form label,
+.search-form legend,
+.search-hint {
   font-size: 0.8rem;
   color: var(--text-muted);
 }
 
-.mail-search input[type="search"],
-.mail-search input[type="date"] {
-  min-width: 8rem;
+.search-field {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.search-more > summary {
+  cursor: pointer;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.search-more-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  padding-top: 0.4rem;
+}
+
+.search-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  margin: 0;
+}
+
+.search-check {
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.search-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.search-scope > label {
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+  color: var(--text);
+}
+
+.search-hint {
+  margin: 0;
+}
+
+.search-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.search-chip {
+  display: inline-flex;
+  gap: 0.25rem;
+  align-items: center;
+  padding: 0.1rem 0.6rem;
+  background: var(--control-bg);
+  border: 1px solid var(--border-control);
+  border-radius: 999px;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.search-chip-remove {
+  color: var(--text-muted);
+}
+
+/*
+ * The result rows name the folder a message was found in when the search
+ * spanned folders, so the date column does not read as if every row came from
+ * the same place. Muted, so the date stays the row's metadata.
+ */
+.message-folder {
+  color: var(--text-muted);
 }
 
 /* The narrow-screen menu carries what the desktop nav and the app bar hold at
@@ -238,27 +346,6 @@ a {
   flex-direction: column;
   gap: 0.25rem;
   padding-top: 0.4rem;
-}
-
-/* The filters ship inside <details open> so the wide layout keeps the single
- * row the form had before: the summary is hidden and the disclosure's body is
- * one flex row, which the form places between the subject field and the
- * button. Styling the body rather than flattening the details keeps this clear
- * of ::details-content, which every engine renders as a box of its own. The
- * max-width query below restores the disclosure once the row no longer fits. */
-.mail-search .search-filters {
-  flex: 0 1 auto;
-}
-
-.mail-search .search-filters > summary {
-  display: none;
-}
-
-.mail-search .search-filters-body {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 0.75rem;
-  align-items: end;
 }
 
 /* Three-pane layout: folders, message list, opened message. On wide screens
@@ -1022,51 +1109,12 @@ kbd {
     flex: 1 0 100%;
   }
 
-  .mail-search {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: end;
-    gap: 0.4rem 0.5rem;
-    width: 100%;
+  .search-form {
+    max-width: none;
   }
 
-  .mail-search > label {
-    grid-area: 1 / 1;
-  }
-
-  .mail-search > button {
-    grid-area: 1 / 2;
-  }
-
-  .mail-search .search-filters {
-    grid-area: 2 / 1 / 3 / 3;
-  }
-
-  .mail-search .search-filters-body {
-    display: block;
-  }
-
-  .mail-search .search-filters > summary {
-    display: list-item;
-    font-size: 0.8rem;
-    color: var(--text-muted);
-    cursor: pointer;
-  }
-
-  .mail-search .search-filters label:not(.search-check) {
-    margin-top: 0.4rem;
-  }
-
-  .mail-search .search-check {
-    flex-direction: row;
-    gap: 0.35rem;
-    align-items: center;
-  }
-
-  .mail-search input[type="search"],
-  .mail-search input[type="date"] {
-    width: 100%;
-    min-width: 0;
+  .search-more-body {
+    flex-direction: column;
   }
 
   /* The label takes the row and the field fills it, so the filter stays one

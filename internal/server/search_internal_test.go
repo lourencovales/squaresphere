@@ -3,10 +3,12 @@ package server
 import (
 	"context"
 	"errors"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -45,15 +47,45 @@ func searchTestServer(t *testing.T, store SearchStore) *Server {
 	return New(logger, ren, nil, WithSearch(store))
 }
 
-// renderSearch drives handleMailSearch and asserts a 200, returning the body.
-func renderSearch(t *testing.T, s *Server, target string) string {
+// doSearch drives handleMailSearch and asserts a 200, returning the recorder so
+// a test can read the body, the cookies the handler set, and the store's view of
+// the query. An htmx request takes the fragment path; anything else gets the full
+// page.
+func doSearch(t *testing.T, s *Server, target string, htmx bool, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	t.Helper()
+	req := messageRequest(t, target)
+	if htmx {
+		req.Header.Set("HX-Request", "true")
+	}
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
 	rec := httptest.NewRecorder()
-	s.handleMailSearch(rec, messageRequest(t, target))
+	s.handleMailSearch(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("handleMailSearch(%s) status = %d, want 200", target, rec.Code)
 	}
-	return rec.Body.String()
+	return rec
+}
+
+// renderSearch drives handleMailSearch as a plain request and returns the body of
+// the full dedicated page.
+func renderSearch(t *testing.T, s *Server, target string) string {
+	t.Helper()
+	return doSearch(t, s, target, false).Body.String()
+}
+
+// searchScopeCookieValue returns the value of the scope cookie the handler set,
+// which is how the page remembers the last choice.
+func searchScopeCookieValue(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == searchScopeCookie {
+			return c.Value
+		}
+	}
+	t.Fatalf("the search handler set no %q cookie", searchScopeCookie)
+	return ""
 }
 
 // TestSearchRendersResultsAndSource pins the result columns, the cached row, and
@@ -152,12 +184,13 @@ func TestSearchStoreFailureRendersError(t *testing.T) {
 }
 
 // TestSearchQueryPassedToStore pins the parsed criteria, the account key, the
-// paging arithmetic, and the folder default.
+// paging arithmetic, and the folder default on the This folder scope, the one a
+// body term needs.
 func TestSearchQueryPassedToStore(t *testing.T) {
 	store := &fakeSearchStore{}
 	s := searchTestServer(t, store)
 
-	renderSearch(t, s, "/mail/search?subject=report&from=alice&to=bob&text=hello&since=2026-01-02&before=2026-02-03&unread=1&flagged=1&page=3")
+	renderSearch(t, s, "/mail/search?scope=folder&subject=report&from=alice&to=bob&text=hello&since=2026-01-02&before=2026-02-03&unread=1&flagged=1&page=3")
 
 	q := store.lastQuery
 	if q.UserID != 7 {
@@ -165,6 +198,9 @@ func TestSearchQueryPassedToStore(t *testing.T) {
 	}
 	if q.Mailbox != "INBOX" {
 		t.Errorf("store mailbox = %q, want default INBOX", q.Mailbox)
+	}
+	if q.AllFolders {
+		t.Error("store searched every folder for a This folder query")
 	}
 	for _, tc := range []struct{ name, got, want string }{
 		{"subject", q.Subject, "report"},
@@ -342,5 +378,294 @@ func TestSearchRejectsUnparseableDate(t *testing.T) {
 	}
 	if !strings.Contains(body, `id="search-error"`) || !strings.Contains(body, `data-error-for="search-since"`) {
 		t.Errorf("date error is not associated with the Since input:\n%s", body)
+	}
+}
+
+// TestSearchRendersFullPageForAPlainRequest proves the route is now a dedicated
+// page: an app bar with the way back to the mailbox, one primary input, the rest
+// of the criteria behind a disclosure, the scope control, and the results in the
+// pane the pager swaps — wrapped in the base layout.
+func TestSearchRendersFullPageForAPlainRequest(t *testing.T) {
+	store := &fakeSearchStore{result: SearchResults{
+		Messages: []MailMessage{{UID: 4, Subject: "Quarterly report", Folder: "Archive"}},
+		Source:   SearchSourceCache,
+	}}
+	s := searchTestServer(t, store)
+
+	body := doSearch(t, s, "/mail/search?folder=Archive&subject=report", false).Body.String()
+
+	for _, want := range []string{
+		"<!doctype html>",
+		`class="search-page"`,
+		`href="/mail?folder=Archive"`,
+		"Back to mail",
+		`<h1 id="search-title">Search</h1>`,
+		`method="get" action="/mail/search"`,
+		`id="search-subject" type="search" name="subject" value="report"`,
+		`type="hidden" name="folder" value="Archive"`,
+		`<details class="search-more">`,
+		`name="from"`,
+		`name="to"`,
+		`name="text"`,
+		`name="since"`,
+		`name="before"`,
+		`name="unread"`,
+		`name="flagged"`,
+		`name="scope" value="all" checked`,
+		`name="scope" value="folder"`,
+		`This folder (Archive)`,
+		`id="mail-pane"`,
+		`class="search-results"`,
+		`class="message-table search-table"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("search page missing %q:\n%s", want, body)
+		}
+	}
+}
+
+// TestSearchRendersOnlyTheFragmentForAnHTMXRequest proves the compatibility
+// path: an htmx request still gets the results fragment for a #mail-pane swap,
+// with no form and no page shell.
+func TestSearchRendersOnlyTheFragmentForAnHTMXRequest(t *testing.T) {
+	store := &fakeSearchStore{result: SearchResults{
+		Messages: []MailMessage{{UID: 4, Subject: "Quarterly report"}},
+		Source:   SearchSourceCache,
+	}}
+	s := searchTestServer(t, store)
+
+	body := doSearch(t, s, "/mail/search?subject=report", true).Body.String()
+
+	if strings.Contains(body, "<!doctype html>") {
+		t.Errorf("htmx request got the full layout:\n%s", body)
+	}
+	for _, banned := range []string{`class="search-page"`, `class="search-form"`, "Back to mail", `id="mail-pane"`} {
+		if strings.Contains(body, banned) {
+			t.Errorf("htmx fragment carries the page shell %q:\n%s", banned, body)
+		}
+	}
+	for _, want := range []string{`class="search-results"`, `class="message-table search-table"`, "Quarterly report"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("search fragment missing %q:\n%s", want, body)
+		}
+	}
+}
+
+// TestSearchDefaultsToAllFolders proves the default scope is All folders: the
+// store is asked for a cross-mailbox search, the page selects that option, and
+// the handler remembers it in the cookie.
+func TestSearchDefaultsToAllFolders(t *testing.T) {
+	store := &fakeSearchStore{}
+	s := searchTestServer(t, store)
+
+	rec := doSearch(t, s, "/mail/search?subject=report", false)
+
+	if !store.lastQuery.AllFolders {
+		t.Error("a plain search did not ask for every folder")
+	}
+	if got := searchScopeCookieValue(t, rec); got != string(searchScopeAll) {
+		t.Errorf("remembered scope = %q, want %q", got, searchScopeAll)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, `name="scope" value="all" checked`) {
+		t.Errorf("the page does not show All folders as chosen:\n%s", body)
+	}
+}
+
+// TestSearchNarrowsToThisFolderFromTheCookie proves the remembered scope: with
+// no ?scope= in the URL, the cookie decides, and the page opens on that choice.
+func TestSearchNarrowsToThisFolderFromTheCookie(t *testing.T) {
+	store := &fakeSearchStore{}
+	s := searchTestServer(t, store)
+
+	rec := doSearch(t, s, "/mail/search?folder=Archive&subject=report", false,
+		&http.Cookie{Name: searchScopeCookie, Value: string(searchScopeFolder)})
+
+	if store.lastQuery.AllFolders {
+		t.Error("the remembered This folder scope did not reach the store")
+	}
+	if store.lastQuery.Mailbox != "Archive" {
+		t.Errorf("store mailbox = %q, want Archive", store.lastQuery.Mailbox)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, `name="scope" value="folder" checked`) {
+		t.Errorf("the page does not show This folder as chosen:\n%s", body)
+	}
+	if got := searchScopeCookieValue(t, rec); got != string(searchScopeFolder) {
+		t.Errorf("remembered scope = %q, want %q", got, searchScopeFolder)
+	}
+}
+
+// TestSearchURLScopeWinsOverTheCookie proves the URL is authoritative when it
+// carries a scope, and that the handler then remembers the new choice.
+func TestSearchURLScopeWinsOverTheCookie(t *testing.T) {
+	store := &fakeSearchStore{}
+	s := searchTestServer(t, store)
+
+	rec := doSearch(t, s, "/mail/search?subject=report&scope=all", false,
+		&http.Cookie{Name: searchScopeCookie, Value: string(searchScopeFolder)})
+
+	if !store.lastQuery.AllFolders {
+		t.Error("?scope=all did not override the remembered This folder scope")
+	}
+	if got := searchScopeCookieValue(t, rec); got != string(searchScopeAll) {
+		t.Errorf("remembered scope = %q, want the URL's %q", got, searchScopeAll)
+	}
+
+	// An unreadable value is not a scope: the remembered one stands.
+	doSearch(t, s, "/mail/search?subject=report&scope=everywhere", false,
+		&http.Cookie{Name: searchScopeCookie, Value: string(searchScopeFolder)})
+	if store.lastQuery.AllFolders {
+		t.Error("an unknown ?scope= overrode the remembered scope")
+	}
+}
+
+// TestSearchScopeCookieIsAPreferenceNotSecurityState proves the cookie is scoped
+// to the site, is SameSite=Lax, and is readable rather than a session secret.
+func TestSearchScopeCookieIsAPreferenceNotSecurityState(t *testing.T) {
+	store := &fakeSearchStore{}
+	s := searchTestServer(t, store)
+
+	rec := doSearch(t, s, "/mail/search?subject=report&scope=folder", false)
+
+	var found *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == searchScopeCookie {
+			found = c
+		}
+	}
+	if found == nil {
+		t.Fatalf("the search handler set no %q cookie", searchScopeCookie)
+	}
+	if found.Path != "/" {
+		t.Errorf("cookie path = %q, want /", found.Path)
+	}
+	if found.SameSite != http.SameSiteLaxMode {
+		t.Errorf("cookie SameSite = %v, want Lax", found.SameSite)
+	}
+	if found.HttpOnly {
+		t.Error("the remembered scope is not security state; the cookie should not be HttpOnly")
+	}
+	if found.MaxAge <= 0 {
+		t.Errorf("cookie MaxAge = %d, want a persistent preference", found.MaxAge)
+	}
+}
+
+// TestSearchBodyTermNeedsAFolder proves a body term under All folders is refused
+// with the scope notice and never reaches the store, while the same term under
+// This folder runs the existing folder search — which is the one that can fall
+// back to IMAP.
+func TestSearchBodyTermNeedsAFolder(t *testing.T) {
+	store := &fakeSearchStore{}
+	s := searchTestServer(t, store)
+
+	body := renderSearch(t, s, "/mail/search?text=hello")
+	if !strings.Contains(body, bodyScopeError) {
+		t.Errorf("a body term under All folders is missing %q:\n%s", bodyScopeError, body)
+	}
+	if store.calls != 0 {
+		t.Errorf("a body term under All folders reached the store %d time(s), want 0", store.calls)
+	}
+	// The choice the notice names is on the page, so it can be acted on.
+	if !strings.Contains(body, `name="scope" value="folder"`) {
+		t.Errorf("the refused search does not offer the This folder choice:\n%s", body)
+	}
+
+	body = renderSearch(t, s, "/mail/search?text=hello&scope=folder")
+	if strings.Contains(body, bodyScopeError) {
+		t.Errorf("a body term under This folder was refused:\n%s", body)
+	}
+	if store.lastQuery.Text != "hello" || store.lastQuery.AllFolders {
+		t.Errorf("store query = %+v, want a body term scoped to one folder", store.lastQuery)
+	}
+}
+
+// TestSearchChipsRemoveOneCriterion proves each active criterion renders as a
+// chip whose link re-runs the search without that criterion, from page 1, with
+// the scope still applied; and that the scope is a chip too.
+func TestSearchChipsRemoveOneCriterion(t *testing.T) {
+	store := &fakeSearchStore{result: SearchResults{Messages: []MailMessage{{UID: 1, Folder: "Archive"}}}}
+	s := searchTestServer(t, store)
+
+	body := renderSearch(t, s, "/mail/search?folder=Archive&scope=folder&subject=report&from=alice&unread=1&page=2")
+
+	for _, label := range []string{"Folder: Archive", "Subject: report", "From: alice", "Unread"} {
+		if !strings.Contains(body, label) {
+			t.Errorf("missing the %q chip:\n%s", label, body)
+		}
+	}
+
+	// Dropping one criterion keeps the others and the scope, and has no page.
+	withoutSubject := url.Values{
+		"folder": {"Archive"}, "scope": {"folder"}, "from": {"alice"}, "unread": {"1"},
+	}
+	if want := "/mail/search?" + withoutSubject.Encode(); !strings.Contains(body, `href="`+html.EscapeString(want)+`"`) {
+		t.Errorf("no subject-removal chip link %q:\n%s", want, body)
+	}
+	// Dropping the scope goes back to All folders explicitly, because an absent
+	// ?scope= would fall back to the remembered This folder.
+	allFolders := url.Values{
+		"folder": {"Archive"}, "scope": {"all"}, "subject": {"report"}, "from": {"alice"}, "unread": {"1"},
+	}
+	if want := "/mail/search?" + allFolders.Encode(); !strings.Contains(body, `href="`+html.EscapeString(want)+`"`) {
+		t.Errorf("no scope-removal chip link %q:\n%s", want, body)
+	}
+}
+
+// TestSearchPagerKeepsTheScope proves paging carries the scope as well as every
+// criterion, so page 2 is the same search.
+func TestSearchPagerKeepsTheScope(t *testing.T) {
+	store := &fakeSearchStore{result: SearchResults{Messages: make([]MailMessage, defaultMessagePageSize+1)}}
+	s := searchTestServer(t, store)
+
+	body := renderSearch(t, s, "/mail/search?folder=Sent&scope=folder&subject=report&page=2")
+
+	for _, want := range []string{"scope=folder", "subject=report", "folder=Sent", "page=3", "page=1"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("search pager missing %q:\n%s", want, body)
+		}
+	}
+}
+
+// TestSearchResultsLabelAndLinkTheirFolder proves a cross-folder result says
+// which folder it came from and links to the message inside that folder, not the
+// folder the page happened to start in.
+func TestSearchResultsLabelAndLinkTheirFolder(t *testing.T) {
+	store := &fakeSearchStore{result: SearchResults{
+		Messages: []MailMessage{
+			{UID: 4, Subject: "Quarterly report", Folder: "Archive"},
+			{UID: 7, Subject: "Quarterly report sent", Folder: "Sent"},
+		},
+		Source: SearchSourceCache,
+	}}
+	s := searchTestServer(t, store)
+
+	body := renderSearch(t, s, "/mail/search?folder=INBOX&subject=report")
+
+	for _, want := range []string{
+		`<span class="message-folder">Archive</span>`,
+		`<span class="message-folder">Sent</span>`,
+		`href="/mail/message?folder=Archive&amp;page=1&amp;uid=4"`,
+		`href="/mail/message?folder=Sent&amp;page=1&amp;uid=7"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("cross-folder result missing %q:\n%s", want, body)
+		}
+	}
+}
+
+// TestSearchEmptyStateKeepsTheCriteriaVisible proves an empty result still shows
+// what was searched for, so the user can widen or correct it rather than facing a
+// blank page.
+func TestSearchEmptyStateKeepsTheCriteriaVisible(t *testing.T) {
+	s := searchTestServer(t, &fakeSearchStore{})
+
+	body := renderSearch(t, s, "/mail/search?subject=absent&from=alice")
+
+	if !strings.Contains(body, "No messages match your search.") {
+		t.Errorf("empty search is missing its notice:\n%s", body)
+	}
+	for _, want := range []string{"Subject: absent", "From: alice", `id="search-subject" type="search" name="subject" value="absent"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("empty search hid %q:\n%s", want, body)
+		}
 	}
 }

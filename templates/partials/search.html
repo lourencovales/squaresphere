@@ -1,6 +1,6 @@
 {{define "search"}}
 <div class="search-results" id="search-results" data-source="{{.Source}}" data-focus-after-swap>
-<h2 class="visually-hidden" id="search-results-title">Search results</h2>
+{{template "search-chips" .}}
 {{if .Error}}<p class="search-error" id="search-error" role="alert"{{.ErrorFieldAttr}}>{{.Error}}</p>
 {{else if .Empty}}<p class="search-empty" role="status">No messages match your search.</p>
 {{else}}<table class="message-table search-table">
@@ -13,6 +13,12 @@
 </table>
 {{template "search-pager" .}}
 {{end}}</div>
+{{end}}
+
+{{define "search-chips"}}
+{{if .Chips}}<ul class="search-chips" aria-label="Search criteria">
+{{range .Chips}}<li><a class="search-chip" href="{{.RemoveURL}}" hx-get="{{.RemoveURL}}" hx-target="#mail-pane" hx-swap="innerHTML show:top">{{.Label}}<span class="search-chip-remove" aria-hidden="true"> ×</span><span class="visually-hidden"> (remove)</span></a></li>
+{{end}}</ul>{{end}}
 {{end}}
 
 {{define "search-pager"}}

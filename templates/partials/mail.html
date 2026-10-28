@@ -4,6 +4,7 @@
 <h1 id="mail-title">{{.FolderName}}</h1>
 <nav class="mail-toolbar-actions" aria-label="Mail actions">
 <button type="button" class="btn-primary" hx-get="/compose" hx-target="#mail-pane" hx-swap="innerHTML">Compose</button>
+<a class="mail-search-link" href="/mail/search?folder={{.Selected}}">Search</a>
 <a class="mail-settings" href="/settings" hx-get="/settings" hx-target="#mail-pane" hx-swap="innerHTML">Settings</a>
 <a class="mail-filters" href="/filters" hx-get="/filters" hx-target="#mail-pane" hx-swap="innerHTML">Filters</a>
 <a class="mail-contacts" href="/contacts" hx-get="/contacts" hx-target="#mail-pane" hx-swap="innerHTML">Contacts</a>
@@ -13,6 +14,7 @@
 <details class="mail-menu">
 <summary>Menu</summary>
 <nav aria-label="Mail menu">
+<a class="mail-search-link" href="/mail/search?folder={{.Selected}}">Search</a>
 <a class="mail-settings" href="/settings" hx-get="/settings" hx-target="#mail-pane" hx-swap="innerHTML">Settings</a>
 <a class="mail-filters" href="/filters" hx-get="/filters" hx-target="#mail-pane" hx-swap="innerHTML">Filters</a>
 <a class="mail-contacts" href="/contacts" hx-get="/contacts" hx-target="#mail-pane" hx-swap="innerHTML">Contacts</a>
@@ -29,23 +31,6 @@
 <form class="signout" method="post" action="/logout" hx-post="/logout" hx-target="#main" hx-swap="innerHTML">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <button type="submit">Sign out</button>
-</form>
-<form class="mail-search" method="get" action="/mail/search" hx-get="/mail/search" hx-target="#mail-pane" hx-swap="innerHTML" role="search">
-<input type="hidden" name="folder" value="{{.Selected}}">
-<label>Subject <input type="search" name="subject"></label>
-<details class="search-filters" open>
-<summary>Filters</summary>
-<div class="search-filters-body">
-<label>From <input type="search" name="from"></label>
-<label>To <input type="search" name="to"></label>
-<label>Body <input type="search" name="text"></label>
-<label>Since <input id="search-since" type="date" name="since"></label>
-<label>Before <input id="search-before" type="date" name="before"></label>
-<label class="search-check"><input type="checkbox" name="unread" value="1"> Unread</label>
-<label class="search-check"><input type="checkbox" name="flagged" value="1"> Flagged</label>
-</div>
-</details>
-<button type="submit">Search</button>
 </form>
 </header>
 <div class="mail-body">

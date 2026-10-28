@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -27,8 +28,11 @@ func TestHelpDocumentsKeyboardShortcuts(t *testing.T) {
 	if len(keyboardShortcuts) == 0 {
 		t.Fatal("keyboardShortcuts is empty")
 	}
+	// html/template escapes "+" in text as &#43;, so the key glyphs are compared
+	// in the unescaped document.
+	text := html.UnescapeString(body)
 	for _, sc := range keyboardShortcuts {
-		if !strings.Contains(body, sc.Keys) {
+		if !strings.Contains(text, sc.Keys) {
 			t.Errorf("help is missing keys %q:\n%s", sc.Keys, body)
 		}
 		if !strings.Contains(body, sc.Action) {
@@ -141,7 +145,7 @@ func TestMailPageRendersShortcutHelpDialog(t *testing.T) {
 		dialog = dialog[:end]
 	}
 	for _, sc := range keyboardShortcuts {
-		if !strings.Contains(dialog, "<kbd>"+sc.Keys+"</kbd>") {
+		if !strings.Contains(html.UnescapeString(dialog), "<kbd>"+sc.Keys+"</kbd>") {
 			t.Errorf("help dialog is missing keys %q:\n%s", sc.Keys, dialog)
 		}
 	}

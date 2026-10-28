@@ -68,6 +68,11 @@ type MailMessage struct {
 	Flagged       bool
 	HasAttachment bool
 
+	// Folder is the mailbox the row was found in. Only a search that spans
+	// folders sets it: the list is one folder already, so its rows leave it
+	// empty and the row renders no folder label.
+	Folder string
+
 	// Earlier marks the first read row after the last unread one on page 1, so
 	// the list can draw one divider where the unread run ends. It is a marker,
 	// not a sort key: the rows keep date order.

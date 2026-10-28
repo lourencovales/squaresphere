@@ -153,10 +153,10 @@ type AttachmentView struct {
 	URL         string
 }
 
-// MessageURL is the link from a list row to the message view for uid, carrying
-// the folder and page so prev/next stay within the page the user came from.
-func (p MessagePage) MessageURL(uid uint32) string {
-	return messageURL(p.Folder, p.Page, uid)
+// MessageURL is the link from a list row to the message view, carrying the
+// folder and page so prev/next stay within the page the user came from.
+func (p MessagePage) MessageURL(m MailMessage) string {
+	return messageURL(p.Folder, p.Page, m.UID)
 }
 
 // UpdatesURL is the realtime long-poll endpoint for the folder page this

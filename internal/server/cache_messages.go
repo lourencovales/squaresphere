@@ -336,6 +336,25 @@ func mailMessages(rows []cache.Envelope) ([]MailMessage, error) {
 	return out, nil
 }
 
+// mailMessagesFromFolders is mailMessages for a search that spans folders: each
+// row also carries the mailbox the cache found it in, so the search page can
+// label the folder and link the message inside it. mailMessages emits exactly
+// one message per row, and the length check keeps that pairing honest rather
+// than mislabelling rows if it ever changes.
+func mailMessagesFromFolders(rows []cache.Envelope) ([]MailMessage, error) {
+	msgs, err := mailMessages(rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(msgs) != len(rows) {
+		return nil, fmt.Errorf("cross-folder search decoded %d rows into %d messages", len(rows), len(msgs))
+	}
+	for i := range msgs {
+		msgs[i].Folder = rows[i].Mailbox
+	}
+	return msgs, nil
+}
+
 // addressLabel renders a From address list as the list's From column: the first
 // address's display name, falling back to its mailbox@host.
 func addressLabel(addrs []imap.Address) string {
