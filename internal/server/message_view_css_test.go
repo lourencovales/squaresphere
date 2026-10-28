@@ -108,3 +108,32 @@ func TestAppCSSMessageHeadersAndActionsFormOneBlock(t *testing.T) {
 		}
 	}
 }
+
+// TestAppCSSMessageSenderActionsStaySecondary pins the ticket-10 styling: the
+// two sender links are a wrapping pair of plain links inside the message
+// region, with no border, fill or second accent that would compete with Reply.
+func TestAppCSSMessageSenderActionsStaySecondary(t *testing.T) {
+	css := messageCSS(t)
+
+	banner := strings.Index(css, "/* == surface: message == */")
+	if i := strings.Index(css, ".message-sender-actions {"); i < banner {
+		t.Errorf(".message-sender-actions is declared at %d, before the message banner at %d", i, banner)
+	}
+
+	rule := cssRuleBody(t, css, ".message-sender-actions")
+	for _, want := range []string{"display: flex", "flex-wrap: wrap", "gap:"} {
+		if !strings.Contains(rule, want) {
+			t.Errorf(".message-sender-actions missing %q, so the pair cannot wrap beside the address:\n%s", want, rule)
+		}
+	}
+	for _, unwanted := range []string{"border", "background", "var(--accent)"} {
+		if strings.Contains(rule, unwanted) {
+			t.Errorf(".message-sender-actions carries %q, so it competes with Reply:\n%s", unwanted, rule)
+		}
+	}
+
+	// The date keeps the end of the row the actions now share.
+	if date := cssRuleBody(t, css, ".message-meta-date"); !strings.Contains(date, "margin-left: auto") {
+		t.Errorf(".message-meta-date no longer ends the From row:\n%s", date)
+	}
+}

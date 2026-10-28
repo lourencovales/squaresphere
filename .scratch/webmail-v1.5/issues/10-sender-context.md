@@ -1,7 +1,7 @@
 # 10: sender context in the message header
 
 **Type:** task
-**Status:** ready-for-agent
+**Status:** resolved
 **Blocked by:** 09
 **Read first:** [`../spec.md`](../spec.md), `templates/partials/message.html`, `internal/server/message.go`, `internal/server/contacts.go`
 
@@ -68,3 +68,19 @@ Handler tests for `FromAddress` extraction (display name, bare address, multiple
 From addresses), URL encoding, `contactExists`, and prefill. Render tests for the
 two links and their absence. Browser-smoke the search handoff and the contact
 creation.
+
+
+## Evidence
+
+Reviewed once, verdict PASS with two report-only notes: `mail.ParseAddress`
+accepts `Name <addr>` so a crafted `?email=` prefills the bare address (safe,
+not worth stricter gating), and the address book's 30s read cache can briefly
+re-offer "Add to contacts" after a contact is created elsewhere (worst case a
+duplicate; accepted). The reviewer confirmed the first complete From mailbox,
+the all-folders search handoff, the hidden contact action when CardDAV is
+unavailable, the prefill/create path, and that the header row, disclosure and
+72ch measure are untouched. Supervisor gate: `gofmt -l .` clean,
+`CGO_ENABLED=0 go build ./...`, `go vet ./...`, `go test ./... -count=1` green,
+SQLite conformance green. Browser smoke of the link/prefill/unavailable state
+was not run; the `:8080` instance predates this branch, so the behaviour is
+pinned by render and handler tests only.

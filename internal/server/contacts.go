@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/mail"
 	"net/url"
+	"slices"
 	"strings"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/addressbook"
@@ -124,7 +125,9 @@ type contactForm struct {
 	Organization string
 }
 
-// handleContacts renders the address book with its optional search filter.
+// handleContacts renders the address book with its optional search filter. An
+// ?email= prefills the new-contact form, which is how the message header's
+// "Add to contacts" action (D24) hands the sender over.
 func (s *Server) handleContacts(w http.ResponseWriter, r *http.Request) {
 	user, ok := UserFromContext(r.Context())
 	if !ok {
@@ -134,6 +137,7 @@ func (s *Server) handleContacts(w http.ResponseWriter, r *http.Request) {
 	s.renderContactsSection(w, r, user, contactsPage{
 		CSRFToken: user.CSRFToken,
 		Query:     strings.TrimSpace(r.URL.Query().Get("q")),
+		Form:      newContactForm(r.URL.Query().Get("email")),
 	})
 }
 
@@ -154,7 +158,8 @@ func (s *Server) handleContactList(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleContactEdit loads one contact into the form and renders the page with
-// that form filled in.
+// that form filled in. With no path it is the new-contact form, prefilled from
+// ?email= the same way handleContacts does.
 func (s *Server) handleContactEdit(w http.ResponseWriter, r *http.Request) {
 	user, ok := UserFromContext(r.Context())
 	if !ok {
@@ -165,13 +170,18 @@ func (s *Server) handleContactEdit(w http.ResponseWriter, r *http.Request) {
 		CSRFToken: user.CSRFToken,
 		Query:     strings.TrimSpace(r.URL.Query().Get("q")),
 	}
+	path := r.URL.Query().Get("path")
+	if path == "" {
+		page.Form = newContactForm(r.URL.Query().Get("email"))
+		s.renderContactsSection(w, r, user, page)
+		return
+	}
 	store, ok := s.contactStore(user)
 	if !ok {
 		page.Error = "The address book is unavailable."
 		s.renderContactsSection(w, r, user, page)
 		return
 	}
-	path := r.URL.Query().Get("path")
 	contact, err := store.Get(r.Context(), path)
 	if err != nil {
 		s.logger.ErrorContext(r.Context(), "contacts: load contact",
@@ -314,6 +324,34 @@ func (s *Server) handleContactDeleteConfirm(w http.ResponseWriter, r *http.Reque
 	}
 }
 
+// contactExists reports whether email is already in the user's address book,
+// and whether the book could be read at all. The message header uses it to
+// offer "Add to contacts" only for an address that is genuinely missing: an
+// unreachable address book reports available false, which hides the action
+// instead of showing a link that would fail. The address book's List is fronted
+// by the factory's short read cache, so this costs a message render no more
+// than compose autocomplete already does. Addresses are compared
+// case-insensitively and trimmed, matching how one person's address is spelled
+// by different senders.
+func (s *Server) contactExists(ctx context.Context, user *AuthUser, email string) (exists, available bool) {
+	store, ok := s.contactStore(user)
+	if !ok {
+		return false, false
+	}
+	contacts, err := store.List(ctx)
+	if err != nil {
+		s.logger.WarnContext(ctx, "contacts: check sender in address book",
+			"request_id", RequestID(ctx), "user", user.Username, "error", err)
+		return false, false
+	}
+	want := strings.TrimSpace(email)
+	return slices.ContainsFunc(contacts, func(contact addressbook.Contact) bool {
+		return slices.ContainsFunc(contact.Emails, func(known string) bool {
+			return strings.EqualFold(strings.TrimSpace(known), want)
+		})
+	}), true
+}
+
 // contactStore resolves the user's address book store, or reports false when no
 // factory is configured.
 func (s *Server) contactStore(user *AuthUser) (ContactStore, bool) {
@@ -358,6 +396,22 @@ func (s *Server) renderContacts(w http.ResponseWriter, r *http.Request, name str
 			"request_id", RequestID(r.Context()), "error", err)
 		s.renderError(w, r, http.StatusInternalServerError, "")
 	}
+}
+
+// newContactForm returns the empty create form, with Emails prefilled from the
+// ?email= parameter the message header's "Add to contacts" link carries. Only a
+// value that parses as exactly one RFC 5322 address is used, so a hand-edited
+// link cannot put something unparseable into a field that would fail on save.
+func newContactForm(email string) contactForm {
+	email = strings.TrimSpace(email)
+	if email == "" {
+		return contactForm{}
+	}
+	addr, err := mail.ParseAddress(email)
+	if err != nil {
+		return contactForm{}
+	}
+	return contactForm{Emails: addr.Address}
 }
 
 // formFromRequest echoes the submitted contact form for re-rendering.

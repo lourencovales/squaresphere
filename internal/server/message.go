@@ -72,6 +72,17 @@ type MessageView struct {
 	Date    string
 	Body    string
 
+	// FromAddress is the first complete From mailbox as bare mailbox@host, the
+	// address the two sender actions act on. FromSearchURL searches every folder
+	// for it through the dedicated search page (ticket 09, D24); AddContactURL
+	// opens the contacts form with it prefilled. Both are empty when the header
+	// carries no usable From address, and AddContactURL is empty too when the
+	// address is already in the address book or the book cannot be read, so the
+	// view never offers an action that would fail.
+	FromAddress   string
+	FromSearchURL string
+	AddContactURL string
+
 	// Truncated reports that at least one fetched body hit the size cap.
 	Truncated bool
 	// ParseErrors lists the non-fatal MIME failures the parse collected.
@@ -309,8 +320,27 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 	}
 	view.Flagged = opened.Flags&imap.FlagFlagged != 0
 	s.applyMessage(ctx, &view, opened.Message, folder, uid, policy, origin, user.BodyPreference == bodyHTML, user.Location, renderCacheKey(user.ID, folder, uid, opened.UIDValidity, policy, origin), renderCacheKeyPersisted(user.ID, folder, uid, policy))
+	s.applySenderContext(ctx, user, &view, opened.Message.Header.From)
 	s.applyInvitation(ctx, user, &view, opened.Message, folder, uid)
 	return view
+}
+
+// applySenderContext fills the header's two sender actions (D24): the search
+// that lists everything else this sender wrote, and — only when the address
+// book can be read and does not already hold the address — the contacts form
+// prefilled with it. A From line with no complete mailbox@host gets neither,
+// and an unreachable address book hides the contact action rather than showing
+// a link that would fail.
+func (s *Server) applySenderContext(ctx context.Context, user *AuthUser, view *MessageView, from []mailparse.Address) {
+	view.FromAddress = mailboxAddress(from)
+	if view.FromAddress == "" {
+		return
+	}
+	view.FromSearchURL = senderSearchURL(view.FromAddress)
+	exists, available := s.contactExists(ctx, user, view.FromAddress)
+	if available && !exists {
+		view.AddContactURL = addContactURL(view.FromAddress)
+	}
 }
 
 // renderCacheKey builds the render-cache key for one message under one policy
@@ -593,6 +623,37 @@ func dateLabel(d time.Time, loc *time.Location) string {
 		d = d.In(loc)
 	}
 	return d.Format("2006-01-02 15:04")
+}
+
+// mailboxAddress returns the first complete address in addrs as bare
+// mailbox@host, the form the search and the address book both match on. An
+// entry with a display name but no host has nothing to match, so it is skipped
+// rather than carrying half an address into a link.
+func mailboxAddress(addrs []mailparse.Address) string {
+	for _, a := range addrs {
+		if a.Mailbox == "" || a.Host == "" {
+			continue
+		}
+		return a.Mailbox + "@" + a.Host
+	}
+	return ""
+}
+
+// senderSearchURL opens the dedicated search page (ticket 09) filtered to one
+// sender. The scope is written explicitly as all folders, because a message
+// answers "what else has this person sent me?" across every mailbox, not just
+// the folder it happens to be filed in.
+func senderSearchURL(address string) string {
+	v := url.Values{}
+	v.Set("from", address)
+	v.Set("scope", string(searchScopeAll))
+	return "/mail/search?" + v.Encode()
+}
+
+// addContactURL opens the contacts page with the new-contact form prefilled
+// with address. handleContacts reads the parameter and fills Emails.
+func addContactURL(address string) string {
+	return "/contacts?email=" + url.QueryEscape(address)
 }
 
 // addressList renders decoded addresses as "Name <mailbox@host>" joined by

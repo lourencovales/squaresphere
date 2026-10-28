@@ -6,6 +6,15 @@
 <div class="message-meta-row">
 <dt class="message-meta-label">From</dt>
 <dd class="message-meta-value message-from">{{.From}}</dd>
+{{/* Sender context (D24): what else this person sent, and whether they are in
+     the address book. Both are plain secondary links on the From line — a full
+     navigation, so they work with JavaScript off — and the contact action is
+     absent when the address book already holds the address, cannot be read, or
+     the header carries no complete From mailbox. */}}
+{{if .FromSearchURL}}<dd class="message-meta-value message-sender-actions">
+<a class="message-sender-search" href="{{.FromSearchURL}}">From this sender<span class="visually-hidden">, searching all folders</span></a>
+{{if .AddContactURL}}<a class="message-sender-contact" href="{{.AddContactURL}}" hx-get="{{.AddContactURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Add to contacts</a>{{end}}
+</dd>{{end}}
 {{if .Date}}<dt class="visually-hidden">Date</dt>
 <dd class="message-meta-value message-meta-date">{{.Date}}</dd>{{end}}
 </div>

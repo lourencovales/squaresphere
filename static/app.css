@@ -799,6 +799,16 @@ a {
   white-space: nowrap;
 }
 
+/* The sender actions (D24) sit on the From line as a wrapping pair of plain
+ * links next to the address they act on: smaller text marks them secondary and
+ * they carry no border or fill, so Reply stays the one emphasised control. */
+.message-sender-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.75rem;
+  font-size: 0.85rem;
+}
+
 /* `min-width: 0` lets the summary's ellipsis win inside the flex row instead of
  * stretching the row to the longest address. */
 .message-recipients {
