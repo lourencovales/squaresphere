@@ -32,6 +32,9 @@
 <main id="main" tabindex="-1">
 {{.Body}}
 </main>
+<!-- Outside #main and every htmx target, so no swap can remove the line it
+     reports on. static/ui.js mirrors navigator.onLine into it. -->
+<footer class="app-footer"><p id="connectivity" class="connectivity" role="status" aria-live="polite">Online</p></footer>
 </body>
 </html>
 {{end}}

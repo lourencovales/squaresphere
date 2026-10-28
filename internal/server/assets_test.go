@@ -732,3 +732,90 @@ func TestSelectionScriptKeysTheSetToTheFolder(t *testing.T) {
 		t.Errorf("guard() called %d times, want 2 (on change and on htmx:after:settle)", got)
 	}
 }
+
+// TestBaseRendersOneConnectivityFooter proves every page carries exactly one
+// status footer, after </main> and outside every htmx target: the line reports
+// on the swaps, so a swap of #main must not be able to remove it.
+func TestBaseRendersOneConnectivityFooter(t *testing.T) {
+	body := get(t, "/login").Body.String()
+	const footer = `<footer class="app-footer"><p id="connectivity" class="connectivity" role="status" aria-live="polite">Online</p></footer>`
+	if got := strings.Count(body, footer); got != 1 {
+		t.Fatalf("the connectivity footer appears %d times, want exactly 1:\n%s", got, body)
+	}
+	mainEnd := strings.Index(body, "</main>")
+	at, bodyEnd := strings.Index(body, footer), strings.Index(body, "</body>")
+	if mainEnd < 0 || at < mainEnd {
+		t.Errorf("the footer is not after </main>, so a swap of #main could replace it:\n%s", body)
+	}
+	if bodyEnd >= 0 && at > bodyEnd {
+		t.Errorf("the footer is outside <body>:\n%s", body)
+	}
+	// No htmx attribute on the footer: it is not a target, and it makes no
+	// request of its own.
+	if node := body[at : at+len(footer)]; strings.Contains(node, "hx-") {
+		t.Errorf("the footer carries an htmx attribute, which would make it a target:\n%s", node)
+	}
+}
+
+// TestUIScriptMirrorsConnectivity proves static/ui.js reads the browser's own
+// connectivity and follows the two events it fires: the footer must not poll,
+// fetch or reach an endpoint, since navigator.onLine already carries the state.
+func TestUIScriptMirrorsConnectivity(t *testing.T) {
+	rec := get(t, "/static/ui.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`region("connectivity")`,
+		`navigator.onLine`,
+		`addEventListener("online", showConnectivity)`,
+		`addEventListener("offline", showConnectivity)`,
+		`showConnectivity();`,
+		`var ONLINE = "Online"`,
+		`var OFFLINE = "Offline"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("ui.js missing %q", want)
+		}
+	}
+	for _, banned := range []string{"setInterval", "setTimeout", "fetch(", "XMLHttpRequest", "htmx.ajax"} {
+		if strings.Contains(body, banned) {
+			t.Errorf("ui.js polls or requests (%q); the footer must not make network traffic", banned)
+		}
+	}
+	// Writing only on a changed text is what keeps a page load silent: the
+	// server already rendered "Online", so an unchanged write would re-announce
+	// it through role="status" on every navigation.
+	if !strings.Contains(body, `if ((status.textContent || "").trim() === text) return;`) {
+		t.Error("ui.js rewrites the status text unconditionally; each page load would announce it again")
+	}
+}
+
+// TestAppCSSKeepsTheFooterInFlow proves the footer is ordinary in-flow chrome
+// painted from tokens: no fixed or sticky positioning, no layer, no shadow, so
+// the mobile action bar stays the only fixed bottom layer. The words carry the
+// state, so no colour of its own is needed.
+func TestAppCSSKeepsTheFooterInFlow(t *testing.T) {
+	css := servedStylesheet(t)
+	footer := cssRule(t, css, ".app-footer")
+	for _, want := range []string{
+		"border-top: 1px solid var(--border)",
+		"background: var(--bg)",
+		"color: var(--text-muted)",
+		"font-size: 0.8rem",
+		"env(safe-area-inset-bottom)",
+	} {
+		if !strings.Contains(footer, want) {
+			t.Errorf(".app-footer rule missing %q:\n%s", want, footer)
+		}
+	}
+	for _, banned := range []string{"position:", "z-index", "box-shadow", "inset:", "\n  top:", "\n  bottom:"} {
+		if strings.Contains(footer, banned) {
+			t.Errorf(".app-footer declares %q; it is in flow and takes no layer:\n%s", banned, footer)
+		}
+	}
+	if line := cssRule(t, css, ".connectivity"); !strings.Contains(line, "margin: 0") {
+		t.Errorf(".connectivity rule does not drop the paragraph margin:\n%s", line)
+	}
+}

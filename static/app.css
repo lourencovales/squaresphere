@@ -1144,14 +1144,21 @@ kbd {
   /* The action bar moves off the list and onto the viewport bottom, above the
    * device safe area, so the count and the actions stay reachable with a thumb
    * while the rows scroll. A docked, full-bleed bar keeps one edge like the
-   * offline banner: no radius, no side borders. Its height is declared once: the
-   * bar takes it as a minimum and the list reserves exactly that much, so the
-   * fixed bar never covers the last row. */
-  .message-list {
+   * offline banner: no radius, no side borders. Its height is declared once, on
+   * :root, because two rules consume it: the list reserves exactly that much
+   * under its last row, and the in-flow footer reserves it too — the footer is
+   * a sibling of #main, so it cannot inherit the token from the list. */
+  :root {
     --bulk-bar-height: 3.25rem;
   }
 
   .message-list:has(.bulk-actions:not([hidden])) {
+    padding-bottom: calc(var(--bulk-bar-height) + env(safe-area-inset-bottom));
+  }
+
+  /* The fixed bar is the only bottom layer, so the footer keeps clear of it
+   * while a selection is on screen instead of sitting underneath it. */
+  body:has(.bulk-actions:not([hidden])) .app-footer {
     padding-bottom: calc(var(--bulk-bar-height) + env(safe-area-inset-bottom));
   }
 
@@ -1611,6 +1618,24 @@ kbd {
   max-width: 32rem;
   margin: 4rem auto;
   padding: 0 1rem;
+}
+
+/* Status footer (templates/base.html, static/ui.js). It is the last in-flow
+ * element, outside #main and every htmx target, so a swap cannot remove the
+ * line it reports on. It takes no layer and no shadow: the mobile action bar is
+ * the only fixed bottom layer. The words carry the online/offline state, so the
+ * ink stays the muted metadata tone rather than a state colour. */
+.app-footer {
+  padding: 0.4rem 1rem calc(0.4rem + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.connectivity {
+  margin: 0;
+  text-align: center;
 }
 
 /* Form controls carry no component styling of their own, so they would fall

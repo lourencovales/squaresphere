@@ -90,7 +90,10 @@ func TestAppCSSActionBarIsStickyUnderTheHeader(t *testing.T) {
 // TestAppCSSActionBarIsFixedAboveTheSafeAreaOnMobile proves the bar leaves the
 // list for the viewport bottom at phone width, respects the safe area, and that
 // the list reserves the bar's own height so the fixed bar cannot cover the last
-// row — the ticket's 390x844 requirement.
+// row — the ticket's 390x844 requirement. The height is stated once, on :root,
+// because the in-flow footer is a sibling of #main and cannot inherit it from
+// the list; both consumers read the same token, and the footer reserves it too
+// so the fixed bar never paints over the status line.
 func TestAppCSSActionBarIsFixedAboveTheSafeAreaOnMobile(t *testing.T) {
 	css := servedStylesheet(t)
 
@@ -119,9 +122,25 @@ func TestAppCSSActionBarIsFixedAboveTheSafeAreaOnMobile(t *testing.T) {
 			t.Errorf("the list does not reserve the bar's height: missing %q:\n%s", want, reserve)
 		}
 	}
-	height := phoneRule(t, css, ".message-list")
+	height := phoneRule(t, css, ":root")
 	if !strings.Contains(height, "--bulk-bar-height:") {
-		t.Errorf("the list states no --bulk-bar-height for the bar and its own padding to share:\n%s", height)
+		t.Errorf("the 48rem query states no --bulk-bar-height on :root for the bar, the list and the footer to share:\n%s", height)
+	}
+	// One declaration, two consumers: a second declaration is how the list's
+	// reserve and the footer's drift apart.
+	if declared := strings.Count(css, "--bulk-bar-height:"); declared != 1 {
+		t.Errorf("--bulk-bar-height is declared %d times, want 1 on the 48rem :root", declared)
+	}
+
+	// The footer is in flow, so it only stays clear of the fixed bar by
+	// reserving the same height while the bar is on screen.
+	footer := phoneRule(t, css, "body:has(.bulk-actions:not([hidden])) .app-footer")
+	for _, want := range []string{
+		"padding-bottom: calc(var(--bulk-bar-height) + env(safe-area-inset-bottom))",
+	} {
+		if !strings.Contains(footer, want) {
+			t.Errorf("the footer does not reserve the bar's height: missing %q:\n%s", want, footer)
+		}
 	}
 }
 

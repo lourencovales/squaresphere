@@ -17,6 +17,9 @@
 // (compose status, search results) names that field with
 // data-error-for="<field id>". The pairing is moved onto the field here, and
 // dropped again once its error node has been swapped away.
+//
+// The footer's connectivity line is not an announcement this file produces: it
+// mirrors navigator.onLine and changes only on a real online/offline transition.
 (function () {
   "use strict";
 
@@ -106,6 +109,26 @@
       fieldErrors.push({ field: field, error: errors[i] });
     }
   }
+
+  // showConnectivity mirrors the browser's own connectivity into the footer's
+  // #connectivity line. The document renders "Online"; the text is rewritten
+  // only when it differs, so a reader whose browser is online hears nothing on
+  // load and role="status" announces one change per transition. The browser
+  // owns detection: no polling, no request, no endpoint.
+  var ONLINE = "Online";
+  var OFFLINE = "Offline";
+
+  function showConnectivity() {
+    var status = region("connectivity");
+    if (!status) return;
+    var text = navigator.onLine ? ONLINE : OFFLINE;
+    if ((status.textContent || "").trim() === text) return;
+    status.textContent = text;
+  }
+
+  window.addEventListener("online", showConnectivity);
+  window.addEventListener("offline", showConnectivity);
+  showConnectivity();
 
   document.addEventListener("htmx:before:request", clearAnnouncements);
 

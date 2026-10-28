@@ -1,7 +1,7 @@
 # 05: minimal online/offline status footer
 
 **Type:** task
-**Status:** ready-for-agent
+**Status:** resolved
 **Blocked by:** —
 **Read first:** [`../spec.md`](../spec.md), `templates/base.html`, `static/ui.js`, `static/pwa.js`
 
@@ -56,3 +56,17 @@ Assets test: footer exists exactly once, after `#main`, and carries
 `role="status"`. Browser-smoke with DevTools offline/online and a screen-reader
 spot check that the change is announced once. Check the 390×844 action-bar
 interaction.
+
+
+## Evidence
+
+Reviewed once. The reviewer returned PASS with two P2 notes: the ui.js test did
+not assert the initial `showConnectivity()` call, and the shared smartphone
+`--bulk-bar-height` reserve can under-cover if the action bar wraps taller than
+3.25rem. The test gap was closed by adding the call to the assertion list; the
+wrap-height risk is recorded here as a report-only follow-up shared with ticket
+03 (observe it in a browser before changing the token). Supervisor gate:
+`gofmt -l .` clean, `CGO_ENABLED=0 go build ./...`, `go vet ./...`,
+`go test ./... -count=1` green, SQLite conformance green. The DevTools
+offline/online spot check and the 390x844 screenshot were not run in the agent
+VM; the wiring is pinned by tests, not by a committed browser check.
