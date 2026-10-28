@@ -2188,3 +2188,204 @@ All branding tasks are marked shipped in the blueprint and BLUEPRINT.md is regen
 - Independent reviewer pass per ticket, bounded to the commit and acceptance criteria
 
 ---
+
+## Phase v1.5-1: Triage & attention: the v1.5 interaction layer
+
+v1.4 finished the visual language and the browser chrome; the list was still a reader, not a triage tool. v1.5 adds the interaction layer the external survey identified as transferable to an IMAP client: a list header with a server-side quick filter, a density preference and an unread divider, checkbox selection with a contextual action bar, batch flag/delete, UID MOVE with a native destination picker, two auto-created attention folders, a dedicated cache-first search page, sender context, and a minimal online/offline footer. It is additive-only: delete stays expunge-with-confirm, threading is a separate follow-up, and there is no undo. The visual language is untouched; the client stays server-rendered htmx 4 with one small selection script and additions to keyboard.js and ui.js. The cut line is Core + Move first, then Attention, then Search.
+
+### Tasks
+
+### v1.5-1.1 List header and quick filter
+
+**Depends on:** none
+
+The mail header names the current folder and its total, and adds a quick filter scoped to that folder: one text input plus Unread/Flagged/Attachments chips. The filter runs server-side through a new EnvelopeStore.ListFiltered/CountFiltered pair (subject-or-from text, flag masks, attachment bit), resets the page to 1, writes q and the chips to the URL, and shows N matches while filtering. Both Postgres and SQLite implement the pair and share conformance cases. The existing advanced search form stays in the header until the dedicated search page lands.
+
+**Acceptance criteria:**
+
+- Typing in the quick filter swaps only #message-list after a debounce; the count shows N matches; page resets to 1; the URL carries q and the chips
+- Chips AND with the text, and the native GET fallback works with JavaScript off
+- A no-match filter shows a specific empty state with a clear link; a truly empty folder keeps its own empty state
+- Prev/next preserve the filter; changing folders drops it
+- Both backends pass the same filtered-list conformance cases
+
+**File targets:** `internal/cache/envelopes.go`, `internal/storage/sqlite/cache.go`, `internal/storage/conformance/conformance.go`, `internal/server/messages.go`, `internal/server/login.go`, `templates/partials/mail.html`, `templates/partials/message-list.html`, `static/app.css`
+
+### v1.5-1.2 Density preference and the Earlier divider
+
+**Depends on:** none
+
+Add a server-side list_density preference (auto/compact/comfortable) to user_settings, with a migration for both backends, validation, and a Settings select. The list renders data-density on its root; auto keeps today's compact-wide/comfortable-narrow behaviour and the explicit values override at every width. Add an Earlier divider after the last unread row on page 1 only, in date order, hidden when there is no unread, on later pages, or while filtering.
+
+**Acceptance criteria:**
+
+- auto reproduces the current table/card behaviour at 1440x900 and 390x844; compact and comfortable override at both widths
+- The preference round-trips through user_settings on both backends and survives logout/login
+- The divider appears exactly once at the unread/read boundary on page 1 and nowhere else
+- The realtime list swap keeps the chosen density
+- An unknown density is rejected with a clear message and is not saved
+
+**File targets:** `migrations/postgres/0008_user_density.sql`, `migrations/sqlite/0009_user_density.sql`, `internal/store/settings.go`, `internal/storage/sqlite/cache.go`, `internal/server/settings.go`, `internal/server/login.go`, `internal/server/messages.go`, `templates/partials/settings.html`, `templates/partials/message-list.html`, `static/app.css`
+
+### v1.5-1.3 Selection, action bar, and batch flag/delete
+
+**Depends on:** none
+
+Add a leading checkbox to the shared row partial and a contextual action bar that appears with a selection. Batch flag uses one UID STORE; batch delete uses the existing UIDPLUS/EXPUNGE path with one confirm that names the count and folder. Selection is keyed by folder+UID and preserved across a realtime OOB swap; a small static/selection.js owns the count, the bar's visibility, x/;/Esc integration, and the live-region announcement. The bar is sticky under the list header on desktop and fixed above the safe area on mobile.
+
+**Acceptance criteria:**
+
+- Checking rows shows the bar and the correct count; Clear empties it; x toggles the focused row; ; focuses the bar; Esc clears
+- Batch flag sends one UID STORE and updates the cached flags; the list re-renders
+- Batch delete confirms with count and folder, then expunges the set and re-renders
+- A realtime OOB swap preserves checks for present UIDs and drops vanished ones; the count stays correct
+- At 390x844 the bar is reachable, labelled, and does not cover the last row
+- No new dependency, router, or client store
+
+**File targets:** `internal/server/actions.go`, `internal/server/routes.go`, `internal/imap/flag.go`, `internal/imap/delete.go`, `templates/partials/message-list.html`, `templates/base.html`, `static/selection.js`, `static/ui.js`, `static/app.css`
+
+### v1.5-1.4 Keyboard additions and the help dialog
+
+**Depends on:** v1.5-1.1, v1.5-1.3
+
+Extend keyboard.js with / (quick filter), x (selection), ; (action bar), and Esc (clear/close), and replace the details-based help with a native dialog grouped Navigation/Reading/Actions/Bulk. keyboardShortcuts gains a Group field and the new rows; /help and the dialog share the same table. The existing activate-a-real-control pattern and the observable webmail:shortcut event stay intact. Ctrl+K, l, and a are added by the tickets that own their features.
+
+**Acceptance criteria:**
+
+- ? opens a modal dialog; Esc, the close button, and the backdrop close it; focus returns to the trigger
+- / focuses the quick filter; x toggles the focused row; ; focuses the action bar; Esc clears selection before closing
+- Typing / in an input inserts a slash and does not steal focus
+- The existing j k o/Enter r f d s bindings still pass
+- /help and the dialog show the same rows and groups
+
+**File targets:** `static/keyboard.js`, `internal/server/help.go`, `templates/partials/keyboard-shortcuts.html`, `templates/partials/mail.html`, `templates/partials/help.html`, `static/app.css`
+
+### v1.5-1.5 Minimal online/offline footer
+
+**Depends on:** none
+
+Add a footer outside every htmx target with a role=status line that reads Online or Offline. A few lines in ui.js read navigator.onLine and listen for the online/offline events; there is no polling and no endpoint. The footer uses existing tokens and normal flow so it does not compete with the mobile action bar.
+
+**Acceptance criteria:**
+
+- Every page renders exactly one footer after #main with the current connectivity text
+- Toggling offline updates the text without a reload and announces each transition once
+- The footer uses tokens, is readable in both themes, and does not overlap the mobile action bar
+- No new network request is made
+
+**File targets:** `templates/base.html`, `static/ui.js`, `static/app.css`
+
+### v1.5-1.6 IMAP MOVE client and capability detection
+
+**Depends on:** none
+
+Add internal/imap/move.go with a Mover seam, UID MOVE, and ErrMoveUnsupported. The Mover selects the source once, sends one UID MOVE, removes the source cache rows, and invalidates the destination mailbox index so the next open cold-syncs. A MoveAvailable probe exposes the capability to the server; the fake tier advertises CapMove and covers single and batch moves plus the unsupported path. There is no COPY+DELETE fallback.
+
+**Acceptance criteria:**
+
+- Single and batch moves succeed against the fake tier; source rows are gone and the destination shows the messages after a sync
+- Without CapMove the probe reports unavailable and Move returns ErrMoveUnsupported without sending a command
+- The destination mailbox_index row is invalidated after a successful move
+- A cache-cleanup failure is logged and does not report the IMAP move as failed
+- No fallback path exists in the code
+
+**File targets:** `internal/imap/move.go`, `internal/imap/pool.go`, `internal/cache/index.go`, `internal/storage/sqlite/cache.go`, `internal/server/messages.go`, `internal/server/login.go`, `tests/faketier/fakeimap_test.go`
+
+### v1.5-1.7 Batch move UI and destination picker
+
+**Depends on:** v1.5-1.3, v1.5-1.6
+
+When MoveAvailable, the action bar renders a native, indented folder select and a Move button. POST /mail/bulk/move validates the destination against the current tree, rejects the source folder, the empty set, and an oversized set, calls the Mover, re-renders the list preserving the quick filter/page, and announces Moved N to X. Without MOVE the control is absent. Batch move is immediate; only batch delete confirms.
+
+**Acceptance criteria:**
+
+- Selecting rows and a destination moves them in one command; the rows disappear and the status names the count and destination
+- The select lists the folder tree indented, omits the current folder, and is keyboard-operable
+- Without MOVE the control is absent and the rest of the bar still works
+- Invalid destination or empty selection is rejected with a clear message and no IMAP command
+- The quick filter, page, and chip state survive the re-render
+- At 390x844 the select and button fit without horizontal overflow
+
+**File targets:** `internal/server/actions.go`, `internal/server/routes.go`, `templates/partials/message-list.html`, `static/app.css`
+
+### v1.5-1.8 Reply Later and Set Aside folders
+
+**Depends on:** v1.5-1.4, v1.5-1.6
+
+Add IMAP CREATE and an EnsureAttentionFolder helper. Reply Later and Set Aside are top-level folders created idempotently on first use, pinned after INBOX, and reached from the message actions and l/a. POST /mail/attention ensures the folder and moves the set with the Mover. When MOVE is unavailable the actions are hidden; existing folders remain ordinary folders. There is no focus page and no keyword model.
+
+**Acceptance criteria:**
+
+- First use creates the folder if absent and moves the message; the folder appears in the sidebar with the message and its unread state
+- A second use reuses the folder without a CREATE error
+- Without MOVE neither the actions nor the shortcuts are offered; existing folders remain readable
+- A CREATE failure shows an error and leaves the message in its source folder
+- The tree pins the two folders after INBOX without disturbing the rest
+- The chosen behaviour for a multi-selection is explicit and tested
+
+**File targets:** `internal/imap/folders.go`, `internal/server/folders.go`, `internal/server/actions.go`, `internal/server/routes.go`, `templates/partials/message.html`, `templates/partials/folder-list.html`, `static/keyboard.js`, `internal/server/help.go`
+
+### v1.5-1.9 Dedicated search page
+
+**Depends on:** v1.5-1.1
+
+Turn /mail/search into a dedicated page (full page on a normal request, fragment on htmx) and remove the seven-field form from the mail header. Add SearchAll to the envelope cache for cross-mailbox subject/from/to/date/flag queries, with results carrying their folder. A body term requires This folder and renders a clear scope error otherwise; there is no IMAP fan-out. Active criteria render as removable chips, paging preserves them, the last scope is remembered in a SameSite cookie, and Ctrl+K opens the page while / remains the quick filter.
+
+**Acceptance criteria:**
+
+- Ctrl+K opens the search page; / still focuses the quick filter
+- A header-only search with All folders returns results from more than one folder, each labelled and linked correctly
+- A body term with All folders shows the scope error; with This folder it uses the existing IMAP fallback
+- Criteria are removable chips; removing one re-runs from page 1; paging preserves criteria and scope
+- The mail header no longer contains the advanced form; the quick filter remains
+- Both backends pass the cross-mailbox search conformance cases
+
+**File targets:** `internal/cache/envelopes.go`, `internal/storage/sqlite/cache.go`, `internal/storage/conformance/conformance.go`, `internal/server/search.go`, `internal/server/routes.go`, `templates/partials/search.html`, `templates/partials/search-page.html`, `templates/partials/mail.html`, `static/keyboard.js`, `internal/server/help.go`
+
+### v1.5-1.10 Sender context in the message header
+
+**Depends on:** v1.5-1.9
+
+Add FromAddress and a From this sender link to MessageView, opening the search page filtered by the exact address across all folders. Add an Add to contacts action only when the address is absent from the CardDAV address book and the book is available; it opens the contacts form prefilled. No dedicated sender page and no automatic contact creation.
+
+**Acceptance criteria:**
+
+- From this sender opens the search page filtered by the exact sender across all folders
+- The link works with JavaScript off and via htmx when enabled
+- Add to contacts appears only when the address is absent and CardDAV is available; saving creates the contact
+- An existing contact shows no add link; an unavailable address book shows neither a dead link nor an error
+- The message header keeps its current line, disclosure, and 72ch measure
+
+**File targets:** `internal/server/message.go`, `templates/partials/message.html`, `internal/server/contacts.go`, `templates/partials/contacts.html`
+
+### v1.5-1.11 Close v1.5: blueprint, ADR, compatibility, changelog, release notes, DESIGN
+
+**Depends on:** v1.5-1.1, v1.5-1.2, v1.5-1.3, v1.5-1.4, v1.5-1.5, v1.5-1.6, v1.5-1.7, v1.5-1.8, v1.5-1.9, v1.5-1.10
+
+Mark every v1.5-1.x task shipped whose ticket is resolved and reviewed, regenerate BLUEPRINT.md, and close the spec and map. DESIGN.md documents the new components without touching the colour contract; frontend.md records the selection script and the htmx boundary; compatibility.md lists the additive routes and column and states that delete semantics are unchanged. ADR-0017 records implementation corrections beside the original decision. CHANGELOG and release notes name every change and the accepted limitations (MOVE-only, no undo, auto-created folders, body search needs a folder). The full gate runs on the merged branch; tagging remains the maintainer's call.
+
+**Acceptance criteria:**
+
+- Every v1.5-1.x status matches its ticket and review; BLUEPRINT.md is generated and drift-free
+- DESIGN.md documents the new components without changing the colour contract; the drift check passes
+- compatibility.md lists every additive route/column and states delete semantics are unchanged
+- ADR-0017 records implementation corrections, if any
+- CHANGELOG and release notes cover every user-visible change and accepted limitation; no secret appears
+- Full gate green on the merged branch
+
+**File targets:** `docs/blueprint.json`, `docs/BLUEPRINT.md`, `docs/adr/0017-v1.5-interaction-model.md`, `DESIGN.md`, `docs/compatibility.md`, `docs/frontend.md`, `CHANGELOG.md`, `docs/release-notes-v1.5.md`, `.scratch/webmail-v1.5/spec.md`
+
+### Verification Gates
+
+- Formatting, build and vet
+  ```sh
+  gofmt -l . && CGO_ENABLED=0 go build ./... && go vet ./...
+  ```
+- Full test suite, including the fake tier, the contrast gate, the accessibility tests, and the DESIGN.md drift check
+  ```sh
+  go test ./...
+  ```
+- Browser smoke at 1440x900 and 390x844 for the list header, quick filter, selection bar, move, help dialog, search page, sender link, and footer
+- Independent reviewer pass per ticket, bounded to the commit and acceptance criteria
+
+---
