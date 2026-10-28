@@ -1252,17 +1252,17 @@ func checkKeyboardFull(ctx context.Context, base string) {
 		rows = append(rows, keyResult{key, action, detail})
 	}
 
-	// `?` toggles .keyboard-help (a DETAILS element).
+	// `?` toggles the shortcut help dialog (#keyboard-help).
 	if ensureList() {
 		_, _ = evalJSON[bool](ctx, 5*time.Second, install)
-		open0, _ := evalJSON[bool](ctx, 5*time.Second, `(() => { const h=document.querySelector('.keyboard-help'); return !!(h && h.open); })()`)
+		open0, _ := evalJSON[bool](ctx, 5*time.Second, `(() => { const h=document.getElementById('keyboard-help'); return !!(h && h.open); })()`)
 		_ = doSteps(ctx, 5*time.Second, chromedp.KeyEvent("?"))
 		time.Sleep(300 * time.Millisecond)
-		open1, _ := evalJSON[bool](ctx, 5*time.Second, `(() => { const h=document.querySelector('.keyboard-help'); return !!(h && h.open); })()`)
+		open1, _ := evalJSON[bool](ctx, 5*time.Second, `(() => { const h=document.getElementById('keyboard-help'); return !!(h && h.open); })()`)
 		_ = doSteps(ctx, 5*time.Second, chromedp.KeyEvent("?"))
 		time.Sleep(300 * time.Millisecond)
-		open2, _ := evalJSON[bool](ctx, 5*time.Second, `(() => { const h=document.querySelector('.keyboard-help'); return !!(h && h.open); })()`)
-		rows = append(rows, keyResult{"?", fmt.Sprintf(".keyboard-help toggled (open %v -> %v -> %v)", open0, open1, open2), ""})
+		open2, _ := evalJSON[bool](ctx, 5*time.Second, `(() => { const h=document.getElementById('keyboard-help'); return !!(h && h.open); })()`)
+		rows = append(rows, keyResult{"?", fmt.Sprintf("#keyboard-help dialog toggled (open %v -> %v -> %v)", open0, open1, open2), ""})
 	} else {
 		rows = append(rows, keyResult{"?", "list not available", ""})
 	}

@@ -34,6 +34,7 @@ import (
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 )
 
 const (
@@ -1014,10 +1015,10 @@ func checkKeyboard(ctx context.Context, base string) {
 		return
 	}
 
-	// `?` toggles the .keyboard-help DETAILS element.
+	// `?` toggles the shortcut help dialog (#keyboard-help).
 	helpOpen := func() (bool, error) {
 		return evalJSON[bool](ctx, 5*time.Second, `(() => {
-			const h = document.querySelector('.keyboard-help');
+			const h = document.getElementById('keyboard-help');
 			return !!(h && h.open);
 		})()`)
 	}
@@ -1038,9 +1039,84 @@ func checkKeyboard(ctx context.Context, base string) {
 			"shortcut help did not toggle: ?-> open=%v then open=%v", h1, h2))
 		return
 	}
+
+	// An open help dialog owns the keyboard. Focus sits on its Close button,
+	// which isTyping does not recognise as typing, so only the gate in
+	// keyboard.js keeps `j` and `x` from moving and checking rows underneath.
+	// The bulk bar is the observable: any check would show it and the count.
+	barShown := func() (bool, error) {
+		return evalJSON[bool](ctx, 5*time.Second, `(() => {
+			const b = document.querySelector('[data-bulk-actions]');
+			return !!(b && !b.hidden);
+		})()`)
+	}
+	if err := press("?"); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("reopening the shortcut help failed: %v", err))
+		return
+	}
+	if open, _ := helpOpen(); !open {
+		addResult("KEYBOARD", "FAIL", "shortcut help did not reopen for the modal-gating step")
+		return
+	}
+	gateBefore, _ := selected()
+	if err := press("j"); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key j behind the dialog failed: %v", err))
+		return
+	}
+	if err := press("x"); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key x behind the dialog failed: %v", err))
+		return
+	}
+	gateAfter, _ := selected()
+	gateBar, _ := barShown()
+	if gateBefore != gateAfter || gateBar {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf(
+			"page shortcuts fired behind the open help dialog: cursor row %d -> %d, bulk bar shown %v",
+			gateBefore, gateAfter, gateBar))
+		return
+	}
+
+	// Esc with the dialog open dismisses the dialog only: a selection made
+	// underneath survives it, and the next Esc (no dialog) clears that.
+	if err := press("?"); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("closing the shortcut help failed: %v", err))
+		return
+	}
+	if err := press("x"); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key x to select a row failed: %v", err))
+		return
+	}
+	selectedBar, _ := barShown()
+	if !selectedBar {
+		addResult("KEYBOARD", "FAIL", "x did not show the bulk bar, so the Esc order could not be checked")
+		return
+	}
+	if err := press("?"); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("reopening the help over a selection failed: %v", err))
+		return
+	}
+	if err := press(kb.Escape); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key Escape in the dialog failed: %v", err))
+		return
+	}
+	escOpen, _ := helpOpen()
+	escBar, _ := barShown()
+	if err := press(kb.Escape); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key Escape outside the dialog failed: %v", err))
+		return
+	}
+	secondBar, _ := barShown()
+	if escOpen || !escBar || secondBar {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf(
+			"Esc order wrong: after Esc in the dialog open=%v selectionShown=%v, after the next Esc selectionShown=%v (want false, true, false)",
+			escOpen, escBar, secondBar))
+		return
+	}
+
 	addResult("KEYBOARD", "PASS", fmt.Sprintf(
-		"j/k moved row selection (j->%d, j->%d, k->%d); ? toggled shortcut help (open %v -> %v -> %v)",
-		i0, i1, i2, h0, h1, h2))
+		"j/k moved row selection (j->%d, j->%d, k->%d); ? toggled the shortcut help dialog (open %v -> %v -> %v); "+
+			"j/x behind the open dialog left it alone (cursor row %d -> %d, bulk bar shown %v); Esc closed the dialog before touching the selection",
+		i0, i1, i2, h0, h1, h2, gateBefore, gateAfter, gateBar))
 }
 
 // ---------- CHECK: failed login fragment ----------

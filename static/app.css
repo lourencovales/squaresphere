@@ -815,13 +815,36 @@ a {
   display: block;
 }
 
-/* Keyboard shortcut help, shared by the mail sidebar and the /help page. */
-.keyboard-help {
-  margin-top: 0.75rem;
-  padding: 0.5rem 0.75rem;
+/* Keyboard shortcut help: the /help page, and the mail page's help dialog
+ * (ticket v1.5/04). The dialog is the native <dialog>, so the browser owns the
+ * focus trap, the Esc key and the backdrop; these rules only give it the same
+ * surface-and-border panel as the rest of the app. The scrim is mixed from the
+ * text token rather than a literal colour, and nothing casts a shadow. */
+dialog.keyboard-help-dialog {
+  max-width: min(34rem, calc(100vw - 2rem));
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+dialog.keyboard-help-dialog::backdrop {
+  background: color-mix(in srgb, var(--text) 45%, transparent);
+}
+
+.keyboard-help-panel {
+  padding: 1rem 1.25rem;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+}
+
+.keyboard-help-panel h2 {
+  margin-top: 0;
+}
+
+.keyboard-help-close {
+  margin-top: 1rem;
 }
 
 .shortcut-table {
@@ -834,6 +857,14 @@ a {
   text-align: left;
   padding: 0.25rem 0.75rem 0.25rem 0;
   border-bottom: 1px solid var(--border);
+}
+
+/* The group heading spans the keys and action columns and labels the rows
+ * below it, so the table stays one table with one caption. */
+.shortcut-group th {
+  padding-top: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
 }
 
 kbd {

@@ -113,6 +113,7 @@ func TestAppCSSDocumentsStackingOrder(t *testing.T) {
 type shortcutRow struct {
 	Keys   string
 	Action string
+	Group  string
 }
 
 // TestHelpPageRendersProseContainer proves the help page wraps its prose in the
@@ -127,7 +128,7 @@ func TestHelpPageRendersProseContainer(t *testing.T) {
 	req.Header.Set("HX-Request", "true")
 	rec := httptest.NewRecorder()
 	data := struct{ Shortcuts []shortcutRow }{
-		Shortcuts: []shortcutRow{{Keys: "j", Action: "Select the next message in the list"}},
+		Shortcuts: []shortcutRow{{Keys: "j", Action: "Select the next message in the list", Group: "Navigation"}},
 	}
 	if err := ren.Render(rec, req, "help", data); err != nil {
 		t.Fatalf("render help: %v", err)

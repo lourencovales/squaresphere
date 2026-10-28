@@ -3,7 +3,9 @@
 <caption class="visually-hidden">Keyboard shortcuts</caption>
 <thead><tr><th scope="col">Keys</th><th scope="col">Action</th></tr></thead>
 <tbody>
-{{range .}}<tr><th scope="row" class="shortcut-keys"><kbd>{{.Keys}}</kbd></th><td class="shortcut-action">{{.Action}}</td></tr>
+{{$group := ""}}{{range .}}{{if ne .Group $group}}{{$group = .Group}}
+<tr class="shortcut-group"><th scope="rowgroup" colspan="2">{{.Group}}</th></tr>{{end}}
+<tr><th scope="row" class="shortcut-keys"><kbd>{{.Keys}}</kbd></th><td class="shortcut-action">{{.Action}}</td></tr>
 {{end}}</tbody>
 </table>
 {{end}}

@@ -13,15 +13,17 @@
 //   x          toggle the focused row's selection (dispatches
 //              webmail:selection-toggle for static/selection.js)
 //   ;          focus the list's action bar ([data-bulk-actions])
-//   Esc        clear the selection, the first of the things it can dismiss
-//   ?          show/hide the shortcut help
+//   /          focus the folder's quick filter (#quick-filter-q)
+//   Esc        close the help dialog when it is open, otherwise clear the
+//              selection
+//   ?          open/close the shortcut help dialog
 //
 // When the current view has no control for an action (for example delete on the
 // list view, which only the opened message offers), the key still fires a
 // `webmail:shortcut` CustomEvent on <body> with {action}, so the binding is
 // observable and a later control can respond without touching this file. The
 // bindings are documented in the keyboard-shortcuts template, rendered on /help
-// and in the mail page.
+// and in the mail page's <dialog id="keyboard-help">.
 (function () {
   "use strict";
 
@@ -120,10 +122,68 @@
     return true;
   }
 
-  function toggleHelp() {
-    var help = document.querySelector(".keyboard-help");
-    if (help && help.tagName === "DETAILS") help.open = !help.open;
+  // focusQuickFilter moves the caret into the folder's quick filter, the
+  // server-rendered field the list filters on. Views without one (an opened
+  // message, the help page) leave the slash alone.
+  function focusQuickFilter() {
+    var field = document.getElementById("quick-filter-q");
+    if (!field) return false;
+    field.focus();
+    return true;
   }
+
+  // The native dialog owns its own focus trap, its own Esc and its own
+  // backdrop; this file only opens it, closes it on a backdrop click, and
+  // returns focus to where the user was. Focusing is restored from the native
+  // close event so every way out of the dialog — the close button, Esc, the
+  // backdrop — behaves the same.
+  var helpReturnFocus = null;
+
+  function helpDialog() {
+    return document.getElementById("keyboard-help");
+  }
+
+  // closeHelp dismisses the help dialog and reports whether it was open, so Esc
+  // can tell whether it had something to dismiss.
+  function closeHelp() {
+    var dialog = helpDialog();
+    if (!dialog || !dialog.open) return false;
+    dialog.close();
+    return true;
+  }
+
+  // toggleHelp opens the help dialog, or closes it when it is already open.
+  // Returns whether a dialog exists to toggle.
+  function toggleHelp() {
+    var dialog = helpDialog();
+    if (!dialog) return false;
+    if (closeHelp()) return true;
+    helpReturnFocus = document.activeElement;
+    dialog.showModal();
+    return true;
+  }
+
+  // The close event does not bubble, so it is caught on the way down; a listener
+  // on the document therefore survives the mail pane being re-rendered.
+  document.addEventListener(
+    "close",
+    function (event) {
+      if (!event.target || event.target.id !== "keyboard-help") return;
+      var target = helpReturnFocus;
+      helpReturnFocus = null;
+      if (target && document.contains(target)) target.focus();
+    },
+    true
+  );
+
+  // A click on the backdrop lands on the <dialog> element itself rather than on a
+  // node inside its panel, so that is what distinguishes it from a click on the
+  // content.
+  document.addEventListener("click", function (event) {
+    var dialog = helpDialog();
+    if (!dialog || event.target !== dialog) return;
+    closeHelp();
+  });
 
   document.addEventListener("keydown", function (event) {
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -132,6 +192,13 @@
     var key = event.key;
     // Let a focused control handle Enter itself.
     if (key === "Enter" && event.target.closest && event.target.closest(INTERACTIVE)) return;
+
+    // An open help dialog owns the keyboard: the page underneath must not react
+    // to a key the user pressed inside it. Only `?` (toggle) and Esc (close)
+    // pass through, and this return does not preventDefault, so every other key
+    // keeps whatever meaning the dialog or the browser gives it.
+    var dialog = helpDialog();
+    if (dialog && dialog.open && key !== "Escape" && key !== "?") return;
 
     switch (key) {
       case "j":
@@ -162,13 +229,22 @@
       case ";":
         focusActions();
         break;
+      case "/":
+        if (!focusQuickFilter()) return;
+        break;
       case "Escape":
-        // The selection goes first; anything else Escape dismisses in a later
-        // ticket is only reached when there was nothing selected.
+        // Whatever is on top goes first: an open help dialog closes and leaves
+        // the selection underneath untouched, because Esc there means "dismiss
+        // this modal". With no dialog, the selection is next. With neither, the
+        // browser keeps its own meaning for the key.
+        if (dialog && dialog.open) {
+          closeHelp();
+          break;
+        }
         if (!clearSelection()) return;
         break;
       case "?":
-        toggleHelp();
+        if (!toggleHelp()) return;
         break;
       default:
         return;

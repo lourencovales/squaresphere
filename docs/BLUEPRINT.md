@@ -2248,12 +2248,12 @@ Add a leading checkbox to the shared row partial and a contextual action bar tha
 
 **Depends on:** v1.5-1.1, v1.5-1.3
 
-Extend keyboard.js with / (quick filter), x (selection), ; (action bar), and Esc (clear/close), and replace the details-based help with a native dialog grouped Navigation/Reading/Actions/Bulk. keyboardShortcuts gains a Group field and the new rows; /help and the dialog share the same table. The existing activate-a-real-control pattern and the observable webmail:shortcut event stay intact. Ctrl+K, l, and a are added by the tickets that own their features.
+Extend keyboard.js with / (quick filter), x (selection), ; (action bar), and Esc (close the help dialog when it is open, otherwise clear the selection), and add a native dialog grouped Navigation/Reading/Actions/Bulk to the mail page. keyboardShortcuts gains a Group field and the new rows; /help and the dialog share the same table. The existing activate-a-real-control pattern and the observable webmail:shortcut event stay intact. Ctrl+K, l, and a are added by the tickets that own their features.
 
 **Acceptance criteria:**
 
 - ? opens a modal dialog; Esc, the close button, and the backdrop close it; focus returns to the trigger
-- / focuses the quick filter; x toggles the focused row; ; focuses the action bar; Esc clears selection before closing
+- / focuses the quick filter; x toggles the focused row; ; focuses the action bar; Esc closes an open help dialog first, otherwise clears the selection
 - Typing / in an input inserts a slash and does not steal focus
 - The existing j k o/Enter r f d s bindings still pass
 - /help and the dialog show the same rows and groups

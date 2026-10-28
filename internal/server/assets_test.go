@@ -404,6 +404,7 @@ func TestKeyboardScriptBindsShortcuts(t *testing.T) {
 		`case "s":`,
 		`case "x":`,
 		`case ";":`,
+		`case "/":`,
 		`case "Escape":`,
 		`"webmail:selection-toggle"`,
 		`"webmail:selection-clear"`,
@@ -413,6 +414,87 @@ func TestKeyboardScriptBindsShortcuts(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("keyboard.js missing %q", want)
 		}
+	}
+}
+
+// TestKeyboardScriptDrivesHelpDialogAndQuickFilter proves `?` drives the native
+// <dialog id="keyboard-help"> rather than the <details> block v1.2 removed, that
+// `/` reaches the quick filter ticket 01 added, and that the dialog is closed
+// from its own close button, the backdrop and Esc without a hand-rolled trap.
+func TestKeyboardScriptDrivesHelpDialogAndQuickFilter(t *testing.T) {
+	rec := get(t, "/static/keyboard.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`getElementById("quick-filter-q")`,
+		`getElementById("keyboard-help")`,
+		`dialog.showModal()`,
+		`dialog.close()`,
+		`if (!focusQuickFilter()) return;`,
+		`if (dialog && dialog.open) {`,
+		`if (!clearSelection()) return;`,
+		`if (!toggleHelp()) return;`,
+		`event.target !== dialog`,
+		`document.contains(target)`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("keyboard.js missing %q", want)
+		}
+	}
+	// The native element owns the trap: no hand-rolled focus containment.
+	if strings.Contains(body, ".keyboard-help") {
+		t.Errorf("keyboard.js still targets the removed .keyboard-help details block")
+	}
+}
+
+// TestKeyboardScriptYieldsToOpenHelpDialog proves the keydown handler stops
+// before it dispatches any page shortcut while the help dialog is open — focus
+// then sits on the dialog's Close button, which isTyping does not recognise —
+// and that Esc dismisses the dialog without first clearing the selection
+// underneath it. Both are pinned as source order, not just presence: the gate
+// must precede the switch, and in the Escape branch the dialog close must
+// precede the selection clear.
+func TestKeyboardScriptYieldsToOpenHelpDialog(t *testing.T) {
+	rec := get(t, "/static/keyboard.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+
+	gate := `if (dialog && dialog.open && key !== "Escape" && key !== "?") return;`
+	gateAt := strings.Index(body, gate)
+	if gateAt < 0 {
+		t.Fatalf("keyboard.js missing the open-dialog gate %q", gate)
+	}
+	switchAt := strings.Index(body, `switch (key) {`)
+	if switchAt < 0 {
+		t.Fatal("keyboard.js has no key switch")
+	}
+	if gateAt > switchAt {
+		t.Error("the open-dialog gate must run before the key switch, not inside it")
+	}
+
+	escAt := strings.Index(body, `case "Escape":`)
+	if escAt < 0 {
+		t.Fatal(`keyboard.js has no "Escape" case`)
+	}
+	escEnd := strings.Index(body[escAt:], `case "?":`)
+	if escEnd < 0 {
+		t.Fatal(`keyboard.js has no "?" case after "Escape"`)
+	}
+	esc := body[escAt : escAt+escEnd]
+	closeAt := strings.Index(esc, `closeHelp();`)
+	clearAt := strings.Index(esc, `clearSelection()`)
+	if closeAt < 0 || clearAt < 0 {
+		t.Fatalf("Escape branch must both close the help and clear the selection, got %q", esc)
+	}
+	if !strings.Contains(esc, `if (dialog && dialog.open) {`) {
+		t.Error("Escape must branch on the dialog being open before it touches the selection")
+	}
+	if closeAt > clearAt {
+		t.Error("Escape must close an open help dialog before it clears the selection")
 	}
 }
 
