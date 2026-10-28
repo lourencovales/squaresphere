@@ -222,6 +222,17 @@ type MessagePage struct {
 	// is true, because D10 allows no fallback and D11 hides both together. False
 	// is not an error: it says this server cannot move messages at all.
 	MoveAvailable bool
+	// MoveDestinations is the destination select's options: the account's folder
+	// tree flattened and indented, without the folder the list is showing. It is
+	// read from the same tree the sidebar renders, and left empty when
+	// MoveAvailable is false so an incapable server pays for no folder listing.
+	MoveDestinations []MoveDestination
+
+	// Warning is what a batch action did but could not finish — a move whose
+	// messages arrived while the destination's cache index could not be
+	// invalidated. Unlike Error it does not replace the list, because the rows the
+	// action left behind are still correct and worth showing.
+	Warning string
 }
 
 // Empty reports whether the folder has no messages to show. An error page, a
@@ -399,6 +410,12 @@ func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string,
 		Bulk:          s.bulk != nil,
 		CSRFToken:     user.CSRFToken,
 		MoveAvailable: s.moveAvailable(ctx, user),
+	}
+	if out.MoveAvailable {
+		// One LIST joins the render, and only when the server can move at all:
+		// the select's options are the same tree the sidebar shows, so the control
+		// cannot offer a destination the endpoint would refuse.
+		out.MoveDestinations = s.moveDestinations(ctx, user, folder)
 	}
 	if out.Filtering {
 		out.Page, page = 1, 1

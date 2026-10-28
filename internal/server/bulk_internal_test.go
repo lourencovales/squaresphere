@@ -19,14 +19,21 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
-// fakeBulkActions is the BulkActions seam stand-in: it records the flag and
-// delete calls the handlers made, reports a count back, and can be told to fail.
+// fakeBulkActions is the BulkActions seam stand-in: it records the flag,
+// delete and move calls the handlers made, reports a count back, and can be told
+// to fail.
 type fakeBulkActions struct {
 	flagCalls   []bulkFlagCall
 	deleteCalls []BulkQuery
+	moveCalls   []bulkMoveCall
 	flagErr     error
 	deleteErr   error
+	moveErr     error
 	deleted     []uint32
+	// moved overrides the UIDs MoveMany reports as moved, so a test can model an
+	// UID MOVE that succeeded while the destination's invalidation failed. Nil
+	// reports the whole selection.
+	moved []uint32
 	// flagAffected overrides the count SetFlaggedMany reports, so a test can
 	// prove the status line follows what the cache matched rather than the size
 	// of the selection.
@@ -36,6 +43,11 @@ type fakeBulkActions struct {
 type bulkFlagCall struct {
 	query   BulkQuery
 	flagged bool
+}
+
+type bulkMoveCall struct {
+	query BulkQuery
+	dest  string
 }
 
 func (f *fakeBulkActions) SetFlaggedMany(_ context.Context, q BulkQuery, flagged bool) (int, error) {
@@ -60,6 +72,22 @@ func (f *fakeBulkActions) DeleteMany(_ context.Context, q BulkQuery) (imap.Delet
 		out.Expunged = append(out.Expunged, goimap.UID(uid))
 	}
 	return out, nil
+}
+
+// MoveMany records the move and reports the UIDs that reached the destination:
+// the whole selection unless moved names another set, and none when the fake is
+// told to fail without a partial result.
+func (f *fakeBulkActions) MoveMany(_ context.Context, q BulkQuery, dest string) (imap.MoveResult, error) {
+	f.moveCalls = append(f.moveCalls, bulkMoveCall{query: q, dest: dest})
+	moved := f.moved
+	if moved == nil && f.moveErr == nil {
+		moved = q.UIDs
+	}
+	out := imap.MoveResult{}
+	for _, uid := range moved {
+		out.Moved = append(out.Moved, goimap.UID(uid))
+	}
+	return out, f.moveErr
 }
 
 // bulkTestServer builds the real templates over a fake message store and the
@@ -407,7 +435,8 @@ func TestBulkDeleteReportsFailure(t *testing.T) {
 
 // TestMessageListRendersSelectionControls proves the list carries the checkbox
 // column, the bulk form with its CSRF token, and the hidden action bar with one
-// labelled control per action — and no Move control, which ticket 07 owns.
+// labelled control per action — and no Move control, because this server has no
+// MOVE probe wired (D11: the control and the capability go together).
 func TestMessageListRendersSelectionControls(t *testing.T) {
 	store := &fakeMessageStore{rows: []MailMessage{
 		{UID: 42, From: "Alice Example", Subject: "Hello"},
@@ -440,7 +469,7 @@ func TestMessageListRendersSelectionControls(t *testing.T) {
 		}
 	}
 	if strings.Contains(body, "Move") {
-		t.Errorf("the action bar renders a Move control before ticket 07 exists:\n%s", body)
+		t.Errorf("the action bar renders a Move control without MOVE:\n%s", body)
 	}
 }
 

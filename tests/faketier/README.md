@@ -36,6 +36,7 @@ envelope and DATA.
 | cold initial sync (multi-page, newest-first) | `TestInitialSyncPaginates` |
 | deletes via UID EXPUNGE (UIDPLUS) | `TestDeleteExpungesAndDropsCacheRow` |
 | moves via UID MOVE (RFC 6851), and the refusal without it | `TestMoveOneMessageLeavesTheSourceAndReachesTheDestination`, `TestMoveSetMovesEverySelectedMessageInOneCommand`, `TestMoveWithoutCapabilityIsRefused` |
+| the batch-move endpoint over HTTP, with the SQLite cache behind it | `TestBulkMoveEndpointMovesTheSetAndRefreshesBothCaches`, `TestBulkMoveEndpointRefusesAFolderOutsideTheTree` |
 | search by subject / from / flag / body | `TestSearchMessages` |
 | drafts replace+delete, Sent append | `TestReplaceDraftReplacesAndDeletes`, `TestReplaceDraftAppendsOne`, `TestAppendSent` |
 | open + attachment/inline part download | `TestOpenAndDownloadParts` |
@@ -59,5 +60,8 @@ server) remains the gate for them:
   falls back to name heuristics. The fake deliberately omits the SPECIAL-USE
   capability; real attribute discovery is covered by
   `tests/integration/folders_test.go`.
-- **HTTP + Postgres end-to-end** — login/session, compose and the server's
-  Postgres-backed flows are not in this tier; they stay in the real-stack suite.
+- **HTTP + Postgres end-to-end** — Postgres-backed login/session, compose and
+  calendar flows are not in this tier; they stay in the real-stack suite. The
+  batch-move endpoint above is the one HTTP flow that runs here, behind the
+  embedded SQLite backend, so the handler, the store and the client are all the
+  production ones while the database needs no server.

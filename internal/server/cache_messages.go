@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	goimap "github.com/emersion/go-imap/v2"
@@ -28,6 +29,7 @@ type mailboxLease interface {
 	imap.MailboxConn
 	imap.DeleteConn
 	imap.FlagConn
+	imap.MoveConn
 	Release()
 }
 
@@ -410,6 +412,25 @@ func (s *CachedMessageStore) DeleteMany(ctx context.Context, q BulkQuery) (imap.
 		uids[i] = goimap.UID(uid)
 	}
 	return imap.NewDeleter(s.envelopes).DeleteMany(ctx, lease, q.UserID, q.Mailbox, uids)
+}
+
+// MoveMany moves a whole selection through the internal/imap Mover: one UID MOVE
+// for the set, the moved rows dropped from the source's cache, and the
+// destination's index row invalidated so its next open cold-syncs and learns the
+// UIDs the server assigned. A move that succeeded but could not invalidate the
+// destination reports both, so the caller can say what moved and that the
+// destination still needs a refresh.
+//
+// The Mover's cache-cleanup warnings go to the default logger: this adapter has
+// none of its own, and the warnings are the only signal that a source row
+// outlived its message until the next sync reconciles it.
+func (s *CachedMessageStore) MoveMany(ctx context.Context, q BulkQuery, dest string) (imap.MoveResult, error) {
+	lease, err := s.leases.Acquire(ctx, q.Username, q.Password)
+	if err != nil {
+		return imap.MoveResult{}, err
+	}
+	defer lease.Release()
+	return imap.NewMover(s.envelopes, s.index, slog.Default()).Move(ctx, lease, q.UserID, q.Mailbox, q.UIDs, dest)
 }
 
 // Compile-time proof the adapter satisfies the seams.

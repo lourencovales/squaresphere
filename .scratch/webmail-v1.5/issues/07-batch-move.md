@@ -1,7 +1,7 @@
 # 07: batch move UI and destination picker
 
 **Type:** task
-**Status:** ready-for-agent
+**Status:** resolved
 **Blocked by:** 03, 06
 **Read first:** [`../spec.md`](../spec.md), `templates/partials/message-list.html`, `internal/server/actions.go`, `internal/server/folders.go`
 
@@ -63,3 +63,20 @@ Handler tests for CSRF, destination validation, empty/oversized sets, and the
 re-render state. Fake-tier test for one batch move through the endpoint. Render
 tests for the indented select and the hidden state. Browser-smoke move on desktop
 and mobile.
+
+
+## Evidence
+
+Reviewed once, verdict PASS with minor notes. The reviewer confirmed one
+`UID MOVE`, no COPY fallback, destination validation against the current tree
+before any command, filter/page/selection preservation, D11's hidden control on
+unsupported, and the result+warning rendering when the destination index cannot
+be invalidated. Two follow-up notes were recorded rather than fixed: a full
+`/mail` render performs a second folder LIST for the destination select (the
+ticket's AC only forbids one when MOVE is unavailable), and the shared 5rem
+mobile reserve over-reserves on a server without MOVE. The test gap — proving
+the destination LIST is skipped when MOVE is unavailable — was closed by adding
+a call counter to the fake folder source and asserting zero calls. Supervisor
+gate: `gofmt -l .` clean, `CGO_ENABLED=0 go build ./...`, `go vet ./...`,
+`go test ./... -count=1` green, both conformance backends and the real-Dovecot
+`TestMove` green, and the browser probe moved a set with exactly one POST.

@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -28,6 +29,7 @@ const (
 	bulkFlagURL          = "/mail/bulk/flag"
 	bulkDeleteConfirmURL = "/mail/bulk/delete/confirm"
 	bulkDeleteURL        = "/mail/bulk/delete"
+	bulkMoveURL          = "/mail/bulk/move"
 )
 
 // maxBulkUIDs caps one selection at the largest page the list can show: a batch
@@ -70,6 +72,12 @@ type BulkActions interface {
 	// DeleteMany marks the selection \Deleted, expunges it, and removes the
 	// cached rows of the messages that left the mailbox.
 	DeleteMany(ctx context.Context, q BulkQuery) (imap.DeleteResult, error)
+	// MoveMany moves the whole selection into dest with one UID MOVE, drops the
+	// moved rows from the source's cache and invalidates dest's index so it
+	// re-syncs on its next open. A move that happened but whose destination could
+	// not be invalidated returns the result together with the error, so the caller
+	// can still report how many messages moved.
+	MoveMany(ctx context.Context, q BulkQuery, dest string) (imap.MoveResult, error)
 }
 
 // WithBulkActions supplies the batch mutations stored on Server.bulk. A server
@@ -210,6 +218,138 @@ func (s *Server) handleMailBulkFlag(w http.ResponseWriter, r *http.Request) {
 	s.renderBulkList(w, r, user, q, verb+" "+messageCount(n), "")
 }
 
+// handleMailBulkMove moves the selection into the folder the action bar's
+// destination select named and re-renders the list it came from. Unlike delete,
+// a batch move applies immediately (D19): the messages are in the destination
+// rather than gone, so asking first would only interrupt the triage D2 makes the
+// daily path. CSRF is checked before any IMAP work, and the destination is
+// validated against the account's current folder tree before a command is sent.
+func (s *Server) handleMailBulkMove(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	if !validCSRF(r, user.CSRFToken) {
+		s.renderError(w, r, http.StatusForbidden, sessionExpiredError)
+		return
+	}
+	q, err := bulkQuery(r, user)
+	if err != nil {
+		s.renderBulkList(w, r, user, q, "", bulkRefusal(err))
+		return
+	}
+	if s.bulk == nil {
+		s.renderBulkList(w, r, user, q, "", "These messages could not be moved.")
+		return
+	}
+	dest := strings.TrimSpace(r.FormValue("dest"))
+	if err := s.validateMoveDestination(r.Context(), user, q.Mailbox, dest); err != nil {
+		s.renderBulkList(w, r, user, q, "", moveRefusal(err))
+		return
+	}
+	result, err := s.bulk.MoveMany(r.Context(), q, dest)
+	switch {
+	case errors.Is(err, imap.ErrMoveUnsupported):
+		// D11: a server without MOVE offers no move at all, so the control goes
+		// with the refusal instead of staying on screen dead.
+		s.renderBulkOutcome(w, r, user, q, bulkOutcome{
+			Error:  moveUnsupportedError,
+			Adjust: hideMoveControl,
+		})
+	case err != nil && len(result.Moved) == 0:
+		s.logger.ErrorContext(r.Context(), "bulk move",
+			"request_id", RequestID(r.Context()), "user", user.Username,
+			"folder", q.Mailbox, "destination", dest, "uids", len(q.UIDs), "error", err)
+		s.renderBulkList(w, r, user, q, "", "These messages could not be moved.")
+	case err != nil:
+		// The UID MOVE succeeded and the destination's cache index could not be
+		// dropped, so the messages are in the destination but its next open may
+		// list a stale view. Both facts are reported: the count that moved and
+		// the refresh the destination still needs.
+		s.logger.ErrorContext(r.Context(), "bulk move: destination not invalidated",
+			"request_id", RequestID(r.Context()), "user", user.Username,
+			"folder", q.Mailbox, "destination", dest, "uids", len(result.Moved), "error", err)
+		s.renderBulkOutcome(w, r, user, q, bulkOutcome{
+			Status:  movedStatus(len(result.Moved), dest),
+			Warning: movedRefreshWarning(dest),
+		})
+	default:
+		s.renderBulkList(w, r, user, q, movedStatus(len(result.Moved), dest), "")
+	}
+}
+
+// movedStatus is the status line a completed move announces: how many messages
+// went where.
+func movedStatus(n int, dest string) string {
+	return fmt.Sprintf("Moved %s to %s.", messageCount(n), dest)
+}
+
+// movedRefreshWarning reports a move whose destination could not be invalidated:
+// the messages are there, but the destination's cached listing is stale until it
+// is opened again.
+func movedRefreshWarning(dest string) string {
+	return fmt.Sprintf("%s could not be refreshed; reopen it to see the moved messages.", dest)
+}
+
+// The refusals a move request gets when its destination is unusable. They are
+// sentinel values so one function turns them into the user-facing notice.
+var (
+	errMoveNoDestination      = errors.New("server: no destination folder chosen")
+	errMoveToSource           = errors.New("server: destination is the source folder")
+	errMoveUnknownDestination = errors.New("server: destination is not a folder of this account")
+)
+
+// moveUnsupportedError is the list error a server without MOVE renders: it says
+// why nothing moved and, with hideMoveControl, why the control is gone.
+const moveUnsupportedError = "This server cannot move messages."
+
+// moveRefusal is the notice a move with an unusable destination renders.
+func moveRefusal(err error) string {
+	switch {
+	case errors.Is(err, errMoveNoDestination):
+		return "Choose a folder to move the messages to."
+	case errors.Is(err, errMoveToSource):
+		return "The messages are already in that folder."
+	default:
+		return "That folder is not in the folder list."
+	}
+}
+
+// validateMoveDestination refuses dest unless it is a folder of user's current
+// tree and not the folder the selection came from. It checks the same flattened
+// tree the select rendered, so the control cannot offer a destination this check
+// would refuse, and a hand-made request cannot move into a folder that does not
+// exist or back into the source.
+func (s *Server) validateMoveDestination(ctx context.Context, user *AuthUser, mailbox, dest string) error {
+	switch {
+	case dest == "":
+		return errMoveNoDestination
+	case dest == mailbox:
+		return errMoveToSource
+	}
+	destinations := s.moveDestinations(ctx, user, mailbox)
+	if !slices.ContainsFunc(destinations, func(d MoveDestination) bool { return d.Name == dest }) {
+		return errMoveUnknownDestination
+	}
+	return nil
+}
+
+// moveDestinations is the destination select's options for a selection in
+// mailbox: the account's folder tree, flattened and indented, without mailbox.
+func (s *Server) moveDestinations(ctx context.Context, user *AuthUser, mailbox string) []MoveDestination {
+	folders, _ := s.folderTree(ctx, user, mailbox)
+	return moveDestinations(folders, mailbox)
+}
+
+// hideMoveControl removes the move control from a re-render. It is used after
+// the server refused the move for want of the MOVE extension (D11), so the list
+// stops offering a control that cannot work.
+func hideMoveControl(p *MessagePage) {
+	p.MoveAvailable = false
+	p.MoveDestinations = nil
+}
+
 // BulkDeleteConfirmView is the render model for the batch delete confirmation:
 // what would be deleted, the POST that deletes it, and the way back to the list.
 // Query, Unread, Flagged and Attachments are the quick filter the selection was
@@ -308,9 +448,31 @@ func (s *Server) handleMailBulkDelete(w http.ResponseWriter, r *http.Request) {
 // list the user was looking at; the selection survives on the client for the
 // UIDs that are still there.
 func (s *Server) renderBulkList(w http.ResponseWriter, r *http.Request, user *AuthUser, q BulkQuery, status, msg string) {
+	s.renderBulkOutcome(w, r, user, q, bulkOutcome{Status: status, Error: msg})
+}
+
+// bulkOutcome is what a batch action's re-render reports: the status line, a
+// warning that does not hide the list, the list error that does, and a hook that
+// may change the page before it renders (the move handler hides the destination
+// control after the server refuses MOVE).
+type bulkOutcome struct {
+	Status  string
+	Warning string
+	Error   string
+	Adjust  func(*MessagePage)
+}
+
+// renderBulkOutcome re-renders the list a batch action came from with o's
+// notices. The rows are re-read under the same folder, page and quick filter, so
+// the list the user acted from is the list that comes back.
+func (s *Server) renderBulkOutcome(w http.ResponseWriter, r *http.Request, user *AuthUser, q BulkQuery, o bulkOutcome) {
 	list := s.messagePage(r.Context(), user, q.Mailbox, q.Page, q.Filter)
-	list.Status = status
-	list.Error = msg
+	if o.Adjust != nil {
+		o.Adjust(&list)
+	}
+	list.Status = o.Status
+	list.Warning = o.Warning
+	list.Error = o.Error
 	if err := s.render.Render(w, r, "message-list", list); err != nil {
 		s.logger.ErrorContext(r.Context(), "render message list",
 			"request_id", RequestID(r.Context()), "error", err)
@@ -321,6 +483,11 @@ func (s *Server) renderBulkList(w http.ResponseWriter, r *http.Request, user *Au
 // BulkFlagURL is the action bar's form action: the endpoint its Flag and Unflag
 // buttons submit to, carrying the UID set from the checked boxes.
 func (p MessagePage) BulkFlagURL() string { return bulkFlagURL }
+
+// BulkMoveURL is the action bar's move endpoint: the destination select and the
+// Move button travel with the form's UID set, folder, page and quick filter, so
+// the move comes back to the list it was made from.
+func (p MessagePage) BulkMoveURL() string { return bulkMoveURL }
 
 // BulkDeleteConfirmURL is the GET that renders the batch delete confirmation
 // for this list: its folder, page and quick filter. The UID set is not in the

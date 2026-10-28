@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/url"
+	"strings"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
@@ -51,6 +52,44 @@ func (n *FolderNode) AriaCurrent() string {
 		return "page"
 	}
 	return "false"
+}
+
+// MoveDestination is one option of the action bar's destination select: a folder
+// a selection can be moved to, and how deep it sits in the tree. Depth is what
+// indents the option, so the select reads as the same hierarchy the sidebar
+// shows (D25).
+//
+// It is a flat list rather than the tree itself because a native <select> has no
+// nesting: the indentation has to be in the option text.
+type MoveDestination struct {
+	Name  string
+	Depth int
+}
+
+// Label is the option's text: the folder name indented by its depth. The indent
+// is no-break spaces because a browser collapses ordinary leading whitespace in
+// an option's label.
+func (d MoveDestination) Label() string {
+	return strings.Repeat("\u00a0\u00a0", d.Depth) + d.Name
+}
+
+// moveDestinations flattens the folder tree into the destination select's
+// options in tree order, skipping the folder the selection came from. Children
+// below maxFolderDepth are not walked: markSelected has already dropped them, so
+// the flattening and the sidebar agree on what exists.
+func moveDestinations(nodes []*FolderNode, exclude string) []MoveDestination {
+	var out []MoveDestination
+	var walk func(nodes []*FolderNode, depth int)
+	walk = func(nodes []*FolderNode, depth int) {
+		for _, n := range nodes {
+			if n.Name != exclude {
+				out = append(out, MoveDestination{Name: n.Name, Depth: depth})
+			}
+			walk(n.Children, depth+1)
+		}
+	}
+	walk(nodes, 0)
+	return out
 }
 
 // folderListArgs is the typed argument for the folder.list hook: the rendered

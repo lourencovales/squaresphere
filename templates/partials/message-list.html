@@ -7,7 +7,7 @@
 {{define "message-list-body"}}
 <p class="message-loading htmx-indicator" id="message-list-loading" role="status">Loading messages…</p>
 {{if .Error}}<p class="message-error" role="alert">{{.Error}}</p>
-{{else}}{{if .Status}}<p class="message-status" role="status">{{.Status}}</p>{{end}}<div class="mail-count-row">
+{{else}}{{if .Status}}<p class="message-status" role="status">{{.Status}}</p>{{end}}{{if .Warning}}<p class="message-warning" role="status">{{.Warning}}</p>{{end}}<div class="mail-count-row">
 <p class="mail-count" id="mail-count" role="status"><span class="mail-count-total">{{.Total}} messages</span>{{if .Filtering}} <span class="mail-count-matches">{{.Matches}} matches</span>{{end}}</p>
 {{if .Filtering}}<a class="quick-filter-clear" href="{{.ClearFilterURL}}" hx-get="{{.ClearFilterURL}}" hx-target="#main" hx-swap="innerHTML">Clear filter</a>{{end}}
 </div>

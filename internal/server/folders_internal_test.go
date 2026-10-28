@@ -24,9 +24,13 @@ type fakeFolderSource struct {
 
 	user string
 	pass string
+	// calls counts ListFolders calls, so a test can prove a render skipped the
+	// destination-tree LIST when MOVE is unavailable.
+	calls int
 }
 
 func (f *fakeFolderSource) ListFolders(_ context.Context, username, password string) ([]*FolderNode, error) {
+	f.calls++
 	f.user, f.pass = username, password
 	return f.folders, f.err
 }

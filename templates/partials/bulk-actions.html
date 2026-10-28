@@ -9,13 +9,26 @@
      share a name. */}}
 <div class="bulk-actions" data-bulk-actions hidden role="group" aria-label="Selected messages">
 <p class="bulk-count" data-bulk-count>0 selected</p>
-{{/* Ticket 07 fills this slot with the Move to… control: a labelled folder
-     select posting to its own batch endpoint, hidden when MOVE is absent. It is
-     deliberately absent here rather than rendered dead. */}}
 <button type="submit" class="bulk-flag" name="action" value="flag">Flag</button>
 <button type="submit" class="bulk-unflag" name="action" value="unflag">Unflag</button>
 <button type="submit" class="bulk-delete btn-danger" formaction="{{.BulkDeleteConfirmURL}}" formmethod="get" hx-get="{{.BulkDeleteConfirmURL}}" hx-include="#bulk-form [name='uid']" hx-target="#mail-pane" hx-swap="innerHTML">Delete</button>
 <button type="button" class="bulk-clear" data-bulk-clear>Clear</button>
+{{/* The move control (ticket 07, D25): a labelled native select of the account's
+     folder tree, indented to show nesting, and its button. Both live inside
+     #bulk-form, so a POST carries the UID set, the folder, the page and the
+     quick filter with them; the button names its own endpoint because the form
+     itself posts the flag change. Nothing renders when the server cannot move
+     (D11), so the bar never offers a dead control. It sits last so the docked
+     phone bar wraps it onto a row of its own instead of splitting the count from
+     the actions. */}}
+{{if .MoveAvailable}}<div class="bulk-move">
+<label class="bulk-move-label" for="bulk-move-dest">Move to</label>
+<select class="bulk-move-dest" id="bulk-move-dest" name="dest">
+<option value="">Choose a folder…</option>
+{{range .MoveDestinations}}<option value="{{.Name}}">{{.Label}}</option>
+{{end}}</select>
+<button type="submit" class="bulk-move-submit" formaction="{{.BulkMoveURL}}" formmethod="post" hx-post="{{.BulkMoveURL}}" hx-target="#message-list" hx-swap="outerHTML" hx-indicator="#message-list-loading">Move</button>
+</div>{{end}}
 </div>
 {{end}}
 

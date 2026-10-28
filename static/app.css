@@ -532,11 +532,47 @@ a {
   font-size: 0.85rem;
 }
 
+/* The move control (v1.5, ticket 07): a labelled native select of the folder
+ * tree and its button, kept as one group so the label travels with its select
+ * and the bar wraps the pair together. The select is the platform control —
+ * keyboard-operable, no listbox of our own (D25) — coloured by the shared
+ * form-control rule; only its size is set here. */
+.bulk-move {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.4rem;
+  min-width: 0;
+}
+
+.bulk-move-label {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.bulk-move-dest {
+  min-width: 0;
+  max-width: 12rem;
+  padding: 0.15rem 0.3rem;
+  font: inherit;
+  font-size: 0.85rem;
+}
+
 /* What a completed batch action did, above the count. It is ordinary metadata
  * ink; the live region carries it to assistive tech. */
 .message-status {
   margin: 0 0 0.5rem;
   color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+/* What a batch action did but could not finish — a move whose destination could
+ * not be invalidated. It sits beside the status line instead of replacing the
+ * list the way .message-error does, because the rows the action left behind are
+ * still correct; the ink is the danger tone because something did go wrong. */
+.message-warning {
+  margin: 0 0 0.5rem;
+  color: var(--danger);
   font-size: 0.85rem;
 }
 
@@ -1147,9 +1183,12 @@ kbd {
    * offline banner: no radius, no side borders. Its height is declared once, on
    * :root, because two rules consume it: the list reserves exactly that much
    * under its last row, and the in-flow footer reserves it too — the footer is
-   * a sibling of #main, so it cannot inherit the token from the list. */
+   * a sibling of #main, so it cannot inherit the token from the list. The
+   * declared height is two rows: the destination select and its button do not
+   * fit beside the count and the three actions at 390px, so the bar wraps, and
+   * a reserve that only covered one row would let the bar cover the last row. */
   :root {
-    --bulk-bar-height: 3.25rem;
+    --bulk-bar-height: 5rem;
   }
 
   .message-list:has(.bulk-actions:not([hidden])) {
@@ -1172,6 +1211,20 @@ kbd {
     border-left: 0;
     border-radius: 0;
     font-size: 0.85rem;
+  }
+
+  /* The destination control takes the bar's full width and lets the select
+   * shrink to what the label and the button leave, so the pair wraps inside the
+   * bar instead of pushing the row wider than the viewport at 390px. */
+  .bulk-move {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .bulk-move-dest {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
   }
 }
 
