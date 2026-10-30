@@ -6,8 +6,13 @@
  * pick a theme, and the app CSP (style-src 'self' 'unsafe-inline') allows this
  * file to load from /static/.
  *
- * Layout: .mail-body is a three-pane grid on wide screens (folders | list |
- * message) and collapses to a single scrolling column on narrow screens.
+ * Layout (v1.7 grammar): #main is a capped, centred shell, so content grows to
+ * --shell-measure and then splits the leftover width into even gutters instead
+ * of pinning to the left edge of a wide monitor. Inside it, .mail-body is the
+ * desktop pane grid — a sidebar beside one flexible column that the list and an
+ * opened message share — and it collapses to a single scrolling column on
+ * narrow screens. The grammar's other values (measures, the control scale, the
+ * spacing ladder, the pane proportions) are declared on :root below.
  *
  * Stacking: three levels, each the lowest that carries its job. The offline
  * banner paints at 100 above everything; the skip link takes 10 so it clears
@@ -31,6 +36,40 @@
   --danger: #d22e33;
   --focus: #c07800;
   --radius: 6px;
+
+  /* Layout grammar (v1.7). Surfaces compose from these instead of restating
+   * literals, so geometry is decided once. The grammar caps and composes; it
+   * never compacts, because comfortable density is the house style.
+   *
+   * - The shell: content stops growing at --shell-measure and centres in the
+   *   space beyond it.
+   * - Measures: --measure-prose is the line length prose reads at (a line the
+   *   eye can return to), --measure-form the width a form's fields run to, and
+   *   --measure-dialog the cap on a panel that opens over the page.
+   * - Controls: one height and one padding for every text field, select,
+   *   button and textarea, with the phone's 44px target as the second step.
+   * - Rhythm: one ladder of quarter-rem steps; a gap is a rung, not a number.
+   * - Panes: the sidebar column (never narrower than --pane-sidebar-min, never
+   *   wider than --pane-sidebar-width) beside one flexible column the list and
+   *   an opened message share, floored at --pane-list-min so neither of them
+   *   squeezes into a strip.
+   */
+  --shell-measure: 84rem;
+  --measure-prose: 72ch;
+  --measure-form: 30rem;
+  --measure-dialog: 34rem;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --control-height: 2.25rem;
+  --control-height-touch: 2.75rem;
+  --control-pad-block: var(--space-1);
+  --control-pad-inline: var(--space-3);
+  --pane-sidebar-min: 12rem;
+  --pane-sidebar-width: 16rem;
+  --pane-list-min: 24rem;
+  --pane-gap: var(--space-3);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -75,6 +114,16 @@ a {
 
 #main:focus {
   outline: none;
+}
+
+/* The shell (v1.7): one capped, centred column. Past --shell-measure the
+ * content stops growing and the remaining width splits evenly on either side,
+ * so a 1440- or 3072-pixel viewport reads as a balanced page instead of a
+ * workspace pinned to its left edge. Everything outside the shell — the
+ * offline banner, the status footer — stays full-bleed. */
+#main {
+  max-width: var(--shell-measure);
+  margin-inline: auto;
 }
 
 .visually-hidden {
@@ -348,12 +397,18 @@ a {
   padding-top: 0.4rem;
 }
 
-/* Three-pane layout: folders, message list, opened message. On wide screens
- * the panes sit side by side; narrow screens stack them. */
+/* Pane grid: a stable navigation sidebar beside one flexible column. An opened
+ * message takes that column in place of the list rather than claiming a track
+ * of its own, so the shell keeps one geometry whether the list or the message
+ * is on screen: the sidebar yields width down to --pane-sidebar-min, and the
+ * flexible column never narrows past --pane-list-min. Narrow screens stack the
+ * panes (see the 48rem query). */
 .mail-body {
   display: grid;
-  grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr);
-  gap: 0.75rem;
+  grid-template-columns:
+    minmax(var(--pane-sidebar-min), var(--pane-sidebar-width))
+    minmax(var(--pane-list-min), 1fr);
+  gap: var(--pane-gap);
   align-items: start;
 }
 
@@ -986,7 +1041,7 @@ a {
  * surface-and-border panel as the rest of the app. The scrim is mixed from the
  * text token rather than a literal colour, and nothing casts a shadow. */
 dialog.keyboard-help-dialog {
-  max-width: min(34rem, calc(100vw - 2rem));
+  max-width: min(var(--measure-dialog), calc(100vw - 2rem));
   padding: 0;
   border: 0;
   background: transparent;
@@ -1042,13 +1097,13 @@ kbd {
 }
 
 .settings-form {
-  max-width: 30rem;
+  max-width: var(--measure-form);
 }
 
 /* Delete confirmation fragment (ticket v1.2/04): the destroy control links
  * here first, so the action asks in the pane it will change. */
 .confirm-delete {
-  max-width: 34rem;
+  max-width: var(--measure-dialog);
   padding: 1rem;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -1180,7 +1235,7 @@ kbd {
 
   .mail-body {
     grid-template-columns: 1fr;
-    gap: 0.5rem;
+    gap: var(--space-2);
   }
 
   /* The folder pane becomes one horizontally scrolling strip of chips: the two
@@ -1872,6 +1927,42 @@ input[type="checkbox"],
 input[type="radio"],
 progress {
   accent-color: var(--accent);
+}
+
+/* The control scale (v1.7): one height and one padding for every text field,
+ * select, button and textarea, so a form's rows line up and no surface invents
+ * its own box size. The platform's checkbox and radio keep their indicator size
+ * — a tick is not a control-height box — and a file input keeps its own box,
+ * whose inner button is not styleable here. A surface that needs a different
+ * height states it in its own rule (the docked action bar does, below in the
+ * 48rem query). */
+input:not([type="file"], [type="checkbox"], [type="radio"]),
+select,
+button,
+textarea {
+  min-height: var(--control-height);
+  padding: var(--control-pad-block) var(--control-pad-inline);
+}
+
+/* The scale's second step. On a phone a control is a thumb target, so every
+ * one of them takes the 44px height the message actions established in v1.6 —
+ * the target is a property of the scale, not of the surfaces that remembered
+ * to restate it. The docked action bar is the one exception: it is a fixed
+ * 5rem budget that already holds two rows, so its own controls keep the
+ * compact step and can never push the bar past the height the list and the
+ * footer reserve for it. */
+@media (max-width: 48rem) {
+  input:not([type="file"], [type="checkbox"], [type="radio"]),
+  select,
+  button,
+  textarea {
+    min-height: var(--control-height-touch);
+  }
+
+  .bulk-actions select,
+  .bulk-actions button {
+    min-height: 0;
+  }
 }
 
 /* == surface: compose == */
