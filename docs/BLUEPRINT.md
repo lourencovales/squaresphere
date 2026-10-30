@@ -2504,7 +2504,7 @@ Resolve the post-v1.6 rendered review — oversized boxes, uncapped widths, stac
 
 **Depends on:** none
 
-Define the grammar — content measures and max widths, control sizing scale, spacing rhythm, desktop pane proportions — land it as shared CSS custom properties/rules, codify it in DESIGN.md, and extend the baseline-ui skill to enforce it.
+Define the grammar — content measures and max widths, control sizing scale, spacing rhythm, desktop pane proportions — land it as shared CSS custom properties/rules, codify it in DESIGN.md, and extend the baseline-ui skill to enforce it. Shipped: the grammar is a :root custom-property block in static/app.css — --shell-measure (84rem), --measure-prose (72ch), --measure-form (30rem), --measure-dialog (34rem), the --control-height scale with a 2.75rem phone step, the --space-1..--space-4 quarter-rem ladder, and the pane tokens (--pane-sidebar-min 12rem, --pane-sidebar-width 16rem, --pane-list-min 24rem, --pane-gap) — with #main capped at the shell measure and centred, documented in DESIGN.md "## Layout" and the spacing frontmatter, and enforced by the baseline-ui skill plus five focused tests in internal/server/layout_grammar_css_test.go. Geometry is theme-independent, so the dark palette block deliberately does not restate it.
 
 **Acceptance criteria:**
 
@@ -2519,7 +2519,7 @@ Define the grammar — content measures and max widths, control sizing scale, sp
 
 **Depends on:** v1.7-1.1
 
-Apply the grammar to folder sidebar, message list, message view, and search: composed desktop panes, capped widths, corrected placements, with v1.6 focus/history/search-return behavior unchanged.
+Apply the grammar to folder sidebar, message list, message view, and search: composed desktop panes, capped widths, corrected placements, with v1.6 focus/history/search-return behavior unchanged. Shipped: CSS-only. .mail-body is the pane grid (sidebar minmax, flexible column floored at --pane-list-min) that an opened message occupies in place of the list, the app bar puts its actions leading and the session controls trailing, the pager closes the list as a row and the search page shares it; the search page is a shrinkable form-measure column (minmax(0, var(--measure-form))) beside results floored at the list minimum, so the 769-899px band no longer overflows, and the retired 42rem literal is gone; the message body, notices, attachments and pager hold the prose measure and the result table is a fixed three-column grid. Nine seam tests in internal/server/mail_layout_css_test.go; existing v1.6 focus/history/search-return tests are green unmodified. A first review pass failed on the fixed form track and a stale DESIGN measure; both were fixed and re-verified.
 
 **Acceptance criteria:**
 
@@ -2533,7 +2533,7 @@ Apply the grammar to folder sidebar, message list, message view, and search: com
 
 **Depends on:** v1.7-1.1
 
-Apply the grammar to the compose form and sent-completion view and cap and center the login panel; compose lifecycle behavior unchanged.
+Apply the grammar to the compose form and sent-completion view and cap and center the login panel; compose lifecycle behavior unchanged. Shipped: CSS-only. .compose is capped at --measure-form with the address rows on the 7rem label column and the wide rows taking the measure, the draft notice, form, status line and sent completion share that one column, and a whole-page compose centres in the shell; the login panel keeps its min(26rem, 100% - 2rem) centred cap and now spaces from the ladder. Five seam tests in internal/server/compose_login_grammar_css_test.go; compose/send/draft tests green unmodified. The sent-completion and in-pane compose views were captured as review evidence with the new tools/browser-smoke/cmd/shots tool.
 
 **Acceptance criteria:**
 
@@ -2547,7 +2547,7 @@ Apply the grammar to the compose form and sent-completion view and cap and cente
 
 **Depends on:** v1.7-1.1
 
-Apply the grammar to the calendar grid, hour grid, agenda, event forms, and delete confirmation; single period label and semantic colors unchanged.
+Apply the grammar to the calendar grid, hour grid, agenda, event forms, and delete confirmation; single period label and semantic colors unchanged. Shipped: the event form is capped at --measure-form with a 7rem label column collapsing below 48rem; the day view's hour grid and the agenda take the prose measure while the week grid keeps the pane width; /calendar takes the page inset and the in-pane calendar keeps its v1.6 placement; the delete confirmation stays a panel at --measure-dialog. templates/partials/calendar.html changed structure only — explicit label/for pairs and a data-single-day marker emitted only when the grid really is one day — with every handler-read field name unchanged. Six seam tests across calendar_grammar_css_test.go and calendar_grammar_internal_test.go; existing calendar tests green unmodified.
 
 **Acceptance criteria:**
 
@@ -2560,7 +2560,7 @@ Apply the grammar to the calendar grid, hour grid, agenda, event forms, and dele
 
 **Depends on:** v1.7-1.1
 
-Apply the grammar to settings, contacts, and filters including delete confirmations; no handler, CSRF, or confirmation behavior changes.
+Apply the grammar to settings, contacts, and filters including delete confirmations; no handler, CSRF, or confirmation behavior changes. Shipped: a shared .page column (calc(var(--measure-form) * 2 + var(--pane-gap)), centred in the shell) carries all three — settings as two form-measure columns with the reminders band across the foot, contacts as the address book beside the editing form with the search strip inside the form measure, and filters as a column of panels with wrapping sub-panels; the identity, contact and filter delete confirmations are panels at --measure-dialog, centred with the page's inset. Only the three root class lists changed in the templates. Eight seam tests across account_pages_css_test.go and account_pages_templates_internal_test.go; existing route tests green unmodified. The filter delete confirmation is unverified visually because ManageSieve is unreachable on the reference dev server; it is pinned structurally instead.
 
 **Acceptance criteria:**
 
@@ -2573,7 +2573,7 @@ Apply the grammar to settings, contacts, and filters including delete confirmati
 
 **Depends on:** v1.7-1.1, v1.7-1.2, v1.7-1.3, v1.7-1.4, v1.7-1.5
 
-Integrate reviewed lanes, refresh DESIGN.md and docs/frontend.md, write the changelog and release notes, update the blueprint, and run the full gate; the maintainer performs final visual acceptance and the tag/push.
+Integrate reviewed lanes, refresh DESIGN.md and docs/frontend.md, write the changelog and release notes, update the blueprint, and run the full gate; the maintainer performs final visual acceptance and the tag/push. Shipped: tickets 01-05 are resolved with screenshot review evidence, DESIGN.md's prose-measure enumeration and delete-confirmation placement were corrected to match the merged stylesheet, docs/frontend.md gained the v1.7 layout boundary, CHANGELOG.md and docs/release-notes-v1.7.md are written (including the filters-confirm ManageSieve limitation), and the blueprint tasks are marked shipped with docs/BLUEPRINT.md regenerated. The final integrated gate — tag, push and the maintainer's eyeball — is not part of this documentation close-out.
 
 **Acceptance criteria:**
 
