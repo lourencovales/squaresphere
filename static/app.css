@@ -1782,14 +1782,46 @@ kbd {
 
 /* == surface: calendar == */
 
+/* The calendar is one surface with two homes: the standalone /calendar page,
+ * where the section is #main's only child and so owes the page its inset, and
+ * the mail pane, where an htmx swap drops it inside a panel that is already
+ * padded. The delete confirmation is a panel of its own (`.confirm-delete`,
+ * capped by --measure-dialog), so it keeps its own padding in both. */
+.calendar:not(.confirm-delete) {
+  padding: var(--space-3);
+}
+
+.mail-pane > .calendar:not(.confirm-delete) {
+  padding: 0;
+}
+
+/* The delete-confirmation step is a panel with its own padding, so it takes the
+ * page inset as a margin instead: standing alone on the /calendar page it is
+ * inset like every other surface, and swapped into the mail pane it keeps the
+ * placement v1.6 gave it. */
+.calendar.confirm-delete {
+  margin: var(--space-3);
+}
+
+.mail-pane > .calendar.confirm-delete {
+  margin: 0;
+}
+
+/* The surface heading takes the one step above body the grammar's typography
+ * allows it, so it names the surface without competing with the grid. */
+.calendar h1 {
+  margin: 0 0 var(--space-2);
+  font-size: 1.1rem;
+}
+
 /* Agenda view (ticket 09). The colour dot flows from the --dot custom
  * property each row sets inline, so the palette and any per-user colour share
  * one rule. */
 .calendar-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem 1rem;
-  margin: 0 0 0.5rem;
+  gap: var(--space-2) var(--space-4);
+  margin: 0 0 var(--space-2);
   padding: 0;
   border: 0;
   font-size: 0.85rem;
@@ -1803,7 +1835,7 @@ kbd {
 .calendar-legend-item label {
   display: flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: var(--space-1);
 }
 
 /* Event colours arrive from CalDAV as the colour the user chose upstream, so
@@ -1821,15 +1853,15 @@ kbd {
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
-  gap: 0.5rem 1rem;
-  margin-bottom: 0.5rem;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-2);
 }
 
 .calendar-nav,
 .calendar-views {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.6rem;
+  gap: var(--space-2);
   align-items: center;
 }
 
@@ -1844,7 +1876,7 @@ kbd {
 @media (max-width: 48rem) {
   .calendar-toolbar {
     grid-template-columns: 1fr auto;
-    gap: 0.4rem 0.5rem;
+    gap: var(--space-1) var(--space-2);
   }
 
   .calendar-nav {
@@ -1868,7 +1900,7 @@ kbd {
 
 .calendar-window {
   display: block;
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--space-2);
 }
 
 /* Pending alarms (ticket 04). The container is hidden until the client script
@@ -1876,7 +1908,7 @@ kbd {
  * for notification permission is a settings row since v1.3, so nothing here
  * has to be visible for the scheduler to read the list. */
 .calendar-reminders {
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--space-2);
 }
 
 /* Month/week grid (ticket 03). Cells are real table cells so the grid keeps
@@ -1905,7 +1937,7 @@ kbd {
 .calendar-cell {
   border: 1px solid var(--border);
   vertical-align: top;
-  padding: 0.25rem;
+  padding: var(--space-1);
   height: 5rem;
   overflow: hidden;
 }
@@ -1936,7 +1968,7 @@ kbd {
 
 .calendar-cell .calendar-event {
   padding: 0.1rem 0;
-  gap: 0.3rem;
+  gap: var(--space-1);
 }
 
 .calendar-cell .calendar-event .time {
@@ -1951,6 +1983,14 @@ kbd {
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
+}
+
+/* The day view is one column: left at the pane's width a single day would
+ * stretch across the whole shell and read as an empty field rather than a day.
+ * It takes the reading measure instead; the week grid keeps the width, because
+ * seven columns is what that width is for. */
+.calendar-hourgrid[data-single-day="1"] {
+  max-width: var(--measure-prose);
 }
 
 .calendar-hourgrid caption {
@@ -1986,8 +2026,8 @@ kbd {
 .calendar-hourgrid .hourgrid-allday-cell .title {
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
-  margin-right: 0.5rem;
+  gap: var(--space-1);
+  margin-right: var(--space-2);
 }
 
 .calendar-hourgrid .hourgrid-hours td {
@@ -2097,15 +2137,22 @@ kbd {
 }
 
 .calendar-day {
+  max-width: var(--measure-prose);
   font-size: 0.8rem;
   text-transform: uppercase;
   color: var(--text-muted);
   border-bottom: 1px solid var(--border);
-  padding-bottom: 0.2rem;
-  margin: 1.2rem 0 0.4rem;
+  padding-bottom: var(--space-1);
+  margin: var(--space-4) 0 var(--space-1);
 }
 
+/* The agenda is a reading list, so a day's heading and its rows keep the prose
+ * measure: a rule and a row of time, dot and title running the full width of a
+ * pane have a line the eye cannot return to. The month cell's copy of the list
+ * is narrow enough that the cap never binds there, and a table cell is sized by
+ * its column, so the hour grid's use of the day-heading class is unaffected. */
 .calendar-events {
+  max-width: var(--measure-prose);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -2113,9 +2160,9 @@ kbd {
 
 .calendar-event {
   display: flex;
-  gap: 0.6rem;
+  gap: var(--space-2);
   align-items: baseline;
-  padding: 0.35rem 0.2rem;
+  padding: var(--space-1);
   border-radius: var(--radius);
 }
 
@@ -2157,36 +2204,71 @@ kbd {
   color: var(--accent);
 }
 
+/* The event form is a form surface, so it states the grammar's form measure
+ * instead of running its rows across a wide pane, and each row shares one label
+ * column the way compose does. The measure also keeps a control from growing
+ * past the width its value needs. */
+.calendar-form {
+  max-width: var(--measure-form);
+}
+
 .calendar-field {
-  display: flex;
-  gap: 0.75rem;
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
   align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin: 0 0 var(--space-2);
+}
+
+/* Notes takes the whole form width rather than the label column's leftover, so
+ * the largest control is also the widest row. */
+.calendar-field-wide {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  gap: var(--space-1);
+}
+
+/* Below the one breakpoint a label sits above its control and the control takes
+ * the row, the same collapse compose makes. */
+@media (max-width: 48rem) {
+  .calendar-field {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    gap: var(--space-1);
+  }
+}
+
+/* The form's action row: a gap between the buttons rather than the whitespace
+ * of inline text, and it stays on one line until the phone makes it wrap. */
+.calendar-form .actions {
+  display: flex;
   flex-wrap: wrap;
-  margin: 0 0 0.5rem;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
 }
 
 .calendar-scope {
   display: flex;
-  gap: 0.5rem;
+  gap: var(--space-2);
   align-items: center;
   flex-wrap: wrap;
   background: var(--surface-muted);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 0.6rem 0.8rem;
-  margin-bottom: 0.6rem;
+  padding: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-2);
 }
 
 .calendar-retry {
   background: var(--surface-muted);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 0.6rem 0.8rem;
-  margin-bottom: 0.6rem;
+  padding: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-2);
 }
 
 .calendar-retry h2 {
-  margin: 0 0 0.25rem;
+  margin: 0 0 var(--space-1);
   font-size: 1rem;
 }
 
@@ -2197,7 +2279,7 @@ kbd {
 .calendar-form fieldset {
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 0.8rem;
+  padding: var(--space-3) var(--space-4);
 }
 
 /* Offline banner (static/pwa.js). Shown while the browser reports offline, so a

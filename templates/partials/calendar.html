@@ -46,7 +46,7 @@
 </div>
 {{if .FormOpen}}{{template "calendar-form" .}}{{end}}
 {{if .Grid}}
-<table class="calendar-hourgrid">
+<table class="calendar-hourgrid"{{if .GridSingleDay}} data-single-day="1"{{end}}>
 <caption>{{.WindowLabel}}</caption>
 <thead>
 <tr>
@@ -184,46 +184,57 @@
 {{end}}
 <fieldset>
 <legend>Event</legend>
-<p class="calendar-field">
+<div class="calendar-field">
 <label for="event-title">Title</label>
 <input id="event-title" type="text" name="title" value="{{.Form.Title}}" size="30">
-</p>
-<p class="calendar-field">
+</div>
+<div class="calendar-field">
 <label for="event-calendar">Calendar</label>
 <select id="event-calendar" name="calendar">
 {{range .Calendars}}<option value="{{.Path}}" {{if eq .Path $.Form.Calendar}}selected{{end}}>{{.Name}}</option>{{end}}
 </select>
-</p>
-<p class="calendar-field">
-<label><input type="checkbox" name="all_day" value="1" {{if .Form.AllDay}}checked{{end}}> All day</label>
-<label>From <input type="{{if .Form.AllDay}}date{{else}}datetime-local{{end}}" name="from" value="{{.Form.From}}"></label>
-<label>To <input type="{{if .Form.AllDay}}date{{else}}datetime-local{{end}}" name="to" value="{{.Form.To}}"></label>
-</p>
-<p class="calendar-field">
-<label>Repeats
-<select name="repeats">
+</div>
+<div class="calendar-field">
+<label for="event-allday">All day</label>
+<input id="event-allday" type="checkbox" name="all_day" value="1" {{if .Form.AllDay}}checked{{end}}>
+</div>
+<div class="calendar-field">
+<label for="event-from">From</label>
+<input id="event-from" type="{{if .Form.AllDay}}date{{else}}datetime-local{{end}}" name="from" value="{{.Form.From}}">
+</div>
+<div class="calendar-field">
+<label for="event-to">To</label>
+<input id="event-to" type="{{if .Form.AllDay}}date{{else}}datetime-local{{end}}" name="to" value="{{.Form.To}}">
+</div>
+<div class="calendar-field">
+<label for="event-repeats">Repeats</label>
+<select id="event-repeats" name="repeats">
 {{range .Repeats}}<option value="{{.Value}}" {{if eq .Value $.Form.Repeats}}selected{{end}}>{{.Label}}</option>{{end}}
 </select>
-</label>
-<label>Timezone <input list="calendar-timezones" name="timezone" value="{{.Form.Timezone}}"></label>
+</div>
+<div class="calendar-field">
+<label for="event-timezone">Timezone</label>
+<input id="event-timezone" list="calendar-timezones" name="timezone" value="{{.Form.Timezone}}">
 <datalist id="calendar-timezones">{{range .Timezones}}<option value="{{.}}"></option>{{end}}</datalist>
-</p>
-<p class="calendar-field">
-<label>Organizer
-<select name="organizer">
+</div>
+<div class="calendar-field">
+<label for="event-organizer">Organizer</label>
+<select id="event-organizer" name="organizer">
 {{range .OrganizerOptions}}<option value="{{.Address}}" {{if .Selected}}selected{{end}}>{{.Label}}</option>{{end}}
 </select>
-</label>
-</p>
-<p class="calendar-field">
-<label>Attendees <input type="text" name="attendees" value="{{.Form.Attendees}}" size="40" placeholder="bob@example.com, carol@example.com"></label>
-</p>
-<p class="calendar-field">
-<label>Location <input type="text" name="location" value="{{.Form.Location}}" size="24"></label>
-</p>
-<p class="calendar-field">
-<label>Notes <textarea name="notes" rows="3" cols="60">{{.Form.Notes}}</textarea></label>
-</p>
+</div>
+<div class="calendar-field">
+<label for="event-attendees">Attendees</label>
+<input id="event-attendees" type="text" name="attendees" value="{{.Form.Attendees}}" size="40" placeholder="bob@example.com, carol@example.com">
+</div>
+<div class="calendar-field">
+<label for="event-location">Location</label>
+<input id="event-location" type="text" name="location" value="{{.Form.Location}}" size="24">
+</div>
+<div class="calendar-field calendar-field-wide">
+<label for="event-notes">Notes</label>
+<textarea id="event-notes" name="notes" rows="3" cols="60">{{.Form.Notes}}</textarea>
+</div>
 </fieldset>
 <div class="actions">
 {{if not .Form.DeleteRetry}}<button type="submit" class="primary">{{if .Form.Path}}Save changes{{else}}Create event{{end}}</button>{{end}}
