@@ -2389,3 +2389,107 @@ Mark every v1.5-1.x task shipped whose ticket is resolved and reviewed, regenera
 - Independent reviewer pass per ticket, bounded to the commit and acceptance criteria
 
 ---
+
+## Phase v1.6-1: UX continuity and recovery
+
+
+
+### Tasks
+
+### v1.6-1.1 Focus, history, and search return
+
+**Depends on:** none
+
+Restore focus after self-replacing swaps, add deliberate message history, and preserve search origin when reading results.
+
+**Acceptance criteria:**
+
+- Core swaps retain useful focus
+- Browser Back/Forward restores message and list states
+- Search-opened messages return to their criteria and results
+
+**File targets:** `internal/server/message.go`, `internal/server/search.go`, `templates/partials/message.html`, `templates/partials/message-list.html`, `templates/partials/calendar.html`, `static/ui.js`
+
+### v1.6-1.2 Compose completion and draft recovery
+
+**Depends on:** none
+
+Add a sent completion view and discoverable resume/discard flow for the existing saved draft.
+
+**Acceptance criteria:**
+
+- Sent compose cannot be accidentally resent
+- Saved drafts resume with supported content
+- Discard is explicit and confirmed
+
+**File targets:** `internal/server/compose.go`, `internal/server/send.go`, `internal/server/routes.go`, `templates/partials/compose.html`
+
+### v1.6-1.3 Accessible keyboard row navigation
+
+**Depends on:** none
+
+Move DOM focus with j/k and remove unsupported row-selection ARIA while preserving selection and shortcuts.
+
+**Acceptance criteria:**
+
+- j/k focuses each message link
+- Enter and x act on the focused row
+- Inputs and dialogs retain their keyboard behavior
+
+**File targets:** `static/keyboard.js`, `templates/partials/message-list.html`, `tools/browser-smoke/`
+
+### v1.6-1.4 Filter and calendar delete confirmations
+
+**Depends on:** none
+
+Add no-JS-capable server-rendered confirmations for Sieve scripts and calendar events.
+
+**Acceptance criteria:**
+
+- Delete names the object and permanent effect
+- Cancel preserves the object and origin
+- Recurring scope and CSRF behavior are preserved
+
+**File targets:** `internal/server/filters.go`, `internal/server/calendar.go`, `internal/server/routes.go`, `templates/partials/filters.html`, `templates/partials/calendar.html`
+
+### v1.6-1.5 Mobile action and calendar polish
+
+**Depends on:** v1.6-1.1, v1.6-1.4
+
+Group secondary mobile message actions, improve touch targets, remove duplicate period labels, and tokenise calendar colours.
+
+**Acceptance criteria:**
+
+- All actions remain available at 390px without overflow
+- Calendar period appears once visually
+- Both themes pass contrast and design checks
+
+**File targets:** `static/app.css`, `templates/partials/message.html`, `templates/partials/calendar.html`, `DESIGN.md`
+
+### v1.6-1.6 Integration and close
+
+**Depends on:** v1.6-1.1, v1.6-1.2, v1.6-1.3, v1.6-1.4, v1.6-1.5
+
+Integrate reviewed lanes, update documentation and generated blueprint, and run the complete verification gate.
+
+**Acceptance criteria:**
+
+- Independent reviews are resolved
+- Build, vet, and full tests pass
+- Targeted browser checks pass at desktop and phone widths
+
+**File targets:** `DESIGN.md`, `docs/frontend.md`, `docs/blueprint.json`, `docs/BLUEPRINT.md`
+
+### Verification Gates
+
+- Formatting, build and vet
+  ```sh
+  gofmt -l . && CGO_ENABLED=0 go build ./... && go vet ./...
+  ```
+- Full test suite
+  ```sh
+  go test ./...
+  ```
+- Independent reviewer pass per ticket and integrated change
+
+---
