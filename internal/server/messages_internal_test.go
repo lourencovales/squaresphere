@@ -259,8 +259,8 @@ func TestMessageListPaginationIssuesHTMXRequest(t *testing.T) {
 	body := renderMessages(t, s, "/mail/messages?folder=INBOX&page=2")
 
 	for _, want := range []string{
-		`hx-get="/mail/messages?folder=INBOX&amp;page=3"`,
-		`hx-get="/mail/messages?folder=INBOX&amp;page=1"`,
+		`hx-get="/mail/messages?focus=list&amp;folder=INBOX&amp;page=3"`,
+		`hx-get="/mail/messages?focus=list&amp;folder=INBOX&amp;page=1"`,
 		`hx-target="#message-list"`,
 		`hx-swap="outerHTML"`,
 		`Page 2`,
@@ -440,5 +440,48 @@ func TestMessageListNextOnlyAsDeepAsCacheFilled(t *testing.T) {
 	body = renderMessages(t, messageTestServer(t, deeper), "/mail/messages?folder=INBOX")
 	if !strings.Contains(body, "pager-older") {
 		t.Errorf("Next withheld though a lookahead row is cached:\n%s", body)
+	}
+}
+
+// TestMessageLinksPushHistoryAndCarryTheirOrigin proves opening a message is a
+// deliberate history entry: the row link pushes the message URL, and the URL
+// carries the list page it came from so Back can return to it.
+func TestMessageLinksPushHistoryAndCarryTheirOrigin(t *testing.T) {
+	store := &fakeMessageStore{rows: []MailMessage{{UID: 42, Subject: "Hello there"}}}
+	s := messageTestServer(t, store)
+
+	body := renderMessages(t, s, "/mail/messages?folder=INBOX&page=2")
+
+	for _, want := range []string{
+		`hx-push-url="true"`,
+		`back=%2Fmail%3Ffolder%3DINBOX%26page%3D2`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("message row missing %q:\n%s", want, body)
+		}
+	}
+}
+
+// TestMessageListFocusesAfterBackOrPaging proves the list takes focus only when
+// the swap removed its trigger: a Back or pager request carries focus=list, a
+// quick-filter swap does not and keeps focus in its input.
+func TestMessageListFocusesAfterBackOrPaging(t *testing.T) {
+	store := &fakeMessageStore{rows: make([]MailMessage, defaultMessagePageSize+1)}
+	s := messageTestServer(t, store)
+
+	focused := renderMessages(t, s, "/mail/messages?folder=INBOX&page=1&focus=list")
+	for _, want := range []string{
+		`id="message-list"`,
+		`data-focus-after-swap data-focus-target`,
+		`id="message-pager-older"`,
+	} {
+		if !strings.Contains(focused, want) {
+			t.Errorf("focused list missing %q:\n%s", want, focused)
+		}
+	}
+
+	plain := renderMessages(t, s, "/mail/messages?folder=INBOX&page=1")
+	if strings.Contains(plain, "data-focus-after-swap") {
+		t.Errorf("an ordinary list render would steal focus from the quick filter:\n%s", plain)
 	}
 }

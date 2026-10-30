@@ -95,7 +95,17 @@ type MessageView struct {
 	HasNext bool
 	PrevURL string
 	NextURL string
-	BackURL string
+
+	// BackURL is the full page the message was opened from: the folder list or
+	// the search results, carrying the filter or the search criteria and scope.
+	// BackGetURL is the same origin as the fragment an htmx Back swap requests,
+	// and BackLabel names the destination ("Back to list" or "Back to
+	// results"). The three are built together from the link's back parameter so
+	// a message opened from search returns to its results rather than the
+	// folder.
+	BackURL    string
+	BackGetURL string
+	BackLabel  string
 
 	// ReplyURL, ReplyAllURL and ForwardURL open the compose form prefilled
 	// from this message.
@@ -165,9 +175,11 @@ type AttachmentView struct {
 }
 
 // MessageURL is the link from a list row to the message view, carrying the
-// folder and page so prev/next stay within the page the user came from.
+// folder and page so prev/next stay within the page the user came from, and the
+// full page URL as its back parameter so Back returns to the same filtered
+// list.
 func (p MessagePage) MessageURL(m MailMessage) string {
-	return messageURL(p.Folder, p.Page, m.UID)
+	return messageURL(p.Folder, p.Page, m.UID, p.fullURL(p.Page))
 }
 
 // UpdatesURL is the realtime long-poll endpoint for the folder page this
@@ -178,16 +190,69 @@ func (p MessagePage) UpdatesURL() string {
 	return "/mail/updates?" + p.listValues(p.Page).Encode()
 }
 
-// messageURL builds the message-view URL for one folder, page and UID.
-func messageURL(folder string, page int, uid uint32) string {
-	return "/mail/message?folder=" + url.QueryEscape(folder) +
-		"&page=" + strconv.Itoa(page) +
-		"&uid=" + strconv.FormatUint(uint64(uid), 10)
+// messageURL builds the message-view URL for one folder, page and UID. back is
+// the full page the message was opened from; it is empty for a direct open, and
+// the view then falls back to the folder list. It travels in the URL, not in a
+// cookie, so a copied link and a history entry both return where they came
+// from.
+func messageURL(folder string, page int, uid uint32, back string) string {
+	v := url.Values{}
+	v.Set("folder", folder)
+	v.Set("page", strconv.Itoa(page))
+	v.Set("uid", strconv.FormatUint(uint64(uid), 10))
+	if back != "" {
+		v.Set("back", back)
+	}
+	return "/mail/message?" + v.Encode()
 }
 
-// listURL is the link back to the message list fragment for one folder page.
-func listURL(folder string, page int) string {
-	return "/mail/messages?folder=" + url.QueryEscape(folder) + "&page=" + strconv.Itoa(page)
+// mailPageURL is the full mail page for one folder page, the href a no-JS
+// message link returns to.
+func mailPageURL(folder string, page int) string {
+	return "/mail?folder=" + url.QueryEscape(folder) + "&page=" + strconv.Itoa(page)
+}
+
+// listFragmentURL is the message-list fragment for one folder page, which is
+// what the Back link's htmx request swaps into the pane. focus asks the response
+// to move focus into the re-rendered list, because the Back link that opened it
+// no longer exists.
+func listFragmentURL(folder string, page int) string {
+	return "/mail/messages?folder=" + url.QueryEscape(folder) +
+		"&page=" + strconv.Itoa(page) + "&focus=list"
+}
+
+// backTarget is the resolved Back link of a message view: where it points, what
+// htmx requests, and what it is called. A list origin gets the full mail page as
+// the href and the list fragment as the htmx request; a search origin serves
+// both from the search page, which renders a fragment to htmx and a page to a
+// browser.
+type backTarget struct {
+	Label string
+	Href  string
+	Get   string
+}
+
+// resolveBackTarget builds the Back link from the message URL's back parameter.
+// Only a same-origin /mail/ path is accepted: the value is rendered as a link,
+// and an absolute or scheme-bearing URL must not be able to send the reader
+// somewhere else. An absent or invalid value falls back to the folder list.
+func resolveBackTarget(back, folder string, page int) backTarget {
+	fallback := backTarget{Label: "Back to list", Href: mailPageURL(folder, page), Get: listFragmentURL(folder, page)}
+	u, err := url.Parse(back)
+	if err != nil || u.Scheme != "" || u.Host != "" || !strings.HasPrefix(u.Path, "/mail/") {
+		return fallback
+	}
+	switch u.Path {
+	case "/mail/search":
+		href := u.String()
+		return backTarget{Label: "Back to results", Href: href, Get: href}
+	case "/mail":
+		values := u.Query()
+		values.Set("focus", "list")
+		return backTarget{Label: "Back to list", Href: u.String(), Get: "/mail/messages?" + values.Encode()}
+	default:
+		return fallback
+	}
 }
 
 // handleMailMessage renders one opened message: the decoded headers, the plain
@@ -207,7 +272,7 @@ func (s *Server) handleMailMessage(w http.ResponseWriter, r *http.Request) {
 	// ParseUint bounds the value to uint32, so a huge or negative ?uid= is
 	// treated as absent rather than wrapping.
 	uid, _ := strconv.ParseUint(strings.TrimSpace(r.URL.Query().Get("uid")), 10, 32)
-	view := s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), s.requestOrigin(r))
+	view := s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), backParam(r), s.requestOrigin(r))
 	s.renderMessage(w, r, view)
 }
 
@@ -251,36 +316,43 @@ func (s *Server) handleMailLoadImages(w http.ResponseWriter, r *http.Request) {
 	if s.remotePolicyFor(user) == sanitize.RemoteNever {
 		// Keep the message in the pane: the refusal is about the image load, not
 		// the message, and htmx swaps the whole target.
-		view := s.messageViewPolicy(r.Context(), user, folder, pageNumber(r), uint32(uid), sanitize.RemoteNever, s.requestOrigin(r))
+		view := s.messageViewPolicy(r.Context(), user, folder, pageNumber(r), uint32(uid), backParam(r), sanitize.RemoteNever, s.requestOrigin(r))
 		view.Error = "Remote images are disabled for this account."
 		s.renderMessageStatus(w, r, http.StatusForbidden, view)
 		return
 	}
-	view := s.messageViewPolicy(r.Context(), user, folder, pageNumber(r), uint32(uid), sanitize.RemoteAllow, s.requestOrigin(r))
+	view := s.messageViewPolicy(r.Context(), user, folder, pageNumber(r), uint32(uid), backParam(r), sanitize.RemoteAllow, s.requestOrigin(r))
 	s.renderMessage(w, r, view)
+}
+
+// backParam reads the message URL's back parameter: the full page the message
+// was opened from, empty when the link did not name one.
+func backParam(r *http.Request) string {
+	return strings.TrimSpace(r.URL.Query().Get("back"))
 }
 
 // messageView builds the view model for one message. The message is opened
 // through the MessageSource seam; the neighbours come from the same cached list
 // page the user came from, so no extra IMAP work is done just for navigation.
-func (s *Server) messageView(ctx context.Context, user *AuthUser, folder string, page int, uid uint32, origin string) MessageView {
-	return s.messageViewPolicy(ctx, user, folder, page, uid, s.remotePolicyFor(user), origin)
+func (s *Server) messageView(ctx context.Context, user *AuthUser, folder string, page int, uid uint32, back, origin string) MessageView {
+	return s.messageViewPolicy(ctx, user, folder, page, uid, back, s.remotePolicyFor(user), origin)
 }
 
 // messageViewPolicy is messageView with an explicit remote-image policy, used
 // by the click-to-load endpoint to re-render with images allowed. origin is the
 // request's scheme+host, used to build the message-frame CSP.
-func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder string, page int, uid uint32, policy sanitize.RemotePolicy, origin string) MessageView {
-	view := MessageView{Folder: folder, Page: page, UID: uid, BackURL: listURL(folder, page), CSRFToken: user.CSRFToken,
+func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder string, page int, uid uint32, back string, policy sanitize.RemotePolicy, origin string) MessageView {
+	backLink := resolveBackTarget(back, folder, page)
+	view := MessageView{Folder: folder, Page: page, UID: uid, BackURL: backLink.Href, BackGetURL: backLink.Get, BackLabel: backLink.Label, CSRFToken: user.CSRFToken,
 		MoveAvailable: s.moveAvailable(ctx, user)}
 	if uid != 0 {
 		view.ReplyURL = composePrefillURL("reply", folder, uid)
 		view.ReplyAllURL = composePrefillURL("reply-all", folder, uid)
 		view.ForwardURL = composePrefillURL("forward", folder, uid)
 		if s.actions != nil {
-			view.DeleteURL = messageActionURL("delete", folder, page, uid)
-			view.DeleteConfirmURL = messageDeleteConfirmURL(folder, page, uid)
-			view.FlagURL = messageActionURL("flag", folder, page, uid)
+			view.DeleteURL = messageActionURL("delete", folder, page, uid, back)
+			view.DeleteConfirmURL = messageDeleteConfirmURL(folder, page, uid, back)
+			view.FlagURL = messageActionURL("flag", folder, page, uid, back)
 		}
 	}
 	if uid == 0 {
@@ -293,7 +365,7 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 		// behaviour: messagePage bounds the sync with coldSyncTimeout, so a huge
 		// first folder cannot hang the request.
 		pageData := s.messagePage(ctx, user, folder, page, listFilter{})
-		view.HasPrev, view.HasNext, view.PrevURL, view.NextURL = neighborLinks(pageData.Messages, folder, page, uid)
+		view.HasPrev, view.HasNext, view.PrevURL, view.NextURL = neighborLinks(pageData.Messages, folder, page, uid, back)
 	}
 	if s.opener == nil {
 		s.logger.ErrorContext(ctx, "message view: no message source is configured",
@@ -375,17 +447,19 @@ func renderCacheKeyPersisted(userID int64, folder string, uid uint32, policy san
 
 // neighborLinks finds uid in rows (ordered newest first) and returns the links
 // to its neighbours on the same page. The first row has no previous and the
-// last has no next, so the nav controls disappear at the page edges.
-func neighborLinks(rows []MailMessage, folder string, page int, uid uint32) (hasPrev, hasNext bool, prevURL, nextURL string) {
+// last has no next, so the nav controls disappear at the page edges. back is
+// carried into each neighbour URL so walking prev/next keeps the origin the
+// message was opened from.
+func neighborLinks(rows []MailMessage, folder string, page int, uid uint32, back string) (hasPrev, hasNext bool, prevURL, nextURL string) {
 	for i, m := range rows {
 		if m.UID != uid {
 			continue
 		}
 		if i > 0 {
-			hasPrev, prevURL = true, messageURL(folder, page, rows[i-1].UID)
+			hasPrev, prevURL = true, messageURL(folder, page, rows[i-1].UID, back)
 		}
 		if i+1 < len(rows) {
-			hasNext, nextURL = true, messageURL(folder, page, rows[i+1].UID)
+			hasNext, nextURL = true, messageURL(folder, page, rows[i+1].UID, back)
 		}
 		return
 	}
@@ -485,7 +559,7 @@ func (s *Server) renderHTMLBody(ctx context.Context, view *MessageView, m *mailp
 		view.RemoteNever = true
 	default:
 		view.RemoteBlocked = true
-		view.RemoteURL = loadImagesURL(folder, pageOfMessage(view), uid)
+		view.RemoteURL = loadImagesURL(folder, pageOfMessage(view), uid, view.BackURL)
 	}
 }
 
@@ -584,11 +658,17 @@ func fallbackFilename(contentType string) string {
 	return "attachment"
 }
 
-// loadImagesURL is the click-to-load endpoint for one message.
-func loadImagesURL(folder string, page int, uid uint32) string {
-	return "/mail/message/images?folder=" + url.QueryEscape(folder) +
-		"&page=" + strconv.Itoa(page) +
-		"&uid=" + strconv.FormatUint(uint64(uid), 10)
+// loadImagesURL is the click-to-load endpoint for one message. back keeps the
+// re-rendered view's Back link pointing at the list or results it came from.
+func loadImagesURL(folder string, page int, uid uint32, back string) string {
+	v := url.Values{}
+	v.Set("folder", folder)
+	v.Set("page", strconv.Itoa(page))
+	v.Set("uid", strconv.FormatUint(uint64(uid), 10))
+	if back != "" {
+		v.Set("back", back)
+	}
+	return "/mail/message/images?" + v.Encode()
 }
 
 // requestOrigin returns the request's own scheme and host as "scheme://host".

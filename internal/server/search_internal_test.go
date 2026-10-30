@@ -643,8 +643,8 @@ func TestSearchResultsLabelAndLinkTheirFolder(t *testing.T) {
 	for _, want := range []string{
 		`<span class="message-folder">Archive</span>`,
 		`<span class="message-folder">Sent</span>`,
-		`href="/mail/message?folder=Archive&amp;page=1&amp;uid=4"`,
-		`href="/mail/message?folder=Sent&amp;page=1&amp;uid=7"`,
+		`href="/mail/message?back=%2Fmail%2Fsearch%3Ffolder%3DINBOX%26page%3D1%26scope%3Dall%26subject%3Dreport&amp;folder=Archive&amp;page=1&amp;uid=4"`,
+		`href="/mail/message?back=%2Fmail%2Fsearch%3Ffolder%3DINBOX%26page%3D1%26scope%3Dall%26subject%3Dreport&amp;folder=Sent&amp;page=1&amp;uid=7"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("cross-folder result missing %q:\n%s", want, body)
@@ -666,6 +666,46 @@ func TestSearchEmptyStateKeepsTheCriteriaVisible(t *testing.T) {
 	for _, want := range []string{"Subject: absent", "From: alice", `id="search-subject" type="search" name="subject" value="absent"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("empty search hid %q:\n%s", want, body)
+		}
+	}
+}
+
+// TestSearchResultLinksReturnToTheSearch proves a result row carries the whole
+// search page — criteria, scope and page — as the message link's back
+// parameter, so opening a result can return to it.
+func TestSearchResultLinksReturnToTheSearch(t *testing.T) {
+	store := &fakeSearchStore{result: SearchResults{
+		Messages: []MailMessage{{UID: 4, Subject: "Quarterly report", Folder: "Archive"}},
+		Source:   SearchSourceCache,
+	}}
+	s := searchTestServer(t, store)
+
+	body := renderSearch(t, s, "/mail/search?folder=INBOX&scope=folder&subject=report&from=ada%40example.test")
+	back := `back=%2Fmail%2Fsearch%3Ffolder%3DINBOX%26from%3Dada%2540example.test%26page%3D1%26scope%3Dfolder%26subject%3Dreport`
+	if !strings.Contains(body, back) {
+		t.Errorf("result link has no search back parameter %q:\n%s", back, body)
+	}
+}
+
+// TestSearchHistoryRestoreRendersTheFullPage proves htmx's body-level history
+// restore of a search URL gets the whole page, including the form and the way
+// back to mail.
+func TestSearchHistoryRestoreRendersTheFullPage(t *testing.T) {
+	store := &fakeSearchStore{result: SearchResults{Source: SearchSourceCache}}
+	s := searchTestServer(t, store)
+
+	req := messageRequest(t, "/mail/search?subject=report")
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("HX-History-Restore-Request", "true")
+	rec := httptest.NewRecorder()
+	s.handleMailSearch(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"<!doctype html>", `class="search-page"`, `class="search-form"`, "Back to mail"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("history restore missing %q:\n%s", want, body)
 		}
 	}
 }

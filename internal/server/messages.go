@@ -215,6 +215,13 @@ type MessagePage struct {
 	// actions; an ordinary render leaves it empty.
 	Status string
 
+	// FocusAfterSwap asks the list to take focus when it replaces the control
+	// that opened it: a Back link or a pager link no longer exists after the
+	// swap, so dropping focus to <body> would lose the reader's place. It is
+	// false for a quick-filter swap, whose input is outside the list and keeps
+	// focus, and for the realtime out-of-band refresh, which must not steal it.
+	FocusAfterSwap bool
+
 	// Bulk reports whether the selection column and the action bar are wired, so
 	// the list never offers a checkbox and a batch action the server cannot
 	// perform.
@@ -268,9 +275,25 @@ func (p MessagePage) ClearFilterURL() string {
 
 // pageURL rebuilds the list fragment URL for one page, carrying the active
 // quick filter so paging neither loses it nor lands on a different filter than
-// the one the page count belongs to.
+// the one the page count belongs to, and asking the response to take focus
+// because the pager link that requested it is replaced by the swap.
 func (p MessagePage) pageURL(page int) string {
-	return "/mail/messages?" + p.listValues(page).Encode()
+	return "/mail/messages?" + p.focusValues(page).Encode()
+}
+
+// fullURL is the full mail page for one page of this list, the href and
+// history entry a message opened from the list returns to. The fragment route
+// is not a page: pushing it would reload as a bare list with no shell.
+func (p MessagePage) fullURL(page int) string {
+	return "/mail?" + p.listValues(page).Encode()
+}
+
+// focusValues is listValues plus the focus request, so the pager and Back links
+// share one spelling and an ordinary list render carries neither.
+func (p MessagePage) focusValues(page int) url.Values {
+	v := p.listValues(page)
+	v.Set("focus", "list")
+	return v
 }
 
 // listValues is the query every list URL carries: the folder, one page, and the
@@ -372,6 +395,7 @@ func (s *Server) handleMailMessages(w http.ResponseWriter, r *http.Request) {
 		folder = defaultFolder
 	}
 	page := s.messagePage(r.Context(), user, folder, pageNumber(r), listFilterFromQuery(r.URL.Query()))
+	page.FocusAfterSwap = r.URL.Query().Get("focus") == "list"
 	if err := s.render.Render(w, r, "message-list", page); err != nil {
 		s.logger.ErrorContext(r.Context(), "render message list",
 			"request_id", RequestID(r.Context()), "error", err)

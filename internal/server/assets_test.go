@@ -869,3 +869,24 @@ func TestAppCSSKeepsTheFooterInFlow(t *testing.T) {
 		t.Errorf(".connectivity rule does not drop the paragraph margin:\n%s", line)
 	}
 }
+
+// TestUIScriptFocusesTheMarkedTarget proves the post-swap focus helper honours
+// an explicit data-focus-target before falling back to the first heading: the
+// message list and search results have no heading of their own, and focusing
+// #main from them would send the reader back to the top of the page.
+func TestUIScriptFocusesTheMarkedTarget(t *testing.T) {
+	rec := get(t, "/static/ui.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`marker.querySelector("[data-focus-target]")`,
+		`marker.matches("[data-focus-target]")`,
+		`marker.querySelector("h1, h2, h3")`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("ui.js focus target resolution missing %q", want)
+		}
+	}
+}

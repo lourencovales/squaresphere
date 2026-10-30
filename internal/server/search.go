@@ -232,7 +232,7 @@ func (p SearchPage) MessageURL(m MailMessage) string {
 	if folder == "" {
 		folder = p.Folder
 	}
-	return messageURL(folder, p.Page, m.UID)
+	return messageURL(folder, p.Page, m.UID, p.pageURL(p.Page))
 }
 
 // PrevURL and NextURL are the pagination links. They point at the search route

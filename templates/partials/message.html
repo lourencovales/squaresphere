@@ -1,5 +1,5 @@
 {{define "message"}}
-<article class="message-view" id="message-view" aria-labelledby="message-subject">
+<article class="message-view" id="message-view" aria-labelledby="message-subject" data-focus-after-swap>
 <header class="message-headers">
 <h2 class="message-subject" id="message-subject">{{.Subject}}</h2>
 <dl class="message-meta">
@@ -72,9 +72,9 @@
 {{template "message-invite" .}}
 {{end}}
 <nav class="message-nav" aria-label="Message navigation">
-{{if .HasPrev}}<a class="message-prev" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Previous</a>{{end}}
-{{if .HasNext}}<a class="message-next" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Next</a>{{end}}
-<a class="message-back" href="{{.BackURL}}" hx-get="{{.BackURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Back to list</a>
+{{if .HasPrev}}<a class="message-prev" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="true">Previous</a>{{end}}
+{{if .HasNext}}<a class="message-next" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="true">Next</a>{{end}}
+<a class="message-back" href="{{.BackURL}}" hx-get="{{.BackGetURL}}" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="{{.BackURL}}">{{.BackLabel}}</a>
 </nav>
 </article>
 {{end}}

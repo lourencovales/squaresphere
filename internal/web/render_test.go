@@ -127,3 +127,39 @@ func TestIsHTMXDetectsHeader(t *testing.T) {
 		t.Error("IsHTMX(request with HX-Request: true) = false, want true")
 	}
 }
+
+// TestHistoryRestoreGetsTheFullPage proves an htmx history restore is answered
+// with the whole page. htmx sets HX-Request on the restore request too, but it
+// swaps the document body rather than a fragment target, so a fragment answer
+// would replace the body with a bare partial.
+func TestHistoryRestoreGetsTheFullPage(t *testing.T) {
+	ren := newRenderer(t)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/mail", nil)
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("HX-History-Restore-Request", "true")
+
+	if err := ren.Render(rec, req, "greeting", "world"); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+
+	body := rec.Body.String()
+	if !strings.Contains(body, "<!doctype html>") {
+		t.Errorf("history restore did not get the full layout: %q", body)
+	}
+	if !strings.Contains(body, "<p>hello world</p>") {
+		t.Errorf("full page is missing the fragment: %q", body)
+	}
+}
+
+// TestHistoryRestoreIsNotAnHTMXSwap pins the predicate the handlers branch on:
+// the restore request is not a fragment request.
+func TestHistoryRestoreIsNotAnHTMXSwap(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/mail", nil)
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("HX-History-Restore-Request", "true")
+
+	if web.IsHTMX(req) {
+		t.Error("IsHTMX(history restore) = true, want false")
+	}
+}

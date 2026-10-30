@@ -1,5 +1,5 @@
 {{define "search"}}
-<div class="search-results" id="search-results" data-source="{{.Source}}" data-focus-after-swap>
+<div class="search-results" id="search-results" data-source="{{.Source}}" data-focus-after-swap data-focus-target>
 {{template "search-chips" .}}
 {{if .Error}}<p class="search-error" id="search-error" role="alert"{{.ErrorFieldAttr}}>{{.Error}}</p>
 {{else if .Empty}}<p class="search-empty" role="status">No messages match your search.</p>
@@ -23,8 +23,8 @@
 
 {{define "search-pager"}}
 {{if or .HasPrev .HasNext}}<nav class="search-pager" aria-label="Search result pages">
-{{if .HasPrev}}<a class="pager-newer" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Newer</a>{{end}}
+{{if .HasPrev}}<a class="pager-newer" id="search-pager-newer" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Newer</a>{{end}}
 <span class="pager-page">Page {{.Page}}</span>
-{{if .HasNext}}<a class="pager-older" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Older</a>{{end}}
+{{if .HasNext}}<a class="pager-older" id="search-pager-older" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Older</a>{{end}}
 </nav>{{end}}
 {{end}}

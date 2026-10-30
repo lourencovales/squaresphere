@@ -8,10 +8,12 @@
 // when the next request starts so a repeated message announces again.
 //
 // A fragment that replaces the control which opened it records
-// data-focus-after-swap on its root; focus then moves to its first heading (or
-// #main), because the control the user was on no longer exists. The marker is
-// opt-in per surface: a folder switch only re-renders the list under the link,
-// so htmx restores focus to that link and nothing here fires.
+// data-focus-after-swap on its root; focus then moves to its [data-focus-target]
+// (a region with no heading of its own, such as the message list), else its
+// first heading, else #main, because the control the user was on no longer
+// exists. The marker is opt-in per surface: a folder switch only re-renders the
+// list under the link, so htmx restores focus to that link and nothing here
+// fires.
 //
 // An error node that cannot share a fragment with the field it describes
 // (compose status, search results) names that field with
@@ -70,13 +72,23 @@
     if (assertive) assertive.textContent = "";
   }
 
+  // focusTarget picks where focus lands inside a marked region: an explicit
+  // [data-focus-target] first (the marker itself or a descendant), then the
+  // first heading, then #main as the floor.
+  function focusTarget(marker) {
+    var target = marker.querySelector("[data-focus-target]");
+    if (!target && marker.matches("[data-focus-target]")) target = marker;
+    if (!target) target = marker.querySelector("h1, h2, h3");
+    return target || region("main");
+  }
+
   // focusMarked moves focus into a region that replaced the control which
   // opened it. A region that already contains the focus is left alone.
   function focusMarked(nodes) {
     var marked = collect(nodes, MARKER);
     for (var i = 0; i < marked.length; i++) {
       if (marked[i].contains(document.activeElement)) continue;
-      var target = marked[i].querySelector("h1, h2, h3") || region("main");
+      var target = focusTarget(marked[i]);
       if (!target) continue;
       if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
       target.focus();

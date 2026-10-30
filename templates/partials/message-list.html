@@ -1,5 +1,5 @@
 {{define "message-list"}}
-<div class="message-list" id="message-list" data-folder="{{.Folder}}" data-density="{{.Density}}" hx-indicator="#message-list-loading">
+<div class="message-list" id="message-list" data-folder="{{.Folder}}" data-density="{{.Density}}" hx-indicator="#message-list-loading"{{if .FocusAfterSwap}} data-focus-after-swap data-focus-target{{end}}>
 {{template "message-list-body" .}}
 </div>
 {{end}}
@@ -45,7 +45,7 @@
 {{define "message-rows"}}
 {{range .Messages}}{{if .Earlier}}<tr class="message-divider"><td colspan="{{if $.Bulk}}4{{else}}3{{end}}">Earlier</td></tr>{{end}}<tr class="message-row{{if .Unread}} unread{{end}}" data-message-row="{{.UID}}">
 {{if $.Bulk}}<td class="message-select"><input type="checkbox" name="uid" value="{{.UID}}" form="bulk-form" aria-label="Select message from {{.From}}"></td>{{end}}<td class="message-from">{{.From}}</td>
-<td class="message-subject">{{if .Unread}}<span class="message-unread-dot" aria-hidden="true"></span>{{end}}<a class="message-link" href="{{$.MessageURL .}}" hx-get="{{$.MessageURL .}}" hx-target="#mail-pane" hx-swap="innerHTML show:top">{{if .Flagged}}<span class="message-flag" title="Flagged">Flagged</span> {{end}}{{if .HasAttachment}}<span class="message-attachment" title="Has attachment">Attachment</span> {{end}}{{.Subject}}</a></td>
+<td class="message-subject">{{if .Unread}}<span class="message-unread-dot" aria-hidden="true"></span>{{end}}<a class="message-link" href="{{$.MessageURL .}}" hx-get="{{$.MessageURL .}}" hx-target="#mail-pane" hx-swap="innerHTML show:top" hx-push-url="true">{{if .Flagged}}<span class="message-flag" title="Flagged">Flagged</span> {{end}}{{if .HasAttachment}}<span class="message-attachment" title="Has attachment">Attachment</span> {{end}}{{.Subject}}</a></td>
 <td class="message-date">{{if .Folder}}<span class="message-folder">{{.Folder}}</span> {{end}}{{.DateLabel}}</td>
 </tr>
 {{end}}
@@ -53,8 +53,8 @@
 
 {{define "message-pager"}}
 {{if or .HasPrev .HasNext}}<nav class="message-pager" aria-label="Pagination">
-{{if .HasPrev}}<a class="pager-newer" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#message-list" hx-swap="outerHTML">Newer</a>{{end}}
+{{if .HasPrev}}<a class="pager-newer" id="message-pager-newer" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#message-list" hx-swap="outerHTML">Newer</a>{{end}}
 <span class="pager-page">Page {{.Page}}</span>
-{{if .HasNext}}<a class="pager-older" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#message-list" hx-swap="outerHTML">Older</a>{{end}}
+{{if .HasNext}}<a class="pager-older" id="message-pager-older" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#message-list" hx-swap="outerHTML">Older</a>{{end}}
 </nav>{{end}}
 {{end}}

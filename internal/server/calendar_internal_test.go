@@ -1761,3 +1761,32 @@ func TestCalendarOccurrenceWritesKeepReplyLedger(t *testing.T) {
 		assertKept(t, fc)
 	})
 }
+
+// TestCalendarSwapsTakeFocus proves a calendar period or view swap does not drop
+// focus to <body>: the section is marked, and each nav control carries a stable
+// id so htmx can restore focus to the equivalent control in the new render.
+func TestCalendarSwapsTakeFocus(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodGet, "/calendar?view=agenda", nil, calendarUser(), s.handleCalendar)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`id="calendar" aria-labelledby="calendar-title" data-focus-after-swap`,
+		`id="calendar-prev"`,
+		`id="calendar-today"`,
+		`id="calendar-next"`,
+		`id="calendar-view-agenda"`,
+		`id="calendar-view-day"`,
+		`id="calendar-view-week"`,
+		`id="calendar-view-month"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("calendar missing %q:\n%s", want, body)
+		}
+	}
+}

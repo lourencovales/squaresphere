@@ -197,8 +197,8 @@ func TestMessageListPagerPreservesFilter(t *testing.T) {
 	body := renderMessages(t, s, "/mail/messages?folder=INBOX&q=invoice&unread=1&flagged=1&attachments=1")
 
 	for _, want := range []string{
-		`hx-get="/mail/messages?attachments=1&amp;flagged=1&amp;folder=INBOX&amp;page=2&amp;q=invoice&amp;unread=1"`,
-		`href="/mail/messages?attachments=1&amp;flagged=1&amp;folder=INBOX&amp;page=2&amp;q=invoice&amp;unread=1"`,
+		`hx-get="/mail/messages?attachments=1&amp;flagged=1&amp;focus=list&amp;folder=INBOX&amp;page=2&amp;q=invoice&amp;unread=1"`,
+		`href="/mail/messages?attachments=1&amp;flagged=1&amp;focus=list&amp;folder=INBOX&amp;page=2&amp;q=invoice&amp;unread=1"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("filtered pager missing %q:\n%s", want, body)
@@ -413,5 +413,23 @@ func TestMessageListSyncingFilterIsNotANoMatchState(t *testing.T) {
 	}
 	if !strings.Contains(body, "Syncing… 7 of 200") {
 		t.Errorf("a syncing filtered folder dropped its progress line:\n%s", body)
+	}
+}
+
+// TestFilteredListMessageBackKeepsTheFilter proves a message opened from a
+// filtered list returns to that same filtered list, not the unfiltered folder.
+func TestFilteredListMessageBackKeepsTheFilter(t *testing.T) {
+	store := &fakeMessageStore{rows: []MailMessage{{UID: 7, Subject: "invoice"}}}
+	s := messageTestServer(t, store)
+
+	body := renderMessages(t, s, "/mail/messages?folder=INBOX&q=invoice&unread=1")
+
+	for _, want := range []string{
+		`back=%2Fmail%3Ffolder%3DINBOX%26page%3D1%26q%3Dinvoice%26unread%3D1`,
+		`hx-push-url="true"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("filtered message link missing %q:\n%s", want, body)
+		}
 	}
 }

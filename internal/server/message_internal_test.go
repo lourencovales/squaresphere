@@ -3,10 +3,12 @@ package server
 import (
 	"context"
 	"errors"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -522,11 +524,125 @@ func TestMessageListRowsLinkToMessageView(t *testing.T) {
 
 	body := renderMessages(t, s, "/mail/messages?folder=INBOX&page=1")
 
-	want := `href="/mail/message?folder=INBOX&amp;page=1&amp;uid=42"`
+	want := `href="/mail/message?back=%2Fmail%3Ffolder%3DINBOX%26page%3D1&amp;folder=INBOX&amp;page=1&amp;uid=42"`
 	if !strings.Contains(body, want) {
 		t.Errorf("list row is missing its message link %q:\n%s", want, body)
 	}
 	if !strings.Contains(body, `hx-target="#mail-pane"`) {
 		t.Errorf("list row link does not target the mail pane:\n%s", body)
+	}
+}
+
+// TestMessageViewFocusesItsHeading proves the message view takes focus when it
+// replaces the list: the article is marked and its subject h2 is the target, so
+// opening a message never leaves focus on <body>.
+func TestMessageViewFocusesItsHeading(t *testing.T) {
+	src := &fakeMessageSource{opened: &OpenedMessage{UID: 2, Message: &mailparse.Message{
+		Header: mailparse.Header{Subject: "Quarterly report"},
+		Plain:  "body",
+	}}}
+	s := messageViewServer(t, &fakeMessageStore{}, src)
+
+	body := renderMessageView(t, s, "/mail/message?folder=INBOX&page=1&uid=2")
+
+	for _, want := range []string{
+		`class="message-view" id="message-view" aria-labelledby="message-subject" data-focus-after-swap`,
+		`<h2 class="message-subject" id="message-subject">Quarterly report</h2>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("message view missing %q:\n%s", want, body)
+		}
+	}
+}
+
+// TestMessageViewBackReturnsToTheOriginatingList proves a message opened from
+// the list renders Back to list, with the full mail page as its href and the
+// list fragment as its htmx request, and asks the list to take focus because the
+// Back link itself is replaced.
+func TestMessageViewBackReturnsToTheOriginatingList(t *testing.T) {
+	src := &fakeMessageSource{opened: &OpenedMessage{UID: 2, Message: &mailparse.Message{Plain: "body"}}}
+	s := messageViewServer(t, &fakeMessageStore{}, src)
+
+	body := renderMessageView(t, s, "/mail/message?folder=INBOX&page=2&uid=2")
+
+	for _, want := range []string{
+		`href="/mail?folder=INBOX&amp;page=2"`,
+		`hx-get="/mail/messages?folder=INBOX&amp;page=2&amp;focus=list"`,
+		`hx-push-url="/mail?folder=INBOX&amp;page=2"`,
+		`>Back to list</a>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("message view missing %q:\n%s", want, body)
+		}
+	}
+}
+
+// TestMessageViewFromSearchOffersBackToResults proves a search-opened message
+// returns to the search page with every criterion and the scope intact, not to
+// the folder list.
+func TestMessageViewFromSearchOffersBackToResults(t *testing.T) {
+	src := &fakeMessageSource{opened: &OpenedMessage{UID: 2, Message: &mailparse.Message{Plain: "body"}}}
+	s := messageViewServer(t, &fakeMessageStore{}, src)
+
+	back := "/mail/search?folder=INBOX&page=2&scope=folder&subject=report&from=ada%40example.test"
+	target := "/mail/message?back=" + url.QueryEscape(back) + "&folder=INBOX&page=2&uid=2"
+	body := renderMessageView(t, s, target)
+
+	href := html.EscapeString(back)
+	for _, want := range []string{
+		`href="` + href + `"`,
+		`hx-get="` + href + `"`,
+		`hx-push-url="` + href + `"`,
+		`>Back to results</a>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("search-origin message missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, ">Back to list</a>") {
+		t.Errorf("search-opened message offered the folder list instead of its results:\n%s", body)
+	}
+}
+
+// TestMessageViewRejectsAForeignBackURL proves the back parameter can only name
+// a same-origin /mail/ page: the value is rendered as a link, so an absolute or
+// scheme-bearing URL must not be able to send the reader off-site.
+func TestMessageViewRejectsAForeignBackURL(t *testing.T) {
+	for _, back := range []string{"https://evil.test/mail", "javascript:alert(1)", "//evil.test/mail"} {
+		src := &fakeMessageSource{opened: &OpenedMessage{UID: 2, Message: &mailparse.Message{Plain: "body"}}}
+		s := messageViewServer(t, &fakeMessageStore{}, src)
+
+		body := renderMessageView(t, s, "/mail/message?back="+url.QueryEscape(back)+"&folder=INBOX&page=1&uid=2")
+
+		if strings.Contains(body, "evil.test") || strings.Contains(body, "javascript:") {
+			t.Errorf("back=%q leaked into the view:\n%s", back, body)
+		}
+		if !strings.Contains(body, `>Back to list</a>`) {
+			t.Errorf("back=%q did not fall back to the list:\n%s", back, body)
+		}
+	}
+}
+
+// TestMessageViewHistoryRestoreRendersAFullPage proves htmx's body-level history
+// restore gets the whole page, not the message fragment: a fragment swapped into
+// the body would drop the app shell.
+func TestMessageViewHistoryRestoreRendersAFullPage(t *testing.T) {
+	src := &fakeMessageSource{opened: &OpenedMessage{UID: 2, Message: &mailparse.Message{Plain: "body"}}}
+	s := messageViewServer(t, &fakeMessageStore{}, src)
+
+	req := viewRequest(t, "/mail/message?folder=INBOX&page=1&uid=2")
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("HX-History-Restore-Request", "true")
+	rec := httptest.NewRecorder()
+	s.handleMailMessage(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "<!doctype html>") {
+		t.Errorf("history restore got no layout:\n%s", body)
+	}
+	if !strings.Contains(body, "body") {
+		t.Errorf("history restore lost the message:\n%s", body)
 	}
 }
