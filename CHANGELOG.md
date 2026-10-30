@@ -9,7 +9,8 @@ body, so each released version needs a heading in exactly that form.
 Visual density release: **the interface composes instead of stacking.** No
 protocol, storage, routing, interaction-model or colour change — v1.7 is CSS and
 template structure only: every route, handler and script behaviour is unchanged,
-every existing test still passes unmodified, the everforest palette and both
+every behaviour test still passes unmodified (one CSS seam test now asserts
+the token it reads), the everforest palette and both
 themes are untouched, and the phone keeps the shape v1.6 gave it. What changes is
 geometry: content has a measure, the shell centres, and every surface composes
 from one grammar instead of stretching blocks across whatever width it is given.

@@ -166,7 +166,7 @@ cached `app.css` picks it up on the next load.
   tokens), `compose_login_grammar_css_test.go`, `calendar_grammar_css_test.go`
   with `calendar_grammar_internal_test.go` (including the single-day marker),
   and `account_pages_css_test.go` with `account_pages_templates_internal_test.go`.
-  Thirty-three focused tests in all; they read `static/app.css` itself (four of
+  Thirty-three focused tests in all; they read `static/app.css` itself (five of
   them read the rendered template instead), so a future edit that reverts to a
   literal fails.
 - The contrast gate (`TestAppCSSTokenContrast`) and the `DESIGN.md` palette drift

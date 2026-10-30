@@ -223,8 +223,27 @@ func capture(base, user, pass string, p page, vp viewport, scheme, dst string) e
 
 	if p.reply {
 		// Open the newest message and reply, so the compose form renders in
-		// the mail pane rather than as a whole page.
-		steps = append(steps,
+		// the mail pane rather than as a whole page. A freshly delivered probe
+		// message can take a moment to reach the cached list, so reload a few
+		// times while no row is present.
+		steps = append(steps, chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+			for range 6 {
+				found, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`!!document.querySelector('.message-link')`))
+				if err != nil {
+					return err
+				}
+				if found {
+					return nil
+				}
+				if err := chromedp.Do(ctx, chromedp.Reload()); err != nil {
+					return err
+				}
+				if err := chromedp.Do(ctx, chromedp.Sleep(2*time.Second)); err != nil {
+					return err
+				}
+			}
+			return errors.New("no message row appeared in /mail after reloads")
+		}),
 			chromedp.WaitVisible(chromedp.CSS(".message-link")),
 			chromedp.Click(chromedp.CSS(".message-link")),
 			chromedp.WaitVisible(chromedp.CSS(".message-reply")),

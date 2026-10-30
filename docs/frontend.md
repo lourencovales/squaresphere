@@ -239,9 +239,10 @@ phone's second step), the quarter-rem spacing ladder, and the pane proportions.
 A template therefore never carries a width, a height or a gap — a surface opts
 into a measure or into the pane grid by its class, and `DESIGN.md` (`## Layout`)
 records the five rules those properties encode. The seam tests read
-`static/app.css` itself and assert that the surfaces consume the properties
-rather than numbers of their own, so a later surface that restates a literal — or
-restates one at a different value — fails the suite instead of drifting quietly.
+`static/app.css` itself and assert that the surfaces the grammar enumerates
+consume the properties rather than numbers of their own, so a literal that
+drifts from its token — or a restated value the grammar does not sanction —
+fails the suite instead of drifting quietly.
 
 ### The shell and the panes are geometry only
 
