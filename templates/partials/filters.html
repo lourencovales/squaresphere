@@ -25,11 +25,8 @@
 <input type="hidden" name="name" value="{{.Selected}}">
 {{if .Selected}}<button type="submit">Activate</button>{{else}}<button type="submit" disabled>Activate</button>{{end}}
 </form>
-<form class="filters-delete" method="post" action="/filters/delete" hx-post="/filters/delete" hx-target="#filters" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-<input type="hidden" name="name" value="{{.Selected}}">
-{{if .Selected}}<button type="submit">Delete</button>{{else}}<button type="submit" disabled>Delete</button>{{end}}
-</form>
+{{if .Selected}}<a class="filters-delete" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-target="#filters" hx-swap="outerHTML">Delete</a>
+{{else}}<button type="button" disabled>Delete</button>{{end}}
 </fieldset>
 
 <form class="filters-form" method="post" action="/filters/save" hx-post="/filters/save" hx-target:inherited="#filters" hx-swap:inherited="outerHTML">
@@ -99,5 +96,19 @@
 </p>
 </form>
 {{end}}
+</section>
+{{end}}
+
+{{define "filter-delete-confirm"}}
+<section class="filters confirm-delete" id="filters" data-focus-after-swap aria-labelledby="filter-delete-title">
+<h2 id="filter-delete-title" tabindex="-1">Delete this Sieve script?</h2>
+<p>The script &ldquo;{{.Name}}&rdquo; will be permanently deleted from the mail server. This cannot be undone.</p>
+{{if .Active}}<p>It is the active script, so incoming mail will no longer be filtered by it.</p>{{end}}
+<form method="post" action="/filters/delete" hx-post="/filters/delete" hx-target="#filters" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="name" value="{{.Name}}">
+<button type="submit" class="btn-danger">Delete script</button>
+<a class="confirm-cancel" href="{{.CancelURL}}" hx-get="{{.CancelURL}}" hx-target="#filters" hx-swap="outerHTML">Cancel</a>
+</form>
 </section>
 {{end}}

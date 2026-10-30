@@ -648,6 +648,156 @@ func (s *Server) handleCalendarSave(w http.ResponseWriter, r *http.Request) {
 	s.renderCalendar(w, r, saved)
 }
 
+// calendarDeleteConfirmView is the render model for the calendar delete
+// confirmation: which event would go, when it happens, the scope a recurring
+// event must state, and the form it returns to on Cancel.
+type calendarDeleteConfirmView struct {
+	CSRFToken string
+	Path      string
+	Title     string
+	When      string
+	// Cancels reports that the event has attendees, who are notified with a
+	// cancellation email by the delete the confirmation submits to.
+	Cancels      bool
+	Recurring    bool
+	RecurrenceID string
+	Scope        string
+	CancelURL    string
+}
+
+// OccurrenceScopeSelected and SeriesScopeSelected mark the confirmation's scope
+// options, the same way the edit form's do.
+func (v calendarDeleteConfirmView) OccurrenceScopeSelected() bool {
+	return v.Scope == scopeOccurrence
+}
+
+func (v calendarDeleteConfirmView) SeriesScopeSelected() bool { return v.Scope != scopeOccurrence }
+
+// eventLocationValues is the query an event's edit form and its delete
+// confirmation both carry: the resource, the calendar that names it, and the
+// occurrence the form was opened on.
+func eventLocationValues(path, calendarPath, recurrenceID string) url.Values {
+	v := url.Values{}
+	v.Set("path", path)
+	if calendarPath != "" {
+		v.Set("calendar", calendarPath)
+	}
+	if recurrenceID != "" {
+		v.Set("recurrence_id", recurrenceID)
+	}
+	return v
+}
+
+// calendarDeleteConfirmURL is the GET confirmation endpoint for one event.
+func calendarDeleteConfirmURL(path, calendarPath, recurrenceID string) string {
+	return "/calendar/delete/confirm?" + eventLocationValues(path, calendarPath, recurrenceID).Encode()
+}
+
+// calendarEventURL is the edit form for one event, the confirmation's Cancel
+// target, so cancelling restores the form the delete was started from.
+func calendarEventURL(path, calendarPath, recurrenceID string) string {
+	return "/calendar/event?" + eventLocationValues(path, calendarPath, recurrenceID).Encode()
+}
+
+// DeleteConfirmURL is the GET confirmation the event form's Delete control
+// opens: the resource, the calendar that names it, and the occurrence the form
+// was opened on. A recurring event's live scope select is deliberately not in
+// the link, because a server-rendered link cannot follow it; the confirmation
+// states the scope again so the destructive choice is explicit where it is made.
+func (p agendaPage) DeleteConfirmURL() string {
+	return calendarDeleteConfirmURL(p.Form.Path, p.Form.Calendar, p.Form.RecurrenceID)
+}
+
+// deleteWhenLabel names an event's date and time for the delete confirmation,
+// so the object it identifies is recognisable at a glance.
+func deleteWhenLabel(event calendar.Event) string {
+	date := event.Start.Format("Mon 2 Jan 2006")
+	if event.AllDay {
+		return date + " (all day)"
+	}
+	return date + ", " + timeLabel(calendar.Occurrence{Start: event.Start, End: event.End})
+}
+
+// handleCalendarDeleteConfirm renders the delete confirmation for one event, so
+// Delete asks before it removes it. It names the event, names the permanent
+// effect, and states the occurrence-or-series scope a recurring event's delete
+// must carry through to the POST. Nothing here writes.
+func (s *Server) handleCalendarDeleteConfirm(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	query := r.URL.Query()
+	path := strings.TrimSpace(query.Get("path"))
+	calendarPath := strings.TrimSpace(query.Get("calendar"))
+	recurrenceValue := strings.TrimSpace(query.Get("recurrence_id"))
+	page := s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, false)
+	if page.Unavailable {
+		s.renderCalendar(w, r, page)
+		return
+	}
+	if path == "" {
+		page.Error = "No event was selected."
+		s.renderCalendar(w, r, page)
+		return
+	}
+	actions, ok := s.calendarActions(user)
+	if !ok {
+		page.Error = "The calendar is unavailable."
+		s.renderCalendar(w, r, page)
+		return
+	}
+	object, err := actions.GetObject(r.Context(), path)
+	if err != nil {
+		s.logger.ErrorContext(r.Context(), "calendar: load event for delete confirmation",
+			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
+		page.Error = "That event could not be loaded."
+		s.renderCalendar(w, r, page)
+		return
+	}
+	events, parseErr := calendar.ParseCalendar(object.Data, "")
+	if parseErr != nil {
+		s.logger.WarnContext(r.Context(), "calendar: parsing event for delete confirmation",
+			"request_id", RequestID(r.Context()), "user", user.Username, "error", parseErr)
+		page.Warning = "Some events could not be read and are hidden."
+	}
+	master, ok := masterEvent(events)
+	if !ok {
+		page.Error = "That event could not be loaded."
+		s.renderCalendar(w, r, page)
+		return
+	}
+	view := calendarDeleteConfirmView{
+		CSRFToken:    user.CSRFToken,
+		Path:         path,
+		Title:        occurrenceTitle(calendar.Occurrence{Summary: master.Summary}),
+		When:         deleteWhenLabel(master),
+		Cancels:      len(master.Attendees) > 0,
+		Recurring:    recurringEvent(master),
+		RecurrenceID: recurrenceValue,
+		Scope:        scopeSeries,
+		CancelURL:    calendarEventURL(path, calendarPath, recurrenceValue),
+	}
+	if view.Recurring && recurrenceValue != "" {
+		original, err := parseRecurrenceID(recurrenceValue, master.AllDay, master.Start.Location())
+		if err != nil || original.IsZero() {
+			page.Error = "That occurrence could not be loaded."
+			s.renderCalendar(w, r, page)
+			return
+		}
+		// The instance the form was opened on is what the confirmation names, so a
+		// delete scoped to one occurrence shows that occurrence's time.
+		view.When = deleteWhenLabel(occurrenceEvent(master, events, original))
+		view.Scope = scopeOccurrence
+	}
+	if err := s.render.Render(w, r, "calendar-delete-confirm", view); err != nil {
+		s.logger.ErrorContext(r.Context(), "render calendar delete confirmation",
+			"request_id", RequestID(r.Context()), "error", err)
+		s.renderError(w, r, http.StatusInternalServerError, "")
+	}
+}
+
 // handleCalendarDelete removes the event named by the form's path.
 func (s *Server) handleCalendarDelete(w http.ResponseWriter, r *http.Request) {
 	user, ok := UserFromContext(r.Context())

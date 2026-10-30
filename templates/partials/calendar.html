@@ -176,7 +176,7 @@
 <strong>Recurring event.</strong>
 <label>Apply this change to
 <select name="scope">
-<option value="occurrence" {{if .OccurrenceScopeSelected}}selected{{end}}>this occurrence only</option>
+<option value="occurrence" {{if .OccurrenceScopeSelected}}selected{{else}}disabled{{end}}>this occurrence only</option>
 <option value="series" {{if .SeriesScopeSelected}}selected{{end}}>the whole series</option>
 </select>
 </label>
@@ -227,8 +227,8 @@
 </fieldset>
 <div class="actions">
 {{if not .Form.DeleteRetry}}<button type="submit" class="primary">{{if .Form.Path}}Save changes{{else}}Create event{{end}}</button>{{end}}
-{{if .Form.Path}}<button type="submit" class="danger" formaction="/calendar/delete"
-        hx-post="/calendar/delete" hx-target="#calendar" hx-swap="outerHTML">Delete</button>{{end}}
+{{if .Form.Path}}{{if .Form.DeleteRetry}}<button type="submit" class="danger" formaction="/calendar/delete"
+        hx-post="/calendar/delete" hx-target="#calendar" hx-swap="outerHTML">Delete</button>{{else}}<a class="danger" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-target="#calendar" hx-swap="outerHTML">Delete</a>{{end}}{{end}}
 <button type="button" hx-get="/calendar" hx-target="#calendar" hx-swap="outerHTML">Cancel</button>
 </div>
 </form>
@@ -272,4 +272,31 @@
 <button type="button" hx-get="/calendar" hx-target="#calendar" hx-swap="outerHTML">Cancel</button>
 </div>
 </form>
+{{end}}
+
+{{define "calendar-delete-confirm"}}
+<section class="calendar confirm-delete" id="calendar" data-focus-after-swap aria-labelledby="calendar-delete-title">
+<h2 id="calendar-delete-title" tabindex="-1">Delete this event?</h2>
+<p>&ldquo;{{.Title}}&rdquo;{{if .When}} ({{.When}}){{end}} will be permanently deleted. This cannot be undone.</p>
+{{if .Cancels}}<p>Anyone invited will be sent a cancellation email.</p>{{end}}
+<form method="post" action="/calendar/delete" hx-post="/calendar/delete" hx-target="#calendar" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="path" value="{{.Path}}">
+{{if .Recurring}}
+<div class="calendar-scope">
+<strong>This is a recurring event.</strong>
+<label>Delete
+<select name="scope">
+<option value="occurrence" {{if .OccurrenceScopeSelected}}selected{{else}}disabled{{end}}>this occurrence only</option>
+<option value="series" {{if .SeriesScopeSelected}}selected{{end}}>the whole series</option>
+</select>
+</label>
+<p>Deleting one occurrence removes only that instance and leaves the rest of the series; deleting the whole series removes every occurrence.</p>
+<input type="hidden" name="recurrence_id" value="{{.RecurrenceID}}">
+</div>
+{{end}}
+<button type="submit" class="btn-danger">Delete event</button>
+<a class="confirm-cancel" href="{{.CancelURL}}" hx-get="{{.CancelURL}}" hx-target="#calendar" hx-swap="outerHTML">Cancel</a>
+</form>
+</section>
 {{end}}

@@ -109,6 +109,7 @@ func (s *Server) routes(static fs.FS) {
 	s.mux.Handle("GET /calendar/new", s.requireAuth(http.HandlerFunc(s.handleCalendarNew)))
 	s.mux.Handle("GET /calendar/event", s.requireAuth(http.HandlerFunc(s.handleCalendarEvent)))
 	s.mux.Handle("POST /calendar/save", s.requireAuth(http.HandlerFunc(s.handleCalendarSave)))
+	s.mux.Handle("GET /calendar/delete/confirm", s.requireAuth(http.HandlerFunc(s.handleCalendarDeleteConfirm)))
 	s.mux.Handle("POST /calendar/delete", s.requireAuth(http.HandlerFunc(s.handleCalendarDelete)))
 	s.mux.Handle("POST /calendar/visibility", s.requireAuth(http.HandlerFunc(s.handleCalendarVisibility)))
 
@@ -119,6 +120,7 @@ func (s *Server) routes(static fs.FS) {
 	s.mux.Handle("POST /filters/save", s.requireAuth(http.HandlerFunc(s.handleFilterSave)))
 	s.mux.Handle("POST /filters/check", s.requireAuth(http.HandlerFunc(s.handleFilterCheck)))
 	s.mux.Handle("POST /filters/activate", s.requireAuth(http.HandlerFunc(s.handleFilterActivate)))
+	s.mux.Handle("GET /filters/delete/confirm", s.requireAuth(http.HandlerFunc(s.handleFilterDeleteConfirm)))
 	s.mux.Handle("POST /filters/delete", s.requireAuth(http.HandlerFunc(s.handleFilterDelete)))
 	s.mux.Handle("POST /filters/build", s.requireAuth(http.HandlerFunc(s.handleFilterBuild)))
 }
