@@ -1,7 +1,7 @@
 # 01: Layout grammar
 
 **Type:** task
-**Status:** open
+**Status:** claimed
 
 ## Work
 
