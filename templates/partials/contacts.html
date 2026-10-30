@@ -1,5 +1,5 @@
 {{define "contacts"}}
-<section class="contacts" id="contacts" aria-labelledby="contacts-title">
+<section class="contacts page" id="contacts" aria-labelledby="contacts-title">
 <h1 id="contacts-title">Contacts</h1>
 {{if .Notice}}<p class="contacts-notice" role="status">{{.Notice}}</p>{{end}}
 {{if .Error}}{{if .ErrorField}}<p class="contacts-error" id="contact-error" role="alert">{{.Error}}</p>{{else}}<p class="contacts-error" role="alert">{{.Error}}</p>{{end}}{{end}}

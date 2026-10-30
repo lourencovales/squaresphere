@@ -182,6 +182,15 @@ scroll the page horizontally; the pane that overflows scrolls inside itself.
 and message rows, and the search form is a `42rem` panel: a surface states its
 own measure when it differs from the grammar's.
 
+The account pages — settings, contacts and filters — are pages rather than panes:
+one column of panels at most two form measures and a `--pane-gap` wide (`.page`),
+centred in the shell. Within it settings sets its preferences beside the send-as
+identities and closes with the reminders across the foot, contacts sets the
+address book beside the form that edits it, and filters stacks its panels in the
+order its own instructions describe. A delete confirmation is not a page: it
+replaces one, so it is a dialog panel at `--measure-dialog`, centred inside the
+shell.
+
 **Controls.** Every text field, select, button and textarea takes
 `--control-height` (`2.25rem`) and one padding, `--control-pad-block` ×
 `--control-pad-inline`, from one shared rule, so a form's rows line up and no
