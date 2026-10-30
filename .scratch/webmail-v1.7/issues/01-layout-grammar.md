@@ -25,7 +25,7 @@ Define the foundational layout grammar and land it as shared CSS plus documentat
 
 Landed as commit 568097f (branch `v1.7-ticket-01`, merged to `v1.7`): the grammar is a `:root` custom-property block in `static/app.css` (shell measure 84rem capped and centred, pane grid `minmax` tokens, control scale with the 44px phone step, prose/form/dialog measures, quarter-rem spacing ladder), documented in `DESIGN.md` "## Layout", and enforced by the `baseline-ui` skill plus focused tests (`internal/server/layout_grammar_css_test.go`, 5 tests). Wide-screen balance verified on rendered screenshots: shell centres with ~even gutters at 1440×900 and 3072×1728, both themes, no horizontal overflow; phone 390×844 keeps its v1.6 shape and 44px targets. No route or behavior changes; full Go gate (gofmt, CGO_ENABLED=0 build, vet, `go test ./...`) green in the worktree.
 
-Independent reviewer pass: **PASS** (glm-5.3-flash, image-capable; reviewed the app.css/DESIGN/skill/test seams plus 10 of 42 screenshots in /tmp/webmail-shots-ticket01). No P1/P2. Two P3 notes, both deliberate debt for tickets 02–05:
+Independent reviewer pass: **PASS** (glm-5.3-flash, image-capable; reviewed the app.css/DESIGN/skill/test seams plus 10 of 42 screenshots in /home/claude/webmail-shots/webmail-shots-ticket01). No P1/P2. Two P3 notes, both deliberate debt for tickets 02–05:
 
 1. Some surfaces still state measure literals (`.help` 72ch, `.search-form` 42rem) instead of `var()` — tickets 02–05 must collapse these onto the tokens.
 2. Grammar tokens are intentionally not restated in the dark-scheme `:root` block (geometry is theme-independent) — do not "fix" this by duplicating them.
