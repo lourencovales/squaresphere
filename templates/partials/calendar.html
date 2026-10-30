@@ -46,7 +46,7 @@
 </div>
 {{if .FormOpen}}{{template "calendar-form" .}}{{end}}
 {{if .Grid}}
-<table class="calendar-hourgrid" data-single-day="{{if .GridSingleDay}}1{{end}}">
+<table class="calendar-hourgrid"{{if .GridSingleDay}} data-single-day="1"{{end}}>
 <caption>{{.WindowLabel}}</caption>
 <thead>
 <tr>
