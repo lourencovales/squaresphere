@@ -61,6 +61,7 @@ type page struct {
 var pages = []page{
 	{name: "login", path: "/login", anonymous: true},
 	{name: "mail", path: "/mail"},
+	{name: "search", path: "/mail/search?folder=INBOX&scope=all"},
 	{name: "compose", path: "/compose"},
 	{name: "calendar", path: "/calendar"},
 	{name: "settings", path: "/settings"},
@@ -79,11 +80,15 @@ type viewport struct {
 }
 
 // The widths the v1.7 acceptance names: desktop, phone, and 4K at 1.25
-// scaling (3072×1728 CSS viewport).
+// scaling (3072×1728 CSS viewport). The 820×1180 "band" width is extra:
+// it sits between the 48rem width query and the search grid's old ~900px
+// floor, the range a review found overflowing before the form track was
+// made shrinkable.
 var viewports = []viewport{
 	{1440, 900, "desktop"},
 	{390, 844, "phone"},
 	{3072, 1728, "4k"},
+	{820, 1180, "band"},
 }
 
 func main() {
@@ -350,6 +355,24 @@ func capture(base, user, pass string, p page, vp viewport, scheme, dst string) e
 	if err != nil {
 		return err
 	}
+
+	// Report document overflow next to every capture: scrollWidth beyond the
+	// viewport means the page scrolls horizontally, which the grammar forbids.
+	m, err := chromedp.Run(ctx, chromedp.Evaluate[map[string]any](`(() => ({
+		scrollWidth: document.documentElement.scrollWidth,
+		innerWidth: window.innerWidth,
+	}))()`))
+	if err == nil {
+		sw, _ := m["scrollWidth"].(float64)
+		iw, _ := m["innerWidth"].(float64)
+		overflow := sw - iw
+		note := "no horizontal overflow"
+		if overflow > 0.5 {
+			note = fmt.Sprintf("HORIZONTAL OVERFLOW: scrollWidth %v > viewport %v", sw, iw)
+		}
+		fmt.Printf("     %s\n", note)
+	}
+
 	return os.WriteFile(dst, buf, 0o644)
 }
 
