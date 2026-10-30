@@ -179,7 +179,9 @@ a history restore gets the full page rather than a fragment.
 
 A successful send no longer re-renders a status line inside the form; it renders
 a separate `compose-sent` view (the summary, any `\Sent` filing warning, and the
-next actions) and, for an htmx submit, retargets `#mail-pane`. The editable form
+next actions) and, for an htmx submit, retargets the enclosing `#compose`
+section with `outerHTML`, which works both on a whole-page compose and inside
+`#mail-pane`. The editable form
 — and its Send button — is gone, so nothing can transmit the same message twice;
 a failed send still swaps only the status region, keeping typed content and
 chosen attachments.

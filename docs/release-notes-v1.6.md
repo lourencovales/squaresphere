@@ -56,7 +56,8 @@ results**; prev/next walk whichever origin the message came from.
 **Compose finishes, and cannot resend.** A successful send replaces the editable
 form with a `Message sent` summary, any `\Sent` filing warning, and two next
 actions (compose another, back to Inbox). For an htmx submit the completion
-retargets `#mail-pane`, so the form and its Send button are gone; a failed send
+retargets the enclosing `#compose` section, so the form and its Send button are
+gone on both whole-page and in-pane compose; a failed send
 still swaps only the status region, keeping typed content and chosen attachments.
 A no-JavaScript form post gets the same completion as the whole page.
 
@@ -104,8 +105,9 @@ form has written since v1.0, so an existing draft is picked up as-is.
 
 ## Accepted limitations
 
-- **No real-address (AT) verification.** The recipient inputs remain free-form;
-  the compose form does not verify that an address actually exists before sending.
+- **No real assistive-technology (AT) pass.** Browser checks cover DOM focus,
+  keyboard operation and accessible markup, but NVDA, JAWS and VoiceOver remain
+  unverified.
 - **A no-JavaScript refresh can still re-send.** A no-JavaScript sent form is
   answered with the completion page, but refreshing that POST re-submits the
   send. This is the pre-existing browser behaviour for a `POST` result page, not
@@ -128,6 +130,12 @@ form has written since v1.0, so an existing draft is picked up as-is.
   near-cap resumed attachments), keyboard cursor focus and the absence of
   `aria-selected`, the filter/calendar delete confirmations, the mobile disclosure
   and the calendar period label.
+- Focused real-Chrome release checks pass for keyboard navigation, desktop/mobile
+  message actions (including hit-testing), calendar create/confirm/delete,
+  focus/Back/search origin, draft resume, and `COMPOSE-SEND`: one real SMTP POST,
+  a non-editable completion, working next action, and mailbox cleanup. A combined
+  legacy smoke run still has its known `SEARCH` failure and cross-check timing
+  interference; those are not claimed green.
 - The nested `tools/browser-smoke` module builds and vets; `chromedp` stays out of
   the root module. Its `KEYBOARD` check drives the `j`/`k` cursor, selection,
   modal and input gates in real Chrome and absorbs realtime out-of-band list

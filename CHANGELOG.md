@@ -48,8 +48,8 @@ are additive, and the saved draft stays in `\Drafts` exactly as it always has.
   Week and Day keep the grid's accessible caption; Agenda keeps its visible
   label. The reminder strip's raw amber colours are replaced with the
   `--surface-muted`/`--border` tokens.
-- **Accepted limitations.** There is no real-address (AT) verification on the
-  recipient inputs. A no-JavaScript sent form is answered with the completion
+- **Accepted limitations.** No real assistive-technology (AT) pass was run.
+  A no-JavaScript sent form is answered with the completion
   page, but a no-JavaScript refresh still re-POSTs the send (a pre-existing
   browser behaviour, not new in v1.6). The draft model is one draft per account:
   saving replaces the previous marker-tagged draft, so there is no draft list.

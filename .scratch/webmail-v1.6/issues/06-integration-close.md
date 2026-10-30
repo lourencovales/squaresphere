@@ -17,12 +17,14 @@ Merge only reviewed lanes, resolve cross-lane interactions, and obtain a bounded
 
 ## Evidence
 
-Documentation close-out on HEAD `366eb22`: tickets 01–05 are resolved, the six
-additive routes and the `back` parameter are recorded in `docs/compatibility.md`,
-`docs/frontend.md` gains the v1.6 focus/history/recovery boundary,
-`CHANGELOG.md` gains `[v1.6] - 2026-10-30`, `docs/release-notes-v1.6.md` is
-written, and the blueprint tasks are marked shipped with `docs/BLUEPRINT.md`
-regenerated. This close-out does not tag, push, or run the final integrated gate
-(`gofmt`, build, vet, full tests, and desktop/phone browser smoke); the
-maintainer runs that gate. No implementation code, secret, or browser tooling
-was changed.
+All six lanes merged. Independent ticket and integration reviews passed; review
+findings fixed and re-verified include filtered-list Back, failed draft resume,
+base64 transport overhead, calendar smoke confirmations, desktop closed-details
+painting, and whole-page compose completion. Final HEAD passes `gofmt`, build,
+vet, the full Go suite, and nested browser-module build/vet. Focused Chrome
+checks pass for keyboard focus/selection, desktop and 390px message actions,
+calendar create/confirm/delete, focus/history/search return, draft resume, and
+one-POST compose completion with next action and cleanup. The combined legacy
+smoke still has its known SEARCH failure and cross-check timing interference;
+no real assistive-technology pass was run. Blueprint and release documentation
+are drift-free. Tagging and pushing remain maintainer actions.
