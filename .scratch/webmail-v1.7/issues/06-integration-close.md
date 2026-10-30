@@ -1,7 +1,7 @@
 # 06: Integration and close
 
 **Type:** task
-**Status:** open
+**Status:** claimed
 
 ## Work
 
