@@ -137,3 +137,88 @@ func TestAppCSSMessageSenderActionsStaySecondary(t *testing.T) {
 		t.Errorf(".message-meta-date no longer ends the From row:\n%s", date)
 	}
 }
+
+// TestAppCSSMessageActionsDisclosureFlattensOnDesktop pins the desktop layout:
+// the disclosure and its body flatten into the existing action row, and the
+// summary is hidden, so the wide layout is unchanged by the mobile grouping.
+func TestAppCSSMessageActionsDisclosureFlattensOnDesktop(t *testing.T) {
+	css := messageCSS(t)
+	for _, tc := range []struct{ selector, want string }{
+		{".message-actions-more", "display: contents"},
+		{".message-actions-more > summary", "display: none"},
+		{".message-actions-more-body", "display: contents"},
+	} {
+		rule := cssRuleBody(t, css, tc.selector)
+		if !strings.Contains(rule, tc.want) {
+			t.Errorf("%s missing %q:\n%s", tc.selector, tc.want, rule)
+		}
+	}
+}
+
+// TestAppCSSMessageActionsDisclosureFoldsOnPhone pins the phone-width override:
+// the disclosure returns as a full-row native summary and the actions inside it
+// wrap; every action grows to a 44px touch target without leaving the existing
+// control vocabulary.
+func TestAppCSSMessageActionsDisclosureFoldsOnPhone(t *testing.T) {
+	css := messageCSS(t)
+
+	const moreHead = "\n  .message-actions-more {\n"
+	_, rest, found := strings.Cut(css, moreHead)
+	if !found {
+		t.Fatal("app.css has no phone-width .message-actions-more rule")
+	}
+	more, _, closed := strings.Cut(rest, "\n  }")
+	if !closed {
+		t.Fatalf("phone-width .message-actions-more rule is not terminated:\n%s", rest)
+	}
+	for _, want := range []string{"display: block", "flex: 1 1 100%", "min-width: 0"} {
+		if !strings.Contains(more, want) {
+			t.Errorf("phone-width .message-actions-more missing %q:\n%s", want, more)
+		}
+	}
+
+	const summaryHead = "\n  .message-actions-more > summary {\n"
+	_, rest, found = strings.Cut(css, summaryHead)
+	if !found {
+		t.Fatal("app.css has no phone-width .message-actions-more > summary rule")
+	}
+	summary, _, closed := strings.Cut(rest, "\n  }")
+	if !closed {
+		t.Fatalf("phone-width summary rule is not terminated:\n%s", rest)
+	}
+	for _, want := range []string{"display: list-item", "min-height: 2.75rem", "padding: 0.35rem 0.75rem"} {
+		if !strings.Contains(summary, want) {
+			t.Errorf("phone-width summary missing %q:\n%s", want, summary)
+		}
+	}
+
+	const bodyHead = "\n  .message-actions-more-body {\n"
+	_, rest, found = strings.Cut(css, bodyHead)
+	if !found {
+		t.Fatal("app.css has no phone-width .message-actions-more-body rule")
+	}
+	body, _, closed := strings.Cut(rest, "\n  }")
+	if !closed {
+		t.Fatalf("phone-width body rule is not terminated:\n%s", rest)
+	}
+	for _, want := range []string{"display: flex", "flex-wrap: wrap", "gap: 0.5rem"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("phone-width body missing %q:\n%s", want, body)
+		}
+	}
+
+	const actionsHead = "\n  .message-reply,\n  .message-reply-all,\n  .message-forward,\n  .message-flag,\n  .message-attention,\n  .message-delete {\n"
+	_, rest, found = strings.Cut(css, actionsHead)
+	if !found {
+		t.Fatal("app.css has no phone-width message action touch rule")
+	}
+	actions, _, closed := strings.Cut(rest, "\n  }")
+	if !closed {
+		t.Fatalf("phone-width message action rule is not terminated:\n%s", rest)
+	}
+	for _, want := range []string{"min-height: 2.75rem", "padding: 0.4rem 0.75rem", "align-items: center"} {
+		if !strings.Contains(actions, want) {
+			t.Errorf("phone-width message actions missing %q:\n%s", want, actions)
+		}
+	}
+}

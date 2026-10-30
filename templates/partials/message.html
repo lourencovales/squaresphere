@@ -34,6 +34,9 @@
 </header>
 <nav class="message-actions" aria-label="Message actions">
 <a class="message-reply btn-primary" href="{{.ReplyURL}}" data-shortcut-action="reply">Reply</a>
+<details class="message-actions-more">
+<summary>More actions</summary>
+<div class="message-actions-more-body">
 <a class="message-reply-all" href="{{.ReplyAllURL}}">Reply all</a>
 <a class="message-forward" href="{{.ForwardURL}}" data-shortcut-action="forward">Forward</a>
 {{if .FlagURL}}<form class="message-action-form" method="post" action="{{.FlagURL}}" hx-post="{{.FlagURL}}" hx-target="#mail-pane" hx-swap="innerHTML">
@@ -61,6 +64,8 @@
 <button type="submit" class="message-attention" data-shortcut-action="set-aside">Set Aside</button>
 </form>{{end}}
 {{if .DeleteURL}}<a class="message-delete btn-danger" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-target="#mail-pane" hx-swap="innerHTML" data-shortcut-action="delete">Delete</a>{{end}}
+</div>
+</details>
 </nav>
 {{if .Error}}<p class="message-error" role="alert">{{.Error}}</p>
 {{else}}

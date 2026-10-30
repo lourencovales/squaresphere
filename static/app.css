@@ -873,6 +873,22 @@ a {
   text-decoration: none;
 }
 
+/* Above the phone breakpoint the lower-frequency actions stay one flat row:
+ * the details and its body flatten (display: contents) and the summary is
+ * hidden, so the desktop layout is byte-for-byte the row it was. Below 48rem
+ * the summary returns and the actions fold into a native disclosure. */
+.message-actions-more {
+  display: contents;
+}
+
+.message-actions-more > summary {
+  display: none;
+}
+
+.message-actions-more-body {
+  display: contents;
+}
+
 /* A plain-text body gets a readable measure instead of a full-pane line; a long
  * unbreakable token scrolls inside the block rather than widening the pane. */
 .message-body {
@@ -1287,6 +1303,50 @@ kbd {
     min-width: 0;
     max-width: none;
   }
+
+  /* At phone width Reply keeps its primary fill and the lower-frequency
+   * actions fold behind a native disclosure that works with JavaScript off.
+   * The details takes its own full row so the actions it reveals wrap inside
+   * the pane instead of pushing it wider; every control grows to a touch
+   * target that stays on the existing control vocabulary. */
+  .message-actions-more {
+    display: block;
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .message-actions-more > summary {
+    display: list-item;
+    list-style-position: inside;
+    min-height: 2.75rem;
+    padding: 0.35rem 0.75rem;
+    background: var(--surface-muted);
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius);
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .message-actions-more-body {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding-top: 0.5rem;
+  }
+
+  .message-reply,
+  .message-reply-all,
+  .message-forward,
+  .message-flag,
+  .message-attention,
+  .message-delete {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.75rem;
+    padding: 0.4rem 0.75rem;
+  }
 }
 
 /* == surface: calendar == */
@@ -1679,8 +1739,8 @@ kbd {
   gap: 0.5rem;
   align-items: center;
   flex-wrap: wrap;
-  background: #f59e0b22;
-  border: 1px solid #f59e0b66;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 0.6rem 0.8rem;
   margin-bottom: 0.6rem;

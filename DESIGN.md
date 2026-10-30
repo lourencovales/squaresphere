@@ -160,7 +160,9 @@ horizontally; the pane that overflows scrolls inside itself.
 The one width query is `max-width: 48rem`; no other breakpoint exists. Below it
 the shell narrows rather than restacking: the app bar keeps Compose and folds
 the destinations and the session controls into a menu disclosure, the folder
-pane becomes a chip strip, and the message list renders as two-line blocks.
+pane becomes a chip strip, the message list renders as two-line blocks, and the
+message view keeps Reply prominent while folding its lower-frequency actions
+into a native disclosure.
 
 Spacing comes from one ladder of quarter-rem steps. Gaps inside a control are
 the small steps, panel padding the middle step, and the gap between panels the
@@ -302,6 +304,8 @@ colours. Nothing else is rounded, and an element is never partially rounded.
   list the scheduler reads.
 - **Calendar toolbar** — a three-column grid: period navigation, view switcher,
   New event. Month is the default view; Agenda, Day and Week are explicit. The
+  period label appears exactly once: as the grid's accessible `<caption>` for
+  Month, Week and Day, and as a visible label above the Agenda's day list. The
   colour filter is a fieldset whose dot is decoration; event colours come from
   CalDAV and are deliberately not mapped onto the palette.
 - **Confirmation view** — a panel-headed surface that replaces what it acts on:

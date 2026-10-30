@@ -287,6 +287,69 @@ func TestMessageViewActionEmphasis(t *testing.T) {
 	}
 }
 
+// TestMessageViewGroupsLowerFrequencyActionsInADisclosure pins the mobile
+// action grouping: Reply stays outside and primary, while Reply all, Forward,
+// Flag and Delete fold into a native details/summary that works without JS.
+func TestMessageViewGroupsLowerFrequencyActionsInADisclosure(t *testing.T) {
+	src := &fakeMessageSource{opened: &OpenedMessage{UID: 5, Message: &mailparse.Message{
+		Header: mailparse.Header{Subject: "Actions"},
+	}}}
+	s := actionTestServer(t, &fakeMessageStore{rows: []MailMessage{{UID: 5}}}, src, &fakeMessageActions{})
+
+	body := renderMessageView(t, s, "/mail/message?folder=INBOX&page=1&uid=5")
+
+	navStart := strings.Index(body, `<nav class="message-actions"`)
+	if navStart < 0 {
+		t.Fatalf("message actions nav missing:\n%s", body)
+	}
+	navEndRel := strings.Index(body[navStart:], "</nav>")
+	if navEndRel < 0 {
+		t.Fatalf("message actions nav is not closed:\n%s", body)
+	}
+	nav := body[navStart : navStart+navEndRel+len("</nav>")]
+
+	reply := strings.Index(nav, `class="message-reply btn-primary"`)
+	more := strings.Index(nav, `<details class="message-actions-more">`)
+	if reply < 0 || more < 0 || reply > more {
+		t.Fatalf("Reply must stay outside and before the disclosure (reply=%d more=%d):\n%s", reply, more, nav)
+	}
+
+	open := strings.Index(nav, `<details class="message-actions-more">`)
+	close := strings.Index(nav, "</details>")
+	if open < 0 || close < open {
+		t.Fatalf("disclosure is not a closed details element:\n%s", nav)
+	}
+	inside := nav[open : close+len("</details>")]
+
+	for _, want := range []string{
+		`<summary>More actions</summary>`,
+		`class="message-reply-all"`,
+		`class="message-forward"`,
+		`data-shortcut-action="forward"`,
+		`class="message-flag"`,
+		`data-shortcut-action="flag"`,
+		`class="message-delete btn-danger"`,
+		`data-shortcut-action="delete"`,
+	} {
+		if !strings.Contains(inside, want) {
+			t.Errorf("disclosure missing %q:\n%s", want, inside)
+		}
+	}
+
+	// Every existing action and shortcut marker survives the grouping.
+	for _, want := range []string{
+		`data-shortcut-action="reply"`,
+		`data-shortcut-action="forward"`,
+		`data-shortcut-action="flag"`,
+		`data-shortcut-action="delete"`,
+		`aria-label="Message actions"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("message view missing %q:\n%s", want, body)
+		}
+	}
+}
+
 // TestMessageViewHTMLFallbackSanitized covers the fallback: a message that
 // carries only HTML renders it sanitized rather than as converted text. Remote
 // content is rewritten by policy; this input carries none.

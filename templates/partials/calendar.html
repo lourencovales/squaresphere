@@ -36,7 +36,7 @@
 </nav>
 <button type="button" class="new" hx-get="/calendar/new" hx-target="#calendar" hx-swap="outerHTML">+ New event</button>
 </div>
-<strong class="calendar-window">{{.WindowLabel}}</strong>
+{{if not (or .Grid .Weeks)}}<strong class="calendar-window">{{.WindowLabel}}</strong>{{end}}
 <div class="calendar-reminders" data-reminders hidden>
 <ul class="reminders" data-reminders-list hidden>
 {{range .Reminders}}

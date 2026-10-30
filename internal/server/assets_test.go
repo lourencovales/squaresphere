@@ -672,6 +672,27 @@ func TestAppCSSCalendarEventColoursStayThirdParty(t *testing.T) {
 	}
 }
 
+// TestAppCSSCalendarScopeUsesPaletteTokens proves the recurring-event scope
+// strip paints from the shared palette instead of the raw amber it once
+// hard-coded: it is a panel like the retry strip, not a new colour.
+func TestAppCSSCalendarScopeUsesPaletteTokens(t *testing.T) {
+	css := servedStylesheet(t)
+	rule := cssRule(t, css, ".calendar-scope")
+	for _, want := range []string{
+		"background: var(--surface-muted)",
+		"border: 1px solid var(--border)",
+	} {
+		if !strings.Contains(rule, want) {
+			t.Errorf(".calendar-scope missing %q:\n%s", want, rule)
+		}
+	}
+	for _, banned := range []string{"#f59e0b", "#"} {
+		if strings.Contains(rule, banned) {
+			t.Errorf(".calendar-scope still carries a raw colour (%q):\n%s", banned, rule)
+		}
+	}
+}
+
 // TestBaseIncludesCalendarAlarmsAsset proves the layout loads the open-tab
 // calendar reminders script, which the calendar page's hidden reminder list
 // depends on.

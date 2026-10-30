@@ -1709,7 +1709,7 @@ const calendarViewsProbeJS = `(() => {
 		grid: !!document.querySelector('#calendar .calendar-grid'),
 		cells: document.querySelectorAll('#calendar .calendar-grid .calendar-cell').length,
 		caption: (document.querySelector('#calendar .calendar-grid caption') || {}).textContent || '',
-		window: (document.querySelector('#calendar .calendar-window') || {}).textContent || '',
+		window: (document.querySelector('#calendar .calendar-grid caption') || document.querySelector('#calendar .calendar-hourgrid caption') || document.querySelector('#calendar .calendar-window') || {}).textContent || '',
 		form: !!document.querySelector('#calendar .calendar-form'),
 		from: from ? from.value : '',
 		selected: sel ? sel.textContent.trim() : '',
