@@ -12,7 +12,7 @@ Define the foundational layout grammar and land it as shared CSS plus documentat
 - `static/app.css` carries the grammar as custom properties/rules (measure, control scale, pane grid) consumed by later tickets.
 - `DESIGN.md` documents the grammar alongside the existing token palette.
 - The `baseline-ui` skill checks the grammar (measure caps, pane proportions, control scale) on templates.
-- Both themes render existing pages without horizontal overflow at 1440×900 and 390×844; no behavior or route changes.
+- Both themes render existing pages without horizontal overflow at 1440×900, 390×844, and 4K with 1.25 scaling (3072×1728 CSS viewport); no behavior or route changes.
 - Focused tests (template/CSS seams) and the full Go gate pass.
 
 ## Constraints

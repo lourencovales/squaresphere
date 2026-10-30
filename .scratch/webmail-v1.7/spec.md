@@ -25,4 +25,4 @@
 
 ## Acceptance
 
-The six issue files define ticket-level acceptance. Integrated acceptance: every surface renders within the documented grammar in light and dark themes at 1440×900 and 390×844 with no horizontal overflow, no oversized or uncapped boxes remain, and the maintainer accepts the rendered result.
+The six issue files define ticket-level acceptance. Integrated acceptance: every surface renders within the documented grammar in light and dark themes at 1440×900, 390×844, and 4K with 1.25 scaling (3072×1728 CSS viewport) with no horizontal overflow, no oversized or uncapped boxes remain, and the maintainer accepts the rendered result.
