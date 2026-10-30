@@ -25,6 +25,11 @@ typography:
     fontFamily: ui-monospace, SFMono-Regular, Menlo, monospace
 rounded:
   base: 6px
+spacing:
+  "1": 0.25rem
+  "2": 0.5rem
+  "3": 0.75rem
+  "4": 1rem
 ---
 
 ## Overview
@@ -142,20 +147,57 @@ cells step down from body size. Subject lines and folder names truncate instead
 of wrapping, and numeric columns — counts, sizes, timestamps — use tabular
 figures so they align down the column.
 
-Reading measures are `72ch`: the message body (on the plain-text element and on
-the HTML frame element) and help prose. A quoted reply keeps its own layout
-inside the sandboxed frame; the measure stops at the frame boundary.
+Reading measures are `72ch` (`--measure-prose`): the message body (on the
+plain-text element and on the HTML frame element) and help prose. A quoted reply
+keeps its own layout inside the sandboxed frame; the measure stops at the frame
+boundary.
 
 Headings balance their line breaks and body copy balances ragged edges; spacing
 between letters is never adjusted by hand.
 
 ## Layout
 
-The application is a single column at narrow widths and a fixed-sidebar,
-two-pane grid above one width breakpoint: folder navigation stays at a stable
-narrow width while the message list takes the remaining space, with an opened
-message occupying that pane as a separate view. Panels never scroll the page
-horizontally; the pane that overflows scrolls inside itself.
+The layout is a grammar the surfaces compose from, declared once as custom
+properties on `:root` rather than restated per component. Five rules cover every
+screen: a capped, centred shell; a reading or form measure per surface; one
+control scale; one spacing ladder; and a pane grid with fixed proportions.
+
+**The shell.** `#main` stops growing at `--shell-measure` (`84rem`) and centres
+what is left over, so a 1440- or 3072-pixel-wide window shows a balanced page
+with even gutters instead of a workspace pinned to its left edge. The offline
+banner and the status footer sit outside the shell and stay full-bleed.
+
+**Panes.** The desktop mailbox is a grid of two columns: a navigation sidebar
+between `--pane-sidebar-min` (`12rem`) and `--pane-sidebar-width` (`16rem`), and
+one flexible column floored at `--pane-list-min` (`24rem`). An opened message
+occupies that flexible column in place of the list rather than claiming a third
+track, so opening a message never reflows the shell — the proportions are
+geometry only, and the panes are `--pane-gap` (`0.75rem`) apart. Panels never
+scroll the page horizontally; the pane that overflows scrolls inside itself.
+
+**Measures.** `--measure-prose` (`72ch`) is the reading measure and
+`--measure-form` (`30rem`) the width a form's fields run to; `--measure-dialog`
+(`34rem`) caps a panel that opens over the page. Login is a centred
+`26rem`-capped panel, compose uses a `7rem` label column with full-width subject
+and message rows, and the search form is a `42rem` panel: a surface states its
+own measure when it differs from the grammar's.
+
+**Controls.** Every text field, select, button and textarea takes
+`--control-height` (`2.25rem`) and one padding, `--control-pad-block` ×
+`--control-pad-inline`, from one shared rule, so a form's rows line up and no
+surface invents a box size. The platform's checkbox and radio keep their
+indicator size, and a file input keeps its own box. Below `48rem` the same
+controls take the scale's second step, `--control-height-touch` (`2.75rem`),
+because there a control is a thumb target. The docked action bar is the one
+exception: it is a fixed `5rem` budget that already holds two rows, so its own
+controls keep the compact step.
+
+**Rhythm.** Spacing comes from one ladder of quarter-rem steps, `--space-1`
+through `--space-4`. Gaps inside a control are the small steps, panel padding the
+middle step, and the gap between panels is `--pane-gap`, itself a rung, so panels
+align on a common grid. The calendar toolbar is a three-column grid — period
+navigation, view switcher, new event — that becomes two deliberate rows below
+`48rem`.
 
 The one width query is `max-width: 48rem`; no other breakpoint exists. Below it
 the shell narrows rather than restacking: the app bar keeps Compose and folds
@@ -164,15 +206,8 @@ pane becomes a chip strip, the message list renders as two-line blocks, and the
 message view keeps Reply prominent while folding its lower-frequency actions
 into a native disclosure.
 
-Spacing comes from one ladder of quarter-rem steps. Gaps inside a control are
-the small steps, panel padding the middle step, and the gap between panels the
-same step as their outer margin, so panels align on a common grid.
-
-Each surface has one measure. Login is a centred `26rem`-capped panel; settings
-sections are `30rem` panels; compose uses a `7rem` label column with full-width
-subject and message rows; the message and help surfaces use the `72ch` reading
-measure. The calendar toolbar is a three-column grid — period navigation, view
-switcher, new event — that becomes two deliberate rows below `48rem`.
+The grammar caps and composes; it does not compact. Density stays comfortable at
+every width, and a cap is a maximum, never a target.
 
 Layering is a short, closed stack: in-grid affordances, an element being
 dragged, the skip link, and the sticky offline banner, in that order. Nothing
@@ -354,3 +389,7 @@ selection tint.
 - Do keep the message body isolated in its sandboxed frame; don't let message
   content inherit the application's styles.
 - Do respect `prefers-reduced-motion`; don't animate unless it was asked for.
+- Do compose from the layout grammar on `:root` — the shell measure, the
+  measures, the control scale, the spacing ladder, the pane proportions; don't
+  restate a width, a control height or a gap as a literal, and don't let content
+  run the full width of a wide viewport.
