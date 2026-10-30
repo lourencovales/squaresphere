@@ -2493,3 +2493,106 @@ Integrate reviewed lanes, update documentation and generated blueprint, and run 
 - Independent reviewer pass per ticket and integrated change
 
 ---
+
+## Phase v1.7-1: Visual density and layout
+
+Resolve the post-v1.6 rendered review — oversized boxes, uncapped widths, stacked-block placements — with a layout-only pass: a codified layout grammar (content measure, control scale, spacing rhythm, desktop pane proportions) applied to every surface. Comfortable density is preserved and capped, not compacted; the interaction model, palette, and both themes are untouched.
+
+### Tasks
+
+### v1.7-1.1 Layout grammar
+
+**Depends on:** none
+
+Define the grammar — content measures and max widths, control sizing scale, spacing rhythm, desktop pane proportions — land it as shared CSS custom properties/rules, codify it in DESIGN.md, and extend the baseline-ui skill to enforce it.
+
+**Acceptance criteria:**
+
+- Grammar lives in static/app.css as shared custom properties
+- DESIGN.md documents the grammar
+- baseline-ui checks measure, control scale, and pane proportions
+- No behavior or route changes; both themes render without overflow
+
+**File targets:** `static/app.css`, `DESIGN.md`, `.pi/skills/design/baseline-ui/SKILL.md`
+
+### v1.7-1.2 Mail surfaces
+
+**Depends on:** v1.7-1.1
+
+Apply the grammar to folder sidebar, message list, message view, and search: composed desktop panes, capped widths, corrected placements, with v1.6 focus/history/search-return behavior unchanged.
+
+**Acceptance criteria:**
+
+- Desktop mail renders as composed panes per the grammar
+- No oversized or uncapped boxes remain
+- v1.6 focus/history/search tests pass unmodified
+
+**File targets:** `static/app.css`, `templates/partials/mail.html`, `templates/partials/message-list.html`, `templates/partials/message.html`, `templates/partials/search-page.html`, `templates/partials/folder-list.html`
+
+### v1.7-1.3 Compose and login
+
+**Depends on:** v1.7-1.1
+
+Apply the grammar to the compose form and sent-completion view and cap and center the login panel; compose lifecycle behavior unchanged.
+
+**Acceptance criteria:**
+
+- Compose fields sit within the documented measure
+- Login panel is capped and composed
+- Existing compose/send/draft tests pass unmodified
+
+**File targets:** `static/app.css`, `templates/partials/compose.html`, `templates/partials/login.html`
+
+### v1.7-1.4 Calendar surface
+
+**Depends on:** v1.7-1.1
+
+Apply the grammar to the calendar grid, hour grid, agenda, event forms, and delete confirmation; single period label and semantic colors unchanged.
+
+**Acceptance criteria:**
+
+- Calendar surfaces sit within the measure and pane composition
+- Calendar unit and browser tests pass unmodified
+
+**File targets:** `static/app.css`, `templates/partials/calendar.html`
+
+### v1.7-1.5 Settings, contacts, and filters
+
+**Depends on:** v1.7-1.1
+
+Apply the grammar to settings, contacts, and filters including delete confirmations; no handler, CSRF, or confirmation behavior changes.
+
+**Acceptance criteria:**
+
+- All three surfaces sit within the measure and control scale
+- Existing route tests pass unmodified
+
+**File targets:** `static/app.css`, `templates/partials/settings.html`, `templates/partials/contacts.html`, `templates/partials/filters.html`
+
+### v1.7-1.6 Integration and close
+
+**Depends on:** v1.7-1.1, v1.7-1.2, v1.7-1.3, v1.7-1.4, v1.7-1.5
+
+Integrate reviewed lanes, refresh DESIGN.md and docs/frontend.md, write the changelog and release notes, update the blueprint, and run the full gate; the maintainer performs final visual acceptance and the tag/push.
+
+**Acceptance criteria:**
+
+- Tickets 01-05 resolved with review evidence
+- Full gate passes
+- Documentation drift-free; maintainer accepts the rendered result
+
+**File targets:** `DESIGN.md`, `docs/frontend.md`, `CHANGELOG.md`, `docs/blueprint.json`, `docs/BLUEPRINT.md`
+
+### Verification Gates
+
+- Formatting, build and vet
+  ```sh
+  gofmt -l . && CGO_ENABLED=0 go build ./... && go vet ./...
+  ```
+- Full test suite
+  ```sh
+  go test ./...
+  ```
+- Independent reviewer pass per ticket with screenshots
+
+---

@@ -1,0 +1,21 @@
+# 01: Layout grammar
+
+**Type:** task
+**Status:** open
+
+## Work
+
+Define the foundational layout grammar and land it as shared CSS plus documentation: content measures (max widths for reading surfaces and forms), a control sizing scale, spacing rhythm rules, and desktop pane proportions (folder sidebar / list / message). Codify the grammar in `DESIGN.md` and extend the `baseline-ui` skill to check it, so later tickets and future contributors cannot drift back to default full-width stacking. Comfortable density is preserved — this ticket adds caps and composition, not compactness.
+
+## Acceptance
+
+- `static/app.css` carries the grammar as custom properties/rules (measure, control scale, pane grid) consumed by later tickets.
+- `DESIGN.md` documents the grammar alongside the existing token palette.
+- The `baseline-ui` skill checks the grammar (measure caps, pane proportions, control scale) on templates.
+- Both themes render existing pages without horizontal overflow at 1440×900 and 390×844; no behavior or route changes.
+- Focused tests (template/CSS seams) and the full Go gate pass.
+
+## Constraints
+
+- No interaction-model change: pane grid is geometry only.
+- Phone 44px touch targets are preserved.
