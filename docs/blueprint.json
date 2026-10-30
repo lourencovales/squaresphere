@@ -3055,14 +3055,14 @@
   {
     "id": "v1.6-1",
     "title": "UX continuity and recovery",
-    "status": "active",
-    "summary": "Resolve the rendered v1.5 UX review through focus and history continuity, compose recovery, accessible keyboard navigation, consistent destructive confirmations, and mobile/calendar polish.",
+    "status": "shipped",
+    "description": "Resolve the rendered v1.5 UX review through focus and history continuity, compose recovery, accessible keyboard navigation, consistent destructive confirmations, and mobile/calendar polish.",
     "tasks": [
       {
         "id": "v1.6-1.1",
         "title": "Focus, history, and search return",
-        "status": "in_progress",
-        "description": "Restore focus after self-replacing swaps, add deliberate message history, and preserve search origin when reading results.",
+        "status": "shipped",
+        "description": "Restore focus after self-replacing swaps, add deliberate message history, and preserve search origin when reading results. Shipped: message open, prev/next and Back push real history entries (hx-push-url); the message, calendar and search surfaces carry data-focus-after-swap with an explicit data-focus-target for the list, and the originating full page travels as a same-origin-validated `back` parameter on message links so a search-opened message renders `Back to results` with every criterion and scope. web.IsHTMX now excludes htmx's HX-History-Restore-Request, so a restored history entry renders the full page.",
         "acceptance_criteria": ["Core swaps retain useful focus", "Browser Back/Forward restores message and list states", "Search-opened messages return to their criteria and results"],
         "file_targets": ["internal/server/message.go", "internal/server/search.go", "templates/partials/message.html", "templates/partials/message-list.html", "templates/partials/calendar.html", "static/ui.js"],
         "dependencies": []
@@ -3070,8 +3070,8 @@
       {
         "id": "v1.6-1.2",
         "title": "Compose completion and draft recovery",
-        "status": "in_progress",
-        "description": "Add a sent completion view and discoverable resume/discard flow for the existing saved draft.",
+        "status": "shipped",
+        "description": "Add a sent completion view and discoverable resume/discard flow for the existing saved draft. Shipped: a successful send replaces the editable form with a compose-sent view (summary, \\Sent filing warning, next actions) and retargets #mail-pane for htmx, so the form cannot be resent; the saved draft is named in compose, resumed into the form (recipients, subject, body/format, identity, threading headers, attachments), and discarded behind a server-rendered confirmation that leaves the typed form untouched. Resumed attachments travel as hidden kept_attachment fields under a base64-aware transport budget that leaves the message and attachment caps unchanged.",
         "acceptance_criteria": ["Sent compose cannot be accidentally resent", "Saved drafts resume with supported content", "Discard is explicit and confirmed"],
         "file_targets": ["internal/server/compose.go", "internal/server/send.go", "internal/server/routes.go", "templates/partials/compose.html"],
         "dependencies": []
@@ -3079,8 +3079,8 @@
       {
         "id": "v1.6-1.3",
         "title": "Accessible keyboard row navigation",
-        "status": "in_progress",
-        "description": "Move DOM focus with j/k and remove unsupported row-selection ARIA while preserving selection and shortcuts.",
+        "status": "shipped",
+        "description": "Move DOM focus with j/k and remove unsupported row-selection ARIA while preserving selection and shortcuts. Shipped: j/k paint the .selected row and move DOM focus to its .message-link (clamped at both ends), ordinary table rows no longer carry aria-selected, Enter activates the focused link natively, and x/o/modal/input gating is preserved; the nested browser-smoke KEYBOARD check drives the cursor, selection, modal and input gates in Chrome and absorbs realtime OOB list refreshes.",
         "acceptance_criteria": ["j/k focuses each message link", "Enter and x act on the focused row", "Inputs and dialogs retain their keyboard behavior"],
         "file_targets": ["static/keyboard.js", "templates/partials/message-list.html", "tools/browser-smoke/"],
         "dependencies": []
@@ -3088,8 +3088,8 @@
       {
         "id": "v1.6-1.4",
         "title": "Filter and calendar delete confirmations",
-        "status": "in_progress",
-        "description": "Add no-JS-capable server-rendered confirmations for Sieve scripts and calendar events.",
+        "status": "shipped",
+        "description": "Add no-JS-capable server-rendered confirmations for Sieve scripts and calendar events. Shipped: GET /filters/delete/confirm names the script and whether it is active; GET /calendar/delete/confirm names the event and its time, states the permanent effect and attendee cancellation, and re-asks occurrence-or-series for recurring events; both carry CSRF, submit to the unchanged delete POSTs, restore the origin on Cancel, and render as a full page without JavaScript.",
         "acceptance_criteria": ["Delete names the object and permanent effect", "Cancel preserves the object and origin", "Recurring scope and CSRF behavior are preserved"],
         "file_targets": ["internal/server/filters.go", "internal/server/calendar.go", "internal/server/routes.go", "templates/partials/filters.html", "templates/partials/calendar.html"],
         "dependencies": []
@@ -3097,8 +3097,8 @@
       {
         "id": "v1.6-1.5",
         "title": "Mobile action and calendar polish",
-        "status": "pending",
-        "description": "Group secondary mobile message actions, improve touch targets, remove duplicate period labels, and tokenise calendar colours.",
+        "status": "shipped",
+        "description": "Group secondary mobile message actions, improve touch targets, remove duplicate period labels, and tokenise calendar colours. Shipped: at phone width Reply stays primary and Reply all/Forward/Flag/Delete fold into a native `<details class=\"message-actions-more\">` disclosure that flattens with `display: contents` above `48rem` (desktop unchanged) and works with JavaScript off; touch targets grow to `2.75rem`; the calendar period label renders exactly once (grid caption for month/week/day, a visible label for agenda); and the reminder strip's raw amber colours are replaced with `--surface-muted`/`--border` tokens.",
         "acceptance_criteria": ["All actions remain available at 390px without overflow", "Calendar period appears once visually", "Both themes pass contrast and design checks"],
         "file_targets": ["static/app.css", "templates/partials/message.html", "templates/partials/calendar.html", "DESIGN.md"],
         "dependencies": ["v1.6-1.1", "v1.6-1.4"]
@@ -3106,8 +3106,8 @@
       {
         "id": "v1.6-1.6",
         "title": "Integration and close",
-        "status": "pending",
-        "description": "Integrate reviewed lanes, update documentation and generated blueprint, and run the complete verification gate.",
+        "status": "shipped",
+        "description": "Integrate reviewed lanes, update documentation and generated blueprint, and run the complete verification gate. Shipped: tickets 01-05 are resolved with review evidence, the six additive routes and the `back` parameter are recorded in docs/compatibility.md, docs/frontend.md gains the v1.6 focus/history/recovery boundary, CHANGELOG.md and docs/release-notes-v1.6.md are written, and the blueprint tasks are marked shipped with docs/BLUEPRINT.md regenerated. The final integrated gate (tag, push, full browser smoke) is run by the maintainer, not by this documentation close-out.",
         "acceptance_criteria": ["Independent reviews are resolved", "Build, vet, and full tests pass", "Targeted browser checks pass at desktop and phone widths"],
         "file_targets": ["DESIGN.md", "docs/frontend.md", "docs/blueprint.json", "docs/BLUEPRINT.md"],
         "dependencies": ["v1.6-1.1", "v1.6-1.2", "v1.6-1.3", "v1.6-1.4", "v1.6-1.5"]

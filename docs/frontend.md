@@ -144,6 +144,83 @@ No new client state beyond that ephemeral selection: the filter, the page, the
 search criteria and the remembered scope are URL parameters or a server-set
 cookie, and every answer is HTML from the server.
 
+## The v1.6 boundary: focus, history, recovery, confirmations
+
+v1.6 keeps the fragment/native/script split and adds no new client state.
+`static/selection.js` still owns the only `Set`; the changes below stay inside
+`static/ui.js` and `static/keyboard.js`, and every new answer is still HTML from
+the server.
+
+### Focus after a self-replacing swap
+
+`static/ui.js` already moved focus into a fragment marked `data-focus-after-swap`.
+v1.6 makes the target explicit: a marked root may carry `data-focus-target` (or
+contain a descendant with it), and that wins over the first heading. The message
+list marks itself `data-focus-after-swap data-focus-target` **only** when the
+request asks for it (`focus=list`), so a Back or pager swap lands focus on the
+re-rendered list while a quick-filter swap keeps focus in the filter input. The
+message view, the calendar section, the search results and the two new delete
+confirmations are marked as focus-after-swap roots, so focus lands on their
+heading rather than `<body>`.
+
+### Deliberate history, without a client router
+
+Message open, Previous/Next and Back now call `hx-push-url`, and Back pushes the
+full page URL of the origin. The origin travels in the message URL as a `back`
+parameter: a list origin carries the filtered list URL, a search origin carries
+the full search URL, and `resolveBackTarget` accepts only a same-origin `/mail/`
+path. A message opened from search therefore renders **Back to results** instead
+of **Back to list**, and prev/next walk the results while carrying every
+criterion and scope. When htmx restores a history entry it sends
+`HX-History-Restore-Request`; `web.IsHTMX` deliberately excludes that header, so
+a history restore gets the full page rather than a fragment.
+
+### Compose: completion and draft recovery
+
+A successful send no longer re-renders a status line inside the form; it renders
+a separate `compose-sent` view (the summary, any `\Sent` filing warning, and the
+next actions) and, for an htmx submit, retargets `#mail-pane`. The editable form
+— and its Send button — is gone, so nothing can transmit the same message twice;
+a failed send still swaps only the status region, keeping typed content and
+chosen attachments.
+
+The existing saved draft became discoverable and resumable. Compose shows a
+notice naming the draft, with **Resume draft** and **Discard draft** actions;
+resume refills recipients, subject, body and format, send identity, threading
+headers and attachments. A resumed draft's attachments travel as hidden
+`kept_attachment` fields (a file input cannot be pre-filled) and rejoin newly
+chosen files under the same count and size caps; the request budget accounts for
+the base64 expansion without raising the message cap. Discard is a
+server-rendered confirmation step that deletes only the saved draft, leaving what
+is typed in the form untouched.
+
+### Keyboard focus, not ARIA
+
+`j`/`k` now move DOM focus onto each row's `.message-link` while the row keeps
+the `.selected` visual class; ordinary table rows no longer carry the unsupported
+`aria-selected` attribute. Enter activates the focused link natively, `x`/`o`
+take the same code path, and the cursor clamps at both ends. Inputs, dialogs and
+the existing shortcuts are gated as before.
+
+### Delete confirmations are a pattern, now complete
+
+Sieve-script and calendar-event deletion each gained a server-rendered
+confirmation view (`filter-delete-confirm`, `calendar-delete-confirm`) that names
+the object, states the permanent effect, carries CSRF, and offers a Cancel that
+restores the origin — the same GET-confirm/POST-act pattern message, contact and
+identity deletion already used. The calendar confirmation re-asks the
+occurrence-or-series scope for a recurring event so the destructive scope is
+explicit where it is made.
+
+### Mobile disclosure, not a hidden row
+
+At phone width Reply stays primary and Reply all/Forward/Flag/Delete fold behind
+a native `<details class="message-actions-more">` disclosure; above `48rem` the
+same markup flattens with `display: contents` and the summary is hidden, so the
+desktop action row is unchanged. The disclosure works with JavaScript off, every
+action keeps its shortcut marker, and touch targets grow to `2.75rem` at phone
+width without a new token.
+
 ## Service worker
 
 The client is otherwise deliberately thin (ADR-0006), but v0.6 adds one

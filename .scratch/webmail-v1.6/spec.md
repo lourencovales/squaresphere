@@ -1,6 +1,6 @@
 # webmail v1.6 — UX continuity and recovery
 
-**Status:** active
+**Status:** resolved
 **Source:** rendered UX/UI review of v1.5 at `66564d7`
 **Test seams:** public HTTP/template routes and browser DOM/focus interactions, confirmed by the requester
 **Direction:** preserve the everforest design language and server-rendered htmx architecture; no threading, Trash, or framework work

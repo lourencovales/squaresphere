@@ -2392,7 +2392,7 @@ Mark every v1.5-1.x task shipped whose ticket is resolved and reviewed, regenera
 
 ## Phase v1.6-1: UX continuity and recovery
 
-
+Resolve the rendered v1.5 UX review through focus and history continuity, compose recovery, accessible keyboard navigation, consistent destructive confirmations, and mobile/calendar polish.
 
 ### Tasks
 
@@ -2400,7 +2400,7 @@ Mark every v1.5-1.x task shipped whose ticket is resolved and reviewed, regenera
 
 **Depends on:** none
 
-Restore focus after self-replacing swaps, add deliberate message history, and preserve search origin when reading results.
+Restore focus after self-replacing swaps, add deliberate message history, and preserve search origin when reading results. Shipped: message open, prev/next and Back push real history entries (hx-push-url); the message, calendar and search surfaces carry data-focus-after-swap with an explicit data-focus-target for the list, and the originating full page travels as a same-origin-validated `back` parameter on message links so a search-opened message renders `Back to results` with every criterion and scope. web.IsHTMX now excludes htmx's HX-History-Restore-Request, so a restored history entry renders the full page.
 
 **Acceptance criteria:**
 
@@ -2414,7 +2414,7 @@ Restore focus after self-replacing swaps, add deliberate message history, and pr
 
 **Depends on:** none
 
-Add a sent completion view and discoverable resume/discard flow for the existing saved draft.
+Add a sent completion view and discoverable resume/discard flow for the existing saved draft. Shipped: a successful send replaces the editable form with a compose-sent view (summary, \Sent filing warning, next actions) and retargets #mail-pane for htmx, so the form cannot be resent; the saved draft is named in compose, resumed into the form (recipients, subject, body/format, identity, threading headers, attachments), and discarded behind a server-rendered confirmation that leaves the typed form untouched. Resumed attachments travel as hidden kept_attachment fields under a base64-aware transport budget that leaves the message and attachment caps unchanged.
 
 **Acceptance criteria:**
 
@@ -2428,7 +2428,7 @@ Add a sent completion view and discoverable resume/discard flow for the existing
 
 **Depends on:** none
 
-Move DOM focus with j/k and remove unsupported row-selection ARIA while preserving selection and shortcuts.
+Move DOM focus with j/k and remove unsupported row-selection ARIA while preserving selection and shortcuts. Shipped: j/k paint the .selected row and move DOM focus to its .message-link (clamped at both ends), ordinary table rows no longer carry aria-selected, Enter activates the focused link natively, and x/o/modal/input gating is preserved; the nested browser-smoke KEYBOARD check drives the cursor, selection, modal and input gates in Chrome and absorbs realtime OOB list refreshes.
 
 **Acceptance criteria:**
 
@@ -2442,7 +2442,7 @@ Move DOM focus with j/k and remove unsupported row-selection ARIA while preservi
 
 **Depends on:** none
 
-Add no-JS-capable server-rendered confirmations for Sieve scripts and calendar events.
+Add no-JS-capable server-rendered confirmations for Sieve scripts and calendar events. Shipped: GET /filters/delete/confirm names the script and whether it is active; GET /calendar/delete/confirm names the event and its time, states the permanent effect and attendee cancellation, and re-asks occurrence-or-series for recurring events; both carry CSRF, submit to the unchanged delete POSTs, restore the origin on Cancel, and render as a full page without JavaScript.
 
 **Acceptance criteria:**
 
@@ -2456,7 +2456,7 @@ Add no-JS-capable server-rendered confirmations for Sieve scripts and calendar e
 
 **Depends on:** v1.6-1.1, v1.6-1.4
 
-Group secondary mobile message actions, improve touch targets, remove duplicate period labels, and tokenise calendar colours.
+Group secondary mobile message actions, improve touch targets, remove duplicate period labels, and tokenise calendar colours. Shipped: at phone width Reply stays primary and Reply all/Forward/Flag/Delete fold into a native `<details class="message-actions-more">` disclosure that flattens with `display: contents` above `48rem` (desktop unchanged) and works with JavaScript off; touch targets grow to `2.75rem`; the calendar period label renders exactly once (grid caption for month/week/day, a visible label for agenda); and the reminder strip's raw amber colours are replaced with `--surface-muted`/`--border` tokens.
 
 **Acceptance criteria:**
 
@@ -2470,7 +2470,7 @@ Group secondary mobile message actions, improve touch targets, remove duplicate 
 
 **Depends on:** v1.6-1.1, v1.6-1.2, v1.6-1.3, v1.6-1.4, v1.6-1.5
 
-Integrate reviewed lanes, update documentation and generated blueprint, and run the complete verification gate.
+Integrate reviewed lanes, update documentation and generated blueprint, and run the complete verification gate. Shipped: tickets 01-05 are resolved with review evidence, the six additive routes and the `back` parameter are recorded in docs/compatibility.md, docs/frontend.md gains the v1.6 focus/history/recovery boundary, CHANGELOG.md and docs/release-notes-v1.6.md are written, and the blueprint tasks are marked shipped with docs/BLUEPRINT.md regenerated. The final integrated gate (tag, push, full browser smoke) is run by the maintainer, not by this documentation close-out.
 
 **Acceptance criteria:**
 

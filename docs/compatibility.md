@@ -181,6 +181,49 @@ to be readable by a pre-v1.5 binary, but that is luck rather than a promise and
 does not extend to the next migration. The procedure, and the explicit v1.5
 notes, are in [`docs/deployment.md`](deployment.md#v15-adds-a-migration-so-the-plain-binary-swap-ends-here).
 
+### Additions after v1.5: v1.6 remains additive
+
+v1.6 (UX continuity and recovery) added six authenticated routes and no schema
+migration. Nothing here renames, removes or retargets a v1.0/v1.5 route, column
+or behaviour; delete stays expunge-with-confirm (now including Sieve scripts and
+calendar events), and the saved draft continues to live in the account's
+`\Drafts` folder exactly as it always has.
+
+**Routes.** Registered in `internal/server/routes.go`, all authenticated and all
+additive:
+
+| Route | Purpose |
+| --- | --- |
+| `GET /compose/draft` | the saved-draft recovery notice, returned as a fragment to htmx and a full page to a browser |
+| `GET /compose/draft/resume` | resumes the saved draft into the compose form |
+| `GET /compose/draft/discard/confirm` | renders the discard confirmation; a GET that writes nothing |
+| `POST /compose/draft/discard` | deletes the saved draft from `\Drafts` |
+| `GET /calendar/delete/confirm` | renders the calendar-event delete confirmation, naming the event and its occurrence/series scope |
+| `GET /filters/delete/confirm` | renders the Sieve-script delete confirmation, naming the script and whether it is active |
+
+The underlying write routes are unchanged in what they do: the calendar and
+filter confirmations submit to the same `POST /calendar/delete` and
+`POST /filters/delete` that existed before, with the same CSRF validation, while
+`POST /compose/draft/discard` is the new counterpart to the existing
+`POST /compose/draft`. The two `GET …/delete/confirm` routes render only and make
+no mutation, matching the existing `/mail/bulk/delete/confirm` convention.
+
+**One route carries an extra parameter, with the same path and semantics.**
+`GET /mail/message` now accepts an optional `back` parameter — the full
+same-origin page the message was opened from. It is validated to a `/mail/` path
+and travels in the URL, not a cookie; an absent or invalid value falls back to
+the folder list. The route, its existing `folder`, `page` and `uid` parameters,
+and the rendered message are otherwise unchanged.
+
+**No schema change.** v1.6 adds no migration on either backend. The saved draft
+is a marker-tagged message in the account's `\Drafts` folder (the same
+representation the compose form has written since v1.0), not a new column or
+table.
+
+**Delete semantics are unchanged.** Per-message and batch delete stay
+expunge-with-confirm; the new confirmations wrap the existing
+`POST /filters/delete` and `POST /calendar/delete` without changing what they do.
+
 ### What is deliberately *not* frozen
 
 Saying what is frozen is only useful next to what is not:

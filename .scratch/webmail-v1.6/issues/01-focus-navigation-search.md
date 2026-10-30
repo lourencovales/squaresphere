@@ -1,7 +1,7 @@
 # 01: Focus, history, and search return
 
 **Type:** task
-**Status:** claimed
+**Status:** resolved
 
 ## Work
 
@@ -15,3 +15,19 @@ Restore sensible focus after message open/back/previous/next, list pagination, a
 - List pagination and calendar period/view changes do not drop focus to `<body>`.
 - No-JS links remain valid and full-page rendering is coherent.
 - Focused tests and full Go gate pass.
+
+## Evidence
+
+Reviewed in two passes against commit `e6e54ac`; the independent reviewer
+returned PASS with no blocking findings. The change adds the
+`data-focus-after-swap`/`data-focus-target` markers, the same-origin-validated
+`back` parameter, `hx-push-url` on message open/prev/next, and the
+`HX-History-Restore-Request` full-page path. Focused tests
+(`TestMessageViewFocusesItsHeading`,
+`TestMessageViewBackReturnsToTheOriginatingList`,
+`TestMessageViewFromSearchOffersBackToResults`,
+`TestMessageViewRejectsAForeignBackURL`,
+`TestMessageViewHistoryRestoreRendersAFullPage`,
+`TestHistoryRestoreGetsTheFullPage`, `TestHistoryRestoreIsNotAnHTMXSwap`,
+`TestSearchHistoryRestoreRendersTheFullPage`) are green; the full Go gate passed
+on the implementer's tree.

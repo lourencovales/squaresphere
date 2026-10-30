@@ -4,6 +4,57 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
+## [v1.6] - 2026-10-30
+
+UX continuity and recovery release: **focus, history and recovery stop being
+accidental.** No schema, protocol or delete-semantics change; the six new routes
+are additive, and the saved draft stays in `\Drafts` exactly as it always has.
+
+- **Focus survives a self-replacing swap.** The message view, the calendar
+  section, the search results and the two new delete confirmations move focus to
+  their heading; the message list asks for focus explicitly (`focus=list`) on a
+  Back or pager swap, so focus lands on the re-rendered list while a quick-filter
+  swap keeps focus in the filter input.
+- **Message open, prev/next and Back are real history entries.** `hx-push-url`
+  records each step, and a history restore is answered with the full page, not a
+  fragment, so the browser Back/Forward buttons restore the expected list,
+  message and search-origin states.
+- **Search-opened messages return to their results.** The origin travels in the
+  message URL as a same-origin-validated `back` parameter; a message opened from
+  search renders **Back to results** and prev/next walk the results, carrying
+  every criterion and scope, while a list origin returns to the filtered folder.
+- **Compose finishes with a completion view, not a stale form.** A successful
+  send replaces the editable form with a `Message sent` summary, any `\Sent`
+  filing warning, and next actions; the Send button is gone, so the same message
+  cannot be transmitted twice. A failed send keeps the typed content and chosen
+  attachments.
+- **The saved draft is discoverable and resumable.** Compose names the draft and
+  offers Resume and Discard; resuming restores recipients, subject, body and
+  format, send identity, threading headers and attachments. Discard is confirmed
+  on its own step and leaves what is typed in the form untouched.
+- **`j`/`k` move focus to each row's message link.** The row keeps the visual
+  `.selected` treatment, DOM focus moves onto its `.message-link`, and the
+  unsupported `aria-selected` attribute is gone from ordinary table rows; Enter
+  activates the focused link natively, and `x` toggles the same row.
+- **Sieve and calendar deletion ask first.** Both gain server-rendered
+  confirmations that name the object and the permanent effect, keep CSRF, and
+  restore the origin on Cancel. The calendar confirmation re-asks
+  occurrence-or-series for recurring events.
+- **Mobile message actions fold behind a native disclosure.** At phone width
+  Reply stays primary and Reply all/Forward/Flag/Delete fold into a
+  `<details>` disclosure with larger touch targets; above `48rem` the same markup
+  flattens, so the desktop row is unchanged.
+- **Calendar period appears once, and reminder colours are tokens.** Month,
+  Week and Day keep the grid's accessible caption; Agenda keeps its visible
+  label. The reminder strip's raw amber colours are replaced with the
+  `--surface-muted`/`--border` tokens.
+- **Accepted limitations.** There is no real-address (AT) verification on the
+  recipient inputs. A no-JavaScript sent form is answered with the completion
+  page, but a no-JavaScript refresh still re-POSTs the send (a pre-existing
+  browser behaviour, not new in v1.6). The draft model is one draft per account:
+  saving replaces the previous marker-tagged draft, so there is no draft list.
+  Browser smoke remains in `tools/browser-smoke/` and outside CI.
+
 ## [v1.5] - 2026-10-28
 
 Triage release: **the list becomes a place to act.** No protocol, storage or
