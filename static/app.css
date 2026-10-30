@@ -881,6 +881,19 @@ a {
   display: contents;
 }
 
+/* Chrome 131+ wraps a details' children in an ::details-content box and hides
+ * that box with content-visibility: hidden while the details is closed.
+ * display: contents on the details flattens the box for layout only, so a
+ * closed desktop disclosure would keep the six folded actions unpainted even
+ * though they still have layout boxes and getClientRects reports them. The
+ * desktop row has nothing to open, so reveal that box and flatten it too; the
+ * phone block below restores the closed-only hiding the native disclosure
+ * needs. */
+.message-actions-more::details-content {
+  content-visibility: visible;
+  display: contents;
+}
+
 .message-actions-more > summary {
   display: none;
 }
@@ -1313,6 +1326,18 @@ kbd {
     display: block;
     flex: 1 1 100%;
     min-width: 0;
+  }
+
+  /* The desktop reveal above must not reach the phone, where the folded
+   * actions belong to the native disclosure: hide the content while the
+   * details is closed and show it only once it is open. */
+  .message-actions-more::details-content {
+    content-visibility: hidden;
+    display: block;
+  }
+
+  .message-actions-more[open]::details-content {
+    content-visibility: visible;
   }
 
   .message-actions-more > summary {

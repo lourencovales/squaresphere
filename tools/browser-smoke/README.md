@@ -19,9 +19,10 @@ app at `http://127.0.0.1:8080`.
 - `cmd/smoke` — the **pass/fail gate**. A `FAIL` in any implemented check yields
   a non-zero exit code. Covers login, the app CSP engine, the sandboxed message
   iframe, the `/mail/updates` long poll, realtime out-of-band delivery, search,
-  keyboard nav (`j`/`k`/`?`), login failure, CSRF failure, filters, calendar
-  (agenda + month/week/day views and day-cell create), open-tab alarm reminders,
-  contacts, the iMIP invitation (RSVP) banner, and the compose upload indicator.
+  keyboard nav (`j`/`k`/`?`), the message action row at desktop and phone width,
+  login failure, CSRF failure, filters, calendar (agenda + month/week/day views
+  and day-cell create), open-tab alarm reminders, contacts, the iMIP invitation
+  (RSVP) banner, and the compose upload indicator.
   A `SKIP` is expected where a dependency is absent (see gotchas).
 - `cmd/diag` — the **diagnostic counterpart**. Each check prints the raw measured
   evidence (pixels, DOM state, CDP network records). A `FAIL` is a finding, not a
@@ -66,7 +67,7 @@ for the full procedure.
 
 ```sh
 cd tools/browser-smoke
-go run ./cmd/smoke   # expect 19 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
+go run ./cmd/smoke   # expect 20 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
 go run ./cmd/diag    # expect all PASS
 ```
 

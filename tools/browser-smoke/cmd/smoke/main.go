@@ -31,6 +31,7 @@ import (
 
 	"github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
@@ -163,12 +164,16 @@ func main() {
 		checkInvitation(ctx, base, env)
 		// CHECK: j/k move the row selection and ? toggles the shortcut help.
 		checkKeyboard(ctx, base)
+		// CHECK: the message actions stay complete at desktop and fold behind a
+		// keyboard-reachable disclosure at phone width.
+		checkMessageActions(ctx, base)
 		// CHECK: the PWA service worker registers and controls the page.
 		checkServiceWorker(ctx, base)
 	} else {
 		addResult("SEARCH", "SKIP", "login did not reach /mail")
 		addResult("IMIP", "SKIP", "login did not reach /mail")
 		addResult("KEYBOARD", "SKIP", "login did not reach /mail")
+		addResult("MESSAGE-ACTIONS", "SKIP", "login did not reach /mail")
 		addResult("SW-REGISTERED", "SKIP", "login did not reach /mail")
 	}
 
@@ -1441,6 +1446,232 @@ func checkKeyboard(ctx context.Context, base string) {
 		h0, h1, h2, gateBefore.Current, gateAfter.Current, gateBar, opened, staleRows))
 }
 
+// ---------- CHECK: message actions at desktop and phone width (ticket 05) ----------
+
+// messageActionsState is the action-row snapshot both viewports assert on. A
+// control counts as visible only when it is laid out AND hit-testable: Chrome
+// keeps layout boxes for a closed details' content (content-visibility: hidden)
+// while painting none of it, so getClientRects alone would report a folded
+// action as visible.
+type messageActionsState struct {
+	Found            bool     `json:"found"`
+	Controls         int      `json:"controls"`
+	Visible          int      `json:"visible"`
+	Labels           []string `json:"labels"`
+	SummaryShown     bool     `json:"summaryShown"`
+	Open             bool     `json:"open"`
+	SummaryFocusable bool     `json:"summaryFocusable"`
+	Overflow         bool     `json:"overflow"`
+	ScrollWidth      int      `json:"scrollWidth"`
+	ClientWidth      int      `json:"clientWidth"`
+}
+
+// messageActionsProbeJS reports the action row's controls, the disclosure's
+// state, whether its summary takes focus, and whether the document overflows
+// horizontally. It is the whole measurement both viewport assertions read.
+const messageActionsProbeJS = `(() => {
+	const row = document.querySelector('#message-view .message-actions');
+	if (!row) return {found: false};
+	const controls = Array.prototype.slice.call(row.querySelectorAll('a, button'));
+	const painted = el => {
+		if (el.getClientRects().length === 0) return false;
+		const r = el.getBoundingClientRect();
+		const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+		return !!hit && (hit === el || el.contains(hit));
+	};
+	const details = row.querySelector('details.message-actions-more');
+	const summary = details && details.querySelector('summary');
+	let focusable = false;
+	if (summary) {
+		summary.focus();
+		focusable = document.activeElement === summary;
+	}
+	const doc = document.documentElement;
+	return {
+		found: true,
+		controls: controls.length,
+		visible: controls.filter(painted).length,
+		labels: controls.filter(painted).map(el => el.textContent.trim()),
+		summaryShown: !!summary && painted(summary),
+		open: !!details && details.open,
+		summaryFocusable: focusable,
+		overflow: doc.scrollWidth > doc.clientWidth,
+		scrollWidth: doc.scrollWidth,
+		clientWidth: doc.clientWidth,
+	};
+})()`
+
+// checkMessageActions opens a message and proves the v1.6 ticket 05 action
+// layout: at desktop width all seven actions are painted in one flat row, and
+// at 390x844 they fold behind a native disclosure that starts closed, takes
+// focus, reveals every action when toggled, and never widens the document past
+// the viewport. Painting is asserted by hit-testing each control, not by
+// getClientRects: a closed details keeps layout boxes for content it does not
+// paint, so rects alone cannot tell a folded action from a visible one. Both
+// metrics are emulated, so the browser's own viewport is restored when the
+// check is done.
+func checkMessageActions(ctx context.Context, base string) {
+	const name = "MESSAGE-ACTIONS"
+	const desktopWidth, desktopHeight = 1280, 900
+	const phoneWidth, phoneHeight = 390, 844
+
+	restore := chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+		if _, err := cdp.Call(ctx, t, emulation.ClearDeviceMetricsOverride, cdp.Empty{}); err != nil {
+			return err
+		}
+		_, err := cdp.Call(ctx, t, emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{})
+		return err
+	})
+	defer func() {
+		if err := doSteps(ctx, 5*time.Second, restore); err != nil {
+			fmt.Fprintln(os.Stderr, "restore viewport after MESSAGE-ACTIONS:", err)
+		}
+	}()
+
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.EmulateViewport(desktopWidth, desktopHeight),
+		chromedp.Navigate(base+"/mail"),
+		chromedp.WaitVisible(chromedp.CSS("a.message-link")),
+	); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("could not load /mail at %dx%d: %v", desktopWidth, desktopHeight, err))
+		return
+	}
+	rows, err := evalJSON[int](ctx, 5*time.Second, `document.querySelectorAll('a.message-link').length`)
+	if err != nil || rows == 0 {
+		addResult(name, "FAIL", fmt.Sprintf("no message rows on /mail (err=%v count=%d)", err, rows))
+		return
+	}
+
+	// The attention actions render only when the server advertises MOVE, so try
+	// a few rows: a message that lost a flag action still counts six here, and
+	// the check wants the seven-action view the ticket describes.
+	limit := min(rows, 5)
+	var desktop messageActionsState
+	openedRow := -1
+	for i := range limit {
+		if err := doSteps(ctx, 20*time.Second,
+			chromedp.Navigate(base+"/mail"),
+			chromedp.WaitVisible(chromedp.CSS("a.message-link")),
+		); err != nil {
+			continue
+		}
+		clicked, cerr := evalJSON[bool](ctx, 5*time.Second, fmt.Sprintf(`(() => {
+			const a = document.querySelectorAll('a.message-link')[%d];
+			if (!a) return false;
+			a.click();
+			return true;
+		})()`, i))
+		if cerr != nil || !clicked {
+			continue
+		}
+		if err := doSteps(ctx, 10*time.Second, chromedp.WaitVisible(chromedp.CSS("#message-view .message-actions"))); err != nil {
+			continue
+		}
+		st, serr := evalJSON[messageActionsState](ctx, 5*time.Second, messageActionsProbeJS)
+		if serr != nil || !st.Found {
+			continue
+		}
+		if st.Controls == 7 {
+			desktop, openedRow = st, i
+			break
+		}
+		desktop = st
+	}
+
+	if openedRow < 0 {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"no message in the first %d rows rendered all seven actions at %dx%d (last state: %+v)",
+			limit, desktopWidth, desktopHeight, desktop))
+		return
+	}
+	if desktop.Visible != desktop.Controls {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"desktop row painted %d of %d actions (painted: %v)",
+			desktop.Visible, desktop.Controls, desktop.Labels))
+		return
+	}
+	if desktop.SummaryShown {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"desktop row showed the More actions summary instead of a flat row (%v)", desktop.Labels))
+		return
+	}
+
+	if err := doSteps(ctx, 10*time.Second, chromedp.EmulateViewport(phoneWidth, phoneHeight)); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("could not emulate %dx%d: %v", phoneWidth, phoneHeight, err))
+		return
+	}
+	rest, err := evalJSON[messageActionsState](ctx, 5*time.Second, messageActionsProbeJS)
+	if err != nil || !rest.Found {
+		addResult(name, "FAIL", fmt.Sprintf("could not read the action row at %dx%d (err=%v)", phoneWidth, phoneHeight, err))
+		return
+	}
+	switch {
+	case !rest.SummaryShown:
+		addResult(name, "FAIL", fmt.Sprintf(
+			"at %dx%d the More actions summary is not shown (%d/%d actions visible)",
+			phoneWidth, phoneHeight, rest.Visible, rest.Controls))
+		return
+	case rest.Open:
+		addResult(name, "FAIL", fmt.Sprintf("at %dx%d the disclosure starts open", phoneWidth, phoneHeight))
+		return
+	case !rest.SummaryFocusable:
+		addResult(name, "FAIL", fmt.Sprintf("at %dx%d the summary did not take focus", phoneWidth, phoneHeight))
+		return
+	case rest.Visible >= rest.Controls:
+		addResult(name, "FAIL", fmt.Sprintf(
+			"at %dx%d every action is visible without opening the disclosure (%d/%d)",
+			phoneWidth, phoneHeight, rest.Visible, rest.Controls))
+		return
+	case rest.Overflow:
+		addResult(name, "FAIL", fmt.Sprintf(
+			"at %dx%d the document overflows horizontally (scrollWidth=%d clientWidth=%d)",
+			phoneWidth, phoneHeight, rest.ScrollWidth, rest.ClientWidth))
+		return
+	}
+
+	clickErr := doSteps(ctx, 10*time.Second,
+		chromedp.Click(chromedp.CSS("#message-view .message-actions-more > summary")))
+	var revealed messageActionsState
+	revealDeadline := time.Now().Add(5 * time.Second)
+	for {
+		st, serr := evalJSON[messageActionsState](ctx, 5*time.Second, messageActionsProbeJS)
+		if serr == nil && st.Found {
+			revealed = st
+			if st.Open {
+				break
+			}
+		}
+		if time.Now().After(revealDeadline) {
+			break
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	if clickErr != nil || !revealed.Open {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"at %dx%d the summary did not toggle the disclosure (click err=%v, state: %+v)",
+			phoneWidth, phoneHeight, clickErr, revealed))
+		return
+	}
+	if revealed.Visible != revealed.Controls {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"opening the disclosure revealed %d of %d actions (%v)",
+			revealed.Visible, revealed.Controls, revealed.Labels))
+		return
+	}
+	if revealed.Overflow {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"opening the disclosure overflowed the document horizontally (scrollWidth=%d clientWidth=%d)",
+			revealed.ScrollWidth, revealed.ClientWidth))
+		return
+	}
+
+	addResult(name, "PASS", fmt.Sprintf(
+		"message row %d: at %dx%d %d actions painted in one flat row %v with no summary; at %dx%d the disclosure starts closed (%d action painted at rest), its summary takes focus, and toggling it reveals all %d actions; scrollWidth %d <= clientWidth %d both before and after the toggle",
+		openedRow, desktopWidth, desktopHeight, desktop.Controls, desktop.Labels,
+		phoneWidth, phoneHeight, rest.Visible, revealed.Controls,
+		rest.ScrollWidth, rest.ClientWidth))
+}
+
 // ---------- CHECK: failed login fragment ----------
 
 type loginFailState struct {
@@ -2287,9 +2518,13 @@ func deleteGridProbeEvent(ctx context.Context, base, title string) {
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
+	// The edit form links to the server confirmation; its button deletes. Both
+	// swaps are waited for so the next probe cannot read the pre-delete page.
 	if err := doSteps(ctx, 10*time.Second,
-		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-form button.danger")),
-		chromedp.Click(chromedp.CSS("#calendar .calendar-form button.danger")),
+		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-form a.danger")),
+		chromedp.Click(chromedp.CSS("#calendar .calendar-form a.danger")),
+		chromedp.WaitVisible(chromedp.CSS("#calendar.confirm-delete button.btn-danger")),
+		chromedp.Click(chromedp.CSS("#calendar.confirm-delete button.btn-danger")),
 	); err != nil {
 		return
 	}
@@ -2528,12 +2763,31 @@ func calendarCRUD(ctx context.Context) error {
 		return fmt.Errorf("created event %q could not be opened for delete", title)
 	}
 
-	// Delete the event from its edit form.
+	// Delete the event: the edit form's Delete control is an htmx link to the
+	// server-rendered confirmation, and the confirmation's own button performs
+	// the delete. Wait for each swap before driving the next control, and assert
+	// the confirmation names this event so a stale form cannot delete another.
 	if err := doSteps(ctx, 10*time.Second,
-		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-form button.danger")),
-		chromedp.Click(chromedp.CSS("#calendar .calendar-form button.danger")),
+		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-form a.danger")),
+		chromedp.Click(chromedp.CSS("#calendar .calendar-form a.danger")),
+		chromedp.WaitVisible(chromedp.CSS("#calendar.confirm-delete button.btn-danger")),
 	); err != nil {
-		return fmt.Errorf("delete event: %w", err)
+		return fmt.Errorf("open delete confirmation: %w", err)
+	}
+	confirmed, err := evalJSON[bool](ctx, 5*time.Second, fmt.Sprintf(`(() => {
+		const section = document.querySelector('#calendar.confirm-delete');
+		return !!section && section.textContent.includes(%q);
+	})()`, title))
+	if err != nil {
+		return fmt.Errorf("read delete confirmation: %w", err)
+	}
+	if !confirmed {
+		return fmt.Errorf("delete confirmation does not name the event %q", title)
+	}
+	if err := doSteps(ctx, 10*time.Second,
+		chromedp.Click(chromedp.CSS("#calendar.confirm-delete button.btn-danger")),
+	); err != nil {
+		return fmt.Errorf("confirm event delete: %w", err)
 	}
 
 	// Confirm the event is gone from the agenda (findEventJS returns false).

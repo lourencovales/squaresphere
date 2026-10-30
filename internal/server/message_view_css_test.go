@@ -139,12 +139,17 @@ func TestAppCSSMessageSenderActionsStaySecondary(t *testing.T) {
 }
 
 // TestAppCSSMessageActionsDisclosureFlattensOnDesktop pins the desktop layout:
-// the disclosure and its body flatten into the existing action row, and the
-// summary is hidden, so the wide layout is unchanged by the mobile grouping.
+// the disclosure, its ::details-content box and its body flatten into the
+// existing action row, and the summary is hidden, so the wide layout is
+// unchanged by the mobile grouping. The ::details-content box needs its own
+// reveal: Chrome hides it with content-visibility while the details is closed,
+// and display: contents on the details does not undo that.
 func TestAppCSSMessageActionsDisclosureFlattensOnDesktop(t *testing.T) {
 	css := messageCSS(t)
 	for _, tc := range []struct{ selector, want string }{
 		{".message-actions-more", "display: contents"},
+		{".message-actions-more::details-content", "content-visibility: visible"},
+		{".message-actions-more::details-content", "display: contents"},
 		{".message-actions-more > summary", "display: none"},
 		{".message-actions-more-body", "display: contents"},
 	} {
@@ -190,6 +195,36 @@ func TestAppCSSMessageActionsDisclosureFoldsOnPhone(t *testing.T) {
 		if !strings.Contains(summary, want) {
 			t.Errorf("phone-width summary missing %q:\n%s", want, summary)
 		}
+	}
+
+	// The phone keeps the native disclosure: the desktop reveal of
+	// ::details-content is undone here and re-applied only while it is open.
+	const contentHead = "\n  .message-actions-more::details-content {\n"
+	_, rest, found = strings.Cut(css, contentHead)
+	if !found {
+		t.Fatal("app.css has no phone-width .message-actions-more::details-content rule")
+	}
+	content, _, closed := strings.Cut(rest, "\n  }")
+	if !closed {
+		t.Fatalf("phone-width ::details-content rule is not terminated:\n%s", rest)
+	}
+	for _, want := range []string{"content-visibility: hidden", "display: block"} {
+		if !strings.Contains(content, want) {
+			t.Errorf("phone-width ::details-content missing %q:\n%s", want, content)
+		}
+	}
+
+	const openHead = "\n  .message-actions-more[open]::details-content {\n"
+	_, rest, found = strings.Cut(css, openHead)
+	if !found {
+		t.Fatal("app.css has no phone-width .message-actions-more[open]::details-content rule")
+	}
+	reveal, _, closed := strings.Cut(rest, "\n  }")
+	if !closed {
+		t.Fatalf("phone-width open ::details-content rule is not terminated:\n%s", rest)
+	}
+	if !strings.Contains(reveal, "content-visibility: visible") {
+		t.Errorf("phone-width open ::details-content missing its reveal:\n%s", reveal)
 	}
 
 	const bodyHead = "\n  .message-actions-more-body {\n"

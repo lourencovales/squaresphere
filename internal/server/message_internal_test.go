@@ -6,6 +6,7 @@ import (
 	"html"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -665,6 +666,101 @@ func TestMessageViewFromSearchOffersBackToResults(t *testing.T) {
 	if strings.Contains(body, ">Back to list</a>") {
 		t.Errorf("search-opened message offered the folder list instead of its results:\n%s", body)
 	}
+}
+
+// TestMessageViewBackRoundTripsAQuickFilteredList proves a message opened from a
+// filtered list returns to exactly that list. The list hands out the bare
+// "/mail?..." origin, so that path must be accepted, every quick-filter
+// criterion must survive into the Back href, and the htmx request must differ
+// from it only by the focus=list marker the re-rendered list needs.
+func TestMessageViewBackRoundTripsAQuickFilteredList(t *testing.T) {
+	store := &fakeMessageStore{rows: []MailMessage{{UID: 7, Subject: "invoice"}}}
+	src := &fakeMessageSource{opened: &OpenedMessage{UID: 7, Message: &mailparse.Message{Plain: "body"}}}
+	s := messageViewServer(t, store, src)
+
+	wantQuery := url.Values{
+		"attachments": {"1"},
+		"flagged":     {"1"},
+		"folder":      {"INBOX"},
+		"page":        {"1"},
+		"q":           {"invoice"},
+		"unread":      {"1"},
+	}
+
+	listBody := renderMessages(t, s, "/mail/messages?folder=INBOX&q=invoice&unread=1&flagged=1&attachments=1")
+	link := anchorAttr(t, listBody, `class="message-link"`, "href")
+	linkURL, err := url.Parse(link)
+	if err != nil {
+		t.Fatalf("parse list message link %q: %v", link, err)
+	}
+	if got, want := linkURL.Query().Get("back"), "/mail?"+wantQuery.Encode(); got != want {
+		t.Fatalf("list message link back = %q, want %q", got, want)
+	}
+
+	body := renderMessageView(t, s, link)
+
+	href := anchorAttr(t, body, `class="message-back"`, "href")
+	hrefURL, err := url.Parse(href)
+	if err != nil {
+		t.Fatalf("parse Back href %q: %v", href, err)
+	}
+	if hrefURL.Path != "/mail" {
+		t.Errorf("Back href path = %q, want /mail", hrefURL.Path)
+	}
+	if got := hrefURL.Query().Encode(); got != wantQuery.Encode() {
+		t.Errorf("Back href query = %q, want %q", got, wantQuery.Encode())
+	}
+	if hrefURL.Query().Has("focus") {
+		t.Errorf("Back href carries focus=%q; only the htmx request should", hrefURL.Query().Get("focus"))
+	}
+
+	get := anchorAttr(t, body, `class="message-back"`, "hx-get")
+	getURL, err := url.Parse(get)
+	if err != nil {
+		t.Fatalf("parse Back hx-get %q: %v", get, err)
+	}
+	if getURL.Path != "/mail/messages" {
+		t.Errorf("Back hx-get path = %q, want /mail/messages", getURL.Path)
+	}
+	wantGet := maps.Clone(wantQuery)
+	wantGet.Set("focus", "list")
+	if got := getURL.Query().Encode(); got != wantGet.Encode() {
+		t.Errorf("Back hx-get query = %q, want %q", got, wantGet.Encode())
+	}
+
+	if push := anchorAttr(t, body, `class="message-back"`, "hx-push-url"); push != href {
+		t.Errorf("Back hx-push-url = %q, want the href %q", push, href)
+	}
+	if !strings.Contains(body, ">Back to list</a>") {
+		t.Errorf("filtered-list message did not offer Back to list:\n%s", body)
+	}
+}
+
+// anchorAttr returns one attribute of the first element carrying marker, with
+// HTML entities decoded, so a test can read a rendered URL without assuming the
+// other attributes or their order.
+func anchorAttr(t *testing.T, body, marker, attr string) string {
+	t.Helper()
+	start := strings.Index(body, marker)
+	if start < 0 {
+		t.Fatalf("no element carrying %s in body:\n%s", marker, body)
+	}
+	end := strings.IndexByte(body[start:], '>')
+	if end < 0 {
+		t.Fatalf("unterminated tag after %s in body:\n%s", marker, body)
+	}
+	tag := body[start : start+end]
+	key := " " + attr + `="`
+	i := strings.Index(tag, key)
+	if i < 0 {
+		t.Fatalf("element carrying %s has no %s attribute: %s", marker, attr, tag)
+	}
+	rest := tag[i+len(key):]
+	j := strings.IndexByte(rest, '"')
+	if j < 0 {
+		t.Fatalf("unterminated %s attribute on element carrying %s: %s", attr, marker, tag)
+	}
+	return html.UnescapeString(rest[:j])
 }
 
 // TestMessageViewRejectsAForeignBackURL proves the back parameter can only name

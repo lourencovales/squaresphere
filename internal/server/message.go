@@ -233,13 +233,13 @@ type backTarget struct {
 }
 
 // resolveBackTarget builds the Back link from the message URL's back parameter.
-// Only a same-origin /mail/ path is accepted: the value is rendered as a link,
+// Only a same-origin /mail page is accepted: the value is rendered as a link,
 // and an absolute or scheme-bearing URL must not be able to send the reader
 // somewhere else. An absent or invalid value falls back to the folder list.
 func resolveBackTarget(back, folder string, page int) backTarget {
 	fallback := backTarget{Label: "Back to list", Href: mailPageURL(folder, page), Get: listFragmentURL(folder, page)}
 	u, err := url.Parse(back)
-	if err != nil || u.Scheme != "" || u.Host != "" || !strings.HasPrefix(u.Path, "/mail/") {
+	if err != nil || u.Scheme != "" || u.Host != "" || !isMailPagePath(u.Path) {
 		return fallback
 	}
 	switch u.Path {
@@ -253,6 +253,14 @@ func resolveBackTarget(back, folder string, page int) backTarget {
 	default:
 		return fallback
 	}
+}
+
+// isMailPagePath reports whether p names a same-origin mail page: the bare list
+// page or anything below it. The list origins this server hands out are the bare
+// "/mail?..." (MessagePage.fullURL), so a check for the "/mail/" prefix alone
+// would reject every list Back and silently drop its quick filter.
+func isMailPagePath(p string) bool {
+	return p == "/mail" || strings.HasPrefix(p, "/mail/")
 }
 
 // handleMailMessage renders one opened message: the decoded headers, the plain
