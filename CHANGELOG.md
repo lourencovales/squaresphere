@@ -4,6 +4,76 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
+## [v1.7] - 2026-10-30
+
+Visual density release: **the interface composes instead of stacking.** No
+protocol, storage, routing, interaction-model or colour change — v1.7 is CSS and
+template structure only: every route, handler and script behaviour is unchanged,
+every existing test still passes unmodified, the everforest palette and both
+themes are untouched, and the phone keeps the shape v1.6 gave it. What changes is
+geometry: content has a measure, the shell centres, and every surface composes
+from one grammar instead of stretching blocks across whatever width it is given.
+
+- **A layout grammar, declared once.** `static/app.css` now carries the geometry
+  as `:root` custom properties: `--shell-measure` (`84rem`), three measures
+  (`--measure-prose` `72ch`, `--measure-form` `30rem`, `--measure-dialog`
+  `34rem`), one control scale (`--control-height` `2.25rem` with a `2.75rem`
+  phone step), one quarter-rem spacing ladder (`--space-1` through `--space-4`),
+  and the pane proportions (`--pane-sidebar-min` `12rem`,
+  `--pane-sidebar-width` `16rem`, `--pane-list-min` `24rem`, `--pane-gap`
+  `0.75rem`). `DESIGN.md` codifies the five rules and the `baseline-ui` skill
+  checks them, so a later surface cannot drift back to full-width stacking. The
+  grammar caps and composes; it does not compact.
+- **Wide screens balance.** `#main` stops growing at `84rem` and centres what is
+  left over, so a 1440- or 3072-pixel window reads as a page with even gutters
+  instead of a workspace pinned to its left edge. The offline banner and the
+  status footer stay full-bleed outside it.
+- **The mailbox is composed panes.** The desktop mail surface is the grammar's
+  two tracks — a navigation sidebar between `12rem` and `16rem` beside one
+  flexible column floored at `24rem`, a `0.75rem` gap apart. An opened message
+  takes that flexible column in place of the list rather than claiming a third
+  track, so opening a message never reflows the shell; the app bar and the
+  sidebar space on the ladder. v1.6 focus, history and search-return behaviour is
+  byte-for-byte unchanged.
+- **The search page pairs form and results.** The criteria form is a shrinkable
+  column of the form measure beside the result pane, which keeps the list
+  minimum; the retired `42rem` literal is gone. Between `48rem` and the width at
+  which both tracks fit at their measures, the form column gives way inside the
+  page rather than pushing the grid past the viewport — the case a 769–899px
+  window used to overflow.
+- **The message view holds a readable line.** The header block stays chrome and
+  spans the pane; the body, the notices, the attachments and the pager sit in one
+  prose-measure column instead of running the width of a wide window.
+- **Compose and login are measured surfaces.** Compose is capped at the form
+  measure with its address rows on the `7rem` label column and its wide rows
+  taking the measure itself; the draft notice, the form, the status line and the
+  sent completion land on that one column, and a whole-page compose centres in
+  the shell. The login panel keeps its `min(26rem, 100% - 2rem)` centred cap and
+  spaces from the ladder.
+- **The calendar sits in the measure it needs.** The event form is capped at the
+  form measure with a label column that collapses below `48rem`; the day view's
+  hour grid and the agenda take the prose measure, while the week grid keeps the
+  pane's width, because seven columns are what that width is for. `/calendar`
+  owes the page its inset and the in-pane calendar keeps its v1.6 placement; the
+  delete confirmation stays a panel at the dialog measure.
+- **Settings, contacts and filters are pages, not stretched blocks.** A shared
+  `.page` column — two form measures plus the gap, centred in the shell — carries
+  all three: settings sets Preferences beside the send-as identities with the
+  reminders across the foot, contacts sets the address book beside the form that
+  edits it, and filters stacks its panels in the order its own instructions
+  describe. The identity, contact and filter delete confirmations are panels at
+  the dialog measure, centred with the page's inset.
+- **Accepted limitations.** No assistive-technology (AT) pass was run, and browser
+  smoke remains in `tools/browser-smoke/` outside CI. The filter
+  delete-confirmation could not be rendered on the reference dev server
+  (ManageSieve is unreachable there), so it is pinned structurally by the shared
+  `.confirm-delete` rules and the template test rather than by a screenshot. The
+  two settings tracks sit `12px` under the form measure because `.page`'s padding
+  is inside its border box (report-only). In-pane compose is deliberately
+  left-aligned — the pane's padding is the inset, and a cap is a maximum, never a
+  target — and the calendar's delete confirmation keeps its v1.6 placement rather
+  than centring.
+
 ## [v1.6] - 2026-10-30
 
 UX continuity and recovery release: **focus, history and recovery stop being

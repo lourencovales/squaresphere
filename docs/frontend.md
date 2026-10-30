@@ -223,6 +223,75 @@ desktop action row is unchanged. The disclosure works with JavaScript off, every
 action keeps its shortcut marker, and touch targets grow to `2.75rem` at phone
 width without a new token.
 
+## The v1.7 boundary: layout is CSS, the client model is unchanged
+
+v1.7 is a layout release, so it adds nothing to the client model: no new
+partial, no new htmx target, no new script and no new client state. Everything
+below lives in `static/app.css` plus class-list and structure-only template
+edits, which is why the fragment/native/script split of the two sections above
+still describes the app exactly.
+
+### The grammar is declared once
+
+Geometry is a set of custom properties on `:root`, not a rule per component: the
+shell measure, the prose/form/dialog measures, the control scale (with the
+phone's second step), the quarter-rem spacing ladder, and the pane proportions.
+A template therefore never carries a width, a height or a gap — a surface opts
+into a measure or into the pane grid by its class, and `DESIGN.md` (`## Layout`)
+records the five rules those properties encode. The seam tests read
+`static/app.css` itself and assert that the surfaces consume the properties
+rather than numbers of their own, so a later surface that restates a literal — or
+restates one at a different value — fails the suite instead of drifting quietly.
+
+### The shell and the panes are geometry only
+
+`#main` takes `max-width: var(--shell-measure)` and `margin-inline: auto`, so a
+wide window shows a centred page; the offline banner and the status footer stay
+outside it and full-bleed. `.mail-body` is the pane grid — a navigation sidebar
+between `--pane-sidebar-min` and `--pane-sidebar-width` beside one flexible
+column floored at `--pane-list-min` — and an opened message occupies that
+flexible column in place of the list rather than claiming a third track.
+
+That is deliberate: the swap targets and attributes are untouched, so
+`#mail-pane`, `#message-list`, the `back` parameter, `hx-push-url` and the
+history-restore handling all behave exactly as the v1.6 section above describes,
+and opening a message never reflows the shell. Nothing in the client decides
+which pane is on screen; the server still answers with the list, the message or
+the search results, and `static/ui.js` still moves focus into whatever fragment
+carries `data-focus-after-swap`.
+
+### What the templates gained
+
+- **The `.page` class on three roots.** Settings, contacts and filters gained one
+  class each, so the shared account-page column (two form measures and a
+  `--pane-gap`, centred in the shell) can carry them. Their ids, headings, swap
+  targets and handlers are unchanged.
+- **Explicit label pairs in the calendar form.** The event form now renders a
+  `<label for>` beside its control and an `id` on the control, instead of nesting
+  the control inside the label. The accessible name is the same either way; the
+  difference is that each row can be laid out as a two-column grid, and the
+  form's field names — everything the handler reads — are unchanged.
+- **A `data-single-day` marker on the hour grid.** The server emits it only when
+  it really rendered one day, which is what scopes the prose-measure rule; a week
+  grid keeps the pane's width.
+
+### One breakpoint, still
+
+The only width query in the stylesheet is `max-width: 48rem`. Below it the mail
+pane grid stacks, the folder pane becomes a chip strip, the message list renders
+as two-line blocks, the search page's two columns become one, the account pages
+drop to a single column, and the shared control scale takes its second step. No
+second breakpoint was added, and no phone-specific design was introduced beyond
+what v1.6 shipped.
+
+### How the rendered result is checked
+
+The `baseline-ui` skill checks the grammar on templates, the focused CSS seam
+tests check `static/app.css`, and the nested `tools/browser-smoke/cmd/shots` tool
+captures the surfaces at 1440×900, 390×844 and 3072×1728 in both schemes and now
+reports the document's `scrollWidth` against the viewport, so horizontal
+overflow is measured rather than eyeballed. Browser smoke stays outside CI.
+
 ## Service worker
 
 The client is otherwise deliberately thin (ADR-0006), but v0.6 adds one

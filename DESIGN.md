@@ -148,9 +148,10 @@ of wrapping, and numeric columns — counts, sizes, timestamps — use tabular
 figures so they align down the column.
 
 Reading measures are `72ch` (`--measure-prose`): the message body (on the
-plain-text element and on the HTML frame element) and help prose. A quoted reply
-keeps its own layout inside the sandboxed frame; the measure stops at the frame
-boundary.
+plain-text element and on the HTML frame element), the message's notices,
+attachments and pager, help prose, the filters hint, and the calendar's day grid
+and agenda. A quoted reply keeps its own layout inside the sandboxed frame; the
+measure stops at the frame boundary.
 
 Headings balance their line breaks and body copy balances ragged edges; spacing
 between letters is never adjusted by hand.
@@ -187,8 +188,9 @@ centred in the shell. Within it settings sets its preferences beside the send-as
 identities and closes with the reminders across the foot, contacts sets the
 address book beside the form that edits it, and filters stacks its panels in the
 order its own instructions describe. A delete confirmation is not a page: it
-replaces one, so it is a dialog panel at `--measure-dialog`, centred inside the
-shell.
+replaces one, so it is a panel at `--measure-dialog`, centred inside the shell —
+except the calendar's, which keeps the placement v1.6 gave it: the page inset as a
+margin, not a centred column.
 
 **Controls.** Every text field, select, button and textarea takes
 `--control-height` (`2.25rem`) and one padding, `--control-pad-block` ×
@@ -346,7 +348,8 @@ colours. Nothing else is rounded, and an element is never partially rounded.
   it.
 - **Settings section** — a `30rem` fieldset panel with a real legend and labels
   above fields. Each section saves itself; only the preference section carries
-  a primary Save, which sticks to the bottom of its section.
+  a primary Save, which sticks to the bottom of the viewport while its section is
+  in view.
 - **Reminder consent** — a settings section, not calendar chrome. The consent
   button and its state live there; the calendar keeps only the hidden pending
   list the scheduler reads.
