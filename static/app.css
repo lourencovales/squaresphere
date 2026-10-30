@@ -173,18 +173,25 @@ a {
  * also the element an htmx swap replaces (hx-target="#login"), so a swapped
  * fragment can never nest inside a second panel. `min()` lets the measure win
  * on a desktop and leaves a phone a 1rem inset instead of a horizontal
- * scrollbar. */
+ * scrollbar.
+ *
+ * The panel's inset is the ladder's top step, the inline inset the settings
+ * section states, and everything inside it — heading, field rows, error — is
+ * spaced by rungs of the same ladder, so the panel composes instead of carrying
+ * numbers of its own. The 26rem cap is the surface's own measure: it is
+ * narrower than `--measure-form`, which is what DESIGN.md allows and records
+ * for this page. */
 .login {
   max-width: min(26rem, 100% - 2rem);
   margin: 2rem auto;
-  padding: 1.5rem;
+  padding: var(--space-4);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
 
 .login h1 {
-  margin: 0 0 1rem;
+  margin: 0 0 var(--space-4);
   font-size: 1.25rem;
 }
 
@@ -193,8 +200,8 @@ a {
 .login-field {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
-  margin: 0 0 0.75rem;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-3);
 }
 
 .login-field label {
@@ -202,16 +209,18 @@ a {
   font-size: 0.9rem;
 }
 
+/* The field fills the capped panel; its height and padding come from the shared
+ * control block, so the panel states no box of its own and its two rows line up
+ * with the scale every other surface uses. */
 .login-field input {
   width: 100%;
-  padding: 0.4rem 0.5rem;
 }
 
 /* The one generic login error: the class is the only thing distinguishing it,
  * and the panel is a surface, so danger ink on the surface is the measured
  * pair. */
 .login .error {
-  margin: 0 0 1rem;
+  margin: 0 0 var(--space-4);
   color: var(--danger);
   font-weight: 600;
 }
@@ -1967,18 +1976,40 @@ textarea {
 
 /* == surface: compose == */
 
+/* Compose is a form surface, so it takes the grammar's form measure instead of
+ * stretching across whatever holds it: the fields run to `--measure-form` and no
+ * further, and the width the pane has left over stays empty rather than turning
+ * the subject and the message into full-width slabs. The address rows keep the
+ * 7rem label column DESIGN.md records — the one literal this surface states,
+ * because the grammar names no label column — inside that measure; the wide rows
+ * (subject, message, attachments) take the measure itself. The draft notice, the
+ * form, the status line and the sent completion are all children of this
+ * section, so they land on one column instead of each finding its own width. */
+.compose {
+  max-width: var(--measure-form);
+}
+
+/* A whole-page compose has no pane to sit in, so it centres its capped column in
+ * the shell and stands a rung clear of the viewport edge and of the status
+ * footer, the way the help page and the login panel do, rather than hugging the
+ * left edge of a wide window. Inside a pane the section is already a child of
+ * `.mail-pane`, whose padding is the inset, so this rule does not reach it. */
+#main > .compose {
+  margin: var(--space-4) auto;
+}
+
 /* One label/field grid for the whole form, so the From/To/Cc/Bcc rows share a
  * label column while Subject and the message take the full width. */
 .compose-grid {
   display: grid;
-  gap: 0.6rem;
+  gap: var(--space-2);
 }
 
 .compose-field {
   display: grid;
   grid-template-columns: 7rem minmax(0, 1fr);
   align-items: center;
-  gap: 0.25rem 1rem;
+  gap: var(--space-1) var(--space-4);
   margin: 0;
 }
 
@@ -1987,7 +2018,7 @@ textarea {
 .compose-field-wide {
   grid-template-columns: minmax(0, 1fr);
   align-items: stretch;
-  gap: 0.15rem;
+  gap: var(--space-1);
 }
 
 /* rows="12" stays as the no-CSS fallback; with the stylesheet on, the message
@@ -2017,7 +2048,7 @@ textarea {
  * styles the inner button as a secondary control beside the chosen names. */
 .compose-file-control {
   width: 100%;
-  padding: 0.25rem;
+  padding: var(--space-1);
   background: var(--surface-muted);
   border: 1px solid var(--border-control);
   border-radius: var(--radius);
@@ -2025,8 +2056,8 @@ textarea {
 }
 
 .compose-file-control::file-selector-button {
-  margin-right: 0.5rem;
-  padding: 0.2rem 0.6rem;
+  margin-right: var(--space-2);
+  padding: var(--space-1) var(--space-3);
   background: var(--control-bg);
   border: 1px solid var(--border-control);
   border-radius: var(--radius);
@@ -2038,7 +2069,7 @@ textarea {
 /* Chosen attachments, filled by static/compose.js; the count line is the muted
  * metadata above the file names. */
 .compose-file-list {
-  margin: 0.35rem 0 0;
+  margin: var(--space-2) 0 0;
   padding: 0;
   list-style: none;
   font-size: 0.85rem;
@@ -2056,27 +2087,66 @@ textarea {
 /* Save draft comes first in the markup so a stray Enter saves a draft instead
  * of sending. No `order` override: the visual order follows the document
  * order, so keyboard focus and reading order agree — Save draft on the left,
- * the primary Send on the right. */
+ * the primary Send on the right. The row wraps rather than overflowing when the
+ * sent completion puts two long labels in it on a phone. */
 .compose-actions {
   display: flex;
-  gap: 0.5rem;
-  margin: 0.75rem 0 0;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
 }
 
-/* Send is the compose view's primary action; Save draft stays on the surface
- * as the secondary one so the two never compete for emphasis. */
-.compose-actions .btn-secondary {
+/* Send is the compose view's primary action, so the surface's other actions —
+ * Save draft under the form, Resume draft on the saved-draft notice — take the
+ * secondary treatment and never compete with it for emphasis. */
+.compose .btn-secondary {
   background: var(--surface-muted);
   border: 1px solid var(--border-control);
   border-radius: var(--radius);
   color: var(--text);
 }
 
+/* The surface's own actions are links — "Resume draft" from the saved-draft
+ * notice, and the two after-sending destinations — and the shared control rule
+ * matches elements, not classes, so an anchor would paint at its text height
+ * beside a button of the scale's. The class carries the same box from the same
+ * tokens, and the phone query below carries the scale's second step, so a link
+ * action and a button action are the same target at every width. */
+.compose a.btn-primary,
+.compose a.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height);
+  padding: var(--control-pad-block) var(--control-pad-inline);
+  text-decoration: none;
+}
+
+/* The saved-draft notice is a heading line and two actions: the actions are one
+ * wrapping row on a ladder gap rather than two links running together. */
+.compose-draft-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 @media (max-width: 48rem) {
   .compose-field {
     grid-template-columns: minmax(0, 1fr);
     align-items: stretch;
-    gap: 0.15rem;
+    gap: var(--space-1);
+  }
+
+  .compose a.btn-primary,
+  .compose a.btn-secondary {
+    min-height: var(--control-height-touch);
+  }
+
+  /* A phone has no shell gutter to centre in, so a whole-page compose states
+   * the inset the mail pane already gives the in-pane one instead of letting
+   * its labels run to the window edge. */
+  #main > .compose {
+    padding-inline: var(--space-2);
   }
 }
 
