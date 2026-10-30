@@ -194,6 +194,6 @@ func (s *Server) Handler() http.Handler {
 		Logging(s.logger),
 		Recover(s.logger, s.render),
 		SecurityHeaders,
-		BodyLimit(s.messageSizeLimit()+composeOverhead),
+		BodyLimit(s.composeRequestLimit()),
 	)
 }

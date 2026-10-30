@@ -116,6 +116,25 @@ func TestComposeWithoutDraftIsUnchanged(t *testing.T) {
 	}
 }
 
+// TestComposeDraftNoticeNoJS proves the standalone notice route (the discard
+// confirmation's cancel target) renders the whole compose page for a no-JS
+// request, not the fragment alone.
+func TestComposeDraftNoticeNoJS(t *testing.T) {
+	store := &fakeDraftSaver{saved: resumeDraft(t)}
+	s := composeTestServer(t, store)
+
+	rec := httptest.NewRecorder()
+	s.handleComposeDraftNotice(rec, composeRequest(http.MethodGet, "/compose/draft", nil))
+
+	body := rec.Body.String()
+	if !strings.Contains(body, `id="compose"`) || !strings.Contains(body, `name="to"`) {
+		t.Errorf("no-JS draft notice did not render the whole compose page:\n%s", body)
+	}
+	if !strings.Contains(body, "You have a saved draft") {
+		t.Errorf("no-JS draft notice missing the notice:\n%s", body)
+	}
+}
+
 // TestComposeResumeRestoresDraft proves a saved draft comes back into the form
 // with its recipients, subject, body and format, identity, threading headers and
 // attachments.
@@ -180,6 +199,62 @@ func TestComposeResumeWithoutDraft(t *testing.T) {
 	}
 }
 
+// TestComposeResumeFailureKeepsTheForm proves a failed htmx resume retargets
+// the draft region instead of the pane the resume link targets, so the form the
+// user is typing in survives: the fragment carries no form and swaps
+// #compose-draft, never #mail-pane.
+func TestComposeResumeFailureKeepsTheForm(t *testing.T) {
+	store := &fakeDraftSaver{loadErr: errors.New("imap: server unavailable")}
+	s := composeTestServer(t, store)
+
+	req := composeRequest(http.MethodGet, "/compose/draft/resume", nil)
+	req.Header.Set("HX-Request", "true")
+	rec := httptest.NewRecorder()
+	s.handleComposeDraftResume(rec, req)
+
+	if got := rec.Header().Get("HX-Retarget"); got != "#compose-draft" {
+		t.Errorf("HX-Retarget = %q, want #compose-draft", got)
+	}
+	if got := rec.Header().Get("HX-Reswap"); got != "outerHTML" {
+		t.Errorf("HX-Reswap = %q, want outerHTML", got)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "Could not restore your saved draft") {
+		t.Errorf("resume failure is not reported:\n%s", body)
+	}
+	if !strings.Contains(body, `id="compose-draft"`) {
+		t.Errorf("resume failure did not render the draft region:\n%s", body)
+	}
+	if strings.Contains(body, "<form") || strings.Contains(body, `id="compose"`) {
+		t.Errorf("htmx resume failure returns the form, so htmx would replace the pane:\n%s", body)
+	}
+	if store.discards != 0 {
+		t.Errorf("resume failure discarded the draft (%d discards)", store.discards)
+	}
+}
+
+// TestComposeResumeWithoutDraftKeepsTheForm proves the same pane preservation
+// for an htmx resume with nothing saved.
+func TestComposeResumeWithoutDraftKeepsTheForm(t *testing.T) {
+	s := composeTestServer(t, &fakeDraftSaver{})
+
+	req := composeRequest(http.MethodGet, "/compose/draft/resume", nil)
+	req.Header.Set("HX-Request", "true")
+	rec := httptest.NewRecorder()
+	s.handleComposeDraftResume(rec, req)
+
+	if got := rec.Header().Get("HX-Retarget"); got != "#compose-draft" {
+		t.Errorf("HX-Retarget = %q, want #compose-draft", got)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "There is no saved draft to restore") {
+		t.Errorf("empty resume does not explain itself:\n%s", body)
+	}
+	if strings.Contains(body, "<form") {
+		t.Errorf("htmx empty resume returns the form, so htmx would replace the pane:\n%s", body)
+	}
+}
+
 // TestComposeDraftDiscardIsConfirmed proves discarding asks first: the
 // confirmation names the draft, carries the CSRF token, and deletes nothing.
 func TestComposeDraftDiscardIsConfirmed(t *testing.T) {
@@ -229,6 +304,32 @@ func TestComposeDraftDiscardDeletes(t *testing.T) {
 	}
 	if strings.Contains(got, `href="/compose/draft/resume"`) {
 		t.Errorf("discard left the draft offered for resume:\n%s", got)
+	}
+}
+
+// TestComposeDraftDiscardDeletesNoJS proves a no-JS discard POST renders the
+// whole compose page — the discard result is not a fragment a browser could not
+// use on its own.
+func TestComposeDraftDiscardDeletesNoJS(t *testing.T) {
+	store := &fakeDraftSaver{saved: resumeDraft(t)}
+	s := composeTestServer(t, store)
+
+	form := url.Values{"csrf_token": {"csrf-1"}}.Encode()
+	req := composeRequest(http.MethodPost, "/compose/draft/discard", strings.NewReader(form))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	rec := httptest.NewRecorder()
+	s.handleComposeDraftDiscard(rec, req)
+
+	if store.discards != 1 {
+		t.Fatalf("DiscardDraft calls = %d, want 1", store.discards)
+	}
+	got := rec.Body.String()
+	if !strings.Contains(got, "Draft discarded.") {
+		t.Errorf("discard does not confirm:\n%s", got)
+	}
+	if !strings.Contains(got, `id="compose"`) || !strings.Contains(got, `name="to"`) {
+		t.Errorf("no-JS discard did not render the whole compose page:\n%s", got)
 	}
 }
 
@@ -308,6 +409,47 @@ func TestComposeDraftRoundTripCarriesAttachments(t *testing.T) {
 	}
 	if got := string(resaved.Attachments[0].Data); got != "draft attachment" {
 		t.Errorf("re-saved attachment data = %q, want the resumed bytes", got)
+	}
+}
+
+// TestComposeDraftResumedAttachmentNearCapFitsTransport proves a resumed
+// draft's kept attachments travel base64-encoded, so a draft whose raw
+// attachments sit at the message cap still fits the request body: the transport
+// budget covers the expansion without raising the raw limit.
+func TestComposeDraftResumedAttachmentNearCapFitsTransport(t *testing.T) {
+	const limit = 4 << 20 // 4 MiB: base64 expansion exceeds the old +1 MiB ceiling.
+	store := &fakeDraftSaver{}
+	s := composeTestServerLimits(t, store, limit, 2)
+
+	kept := keptJSON(t, keptAttachment{
+		Filename:    "large.bin",
+		ContentType: "application/octet-stream",
+		Data:        bytes.Repeat([]byte{'x'}, limit),
+	})
+	body, contentType := composeMultipart(t, map[string]string{
+		"csrf_token":      "csrf-1",
+		"to":              "bob@example.com",
+		"subject":         "near cap",
+		"body":            "resumed",
+		"body_format":     "text",
+		"kept_attachment": kept,
+	}, nil)
+	req := composeRequest(http.MethodPost, "/compose/draft", body)
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("HX-Request", "true")
+
+	rec := httptest.NewRecorder()
+	s.handleComposeDraft(rec, req)
+
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Draft saved") {
+		t.Fatalf("resumed near-cap draft rejected: %d %q", rec.Code, rec.Body.String())
+	}
+	resaved, err := compose.ParseDraft(store.raw)
+	if err != nil {
+		t.Fatalf("compose.ParseDraft: %v", err)
+	}
+	if len(resaved.Attachments) != 1 || len(resaved.Attachments[0].Data) != limit {
+		t.Fatalf("re-saved attachment = %d bytes, want %d at the raw cap", len(resaved.Attachments[0].Data), limit)
 	}
 }
 

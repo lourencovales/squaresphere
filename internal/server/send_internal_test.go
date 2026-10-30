@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/webmail/internal/compose"
 	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 	"github.com/emersion/go-message"
@@ -489,6 +490,44 @@ func TestComposeSendFailureKeepsTheForm(t *testing.T) {
 
 	if got := rec.Header().Get("HX-Retarget"); got != "" {
 		t.Errorf("failed send retargeted to %q, want the status region kept", got)
+	}
+}
+
+// TestComposeSendResumedAttachmentNearCapFitsTransport proves a resumed draft's
+// kept attachments are base64 in the form, so a draft whose raw attachments sit
+// at the message cap still reaches validation and sends: the transport budget
+// covers the expansion without raising the raw limit.
+func TestComposeSendResumedAttachmentNearCapFitsTransport(t *testing.T) {
+	const limit = 4 << 20 // 4 MiB: base64 expansion exceeds the old +1 MiB ceiling.
+	sender := &fakeSender{}
+	s := sendTestServer(t, sender, WithComposeLimits(limit, 2))
+
+	kept := keptJSON(t, keptAttachment{
+		Filename:    "large.bin",
+		ContentType: "application/octet-stream",
+		Data:        bytes.Repeat([]byte{'x'}, limit),
+	})
+	rec := postSend(t, s, map[string]string{
+		"csrf_token":      "csrf-1",
+		"to":              "bob@example.com",
+		"subject":         "near cap",
+		"body":            "resumed",
+		"body_format":     "text",
+		"kept_attachment": kept,
+	}, true)
+
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Message sent") {
+		t.Fatalf("resumed near-cap draft rejected: %d %q", rec.Code, rec.Body.String())
+	}
+	if sender.calls != 1 {
+		t.Fatalf("Send calls = %d, want 1", sender.calls)
+	}
+	sent, err := compose.ParseDraft(sender.msg.Data)
+	if err != nil {
+		t.Fatalf("compose.ParseDraft: %v", err)
+	}
+	if len(sent.Attachments) != 1 || len(sent.Attachments[0].Data) != limit {
+		t.Fatalf("sent attachment = %d bytes, want %d at the raw cap", len(sent.Attachments[0].Data), limit)
 	}
 }
 

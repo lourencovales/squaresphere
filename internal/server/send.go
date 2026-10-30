@@ -64,10 +64,10 @@ func (s *Server) handleComposeSend(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Cap the whole request before parsing so an oversized upload cannot
-	// exhaust memory. The message cap plus overhead is the hard ceiling.
-	r.Body = http.MaxBytesReader(w, r.Body, s.messageSizeLimit()+composeOverhead)
+	// exhaust memory. The base64-aware transport budget is the hard ceiling.
+	r.Body = http.MaxBytesReader(w, r.Body, s.composeRequestLimit())
 	if err := r.ParseMultipartForm(s.messageSizeLimit()); err != nil {
-		s.renderCompose(w, r, "compose-status", composePage{Error: composeRequestError(err)})
+		s.renderCompose(w, r, "compose-status", composePage{Error: composeRequestError(err, s.messageSizeLimit())})
 		return
 	}
 

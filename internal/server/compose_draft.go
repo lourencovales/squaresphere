@@ -123,12 +123,12 @@ func (s *Server) handleComposeDraftResume(w http.ResponseWriter, r *http.Request
 		s.logger.ErrorContext(r.Context(), "compose: resume draft",
 			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
 		page.Draft = savedDraftView{Error: "Could not restore your saved draft. Reload the page to try again."}
-		s.renderCompose(w, r, "compose", page)
+		s.renderComposeDraftError(w, r, page)
 		return
 	}
 	if draft == nil {
 		page.Draft = savedDraftView{Error: "There is no saved draft to restore."}
-		s.renderCompose(w, r, "compose", page)
+		s.renderComposeDraftError(w, r, page)
 		return
 	}
 	applyDraft(&page, user.Username, identities, draft)
@@ -261,6 +261,17 @@ func (s *Server) checkAttachments(attachments []compose.Attachment) error {
 		}
 	}
 	return nil
+}
+
+// renderComposeDraftError renders a failed resume into the draft region for an
+// htmx request — retargeting away from the pane the resume link targets, so the
+// user's typed form survives — and the whole compose page for a no-JS request.
+func (s *Server) renderComposeDraftError(w http.ResponseWriter, r *http.Request, page composePage) {
+	if web.IsHTMX(r) {
+		w.Header().Set("HX-Retarget", "#compose-draft")
+		w.Header().Set("HX-Reswap", "outerHTML")
+	}
+	s.renderComposeDraft(w, r, "compose-draft", page)
 }
 
 // renderComposeDraft renders the compose page's saved-draft region: the

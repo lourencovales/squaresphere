@@ -66,12 +66,20 @@ func (f *fakeDraftSaver) DiscardDraft(_ context.Context, username, password stri
 // message cap so the oversize tests stay cheap.
 func composeTestServer(t *testing.T, saver DraftStore) *Server {
 	t.Helper()
+	return composeTestServerLimits(t, saver, 1<<20, 2)
+}
+
+// composeTestServerLimits is composeTestServer with explicit compose caps, so a
+// near-cap test can exercise a transport budget whose base64 expansion exceeds
+// the old message-size-plus-overhead ceiling.
+func composeTestServerLimits(t *testing.T, saver DraftStore, maxMessageSize int64, maxAttachments int) *Server {
+	t.Helper()
 	ren, err := web.New(webmail.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}
 	return New(slog.New(slog.NewTextHandler(io.Discard, nil)), ren, nil,
-		WithDraftStore(saver), WithComposeLimits(1<<20, 2))
+		WithDraftStore(saver), WithComposeLimits(maxMessageSize, maxAttachments))
 }
 
 // composeRequest builds an authenticated request, as requireAuth leaves it.

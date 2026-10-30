@@ -105,6 +105,17 @@ func (s *Server) messageSizeLimit() int64 {
 	return defaultMaxMessageSize
 }
 
+// composeRequestLimit is the request-body ceiling for a compose submission.
+// Resumed-draft attachments travel base64-encoded in hidden form fields, which
+// expands them by a third, so a draft whose raw attachments are at the message
+// cap must still fit the transport. buildMessage and checkAttachments cap the
+// decoded attachment bytes at messageSizeLimit again, so this larger budget does
+// not raise the actual message limit.
+func (s *Server) composeRequestLimit() int64 {
+	limit := s.messageSizeLimit()
+	return (limit+2)/3*4 + composeOverhead
+}
+
 // handleCompose renders an empty compose form, with the saved-draft recovery
 // notice when the account has one. A load failure is reported in that region and
 // never blocks a new message.
@@ -151,10 +162,10 @@ func (s *Server) handleComposeDraft(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Cap the whole request before parsing so an oversized upload cannot
-	// exhaust memory. The message cap plus overhead is the hard ceiling.
-	r.Body = http.MaxBytesReader(w, r.Body, s.messageSizeLimit()+composeOverhead)
+	// exhaust memory. The base64-aware transport budget is the hard ceiling.
+	r.Body = http.MaxBytesReader(w, r.Body, s.composeRequestLimit())
 	if err := r.ParseMultipartForm(s.messageSizeLimit()); err != nil {
-		s.renderCompose(w, r, "compose-status", composePage{Error: composeRequestError(err)})
+		s.renderCompose(w, r, "compose-status", composePage{Error: composeRequestError(err, s.messageSizeLimit())})
 		return
 	}
 
@@ -380,10 +391,12 @@ func (s *Server) renderComposeStatus(w http.ResponseWriter, r *http.Request, sta
 }
 
 // composeRequestError turns a body-limit or parse failure into a form message.
-func composeRequestError(err error) string {
+// The message-size cap is reported, not the larger transport budget that
+// accommodates base64-encoded resumed attachments.
+func composeRequestError(err error, messageLimit int64) string {
 	var maxErr *http.MaxBytesError
 	if errors.As(err, &maxErr) {
-		return fmt.Sprintf("The message is too large (limit %d MB).", maxErr.Limit>>20)
+		return fmt.Sprintf("The message is too large (limit %d MB).", messageLimit>>20)
 	}
 	return "The form could not be read. Please try again."
 }
