@@ -1,6 +1,7 @@
 {{define "compose"}}
 <section id="compose" class="compose" aria-labelledby="compose-title">
 <h2 id="compose-title">New message</h2>
+{{template "compose-draft" .}}
 <!-- htmx 4's `changed` trigger modifier compares the listening element's own
      .value; on this form that is undefined, so it would never fire. Debounce
      input directly instead. -->
@@ -55,6 +56,13 @@
 <input class="compose-file-control" id="compose-attachments" name="attachments" type="file" multiple data-compose-files>
 <span class="compose-hint">up to {{.MaxSizeLabel}} per message</span>
 <ul class="compose-file-list" data-compose-file-list></ul>
+<!-- A resumed draft's attachments cannot be put back into the file input, so
+     they travel as hidden fields and are rejoined with any newly chosen files.
+     static/compose.js rewrites only [data-compose-file-list], so this list
+     survives the user adding a file. -->
+{{if .KeptAttachments}}<ul class="compose-file-list" data-compose-kept-list aria-label="Attachments from your saved draft">
+{{range .KeptAttachments}}<li>{{.Filename}} <span class="compose-hint">from your saved draft</span><input type="hidden" name="kept_attachment" value="{{.Value}}"></li>
+{{end}}</ul>{{end}}
 </div>
 </div>
 <p id="compose-uploading" class="compose-uploading htmx-indicator" role="status">Sending…</p>
@@ -75,4 +83,42 @@
 
 {{define "compose-status"}}
 {{if .Error}}<p class="error" id="compose-error" role="alert"{{.ErrorFieldAttr}}>{{.Error}}</p>{{else if .Status}}<p class="saved">{{.Status}}</p>{{end}}
+{{end}}
+
+{{define "compose-draft"}}
+<div id="compose-draft" class="compose-draft">{{template "compose-draft-body" .}}</div>
+{{end}}
+
+{{define "compose-draft-body"}}
+{{if .Draft.Confirming}}
+<div class="confirm-delete" data-focus-after-swap>
+<p>Discard the saved draft{{if .Draft.Subject}} &ldquo;{{.Draft.Subject}}&rdquo;{{end}}? Its content is deleted permanently, and it cannot be recovered. What you have typed in the form here is kept.</p>
+<form method="post" action="/compose/draft/discard" hx-post="/compose/draft/discard" hx-target="#compose-draft" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<button type="submit" class="btn-danger">Discard draft</button>
+<a class="confirm-cancel" href="/compose/draft" hx-get="/compose/draft" hx-target="#compose-draft" hx-swap="outerHTML">Cancel</a>
+</form>
+</div>
+{{else}}
+{{if .Draft.Error}}<p class="error" role="alert">{{.Draft.Error}}</p>{{else if .Draft.Status}}<p class="saved" role="status">{{.Draft.Status}}</p>{{end}}
+{{if .Draft.Available}}
+<p class="compose-draft-summary">You have a saved draft{{if .Draft.Subject}}: &ldquo;{{.Draft.Subject}}&rdquo;{{end}}{{if .Draft.SavedLabel}}, {{.Draft.SavedLabel}}{{end}}.</p>
+<div class="compose-draft-actions">
+<a class="btn-secondary" href="/compose/draft/resume" hx-get="/compose/draft/resume" hx-target="#mail-pane" hx-swap="innerHTML" data-focus-after-swap>Resume draft</a>
+<a class="confirm-cancel" href="/compose/draft/discard/confirm" hx-get="/compose/draft/discard/confirm" hx-target="#compose-draft" hx-swap="outerHTML">Discard draft</a>
+</div>
+{{end}}
+{{end}}
+{{end}}
+
+{{define "compose-sent"}}
+<section id="compose-sent" class="compose compose-sent" aria-labelledby="compose-sent-title" data-focus-after-swap>
+<h2 id="compose-sent-title" tabindex="-1">Message sent</h2>
+<p class="compose-sent-summary">Your message{{if .Subject}} &ldquo;{{.Subject}}&rdquo;{{end}}{{if .To}} to {{.To}}{{end}} was sent.</p>
+{{if .Warning}}<p class="error" role="alert">{{.Warning}}</p>{{end}}
+<nav class="compose-actions" aria-label="After sending">
+<a class="btn-primary" href="/compose" hx-get="/compose" hx-target="#mail-pane" hx-swap="innerHTML">Compose another message</a>
+<a class="btn-secondary" href="/mail" hx-get="/mail" hx-target="#main" hx-swap="innerHTML">Back to Inbox</a>
+</nav>
+</section>
 {{end}}

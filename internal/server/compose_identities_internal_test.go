@@ -35,7 +35,7 @@ func identityComposeServer(t *testing.T, ids IdentityStore, src MessageSource) (
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}
-	opts := []Option{WithDraftSaver(saver), WithComposeLimits(1<<20, 2), WithIdentities(ids)}
+	opts := []Option{WithDraftStore(saver), WithComposeLimits(1<<20, 2), WithIdentities(ids)}
 	if src != nil {
 		opts = append(opts, WithMessageSource(src))
 	}

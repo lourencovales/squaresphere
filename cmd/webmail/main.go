@@ -155,7 +155,7 @@ func main() {
 		server.WithHealthProbe(backend),
 		server.WithFolders(folders),
 		server.WithAttentionFolders(folders),
-		server.WithDraftSaver(server.NewPoolDraftSaver(registry)),
+		server.WithDraftStore(server.NewPoolDraftSaver(registry)),
 		server.WithMessages(messages),
 		server.WithMessageActions(messages),
 		server.WithBulkActions(messages),

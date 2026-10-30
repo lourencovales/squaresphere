@@ -18,14 +18,14 @@ import (
 
 // replyTestServer builds the real templates over the draft seam and a message
 // source, so a reply prefill can be driven end to end.
-func replyTestServer(t *testing.T, saver DraftSaver, src MessageSource) *Server {
+func replyTestServer(t *testing.T, saver DraftStore, src MessageSource) *Server {
 	t.Helper()
 	ren, err := web.New(webmail.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}
 	return New(slog.New(slog.NewTextHandler(io.Discard, nil)), ren, nil,
-		WithDraftSaver(saver), WithComposeLimits(1<<20, 2), WithMessageSource(src))
+		WithDraftStore(saver), WithComposeLimits(1<<20, 2), WithMessageSource(src))
 }
 
 // replyOriginal is the opened message every reply test builds from. The account

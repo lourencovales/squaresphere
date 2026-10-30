@@ -6,6 +6,7 @@
 package faketier
 
 import (
+	"bytes"
 	"testing"
 
 	goimap "github.com/emersion/go-imap/v2"
@@ -157,4 +158,52 @@ func draftMessage(marker string, n int) []byte {
 		webimap.DraftMarkerHeader + ": " + marker + "\r\n" +
 		"\r\n" +
 		"draft body\r\n")
+}
+
+// TestLoadDraftReturnsNewestSave proves the saved draft is readable back out of
+// \Drafts — the path the compose form's resume takes — and that a discarded
+// draft reads as absent rather than as an error.
+func TestLoadDraftReturnsNewestSave(t *testing.T) {
+	fake := startFakeIMAP(t)
+	ctx := t.Context()
+
+	registry, err := webimap.NewRegistry(fake.config(), webimap.RegistryOptions{
+		Pool: webimap.PoolOptions{MaxConns: 1},
+	})
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	t.Cleanup(func() { _ = registry.Close() })
+
+	const marker = "fake-account"
+	lease, err := registry.Acquire(ctx, fakeUser, fakePass)
+	if err != nil {
+		t.Fatalf("Acquire: %v", err)
+	}
+	if err := lease.ReplaceDraft(ctx, draftMessage(marker, 1), marker); err != nil {
+		lease.Release()
+		t.Fatalf("ReplaceDraft: %v", err)
+	}
+	loaded, err := lease.LoadDraft(ctx, marker, 0)
+	if err != nil {
+		lease.Release()
+		t.Fatalf("LoadDraft: %v", err)
+	}
+	if err := lease.DeleteDraft(ctx, marker); err != nil {
+		lease.Release()
+		t.Fatalf("DeleteDraft: %v", err)
+	}
+	gone, err := lease.LoadDraft(ctx, marker, 0)
+	if err != nil {
+		lease.Release()
+		t.Fatalf("LoadDraft after discard: %v", err)
+	}
+	lease.Release()
+
+	if !bytes.Equal(loaded, draftMessage(marker, 1)) {
+		t.Errorf("LoadDraft = %q, want the saved draft bytes %q", loaded, draftMessage(marker, 1))
+	}
+	if gone != nil {
+		t.Errorf("LoadDraft after discard = %q, want nil", gone)
+	}
 }

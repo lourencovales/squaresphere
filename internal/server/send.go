@@ -17,6 +17,7 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
 	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
+	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
 // Sender transmits one composed message using the authenticated user's
@@ -149,17 +150,29 @@ func (s *Server) handleComposeSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The message is sent. File the \Sent copy and clear the saved draft; a
-	// failure here is reported but never re-sends or discards the message.
-	page.Status = "Message sent."
+	// The message is sent. The editable form must not survive it: a stale Send
+	// button would transmit the same message a second time. The completion view
+	// replaces the pane the form was rendered into and offers the next actions.
 	if s.sent != nil {
 		if err := s.sent.FileSent(r.Context(), user.Username, user.Password, out.Data); err != nil {
 			s.logger.ErrorContext(r.Context(), "compose: file sent copy",
 				"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
-			page.Status = "Message sent, but it could not be filed in Sent."
+			page.Warning = "The message was sent, but it could not be filed in Sent."
 		}
 	}
-	s.renderCompose(w, r, "compose-status", page)
+	s.renderComposeSent(w, r, page)
+}
+
+// renderComposeSent renders the sent completion view. An htmx request sent the
+// form with a status target, so the completion retargets the pane the form was
+// rendered into and replaces it whole; a plain form post gets the completion as
+// the page. Either way the editable form is gone, so nothing can resend it.
+func (s *Server) renderComposeSent(w http.ResponseWriter, r *http.Request, page composePage) {
+	if web.IsHTMX(r) {
+		w.Header().Set("HX-Retarget", "#mail-pane")
+		w.Header().Set("HX-Reswap", "innerHTML")
+	}
+	s.renderCompose(w, r, "compose-sent", page)
 }
 
 // sendGate suppresses a duplicate send for one account while the first is still

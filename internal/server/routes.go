@@ -77,6 +77,13 @@ func (s *Server) routes(static fs.FS) {
 	s.mux.Handle("GET /mail/message/part", s.requireAuth(http.HandlerFunc(s.handleMailPart)))
 	s.mux.Handle("GET /compose", s.requireAuth(http.HandlerFunc(s.handleCompose)))
 	s.mux.Handle("POST /compose/draft", s.requireAuth(http.HandlerFunc(s.handleComposeDraft)))
+	// v1.6 ticket 02: the saved draft is discoverable, resumable and explicitly
+	// discardable. The discard is confirmed before it deletes anything, like the
+	// other destructive routes.
+	s.mux.Handle("GET /compose/draft", s.requireAuth(http.HandlerFunc(s.handleComposeDraftNotice)))
+	s.mux.Handle("GET /compose/draft/resume", s.requireAuth(http.HandlerFunc(s.handleComposeDraftResume)))
+	s.mux.Handle("GET /compose/draft/discard/confirm", s.requireAuth(http.HandlerFunc(s.handleComposeDraftDiscardConfirm)))
+	s.mux.Handle("POST /compose/draft/discard", s.requireAuth(http.HandlerFunc(s.handleComposeDraftDiscard)))
 	s.mux.Handle("GET /compose/reply", s.requireAuth(http.HandlerFunc(s.handleComposeReply)))
 	s.mux.Handle("GET /compose/reply-all", s.requireAuth(http.HandlerFunc(s.handleComposeReplyAll)))
 	s.mux.Handle("GET /compose/forward", s.requireAuth(http.HandlerFunc(s.handleComposeForward)))

@@ -118,10 +118,10 @@ func WithFolders(src FolderSource) Option {
 	return func(s *Server) { s.folders = src }
 }
 
-// WithDraftSaver supplies the compose draft store. A server built without it
-// renders the compose form but cannot save a draft.
-func WithDraftSaver(saver DraftSaver) Option {
-	return func(s *Server) { s.drafts = saver }
+// WithDraftStore supplies the compose draft store. A server built without it
+// renders the compose form but cannot save, resume or discard a draft.
+func WithDraftStore(store DraftStore) Option {
+	return func(s *Server) { s.drafts = store }
 }
 
 // WithComposeLimits sets the compose caps: the maximum total message size in

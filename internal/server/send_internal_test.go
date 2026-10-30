@@ -45,7 +45,7 @@ func sendTestServer(t *testing.T, sender Sender, opts ...Option) *Server {
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}
-	base := []Option{WithDraftSaver(&fakeDraftSaver{}), WithComposeLimits(1<<20, 2)}
+	base := []Option{WithDraftStore(&fakeDraftSaver{}), WithComposeLimits(1<<20, 2)}
 	if sender != nil {
 		base = append(base, WithSender(sender))
 	}
@@ -391,8 +391,8 @@ func TestComposeSendFailureKeepsDraft(t *testing.T) {
 }
 
 // TestComposeSendSentCopyFailureIsRecoverable proves a failed \Sent filing is
-// reported without discarding the message or the compose content, and the
-// message is not re-sent.
+// reported beside the sent confirmation, without resending: the message is gone
+// from the form but its summary and the next actions stay.
 func TestComposeSendSentCopyFailureIsRecoverable(t *testing.T) {
 	sender := &fakeSender{}
 	sent := &fakeSentFiler{err: errors.New("no \\Sent folder discovered")}
@@ -416,8 +416,79 @@ func TestComposeSendSentCopyFailureIsRecoverable(t *testing.T) {
 	if !strings.Contains(got, "could not be filed in Sent") {
 		t.Errorf("filing failure is not reported:\n%s", got)
 	}
-	if !strings.Contains(got, "Kept subject") || !strings.Contains(got, "Kept body") {
-		t.Errorf("filing failure lost the compose content:\n%s", got)
+	if !strings.Contains(got, "Message sent") || !strings.Contains(got, "Kept subject") {
+		t.Errorf("filing failure lost the sent confirmation or its summary:\n%s", got)
+	}
+}
+
+// TestComposeSendLeavesNoEditableForm proves a successful send replaces the form
+// with the completion view, so the Send button that would transmit the message
+// again is gone, and offers the next actions.
+func TestComposeSendLeavesNoEditableForm(t *testing.T) {
+	for _, htmx := range []bool{true, false} {
+		s := sendTestServer(t, &fakeSender{})
+		rec := postSend(t, s, map[string]string{
+			"csrf_token":  "csrf-1",
+			"to":          "bob@example.com",
+			"subject":     "Sent subject",
+			"body":        "Sent body",
+			"body_format": "text",
+		}, htmx)
+
+		got := rec.Body.String()
+		if rec.Code != http.StatusOK {
+			t.Fatalf("htmx=%v status = %d, want 200", htmx, rec.Code)
+		}
+		if !strings.Contains(got, "Message sent") || !strings.Contains(got, "Sent subject") {
+			t.Errorf("htmx=%v completion view missing:\n%s", htmx, got)
+		}
+		for _, gone := range []string{`action="/compose/send"`, `formaction="/compose/send"`, `name="body"`} {
+			if strings.Contains(got, gone) {
+				t.Errorf("htmx=%v completion still offers %q, so the message can be resent:\n%s", htmx, gone, got)
+			}
+		}
+		for _, want := range []string{`href="/compose"`, `href="/mail"`} {
+			if !strings.Contains(got, want) {
+				t.Errorf("htmx=%v completion offers no next action %q:\n%s", htmx, want, got)
+			}
+		}
+	}
+}
+
+// TestComposeSendRetargetsThePane proves an htmx send replaces the whole pane the
+// form was rendered into, not just the status region inside it: a status swap
+// would leave the editable form — and its Send button — on the page.
+func TestComposeSendRetargetsThePane(t *testing.T) {
+	s := sendTestServer(t, &fakeSender{})
+	rec := postSend(t, s, map[string]string{
+		"csrf_token":  "csrf-1",
+		"to":          "bob@example.com",
+		"body":        "body",
+		"body_format": "text",
+	}, true)
+
+	if got := rec.Header().Get("HX-Retarget"); got != "#mail-pane" {
+		t.Errorf("HX-Retarget = %q, want #mail-pane", got)
+	}
+	if got := rec.Header().Get("HX-Reswap"); got != "innerHTML" {
+		t.Errorf("HX-Reswap = %q, want innerHTML", got)
+	}
+}
+
+// TestComposeSendFailureKeepsTheForm proves the retarget is success-only: a
+// failed send still swaps the status region, so the typed content and the chosen
+// attachments stay in the form.
+func TestComposeSendFailureKeepsTheForm(t *testing.T) {
+	s := sendTestServer(t, &fakeSender{err: errors.New("network unreachable")})
+	rec := postSend(t, s, map[string]string{
+		"csrf_token":  "csrf-1",
+		"to":          "bob@example.com",
+		"body":        "body",
+		"body_format": "text",
+	}, true)
+
+	if got := rec.Header().Get("HX-Retarget"); got != "" {
+		t.Errorf("failed send retargeted to %q, want the status region kept", got)
 	}
 }
 
