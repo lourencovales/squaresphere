@@ -178,9 +178,8 @@ scroll the page horizontally; the pane that overflows scrolls inside itself.
 **Measures.** `--measure-prose` (`72ch`) is the reading measure and
 `--measure-form` (`30rem`) the width a form's fields run to; `--measure-dialog`
 (`34rem`) caps a panel that opens over the page. Login is a centred
-`26rem`-capped panel, compose uses a `7rem` label column with full-width subject
-and message rows, and the search form is a `42rem` panel: a surface states its
-own measure when it differs from the grammar's.
+`26rem`-capped panel and compose uses a `7rem` label column with full-width
+subject and message rows; the search form takes `--measure-form` (`30rem`).
 
 **Controls.** Every text field, select, button and textarea takes
 `--control-height` (`2.25rem`) and one padding, `--control-pad-block` ×
@@ -302,11 +301,16 @@ colours. Nothing else is rounded, and an element is never partially rounded.
   `role="status"` word, Online or Offline. The word carries the state, so the ink
   stays the metadata tone and the footer never becomes a second banner; it takes
   no layer and, while a selection is on screen, reserves the docked bar's height.
-- **Search page** — one column: a toolbar with the way back and the heading, the
-  criteria form as a `surface` panel capped at `42rem` whose less-used fields sit
-  behind a native `<details>`, a scope fieldset, then the results inside the same
-  `.mail-pane` panel the message list uses, so the two surfaces share one result
-  table. Active criteria are removable chips: `control-bg` pills with a
+- **Search page** — two columns above `48rem`: a toolbar spanning both with the
+  way back and the heading, the criteria form as a `surface` panel capped at
+  `--measure-form` (`30rem`) in the leading column, and the results in the
+  trailing one. The form's less-used fields sit behind a native `<details>` and
+  the scope fieldset closes the form; the form column gives way below its
+  measure rather than overflowing the page. The results take the flexible
+  column, floored at `--pane-list-min` (`24rem`), inside the same `.mail-pane`
+  panel the message list uses, so the two surfaces share one result table. Below
+  `48rem` the two columns stack into one, the shape the phone shipped with.
+  Active criteria are removable chips: `control-bg` pills with a
   `border-control` edge, a muted `×` and a visually hidden "(remove)"; a
   cross-mailbox result row names its folder in muted ink ahead of the date.
 - **Sender links** — `From this sender` and `Add to contacts` sit on the message's

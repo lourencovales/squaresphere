@@ -275,11 +275,14 @@ a {
  * the grammar's form measure beside the result pane, which takes the flexible
  * column and is floored at the list minimum. Stacked, the 30rem form sat over a
  * table running the shell's whole width and the two blocks read as unrelated.
+ * The form track is shrinkable — minmax(0, …) — because the result column keeps
+ * its 24rem floor: between 48rem and the measure's sum the two tracks must give
+ * way inside the page rather than push the grid past it.
  * Below 48rem the two columns become one, which is the shape the phone shipped
  * with. */
 .search-page {
   display: grid;
-  grid-template-columns: var(--measure-form) minmax(var(--pane-list-min), 1fr);
+  grid-template-columns: minmax(0, var(--measure-form)) minmax(var(--pane-list-min), 1fr);
   gap: var(--pane-gap);
   align-items: start;
   padding: var(--space-3);
@@ -1089,7 +1092,7 @@ a {
 /* A plain-text body gets a readable measure instead of a full-pane line; a long
  * unbreakable token scrolls inside the block rather than widening the pane. */
 .message-body {
-  max-width: 72ch;
+  max-width: var(--measure-prose);
   overflow-x: auto;
   white-space: pre-wrap;
   margin: var(--space-2) 0;
@@ -1104,7 +1107,7 @@ a {
 .message-body.message-html {
   display: block;
   width: 100%;
-  max-width: 72ch;
+  max-width: var(--measure-prose);
   height: 70vh;
   min-height: 24rem;
   border: 1px solid var(--border);

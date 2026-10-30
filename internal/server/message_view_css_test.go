@@ -42,8 +42,8 @@ func TestAppCSSMessageMeasure(t *testing.T) {
 	css := messageCSS(t)
 
 	for _, selector := range []string{".message-body", ".message-body.message-html"} {
-		if rule := cssRuleBody(t, css, selector); !strings.Contains(rule, "max-width: 72ch") {
-			t.Errorf("%s carries no 72ch measure:\n%s", selector, rule)
+		if rule := cssRuleBody(t, css, selector); !strings.Contains(rule, "max-width: var(--measure-prose)") {
+			t.Errorf("%s carries no --measure-prose measure:\n%s", selector, rule)
 		}
 	}
 

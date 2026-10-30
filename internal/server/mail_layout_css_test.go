@@ -97,13 +97,22 @@ func TestAppCSSSearchPageComposesFormBesideResults(t *testing.T) {
 	page := cssRule(t, css, ".search-page")
 	for _, want := range []string{
 		"display: grid",
-		"grid-template-columns: var(--measure-form) minmax(var(--pane-list-min), 1fr)",
+		"grid-template-columns: minmax(0, var(--measure-form)) minmax(var(--pane-list-min), 1fr)",
 		"gap: var(--pane-gap)",
 		"align-items: start",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf(".search-page does not compose the form measure beside the result pane; missing %q:\n%s", want, page)
 		}
+	}
+	// The form track shrinks below the measure instead of the page overflowing:
+	// the result column keeps its 24rem floor, so a fixed form track would put a
+	// floor of its own on the whole grid just above the 48rem stacking point.
+	if !strings.Contains(page, "minmax(0, var(--measure-form))") {
+		t.Errorf("the search form's column cannot shrink below its measure, so the grid overflows the page:\n%s", page)
+	}
+	if !strings.Contains(page, "minmax(var(--pane-list-min), 1fr)") {
+		t.Errorf("the result column lost its 24rem floor:\n%s", page)
 	}
 	if strings.Contains(page, "42rem") || strings.Contains(page, "30rem") {
 		t.Errorf(".search-page restates a measure the grammar already names:\n%s", page)
@@ -255,19 +264,19 @@ func TestAppCSSSearchResultsRowsComposeOnAFixedGrid(t *testing.T) {
 }
 
 // TestAppCSSMeasureLiteralsMatchTheirTokens is the ticket-01 debt paid forward:
-// the rules that predate the tokens still state a literal (their own tests pin
-// the value), so each literal is held equal to the token it restates. A surface
-// that drifts from the token fails here instead of in a screenshot review.
+// the two rules that predate the tokens still state a literal (their own tests
+// pin the value), so each literal is held equal to the token it restates. A
+// surface that drifts from the token fails here instead of in a screenshot
+// review, and every surface this ticket owns consumes the token directly.
 func TestAppCSSMeasureLiteralsMatchTheirTokens(t *testing.T) {
 	css := servedStylesheet(t)
 	root := cssRule(t, css, ":root")
 
 	prose := cssValue(t, root, "--measure-prose")
-	for _, sel := range []string{".help", ".message-body", ".message-body.message-html"} {
-		rule := cssRule(t, css, sel)
-		if !strings.Contains(rule, "max-width: "+prose) {
-			t.Errorf("%s restates a measure that is not --measure-prose (%s):\n%s", sel, prose, rule)
-		}
+	// .help still states the literal; the message view consumes the token
+	// directly, so it is checked with the surfaces below.
+	if rule := cssRule(t, css, ".help"); !strings.Contains(rule, "max-width: "+prose) {
+		t.Errorf(".help restates a measure that is not --measure-prose (%s):\n%s", prose, rule)
 	}
 
 	form := cssValue(t, root, "--measure-form")
@@ -278,7 +287,13 @@ func TestAppCSSMeasureLiteralsMatchTheirTokens(t *testing.T) {
 
 	// The surfaces this ticket owns consume the tokens directly, so no literal
 	// of theirs is left to drift.
-	for _, sel := range []string{".search-form", ".search-page", ".quick-filter-text"} {
+	for _, sel := range []string{
+		".search-form",
+		".search-page",
+		".quick-filter-text",
+		".message-body",
+		".message-body.message-html",
+	} {
 		rule := cssRule(t, css, sel)
 		if !strings.Contains(rule, "var(--measure-") {
 			t.Errorf("%s states a measure on its own instead of consuming the grammar:\n%s", sel, rule)
@@ -305,7 +320,7 @@ func TestAppCSSMailRegionSitsBesideTheMailRules(t *testing.T) {
 	}
 	// The banner sits with the surfaces, not at the end of the sheet beside the
 	// reset and palette rules.
-	if end := strings.LastIndex(css, "}"); start > end-len(css)/2 {
-		t.Errorf("the mail banner sits past the middle of the sheet (%d of %d)", start, end)
+	if start > len(css)/2 {
+		t.Errorf("the mail banner sits past the middle of the sheet (%d of %d)", start, len(css))
 	}
 }

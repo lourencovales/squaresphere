@@ -132,9 +132,14 @@ func TestAppCSSMeasureTokensMatchTheSurfaces(t *testing.T) {
 	root := cssRule(t, css, ":root")
 
 	prose := cssValue(t, root, "--measure-prose")
-	for _, sel := range []string{".help", ".message-body", ".message-body.message-html"} {
-		if rule := cssRule(t, css, sel); !strings.Contains(rule, "max-width: "+prose) {
-			t.Errorf("%s states a measure other than --measure-prose (%s):\n%s", sel, prose, rule)
+	// .help still states the literal its own test pins; the message view consumes
+	// the token directly.
+	if rule := cssRule(t, css, ".help"); !strings.Contains(rule, "max-width: "+prose) {
+		t.Errorf(".help states a measure other than --measure-prose (%s):\n%s", prose, rule)
+	}
+	for _, sel := range []string{".message-body", ".message-body.message-html"} {
+		if rule := cssRule(t, css, sel); !strings.Contains(rule, "max-width: var(--measure-prose)") {
+			t.Errorf("%s does not consume --measure-prose:\n%s", sel, rule)
 		}
 	}
 
