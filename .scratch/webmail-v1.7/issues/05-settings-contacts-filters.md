@@ -1,7 +1,7 @@
 # 05: Settings, contacts, and filters
 
 **Type:** task
-**Status:** open
+**Status:** claimed
 
 ## Work
 

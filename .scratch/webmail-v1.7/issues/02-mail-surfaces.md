@@ -1,7 +1,7 @@
 # 02: Mail surfaces
 
 **Type:** task
-**Status:** open
+**Status:** claimed
 
 ## Work
 

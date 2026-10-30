@@ -1,7 +1,7 @@
 # 03: Compose and login
 
 **Type:** task
-**Status:** open
+**Status:** claimed
 
 ## Work
 

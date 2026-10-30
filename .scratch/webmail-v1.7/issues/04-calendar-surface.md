@@ -1,7 +1,7 @@
 # 04: Calendar surface
 
 **Type:** task
-**Status:** open
+**Status:** claimed
 
 ## Work
 
