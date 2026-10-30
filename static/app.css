@@ -1151,7 +1151,7 @@ kbd {
  * one form collecting every preference at the foot of the page. */
 .settings fieldset {
   max-width: 30rem;
-  margin: 0 0 1rem;
+  margin: 0;
   padding: 0.75rem 1rem 1rem;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -1179,6 +1179,348 @@ kbd {
 .settings-save {
   position: sticky;
   bottom: 0.5rem;
+}
+
+/* == surfaces: account pages (settings, contacts, filters) ==
+ *
+ * These three pages are pages, not panes of the mailbox: one measured column of
+ * panels inside the shell, its panels a --pane-gap apart, and each panel sized
+ * by a measure the grammar names. Without that column they were blocks stretched
+ * across the whole shell — a 1340px-wide fieldset around a 200px field.
+ * `.page` is that one column; a surface then says how its own panels sit inside
+ * it. The column is two form measures and the gap between them, so the widest
+ * page still reads as a page: a rule row of four controls or a form beside the
+ * address book fits at the form's own scale, and nothing grows to fill a 4K
+ * window. */
+.page {
+  max-width: calc(var(--measure-form) * 2 + var(--pane-gap));
+  margin-inline: auto;
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--pane-gap);
+}
+
+/* A page's h1 is its first row, so the column's gap is the only space above the
+ * first panel; the default margin would double it. */
+.page h1 {
+  margin: 0;
+}
+
+/* A page's own lines — its status, notice, error, warning and hint paragraphs —
+ * take their space from the column's gap, so the browser's paragraph margin does
+ * not add a second rhythm beside the ladder. */
+.page > p,
+.settings-identities > p,
+.filters-form > p {
+  margin: 0;
+}
+
+/* Settings composes as two columns: Preferences beside the send-as identities,
+ * which leaves the reminders as a band across the foot of the page. Both
+ * columns are the form measure, so no panel is wider than a form's fields. */
+.settings.page {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, var(--measure-form)));
+  align-items: start;
+}
+
+/* The page's own heading, its one status or error line, and the closing
+ * reminders band belong to the page, not to either column. */
+.settings.page > h1,
+.settings.page > .settings-saved,
+.settings.page > .settings-error,
+.settings.page > .settings-reminders {
+  grid-column: 1 / -1;
+}
+
+/* Each heading group stacks its heading, hint and panels on the same ladder the
+ * page uses between its columns. */
+.settings-identities,
+.settings-reminders {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pane-gap);
+  min-width: 0;
+}
+
+.settings-identities h2,
+.settings-reminders h2 {
+  margin: 0;
+}
+
+.settings-hint {
+  color: var(--text-muted);
+}
+
+.settings-reminders > p {
+  margin: 0;
+}
+
+/* Contacts composes as the address book beside the form that edits it: the form
+ * takes the form measure, the list the column that is left. */
+.contacts.page {
+  display: grid;
+  grid-template-columns: minmax(0, var(--measure-form)) minmax(0, 1fr);
+  align-items: start;
+}
+
+.contacts.page > h1,
+.contacts.page > .contacts-notice,
+.contacts.page > .contacts-error,
+.contacts.page > .contacts-search {
+  grid-column: 1 / -1;
+}
+
+/* The search is the page's one control strip: the field takes the room it needs
+ * and the button follows it, both inside the form measure so the strip does not
+ * run the width of the page. */
+.contacts-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: var(--measure-form);
+}
+
+.contacts-search input {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
+.contacts-search label,
+.contact-field label {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.contact-form,
+.contacts-list {
+  min-width: 0;
+  padding: var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.contact-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-3);
+}
+
+/* One contact is one row: the name leads, the addresses and the organization
+ * are its metadata, and Edit sits at the trailing edge. */
+.contact-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.contact-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2) var(--space-1);
+  border-bottom: 1px solid var(--border);
+}
+
+.contact-row:last-child {
+  border-bottom: 0;
+}
+
+.contact-row button {
+  margin-left: auto;
+}
+
+.contact-name {
+  font-weight: 600;
+}
+
+.contact-emails,
+.contact-org {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.contacts-empty {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.contacts-notice {
+  color: var(--accent);
+}
+
+.contacts-error {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+/* Filters composes as one column of panels: the script picker, the raw editor
+ * and the rules builder under it in the order the builder's own instructions
+ * describe (Generate Sieve fills the editor above). Each panel is the page's
+ * width; the prose that explains the surface keeps the reading measure. */
+.filters.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pane-gap);
+}
+
+.filters-hint {
+  max-width: var(--measure-prose);
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.filters-scripts,
+.filters-editor,
+.filters-builder {
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.filters legend {
+  padding: 0 0.35rem;
+  font-weight: 600;
+}
+
+.filters-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pane-gap);
+}
+
+.filters-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.filters-picker label,
+.filters-field label {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.filters-activate {
+  display: inline-block;
+  margin-right: var(--space-2);
+}
+
+.filters-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-width: var(--measure-form);
+  margin: 0 0 var(--space-3);
+}
+
+.filters-editor textarea {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+}
+
+.filters-cap {
+  margin: var(--space-2) 0 0;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+/* The builder's own explanation introduces the rule list, so it keeps a rung of
+ * space above the first rule's legend rather than butting against it. */
+.filters-builder > p.filters-hint {
+  margin-bottom: var(--space-3);
+}
+
+/* One rule is one sub-panel of the builder: muted fill on the builder's surface,
+ * so a rule reads as part of the group above it rather than as a second panel of
+ * the same rank. Its controls wrap instead of overflowing the fieldset. */
+.filters-rule {
+  min-width: 0;
+  margin: 0 0 var(--pane-gap);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.filters-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin: 0 0 var(--space-2);
+}
+
+.filters-row:last-child {
+  margin-bottom: 0;
+}
+
+.filters-when,
+.filters-then {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.filters-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.filters-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.filters-notice {
+  color: var(--accent);
+}
+
+.filters-warning,
+.filters-unavailable {
+  color: var(--text-muted);
+}
+
+.filters-error {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+/* The delete confirmation replaces the page it belongs to, so its panel stands
+ * alone: .confirm-delete caps it at the dialog measure and this centres it, with
+ * the page's inset above it so it does not hug the window's top edge. A phone
+ * has no room to spare, so there the panel keeps its full width. */
+.settings.confirm-delete,
+.contacts.confirm-delete,
+.filters.confirm-delete {
+  margin: var(--space-3) auto;
+}
+
+/* Below the one breakpoint each page is one column: the two-column compositions
+ * are a desktop courtesy, and stacking them loses nothing but the parallel. */
+@media (max-width: 48rem) {
+  .page {
+    padding: var(--space-2);
+  }
+
+  .settings.page,
+  .contacts.page {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (max-width: 48rem) {
