@@ -453,13 +453,23 @@ func TestComposeSendLeavesNoEditableForm(t *testing.T) {
 				t.Errorf("htmx=%v completion offers no next action %q:\n%s", htmx, want, got)
 			}
 		}
+		// "Compose another message" must target the completion section it sits
+		// in, not #mail-pane: on a whole-page compose there is no mail pane, and
+		// htmx would insert the fetched form inside the link itself.
+		if !strings.Contains(got, `hx-target="#compose-sent" hx-swap="outerHTML"`) {
+			t.Errorf("htmx=%v completion's compose action does not target #compose-sent:\n%s", htmx, got)
+		}
 	}
 }
 
-// TestComposeSendRetargetsThePane proves an htmx send replaces the whole pane the
-// form was rendered into, not just the status region inside it: a status swap
-// would leave the editable form — and its Send button — on the page.
-func TestComposeSendRetargetsThePane(t *testing.T) {
+// TestComposeSendReplacesTheFormSection proves an htmx send swaps the completion
+// view over the compose section itself, not just the status region inside it: a
+// status swap would leave the editable form — and its Send button — on the page.
+// The target is the section the form lives in, because the compose view is also
+// served as a whole page (a direct navigation or a reload), where the mail pane
+// the form may have been swapped into does not exist; retargeting a missing
+// element makes htmx drop the 200 response and leave the form standing.
+func TestComposeSendReplacesTheFormSection(t *testing.T) {
 	s := sendTestServer(t, &fakeSender{})
 	rec := postSend(t, s, map[string]string{
 		"csrf_token":  "csrf-1",
@@ -468,11 +478,18 @@ func TestComposeSendRetargetsThePane(t *testing.T) {
 		"body_format": "text",
 	}, true)
 
-	if got := rec.Header().Get("HX-Retarget"); got != "#mail-pane" {
-		t.Errorf("HX-Retarget = %q, want #mail-pane", got)
+	if got := rec.Header().Get("HX-Retarget"); got != "#compose" {
+		t.Errorf("HX-Retarget = %q, want #compose", got)
 	}
-	if got := rec.Header().Get("HX-Reswap"); got != "innerHTML" {
-		t.Errorf("HX-Reswap = %q, want innerHTML", got)
+	if got := rec.Header().Get("HX-Reswap"); got != "outerHTML" {
+		t.Errorf("HX-Reswap = %q, want outerHTML", got)
+	}
+
+	// The retarget only works if the compose template really renders that id.
+	page := httptest.NewRecorder()
+	s.renderCompose(page, composeRequest(http.MethodGet, "/compose", nil), "compose", composePage{})
+	if !strings.Contains(page.Body.String(), `id="compose"`) {
+		t.Errorf("compose view carries no #compose anchor for the retarget:\n%s", page.Body.String())
 	}
 }
 

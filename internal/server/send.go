@@ -164,13 +164,20 @@ func (s *Server) handleComposeSend(w http.ResponseWriter, r *http.Request) {
 }
 
 // renderComposeSent renders the sent completion view. An htmx request sent the
-// form with a status target, so the completion retargets the pane the form was
-// rendered into and replaces it whole; a plain form post gets the completion as
-// the page. Either way the editable form is gone, so nothing can resend it.
+// form with a status target, so the completion retargets the compose section the
+// form lives in and swaps that section out; a plain form post gets the completion
+// as the page. Either way the editable form is gone, so nothing can resend it.
+//
+// The retarget names the section rather than the mail pane the section is usually
+// swapped into: the compose view is also served as a whole page (a direct
+// navigation or a reload), which has no #mail-pane, and htmx silently drops a
+// response whose retarget selector matches nothing — leaving the form, and its
+// Send button, standing over a 200. The section is present in every shape the
+// form can be posted from, because the posted form lives inside it.
 func (s *Server) renderComposeSent(w http.ResponseWriter, r *http.Request, page composePage) {
 	if web.IsHTMX(r) {
-		w.Header().Set("HX-Retarget", "#mail-pane")
-		w.Header().Set("HX-Reswap", "innerHTML")
+		w.Header().Set("HX-Retarget", "#compose")
+		w.Header().Set("HX-Reswap", "outerHTML")
 	}
 	s.renderCompose(w, r, "compose-sent", page)
 }

@@ -117,7 +117,11 @@
 <p class="compose-sent-summary">Your message{{if .Subject}} &ldquo;{{.Subject}}&rdquo;{{end}}{{if .To}} to {{.To}}{{end}} was sent.</p>
 {{if .Warning}}<p class="error" role="alert">{{.Warning}}</p>{{end}}
 <nav class="compose-actions" aria-label="After sending">
-<a class="btn-primary" href="/compose" hx-get="/compose" hx-target="#mail-pane" hx-swap="innerHTML">Compose another message</a>
+<!-- Compose another targets this completion section, not #mail-pane: the
+     completion is also shown on a whole-page compose, which has no mail pane,
+     and htmx inserts a response into the requesting element when its target
+     matches nothing. This section holds the link, so it is always there. -->
+<a class="btn-primary" href="/compose" hx-get="/compose" hx-target="#compose-sent" hx-swap="outerHTML">Compose another message</a>
 <a class="btn-secondary" href="/mail" hx-get="/mail" hx-target="#main" hx-swap="innerHTML">Back to Inbox</a>
 </nav>
 </section>

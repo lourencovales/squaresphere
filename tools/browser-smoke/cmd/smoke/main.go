@@ -203,6 +203,15 @@ func main() {
 	// compose form open (and its draft autosave may fire).
 	checkComposeIndicator(ctx, base)
 
+	// CHECK: a whole-page compose send replaces the form with the completion
+	// view. Runs a real SMTP transaction into the probe's own mailbox and
+	// expunges it afterwards, so it sits next to the other compose checks.
+	if loggedIn {
+		checkComposeSend(ctx, base, env, rec)
+	} else {
+		addResult("COMPOSE-SEND", "SKIP", "login did not reach /mail")
+	}
+
 	// CHECK: a visited page stays readable with the network cut (the service
 	// worker's page cache). Runs last because it goes offline and reloads.
 	if loggedIn {
@@ -634,6 +643,139 @@ func uploadTransitions(log []uploadEvent) (req, clear bool) {
 	return req, clear
 }
 
+// ---------- CHECK: compose send completion ----------
+
+// composeSendState is the DOM state the send probe reads after the click.
+type composeSendState struct {
+	Sent      bool   `json:"sent"`
+	Form      bool   `json:"form"`
+	SendForm  bool   `json:"sendForm"`
+	Status    string `json:"status"`
+	Summary   string `json:"summary"`
+	MailPane  bool   `json:"mailPane"`
+	Editables int    `json:"editables"`
+}
+
+const composeSendProbeJS = `(() => {
+	const sent = document.querySelector('#compose-sent');
+	return {
+		sent: !!sent,
+		form: !!document.querySelector('#compose form'),
+		sendForm: !!document.querySelector('[formaction="/compose/send"]'),
+		status: (document.querySelector('#compose-status') || {}).textContent || '',
+		summary: sent ? (sent.querySelector('.compose-sent-summary') || {}).textContent || '' : '',
+		mailPane: !!document.querySelector('#mail-pane'),
+		editables: document.querySelectorAll('#compose input, #compose textarea').length
+	};
+})()`
+
+// checkComposeSend drives a real SMTP send from a whole-page compose view and
+// asserts the completion view replaces the form. The view is opened by direct
+// navigation rather than swapped into #mail-pane, because that is the page shape
+// whose htmx send used to vanish: the response retargeted #mail-pane, which a
+// whole-page compose does not contain, so htmx silently dropped the 200 and left
+// the form — and its Send button — standing. The check also counts the POSTs to
+// /compose/send, so a fix that "restores" the completion by resending fails.
+func checkComposeSend(ctx context.Context, base string, env map[string]string, rec *netRecorder) {
+	user, pass := env["WEBMAIL_TEST1_USER"], env["WEBMAIL_TEST1_PASS"]
+	if env["WEBMAIL_SMTP_HOST"] == "" || user == "" || pass == "" {
+		addResult("COMPOSE-SEND", "SKIP", "SMTP settings missing from dev.env")
+		return
+	}
+	// The probe sends to its own mailbox so the cleanup can expunge both the
+	// delivered copy (INBOX) and the \\Sent copy by the unique subject.
+	subject := fmt.Sprintf("spike-compose-send-%d", time.Now().UnixNano())
+	defer func() { _, _ = runIMAP(env, imapComposeSendCleanupScript, subject) }()
+
+	if err := doSteps(ctx, 25*time.Second,
+		chromedp.Navigate(base+"/compose"),
+		chromedp.WaitVisible(chromedp.CSS("#compose-to")),
+	); err != nil {
+		addResult("COMPOSE-SEND", "FAIL", fmt.Sprintf("could not open /compose: %v", err))
+		return
+	}
+
+	before, err := evalJSON[composeSendState](ctx, 5*time.Second, composeSendProbeJS)
+	if err != nil || !before.Form {
+		addResult("COMPOSE-SEND", "FAIL", fmt.Sprintf("whole-page compose did not render its form (err=%v, state=%+v)", err, before))
+		return
+	}
+
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.SendKeys(chromedp.CSS("#compose-to"), user),
+		chromedp.SendKeys(chromedp.CSS("#compose-subject"), subject),
+		chromedp.SendKeys(chromedp.CSS("#compose-body"), "browser-smoke compose send probe; safe to delete.\n"),
+	); err != nil {
+		addResult("COMPOSE-SEND", "FAIL", fmt.Sprintf("could not fill the compose form: %v", err))
+		return
+	}
+
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Click(chromedp.CSS(`#compose button[formaction="/compose/send"]`)),
+	); err != nil {
+		addResult("COMPOSE-SEND", "FAIL", fmt.Sprintf("could not click Send: %v", err))
+		return
+	}
+
+	// A real SMTP transaction plus the \\Sent filing takes a round trip; poll
+	// rather than sleep a fixed budget.
+	deadline := time.Now().Add(40 * time.Second)
+	var last composeSendState
+	for {
+		last, err = evalJSON[composeSendState](ctx, 5*time.Second, composeSendProbeJS)
+		if err == nil && last.Sent {
+			break
+		}
+		if time.Now().After(deadline) {
+			status, ok := rec.lastStatus("POST", "/compose/send")
+			statusNote := "no POST /compose/send response observed"
+			if ok {
+				statusNote = fmt.Sprintf("POST /compose/send -> %d", status)
+			}
+			addResult("COMPOSE-SEND", "FAIL", fmt.Sprintf(
+				"no #compose-sent within 40s: form still present=%v, editable fields=%d, #compose-status=%q (%s)",
+				last.Form, last.Editables, strings.TrimSpace(last.Status), statusNote))
+			return
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+
+	posts := rec.count("POST", "/compose/send")
+	switch {
+	case last.Form || last.SendForm:
+		addResult("COMPOSE-SEND", "FAIL", fmt.Sprintf(
+			"#compose-sent rendered but the form survived: form=%v, send button=%v, editables=%d",
+			last.Form, last.SendForm, last.Editables))
+		return
+	case posts != 1:
+		addResult("COMPOSE-SEND", "FAIL", fmt.Sprintf(
+			"completion rendered but POST /compose/send was issued %d times, want 1", posts))
+		return
+	}
+
+	// The completion's primary next action must also work on this page shape: it
+	// used to target #mail-pane, which a whole-page compose lacks, so htmx
+	// inserted the fetched form inside the link instead of the completion.
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Click(chromedp.CSS(`#compose-sent a[hx-get="/compose"]`)),
+		chromedp.WaitVisible(chromedp.CSS("#compose-to")),
+	); err != nil {
+		addResult("COMPOSE-SEND", "FAIL", fmt.Sprintf(
+			"completion rendered but \"Compose another message\" did not bring the form back: %v", err))
+		return
+	}
+	next, err := evalJSON[composeSendState](ctx, 5*time.Second, composeSendProbeJS)
+	if err != nil || !next.Form || next.Sent {
+		addResult("COMPOSE-SEND", "FAIL", fmt.Sprintf(
+			"\"Compose another message\" left the page without a usable compose form (err=%v, state=%+v)", err, next))
+		return
+	}
+
+	addResult("COMPOSE-SEND", "PASS", fmt.Sprintf(
+		"whole-page compose (no #mail-pane=%v) sent %q: #compose-sent replaced the form, %d POST to /compose/send, summary %q, and \"Compose another message\" returned the form in place",
+		!last.MailPane, subject, posts, strings.TrimSpace(last.Summary)))
+}
+
 func formatUploadLog(log []uploadEvent, start int) string {
 	var parts []string
 	for _, e := range log {
@@ -688,6 +830,60 @@ try:
         c.store(",".join(n.decode() for n in nums), "+FLAGS", "(\\Deleted)")
         c.expunge()
     print(len(nums))
+finally:
+    try: c.logout()
+    except Exception: pass
+`
+
+// imapComposeSendCleanupScript removes the smoke's own send from both places it
+// lands: the INBOX copy the mail server delivers to the sender's own account and
+// the Sent copy the app files. The Sent mailbox is resolved from its \\Sent
+// special-use flag rather than assumed to be named "Sent". Delivery is
+// asynchronous, so the script retries until two consecutive passes find nothing.
+const imapComposeSendCleanupScript = `
+import imaplib, os, sys, time
+host=os.environ["SPIKE_IMAP_HOST"]; port=int(os.environ["SPIKE_IMAP_PORT"])
+user=os.environ["SPIKE_IMAP_USER"]; pw=os.environ["SPIKE_IMAP_PASS"]
+subj=os.environ["SPIKE_SUBJECT"]
+
+def sent_mailbox(c):
+    typ, data = c.list()
+    for raw in data or []:
+        line = raw.decode("utf-8", "replace")
+        if "\\Sent" not in line:
+            continue
+        name = line.split(') ', 1)[-1].split(' ', 1)[-1].strip()
+        if name.startswith('"') and name.endswith('"'):
+            name = name[1:-1]
+        return name
+    return "Sent"
+
+c=imaplib.IMAP4_SSL(host, port)
+total=0; empty_passes=0
+try:
+    c.login(user, pw)
+    boxes = ["INBOX", sent_mailbox(c)]
+    for _ in range(12):
+        found=0
+        for box in boxes:
+            typ, _ = c.select(box)
+            if typ != "OK":
+                continue
+            typ, data = c.search(None, "SUBJECT", '"'+subj+'"')
+            nums = data[0].split() if typ == "OK" and data and data[0] else []
+            if nums:
+                c.store(",".join(n.decode() for n in nums), "+FLAGS", "(\\Deleted)")
+                c.expunge()
+                found += len(nums)
+        total += found
+        if found:
+            empty_passes = 0
+        else:
+            empty_passes += 1
+            if empty_passes >= 2:
+                break
+        time.sleep(1)
+    print(total)
 finally:
     try: c.logout()
     except Exception: pass
@@ -2944,6 +3140,20 @@ func (r *netRecorder) lastStatus(method, urlSuffix string) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+// count returns how many responses were observed for requests with the given
+// method and URL suffix.
+func (r *netRecorder) count(method, urlSuffix string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, rec := range r.records {
+		if rec.method == method && strings.HasSuffix(rec.url, urlSuffix) {
+			n++
+		}
+	}
+	return n
 }
 
 func (r *netRecorder) onFinished(ev network.EventLoadingFinished) {
