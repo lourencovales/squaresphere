@@ -210,10 +210,16 @@ no mutation, matching the existing `/mail/bulk/delete/confirm` convention.
 
 **One route carries an extra parameter, with the same path and semantics.**
 `GET /mail/message` now accepts an optional `back` parameter — the full
-same-origin page the message was opened from. It is validated to a `/mail/` path
-and travels in the URL, not a cookie; an absent or invalid value falls back to
-the folder list. The route, its existing `folder`, `page` and `uid` parameters,
+same-origin page the message was opened from. It is validated to `/mail` or a
+`/mail/` path and travels in the URL, not a cookie; an absent or invalid value
+falls back to the folder list. The route, its existing `folder`, `page` and `uid` parameters,
 and the rendered message are otherwise unchanged.
+
+**Transport budget.** Compose's HTTP request-body allowance accounts for the
+base64 expansion of attachments restored from a saved draft. The decoded message
+and attachment size limits are unchanged. The global middleware uses the same
+outer allowance, so non-compose routes also tolerate that larger transport body;
+their route-specific validation is unchanged.
 
 **No schema change.** v1.6 adds no migration on either backend. The saved draft
 is a marker-tagged message in the account's `\Drafts` folder (the same
