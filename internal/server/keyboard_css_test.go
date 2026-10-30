@@ -5,6 +5,24 @@ import (
 	"testing"
 )
 
+// TestAppCSSMarksTheKeyboardCursorWithTheSelectedClass proves the j/k cursor is
+// the `.message-row.selected` treatment and that the sheet styles no
+// aria-selected row: aria-selected is not supported on `row`, so the attribute
+// went rather than the table turning into a grid. The focus ring j/k lands on the
+// row's message link comes from the sheet-wide :focus-visible rule, so the row
+// needs no ring rule of its own.
+func TestAppCSSMarksTheKeyboardCursorWithTheSelectedClass(t *testing.T) {
+	css := servedStylesheet(t)
+
+	rule := cssRule(t, css, ".message-row.selected")
+	if !strings.Contains(rule, "background: var(--selected)") {
+		t.Errorf(".message-row.selected does not paint the current row:\n%s", rule)
+	}
+	if strings.Contains(css, "aria-selected") {
+		t.Error("app.css still styles aria-selected, which an ordinary table row does not support")
+	}
+}
+
 // TestAppCSSHelpDialogIsANativePanel proves the shortcut help is the native
 // <dialog> wearing the app's one panel treatment — surface, border, radius —
 // with a backdrop mixed from an existing token and no shadow, no new colour and

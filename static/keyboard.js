@@ -4,8 +4,10 @@
 // its own request, so the server-rendered markup stays the single source of
 // truth for what a key does:
 //
-//   j / k      select the next / previous message row in the open list
-//   o / Enter  open the selected message (clicks its .message-link)
+//   j / k      make the next / previous message row current: the row takes the
+//              visual selection and its .message-link takes DOM focus
+//   o / Enter  open the current message (o clicks its .message-link; Enter on a
+//              focused link is the browser's own activation)
 //   r          reply   (clicks [data-shortcut-action="reply"])
 //   d          delete  (clicks [data-shortcut-action="delete"])
 //   f          forward (clicks [data-shortcut-action="forward"])
@@ -51,19 +53,25 @@
     return -1;
   }
 
+  // select makes row `index` the current row. It carries the visual selection
+  // (the .selected class) and its message link takes DOM focus, so assistive
+  // technology reads the row the cursor is on the way it reads any focused
+  // control, and Enter works as the browser's own activation of a link. An
+  // ordinary table row is not a grid cell, so aria-selected does not apply to it
+  // and is not set at all; the class plus the focused link carry the state.
+  // The index is clamped, so the cursor stops at either end of the list.
   function select(list, index) {
     if (!list.length) return;
     var next = Math.max(0, Math.min(list.length - 1, index));
     list.forEach(function (row, i) {
-      var on = i === next;
-      row.classList.toggle("selected", on);
-      if (on) {
-        row.setAttribute("aria-selected", "true");
-        row.scrollIntoView({ block: "nearest" });
-      } else {
-        row.removeAttribute("aria-selected");
-      }
+      row.classList.toggle("selected", i === next);
     });
+    var row = list[next];
+    var link = row.querySelector(".message-link");
+    // Focus without scrolling, then scroll the whole row into view: a row taller
+    // than the viewport would otherwise leave the list showing only the link.
+    if (link) link.focus({ preventScroll: true });
+    row.scrollIntoView({ block: "nearest" });
   }
 
   function openSelected() {

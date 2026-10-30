@@ -422,6 +422,41 @@ func TestKeyboardScriptBindsShortcuts(t *testing.T) {
 	}
 }
 
+// TestKeyboardScriptMovesFocusToTheRowLink proves j/k carries DOM focus to the
+// current row's message link, so a screen reader follows the cursor the way it
+// follows any focused control and Enter activates a real target. The current row
+// is marked with the .selected class alone: aria-selected is not supported on an
+// ordinary table row, so the script must not write it.
+func TestKeyboardScriptMovesFocusToTheRowLink(t *testing.T) {
+	rec := get(t, "/static/keyboard.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+
+	// select() is the only place the cursor moves, and it is what the j and k
+	// cases call, so the link focus has to live there.
+	selectAt := strings.Index(body, "function select(")
+	drainAt := strings.Index(body, "function openSelected(")
+	if selectAt < 0 || drainAt < selectAt {
+		t.Fatalf("keyboard.js has no select() body to read")
+	}
+	selectBody := body[selectAt:drainAt]
+	for _, want := range []string{
+		`.message-link`,
+		`.focus(`,
+		`classList.toggle("selected"`,
+		`scrollIntoView({ block: "nearest" })`,
+	} {
+		if !strings.Contains(selectBody, want) {
+			t.Errorf("select() missing %q:\n%s", want, selectBody)
+		}
+	}
+	if strings.Contains(body, `setAttribute("aria-selected"`) {
+		t.Error("keyboard.js still sets aria-selected, which an ordinary table row does not support")
+	}
+}
+
 // TestKeyboardScriptDrivesHelpDialogAndQuickFilter proves `?` drives the native
 // <dialog id="keyboard-help"> rather than the <details> block v1.2 removed, that
 // `/` reaches the quick filter ticket 01 added, and that the dialog is closed

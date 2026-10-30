@@ -38,11 +38,23 @@ import (
 )
 
 const (
-	appBase     = "http://127.0.0.1:8080"
+	appBase = "http://127.0.0.1:8080"
+	// appBaseEnv overrides appBase, so a probe can address an app started from
+	// another checkout (a worktree's own build) without editing this file.
+	appBaseEnv  = "WEBMAIL_SMOKE_BASE"
 	chromePath  = "/home/claude/.cache/chrome-headless-shell/chrome-headless-shell-linux64/chrome-headless-shell"
 	devEnvPath  = "/home/claude/webmail-dev/dev.env"
 	overallTime = 300 * time.Second
 )
+
+// probeBase is the app the probe drives: appBase unless WEBMAIL_SMOKE_BASE says
+// otherwise.
+func probeBase() string {
+	if v := strings.TrimRight(os.Getenv(appBaseEnv), "/"); v != "" {
+		return v
+	}
+	return appBase
+}
 
 // checkResult is one row of the final summary table.
 type checkResult struct {
@@ -75,7 +87,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	base := appBase
+	base := probeBase()
 
 	// Overall watchdog: the probe must never hang a lane.
 	watchdog := time.AfterFunc(overallTime, func() {
@@ -1048,44 +1060,154 @@ func ensureMailRows(ctx context.Context, base string) error {
 
 // ---------- CHECK: keyboard navigation ----------
 
+// keyboardCursor is what the browser can see of the j/k cursor: the row the
+// script paints as current and how many rows carry that mark, the row that holds
+// DOM focus and whether that focus sits on the row's message link, and how many
+// rows still carry aria-selected — an attribute an ordinary table row does not
+// support.
+type keyboardCursor struct {
+	Total    int  `json:"total"`
+	Current  int  `json:"current"`
+	Currents int  `json:"currents"`
+	Focused  int  `json:"focused"`
+	OnLink   bool `json:"onLink"`
+	Aria     int  `json:"aria"`
+}
+
+func readKeyboardCursor(ctx context.Context) keyboardCursor {
+	cur, _ := evalJSON[keyboardCursor](ctx, 5*time.Second, `(() => {
+		const rows = Array.prototype.slice.call(document.querySelectorAll('[data-message-row]'));
+		const active = document.activeElement;
+		return {
+			total: rows.length,
+			current: rows.findIndex(r => r.classList.contains('selected')),
+			currents: rows.filter(r => r.classList.contains('selected')).length,
+			focused: rows.findIndex(r => active && r.contains(active)),
+			onLink: !!(active && active.classList && active.classList.contains('message-link')),
+			aria: rows.filter(r => r.hasAttribute('aria-selected')).length
+		};
+	})()`)
+	return cur
+}
+
+// keyboardSelection is the checkbox half of the check: how many uid boxes are
+// checked, whether the cursor row's own box is one of them, the bar's count text
+// and whether the bar is on screen.
+type keyboardSelection struct {
+	Checked       int    `json:"checked"`
+	CursorChecked bool   `json:"cursorChecked"`
+	Count         string `json:"count"`
+	Bar           bool   `json:"bar"`
+}
+
+func readKeyboardSelection(ctx context.Context) keyboardSelection {
+	sel, _ := evalJSON[keyboardSelection](ctx, 5*time.Second, `(() => {
+		const rows = Array.prototype.slice.call(document.querySelectorAll('[data-message-row]'));
+		const current = rows.find(r => r.classList.contains('selected'));
+		const box = current ? current.querySelector("input[name='uid']") : null;
+		const bar = document.querySelector('[data-bulk-actions]');
+		const count = document.querySelector('[data-bulk-count]');
+		return {
+			checked: document.querySelectorAll("#bulk-form input[name='uid']:checked").length,
+			cursorChecked: !!(box && box.checked),
+			count: count ? count.textContent.trim() : '',
+			bar: !!(bar && !bar.hidden)
+		};
+	})()`)
+	return sel
+}
+
 func checkKeyboard(ctx context.Context, base string) {
 	if err := ensureMailRows(ctx, base); err != nil {
 		addResult("KEYBOARD", "FAIL", fmt.Sprintf("could not open /mail with message rows: %v", err))
 		return
 	}
 
-	selected := func() (int, error) {
-		return evalJSON[int](ctx, 5*time.Second, `(() => {
-			const rows = Array.prototype.slice.call(document.querySelectorAll('[data-message-row]'));
-			return rows.findIndex(r => r.getAttribute('aria-selected') === 'true');
-		})()`)
-	}
 	press := func(key string) error {
 		return doSteps(ctx, 5*time.Second, chromedp.KeyEvent(key))
 	}
+	// `j` moves the cursor down and `k` up. Both also move DOM focus onto the
+	// current row's message link, so a screen reader follows the cursor and Enter
+	// has a real target; the list clamps at both ends, so the second `k` at row 0
+	// stays on row 0. `aria-selected` is not supported on an ordinary table row,
+	// so no row may carry it. A realtime out-of-band swap can re-render the list
+	// between two presses and drop the cursor (no row marked current, focus back
+	// on the body): that is a list refresh, not a keyboard failure, so a step is
+	// retried on the fresh list instead of being reported.
+	type cursorStep struct {
+		key  string
+		want int
+	}
+	var cursorTrail []string
+	settled := false
+	for attempt := 0; attempt < 3 && !settled; attempt++ {
+		settled = true
+		cursorTrail = nil
+		for _, step := range []cursorStep{{"j", 0}, {"j", 1}, {"k", 0}, {"k", 0}} {
+			if err := press(step.key); err != nil {
+				addResult("KEYBOARD", "FAIL", fmt.Sprintf("key %s failed: %v", step.key, err))
+				return
+			}
+			cur := readKeyboardCursor(ctx)
+			if cur.Current == -1 {
+				// The list was re-rendered out of band and the cursor with it:
+				// the sequence starts over on the fresh list.
+				settled = false
+				break
+			}
+			if cur.Current != step.want || cur.Currents != 1 || cur.Focused != step.want ||
+				!cur.OnLink || cur.Aria != 0 {
+				addResult("KEYBOARD", "FAIL", fmt.Sprintf(
+					"key %s left the cursor wrong: %d rows in the list, current row %d (%d rows marked current), focused row %d, focus on the message link %v, aria-selected rows %d (want row %d, marked once, focused through its link, no aria-selected)",
+					step.key, cur.Total, cur.Current, cur.Currents, cur.Focused, cur.OnLink, cur.Aria, step.want))
+				return
+			}
+			cursorTrail = append(cursorTrail, fmt.Sprintf("%s->%d", step.key, cur.Current))
+		}
+	}
+	if !settled {
+		addResult("KEYBOARD", "FAIL", "the message list re-rendered on every attempt, so j/k could not be observed")
+		return
+	}
 
-	// From an unselected list, `j` selects row 0 and a following `k` clamps
-	// back to row 0 (no move), so step down once more between them to observe a
-	// real move in both directions.
-	if err := press("j"); err != nil {
-		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key j failed: %v", err))
-		return
+	// `x` toggles the cursor row's own checkbox, not some other row, and the
+	// count the bar shows is the size of the selection it produced. A swap that
+	// dropped the cursor is absorbed the same way: the row is re-taken with `j`
+	// and `x` pressed again on the fresh list.
+	var checked keyboardSelection
+	for attempt := 0; attempt < 3; attempt++ {
+		if err := press("x"); err != nil {
+			addResult("KEYBOARD", "FAIL", fmt.Sprintf("key x to select a row failed: %v", err))
+			return
+		}
+		checked = readKeyboardSelection(ctx)
+		if checked.Bar && checked.Checked == 1 && checked.CursorChecked && checked.Count == "1 selected" {
+			break
+		}
+		// The same out-of-band refresh can drop the cursor; retake the first row.
+		if cur := readKeyboardCursor(ctx); cur.Current != -1 {
+			break
+		}
+		if err := press("j"); err != nil {
+			addResult("KEYBOARD", "FAIL", fmt.Sprintf("key j after a list refresh failed: %v", err))
+			return
+		}
 	}
-	i0, _ := selected()
-	if err := press("j"); err != nil {
-		addResult("KEYBOARD", "FAIL", fmt.Sprintf("second key j failed: %v", err))
-		return
-	}
-	i1, _ := selected()
-	if err := press("k"); err != nil {
-		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key k failed: %v", err))
-		return
-	}
-	i2, _ := selected()
-
-	if i0 != 0 || i1 != 1 || i2 != 0 {
+	if !checked.Bar || checked.Checked != 1 || !checked.CursorChecked || checked.Count != "1 selected" {
 		addResult("KEYBOARD", "FAIL", fmt.Sprintf(
-			"selection did not move as expected: j->%d, j->%d, k->%d (want 0,1,0)", i0, i1, i2))
+			"x did not toggle the cursor row: checked %d boxes, cursor row checked %v, count %q, bar shown %v (want 1, true, \"1 selected\", true)",
+			checked.Checked, checked.CursorChecked, checked.Count, checked.Bar))
+		return
+	}
+	if err := press("x"); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("second key x failed: %v", err))
+		return
+	}
+	unchecked := readKeyboardSelection(ctx)
+	if unchecked.Bar || unchecked.Checked != 0 || unchecked.CursorChecked || unchecked.Count != "0 selected" {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf(
+			"a second x did not clear the same row: checked %d boxes, cursor row checked %v, count %q, bar shown %v (want 0, false, \"0 selected\", false)",
+			unchecked.Checked, unchecked.CursorChecked, unchecked.Count, unchecked.Bar))
 		return
 	}
 
@@ -1132,7 +1254,7 @@ func checkKeyboard(ctx context.Context, base string) {
 		addResult("KEYBOARD", "FAIL", "shortcut help did not reopen for the modal-gating step")
 		return
 	}
-	gateBefore, _ := selected()
+	gateBefore := readKeyboardCursor(ctx)
 	if err := press("j"); err != nil {
 		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key j behind the dialog failed: %v", err))
 		return
@@ -1141,12 +1263,12 @@ func checkKeyboard(ctx context.Context, base string) {
 		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key x behind the dialog failed: %v", err))
 		return
 	}
-	gateAfter, _ := selected()
+	gateAfter := readKeyboardCursor(ctx)
 	gateBar, _ := barShown()
-	if gateBefore != gateAfter || gateBar {
+	if gateBar || (gateBefore.Current != -1 && gateAfter.Current != -1 && gateBefore.Current != gateAfter.Current) {
 		addResult("KEYBOARD", "FAIL", fmt.Sprintf(
 			"page shortcuts fired behind the open help dialog: cursor row %d -> %d, bulk bar shown %v",
-			gateBefore, gateAfter, gateBar))
+			gateBefore.Current, gateAfter.Current, gateBar))
 		return
 	}
 
@@ -1187,10 +1309,136 @@ func checkKeyboard(ctx context.Context, base string) {
 		return
 	}
 
+	// A text field keeps its keys: `/` moves the caret into the folder's quick
+	// filter, and a `j` typed there is a character, not a row move. The filter
+	// form's htmx trigger is detached first so the typed character cannot start a
+	// filter request mid-check; the next navigation restores it from the server.
+	type fieldState struct {
+		Focused bool   `json:"focused"`
+		After   bool   `json:"after"`
+		Value   string `json:"value"`
+	}
+	field, _ := evalJSON[fieldState](ctx, 5*time.Second, `(() => {
+		const f = document.getElementById('quick-filter-q');
+		if (!f) return { focused: false, after: false, value: '' };
+		const form = f.closest('form');
+		if (form) form.removeAttribute('hx-trigger');
+		f.focus();
+		return { focused: document.activeElement === f, after: false, value: f.value };
+	})()`)
+	if !field.Focused {
+		addResult("KEYBOARD", "FAIL", "`/` did not focus the quick filter")
+		return
+	}
+	if err := press("j"); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key j in the quick filter failed: %v", err))
+		return
+	}
+	typed, _ := evalJSON[fieldState](ctx, 5*time.Second, `(() => {
+		const f = document.getElementById('quick-filter-q');
+		return { focused: false, after: false, value: f ? f.value : '' };
+	})()`)
+	// The character is the proof the shortcut gate held: a binding that acted on
+	// `j` would have called preventDefault and nothing would have been inserted.
+	if !strings.HasSuffix(typed.Value, "j") {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf(
+			"a `j` typed into the focused quick filter was not left to the field (value %q)", typed.Value))
+		return
+	}
+
+	// Enter opens the message the cursor is on: with DOM focus on its link the
+	// browser activates that link natively and htmx swaps the message into
+	// #mail-pane. The row's own subject is the expectation, so another message
+	// cannot satisfy the check. The list is cache-backed, so a row can outlive the
+	// message behind it (an earlier check appends and expunges one): such a row
+	// opens to a rendered error instead of a view, and the check moves to the next
+	// row rather than reporting a keyboard failure.
+	type openedMessage struct {
+		Open    bool   `json:"open"`
+		Subject string `json:"subject"`
+		Error   string `json:"error"`
+	}
+	readOpened := func() openedMessage {
+		view, _ := evalJSON[openedMessage](ctx, 5*time.Second, `(() => {
+			const v = document.getElementById('message-view');
+			const h = document.getElementById('message-subject');
+			const e = v ? v.querySelector('.message-error') : null;
+			return {
+				open: !!v,
+				subject: h ? h.textContent.trim() : '',
+				error: e ? e.textContent.trim() : ''
+			};
+		})()`)
+		return view
+	}
+	wantSubjectScript := `(() => {
+		const row = document.querySelector('[data-message-row].selected');
+		const a = row ? row.querySelector('.message-link') : null;
+		if (!a) return '';
+		const copy = a.cloneNode(true);
+		copy.querySelectorAll('[title]').forEach(n => n.remove());
+		return copy.textContent.trim();
+	})()`
+
+	opened := ""
+	staleRows := 0
+	for row := 0; row < 4; row++ {
+		if err := ensureMailRows(ctx, base); err != nil {
+			addResult("KEYBOARD", "FAIL", fmt.Sprintf("could not reopen /mail for the Enter check: %v", err))
+			return
+		}
+		for press := 0; press <= row; press++ {
+			if err := doSteps(ctx, 5*time.Second, chromedp.KeyEvent("j")); err != nil {
+				addResult("KEYBOARD", "FAIL", fmt.Sprintf("key j before Enter failed: %v", err))
+				return
+			}
+		}
+		wantSubject, _ := evalJSON[string](ctx, 5*time.Second, wantSubjectScript)
+		if wantSubject == "" {
+			addResult("KEYBOARD", "FAIL", fmt.Sprintf("could not read row %d's subject before pressing Enter", row))
+			return
+		}
+		if err := press(kb.Enter); err != nil {
+			addResult("KEYBOARD", "FAIL", fmt.Sprintf("key Enter failed: %v", err))
+			return
+		}
+		var view openedMessage
+		deadline := time.Now().Add(15 * time.Second)
+		for {
+			view = readOpened()
+			if view.Open || time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		if !view.Open {
+			addResult("KEYBOARD", "FAIL", fmt.Sprintf(
+				"Enter on the focused row opened no message within 15s (want %q)", wantSubject))
+			return
+		}
+		if view.Error != "" {
+			staleRows++
+			continue
+		}
+		if view.Subject != wantSubject {
+			addResult("KEYBOARD", "FAIL", fmt.Sprintf(
+				"Enter opened %q, not the focused row's %q", view.Subject, wantSubject))
+			return
+		}
+		opened = view.Subject
+		break
+	}
+	if opened == "" {
+		addResult("KEYBOARD", "FAIL", "Enter opened no row on the first four rows of the list")
+		return
+	}
+
 	addResult("KEYBOARD", "PASS", fmt.Sprintf(
-		"j/k moved row selection (j->%d, j->%d, k->%d); ? toggled the shortcut help dialog (open %v -> %v -> %v); "+
-			"j/x behind the open dialog left it alone (cursor row %d -> %d, bulk bar shown %v); Esc closed the dialog before touching the selection",
-		i0, i1, i2, h0, h1, h2, gateBefore, gateAfter, gateBar))
+		"j/k moved the cursor and its DOM focus onto the row link (%s); x checked then cleared the cursor row (count %q -> %q, bar %v -> %v) with no aria-selected on any row; "+
+			"? toggled the shortcut help dialog (open %v -> %v -> %v); j/x behind the open dialog left it alone (cursor row %d -> %d, bulk bar shown %v); Esc closed the dialog before touching the selection; "+
+			"j typed into the focused quick filter stayed in the field; Enter on the focused row opened it (%q, %d cache-stale row(s) skipped)",
+		strings.Join(cursorTrail, ", "), checked.Count, unchecked.Count, checked.Bar, unchecked.Bar,
+		h0, h1, h2, gateBefore.Current, gateAfter.Current, gateBar, opened, staleRows))
 }
 
 // ---------- CHECK: failed login fragment ----------
