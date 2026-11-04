@@ -6,8 +6,13 @@
  * pick a theme, and the app CSP (style-src 'self' 'unsafe-inline') allows this
  * file to load from /static/.
  *
- * Layout: .mail-body is a three-pane grid on wide screens (folders | list |
- * message) and collapses to a single scrolling column on narrow screens.
+ * Layout (v1.7 grammar): #main is a capped, centred shell, so content grows to
+ * --shell-measure and then splits the leftover width into even gutters instead
+ * of pinning to the left edge of a wide monitor. Inside it, .mail-body is the
+ * desktop pane grid — a sidebar beside one flexible column that the list and an
+ * opened message share — and it collapses to a single scrolling column on
+ * narrow screens. The grammar's other values (measures, the control scale, the
+ * spacing ladder, the pane proportions) are declared on :root below.
  *
  * Stacking: three levels, each the lowest that carries its job. The offline
  * banner paints at 100 above everything; the skip link takes 10 so it clears
@@ -31,6 +36,40 @@
   --danger: #d22e33;
   --focus: #c07800;
   --radius: 6px;
+
+  /* Layout grammar (v1.7). Surfaces compose from these instead of restating
+   * literals, so geometry is decided once. The grammar caps and composes; it
+   * never compacts, because comfortable density is the house style.
+   *
+   * - The shell: content stops growing at --shell-measure and centres in the
+   *   space beyond it.
+   * - Measures: --measure-prose is the line length prose reads at (a line the
+   *   eye can return to), --measure-form the width a form's fields run to, and
+   *   --measure-dialog the cap on a panel that opens over the page.
+   * - Controls: one height and one padding for every text field, select,
+   *   button and textarea, with the phone's 44px target as the second step.
+   * - Rhythm: one ladder of quarter-rem steps; a gap is a rung, not a number.
+   * - Panes: the sidebar column (never narrower than --pane-sidebar-min, never
+   *   wider than --pane-sidebar-width) beside one flexible column the list and
+   *   an opened message share, floored at --pane-list-min so neither of them
+   *   squeezes into a strip.
+   */
+  --shell-measure: 84rem;
+  --measure-prose: 72ch;
+  --measure-form: 30rem;
+  --measure-dialog: 34rem;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --control-height: 2.25rem;
+  --control-height-touch: 2.75rem;
+  --control-pad-block: var(--space-1);
+  --control-pad-inline: var(--space-3);
+  --pane-sidebar-min: 12rem;
+  --pane-sidebar-width: 16rem;
+  --pane-list-min: 24rem;
+  --pane-gap: var(--space-3);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -75,6 +114,16 @@ a {
 
 #main:focus {
   outline: none;
+}
+
+/* The shell (v1.7): one capped, centred column. Past --shell-measure the
+ * content stops growing and the remaining width splits evenly on either side,
+ * so a 1440- or 3072-pixel viewport reads as a balanced page instead of a
+ * workspace pinned to its left edge. Everything outside the shell — the
+ * offline banner, the status footer — stays full-bleed. */
+#main {
+  max-width: var(--shell-measure);
+  margin-inline: auto;
 }
 
 .visually-hidden {
@@ -124,18 +173,25 @@ a {
  * also the element an htmx swap replaces (hx-target="#login"), so a swapped
  * fragment can never nest inside a second panel. `min()` lets the measure win
  * on a desktop and leaves a phone a 1rem inset instead of a horizontal
- * scrollbar. */
+ * scrollbar.
+ *
+ * The panel's inset is the ladder's top step, the inline inset the settings
+ * section states, and everything inside it — heading, field rows, error — is
+ * spaced by rungs of the same ladder, so the panel composes instead of carrying
+ * numbers of its own. The 26rem cap is the surface's own measure: it is
+ * narrower than `--measure-form`, which is what DESIGN.md allows and records
+ * for this page. */
 .login {
   max-width: min(26rem, 100% - 2rem);
   margin: 2rem auto;
-  padding: 1.5rem;
+  padding: var(--space-4);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
 
 .login h1 {
-  margin: 0 0 1rem;
+  margin: 0 0 var(--space-4);
   font-size: 1.25rem;
 }
 
@@ -144,8 +200,8 @@ a {
 .login-field {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
-  margin: 0 0 0.75rem;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-3);
 }
 
 .login-field label {
@@ -153,16 +209,18 @@ a {
   font-size: 0.9rem;
 }
 
+/* The field fills the capped panel; its height and padding come from the shared
+ * control block, so the panel states no box of its own and its two rows line up
+ * with the scale every other surface uses. */
 .login-field input {
   width: 100%;
-  padding: 0.4rem 0.5rem;
 }
 
 /* The one generic login error: the class is the only thing distinguishing it,
  * and the panel is a surface, so danger ink on the surface is the measured
  * pair. */
 .login .error {
-  margin: 0 0 1rem;
+  margin: 0 0 var(--space-4);
   color: var(--danger);
   font-weight: 600;
 }
@@ -171,17 +229,26 @@ a {
   width: 100%;
 }
 
+/* == surface: mail == */
+
+/* The mailbox composes from the grammar rather than inventing geometry: the app
+ * bar is one row of chrome across the shell, the panes are the grammar's two
+ * tracks, and every block inside them spaces on the ladder. The actions sit on
+ * the bar's leading edge and the session controls on its trailing edge, so the
+ * row reads as two deliberate groups instead of one run-on line.
+ */
+
 .mail {
-  padding: 0.75rem;
+  padding: var(--space-3);
 }
 
 .mail-toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem 1rem;
+  gap: var(--space-2) var(--space-4);
   align-items: center;
-  padding: 0.5rem 0.75rem;
-  margin-bottom: 0.75rem;
+  padding: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-3);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -194,26 +261,178 @@ a {
 
 .mail-toolbar-actions {
   display: flex;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
 
-.mail-search {
+/* Pushed to the trailing edge, so "who you are" is not left floating in the
+ * middle of the bar with empty space beside it. The phone query hides both
+ * elements, so this placement never reaches the narrow shell. */
+.mail-toolbar > .identity {
+  margin-left: auto;
+}
+
+/* == surface: search page ==
+ *
+ * The dedicated search page (ticket v1.5/09) is one column: the way back, one
+ * primary input, a disclosure for the rest of the criteria, the scope choice,
+ * and the results in the same .mail-pane panel the message list uses. Nothing
+ * here introduces a colour or an elevation: the chips are control-bg pills with
+ * a border-control edge, the same treatment as the quick filter's chips.
+ */
+
+/* The page composes the way the mailbox does: the criteria form is a column of
+ * the grammar's form measure beside the result pane, which takes the flexible
+ * column and is floored at the list minimum. Stacked, the 30rem form sat over a
+ * table running the shell's whole width and the two blocks read as unrelated.
+ * The form track is shrinkable — minmax(0, …) — because the result column keeps
+ * its 24rem floor: between 48rem and the measure's sum the two tracks must give
+ * way inside the page rather than push the grid past it.
+ * Below 48rem the two columns become one, which is the shape the phone shipped
+ * with. */
+.search-page {
+  display: grid;
+  grid-template-columns: minmax(0, var(--measure-form)) minmax(var(--pane-list-min), 1fr);
+  gap: var(--pane-gap);
+  align-items: start;
+  padding: var(--space-3);
+}
+
+/* The page's own bar is the header of the page, not a pane, so it spans both
+ * columns and takes the grid's gap instead of a margin of its own. */
+.search-toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem 0.75rem;
-  align-items: end;
+  grid-column: 1 / -1;
+  gap: var(--space-2) var(--space-3);
+  align-items: baseline;
+  margin-bottom: 0;
 }
 
-.mail-search label {
+/* The criteria form is a form, so it takes the grammar's form measure rather
+ * than a width of its own: a panel wider than that, beside a results table
+ * running the shell's full width, read as two unrelated blocks. */
+.search-form {
   display: flex;
   flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  max-width: var(--measure-form);
+  padding: var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.search-form label,
+.search-form legend,
+.search-hint {
   font-size: 0.8rem;
   color: var(--text-muted);
 }
 
-.mail-search input[type="search"],
-.mail-search input[type="date"] {
-  min-width: 8rem;
+/* A field fills its row of the criteria grid instead of keeping the platform
+ * input's intrinsic 20-character box. The floor is a width, so it belongs to
+ * the wrapped fields only: on the form's own column axis a flex basis would be
+ * a height, and the primary field would open a blank band under itself. */
+.search-field {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+}
+
+.search-more-body .search-field {
+  flex: 1 1 10rem;
+}
+
+.search-field input {
+  width: 100%;
+}
+
+/* The form's one action is a control, not a banner: left to stretch it would
+ * fill the panel's whole measure and outweigh the fields above it. */
+.search-form > button[type="submit"] {
+  align-self: start;
+}
+
+.search-more > summary {
+  cursor: pointer;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.search-more-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  padding-top: var(--space-1);
+}
+
+.search-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+}
+
+.search-check {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.search-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.search-scope > label {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  color: var(--text);
+}
+
+.search-hint {
+  margin: 0;
+}
+
+.search-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+
+.search-chip {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  padding: 0.1rem 0.6rem;
+  background: var(--control-bg);
+  border: 1px solid var(--border-control);
+  border-radius: 999px;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.search-chip-remove {
+  color: var(--text-muted);
+}
+
+/*
+ * The result rows name the folder a message was found in when the search
+ * spanned folders, so the date column does not read as if every row came from
+ * the same place. Muted, so the date stays the row's metadata.
+ */
+.message-folder {
+  color: var(--text-muted);
 }
 
 /* The narrow-screen menu carries what the desktop nav and the app bar hold at
@@ -227,7 +446,7 @@ a {
  * which both palettes declare. */
 .mail-menu > summary {
   cursor: pointer;
-  padding: 0.25rem 0.6rem;
+  padding: var(--space-1) var(--space-2);
   background: var(--surface-muted);
   border: 1px solid var(--border-control);
   border-radius: var(--radius);
@@ -236,37 +455,22 @@ a {
 .mail-menu nav {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
-  padding-top: 0.4rem;
+  gap: var(--space-1);
+  padding-top: var(--space-1);
 }
 
-/* The filters ship inside <details open> so the wide layout keeps the single
- * row the form had before: the summary is hidden and the disclosure's body is
- * one flex row, which the form places between the subject field and the
- * button. Styling the body rather than flattening the details keeps this clear
- * of ::details-content, which every engine renders as a box of its own. The
- * max-width query below restores the disclosure once the row no longer fits. */
-.mail-search .search-filters {
-  flex: 0 1 auto;
-}
-
-.mail-search .search-filters > summary {
-  display: none;
-}
-
-.mail-search .search-filters-body {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 0.75rem;
-  align-items: end;
-}
-
-/* Three-pane layout: folders, message list, opened message. On wide screens
- * the panes sit side by side; narrow screens stack them. */
+/* Pane grid: a stable navigation sidebar beside one flexible column. An opened
+ * message takes that column in place of the list rather than claiming a track
+ * of its own, so the shell keeps one geometry whether the list or the message
+ * is on screen: the sidebar yields width down to --pane-sidebar-min, and the
+ * flexible column never narrows past --pane-list-min. Narrow screens stack the
+ * panes (see the 48rem query). */
 .mail-body {
   display: grid;
-  grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr);
-  gap: 0.75rem;
+  grid-template-columns:
+    minmax(var(--pane-sidebar-min), var(--pane-sidebar-width))
+    minmax(var(--pane-list-min), 1fr);
+  gap: var(--pane-gap);
   align-items: start;
 }
 
@@ -275,7 +479,7 @@ a {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 0.5rem;
+  padding: var(--space-2);
   min-width: 0;
 }
 
@@ -287,14 +491,14 @@ a {
 }
 
 .folder-children {
-  padding-left: 0.75rem;
+  padding-left: var(--space-3);
 }
 
 .folder-link {
   display: flex;
   justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.25rem 0.4rem;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--radius);
   text-decoration: none;
   color: var(--text);
@@ -313,9 +517,27 @@ a {
   background: var(--accent);
   color: var(--accent-contrast);
   border-radius: 999px;
-  padding: 0 0.4rem;
+  padding: 0 var(--space-2);
   font-size: 0.75rem;
   font-weight: 600;
+}
+
+/* The quota is the sidebar's one meter: metadata ink, tabular figures and the
+ * platform progress element tinted by the shared accent-color rule, so it reads
+ * as part of the folder list instead of a raw box under it. */
+.folder-quota {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.quota-bar {
+  width: 100%;
+  margin: 0;
 }
 
 .message-table {
@@ -330,8 +552,45 @@ a {
   border-bottom: 1px solid var(--border);
 }
 
-.message-row.selected,
-.message-row[aria-selected="true"] {
+/* The result table is a fixed three-column grid rather than a table that grows
+ * to whatever its widest subject needs: the sender keeps a narrow lane with an
+ * ellipsis, the date a lane wide enough for the folder name the results carry,
+ * and the subject takes what is left. Left automatic in the narrower result
+ * column, one long subject squeezed the sender to a two-word strip. The three
+ * columns never gain the list's selection column, so their positions are stable
+ * and the widths can follow them; the mail list's table keeps the automatic
+ * layout it shipped with.
+ *
+ * The date lane is fourteen rems because it carries "INBOX 2026-10-06 12:49":
+ * the compact list's nine rems fits the timestamp alone.
+ */
+.search-table {
+  table-layout: fixed;
+}
+
+.search-table .message-from,
+.search-table .message-date {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.search-table th:nth-child(1) {
+  width: 10rem;
+}
+
+.search-table th:nth-child(3) {
+  width: 14rem;
+}
+
+.message-table .message-subject {
+  overflow-wrap: anywhere;
+}
+
+/* The j/k cursor (static/keyboard.js): the current row is painted, and its
+ * message link holds DOM focus, so the sheet-wide :focus-visible ring shows where
+ * the cursor is as well. */
+.message-row.selected {
   background: var(--selected);
 }
 
@@ -348,6 +607,348 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
+/* Density (v1.5, ticket 02). The list root carries the user's choice as
+ * data-density. `auto` is the rule this sheet has always had — the table above
+ * 48rem, two-line cards below it, which the max-width: 48rem block states — so
+ * it needs no declarations here. The two explicit values say the same thing at
+ * every width, which is why they are written outside that block: a selector
+ * carrying the density attribute out-specifies the viewport rules, so the
+ * preference wins wherever the two disagree. */
+
+/* Comfortable: one card per message at every width — sender and date on the
+ * first line, subject and its indicators on the second. The card's height is
+ * the trade it makes for legibility, so the rows are the same at 390px and at
+ * 1440px. */
+.message-list[data-density="comfortable"] .message-table,
+.message-list[data-density="comfortable"] .message-table tbody,
+.message-list[data-density="comfortable"] .message-table tr,
+.message-list[data-density="comfortable"] .message-table td {
+  display: block;
+}
+
+.message-list[data-density="comfortable"] .message-table thead {
+  display: none;
+}
+
+.message-list[data-density="comfortable"] .message-table [data-message-row] {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "select from date"
+    "select subject subject";
+  gap: 0 var(--space-2);
+  padding: 0.4rem 0.15rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.message-list[data-density="comfortable"] .message-table td {
+  padding: 0;
+  border-bottom: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The box spans both card lines and stays on the sender's baseline, so it reads
+ * as the row's own control rather than a fourth field. */
+.message-list[data-density="comfortable"] .message-select {
+  grid-area: select;
+  align-self: center;
+}
+
+.message-list[data-density="comfortable"] .message-from {
+  grid-area: from;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.message-list[data-density="comfortable"] .message-date {
+  grid-area: date;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.message-list[data-density="comfortable"] .message-subject {
+  grid-area: subject;
+}
+
+/* Compact: the table at every width, dense enough that a row stays one line.
+ * The fixed layout pins the three columns instead of letting the subject widen
+ * them, and the cells truncate rather than wrap, so a phone lists mail instead
+ * of scrolling it sideways. */
+.message-list[data-density="compact"] .message-table {
+  display: table;
+  table-layout: fixed;
+}
+
+.message-list[data-density="compact"] .message-table thead {
+  display: table-header-group;
+}
+
+.message-list[data-density="compact"] .message-table tbody {
+  display: table-row-group;
+}
+
+.message-list[data-density="compact"] .message-table tr {
+  display: table-row;
+}
+
+.message-list[data-density="compact"] .message-table td {
+  display: table-cell;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The narrow block gives a row grid padding and its own border; a compact row is
+ * a table row, so those are the cells' business again. */
+.message-list[data-density="compact"] .message-table [data-message-row] {
+  padding: 0;
+  border-bottom: 0;
+}
+
+.message-list[data-density="compact"] .message-table th:nth-child(2) {
+  width: 30%;
+}
+
+.message-list[data-density="compact"] .message-table th:nth-child(4) {
+  width: 9rem;
+}
+
+/* The Earlier divider: one full-width labelled row where the unread run ends on
+ * page 1. It is a plain text cell in both shapes — the label is content and is
+ * read once — and its separation is a border, not a fill or a shadow. It is
+ * written with the table in the selector so it keeps its padding and rule below
+ * 48rem, where a cell's own border is dropped for the card shape. */
+.message-table .message-divider td {
+  padding: 0.6rem 0.4rem 0.2rem;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+/* The comfortable cell rule above drops every cell border, and it out-specifies
+ * the base divider rule, so the comfortable divider states its border again
+ * rather than leaving the label with padding only. */
+.message-list[data-density="comfortable"] .message-table .message-divider td {
+  padding: 0.6rem 0.15rem 0.2rem;
+  border-bottom: 1px solid var(--border);
+}
+
+/* The pager closes the list as a row of its own: the way back, the page count
+ * in muted figures, and the way forward at the far end. Left inline, the two
+ * links read as one run-on line of text under the last row. The search results
+ * page shares the row, so the two pagers cannot drift apart. */
+.message-pager,
+.search-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+}
+
+.pager-page {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.pager-older {
+  margin-left: auto;
+}
+
+/* Selection and the action bar (v1.5, ticket 03).
+ *
+ * A row's checkbox is always visible — touch and keyboard need it, so it is
+ * never a hover-only affordance — and its column stays narrow enough that the
+ * three text columns keep the width they had. The box is the platform control,
+ * tinted by the shared accent-color rule, so a checked row is not colour-only:
+ * the box itself shows the state and .message-row.selected is left to keyboard
+ * navigation.
+ */
+.message-select {
+  width: 1.75rem;
+  padding-right: 0;
+}
+
+.message-select input {
+  margin: 0;
+  vertical-align: middle;
+}
+
+/* The bar is sticky under the list header on desktop, so the count and the
+ * actions stay reachable while the rows scroll. Separation is the border and the
+ * surface tone, never a shadow, and it takes no layer: a positioned element
+ * already paints above the in-flow rows. */
+.bulk-actions[hidden] {
+  display: none;
+}
+
+.bulk-actions {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.5rem;
+  margin: 0 0 0.4rem;
+  padding: 0.4rem 0.5rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+/* The count is text, not a state colour: a screen reader is told it through the
+ * action bar's own group, and static/selection.js announces every change. */
+.bulk-count {
+  margin: 0 auto 0 0;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.bulk-actions button {
+  padding: 0.2rem 0.65rem;
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+/* The move control (v1.5, ticket 07): a labelled native select of the folder
+ * tree and its button, kept as one group so the label travels with its select
+ * and the bar wraps the pair together. The select is the platform control —
+ * keyboard-operable, no listbox of our own (D25) — coloured by the shared
+ * form-control rule; only its size is set here. */
+.bulk-move {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.4rem;
+  min-width: 0;
+}
+
+.bulk-move-label {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.bulk-move-dest {
+  min-width: 0;
+  max-width: 12rem;
+  padding: 0.15rem 0.3rem;
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+/* What a completed batch action did, above the count. It is ordinary metadata
+ * ink; the live region carries it to assistive tech. */
+.message-status {
+  margin: 0 0 0.5rem;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+/* What a batch action did but could not finish — a move whose destination could
+ * not be invalidated. It sits beside the status line instead of replacing the
+ * list the way .message-error does, because the rows the action left behind are
+ * still correct; the ink is the danger tone because something did go wrong. */
+.message-warning {
+  margin: 0 0 0.5rem;
+  color: var(--danger);
+  font-size: 0.85rem;
+}
+
+/* The count row sits between the toolbar and the rows and pairs the counts with
+ * the way out of the filter: the link lives in the fragment htmx swaps, so it
+ * appears and disappears with the filter instead of going stale in the header's
+ * own form. It wraps, so at phone width the link drops under the counts rather
+ * than squeezing them. */
+.mail-count-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-3);
+  margin: 0 0 var(--space-2);
+}
+
+/* The count is metadata, so it takes the muted ink and tabular figures: the
+ * digits change while the user types, and a proportional count would shuffle
+ * the line as they do. */
+.mail-count {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The match count is the second number on the line, separated by a rule rather
+ * than by a second colour. */
+.mail-count-matches::before {
+  content: "·";
+  margin-right: 0.4rem;
+}
+
+.list-header {
+  margin-bottom: var(--space-2);
+}
+
+/* The quick filter is the list's own control, so it sits directly above the
+ * rows and wraps instead of overflowing the pane. Its field is a field, not a
+ * bar: it stops at the form measure rather than growing with the pane. */
+.quick-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+}
+
+.quick-filter-label {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.quick-filter-text {
+  min-width: 10rem;
+  max-width: var(--measure-form);
+}
+
+/* A chip is a checkbox behind a pill: the platform box stays visible and a
+ * checked chip also takes a heavier label, so the state is never colour alone
+ * and the chip's edge stays the control boundary. */
+.quick-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.quick-filter-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0.1rem 0.6rem;
+  background: var(--control-bg);
+  border: 1px solid var(--border-control);
+  border-radius: 999px;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.quick-filter-chip input:checked + span {
+  font-weight: 600;
+}
+
+.quick-filter-clear {
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
 /* == surface: message == */
 
 /* The message view reads top-down: a compact header block (From and the date on
@@ -357,11 +958,11 @@ a {
 .message-view {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
 
 .message-subject {
-  margin: 0 0 0.25rem;
+  margin: 0 0 var(--space-1);
   font-size: 1.15rem;
 }
 
@@ -373,7 +974,7 @@ a {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0.15rem 0.5rem;
+  gap: var(--space-1) var(--space-2);
 }
 
 .message-meta-label {
@@ -394,6 +995,16 @@ a {
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+/* The sender actions (D24) sit on the From line as a wrapping pair of plain
+ * links next to the address they act on: smaller text marks them secondary and
+ * they carry no border or fill, so Reply stays the one emphasised control. */
+.message-sender-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  font-size: 0.85rem;
 }
 
 /* `min-width: 0` lets the summary's ellipsis win inside the flex row instead of
@@ -417,7 +1028,7 @@ a {
 
 .message-recipients-list {
   list-style: none;
-  margin: 0.25rem 0 0;
+  margin: var(--space-1) 0 0;
   padding: 0;
 }
 
@@ -434,8 +1045,8 @@ a {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
-  margin: 0.5rem 0;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
 }
 
 .message-action-form {
@@ -447,6 +1058,7 @@ a {
 .message-reply-all,
 .message-forward,
 .message-flag,
+.message-attention,
 .message-delete {
   padding: 0.2rem 0.65rem;
   border: 1px solid var(--border-control);
@@ -457,13 +1069,42 @@ a {
   text-decoration: none;
 }
 
+/* Above the phone breakpoint the lower-frequency actions stay one flat row:
+ * the details and its body flatten (display: contents) and the summary is
+ * hidden, so the desktop layout is byte-for-byte the row it was. Below 48rem
+ * the summary returns and the actions fold into a native disclosure. */
+.message-actions-more {
+  display: contents;
+}
+
+/* Chrome 131+ wraps a details' children in an ::details-content box and hides
+ * that box with content-visibility: hidden while the details is closed.
+ * display: contents on the details flattens the box for layout only, so a
+ * closed desktop disclosure would keep the six folded actions unpainted even
+ * though they still have layout boxes and getClientRects reports them. The
+ * desktop row has nothing to open, so reveal that box and flatten it too; the
+ * phone block below restores the closed-only hiding the native disclosure
+ * needs. */
+.message-actions-more::details-content {
+  content-visibility: visible;
+  display: contents;
+}
+
+.message-actions-more > summary {
+  display: none;
+}
+
+.message-actions-more-body {
+  display: contents;
+}
+
 /* A plain-text body gets a readable measure instead of a full-pane line; a long
  * unbreakable token scrolls inside the block rather than widening the pane. */
 .message-body {
-  max-width: 72ch;
+  max-width: var(--measure-prose);
   overflow-x: auto;
   white-space: pre-wrap;
-  margin: 0.5rem 0;
+  margin: var(--space-2) 0;
 }
 
 /* An HTML body renders in the sandboxed message iframe. The frame has an opaque
@@ -475,11 +1116,40 @@ a {
 .message-body.message-html {
   display: block;
   width: 100%;
-  max-width: 72ch;
+  max-width: var(--measure-prose);
   height: 70vh;
   min-height: 24rem;
   border: 1px solid var(--border);
   border-radius: var(--radius);
+}
+
+/* The message's own navigation closes the content column as one row: Previous
+ * and Next on the leading edge, Back where the reader came from at the far end.
+ * A rule separates it from the content it pages through. */
+.message-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.message-back {
+  margin-left: auto;
+}
+
+/* Everything below the action row is the message's content column: it holds the
+ * reading measure the body already reads at, so the notices, the invitation,
+ * the attachments and the navigation line up under the text instead of each
+ * block claiming the full pane. The header block above stays chrome and spans
+ * the pane, with the date at its trailing edge. */
+.message-notice,
+.message-invite,
+.message-attachments,
+.message-nav {
+  max-width: var(--measure-prose);
 }
 
 .message-loading,
@@ -504,8 +1174,8 @@ a {
 
 /* iMIP invitation banner in the message view (ticket 08). */
 .message-invite {
-  margin: 0.75rem 0;
-  padding: 0.75rem;
+  margin: var(--space-3) 0;
+  padding: var(--space-3);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -535,13 +1205,36 @@ a {
   display: block;
 }
 
-/* Keyboard shortcut help, shared by the mail sidebar and the /help page. */
-.keyboard-help {
-  margin-top: 0.75rem;
-  padding: 0.5rem 0.75rem;
+/* Keyboard shortcut help: the /help page, and the mail page's help dialog
+ * (ticket v1.5/04). The dialog is the native <dialog>, so the browser owns the
+ * focus trap, the Esc key and the backdrop; these rules only give it the same
+ * surface-and-border panel as the rest of the app. The scrim is mixed from the
+ * text token rather than a literal colour, and nothing casts a shadow. */
+dialog.keyboard-help-dialog {
+  max-width: min(var(--measure-dialog), calc(100vw - 2rem));
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+dialog.keyboard-help-dialog::backdrop {
+  background: color-mix(in srgb, var(--text) 45%, transparent);
+}
+
+.keyboard-help-panel {
+  padding: 1rem 1.25rem;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+}
+
+.keyboard-help-panel h2 {
+  margin-top: 0;
+}
+
+.keyboard-help-close {
+  margin-top: 1rem;
 }
 
 .shortcut-table {
@@ -556,6 +1249,14 @@ a {
   border-bottom: 1px solid var(--border);
 }
 
+/* The group heading spans the keys and action columns and labels the rows
+ * below it, so the table stays one table with one caption. */
+.shortcut-group th {
+  padding-top: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
 kbd {
   background: var(--surface-muted);
   border: 1px solid var(--border);
@@ -566,13 +1267,13 @@ kbd {
 }
 
 .settings-form {
-  max-width: 30rem;
+  max-width: var(--measure-form);
 }
 
 /* Delete confirmation fragment (ticket v1.2/04): the destroy control links
  * here first, so the action asks in the pane it will change. */
 .confirm-delete {
-  max-width: 34rem;
+  max-width: var(--measure-dialog);
   padding: 1rem;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -611,7 +1312,7 @@ kbd {
  * one form collecting every preference at the foot of the page. */
 .settings fieldset {
   max-width: 30rem;
-  margin: 0 0 1rem;
+  margin: 0;
   padding: 0.75rem 1rem 1rem;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -623,6 +1324,16 @@ kbd {
   font-weight: 600;
 }
 
+/* The preferences Save is sticky at the bottom of its section (below), so it can
+ * sit over a field that comes to rest at the viewport edge — which is exactly
+ * where a focus scroll leaves it. Every settings field therefore carries the
+ * dock's height as a scroll margin, so it stops clear of the button. Scoping the
+ * rule here rather than on the shared .settings-field keeps the login panel,
+ * which uses the same field class, untouched. */
+.settings .settings-field {
+  scroll-margin-bottom: 4rem;
+}
+
 /* The preferences section is the tall one; sticking its Save to the bottom of
  * the viewport keeps the section's one action reachable without scrolling to
  * the end of the list. */
@@ -631,9 +1342,351 @@ kbd {
   bottom: 0.5rem;
 }
 
+/* == surfaces: account pages (settings, contacts, filters) ==
+ *
+ * These three pages are pages, not panes of the mailbox: one measured column of
+ * panels inside the shell, its panels a --pane-gap apart, and each panel sized
+ * by a measure the grammar names. Without that column they were blocks stretched
+ * across the whole shell — a 1340px-wide fieldset around a 200px field.
+ * `.page` is that one column; a surface then says how its own panels sit inside
+ * it. The column is two form measures and the gap between them, so the widest
+ * page still reads as a page: a rule row of four controls or a form beside the
+ * address book fits at the form's own scale, and nothing grows to fill a 4K
+ * window. */
+.page {
+  max-width: calc(var(--measure-form) * 2 + var(--pane-gap));
+  margin-inline: auto;
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--pane-gap);
+}
+
+/* A page's h1 is its first row, so the column's gap is the only space above the
+ * first panel; the default margin would double it. */
+.page h1 {
+  margin: 0;
+}
+
+/* A page's own lines — its status, notice, error, warning and hint paragraphs —
+ * take their space from the column's gap, so the browser's paragraph margin does
+ * not add a second rhythm beside the ladder. */
+.page > p,
+.settings-identities > p,
+.filters-form > p {
+  margin: 0;
+}
+
+/* Settings composes as two columns: Preferences beside the send-as identities,
+ * which leaves the reminders as a band across the foot of the page. Both
+ * columns are the form measure, so no panel is wider than a form's fields. */
+.settings.page {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, var(--measure-form)));
+  align-items: start;
+}
+
+/* The page's own heading, its one status or error line, and the closing
+ * reminders band belong to the page, not to either column. */
+.settings.page > h1,
+.settings.page > .settings-saved,
+.settings.page > .settings-error,
+.settings.page > .settings-reminders {
+  grid-column: 1 / -1;
+}
+
+/* Each heading group stacks its heading, hint and panels on the same ladder the
+ * page uses between its columns. */
+.settings-identities,
+.settings-reminders {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pane-gap);
+  min-width: 0;
+}
+
+.settings-identities h2,
+.settings-reminders h2 {
+  margin: 0;
+}
+
+.settings-hint {
+  color: var(--text-muted);
+}
+
+.settings-reminders > p {
+  margin: 0;
+}
+
+/* Contacts composes as the address book beside the form that edits it: the form
+ * takes the form measure, the list the column that is left. */
+.contacts.page {
+  display: grid;
+  grid-template-columns: minmax(0, var(--measure-form)) minmax(0, 1fr);
+  align-items: start;
+}
+
+.contacts.page > h1,
+.contacts.page > .contacts-notice,
+.contacts.page > .contacts-error,
+.contacts.page > .contacts-search {
+  grid-column: 1 / -1;
+}
+
+/* The search is the page's one control strip: the field takes the room it needs
+ * and the button follows it, both inside the form measure so the strip does not
+ * run the width of the page. */
+.contacts-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: var(--measure-form);
+}
+
+.contacts-search input {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
+.contacts-search label,
+.contact-field label {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.contact-form,
+.contacts-list {
+  min-width: 0;
+  padding: var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.contact-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-3);
+}
+
+/* One contact is one row: the name leads, the addresses and the organization
+ * are its metadata, and Edit sits at the trailing edge. */
+.contact-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.contact-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2) var(--space-1);
+  border-bottom: 1px solid var(--border);
+}
+
+.contact-row:last-child {
+  border-bottom: 0;
+}
+
+.contact-row button {
+  margin-left: auto;
+}
+
+.contact-name {
+  font-weight: 600;
+}
+
+.contact-emails,
+.contact-org {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.contacts-empty {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.contacts-notice {
+  color: var(--accent);
+}
+
+.contacts-error {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+/* Filters composes as one column of panels: the script picker, the raw editor
+ * and the rules builder under it in the order the builder's own instructions
+ * describe (Generate Sieve fills the editor above). Each panel is the page's
+ * width; the prose that explains the surface keeps the reading measure. */
+.filters.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pane-gap);
+}
+
+.filters-hint {
+  max-width: var(--measure-prose);
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.filters-scripts,
+.filters-editor,
+.filters-builder {
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.filters legend {
+  padding: 0 0.35rem;
+  font-weight: 600;
+}
+
+.filters-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pane-gap);
+}
+
+.filters-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.filters-picker label,
+.filters-field label {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.filters-activate {
+  display: inline-block;
+  margin-right: var(--space-2);
+}
+
+.filters-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-width: var(--measure-form);
+  margin: 0 0 var(--space-3);
+}
+
+.filters-editor textarea {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+}
+
+.filters-cap {
+  margin: var(--space-2) 0 0;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+/* The builder's own explanation introduces the rule list, so it keeps a rung of
+ * space above the first rule's legend rather than butting against it. */
+.filters-builder > p.filters-hint {
+  margin-bottom: var(--space-3);
+}
+
+/* One rule is one sub-panel of the builder: muted fill on the builder's surface,
+ * so a rule reads as part of the group above it rather than as a second panel of
+ * the same rank. Its controls wrap instead of overflowing the fieldset. */
+.filters-rule {
+  min-width: 0;
+  margin: 0 0 var(--pane-gap);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.filters-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin: 0 0 var(--space-2);
+}
+
+.filters-row:last-child {
+  margin-bottom: 0;
+}
+
+.filters-when,
+.filters-then {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.filters-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.filters-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.filters-notice {
+  color: var(--accent);
+}
+
+.filters-warning,
+.filters-unavailable {
+  color: var(--text-muted);
+}
+
+.filters-error {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+/* The delete confirmation replaces the page it belongs to, so its panel stands
+ * alone: .confirm-delete caps it at the dialog measure and this centres it, with
+ * the page's inset above it so it does not hug the window's top edge. A phone
+ * has no room to spare, so there the panel keeps its full width. */
+.settings.confirm-delete,
+.contacts.confirm-delete,
+.filters.confirm-delete {
+  margin: var(--space-3) auto;
+}
+
+/* Below the one breakpoint each page is one column: the two-column compositions
+ * are a desktop courtesy, and stacking them loses nothing but the parallel. */
+@media (max-width: 48rem) {
+  .page {
+    padding: var(--space-2);
+  }
+
+  .settings.page,
+  .contacts.page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 48rem) {
   .mail {
-    padding: 0.5rem;
+    padding: var(--space-2);
   }
 
   .mail-toolbar {
@@ -664,56 +1717,44 @@ kbd {
     flex: 1 0 100%;
   }
 
-  .mail-search {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: end;
-    gap: 0.4rem 0.5rem;
-    width: 100%;
+  /* One column: the criteria form stacks over the results, which is the shape
+   * the phone shipped with, on the same inset as the mailbox. */
+  .search-page {
+    grid-template-columns: 1fr;
+    padding: var(--space-2);
   }
 
-  .mail-search > label {
-    grid-area: 1 / 1;
+  .search-form {
+    max-width: none;
   }
 
-  .mail-search > button {
-    grid-area: 1 / 2;
+  .search-more-body {
+    flex-direction: column;
   }
 
-  .mail-search .search-filters {
-    grid-area: 2 / 1 / 3 / 3;
+  /* The label takes the row and the field fills it, so the filter stays one
+   * block above the rows instead of sharing a line with the chips. */
+  .quick-filter-label {
+    flex: 1 1 100%;
   }
 
-  .mail-search .search-filters-body {
-    display: block;
-  }
-
-  .mail-search .search-filters > summary {
-    display: list-item;
-    font-size: 0.8rem;
-    color: var(--text-muted);
-    cursor: pointer;
-  }
-
-  .mail-search .search-filters label:not(.search-check) {
-    margin-top: 0.4rem;
-  }
-
-  .mail-search .search-check {
-    flex-direction: row;
-    gap: 0.35rem;
-    align-items: center;
-  }
-
-  .mail-search input[type="search"],
-  .mail-search input[type="date"] {
+  .quick-filter-text {
     width: 100%;
     min-width: 0;
   }
 
+  /* The chips stay one row and scroll inside themselves rather than stacking:
+   * three stacked pills would push the count and the first rows off the screen. */
+  .quick-filter-chips {
+    flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+    padding-bottom: 0.15rem;
+  }
+
   .mail-body {
     grid-template-columns: 1fr;
-    gap: 0.5rem;
+    gap: var(--space-2);
   }
 
   /* The folder pane becomes one horizontally scrolling strip of chips: the two
@@ -763,13 +1804,18 @@ kbd {
 
   .message-table [data-message-row] {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas:
-      "from date"
-      "subject subject";
+      "select from date"
+      "select subject subject";
     gap: 0 0.5rem;
     padding: 0.4rem 0.15rem;
     border-bottom: 1px solid var(--border);
+  }
+
+  .message-table .message-select {
+    grid-area: select;
+    align-self: center;
   }
 
   .message-table td {
@@ -794,9 +1840,147 @@ kbd {
   .message-subject {
     grid-area: subject;
   }
+
+  /* The action bar moves off the list and onto the viewport bottom, above the
+   * device safe area, so the count and the actions stay reachable with a thumb
+   * while the rows scroll. A docked, full-bleed bar keeps one edge like the
+   * offline banner: no radius, no side borders. Its height is declared once, on
+   * :root, because two rules consume it: the list reserves exactly that much
+   * under its last row, and the in-flow footer reserves it too — the footer is
+   * a sibling of #main, so it cannot inherit the token from the list. The
+   * declared height is two rows: the destination select and its button do not
+   * fit beside the count and the three actions at 390px, so the bar wraps, and
+   * a reserve that only covered one row would let the bar cover the last row. */
+  :root {
+    --bulk-bar-height: 5rem;
+  }
+
+  .message-list:has(.bulk-actions:not([hidden])) {
+    padding-bottom: calc(var(--bulk-bar-height) + env(safe-area-inset-bottom));
+  }
+
+  /* The fixed bar is the only bottom layer, so the footer keeps clear of it
+   * while a selection is on screen instead of sitting underneath it. */
+  body:has(.bulk-actions:not([hidden])) .app-footer {
+    padding-bottom: calc(var(--bulk-bar-height) + env(safe-area-inset-bottom));
+  }
+
+  .bulk-actions {
+    position: fixed;
+    inset: auto 0 0;
+    min-height: var(--bulk-bar-height);
+    margin: 0;
+    padding: 0.4rem 0.6rem calc(0.4rem + env(safe-area-inset-bottom));
+    border-right: 0;
+    border-left: 0;
+    border-radius: 0;
+    font-size: 0.85rem;
+  }
+
+  /* The destination control takes the bar's full width and lets the select
+   * shrink to what the label and the button leave, so the pair wraps inside the
+   * bar instead of pushing the row wider than the viewport at 390px. */
+  .bulk-move {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .bulk-move-dest {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+  }
+
+  /* At phone width Reply keeps its primary fill and the lower-frequency
+   * actions fold behind a native disclosure that works with JavaScript off.
+   * The details takes its own full row so the actions it reveals wrap inside
+   * the pane instead of pushing it wider; every control grows to a touch
+   * target that stays on the existing control vocabulary. */
+  .message-actions-more {
+    display: block;
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  /* The desktop reveal above must not reach the phone, where the folded
+   * actions belong to the native disclosure: hide the content while the
+   * details is closed and show it only once it is open. */
+  .message-actions-more::details-content {
+    content-visibility: hidden;
+    display: block;
+  }
+
+  .message-actions-more[open]::details-content {
+    content-visibility: visible;
+  }
+
+  .message-actions-more > summary {
+    display: list-item;
+    list-style-position: inside;
+    min-height: 2.75rem;
+    padding: 0.35rem 0.75rem;
+    background: var(--surface-muted);
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius);
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .message-actions-more-body {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding-top: 0.5rem;
+  }
+
+  .message-reply,
+  .message-reply-all,
+  .message-forward,
+  .message-flag,
+  .message-attention,
+  .message-delete {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.75rem;
+    padding: 0.4rem 0.75rem;
+  }
 }
 
 /* == surface: calendar == */
+
+/* The calendar is one surface with two homes: the standalone /calendar page,
+ * where the section is #main's only child and so owes the page its inset, and
+ * the mail pane, where an htmx swap drops it inside a panel that is already
+ * padded. The delete confirmation is a panel of its own (`.confirm-delete`,
+ * capped by --measure-dialog), so it keeps its own padding in both. */
+.calendar:not(.confirm-delete) {
+  padding: var(--space-3);
+}
+
+.mail-pane > .calendar:not(.confirm-delete) {
+  padding: 0;
+}
+
+/* The delete-confirmation step is a panel with its own padding, so it takes the
+ * page inset as a margin instead: standing alone on the /calendar page it is
+ * inset like every other surface, and swapped into the mail pane it keeps the
+ * placement v1.6 gave it. */
+.calendar.confirm-delete {
+  margin: var(--space-3);
+}
+
+.mail-pane > .calendar.confirm-delete {
+  margin: 0;
+}
+
+/* The surface heading takes the one step above body the grammar's typography
+ * allows it, so it names the surface without competing with the grid. */
+.calendar h1 {
+  margin: 0 0 var(--space-2);
+  font-size: 1.1rem;
+}
 
 /* Agenda view (ticket 09). The colour dot flows from the --dot custom
  * property each row sets inline, so the palette and any per-user colour share
@@ -804,8 +1988,8 @@ kbd {
 .calendar-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem 1rem;
-  margin: 0 0 0.5rem;
+  gap: var(--space-2) var(--space-4);
+  margin: 0 0 var(--space-2);
   padding: 0;
   border: 0;
   font-size: 0.85rem;
@@ -819,7 +2003,7 @@ kbd {
 .calendar-legend-item label {
   display: flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: var(--space-1);
 }
 
 /* Event colours arrive from CalDAV as the colour the user chose upstream, so
@@ -837,15 +2021,15 @@ kbd {
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
-  gap: 0.5rem 1rem;
-  margin-bottom: 0.5rem;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-2);
 }
 
 .calendar-nav,
 .calendar-views {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.6rem;
+  gap: var(--space-2);
   align-items: center;
 }
 
@@ -860,7 +2044,7 @@ kbd {
 @media (max-width: 48rem) {
   .calendar-toolbar {
     grid-template-columns: 1fr auto;
-    gap: 0.4rem 0.5rem;
+    gap: var(--space-1) var(--space-2);
   }
 
   .calendar-nav {
@@ -884,7 +2068,7 @@ kbd {
 
 .calendar-window {
   display: block;
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--space-2);
 }
 
 /* Pending alarms (ticket 04). The container is hidden until the client script
@@ -892,7 +2076,7 @@ kbd {
  * for notification permission is a settings row since v1.3, so nothing here
  * has to be visible for the scheduler to read the list. */
 .calendar-reminders {
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--space-2);
 }
 
 /* Month/week grid (ticket 03). Cells are real table cells so the grid keeps
@@ -921,7 +2105,7 @@ kbd {
 .calendar-cell {
   border: 1px solid var(--border);
   vertical-align: top;
-  padding: 0.25rem;
+  padding: var(--space-1);
   height: 5rem;
   overflow: hidden;
 }
@@ -952,7 +2136,7 @@ kbd {
 
 .calendar-cell .calendar-event {
   padding: 0.1rem 0;
-  gap: 0.3rem;
+  gap: var(--space-1);
 }
 
 .calendar-cell .calendar-event .time {
@@ -967,6 +2151,14 @@ kbd {
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
+}
+
+/* The day view is one column: left at the pane's width a single day would
+ * stretch across the whole shell and read as an empty field rather than a day.
+ * It takes the reading measure instead; the week grid keeps the width, because
+ * seven columns is what that width is for. */
+.calendar-hourgrid[data-single-day="1"] {
+  max-width: var(--measure-prose);
 }
 
 .calendar-hourgrid caption {
@@ -1002,8 +2194,8 @@ kbd {
 .calendar-hourgrid .hourgrid-allday-cell .title {
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
-  margin-right: 0.5rem;
+  gap: var(--space-1);
+  margin-right: var(--space-2);
 }
 
 .calendar-hourgrid .hourgrid-hours td {
@@ -1113,15 +2305,22 @@ kbd {
 }
 
 .calendar-day {
+  max-width: var(--measure-prose);
   font-size: 0.8rem;
   text-transform: uppercase;
   color: var(--text-muted);
   border-bottom: 1px solid var(--border);
-  padding-bottom: 0.2rem;
-  margin: 1.2rem 0 0.4rem;
+  padding-bottom: var(--space-1);
+  margin: var(--space-4) 0 var(--space-1);
 }
 
+/* The agenda is a reading list, so a day's heading and its rows keep the prose
+ * measure: a rule and a row of time, dot and title running the full width of a
+ * pane have a line the eye cannot return to. The month cell's copy of the list
+ * is narrow enough that the cap never binds there, and a table cell is sized by
+ * its column, so the hour grid's use of the day-heading class is unaffected. */
 .calendar-events {
+  max-width: var(--measure-prose);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -1129,9 +2328,9 @@ kbd {
 
 .calendar-event {
   display: flex;
-  gap: 0.6rem;
+  gap: var(--space-2);
   align-items: baseline;
-  padding: 0.35rem 0.2rem;
+  padding: var(--space-1);
   border-radius: var(--radius);
 }
 
@@ -1173,36 +2372,71 @@ kbd {
   color: var(--accent);
 }
 
+/* The event form is a form surface, so it states the grammar's form measure
+ * instead of running its rows across a wide pane, and each row shares one label
+ * column the way compose does. The measure also keeps a control from growing
+ * past the width its value needs. */
+.calendar-form {
+  max-width: var(--measure-form);
+}
+
 .calendar-field {
-  display: flex;
-  gap: 0.75rem;
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
   align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin: 0 0 var(--space-2);
+}
+
+/* Notes takes the whole form width rather than the label column's leftover, so
+ * the largest control is also the widest row. */
+.calendar-field-wide {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  gap: var(--space-1);
+}
+
+/* Below the one breakpoint a label sits above its control and the control takes
+ * the row, the same collapse compose makes. */
+@media (max-width: 48rem) {
+  .calendar-field {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    gap: var(--space-1);
+  }
+}
+
+/* The form's action row: a gap between the buttons rather than the whitespace
+ * of inline text, and it stays on one line until the phone makes it wrap. */
+.calendar-form .actions {
+  display: flex;
   flex-wrap: wrap;
-  margin: 0 0 0.5rem;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
 }
 
 .calendar-scope {
   display: flex;
-  gap: 0.5rem;
+  gap: var(--space-2);
   align-items: center;
   flex-wrap: wrap;
-  background: #f59e0b22;
-  border: 1px solid #f59e0b66;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 0.6rem 0.8rem;
-  margin-bottom: 0.6rem;
+  padding: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-2);
 }
 
 .calendar-retry {
   background: var(--surface-muted);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 0.6rem 0.8rem;
-  margin-bottom: 0.6rem;
+  padding: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-2);
 }
 
 .calendar-retry h2 {
-  margin: 0 0 0.25rem;
+  margin: 0 0 var(--space-1);
   font-size: 1rem;
 }
 
@@ -1213,7 +2447,7 @@ kbd {
 .calendar-form fieldset {
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 0.8rem;
+  padding: var(--space-3) var(--space-4);
 }
 
 /* Offline banner (static/pwa.js). Shown while the browser reports offline, so a
@@ -1239,6 +2473,24 @@ kbd {
   max-width: 32rem;
   margin: 4rem auto;
   padding: 0 1rem;
+}
+
+/* Status footer (templates/base.html, static/ui.js). It is the last in-flow
+ * element, outside #main and every htmx target, so a swap cannot remove the
+ * line it reports on. It takes no layer and no shadow: the mobile action bar is
+ * the only fixed bottom layer. The words carry the online/offline state, so the
+ * ink stays the muted metadata tone rather than a state colour. */
+.app-footer {
+  padding: 0.4rem 1rem calc(0.4rem + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.connectivity {
+  margin: 0;
+  text-align: center;
 }
 
 /* Form controls carry no component styling of their own, so they would fall
@@ -1278,20 +2530,78 @@ progress {
   accent-color: var(--accent);
 }
 
+/* The control scale (v1.7): one height and one padding for every text field,
+ * select, button and textarea, so a form's rows line up and no surface invents
+ * its own box size. The platform's checkbox and radio keep their indicator size
+ * — a tick is not a control-height box — and a file input keeps its own box,
+ * whose inner button is not styleable here. A surface that needs a different
+ * height states it in its own rule (the docked action bar does, below in the
+ * 48rem query). */
+input:not([type="file"], [type="checkbox"], [type="radio"]),
+select,
+button,
+textarea {
+  min-height: var(--control-height);
+  padding: var(--control-pad-block) var(--control-pad-inline);
+}
+
+/* The scale's second step. On a phone a control is a thumb target, so every
+ * one of them takes the 44px height the message actions established in v1.6 —
+ * the target is a property of the scale, not of the surfaces that remembered
+ * to restate it. The docked action bar is the one exception: it is a fixed
+ * 5rem budget that already holds two rows, so its own controls keep the
+ * compact step and can never push the bar past the height the list and the
+ * footer reserve for it. */
+@media (max-width: 48rem) {
+  input:not([type="file"], [type="checkbox"], [type="radio"]),
+  select,
+  button,
+  textarea {
+    min-height: var(--control-height-touch);
+  }
+
+  .bulk-actions select,
+  .bulk-actions button {
+    min-height: 0;
+  }
+}
+
 /* == surface: compose == */
+
+/* Compose is a form surface, so it takes the grammar's form measure instead of
+ * stretching across whatever holds it: the fields run to `--measure-form` and no
+ * further, and the width the pane has left over stays empty rather than turning
+ * the subject and the message into full-width slabs. The address rows keep the
+ * 7rem label column DESIGN.md records — the one literal this surface states,
+ * because the grammar names no label column — inside that measure; the wide rows
+ * (subject, message, attachments) take the measure itself. The draft notice, the
+ * form, the status line and the sent completion are all children of this
+ * section, so they land on one column instead of each finding its own width. */
+.compose {
+  max-width: var(--measure-form);
+}
+
+/* A whole-page compose has no pane to sit in, so it centres its capped column in
+ * the shell and stands a rung clear of the viewport edge and of the status
+ * footer, the way the help page and the login panel do, rather than hugging the
+ * left edge of a wide window. Inside a pane the section is already a child of
+ * `.mail-pane`, whose padding is the inset, so this rule does not reach it. */
+#main > .compose {
+  margin: var(--space-4) auto;
+}
 
 /* One label/field grid for the whole form, so the From/To/Cc/Bcc rows share a
  * label column while Subject and the message take the full width. */
 .compose-grid {
   display: grid;
-  gap: 0.6rem;
+  gap: var(--space-2);
 }
 
 .compose-field {
   display: grid;
   grid-template-columns: 7rem minmax(0, 1fr);
   align-items: center;
-  gap: 0.25rem 1rem;
+  gap: var(--space-1) var(--space-4);
   margin: 0;
 }
 
@@ -1300,7 +2610,7 @@ progress {
 .compose-field-wide {
   grid-template-columns: minmax(0, 1fr);
   align-items: stretch;
-  gap: 0.15rem;
+  gap: var(--space-1);
 }
 
 /* rows="12" stays as the no-CSS fallback; with the stylesheet on, the message
@@ -1330,7 +2640,7 @@ progress {
  * styles the inner button as a secondary control beside the chosen names. */
 .compose-file-control {
   width: 100%;
-  padding: 0.25rem;
+  padding: var(--space-1);
   background: var(--surface-muted);
   border: 1px solid var(--border-control);
   border-radius: var(--radius);
@@ -1338,8 +2648,8 @@ progress {
 }
 
 .compose-file-control::file-selector-button {
-  margin-right: 0.5rem;
-  padding: 0.2rem 0.6rem;
+  margin-right: var(--space-2);
+  padding: var(--space-1) var(--space-3);
   background: var(--control-bg);
   border: 1px solid var(--border-control);
   border-radius: var(--radius);
@@ -1351,7 +2661,7 @@ progress {
 /* Chosen attachments, filled by static/compose.js; the count line is the muted
  * metadata above the file names. */
 .compose-file-list {
-  margin: 0.35rem 0 0;
+  margin: var(--space-2) 0 0;
   padding: 0;
   list-style: none;
   font-size: 0.85rem;
@@ -1369,27 +2679,66 @@ progress {
 /* Save draft comes first in the markup so a stray Enter saves a draft instead
  * of sending. No `order` override: the visual order follows the document
  * order, so keyboard focus and reading order agree — Save draft on the left,
- * the primary Send on the right. */
+ * the primary Send on the right. The row wraps rather than overflowing when the
+ * sent completion puts two long labels in it on a phone. */
 .compose-actions {
   display: flex;
-  gap: 0.5rem;
-  margin: 0.75rem 0 0;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
 }
 
-/* Send is the compose view's primary action; Save draft stays on the surface
- * as the secondary one so the two never compete for emphasis. */
-.compose-actions .btn-secondary {
+/* Send is the compose view's primary action, so the surface's other actions —
+ * Save draft under the form, Resume draft on the saved-draft notice — take the
+ * secondary treatment and never compete with it for emphasis. */
+.compose .btn-secondary {
   background: var(--surface-muted);
   border: 1px solid var(--border-control);
   border-radius: var(--radius);
   color: var(--text);
 }
 
+/* The surface's own actions are links — "Resume draft" from the saved-draft
+ * notice, and the two after-sending destinations — and the shared control rule
+ * matches elements, not classes, so an anchor would paint at its text height
+ * beside a button of the scale's. The class carries the same box from the same
+ * tokens, and the phone query below carries the scale's second step, so a link
+ * action and a button action are the same target at every width. */
+.compose a.btn-primary,
+.compose a.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height);
+  padding: var(--control-pad-block) var(--control-pad-inline);
+  text-decoration: none;
+}
+
+/* The saved-draft notice is a heading line and two actions: the actions are one
+ * wrapping row on a ladder gap rather than two links running together. */
+.compose-draft-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 @media (max-width: 48rem) {
   .compose-field {
     grid-template-columns: minmax(0, 1fr);
     align-items: stretch;
-    gap: 0.15rem;
+    gap: var(--space-1);
+  }
+
+  .compose a.btn-primary,
+  .compose a.btn-secondary {
+    min-height: var(--control-height-touch);
+  }
+
+  /* A phone has no shell gutter to centre in, so a whole-page compose states
+   * the inset the mail pane already gives the in-pane one instead of letting
+   * its labels run to the window edge. */
+  #main > .compose {
+    padding-inline: var(--space-2);
   }
 }
 

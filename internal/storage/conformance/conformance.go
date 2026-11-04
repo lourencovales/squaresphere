@@ -90,15 +90,19 @@ func Cases() []Case {
 		{"identities_round_trip_and_unique_violation", caseIdentitiesRoundTripAndUniqueViolation},
 		{"render_cache_round_trip_and_invalidation", caseRenderCacheRoundTripAndInvalidation},
 		{"mailbox_index_upsert_is_idempotent", caseMailboxIndexUpsertIsIdempotent},
+		{"mailbox_index_invalidate_drops_the_row", caseMailboxIndexInvalidateDropsTheRow},
 		{"envelope_upsert_is_idempotent", caseEnvelopeUpsertIsIdempotent},
 		{"envelope_upsert_batch_is_idempotent", caseEnvelopeUpsertBatchIsIdempotent},
 		{"envelope_list_order_and_null_internaldate", caseEnvelopeListOrderAndNullInternalDate},
+		{"envelope_list_filtered_text_flags_and_count", caseEnvelopeListFilteredTextFlagsAndCount},
 		{"envelope_set_flag_delete_and_mailbox_wipe", caseEnvelopeSetFlagDeleteAndMailboxWipe},
+		{"envelope_set_flags_batch", caseEnvelopeSetFlagsBatch},
 		{"list_and_search_reject_invalid_paging", caseListAndSearchRejectInvalidPaging},
 		{"search_matches_subject_from_to", caseSearchMatchesSubjectFromTo},
 		{"search_date_range", caseSearchDateRange},
 		{"search_flags", caseSearchFlags},
 		{"search_scopes_to_mailbox_and_uidvalidity", caseSearchScopesToMailboxAndUIDValidity},
+		{"search_all_spans_mailboxes_with_folder_attribution", caseSearchAllSpansMailboxesWithFolderAttribution},
 		{"search_partial_word_matches", caseSearchPartialWordMatches},
 		{"search_address_span_matches_single_address", caseSearchAddressSpanMatchesSingleAddress},
 	}
@@ -496,6 +500,7 @@ func caseSettingsDefaultAndReplace(ctx context.Context, s Store) error {
 		BodyPreference: "html",
 		RemotePolicy:   "never",
 		Timezone:       "Europe/Lisbon",
+		ListDensity:    store.ListDensityComfortable,
 	}
 	if err := s.Settings.SaveUserSettings(ctx, saved); err != nil {
 		return fmt.Errorf("SaveUserSettings: %w", err)
@@ -739,6 +744,43 @@ func caseMailboxIndexUpsertIsIdempotent(ctx context.Context, s Store) error {
 	return nil
 }
 
+// caseMailboxIndexInvalidateDropsTheRow pins the move path's cache contract:
+// invalidating a mailbox deletes its index row so the next open cold-syncs,
+// invalidating twice is not an error, and another mailbox's row is untouched.
+func caseMailboxIndexInvalidateDropsTheRow(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-index-invalidate@example.org")
+	if err != nil {
+		return err
+	}
+	destination := cache.MailboxState{
+		UserID: userID, Mailbox: "Archive", UIDValidity: 3000, UIDNext: 7, Exists: 6,
+	}
+	other := cache.MailboxState{
+		UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UIDNext: 10, Exists: 9,
+	}
+	for _, state := range []cache.MailboxState{destination, other} {
+		if err := s.Index.Update(ctx, state); err != nil {
+			return fmt.Errorf("Update(%q): %w", state.Mailbox, err)
+		}
+	}
+	if err := s.Index.Invalidate(ctx, userID, destination.Mailbox); err != nil {
+		return fmt.Errorf("Invalidate(%q): %w", destination.Mailbox, err)
+	}
+	if _, err := s.Index.Get(ctx, userID, destination.Mailbox); !errors.Is(err, cache.ErrNotFound) {
+		return fmt.Errorf("Get(%q) after Invalidate error = %v, want cache.ErrNotFound", destination.Mailbox, err)
+	}
+	if got, err := s.Index.Get(ctx, userID, other.Mailbox); err != nil || got != other {
+		return fmt.Errorf("Get(%q) after invalidating %q = (%+v, %v), want %+v",
+			other.Mailbox, destination.Mailbox, got, err, other)
+	}
+	// A second invalidation finds no row and must not report that as a failure:
+	// two moves into the same destination both invalidate it.
+	if err := s.Index.Invalidate(ctx, userID, destination.Mailbox); err != nil {
+		return fmt.Errorf("second Invalidate(%q): %w", destination.Mailbox, err)
+	}
+	return nil
+}
+
 // envelope builds a fully-populated cache envelope so a round-trip proves every
 // column survives.
 func envelope(userID int64, mailbox string, uidValidity, uid uint32, internalDate time.Time) cache.Envelope {
@@ -792,6 +834,15 @@ func uidsOf(envelopes []cache.Envelope) []uint32 {
 		uids = append(uids, e.UID)
 	}
 	return uids
+}
+
+// mailboxesOf returns the mailbox of every row, in order.
+func mailboxesOf(envelopes []cache.Envelope) []string {
+	mailboxes := make([]string, 0, len(envelopes))
+	for _, e := range envelopes {
+		mailboxes = append(mailboxes, e.Mailbox)
+	}
+	return mailboxes
 }
 
 func caseEnvelopeUpsertIsIdempotent(ctx context.Context, s Store) error {
@@ -916,6 +967,87 @@ func caseEnvelopeListOrderAndNullInternalDate(ctx context.Context, s Store) erro
 	return nil
 }
 
+func caseEnvelopeListFilteredTextFlagsAndCount(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-list-filter@example.org")
+	if err != nil {
+		return err
+	}
+	base := time.Date(2026, time.May, 1, 12, 0, 0, 0, time.UTC)
+	if err := seedSearchRows(ctx, s, userID, 1000, base); err != nil {
+		return err
+	}
+
+	cases := []struct {
+		name   string
+		filter cache.ListFilter
+		want   []uint32
+	}{
+		{"subject substring", cache.ListFilter{Text: "report"}, []uint32{10}},
+		{"from display name", cache.ListFilter{Text: "alice"}, []uint32{10}},
+		{"from address host", cache.ListFilter{Text: "example.test"}, []uint32{12, 11, 10}},
+		{"subject or from", cache.ListFilter{Text: "invoice"}, []uint32{12}},
+		{"case-insensitive", cache.ListFilter{Text: "REPORT"}, []uint32{10}},
+		{"no match", cache.ListFilter{Text: "absent"}, nil},
+		{"unread", cache.ListFilter{NotFlags: flagSeen}, []uint32{12}},
+		{"flagged", cache.ListFilter{HasFlags: flagFlagged}, []uint32{11}},
+		{"text and flag", cache.ListFilter{Text: "example", HasFlags: flagSeen | flagFlagged}, []uint32{11}},
+	}
+	for _, tc := range cases {
+		got, err := s.Envelopes.ListFiltered(ctx, userID, "INBOX", 1000, tc.filter, 50, 0)
+		if err != nil {
+			return fmt.Errorf("%s: ListFiltered: %w", tc.name, err)
+		}
+		if !slices.Equal(uidsOf(got), tc.want) {
+			return fmt.Errorf("%s: uids = %v, want %v", tc.name, uidsOf(got), tc.want)
+		}
+	}
+
+	counts := []struct {
+		name   string
+		filter cache.ListFilter
+		want   int
+	}{
+		{"all matching text", cache.ListFilter{Text: "example"}, 3},
+		{"single matching text", cache.ListFilter{Text: "alice"}, 1},
+		{"unread", cache.ListFilter{NotFlags: flagSeen}, 1},
+		{"text and flag", cache.ListFilter{Text: "example", HasFlags: flagSeen | flagFlagged}, 1},
+		{"no match", cache.ListFilter{Text: "absent"}, 0},
+	}
+	for _, tc := range counts {
+		n, err := s.Envelopes.CountFiltered(ctx, userID, "INBOX", 1000, tc.filter)
+		if err != nil {
+			return fmt.Errorf("%s: CountFiltered: %w", tc.name, err)
+		}
+		if n != tc.want {
+			return fmt.Errorf("%s: count = %d, want %d", tc.name, n, tc.want)
+		}
+	}
+
+	paged, err := s.Envelopes.ListFiltered(ctx, userID, "INBOX", 1000, cache.ListFilter{Text: "example"}, 1, 1)
+	if err != nil {
+		return fmt.Errorf("paged ListFiltered: %w", err)
+	}
+	if want := []uint32{11}; !slices.Equal(uidsOf(paged), want) {
+		return fmt.Errorf("paged uids = %v, want %v", uidsOf(paged), want)
+	}
+
+	scoped, err := s.Envelopes.ListFiltered(ctx, userID, "INBOX", 2000, cache.ListFilter{Text: "example"}, 50, 0)
+	if err != nil {
+		return fmt.Errorf("scoped ListFiltered: %w", err)
+	}
+	if len(scoped) != 0 {
+		return fmt.Errorf("uidvalidity 2000 returned %d rows, want 0", len(scoped))
+	}
+
+	if _, err := s.Envelopes.ListFiltered(ctx, userID, "INBOX", 1000, cache.ListFilter{}, 0, 0); err == nil {
+		return fmt.Errorf("ListFiltered(limit=0) returned no error")
+	}
+	if _, err := s.Envelopes.ListFiltered(ctx, userID, "INBOX", 1000, cache.ListFilter{}, 10, -1); err == nil {
+		return fmt.Errorf("ListFiltered(offset=-1) returned no error")
+	}
+	return nil
+}
+
 func caseEnvelopeSetFlagDeleteAndMailboxWipe(ctx context.Context, s Store) error {
 	userID, err := ensureUser(ctx, s, "conformance-flags@example.org")
 	if err != nil {
@@ -980,6 +1112,69 @@ func caseEnvelopeSetFlagDeleteAndMailboxWipe(ctx context.Context, s Store) error
 	return nil
 }
 
+// caseEnvelopeSetFlagsBatch proves the batch flag write is one statement over a
+// whole UID set: every listed row takes the bit, a UID with no row is not an
+// error, a UID outside the set is untouched, and the returned count is the rows
+// the statement matched rather than the size of the set asked for.
+func caseEnvelopeSetFlagsBatch(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-flags-batch@example.org")
+	if err != nil {
+		return err
+	}
+	when := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	for _, uid := range []uint32{30, 31, 32} {
+		e := envelope(userID, "INBOX", 1000, uid, when)
+		e.Flags = flagSeen
+		if err := s.Envelopes.Upsert(ctx, e); err != nil {
+			return fmt.Errorf("Upsert uid %d: %w", uid, err)
+		}
+	}
+	// 999 is in the set but has no cached row, so two rows are affected.
+	if n, err := s.Envelopes.SetFlags(ctx, userID, "INBOX", 1000, []uint32{30, 31, 999}, flagFlagged, true); err != nil {
+		return fmt.Errorf("SetFlags on: %w", err)
+	} else if n != 2 {
+		return fmt.Errorf("SetFlags on affected %d rows, want 2 (uid 999 has no row)", n)
+	}
+	rows, err := s.Envelopes.List(ctx, userID, "INBOX", 1000, 10, 0)
+	if err != nil {
+		return fmt.Errorf("List after SetFlags: %w", err)
+	}
+	got := make(map[uint32]int32, len(rows))
+	for _, row := range rows {
+		got[row.UID] = row.Flags
+	}
+	for _, uid := range []uint32{30, 31} {
+		if got[uid]&flagFlagged == 0 {
+			return fmt.Errorf("uid %d flags = %d, want \\Flagged set", uid, got[uid])
+		}
+	}
+	if got[32]&flagFlagged != 0 {
+		return fmt.Errorf("uid 32 flags = %d, want \\Flagged clear (it was not in the set)", got[32])
+	}
+	if n, err := s.Envelopes.SetFlags(ctx, userID, "INBOX", 1000, []uint32{30, 31}, flagFlagged, false); err != nil {
+		return fmt.Errorf("SetFlags off: %w", err)
+	} else if n != 2 {
+		return fmt.Errorf("SetFlags off affected %d rows, want 2", n)
+	}
+	if rows, err = s.Envelopes.List(ctx, userID, "INBOX", 1000, 10, 0); err != nil {
+		return fmt.Errorf("List after clearing SetFlags: %w", err)
+	}
+	for _, row := range rows {
+		if row.Flags&flagFlagged != 0 {
+			return fmt.Errorf("uid %d flags = %d after clearing, want \\Flagged clear", row.UID, row.Flags)
+		}
+		if row.Flags&flagSeen == 0 {
+			return fmt.Errorf("uid %d flags = %d, want the unrelated \\Seen bit preserved", row.UID, row.Flags)
+		}
+	}
+	if n, err := s.Envelopes.SetFlags(ctx, userID, "INBOX", 1000, nil, flagFlagged, true); err != nil {
+		return fmt.Errorf("SetFlags with no uids: %w", err)
+	} else if n != 0 {
+		return fmt.Errorf("SetFlags with no uids affected %d rows, want 0", n)
+	}
+	return nil
+}
+
 func caseListAndSearchRejectInvalidPaging(ctx context.Context, s Store) error {
 	userID, err := ensureUser(ctx, s, "conformance-paging@example.org")
 	if err != nil {
@@ -996,6 +1191,12 @@ func caseListAndSearchRejectInvalidPaging(ctx context.Context, s Store) error {
 	}
 	if _, err := s.Envelopes.Search(ctx, userID, "INBOX", 1000, cache.SearchFilter{}, 10, -1); err == nil {
 		return fmt.Errorf("Search(offset=-1) returned no error")
+	}
+	if _, err := s.Envelopes.SearchAll(ctx, userID, cache.SearchFilter{}, 0, 0); err == nil {
+		return fmt.Errorf("SearchAll(limit=0) returned no error")
+	}
+	if _, err := s.Envelopes.SearchAll(ctx, userID, cache.SearchFilter{}, 10, -1); err == nil {
+		return fmt.Errorf("SearchAll(offset=-1) returned no error")
 	}
 	return nil
 }
@@ -1163,6 +1364,132 @@ func caseSearchScopesToMailboxAndUIDValidity(ctx context.Context, s Store) error
 	}
 	if want := []uint32{11}; !slices.Equal(uidsOf(paged), want) {
 		return fmt.Errorf("paged Search uids = %v, want %v", uidsOf(paged), want)
+	}
+	return nil
+}
+
+// caseSearchAllSpansMailboxesWithFolderAttribution pins the cross-mailbox
+// search: one user's rows come back from every mailbox, newest first, each row
+// carrying the mailbox it came from, and another user's rows never appear.
+// Paging follows the same order as the folder search, and the flag criteria
+// narrow it the same way.
+func caseSearchAllSpansMailboxesWithFolderAttribution(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-search-all@example.org")
+	if err != nil {
+		return err
+	}
+	other, err := ensureUser(ctx, s, "conformance-search-all-other@example.org")
+	if err != nil {
+		return err
+	}
+	base := time.Date(2026, time.May, 1, 12, 0, 0, 0, time.UTC)
+	rows := []cache.Envelope{
+		{
+			UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UID: 10,
+			Flags:        flagSeen,
+			Envelope:     envelopeJSON("Quarterly report", "Alice Example", "alice", "Bob Example", "bob"),
+			InternalDate: base.Add(time.Hour),
+		},
+		{
+			UserID: userID, Mailbox: "Archive", UIDValidity: 2000, UID: 20,
+			Flags:        flagSeen | flagFlagged,
+			Envelope:     envelopeJSON("Quarterly report archived", "Dave Example", "dave", "Bob Example", "bob"),
+			InternalDate: base.Add(2 * time.Hour),
+		},
+		{
+			UserID: userID, Mailbox: "Sent", UIDValidity: 3000, UID: 30,
+			Flags:        flagSeen,
+			Envelope:     envelopeJSON("Quarterly report sent", "Erin Example", "erin", "Bob Example", "bob"),
+			InternalDate: base.Add(3 * time.Hour),
+		},
+		{
+			UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UID: 11,
+			Flags:        flagSeen,
+			Envelope:     envelopeJSON("Unrelated invoice", "Frank Example", "frank", "Bob Example", "bob"),
+			InternalDate: base.Add(4 * time.Hour),
+		},
+		// Same INTERNALDATE and UID in two mailboxes: only the total order's
+		// final mailbox ASC tiebreaker can order these.
+		{
+			UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UID: 40,
+			Flags:        flagSeen,
+			Envelope:     envelopeJSON("Tie subject", "Gina Example", "gina", "Bob Example", "bob"),
+			InternalDate: base.Add(6 * time.Hour),
+		},
+		{
+			UserID: userID, Mailbox: "Archive", UIDValidity: 2000, UID: 40,
+			Flags:        flagSeen,
+			Envelope:     envelopeJSON("Tie subject", "Gina Example", "gina", "Bob Example", "bob"),
+			InternalDate: base.Add(6 * time.Hour),
+		},
+		{
+			UserID: other, Mailbox: "INBOX", UIDValidity: 1000, UID: 10,
+			Flags:        flagSeen,
+			Envelope:     envelopeJSON("Quarterly report", "Alice Example", "alice", "Bob Example", "bob"),
+			InternalDate: base.Add(5 * time.Hour),
+		},
+	}
+	for _, e := range rows {
+		if err := s.Envelopes.Upsert(ctx, e); err != nil {
+			return fmt.Errorf("upsert cross-mailbox seed %d/%q/%d: %w", e.UserID, e.Mailbox, e.UID, err)
+		}
+	}
+
+	// Newest first across folders: Sent 30, Archive 20, INBOX 10. The other
+	// user's newer row must not appear at all.
+	got, err := s.Envelopes.SearchAll(ctx, userID, cache.SearchFilter{Subject: "quarterly"}, 50, 0)
+	if err != nil {
+		return fmt.Errorf("SearchAll: %w", err)
+	}
+	if want := []uint32{30, 20, 10}; !slices.Equal(uidsOf(got), want) {
+		return fmt.Errorf("SearchAll uids = %v, want %v", uidsOf(got), want)
+	}
+	if want := []string{"Sent", "Archive", "INBOX"}; !slices.Equal(mailboxesOf(got), want) {
+		return fmt.Errorf("SearchAll mailboxes = %v, want %v", mailboxesOf(got), want)
+	}
+
+	// Paging windows the same order, so a page cannot repeat or skip a row.
+	first, err := s.Envelopes.SearchAll(ctx, userID, cache.SearchFilter{Subject: "quarterly"}, 2, 0)
+	if err != nil {
+		return fmt.Errorf("paged SearchAll: %w", err)
+	}
+	if want := []uint32{30, 20}; !slices.Equal(uidsOf(first), want) {
+		return fmt.Errorf("SearchAll(limit 2, offset 0) uids = %v, want %v", uidsOf(first), want)
+	}
+	second, err := s.Envelopes.SearchAll(ctx, userID, cache.SearchFilter{Subject: "quarterly"}, 2, 2)
+	if err != nil {
+		return fmt.Errorf("paged SearchAll: %w", err)
+	}
+	if want := []uint32{10}; !slices.Equal(uidsOf(second), want) {
+		return fmt.Errorf("SearchAll(limit 2, offset 2) uids = %v, want %v", uidsOf(second), want)
+	}
+
+	// The two tied rows differ only by mailbox, so mailbox ASC must put Archive
+	// before INBOX; a driver that ordered by something else would differ.
+	tied, err := s.Envelopes.SearchAll(ctx, userID, cache.SearchFilter{Subject: "Tie subject"}, 50, 0)
+	if err != nil {
+		return fmt.Errorf("SearchAll tied: %w", err)
+	}
+	if want := []string{"Archive", "INBOX"}; !slices.Equal(mailboxesOf(tied), want) {
+		return fmt.Errorf("tied SearchAll mailboxes = %v, want %v", mailboxesOf(tied), want)
+	}
+
+	// A flag criterion narrows across folders too, and keeps the attribution.
+	flagged, err := s.Envelopes.SearchAll(ctx, userID, cache.SearchFilter{HasFlags: flagFlagged}, 50, 0)
+	if err != nil {
+		return fmt.Errorf("SearchAll flagged: %w", err)
+	}
+	if want := []string{"Archive"}; !slices.Equal(mailboxesOf(flagged), want) {
+		return fmt.Errorf("SearchAll flagged mailboxes = %v, want %v", mailboxesOf(flagged), want)
+	}
+
+	// A user with no cached rows gets nothing, not everyone else's mail.
+	none, err := s.Envelopes.SearchAll(ctx, other, cache.SearchFilter{Subject: "invoice"}, 50, 0)
+	if err != nil {
+		return fmt.Errorf("SearchAll(other user): %w", err)
+	}
+	if len(none) != 0 {
+		return fmt.Errorf("SearchAll(other user) returned %d rows, want 0", len(none))
 	}
 	return nil
 }

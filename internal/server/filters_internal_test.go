@@ -402,3 +402,81 @@ func TestSelectScript(t *testing.T) {
 		t.Errorf("selectScript(nil) = %q, want \"\"", got)
 	}
 }
+
+// TestFilterDeleteConfirmNamesTheScript pins the ticket v1.6/04 delete flow for
+// Sieve scripts: Delete opens a server-rendered confirmation naming the script
+// and the permanent effect, and writes nothing until that form is submitted.
+func TestFilterDeleteConfirmNamesTheScript(t *testing.T) {
+	store := testFilterStore()
+	s := filtersTestServer(t, store)
+
+	rec := filtersRequest(t, s, http.MethodGet, "/filters/delete/confirm?script=work", nil, s.handleFilterDeleteConfirm)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`class="filters confirm-delete"`,
+		"data-focus-after-swap",
+		`<h2 id="filter-delete-title" tabindex="-1">`,
+		"&ldquo;work&rdquo;",
+		"permanently deleted",
+		"cannot be undone",
+		"active script",
+		`action="/filters/delete"`,
+		`name="csrf_token" value="csrf-1"`,
+		`name="name" value="work"`,
+		`href="/filters?script=work"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("delete confirmation missing %q:\n%s", want, body)
+		}
+	}
+	if len(store.delete) != 0 {
+		t.Errorf("the confirmation deleted %v before it was confirmed", store.delete)
+	}
+}
+
+// TestFilterDeleteConfirmReportsAnUnknownScript proves a confirmation for a
+// script that is not there re-renders the editor with an error instead of
+// offering a delete that would fail.
+func TestFilterDeleteConfirmReportsAnUnknownScript(t *testing.T) {
+	store := testFilterStore()
+	s := filtersTestServer(t, store)
+
+	rec := filtersRequest(t, s, http.MethodGet, "/filters/delete/confirm?script=missing", nil, s.handleFilterDeleteConfirm)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "could not be found") {
+		t.Errorf("unknown script not reported:\n%s", body)
+	}
+	if strings.Contains(body, `id="filter-delete-title"`) {
+		t.Errorf("unknown script still rendered a confirmation:\n%s", body)
+	}
+	if len(store.delete) != 0 {
+		t.Errorf("deleted %v while reporting an unknown script", store.delete)
+	}
+}
+
+// TestFiltersDeleteControlOpensTheConfirmation proves the picker's Delete is a
+// link to the confirmation rather than a control that deletes on activation.
+func TestFiltersDeleteControlOpensTheConfirmation(t *testing.T) {
+	s := filtersTestServer(t, testFilterStore())
+
+	rec := filtersRequest(t, s, http.MethodGet, "/filters", nil, s.handleFilters)
+
+	body := rec.Body.String()
+	if !strings.Contains(body, `href="/filters/delete/confirm?script=work"`) {
+		t.Errorf("filters page missing the delete confirmation link:\n%s", body)
+	}
+	if !strings.Contains(body, `hx-get="/filters/delete/confirm?script=work"`) {
+		t.Errorf("filters page missing the htmx delete confirmation link:\n%s", body)
+	}
+	if strings.Contains(body, `action="/filters/delete"`) {
+		t.Errorf("filters page still deletes without confirming:\n%s", body)
+	}
+}

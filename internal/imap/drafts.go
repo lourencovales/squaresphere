@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/emersion/go-imap/v2"
+	"github.com/emersion/go-imap/v2/imapclient"
 )
 
 // DraftMarkerHeader is the header the compose UI stamps on every draft it
@@ -40,6 +41,73 @@ func (c *Conn) ReplaceDraft(ctx context.Context, raw []byte, marker string) erro
 		return err
 	}
 	return c.appendDraft(folder, raw)
+}
+
+// DefaultDraftBytes caps how much of a saved draft LoadDraft buffers when the
+// caller does not choose a limit. It matches the compose message cap's order of
+// magnitude: a draft is one composed message, and reading a pathological one
+// whole must not exhaust memory.
+const DefaultDraftBytes int64 = 32 << 20
+
+// LoadDraft returns the raw bytes of the account's newest marker-tagged draft,
+// nil when the account has none, and an error when the server cannot be asked.
+// It is ReplaceDraft's read side: the compose form resumes the draft the last
+// save wrote. maxBytes caps the bytes buffered; zero selects DefaultDraftBytes,
+// and a draft that fills the cap is reported rather than returned truncated.
+func (c *Conn) LoadDraft(ctx context.Context, marker string, maxBytes int64) ([]byte, error) {
+	if maxBytes <= 0 {
+		maxBytes = DefaultDraftBytes
+	}
+	folder, ok := c.specialUseFolder(ctx, SpecialUseDrafts)
+	if !ok {
+		return nil, nil
+	}
+	if _, err := c.Select(ctx, folder); err != nil {
+		return nil, fmt.Errorf("imap: select drafts %q: %w", folder, err)
+	}
+	uids, err := c.markedDraftUIDs(marker)
+	if err != nil {
+		return nil, err
+	}
+	if len(uids) == 0 {
+		return nil, nil
+	}
+	// A replace leaves exactly one marked draft; if an interrupted save left
+	// more, the highest UID is the newest save and so the one to resume.
+	raw, err := c.fetchWholeMessage(ctx, uids[len(uids)-1], maxBytes)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) >= maxBytes {
+		return nil, fmt.Errorf("imap: draft exceeds %d bytes", maxBytes)
+	}
+	return raw, nil
+}
+
+// fetchWholeMessage fetches one message's complete RFC 822 bytes, capped at
+// maxBytes.
+func (c *Conn) fetchWholeMessage(ctx context.Context, uid imap.UID, maxBytes int64) ([]byte, error) {
+	section := &imap.FetchItemBodySection{
+		Peek:    true,
+		Partial: &imap.SectionPartial{Offset: 0, Size: maxBytes},
+	}
+	bufs, err := boundedValue(ctx, c.pool.commandTimeout, c.client, func() ([]*imapclient.FetchMessageBuffer, error) {
+		return c.client.c.Fetch(imap.UIDSetNum(uid), &imap.FetchOptions{
+			UID:         true,
+			BodySection: []*imap.FetchItemBodySection{section},
+		}).Collect()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("imap: fetch draft body: %w", err)
+	}
+	for _, buf := range bufs {
+		for _, s := range buf.BodySection {
+			if s.Section.Specifier == imap.PartSpecifierNone && len(s.Section.Part) == 0 {
+				return s.Bytes, nil
+			}
+		}
+	}
+	return nil, nil
 }
 
 // DeleteDraft selects the account's \Drafts special-use folder and expunges
@@ -88,10 +156,9 @@ func findSpecialUseFolder(folders []*Folder, use SpecialUse) (string, bool) {
 	return "", false
 }
 
-// deleteMarkedDrafts expunges every message in the selected mailbox whose
-// DraftMarkerHeader equals marker. UID EXPUNGE (UIDPLUS) limits the expunge to
-// exactly the marked messages, so an unrelated \Deleted flag is left alone.
-func (c *Conn) deleteMarkedDrafts(marker string) error {
+// markedDraftUIDs searches the selected mailbox for messages carrying
+// DraftMarkerHeader == marker and returns their UIDs, oldest first.
+func (c *Conn) markedDraftUIDs(marker string) ([]imap.UID, error) {
 	criteria := &imap.SearchCriteria{
 		Header: []imap.SearchCriteriaHeaderField{{Key: DraftMarkerHeader, Value: marker}},
 	}
@@ -104,7 +171,18 @@ func (c *Conn) deleteMarkedDrafts(marker string) error {
 		uids = data.AllUIDs()
 		return nil
 	}); err != nil {
-		return fmt.Errorf("imap: search previous drafts: %w", err)
+		return nil, fmt.Errorf("imap: search previous drafts: %w", err)
+	}
+	return uids, nil
+}
+
+// deleteMarkedDrafts expunges every message in the selected mailbox whose
+// DraftMarkerHeader equals marker. UID EXPUNGE (UIDPLUS) limits the expunge to
+// exactly the marked messages, so an unrelated \Deleted flag is left alone.
+func (c *Conn) deleteMarkedDrafts(marker string) error {
+	uids, err := c.markedDraftUIDs(marker)
+	if err != nil {
+		return err
 	}
 	if len(uids) == 0 {
 		return nil

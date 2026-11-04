@@ -29,17 +29,25 @@ const defaultRealtimeTimeout = 25 * time.Second
 // otherwise replace the in-progress form.
 const composingHeader = "X-Webmail-Composing"
 
-// realtimeTarget identifies the mailbox page a browser session is watching.
-// Its Folder and Page are exported so the poller template can read them.
+// realtimeTarget identifies the mailbox page a browser session is watching,
+// including the quick filter it is showing: a swap that ignored the filter would
+// replace a narrowed list with the whole folder. Its Folder and Page are exported
+// so the poller template can read them.
 type realtimeTarget struct {
 	Folder string
 	Page   int
+	Filter listFilter
 }
 
 // UpdatesURL is the long-poll endpoint that re-arms this page's realtime
-// subscription.
+// subscription, carrying the filter the list is showing so a swap cannot widen
+// it.
 func (t realtimeTarget) UpdatesURL() string {
-	return "/mail/updates?folder=" + url.QueryEscape(t.Folder) + "&page=" + strconv.Itoa(t.Page)
+	v := url.Values{}
+	v.Set("folder", t.Folder)
+	v.Set("page", strconv.Itoa(t.Page))
+	t.Filter.setValues(v)
+	return "/mail/updates?" + v.Encode()
 }
 
 // realtimeSwaps is the long-poll response for one change event: the re-armed
@@ -68,7 +76,13 @@ func (s *Server) handleMailUpdates(w http.ResponseWriter, r *http.Request) {
 		folder = defaultFolder
 	}
 	page := pageNumber(r)
-	target := realtimeTarget{Folder: folder, Page: page}
+	filter := listFilterFromQuery(r.URL.Query())
+	if filter.active() {
+		// A filtered list is always page 1, the same rule the list handler applies,
+		// so the re-armed poll cannot ask for a page the filter never shows.
+		page = 1
+	}
+	target := realtimeTarget{Folder: folder, Page: page, Filter: filter}
 
 	if s.realtime == nil {
 		// No watcher lifecycle is wired: nothing to report, and answering 204
@@ -93,7 +107,7 @@ func (s *Server) handleMailUpdates(w http.ResponseWriter, r *http.Request) {
 	// hot-loop. A compose in progress is left alone so the reconcile cannot
 	// clobber the draft.
 	if started && s.messages != nil && !composing(r) && s.reconcile(r.Context(), user, folder) {
-		s.renderRealtime(w, r, "realtime-swaps", s.realtimeSwaps(r.Context(), user, folder, page))
+		s.renderRealtime(w, r, "realtime-swaps", s.realtimeSwaps(r.Context(), user, target))
 		return
 	}
 
@@ -126,7 +140,7 @@ func (s *Server) handleMailUpdates(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			s.reconcile(r.Context(), user, folder)
-			s.renderRealtime(w, r, "realtime-swaps", s.realtimeSwaps(r.Context(), user, folder, page))
+			s.renderRealtime(w, r, "realtime-swaps", s.realtimeSwaps(r.Context(), user, target))
 			return
 		}
 	}
@@ -156,14 +170,15 @@ func (s *Server) reconcile(ctx context.Context, user *AuthUser, folder string) b
 	return changed
 }
 
-// realtimeSwaps rebuilds the folder tree and message list for the OOB response.
-// It does not sync: the caller reconciles first, so a sync that changed nothing
-// does not pay for a render.
-func (s *Server) realtimeSwaps(ctx context.Context, user *AuthUser, folder string, page int) realtimeSwaps {
-	out := realtimeSwaps{realtimeTarget: realtimeTarget{Folder: folder, Page: page}}
-	folders, selected := s.folderTree(ctx, user, folder)
+// realtimeSwaps rebuilds the folder tree and message list for the OOB response,
+// showing the same quick filter the page's list was showing. It does not sync:
+// the caller reconciles first, so a sync that changed nothing does not pay for a
+// render.
+func (s *Server) realtimeSwaps(ctx context.Context, user *AuthUser, target realtimeTarget) realtimeSwaps {
+	out := realtimeSwaps{realtimeTarget: target}
+	folders, selected := s.folderTree(ctx, user, target.Folder)
 	out.Folders = folders
-	out.Messages = s.messagePage(ctx, user, selected, page)
+	out.Messages = s.messagePage(ctx, user, selected, target.Page, target.Filter)
 	return out
 }
 

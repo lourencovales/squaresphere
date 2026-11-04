@@ -27,6 +27,18 @@ type Envelope struct {
 	InternalDate time.Time // zero stores SQL NULL
 }
 
+// ListFilter narrows a cached message list without leaving the envelope
+// cache. Text matches the decoded Subject or any From display name or
+// mailbox@host, case-insensitively — the quick filter's one field. HasFlags
+// requires every bit in the mask; NotFlags requires every bit clear. The
+// attachment chip is HasFlags with the cached attachment bit, so this type does
+// not duplicate the protocol's flag constants.
+type ListFilter struct {
+	Text     string
+	HasFlags int32
+	NotFlags int32
+}
+
 // EnvelopeStore is the envelope_cache surface the server's message list,
 // search, and sync path read and write through. *EnvelopeRepository is the
 // Postgres implementation; a second backend supplies its own.
@@ -34,9 +46,19 @@ type EnvelopeStore interface {
 	Upsert(ctx context.Context, e Envelope) error
 	UpsertBatch(ctx context.Context, records []Envelope) error
 	List(ctx context.Context, userID int64, mailbox string, uidValidity uint32, limit, offset int) ([]Envelope, error)
+	ListFiltered(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f ListFilter, limit, offset int) ([]Envelope, error)
 	Count(ctx context.Context, userID int64, mailbox string, uidValidity uint32) (int, error)
+	CountFiltered(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f ListFilter) (int, error)
 	Search(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f SearchFilter, limit, offset int) ([]Envelope, error)
+	// SearchAll is Search across every mailbox cached for userID. Each row
+	// carries its own Mailbox; the same criteria and total order apply.
+	SearchAll(ctx context.Context, userID int64, f SearchFilter, limit, offset int) ([]Envelope, error)
 	SetFlag(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, flag int32, on bool) error
+	// SetFlags applies the same change to a whole UID set in one write and
+	// reports how many cached rows it matched, so a batch action's status line
+	// counts the messages the cache actually holds rather than the UIDs asked
+	// for — a UID expunged elsewhere since the list rendered has no row.
+	SetFlags(ctx context.Context, userID int64, mailbox string, uidValidity uint32, uids []uint32, flag int32, on bool) (int64, error)
 	Delete(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32) error
 	DeleteMailbox(ctx context.Context, userID int64, mailbox string) (int64, error)
 }
@@ -171,6 +193,76 @@ func (r *EnvelopeRepository) Count(ctx context.Context, userID int64, mailbox st
 	return n, nil
 }
 
+// ListFiltered returns one page of cached envelopes matching f, newest first,
+// with the same total order as List. Text matches the Subject or any From
+// display name/mailbox@host, case-insensitively; the two are ORed so the quick
+// filter is one field rather than two criteria.
+func (r *EnvelopeRepository) ListFiltered(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f ListFilter, limit, offset int) ([]Envelope, error) {
+	if limit < 1 {
+		return nil, fmt.Errorf("list filtered envelopes %d/%q: limit must be at least 1, got %d", userID, mailbox, limit)
+	}
+	if offset < 0 {
+		return nil, fmt.Errorf("list filtered envelopes %d/%q: offset must not be negative, got %d", userID, mailbox, offset)
+	}
+	const query = `
+SELECT user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate
+FROM envelope_cache
+WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3
+  AND ($4 = '' OR strpos(lower(envelope->>'subject'), lower($4)) > 0 OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(envelope->'from') = 'array' THEN envelope->'from' ELSE '[]'::jsonb END) AS a
+        WHERE strpos(lower(coalesce(a->>'name', '')), lower($4)) > 0
+           OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($4)) > 0))
+  AND (flags & $5) = $5
+  AND (flags & $6) = 0
+ORDER BY internaldate DESC NULLS LAST, uid DESC
+LIMIT $7 OFFSET $8`
+	rows, err := r.pool.Query(ctx, query, userID, mailbox, uidValidity, f.Text, f.HasFlags, f.NotFlags, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("list filtered envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	defer rows.Close()
+
+	var out []Envelope
+	for rows.Next() {
+		var e Envelope
+		var internalDate *time.Time
+		if err := rows.Scan(
+			&e.UserID, &e.Mailbox, &e.UIDValidity, &e.UID, &e.Flags, &e.Envelope,
+			&e.ModSeq, &e.Size, &internalDate,
+		); err != nil {
+			return nil, fmt.Errorf("scan filtered envelope %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+		}
+		if internalDate != nil {
+			e.InternalDate = *internalDate
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list filtered envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	return out, nil
+}
+
+// CountFiltered counts the cached envelopes matching f, using the same
+// predicates as ListFiltered so a page and its match count cannot disagree.
+func (r *EnvelopeRepository) CountFiltered(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f ListFilter) (int, error) {
+	const query = `
+SELECT count(*)
+FROM envelope_cache
+WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3
+  AND ($4 = '' OR strpos(lower(envelope->>'subject'), lower($4)) > 0 OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(envelope->'from') = 'array' THEN envelope->'from' ELSE '[]'::jsonb END) AS a
+        WHERE strpos(lower(coalesce(a->>'name', '')), lower($4)) > 0
+           OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($4)) > 0))
+  AND (flags & $5) = $5
+  AND (flags & $6) = 0`
+	var n int
+	if err := r.pool.QueryRow(ctx, query, userID, mailbox, uidValidity, f.Text, f.HasFlags, f.NotFlags).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count filtered envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	return n, nil
+}
+
 // SetFlag sets or clears the bits in flag on the envelope keyed by
 // (userID, mailbox, uidValidity, uid). A missing row is not an error: the
 // message may have been expunged concurrently, and the authoritative IMAP
@@ -185,6 +277,31 @@ WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3 AND uid = $4`
 		return fmt.Errorf("set envelope flag %d/%q/%d/%d: %w", userID, mailbox, uidValidity, uid, err)
 	}
 	return nil
+}
+
+// SetFlags is SetFlag for a whole selection: it sets or clears the bits in flag
+// on every envelope in uids, in one statement, so a batch flag change reaches
+// the cache in one round trip rather than one per message. It returns how many
+// rows the statement matched. A UID with no row is not an error, for the same
+// reason SetFlag tolerates one, and it is simply not counted. An empty set is a
+// no-op.
+func (r *EnvelopeRepository) SetFlags(ctx context.Context, userID int64, mailbox string, uidValidity uint32, uids []uint32, flag int32, on bool) (int64, error) {
+	if len(uids) == 0 {
+		return 0, nil
+	}
+	ids := make([]int64, len(uids))
+	for i, uid := range uids {
+		ids[i] = int64(uid)
+	}
+	const query = `
+UPDATE envelope_cache
+SET flags = CASE WHEN $5 THEN flags | $6 ELSE flags & ~$6 END
+WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3 AND uid = ANY($4)`
+	tag, err := r.pool.Exec(ctx, query, userID, mailbox, uidValidity, ids, on, flag)
+	if err != nil {
+		return 0, fmt.Errorf("set envelope flags %d/%q/%d (%d uids): %w", userID, mailbox, uidValidity, len(uids), err)
+	}
+	return tag.RowsAffected(), nil
 }
 
 // Delete removes the envelope keyed by (userID, mailbox, uidValidity, uid). It

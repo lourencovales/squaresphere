@@ -395,6 +395,41 @@ func TestCalendarMonthViewIsDefault(t *testing.T) {
 	}
 }
 
+// TestCalendarPeriodAppearsOnceVisually pins the ticket-05 polish: the period
+// label is not shown twice. Grid views (month/week/day) keep only the table's
+// accessible caption, and the agenda — which has no grid to caption — keeps one
+// visible label.
+func TestCalendarPeriodAppearsOnceVisually(t *testing.T) {
+	s := calendarViewServer(t, "")
+
+	for _, target := range []string{
+		"/calendar?view=month&date=2026-03-15",
+		"/calendar?view=week&date=2026-03-15",
+		"/calendar?view=day&date=2026-03-15",
+	} {
+		rec := calendarRequest(t, http.MethodGet, target, nil, calendarUser(), s.handleCalendar)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200", target, rec.Code)
+		}
+		body := rec.Body.String()
+		if strings.Contains(body, `class="calendar-window"`) {
+			t.Errorf("%s still renders the duplicate visible period label:\n%s", target, body)
+		}
+		if !strings.Contains(body, "<caption>") {
+			t.Errorf("%s lost its accessible period caption:\n%s", target, body)
+		}
+	}
+
+	agenda := calendarRequest(t, http.MethodGet, "/calendar?view=agenda", nil, calendarUser(), s.handleCalendar)
+	agendaBody := agenda.Body.String()
+	if !strings.Contains(agendaBody, `class="calendar-window"`) || !strings.Contains(agendaBody, "Next 30 days") {
+		t.Errorf("agenda lost its visible period label:\n%s", agendaBody)
+	}
+	if strings.Contains(agendaBody, "<caption>") {
+		t.Errorf("agenda should not have a table caption:\n%s", agendaBody)
+	}
+}
+
 // toolbarHTML returns the calendar toolbar's markup, which holds the period
 // nav, the view switcher and the new-event button and no nested <div>.
 func toolbarHTML(t *testing.T, body string) string {

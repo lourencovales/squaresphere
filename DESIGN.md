@@ -25,6 +25,11 @@ typography:
     fontFamily: ui-monospace, SFMono-Regular, Menlo, monospace
 rounded:
   base: 6px
+spacing:
+  "1": 0.25rem
+  "2": 0.5rem
+  "3": 0.75rem
+  "4": 1rem
 ---
 
 ## Overview
@@ -107,6 +112,29 @@ component classes: an input, select or textarea takes a `control-bg` fill, a
 with `surface-muted`; the platform's own checkbox, radio and progress chrome is
 tinted with `accent`.
 
+### Browser chrome
+
+Four surfaces sit outside the document, and all four carry the palette rather
+than a colour of their own:
+
+| Surface | Value |
+| --- | --- |
+| `<meta name="theme-color">`, dark (un-scoped default) | `--bg` dark, `#232a2e` |
+| `<meta name="theme-color">`, light override | `--bg` light, `#f4f0d9`, scoped to `(prefers-color-scheme: light)` |
+| Manifest `background_color` and `theme_color` | `--bg` dark, `#232a2e` |
+| Icon tile / icon envelope | `--surface` dark `#2d353b` / `--text` dark `#d3c6aa` |
+
+The un-scoped `theme-color` comes first so a browser that ignores the `media`
+attribute still gets the dark-normative value. A manifest takes one value and
+cannot follow `prefers-color-scheme`: the splash and the installed title bar are
+therefore dark in both themes, which is the one deliberate mismatch in the
+system. The icon mark keeps its shipped geometry — a tile with an envelope —
+recoloured from tokens rather than redrawn; the maskable variant keeps the mark
+inside the safe circle a launcher may crop to. `TestChromeThemeColourFollowsThePalette`,
+`TestManifestChromeMatchesDarkWorkspace`, `TestIconMarkCarriesThePalette` and
+`TestMaskableIconStaysInTheSafeZone` derive these values from `static/app.css`,
+so the chrome cannot drift from the tokens.
+
 ## Typography
 
 There is one body scale and one mono stack. Body text sets the rhythm for the
@@ -119,42 +147,91 @@ cells step down from body size. Subject lines and folder names truncate instead
 of wrapping, and numeric columns — counts, sizes, timestamps — use tabular
 figures so they align down the column.
 
-Reading measures are `72ch`: the message body (on the plain-text element and on
-the HTML frame element) and help prose. A quoted reply keeps its own layout
-inside the sandboxed frame; the measure stops at the frame boundary.
+Reading measures are `72ch` (`--measure-prose`): the message body (on the
+plain-text element and on the HTML frame element), the message's notices,
+attachments and pager, help prose, the filters hint, and the calendar's day grid
+and agenda. A quoted reply keeps its own layout inside the sandboxed frame; the
+measure stops at the frame boundary.
 
 Headings balance their line breaks and body copy balances ragged edges; spacing
 between letters is never adjusted by hand.
 
 ## Layout
 
-The application is a single column at narrow widths and a fixed-sidebar,
-two-pane grid above one width breakpoint: folder navigation stays at a stable
-narrow width while the message list takes the remaining space, with an opened
-message occupying that pane as a separate view. Panels never scroll the page
-horizontally; the pane that overflows scrolls inside itself.
+The layout is a grammar the surfaces compose from, declared once as custom
+properties on `:root` rather than restated per component. Five rules cover every
+screen: a capped, centred shell; a reading or form measure per surface; one
+control scale; one spacing ladder; and a pane grid with fixed proportions.
+
+**The shell.** `#main` stops growing at `--shell-measure` (`84rem`) and centres
+what is left over, so a 1440- or 3072-pixel-wide window shows a balanced page
+with even gutters instead of a workspace pinned to its left edge. The offline
+banner and the status footer sit outside the shell and stay full-bleed.
+
+**Panes.** The desktop mailbox is a grid of two columns: a navigation sidebar
+between `--pane-sidebar-min` (`12rem`) and `--pane-sidebar-width` (`16rem`), and
+one flexible column floored at `--pane-list-min` (`24rem`). An opened message
+occupies that flexible column in place of the list rather than claiming a third
+track, so opening a message never reflows the shell — the proportions are
+geometry only, and the panes are `--pane-gap` (`0.75rem`) apart. Panels never
+scroll the page horizontally; the pane that overflows scrolls inside itself.
+
+**Measures.** `--measure-prose` (`72ch`) is the reading measure and
+`--measure-form` (`30rem`) the width a form's fields run to; `--measure-dialog`
+(`34rem`) caps a panel that opens over the page. Login is a centred
+`26rem`-capped panel and compose uses a `7rem` label column with full-width
+subject and message rows; the search form takes `--measure-form` (`30rem`).
+
+The account pages — settings, contacts and filters — are pages rather than panes:
+one column of panels at most two form measures and a `--pane-gap` wide (`.page`),
+centred in the shell. Within it settings sets its preferences beside the send-as
+identities and closes with the reminders across the foot, contacts sets the
+address book beside the form that edits it, and filters stacks its panels in the
+order its own instructions describe. A delete confirmation is not a page: it
+replaces one, so it is a panel at `--measure-dialog`, centred inside the shell —
+except the calendar's, which keeps the placement v1.6 gave it: the page inset as a
+margin, not a centred column.
+
+**Controls.** Every text field, select, button and textarea takes
+`--control-height` (`2.25rem`) and one padding, `--control-pad-block` ×
+`--control-pad-inline`, from one shared rule, so a form's rows line up and no
+surface invents a box size. The platform's checkbox and radio keep their
+indicator size, and a file input keeps its own box. Below `48rem` the same
+controls take the scale's second step, `--control-height-touch` (`2.75rem`),
+because there a control is a thumb target. The docked action bar is the one
+exception: it is a fixed `5rem` budget that already holds two rows, so its own
+controls keep the compact step.
+
+**Rhythm.** Spacing comes from one ladder of quarter-rem steps, `--space-1`
+through `--space-4`. Gaps inside a control are the small steps, panel padding the
+middle step, and the gap between panels is `--pane-gap`, itself a rung, so panels
+align on a common grid. The calendar toolbar is a three-column grid — period
+navigation, view switcher, new event — that becomes two deliberate rows below
+`48rem`.
 
 The one width query is `max-width: 48rem`; no other breakpoint exists. Below it
 the shell narrows rather than restacking: the app bar keeps Compose and folds
 the destinations and the session controls into a menu disclosure, the folder
-pane becomes a chip strip, and the message list renders as two-line blocks.
+pane becomes a chip strip, the message list renders as two-line blocks, and the
+message view keeps Reply prominent while folding its lower-frequency actions
+into a native disclosure.
 
-Spacing comes from one ladder of quarter-rem steps. Gaps inside a control are
-the small steps, panel padding the middle step, and the gap between panels the
-same step as their outer margin, so panels align on a common grid.
-
-Each surface has one measure. Login is a centred `26rem`-capped panel; settings
-sections are `30rem` panels; compose uses a `7rem` label column with full-width
-subject and message rows; the message and help surfaces use the `72ch` reading
-measure. The calendar toolbar is a three-column grid — period navigation, view
-switcher, new event — that becomes two deliberate rows below `48rem`.
+The grammar caps and composes; it does not compact. Density stays comfortable at
+every width, and a cap is a maximum, never a target.
 
 Layering is a short, closed stack: in-grid affordances, an element being
 dragged, the skip link, and the sticky offline banner, in that order. Nothing
-else takes a layer.
+else takes a layer. The action bar below `48rem` is positioned (`sticky`, then
+`fixed`) and declares no `z-index`, so it paints above the in-flow rows without
+joining the stack.
 
 Sticky and fixed elements respect the device safe area. Full-height surfaces
-use dynamic viewport units so mobile browser chrome cannot clip them.
+use dynamic viewport units so mobile browser chrome cannot clip them. The
+docked action bar's height is declared once, as `--bulk-bar-height` on `:root`
+inside the narrow-width query, and reserved by both consumers — the list's last
+row and the in-flow footer, which is a sibling of `#main` and cannot inherit
+the token from the list. The declared height covers the two rows the bar wraps
+to at phone width; a one-row reserve would let the bar cover the last message.
 
 ## Elevation & Depth
 
@@ -192,6 +269,65 @@ colours. Nothing else is rounded, and an element is never partially rounded.
   `48rem` it is a two-line block, sender and date on the first line and the
   subject on the second, with no Size or Flags column in either. Unread is a
   `600`-weight subject plus one `accent` dot; every date uses tabular figures.
+- **List header** — the mail pane's control strip, and the only place the folder
+  names itself: the folder name as the surface heading, then one muted line of
+  tabular figures with the folder total and, while filtering, `N matches`
+  separated by a rule rather than a second colour; the quick filter sits under
+  it, directly above the rows. The count line and the filter's Clear link live
+  in the fragment the filter swaps, so the numbers and the way out of the filter
+  appear and disappear together. When a folder is empty or the filter matches
+  nothing, the header still stands and only the rows are replaced by the empty
+  state.
+- **Quick filter and chip** — one labelled search field plus the three state
+  chips (Unread, Flagged, Attachments). A chip is the platform checkbox behind a
+  `control-bg` pill with a `border-control` edge, so the box stays visible and a
+  checked chip also takes a heavier label: the state is never colour alone, and
+  the chip's edge remains the control boundary. Chips are a group inside the
+  filter's form, not links, and they wrap rather than overflow the pane.
+- **Earlier divider** — one labelled row in the table body, `text-muted` at the
+  small step and ruled with `border`, marking where the unread run on page 1
+  ends. It is a separator, not a heading and not a second grouping: the rows stay
+  in date order and the row model is unchanged. It is absent when the page holds
+  no unread, on later pages, and while filtering.
+- **Selection checkbox and action bar** — a leading column holding the platform
+  checkbox, always visible because touch and keyboard both need it and never a
+  hover-only affordance; the column is narrow enough that the sender, subject and
+  date keep the width they had. The bar appears only while something is selected:
+  `surface` fill, `border` edge, `rounded.base`, the count in muted tabular
+  figures, then Flag, Unflag, Delete and Clear, with the Move group — a labelled
+  native `<select>` of the folder tree and its button — last so it wraps onto its
+  own row on a phone. It is sticky under the list header above `48rem` and fixed
+  full-bleed above the safe area below it: one edge, no radius, no shadow, no
+  `z-index`. Delete is the bar's only `danger` control; the docked bar also
+  carries the hidden attention actions the `l` and `a` keys submit, and those are
+  rendered only where the server can move.
+- **Help dialog** — the native `<dialog>` opened by `?`: a `surface` panel with a
+  `border` edge and `rounded.base` on a backdrop mixed from `text` rather than a
+  new colour. The browser owns the focus trap, `Esc`, the backdrop and the return
+  of focus to the trigger, so the component adds no layer, no shadow and no
+  focus code of its own. Its table is the same grouped table `/help` renders.
+- **Status footer** — the last in-flow element on every page, outside `#main` and
+  every htmx target so no swap can remove the line it reports on: `border-top` on
+  `bg`, muted text at the small step, centred, carrying exactly one
+  `role="status"` word, Online or Offline. The word carries the state, so the ink
+  stays the metadata tone and the footer never becomes a second banner; it takes
+  no layer and, while a selection is on screen, reserves the docked bar's height.
+- **Search page** — two columns above `48rem`: a toolbar spanning both with the
+  way back and the heading, the criteria form as a `surface` panel capped at
+  `--measure-form` (`30rem`) in the leading column, and the results in the
+  trailing one. The form's less-used fields sit behind a native `<details>` and
+  the scope fieldset closes the form; the form column gives way below its
+  measure rather than overflowing the page. The results take the flexible
+  column, floored at `--pane-list-min` (`24rem`), inside the same `.mail-pane`
+  panel the message list uses, so the two surfaces share one result table. Below
+  `48rem` the two columns stack into one, the shape the phone shipped with.
+  Active criteria are removable chips: `control-bg` pills with a
+  `border-control` edge, a muted `×` and a visually hidden "(remove)"; a
+  cross-mailbox result row names its folder in muted ink ahead of the date.
+- **Sender links** — `From this sender` and `Add to contacts` sit on the message's
+  From line as a wrapping pair of plain links one step below body size, with no
+  border and no fill: they are secondary context, so Reply stays the view's one
+  emphasised control.
 - **Button variants** — `primary` fills with `accent` and takes
   `accent-contrast` ink; it marks the one action a surface leads with — Compose,
   Send, Reply, Sign in, the preference Save. `danger` draws `danger` ink and
@@ -212,12 +348,15 @@ colours. Nothing else is rounded, and an element is never partially rounded.
   it.
 - **Settings section** — a `30rem` fieldset panel with a real legend and labels
   above fields. Each section saves itself; only the preference section carries
-  a primary Save, which sticks to the bottom of its section.
+  a primary Save, which sticks to the bottom of the viewport while its section is
+  in view.
 - **Reminder consent** — a settings section, not calendar chrome. The consent
   button and its state live there; the calendar keeps only the hidden pending
   list the scheduler reads.
 - **Calendar toolbar** — a three-column grid: period navigation, view switcher,
   New event. Month is the default view; Agenda, Day and Week are explicit. The
+  period label appears exactly once: as the grid's accessible `<caption>` for
+  Month, Week and Day, and as a visible label above the Agenda's day list. The
   colour filter is a fieldset whose dot is decoration; event colours come from
   CalDAV and are deliberately not mapped onto the palette.
 - **Confirmation view** — a panel-headed surface that replaces what it acts on:
@@ -236,6 +375,22 @@ colours. Nothing else is rounded, and an element is never partially rounded.
 - **Error state** — `danger` text placed at the point of failure, with the
   control that caused it still visible and correctable.
 
+### v1.5 adds no token
+
+The triage components above change no part of the colour contract. Every value
+they use — `bg`, `surface`, `surface-muted`, `text`, `text-muted`, `border`,
+`border-control`, `control-bg`, `accent`, `danger`, `focus` — is a token already
+declared in both palettes in `## Themes`; v1.5 adds no name to either palette and
+changes no value, so the table and its contrast measurements are exactly as
+v1.2–v1.4 left them. The new surfaces introduce no shadow, blur or gradient
+(separation stays a one-pixel `border` plus surface tone), no second accent (the
+quick filter, action bar and search page lead with the same single primary a
+surface already had), and no layer. The one state they add — which rows are
+selected, which chips are on — is carried by the platform checkbox and by
+weight, never by colour alone; `selected` keeps its existing meaning as the
+filled background of the current folder or row and is not borrowed as a
+selection tint.
+
 ## Do's and Don'ts
 
 - Do add a new colour as a named token in both palettes; don't define a token
@@ -250,3 +405,7 @@ colours. Nothing else is rounded, and an element is never partially rounded.
 - Do keep the message body isolated in its sandboxed frame; don't let message
   content inherit the application's styles.
 - Do respect `prefers-reduced-motion`; don't animate unless it was asked for.
+- Do compose from the layout grammar on `:root` — the shell measure, the
+  measures, the control scale, the spacing ladder, the pane proportions; don't
+  restate a width, a control height or a gap as a literal, and don't let content
+  run the full width of a wide viewport.

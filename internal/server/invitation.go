@@ -90,10 +90,15 @@ type invitationView struct {
 }
 
 // invitationURL is the RSVP endpoint for one message.
-func invitationURL(folder string, page int, uid uint32) string {
-	return "/mail/invitation?folder=" + url.QueryEscape(folder) +
-		"&page=" + strconv.Itoa(page) +
-		"&uid=" + strconv.FormatUint(uint64(uid), 10)
+func invitationURL(folder string, page int, uid uint32, back string) string {
+	v := url.Values{}
+	v.Set("folder", folder)
+	v.Set("page", strconv.Itoa(page))
+	v.Set("uid", strconv.FormatUint(uint64(uid), 10))
+	if back != "" {
+		v.Set("back", back)
+	}
+	return "/mail/invitation?" + v.Encode()
 }
 
 // userAddressSet is the set of mailboxes the user may act as: their session
@@ -201,7 +206,7 @@ func (s *Server) applyInvitation(ctx context.Context, user *AuthUser, view *Mess
 		Organizer: formatPerson(inv.master.Organizer),
 		When:      invitationWindow(inv.master),
 		CSRFToken: view.CSRFToken,
-		ActionURL: invitationURL(folder, pageOfMessage(view), uid),
+		ActionURL: invitationURL(folder, pageOfMessage(view), uid, view.BackURL),
 	}
 	switch inv.method {
 	case calendar.MethodRequest:
@@ -505,13 +510,13 @@ func (s *Server) handleMailInvitation(w http.ResponseWriter, r *http.Request) {
 	if err != nil || opened == nil || opened.Message == nil {
 		s.logger.ErrorContext(r.Context(), "invitation: open message",
 			"request_id", RequestID(r.Context()), "user", user.Username, "uid", uid, "error", err)
-		s.renderMessage(w, r, s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), s.requestOrigin(r)))
+		s.renderMessage(w, r, s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), backParam(r), s.requestOrigin(r)))
 		return
 	}
 	inv := s.resolveInvitation(r.Context(), user, opened.Message)
 	notice, actionErr := s.runInvitationIntent(r.Context(), user, inv, intent)
 
-	view := s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), s.requestOrigin(r))
+	view := s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), backParam(r), s.requestOrigin(r))
 	if view.Invitation != nil {
 		view.Invitation.Handled = true
 		view.Invitation.Notice = notice

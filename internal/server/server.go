@@ -16,11 +16,17 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
-// DraftSaver saves a composed message as the account's one draft, replacing any
-// previous draft. It is a seam: handler tests substitute a fake, and the
-// production PoolDraftSaver saves through the per-user connection registry.
-type DraftSaver interface {
+// DraftStore is the account's saved compose draft: one marker-tagged message in
+// the \Drafts folder that a save replaces, a resume reads back, and a discard
+// deletes. It is a seam: handler tests substitute a fake, and the production
+// PoolDraftSaver goes through the per-user connection registry.
+type DraftStore interface {
+	// SaveDraft replaces the account's saved draft with raw.
 	SaveDraft(ctx context.Context, username, password string, raw []byte) error
+	// LoadDraft returns the raw saved draft, nil when the account has none.
+	LoadDraft(ctx context.Context, username, password string) ([]byte, error)
+	// DiscardDraft deletes the account's saved draft.
+	DiscardDraft(ctx context.Context, username, password string) error
 }
 
 // Server owns the route table and the dependencies handlers render with.
@@ -30,7 +36,7 @@ type Server struct {
 	mux      *http.ServeMux
 	auth     AuthConfig
 	folders  FolderSource
-	drafts   DraftSaver
+	drafts   DraftStore
 	messages MessageStore
 	opener   MessageSource
 	search   SearchStore
@@ -38,6 +44,20 @@ type Server struct {
 	// actions performs the message view's delete and star mutations. Nil means
 	// the server renders no delete or star control.
 	actions MessageActions
+
+	// bulk performs the list's batch flag and delete mutations. Nil means the
+	// server renders no selection column and no action bar.
+	bulk BulkActions
+
+	// moveProbe reports whether the account's IMAP server advertises MOVE (RFC
+	// 6851). Nil means no capability is offered: the list renders no move control
+	// and the attention actions stay hidden.
+	moveProbe MoveProbe
+
+	// attentionFolders ensures the two attention folders exist on first use
+	// (v1.5 ticket 08). Nil means an attention request reports that the folder
+	// could not be created instead of moving messages nowhere.
+	attentionFolders AttentionFolderCreator
 
 	// probe reports whether the storage backend answers, for the readiness
 	// endpoint. Nil means readiness consults no dependency.
@@ -174,6 +194,6 @@ func (s *Server) Handler() http.Handler {
 		Logging(s.logger),
 		Recover(s.logger, s.render),
 		SecurityHeaders,
-		BodyLimit(s.messageSizeLimit()+composeOverhead),
+		BodyLimit(s.composeRequestLimit()),
 	)
 }

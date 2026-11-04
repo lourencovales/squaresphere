@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -43,4 +44,46 @@ func TestAppCSSSettingsSectionPanels(t *testing.T) {
 	if !strings.Contains(save, "bottom:") {
 		t.Errorf(".settings-save has no sticky offset:\n%s", save)
 	}
+
+	// The docked Save sits above the viewport's bottom edge, which is where a
+	// focus scroll would otherwise leave a field. Every settings field carries
+	// more than the dock's height as scroll margin, so it comes to rest clear of
+	// it. The rule is scoped to .settings so the login panel, which uses the same
+	// field class, keeps the default scroll behaviour.
+	fields := cssRule(t, css, ".settings .settings-field")
+	if !strings.Contains(fields, "scroll-margin-bottom:") {
+		t.Errorf(".settings .settings-field has no scroll-margin-bottom, so a focused field can rest under the sticky Save:\n%s", fields)
+	}
+	margin, ok := cssLengthAfter(t, fields, "scroll-margin-bottom:")
+	if !ok {
+		t.Errorf(".settings .settings-field has no rem scroll-margin-bottom to compare with the dock:\n%s", fields)
+	}
+	offset, ok := cssLengthAfter(t, save, "bottom:")
+	if !ok {
+		t.Errorf(".settings-save has no rem sticky offset to compare with the field's scroll margin:\n%s", save)
+	}
+	if margin <= offset {
+		t.Errorf(".settings .settings-field scroll-margin-bottom %grem does not clear the Save's sticky offset %grem; the field can still rest under the dock", margin, offset)
+	}
+}
+
+// cssLengthAfter returns the rem length declared for prop in a rule block, so a
+// test can compare two offsets without pinning an exact value. A missing or
+// non-rem declaration is a failure: the comparison silently passing because a
+// value stopped parsing would hide exactly the regression this guards.
+func cssLengthAfter(t *testing.T, block, prop string) (float64, bool) {
+	t.Helper()
+	i := strings.Index(block, prop)
+	if i < 0 {
+		return 0, false
+	}
+	value := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(block[i+len(prop):]), ";"))
+	if !strings.HasSuffix(value, "rem") {
+		return 0, false
+	}
+	length, err := strconv.ParseFloat(strings.TrimSuffix(value, "rem"), 64)
+	if err != nil {
+		return 0, false
+	}
+	return length, true
 }

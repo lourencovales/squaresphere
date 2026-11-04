@@ -19,9 +19,10 @@ app at `http://127.0.0.1:8080`.
 - `cmd/smoke` — the **pass/fail gate**. A `FAIL` in any implemented check yields
   a non-zero exit code. Covers login, the app CSP engine, the sandboxed message
   iframe, the `/mail/updates` long poll, realtime out-of-band delivery, search,
-  keyboard nav (`j`/`k`/`?`), login failure, CSRF failure, filters, calendar
-  (agenda + month/week/day views and day-cell create), open-tab alarm reminders,
-  contacts, the iMIP invitation (RSVP) banner, and the compose upload indicator.
+  keyboard nav (`j`/`k`/`?`), the message action row at desktop and phone width,
+  login failure, CSRF failure, filters, calendar (agenda + month/week/day views
+  and day-cell create), open-tab alarm reminders, contacts, the iMIP invitation
+  (RSVP) banner, the compose upload indicator, and the compose send completion.
   A `SKIP` is expected where a dependency is absent (see gotchas).
 - `cmd/diag` — the **diagnostic counterpart**. Each check prints the raw measured
   evidence (pixels, DOM state, CDP network records). A `FAIL` is a finding, not a
@@ -66,13 +67,19 @@ for the full procedure.
 
 ```sh
 cd tools/browser-smoke
-go run ./cmd/smoke   # expect 19 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
+go run ./cmd/smoke   # expect 21 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
 go run ./cmd/diag    # expect all PASS
 ```
 
 The smoke probe appends and then expunges a real IMAP message for the realtime
 OOB check, appends and expunges an iMIP REQUEST for the invitation (IMIP) check,
-and creates/deletes a CalDAV event, so reruns are idempotent. Its
+and creates/deletes a CalDAV event, so reruns are idempotent. Its `COMPOSE-SEND`
+check runs one real SMTP transaction to the probe's own mailbox under a unique
+subject, then expunges the delivered INBOX copy and the \Sent copy the app filed,
+so it is idempotent too. It drives that send from a whole-page `/compose` (no
+`#mail-pane`), which is the shape whose completion used to vanish: a retarget to
+`#mail-pane` matches nothing there, and htmx drops a response whose retarget
+matches nothing. Its
 `CALENDAR-VIEWS` check switches the calendar between month, week, and day,
 asserts the grid cell counts (the month grid's 42 cells and the week hour
 columns), navigates Next/Prev, and opens the prefilled create form from a day

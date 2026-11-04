@@ -20,6 +20,12 @@ const layoutName = "base"
 // presence marks the request as wanting a fragment instead of a full page.
 const htmxHeader = "HX-Request"
 
+// historyRestoreHeader marks htmx's reconstruction of a history entry pushed by
+// hx-push-url. The restore replaces the document body with the response rather
+// than a fragment target, so it must be answered with a full page even when the
+// request also carries htmxHeader.
+const historyRestoreHeader = "HX-History-Restore-Request"
+
 // Page is the base layout's view model. Body holds an already-rendered page
 // fragment; it is trusted because it comes from our own templates, never from
 // user input.
@@ -43,10 +49,12 @@ func New(templatesFS fs.FS) (*Renderer, error) {
 	return &Renderer{templates: t}, nil
 }
 
-// IsHTMX reports whether r is an htmx request and so expects a fragment rather
-// than a full page. htmx sends the header with the exact value "true".
+// IsHTMX reports whether r is an htmx swap request and so expects a fragment
+// rather than a full page. htmx sends the header with the exact value "true"; a
+// history restore sends it too, but swaps the body, so it is deliberately not
+// treated as a fragment request here.
 func IsHTMX(r *http.Request) bool {
-	return r.Header.Get(htmxHeader) == "true"
+	return r.Header.Get(htmxHeader) == "true" && r.Header.Get(historyRestoreHeader) != "true"
 }
 
 // Render writes the template named name with status 200. For an htmx request

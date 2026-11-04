@@ -8,15 +8,20 @@
 // when the next request starts so a repeated message announces again.
 //
 // A fragment that replaces the control which opened it records
-// data-focus-after-swap on its root; focus then moves to its first heading (or
-// #main), because the control the user was on no longer exists. The marker is
-// opt-in per surface: a folder switch only re-renders the list under the link,
-// so htmx restores focus to that link and nothing here fires.
+// data-focus-after-swap on its root; focus then moves to its [data-focus-target]
+// (a region with no heading of its own, such as the message list), else its
+// first heading, else #main, because the control the user was on no longer
+// exists. The marker is opt-in per surface: a folder switch only re-renders the
+// list under the link, so htmx restores focus to that link and nothing here
+// fires.
 //
 // An error node that cannot share a fragment with the field it describes
 // (compose status, search results) names that field with
 // data-error-for="<field id>". The pairing is moved onto the field here, and
 // dropped again once its error node has been swapped away.
+//
+// The footer's connectivity line is not an announcement this file produces: it
+// mirrors navigator.onLine and changes only on a real online/offline transition.
 (function () {
   "use strict";
 
@@ -67,13 +72,23 @@
     if (assertive) assertive.textContent = "";
   }
 
+  // focusTarget picks where focus lands inside a marked region: an explicit
+  // [data-focus-target] first (the marker itself or a descendant), then the
+  // first heading, then #main as the floor.
+  function focusTarget(marker) {
+    var target = marker.querySelector("[data-focus-target]");
+    if (!target && marker.matches("[data-focus-target]")) target = marker;
+    if (!target) target = marker.querySelector("h1, h2, h3");
+    return target || region("main");
+  }
+
   // focusMarked moves focus into a region that replaced the control which
   // opened it. A region that already contains the focus is left alone.
   function focusMarked(nodes) {
     var marked = collect(nodes, MARKER);
     for (var i = 0; i < marked.length; i++) {
       if (marked[i].contains(document.activeElement)) continue;
-      var target = marked[i].querySelector("h1, h2, h3") || region("main");
+      var target = focusTarget(marked[i]);
       if (!target) continue;
       if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
       target.focus();
@@ -106,6 +121,26 @@
       fieldErrors.push({ field: field, error: errors[i] });
     }
   }
+
+  // showConnectivity mirrors the browser's own connectivity into the footer's
+  // #connectivity line. The document renders "Online"; the text is rewritten
+  // only when it differs, so a reader whose browser is online hears nothing on
+  // load and role="status" announces one change per transition. The browser
+  // owns detection: no polling, no request, no endpoint.
+  var ONLINE = "Online";
+  var OFFLINE = "Offline";
+
+  function showConnectivity() {
+    var status = region("connectivity");
+    if (!status) return;
+    var text = navigator.onLine ? ONLINE : OFFLINE;
+    if ((status.textContent || "").trim() === text) return;
+    status.textContent = text;
+  }
+
+  window.addEventListener("online", showConnectivity);
+  window.addEventListener("offline", showConnectivity);
+  showConnectivity();
 
   document.addEventListener("htmx:before:request", clearAnnouncements);
 

@@ -1809,7 +1809,7 @@ Model the assets (mail content, the IMAP/SMTP credentials in the vault, the vaul
 
 **Depends on:** v1.0-1.2
 
-Attack the threat model's mitigations: a decision-consistency pass across the threat model, the ADRs and the code; a separate adversarial pass against the sanitizer, the render boundary, the session/vault path, iMIP, and the auth/rate-limiting path; and a self-contained brief so a human reviewer can start immediately, covering scope, non-goals and the exit condition.
+Attack the threat model's mitigations: a decision-consistency pass across the threat model, the ADRs and the code; a separate adversarial pass against the sanitizer, the render boundary, the session/vault path, iMIP, and the auth/rate-limiting path; and a self-contained brief so a human reviewer can start immediately, covering scope, non-goals and the exit condition. Parts 1 and 2 ran and their findings were resolved or recorded (see v1.0-2.1). No status is set on purpose: part 3, the external human review, cannot be performed in an agent environment and must not be claimed. Ticket 03 in .scratch/webmail-v1.0/issues/ is ready-for-human for the same reason.
 
 **Acceptance criteria:**
 
@@ -1927,7 +1927,7 @@ The v1.0 adversarial security pass found no P0/P1 — the credential/mail-data b
 
 **Depends on:** none
 
-The nine findings above, each now fixed with a test (or explicitly accepted with a reason), with the corresponding claim in docs/security/threat-model.md updated so the document and the code cannot drift apart again.
+The nine findings above, each now fixed with a test (or explicitly accepted with a reason), with the corresponding claim in docs/security/threat-model.md updated so the document and the code cannot drift apart again. Shipped: the issue file .scratch/webmail-v1.0/issues/10-security-followups.md is resolved, and every finding is either fixed with the test that pins it or accepted with a recorded reason, with the corresponding claim in docs/security/threat-model.md corrected.
 
 **Acceptance criteria:**
 
@@ -2105,5 +2105,494 @@ All surface tasks are marked shipped in the blueprint and BLUEPRINT.md is regene
   go test ./...
   ```
 - Independent reviewer pass per ticket, bounded to the commit and acceptance criteria
+
+---
+
+## Phase v1.4-1: Phase D: branding chrome and the carried cleanups
+
+v1.2 changed the palette and v1.3 the surfaces; both left the browser-facing chrome on the pre-everforest placeholder. ADR-0016 decision 8 deferred the theme-color meta, the manifest colours and the icon marks on purpose, so this is the last recorded follow-up from that direction. v1.4 makes the tab strip, the PWA title bar, the splash and the installed icon carry everforest tokens; derives the expected values from static/app.css in a test instead of a second colour table; and closes the two v1.3 findings that merged report-only (a sticky preferences Save that can dock over a focused field, and a duplicated test doc comment). It also corrects the one stale blueprint status left from v1.0. No mail, calendar, storage or protocol behaviour changes, and no palette or control token moves.
+
+### Tasks
+
+### v1.4-1.1 Chrome colours: media-scoped theme-color in both documents, manifest to everforest
+
+**Depends on:** none
+
+templates/base.html and static/offline.html carry an un-scoped dark --bg theme-color first and a media=(prefers-color-scheme: light) light --bg second, so a browser without media support falls back to the dark-normative value. The manifest's background_color and theme_color become the dark workspace, because a manifest cannot follow the OS theme. A new test derives the expected values from the served static/app.css so a palette change that forgets the chrome fails instead of drifting. Shipped: two media-scoped theme-color metas in base.html and offline.html (un-scoped dark first, light override second), the manifest's background_color and theme_color at the dark workspace, and a new branding test that derives every expected value from the served static/app.css so a palette change cannot leave the chrome behind.
+
+**Acceptance criteria:**
+
+- Both documents carry the two theme-color metas in the required order with --bg values
+- The manifest names the dark workspace for theme_color and background_color; every other field is unchanged
+- The new test fails if a --bg token changes without the chrome changing with it
+- No #2b6cb0 remains in a served resource; existing PWA tests pass untouched
+
+**File targets:** `templates/base.html`, `static/offline.html`, `static/manifest.webmanifest`, `internal/server/branding_test.go`
+
+### v1.4-1.2 Icon mark: recolour the three PNGs, keep the geometry
+
+**Depends on:** none
+
+The three icons are a flat #2b6cb0 square with a white envelope, exactly two hard-edged colours, with no drawing source in the repo and no SVG rasteriser in the dev environment. The shipped geometry is recoloured rather than redesigned: surface #2d353b and envelope #d3c6aa, at the same sizes and mode, with the maskable safe zone untouched. scripts/recolour-icons.py records the one-shot mapping, and a pixel test pins the two colours (derived from app.css) and proves the maskable envelope stays inside the safe zone. Shipped: the three icons recoloured to the dark --surface/--text pair at their original sizes and RGB mode, maskable padding untouched, with scripts/recolour-icons.py recording the one-shot mapping (it refuses an unexpected colour) and a pixel test pinning both the palette and the safe circle.
+
+**Acceptance criteria:**
+
+- All three PNGs carry exactly the surface/text pair at their original dimensions and mode
+- The maskable variant's envelope stays inside the safe zone, proven from the pixels
+- The script reproduces the committed bytes from the pre-change images and refuses an unexpected colour
+- The manifest icon declarations and TestManifestServedAndValid are unchanged
+
+**File targets:** `static/icons/icon-192.png`, `static/icons/icon-512.png`, `static/icons/icon-maskable-512.png`, `scripts/recolour-icons.py`, `internal/server/icons_test.go`
+
+### v1.4-1.3 Carried cleanups: sticky Save scroll clearance and the duplicate doc comment
+
+**Depends on:** none
+
+The two v1.3 findings that merged report-only. The settings fields, scoped as .settings .settings-field so the login panel keeps its default scroll behaviour, gain a scroll-margin-bottom larger than the Save's sticky offset, so a field that comes to rest at the viewport edge is scrolled clear of the sticky preferences Save; the Save keeps its edge and remains the section's only primary. The duplicated fakeIdentityStore doc comment is removed. No palette, token or non-settings rule changes. Shipped: .settings .settings-field carries a scroll-margin-bottom larger than the Save's sticky offset so a field cannot come to rest under the dock; the rule is scoped to settings so the login panel, which reuses the field class, is unchanged. The duplicated fakeIdentityStore comment is gone. Review follow-up made the stylesheet test fail on a missing or unparseable offset instead of silently skipping the comparison.
+
+**Acceptance criteria:**
+
+- The preferences Save is still sticky, still the only primary in its section, and identity Saves stay secondary
+- A field focused near the viewport bottom clears the dock, pinned by the stylesheet test
+- The fakeIdentityStore comment appears once and go vet stays quiet
+- No palette or non-settings rule changed; the contrast gate and DESIGN.md drift check pass
+
+**File targets:** `static/app.css`, `internal/server/settings_css_test.go`, `internal/server/identity_internal_test.go`
+
+### v1.4-1.4 Close v1.4: blueprint, ADR correction, changelog, release notes, DESIGN
+
+**Depends on:** v1.4-1.1, v1.4-1.2, v1.4-1.3
+
+All branding tasks are marked shipped in the blueprint and BLUEPRINT.md is regenerated. ADR-0016 records the branding outcome beside its original deferral instead of replacing it. The changelog and release notes name the tab and PWA chrome, the splash, the icon palette and the settings focus clearance, and record that a manifest cannot follow the OS theme. DESIGN.md gains the chrome without touching the tokens the drift check reads. The stale v1.0-2.1 task moves to shipped because its issue file is resolved with every finding fixed or accepted; v1.0-1.3 stays unset with its outstanding external human review stated. Final gate runs on the merged branch; tagging remains the maintainer's call. Shipped: blueprint phase and statuses, the regenerated BLUEPRINT.md, the ADR-0016 resolution beside its original deferral, a chrome section in DESIGN.md, the v1.4 changelog entry and release notes, and the plan/spec statuses. v1.0-2.1 was corrected to shipped; v1.0-1.3 keeps no status because its part 3, the external human review, is still outstanding. Full gate green; tagging remains the maintainer's call.
+
+**Acceptance criteria:**
+
+- The v1.4-1.x tasks are shipped with descriptions matching the merged code; BLUEPRINT.md is generated and drift-free
+- v1.0-2.1 is shipped and matches its resolved issue file; v1.0-1.3 states the outstanding human review and keeps no status
+- ADR-0016 records the outcome beside the deferral, and DESIGN.md describes the chrome without touching drifting tokens
+- Changelog and release notes cover the changes and the accepted limitation; no secret appears
+- Full gate green on the merged branch
+
+**File targets:** `docs/blueprint.json`, `docs/BLUEPRINT.md`, `docs/adr/0016-ui-design-direction.md`, `CHANGELOG.md`, `docs/release-notes-v1.4.md`, `DESIGN.md`
+
+### Verification Gates
+
+- Formatting, build and vet
+  ```sh
+  gofmt -l . && CGO_ENABLED=0 go build ./... && go vet ./...
+  ```
+- Full test suite, including the contrast gate and the accessibility tests
+  ```sh
+  go test ./...
+  ```
+- Independent reviewer pass per ticket, bounded to the commit and acceptance criteria
+
+---
+
+## Phase v1.5-1: Triage & attention: the v1.5 interaction layer
+
+v1.4 finished the visual language and the browser chrome; the list was still a reader, not a triage tool. v1.5 adds the interaction layer the external survey identified as transferable to an IMAP client: a list header with a server-side quick filter, a density preference and an unread divider, checkbox selection with a contextual action bar, batch flag/delete, UID MOVE with a native destination picker, two auto-created attention folders, a dedicated cache-first search page, sender context, and a minimal online/offline footer. It is additive-only: delete stays expunge-with-confirm, threading is a separate follow-up, and there is no undo. The visual language is untouched; the client stays server-rendered htmx 4 with one small selection script and additions to keyboard.js and ui.js. The cut line is Core + Move first, then Attention, then Search.
+
+### Tasks
+
+### v1.5-1.1 List header and quick filter
+
+**Depends on:** none
+
+The mail header names the current folder and its total, and adds a quick filter scoped to that folder: one text input plus Unread/Flagged/Attachments chips. The filter runs server-side through a new EnvelopeStore.ListFiltered/CountFiltered pair (subject-or-from text, flag masks, attachment bit), resets the page to 1, writes q and the chips to the URL, and shows N matches while filtering. Both Postgres and SQLite implement the pair and share conformance cases. The existing advanced search form stays in the header until the dedicated search page lands. Shipped: the mail header names the folder and its total, and the quick filter — one text field plus Unread/Flagged/Attachments chips — swaps only #message-list on a debounced `input delay:250ms, search, change` trigger, resets the page to 1, writes q and the chips to the URL with hx-replace-url, and shows `N matches`. New EnvelopeStore.ListFiltered/CountFiltered pairs serve both backends and share conformance cases, and the Clear link rides in the swapped list fragment so it appears and disappears with the filter.
+
+**Acceptance criteria:**
+
+- Typing in the quick filter swaps only #message-list after a debounce; the count shows N matches; page resets to 1; the URL carries q and the chips
+- Chips AND with the text, and the native GET fallback works with JavaScript off
+- A no-match filter shows a specific empty state with a clear link; a truly empty folder keeps its own empty state
+- Prev/next preserve the filter; changing folders drops it
+- Both backends pass the same filtered-list conformance cases
+
+**File targets:** `internal/cache/envelopes.go`, `internal/storage/sqlite/cache.go`, `internal/storage/conformance/conformance.go`, `internal/server/messages.go`, `internal/server/login.go`, `templates/partials/mail.html`, `templates/partials/message-list.html`, `static/app.css`
+
+### v1.5-1.2 Density preference and the Earlier divider
+
+**Depends on:** none
+
+Add a server-side list_density preference (auto/compact/comfortable) to user_settings, with a migration for both backends, validation, and a Settings select. The list renders data-density on its root; auto keeps today's compact-wide/comfortable-narrow behaviour and the explicit values override at every width. Add an Earlier divider after the last unread row on page 1 only, in date order, hidden when there is no unread, on later pages, or while filtering. Shipped: `user_settings.list_density` (`auto`/`compact`/`comfortable`) arrives as an additive defaulted column in migrations/postgres/0008_user_density.sql and migrations/sqlite/0009_user_density.sql, is validated and saved in Settings, and renders as `data-density` on the list root, where the explicit values out-specify the viewport rule at every width. The Earlier divider is one labelled row after the last unread row on page 1 and is not drawn on later pages or while filtering. `webmail-migrate-store` migrates a pre-v1.5 SQLite source before copying, so the new column cannot break a v1.4 backup.
+
+**Acceptance criteria:**
+
+- auto reproduces the current table/card behaviour at 1440x900 and 390x844; compact and comfortable override at both widths
+- The preference round-trips through user_settings on both backends and survives logout/login
+- The divider appears exactly once at the unread/read boundary on page 1 and nowhere else
+- The realtime list swap keeps the chosen density
+- An unknown density is rejected with a clear message and is not saved
+
+**File targets:** `migrations/postgres/0008_user_density.sql`, `migrations/sqlite/0009_user_density.sql`, `internal/store/settings.go`, `internal/storage/sqlite/cache.go`, `internal/server/settings.go`, `internal/server/login.go`, `internal/server/messages.go`, `templates/partials/settings.html`, `templates/partials/message-list.html`, `static/app.css`
+
+### v1.5-1.3 Selection, action bar, and batch flag/delete
+
+**Depends on:** none
+
+Add a leading checkbox to the shared row partial and a contextual action bar that appears with a selection. Batch flag uses one UID STORE; batch delete uses the existing UIDPLUS/EXPUNGE path with one confirm that names the count and folder. Selection is keyed by folder+UID and preserved across a realtime OOB swap; a small static/selection.js owns the count, the bar's visibility, x/;/Esc integration, and the live-region announcement. The bar is sticky under the list header on desktop and fixed above the safe area on mobile. Shipped: every row gains a leading checkbox and the list a contextual action bar (sticky under the header, fixed above the safe area at 48rem and below) with Flag, Unflag, Delete and Clear. static/selection.js owns the selection: a Set keyed by folder + UID taken from the list root's `data-folder`, the checkbox sync, the count, the bar's visibility, the `#announce-polite` announcement, and its preservation across a realtime OOB swap. Batch flag is one UID STORE and updates the cached flags; batch delete renders a confirmation naming the count and folder before it expunges. The no-JS confirmation is a GET that carries the CSRF token in its URL, recorded as an accepted limitation because the route writes nothing.
+
+**Acceptance criteria:**
+
+- Checking rows shows the bar and the correct count; Clear empties it; x toggles the focused row; ; focuses the bar; Esc clears
+- Batch flag sends one UID STORE and updates the cached flags; the list re-renders
+- Batch delete confirms with count and folder, then expunges the set and re-renders
+- A realtime OOB swap preserves checks for present UIDs and drops vanished ones; the count stays correct
+- At 390x844 the bar is reachable, labelled, and does not cover the last row
+- No new dependency, router, or client store
+
+**File targets:** `internal/server/actions.go`, `internal/server/routes.go`, `internal/imap/flag.go`, `internal/imap/delete.go`, `templates/partials/message-list.html`, `templates/base.html`, `static/selection.js`, `static/ui.js`, `static/app.css`
+
+### v1.5-1.4 Keyboard additions and the help dialog
+
+**Depends on:** v1.5-1.1, v1.5-1.3
+
+Extend keyboard.js with / (quick filter), x (selection), ; (action bar), and Esc (close the help dialog when it is open, otherwise clear the selection), and add a native dialog grouped Navigation/Reading/Actions/Bulk to the mail page. keyboardShortcuts gains a Group field and the new rows; /help and the dialog share the same table. The existing activate-a-real-control pattern and the observable webmail:shortcut event stay intact. Ctrl+K, l, and a are added by the tickets that own their features. Shipped: static/keyboard.js gains `/` (quick filter), `x` (selection), `;` (action bar), `Esc`, `l` (Reply Later), `a` (Set Aside) and `Ctrl+K` (search), and `?` opens a native `<dialog>` whose map is grouped Navigation/Reading/Actions/Bulk from the same `keyboardShortcuts` rows /help renders. An open dialog owns the keyboard — only `?` and `Esc` pass through — and `Esc` closes the dialog before it touches the selection, which supersedes the modal case of this ticket's acceptance wording.
+
+**Acceptance criteria:**
+
+- ? opens a modal dialog; Esc, the close button, and the backdrop close it; focus returns to the trigger
+- / focuses the quick filter; x toggles the focused row; ; focuses the action bar; Esc closes an open help dialog first, otherwise clears the selection
+- Typing / in an input inserts a slash and does not steal focus
+- The existing j k o/Enter r f d s bindings still pass
+- /help and the dialog show the same rows and groups
+
+**File targets:** `static/keyboard.js`, `internal/server/help.go`, `templates/partials/keyboard-shortcuts.html`, `templates/partials/mail.html`, `templates/partials/help.html`, `static/app.css`
+
+### v1.5-1.5 Minimal online/offline footer
+
+**Depends on:** none
+
+Add a footer outside every htmx target with a role=status line that reads Online or Offline. A few lines in ui.js read navigator.onLine and listen for the online/offline events; there is no polling and no endpoint. The footer uses existing tokens and normal flow so it does not compete with the mobile action bar. Shipped: one `<footer class="app-footer">` outside #main and every htmx target carries a `role="status"` line that static/ui.js mirrors from `navigator.onLine` at load and on the browser's online/offline events. There is no polling, no request and no endpoint, the words carry the state rather than a colour, and the in-flow footer reserves the docked action bar's height while a selection is on screen.
+
+**Acceptance criteria:**
+
+- Every page renders exactly one footer after #main with the current connectivity text
+- Toggling offline updates the text without a reload and announces each transition once
+- The footer uses tokens, is readable in both themes, and does not overlap the mobile action bar
+- No new network request is made
+
+**File targets:** `templates/base.html`, `static/ui.js`, `static/app.css`
+
+### v1.5-1.6 IMAP MOVE client and capability detection
+
+**Depends on:** none
+
+Add internal/imap/move.go with a Mover seam, UID MOVE, and ErrMoveUnsupported. The Mover selects the source once, sends one UID MOVE, removes the source cache rows, and invalidates the destination mailbox index so the next open cold-syncs. A MoveAvailable probe exposes the capability to the server; the fake tier advertises CapMove and covers single and batch moves plus the unsupported path. There is no COPY+DELETE fallback. Shipped: internal/imap/move.go adds the Mover seam, one RFC 6851 UID MOVE and ErrMoveUnsupported. The capability answer is asked once per pooled connection and cleared in `Pool.revive`; `Conn.Move` refuses without a prior successful probe, which is what keeps go-imap's silent COPY+STORE+EXPUNGE fallback unreachable. Source cache rows are deleted under the just-selected UIDVALIDITY, the destination mailbox index is invalidated, and a cleanup failure returns the move result together with the error.
+
+**Acceptance criteria:**
+
+- Single and batch moves succeed against the fake tier; source rows are gone and the destination shows the messages after a sync
+- Without CapMove the probe reports unavailable and Move returns ErrMoveUnsupported without sending a command
+- The destination mailbox_index row is invalidated after a successful move
+- A cache-cleanup failure is logged and does not report the IMAP move as failed
+- No fallback path exists in the code
+
+**File targets:** `internal/imap/move.go`, `internal/imap/pool.go`, `internal/cache/index.go`, `internal/storage/sqlite/cache.go`, `internal/server/messages.go`, `internal/server/login.go`, `tests/faketier/fakeimap_test.go`
+
+### v1.5-1.7 Batch move UI and destination picker
+
+**Depends on:** v1.5-1.3, v1.5-1.6
+
+When MoveAvailable, the action bar renders a native, indented folder select and a Move button. POST /mail/bulk/move validates the destination against the current tree, rejects the source folder, the empty set, and an oversized set, calls the Mover, re-renders the list preserving the quick filter/page, and announces Moved N to X. Without MOVE the control is absent. Batch move is immediate; only batch delete confirms. Shipped: the action bar renders an indented native folder select and a Move button only when the server advertises MOVE, and POST /mail/bulk/move validates the destination against the current tree before any command, keeps the quick filter, page and selection, and reports `Moved N to X` — with a warning rather than a failure when the destination index could not be invalidated. A full /mail render pays one extra folder LIST for the destination options, and only when MOVE is available.
+
+**Acceptance criteria:**
+
+- Selecting rows and a destination moves them in one command; the rows disappear and the status names the count and destination
+- The select lists the folder tree indented, omits the current folder, and is keyboard-operable
+- Without MOVE the control is absent and the rest of the bar still works
+- Invalid destination or empty selection is rejected with a clear message and no IMAP command
+- The quick filter, page, and chip state survive the re-render
+- At 390x844 the select and button fit without horizontal overflow
+
+**File targets:** `internal/server/actions.go`, `internal/server/routes.go`, `templates/partials/message-list.html`, `static/app.css`
+
+### v1.5-1.8 Reply Later and Set Aside folders
+
+**Depends on:** v1.5-1.4, v1.5-1.6
+
+Add IMAP CREATE and an EnsureAttentionFolder helper. Reply Later and Set Aside are top-level folders created idempotently on first use, pinned after INBOX, and reached from the message actions and l/a. POST /mail/attention ensures the folder and moves the set with the Mover. When MOVE is unavailable the actions are hidden; existing folders remain ordinary folders. There is no focus page and no keyword model. Shipped: POST /mail/attention?which=reply-later|set-aside ensures the top-level folder with a LIST-first, idempotent IMAP CREATE and then sends one UID MOVE for the set; the two folders are pinned after INBOX in the sidebar and reached from the message actions and from `l`/`a`. Without MOVE neither the actions nor the shortcuts render, a CREATE failure leaves the message in place and reports the error, and there is no focus page and no keyword model.
+
+**Acceptance criteria:**
+
+- First use creates the folder if absent and moves the message; the folder appears in the sidebar with the message and its unread state
+- A second use reuses the folder without a CREATE error
+- Without MOVE neither the actions nor the shortcuts are offered; existing folders remain readable
+- A CREATE failure shows an error and leaves the message in its source folder
+- The tree pins the two folders after INBOX without disturbing the rest
+- The chosen behaviour for a multi-selection is explicit and tested
+
+**File targets:** `internal/imap/folders.go`, `internal/server/folders.go`, `internal/server/actions.go`, `internal/server/routes.go`, `templates/partials/message.html`, `templates/partials/folder-list.html`, `static/keyboard.js`, `internal/server/help.go`
+
+### v1.5-1.9 Dedicated search page
+
+**Depends on:** v1.5-1.1
+
+Turn /mail/search into a dedicated page (full page on a normal request, fragment on htmx) and remove the seven-field form from the mail header. Add SearchAll to the envelope cache for cross-mailbox subject/from/to/date/flag queries, with results carrying their folder. A body term requires This folder and renders a clear scope error otherwise; there is no IMAP fan-out. Active criteria render as removable chips, paging preserves them, the last scope is remembered in a SameSite cookie, and Ctrl+K opens the page while / remains the quick filter. Shipped: GET /mail/search renders a full page for a plain request and the results fragment for htmx from one shared result partial. SearchAll answers subject/from/to/date/flag queries across mailboxes from the envelope cache and carries each row's folder, a body term is refused unless `This folder` is chosen, active criteria render as removable chips that re-run from page 1, and the last scope is remembered in a SameSite cookie. The advanced form left the mail header, which keeps the quick filter; `/` and Ctrl+K split as decided.
+
+**Acceptance criteria:**
+
+- Ctrl+K opens the search page; / still focuses the quick filter
+- A header-only search with All folders returns results from more than one folder, each labelled and linked correctly
+- A body term with All folders shows the scope error; with This folder it uses the existing IMAP fallback
+- Criteria are removable chips; removing one re-runs from page 1; paging preserves criteria and scope
+- The mail header no longer contains the advanced form; the quick filter remains
+- Both backends pass the cross-mailbox search conformance cases
+
+**File targets:** `internal/cache/envelopes.go`, `internal/storage/sqlite/cache.go`, `internal/storage/conformance/conformance.go`, `internal/server/search.go`, `internal/server/routes.go`, `templates/partials/search.html`, `templates/partials/search-page.html`, `templates/partials/mail.html`, `static/keyboard.js`, `internal/server/help.go`
+
+### v1.5-1.10 Sender context in the message header
+
+**Depends on:** v1.5-1.9
+
+Add FromAddress and a From this sender link to MessageView, opening the search page filtered by the exact address across all folders. Add an Add to contacts action only when the address is absent from the CardDAV address book and the book is available; it opens the contacts form prefilled. No dedicated sender page and no automatic contact creation. Shipped: MessageView carries FromAddress and a `From this sender` link that opens the search page filtered by the exact sender across all folders, plus `Add to contacts` only when CardDAV is available and lacks the address, prefilling the contacts form. Both are plain links on the From line, so they work with JavaScript off; the header row, the recipient disclosure and the 72ch measure are untouched.
+
+**Acceptance criteria:**
+
+- From this sender opens the search page filtered by the exact sender across all folders
+- The link works with JavaScript off and via htmx when enabled
+- Add to contacts appears only when the address is absent and CardDAV is available; saving creates the contact
+- An existing contact shows no add link; an unavailable address book shows neither a dead link nor an error
+- The message header keeps its current line, disclosure, and 72ch measure
+
+**File targets:** `internal/server/message.go`, `templates/partials/message.html`, `internal/server/contacts.go`, `templates/partials/contacts.html`
+
+### v1.5-1.11 Close v1.5: blueprint, ADR, compatibility, changelog, release notes, DESIGN
+
+**Depends on:** v1.5-1.1, v1.5-1.2, v1.5-1.3, v1.5-1.4, v1.5-1.5, v1.5-1.6, v1.5-1.7, v1.5-1.8, v1.5-1.9, v1.5-1.10
+
+Mark every v1.5-1.x task shipped whose ticket is resolved and reviewed, regenerate BLUEPRINT.md, and close the spec and map. DESIGN.md documents the new components without touching the colour contract; frontend.md records the selection script and the htmx boundary; compatibility.md lists the additive routes and column and states that delete semantics are unchanged. ADR-0017 records implementation corrections beside the original decision. CHANGELOG and release notes name every change and the accepted limitations (MOVE-only, no undo, auto-created folders, body search needs a folder). The full gate runs on the merged branch; tagging remains the maintainer's call. Shipped: every v1.5-1.x task carries `status: "shipped"` with a description matching the merged code, and docs/BLUEPRINT.md is regenerated by scripts/render-blueprint.py. The spec and map are closed; DESIGN.md documents the new components without touching the colour contract; docs/frontend.md records the selection script and the htmx boundary; docs/compatibility.md lists the additive routes and column and the unchanged delete semantics; ADR-0017 gains a Corrections from implementation section; CHANGELOG.md and docs/release-notes-v1.5.md name every user-visible change and accepted limitation. The full gate is green on the merged branch; tagging remains the maintainer's call.
+
+**Acceptance criteria:**
+
+- Every v1.5-1.x status matches its ticket and review; BLUEPRINT.md is generated and drift-free
+- DESIGN.md documents the new components without changing the colour contract; the drift check passes
+- compatibility.md lists every additive route/column and states delete semantics are unchanged
+- ADR-0017 records implementation corrections, if any
+- CHANGELOG and release notes cover every user-visible change and accepted limitation; no secret appears
+- Full gate green on the merged branch
+
+**File targets:** `docs/blueprint.json`, `docs/BLUEPRINT.md`, `docs/adr/0017-v1.5-interaction-model.md`, `DESIGN.md`, `docs/compatibility.md`, `docs/frontend.md`, `CHANGELOG.md`, `docs/release-notes-v1.5.md`, `.scratch/webmail-v1.5/spec.md`
+
+### Verification Gates
+
+- Formatting, build and vet
+  ```sh
+  gofmt -l . && CGO_ENABLED=0 go build ./... && go vet ./...
+  ```
+- Full test suite, including the fake tier, the contrast gate, the accessibility tests, and the DESIGN.md drift check
+  ```sh
+  go test ./...
+  ```
+- Browser smoke at 1440x900 and 390x844 for the list header, quick filter, selection bar, move, help dialog, search page, sender link, and footer
+- Independent reviewer pass per ticket, bounded to the commit and acceptance criteria
+
+---
+
+## Phase v1.6-1: UX continuity and recovery
+
+Resolve the rendered v1.5 UX review through focus and history continuity, compose recovery, accessible keyboard navigation, consistent destructive confirmations, and mobile/calendar polish.
+
+### Tasks
+
+### v1.6-1.1 Focus, history, and search return
+
+**Depends on:** none
+
+Restore focus after self-replacing swaps, add deliberate message history, and preserve search origin when reading results. Shipped: message open, prev/next and Back push real history entries (hx-push-url); the message, calendar and search surfaces carry data-focus-after-swap with an explicit data-focus-target for the list, and the originating full page travels as a same-origin-validated `back` parameter on message links so a search-opened message renders `Back to results` with every criterion and scope. web.IsHTMX now excludes htmx's HX-History-Restore-Request, so a restored history entry renders the full page.
+
+**Acceptance criteria:**
+
+- Core swaps retain useful focus
+- Browser Back/Forward restores message and list states
+- Search-opened messages return to their criteria and results
+
+**File targets:** `internal/server/message.go`, `internal/server/search.go`, `templates/partials/message.html`, `templates/partials/message-list.html`, `templates/partials/calendar.html`, `static/ui.js`
+
+### v1.6-1.2 Compose completion and draft recovery
+
+**Depends on:** none
+
+Add a sent completion view and discoverable resume/discard flow for the existing saved draft. Shipped: a successful send replaces the editable form with a compose-sent view (summary, \Sent filing warning, next actions) and retargets #mail-pane for htmx, so the form cannot be resent; the saved draft is named in compose, resumed into the form (recipients, subject, body/format, identity, threading headers, attachments), and discarded behind a server-rendered confirmation that leaves the typed form untouched. Resumed attachments travel as hidden kept_attachment fields under a base64-aware transport budget that leaves the message and attachment caps unchanged.
+
+**Acceptance criteria:**
+
+- Sent compose cannot be accidentally resent
+- Saved drafts resume with supported content
+- Discard is explicit and confirmed
+
+**File targets:** `internal/server/compose.go`, `internal/server/send.go`, `internal/server/routes.go`, `templates/partials/compose.html`
+
+### v1.6-1.3 Accessible keyboard row navigation
+
+**Depends on:** none
+
+Move DOM focus with j/k and remove unsupported row-selection ARIA while preserving selection and shortcuts. Shipped: j/k paint the .selected row and move DOM focus to its .message-link (clamped at both ends), ordinary table rows no longer carry aria-selected, Enter activates the focused link natively, and x/o/modal/input gating is preserved; the nested browser-smoke KEYBOARD check drives the cursor, selection, modal and input gates in Chrome and absorbs realtime OOB list refreshes.
+
+**Acceptance criteria:**
+
+- j/k focuses each message link
+- Enter and x act on the focused row
+- Inputs and dialogs retain their keyboard behavior
+
+**File targets:** `static/keyboard.js`, `templates/partials/message-list.html`, `tools/browser-smoke/`
+
+### v1.6-1.4 Filter and calendar delete confirmations
+
+**Depends on:** none
+
+Add no-JS-capable server-rendered confirmations for Sieve scripts and calendar events. Shipped: GET /filters/delete/confirm names the script and whether it is active; GET /calendar/delete/confirm names the event and its time, states the permanent effect and attendee cancellation, and re-asks occurrence-or-series for recurring events; both carry CSRF, submit to the unchanged delete POSTs, restore the origin on Cancel, and render as a full page without JavaScript.
+
+**Acceptance criteria:**
+
+- Delete names the object and permanent effect
+- Cancel preserves the object and origin
+- Recurring scope and CSRF behavior are preserved
+
+**File targets:** `internal/server/filters.go`, `internal/server/calendar.go`, `internal/server/routes.go`, `templates/partials/filters.html`, `templates/partials/calendar.html`
+
+### v1.6-1.5 Mobile action and calendar polish
+
+**Depends on:** v1.6-1.1, v1.6-1.4
+
+Group secondary mobile message actions, improve touch targets, remove duplicate period labels, and tokenise calendar colours. Shipped: at phone width Reply stays primary and Reply all/Forward/Flag/Delete fold into a native `<details class="message-actions-more">` disclosure that flattens with `display: contents` above `48rem` (desktop unchanged) and works with JavaScript off; touch targets grow to `2.75rem`; the calendar period label renders exactly once (grid caption for month/week/day, a visible label for agenda); and the reminder strip's raw amber colours are replaced with `--surface-muted`/`--border` tokens.
+
+**Acceptance criteria:**
+
+- All actions remain available at 390px without overflow
+- Calendar period appears once visually
+- Both themes pass contrast and design checks
+
+**File targets:** `static/app.css`, `templates/partials/message.html`, `templates/partials/calendar.html`, `DESIGN.md`
+
+### v1.6-1.6 Integration and close
+
+**Depends on:** v1.6-1.1, v1.6-1.2, v1.6-1.3, v1.6-1.4, v1.6-1.5
+
+Integrate reviewed lanes, update documentation and generated blueprint, and run the complete verification gate. Shipped: tickets 01-05 are resolved with review evidence, the six additive routes and the `back` parameter are recorded in docs/compatibility.md, docs/frontend.md gains the v1.6 focus/history/recovery boundary, CHANGELOG.md and docs/release-notes-v1.6.md are written, and the blueprint tasks are marked shipped with docs/BLUEPRINT.md regenerated. The final integrated gate (tag, push, full browser smoke) is run by the maintainer, not by this documentation close-out.
+
+**Acceptance criteria:**
+
+- Independent reviews are resolved
+- Build, vet, and full tests pass
+- Targeted browser checks pass at desktop and phone widths
+
+**File targets:** `DESIGN.md`, `docs/frontend.md`, `docs/blueprint.json`, `docs/BLUEPRINT.md`
+
+### Verification Gates
+
+- Formatting, build and vet
+  ```sh
+  gofmt -l . && CGO_ENABLED=0 go build ./... && go vet ./...
+  ```
+- Full test suite
+  ```sh
+  go test ./...
+  ```
+- Independent reviewer pass per ticket and integrated change
+
+---
+
+## Phase v1.7-1: Visual density and layout
+
+Resolve the post-v1.6 rendered review — oversized boxes, uncapped widths, stacked-block placements — with a layout-only pass: a codified layout grammar (content measure, control scale, spacing rhythm, desktop pane proportions) applied to every surface. Comfortable density is preserved and capped, not compacted; the interaction model, palette, and both themes are untouched.
+
+### Tasks
+
+### v1.7-1.1 Layout grammar
+
+**Depends on:** none
+
+Define the grammar — content measures and max widths, control sizing scale, spacing rhythm, desktop pane proportions — land it as shared CSS custom properties/rules, codify it in DESIGN.md, and extend the baseline-ui skill to enforce it. Shipped: the grammar is a :root custom-property block in static/app.css — --shell-measure (84rem), --measure-prose (72ch), --measure-form (30rem), --measure-dialog (34rem), the --control-height scale with a 2.75rem phone step, the --space-1..--space-4 quarter-rem ladder, and the pane tokens (--pane-sidebar-min 12rem, --pane-sidebar-width 16rem, --pane-list-min 24rem, --pane-gap) — with #main capped at the shell measure and centred, documented in DESIGN.md "## Layout" and the spacing frontmatter, and enforced by the baseline-ui skill plus five focused tests in internal/server/layout_grammar_css_test.go. Geometry is theme-independent, so the dark palette block deliberately does not restate it.
+
+**Acceptance criteria:**
+
+- Grammar lives in static/app.css as shared custom properties
+- DESIGN.md documents the grammar
+- baseline-ui checks measure, control scale, and pane proportions
+- No behavior or route changes; both themes render without overflow
+
+**File targets:** `static/app.css`, `DESIGN.md`, `.pi/skills/design/baseline-ui/SKILL.md`
+
+### v1.7-1.2 Mail surfaces
+
+**Depends on:** v1.7-1.1
+
+Apply the grammar to folder sidebar, message list, message view, and search: composed desktop panes, capped widths, corrected placements, with v1.6 focus/history/search-return behavior unchanged. Shipped: CSS-only. .mail-body is the pane grid (sidebar minmax, flexible column floored at --pane-list-min) that an opened message occupies in place of the list, the app bar puts its actions leading and the session controls trailing, the pager closes the list as a row and the search page shares it; the search page is a shrinkable form-measure column (minmax(0, var(--measure-form))) beside results floored at the list minimum, so the 769-899px band no longer overflows, and the retired 42rem literal is gone; the message body, notices, attachments and pager hold the prose measure and the result table is a fixed three-column grid. Nine seam tests in internal/server/mail_layout_css_test.go; existing v1.6 focus/history/search-return tests are green unmodified. A first review pass failed on the fixed form track and a stale DESIGN measure; both were fixed and re-verified.
+
+**Acceptance criteria:**
+
+- Desktop mail renders as composed panes per the grammar
+- No oversized or uncapped boxes remain
+- v1.6 focus/history/search tests pass unmodified
+
+**File targets:** `static/app.css`, `templates/partials/mail.html`, `templates/partials/message-list.html`, `templates/partials/message.html`, `templates/partials/search-page.html`, `templates/partials/folder-list.html`
+
+### v1.7-1.3 Compose and login
+
+**Depends on:** v1.7-1.1
+
+Apply the grammar to the compose form and sent-completion view and cap and center the login panel; compose lifecycle behavior unchanged. Shipped: CSS-only. .compose is capped at --measure-form with the address rows on the 7rem label column and the wide rows taking the measure, the draft notice, form, status line and sent completion share that one column, and a whole-page compose centres in the shell; the login panel keeps its min(26rem, 100% - 2rem) centred cap and now spaces from the ladder. Five seam tests in internal/server/compose_login_grammar_css_test.go; compose/send/draft tests green unmodified. The sent-completion and in-pane compose views were captured as review evidence with the new tools/browser-smoke/cmd/shots tool.
+
+**Acceptance criteria:**
+
+- Compose fields sit within the documented measure
+- Login panel is capped and composed
+- Existing compose/send/draft tests pass unmodified
+
+**File targets:** `static/app.css`, `templates/partials/compose.html`, `templates/partials/login.html`
+
+### v1.7-1.4 Calendar surface
+
+**Depends on:** v1.7-1.1
+
+Apply the grammar to the calendar grid, hour grid, agenda, event forms, and delete confirmation; single period label and semantic colors unchanged. Shipped: the event form is capped at --measure-form with a 7rem label column collapsing below 48rem; the day view's hour grid and the agenda take the prose measure while the week grid keeps the pane width; /calendar takes the page inset and the in-pane calendar keeps its v1.6 placement; the delete confirmation stays a panel at --measure-dialog. templates/partials/calendar.html changed structure only — explicit label/for pairs and a data-single-day marker emitted only when the grid really is one day — with every handler-read field name unchanged. Six seam tests across calendar_grammar_css_test.go and calendar_grammar_internal_test.go; existing calendar tests green unmodified.
+
+**Acceptance criteria:**
+
+- Calendar surfaces sit within the measure and pane composition
+- Calendar unit and browser tests pass unmodified
+
+**File targets:** `static/app.css`, `templates/partials/calendar.html`
+
+### v1.7-1.5 Settings, contacts, and filters
+
+**Depends on:** v1.7-1.1
+
+Apply the grammar to settings, contacts, and filters including delete confirmations; no handler, CSRF, or confirmation behavior changes. Shipped: a shared .page column (calc(var(--measure-form) * 2 + var(--pane-gap)), centred in the shell) carries all three — settings as two form-measure columns with the reminders band across the foot, contacts as the address book beside the editing form with the search strip inside the form measure, and filters as a column of panels with wrapping sub-panels; the identity, contact and filter delete confirmations are panels at --measure-dialog, centred with the page's inset. Only the three root class lists changed in the templates. Eight seam tests across account_pages_css_test.go and account_pages_templates_internal_test.go; existing route tests green unmodified. The filter delete confirmation is unverified visually because ManageSieve is unreachable on the reference dev server; it is pinned structurally instead.
+
+**Acceptance criteria:**
+
+- All three surfaces sit within the measure and control scale
+- Existing route tests pass unmodified
+
+**File targets:** `static/app.css`, `templates/partials/settings.html`, `templates/partials/contacts.html`, `templates/partials/filters.html`
+
+### v1.7-1.6 Integration and close
+
+**Depends on:** v1.7-1.1, v1.7-1.2, v1.7-1.3, v1.7-1.4, v1.7-1.5
+
+Integrate reviewed lanes, refresh DESIGN.md and docs/frontend.md, write the changelog and release notes, update the blueprint, and run the full gate; the maintainer performs final visual acceptance and the tag/push. Shipped: tickets 01-05 are resolved with screenshot review evidence, DESIGN.md's prose-measure enumeration and delete-confirmation placement were corrected to match the merged stylesheet, docs/frontend.md gained the v1.7 layout boundary, CHANGELOG.md and docs/release-notes-v1.7.md are written (including the filters-confirm ManageSieve limitation), and the blueprint tasks are marked shipped with docs/BLUEPRINT.md regenerated. The final integrated gate — tag, push and the maintainer's eyeball — is not part of this documentation close-out.
+
+**Acceptance criteria:**
+
+- Tickets 01-05 resolved with review evidence
+- Full gate passes
+- Documentation drift-free; maintainer accepts the rendered result
+
+**File targets:** `DESIGN.md`, `docs/frontend.md`, `CHANGELOG.md`, `docs/blueprint.json`, `docs/BLUEPRINT.md`
+
+### Verification Gates
+
+- Formatting, build and vet
+  ```sh
+  gofmt -l . && CGO_ENABLED=0 go build ./... && go vet ./...
+  ```
+- Full test suite
+  ```sh
+  go test ./...
+  ```
+- Independent reviewer pass per ticket with screenshots
 
 ---

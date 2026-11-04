@@ -4,7 +4,10 @@
 //
 // There are two sets, one per SQL dialect — postgres/ and sqlite/ — versioned
 // in lockstep: the same versions and names, describing the same tables and
-// columns. The schema-equality test in this package fails if either set drifts.
+// columns, with two recorded exceptions. SQLite alone carries the 0008 FTS
+// index, and from then on the shared migrations keep each set contiguous, so
+// postgres/0008_user_density.sql pairs with sqlite/0009_user_density.sql. The
+// schema-equality test in this package fails if either set drifts.
 package migrations
 
 import (

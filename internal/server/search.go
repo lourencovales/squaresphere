@@ -2,16 +2,50 @@ package server
 
 import (
 	"context"
+	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
 // searchDateLayout is the date format the search form's date inputs submit.
 const searchDateLayout = "2006-01-02"
+
+// searchScope is how wide a search looks: every mailbox the envelope cache
+// holds for the user, or the one folder they are in. All folders is the default
+// (D18); This folder is what a body term needs, because the cache indexes no
+// message bodies and the search does not fan IMAP SEARCH across folders (D12).
+type searchScope string
+
+const (
+	searchScopeAll    searchScope = "all"
+	searchScopeFolder searchScope = "folder"
+)
+
+// searchScopeCookie remembers the scope the user last chose, so the page opens
+// where they left it. It carries display state only — not a session and not a
+// security decision — so it is neither HttpOnly nor signed, and a missing or
+// unrecognised value reads as all folders.
+const searchScopeCookie = "search_scope"
+
+// searchScopeCookieMaxAge is how long the remembered scope lives: a year, the
+// same order as the other display preferences the app sets.
+const searchScopeCookieMaxAge = 365 * 24 * 60 * 60
+
+// bodyScopeError is the notice a body term shows under All folders. The term is
+// refused rather than silently dropped: returning unfiltered results would tell
+// the user nothing about why their term had no effect.
+const bodyScopeError = "Body search needs a folder. Choose “This folder”."
+
+// errBodySearchNeedsAFolder is the same boundary at the store seam. The page
+// refuses the term before a search runs, so this guards the seam rather than
+// describing a user-facing path.
+var errBodySearchNeedsAFolder = errors.New("server: body search needs a folder")
 
 // SearchQuery identifies one message search for one account. A zero-value
 // criterion is unset. Password is held in memory only and must never be logged.
@@ -46,6 +80,11 @@ type SearchQuery struct {
 
 	Page     int
 	PageSize int
+
+	// AllFolders searches every cached mailbox instead of Mailbox, which is what
+	// the dedicated page's default scope does. The cache answers it directly:
+	// there is no IMAP fallback, and a body term is refused (D12).
+	AllFolders bool
 }
 
 // Limit is how many rows the store reads for the page: one page plus a
@@ -114,7 +153,12 @@ func WithSearch(store SearchStore) Option {
 // SearchPage is the render model for one page of search results, carrying the
 // query fields so pagination can rebuild the request and the form stays filled.
 type SearchPage struct {
+	// Folder is the folder This folder narrows to, and the fallback folder a
+	// result row links to when it came from the folder search.
 	Folder string
+	// AllFolders reports that the search covered every cached mailbox, which is
+	// also what makes each result row name and link the folder it came from.
+	AllFolders bool
 
 	Subject string
 	From    string
@@ -129,6 +173,10 @@ type SearchPage struct {
 	Page     int
 	HasPrev  bool
 	HasNext  bool
+	// Bulk reports whether each row carries a selection checkbox. Batch
+	// selection belongs to the list (ticket 03) and search results do not offer
+	// it, so the shared message-rows partial always reads false here.
+	Bulk bool
 	// Source is "cache" or "server", the origin of the rendered results.
 	Source string
 	// Error is set when the search could not run at all.
@@ -136,6 +184,31 @@ type SearchPage struct {
 	// ErrorField is the id of the search input the error belongs to, empty when
 	// the failure is about the query as a whole.
 	ErrorField string
+	// Chips are the criteria the current search applied, each linking to the
+	// same search without it from page 1.
+	Chips []searchChip
+	// BackURL returns to the folder the search was opened from.
+	BackURL string
+}
+
+// searchChip is one active criterion above the results: its label and the URL
+// that re-runs the search with that criterion removed, from page 1.
+type searchChip struct {
+	Label     string
+	RemoveURL string
+}
+
+// ScopeAll and ScopeFolder report the scope, so the page's scope control knows
+// which option is chosen without comparing strings in the template.
+func (p SearchPage) ScopeAll() bool    { return p.AllFolders }
+func (p SearchPage) ScopeFolder() bool { return !p.AllFolders }
+
+// MoreCriteria reports that one of the fields behind the page's "More fields"
+// disclosure is set, so the page opens that disclosure rather than hiding a
+// criterion the search ran with.
+func (p SearchPage) MoreCriteria() bool {
+	return p.From != "" || p.To != "" || p.Text != "" || p.Since != "" ||
+		p.Before != "" || p.Unread || p.Flagged
 }
 
 // ErrorFieldAttr names the search input an error belongs to, for static/ui.js
@@ -151,24 +224,33 @@ func (p SearchPage) ErrorFieldAttr() template.HTMLAttr {
 // empty, so the error notice wins over the empty state.
 func (p SearchPage) Empty() bool { return len(p.Messages) == 0 && p.Error == "" }
 
-// PrevURL and NextURL are the pagination links. They point at the search
-// fragment route so an htmx click swaps only the results.
+// MessageURL is the link from a result row to the message view: the row's own
+// folder when the search spanned folders, else the folder being searched, plus
+// the page so the view can offer a link back.
+func (p SearchPage) MessageURL(m MailMessage) string {
+	folder := m.Folder
+	if folder == "" {
+		folder = p.Folder
+	}
+	return messageURL(folder, p.Page, m.UID, p.pageURL(p.Page))
+}
+
+// PrevURL and NextURL are the pagination links. They point at the search route
+// so an htmx click swaps only the results.
 func (p SearchPage) PrevURL() string { return p.pageURL(p.Page - 1) }
 func (p SearchPage) NextURL() string { return p.pageURL(p.Page + 1) }
 
-// MessageURL is the link from a result row to the message view for uid, scoped
-// to the search page so the view can offer a link back.
-func (p SearchPage) MessageURL(uid uint32) string {
-	return "/mail/message?folder=" + url.QueryEscape(p.Folder) +
-		"&page=" + strconv.Itoa(p.Page) +
-		"&uid=" + strconv.FormatUint(uint64(uid), 10)
-}
-
-// pageURL rebuilds the search fragment URL for one page, carrying every set
-// criterion so paging does not lose the query.
-func (p SearchPage) pageURL(page int) string {
+// searchValues is the query string every link on the page rebuilds from: the
+// criteria, the folder, and the scope. Writing them in one place is what keeps
+// paging and chip removal from dropping a criterion.
+func (p SearchPage) searchValues() url.Values {
 	v := url.Values{}
 	v.Set("folder", p.Folder)
+	if p.AllFolders {
+		v.Set("scope", string(searchScopeAll))
+	} else {
+		v.Set("scope", string(searchScopeFolder))
+	}
 	if p.Subject != "" {
 		v.Set("subject", p.Subject)
 	}
@@ -193,25 +275,126 @@ func (p SearchPage) pageURL(page int) string {
 	if p.Flagged {
 		v.Set("flagged", "1")
 	}
+	return v
+}
+
+// pageURL rebuilds the search URL for one page, carrying every set criterion
+// and the scope so paging does not lose either.
+func (p SearchPage) pageURL(page int) string {
+	v := p.searchValues()
 	v.Set("page", strconv.Itoa(page))
 	return "/mail/search?" + v.Encode()
 }
 
-// handleMailSearch renders the search-results fragment: the htmx target of the
-// mail page's search form.
+// chipURL is the URL that re-runs the search without one criterion, from page
+// 1. Dropping the scope goes back to All folders explicitly, because omitting
+// the parameter would fall back to the remembered scope.
+func (p SearchPage) chipURL(drop string) string {
+	v := p.searchValues()
+	if drop == "scope" {
+		v.Set("scope", string(searchScopeAll))
+	} else {
+		v.Del(drop)
+	}
+	return "/mail/search?" + v.Encode()
+}
+
+// searchChips lists the criteria this search applied, each with the link that
+// removes it. The scope is a chip too, so a narrowed search says so and can be
+// widened in one click.
+func (p SearchPage) searchChips() []searchChip {
+	chips := make([]searchChip, 0, 9)
+	add := func(key, label string) {
+		chips = append(chips, searchChip{Label: label, RemoveURL: p.chipURL(key)})
+	}
+	if !p.AllFolders {
+		add("scope", "Folder: "+p.Folder)
+	}
+	if p.Subject != "" {
+		add("subject", "Subject: "+p.Subject)
+	}
+	if p.From != "" {
+		add("from", "From: "+p.From)
+	}
+	if p.To != "" {
+		add("to", "To: "+p.To)
+	}
+	if p.Text != "" {
+		add("text", "Body: "+p.Text)
+	}
+	if p.Since != "" {
+		add("since", "Since "+p.Since)
+	}
+	if p.Before != "" {
+		add("before", "Before "+p.Before)
+	}
+	if p.Unread {
+		add("unread", "Unread")
+	}
+	if p.Flagged {
+		add("flagged", "Flagged")
+	}
+	return chips
+}
+
+// handleMailSearch serves the dedicated search page (D18) on the v1.0 route. A
+// plain request gets the whole page — app bar, form, chips, results, pager — and
+// an htmx request gets just the results fragment the pager and any legacy swap
+// replace #mail-pane with.
 func (s *Server) handleMailSearch(w http.ResponseWriter, r *http.Request) {
 	user, ok := UserFromContext(r.Context())
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
+	scope := resolveSearchScope(w, r)
 	q := searchQuery(r, user)
+	q.AllFolders = scope == searchScopeAll
 	page := s.searchPage(r.Context(), user, q, pageNumber(r))
-	if err := s.render.Render(w, r, "search", page); err != nil {
+	name := "search-page"
+	if web.IsHTMX(r) {
+		name = "search"
+	}
+	if err := s.render.Render(w, r, name, page); err != nil {
 		s.logger.ErrorContext(r.Context(), "render search results",
 			"request_id", RequestID(r.Context()), "error", err)
 		s.renderError(w, r, http.StatusInternalServerError, "")
 	}
+}
+
+// parseSearchScope reads a scope value. Only the two documented names count; an
+// unknown or empty value reports false, so a typo in the URL does not override
+// the remembered scope.
+func parseSearchScope(value string) (searchScope, bool) {
+	switch scope := searchScope(value); scope {
+	case searchScopeAll, searchScopeFolder:
+		return scope, true
+	}
+	return searchScopeAll, false
+}
+
+// resolveSearchScope decides which scope this request searches and remembers it
+// for the next visit: a valid ?scope= wins, otherwise the cookie the last visit
+// left, otherwise all folders. The effective value is written back as a
+// SameSite=Lax cookie so a reload opens where this request left off.
+func resolveSearchScope(w http.ResponseWriter, r *http.Request) searchScope {
+	scope := searchScopeAll
+	if c, err := r.Cookie(searchScopeCookie); err == nil {
+		if remembered, ok := parseSearchScope(c.Value); ok {
+			scope = remembered
+		}
+	}
+	if asked, ok := parseSearchScope(r.URL.Query().Get("scope")); ok {
+		scope = asked
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     searchScopeCookie,
+		Value:    string(scope),
+		Path:     "/",
+		MaxAge:   searchScopeCookieMaxAge,
+		SameSite: http.SameSiteLaxMode,
+	})
+	return scope
 }
 
 // searchQuery reads the search criteria from the request. The folder defaults
@@ -270,7 +453,12 @@ func (s *Server) searchPage(ctx context.Context, user *AuthUser, q SearchQuery, 
 		Unread:  q.Unread,
 		Flagged: q.Flagged,
 		Page:    page,
+		// BackURL returns to the folder the search was opened from, whatever the
+		// search itself does.
+		BackURL: "/mail?folder=" + url.QueryEscape(q.Mailbox),
 	}
+	out.AllFolders = q.AllFolders
+	out.Chips = out.searchChips()
 	// A date the form submitted but the parser could not read is reported
 	// against its input rather than silently dropped: returning unfiltered
 	// results would tell the user nothing about their typo.
@@ -280,6 +468,12 @@ func (s *Server) searchPage(ctx context.Context, user *AuthUser, q SearchQuery, 
 	}
 	if q.BeforeRaw != "" && q.Before.IsZero() {
 		out.Error, out.ErrorField = "The Before date is not a valid date.", "search-before"
+		return out
+	}
+	// A body term under All folders is refused, not silently dropped: the cache
+	// indexes no bodies and this search does not ask every folder's IMAP.
+	if q.AllFolders && q.Text != "" {
+		out.Error = bodyScopeError
 		return out
 	}
 	if !q.HasCriteria() {

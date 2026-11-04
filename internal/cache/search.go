@@ -102,3 +102,72 @@ LIMIT $11 OFFSET $12`
 	}
 	return out, nil
 }
+
+// SearchAll returns up to limit envelopes cached for userID across every
+// mailbox, narrowed by the same criteria Search applies within one mailbox and
+// in the same order: newest internal date first, with the UID and then the
+// mailbox breaking ties, so the order is total across folders and stable across
+// pages. offset skips that many leading rows. limit must be at least 1 and
+// offset must not be negative.
+//
+// Each row carries its own Mailbox, which is what lets a cross-folder search
+// label the folder a result came from and link to the message in it. The cache
+// is keyed by UIDVALIDITY as well, but a mailbox that is renumbered has every
+// row removed by DeleteMailbox, so rows for a stale UIDVALIDITY do not
+// accumulate here.
+func (r *EnvelopeRepository) SearchAll(ctx context.Context, userID int64, f SearchFilter, limit, offset int) ([]Envelope, error) {
+	if limit < 1 {
+		return nil, fmt.Errorf("search all envelopes %d: limit must be at least 1, got %d", userID, limit)
+	}
+	if offset < 0 {
+		return nil, fmt.Errorf("search all envelopes %d: offset must not be negative, got %d", userID, offset)
+	}
+	const query = `
+SELECT user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate
+FROM envelope_cache
+WHERE user_id = $1
+  AND ($2 = '' OR strpos(lower(envelope->>'subject'), lower($2)) > 0)
+  AND ($3 = '' OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(envelope->'from') = 'array' THEN envelope->'from' ELSE '[]'::jsonb END) AS a
+        WHERE strpos(lower(coalesce(a->>'name', '')), lower($3)) > 0
+           OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($3)) > 0))
+  AND ($4 = '' OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(envelope->'to') = 'array' THEN envelope->'to' ELSE '[]'::jsonb END) AS a
+        WHERE strpos(lower(coalesce(a->>'name', '')), lower($4)) > 0
+           OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($4)) > 0))
+  AND ($5::timestamptz IS NULL OR internaldate >= $5)
+  AND ($6::timestamptz IS NULL OR internaldate < $6)
+  AND (flags & $7) = $7
+  AND (flags & $8) = 0
+ORDER BY internaldate DESC NULLS LAST, uid DESC, mailbox ASC
+LIMIT $9 OFFSET $10`
+	rows, err := r.pool.Query(ctx, query, userID,
+		f.Subject, f.From, f.To,
+		nullableTime(f.Since), nullableTime(f.Before),
+		f.HasFlags, f.NotFlags, limit, offset,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("search all envelopes %d: %w", userID, err)
+	}
+	defer rows.Close()
+
+	var out []Envelope
+	for rows.Next() {
+		var e Envelope
+		var internalDate *time.Time
+		if err := rows.Scan(
+			&e.UserID, &e.Mailbox, &e.UIDValidity, &e.UID, &e.Flags, &e.Envelope,
+			&e.ModSeq, &e.Size, &internalDate,
+		); err != nil {
+			return nil, fmt.Errorf("scan searched envelope of user %d: %w", userID, err)
+		}
+		if internalDate != nil {
+			e.InternalDate = *internalDate
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("search all envelopes %d: %w", userID, err)
+	}
+	return out, nil
+}

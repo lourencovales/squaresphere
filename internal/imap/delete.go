@@ -80,12 +80,14 @@ func NewDeleter(envelopes EnvelopeDeleter) *Deleter {
 	return &Deleter{envelopes: envelopes}
 }
 
-// Delete marks uids \Deleted in mailbox, expunges them, and removes their
+// DeleteMany marks uids \Deleted in mailbox, expunges them, and removes their
 // envelope-cache rows. It prefers UID EXPUNGE when the server advertises
 // UIDPLUS; otherwise it expunges and diffs UID SEARCH 1:* before and after to
-// learn which UIDs actually vanished. The mailbox is selected by this call;
-// deleting nothing is a no-op. conn is borrowed and never released.
-func (d *Deleter) Delete(ctx context.Context, conn DeleteConn, userID int64, mailbox string, uids []goimap.UID) (DeleteResult, error) {
+// learn which UIDs actually vanished. Either way the whole set travels in one
+// UID STORE and one expunge, so a batch delete costs the same commands as a
+// single-message one. The mailbox is selected by this call; deleting nothing is
+// a no-op. conn is borrowed and never released.
+func (d *Deleter) DeleteMany(ctx context.Context, conn DeleteConn, userID int64, mailbox string, uids []goimap.UID) (DeleteResult, error) {
 	if len(uids) == 0 {
 		return DeleteResult{}, nil
 	}

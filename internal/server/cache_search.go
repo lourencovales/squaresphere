@@ -28,7 +28,11 @@ func NewCachedSearchStore(registry *imap.Registry, index cache.IndexStore, envel
 // Search answers q from the envelope cache when the mailbox is indexed and the
 // query is cache-indexable, and falls back to IMAP otherwise (a cold mailbox,
 // or a body search the cache does not index). Results are always newest first.
+// A query scoped to every folder is cache-only (D12).
 func (s *CachedSearchStore) Search(ctx context.Context, q SearchQuery, limit, offset int) (SearchResults, error) {
+	if q.AllFolders {
+		return s.searchAll(ctx, q, limit, offset)
+	}
 	if !q.cacheIndexable() {
 		return s.searchServer(ctx, q, limit, offset)
 	}
@@ -45,6 +49,27 @@ func (s *CachedSearchStore) Search(ctx context.Context, q SearchQuery, limit, of
 		return SearchResults{}, err
 	}
 	msgs, err := mailMessages(rows)
+	if err != nil {
+		return SearchResults{}, err
+	}
+	return SearchResults{Messages: msgs, Source: SearchSourceCache}, nil
+}
+
+// searchAll answers q from the envelope cache across every mailbox the user has
+// cached, which is the only index that spans folders (D12). Each result carries
+// the mailbox it came from. There is no IMAP fallback here: fanning SEARCH out
+// across folders is exactly what the decision rules out, and a body term cannot
+// be answered from the cache at all — the page rejects it before a search runs,
+// and returning an error keeps that boundary honest rather than dropping it.
+func (s *CachedSearchStore) searchAll(ctx context.Context, q SearchQuery, limit, offset int) (SearchResults, error) {
+	if q.Text != "" {
+		return SearchResults{}, errBodySearchNeedsAFolder
+	}
+	rows, err := s.envelopes.SearchAll(ctx, q.UserID, q.filter(), limit, offset)
+	if err != nil {
+		return SearchResults{}, err
+	}
+	msgs, err := mailMessagesFromFolders(rows)
 	if err != nil {
 		return SearchResults{}, err
 	}

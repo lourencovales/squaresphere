@@ -127,7 +127,7 @@ func TestMessageViewServesSecondRenderFromCache(t *testing.T) {
 	s := remoteServer(t, htmlOnlySource(real), nil, WithRenderCache(cache))
 
 	// Same identity, policy and origin: the cached body is served verbatim.
-	hit := s.messageViewPolicy(t.Context(), user, folder, 1, uid, sanitize.RemoteAsk, origin)
+	hit := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", sanitize.RemoteAsk, origin)
 	if !strings.Contains(string(hit.HTMLBody), "cached sentinel") {
 		t.Errorf("identical render did not come from the cache:\n%s", hit.HTMLBody)
 	}
@@ -136,14 +136,14 @@ func TestMessageViewServesSecondRenderFromCache(t *testing.T) {
 	}
 
 	// A different remote-image policy is a different key, so it re-renders.
-	allow := s.messageViewPolicy(t.Context(), user, folder, 1, uid, sanitize.RemoteAllow, origin)
+	allow := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", sanitize.RemoteAllow, origin)
 	if !strings.Contains(string(allow.HTMLBody), "the real body") {
 		t.Errorf("different policy did not miss the cache:\n%s", allow.HTMLBody)
 	}
 
 	// A different frame origin is a different key too: the CSP is baked into
 	// the rendered document, so it must not be shared across origins.
-	other := s.messageViewPolicy(t.Context(), user, folder, 1, uid, sanitize.RemoteAsk, "https://other.test")
+	other := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", sanitize.RemoteAsk, "https://other.test")
 	if !strings.Contains(string(other.HTMLBody), "the real body") {
 		t.Errorf("different origin did not miss the cache:\n%s", other.HTMLBody)
 	}
@@ -168,7 +168,7 @@ func TestMessageViewUIDValidityChangeMissesCache(t *testing.T) {
 	src.opened.UIDValidity = 2000 // the folder was recreated
 	s := remoteServer(t, src, nil, WithRenderCache(cache))
 
-	view := s.messageViewPolicy(t.Context(), user, folder, 1, uid, sanitize.RemoteAsk, origin)
+	view := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", sanitize.RemoteAsk, origin)
 	if strings.Contains(string(view.HTMLBody), "stale sentinel") {
 		t.Errorf("a render from the old UIDVALIDITY was served for the new folder:\n%s", view.HTMLBody)
 	}
@@ -200,7 +200,7 @@ func TestMessageViewBlocksRemoteImagesUnderAsk(t *testing.T) {
 	}
 	for _, want := range []string{
 		`class="message-notice remote-content"`,
-		`hx-post="/mail/message/images?folder=INBOX&amp;page=1&amp;uid=1"`,
+		`hx-post="/mail/message/images?back=%2Fmail%3Ffolder%3DINBOX%26page%3D1&amp;folder=INBOX&amp;page=1&amp;uid=1"`,
 		`name="csrf_token" value="csrf-token"`,
 		"Load images",
 	} {

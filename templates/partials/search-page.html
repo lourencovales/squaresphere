@@ -1,0 +1,59 @@
+{{define "search-page"}}
+{{/* The dedicated search page (v1.5 ticket 09, D18). A plain GET /mail/search
+     renders this: an app bar with the way back to the mailbox, the criteria
+     form, and the same results fragment the htmx path returns, inside the pane
+     the pager swaps — so both render paths share one result table and one pager
+     and cannot drift. */}}
+<section class="search-page" aria-labelledby="search-title">
+<header class="mail-toolbar search-toolbar">
+<a class="search-back" href="{{.BackURL}}">Back to mail</a>
+<h1 id="search-title">Search</h1>
+</header>
+<form class="search-form" method="get" action="/mail/search" role="search" aria-label="Search messages">
+<input type="hidden" name="folder" value="{{.Folder}}">
+<p class="search-field">
+<label for="search-subject">Subject</label>
+<input id="search-subject" type="search" name="subject" value="{{.Subject}}" autocomplete="off">
+</p>
+<details class="search-more"{{if .MoreCriteria}} open{{end}}>
+<summary>More fields</summary>
+<div class="search-more-body">
+<p class="search-field">
+<label for="search-from">From</label>
+<input id="search-from" type="search" name="from" value="{{.From}}" autocomplete="off">
+</p>
+<p class="search-field">
+<label for="search-to">To</label>
+<input id="search-to" type="search" name="to" value="{{.To}}" autocomplete="off">
+</p>
+<p class="search-field">
+<label for="search-text">Body</label>
+<input id="search-text" type="search" name="text" value="{{.Text}}" autocomplete="off" aria-describedby="search-text-hint">
+</p>
+<p class="search-field">
+<label for="search-since">Since</label>
+<input id="search-since" type="date" name="since" value="{{.Since}}">
+</p>
+<p class="search-field">
+<label for="search-before">Before</label>
+<input id="search-before" type="date" name="before" value="{{.Before}}">
+</p>
+<p class="search-checks">
+<label class="search-check"><input type="checkbox" name="unread" value="1"{{if .Unread}} checked{{end}}> Unread</label>
+<label class="search-check"><input type="checkbox" name="flagged" value="1"{{if .Flagged}} checked{{end}}> Flagged</label>
+</p>
+</div>
+</details>
+<fieldset class="search-scope">
+<legend>Search in</legend>
+<label><input type="radio" name="scope" value="all"{{if .ScopeAll}} checked{{end}}> All folders</label>
+<label><input type="radio" name="scope" value="folder"{{if .ScopeFolder}} checked{{end}}> This folder ({{.Folder}})</label>
+</fieldset>
+<p class="search-hint" id="search-text-hint">A body search runs in one folder, so it needs “This folder”.</p>
+<button type="submit" class="btn-primary">Search</button>
+</form>
+<section class="mail-pane" id="mail-pane" aria-label="Search results">
+{{template "search" .}}
+</section>
+</section>
+{{end}}

@@ -56,22 +56,26 @@ func actionTarget(r *http.Request) (folder string, uid uint32) {
 // messageActionQuery is the query string that places one message action: the
 // folder, page and uid travel there so the handler can re-render the list or the
 // message view at the right position.
-func messageActionQuery(folder string, page int, uid uint32) string {
-	return "?folder=" + url.QueryEscape(folder) +
+func messageActionQuery(folder string, page int, uid uint32, back string) string {
+	q := "?folder=" + url.QueryEscape(folder) +
 		"&page=" + strconv.Itoa(page) +
 		"&uid=" + strconv.FormatUint(uint64(uid), 10)
+	if back != "" {
+		q += "&back=" + url.QueryEscape(back)
+	}
+	return q
 }
 
 // messageActionURL builds the POST endpoint for one action on one message. The
 // CSRF token travels in the form body.
-func messageActionURL(action, folder string, page int, uid uint32) string {
-	return "/mail/message/" + action + messageActionQuery(folder, page, uid)
+func messageActionURL(action, folder string, page int, uid uint32, back string) string {
+	return "/mail/message/" + action + messageActionQuery(folder, page, uid, back)
 }
 
 // messageDeleteConfirmURL is the GET endpoint that renders the delete
 // confirmation for one message at the same position.
-func messageDeleteConfirmURL(folder string, page int, uid uint32) string {
-	return "/mail/message/delete/confirm" + messageActionQuery(folder, page, uid)
+func messageDeleteConfirmURL(folder string, page int, uid uint32, back string) string {
+	return "/mail/message/delete/confirm" + messageActionQuery(folder, page, uid, back)
 }
 
 // MessageDeleteConfirmView is the render model for the message delete
@@ -97,9 +101,10 @@ func (s *Server) handleMailDeleteConfirm(w http.ResponseWriter, r *http.Request)
 	}
 	folder, uid := actionTarget(r)
 	page := pageNumber(r)
+	back := backParam(r)
 	view := MessageDeleteConfirmView{
-		DeleteURL: messageActionURL("delete", folder, page, uid),
-		CancelURL: messageURL(folder, page, uid),
+		DeleteURL: messageActionURL("delete", folder, page, uid, back),
+		CancelURL: messageURL(folder, page, uid, back),
 		CSRFToken: user.CSRFToken,
 	}
 	if s.opener != nil && uid != 0 {
@@ -171,19 +176,19 @@ func (s *Server) handleMailFlag(w http.ResponseWriter, r *http.Request) {
 		if err := s.actions.SetFlagged(r.Context(), actionQuery(user, folder, uid), flagged); err != nil {
 			s.logger.ErrorContext(r.Context(), "flag message",
 				"request_id", RequestID(r.Context()), "user", user.Username, "folder", folder, "uid", uid, "error", err)
-			view := s.messageView(r.Context(), user, folder, pageNumber(r), uid, s.requestOrigin(r))
+			view := s.messageView(r.Context(), user, folder, pageNumber(r), uid, backParam(r), s.requestOrigin(r))
 			view.Error = "This message could not be updated."
 			s.renderMessage(w, r, view)
 			return
 		}
 	}
-	s.renderMessage(w, r, s.messageView(r.Context(), user, folder, pageNumber(r), uid, s.requestOrigin(r)))
+	s.renderMessage(w, r, s.messageView(r.Context(), user, folder, pageNumber(r), uid, backParam(r), s.requestOrigin(r)))
 }
 
 // renderList renders the message-list fragment for folder/page, the htmx target
 // the delete control swaps into #mail-pane.
 func (s *Server) renderList(w http.ResponseWriter, r *http.Request, user *AuthUser, folder string, page int) {
-	if err := s.render.Render(w, r, "message-list", s.messagePage(r.Context(), user, folder, page)); err != nil {
+	if err := s.render.Render(w, r, "message-list", s.messagePage(r.Context(), user, folder, page, listFilterFromQuery(r.URL.Query()))); err != nil {
 		s.logger.ErrorContext(r.Context(), "render message list",
 			"request_id", RequestID(r.Context()), "error", err)
 		s.renderError(w, r, http.StatusInternalServerError, "")
@@ -193,7 +198,7 @@ func (s *Server) renderList(w http.ResponseWriter, r *http.Request, user *AuthUs
 // renderListError renders the list fragment carrying an error notice, so a
 // failed delete reports the failure in the pane the control targets.
 func (s *Server) renderListError(w http.ResponseWriter, r *http.Request, user *AuthUser, folder string, page int, msg string) {
-	list := s.messagePage(r.Context(), user, folder, page)
+	list := s.messagePage(r.Context(), user, folder, page, listFilterFromQuery(r.URL.Query()))
 	list.Error = msg
 	if err := s.render.Render(w, r, "message-list", list); err != nil {
 		s.logger.ErrorContext(r.Context(), "render message list",

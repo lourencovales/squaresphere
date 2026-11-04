@@ -373,31 +373,72 @@ func checkUserForeignKeys(lines []string) (total int, missingCascade []string) {
 // and an entry that no longer matches a real file fails too.
 var sqliteOnlyMigrations = []string{"0008_envelope_fts.sql"}
 
+// sqliteMigrationRenames pairs a Postgres migration with the SQLite file that
+// carries the same DDL under a different number. Once SQLite needed a migration
+// Postgres does not have (the 0008 FTS index), the shared migrations that follow
+// keep each set contiguous rather than making one dialect skip a version, so
+// their filenames no longer match. This map is the only record of that: a
+// renamed pair still has to describe the same schema (TestMigrationSetsMatchSchema)
+// and both files still have to exist, so it cannot hide a one-sided migration.
+var sqliteMigrationRenames = map[string]string{
+	"0008_user_density.sql": "0009_user_density.sql",
+}
+
+// sqliteName returns the SQLite file that carries the Postgres migration name,
+// following a recorded rename when there is one.
+func sqliteName(name string) string {
+	if renamed, ok := sqliteMigrationRenames[name]; ok {
+		return renamed
+	}
+	return name
+}
+
+// postgresName returns the Postgres file that carries the SQLite migration name,
+// following a recorded rename when there is one.
+func postgresName(name string) string {
+	for original, renamed := range sqliteMigrationRenames {
+		if renamed == name {
+			return original
+		}
+	}
+	return name
+}
+
 func TestMigrationSetsInLockstep(t *testing.T) {
 	postgres := migrationNames(t, migrations.Postgres())
 	sqlite := migrationNames(t, migrations.SQLite())
 	if len(postgres) == 0 {
 		t.Fatal("no migrations embedded")
 	}
-	// Every Postgres migration must exist in SQLite, so the shared schema cannot
-	// drift and a Postgres-only migration is caught here.
+	// Every Postgres migration must exist in SQLite under its own name or under
+	// a recorded rename, so the shared schema cannot drift and a Postgres-only
+	// migration is caught here.
 	for _, name := range postgres {
-		if !slices.Contains(sqlite, name) {
-			t.Errorf("Postgres migration %s is missing from the SQLite set", name)
+		if !slices.Contains(sqlite, sqliteName(name)) {
+			t.Errorf("Postgres migration %s is missing from the SQLite set (expected %s)", name, sqliteName(name))
 		}
 	}
 	// A SQLite migration with no Postgres counterpart must be an allowlisted,
-	// deliberate SQLite-only file.
+	// deliberate SQLite-only file; otherwise it has to pair with a Postgres file.
 	for _, name := range sqlite {
-		if !slices.Contains(postgres, name) && !slices.Contains(sqliteOnlyMigrations, name) {
-			t.Errorf("SQLite-only migration %s is not in sqliteOnlyMigrations; a shared migration must exist in both sets", name)
+		if slices.Contains(postgres, postgresName(name)) || slices.Contains(sqliteOnlyMigrations, name) {
+			continue
 		}
+		t.Errorf("SQLite-only migration %s has no Postgres counterpart and is not in sqliteOnlyMigrations; a shared migration must exist in both sets", name)
 	}
-	// The allowlist must not name a migration that is not there, or it would
-	// silently stop guarding the set.
+	// The allowlist and the rename map must not name a migration that is not
+	// there, or they would silently stop guarding the sets.
 	for _, name := range sqliteOnlyMigrations {
 		if !slices.Contains(sqlite, name) {
 			t.Errorf("allowlisted SQLite-only migration %s is not in the SQLite set", name)
+		}
+	}
+	for original, renamed := range sqliteMigrationRenames {
+		if !slices.Contains(postgres, original) {
+			t.Errorf("renamed Postgres migration %s is not in the Postgres set", original)
+		}
+		if !slices.Contains(sqlite, renamed) {
+			t.Errorf("renamed SQLite migration %s is not in the SQLite set", renamed)
 		}
 	}
 }
@@ -410,6 +451,10 @@ func TestMigrationSetsInLockstep(t *testing.T) {
 // This test is the tripwire for it. Adding a migration breaks that promise: the
 // schema becomes something an older binary may not read, so the upgrade and
 // downgrade story has to be rewritten before this list is extended deliberately.
+// v1.5 (ticket 02) is the first release to do so — 0008_user_density.sql adds the
+// list_density column, and docs/deployment.md's "v1.5 adds a migration" section
+// records the consequence — so the set below is the v1.0 promise plus each
+// later, deliberately recorded migration.
 func TestMigrationSetIsTheV1GoldenSet(t *testing.T) {
 	want := []string{
 		"0001_init.sql",
@@ -419,6 +464,7 @@ func TestMigrationSetIsTheV1GoldenSet(t *testing.T) {
 		"0005_sync_state.sql",
 		"0006_identities.sql",
 		"0007_calendar_prefs.sql",
+		"0008_user_density.sql",
 	}
 
 	got := migrationNames(t, migrations.Postgres())
@@ -428,8 +474,16 @@ func TestMigrationSetIsTheV1GoldenSet(t *testing.T) {
 			"downgrade story in docs/deployment.md, then extend this list on purpose.", got, want)
 	}
 
-	// SQLite is the same set plus the one deliberate, SQLite-only FTS index.
-	sqliteWant := append(slices.Clone(want), sqliteOnlyMigrations...)
+	// SQLite is the same set plus the one deliberate, SQLite-only FTS index,
+	// with each shared migration under the filename its set carries (a rename
+	// where the numbering diverged); the two sets are compared in filename
+	// order, which is why the result is sorted.
+	sqliteWant := make([]string, 0, len(want)+len(sqliteOnlyMigrations))
+	for _, name := range want {
+		sqliteWant = append(sqliteWant, sqliteName(name))
+	}
+	sqliteWant = slices.Concat(sqliteWant, sqliteOnlyMigrations)
+	slices.Sort(sqliteWant)
 	if got := migrationNames(t, migrations.SQLite()); !slices.Equal(got, sqliteWant) {
 		t.Errorf("the SQLite migration set changed:\n got %v\nwant %v", got, sqliteWant)
 	}
@@ -488,6 +542,7 @@ func TestSchemaParserReadsKnownSchema(t *testing.T) {
 		for _, want := range []string{
 			"table users: created_at, id, username",
 			"table sessions: created_at, csrf_token, encrypted_password, expires_at, id, ip, key_id, last_seen, user_agent, user_id",
+			"table user_settings: body_preference, list_density, page_size, remote_policy, timezone, updated_at, user_id",
 			"pk envelope_cache: mailbox, uid, uidvalidity, user_id",
 			"index envelope_cache_date_idx: envelope_cache(user_id, mailbox, uidvalidity, internaldate desc)",
 			"nullable sessions: ip",

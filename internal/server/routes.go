@@ -60,12 +60,30 @@ func (s *Server) routes(static fs.FS) {
 	s.mux.Handle("GET /mail/message/delete/confirm", s.requireAuth(http.HandlerFunc(s.handleMailDeleteConfirm)))
 	s.mux.Handle("POST /mail/message/delete", s.requireAuth(http.HandlerFunc(s.handleMailDelete)))
 	s.mux.Handle("POST /mail/message/flag", s.requireAuth(http.HandlerFunc(s.handleMailFlag)))
+	// v1.5 ticket 03: the list's action bar. Flag applies immediately; delete
+	// renders its confirmation first, like the per-message control above. Ticket
+	// 07 adds the batch move, which applies immediately too (D19).
+	s.mux.Handle("POST /mail/bulk/flag", s.requireAuth(http.HandlerFunc(s.handleMailBulkFlag)))
+	s.mux.Handle("GET /mail/bulk/delete/confirm", s.requireAuth(http.HandlerFunc(s.handleMailBulkDeleteConfirm)))
+	s.mux.Handle("POST /mail/bulk/delete", s.requireAuth(http.HandlerFunc(s.handleMailBulkDelete)))
+	s.mux.Handle("POST /mail/bulk/move", s.requireAuth(http.HandlerFunc(s.handleMailBulkMove)))
+	// v1.5 ticket 08: the two attention folders. One endpoint serves the message
+	// view's Reply Later/Set Aside actions and the list's `l`/`a` shortcuts; it
+	// creates the folder on first use and then moves the posted set into it.
+	s.mux.Handle("POST /mail/attention", s.requireAuth(http.HandlerFunc(s.handleMailAttention)))
 	// Ticket 08: the message view's RSVP banner (accept/tentative/decline, apply
 	// a reply, remove a cancelled event). CSRF-protected like the other writes.
 	s.mux.Handle("POST /mail/invitation", s.requireAuth(http.HandlerFunc(s.handleMailInvitation)))
 	s.mux.Handle("GET /mail/message/part", s.requireAuth(http.HandlerFunc(s.handleMailPart)))
 	s.mux.Handle("GET /compose", s.requireAuth(http.HandlerFunc(s.handleCompose)))
 	s.mux.Handle("POST /compose/draft", s.requireAuth(http.HandlerFunc(s.handleComposeDraft)))
+	// v1.6 ticket 02: the saved draft is discoverable, resumable and explicitly
+	// discardable. The discard is confirmed before it deletes anything, like the
+	// other destructive routes.
+	s.mux.Handle("GET /compose/draft", s.requireAuth(http.HandlerFunc(s.handleComposeDraftNotice)))
+	s.mux.Handle("GET /compose/draft/resume", s.requireAuth(http.HandlerFunc(s.handleComposeDraftResume)))
+	s.mux.Handle("GET /compose/draft/discard/confirm", s.requireAuth(http.HandlerFunc(s.handleComposeDraftDiscardConfirm)))
+	s.mux.Handle("POST /compose/draft/discard", s.requireAuth(http.HandlerFunc(s.handleComposeDraftDiscard)))
 	s.mux.Handle("GET /compose/reply", s.requireAuth(http.HandlerFunc(s.handleComposeReply)))
 	s.mux.Handle("GET /compose/reply-all", s.requireAuth(http.HandlerFunc(s.handleComposeReplyAll)))
 	s.mux.Handle("GET /compose/forward", s.requireAuth(http.HandlerFunc(s.handleComposeForward)))
@@ -98,6 +116,7 @@ func (s *Server) routes(static fs.FS) {
 	s.mux.Handle("GET /calendar/new", s.requireAuth(http.HandlerFunc(s.handleCalendarNew)))
 	s.mux.Handle("GET /calendar/event", s.requireAuth(http.HandlerFunc(s.handleCalendarEvent)))
 	s.mux.Handle("POST /calendar/save", s.requireAuth(http.HandlerFunc(s.handleCalendarSave)))
+	s.mux.Handle("GET /calendar/delete/confirm", s.requireAuth(http.HandlerFunc(s.handleCalendarDeleteConfirm)))
 	s.mux.Handle("POST /calendar/delete", s.requireAuth(http.HandlerFunc(s.handleCalendarDelete)))
 	s.mux.Handle("POST /calendar/visibility", s.requireAuth(http.HandlerFunc(s.handleCalendarVisibility)))
 
@@ -108,6 +127,7 @@ func (s *Server) routes(static fs.FS) {
 	s.mux.Handle("POST /filters/save", s.requireAuth(http.HandlerFunc(s.handleFilterSave)))
 	s.mux.Handle("POST /filters/check", s.requireAuth(http.HandlerFunc(s.handleFilterCheck)))
 	s.mux.Handle("POST /filters/activate", s.requireAuth(http.HandlerFunc(s.handleFilterActivate)))
+	s.mux.Handle("GET /filters/delete/confirm", s.requireAuth(http.HandlerFunc(s.handleFilterDeleteConfirm)))
 	s.mux.Handle("POST /filters/delete", s.requireAuth(http.HandlerFunc(s.handleFilterDelete)))
 	s.mux.Handle("POST /filters/build", s.requireAuth(http.HandlerFunc(s.handleFilterBuild)))
 }

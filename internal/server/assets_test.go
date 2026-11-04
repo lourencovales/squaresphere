@@ -402,11 +402,184 @@ func TestKeyboardScriptBindsShortcuts(t *testing.T) {
 		`case "d":`,
 		`case "f":`,
 		`case "s":`,
+		`case "l":`,
+		`case "a":`,
+		`data-attention-submit`,
+		`moveToAttention("reply-later")`,
+		`moveToAttention("set-aside")`,
+		`case "x":`,
+		`case ";":`,
+		`case "/":`,
+		`case "Escape":`,
+		`"webmail:selection-toggle"`,
+		`"webmail:selection-clear"`,
+		`[data-bulk-actions]`,
 		`case "?":`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("keyboard.js missing %q", want)
 		}
+	}
+}
+
+// TestKeyboardScriptMovesFocusToTheRowLink proves j/k carries DOM focus to the
+// current row's message link, so a screen reader follows the cursor the way it
+// follows any focused control and Enter activates a real target. The current row
+// is marked with the .selected class alone: aria-selected is not supported on an
+// ordinary table row, so the script must not write it.
+func TestKeyboardScriptMovesFocusToTheRowLink(t *testing.T) {
+	rec := get(t, "/static/keyboard.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+
+	// select() is the only place the cursor moves, and it is what the j and k
+	// cases call, so the link focus has to live there.
+	selectAt := strings.Index(body, "function select(")
+	drainAt := strings.Index(body, "function openSelected(")
+	if selectAt < 0 || drainAt < selectAt {
+		t.Fatalf("keyboard.js has no select() body to read")
+	}
+	selectBody := body[selectAt:drainAt]
+	for _, want := range []string{
+		`.message-link`,
+		`.focus(`,
+		`classList.toggle("selected"`,
+		`scrollIntoView({ block: "nearest" })`,
+	} {
+		if !strings.Contains(selectBody, want) {
+			t.Errorf("select() missing %q:\n%s", want, selectBody)
+		}
+	}
+	if strings.Contains(body, `setAttribute("aria-selected"`) {
+		t.Error("keyboard.js still sets aria-selected, which an ordinary table row does not support")
+	}
+}
+
+// TestKeyboardScriptDrivesHelpDialogAndQuickFilter proves `?` drives the native
+// <dialog id="keyboard-help"> rather than the <details> block v1.2 removed, that
+// `/` reaches the quick filter ticket 01 added, and that the dialog is closed
+// from its own close button, the backdrop and Esc without a hand-rolled trap.
+func TestKeyboardScriptDrivesHelpDialogAndQuickFilter(t *testing.T) {
+	rec := get(t, "/static/keyboard.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`getElementById("quick-filter-q")`,
+		`getElementById("keyboard-help")`,
+		`dialog.showModal()`,
+		`dialog.close()`,
+		`if (!focusQuickFilter()) return;`,
+		`if (dialog && dialog.open) {`,
+		`if (!clearSelection()) return;`,
+		`if (!toggleHelp()) return;`,
+		`event.target !== dialog`,
+		`document.contains(target)`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("keyboard.js missing %q", want)
+		}
+	}
+	// The native element owns the trap: no hand-rolled focus containment.
+	if strings.Contains(body, ".keyboard-help") {
+		t.Errorf("keyboard.js still targets the removed .keyboard-help details block")
+	}
+}
+
+// TestKeyboardScriptOpensTheSearchPage proves Ctrl+K (and Meta+K on macOS)
+// opens the dedicated search page. The binding has to be handled before the
+// handler's modifier guard, which drops every other modified key, must not fire
+// while the user is typing, and must leave the unmodified keys alone.
+func TestKeyboardScriptOpensTheSearchPage(t *testing.T) {
+	rec := get(t, "/static/keyboard.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+
+	open := `window.location.assign("/mail/search");`
+	openAt := strings.Index(body, open)
+	if openAt < 0 {
+		t.Fatalf("keyboard.js does not open /mail/search")
+	}
+	bindingAt := strings.Index(body, `(event.key === "k" || event.key === "K")`)
+	if bindingAt < 0 || bindingAt > openAt {
+		t.Fatalf("the Ctrl+K condition does not precede the navigation")
+	}
+	for _, want := range []string{
+		`event.ctrlKey || event.metaKey`,
+		`!event.shiftKey`,
+		`event.key === "k"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("keyboard.js Ctrl+K binding missing %q", want)
+		}
+	}
+	guard := `if (event.ctrlKey || event.metaKey || event.altKey) return;`
+	guardAt := strings.Index(body, guard)
+	if guardAt < 0 {
+		t.Fatalf("keyboard.js lost the modifier guard %q", guard)
+	}
+	if openAt > guardAt {
+		t.Error("Ctrl+K must be handled before the modifier guard, or it never fires")
+	}
+	// The search binding must not hijack the key while a field has focus; the
+	// typing guard inside it is the same helper the rest of the handler uses.
+	binding := body[bindingAt : openAt+len(open)]
+	if !strings.Contains(binding, "isTyping(event.target)") {
+		t.Error("Ctrl+K does not yield to a focused text field")
+	}
+}
+
+// TestKeyboardScriptYieldsToOpenHelpDialog proves the keydown handler stops
+// before it dispatches any page shortcut while the help dialog is open — focus
+// then sits on the dialog's Close button, which isTyping does not recognise —
+// and that Esc dismisses the dialog without first clearing the selection
+// underneath it. Both are pinned as source order, not just presence: the gate
+// must precede the switch, and in the Escape branch the dialog close must
+// precede the selection clear.
+func TestKeyboardScriptYieldsToOpenHelpDialog(t *testing.T) {
+	rec := get(t, "/static/keyboard.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+
+	gate := `if (dialog && dialog.open && key !== "Escape" && key !== "?") return;`
+	gateAt := strings.Index(body, gate)
+	if gateAt < 0 {
+		t.Fatalf("keyboard.js missing the open-dialog gate %q", gate)
+	}
+	switchAt := strings.Index(body, `switch (key) {`)
+	if switchAt < 0 {
+		t.Fatal("keyboard.js has no key switch")
+	}
+	if gateAt > switchAt {
+		t.Error("the open-dialog gate must run before the key switch, not inside it")
+	}
+
+	escAt := strings.Index(body, `case "Escape":`)
+	if escAt < 0 {
+		t.Fatal(`keyboard.js has no "Escape" case`)
+	}
+	escEnd := strings.Index(body[escAt:], `case "?":`)
+	if escEnd < 0 {
+		t.Fatal(`keyboard.js has no "?" case after "Escape"`)
+	}
+	esc := body[escAt : escAt+escEnd]
+	closeAt := strings.Index(esc, `closeHelp();`)
+	clearAt := strings.Index(esc, `clearSelection()`)
+	if closeAt < 0 || clearAt < 0 {
+		t.Fatalf("Escape branch must both close the help and clear the selection, got %q", esc)
+	}
+	if !strings.Contains(esc, `if (dialog && dialog.open) {`) {
+		t.Error("Escape must branch on the dialog being open before it touches the selection")
+	}
+	if closeAt > clearAt {
+		t.Error("Escape must close an open help dialog before it clears the selection")
 	}
 }
 
@@ -499,6 +672,27 @@ func TestAppCSSCalendarEventColoursStayThirdParty(t *testing.T) {
 	}
 }
 
+// TestAppCSSCalendarScopeUsesPaletteTokens proves the recurring-event scope
+// strip paints from the shared palette instead of the raw amber it once
+// hard-coded: it is a panel like the retry strip, not a new colour.
+func TestAppCSSCalendarScopeUsesPaletteTokens(t *testing.T) {
+	css := servedStylesheet(t)
+	rule := cssRule(t, css, ".calendar-scope")
+	for _, want := range []string{
+		"background: var(--surface-muted)",
+		"border: 1px solid var(--border)",
+	} {
+		if !strings.Contains(rule, want) {
+			t.Errorf(".calendar-scope missing %q:\n%s", want, rule)
+		}
+	}
+	for _, banned := range []string{"#f59e0b", "#"} {
+		if strings.Contains(rule, banned) {
+			t.Errorf(".calendar-scope still carries a raw colour (%q):\n%s", banned, rule)
+		}
+	}
+}
+
 // TestBaseIncludesCalendarAlarmsAsset proves the layout loads the open-tab
 // calendar reminders script, which the calendar page's hidden reminder list
 // depends on.
@@ -572,6 +766,7 @@ func TestBaseIncludesLiveRegions(t *testing.T) {
 		`<div id="announce-polite" class="visually-hidden" role="status" aria-atomic="true"></div>`,
 		`<div id="announce-assertive" class="visually-hidden" role="alert" aria-atomic="true"></div>`,
 		`src="/static/ui.js"`,
+		`src="/static/selection.js"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("layout missing %q:\n%s", want, body)
@@ -581,5 +776,173 @@ func TestBaseIncludesLiveRegions(t *testing.T) {
 	main := strings.Index(body, `<main id="main"`)
 	if polite < 0 || main < 0 || polite > main {
 		t.Errorf("live regions are not before #main, so a swap of it could remove them:\n%s", body)
+	}
+}
+
+// TestSelectionScriptCarriesTheSelectionState proves the script is wired to the
+// server-rendered markers the list renders: the checked uid boxes, the bulk bar
+// and its count, the polite live region, the two keyboard events, and the htmx
+// settlement that re-checks the boxes a swap kept.
+func TestSelectionScriptCarriesTheSelectionState(t *testing.T) {
+	rec := get(t, "/static/selection.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`#bulk-form input[name='uid']`,
+		`[data-bulk-actions]`,
+		`[data-bulk-count]`,
+		`[data-bulk-clear]`,
+		`"announce-polite"`,
+		`"webmail:selection-toggle"`,
+		`"webmail:selection-clear"`,
+		`"htmx:after:settle"`,
+		`new Set()`,
+		`getAttribute("data-folder")`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("selection.js missing %q", want)
+		}
+	}
+	// The script updates the DOM and announces; it never posts.
+	for _, banned := range []string{"fetch(", "XMLHttpRequest", "htmx.ajax"} {
+		if strings.Contains(body, banned) {
+			t.Errorf("selection.js issues its own request (%q); the form does that", banned)
+		}
+	}
+}
+
+// TestSelectionScriptKeysTheSetToTheFolder proves the script binds the selection
+// to the folder it was made in (D14): a UID is only unique inside its mailbox, so
+// the folder is recorded when the set becomes non-empty and a swap into a list
+// for another folder clears the set before the count, the bar or a Flag can carry
+// it over. Both halves are asserted by text, because dropping either turns the
+// guard into a no-op.
+func TestSelectionScriptKeysTheSetToTheFolder(t *testing.T) {
+	body := get(t, "/static/selection.js").Body.String()
+
+	for _, want := range []string{
+		`getAttribute("data-folder")`,
+		`if (selected.size === 0) folder = listFolder();`,
+		`if (folder !== null && folder !== listFolder()) {`,
+		`selected.clear();`,
+		`folder = null;`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("selection.js does not bind the set to the folder (%q missing)", want)
+		}
+	}
+	// The guard runs on both entry points: a checkbox change and an htmx settle.
+	if got := strings.Count(body, "guard();"); got != 2 {
+		t.Errorf("guard() called %d times, want 2 (on change and on htmx:after:settle)", got)
+	}
+}
+
+// TestBaseRendersOneConnectivityFooter proves every page carries exactly one
+// status footer, after </main> and outside every htmx target: the line reports
+// on the swaps, so a swap of #main must not be able to remove it.
+func TestBaseRendersOneConnectivityFooter(t *testing.T) {
+	body := get(t, "/login").Body.String()
+	const footer = `<footer class="app-footer"><p id="connectivity" class="connectivity" role="status" aria-live="polite">Online</p></footer>`
+	if got := strings.Count(body, footer); got != 1 {
+		t.Fatalf("the connectivity footer appears %d times, want exactly 1:\n%s", got, body)
+	}
+	mainEnd := strings.Index(body, "</main>")
+	at, bodyEnd := strings.Index(body, footer), strings.Index(body, "</body>")
+	if mainEnd < 0 || at < mainEnd {
+		t.Errorf("the footer is not after </main>, so a swap of #main could replace it:\n%s", body)
+	}
+	if bodyEnd >= 0 && at > bodyEnd {
+		t.Errorf("the footer is outside <body>:\n%s", body)
+	}
+	// No htmx attribute on the footer: it is not a target, and it makes no
+	// request of its own.
+	if node := body[at : at+len(footer)]; strings.Contains(node, "hx-") {
+		t.Errorf("the footer carries an htmx attribute, which would make it a target:\n%s", node)
+	}
+}
+
+// TestUIScriptMirrorsConnectivity proves static/ui.js reads the browser's own
+// connectivity and follows the two events it fires: the footer must not poll,
+// fetch or reach an endpoint, since navigator.onLine already carries the state.
+func TestUIScriptMirrorsConnectivity(t *testing.T) {
+	rec := get(t, "/static/ui.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`region("connectivity")`,
+		`navigator.onLine`,
+		`addEventListener("online", showConnectivity)`,
+		`addEventListener("offline", showConnectivity)`,
+		`showConnectivity();`,
+		`var ONLINE = "Online"`,
+		`var OFFLINE = "Offline"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("ui.js missing %q", want)
+		}
+	}
+	for _, banned := range []string{"setInterval", "setTimeout", "fetch(", "XMLHttpRequest", "htmx.ajax"} {
+		if strings.Contains(body, banned) {
+			t.Errorf("ui.js polls or requests (%q); the footer must not make network traffic", banned)
+		}
+	}
+	// Writing only on a changed text is what keeps a page load silent: the
+	// server already rendered "Online", so an unchanged write would re-announce
+	// it through role="status" on every navigation.
+	if !strings.Contains(body, `if ((status.textContent || "").trim() === text) return;`) {
+		t.Error("ui.js rewrites the status text unconditionally; each page load would announce it again")
+	}
+}
+
+// TestAppCSSKeepsTheFooterInFlow proves the footer is ordinary in-flow chrome
+// painted from tokens: no fixed or sticky positioning, no layer, no shadow, so
+// the mobile action bar stays the only fixed bottom layer. The words carry the
+// state, so no colour of its own is needed.
+func TestAppCSSKeepsTheFooterInFlow(t *testing.T) {
+	css := servedStylesheet(t)
+	footer := cssRule(t, css, ".app-footer")
+	for _, want := range []string{
+		"border-top: 1px solid var(--border)",
+		"background: var(--bg)",
+		"color: var(--text-muted)",
+		"font-size: 0.8rem",
+		"env(safe-area-inset-bottom)",
+	} {
+		if !strings.Contains(footer, want) {
+			t.Errorf(".app-footer rule missing %q:\n%s", want, footer)
+		}
+	}
+	for _, banned := range []string{"position:", "z-index", "box-shadow", "inset:", "\n  top:", "\n  bottom:"} {
+		if strings.Contains(footer, banned) {
+			t.Errorf(".app-footer declares %q; it is in flow and takes no layer:\n%s", banned, footer)
+		}
+	}
+	if line := cssRule(t, css, ".connectivity"); !strings.Contains(line, "margin: 0") {
+		t.Errorf(".connectivity rule does not drop the paragraph margin:\n%s", line)
+	}
+}
+
+// TestUIScriptFocusesTheMarkedTarget proves the post-swap focus helper honours
+// an explicit data-focus-target before falling back to the first heading: the
+// message list and search results have no heading of their own, and focusing
+// #main from them would send the reader back to the top of the page.
+func TestUIScriptFocusesTheMarkedTarget(t *testing.T) {
+	rec := get(t, "/static/ui.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`marker.querySelector("[data-focus-target]")`,
+		`marker.matches("[data-focus-target]")`,
+		`marker.querySelector("h1, h2, h3")`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("ui.js focus target resolution missing %q", want)
+		}
 	}
 }

@@ -17,33 +17,69 @@ import (
 	"github.com/emersion/go-message"
 )
 
-// fakeDraftSaver is the DraftSaver seam stand-in: it records the account it was
-// asked for and the raw message.
+// fakeDraftSaver is the DraftStore seam stand-in: it records the account it was
+// asked for, the raw message, and every load and discard it served.
 type fakeDraftSaver struct {
 	calls int
 	user  string
 	pass  string
 	raw   []byte
 	err   error
+
+	// saved is what LoadDraft returns: the draft a save left behind.
+	saved []byte
+	// loadErr and discardErr fail the resume and discard paths independently
+	// of a save failure.
+	loadErr    error
+	discardErr error
+
+	loads    int
+	discards int
 }
 
 func (f *fakeDraftSaver) SaveDraft(_ context.Context, username, password string, raw []byte) error {
 	f.calls++
 	f.user, f.pass = username, password
 	f.raw = append([]byte(nil), raw...)
+	if f.err == nil {
+		f.saved = f.raw
+	}
 	return f.err
+}
+
+func (f *fakeDraftSaver) LoadDraft(_ context.Context, username, password string) ([]byte, error) {
+	f.loads++
+	f.user, f.pass = username, password
+	return f.saved, f.loadErr
+}
+
+func (f *fakeDraftSaver) DiscardDraft(_ context.Context, username, password string) error {
+	f.discards++
+	f.user, f.pass = username, password
+	if f.discardErr == nil {
+		f.saved = nil
+	}
+	return f.discardErr
 }
 
 // composeTestServer builds the real templates over the draft seam with a small
 // message cap so the oversize tests stay cheap.
-func composeTestServer(t *testing.T, saver DraftSaver) *Server {
+func composeTestServer(t *testing.T, saver DraftStore) *Server {
+	t.Helper()
+	return composeTestServerLimits(t, saver, 1<<20, 2)
+}
+
+// composeTestServerLimits is composeTestServer with explicit compose caps, so a
+// near-cap test can exercise a transport budget whose base64 expansion exceeds
+// the old message-size-plus-overhead ceiling.
+func composeTestServerLimits(t *testing.T, saver DraftStore, maxMessageSize int64, maxAttachments int) *Server {
 	t.Helper()
 	ren, err := web.New(webmail.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}
 	return New(slog.New(slog.NewTextHandler(io.Discard, nil)), ren, nil,
-		WithDraftSaver(saver), WithComposeLimits(1<<20, 2))
+		WithDraftStore(saver), WithComposeLimits(maxMessageSize, maxAttachments))
 }
 
 // composeRequest builds an authenticated request, as requireAuth leaves it.

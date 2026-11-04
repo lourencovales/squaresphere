@@ -147,12 +147,21 @@ func main() {
 	// both seams.
 	messages := server.NewCachedMessageStore(registry, backend.Index, backend.Envelopes)
 
+	// One folder source serves the sidebar and the attention folders' first-use
+	// CREATE (v1.5 ticket 08), so both borrow the same pooled connections.
+	folders := server.NewPoolFolderSource(registry)
+
 	srv := server.New(slog.Default(), renderer, webmail.Static(),
 		server.WithHealthProbe(backend),
-		server.WithFolders(server.NewPoolFolderSource(registry)),
-		server.WithDraftSaver(server.NewPoolDraftSaver(registry)),
+		server.WithFolders(folders),
+		server.WithAttentionFolders(folders),
+		server.WithDraftStore(server.NewPoolDraftSaver(registry)),
 		server.WithMessages(messages),
 		server.WithMessageActions(messages),
+		server.WithBulkActions(messages),
+		// MOVE capability detection (v1.5 ticket 06): the list offers a move only
+		// when the account's server advertises RFC 6851, and never falls back.
+		server.WithMoveProbe(registry),
 		server.WithMessageSource(server.NewPoolMessageSource(registry)),
 		server.WithSearch(server.NewCachedSearchStore(registry, backend.Index, backend.Envelopes)),
 		server.WithComposeLimits(cfg.Limits.MaxMessageSize, cfg.Limits.MaxAttachments),

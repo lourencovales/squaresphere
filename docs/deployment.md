@@ -70,12 +70,13 @@ two forms are equivalent:
 /usr/local/bin/webmail-migrate -dsn 'postgres://...'
 ```
 
-The schema created by `migrations/postgres/0001_init.sql` … `0007_calendar_prefs.sql`
+The schema created by `migrations/postgres/0001_init.sql` … `0008_user_density.sql`
 covers `users`, `sessions` (the encrypted password vault), `mailbox_index`
 (with the v0.2 `syncing` marker), the `envelope_cache`, login rate-limit
 counters, per-user settings, the persisted `message_render` cache, the v0.2
-`identities` table, and the v0.3 `calendar_prefs` table (per-calendar colour
-and visibility; the calendar events themselves live on the CalDAV server). The
+`identities` table, the v0.3 `calendar_prefs` table (per-calendar colour
+and visibility; the calendar events themselves live on the CalDAV server), and
+the v1.5 `list_density` column on `user_settings`. The
 server does **not** run migrations itself,
 so always run `webmail-migrate` before starting a new binary (the provided
 systemd unit does this in `ExecStartPre`).
@@ -537,6 +538,32 @@ If v1.0 misbehaves, the schema lets you stop rather than revert: stop the
 service, restore your pre-upgrade dump only if you need the data as it was, and
 otherwise simply keep running v0.9 against the current database.
 
+### v1.5 adds a migration, so the plain binary swap ends here
+
+**v1.5 adds two migrations** — `migrations/postgres/0008_user_density.sql` and,
+because that set already carries the SQLite-only 0008 FTS index,
+`migrations/sqlite/0009_user_density.sql`. Both add one column to
+`user_settings`: `list_density text NOT NULL DEFAULT 'auto'`. The column is
+additive and defaulted, so an existing row reads back as `auto` — the shape it
+already had — and the upgrade itself needs no data step.
+
+What changes is the downgrade story:
+
+- **The v1.5 binary-swap guarantee is retired.** Migrations are forward-only, so
+  once `webmail-migrate` has run, nothing obliges a future column to be one an
+  older binary tolerates. This particular column is additive and defaulted, and a
+  pre-v1.5 binary happens to read the migrated database fine — its explicit
+  column lists still name only columns that exist — but that is luck, not a
+  compatibility promise, and it does not extend to the next migration. Take a
+  `pg_dump` (or `VACUUM INTO` on SQLite) before upgrading and keep the pre-v1.5
+  binaries beside it; if a future migration does change a shape an older binary
+  reads, rolling back means restoring that dump, not just swapping the binaries.
+- The v1.0 binary-swap property above still describes the v0.9 → v1.0 step and
+  is left as written for that reason. It does not extend past v1.5.
+- `migrations/schema_test.go`'s `TestMigrationSetIsTheV1GoldenSet` pins the set;
+  it was extended deliberately here, and it fails again the moment another
+  migration lands without the same decision being taken on purpose.
+
 ## 9. Optional: migrating from Roundcube
 
 There is no import tool in v0.1 — the data models differ (Roundcube's unified
@@ -719,6 +746,12 @@ rows directly with raw SQL because the repositories cannot enumerate a table.
    sqlite3 /var/lib/webmail/webmail.sqlite3 \
      "VACUUM INTO '/var/backups/webmail-$(date +%F).sqlite3'"
    ```
+
+   The tool brings the **source copy** up to the current SQLite schema before it
+   copies a row, using the same additive migrations the server applies on open,
+   so a backup taken by an older release needs no separate upgrade step. That
+   writes to the file, so it must be writable — another reason to run against
+   the backup rather than the live file.
 
 3. **Run the tool.** It defaults to `sqlite.path` and `postgres.dsn` from the
    config; the flags below point it at the backup and the destination explicitly:

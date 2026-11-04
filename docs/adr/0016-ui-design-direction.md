@@ -75,7 +75,11 @@ The direction, in ten parts:
    its existing 12 call sites.
 8. **`theme-color`, `manifest.webmanifest` and the PNG icons stay as they are**
    (`#2b6cb0`). PWA chrome will visibly mismatch dark until a branding ticket; that is a
-   deliberate deferral, not an oversight.
+   deliberate deferral, not an oversight. **Resolved in v1.4**: both documents carry an
+   un-scoped dark `--bg` `theme-color` plus a `media="(prefers-color-scheme: light)"`
+   override, the manifest takes `#232A2E` for `background_color` and `theme_color` (one
+   value cannot follow the OS), and the icons keep their shipped geometry with the tile
+   recoloured to `--surface` and the envelope to `--text`.
 9. **`DESIGN.md` becomes dark-normative**, with the `## Themes` table carrying today's
    light values labelled legacy.
 10. **The review's other findings are prerequisites, not styling polish.** Mobile
@@ -131,7 +135,7 @@ The direction, in ten parts:
 | Live regions, focus-after-swap, error association (P1) | Prerequisite work |
 | Delete/Sign out confirmation and danger affordances (P1) | Prerequisite work |
 | Message/compose/settings/calendar rewrites (P2) | The review records the specific defects; each is its own ticket |
-| `theme-color`, manifest, icon marks | Branding ticket; today all four hardcode `#2b6cb0` |
+| `theme-color`, manifest, icon marks | Branding ticket; shipped in v1.4 — dual `theme-color`, a dark-value manifest, and the original mark recoloured from `#2b6cb0` to the everforest surface/text pair |
 
 ## Corrections from implementation
 

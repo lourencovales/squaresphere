@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	goimap "github.com/emersion/go-imap/v2"
@@ -28,6 +29,7 @@ type mailboxLease interface {
 	imap.MailboxConn
 	imap.DeleteConn
 	imap.FlagConn
+	imap.MoveConn
 	Release()
 }
 
@@ -97,7 +99,7 @@ func (s *CachedMessageStore) ListMessages(ctx context.Context, q MessageQuery, l
 	if err != nil {
 		return CachedPage{}, err
 	}
-	rows, err := s.envelopes.List(ctx, q.UserID, q.Mailbox, state.UIDValidity, limit, offset)
+	rows, err := s.list(ctx, q, state.UIDValidity, limit, offset)
 	if err != nil {
 		return CachedPage{}, err
 	}
@@ -116,7 +118,25 @@ func (s *CachedMessageStore) ListMessages(ctx context.Context, q MessageQuery, l
 		// A complete folder caches exactly the server's message count.
 		page.Cached = int(state.Exists)
 	}
+	if q.Filtering {
+		// The match count comes from the same predicates as the page, so the
+		// header cannot report a number the rows disagree with.
+		matches, err := s.envelopes.CountFiltered(ctx, q.UserID, q.Mailbox, state.UIDValidity, q.Filter)
+		if err != nil {
+			return CachedPage{}, err
+		}
+		page.Matches = matches
+	}
 	return page, nil
+}
+
+// list reads one page of cached rows for mailbox uidValidity, taking the
+// filtered query when q carries a quick filter and the plain one otherwise.
+func (s *CachedMessageStore) list(ctx context.Context, q MessageQuery, uidValidity uint32, limit, offset int) ([]cache.Envelope, error) {
+	if q.Filtering {
+		return s.envelopes.ListFiltered(ctx, q.UserID, q.Mailbox, uidValidity, q.Filter, limit, offset)
+	}
+	return s.envelopes.List(ctx, q.UserID, q.Mailbox, uidValidity, limit, offset)
 }
 
 // SyncFolder brings q's folder up to date. A complete folder takes the
@@ -316,6 +336,25 @@ func mailMessages(rows []cache.Envelope) ([]MailMessage, error) {
 	return out, nil
 }
 
+// mailMessagesFromFolders is mailMessages for a search that spans folders: each
+// row also carries the mailbox the cache found it in, so the search page can
+// label the folder and link the message inside it. mailMessages emits exactly
+// one message per row, and the length check keeps that pairing honest rather
+// than mislabelling rows if it ever changes.
+func mailMessagesFromFolders(rows []cache.Envelope) ([]MailMessage, error) {
+	msgs, err := mailMessages(rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(msgs) != len(rows) {
+		return nil, fmt.Errorf("cross-folder search decoded %d rows into %d messages", len(rows), len(msgs))
+	}
+	for i := range msgs {
+		msgs[i].Folder = rows[i].Mailbox
+	}
+	return msgs, nil
+}
+
 // addressLabel renders a From address list as the list's From column: the first
 // address's display name, falling back to its mailbox@host.
 func addressLabel(addrs []imap.Address) string {
@@ -343,7 +382,7 @@ func (s *CachedMessageStore) DeleteMessage(ctx context.Context, q MessageOpenQue
 		return err
 	}
 	defer lease.Release()
-	_, err = imap.NewDeleter(s.envelopes).Delete(ctx, lease, q.UserID, q.Mailbox, []goimap.UID{goimap.UID(q.UID)})
+	_, err = imap.NewDeleter(s.envelopes).DeleteMany(ctx, lease, q.UserID, q.Mailbox, []goimap.UID{goimap.UID(q.UID)})
 	return err
 }
 
@@ -359,6 +398,61 @@ func (s *CachedMessageStore) SetFlagged(ctx context.Context, q MessageOpenQuery,
 	return imap.NewFlagger(s.envelopes).SetFlagged(ctx, lease, q.UserID, q.Mailbox, q.UID, flagged)
 }
 
+// SetFlaggedMany sets or clears \Flagged on a whole selection through the
+// internal/imap Flagger, which issues one UID STORE for the set and updates
+// every cached flag bit in one write, so the list shows the new state for all of
+// them without a resync. The count is the cached rows the write matched, so a
+// UID that vanished before the request is not reported as flagged.
+func (s *CachedMessageStore) SetFlaggedMany(ctx context.Context, q BulkQuery, flagged bool) (int, error) {
+	lease, err := s.leases.Acquire(ctx, q.Username, q.Password)
+	if err != nil {
+		return 0, err
+	}
+	defer lease.Release()
+	n, err := imap.NewFlagger(s.envelopes).SetFlaggedMany(ctx, lease, q.UserID, q.Mailbox, q.UIDs, flagged)
+	if err != nil {
+		return 0, err
+	}
+	return int(n), nil
+}
+
+// DeleteMany expunges a whole selection through the internal/imap Deleter: one
+// UID STORE, one UID EXPUNGE (or the search-diff fallback), and the cached rows
+// of every message that left the mailbox dropped. The list reads that same
+// cache, so the deleted rows are gone on the next render.
+func (s *CachedMessageStore) DeleteMany(ctx context.Context, q BulkQuery) (imap.DeleteResult, error) {
+	lease, err := s.leases.Acquire(ctx, q.Username, q.Password)
+	if err != nil {
+		return imap.DeleteResult{}, err
+	}
+	defer lease.Release()
+	uids := make([]goimap.UID, len(q.UIDs))
+	for i, uid := range q.UIDs {
+		uids[i] = goimap.UID(uid)
+	}
+	return imap.NewDeleter(s.envelopes).DeleteMany(ctx, lease, q.UserID, q.Mailbox, uids)
+}
+
+// MoveMany moves a whole selection through the internal/imap Mover: one UID MOVE
+// for the set, the moved rows dropped from the source's cache, and the
+// destination's index row invalidated so its next open cold-syncs and learns the
+// UIDs the server assigned. A move that succeeded but could not invalidate the
+// destination reports both, so the caller can say what moved and that the
+// destination still needs a refresh.
+//
+// The Mover's cache-cleanup warnings go to the default logger: this adapter has
+// none of its own, and the warnings are the only signal that a source row
+// outlived its message until the next sync reconciles it.
+func (s *CachedMessageStore) MoveMany(ctx context.Context, q BulkQuery, dest string) (imap.MoveResult, error) {
+	lease, err := s.leases.Acquire(ctx, q.Username, q.Password)
+	if err != nil {
+		return imap.MoveResult{}, err
+	}
+	defer lease.Release()
+	return imap.NewMover(s.envelopes, s.index, slog.Default()).Move(ctx, lease, q.UserID, q.Mailbox, q.UIDs, dest)
+}
+
 // Compile-time proof the adapter satisfies the seams.
 var _ MessageStore = (*CachedMessageStore)(nil)
 var _ MessageActions = (*CachedMessageStore)(nil)
+var _ BulkActions = (*CachedMessageStore)(nil)

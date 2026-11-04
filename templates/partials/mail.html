@@ -1,9 +1,10 @@
 {{define "mail"}}
 <section class="mail" aria-labelledby="mail-title">
 <header class="mail-toolbar">
-<h1 id="mail-title">Webmail</h1>
+<h1 id="mail-title">{{.FolderName}}</h1>
 <nav class="mail-toolbar-actions" aria-label="Mail actions">
 <button type="button" class="btn-primary" hx-get="/compose" hx-target="#mail-pane" hx-swap="innerHTML">Compose</button>
+<a class="mail-search-link" href="/mail/search?folder={{.Selected}}">Search</a>
 <a class="mail-settings" href="/settings" hx-get="/settings" hx-target="#mail-pane" hx-swap="innerHTML">Settings</a>
 <a class="mail-filters" href="/filters" hx-get="/filters" hx-target="#mail-pane" hx-swap="innerHTML">Filters</a>
 <a class="mail-contacts" href="/contacts" hx-get="/contacts" hx-target="#mail-pane" hx-swap="innerHTML">Contacts</a>
@@ -13,6 +14,7 @@
 <details class="mail-menu">
 <summary>Menu</summary>
 <nav aria-label="Mail menu">
+<a class="mail-search-link" href="/mail/search?folder={{.Selected}}">Search</a>
 <a class="mail-settings" href="/settings" hx-get="/settings" hx-target="#mail-pane" hx-swap="innerHTML">Settings</a>
 <a class="mail-filters" href="/filters" hx-get="/filters" hx-target="#mail-pane" hx-swap="innerHTML">Filters</a>
 <a class="mail-contacts" href="/contacts" hx-get="/contacts" hx-target="#mail-pane" hx-swap="innerHTML">Contacts</a>
@@ -30,23 +32,6 @@
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <button type="submit">Sign out</button>
 </form>
-<form class="mail-search" method="get" action="/mail/search" hx-get="/mail/search" hx-target="#mail-pane" hx-swap="innerHTML" role="search">
-<input type="hidden" name="folder" value="{{.Selected}}">
-<label>Subject <input type="search" name="subject"></label>
-<details class="search-filters" open>
-<summary>Filters</summary>
-<div class="search-filters-body">
-<label>From <input type="search" name="from"></label>
-<label>To <input type="search" name="to"></label>
-<label>Body <input type="search" name="text"></label>
-<label>Since <input id="search-since" type="date" name="since"></label>
-<label>Before <input id="search-before" type="date" name="before"></label>
-<label class="search-check"><input type="checkbox" name="unread" value="1"> Unread</label>
-<label class="search-check"><input type="checkbox" name="flagged" value="1"> Flagged</label>
-</div>
-</details>
-<button type="submit">Search</button>
-</form>
 </header>
 <div class="mail-body">
 <aside class="folder-pane" aria-label="Mail folders">
@@ -59,9 +44,32 @@
 </div>
 </aside>
 <section class="mail-pane" id="mail-pane" aria-label="Message list">
+<div class="list-header">
+<form class="quick-filter" method="get" action="/mail/messages" role="search" aria-label="Filter this folder"
+hx-get="/mail/messages" hx-target="#message-list" hx-swap="outerHTML" hx-replace-url="true"
+hx-trigger="input delay:250ms, search, change" hx-indicator="#message-list-loading">
+<input type="hidden" name="folder" value="{{.Selected}}">
+<label class="quick-filter-label" for="quick-filter-q">Filter
+<input id="quick-filter-q" class="quick-filter-text" type="search" name="q" value="{{.Messages.Query}}" autocomplete="off" placeholder="Subject or sender">
+</label>
+<div class="quick-filter-chips" role="group" aria-label="Filter by">
+<label class="quick-filter-chip"><input type="checkbox" name="unread" value="1"{{if .Messages.Unread}} checked{{end}}><span>Unread</span></label>
+<label class="quick-filter-chip"><input type="checkbox" name="flagged" value="1"{{if .Messages.Flagged}} checked{{end}}><span>Flagged</span></label>
+<label class="quick-filter-chip"><input type="checkbox" name="attachments" value="1"{{if .Messages.Attachments}} checked{{end}}><span>Attachments</span></label>
+</div>
+<noscript><button type="submit">Apply filter</button></noscript>
+</form>
+</div>
 {{template "message-list" .Messages}}
 </section>
 </div>
 {{template "realtime" .Messages}}
+<dialog id="keyboard-help" class="keyboard-help-dialog" aria-labelledby="keyboard-help-title">
+<div class="keyboard-help-panel">
+<h2 id="keyboard-help-title">Keyboard shortcuts</h2>
+{{template "keyboard-shortcuts" .Shortcuts}}
+<form method="dialog"><button type="submit" class="keyboard-help-close">Close</button></form>
+</div>
+</dialog>
 </section>
 {{end}}

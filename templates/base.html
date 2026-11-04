@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#2b6cb0">
+<meta name="theme-color" content="#232a2e">
+<meta name="theme-color" content="#f4f0d9" media="(prefers-color-scheme: light)">
 <title>Webmail</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/icons/icon-192.png" sizes="192x192">
@@ -16,6 +17,7 @@
 <script src="/static/keyboard.js" defer></script>
 <script src="/static/nav.js" defer></script>
 <script src="/static/ui.js" defer></script>
+<script src="/static/selection.js" defer></script>
 <script src="/static/calendar-alarms.js" defer></script>
 <script src="/static/pwa.js" defer></script>
 </head>
@@ -30,6 +32,9 @@
 <main id="main" tabindex="-1">
 {{.Body}}
 </main>
+<!-- Outside #main and every htmx target, so no swap can remove the line it
+     reports on. static/ui.js mirrors navigator.onLine into it. -->
+<footer class="app-footer"><p id="connectivity" class="connectivity" role="status" aria-live="polite">Online</p></footer>
 </body>
 </html>
 {{end}}

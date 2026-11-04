@@ -171,3 +171,13 @@ func (m *memIndex) Update(_ context.Context, state webimap.MailboxState) error {
 	m.state[memEnvelopeKey{userID: state.UserID, mailbox: state.Mailbox}] = state
 	return nil
 }
+
+// Invalidate drops the mailbox's index row, the MailboxInvalidator seam the move
+// flow calls so the destination cold-syncs on its next open and learns the UIDs
+// the server assigned. Dropping a row that is not there is not an error.
+func (m *memIndex) Invalidate(_ context.Context, userID int64, mailbox string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.state, memEnvelopeKey{userID: userID, mailbox: mailbox})
+	return nil
+}

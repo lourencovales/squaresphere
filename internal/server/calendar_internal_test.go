@@ -1761,3 +1761,216 @@ func TestCalendarOccurrenceWritesKeepReplyLedger(t *testing.T) {
 		assertKept(t, fc)
 	})
 }
+
+// TestCalendarSwapsTakeFocus proves a calendar period or view swap does not drop
+// focus to <body>: the section is marked, and each nav control carries a stable
+// id so htmx can restore focus to the equivalent control in the new render.
+func TestCalendarSwapsTakeFocus(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodGet, "/calendar?view=agenda", nil, calendarUser(), s.handleCalendar)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`id="calendar" aria-labelledby="calendar-title" data-focus-after-swap`,
+		`id="calendar-prev"`,
+		`id="calendar-today"`,
+		`id="calendar-next"`,
+		`id="calendar-view-agenda"`,
+		`id="calendar-view-day"`,
+		`id="calendar-view-week"`,
+		`id="calendar-view-month"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("calendar missing %q:\n%s", want, body)
+		}
+	}
+}
+
+// TestCalendarDeleteConfirmNamesTheEvent pins the ticket v1.6/04 delete flow
+// for calendar events: Delete opens a server-rendered confirmation naming the
+// event and the permanent effect, and writes nothing until that form is
+// submitted. A one-off event needs no scope, so the confirmation offers none.
+func TestCalendarDeleteConfirmNamesTheEvent(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+		icsEvent("e", "One-off", start, start.Add(time.Hour), ""))}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodGet,
+		"/calendar/delete/confirm?calendar=%2Fcal%2Fwork&path=%2Fcal%2Fwork%2Fe.ics",
+		nil, calendarUser(), s.handleCalendarDeleteConfirm)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`class="calendar confirm-delete"`,
+		"data-focus-after-swap",
+		`<h2 id="calendar-delete-title" tabindex="-1">`,
+		"&ldquo;One-off&rdquo;",
+		"permanently deleted",
+		"cannot be undone",
+		`action="/calendar/delete"`,
+		`name="csrf_token" value="csrf-1"`,
+		`name="path" value="/cal/work/e.ics"`,
+		`href="/calendar/event?calendar=%2Fcal%2Fwork&amp;path=%2Fcal%2Fwork%2Fe.ics"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("delete confirmation missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, `name="scope"`) {
+		t.Errorf("a one-off event's confirmation asked for a recurrence scope:\n%s", body)
+	}
+	if len(fc.deleted) != 0 || len(fc.put) != 0 {
+		t.Errorf("the confirmation wrote before it was confirmed: deleted=%v put=%d", fc.deleted, len(fc.put))
+	}
+}
+
+// TestCalendarDeleteConfirmKeepsOccurrenceScope proves an event opened on one
+// occurrence confirms with that scope preselected and the instance carried
+// through, so the delete stays scoped to the occurrence the user was looking at.
+func TestCalendarDeleteConfirmKeepsOccurrenceScope(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/s.ics",
+		icsEvent("s", "Standup", start, start.Add(time.Hour), "RRULE:FREQ=WEEKLY\r\n"))}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+	recurrenceID := formatRecurrenceID(start, false)
+
+	rec := calendarRequest(t, http.MethodGet,
+		"/calendar/delete/confirm?calendar=%2Fcal%2Fwork&path=%2Fcal%2Fwork%2Fs.ics&recurrence_id="+
+			url.QueryEscape(recurrenceID),
+		nil, calendarUser(), s.handleCalendarDeleteConfirm)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`name="scope"`,
+		`<option value="occurrence" selected>`,
+		`name="recurrence_id" value="` + recurrenceID + `"`,
+		"leaves the rest of the series",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("occurrence confirmation missing %q:\n%s", want, body)
+		}
+	}
+	if len(fc.deleted) != 0 || len(fc.put) != 0 {
+		t.Errorf("the confirmation wrote before it was confirmed: deleted=%v put=%d", fc.deleted, len(fc.put))
+	}
+}
+
+// TestCalendarDeleteConfirmDefaultsToTheWholeSeries proves a confirmation
+// reached from the series master preselected the broader scope it will state,
+// and that the whole-series effect is named.
+func TestCalendarDeleteConfirmDefaultsToTheWholeSeries(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/s.ics",
+		icsEvent("s", "Standup", start, start.Add(time.Hour), "RRULE:FREQ=WEEKLY\r\n"))}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodGet,
+		"/calendar/delete/confirm?path=%2Fcal%2Fwork%2Fs.ics",
+		nil, calendarUser(), s.handleCalendarDeleteConfirm)
+
+	body := rec.Body.String()
+	for _, want := range []string{
+		`name="scope"`,
+		`<option value="series" selected>`,
+		`<option value="occurrence" disabled>`,
+		"the whole series",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("series confirmation missing %q:\n%s", want, body)
+		}
+	}
+}
+
+// TestCalendarEventFormDeleteOpensTheConfirmation proves the event form's
+// Delete control links to the confirmation instead of posting the delete.
+func TestCalendarEventFormDeleteOpensTheConfirmation(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+		icsEvent("e", "One-off", start, start.Add(time.Hour), ""))}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodGet,
+		"/calendar/event?calendar=%2Fcal%2Fwork&path=%2Fcal%2Fwork%2Fe.ics",
+		nil, calendarUser(), s.handleCalendarEvent)
+
+	body := rec.Body.String()
+	if !strings.Contains(body, `href="/calendar/delete/confirm?calendar=%2Fcal%2Fwork&amp;path=%2Fcal%2Fwork%2Fe.ics"`) {
+		t.Errorf("event form missing the delete confirmation link:\n%s", body)
+	}
+	if strings.Contains(body, `formaction="/calendar/delete"`) {
+		t.Errorf("event form still deletes without confirming:\n%s", body)
+	}
+}
+
+// TestCalendarDeleteConfirmReportsAnUnknownEvent proves a confirmation for an
+// event that cannot be loaded shows the error on the calendar instead of a
+// confirmation that would fail when submitted.
+func TestCalendarDeleteConfirmReportsAnUnknownEvent(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodGet,
+		"/calendar/delete/confirm?path=%2Fcal%2Fwork%2Fmissing.ics",
+		nil, calendarUser(), s.handleCalendarDeleteConfirm)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "could not be loaded") {
+		t.Errorf("unknown event not reported:\n%s", body)
+	}
+	if strings.Contains(body, `id="calendar-delete-title"`) {
+		t.Errorf("unknown event still rendered a confirmation:\n%s", body)
+	}
+}
+
+// TestCalendarDeleteConfirmSubmitsTheSeriesDelete proves the confirmation's
+// form carries what the existing delete needs: submitting the series-scoped
+// values it renders removes the stored resource and reports it.
+func TestCalendarDeleteConfirmSubmitsTheSeriesDelete(t *testing.T) {
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	start := withinWindow(1, 9)
+	fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/s.ics",
+		icsEvent("s", "Standup", start, start.Add(time.Hour), "RRULE:FREQ=WEEKLY\r\n"))}
+	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+	rec := calendarRequest(t, http.MethodPost, "/calendar/delete", url.Values{
+		"csrf_token":    {"csrf-1"},
+		"path":          {"/cal/work/s.ics"},
+		"scope":         {"series"},
+		"recurrence_id": {""},
+	}, calendarUser(), s.handleCalendarDelete)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if len(fc.deleted) != 1 || fc.deleted[0] != "/cal/work/s.ics" {
+		t.Fatalf("deleted = %v, want [/cal/work/s.ics]", fc.deleted)
+	}
+	if !strings.Contains(rec.Body.String(), "Event deleted.") {
+		t.Errorf("response missing the deleted notice:\n%s", rec.Body.String())
+	}
+}

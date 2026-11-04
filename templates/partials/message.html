@@ -1,11 +1,20 @@
 {{define "message"}}
-<article class="message-view" id="message-view" aria-labelledby="message-subject">
+<article class="message-view" id="message-view" aria-labelledby="message-subject" data-focus-after-swap>
 <header class="message-headers">
 <h2 class="message-subject" id="message-subject">{{.Subject}}</h2>
 <dl class="message-meta">
 <div class="message-meta-row">
 <dt class="message-meta-label">From</dt>
 <dd class="message-meta-value message-from">{{.From}}</dd>
+{{/* Sender context (D24): what else this person sent, and whether they are in
+     the address book. Both are plain secondary links on the From line — a full
+     navigation, so they work with JavaScript off — and the contact action is
+     absent when the address book already holds the address, cannot be read, or
+     the header carries no complete From mailbox. */}}
+{{if .FromSearchURL}}<dd class="message-meta-value message-sender-actions">
+<a class="message-sender-search" href="{{.FromSearchURL}}">From this sender<span class="visually-hidden">, searching all folders</span></a>
+{{if .AddContactURL}}<a class="message-sender-contact" href="{{.AddContactURL}}" hx-get="{{.AddContactURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Add to contacts</a>{{end}}
+</dd>{{end}}
 {{if .Date}}<dt class="visually-hidden">Date</dt>
 <dd class="message-meta-value message-meta-date">{{.Date}}</dd>{{end}}
 </div>
@@ -25,6 +34,9 @@
 </header>
 <nav class="message-actions" aria-label="Message actions">
 <a class="message-reply btn-primary" href="{{.ReplyURL}}" data-shortcut-action="reply">Reply</a>
+<details class="message-actions-more">
+<summary>More actions</summary>
+<div class="message-actions-more-body">
 <a class="message-reply-all" href="{{.ReplyAllURL}}">Reply all</a>
 <a class="message-forward" href="{{.ForwardURL}}" data-shortcut-action="forward">Forward</a>
 {{if .FlagURL}}<form class="message-action-form" method="post" action="{{.FlagURL}}" hx-post="{{.FlagURL}}" hx-target="#mail-pane" hx-swap="innerHTML">
@@ -32,7 +44,28 @@
 <input type="hidden" name="flagged" value="{{if .Flagged}}0{{else}}1{{end}}">
 <button type="submit" class="message-flag" data-shortcut-action="flag" aria-pressed="{{if .Flagged}}true{{else}}false{{end}}">{{if .Flagged}}Unflag{{else}}Flag{{end}}</button>
 </form>{{end}}
+{{/* The two attention folders (v1.5 ticket 08): one form each, because the folder
+     each one moves into is part of its own URL. They need MOVE (D11), so they
+     render only when the server advertises it; the message itself is the set,
+     one UID, and the list comes back in the pane the way it does after a
+     delete. */}}
+{{if .MoveAvailable}}<form class="message-action-form" method="post" action="{{.Attention.ReplyLater}}" hx-post="{{.Attention.ReplyLater}}" hx-target="#mail-pane" hx-swap="innerHTML">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<input type="hidden" name="folder" value="{{.Folder}}">
+<input type="hidden" name="page" value="{{.Page}}">
+<input type="hidden" name="uid" value="{{.UID}}">
+<button type="submit" class="message-attention" data-shortcut-action="reply-later">Reply Later</button>
+</form>
+<form class="message-action-form" method="post" action="{{.Attention.SetAside}}" hx-post="{{.Attention.SetAside}}" hx-target="#mail-pane" hx-swap="innerHTML">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<input type="hidden" name="folder" value="{{.Folder}}">
+<input type="hidden" name="page" value="{{.Page}}">
+<input type="hidden" name="uid" value="{{.UID}}">
+<button type="submit" class="message-attention" data-shortcut-action="set-aside">Set Aside</button>
+</form>{{end}}
 {{if .DeleteURL}}<a class="message-delete btn-danger" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-target="#mail-pane" hx-swap="innerHTML" data-shortcut-action="delete">Delete</a>{{end}}
+</div>
+</details>
 </nav>
 {{if .Error}}<p class="message-error" role="alert">{{.Error}}</p>
 {{else}}
@@ -44,9 +77,9 @@
 {{template "message-invite" .}}
 {{end}}
 <nav class="message-nav" aria-label="Message navigation">
-{{if .HasPrev}}<a class="message-prev" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Previous</a>{{end}}
-{{if .HasNext}}<a class="message-next" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Next</a>{{end}}
-<a class="message-back" href="{{.BackURL}}" hx-get="{{.BackURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Back to list</a>
+{{if .HasPrev}}<a class="message-prev" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="true">Previous</a>{{end}}
+{{if .HasNext}}<a class="message-next" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="true">Next</a>{{end}}
+<a class="message-back" href="{{.BackURL}}" hx-get="{{.BackGetURL}}" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="{{.BackURL}}">{{.BackLabel}}</a>
 </nav>
 </article>
 {{end}}

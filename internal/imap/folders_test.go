@@ -174,7 +174,10 @@ type listingConfig struct {
 	advertiseSpecialUse bool
 	// listErr, when set, is the status ("NO" or "BAD") the fake server returns
 	// to LIST instead of a mailbox listing.
-	listErr   string
+	listErr string
+	// createErr, when set, is the status the fake server returns to CREATE
+	// instead of accepting the mailbox.
+	createErr string
 	mailboxes []fakeMailbox
 }
 
@@ -185,14 +188,16 @@ type fakeMailbox struct {
 }
 
 // listingServer is a minimal implicit-TLS IMAP server that answers CAPABILITY,
-// LOGIN, LIST and LOGOUT for the folder-discovery tests. It records the raw LIST
-// command so a test can assert whether SPECIAL-USE was requested.
+// LOGIN, LIST, CREATE and LOGOUT for the folder-discovery tests. It records the
+// raw LIST and CREATE commands so a test can assert whether SPECIAL-USE was
+// requested and whether a CREATE was sent at all.
 type listingServer struct {
 	host string
 	port int
 
-	mu      sync.Mutex
-	listCmd string
+	mu         sync.Mutex
+	listCmd    string
+	createCmds []string
 }
 
 func newListingServer(t *testing.T, cfg listingConfig) *listingServer {
@@ -241,6 +246,14 @@ func (s *listingServer) listCommand() string {
 	return s.listCmd
 }
 
+// createCommands returns the raw CREATE commands the server read, in order, so a
+// test can prove both that CREATE ran and that it did not.
+func (s *listingServer) createCommands() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.createCmds...)
+}
+
 func (s *listingServer) serve(conn net.Conn, cfg listingConfig) {
 	defer conn.Close()
 
@@ -277,6 +290,15 @@ func (s *listingServer) serve(conn net.Conn, cfg listingConfig) {
 				fmt.Fprintf(conn, "* LIST (%s) %q %q\r\n", strings.Join(mbox.attrs, " "), cfg.delim, mbox.name)
 			}
 			fmt.Fprintf(conn, "%s OK LIST completed\r\n", tag)
+		case "CREATE":
+			s.mu.Lock()
+			s.createCmds = append(s.createCmds, strings.TrimSpace(line))
+			s.mu.Unlock()
+			if cfg.createErr != "" {
+				fmt.Fprintf(conn, "%s %s CREATE failed\r\n", tag, cfg.createErr)
+				continue
+			}
+			fmt.Fprintf(conn, "%s OK CREATE completed\r\n", tag)
 		case "LOGOUT":
 			fmt.Fprintf(conn, "* BYE Logging out\r\n%s OK LOGOUT completed\r\n", tag)
 			return
@@ -346,4 +368,137 @@ func folderNames(folders []*imap.Folder) []string {
 			}
 		}
 	})
+}
+
+// TestFolderCreatorCreatesMissingMailbox proves the first half of D13: a folder
+// the account does not have is created with IMAP CREATE, by its exact top-level
+// name.
+func TestFolderCreatorCreatesMissingMailbox(t *testing.T) {
+	srv := newListingServer(t, listingConfig{
+		delim:     "/",
+		mailboxes: []fakeMailbox{{name: "INBOX"}},
+	})
+
+	if err := (imap.FolderCreator{}).Create(t.Context(), createConn(t, srv), "Reply Later"); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	cmds := srv.createCommands()
+	if len(cmds) != 1 {
+		t.Fatalf("CREATE commands = %v, want exactly one", cmds)
+	}
+	if !strings.Contains(cmds[0], "CREATE") || !strings.Contains(cmds[0], `"Reply Later"`) {
+		t.Errorf("CREATE command = %q, want the exact top-level name", cmds[0])
+	}
+}
+
+// TestFolderCreatorReusesAnExistingMailbox proves the second half: an account
+// that already has the folder gets no CREATE at all, so a second use is not an
+// already-exists error and the server's own error text is never parsed.
+func TestFolderCreatorReusesAnExistingMailbox(t *testing.T) {
+	srv := newListingServer(t, listingConfig{
+		delim:     "/",
+		mailboxes: []fakeMailbox{{name: "INBOX"}, {name: "Set Aside"}},
+	})
+
+	if err := (imap.FolderCreator{}).Create(t.Context(), createConn(t, srv), "Set Aside"); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	if cmds := srv.createCommands(); len(cmds) != 0 {
+		t.Errorf("CREATE commands = %v, want none for an existing folder", cmds)
+	}
+}
+
+// TestFolderCreatorOnlyMatchesATopLevelExactName proves a mailbox that is nested
+// under another one — and therefore carries a qualified name — does not stand in
+// for the top-level folder: the attention folders are never created inside a
+// hierarchy.
+func TestFolderCreatorOnlyMatchesATopLevelExactName(t *testing.T) {
+	srv := newListingServer(t, listingConfig{
+		delim: "/",
+		mailboxes: []fakeMailbox{
+			{name: "INBOX", attrs: []string{`\HasChildren`}},
+			{name: "INBOX/Reply Later"},
+		},
+	})
+
+	if err := (imap.FolderCreator{}).Create(t.Context(), createConn(t, srv), "Reply Later"); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	if cmds := srv.createCommands(); len(cmds) != 1 {
+		t.Errorf("CREATE commands = %v, want one for the missing top-level folder", cmds)
+	}
+}
+
+// TestFolderCreatorReportsACreateFailure proves a rejected CREATE is returned
+// with the folder's name, so the handler can say which folder is missing and
+// leave the messages where they are.
+func TestFolderCreatorReportsACreateFailure(t *testing.T) {
+	srv := newListingServer(t, listingConfig{
+		delim:     "/",
+		createErr: "NO",
+		mailboxes: []fakeMailbox{{name: "INBOX"}},
+	})
+
+	err := (imap.FolderCreator{}).Create(t.Context(), createConn(t, srv), "Reply Later")
+	if err == nil {
+		t.Fatal("Create error = nil, want the rejected CREATE reported")
+	}
+	if !strings.Contains(err.Error(), `create "Reply Later"`) {
+		t.Errorf("error = %v, want it to name the folder it could not create", err)
+	}
+}
+
+// TestFolderCreatorReportsAListFailure proves the idempotence check is not
+// skipped when LIST fails: without knowing whether the folder exists, no CREATE
+// is sent and the failure is reported.
+func TestFolderCreatorReportsAListFailure(t *testing.T) {
+	srv := newListingServer(t, listingConfig{
+		delim:     "/",
+		listErr:   "NO",
+		mailboxes: []fakeMailbox{{name: "INBOX"}},
+	})
+
+	if err := (imap.FolderCreator{}).Create(t.Context(), createConn(t, srv), "Reply Later"); err == nil {
+		t.Fatal("Create error = nil, want the failed LIST reported")
+	}
+	if cmds := srv.createCommands(); len(cmds) != 0 {
+		t.Errorf("CREATE commands = %v, want none when the existence check failed", cmds)
+	}
+}
+
+// TestFolderCreatorRejectsAnEmptyName proves a nameless CREATE never reaches the
+// server: the name is the whole command.
+func TestFolderCreatorRejectsAnEmptyName(t *testing.T) {
+	srv := newListingServer(t, listingConfig{delim: "/", mailboxes: []fakeMailbox{{name: "INBOX"}}})
+
+	if err := (imap.FolderCreator{}).Create(t.Context(), createConn(t, srv), ""); err == nil {
+		t.Fatal("Create of an empty name error = nil, want a refusal")
+	}
+	if cmds := srv.createCommands(); len(cmds) != 0 {
+		t.Errorf("CREATE commands = %v, want none for an empty name", cmds)
+	}
+}
+
+// createConn checks a pooled connection out of the fake LIST server: the seam the
+// folder creator drives, which a bare *imap.Client is not.
+func createConn(t *testing.T, srv *listingServer) *imap.Conn {
+	t.Helper()
+	p, err := imap.NewPool(srv.config(), "alice", "s3cret", imap.PoolOptions{MaxConns: 1})
+	if err != nil {
+		t.Fatalf("NewPool: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := p.Close(); err != nil {
+			t.Logf("pool close: %v", err)
+		}
+	})
+	conn, err := p.Acquire(t.Context())
+	if err != nil {
+		t.Fatalf("Acquire: %v", err)
+	}
+	t.Cleanup(conn.Release)
+	return conn
 }

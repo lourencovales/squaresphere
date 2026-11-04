@@ -1,8 +1,11 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"net/url"
+	"slices"
+	"strings"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
@@ -53,6 +56,44 @@ func (n *FolderNode) AriaCurrent() string {
 	return "false"
 }
 
+// MoveDestination is one option of the action bar's destination select: a folder
+// a selection can be moved to, and how deep it sits in the tree. Depth is what
+// indents the option, so the select reads as the same hierarchy the sidebar
+// shows (D25).
+//
+// It is a flat list rather than the tree itself because a native <select> has no
+// nesting: the indentation has to be in the option text.
+type MoveDestination struct {
+	Name  string
+	Depth int
+}
+
+// Label is the option's text: the folder name indented by its depth. The indent
+// is no-break spaces because a browser collapses ordinary leading whitespace in
+// an option's label.
+func (d MoveDestination) Label() string {
+	return strings.Repeat("\u00a0\u00a0", d.Depth) + d.Name
+}
+
+// moveDestinations flattens the folder tree into the destination select's
+// options in tree order, skipping the folder the selection came from. Children
+// below maxFolderDepth are not walked: markSelected has already dropped them, so
+// the flattening and the sidebar agree on what exists.
+func moveDestinations(nodes []*FolderNode, exclude string) []MoveDestination {
+	var out []MoveDestination
+	var walk func(nodes []*FolderNode, depth int)
+	walk = func(nodes []*FolderNode, depth int) {
+		for _, n := range nodes {
+			if n.Name != exclude {
+				out = append(out, MoveDestination{Name: n.Name, Depth: depth})
+			}
+			walk(n.Children, depth+1)
+		}
+	}
+	walk(nodes, 0)
+	return out
+}
+
 // folderListArgs is the typed argument for the folder.list hook: the rendered
 // folder tree. A hook may filter, reorder or annotate nodes; Abort suppresses
 // the tree.
@@ -77,10 +118,10 @@ func WithFolders(src FolderSource) Option {
 	return func(s *Server) { s.folders = src }
 }
 
-// WithDraftSaver supplies the compose draft store. A server built without it
-// renders the compose form but cannot save a draft.
-func WithDraftSaver(saver DraftSaver) Option {
-	return func(s *Server) { s.drafts = saver }
+// WithDraftStore supplies the compose draft store. A server built without it
+// renders the compose form but cannot save, resume or discard a draft.
+func WithDraftStore(store DraftStore) Option {
+	return func(s *Server) { s.drafts = store }
 }
 
 // WithComposeLimits sets the compose caps: the maximum total message size in
@@ -115,6 +156,10 @@ func (s *Server) folderTree(ctx context.Context, user *AuthUser, current string)
 		return nil, current
 	}
 	nodes = listArgs.Folders
+	// The attention folders sit after INBOX, which the tree order has to show: an
+	// account that created them in an earlier session gets them from LIST in
+	// whatever order the server reports.
+	pinAttentionFolders(nodes)
 	if markSelected(nodes, current) {
 		return nodes, current
 	}
@@ -156,4 +201,40 @@ func markSelectedDepth(nodes []*FolderNode, current string, depth int) bool {
 		}
 	}
 	return matched
+}
+
+// The two attention folders (D8): top-level mailboxes the app creates on first
+// use, named exactly this, with no hierarchy.
+const (
+	// AttentionReplyLater is the folder `l` and the message view's Reply Later
+	// action move messages into.
+	AttentionReplyLater = "Reply Later"
+	// AttentionSetAside is the folder `a` and the message view's Set Aside
+	// action move messages into.
+	AttentionSetAside = "Set Aside"
+)
+
+// attentionFolderRank orders the folder tree's top level: INBOX first, then the
+// two attention folders, then every other folder in the server's own order
+// (D17's sidebar entries, kept to two pins by D20).
+func attentionFolderRank(name string) int {
+	switch name {
+	case defaultFolder:
+		return 0
+	case AttentionReplyLater:
+		return 1
+	case AttentionSetAside:
+		return 2
+	default:
+		return 3
+	}
+}
+
+// pinAttentionFolders puts the two attention folders after INBOX without
+// touching anything else: the sort is stable and ranks only those three names,
+// so the rest of the tree keeps the order the server reported.
+func pinAttentionFolders(nodes []*FolderNode) {
+	slices.SortStableFunc(nodes, func(a, b *FolderNode) int {
+		return cmp.Compare(attentionFolderRank(a.Name), attentionFolderRank(b.Name))
+	})
 }

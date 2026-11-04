@@ -434,3 +434,122 @@ func TestContactDeleteConfirmReportsAnUnknownPath(t *testing.T) {
 		t.Errorf("unknown contact still rendered a confirmation:\n%s", body)
 	}
 }
+
+// TestContactExistsComparesCaseInsensitively pins the message header's address
+// book check (ticket 10): a sender already in the book is recognised whatever
+// case the From header and the card spell the address in.
+func TestContactExistsComparesCaseInsensitively(t *testing.T) {
+	store := newFakeContacts()
+	store.add(addressbook.Contact{
+		Path:        "/book/alice.vcf",
+		DisplayName: "Alice",
+		Emails:      []string{"Alice@Example.ORG"},
+	})
+	s := contactsTestServer(t, &fakeContactsFactory{store: store})
+
+	for _, email := range []string{"alice@example.org", "Alice@Example.ORG", " alice@example.org "} {
+		exists, available := s.contactExists(t.Context(), contactsUser(), email)
+		if !exists || !available {
+			t.Errorf("contactExists(%q) = (exists %v, available %v), want (true, true)", email, exists, available)
+		}
+	}
+}
+
+// TestContactExistsReportsAMissingAddress is the other half: an address the
+// book does not hold is absent from a book that could be read, which is what
+// makes the message header offer "Add to contacts".
+func TestContactExistsReportsAMissingAddress(t *testing.T) {
+	s := contactsTestServer(t, &fakeContactsFactory{store: seededContacts()})
+
+	exists, available := s.contactExists(t.Context(), contactsUser(), "stranger@example.org")
+	if exists || !available {
+		t.Errorf("contactExists(stranger) = (exists %v, available %v), want (false, true)", exists, available)
+	}
+}
+
+// TestContactExistsReportsAnUnavailableBook covers both ways the book can be
+// unreadable — no factory configured and a failed listing — because the message
+// header must hide the action rather than offer a link that would fail.
+func TestContactExistsReportsAnUnavailableBook(t *testing.T) {
+	unwired := contactsTestServer(t, nil)
+	if exists, available := unwired.contactExists(t.Context(), contactsUser(), "alice@example.org"); exists || available {
+		t.Errorf("unwired contactExists = (exists %v, available %v), want (false, false)", exists, available)
+	}
+
+	store := seededContacts()
+	store.listErr = errors.New("carddav down")
+	broken := contactsTestServer(t, &fakeContactsFactory{store: store})
+	if exists, available := broken.contactExists(t.Context(), contactsUser(), "alice@example.org"); exists || available {
+		t.Errorf("failed-listing contactExists = (exists %v, available %v), want (false, false)", exists, available)
+	}
+}
+
+// TestContactsPagePrefillsTheEmailFromTheURL covers the message header's handoff
+// (D24): /contacts?email= opens the new-contact form with Emails filled and no
+// contact loaded for editing.
+func TestContactsPagePrefillsTheEmailFromTheURL(t *testing.T) {
+	store := newFakeContacts()
+	s := contactsTestServer(t, &fakeContactsFactory{store: store})
+
+	rec := getContacts(t, s, contactsUser(), "/contacts?email=alice%40example.test", s.handleContacts)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `name="path" value=""`) {
+		t.Errorf("prefilled page is not the new-contact form:\n%s", body)
+	}
+	if !strings.Contains(body, `name="emails" type="text" value="alice@example.test"`) {
+		t.Errorf("new-contact form is not prefilled with the sender:\n%s", body)
+	}
+}
+
+// TestContactsPageIgnoresAnUnparseablePrefill keeps a hand-edited link from
+// filling the form with something that would only fail on save.
+func TestContactsPageIgnoresAnUnparseablePrefill(t *testing.T) {
+	s := contactsTestServer(t, &fakeContactsFactory{store: newFakeContacts()})
+
+	rec := getContacts(t, s, contactsUser(), "/contacts?email=alice%3Cnot-an-address", s.handleContacts)
+	if !strings.Contains(rec.Body.String(), `name="emails" type="text" value=""`) {
+		t.Errorf("unparseable prefill reached the form:\n%s", rec.Body.String())
+	}
+}
+
+// TestContactEditWithoutPathPrefillsTheNewContactForm covers the edit route's
+// half of the handoff: no path is the create form, prefilled from ?email=
+// rather than failing to load a contact that was never named.
+func TestContactEditWithoutPathPrefillsTheNewContactForm(t *testing.T) {
+	s := contactsTestServer(t, &fakeContactsFactory{store: newFakeContacts()})
+
+	rec := getContacts(t, s, contactsUser(), "/contacts/edit?email=alice%40example.test", s.handleContactEdit)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `name="emails" type="text" value="alice@example.test"`) {
+		t.Errorf("edit route did not prefill the new-contact form:\n%s", body)
+	}
+	if strings.Contains(body, "could not be loaded") {
+		t.Errorf("edit route without a path reported a load failure:\n%s", body)
+	}
+}
+
+// TestContactSaveCreatesFromThePrefilledForm closes the loop the header action
+// opens: the address the prefill put in the form saves as a real contact.
+func TestContactSaveCreatesFromThePrefilledForm(t *testing.T) {
+	store := newFakeContacts()
+	s := contactsTestServer(t, &fakeContactsFactory{store: store})
+
+	rec := postContacts(t, s, contactsUser(), "/contacts/save", url.Values{
+		"csrf_token":   {"csrf-1"},
+		"path":         {""},
+		"display_name": {"Alice Sender"},
+		"emails":       {"alice@example.test"},
+	}, s.handleContactSave)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if len(store.created) != 1 || store.created[0].Emails[0] != "alice@example.test" {
+		t.Fatalf("created = %+v, want one contact carrying the prefilled address", store.created)
+	}
+}

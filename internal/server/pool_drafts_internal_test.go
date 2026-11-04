@@ -83,6 +83,26 @@ func (c *fakeDraftConn) ReplaceDraft(_ context.Context, raw []byte, marker strin
 	return c.store.replace(c.user, raw, marker)
 }
 
+// LoadDraft returns the account's newest marked draft, mirroring Conn.LoadDraft.
+func (c *fakeDraftConn) LoadDraft(_ context.Context, _ string, _ int64) ([]byte, error) {
+	c.store.mu.Lock()
+	defer c.store.mu.Unlock()
+	drafts := c.store.drafts[c.user]
+	if len(drafts) == 0 {
+		return nil, nil
+	}
+	return slices.Clone(drafts[len(drafts)-1].raw), nil
+}
+
+// DeleteDraft drops every marked draft for the account, mirroring
+// Conn.DeleteDraft.
+func (c *fakeDraftConn) DeleteDraft(_ context.Context, _ string) error {
+	c.store.mu.Lock()
+	defer c.store.mu.Unlock()
+	c.store.drafts[c.user] = nil
+	return nil
+}
+
 func (c *fakeDraftConn) Release() {}
 
 // TestPoolDraftSaverSerializesPerUser proves overlapping saves for one account

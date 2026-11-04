@@ -10,11 +10,12 @@ import (
 	sqliteStore "git.assilvestrar.club/lourenco/webmail/internal/storage/sqlite"
 )
 
-// openSQLite opens the source database for reading. It uses the SQLite
+// openSQLite opens the source database for the copy. It uses the SQLite
 // backend's exported DSN builder so the copy sees the same connection
 // parameters the app uses, but it owns its own pool: the backend's pool is
 // unexported, and this package must not change a storage interface to reach
-// it.
+// it. The handle is read-write because the caller migrates the source in place
+// before reading it.
 func openSQLite(ctx context.Context, path string) (*sql.DB, error) {
 	db, err := sql.Open("sqlite", sqliteStore.DSN(path))
 	if err != nil {

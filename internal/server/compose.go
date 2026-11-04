@@ -60,9 +60,25 @@ type composePage struct {
 	InReplyTo  string
 	References string
 
+	// Draft is the saved-draft region: the recovery notice, the discard
+	// confirmation, or the result of a discard. It is always set — its zero
+	// value renders nothing — so the compose page and the region's own fragment
+	// responses share one view model.
+	Draft savedDraftView
+
+	// KeptAttachments are the attachments a resumed draft carried back into the
+	// form, since a file input cannot be pre-filled. They are re-submitted as
+	// hidden fields and rejoined with any newly chosen files.
+	KeptAttachments []keptAttachment
+
 	// Suggestions populate the recipient fields' datalist so the browser
 	// autocompletes from the user's address book (ticket 16).
 	Suggestions []contactSuggestion
+
+	// Warning reports a send that succeeded but left something behind — the
+	// \Sent copy could not be filed. The completion view shows it beside the
+	// confirmation.
+	Warning string
 }
 
 // ErrorFieldAttr names the recipient input an error belongs to, for
@@ -89,9 +105,20 @@ func (s *Server) messageSizeLimit() int64 {
 	return defaultMaxMessageSize
 }
 
-// handleCompose renders an empty compose form. The account's identities are
-// loaded so the From picker reflects every address the user may send as; a load
-// failure degrades to the account address rather than blocking a new message.
+// composeRequestLimit is the request-body ceiling for a compose submission.
+// Resumed-draft attachments travel base64-encoded in hidden form fields, which
+// expands them by a third, so a draft whose raw attachments are at the message
+// cap must still fit the transport. buildMessage and checkAttachments cap the
+// decoded attachment bytes at messageSizeLimit again, so this larger budget does
+// not raise the actual message limit.
+func (s *Server) composeRequestLimit() int64 {
+	limit := s.messageSizeLimit()
+	return (limit+2)/3*4 + composeOverhead
+}
+
+// handleCompose renders an empty compose form, with the saved-draft recovery
+// notice when the account has one. A load failure is reported in that region and
+// never blocks a new message.
 func (s *Server) handleCompose(w http.ResponseWriter, r *http.Request) {
 	user, ok := UserFromContext(r.Context())
 	if !ok {
@@ -99,6 +126,7 @@ func (s *Server) handleCompose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, _ := s.composeBase(r.Context(), user)
+	page.Draft = s.savedDraft(r.Context(), user)
 	s.renderCompose(w, r, "compose", page)
 }
 
@@ -134,10 +162,10 @@ func (s *Server) handleComposeDraft(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Cap the whole request before parsing so an oversized upload cannot
-	// exhaust memory. The message cap plus overhead is the hard ceiling.
-	r.Body = http.MaxBytesReader(w, r.Body, s.messageSizeLimit()+composeOverhead)
+	// exhaust memory. The base64-aware transport budget is the hard ceiling.
+	r.Body = http.MaxBytesReader(w, r.Body, s.composeRequestLimit())
 	if err := r.ParseMultipartForm(s.messageSizeLimit()); err != nil {
-		s.renderCompose(w, r, "compose-status", composePage{Error: composeRequestError(err)})
+		s.renderCompose(w, r, "compose-status", composePage{Error: composeRequestError(err, s.messageSizeLimit())})
 		return
 	}
 
@@ -233,6 +261,16 @@ func (s *Server) buildMessage(user *AuthUser, identities []store.Identity, r *ht
 		page.Error = err.Error()
 		return nil, page
 	}
+	kept, err := keptAttachments(r.MultipartForm)
+	if err != nil {
+		page.Error = "The attachments carried from your saved draft could not be read. Reload the page to restore the draft, then try again."
+		return nil, page
+	}
+	attachments = append(kept, attachments...)
+	if err := s.checkAttachments(attachments); err != nil {
+		page.Error = err.Error()
+		return nil, page
+	}
 
 	msg := &compose.Message{
 		From:        []*mail.Address{identityAddress(from)},
@@ -282,8 +320,10 @@ func parseRecipients(field, value string) ([]*mail.Address, error) {
 	return addrs, nil
 }
 
-// readAttachments reads the uploaded files. It enforces both the attachment
-// count and the combined size cap before the message is built.
+// readAttachments reads the uploaded files, capping them as it goes so an
+// oversized upload cannot exhaust memory. The complete attachment list —
+// uploads plus any carried from a resumed draft — is capped again once they are
+// merged.
 func (s *Server) readAttachments(r *http.Request) ([]compose.Attachment, error) {
 	if r.MultipartForm == nil {
 		return nil, nil
@@ -291,9 +331,6 @@ func (s *Server) readAttachments(r *http.Request) ([]compose.Attachment, error) 
 	files := r.MultipartForm.File["attachments"]
 	if len(files) == 0 {
 		return nil, nil
-	}
-	if s.maxAttachments > 0 && len(files) > s.maxAttachments {
-		return nil, fmt.Errorf("Too many attachments (limit %d).", s.maxAttachments)
 	}
 
 	limit := s.messageSizeLimit()
@@ -354,10 +391,12 @@ func (s *Server) renderComposeStatus(w http.ResponseWriter, r *http.Request, sta
 }
 
 // composeRequestError turns a body-limit or parse failure into a form message.
-func composeRequestError(err error) string {
+// The message-size cap is reported, not the larger transport budget that
+// accommodates base64-encoded resumed attachments.
+func composeRequestError(err error, messageLimit int64) string {
 	var maxErr *http.MaxBytesError
 	if errors.As(err, &maxErr) {
-		return fmt.Sprintf("The message is too large (limit %d MB).", maxErr.Limit>>20)
+		return fmt.Sprintf("The message is too large (limit %d MB).", messageLimit>>20)
 	}
 	return "The form could not be read. Please try again."
 }

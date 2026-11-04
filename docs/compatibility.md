@@ -120,6 +120,116 @@ Schema changes ship as migrations in `migrations/postgres/` and
   Postgres set does not — the FTS5 envelope index — because Postgres searches by
   scan instead.
 
+### Additions after v1.0: v1.5 remains additive
+
+v1.5 (the triage release) added to this surface without changing any meaning
+frozen above. Everything listed here is part of the contract from v1.5 onward
+and follows the same deprecation policy; nothing here renames, removes or
+retargets a v1.0 route, column or behaviour.
+
+**Routes.** Registered like the others in `internal/server/routes.go`, all
+authenticated and all additive:
+
+| Route | Purpose |
+| --- | --- |
+| `POST /mail/bulk/flag` | batch flag or unflag the checked set in one UID STORE; the button names its intent in `action=flag\|unflag` |
+| `GET /mail/bulk/delete/confirm` | renders the batch delete confirmation, naming the count and folder; a GET that writes nothing |
+| `POST /mail/bulk/delete` | expunges the checked set, the same UID EXPUNGE path a single delete uses |
+| `POST /mail/bulk/move` | UID MOVE (RFC 6851) the checked set into a destination validated against the current folder tree |
+| `POST /mail/attention` | ensures `Reply Later` or `Set Aside` (idempotent IMAP CREATE, chosen by `which=reply-later\|set-aside`) and moves the set into it |
+
+The bulk routes cap the set at one page (`maxBulkUIDs`) and validate CSRF before
+any IMAP command. Where the server does not advertise MOVE, `/mail/bulk/move`
+and `/mail/attention` report that they cannot act and the client does not render
+the controls; no route is removed or hidden from the table above.
+
+The existing `GET /mail/messages` list route also gained optional `q`,
+`unread`, `flagged`, and `attachments` query parameters in v1.5 (the quick
+filter). They are additive: a request without them is the v1.0 route, and they
+are part of the contract from v1.5 onward because the list writes them into
+linkable URLs.
+
+**One route renders differently, with the same path and parameters.**
+`GET /mail/search` now answers a plain request with a full page (dedicated
+search page) and an htmx request with the results fragment; its query parameters
+(`folder`, `subject`, `from`, `to`, `text`, `since`, `before`, `unread`,
+`flagged`, `scope`, `page`) keep their meaning. The seven-field search form left
+the mail header, which is markup and explicitly not a contract.
+
+**Schema.** One additive column, in lockstep on both backends:
+
+| Migration | Change |
+| --- | --- |
+| `migrations/postgres/0008_user_density.sql` | `user_settings.list_density text NOT NULL DEFAULT 'auto'` |
+| `migrations/sqlite/0009_user_density.sql` | the same column (this set's `0008` is the SQLite-only FTS index) |
+
+It is defaulted, so a row written before it reads back as `auto` — exactly the
+behaviour it already had. `migrations/schema_test.go` pins the migration set, so
+another migration cannot land without that decision being taken on purpose.
+
+**Delete semantics are unchanged.** Per-message delete is still
+`POST /mail/message/delete` behind a confirmation, and batch delete is the same
+UID EXPUNGE on a set behind its own confirmation. No Trash folder is used, no
+`\Trash` move happens, and there is no undo: delete is permanent in v1.5 exactly
+as it was in v1.0. Move is a new action beside delete, not a replacement for it.
+
+**Upgrade and downgrade consequence.** v1.5 is the first release since v1.0 to
+add a migration, so the plain binary-swap downgrade ends here: migrations are
+forward-only, so an operator should take a dump (`pg_dump`, or `VACUUM INTO` on
+SQLite) and keep the pre-v1.5 binaries before upgrading. The new column happens
+to be readable by a pre-v1.5 binary, but that is luck rather than a promise and
+does not extend to the next migration. The procedure, and the explicit v1.5
+notes, are in [`docs/deployment.md`](deployment.md#v15-adds-a-migration-so-the-plain-binary-swap-ends-here).
+
+### Additions after v1.5: v1.6 remains additive
+
+v1.6 (UX continuity and recovery) added six authenticated routes and no schema
+migration. Nothing here renames, removes or retargets a v1.0/v1.5 route, column
+or behaviour; delete stays expunge-with-confirm (now including Sieve scripts and
+calendar events), and the saved draft continues to live in the account's
+`\Drafts` folder exactly as it always has.
+
+**Routes.** Registered in `internal/server/routes.go`, all authenticated and all
+additive:
+
+| Route | Purpose |
+| --- | --- |
+| `GET /compose/draft` | the saved-draft recovery notice, returned as a fragment to htmx and a full page to a browser |
+| `GET /compose/draft/resume` | resumes the saved draft into the compose form |
+| `GET /compose/draft/discard/confirm` | renders the discard confirmation; a GET that writes nothing |
+| `POST /compose/draft/discard` | deletes the saved draft from `\Drafts` |
+| `GET /calendar/delete/confirm` | renders the calendar-event delete confirmation, naming the event and its occurrence/series scope |
+| `GET /filters/delete/confirm` | renders the Sieve-script delete confirmation, naming the script and whether it is active |
+
+The underlying write routes are unchanged in what they do: the calendar and
+filter confirmations submit to the same `POST /calendar/delete` and
+`POST /filters/delete` that existed before, with the same CSRF validation, while
+`POST /compose/draft/discard` is the new counterpart to the existing
+`POST /compose/draft`. The two `GET …/delete/confirm` routes render only and make
+no mutation, matching the existing `/mail/bulk/delete/confirm` convention.
+
+**One route carries an extra parameter, with the same path and semantics.**
+`GET /mail/message` now accepts an optional `back` parameter — the full
+same-origin page the message was opened from. It is validated to `/mail` or a
+`/mail/` path and travels in the URL, not a cookie; an absent or invalid value
+falls back to the folder list. The route, its existing `folder`, `page` and `uid` parameters,
+and the rendered message are otherwise unchanged.
+
+**Transport budget.** Compose's HTTP request-body allowance accounts for the
+base64 expansion of attachments restored from a saved draft. The decoded message
+and attachment size limits are unchanged. The global middleware uses the same
+outer allowance, so non-compose routes also tolerate that larger transport body;
+their route-specific validation is unchanged.
+
+**No schema change.** v1.6 adds no migration on either backend. The saved draft
+is a marker-tagged message in the account's `\Drafts` folder (the same
+representation the compose form has written since v1.0), not a new column or
+table.
+
+**Delete semantics are unchanged.** Per-message and batch delete stay
+expunge-with-confirm; the new confirmations wrap the existing
+`POST /filters/delete` and `POST /calendar/delete` without changing what they do.
+
 ### What is deliberately *not* frozen
 
 Saying what is frozen is only useful next to what is not:

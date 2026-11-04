@@ -152,6 +152,10 @@ type AuthUser struct {
 	// PageSize is the user's preferred message-list page size; zero uses the
 	// server default.
 	PageSize int
+	// ListDensity is the user's preferred list shape: "auto", "compact", or
+	// "comfortable". The empty value means auto, so a request built without the
+	// settings store still renders the viewport rule.
+	ListDensity string
 	// BodyPreference is "html" to force HTML rendering when a message carries a
 	// renderable HTML part; anything else follows ADR-0008's plain preference.
 	BodyPreference string

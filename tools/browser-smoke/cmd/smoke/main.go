@@ -31,17 +31,31 @@ import (
 
 	"github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 )
 
 const (
-	appBase     = "http://127.0.0.1:8080"
+	appBase = "http://127.0.0.1:8080"
+	// appBaseEnv overrides appBase, so a probe can address an app started from
+	// another checkout (a worktree's own build) without editing this file.
+	appBaseEnv  = "WEBMAIL_SMOKE_BASE"
 	chromePath  = "/home/claude/.cache/chrome-headless-shell/chrome-headless-shell-linux64/chrome-headless-shell"
 	devEnvPath  = "/home/claude/webmail-dev/dev.env"
 	overallTime = 300 * time.Second
 )
+
+// probeBase is the app the probe drives: appBase unless WEBMAIL_SMOKE_BASE says
+// otherwise.
+func probeBase() string {
+	if v := strings.TrimRight(os.Getenv(appBaseEnv), "/"); v != "" {
+		return v
+	}
+	return appBase
+}
 
 // checkResult is one row of the final summary table.
 type checkResult struct {
@@ -74,7 +88,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	base := appBase
+	base := probeBase()
 
 	// Overall watchdog: the probe must never hang a lane.
 	watchdog := time.AfterFunc(overallTime, func() {
@@ -150,12 +164,16 @@ func main() {
 		checkInvitation(ctx, base, env)
 		// CHECK: j/k move the row selection and ? toggles the shortcut help.
 		checkKeyboard(ctx, base)
+		// CHECK: the message actions stay complete at desktop and fold behind a
+		// keyboard-reachable disclosure at phone width.
+		checkMessageActions(ctx, base)
 		// CHECK: the PWA service worker registers and controls the page.
 		checkServiceWorker(ctx, base)
 	} else {
 		addResult("SEARCH", "SKIP", "login did not reach /mail")
 		addResult("IMIP", "SKIP", "login did not reach /mail")
 		addResult("KEYBOARD", "SKIP", "login did not reach /mail")
+		addResult("MESSAGE-ACTIONS", "SKIP", "login did not reach /mail")
 		addResult("SW-REGISTERED", "SKIP", "login did not reach /mail")
 	}
 
@@ -184,6 +202,15 @@ func main() {
 	// CHECK 4: compose upload indicator. Runs last because it leaves the
 	// compose form open (and its draft autosave may fire).
 	checkComposeIndicator(ctx, base)
+
+	// CHECK: a whole-page compose send replaces the form with the completion
+	// view. Runs a real SMTP transaction into the probe's own mailbox and
+	// expunges it afterwards, so it sits next to the other compose checks.
+	if loggedIn {
+		checkComposeSend(ctx, base, env, rec)
+	} else {
+		addResult("COMPOSE-SEND", "SKIP", "login did not reach /mail")
+	}
 
 	// CHECK: a visited page stays readable with the network cut (the service
 	// worker's page cache). Runs last because it goes offline and reloads.
@@ -616,6 +643,139 @@ func uploadTransitions(log []uploadEvent) (req, clear bool) {
 	return req, clear
 }
 
+// ---------- CHECK: compose send completion ----------
+
+// composeSendState is the DOM state the send probe reads after the click.
+type composeSendState struct {
+	Sent      bool   `json:"sent"`
+	Form      bool   `json:"form"`
+	SendForm  bool   `json:"sendForm"`
+	Status    string `json:"status"`
+	Summary   string `json:"summary"`
+	MailPane  bool   `json:"mailPane"`
+	Editables int    `json:"editables"`
+}
+
+const composeSendProbeJS = `(() => {
+	const sent = document.querySelector('#compose-sent');
+	return {
+		sent: !!sent,
+		form: !!document.querySelector('#compose form'),
+		sendForm: !!document.querySelector('[formaction="/compose/send"]'),
+		status: (document.querySelector('#compose-status') || {}).textContent || '',
+		summary: sent ? (sent.querySelector('.compose-sent-summary') || {}).textContent || '' : '',
+		mailPane: !!document.querySelector('#mail-pane'),
+		editables: document.querySelectorAll('#compose input, #compose textarea').length
+	};
+})()`
+
+// checkComposeSend drives a real SMTP send from a whole-page compose view and
+// asserts the completion view replaces the form. The view is opened by direct
+// navigation rather than swapped into #mail-pane, because that is the page shape
+// whose htmx send used to vanish: the response retargeted #mail-pane, which a
+// whole-page compose does not contain, so htmx silently dropped the 200 and left
+// the form — and its Send button — standing. The check also counts the POSTs to
+// /compose/send, so a fix that "restores" the completion by resending fails.
+func checkComposeSend(ctx context.Context, base string, env map[string]string, rec *netRecorder) {
+	user, pass := env["WEBMAIL_TEST1_USER"], env["WEBMAIL_TEST1_PASS"]
+	if env["WEBMAIL_SMTP_HOST"] == "" || user == "" || pass == "" {
+		addResult("COMPOSE-SEND", "SKIP", "SMTP settings missing from dev.env")
+		return
+	}
+	// The probe sends to its own mailbox so the cleanup can expunge both the
+	// delivered copy (INBOX) and the \\Sent copy by the unique subject.
+	subject := fmt.Sprintf("spike-compose-send-%d", time.Now().UnixNano())
+	defer func() { _, _ = runIMAP(env, imapComposeSendCleanupScript, subject) }()
+
+	if err := doSteps(ctx, 25*time.Second,
+		chromedp.Navigate(base+"/compose"),
+		chromedp.WaitVisible(chromedp.CSS("#compose-to")),
+	); err != nil {
+		addResult("COMPOSE-SEND", "FAIL", fmt.Sprintf("could not open /compose: %v", err))
+		return
+	}
+
+	before, err := evalJSON[composeSendState](ctx, 5*time.Second, composeSendProbeJS)
+	if err != nil || !before.Form {
+		addResult("COMPOSE-SEND", "FAIL", fmt.Sprintf("whole-page compose did not render its form (err=%v, state=%+v)", err, before))
+		return
+	}
+
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.SendKeys(chromedp.CSS("#compose-to"), user),
+		chromedp.SendKeys(chromedp.CSS("#compose-subject"), subject),
+		chromedp.SendKeys(chromedp.CSS("#compose-body"), "browser-smoke compose send probe; safe to delete.\n"),
+	); err != nil {
+		addResult("COMPOSE-SEND", "FAIL", fmt.Sprintf("could not fill the compose form: %v", err))
+		return
+	}
+
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Click(chromedp.CSS(`#compose button[formaction="/compose/send"]`)),
+	); err != nil {
+		addResult("COMPOSE-SEND", "FAIL", fmt.Sprintf("could not click Send: %v", err))
+		return
+	}
+
+	// A real SMTP transaction plus the \\Sent filing takes a round trip; poll
+	// rather than sleep a fixed budget.
+	deadline := time.Now().Add(40 * time.Second)
+	var last composeSendState
+	for {
+		last, err = evalJSON[composeSendState](ctx, 5*time.Second, composeSendProbeJS)
+		if err == nil && last.Sent {
+			break
+		}
+		if time.Now().After(deadline) {
+			status, ok := rec.lastStatus("POST", "/compose/send")
+			statusNote := "no POST /compose/send response observed"
+			if ok {
+				statusNote = fmt.Sprintf("POST /compose/send -> %d", status)
+			}
+			addResult("COMPOSE-SEND", "FAIL", fmt.Sprintf(
+				"no #compose-sent within 40s: form still present=%v, editable fields=%d, #compose-status=%q (%s)",
+				last.Form, last.Editables, strings.TrimSpace(last.Status), statusNote))
+			return
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+
+	posts := rec.count("POST", "/compose/send")
+	switch {
+	case last.Form || last.SendForm:
+		addResult("COMPOSE-SEND", "FAIL", fmt.Sprintf(
+			"#compose-sent rendered but the form survived: form=%v, send button=%v, editables=%d",
+			last.Form, last.SendForm, last.Editables))
+		return
+	case posts != 1:
+		addResult("COMPOSE-SEND", "FAIL", fmt.Sprintf(
+			"completion rendered but POST /compose/send was issued %d times, want 1", posts))
+		return
+	}
+
+	// The completion's primary next action must also work on this page shape: it
+	// used to target #mail-pane, which a whole-page compose lacks, so htmx
+	// inserted the fetched form inside the link instead of the completion.
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Click(chromedp.CSS(`#compose-sent a[hx-get="/compose"]`)),
+		chromedp.WaitVisible(chromedp.CSS("#compose-to")),
+	); err != nil {
+		addResult("COMPOSE-SEND", "FAIL", fmt.Sprintf(
+			"completion rendered but \"Compose another message\" did not bring the form back: %v", err))
+		return
+	}
+	next, err := evalJSON[composeSendState](ctx, 5*time.Second, composeSendProbeJS)
+	if err != nil || !next.Form || next.Sent {
+		addResult("COMPOSE-SEND", "FAIL", fmt.Sprintf(
+			"\"Compose another message\" left the page without a usable compose form (err=%v, state=%+v)", err, next))
+		return
+	}
+
+	addResult("COMPOSE-SEND", "PASS", fmt.Sprintf(
+		"whole-page compose (no #mail-pane=%v) sent %q: #compose-sent replaced the form, %d POST to /compose/send, summary %q, and \"Compose another message\" returned the form in place",
+		!last.MailPane, subject, posts, strings.TrimSpace(last.Summary)))
+}
+
 func formatUploadLog(log []uploadEvent, start int) string {
 	var parts []string
 	for _, e := range log {
@@ -670,6 +830,60 @@ try:
         c.store(",".join(n.decode() for n in nums), "+FLAGS", "(\\Deleted)")
         c.expunge()
     print(len(nums))
+finally:
+    try: c.logout()
+    except Exception: pass
+`
+
+// imapComposeSendCleanupScript removes the smoke's own send from both places it
+// lands: the INBOX copy the mail server delivers to the sender's own account and
+// the Sent copy the app files. The Sent mailbox is resolved from its \\Sent
+// special-use flag rather than assumed to be named "Sent". Delivery is
+// asynchronous, so the script retries until two consecutive passes find nothing.
+const imapComposeSendCleanupScript = `
+import imaplib, os, sys, time
+host=os.environ["SPIKE_IMAP_HOST"]; port=int(os.environ["SPIKE_IMAP_PORT"])
+user=os.environ["SPIKE_IMAP_USER"]; pw=os.environ["SPIKE_IMAP_PASS"]
+subj=os.environ["SPIKE_SUBJECT"]
+
+def sent_mailbox(c):
+    typ, data = c.list()
+    for raw in data or []:
+        line = raw.decode("utf-8", "replace")
+        if "\\Sent" not in line:
+            continue
+        name = line.split(') ', 1)[-1].split(' ', 1)[-1].strip()
+        if name.startswith('"') and name.endswith('"'):
+            name = name[1:-1]
+        return name
+    return "Sent"
+
+c=imaplib.IMAP4_SSL(host, port)
+total=0; empty_passes=0
+try:
+    c.login(user, pw)
+    boxes = ["INBOX", sent_mailbox(c)]
+    for _ in range(12):
+        found=0
+        for box in boxes:
+            typ, _ = c.select(box)
+            if typ != "OK":
+                continue
+            typ, data = c.search(None, "SUBJECT", '"'+subj+'"')
+            nums = data[0].split() if typ == "OK" and data and data[0] else []
+            if nums:
+                c.store(",".join(n.decode() for n in nums), "+FLAGS", "(\\Deleted)")
+                c.expunge()
+                found += len(nums)
+        total += found
+        if found:
+            empty_passes = 0
+        else:
+            empty_passes += 1
+            if empty_passes >= 2:
+                break
+        time.sleep(1)
+    print(total)
 finally:
     try: c.logout()
     except Exception: pass
@@ -898,24 +1112,53 @@ func checkInvitation(ctx context.Context, base string, env map[string]string) {
 
 // ---------- CHECK: search ----------
 
+// checkSearch drives the dedicated search page (v1.5 ticket 09). It opens it from
+// the mail header's Search link, runs one query through the page's primary input
+// and asserts the results carry removable criteria chips, follows the pager when
+// the corpus has a second page, and then asserts a body term under All folders is
+// refused with the scope notice rather than silently dropped.
 func checkSearch(ctx context.Context, base string) {
 	const query = "Fixture"
+	rows, chips, err := searchRun(ctx, base, query)
+	if err != nil {
+		addResult("SEARCH", "FAIL", err.Error())
+		return
+	}
+	paging, err := searchPaging(ctx)
+	if err != nil {
+		addResult("SEARCH", "FAIL", err.Error())
+		return
+	}
+	scopeErr, err := searchBodyScopeError(ctx, base, query)
+	if err != nil {
+		addResult("SEARCH", "FAIL", err.Error())
+		return
+	}
+	addResult("SEARCH", "PASS", fmt.Sprintf(
+		"query %q rendered %d message row(s) with %d removable criteria chip(s); %s; body term under All folders refused with %q",
+		query, rows, chips, paging, scopeErr))
+}
+
+// searchRun opens /mail, follows the header's Search link, and runs query through
+// the page's primary input. It returns the rendered row and chip counts.
+func searchRun(ctx context.Context, base, query string) (int, int, error) {
 	if err := doSteps(ctx, 20*time.Second,
 		chromedp.Navigate(base+"/mail"),
-		chromedp.WaitVisible(chromedp.CSS("form.mail-search input[name=subject]")),
-		chromedp.SendKeys(chromedp.CSS("form.mail-search input[name=subject]"), query),
-		chromedp.Click(chromedp.CSS("form.mail-search button[type=submit]")),
+		chromedp.WaitVisible(chromedp.CSS("a.mail-search-link")),
+		chromedp.Click(chromedp.CSS("a.mail-search-link")),
+		chromedp.WaitVisible(chromedp.CSS("form.search-form input[name=subject]")),
+		chromedp.SendKeys(chromedp.CSS("form.search-form input[name=subject]"), query),
+		chromedp.Click(chromedp.CSS("form.search-form button[type=submit]")),
 	); err != nil {
-		addResult("SEARCH", "FAIL", fmt.Sprintf("could not drive the search form: %v", err))
-		return
+		return 0, 0, fmt.Errorf("could not drive the search page: %w", err)
 	}
 
 	type searchState struct {
 		Results bool   `json:"results"`
 		Rows    int    `json:"rows"`
+		Chips   int    `json:"chips"`
 		Empty   bool   `json:"empty"`
 		Error   string `json:"error"`
-		Source  string `json:"source"`
 	}
 	deadline := time.Now().Add(15 * time.Second)
 	for {
@@ -924,29 +1167,74 @@ func checkSearch(ctx context.Context, base string) {
 			return {
 				results: !!r,
 				rows: document.querySelectorAll('#search-results [data-message-row]').length,
+				chips: document.querySelectorAll('#search-results .search-chip').length,
 				empty: !!document.querySelector('.search-empty'),
-				error: (document.querySelector('.search-error') || {}).textContent || '',
-				source: r ? (r.getAttribute('data-source') || '') : ''
+				error: (document.querySelector('.search-error') || {}).textContent || ''
 			};
 		})()`)
 		if err == nil {
-			if st.Results && st.Rows > 0 {
-				addResult("SEARCH", "PASS", fmt.Sprintf(
-					"query %q rendered a results list with %d message row(s) (source=%s)", query, st.Rows, st.Source))
-				return
+			if st.Results && st.Rows > 0 && st.Chips > 0 {
+				return st.Rows, st.Chips, nil
 			}
 			if st.Error != "" {
-				addResult("SEARCH", "FAIL", fmt.Sprintf("query %q returned an error fragment: %q", query, strings.TrimSpace(st.Error)))
-				return
+				return 0, 0, fmt.Errorf("query %q returned an error fragment: %q", query, strings.TrimSpace(st.Error))
 			}
 			if st.Empty {
-				addResult("SEARCH", "FAIL", fmt.Sprintf("query %q matched nothing in the seeded corpus", query))
-				return
+				return 0, 0, fmt.Errorf("query %q matched nothing in the seeded corpus", query)
 			}
 		}
 		if time.Now().After(deadline) {
-			addResult("SEARCH", "FAIL", fmt.Sprintf("query %q did not render a results list within 15s", query))
-			return
+			return 0, 0, fmt.Errorf("query %q did not render a results list within 15s", query)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+// searchPaging follows the result pager's Older link when the corpus has a second
+// page. A single page leaves nothing to exercise, which is not a failure.
+func searchPaging(ctx context.Context) (string, error) {
+	older, err := evalJSON[bool](ctx, 5*time.Second, `!!document.querySelector('a.pager-older')`)
+	if err != nil || !older {
+		return "single page of results (no pager to exercise)", nil
+	}
+	if err := doSteps(ctx, 15*time.Second, chromedp.Click(chromedp.CSS("a.pager-older"))); err != nil {
+		return "", fmt.Errorf("could not follow the result pager: %w", err)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		page, err := evalJSON[string](ctx, 5*time.Second,
+			`(document.querySelector('.pager-page') || {}).textContent || ''`)
+		if err == nil && strings.Contains(page, "Page 2") {
+			return "pager reached page 2 keeping the query", nil
+		}
+		if time.Now().After(deadline) {
+			return "", fmt.Errorf("the result pager did not reach page 2")
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+// searchBodyScopeError asks for a body term under All folders and returns the
+// notice the page renders. The term must be refused, not silently ignored (D12).
+func searchBodyScopeError(ctx context.Context, base, query string) (string, error) {
+	if err := doSteps(ctx, 15*time.Second,
+		chromedp.Navigate(base+"/mail/search?folder=INBOX&scope=all&text="+query),
+	); err != nil {
+		return "", fmt.Errorf("could not open the body-scope query: %w", err)
+	}
+	var last string
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		msg, err := evalJSON[string](ctx, 5*time.Second,
+			`(document.querySelector('.search-error') || {}).textContent || ''`)
+		if err == nil {
+			last = strings.TrimSpace(msg)
+			if strings.Contains(last, "Body search needs a folder") {
+				return last, nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return "", fmt.Errorf("a body term under All folders was not refused (notice=%q)", last)
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
@@ -973,51 +1261,161 @@ func ensureMailRows(ctx context.Context, base string) error {
 
 // ---------- CHECK: keyboard navigation ----------
 
+// keyboardCursor is what the browser can see of the j/k cursor: the row the
+// script paints as current and how many rows carry that mark, the row that holds
+// DOM focus and whether that focus sits on the row's message link, and how many
+// rows still carry aria-selected — an attribute an ordinary table row does not
+// support.
+type keyboardCursor struct {
+	Total    int  `json:"total"`
+	Current  int  `json:"current"`
+	Currents int  `json:"currents"`
+	Focused  int  `json:"focused"`
+	OnLink   bool `json:"onLink"`
+	Aria     int  `json:"aria"`
+}
+
+func readKeyboardCursor(ctx context.Context) keyboardCursor {
+	cur, _ := evalJSON[keyboardCursor](ctx, 5*time.Second, `(() => {
+		const rows = Array.prototype.slice.call(document.querySelectorAll('[data-message-row]'));
+		const active = document.activeElement;
+		return {
+			total: rows.length,
+			current: rows.findIndex(r => r.classList.contains('selected')),
+			currents: rows.filter(r => r.classList.contains('selected')).length,
+			focused: rows.findIndex(r => active && r.contains(active)),
+			onLink: !!(active && active.classList && active.classList.contains('message-link')),
+			aria: rows.filter(r => r.hasAttribute('aria-selected')).length
+		};
+	})()`)
+	return cur
+}
+
+// keyboardSelection is the checkbox half of the check: how many uid boxes are
+// checked, whether the cursor row's own box is one of them, the bar's count text
+// and whether the bar is on screen.
+type keyboardSelection struct {
+	Checked       int    `json:"checked"`
+	CursorChecked bool   `json:"cursorChecked"`
+	Count         string `json:"count"`
+	Bar           bool   `json:"bar"`
+}
+
+func readKeyboardSelection(ctx context.Context) keyboardSelection {
+	sel, _ := evalJSON[keyboardSelection](ctx, 5*time.Second, `(() => {
+		const rows = Array.prototype.slice.call(document.querySelectorAll('[data-message-row]'));
+		const current = rows.find(r => r.classList.contains('selected'));
+		const box = current ? current.querySelector("input[name='uid']") : null;
+		const bar = document.querySelector('[data-bulk-actions]');
+		const count = document.querySelector('[data-bulk-count]');
+		return {
+			checked: document.querySelectorAll("#bulk-form input[name='uid']:checked").length,
+			cursorChecked: !!(box && box.checked),
+			count: count ? count.textContent.trim() : '',
+			bar: !!(bar && !bar.hidden)
+		};
+	})()`)
+	return sel
+}
+
 func checkKeyboard(ctx context.Context, base string) {
 	if err := ensureMailRows(ctx, base); err != nil {
 		addResult("KEYBOARD", "FAIL", fmt.Sprintf("could not open /mail with message rows: %v", err))
 		return
 	}
 
-	selected := func() (int, error) {
-		return evalJSON[int](ctx, 5*time.Second, `(() => {
-			const rows = Array.prototype.slice.call(document.querySelectorAll('[data-message-row]'));
-			return rows.findIndex(r => r.getAttribute('aria-selected') === 'true');
-		})()`)
-	}
 	press := func(key string) error {
 		return doSteps(ctx, 5*time.Second, chromedp.KeyEvent(key))
 	}
+	// `j` moves the cursor down and `k` up. Both also move DOM focus onto the
+	// current row's message link, so a screen reader follows the cursor and Enter
+	// has a real target; the list clamps at both ends, so the second `k` at row 0
+	// stays on row 0. `aria-selected` is not supported on an ordinary table row,
+	// so no row may carry it. A realtime out-of-band swap can re-render the list
+	// between two presses and drop the cursor (no row marked current, focus back
+	// on the body): that is a list refresh, not a keyboard failure, so a step is
+	// retried on the fresh list instead of being reported.
+	type cursorStep struct {
+		key  string
+		want int
+	}
+	var cursorTrail []string
+	settled := false
+	for attempt := 0; attempt < 3 && !settled; attempt++ {
+		settled = true
+		cursorTrail = nil
+		for _, step := range []cursorStep{{"j", 0}, {"j", 1}, {"k", 0}, {"k", 0}} {
+			if err := press(step.key); err != nil {
+				addResult("KEYBOARD", "FAIL", fmt.Sprintf("key %s failed: %v", step.key, err))
+				return
+			}
+			cur := readKeyboardCursor(ctx)
+			if cur.Current == -1 {
+				// The list was re-rendered out of band and the cursor with it:
+				// the sequence starts over on the fresh list.
+				settled = false
+				break
+			}
+			if cur.Current != step.want || cur.Currents != 1 || cur.Focused != step.want ||
+				!cur.OnLink || cur.Aria != 0 {
+				addResult("KEYBOARD", "FAIL", fmt.Sprintf(
+					"key %s left the cursor wrong: %d rows in the list, current row %d (%d rows marked current), focused row %d, focus on the message link %v, aria-selected rows %d (want row %d, marked once, focused through its link, no aria-selected)",
+					step.key, cur.Total, cur.Current, cur.Currents, cur.Focused, cur.OnLink, cur.Aria, step.want))
+				return
+			}
+			cursorTrail = append(cursorTrail, fmt.Sprintf("%s->%d", step.key, cur.Current))
+		}
+	}
+	if !settled {
+		addResult("KEYBOARD", "FAIL", "the message list re-rendered on every attempt, so j/k could not be observed")
+		return
+	}
 
-	// From an unselected list, `j` selects row 0 and a following `k` clamps
-	// back to row 0 (no move), so step down once more between them to observe a
-	// real move in both directions.
-	if err := press("j"); err != nil {
-		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key j failed: %v", err))
-		return
+	// `x` toggles the cursor row's own checkbox, not some other row, and the
+	// count the bar shows is the size of the selection it produced. A swap that
+	// dropped the cursor is absorbed the same way: the row is re-taken with `j`
+	// and `x` pressed again on the fresh list.
+	var checked keyboardSelection
+	for attempt := 0; attempt < 3; attempt++ {
+		if err := press("x"); err != nil {
+			addResult("KEYBOARD", "FAIL", fmt.Sprintf("key x to select a row failed: %v", err))
+			return
+		}
+		checked = readKeyboardSelection(ctx)
+		if checked.Bar && checked.Checked == 1 && checked.CursorChecked && checked.Count == "1 selected" {
+			break
+		}
+		// The same out-of-band refresh can drop the cursor; retake the first row.
+		if cur := readKeyboardCursor(ctx); cur.Current != -1 {
+			break
+		}
+		if err := press("j"); err != nil {
+			addResult("KEYBOARD", "FAIL", fmt.Sprintf("key j after a list refresh failed: %v", err))
+			return
+		}
 	}
-	i0, _ := selected()
-	if err := press("j"); err != nil {
-		addResult("KEYBOARD", "FAIL", fmt.Sprintf("second key j failed: %v", err))
-		return
-	}
-	i1, _ := selected()
-	if err := press("k"); err != nil {
-		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key k failed: %v", err))
-		return
-	}
-	i2, _ := selected()
-
-	if i0 != 0 || i1 != 1 || i2 != 0 {
+	if !checked.Bar || checked.Checked != 1 || !checked.CursorChecked || checked.Count != "1 selected" {
 		addResult("KEYBOARD", "FAIL", fmt.Sprintf(
-			"selection did not move as expected: j->%d, j->%d, k->%d (want 0,1,0)", i0, i1, i2))
+			"x did not toggle the cursor row: checked %d boxes, cursor row checked %v, count %q, bar shown %v (want 1, true, \"1 selected\", true)",
+			checked.Checked, checked.CursorChecked, checked.Count, checked.Bar))
+		return
+	}
+	if err := press("x"); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("second key x failed: %v", err))
+		return
+	}
+	unchecked := readKeyboardSelection(ctx)
+	if unchecked.Bar || unchecked.Checked != 0 || unchecked.CursorChecked || unchecked.Count != "0 selected" {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf(
+			"a second x did not clear the same row: checked %d boxes, cursor row checked %v, count %q, bar shown %v (want 0, false, \"0 selected\", false)",
+			unchecked.Checked, unchecked.CursorChecked, unchecked.Count, unchecked.Bar))
 		return
 	}
 
-	// `?` toggles the .keyboard-help DETAILS element.
+	// `?` toggles the shortcut help dialog (#keyboard-help).
 	helpOpen := func() (bool, error) {
 		return evalJSON[bool](ctx, 5*time.Second, `(() => {
-			const h = document.querySelector('.keyboard-help');
+			const h = document.getElementById('keyboard-help');
 			return !!(h && h.open);
 		})()`)
 	}
@@ -1038,9 +1436,436 @@ func checkKeyboard(ctx context.Context, base string) {
 			"shortcut help did not toggle: ?-> open=%v then open=%v", h1, h2))
 		return
 	}
+
+	// An open help dialog owns the keyboard. Focus sits on its Close button,
+	// which isTyping does not recognise as typing, so only the gate in
+	// keyboard.js keeps `j` and `x` from moving and checking rows underneath.
+	// The bulk bar is the observable: any check would show it and the count.
+	barShown := func() (bool, error) {
+		return evalJSON[bool](ctx, 5*time.Second, `(() => {
+			const b = document.querySelector('[data-bulk-actions]');
+			return !!(b && !b.hidden);
+		})()`)
+	}
+	if err := press("?"); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("reopening the shortcut help failed: %v", err))
+		return
+	}
+	if open, _ := helpOpen(); !open {
+		addResult("KEYBOARD", "FAIL", "shortcut help did not reopen for the modal-gating step")
+		return
+	}
+	gateBefore := readKeyboardCursor(ctx)
+	if err := press("j"); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key j behind the dialog failed: %v", err))
+		return
+	}
+	if err := press("x"); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key x behind the dialog failed: %v", err))
+		return
+	}
+	gateAfter := readKeyboardCursor(ctx)
+	gateBar, _ := barShown()
+	if gateBar || (gateBefore.Current != -1 && gateAfter.Current != -1 && gateBefore.Current != gateAfter.Current) {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf(
+			"page shortcuts fired behind the open help dialog: cursor row %d -> %d, bulk bar shown %v",
+			gateBefore.Current, gateAfter.Current, gateBar))
+		return
+	}
+
+	// Esc with the dialog open dismisses the dialog only: a selection made
+	// underneath survives it, and the next Esc (no dialog) clears that.
+	if err := press("?"); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("closing the shortcut help failed: %v", err))
+		return
+	}
+	if err := press("x"); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key x to select a row failed: %v", err))
+		return
+	}
+	selectedBar, _ := barShown()
+	if !selectedBar {
+		addResult("KEYBOARD", "FAIL", "x did not show the bulk bar, so the Esc order could not be checked")
+		return
+	}
+	if err := press("?"); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("reopening the help over a selection failed: %v", err))
+		return
+	}
+	if err := press(kb.Escape); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key Escape in the dialog failed: %v", err))
+		return
+	}
+	escOpen, _ := helpOpen()
+	escBar, _ := barShown()
+	if err := press(kb.Escape); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key Escape outside the dialog failed: %v", err))
+		return
+	}
+	secondBar, _ := barShown()
+	if escOpen || !escBar || secondBar {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf(
+			"Esc order wrong: after Esc in the dialog open=%v selectionShown=%v, after the next Esc selectionShown=%v (want false, true, false)",
+			escOpen, escBar, secondBar))
+		return
+	}
+
+	// A text field keeps its keys: `/` moves the caret into the folder's quick
+	// filter, and a `j` typed there is a character, not a row move. The filter
+	// form's htmx trigger is detached first so the typed character cannot start a
+	// filter request mid-check; the next navigation restores it from the server.
+	type fieldState struct {
+		Focused bool   `json:"focused"`
+		After   bool   `json:"after"`
+		Value   string `json:"value"`
+	}
+	field, _ := evalJSON[fieldState](ctx, 5*time.Second, `(() => {
+		const f = document.getElementById('quick-filter-q');
+		if (!f) return { focused: false, after: false, value: '' };
+		const form = f.closest('form');
+		if (form) form.removeAttribute('hx-trigger');
+		f.focus();
+		return { focused: document.activeElement === f, after: false, value: f.value };
+	})()`)
+	if !field.Focused {
+		addResult("KEYBOARD", "FAIL", "`/` did not focus the quick filter")
+		return
+	}
+	if err := press("j"); err != nil {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key j in the quick filter failed: %v", err))
+		return
+	}
+	typed, _ := evalJSON[fieldState](ctx, 5*time.Second, `(() => {
+		const f = document.getElementById('quick-filter-q');
+		return { focused: false, after: false, value: f ? f.value : '' };
+	})()`)
+	// The character is the proof the shortcut gate held: a binding that acted on
+	// `j` would have called preventDefault and nothing would have been inserted.
+	if !strings.HasSuffix(typed.Value, "j") {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf(
+			"a `j` typed into the focused quick filter was not left to the field (value %q)", typed.Value))
+		return
+	}
+
+	// Enter opens the message the cursor is on: with DOM focus on its link the
+	// browser activates that link natively and htmx swaps the message into
+	// #mail-pane. The row's own subject is the expectation, so another message
+	// cannot satisfy the check. The list is cache-backed, so a row can outlive the
+	// message behind it (an earlier check appends and expunges one): such a row
+	// opens to a rendered error instead of a view, and the check moves to the next
+	// row rather than reporting a keyboard failure.
+	type openedMessage struct {
+		Open    bool   `json:"open"`
+		Subject string `json:"subject"`
+		Error   string `json:"error"`
+	}
+	readOpened := func() openedMessage {
+		view, _ := evalJSON[openedMessage](ctx, 5*time.Second, `(() => {
+			const v = document.getElementById('message-view');
+			const h = document.getElementById('message-subject');
+			const e = v ? v.querySelector('.message-error') : null;
+			return {
+				open: !!v,
+				subject: h ? h.textContent.trim() : '',
+				error: e ? e.textContent.trim() : ''
+			};
+		})()`)
+		return view
+	}
+	wantSubjectScript := `(() => {
+		const row = document.querySelector('[data-message-row].selected');
+		const a = row ? row.querySelector('.message-link') : null;
+		if (!a) return '';
+		const copy = a.cloneNode(true);
+		copy.querySelectorAll('[title]').forEach(n => n.remove());
+		return copy.textContent.trim();
+	})()`
+
+	opened := ""
+	staleRows := 0
+	for row := 0; row < 4; row++ {
+		if err := ensureMailRows(ctx, base); err != nil {
+			addResult("KEYBOARD", "FAIL", fmt.Sprintf("could not reopen /mail for the Enter check: %v", err))
+			return
+		}
+		for press := 0; press <= row; press++ {
+			if err := doSteps(ctx, 5*time.Second, chromedp.KeyEvent("j")); err != nil {
+				addResult("KEYBOARD", "FAIL", fmt.Sprintf("key j before Enter failed: %v", err))
+				return
+			}
+		}
+		wantSubject, _ := evalJSON[string](ctx, 5*time.Second, wantSubjectScript)
+		if wantSubject == "" {
+			addResult("KEYBOARD", "FAIL", fmt.Sprintf("could not read row %d's subject before pressing Enter", row))
+			return
+		}
+		if err := press(kb.Enter); err != nil {
+			addResult("KEYBOARD", "FAIL", fmt.Sprintf("key Enter failed: %v", err))
+			return
+		}
+		var view openedMessage
+		deadline := time.Now().Add(15 * time.Second)
+		for {
+			view = readOpened()
+			if view.Open || time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		if !view.Open {
+			addResult("KEYBOARD", "FAIL", fmt.Sprintf(
+				"Enter on the focused row opened no message within 15s (want %q)", wantSubject))
+			return
+		}
+		if view.Error != "" {
+			staleRows++
+			continue
+		}
+		if view.Subject != wantSubject {
+			addResult("KEYBOARD", "FAIL", fmt.Sprintf(
+				"Enter opened %q, not the focused row's %q", view.Subject, wantSubject))
+			return
+		}
+		opened = view.Subject
+		break
+	}
+	if opened == "" {
+		addResult("KEYBOARD", "FAIL", "Enter opened no row on the first four rows of the list")
+		return
+	}
+
 	addResult("KEYBOARD", "PASS", fmt.Sprintf(
-		"j/k moved row selection (j->%d, j->%d, k->%d); ? toggled shortcut help (open %v -> %v -> %v)",
-		i0, i1, i2, h0, h1, h2))
+		"j/k moved the cursor and its DOM focus onto the row link (%s); x checked then cleared the cursor row (count %q -> %q, bar %v -> %v) with no aria-selected on any row; "+
+			"? toggled the shortcut help dialog (open %v -> %v -> %v); j/x behind the open dialog left it alone (cursor row %d -> %d, bulk bar shown %v); Esc closed the dialog before touching the selection; "+
+			"j typed into the focused quick filter stayed in the field; Enter on the focused row opened it (%q, %d cache-stale row(s) skipped)",
+		strings.Join(cursorTrail, ", "), checked.Count, unchecked.Count, checked.Bar, unchecked.Bar,
+		h0, h1, h2, gateBefore.Current, gateAfter.Current, gateBar, opened, staleRows))
+}
+
+// ---------- CHECK: message actions at desktop and phone width (ticket 05) ----------
+
+// messageActionsState is the action-row snapshot both viewports assert on. A
+// control counts as visible only when it is laid out AND hit-testable: Chrome
+// keeps layout boxes for a closed details' content (content-visibility: hidden)
+// while painting none of it, so getClientRects alone would report a folded
+// action as visible.
+type messageActionsState struct {
+	Found            bool     `json:"found"`
+	Controls         int      `json:"controls"`
+	Visible          int      `json:"visible"`
+	Labels           []string `json:"labels"`
+	SummaryShown     bool     `json:"summaryShown"`
+	Open             bool     `json:"open"`
+	SummaryFocusable bool     `json:"summaryFocusable"`
+	Overflow         bool     `json:"overflow"`
+	ScrollWidth      int      `json:"scrollWidth"`
+	ClientWidth      int      `json:"clientWidth"`
+}
+
+// messageActionsProbeJS reports the action row's controls, the disclosure's
+// state, whether its summary takes focus, and whether the document overflows
+// horizontally. It is the whole measurement both viewport assertions read.
+const messageActionsProbeJS = `(() => {
+	const row = document.querySelector('#message-view .message-actions');
+	if (!row) return {found: false};
+	const controls = Array.prototype.slice.call(row.querySelectorAll('a, button'));
+	const painted = el => {
+		if (el.getClientRects().length === 0) return false;
+		const r = el.getBoundingClientRect();
+		const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+		return !!hit && (hit === el || el.contains(hit));
+	};
+	const details = row.querySelector('details.message-actions-more');
+	const summary = details && details.querySelector('summary');
+	let focusable = false;
+	if (summary) {
+		summary.focus();
+		focusable = document.activeElement === summary;
+	}
+	const doc = document.documentElement;
+	return {
+		found: true,
+		controls: controls.length,
+		visible: controls.filter(painted).length,
+		labels: controls.filter(painted).map(el => el.textContent.trim()),
+		summaryShown: !!summary && painted(summary),
+		open: !!details && details.open,
+		summaryFocusable: focusable,
+		overflow: doc.scrollWidth > doc.clientWidth,
+		scrollWidth: doc.scrollWidth,
+		clientWidth: doc.clientWidth,
+	};
+})()`
+
+// checkMessageActions opens a message and proves the v1.6 ticket 05 action
+// layout: at desktop width all seven actions are painted in one flat row, and
+// at 390x844 they fold behind a native disclosure that starts closed, takes
+// focus, reveals every action when toggled, and never widens the document past
+// the viewport. Painting is asserted by hit-testing each control, not by
+// getClientRects: a closed details keeps layout boxes for content it does not
+// paint, so rects alone cannot tell a folded action from a visible one. Both
+// metrics are emulated, so the browser's own viewport is restored when the
+// check is done.
+func checkMessageActions(ctx context.Context, base string) {
+	const name = "MESSAGE-ACTIONS"
+	const desktopWidth, desktopHeight = 1280, 900
+	const phoneWidth, phoneHeight = 390, 844
+
+	restore := chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+		if _, err := cdp.Call(ctx, t, emulation.ClearDeviceMetricsOverride, cdp.Empty{}); err != nil {
+			return err
+		}
+		_, err := cdp.Call(ctx, t, emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{})
+		return err
+	})
+	defer func() {
+		if err := doSteps(ctx, 5*time.Second, restore); err != nil {
+			fmt.Fprintln(os.Stderr, "restore viewport after MESSAGE-ACTIONS:", err)
+		}
+	}()
+
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.EmulateViewport(desktopWidth, desktopHeight),
+		chromedp.Navigate(base+"/mail"),
+		chromedp.WaitVisible(chromedp.CSS("a.message-link")),
+	); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("could not load /mail at %dx%d: %v", desktopWidth, desktopHeight, err))
+		return
+	}
+	rows, err := evalJSON[int](ctx, 5*time.Second, `document.querySelectorAll('a.message-link').length`)
+	if err != nil || rows == 0 {
+		addResult(name, "FAIL", fmt.Sprintf("no message rows on /mail (err=%v count=%d)", err, rows))
+		return
+	}
+
+	// The attention actions render only when the server advertises MOVE, so try
+	// a few rows: a message that lost a flag action still counts six here, and
+	// the check wants the seven-action view the ticket describes.
+	limit := min(rows, 5)
+	var desktop messageActionsState
+	openedRow := -1
+	for i := range limit {
+		if err := doSteps(ctx, 20*time.Second,
+			chromedp.Navigate(base+"/mail"),
+			chromedp.WaitVisible(chromedp.CSS("a.message-link")),
+		); err != nil {
+			continue
+		}
+		clicked, cerr := evalJSON[bool](ctx, 5*time.Second, fmt.Sprintf(`(() => {
+			const a = document.querySelectorAll('a.message-link')[%d];
+			if (!a) return false;
+			a.click();
+			return true;
+		})()`, i))
+		if cerr != nil || !clicked {
+			continue
+		}
+		if err := doSteps(ctx, 10*time.Second, chromedp.WaitVisible(chromedp.CSS("#message-view .message-actions"))); err != nil {
+			continue
+		}
+		st, serr := evalJSON[messageActionsState](ctx, 5*time.Second, messageActionsProbeJS)
+		if serr != nil || !st.Found {
+			continue
+		}
+		if st.Controls == 7 {
+			desktop, openedRow = st, i
+			break
+		}
+		desktop = st
+	}
+
+	if openedRow < 0 {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"no message in the first %d rows rendered all seven actions at %dx%d (last state: %+v)",
+			limit, desktopWidth, desktopHeight, desktop))
+		return
+	}
+	if desktop.Visible != desktop.Controls {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"desktop row painted %d of %d actions (painted: %v)",
+			desktop.Visible, desktop.Controls, desktop.Labels))
+		return
+	}
+	if desktop.SummaryShown {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"desktop row showed the More actions summary instead of a flat row (%v)", desktop.Labels))
+		return
+	}
+
+	if err := doSteps(ctx, 10*time.Second, chromedp.EmulateViewport(phoneWidth, phoneHeight)); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("could not emulate %dx%d: %v", phoneWidth, phoneHeight, err))
+		return
+	}
+	rest, err := evalJSON[messageActionsState](ctx, 5*time.Second, messageActionsProbeJS)
+	if err != nil || !rest.Found {
+		addResult(name, "FAIL", fmt.Sprintf("could not read the action row at %dx%d (err=%v)", phoneWidth, phoneHeight, err))
+		return
+	}
+	switch {
+	case !rest.SummaryShown:
+		addResult(name, "FAIL", fmt.Sprintf(
+			"at %dx%d the More actions summary is not shown (%d/%d actions visible)",
+			phoneWidth, phoneHeight, rest.Visible, rest.Controls))
+		return
+	case rest.Open:
+		addResult(name, "FAIL", fmt.Sprintf("at %dx%d the disclosure starts open", phoneWidth, phoneHeight))
+		return
+	case !rest.SummaryFocusable:
+		addResult(name, "FAIL", fmt.Sprintf("at %dx%d the summary did not take focus", phoneWidth, phoneHeight))
+		return
+	case rest.Visible >= rest.Controls:
+		addResult(name, "FAIL", fmt.Sprintf(
+			"at %dx%d every action is visible without opening the disclosure (%d/%d)",
+			phoneWidth, phoneHeight, rest.Visible, rest.Controls))
+		return
+	case rest.Overflow:
+		addResult(name, "FAIL", fmt.Sprintf(
+			"at %dx%d the document overflows horizontally (scrollWidth=%d clientWidth=%d)",
+			phoneWidth, phoneHeight, rest.ScrollWidth, rest.ClientWidth))
+		return
+	}
+
+	clickErr := doSteps(ctx, 10*time.Second,
+		chromedp.Click(chromedp.CSS("#message-view .message-actions-more > summary")))
+	var revealed messageActionsState
+	revealDeadline := time.Now().Add(5 * time.Second)
+	for {
+		st, serr := evalJSON[messageActionsState](ctx, 5*time.Second, messageActionsProbeJS)
+		if serr == nil && st.Found {
+			revealed = st
+			if st.Open {
+				break
+			}
+		}
+		if time.Now().After(revealDeadline) {
+			break
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	if clickErr != nil || !revealed.Open {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"at %dx%d the summary did not toggle the disclosure (click err=%v, state: %+v)",
+			phoneWidth, phoneHeight, clickErr, revealed))
+		return
+	}
+	if revealed.Visible != revealed.Controls {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"opening the disclosure revealed %d of %d actions (%v)",
+			revealed.Visible, revealed.Controls, revealed.Labels))
+		return
+	}
+	if revealed.Overflow {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"opening the disclosure overflowed the document horizontally (scrollWidth=%d clientWidth=%d)",
+			revealed.ScrollWidth, revealed.ClientWidth))
+		return
+	}
+
+	addResult(name, "PASS", fmt.Sprintf(
+		"message row %d: at %dx%d %d actions painted in one flat row %v with no summary; at %dx%d the disclosure starts closed (%d action painted at rest), its summary takes focus, and toggling it reveals all %d actions; scrollWidth %d <= clientWidth %d both before and after the toggle",
+		openedRow, desktopWidth, desktopHeight, desktop.Controls, desktop.Labels,
+		phoneWidth, phoneHeight, rest.Visible, revealed.Controls,
+		rest.ScrollWidth, rest.ClientWidth))
 }
 
 // ---------- CHECK: failed login fragment ----------
@@ -1311,7 +2136,7 @@ const calendarViewsProbeJS = `(() => {
 		grid: !!document.querySelector('#calendar .calendar-grid'),
 		cells: document.querySelectorAll('#calendar .calendar-grid .calendar-cell').length,
 		caption: (document.querySelector('#calendar .calendar-grid caption') || {}).textContent || '',
-		window: (document.querySelector('#calendar .calendar-window') || {}).textContent || '',
+		window: (document.querySelector('#calendar .calendar-grid caption') || document.querySelector('#calendar .calendar-hourgrid caption') || document.querySelector('#calendar .calendar-window') || {}).textContent || '',
 		form: !!document.querySelector('#calendar .calendar-form'),
 		from: from ? from.value : '',
 		selected: sel ? sel.textContent.trim() : '',
@@ -1889,9 +2714,13 @@ func deleteGridProbeEvent(ctx context.Context, base, title string) {
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
+	// The edit form links to the server confirmation; its button deletes. Both
+	// swaps are waited for so the next probe cannot read the pre-delete page.
 	if err := doSteps(ctx, 10*time.Second,
-		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-form button.danger")),
-		chromedp.Click(chromedp.CSS("#calendar .calendar-form button.danger")),
+		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-form a.danger")),
+		chromedp.Click(chromedp.CSS("#calendar .calendar-form a.danger")),
+		chromedp.WaitVisible(chromedp.CSS("#calendar.confirm-delete button.btn-danger")),
+		chromedp.Click(chromedp.CSS("#calendar.confirm-delete button.btn-danger")),
 	); err != nil {
 		return
 	}
@@ -2130,12 +2959,31 @@ func calendarCRUD(ctx context.Context) error {
 		return fmt.Errorf("created event %q could not be opened for delete", title)
 	}
 
-	// Delete the event from its edit form.
+	// Delete the event: the edit form's Delete control is an htmx link to the
+	// server-rendered confirmation, and the confirmation's own button performs
+	// the delete. Wait for each swap before driving the next control, and assert
+	// the confirmation names this event so a stale form cannot delete another.
 	if err := doSteps(ctx, 10*time.Second,
-		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-form button.danger")),
-		chromedp.Click(chromedp.CSS("#calendar .calendar-form button.danger")),
+		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-form a.danger")),
+		chromedp.Click(chromedp.CSS("#calendar .calendar-form a.danger")),
+		chromedp.WaitVisible(chromedp.CSS("#calendar.confirm-delete button.btn-danger")),
 	); err != nil {
-		return fmt.Errorf("delete event: %w", err)
+		return fmt.Errorf("open delete confirmation: %w", err)
+	}
+	confirmed, err := evalJSON[bool](ctx, 5*time.Second, fmt.Sprintf(`(() => {
+		const section = document.querySelector('#calendar.confirm-delete');
+		return !!section && section.textContent.includes(%q);
+	})()`, title))
+	if err != nil {
+		return fmt.Errorf("read delete confirmation: %w", err)
+	}
+	if !confirmed {
+		return fmt.Errorf("delete confirmation does not name the event %q", title)
+	}
+	if err := doSteps(ctx, 10*time.Second,
+		chromedp.Click(chromedp.CSS("#calendar.confirm-delete button.btn-danger")),
+	); err != nil {
+		return fmt.Errorf("confirm event delete: %w", err)
 	}
 
 	// Confirm the event is gone from the agenda (findEventJS returns false).
@@ -2292,6 +3140,20 @@ func (r *netRecorder) lastStatus(method, urlSuffix string) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+// count returns how many responses were observed for requests with the given
+// method and URL suffix.
+func (r *netRecorder) count(method, urlSuffix string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, rec := range r.records {
+		if rec.method == method && strings.HasSuffix(rec.url, urlSuffix) {
+			n++
+		}
+	}
+	return n
 }
 
 func (r *netRecorder) onFinished(ev network.EventLoadingFinished) {

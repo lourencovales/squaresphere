@@ -93,6 +93,7 @@ func TestRealtimeRendersOOBRefreshForMatchingEvent(t *testing.T) {
 		`hx-get="/mail/updates?folder=INBOX&amp;page=1"`,
 		`hx-swap-oob="true"`,
 		`id="message-list"`,
+		`data-folder="INBOX"`,
 		`id="folder-list"`,
 		`live update`,
 		`class="unread-badge">2<`,
@@ -289,5 +290,82 @@ func TestRealtimeSecondPollDoesNotReconcile(t *testing.T) {
 	}
 	if store.syncCalls != 1 {
 		t.Errorf("after poll #2 syncCalls = %d, want 1 (no reconcile on a live watcher)", store.syncCalls)
+	}
+}
+
+// TestRealtimePollURLCarriesTheQuickFilter proves the poller subscribes to the
+// list the user is looking at, filter included: a swap that forgot the filter
+// would widen a narrowed list on the next delivered message.
+func TestRealtimePollURLCarriesTheQuickFilter(t *testing.T) {
+	store := &fakeMessageStore{rows: []MailMessage{{UID: 1, Subject: "invoice"}}}
+	s := messageTestServer(t, store)
+
+	rec := httptest.NewRecorder()
+	s.handleMail(rec, messageRequest(t, "/mail?folder=INBOX&q=invoice&unread=1"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("handleMail status = %d, want 200", rec.Code)
+	}
+	want := `hx-get="/mail/updates?folder=INBOX&amp;page=1&amp;q=invoice&amp;unread=1"`
+	if !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("poller does not carry the quick filter (%q):\n%s", want, rec.Body.String())
+	}
+}
+
+// TestRealtimeSwapKeepsTheQuickFilter proves an OOB list refresh answers with the
+// filtered page and its match count, not the whole folder.
+func TestRealtimeSwapKeepsTheQuickFilter(t *testing.T) {
+	store := &fakeMessageStore{
+		exists:  9,
+		matches: 2,
+		rows:    []MailMessage{{UID: 1, Subject: "invoice"}},
+	}
+	src := &fakeFolderSource{folders: []*FolderNode{{Name: "INBOX"}}}
+	factory := liveBusFactory()
+	mgr := NewWatcherManager(factory.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
+	t.Cleanup(mgr.Close)
+	s := realtimeTestServer(t, store, src, mgr)
+
+	req := messageRequest(t, "/mail/updates?folder=INBOX&page=1&q=invoice&flagged=1")
+	req.Header.Set("HX-Request", "true")
+	rec := awaitEvent(t, s, req, factory, updates.Event{Mailbox: "INBOX", Kind: updates.KindNew, NumMessages: 3})
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if !store.lastQuery.Filtering {
+		t.Fatal("realtime swap rebuilt the list without the filter")
+	}
+	if store.lastQuery.Filter.Text != "invoice" {
+		t.Errorf("realtime swap filter text = %q, want %q", store.lastQuery.Filter.Text, "invoice")
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`hx-get="/mail/updates?flagged=1&amp;folder=INBOX&amp;page=1&amp;q=invoice"`,
+		`<span class="mail-count-matches">2 matches</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("realtime swap missing %q:\n%s", want, body)
+		}
+	}
+}
+
+// TestRealtimeFilterResetsThePolledPage proves the poll follows the list
+// handler's page rule: a filtered list is page 1, so the re-armed poll cannot
+// ask for a page the filter never shows.
+func TestRealtimeFilterResetsThePolledPage(t *testing.T) {
+	store := &fakeMessageStore{rows: []MailMessage{{UID: 1, Subject: "invoice"}}}
+	src := &fakeFolderSource{folders: []*FolderNode{{Name: "INBOX"}}}
+	factory := liveBusFactory()
+	mgr := NewWatcherManager(factory.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
+	t.Cleanup(mgr.Close)
+	s := realtimeTestServer(t, store, src, mgr)
+
+	req := messageRequest(t, "/mail/updates?folder=INBOX&page=4&q=invoice")
+	req.Header.Set("HX-Request", "true")
+	rec := awaitEvent(t, s, req, factory, updates.Event{Mailbox: "INBOX", Kind: updates.KindNew, NumMessages: 3})
+
+	want := `hx-get="/mail/updates?folder=INBOX&amp;page=1&amp;q=invoice"`
+	if !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("re-armed poll does not reset the page (%q):\n%s", want, rec.Body.String())
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -221,6 +222,87 @@ func (s *Server) handleFilterActivate(w http.ResponseWriter, r *http.Request) {
 	}
 	s.reloadFilters(r.Context(), user, &page, name)
 	s.renderFilters(w, r, page, http.StatusOK)
+}
+
+// filterDeleteConfirmView is the render model for the Sieve-script delete
+// confirmation fragment: which script would go, whether it is the active one,
+// and the editor it returns to on Cancel.
+type filterDeleteConfirmView struct {
+	CSRFToken string
+	Name      string
+	Active    bool
+	CancelURL string
+}
+
+// DeleteConfirmURL is the GET confirmation the picker's Delete control opens
+// for the script the editor has loaded.
+func (p filtersPage) DeleteConfirmURL() string {
+	return filterDeleteConfirmURL(p.Selected)
+}
+
+// filterDeleteConfirmURL is the GET confirmation endpoint for one script.
+func filterDeleteConfirmURL(name string) string {
+	return "/filters/delete/confirm?script=" + url.QueryEscape(name)
+}
+
+// filtersScriptURL is the filter editor showing name, the confirmation's
+// Cancel target.
+func filtersScriptURL(name string) string {
+	return "/filters?script=" + url.QueryEscape(name)
+}
+
+// handleFilterDeleteConfirm renders the delete confirmation for one script, so
+// Delete asks before it removes it from the mail server. The POST route it
+// submits to is unchanged, and nothing here writes.
+func (s *Server) handleFilterDeleteConfirm(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	// A confirmation that cannot name its script sends the user back to the
+	// editor with the reason, so the picker still works from there.
+	name := strings.TrimSpace(r.URL.Query().Get("script"))
+	showEditor := func(message string) {
+		page := s.filtersView(r.Context(), user, name)
+		page.Error = message
+		s.renderFilters(w, r, page, http.StatusOK)
+	}
+	if name == "" {
+		showEditor("Select a script to delete.")
+		return
+	}
+	if s.filters == nil {
+		showEditor("")
+		return
+	}
+	snap, err := s.filters.Load(r.Context(), user.Username, user.Password, name)
+	if err != nil {
+		showEditor(filterError(r.Context(), s, "load filter script", err))
+		return
+	}
+	active, found := false, false
+	for _, script := range snap.Scripts {
+		if script.Name == name {
+			active, found = script.Active, true
+			break
+		}
+	}
+	if !found {
+		showEditor("That script could not be found. Please reload the page and try again.")
+		return
+	}
+	view := filterDeleteConfirmView{
+		CSRFToken: user.CSRFToken,
+		Name:      name,
+		Active:    active,
+		CancelURL: filtersScriptURL(name),
+	}
+	if err := s.render.Render(w, r, "filter-delete-confirm", view); err != nil {
+		s.logger.ErrorContext(r.Context(), "render filter delete confirmation",
+			"request_id", RequestID(r.Context()), "error", err)
+		s.renderError(w, r, http.StatusInternalServerError, "")
+	}
 }
 
 // handleFilterDelete removes a script (DELETESCRIPT) and re-renders.

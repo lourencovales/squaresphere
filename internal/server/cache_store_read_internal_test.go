@@ -17,13 +17,22 @@ import (
 type fakeEnvelopes struct {
 	rows     []cache.Envelope
 	count    int
+	matches  int
 	listErr  error
 	countErr error
 
-	countCalls int
-	upserts    []cache.Envelope
-	batches    [][]cache.Envelope
-	deleted    []string
+	countCalls     int
+	filteredLists  int
+	filteredCounts int
+	lastFilter     cache.ListFilter
+	// searchAllCalls and lastSearch count and record the cross-mailbox search
+	// path, so a test can prove a scope choice reached SearchAll (and that a
+	// folder search did not).
+	searchAllCalls int
+	lastSearch     cache.SearchFilter
+	upserts        []cache.Envelope
+	batches        [][]cache.Envelope
+	deleted        []string
 }
 
 func (f *fakeEnvelopes) Upsert(_ context.Context, e cache.Envelope) error {
@@ -40,6 +49,18 @@ func (f *fakeEnvelopes) List(context.Context, int64, string, uint32, int, int) (
 	return f.rows, f.listErr
 }
 
+func (f *fakeEnvelopes) ListFiltered(_ context.Context, _ int64, _ string, _ uint32, filter cache.ListFilter, _, _ int) ([]cache.Envelope, error) {
+	f.filteredLists++
+	f.lastFilter = filter
+	return f.rows, f.listErr
+}
+
+func (f *fakeEnvelopes) CountFiltered(_ context.Context, _ int64, _ string, _ uint32, filter cache.ListFilter) (int, error) {
+	f.filteredCounts++
+	f.lastFilter = filter
+	return f.matches, f.countErr
+}
+
 func (f *fakeEnvelopes) Count(context.Context, int64, string, uint32) (int, error) {
 	f.countCalls++
 	return f.count, f.countErr
@@ -49,8 +70,18 @@ func (f *fakeEnvelopes) Search(context.Context, int64, string, uint32, cache.Sea
 	return f.rows, f.listErr
 }
 
+func (f *fakeEnvelopes) SearchAll(_ context.Context, _ int64, filter cache.SearchFilter, _, _ int) ([]cache.Envelope, error) {
+	f.searchAllCalls++
+	f.lastSearch = filter
+	return f.rows, f.listErr
+}
+
 func (f *fakeEnvelopes) SetFlag(context.Context, int64, string, uint32, uint32, int32, bool) error {
 	return nil
+}
+
+func (f *fakeEnvelopes) SetFlags(context.Context, int64, string, uint32, []uint32, int32, bool) (int64, error) {
+	return 0, nil
 }
 
 func (f *fakeEnvelopes) Delete(context.Context, int64, string, uint32, uint32) error { return nil }
@@ -80,6 +111,9 @@ func (f *fakeIndexRepo) Update(_ context.Context, s cache.MailboxState) error {
 	return nil
 }
 
+// Invalidate is the move flow's write; these read-path tests do not move.
+func (f *fakeIndexRepo) Invalidate(context.Context, int64, string) error { return nil }
+
 // oneEnvelope builds a cached row carrying a decodable envelope document.
 func oneEnvelope(t *testing.T, uid uint32, subject string) cache.Envelope {
 	t.Helper()
@@ -104,6 +138,62 @@ func TestListMessagesReportsFolderNotSynced(t *testing.T) {
 	store := &CachedMessageStore{index: &fakeIndexRepo{err: cache.ErrNotFound}, envelopes: &fakeEnvelopes{}}
 	if _, err := store.ListMessages(t.Context(), listQuery(), 50, 0); !errors.Is(err, ErrFolderNotSynced) {
 		t.Fatalf("ListMessages = %v, want ErrFolderNotSynced", err)
+	}
+}
+
+// TestListMessagesFilteredReadsFilteredRowsAndMatchCount proves the store takes
+// the filtered query and the matching count when the request carries a quick
+// filter, so the header cannot report a number the rows disagree with.
+func TestListMessagesFilteredReadsFilteredRowsAndMatchCount(t *testing.T) {
+	env := &fakeEnvelopes{rows: []cache.Envelope{oneEnvelope(t, 5, "invoice")}, matches: 2}
+	store := &CachedMessageStore{
+		index:     &fakeIndexRepo{state: cache.MailboxState{UserID: 1, Mailbox: "INBOX", UIDValidity: 9, Exists: 12}},
+		envelopes: env,
+	}
+	q := listQuery()
+	q.Filter = cache.ListFilter{Text: "invoice", NotFlags: imap.FlagSeen}
+	q.Filtering = true
+
+	page, err := store.ListMessages(t.Context(), q, 50, 0)
+	if err != nil {
+		t.Fatalf("ListMessages: %v", err)
+	}
+	if env.filteredLists != 1 {
+		t.Errorf("filtered list queries = %d, want 1", env.filteredLists)
+	}
+	if env.filteredCounts != 1 {
+		t.Errorf("filtered count queries = %d, want 1", env.filteredCounts)
+	}
+	if env.lastFilter != q.Filter {
+		t.Errorf("store filter = %+v, want %+v", env.lastFilter, q.Filter)
+	}
+	if page.Matches != 2 {
+		t.Errorf("Matches = %d, want 2", page.Matches)
+	}
+	if page.Exists != 12 {
+		t.Errorf("Exists = %d, want the folder total 12", page.Exists)
+	}
+	// A complete folder caches the server's count; the unfiltered count query is
+	// not issued, because it would answer a different question.
+	if env.countCalls != 0 {
+		t.Errorf("unfiltered count queries = %d, want 0", env.countCalls)
+	}
+}
+
+// TestListMessagesUnfilteredSkipsTheFilteredQueries proves a plain folder list
+// costs no extra queries: the filter path is opt-in, not a second read.
+func TestListMessagesUnfilteredSkipsTheFilteredQueries(t *testing.T) {
+	env := &fakeEnvelopes{rows: []cache.Envelope{oneEnvelope(t, 5, "hi")}}
+	store := &CachedMessageStore{
+		index:     &fakeIndexRepo{state: cache.MailboxState{UserID: 1, Mailbox: "INBOX", UIDValidity: 9, Exists: 1}},
+		envelopes: env,
+	}
+
+	if _, err := store.ListMessages(t.Context(), listQuery(), 50, 0); err != nil {
+		t.Fatalf("ListMessages: %v", err)
+	}
+	if env.filteredLists != 0 || env.filteredCounts != 0 {
+		t.Errorf("filtered queries = %d list / %d count, want 0 / 0", env.filteredLists, env.filteredCounts)
 	}
 }
 
@@ -297,6 +387,58 @@ func TestSearchSurfacesIndexError(t *testing.T) {
 	store := NewCachedSearchStore(nil, &fakeIndexRepo{err: boom}, &fakeEnvelopes{})
 	if _, err := store.Search(t.Context(), SearchQuery{UserID: 1, Mailbox: "INBOX", Subject: "hi"}, 20, 0); !errors.Is(err, boom) {
 		t.Fatalf("Search = %v, want the index error rather than a fallback", err)
+	}
+}
+
+// TestSearchAllFoldersReadsTheCrossMailboxCache proves the All folders scope is
+// answered from the envelope cache across mailboxes — no mailbox index needed,
+// no IMAP — and that each result carries the folder it came from so the page can
+// label and link it.
+func TestSearchAllFoldersReadsTheCrossMailboxCache(t *testing.T) {
+	inbox := oneEnvelope(t, 5, "Quarterly report")
+	archive := oneEnvelope(t, 9, "Quarterly report archived")
+	archive.Mailbox = "Archive"
+	archive.UIDValidity = 10
+	env := &fakeEnvelopes{rows: []cache.Envelope{archive, inbox}}
+	// No index rows: an All folders search must not need per-mailbox state.
+	store := NewCachedSearchStore(nil, &fakeIndexRepo{err: errors.New("index must not be read")}, env)
+
+	res, err := store.Search(t.Context(), SearchQuery{UserID: 1, Mailbox: "INBOX", AllFolders: true, Subject: "report"}, 20, 0)
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if res.Source != SearchSourceCache {
+		t.Errorf("Source = %v, want the cache", res.Source)
+	}
+	if env.searchAllCalls != 1 {
+		t.Errorf("SearchAll calls = %d, want 1", env.searchAllCalls)
+	}
+	if env.lastSearch.Subject != "report" {
+		t.Errorf("SearchAll filter subject = %q, want report", env.lastSearch.Subject)
+	}
+	if len(res.Messages) != 2 {
+		t.Fatalf("Messages = %+v, want both rows", res.Messages)
+	}
+	for i, want := range []string{"Archive", "INBOX"} {
+		if res.Messages[i].Folder != want {
+			t.Errorf("message %d folder = %q, want %q", i, res.Messages[i].Folder, want)
+		}
+	}
+}
+
+// TestSearchAllFoldersRefusesABodyTerm proves the store keeps the folder
+// boundary the page states: a body term has no cross-mailbox answer, so the
+// store refuses it instead of dropping the term or fanning IMAP SEARCH out.
+func TestSearchAllFoldersRefusesABodyTerm(t *testing.T) {
+	env := &fakeEnvelopes{}
+	store := NewCachedSearchStore(nil, &fakeIndexRepo{}, env)
+
+	_, err := store.Search(t.Context(), SearchQuery{UserID: 1, Mailbox: "INBOX", AllFolders: true, Text: "hello"}, 20, 0)
+	if err == nil {
+		t.Fatal("a cross-mailbox body search returned no error")
+	}
+	if env.searchAllCalls != 0 {
+		t.Errorf("SearchAll calls = %d, want 0", env.searchAllCalls)
 	}
 }
 

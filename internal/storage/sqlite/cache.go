@@ -61,6 +61,18 @@ ON CONFLICT (user_id, mailbox) DO UPDATE SET
 	return nil
 }
 
+// Invalidate deletes the mailbox index row for (userID, mailbox), so the next
+// open cold-syncs the folder and learns its UIDVALIDITY and UIDNEXT from the
+// server. A move changes both without telling the cache which UIDs the
+// destination now holds. Deleting a row that is not there is not an error.
+func (r *IndexRepository) Invalidate(ctx context.Context, userID int64, mailbox string) error {
+	const query = `DELETE FROM mailbox_index WHERE user_id = ? AND mailbox = ?`
+	if _, err := r.db.ExecContext(ctx, query, userID, mailbox); err != nil {
+		return fmt.Errorf("invalidate mailbox index %d/%q: %w", userID, mailbox, err)
+	}
+	return nil
+}
+
 // EnvelopeRepository is the SQLite implementation of cache.EnvelopeStore: the
 // envelope_cache list metadata, including search.
 type EnvelopeRepository struct {
@@ -162,6 +174,71 @@ func (r *EnvelopeRepository) Count(ctx context.Context, userID int64, mailbox st
 	return n, nil
 }
 
+// ListFiltered returns one page of cached envelopes matching f, newest first,
+// with the same total order as List. The text criterion matches the Subject or
+// any From display name/mailbox@host; the two are ORed so the quick filter is
+// one field. It uses the trigram index for terms long enough to have one and
+// the JSON scan otherwise, exactly as Search does.
+func (r *EnvelopeRepository) ListFiltered(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f cache.ListFilter, limit, offset int) ([]cache.Envelope, error) {
+	if limit < 1 {
+		return nil, fmt.Errorf("list filtered envelopes %d/%q: limit must be at least 1, got %d", userID, mailbox, limit)
+	}
+	if offset < 0 {
+		return nil, fmt.Errorf("list filtered envelopes %d/%q: offset must not be negative, got %d", userID, mailbox, offset)
+	}
+
+	conds, args := listFilterConds(userID, mailbox, uidValidity, f)
+	query := `SELECT ` + envelopeColumns + `
+FROM envelope_cache
+WHERE ` + strings.Join(conds, "\n  AND ") + `
+ORDER BY internaldate DESC NULLS LAST, uid DESC
+LIMIT ? OFFSET ?`
+	args = append(args, limit, offset)
+
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list filtered envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	defer rows.Close()
+
+	out, err := scanEnvelopes(rows)
+	if err != nil {
+		return nil, fmt.Errorf("list filtered envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	return out, nil
+}
+
+// CountFiltered counts the cached envelopes matching f, using the same
+// predicates as ListFiltered so a page and its match count cannot disagree.
+func (r *EnvelopeRepository) CountFiltered(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f cache.ListFilter) (int, error) {
+	conds, args := listFilterConds(userID, mailbox, uidValidity, f)
+	query := `SELECT count(*) FROM envelope_cache WHERE ` + strings.Join(conds, "\n  AND ")
+	var n int
+	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count filtered envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	return n, nil
+}
+
+// listFilterConds builds the shared WHERE predicates and arguments for a
+// filtered list and its count, so the two cannot drift.
+func listFilterConds(userID int64, mailbox string, uidValidity uint32, f cache.ListFilter) ([]string, []any) {
+	conds := []string{"user_id = ?", "mailbox = ?", "uidvalidity = ?"}
+	args := []any{userID, mailbox, uidValidity}
+	if f.Text != "" {
+		if phrase, ok := ftsPhrase(f.Text); ok {
+			conds = append(conds, "envelope_cache.rowid IN (SELECT rowid FROM envelope_fts WHERE envelope_fts MATCH ?)")
+			args = append(args, "(subject : "+phrase+" OR {from_names from_addrs} : "+phrase+")")
+		} else {
+			conds = append(conds, "(instr(lower(json_extract(envelope, '$.subject')), lower(?)) > 0 OR "+addressScanCond("$.from")+")")
+			args = append(args, f.Text, f.Text, f.Text)
+		}
+	}
+	conds = append(conds, "(flags & ?) = ?", "(flags & ?) = 0")
+	args = append(args, f.HasFlags, f.HasFlags, f.NotFlags)
+	return conds, args
+}
+
 // Search returns up to limit envelopes for (userID, mailbox, uidValidity) that
 // match f, in the same order List pages them.
 //
@@ -186,10 +263,70 @@ func (r *EnvelopeRepository) Search(ctx context.Context, userID int64, mailbox s
 		return nil, fmt.Errorf("search envelopes %d/%q: offset must not be negative, got %d", userID, mailbox, offset)
 	}
 
-	conds := []string{"user_id = ?", "mailbox = ?", "uidvalidity = ?"}
-	args := []any{userID, mailbox, uidValidity}
-	// addText applies one text criterion: through the trigram index when the
-	// term is long enough, else through the given JSON-scan condition.
+	conds, args := searchConds(userID, mailbox, uidValidity, f)
+	query := `SELECT ` + envelopeColumns + `
+FROM envelope_cache
+WHERE ` + strings.Join(conds, "\n  AND ") + `
+ORDER BY internaldate DESC NULLS LAST, uid DESC
+LIMIT ? OFFSET ?`
+	args = append(args, limit, offset)
+
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("search envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	defer rows.Close()
+
+	out, err := scanEnvelopes(rows)
+	if err != nil {
+		return nil, fmt.Errorf("search envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	return out, nil
+}
+
+// SearchAll is Search across every mailbox cached for userID: the same criteria
+// and the same newest-first order, with the mailbox breaking the tie the UID
+// cannot break across folders so paging stays total. Each row carries its own
+// Mailbox, so a cross-folder result can label and link the folder it came from.
+func (r *EnvelopeRepository) SearchAll(ctx context.Context, userID int64, f cache.SearchFilter, limit, offset int) ([]cache.Envelope, error) {
+	if limit < 1 {
+		return nil, fmt.Errorf("search all envelopes %d: limit must be at least 1, got %d", userID, limit)
+	}
+	if offset < 0 {
+		return nil, fmt.Errorf("search all envelopes %d: offset must not be negative, got %d", userID, offset)
+	}
+
+	conds, args := searchConds(userID, "", 0, f)
+	query := `SELECT ` + envelopeColumns + `
+FROM envelope_cache
+WHERE ` + strings.Join(conds, "\n  AND ") + `
+ORDER BY internaldate DESC NULLS LAST, uid DESC, mailbox ASC
+LIMIT ? OFFSET ?`
+	args = append(args, limit, offset)
+
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("search all envelopes %d: %w", userID, err)
+	}
+	defer rows.Close()
+
+	out, err := scanEnvelopes(rows)
+	if err != nil {
+		return nil, fmt.Errorf("search all envelopes %d: %w", userID, err)
+	}
+	return out, nil
+}
+
+// searchConds builds the WHERE predicates and arguments the folder search and
+// the cross-mailbox search share, so the two cannot drift apart. An empty
+// mailbox scopes the query to every cached mailbox for userID.
+func searchConds(userID int64, mailbox string, uidValidity uint32, f cache.SearchFilter) ([]string, []any) {
+	conds := []string{"user_id = ?"}
+	args := []any{userID}
+	if mailbox != "" {
+		conds = append(conds, "mailbox = ?", "uidvalidity = ?")
+		args = append(args, mailbox, uidValidity)
+	}
 	addText := func(term, ftsColumns, scanCond string, scanArgs ...any) {
 		if term == "" {
 			return
@@ -217,25 +354,7 @@ func (r *EnvelopeRepository) Search(ctx context.Context, userID int64, mailbox s
 	}
 	conds = append(conds, "(flags & ?) = ?", "(flags & ?) = 0")
 	args = append(args, f.HasFlags, f.HasFlags, f.NotFlags)
-
-	query := `SELECT ` + envelopeColumns + `
-FROM envelope_cache
-WHERE ` + strings.Join(conds, "\n  AND ") + `
-ORDER BY internaldate DESC NULLS LAST, uid DESC
-LIMIT ? OFFSET ?`
-	args = append(args, limit, offset)
-
-	rows, err := r.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("search envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
-	}
-	defer rows.Close()
-
-	out, err := scanEnvelopes(rows)
-	if err != nil {
-		return nil, fmt.Errorf("search envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
-	}
-	return out, nil
+	return conds, args
 }
 
 // ftsPhrase returns term as an FTS5 phrase and reports whether the trigram
@@ -300,6 +419,32 @@ WHERE user_id = ? AND mailbox = ? AND uidvalidity = ? AND uid = ?`
 		return fmt.Errorf("set envelope flag %d/%q/%d/%d: %w", userID, mailbox, uidValidity, uid, err)
 	}
 	return nil
+}
+
+// SetFlags is SetFlag for a whole selection: it sets or clears the bits in flag
+// on every envelope in uids in one statement, and returns how many rows the
+// statement matched. A UID with no row is not an error and is not counted, and
+// an empty set is a no-op.
+func (r *EnvelopeRepository) SetFlags(ctx context.Context, userID int64, mailbox string, uidValidity uint32, uids []uint32, flag int32, on bool) (int64, error) {
+	if len(uids) == 0 {
+		return 0, nil
+	}
+	placeholders := make([]string, len(uids))
+	args := make([]any, 0, 5+len(uids))
+	args = append(args, on, flag, flag, userID, mailbox, uidValidity)
+	for i, uid := range uids {
+		placeholders[i] = "?"
+		args = append(args, int64(uid))
+	}
+	query := `
+UPDATE envelope_cache
+SET flags = CASE WHEN ? THEN flags | ? ELSE flags & ~? END
+WHERE user_id = ? AND mailbox = ? AND uidvalidity = ? AND uid IN (` + strings.Join(placeholders, ", ") + `)`
+	result, err := r.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, fmt.Errorf("set envelope flags %d/%q/%d (%d uids): %w", userID, mailbox, uidValidity, len(uids), err)
+	}
+	return result.RowsAffected()
 }
 
 // Delete removes the envelope keyed by (userID, mailbox, uidValidity, uid). It

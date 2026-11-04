@@ -4,6 +4,237 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
+## [v1.7] - 2026-10-30
+
+Visual density release: **the interface composes instead of stacking.** No
+protocol, storage, routing, interaction-model or colour change — v1.7 is CSS and
+template structure only: every route, handler and script behaviour is unchanged,
+every behaviour test still passes unmodified (one CSS seam test now asserts
+the token it reads), the everforest palette and both
+themes are untouched, and the phone keeps the shape v1.6 gave it. What changes is
+geometry: content has a measure, the shell centres, and every surface composes
+from one grammar instead of stretching blocks across whatever width it is given.
+
+- **A layout grammar, declared once.** `static/app.css` now carries the geometry
+  as `:root` custom properties: `--shell-measure` (`84rem`), three measures
+  (`--measure-prose` `72ch`, `--measure-form` `30rem`, `--measure-dialog`
+  `34rem`), one control scale (`--control-height` `2.25rem` with a `2.75rem`
+  phone step), one quarter-rem spacing ladder (`--space-1` through `--space-4`),
+  and the pane proportions (`--pane-sidebar-min` `12rem`,
+  `--pane-sidebar-width` `16rem`, `--pane-list-min` `24rem`, `--pane-gap`
+  `0.75rem`). `DESIGN.md` codifies the five rules and the `baseline-ui` skill
+  checks them, so a later surface cannot drift back to full-width stacking. The
+  grammar caps and composes; it does not compact.
+- **Wide screens balance.** `#main` stops growing at `84rem` and centres what is
+  left over, so a 1440- or 3072-pixel window reads as a page with even gutters
+  instead of a workspace pinned to its left edge. The offline banner and the
+  status footer stay full-bleed outside it.
+- **The mailbox is composed panes.** The desktop mail surface is the grammar's
+  two tracks — a navigation sidebar between `12rem` and `16rem` beside one
+  flexible column floored at `24rem`, a `0.75rem` gap apart. An opened message
+  takes that flexible column in place of the list rather than claiming a third
+  track, so opening a message never reflows the shell; the app bar and the
+  sidebar space on the ladder. v1.6 focus, history and search-return behaviour is
+  byte-for-byte unchanged.
+- **The search page pairs form and results.** The criteria form is a shrinkable
+  column of the form measure beside the result pane, which keeps the list
+  minimum; the retired `42rem` literal is gone. Between `48rem` and the width at
+  which both tracks fit at their measures, the form column gives way inside the
+  page rather than pushing the grid past the viewport — the case a 769–899px
+  window used to overflow.
+- **The message view holds a readable line.** The header block stays chrome and
+  spans the pane; the body, the notices, the attachments and the pager sit in one
+  prose-measure column instead of running the width of a wide window.
+- **Compose and login are measured surfaces.** Compose is capped at the form
+  measure with its address rows on the `7rem` label column and its wide rows
+  taking the measure itself; the draft notice, the form, the status line and the
+  sent completion land on that one column, and a whole-page compose centres in
+  the shell. The login panel keeps its `min(26rem, 100% - 2rem)` centred cap and
+  spaces from the ladder.
+- **The calendar sits in the measure it needs.** The event form is capped at the
+  form measure with a label column that collapses below `48rem`; the day view's
+  hour grid and the agenda take the prose measure, while the week grid keeps the
+  pane's width, because seven columns are what that width is for. `/calendar`
+  owes the page its inset and the in-pane calendar keeps its v1.6 placement; the
+  delete confirmation stays a panel at the dialog measure.
+- **Settings, contacts and filters are pages, not stretched blocks.** A shared
+  `.page` column — two form measures plus the gap, centred in the shell — carries
+  all three: settings sets Preferences beside the send-as identities with the
+  reminders across the foot, contacts sets the address book beside the form that
+  edits it, and filters stacks its panels in the order its own instructions
+  describe. The identity, contact and filter delete confirmations are panels at
+  the dialog measure, centred with the page's inset.
+- **Accepted limitations.** No assistive-technology (AT) pass was run, and browser
+  smoke remains in `tools/browser-smoke/` outside CI. The filter
+  delete-confirmation could not be rendered on the reference dev server
+  (ManageSieve is unreachable there), so it is pinned structurally by the shared
+  `.confirm-delete` rules and the template test rather than by a screenshot. The
+  two settings tracks sit `12px` under the form measure because `.page`'s padding
+  is inside its border box (report-only). In-pane compose is deliberately
+  left-aligned — the pane's padding is the inset, and a cap is a maximum, never a
+  target — and the calendar's delete confirmation keeps its v1.6 placement rather
+  than centring.
+
+## [v1.6] - 2026-10-30
+
+UX continuity and recovery release: **focus, history and recovery stop being
+accidental.** No schema, protocol or delete-semantics change; the six new routes
+are additive, and the saved draft stays in `\Drafts` exactly as it always has.
+
+- **Focus survives a self-replacing swap.** The message view, the calendar
+  section, the search results and the two new delete confirmations move focus to
+  their heading; the message list asks for focus explicitly (`focus=list`) on a
+  Back or pager swap, so focus lands on the re-rendered list while a quick-filter
+  swap keeps focus in the filter input.
+- **Message open, prev/next and Back are real history entries.** `hx-push-url`
+  records each step, and a history restore is answered with the full page, not a
+  fragment, so the browser Back/Forward buttons restore the expected list,
+  message and search-origin states.
+- **Search-opened messages return to their results.** The origin travels in the
+  message URL as a same-origin-validated `back` parameter; a message opened from
+  search renders **Back to results** and prev/next walk the results, carrying
+  every criterion and scope, while a list origin returns to the filtered folder.
+- **Compose finishes with a completion view, not a stale form.** A successful
+  send replaces the editable form with a `Message sent` summary, any `\Sent`
+  filing warning, and next actions; the Send button is gone, so the same message
+  cannot be transmitted twice. A failed send keeps the typed content and chosen
+  attachments.
+- **The saved draft is discoverable and resumable.** Compose names the draft and
+  offers Resume and Discard; resuming restores recipients, subject, body and
+  format, send identity, threading headers and attachments. Discard is confirmed
+  on its own step and leaves what is typed in the form untouched.
+- **`j`/`k` move focus to each row's message link.** The row keeps the visual
+  `.selected` treatment, DOM focus moves onto its `.message-link`, and the
+  unsupported `aria-selected` attribute is gone from ordinary table rows; Enter
+  activates the focused link natively, and `x` toggles the same row.
+- **Sieve and calendar deletion ask first.** Both gain server-rendered
+  confirmations that name the object and the permanent effect, keep CSRF, and
+  restore the origin on Cancel. The calendar confirmation re-asks
+  occurrence-or-series for recurring events.
+- **Mobile message actions fold behind a native disclosure.** At phone width
+  Reply stays primary and Reply all/Forward/Flag/Delete fold into a
+  `<details>` disclosure with larger touch targets; above `48rem` the same markup
+  flattens, so the desktop row is unchanged.
+- **Calendar period appears once, and reminder colours are tokens.** Month,
+  Week and Day keep the grid's accessible caption; Agenda keeps its visible
+  label. The reminder strip's raw amber colours are replaced with the
+  `--surface-muted`/`--border` tokens.
+- **Accepted limitations.** No real assistive-technology (AT) pass was run.
+  A no-JavaScript sent form is answered with the completion
+  page, but a no-JavaScript refresh still re-POSTs the send (a pre-existing
+  browser behaviour, not new in v1.6). The draft model is one draft per account:
+  saving replaces the previous marker-tagged draft, so there is no draft list.
+  Browser smoke remains in `tools/browser-smoke/` and outside CI.
+
+## [v1.5] - 2026-10-28
+
+Triage release: **the list becomes a place to act.** No protocol, storage or
+security behaviour changed, with the deliberate exceptions named below — mail can
+now be moved with IMAP `MOVE`, and two folders can be created by using them. The
+visual language is untouched: no token, no second accent, no shadow.
+
+- **The list header carries the folder, its count and a quick filter.** The mail
+  pane names the current folder and shows the folder total, plus `N matches`
+  while filtering. One text field and three state chips (Unread, Flagged,
+  Attachments) query the folder **on the server**, reset to page 1, combine, and
+  write themselves to the URL so a filtered view is linkable and survives a
+  reload. An empty result and an empty folder keep separate messages, and a
+  filtered list says so.
+- **Density is a preference, and unread mail is separated from read mail.** A new
+  Settings choice, `List density` (`Auto`, `Compact`, `Comfortable`), fixes the
+  list's shape at every width instead of following the viewport; `Auto` is the
+  behaviour the app already had. On page 1 an `Earlier` divider is drawn after the
+  last unread row — date order and the row model are unchanged, and there is no
+  divider on later pages or while filtering.
+- **Rows can be selected, and a contextual action bar acts on the set.** Each row
+  has a checkbox; checked rows raise a bar with the count, Flag, Unflag, Delete,
+  `Move to…` and Clear. It is sticky under the list header on a desktop and
+  docked above the safe area on a phone. Flag and unflag are one `UID STORE`;
+  delete asks first, naming the count and the folder; a realtime refresh keeps
+  the rows you selected and drops the ones that are gone. Selection is keyed by
+  folder and UID, so a UID reused in another folder starts unchecked.
+- **`?` opens a keyboard map, and seven bindings were added.** `/` focuses the
+  quick filter, `x` toggles a row, `;` jumps to the action bar, `Esc` closes the
+  help dialog or clears the selection, `Ctrl+K` opens search, and `l`/`a` move to
+  the two attention folders. The dialog is a native `<dialog>` grouped into
+  Navigation, Reading, Actions and Bulk; `/help` shows the same table. Page
+  shortcuts do not fire behind the open dialog.
+- **A one-line status footer reports connectivity.** Every page ends with an
+  `Online` or `Offline` line outside every htmx target, updated from the browser's
+  own events: no polling, no endpoint, no new request.
+- **Mail can be moved.** A `Move to…` native folder select sits in the action bar
+  and sends one RFC 6851 `UID MOVE` for the whole selection, then reports
+  `Moved N to X` and returns to the page and filter you were on. Without the
+  server extension there is no move control at all — there is no COPY+DELETE
+  fallback that could duplicate a message.
+- **`Reply Later` and `Set Aside` are real folders.** `l` and `a`, the message
+  actions and the action bar move mail into two top-level folders that are
+  created the first time they are used (`LIST` first, then an idempotent `CREATE`,
+  reusing a folder that already has the name). They are visible to every other
+  client because they are ordinary IMAP folders. If creating one fails the
+  message stays where it was and the error is shown; a server without `MOVE` does
+  not offer the actions at all.
+- **Search is a page, not a permanent form.** `Ctrl+K` opens a dedicated search
+  page whose criteria are removable chips. Subject, from, to, dates and flags
+  search **every folder** from the envelope cache, and each result names the
+  folder it was found in. A body term needs `This folder` — the page says so
+  rather than silently ignoring it — and the last scope is remembered. The
+  seven-field form left the mail header; the quick filter stays.
+- **The message header answers "what else has this person sent me?"** `From this
+  sender` opens the search page filtered by that exact address across all folders,
+  and `Add to contacts` appears when CardDAV is available and does not already
+  hold the address, opening the prefilled contact form.
+- **One migration.** `user_settings.list_density` is added by
+  `migrations/postgres/0008_user_density.sql` and
+  `migrations/sqlite/0009_user_density.sql`, additive and defaulted to `auto`, so
+  existing settings read back unchanged. It also retires the plain binary-swap
+  downgrade: take a dump and keep the previous binaries.
+- **Accepted limitations.** Move requires RFC 6851 (Dovecot advertises it; a
+  server that does not loses move and the attention actions together). There is
+  no undo — delete is confirmed and then permanent, a wrong move is recovered by
+  moving back. The two attention folders are created by the app on first use,
+  which is a write to the user's mailbox and visible in every other client. Body
+  search needs a folder, and the no-JavaScript delete confirmation carries the
+  session's CSRF token in its URL (it writes nothing; the POST validates its own
+  token). Folder unread badges remain the pre-existing `0`. No threading, no
+  Trash semantics, no focus page.
+
+## [v1.4] - 2026-10-27
+
+Branding release: **the browser chrome joins the palette.** No mail, calendar,
+storage or protocol behaviour changed. The tab strip, the PWA title bar, the
+splash screen and the home-screen icon were the last surfaces still painted the
+pre-everforest placeholder blue.
+
+- **The tab strip follows the theme.** Both the app layout and the offline
+document carry two `theme-color` metas: the dark workspace `#232a2e` as the
+un-scoped default and the light `#f4f0d9` scoped to
+`prefers-color-scheme: light`. A browser that ignores the `media` attribute
+falls back to the dark value, so no browser gets a colour from outside the
+palette.
+- **The manifest carries the dark workspace.** `background_color` and
+`theme_color` are `#232a2e`. A manifest takes one value and cannot follow the
+OS theme, so the installed app's splash and title bar are dark in both themes —
+the one deliberate mismatch, recorded rather than hidden.
+- **The icon mark is everforest.** The three PNGs keep their shipped geometry
+and are recoloured from tokens: the tile is `--surface` `#2d353b` and the
+envelope is `--text` `#d3c6aa`, at the same sizes, with the maskable variant
+still inside the safe circle a launcher may crop to. `scripts/recolour-icons.py`
+records how the binaries were produced; nothing in the build runs it.
+- **The settings Save no longer traps a field.** The preferences Save stays
+sticky at the bottom of its section, and every field now carries a
+`scroll-margin-bottom` equal to the dock, so a field that comes to rest at the
+viewport edge is scrolled clear of the button instead of under it. The button
+remains the section's only primary action.
+- **Chrome colours are tested against the stylesheet, not a second table.** Four
+tests derive the expected values from `static/app.css`, so a palette change that
+forgets the chrome fails instead of drifting.
+- **Accepted limitations.** A manifest cannot follow `prefers-color-scheme`. The
+icon mark is a recolour of the shipped placeholder, not a designed mark — there
+is no drawing source in the repo and this version does not invent one. The
+external human security review (`v1.0-1.3`, part 3) remains outstanding and is
+not claimed by this release.
+
 ## [v1.3] - 2026-10-26
 
 Surface release: **the four remaining surfaces and the login page get their structure.** No

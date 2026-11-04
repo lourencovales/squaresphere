@@ -1,6 +1,6 @@
 {{define "search"}}
-<div class="search-results" id="search-results" data-source="{{.Source}}" data-focus-after-swap>
-<h2 class="visually-hidden" id="search-results-title">Search results</h2>
+<div class="search-results" id="search-results" data-source="{{.Source}}" data-focus-after-swap data-focus-target>
+{{template "search-chips" .}}
 {{if .Error}}<p class="search-error" id="search-error" role="alert"{{.ErrorFieldAttr}}>{{.Error}}</p>
 {{else if .Empty}}<p class="search-empty" role="status">No messages match your search.</p>
 {{else}}<table class="message-table search-table">
@@ -15,10 +15,16 @@
 {{end}}</div>
 {{end}}
 
+{{define "search-chips"}}
+{{if .Chips}}<ul class="search-chips" aria-label="Search criteria">
+{{range .Chips}}<li><a class="search-chip" href="{{.RemoveURL}}" hx-get="{{.RemoveURL}}" hx-target="#mail-pane" hx-swap="innerHTML show:top">{{.Label}}<span class="search-chip-remove" aria-hidden="true"> ×</span><span class="visually-hidden"> (remove)</span></a></li>
+{{end}}</ul>{{end}}
+{{end}}
+
 {{define "search-pager"}}
 {{if or .HasPrev .HasNext}}<nav class="search-pager" aria-label="Search result pages">
-{{if .HasPrev}}<a class="pager-newer" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Newer</a>{{end}}
+{{if .HasPrev}}<a class="pager-newer" id="search-pager-newer" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Newer</a>{{end}}
 <span class="pager-page">Page {{.Page}}</span>
-{{if .HasNext}}<a class="pager-older" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Older</a>{{end}}
+{{if .HasNext}}<a class="pager-older" id="search-pager-older" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Older</a>{{end}}
 </nav>{{end}}
 {{end}}
