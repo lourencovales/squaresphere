@@ -53,7 +53,7 @@ ascending order so the thin packages are visible:
 | `internal/smtp` | 81.3% |
 | `internal/config` | 81.9% |
 | `internal/storage/sqlite` | 81.9% |
-| `internal/server` | 82.1% |
+| `internal/server` | 83.1% |
 | `webmail` (module root, embedded assets) | 83.3% |
 | `migrations` | 83.3% |
 | `internal/imap` | 84.1% |
@@ -69,7 +69,7 @@ ascending order so the thin packages are visible:
 | `internal/mailparse` | 94.9% |
 | `internal/dav` | 95.9% |
 | `internal/updates` | 96.0% |
-| **module total** | **81.6%** |
+| **module total** | **82.0%** |
 
 The `cmd/*` packages are wiring — flag parsing, config loading, and handing the
 result to the libraries that do the work — and are exercised end to end by the
@@ -126,7 +126,8 @@ they are worth pinning rather than counting.
 
 The pass added `calendar_errors_internal_test.go`,
 `contacts_errors_internal_test.go`, `filters_script_internal_test.go`,
-`pool_sent_internal_test.go` and `helpers_internal_test.go`:
+`pool_sent_internal_test.go`, `pool_adapters_internal_test.go`,
+`pool_drafts_internal_test.go` and `helpers_internal_test.go`:
 
 - calendar event and delete reads that fail, a malformed `recurrence_id` (which
   must not silently become a series delete), the confirmation that requires an
@@ -138,6 +139,12 @@ The pass added `calendar_errors_internal_test.go`,
 - the `/filters/script` route (previously untested), the delete confirmation's
   missing, unloadable and unknown script, a refused delete, a plain store
   failure versus a Sieve compile error, and the builder's unknown action;
+- the pooled-connection adapters: selecting the mailbox only when it differs,
+  releasing the lease on every path including borrow, select and fetch failures,
+  the download's shared total-bytes cap, the nested folder tree and its
+  special-use roles, the attention-folder create running only when the mailbox is
+  missing, the quota read, and the draft adapter's marker, read-back, discard and
+  per-account lock;
 - the sent-copy filer's failure contract (a failed `\Sent` filing still clears
   the draft, both errors joined), the borrow failure, the per-account mutex map,
   and concurrent copies under the race detector. The mutex map is pinned
@@ -147,18 +154,29 @@ The pass added `calendar_errors_internal_test.go`,
 - the pure helpers the templates lean on: size labels, path segments, calendar
   display names, the viewer's timezone fallback.
 
-`internal/server` moved from 80.0% (915 uncovered) to 82.1% (820 uncovered);
-the module total from 80.7% to 81.6%. The before-figures were re-measured on
+`internal/server` moved from 80.0% (915 uncovered) to 83.1% (774 uncovered);
+the module total from 80.7% to 82.0%. The before-figures were re-measured on
 `9ec847f` in a clean worktree, so the delta is reproducible: `git worktree add
-/tmp/wt 9ec847f && (cd /tmp/wt && go test ./internal/server -coverprofile=…)`. What remains there is largely the connection-pool
-adapters (`pool_message`, `pool_part`, `pool_folders`, `cache_messages`'
-`Acquire`) that take a concrete `*imap.Registry`, so an in-package test cannot
-reach them without a live server or a seam change of its own.
+/tmp/wt 9ec847f && (cd /tmp/wt && go test ./internal/server -coverprofile=…)`. The connection-pool adapters were the other half. They took a concrete
+`*imap.Registry`, so their behaviour — select-on-difference, release on every
+path, the shared download cap, the folder tree mapping, the attention-folder
+create, the quota read, the draft marker and its per-account lock — could not be
+exercised in-package. Each adapter now takes a narrow borrower interface
+(`messageBorrower`, `partBorrower`, `folderBorrower`, and the existing
+`draftBorrower`), with one production implementation that wraps the registry,
+matching the seam `pool_sent` already used. The behaviour of each adapter is now
+fully covered; what remains in those files is the one-line `Borrow` bridge that
+calls `registry.Acquire` and the constructors that build it. Their failure path
+is reachable with a closed registry and no network; the success path needs a
+real pool, so it waits for the integration tier rather than a fake.
 
-Still thin, and named rather than hidden: `internal/server` (82.1%, 820
-statements, mostly the pool adapters), `internal/storage/conformance`
-(67.0%, the shared suite's own helper paths), `internal/imap` (84.1%) and
-`internal/managesieve` (79.0%, its live server is unreachable on the dev stack).
+Still thin, and named rather than hidden: `internal/storage/conformance`
+(67.0%, the shared suite's own helper paths), `internal/store` (77.6%),
+`internal/managesieve` (79.0%, its live server is unreachable on the dev stack),
+`internal/storage/migratestore` (79.1%) and `internal/imap` (84.1%). The two
+remaining `internal/server` registry bridges — `cache_search.searchServer` and
+`CachedMessageStore`'s `registryAcquirer` — are the same closed-registry case and
+are left for the next pass rather than faked.
 
 ## Enforcement
 

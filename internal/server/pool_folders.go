@@ -6,23 +6,47 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 )
 
+// folderConn is the borrowed connection the folder operations run on: listing,
+// creating an attention folder, and reading the account's quota. *imap.Lease
+// satisfies it.
+type folderConn interface {
+	ListFolders(ctx context.Context) ([]*imap.Folder, error)
+	CreateMailbox(ctx context.Context, name string) error
+	QuotaRoot(ctx context.Context, mailbox string) (imap.Quota, error)
+	Release()
+}
+
+// folderBorrower checks out a user's pooled connection for one folder
+// operation. It is a seam so the listing, the create and the quota read can be
+// tested without a live server.
+type folderBorrower interface {
+	Borrow(ctx context.Context, username, password string) (folderConn, error)
+}
+
+// poolFolderBorrower adapts the user connection registry to folderBorrower.
+type poolFolderBorrower struct{ registry *imap.Registry }
+
+func (b poolFolderBorrower) Borrow(ctx context.Context, username, password string) (folderConn, error) {
+	return b.registry.Acquire(ctx, username, password)
+}
+
 // PoolFolderSource is the production FolderSource: it lists folders through the
 // per-user connection registry, so /mail reuses one authenticated IMAP session
 // per account instead of building a connection per request.
 type PoolFolderSource struct {
-	registry *imap.Registry
+	borrower folderBorrower
 }
 
 // NewPoolFolderSource adapts the registry to the FolderSource seam. The registry
 // owns pool lifetime; the source only borrows a connection for each listing.
 func NewPoolFolderSource(registry *imap.Registry) *PoolFolderSource {
-	return &PoolFolderSource{registry: registry}
+	return &PoolFolderSource{borrower: poolFolderBorrower{registry: registry}}
 }
 
 // ListFolders borrows the user's pooled connection, lists mailboxes, and returns
 // the render tree. The connection is released even when the listing fails.
 func (s *PoolFolderSource) ListFolders(ctx context.Context, username, password string) ([]*FolderNode, error) {
-	lease, err := s.registry.Acquire(ctx, username, password)
+	lease, err := s.borrower.Borrow(ctx, username, password)
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +66,7 @@ var _ FolderSource = (*PoolFolderSource)(nil)
 // unless the account already has it, so an attention folder is made on first use
 // and reused afterwards (D13). The connection is released either way.
 func (s *PoolFolderSource) EnsureFolder(ctx context.Context, username, password, name string) error {
-	lease, err := s.registry.Acquire(ctx, username, password)
+	lease, err := s.borrower.Borrow(ctx, username, password)
 	if err != nil {
 		return err
 	}
@@ -58,7 +82,7 @@ var _ AttentionFolderCreator = (*PoolFolderSource)(nil)
 // folder listing uses, so the folder pane can show it without a second source
 // to wire. It implements the optional QuotaSource extension of FolderSource.
 func (s *PoolFolderSource) Quota(ctx context.Context, username, password string) (imap.Quota, error) {
-	lease, err := s.registry.Acquire(ctx, username, password)
+	lease, err := s.borrower.Borrow(ctx, username, password)
 	if err != nil {
 		return imap.Quota{}, err
 	}

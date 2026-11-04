@@ -8,26 +8,50 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 )
 
+// partConn is the borrowed connection one part download runs on: selecting the
+// mailbox when needed, streaming the part, and releasing the lease.
+// *imap.Lease satisfies it.
+type partConn interface {
+	Mailbox() string
+	Select(ctx context.Context, mailbox string) (*goimap.SelectData, error)
+	DownloadPart(ctx context.Context, uid goimap.UID, section string, opts imap.PartOptions) (*imap.DownloadedPart, error)
+	Release()
+}
+
+// partBorrower checks out a user's pooled connection for one download. It is a
+// seam so the selection, the download options and the error paths can be tested
+// without a live server.
+type partBorrower interface {
+	Borrow(ctx context.Context, username, password string) (partConn, error)
+}
+
+// poolPartBorrower adapts the user connection registry to partBorrower.
+type poolPartBorrower struct{ registry *imap.Registry }
+
+func (b poolPartBorrower) Borrow(ctx context.Context, username, password string) (partConn, error) {
+	return b.registry.Acquire(ctx, username, password)
+}
+
 // PoolPartSource is the production PartSource: it downloads a MIME part on the
 // user's pooled connection, selecting the requested mailbox first when the
 // borrowed connection has a different one selected. The IMAP layer applies the
 // per-file size cap and reports truncation; the adapter maps its result to the
 // handler's PartData.
 type PoolPartSource struct {
-	registry *imap.Registry
+	borrower partBorrower
 }
 
 // NewPoolPartSource adapts the connection registry to the PartSource seam. The
 // registry owns pool lifetime; the source only borrows a connection per part.
 func NewPoolPartSource(registry *imap.Registry) *PoolPartSource {
-	return &PoolPartSource{registry: registry}
+	return &PoolPartSource{borrower: poolPartBorrower{registry: registry}}
 }
 
 // OpenPart borrows the user's pooled connection, selects q's mailbox when it is
 // not already selected, and streams the part under the download cap. The
 // connection is released even when the fetch fails.
 func (s *PoolPartSource) OpenPart(ctx context.Context, q PartQuery) (*PartData, error) {
-	lease, err := s.registry.Acquire(ctx, q.Username, q.Password)
+	lease, err := s.borrower.Borrow(ctx, q.Username, q.Password)
 	if err != nil {
 		return nil, err
 	}

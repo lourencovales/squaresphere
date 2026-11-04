@@ -25,6 +25,11 @@ the sent-copy filer's failure contract.
 - Sent copies: a failed `\Sent` filing still clears the draft with both errors
   joined; a borrow failure is reported; one mutex per account and concurrent
   copies run clean under `-race`.
+- The pooled-connection adapters (`pool_message`, `pool_part`, `pool_folders`,
+  `pool_drafts`) are reachable from an in-package test through a narrow borrower
+  seam, with production still wrapping `*imap.Registry`: select-on-difference,
+  release on every path, the shared download cap, the folder tree mapping, the
+  attention-folder create, the quota read, and the draft marker/lock are pinned.
 - `docs/coverage.md` carries the re-measured table and names what is left.
 
 ## Answer

@@ -8,25 +8,50 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 )
 
+// messageConn is the borrowed connection one message open runs on: selecting the
+// mailbox when needed, opening the message, and releasing the lease.
+// *imap.Lease satisfies it.
+type messageConn interface {
+	Mailbox() string
+	Select(ctx context.Context, mailbox string) (*goimap.SelectData, error)
+	OpenMessage(ctx context.Context, uid goimap.UID, opts imap.OpenOptions) (*imap.OpenedMessage, error)
+	UIDValidity() uint32
+	Release()
+}
+
+// messageBorrower checks out a user's pooled connection for one open. It is a
+// seam so the mailbox selection, the error paths and the release can be tested
+// without a live server.
+type messageBorrower interface {
+	Borrow(ctx context.Context, username, password string) (messageConn, error)
+}
+
+// poolMessageBorrower adapts the user connection registry to messageBorrower.
+type poolMessageBorrower struct{ registry *imap.Registry }
+
+func (b poolMessageBorrower) Borrow(ctx context.Context, username, password string) (messageConn, error) {
+	return b.registry.Acquire(ctx, username, password)
+}
+
 // PoolMessageSource is the production MessageSource: it opens a message on the
 // user's pooled connection, selecting the requested mailbox first when the
 // borrowed connection has a different one selected.
 type PoolMessageSource struct {
-	registry *imap.Registry
+	borrower messageBorrower
 }
 
 // NewPoolMessageSource adapts the connection registry to the MessageSource
 // seam. The registry owns pool lifetime; the source only borrows a connection
 // for each open.
 func NewPoolMessageSource(registry *imap.Registry) *PoolMessageSource {
-	return &PoolMessageSource{registry: registry}
+	return &PoolMessageSource{borrower: poolMessageBorrower{registry: registry}}
 }
 
 // OpenMessage borrows the user's pooled connection, selects q's mailbox when it
 // is not already selected, and fetches and parses the message. The connection
 // is released even when the open fails.
 func (s *PoolMessageSource) OpenMessage(ctx context.Context, q MessageOpenQuery) (*OpenedMessage, error) {
-	lease, err := s.registry.Acquire(ctx, q.Username, q.Password)
+	lease, err := s.borrower.Borrow(ctx, q.Username, q.Password)
 	if err != nil {
 		return nil, err
 	}
