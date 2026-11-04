@@ -47,8 +47,8 @@ ascending order so the thin packages are visible:
 | `cmd/webmail-migrate-store` | 47.9% |
 | `internal/storage/conformance` | 67.0% |
 | `internal/store` | 77.6% |
-| `internal/managesieve` | 79.0% |
 | `internal/storage/migratestore` | 79.1% |
+| `internal/managesieve` | 80.8% |
 | `internal/compose` | 81.2% |
 | `internal/smtp` | 81.3% |
 | `internal/config` | 81.9% |
@@ -175,8 +175,10 @@ tier rather than a fake.
 
 Still thin, and named rather than hidden: `internal/storage/conformance`
 (67.0%, the shared suite's own helper paths), `internal/store` (77.6%),
-`internal/managesieve` (79.0%, its live server is unreachable on the dev stack),
-`internal/storage/migratestore` (79.1%) and `internal/imap` (84.1%). `cache_search.searchServer` is covered only
+`internal/storage/migratestore` (79.1%) and `internal/imap` (84.1%). The
+ManageSieve client's config defaults, quoted-string scan and response classifier
+are now covered (80.8%); what is left there is the live-server lifecycle, which
+the dev stack cannot reach. `cache_search.searchServer` is covered only
 on its checkout-failure path (the rest needs a live SELECT/SORT), which is noted
 rather than hidden.
 
