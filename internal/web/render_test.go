@@ -163,3 +163,35 @@ func TestHistoryRestoreIsNotAnHTMXSwap(t *testing.T) {
 		t.Error("IsHTMX(history restore) = true, want false")
 	}
 }
+
+// TestFragmentRendersWithoutTheLayout proves the embedding path: a shell that
+// composes another surface into a pane needs that surface's markup alone, not a
+// second document inside the first.
+func TestFragmentRendersWithoutTheLayout(t *testing.T) {
+	ren := newRenderer(t)
+
+	got, err := ren.Fragment("greeting", "world")
+	if err != nil {
+		t.Fatalf("Fragment: %v", err)
+	}
+	if want := "<p>hello world</p>"; string(got) != want {
+		t.Errorf("Fragment = %q, want %q", got, want)
+	}
+	if strings.Contains(string(got), "<!doctype") {
+		t.Errorf("Fragment wrapped the fragment in the layout: %q", got)
+	}
+}
+
+// TestFragmentUnknownTemplateReturnsError proves a typo is an error the caller
+// can fall back from, not half-written markup.
+func TestFragmentUnknownTemplateReturnsError(t *testing.T) {
+	ren := newRenderer(t)
+
+	got, err := ren.Fragment("no-such-template", nil)
+	if err == nil {
+		t.Fatalf("Fragment(unknown) returned %q, want an error", got)
+	}
+	if got != "" {
+		t.Errorf("Fragment(unknown) returned markup alongside the error: %q", got)
+	}
+}

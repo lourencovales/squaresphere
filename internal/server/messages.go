@@ -261,10 +261,30 @@ func (p MessagePage) SyncingLabel() string {
 	return fmt.Sprintf("Syncing… %d of %d", p.Cached, p.Exists)
 }
 
-// PrevURL and NextURL are the pagination links. They point at the list
-// fragment route so an htmx click swaps only the list.
+// refineParam marks a quick-filter request on the list fragment route. The form
+// sends it, and the handler answers with HX-Replace-Url naming the mail page;
+// the marker itself is never part of the URL the browser keeps.
+const refineParam = "refine"
+
+// PrevURL and NextURL are the fragment the pager's htmx request asks for, so a
+// click swaps only the list.
 func (p MessagePage) PrevURL() string { return p.pageURL(p.Page - 1) }
 func (p MessagePage) NextURL() string { return p.pageURL(p.Page + 1) }
+
+// PrevPageURL and NextPageURL are the neighbouring pages as addresses: the
+// pager's href, which is what a browser without htmx follows, and the history
+// entry a pager click pushes. They are page URLs because the fragment route is
+// not a page — following it renders a bare list with no shell — so the two URLs
+// a pager link carries are deliberately different.
+func (p MessagePage) PrevPageURL() string { return p.fullURL(p.Page - 1) }
+func (p MessagePage) NextPageURL() string { return p.fullURL(p.Page + 1) }
+
+// FilterURL is the mail page a quick-filter refinement belongs to: this folder,
+// this page and the active filter, spelled as the page route. A refinement
+// replaces the current history entry rather than adding one, and the entry it
+// leaves must be a page, never the /mail/messages fragment route htmx would
+// otherwise take from the response URL.
+func (p MessagePage) FilterURL() string { return p.fullURL(p.Page) }
 
 // ClearFilterURL is the mail page for this folder with no quick filter. It is a
 // page URL rather than a list fragment: clearing the filter has to empty the
@@ -396,6 +416,15 @@ func (s *Server) handleMailMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	page := s.messagePage(r.Context(), user, folder, pageNumber(r), listFilterFromQuery(r.URL.Query()))
 	page.FocusAfterSwap = r.URL.Query().Get("focus") == "list"
+	// A quick-filter change refines the current surface, so it replaces the
+	// history entry instead of adding one. htmx would take the replacement URL
+	// from the response, which is this fragment route; the header names the mail
+	// page carrying the same folder, page and filter instead. The refine marker
+	// is what distinguishes a refinement from a pager request, which pushes its
+	// own page URL and must not be replaced.
+	if r.URL.Query().Get(refineParam) == "1" {
+		w.Header().Set("HX-Replace-Url", page.FilterURL())
+	}
 	if err := s.render.Render(w, r, "message-list", page); err != nil {
 		s.logger.ErrorContext(r.Context(), "render message list",
 			"request_id", RequestID(r.Context()), "error", err)

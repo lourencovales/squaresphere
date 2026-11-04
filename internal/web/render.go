@@ -64,6 +64,19 @@ func (ren *Renderer) Render(w http.ResponseWriter, r *http.Request, name string,
 	return ren.RenderStatus(w, r, http.StatusOK, name, data)
 }
 
+// Fragment renders one named template as HTML for another template to embed,
+// without wrapping it in the base layout. A page that composes a surface into a
+// pane (for example the mailbox shell holding an opened message) needs the
+// surface's own markup, not a second document. The result is trusted: it comes
+// from this package's templates, never from user input.
+func (ren *Renderer) Fragment(name string, data any) (template.HTML, error) {
+	var buf bytes.Buffer
+	if err := ren.templates.ExecuteTemplate(&buf, name, data); err != nil {
+		return "", fmt.Errorf("render fragment %q: %w", name, err)
+	}
+	return template.HTML(buf.String()), nil // #nosec G203 -- own templates, never user input.
+}
+
 // RenderStatus is Render with an explicit HTTP status, used for error pages.
 // Output is rendered into memory first so a template error cannot emit a
 // half-written response.

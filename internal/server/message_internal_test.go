@@ -280,12 +280,28 @@ func TestMessageViewActionEmphasis(t *testing.T) {
 			t.Errorf("message view missing %q:\n%s", want, body)
 		}
 	}
-	if got := strings.Count(body, "btn-primary"); got != 1 {
-		t.Errorf("primary controls = %d, want exactly the Reply link:\n%s", got, body)
+	// The message surface is measured on its own: a whole-page render also
+	// carries the mailbox shell, whose Compose button is the page's other
+	// primary control (v1.7.1 ticket 02 composes the shell around the message).
+	view := messageViewMarkup(t, body)
+	if got := strings.Count(view, "btn-primary"); got != 1 {
+		t.Errorf("message view primary controls = %d, want exactly the Reply link:\n%s", got, view)
 	}
-	if got := strings.Count(body, "btn-danger"); got != 1 {
-		t.Errorf("danger controls = %d, want exactly the Delete link:\n%s", got, body)
+	if got := strings.Count(view, "btn-danger"); got != 1 {
+		t.Errorf("message view danger controls = %d, want exactly the Delete link:\n%s", got, view)
 	}
+}
+
+// messageViewMarkup returns the <article class="message-view"> subtree of a
+// rendered page, so a check about the message surface is not affected by the
+// shell that hosts it.
+func messageViewMarkup(t *testing.T, body string) string {
+	t.Helper()
+	start := strings.Index(body, `<article class="message-view"`)
+	if start < 0 {
+		t.Fatalf("rendered page carries no message view:\n%s", body)
+	}
+	return body[start:]
 }
 
 // TestMessageViewGroupsLowerFrequencyActionsInADisclosure pins the mobile
@@ -783,13 +799,18 @@ func TestMessageViewRejectsAForeignBackURL(t *testing.T) {
 }
 
 // TestMessageViewHistoryRestoreRendersAFullPage proves htmx's body-level history
-// restore gets the whole page, not the message fragment: a fragment swapped into
-// the body would drop the app shell.
+// restore gets the mailbox page, not the message fragment: htmx replaces the
+// whole body with this response, so a bare article would drop the app shell the
+// user was just using (v1.7.1 ticket 02). The earlier version of this test
+// claimed the same thing and asserted only `<!doctype html>` and the substring
+// "body", which the shell-less page also satisfied.
 func TestMessageViewHistoryRestoreRendersAFullPage(t *testing.T) {
 	src := &fakeMessageSource{opened: &OpenedMessage{UID: 2, Message: &mailparse.Message{Plain: "body"}}}
 	s := messageViewServer(t, &fakeMessageStore{}, src)
 
 	req := viewRequest(t, "/mail/message?folder=INBOX&page=1&uid=2")
+	// Exactly what htmx sends on a traverse: it is still an htmx request, but
+	// the restore marker makes the renderer answer with a page.
 	req.Header.Set("HX-Request", "true")
 	req.Header.Set("HX-History-Restore-Request", "true")
 	rec := httptest.NewRecorder()
@@ -798,10 +819,42 @@ func TestMessageViewHistoryRestoreRendersAFullPage(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "<!doctype html>") {
-		t.Errorf("history restore got no layout:\n%s", body)
+	for _, want := range []string{
+		"<!doctype html>",
+		`class="mail-toolbar"`,
+		`class="mail-body"`,
+		`id="folder-list"`,
+		`class="mail-pane" id="mail-pane"`,
+		`class="message-view"`,
+		`id="keyboard-help"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("history restore is missing %q:\n%s", want, body)
+		}
 	}
-	if !strings.Contains(body, "body") {
-		t.Errorf("history restore lost the message:\n%s", body)
+}
+
+// TestMessageViewFragmentCarriesNoShell proves the other half of the pair: an
+// htmx pane swap still gets only the message fragment. Rendering the shell on
+// this path would nest a second toolbar and folder pane inside #mail-pane.
+func TestMessageViewFragmentCarriesNoShell(t *testing.T) {
+	src := &fakeMessageSource{opened: &OpenedMessage{UID: 2, Message: &mailparse.Message{Plain: "body"}}}
+	s := messageViewServer(t, &fakeMessageStore{}, src)
+
+	req := viewRequest(t, "/mail/message?folder=INBOX&page=1&uid=2")
+	req.Header.Set("HX-Request", "true")
+	rec := httptest.NewRecorder()
+	s.handleMailMessage(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `class="message-view"`) {
+		t.Fatalf("fragment lost the message view:\n%s", body)
+	}
+	for _, unwanted := range []string{"<!doctype html>", `class="mail-toolbar"`, `id="folder-list"`, `class="mail-body"`} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("pane fragment carries the app shell (%q):\n%s", unwanted, body)
+		}
 	}
 }

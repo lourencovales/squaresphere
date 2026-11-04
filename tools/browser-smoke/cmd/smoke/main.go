@@ -22,6 +22,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -158,6 +159,9 @@ func main() {
 	checkRealtimeOOB(ctx, base, env)
 
 	if loggedIn {
+		// CHECK: the browser's Back/Forward buttons restore the folder a
+		// message was opened from, and the message inside the mailbox shell.
+		checkHistory(ctx, base)
 		// CHECK: search renders a result list from the seeded corpus.
 		checkSearch(ctx, base)
 		// CHECK: an iMIP REQUEST renders the message view's RSVP banner.
@@ -170,6 +174,7 @@ func main() {
 		// CHECK: the PWA service worker registers and controls the page.
 		checkServiceWorker(ctx, base)
 	} else {
+		addResult("HISTORY", "SKIP", "login did not reach /mail")
 		addResult("SEARCH", "SKIP", "login did not reach /mail")
 		addResult("IMIP", "SKIP", "login did not reach /mail")
 		addResult("KEYBOARD", "SKIP", "login did not reach /mail")
@@ -3320,4 +3325,206 @@ func checkOfflinePage(ctx context.Context, base string) {
 	}
 	addResult("OFFLINE-PAGE", "FAIL", fmt.Sprintf(
 		"offline reload did not serve the cached page with a banner: folder=%v banner=%v online=%v", st.Folder, st.Banner, st.Online))
+}
+
+// ---------- CHECK: browser history across a folder and a message ----------
+
+// historyState is what the history check reads after each browser step.
+type historyState struct {
+	URL     string `json:"url"`
+	Current string `json:"current"`
+	Rows    int    `json:"rows"`
+	Shell   bool   `json:"shell"`
+	Message bool   `json:"message"`
+}
+
+const historyProbeJS = `(() => ({
+	url: location.pathname + location.search,
+	current: (document.querySelector('.folder-list a[aria-current="page"]') || {}).id || '',
+	rows: document.querySelectorAll('.message-link').length,
+	shell: !!document.querySelector('.mail-body') && !!document.querySelector('.mail-toolbar') && !!document.querySelector('#folder-list'),
+	message: !!document.querySelector('.message-view'),
+}))()`
+
+// waitHistory polls the page until pred holds, returning the last state seen.
+func waitHistory(ctx context.Context, d time.Duration, pred func(historyState) bool) (historyState, bool) {
+	deadline := time.Now().Add(d)
+	var last historyState
+	var err error
+	for {
+		last, err = evalJSON[historyState](ctx, 5*time.Second, historyProbeJS)
+		if err == nil && pred(last) {
+			return last, true
+		}
+		if time.Now().After(deadline) {
+			return last, false
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// navigateBack drives the browser's own Back button, not a link.
+func navigateBack(ctx context.Context) error {
+	_, err := chromedp.Run(ctx, chromedp.Evaluate[any](`history.back()`))
+	return err
+}
+
+// navigateForward drives the browser's own Forward button.
+func navigateForward(ctx context.Context) error {
+	_, err := chromedp.Run(ctx, chromedp.Evaluate[any](`history.forward()`))
+	return err
+}
+
+// checkHistory walks the flow the maintainer reported: select a folder, open a
+// message there and press Back. The folder selection must be a history entry
+// naming the folder, so Back restores that folder rather than INBOX; Forward
+// must restore the message inside the mailbox shell, not as a bare article
+// (v1.7.1 tickets 01 and 02).
+func checkHistory(ctx context.Context, base string) {
+	type folderPick struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	pick, err := evalJSON[folderPick](ctx, 5*time.Second, `(() => {
+		const links = Array.prototype.slice.call(document.querySelectorAll('.folder-list a.folder-link'));
+		const a = links.find(x => x.id !== 'folder-INBOX') || links[0];
+		return a ? {id: a.id, name: a.textContent.trim()} : {id: '', name: ''};
+	})()`)
+	if err != nil || pick.ID == "" {
+		addResult("HISTORY", "SKIP", "the mail page rendered no folder link")
+		return
+	}
+	folderName := strings.TrimPrefix(pick.ID, "folder-")
+	wantURL := "/mail?folder=" + url.QueryEscape(folderName)
+
+	if err := doSteps(ctx, 25*time.Second,
+		chromedp.Navigate(base+"/mail"),
+		chromedp.WaitVisible(chromedp.CSS(".folder-list a.folder-link")),
+		chromedp.Click(chromedp.CSS("#"+pick.ID)),
+	); err != nil {
+		addResult("HISTORY", "FAIL", fmt.Sprintf("could not select folder %q: %v", folderName, err))
+		return
+	}
+
+	selected, ok := waitHistory(ctx, 10*time.Second, func(st historyState) bool {
+		return st.URL == wantURL && st.Current == pick.ID
+	})
+	if !ok {
+		addResult("HISTORY", "FAIL", fmt.Sprintf(
+			"clicking %q left the address bar at %q with %q current, want %q",
+			folderName, selected.URL, selected.Current, wantURL))
+		return
+	}
+
+	// The message leg needs a row in the selected folder; an empty folder is not
+	// a product failure, so fall back to INBOX and say so in the evidence.
+	note := ""
+	openURL := wantURL
+	openFolderID := pick.ID
+	if selected.Rows == 0 {
+		note = " (empty folder: message leg ran from INBOX)"
+		openURL = "/mail?folder=INBOX"
+		openFolderID = "folder-INBOX"
+		if err := doSteps(ctx, 25*time.Second,
+			chromedp.Navigate(base+openURL),
+			chromedp.WaitVisible(chromedp.CSS(".message-link")),
+		); err != nil {
+			addResult("HISTORY", "SKIP", fmt.Sprintf(
+				"folder %q is empty and INBOX did not render a message: %v%s", folderName, err, note))
+			return
+		}
+		openURL = "/mail?folder=INBOX"
+		if st, ok := waitHistory(ctx, 10*time.Second, func(st historyState) bool { return st.Rows > 0 }); ok {
+			selected = st
+		}
+	}
+
+	if err := doSteps(ctx, 25*time.Second,
+		chromedp.WaitVisible(chromedp.CSS(".message-link")),
+		chromedp.Click(chromedp.CSS(".message-link")),
+	); err != nil {
+		addResult("HISTORY", "FAIL", fmt.Sprintf("could not open a message in %q: %v%s", folderName, err, note))
+		return
+	}
+	opened, ok := waitHistory(ctx, 15*time.Second, func(st historyState) bool { return st.Message })
+	if !ok {
+		addResult("HISTORY", "FAIL", fmt.Sprintf("opening a message rendered no message view%s", note))
+		return
+	}
+
+	if err := navigateBack(ctx); err != nil {
+		addResult("HISTORY", "FAIL", fmt.Sprintf("driving the browser Back button failed: %v", err))
+		return
+	}
+	restored, ok := waitHistory(ctx, 20*time.Second, func(st historyState) bool {
+		return !st.Message && st.URL == openURL
+	})
+	if !ok {
+		addResult("HISTORY", "FAIL", fmt.Sprintf(
+			"Back from %q restored %q instead of the %q list: the folder was never a history entry",
+			opened.URL, restored.URL, openURL))
+		return
+	}
+	if restored.Rows == 0 {
+		addResult("HISTORY", "FAIL", fmt.Sprintf("Back restored %q with no message rows", restored.URL))
+		return
+	}
+
+	if err := navigateForward(ctx); err != nil {
+		addResult("HISTORY", "FAIL", fmt.Sprintf("driving the browser Forward button failed: %v", err))
+		return
+	}
+	forwarded, ok := waitHistory(ctx, 20*time.Second, func(st historyState) bool { return st.Message })
+	if !ok {
+		addResult("HISTORY", "FAIL", fmt.Sprintf(
+			"Forward did not restore the message at %q (landed on %q)", opened.URL, forwarded.URL))
+		return
+	}
+	if !forwarded.Shell {
+		addResult("HISTORY", "FAIL", fmt.Sprintf(
+			"Forward restored the message at %q without the mailbox shell", forwarded.URL))
+		return
+	}
+	if forwarded.Current != openFolderID {
+		addResult("HISTORY", "FAIL", fmt.Sprintf(
+			"Forward restored the message but the folder pane marks %q, want %q", forwarded.Current, openFolderID))
+		return
+	}
+
+	// The filter leg: a refinement has to replace the entry with the mail page,
+	// so the address bar keeps /mail and carries the criteria — never the
+	// /mail/messages fragment route htmx would otherwise take from the response,
+	// and never the refine marker the form sends.
+	if err := navigateBack(ctx); err != nil {
+		addResult("HISTORY", "FAIL", fmt.Sprintf("driving Back to the list before filtering failed: %v", err))
+		return
+	}
+	if _, ok := waitHistory(ctx, 20*time.Second, func(st historyState) bool {
+		return !st.Message && st.URL == openURL
+	}); !ok {
+		addResult("HISTORY", "FAIL", "Back from the message did not restore the list before the filter leg")
+		return
+	}
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.WaitVisible(chromedp.CSS("#quick-filter-q")),
+		chromedp.SendKeys(chromedp.CSS("#quick-filter-q"), "Fixture"),
+	); err != nil {
+		addResult("HISTORY", "FAIL", fmt.Sprintf("could not type into the quick filter: %v", err))
+		return
+	}
+	filtered, ok := waitHistory(ctx, 15*time.Second, func(st historyState) bool {
+		return strings.HasPrefix(st.URL, "/mail?") &&
+			strings.Contains(st.URL, "q=Fixture") &&
+			!strings.Contains(st.URL, "refine")
+	})
+	if !ok {
+		addResult("HISTORY", "FAIL", fmt.Sprintf(
+			"typing a filter left the address bar at %q, want a /mail?…&q=Fixture page URL with no refine marker",
+			filtered.URL))
+		return
+	}
+
+	addResult("HISTORY", "PASS", fmt.Sprintf(
+		"selecting %q pushed %q, Back restored its %d row(s) as %q, Forward restored the message inside the shell with %q current, and filtering replaced the entry with %q%s",
+		folderName, wantURL, restored.Rows, restored.URL, forwarded.Current, filtered.URL, note))
 }

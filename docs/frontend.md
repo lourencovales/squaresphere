@@ -293,6 +293,41 @@ captures the surfaces at 1440×900, 390×844 and 3072×1728 in both schemes and 
 reports the document's `scrollWidth` against the viewport, so horizontal
 overflow is measured rather than eyeballed. Browser smoke stays outside CI.
 
+## The v1.7.1 boundary: the URL names the page
+
+v1.6 made message open, prev/next and Back deliberate history entries, but only
+those: a folder selection, a pager step and a quick-filter refinement moved the
+pane without ever writing a URL, and a whole-page message render answered with
+the bare article instead of the mailbox. The two defects met in the reported
+flow — select Archive, open a message, press Back, and the browser restored the
+last URL it knew, `/mail`, which is INBOX.
+
+The contract now, applied by ticket 01 and 02 of v1.7.1:
+
+- **Folder selection pushes its page URL.** The folder anchor's `href` was
+  already `/mail?folder=…`; it now carries `hx-push-url="true"`, so Back from a
+  message returns to that folder. Attention folders ride the same anchor.
+- **The pager keeps two URLs.** `hx-get` is the list fragment route (the swap),
+  while `href` and `hx-push-url` are the mail page (`PrevPageURL`/`NextPageURL`).
+  A browser without htmx therefore follows a page URL, not a fragment.
+- **A quick-filter refinement replaces, it does not push.** The form sends a
+  `refine=1` marker; the list route answers with `HX-Replace-Url` naming the mail
+  page carrying the filter, so the address bar never holds `/mail/messages…`.
+  The marker is not part of the URL.
+- **A whole-page message is the mailbox.** `Renderer.Fragment` renders the
+  message for the shell, and `mailPage.Pane`/`PaneLabel` place it in
+  `#mail-pane`; the htmx path still receives only the message fragment. A history
+  restore (htmx swaps the whole body) therefore lands on the same composition the
+  user left.
+
+Still out of scope, and unchanged: Compose, Settings, Filters, Contacts,
+Calendar and Help render into the pane with no history entry, so Back leaves the
+app rather than returning to the list; their whole-page renders have no shell.
+Giving those surfaces URLs needs a shell that can host an arbitrary pane and a
+decision about whether a pane is a location. The full audit, including the
+defects this boundary does not fix, is
+[`.scratch/webmail-v1.7.1/review-navigation-history.md`](../.scratch/webmail-v1.7.1/review-navigation-history.md).
+
 ## Service worker
 
 The client is otherwise deliberately thin (ADR-0006), but v0.6 adds one
