@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"html/template"
 	"net"
 	"net/http"
 	"net/netip"
@@ -74,6 +75,14 @@ type mailPage struct {
 	// Shortcuts documents the keyboard bindings the mail page's help dialog
 	// renders, from the same list /help uses.
 	Shortcuts []shortcut
+	// Pane is the content of #mail-pane when it is not the message list: the
+	// mailbox shell also hosts an opened message, so a whole-page message render
+	// is the same composition the htmx path produced instead of a bare article.
+	// It is trusted markup from this package's templates.
+	Pane template.HTML
+	// PaneLabel names that content for assistive tech ("Message"), because the
+	// pane's own label cannot say "Message list" while it shows a message.
+	PaneLabel string
 }
 
 // MoveAvailable reports whether the selected folder's server advertises MOVE, so
@@ -264,20 +273,30 @@ func (s *Server) handleMail(w http.ResponseWriter, r *http.Request) {
 	}
 	// folderTree returns the folder actually selected (it falls back to INBOX
 	// for an unknown name), so the list and the highlighted tree agree.
-	folders, selected := s.folderTree(r.Context(), user, current)
-	if err := s.render.Render(w, r, "mail", mailPage{
-		Username:   user.Username,
-		CSRFToken:  user.CSRFToken,
-		Folders:    folders,
-		Messages:   s.messagePage(r.Context(), user, selected, pageNumber(r), listFilterFromQuery(r.URL.Query())),
-		FolderName: selected,
-		Selected:   selected,
-		Quota:      s.quotaView(r.Context(), user),
-		Shortcuts:  keyboardShortcuts,
-	}); err != nil {
+	shell := s.mailShell(r.Context(), user, current)
+	shell.Messages = s.messagePage(r.Context(), user, shell.Selected, pageNumber(r), listFilterFromQuery(r.URL.Query()))
+	if err := s.render.Render(w, r, "mail", shell); err != nil {
 		s.logger.ErrorContext(r.Context(), "render mail page",
 			"request_id", RequestID(r.Context()), "error", err)
 		s.renderError(w, r, http.StatusInternalServerError, "")
+	}
+}
+
+// mailShell builds the chrome every mailbox page carries: the identity the
+// toolbar signs out, the folder tree with folder selected, the quota line and
+// the shortcut list. The list, the search results and an opened message differ
+// only in what sits inside #mail-pane, so they share this shell rather than each
+// rendering a page of its own.
+func (s *Server) mailShell(ctx context.Context, user *AuthUser, folder string) mailPage {
+	folders, selected := s.folderTree(ctx, user, folder)
+	return mailPage{
+		Username:   user.Username,
+		CSRFToken:  user.CSRFToken,
+		Folders:    folders,
+		FolderName: selected,
+		Selected:   selected,
+		Quota:      s.quotaView(ctx, user),
+		Shortcuts:  keyboardShortcuts,
 	}
 }
 

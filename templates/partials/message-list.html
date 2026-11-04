@@ -53,8 +53,10 @@
 
 {{define "message-pager"}}
 {{if or .HasPrev .HasNext}}<nav class="message-pager" aria-label="Pagination">
-{{if .HasPrev}}<a class="pager-newer" id="message-pager-newer" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#message-list" hx-swap="outerHTML">Newer</a>{{end}}
+{{/* href and hx-push-url are the mail page (what a browser without htmx follows,
+     and what a traversal restores); hx-get is the list fragment htmx swaps. */}}
+{{if .HasPrev}}<a class="pager-newer" id="message-pager-newer" href="{{.PrevPageURL}}" hx-get="{{.PrevURL}}" hx-push-url="{{.PrevPageURL}}" hx-target="#message-list" hx-swap="outerHTML">Newer</a>{{end}}
 <span class="pager-page">Page {{.Page}}</span>
-{{if .HasNext}}<a class="pager-older" id="message-pager-older" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#message-list" hx-swap="outerHTML">Older</a>{{end}}
+{{if .HasNext}}<a class="pager-older" id="message-pager-older" href="{{.NextPageURL}}" hx-get="{{.NextURL}}" hx-push-url="{{.NextPageURL}}" hx-target="#message-list" hx-swap="outerHTML">Older</a>{{end}}
 </nav>{{end}}
 {{end}}

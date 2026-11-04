@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
 // MessageActions performs the irreversible and flag mutations on one message
@@ -217,9 +219,44 @@ func (s *Server) renderMessage(w http.ResponseWriter, r *http.Request, view Mess
 // so a rejected action (for example a refused image load) swaps the message view
 // carrying its own error rather than replacing the pane with plain text.
 func (s *Server) renderMessageStatus(w http.ResponseWriter, r *http.Request, status int, view MessageView) {
+	// A whole-page message is a mailbox page whose pane holds the message: a
+	// browser traversal replaces the body with this response, so answering with
+	// the bare article would strip the toolbar, the folder tree and the pane the
+	// user was just using. The htmx path keeps the fragment unchanged.
+	if !web.IsHTMX(r) {
+		if shell, ok := s.messageShell(r, view); ok {
+			if err := s.render.RenderStatus(w, r, status, "mail", shell); err != nil {
+				s.logger.ErrorContext(r.Context(), "render message page",
+					"request_id", RequestID(r.Context()), "error", err)
+				s.renderError(w, r, http.StatusInternalServerError, "")
+			}
+			return
+		}
+	}
 	if err := s.render.RenderStatus(w, r, status, "message", view); err != nil {
 		s.logger.ErrorContext(r.Context(), "render message view",
 			"request_id", RequestID(r.Context()), "error", err)
 		s.renderError(w, r, http.StatusInternalServerError, "")
 	}
+}
+
+// messageShell composes the mailbox page around an opened message: the shell the
+// list uses, with the rendered message in #mail-pane. It declines when the
+// request carries no authenticated user or the fragment cannot be rendered, and
+// the caller then keeps the plain fragment path rather than failing the render.
+func (s *Server) messageShell(r *http.Request, view MessageView) (mailPage, bool) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		return mailPage{}, false
+	}
+	fragment, err := s.render.Fragment("message", view)
+	if err != nil {
+		s.logger.ErrorContext(r.Context(), "render message fragment",
+			"request_id", RequestID(r.Context()), "error", err)
+		return mailPage{}, false
+	}
+	shell := s.mailShell(r.Context(), user, view.Folder)
+	shell.Pane = fragment
+	shell.PaneLabel = "Message"
+	return shell, true
 }

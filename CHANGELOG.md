@@ -4,6 +4,49 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
+## [v1.7.1] - 2026-11-04
+
+Navigation and history patch: **the URL names the page.** No schema, route,
+palette, geometry or client-script change — three markup attributes, two
+view-model URLs, one response header, and a shell reused for the whole-page
+message render. Every other existing behaviour test stays green; three that
+encoded the old address-bar behaviour were updated with the contract they now
+pin (`TestMessageListPagerPreservesFilter`,
+`TestMailPageHeaderRendersTheQuickFilter`, and `TestMessageViewActionEmphasis`,
+which now measures the message surface rather than the whole page), and the
+message-restore guard was strengthened to assert the shell it had always
+claimed.
+
+- **Folder selection is a history entry.** The folder anchor carried the right
+  page URL but no `hx-push-url`, so selecting Archive swapped `#main` and left
+  the address bar on `/mail` (INBOX). Back from a message opened there restored
+  INBOX — the reported bug. The anchor now pushes `/mail?folder=…`, and attention
+  folders ride the same anchor.
+- **The pager carries two URLs.** `href` and `hx-push-url` are the mail page
+  (`PrevPageURL`/`NextPageURL`); `hx-get` stays the `/mail/messages` fragment the
+  swap needs. Before, both were the fragment route, so the no-JS pager rendered a
+  bare list with no shell.
+- **A quick-filter refinement replaces the entry with a page URL.** The form no
+  longer lets htmx take the response URL (which was the fragment route) into the
+  address bar; a `refine=1` marker makes the list route answer with
+  `HX-Replace-Url: /mail?folder=…&page=…&q=…`. The marker never reaches the URL.
+- **A whole-page message is the mailbox page.** `GET /mail/message?…` without htmx
+  headers rendered only `<article class="message-view">`: no toolbar, no folder
+  tree, no `#mail-pane`. Because a history restore replaces the whole body, a
+  Forward — or a Back into a message from another surface — left the application
+  behind. The shell now hosts the message in `#mail-pane`, built once
+  (`mailShell`) and shared with `GET /mail`; the htmx path still gets the plain
+  fragment.
+- Recorded but not changed: pane surfaces (Compose, Settings, Filters, Contacts,
+  Calendar, Help) keep no history entry, and their whole-page renders remain
+  shell-less. The audit in `.scratch/webmail-v1.7.1/` lists these, the
+  service-worker banner loss after a body swap, and `nav.js` not re-running.
+
+Verification: `gofmt`, `CGO_ENABLED=0 go build ./...`, `go vet ./...` and
+`go test ./...` clean; `./scripts/check-gate.sh` green; browser smoke adds a
+`HISTORY` check that walks folder → message → Back → Forward and asserts the
+folder's rows return and the message returns inside the shell.
+
 ## [v1.7] - 2026-10-30
 
 Visual density release: **the interface composes instead of stacking.** No

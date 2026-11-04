@@ -189,7 +189,10 @@ func TestMessageListEmptyFolderKeepsItsOwnState(t *testing.T) {
 }
 
 // TestMessageListPagerPreservesFilter proves the older link keeps the quick
-// filter, so paging never silently widens what the user is looking at.
+// filter, so paging never silently widens what the user is looking at, and that
+// the link keeps its two URLs apart: the href and the pushed history entry are
+// the mail page carrying the filter, while hx-get asks the list fragment route
+// for the rows (v1.7.1 ticket 01).
 func TestMessageListPagerPreservesFilter(t *testing.T) {
 	store := &fakeMessageStore{rows: make([]MailMessage, defaultMessagePageSize+1)}
 	s := messageTestServer(t, store)
@@ -198,7 +201,8 @@ func TestMessageListPagerPreservesFilter(t *testing.T) {
 
 	for _, want := range []string{
 		`hx-get="/mail/messages?attachments=1&amp;flagged=1&amp;focus=list&amp;folder=INBOX&amp;page=2&amp;q=invoice&amp;unread=1"`,
-		`href="/mail/messages?attachments=1&amp;flagged=1&amp;focus=list&amp;folder=INBOX&amp;page=2&amp;q=invoice&amp;unread=1"`,
+		`href="/mail?attachments=1&amp;flagged=1&amp;folder=INBOX&amp;page=2&amp;q=invoice&amp;unread=1"`,
+		`hx-push-url="/mail?attachments=1&amp;flagged=1&amp;folder=INBOX&amp;page=2&amp;q=invoice&amp;unread=1"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("filtered pager missing %q:\n%s", want, body)
@@ -247,11 +251,13 @@ func TestMailPageHeaderRendersTheQuickFilter(t *testing.T) {
 
 	for _, want := range []string{
 		`class="quick-filter"`,
-		`method="get" action="/mail/messages"`,
+		// The no-JS action is the mail page: without htmx the form is a plain GET,
+		// and the fragment route would render a shell-less list (and leak the
+		// refine marker into the address bar). htmx uses hx-get, never action.
+		`method="get" action="/mail"`,
 		`hx-get="/mail/messages"`,
 		`hx-target="#message-list"`,
 		`hx-swap="outerHTML"`,
-		`hx-replace-url="true"`,
 		`hx-trigger="input delay:250ms, search, change"`,
 		`hx-indicator="#message-list-loading"`,
 		`<label class="quick-filter-label" for="quick-filter-q">`,
@@ -263,12 +269,19 @@ func TestMailPageHeaderRendersTheQuickFilter(t *testing.T) {
 		`<span>Flagged</span>`,
 		`<span>Attachments</span>`,
 		`type="hidden" name="folder" value="INBOX"`,
+		// The refinement marker is what makes the list route answer with
+		// HX-Replace-Url naming the mail page (v1.7.1 ticket 01); the form no
+		// longer lets htmx take the fragment route from the response URL.
+		`type="hidden" name="refine" value="1"`,
 		// The dedicated search page replaces the header form (ticket 09).
 		`<a class="mail-search-link" href="/mail/search?folder=INBOX">Search</a>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("mail header missing %q:\n%s", want, body)
 		}
+	}
+	if strings.Contains(body, `hx-replace-url`) {
+		t.Errorf("quick filter still lets htmx write the fragment route into the address bar:\n%s", body)
 	}
 	// htmx 4's `changed` modifier compares the listening element's own value,
 	// which is undefined on the form, so the form-level trigger must not use it
