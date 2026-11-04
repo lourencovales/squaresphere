@@ -27,7 +27,13 @@ type sentBorrower interface {
 type poolSentBorrower struct{ registry *imap.Registry }
 
 func (b poolSentBorrower) Borrow(ctx context.Context, username, password string) (sentConn, error) {
-	return b.registry.Acquire(ctx, username, password)
+	lease, err := b.registry.Acquire(ctx, username, password)
+	if err != nil {
+		// Return an untyped nil, not a nil *Lease: a typed nil would arrive as a
+		// non-nil interface at every caller.
+		return nil, err
+	}
+	return lease, nil
 }
 
 // PoolSentFiler is the production SentFiler: after a successful SMTP send it

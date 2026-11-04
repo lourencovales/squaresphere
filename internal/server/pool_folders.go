@@ -27,7 +27,13 @@ type folderBorrower interface {
 type poolFolderBorrower struct{ registry *imap.Registry }
 
 func (b poolFolderBorrower) Borrow(ctx context.Context, username, password string) (folderConn, error) {
-	return b.registry.Acquire(ctx, username, password)
+	lease, err := b.registry.Acquire(ctx, username, password)
+	if err != nil {
+		// Return an untyped nil, not a nil *Lease: a typed nil would arrive as a
+		// non-nil interface at every caller.
+		return nil, err
+	}
+	return lease, nil
 }
 
 // PoolFolderSource is the production FolderSource: it lists folders through the

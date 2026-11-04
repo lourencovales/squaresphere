@@ -53,9 +53,9 @@ ascending order so the thin packages are visible:
 | `internal/smtp` | 81.3% |
 | `internal/config` | 81.9% |
 | `internal/storage/sqlite` | 81.9% |
-| `internal/server` | 83.1% |
 | `webmail` (module root, embedded assets) | 83.3% |
 | `migrations` | 83.3% |
+| `internal/server` | 83.4% |
 | `internal/imap` | 84.1% |
 | `internal/cache` | 84.5% |
 | `internal/addressbook` | 87.0% |
@@ -69,7 +69,7 @@ ascending order so the thin packages are visible:
 | `internal/mailparse` | 94.9% |
 | `internal/dav` | 95.9% |
 | `internal/updates` | 96.0% |
-| **module total** | **82.0%** |
+| **module total** | **82.2%** |
 
 The `cmd/*` packages are wiring — flag parsing, config loading, and handing the
 result to the libraries that do the work — and are exercised end to end by the
@@ -154,8 +154,8 @@ The pass added `calendar_errors_internal_test.go`,
 - the pure helpers the templates lean on: size labels, path segments, calendar
   display names, the viewer's timezone fallback.
 
-`internal/server` moved from 80.0% (915 uncovered) to 83.1% (774 uncovered);
-the module total from 80.7% to 82.0%. The before-figures were re-measured on
+`internal/server` moved from 80.0% (915 uncovered) to 83.4% (763 uncovered);
+the module total from 80.7% to 82.2%. The before-figures were re-measured on
 `9ec847f` in a clean worktree, so the delta is reproducible: `git worktree add
 /tmp/wt 9ec847f && (cd /tmp/wt && go test ./internal/server -coverprofile=…)`. The connection-pool adapters were the other half. They took a concrete
 `*imap.Registry`, so their behaviour — select-on-difference, release on every
@@ -165,18 +165,20 @@ exercised in-package. Each adapter now takes a narrow borrower interface
 (`messageBorrower`, `partBorrower`, `folderBorrower`, and the existing
 `draftBorrower`), with one production implementation that wraps the registry,
 matching the seam `pool_sent` already used. The behaviour of each adapter is now
-fully covered; what remains in those files is the one-line `Borrow` bridge that
-calls `registry.Acquire` and the constructors that build it. Their failure path
-is reachable with a closed registry and no network; the success path needs a
-real pool, so it waits for the integration tier rather than a fake.
+fully covered, and so are the constructors that wire them and the bridges'
+failure path: `pool_bridges_internal_test.go` builds a registry, closes it, and
+asserts every `Borrow` and `registryAcquirer.Acquire` returns
+`imap.ErrRegistryClosed` unchanged with no lease. That closed-registry trick is
+also what covers `cache_search.searchServer`'s checkout failure. What remains is
+the bridges' success path, which needs a real pool and waits for the integration
+tier rather than a fake.
 
 Still thin, and named rather than hidden: `internal/storage/conformance`
 (67.0%, the shared suite's own helper paths), `internal/store` (77.6%),
 `internal/managesieve` (79.0%, its live server is unreachable on the dev stack),
-`internal/storage/migratestore` (79.1%) and `internal/imap` (84.1%). The two
-remaining `internal/server` registry bridges — `cache_search.searchServer` and
-`CachedMessageStore`'s `registryAcquirer` — are the same closed-registry case and
-are left for the next pass rather than faked.
+`internal/storage/migratestore` (79.1%) and `internal/imap` (84.1%). `cache_search.searchServer` is covered only
+on its checkout-failure path (the rest needs a live SELECT/SORT), which is noted
+rather than hidden.
 
 ## Enforcement
 

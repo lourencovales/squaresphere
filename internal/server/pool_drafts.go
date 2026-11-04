@@ -27,7 +27,13 @@ type draftBorrower interface {
 type poolDraftBorrower struct{ registry *imap.Registry }
 
 func (b poolDraftBorrower) Borrow(ctx context.Context, username, password string) (draftConn, error) {
-	return b.registry.Acquire(ctx, username, password)
+	lease, err := b.registry.Acquire(ctx, username, password)
+	if err != nil {
+		// Return an untyped nil, not a nil *Lease: a typed nil would arrive as a
+		// non-nil interface at every caller.
+		return nil, err
+	}
+	return lease, nil
 }
 
 // PoolDraftSaver is the production DraftStore: it borrows the user's pooled

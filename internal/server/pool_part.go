@@ -29,7 +29,13 @@ type partBorrower interface {
 type poolPartBorrower struct{ registry *imap.Registry }
 
 func (b poolPartBorrower) Borrow(ctx context.Context, username, password string) (partConn, error) {
-	return b.registry.Acquire(ctx, username, password)
+	lease, err := b.registry.Acquire(ctx, username, password)
+	if err != nil {
+		// Return an untyped nil, not a nil *Lease: a typed nil would arrive as a
+		// non-nil interface at every caller.
+		return nil, err
+	}
+	return lease, nil
 }
 
 // PoolPartSource is the production PartSource: it downloads a MIME part on the

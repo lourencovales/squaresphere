@@ -20,9 +20,10 @@ draft.
 
 ## Result
 
-`internal/server` 80.0% (915 uncovered) → 83.1% (774 uncovered), module total
-80.7% → 82.0% (before-figures re-measured on `9ec847f` in a clean worktree);
-`./scripts/ci.sh` reports CI OK. What remains in the adapters is the one-line `Borrow` bridge and the
-constructors that build it (their failure path is reachable with a closed
-registry; the success path needs a real pool), and `cache_search` /
-`cache_messages`' own registry bridges remain for a later pass.
+`internal/server` 80.0% (915 uncovered) → 83.4% (763 uncovered), module total
+80.7% → 82.2% (before-figures re-measured on `9ec847f` in a clean worktree);
+`./scripts/ci.sh` reports CI OK. The constructors and the bridges' failure path are covered too: a
+closed registry makes every `Borrow` return `imap.ErrRegistryClosed` with no
+network, which also exercises `cache_search.searchServer`'s checkout failure and
+`CachedMessageStore`'s `registryAcquirer`. What remains is the bridges' success
+path, which needs a real pool, and the body of `searchServer` past the checkout.

@@ -30,7 +30,13 @@ type messageBorrower interface {
 type poolMessageBorrower struct{ registry *imap.Registry }
 
 func (b poolMessageBorrower) Borrow(ctx context.Context, username, password string) (messageConn, error) {
-	return b.registry.Acquire(ctx, username, password)
+	lease, err := b.registry.Acquire(ctx, username, password)
+	if err != nil {
+		// Return an untyped nil, not a nil *Lease: a typed nil would arrive as a
+		// non-nil interface at every caller.
+		return nil, err
+	}
+	return lease, nil
 }
 
 // PoolMessageSource is the production MessageSource: it opens a message on the
