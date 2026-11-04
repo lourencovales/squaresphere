@@ -24,6 +24,9 @@ type fakeContacts struct {
 
 	listErr error
 	getErr  error
+	// writeErr makes Create, Update and Delete fail, so a handler's save and
+	// delete error branches can be exercised.
+	writeErr error
 
 	created []addressbook.Contact
 	updated []addressbook.Contact
@@ -62,6 +65,9 @@ func (f *fakeContacts) Get(_ context.Context, path string) (addressbook.Contact,
 }
 
 func (f *fakeContacts) Create(_ context.Context, c addressbook.Contact) (addressbook.Contact, error) {
+	if f.writeErr != nil {
+		return addressbook.Contact{}, f.writeErr
+	}
 	c.Path = "/book/" + c.DisplayName + ".vcf"
 	if c.UID == "" {
 		c.UID = "generated-uid"
@@ -72,12 +78,18 @@ func (f *fakeContacts) Create(_ context.Context, c addressbook.Contact) (address
 }
 
 func (f *fakeContacts) Update(_ context.Context, c addressbook.Contact) (addressbook.Contact, error) {
+	if f.writeErr != nil {
+		return addressbook.Contact{}, f.writeErr
+	}
 	f.updated = append(f.updated, c)
 	f.contacts[c.Path] = c
 	return c, nil
 }
 
 func (f *fakeContacts) Delete(_ context.Context, path string) error {
+	if f.writeErr != nil {
+		return f.writeErr
+	}
 	f.deleted = append(f.deleted, path)
 	delete(f.contacts, path)
 	for i, p := range f.order {

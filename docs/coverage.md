@@ -36,7 +36,7 @@ expected; the integration suite is what proves those paths (see
 
 ## Current picture
 
-Measured on the dev stack (Go 1.27, `-race`, `./scripts/ci.sh`) at v1.7.2, in
+Measured on the dev stack (Go 1.27, `-race`, `./scripts/ci.sh`) at v1.7.3, in
 ascending order so the thin packages are visible:
 
 | Package | Statements |
@@ -49,11 +49,11 @@ ascending order so the thin packages are visible:
 | `internal/store` | 77.6% |
 | `internal/managesieve` | 79.0% |
 | `internal/storage/migratestore` | 79.1% |
-| `internal/server` | 80.0% |
 | `internal/compose` | 81.2% |
 | `internal/smtp` | 81.3% |
 | `internal/config` | 81.9% |
 | `internal/storage/sqlite` | 81.9% |
+| `internal/server` | 82.1% |
 | `webmail` (module root, embedded assets) | 83.3% |
 | `migrations` | 83.3% |
 | `internal/imap` | 84.1% |
@@ -69,7 +69,7 @@ ascending order so the thin packages are visible:
 | `internal/mailparse` | 94.9% |
 | `internal/dav` | 95.9% |
 | `internal/updates` | 96.0% |
-| **module total** | **80.7%** |
+| **module total** | **81.6%** |
 
 The `cmd/*` packages are wiring — flag parsing, config loading, and handing the
 result to the libraries that do the work — and are exercised end to end by the
@@ -116,8 +116,47 @@ the measurement `scripts/ci.sh` and the floor use. Deleting the in-package tests
 would therefore lower the reported number without lowering the risk. The
 conformance cases stay the deeper check; these are the ones the gate can see.
 
-Still thin, and named rather than hidden: `internal/server` (80.0%, 915
-statements, mostly handler error branches), `internal/storage/conformance`
+### The v1.7.3 pass: handler error branches
+
+`internal/server` was the largest single bucket — 915 uncovered statements, 20%
+of the package — and most of that was the failure half of handlers: what a page says when CalDAV, CardDAV or ManageSieve refuses, a route
+that is reached without a session, or a confirmation that cannot name its
+object. Those are the branches a user actually meets when something is wrong, so
+they are worth pinning rather than counting.
+
+The pass added `calendar_errors_internal_test.go`,
+`contacts_errors_internal_test.go`, `filters_script_internal_test.go`,
+`pool_sent_internal_test.go` and `helpers_internal_test.go`:
+
+- calendar event and delete reads that fail, a malformed `recurrence_id` (which
+  must not silently become a series delete), the confirmation that requires an
+  event path, and an incomplete visibility post;
+- contact delete confirmation and delete failures, a save whose store refuses
+  while keeping the typed values, the per-contact email cap, the search's email
+  match, the display-name fallback chain, and autocomplete's bound and
+  failure-tolerance;
+- the `/filters/script` route (previously untested), the delete confirmation's
+  missing, unloadable and unknown script, a refused delete, a plain store
+  failure versus a Sieve compile error, and the builder's unknown action;
+- the sent-copy filer's failure contract (a failed `\Sent` filing still clears
+  the draft, both errors joined), the borrow failure, the per-account mutex map,
+  and concurrent copies under the race detector. The mutex map is pinned
+  deterministically; that `FileSent` still takes that lock is exercised by the
+  concurrent test but not proven by it — observing the ordering would need a
+  lock hook in production code, which this pass deliberately did not add;
+- the pure helpers the templates lean on: size labels, path segments, calendar
+  display names, the viewer's timezone fallback.
+
+`internal/server` moved from 80.0% (915 uncovered) to 82.1% (820 uncovered);
+the module total from 80.7% to 81.6%. The before-figures were re-measured on
+`9ec847f` in a clean worktree, so the delta is reproducible: `git worktree add
+/tmp/wt 9ec847f && (cd /tmp/wt && go test ./internal/server -coverprofile=…)`. What remains there is largely the connection-pool
+adapters (`pool_message`, `pool_part`, `pool_folders`, `cache_messages`'
+`Acquire`) that take a concrete `*imap.Registry`, so an in-package test cannot
+reach them without a live server or a seam change of its own.
+
+Still thin, and named rather than hidden: `internal/server` (82.1%, 820
+statements, mostly the pool adapters), `internal/storage/conformance`
 (67.0%, the shared suite's own helper paths), `internal/imap` (84.1%) and
 `internal/managesieve` (79.0%, its live server is unreachable on the dev stack).
 
