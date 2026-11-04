@@ -36,50 +36,90 @@ expected; the integration suite is what proves those paths (see
 
 ## Current picture
 
-Measured on the dev stack (Go 1.27, `-race`) at the v1.0 work, in ascending
-order so the thin packages are visible:
+Measured on the dev stack (Go 1.27, `-race`, `./scripts/ci.sh`) at v1.7.2, in
+ascending order so the thin packages are visible:
 
 | Package | Statements |
 | --- | --- |
-| `cmd/webmail` | 1.8% |
+| `cmd/webmail` | 1.7% |
 | `cmd/migrate` | 20.8% |
 | `cmd/webmail-rotate-key` | 23.7% |
 | `cmd/webmail-migrate-store` | 47.9% |
-| `internal/storage/conformance` | 66.8% |
+| `internal/storage/conformance` | 67.0% |
 | `internal/store` | 77.6% |
-| `internal/server` | 78.7% |
 | `internal/managesieve` | 79.0% |
-| `internal/storage/migratestore` | 79.4% |
-| `internal/storage/sqlite` | 80.2% |
+| `internal/storage/migratestore` | 79.1% |
+| `internal/server` | 80.0% |
+| `internal/compose` | 81.2% |
 | `internal/smtp` | 81.3% |
 | `internal/config` | 81.9% |
-| `internal/compose` | 82.0% |
-| `internal/cache` | 84.1% |
-| `internal/imap` | 85.4% |
-| `internal/storage` | 86.4% |
+| `internal/storage/sqlite` | 81.9% |
+| `webmail` (module root, embedded assets) | 83.3% |
+| `migrations` | 83.3% |
+| `internal/imap` | 84.1% |
+| `internal/cache` | 84.5% |
 | `internal/addressbook` | 87.0% |
-| `internal/session` | 87.7% |
+| `internal/storage` | 87.3% |
+| `internal/session` | 88.2% |
 | `internal/calendar` | 88.9% |
-| `internal/web` | 89.5% |
-| `internal/sanitize` | 91.9% |
+| `internal/web` | 91.3% |
+| `internal/sanitize` | 92.0% |
 | `internal/auth` | 92.3% |
-| `internal/mailparse` | 94.6% |
 | `internal/plugins` | 94.9% |
+| `internal/mailparse` | 94.9% |
 | `internal/dav` | 95.9% |
 | `internal/updates` | 96.0% |
-| **module total** | **80.5%** |
+| **module total** | **80.7%** |
 
 The `cmd/*` packages are wiring — flag parsing, config loading, and handing the
 result to the libraries that do the work — and are exercised end to end by the
 integration suite and by manual runs rather than by unit tests. That is why they
 sit low, and why `internal/dav` at 95.9% matters more to this number than
-`cmd/webmail` at 1.8% does.
+`cmd/webmail` at 1.7% does.
 
 **This table replaced one that was wrong.** Until the v1.0 work it showed a
 81.9% module total from the v0.1 test pyramid, and omitted every package added
 since — `calendar`, `dav`, `addressbook`, `storage`, `managesieve` and the SQLite
 backend. The real total was 78.34%. A coverage floor chosen from that number
 would have failed on arrival.
+
+## The v1.7.2 pass: the two SQL backends fell behind
+
+Between v1.0 and v1.7 the filtered list and the cross-folder search grew
+implementations on both SQL backends — `ListFiltered`, `CountFiltered`,
+`SetFlags`, `Invalidate` and `SearchAll` — and drew their tests only through the
+server's *fakes*. The server was verified; the real SQL was not, and the module
+total drifted to **79.7%**, just under the floor. The v1.0 table's `cache` 84.1%
+and `storage/sqlite` 80.2% were true when those methods did not exist.
+
+The pass closed the gap with tests on the real databases rather than by moving
+the floor or the measurement:
+
+| Package | Before | After |
+| --- | --- | --- |
+| `internal/cache` (Postgres) | 53.6% | 84.5% |
+| `internal/storage/sqlite` | 68.8% | 81.9% |
+| **module total** | **79.7%** | **80.7%** |
+
+`internal/cache/filtered_search_test.go` and
+`internal/storage/sqlite/filtered_search_test.go` pin the quick filter's text OR
+(subject or sender), the flag bitmask in both directions, the page/count
+agreement, bad-paging guards, the batch flag write (including an uncached UID
+and an empty selection), `Invalidate` and its idempotence, `SearchAll`'s
+cross-folder order and paging, session deletion, and the SQLite readiness ping.
+
+These tests sit beside the conformance suite on purpose. The suite already
+covers the same methods, and more thoroughly, but it runs in
+`internal/storage/conformance`: statements executed from another package's tests
+are not credited to the package under test by a plain `-coverprofile`, which is
+the measurement `scripts/ci.sh` and the floor use. Deleting the in-package tests
+would therefore lower the reported number without lowering the risk. The
+conformance cases stay the deeper check; these are the ones the gate can see.
+
+Still thin, and named rather than hidden: `internal/server` (80.0%, 915
+statements, mostly handler error branches), `internal/storage/conformance`
+(67.0%, the shared suite's own helper paths), `internal/imap` (84.1%) and
+`internal/managesieve` (79.0%, its live server is unreachable on the dev stack).
 
 ## Enforcement
 
