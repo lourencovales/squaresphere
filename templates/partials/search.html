@@ -2,6 +2,7 @@
 <div class="search-results" id="search-results" data-source="{{.Source}}" data-focus-after-swap data-focus-target>
 {{template "search-chips" .}}
 {{if .Error}}<p class="search-error" id="search-error" role="alert"{{.ErrorFieldAttr}}>{{.Error}}</p>
+{{else if .NoCriteria}}<p class="search-empty" role="status">Enter a search term to find messages.</p>
 {{else if .Empty}}<p class="search-empty" role="status">No messages match your search.</p>
 {{else}}<table class="message-table search-table">
 <thead>

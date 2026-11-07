@@ -142,16 +142,28 @@ func TestSearchEmptyState(t *testing.T) {
 	}
 }
 
-// TestSearchNoCriteriaPrompts proves an empty search asks for a term instead of
-// dumping the whole mailbox, and never reaches the store.
-func TestSearchNoCriteriaPrompts(t *testing.T) {
+// TestSearchNoCriteriaRendersNeutralHint proves an empty search asks for a term
+// instead of dumping the whole mailbox. The prompt is the page's normal initial
+// state, so it renders as the neutral `search-empty` status line — never the
+// assertive `search-error` alert a failed search uses — on both render paths,
+// and it never reaches the store.
+func TestSearchNoCriteriaRendersNeutralHint(t *testing.T) {
 	store := &fakeSearchStore{}
 	s := searchTestServer(t, store)
 
-	body := renderSearch(t, s, "/mail/search?folder=INBOX")
+	full := renderSearch(t, s, "/mail/search?folder=INBOX")
+	fragment := doSearch(t, s, "/mail/search?folder=INBOX", true).Body.String()
 
-	if !strings.Contains(body, "Enter a search term.") {
-		t.Errorf("empty search did not prompt for a term:\n%s", body)
+	for name, body := range map[string]string{"full page": full, "fragment": fragment} {
+		if !strings.Contains(body, `class="search-empty" role="status"`) {
+			t.Errorf("%s: empty search is missing the neutral status hint:\n%s", name, body)
+		}
+		if !strings.Contains(body, "Enter a search term") {
+			t.Errorf("%s: empty search did not prompt for a term:\n%s", name, body)
+		}
+		if strings.Contains(body, "search-error") {
+			t.Errorf("%s: empty search rendered the error presentation:\n%s", name, body)
+		}
 	}
 	if store.calls != 0 {
 		t.Errorf("empty search reached the store %d time(s), want 0", store.calls)
@@ -171,15 +183,25 @@ func TestSearchWithoutStore(t *testing.T) {
 }
 
 // TestSearchStoreFailureRendersError keeps a store failure from failing the
-// page.
+// page, and pins that a genuine failure keeps the assertive alert presentation
+// the empty-query hint deliberately does not use.
 func TestSearchStoreFailureRendersError(t *testing.T) {
 	store := &fakeSearchStore{err: errors.New("imap unavailable")}
 	s := searchTestServer(t, store)
 
 	body := renderSearch(t, s, "/mail/search?folder=INBOX&subject=x")
 
-	if !strings.Contains(body, `class="search-error"`) {
-		t.Errorf("store failure is missing the error notice:\n%s", body)
+	for _, want := range []string{
+		`class="search-error"`,
+		`role="alert"`,
+		"Search failed. Please try again.",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("store failure is missing %q in the error notice:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, `class="search-empty"`) {
+		t.Errorf("store failure rendered the neutral empty state:\n%s", body)
 	}
 }
 

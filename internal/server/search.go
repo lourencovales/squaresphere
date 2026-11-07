@@ -181,6 +181,10 @@ type SearchPage struct {
 	Source string
 	// Error is set when the search could not run at all.
 	Error string
+	// NoCriteria reports that the query named nothing to search for. That is the
+	// page's normal initial state, so it renders as a neutral hint rather than
+	// the error notice a failed search uses.
+	NoCriteria bool
 	// ErrorField is the id of the search input the error belongs to, empty when
 	// the failure is about the query as a whole.
 	ErrorField string
@@ -221,8 +225,11 @@ func (p SearchPage) ErrorFieldAttr() template.HTMLAttr {
 }
 
 // Empty reports whether the search returned no rows. An error page is not
-// empty, so the error notice wins over the empty state.
-func (p SearchPage) Empty() bool { return len(p.Messages) == 0 && p.Error == "" }
+// empty, and neither is a page that never asked for anything, so the error
+// notice and the enter-a-term hint both win over the empty state.
+func (p SearchPage) Empty() bool {
+	return len(p.Messages) == 0 && p.Error == "" && !p.NoCriteria
+}
 
 // MessageURL is the link from a result row to the message view: the row's own
 // folder when the search spanned folders, else the folder being searched, plus
@@ -477,7 +484,7 @@ func (s *Server) searchPage(ctx context.Context, user *AuthUser, q SearchQuery, 
 		return out
 	}
 	if !q.HasCriteria() {
-		out.Error = "Enter a search term."
+		out.NoCriteria = true
 		return out
 	}
 	if s.search == nil {
