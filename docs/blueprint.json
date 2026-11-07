@@ -3264,7 +3264,7 @@
   {
     "id": "v1.8-1",
     "title": "Post-v1.7 screenshot review fixes",
-    "status": "in progress",
+    "status": "shipped",
     "description": "Resolve the three product defects found by the independent rendered-UI review of the v1.7-final screenshots: the calendar month/week grid unreadable on narrow widths, no consistent way back to mail on the calendar/settings/contacts/filters pages, and the empty search query rendering as a red alert instead of a neutral empty state. Desktop density/branding and the filters dev-environment availability finding are out of scope. Template/CSS/server-render fixes only; the v1.7 layout grammar and both palettes are untouched.",
     "tasks": [
       {
@@ -3308,7 +3308,7 @@
       {
         "id": "v1.8-1.3",
         "title": "Neutral empty search state",
-        "status": "todo",
+        "status": "shipped",
         "description": "Render an empty search query as a neutral role=status hint state instead of the red role=alert 'Enter a search term.' error; genuine search failures keep the alert presentation. Ticket .scratch/webmail-v1.8/issues/03.",
         "acceptance_criteria": [
           "Empty query renders neutral guidance (role=status, non-error styling)",

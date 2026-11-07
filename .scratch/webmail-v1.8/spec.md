@@ -1,6 +1,6 @@
 # webmail v1.8 — post-v1.7 screenshot review fixes
 
-**Status:** in progress
+**Status:** resolved
 **Source:** a rendered-UI review of the v1.7-final screenshots in
 `~/webmail-shots/webmail-shots-final/` (12 screens, light/dark × desktop/phone)
 by an independent vision-capable reviewer. Three of its ranked findings are
