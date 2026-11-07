@@ -239,7 +239,7 @@ func TestCalendarMonthViewRendersGridAndPlacesEvent(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		`<table class="calendar-grid">`,
+		`class="calendar-grid" role="table"`,
 		`<caption>March 2026</caption>`,
 		`class="calendar-views"`,
 		`view=month&amp;date=2026-02-01`,
@@ -365,7 +365,7 @@ func TestCalendarMonthViewIsDefault(t *testing.T) {
 
 	rec := calendarRequest(t, http.MethodGet, "/calendar", nil, calendarUser(), s.handleCalendar)
 	body := rec.Body.String()
-	if !strings.Contains(body, `<table class="calendar-grid">`) {
+	if !strings.Contains(body, `class="calendar-grid" role="table"`) {
 		t.Errorf("default view should render the month grid:\n%s", body)
 	}
 	if got := strings.Count(body, "data-date="); got != monthGridDays {
@@ -387,7 +387,7 @@ func TestCalendarMonthViewIsDefault(t *testing.T) {
 	if !strings.Contains(body, "Next 30 days") {
 		t.Errorf("?view=agenda should render the agenda:\n%s", body)
 	}
-	if strings.Contains(body, `<table class="calendar-grid">`) {
+	if strings.Contains(body, `class="calendar-grid" role="table"`) {
 		t.Errorf("?view=agenda should not render the month grid:\n%s", body)
 	}
 	if agenda := viewLinkHTML(t, body, "Agenda"); !strings.Contains(agenda, `aria-current="page"`) {

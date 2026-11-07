@@ -212,9 +212,10 @@ navigation, view switcher, new event — that becomes two deliberate rows below
 The one width query is `max-width: 48rem`; no other breakpoint exists. Below it
 the shell narrows rather than restacking: the app bar keeps Compose and folds
 the destinations and the session controls into a menu disclosure, the folder
-pane becomes a chip strip, the message list renders as two-line blocks, and the
-message view keeps Reply prominent while folding its lower-frequency actions
-into a native disclosure.
+pane becomes a chip strip, the message list renders as two-line blocks, the
+calendar's month grid becomes one column of days, and the message view keeps
+Reply prominent while folding its lower-frequency actions into a native
+disclosure.
 
 The grammar caps and composes; it does not compact. Density stays comfortable at
 every width, and a cap is a maximum, never a target.
@@ -359,6 +360,22 @@ colours. Nothing else is rounded, and an element is never partially rounded.
   Month, Week and Day, and as a visible label above the Agenda's day list. The
   colour filter is a fieldset whose dot is decoration; event colours come from
   CalDAV and are deliberately not mapped onto the palette.
+- **Calendar month grid** — seven columns above `48rem`, one column of days
+  below it. The wide grid is a real `<table>`: the day number leads each cell,
+  and an event is one row of a muted tabular time, a colour dot and a title that
+  wraps inside its column instead of across the column edge. Stacked, the same
+  table is the month read as a list — the choice the narrow width needs, because
+  a phone's seven columns are about three rems each and clipped both the time
+  and the title. Every cell becomes a full-width row headed by its own date (the
+  label the wide grid gives assistive tech alone) with a `+` that opens that
+  day's create form, and its events listed under it across the full width; the
+  fixed cell height and the overflow clip hold only above the breakpoint, so a
+  populated day never cuts an event off. The weekday header row gives way to
+  those per-cell labels, and because a display change on a table element strips
+  its native semantics, the table, its rows and its cells declare the roles a
+  table would otherwise have — the stacked month is still a table of dated cells
+  for assistive tech. The week and day hour grids keep their columns at every
+  width: their drag geometry is measured against those columns.
 - **Confirmation view** — a panel-headed surface that replaces what it acts on:
   a heading naming the object, one identifying line (subject, name, address —
   never a body), and two actions, Confirm in `danger` ink and Cancel as a plain

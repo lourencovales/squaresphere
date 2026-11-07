@@ -796,7 +796,7 @@ func TestCalendarSaveRendersPostMutationAgenda(t *testing.T) {
 	if !strings.Contains(body, "Next 30 days") {
 		t.Errorf("save did not render the agenda; the 30-day window label is missing:\n%s", body)
 	}
-	if strings.Contains(body, `<table class="calendar-grid">`) {
+	if strings.Contains(body, `class="calendar-grid" role="table"`) {
 		t.Errorf("no-view save rendered the month grid; want the agenda:\n%s", body)
 	}
 	if !strings.Contains(body, "Dentist") {
@@ -826,7 +826,7 @@ func TestCalendarDeleteRendersPostMutationAgenda(t *testing.T) {
 	if !strings.Contains(body, "Next 30 days") {
 		t.Errorf("delete did not render the agenda; the 30-day window label is missing:\n%s", body)
 	}
-	if strings.Contains(body, `<table class="calendar-grid">`) {
+	if strings.Contains(body, `class="calendar-grid" role="table"`) {
 		t.Errorf("delete rendered the month grid; want the agenda:\n%s", body)
 	}
 	if strings.Contains(body, "Standup") {

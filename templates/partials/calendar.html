@@ -106,21 +106,21 @@
 </form>
 <script src="/static/calendar-grid.js" defer></script>
 {{else if .Weeks}}
-<table class="calendar-grid">
+<table class="calendar-grid" role="table">
 <caption>{{.WindowLabel}}</caption>
-<thead>
-<tr>
-<th scope="col">Mon</th><th scope="col">Tue</th><th scope="col">Wed</th><th scope="col">Thu</th>
-<th scope="col">Fri</th><th scope="col">Sat</th><th scope="col">Sun</th>
+<thead role="rowgroup">
+<tr role="row">
+<th scope="col" role="columnheader">Mon</th><th scope="col" role="columnheader">Tue</th><th scope="col" role="columnheader">Wed</th><th scope="col" role="columnheader">Thu</th>
+<th scope="col" role="columnheader">Fri</th><th scope="col" role="columnheader">Sat</th><th scope="col" role="columnheader">Sun</th>
 </tr>
 </thead>
-<tbody>
+<tbody role="rowgroup">
 {{range .Weeks}}
-<tr>
+<tr role="row">
 {{range .}}
-<td class="calendar-cell{{if .Outside}} outside{{end}}{{if .Today}} today{{end}}" data-date="{{.Date}}">
-<span class="visually-hidden">{{.Label}}</span>
-<a class="cell-date" href="{{.CreateURL}}" hx-get="{{.CreateURL}}" hx-target="#calendar" hx-swap="outerHTML" aria-label="New event on {{.Label}}"><span class="cell-number">{{.Number}}</span></a>
+<td class="calendar-cell{{if .Outside}} outside{{end}}{{if .Today}} today{{end}}" role="cell" data-date="{{.Date}}">
+<span class="cell-label visually-hidden">{{.Label}}</span>
+<a class="cell-date" href="{{.CreateURL}}" hx-get="{{.CreateURL}}" hx-target="#calendar" hx-swap="outerHTML" aria-label="New event on {{.Label}}"><span class="cell-number">{{.Number}}</span><span class="cell-add" aria-hidden="true">+</span></a>
 {{if .Events}}
 <ul class="calendar-events">
 {{range .Events}}

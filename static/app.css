@@ -2143,6 +2143,91 @@ kbd {
   flex: 0 0 auto;
 }
 
+/* A month column is narrow and a flex item refuses to shrink below its content
+ * by default, so an event-heavy cell pushed its titles past the column edge and
+ * the cell's overflow clip cut them mid-word. The title takes a zero minimum
+ * width and may break inside a word, so it wraps inside the cell instead of
+ * running across the column edge. */
+.calendar-cell .calendar-event .title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The stacked list's create affordance. The wide grid shows the day number in
+ * that corner, so the plus sign is the narrow-width cell's alone. */
+.cell-add {
+  display: none;
+}
+
+/* Below the one breakpoint the month grid cannot be seven columns: a phone
+ * column is about three rems wide, so an event row's time and its title were
+ * both clipped away. The same table becomes one column of days instead — every
+ * cell a full-width row that names its own date and lists its events under it,
+ * at the full width of the pane, with the fixed cell height and the overflow
+ * clip of the wide grid dropped so nothing is cut off. The table keeps its
+ * semantics on screen because changing a table's display strips its native
+ * roles: the template declares role="table"/"row"/"columnheader"/"cell", and
+ * the hidden weekday header row gives way to each cell's own date label. */
+@media (max-width: 48rem) {
+  .calendar-grid {
+    display: block;
+  }
+
+  .calendar-grid caption {
+    display: block;
+  }
+
+  .calendar-grid thead {
+    display: none;
+  }
+
+  .calendar-grid tbody,
+  .calendar-grid tr,
+  .calendar-grid th {
+    display: block;
+  }
+
+  .calendar-cell {
+    display: block;
+    height: auto;
+    overflow: visible;
+    padding: var(--space-2) var(--space-1);
+  }
+
+  /* The cell's date label is clipped to assistive tech in the wide grid, where
+   * the weekday header column carries the day. Stacked, it is the row's heading
+   * and the only thing that names the day. */
+  .calendar-cell .cell-label {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    overflow: visible;
+    white-space: normal;
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+
+  .calendar-cell .cell-date {
+    margin-left: var(--space-1);
+  }
+
+  /* The number would repeat the label beside it; the plus sign is what the row
+   * needs, because it is how the day opens the create form. */
+  .calendar-cell .cell-number {
+    display: none;
+  }
+
+  .calendar-cell .cell-add {
+    display: inline;
+  }
+
+  .calendar-cell .calendar-events {
+    margin-top: var(--space-1);
+    font-size: 0.85rem;
+  }
+}
+
 /* Hour grid (v0.8 ticket 05). The day and week views position each timed event
  * absolutely inside a fixed-height day column; the server renders a block's
  * top/height/left/width as percentages of the column, so placement stays true
