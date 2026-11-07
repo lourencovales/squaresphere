@@ -1342,6 +1342,29 @@ kbd {
   bottom: 0.5rem;
 }
 
+/* == shared: the way back to the mailbox ==
+ *
+ * Every surface outside the mailbox opens with the same labelled link back to
+ * /mail, in the place the search page's `search-back` takes: the first row,
+ * above the surface's own heading. One class for calendar, settings, contacts
+ * and filters, so the four read as one affordance rather than four. The rule
+ * is placement only — the link keeps the anchor colour and the global focus
+ * ring every other link has — and it spans the page column, because the
+ * account pages are grids whose heading takes the full row. */
+.section-back {
+  grid-column: 1 / -1;
+  align-self: start;
+}
+
+/* The calendar lays its first row out in normal flow rather than on a page
+ * column with a row gap, so the link brings its own space under it; the
+ * heading's bottom margin is then the only space between it and the toolbar.
+ * The link is inline in that flow, so the margin only lands once it is a box. */
+.calendar > .section-back {
+  display: inline-block;
+  margin-bottom: var(--space-2);
+}
+
 /* == surfaces: account pages (settings, contacts, filters) ==
  *
  * These three pages are pages, not panes of the mailbox: one measured column of
