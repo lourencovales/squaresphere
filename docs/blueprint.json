@@ -3270,7 +3270,7 @@
       {
         "id": "v1.8-1.1",
         "title": "Calendar narrow-width grid",
-        "status": "todo",
+        "status": "shipped",
         "description": "Make the month/week grid readable at phone widths (time + legible title per event, no clipping) and stop event-heavy desktop cells overflowing mid-word; document the chosen presentation in DESIGN.md. Ticket .scratch/webmail-v1.8/issues/01.",
         "acceptance_criteria": [
           "Phone-width month grid shows event time and title without clipping",
