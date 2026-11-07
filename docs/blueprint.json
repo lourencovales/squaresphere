@@ -3288,7 +3288,7 @@
       {
         "id": "v1.8-1.2",
         "title": "Section back navigation",
-        "status": "todo",
+        "status": "shipped",
         "description": "Give the calendar, settings, contacts and filters surfaces a consistent labelled back-to-mail link that works as a full page and inside the pane swap. Ticket .scratch/webmail-v1.8/issues/02.",
         "acceptance_criteria": [
           "All four surfaces carry the same back-to-mail markup pattern",
