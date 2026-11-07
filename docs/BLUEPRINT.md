@@ -2596,3 +2596,67 @@ Integrate reviewed lanes, refresh DESIGN.md and docs/frontend.md, write the chan
 - Independent reviewer pass per ticket with screenshots
 
 ---
+
+## Phase v1.8-1: Post-v1.7 screenshot review fixes
+
+Resolve the three product defects found by the independent rendered-UI review of the v1.7-final screenshots: the calendar month/week grid unreadable on narrow widths, no consistent way back to mail on the calendar/settings/contacts/filters pages, and the empty search query rendering as a red alert instead of a neutral empty state. Desktop density/branding and the filters dev-environment availability finding are out of scope. Template/CSS/server-render fixes only; the v1.7 layout grammar and both palettes are untouched.
+
+### Tasks
+
+### v1.8-1.1 Calendar narrow-width grid
+
+**Depends on:** none
+
+Make the month/week grid readable at phone widths (time + legible title per event, no clipping) and stop event-heavy desktop cells overflowing mid-word; document the chosen presentation in DESIGN.md. Ticket .scratch/webmail-v1.8/issues/01.
+
+**Acceptance criteria:**
+
+- Phone-width month grid shows event time and title without clipping
+- Desktop event-heavy cells wrap or truncate cleanly within the cell
+- Table semantics and existing data-*/aria hooks preserved
+- Agenda/day views and routes unchanged; tests pin the new presentation
+
+**File targets:** `static/app.css`, `templates/partials/calendar.html`, `DESIGN.md`
+
+### v1.8-1.2 Section back navigation
+
+**Depends on:** none
+
+Give the calendar, settings, contacts and filters surfaces a consistent labelled back-to-mail link that works as a full page and inside the pane swap. Ticket .scratch/webmail-v1.8/issues/02.
+
+**Acceptance criteria:**
+
+- All four surfaces carry the same back-to-mail markup pattern
+- Works in full-page and htmx pane contexts
+- Explicit accessible name; keyboard reachable; template/CSS only
+- Existing route tests pass; new test pins presence and href
+
+**File targets:** `templates/partials/calendar.html`, `templates/partials/settings.html`, `templates/partials/contacts.html`, `templates/partials/filters.html`, `static/app.css`
+
+### v1.8-1.3 Neutral empty search state
+
+**Depends on:** none
+
+Render an empty search query as a neutral role=status hint state instead of the red role=alert 'Enter a search term.' error; genuine search failures keep the alert presentation. Ticket .scratch/webmail-v1.8/issues/03.
+
+**Acceptance criteria:**
+
+- Empty query renders neutral guidance (role=status, non-error styling)
+- Real failures still render the role=alert error
+- Both render paths share the fragment; both branches pinned by tests
+
+**File targets:** `internal/server/search.go`, `templates/partials/search.html`
+
+### Verification Gates
+
+- Formatting, build and vet
+  ```sh
+  gofmt -l . && CGO_ENABLED=0 go build ./... && go vet ./...
+  ```
+- Full test suite
+  ```sh
+  go test ./...
+  ```
+- Independent reviewer pass per ticket
+
+---
