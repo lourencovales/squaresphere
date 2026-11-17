@@ -2636,6 +2636,128 @@ kbd {
   text-align: center;
 }
 
+/* == surface: mode bar == */
+
+/* The mode bar (v1.9 ticket 05, ADR-0018 decision 5): the keyboard, drawn. It
+ * is parcel's prompt bar (parcel-analysis §0, §7.7) — a mode badge, the keys of
+ * that mode as coloured monospace glyphs with muted labels, and the way to the
+ * shortcut help on the right. It sits in the footer, above the connectivity
+ * line, and is defined by tone alone: no top border, no layer, no shadow.
+ *
+ * The band takes --surface rather than the footer's own --bg for a measured
+ * reason: --accent on --bg is 4.35:1 in the light palette, below AA for the
+ * 12.8px glyph the bar draws, while the accent on --surface is 4.62:1 light and
+ * 5.74:1 dark and is a pair the contrast gate already holds to 4.5:1, as is
+ * --text-muted on --surface (5.01:1, 5.12:1) and --accent-contrast on --accent
+ * (4.62:1, 6.70:1) for the badge. So the bar needs no token of its own. */
+.mode-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  /* 44px: the bar's height, declared once, badge included. */
+  min-height: 2.75rem;
+  /* Full-bleed against the footer's inset, so the badge sits in the corner,
+   * and pulled over the footer's top padding so the band reaches its edge. With
+   * the bar hidden (a phone, no script) the footer keeps that padding. */
+  margin: -0.4rem -1rem 0.4rem;
+  padding-right: 1rem;
+  background: var(--surface);
+}
+
+/* The groups are flex rows, which would win over the attribute the script
+ * toggles to keep exactly one mode on screen. */
+.mode-bar[hidden] {
+  display: none;
+}
+
+.mode-bar [hidden] {
+  display: none;
+}
+
+/* A group is the badge plus that mode's pairs; the badge stretches, so the
+ * tile is as tall as the bar. */
+.mode-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  align-self: stretch;
+}
+
+/* The badge names the surface the keymap applies to, so it is text, not
+ * ornament: a solid accent tile with square outer corners and a tracked,
+ * uppercase word (parcel §0). */
+.mode-badge {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  padding: 0 var(--space-3);
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  border-radius: 0;
+}
+
+.mode-hints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A pair is a button because it presses a key, but it wears no keycap: no
+ * border, no fill, no radius, no hover box. The glyph is the accent's
+ * monospace and the label is muted prose, one space apart (parcel §0: boxes are
+ * what make a keymap look like a toy). */
+.mode-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+/* The sheet's button hover paints a fill; on a keycap-less pair that would
+ * turn the label into a box, so only the ink answers the pointer: the label
+ * brightens, the accent glyph stays the accent. */
+.mode-hint:hover {
+  background: none;
+}
+
+.mode-hint:hover .mode-hint-label {
+  color: var(--text);
+}
+
+.mode-hint-key {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.mode-hint-label {
+  color: var(--text-muted);
+}
+
+/* The command hint sits at the bar's right end (parcel §0: the right hint). */
+.mode-commands {
+  margin-left: auto;
+}
+
+/* No keyboard to describe on a phone, so the bar is not spent there. */
+@media (max-width: 48rem) {
+  .mode-bar {
+    display: none;
+  }
+}
+
 /* Form controls carry no component styling of their own, so they would fall
  * back to the browser's chrome, which is a grey from outside either palette.
  * Paint them from the tokens instead; both palettes declare every token here,

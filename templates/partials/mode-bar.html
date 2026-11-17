@@ -1,0 +1,69 @@
+{{define "mode-bar"}}
+{{/* The keymap, drawn (v1.9 ticket 05, ADR-0018 decision 5). Every mode the app
+     can be in gets a group: the badge names the surface the keymap applies to,
+     and the pairs beside it are the keys static/keyboard.js binds on that
+     surface. A pair is a button that presses its key — never a second
+     implementation of it — so it carries the key in data-mode-key and the
+     script raises the same keydown the physical key would.
+
+     The group is chosen from data-mode on the content root the server rendered
+     (the fragment an htmx swap replaces), so the bar follows a swap without a
+     mode of its own. Modes with no bindings of their own — an open compose
+     form, the section pages — carry the badge alone: the bar names where the
+     keymap applies and does not invent keys it does not have.
+
+     The nav starts hidden: without JS the buttons press nothing, so the bar is
+     decoration over a function that is not there. static/keyboard.js reveals it
+     once it has found a mode to draw. */}}
+<nav class="mode-bar" aria-label="Keyboard shortcuts" hidden>
+<div class="mode-group" data-mode-group="mail">
+<span class="mode-badge">MAIL</span>
+<ul class="mode-hints">
+<li><button type="button" class="mode-hint" data-mode-key="j" aria-label="Press j: next message"><span class="mode-hint-key">j</span> <span class="mode-hint-label">next message</span></button></li>
+<li><button type="button" class="mode-hint" data-mode-key="k" aria-label="Press k: previous message"><span class="mode-hint-key">k</span> <span class="mode-hint-label">previous message</span></button></li>
+<li><button type="button" class="mode-hint" data-mode-key="Enter" aria-label="Press Enter: open the message"><span class="mode-hint-key">Enter</span> <span class="mode-hint-label">open</span></button></li>
+<li><button type="button" class="mode-hint" data-mode-key="x" aria-label="Press x: select the message"><span class="mode-hint-key">x</span> <span class="mode-hint-label">select</span></button></li>
+<li><button type="button" class="mode-hint" data-mode-key=";" aria-label="Press ;: focus the action bar"><span class="mode-hint-key">;</span> <span class="mode-hint-label">actions</span></button></li>
+<li><button type="button" class="mode-hint" data-mode-key="/" aria-label="Press /: filter this folder"><span class="mode-hint-key">/</span> <span class="mode-hint-label">filter</span></button></li>
+</ul>
+</div>
+<div class="mode-group" data-mode-group="read">
+<span class="mode-badge">READ</span>
+<ul class="mode-hints">
+<li><button type="button" class="mode-hint" data-mode-key="j" aria-label="Press j: next message"><span class="mode-hint-key">j</span> <span class="mode-hint-label">next message</span></button></li>
+<li><button type="button" class="mode-hint" data-mode-key="k" aria-label="Press k: previous message"><span class="mode-hint-key">k</span> <span class="mode-hint-label">previous message</span></button></li>
+<li><button type="button" class="mode-hint" data-mode-key="r" aria-label="Press r: reply"><span class="mode-hint-key">r</span> <span class="mode-hint-label">reply</span></button></li>
+<li><button type="button" class="mode-hint" data-mode-key="f" aria-label="Press f: forward"><span class="mode-hint-key">f</span> <span class="mode-hint-label">forward</span></button></li>
+<li><button type="button" class="mode-hint" data-mode-key="s" aria-label="Press s: flag"><span class="mode-hint-key">s</span> <span class="mode-hint-label">flag</span></button></li>
+<li><button type="button" class="mode-hint" data-mode-key="d" aria-label="Press d: delete"><span class="mode-hint-key">d</span> <span class="mode-hint-label">delete</span></button></li>
+</ul>
+</div>
+<div class="mode-group" data-mode-group="search">
+<span class="mode-badge">SEARCH</span>
+<ul class="mode-hints">
+<li><button type="button" class="mode-hint" data-mode-key="j" aria-label="Press j: next result"><span class="mode-hint-key">j</span> <span class="mode-hint-label">next result</span></button></li>
+<li><button type="button" class="mode-hint" data-mode-key="k" aria-label="Press k: previous result"><span class="mode-hint-key">k</span> <span class="mode-hint-label">previous result</span></button></li>
+<li><button type="button" class="mode-hint" data-mode-key="Enter" aria-label="Press Enter: open the result"><span class="mode-hint-key">Enter</span> <span class="mode-hint-label">open</span></button></li>
+</ul>
+</div>
+<div class="mode-group" data-mode-group="compose">
+<span class="mode-badge">COMPOSE</span>
+</div>
+<div class="mode-group" data-mode-group="calendar">
+<span class="mode-badge">CALENDAR</span>
+</div>
+<div class="mode-group" data-mode-group="contacts">
+<span class="mode-badge">CONTACTS</span>
+</div>
+<div class="mode-group" data-mode-group="settings">
+<span class="mode-badge">SETTINGS</span>
+</div>
+<div class="mode-group" data-mode-group="filters">
+<span class="mode-badge">FILTERS</span>
+</div>
+<div class="mode-group" data-mode-group="help">
+<span class="mode-badge">HELP</span>
+</div>
+<button type="button" class="mode-hint mode-commands" data-mode-key="?" aria-label="Press ?: keyboard shortcuts"><span class="mode-hint-key">?</span> <span class="mode-hint-label">shortcuts</span></button>
+</nav>
+{{end}}

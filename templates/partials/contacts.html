@@ -1,5 +1,5 @@
 {{define "contacts"}}
-<section class="contacts page" id="contacts" aria-labelledby="contacts-title">
+<section class="contacts page" id="contacts" aria-labelledby="contacts-title" data-mode="contacts">
 <a class="section-back" href="/mail" hx-get="/mail" hx-target="#main" hx-swap="innerHTML" hx-push-url="true">Back to mail</a>
 <h1 id="contacts-title">Contacts</h1>
 {{if .Notice}}<p class="contacts-notice" role="status">{{.Notice}}</p>{{end}}

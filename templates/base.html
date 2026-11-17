@@ -33,8 +33,13 @@
 {{.Body}}
 </main>
 <!-- Outside #main and every htmx target, so no swap can remove the line it
-     reports on. static/ui.js mirrors navigator.onLine into it. -->
-<footer class="app-footer"><p id="connectivity" class="connectivity" role="status" aria-live="polite">Online</p></footer>
+     reports on. static/ui.js mirrors navigator.onLine into it. The mode bar is
+     the footer's other line: the keymap drawn for the surface on screen, which
+     static/keyboard.js reveals and wires to the same keys it listens for. -->
+<footer class="app-footer">
+{{template "mode-bar"}}
+<p id="connectivity" class="connectivity" role="status" aria-live="polite">Online</p>
+</footer>
 </body>
 </html>
 {{end}}

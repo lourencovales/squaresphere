@@ -848,24 +848,39 @@ func TestSelectionScriptKeysTheSetToTheFolder(t *testing.T) {
 
 // TestBaseRendersOneConnectivityFooter proves every page carries exactly one
 // status footer, after </main> and outside every htmx target: the line reports
-// on the swaps, so a swap of #main must not be able to remove it.
+// on the swaps, so a swap of #main must not be able to remove it. The mode bar
+// lives in that same footer (v1.9 ticket 05) and changes nothing about the
+// invariant.
 func TestBaseRendersOneConnectivityFooter(t *testing.T) {
 	body := get(t, "/login").Body.String()
-	const footer = `<footer class="app-footer"><p id="connectivity" class="connectivity" role="status" aria-live="polite">Online</p></footer>`
-	if got := strings.Count(body, footer); got != 1 {
-		t.Fatalf("the connectivity footer appears %d times, want exactly 1:\n%s", got, body)
+	const open = `<footer class="app-footer">`
+	const line = `<p id="connectivity" class="connectivity" role="status" aria-live="polite">Online</p>`
+	if got := strings.Count(body, open); got != 1 {
+		t.Fatalf("the status footer appears %d times, want exactly 1:\n%s", got, body)
+	}
+	if got := strings.Count(body, line); got != 1 {
+		t.Fatalf("the connectivity line appears %d times, want exactly 1:\n%s", got, body)
 	}
 	mainEnd := strings.Index(body, "</main>")
-	at, bodyEnd := strings.Index(body, footer), strings.Index(body, "</body>")
+	at := strings.Index(body, open)
+	bodyEnd := strings.Index(body, "</body>")
 	if mainEnd < 0 || at < mainEnd {
 		t.Errorf("the footer is not after </main>, so a swap of #main could replace it:\n%s", body)
 	}
 	if bodyEnd >= 0 && at > bodyEnd {
 		t.Errorf("the footer is outside <body>:\n%s", body)
 	}
+	closeAt := strings.Index(body[at:], "</footer>")
+	if closeAt < 0 {
+		t.Fatalf("the footer is not closed:\n%s", body)
+	}
+	node := body[at : at+closeAt]
+	if !strings.Contains(node, line) {
+		t.Errorf("the status footer lost its connectivity line:\n%s", node)
+	}
 	// No htmx attribute on the footer: it is not a target, and it makes no
 	// request of its own.
-	if node := body[at : at+len(footer)]; strings.Contains(node, "hx-") {
+	if strings.Contains(node, "hx-") {
 		t.Errorf("the footer carries an htmx attribute, which would make it a target:\n%s", node)
 	}
 }

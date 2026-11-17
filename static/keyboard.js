@@ -305,4 +305,51 @@
     }
     event.preventDefault();
   });
+  // The footer's mode bar is the keymap drawn (v1.9 ticket 05, ADR-0018
+  // decision 5). Its badge and hint pairs are server-rendered for every mode;
+  // this file only reveals the group whose data-mode-group matches the surface
+  // the server says it rendered. The mode itself is read back out of the
+  // document on every sync — it lives on the root of the fragment an htmx swap
+  // replaces — so the bar holds no state of its own and cannot drift from the
+  // page it describes. The nav element itself is looked up again on every sync
+  // for the same reason: a history restore swaps the whole body.
+
+  // currentMode is the mode the rendered surface names, or "" when it names
+  // none (the login and error surfaces), which leaves the bar hidden: there is
+  // no keymap there to draw.
+  function currentMode() {
+    var el = document.querySelector("#main [data-mode]");
+    return el ? el.getAttribute("data-mode") || "" : "";
+  }
+
+  function syncModeBar() {
+    var bar = document.querySelector(".mode-bar");
+    if (!bar) return;
+    var mode = currentMode();
+    var groups = bar.querySelectorAll("[data-mode-group]");
+    var found = false;
+    for (var i = 0; i < groups.length; i++) {
+      var on = mode !== "" && groups[i].getAttribute("data-mode-group") === mode;
+      groups[i].hidden = !on;
+      found = found || on;
+    }
+    bar.hidden = !found;
+  }
+
+  // A click on a hint presses its key: the same keydown the physical key
+  // raises, dispatched from the document, so the keydown handler above is the
+  // code that runs. The button is the key, never a second implementation of it.
+  document.addEventListener("click", function (event) {
+    var hint = event.target.closest && event.target.closest("[data-mode-key]");
+    if (!hint) return;
+    var key = hint.getAttribute("data-mode-key");
+    if (!key) return;
+    event.preventDefault();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: key, bubbles: true, cancelable: true }));
+  });
+
+  // A swap replaces the pane the mode lives on, so the bar is re-read when one
+  // settles. Listening on the document survives the pane that was replaced.
+  document.addEventListener("htmx:after:swap", syncModeBar);
+  syncModeBar();
 })();

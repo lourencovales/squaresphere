@@ -1,5 +1,5 @@
 {{define "settings"}}
-<section class="settings page" data-focus-after-swap aria-labelledby="settings-title">
+<section class="settings page" data-focus-after-swap aria-labelledby="settings-title" data-mode="settings">
 <a class="section-back" href="/mail" hx-get="/mail" hx-target="#main" hx-swap="innerHTML" hx-push-url="true">Back to mail</a>
 <h1 id="settings-title">Settings</h1>
 {{if .Saved}}<p class="settings-saved" role="status">Settings saved.</p>{{end}}

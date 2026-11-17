@@ -1,5 +1,5 @@
 {{define "calendar"}}
-<section class="calendar" id="calendar" aria-labelledby="calendar-title" data-focus-after-swap>
+<section class="calendar" id="calendar" aria-labelledby="calendar-title" data-focus-after-swap data-mode="calendar">
 <a class="section-back" href="/mail" hx-get="/mail" hx-target="#main" hx-swap="innerHTML" hx-push-url="true">Back to mail</a>
 <h1 id="calendar-title">Calendar</h1>
 {{if .Error}}<p class="calendar-error" role="alert">{{.Error}}</p>{{end}}

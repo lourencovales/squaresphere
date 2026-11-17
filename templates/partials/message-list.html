@@ -1,5 +1,5 @@
 {{define "message-list"}}
-<div class="message-list" id="message-list" data-folder="{{.Folder}}" data-density="{{.Density}}" hx-indicator="#message-list-loading"{{if .FocusAfterSwap}} data-focus-after-swap data-focus-target{{end}}>
+<div class="message-list" id="message-list" data-folder="{{.Folder}}" data-density="{{.Density}}" hx-indicator="#message-list-loading"{{if .FocusAfterSwap}} data-focus-after-swap data-focus-target{{end}} data-mode="mail">
 {{template "message-list-body" .}}
 </div>
 {{end}}

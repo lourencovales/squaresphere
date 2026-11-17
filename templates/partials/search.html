@@ -1,5 +1,5 @@
 {{define "search"}}
-<div class="search-results" id="search-results" data-source="{{.Source}}" data-focus-after-swap data-focus-target>
+<div class="search-results" id="search-results" data-source="{{.Source}}" data-focus-after-swap data-focus-target data-mode="search">
 {{template "search-chips" .}}
 {{if .Error}}<p class="search-error" id="search-error" role="alert"{{.ErrorFieldAttr}}>{{.Error}}</p>
 {{else if .NoCriteria}}<p class="search-empty" role="status">Enter a search term to find messages.</p>
