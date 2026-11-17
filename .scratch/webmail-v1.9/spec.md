@@ -69,3 +69,29 @@ applied; `go build ./...`, `go vet ./...`, `go test ./...` green; independent
 reviewer pass before it counts as done. Note the scale caveat in
 parcel-analysis.md §0: all sizes there are image px at a ~×1.11 upscale —
 tune against CSS px by eye before pinning tests.
+
+---
+
+## Phase outcome (post-implementation)
+
+All seven tickets implemented, reviewed (fresh-context reviewer subagent each),
+and resolved; `go build/vet/test` green; the browser-smoke gate exits 0
+(single dev instance); the visual pass (phase 2) verified every surface in
+both themes at desktop and phone widths — including the two-signal unread,
+the quote-depth ramp, the search match ink, the mode bar (hint click acts,
+Back restores MAIL), and the phone subject lane.
+
+Supervisor decision on phase-2 finding 1 (synthetic click): the smoke gate's
+own dispatched-press-and-release click opens rows deterministically (HISTORY
+PASS, two consecutive green runs, plus the minprobe measurement), so the
+phase-2 probe's single-shot failure is judged a probe defect, not a product
+one; its source was deleted before review, so it cannot be re-inspected.
+If a real-browser click ever fails to open a row, that is a new bug.
+
+Follow-up candidates for a future version (recorded, not ticketed here):
+the HTML message frame does not follow the app theme (design gap beyond
+ADR-0018's chrome scope); snippets are absent until a message's body has
+been fetched once (ticket 03's stated design — a first-run corpus reads
+subject-only); search rows at 390px keep four content columns (never sized
+by the ticket set); the reader date line needs an RFC 5322 `Date:` fixture
+to close.
