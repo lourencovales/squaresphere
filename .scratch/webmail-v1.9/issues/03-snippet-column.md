@@ -1,6 +1,6 @@
 # 03: Snippet column — a preview line on every row
 
-**Status:** claimed
+**Status:** resolved
 **Type:** task
 **Blocked by:** 02
 
@@ -114,3 +114,26 @@ body text, so this is a schema + sync + render ticket.
   4. `docs/deployment.md` gains a "v1.9 adds a migration too" subsection beside the
      v1.5 one, because `TestMigrationSetIsTheV1GoldenSet`'s failure message requires
      the upgrade/downgrade story to be updated when the pinned set grows.
+
+## Comments
+
+- Implemented by a worker subagent (tdd, use-modern-go, worktree; applied
+  onto main and committed by the supervisor as "v1.9 ticket 03: snippet column
+  - schema, opportunistic backfill, unquoted, inline preview", 27 files,
+  +828/−26). `snippet TEXT` nullable on `envelope_cache` both backends
+  (postgres 0009, sqlite 0010 — the sqlite offset encoded in schema_test.go's
+  rename map); `EnvelopeStore.SetSnippet` on both; backfill sits on the
+  open/render-cache path only (message.go, after applyMessage — no new IMAP
+  fetch); `unquoted` ported with parcel's own cases plus lookback-bound tests;
+  upserts omit the column so a resync keeps previews (pinned by a conformance
+  case). Render: muted snippet after the subject link, pair ellipsized.
+- Worker decisions, all accepted: a ~20-line x/net/html text walker instead
+  of html2text (whose markdown artifacts polluted previews); migratestore
+  `kindNullableText` so SQLite→Postgres store migrations copy previews;
+  unquote before the 200-rune cap; deployment doc migration note (required
+  by the golden-set test).
+- Independent review (reviewer subagent, fresh context): **APPROVED** — all
+  seven criteria PASS with evidence; the four decisions endorsed. Gate run by
+  the supervisor after review: build/vet/test green with the postgres DSN
+  (0 failing packages). Two report-only notes: the idempotent per-open snippet
+  UPDATE, and the full-body scan for " wrote:". Resolved.
