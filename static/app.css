@@ -997,10 +997,18 @@ a {
   overflow-wrap: anywhere;
 }
 
-/* The date is the last cell of the From row, pushed flush right by `auto`: one
- * visual row, not a fourth label/value pair. */
+/* The meta line reads as one sentence, not a stack of labelled cells (v1.9
+ * ticket 04): the From value is followed by an interpunct and the date on the
+ * same line. The separator is decorative — it carries an aria-hidden span in the
+ * template and no text of its own — so it is drawn in the muted tone the
+ * metadata it separates already uses. */
+.message-meta-sep {
+  color: var(--text-muted);
+}
+
+/* The date keeps the metadata treatment — muted, tabular, unbroken — but stays
+ * inline behind the separator rather than being pushed to the row's end. */
 .message-meta-date {
-  margin-left: auto;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1078,6 +1086,41 @@ a {
   text-decoration: none;
 }
 
+/* The three reader actions lead with a stroke glyph (v1.9 ticket 04): one 1rem
+ * box before the label, the same mask technique the list's state glyphs use, so
+ * the icon never loads as an image and the sheet owns its colour. The glyph is
+ * painted in the label's own ink — accent-contrast on Reply, text elsewhere — so
+ * the action row gains shape without a second colour. The icons are decorative:
+ * the label text is the accessible name, unchanged. */
+.message-actions .message-action-glyph {
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+  background-color: currentColor;
+  -webkit-mask: var(--glyph) center / 1rem 1rem no-repeat;
+  mask: var(--glyph) center / 1rem 1rem no-repeat;
+}
+
+.message-action-glyph-reply {
+  --glyph: url("/static/icons/icon-reply.svg");
+}
+
+.message-action-glyph-reply-all {
+  --glyph: url("/static/icons/icon-reply-all.svg");
+}
+
+.message-action-glyph-forward {
+  --glyph: url("/static/icons/icon-forward.svg");
+}
+
+.message-reply,
+.message-reply-all,
+.message-forward {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
 /* Above the phone breakpoint the lower-frequency actions stay one flat row:
  * the details and its body flatten (display: contents) and the summary is
  * hidden, so the desktop layout is byte-for-byte the row it was. Below 48rem
@@ -1121,7 +1164,10 @@ a {
  * viewport-relative height is the fallback it leaves in place, and a longer
  * message scrolls inside the frame instead of clipping to the browser default
  * (~150px). The measure caps the frame like the plain-text body, outside the
- * frame document: no rule here reaches inside the sandbox. */
+ * frame document: no rule in this sheet reaches inside the sandbox. The frame is
+ * styled by its own sheet instead — internal/sanitize/message.css, injected as
+ * an inline <style> because the frame's CSP allows inline styles alone — which
+ * carries the quote-depth ramp. */
 .message-body.message-html {
   display: block;
   width: 100%;

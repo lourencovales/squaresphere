@@ -4,11 +4,21 @@
 package sanitize
 
 import (
+	_ "embed"
 	"strings"
 
 	xhtml "golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 )
+
+// messageFrameCSS is the message frame's own stylesheet — the quote-depth ramp
+// of ADR-0018. The frame document is an opaque-origin srcdoc with a CSP of
+// style-src 'unsafe-inline' only, so the app stylesheet can never be linked
+// into it (ADR-0005/0009); this file is injected as one inline <style> element
+// instead (see insertFrameStyles).
+//
+//go:embed message.css
+var messageFrameCSS string
 
 // MessageScopeCSP builds the Content-Security-Policy for the sandboxed message
 // iframe's srcdoc document. ADR-0005 names this scope as
@@ -55,6 +65,9 @@ func MessageDocument(sanitizedBody, csp string) string {
 		return sanitizedBody
 	}
 	walk(root, markExternalLinks)
+	// The stylesheet goes in first so the policy meta ends up ahead of it: a meta
+	// policy governs the document from the position it appears at.
+	insertFrameStyles(root)
 	insertCSPMeta(root, csp)
 	out, err := render(root)
 	if err != nil {
@@ -76,16 +89,45 @@ func markExternalLinks(n *xhtml.Node) {
 	}
 }
 
-// insertCSPMeta prepends the message-scope policy to the document head. The
-// html parser always creates a head for a parsed document, so this is a no-op
-// only for a document the parser could not build.
-func insertCSPMeta(root *xhtml.Node, csp string) {
+// frameHead returns the document's head element, or nil for a document the
+// parser could not build one for.
+func frameHead(root *xhtml.Node) *xhtml.Node {
 	var head *xhtml.Node
 	walk(root, func(n *xhtml.Node) {
 		if head == nil && n.Type == xhtml.ElementNode && n.DataAtom == atom.Head {
 			head = n
 		}
 	})
+	return head
+}
+
+// insertFrameStyles prepends the frame's stylesheet to the document head. It is
+// the only stylesheet the frame carries: app.css cannot reach an opaque-origin
+// srcdoc document, and the message-scope CSP allows inline styles alone. The CSS
+// is a constant of this package, so it is trusted content written into a
+// document the sanitizer already produced — it cannot reintroduce anything the
+// message carried.
+func insertFrameStyles(root *xhtml.Node) {
+	head := frameHead(root)
+	if head == nil {
+		return
+	}
+	head.InsertBefore(&xhtml.Node{
+		Type:     xhtml.ElementNode,
+		Data:     "style",
+		DataAtom: atom.Style,
+		FirstChild: &xhtml.Node{
+			Type: xhtml.TextNode,
+			Data: messageFrameCSS,
+		},
+	}, head.FirstChild)
+}
+
+// insertCSPMeta prepends the message-scope policy to the document head. The
+// html parser always creates a head for a parsed document, so this is a no-op
+// only for a document the parser could not build.
+func insertCSPMeta(root *xhtml.Node, csp string) {
+	head := frameHead(root)
 	if head == nil {
 		return
 	}

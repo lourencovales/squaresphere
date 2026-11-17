@@ -977,3 +977,31 @@ func TestGlyphIconsAreServed(t *testing.T) {
 		}
 	}
 }
+
+// TestActionGlyphIconsAreServed proves the reader's action glyphs (v1.9 ticket
+// 04) are in the embedded static tree at the paths the sheet masks in. The three
+// are stroke icons from the same family as the list's state glyphs: a filled
+// glyph would read as a state mark, so each must paint with a stroke and no fill.
+func TestActionGlyphIconsAreServed(t *testing.T) {
+	css := servedStylesheet(t)
+	for _, name := range []string{"icon-reply", "icon-reply-all", "icon-forward"} {
+		target := "/static/icons/" + name + ".svg"
+		if !strings.Contains(css, `url("`+target+`")`) {
+			t.Errorf("app.css does not mask in %s", target)
+		}
+		rec := get(t, target)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", target, rec.Code)
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "image/svg+xml") {
+			t.Errorf("%s served as %q, want image/svg+xml", target, ct)
+		}
+		svg := rec.Body.String()
+		if !strings.Contains(svg, "<svg") {
+			t.Errorf("%s is not an SVG document", target)
+		}
+		if !strings.Contains(svg, `stroke="#000"`) || strings.Contains(svg, `fill="#000"`) {
+			t.Errorf("%s is not a stroke glyph:\n%s", target, svg)
+		}
+	}
+}

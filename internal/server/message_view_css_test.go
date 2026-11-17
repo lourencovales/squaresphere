@@ -97,8 +97,14 @@ func TestAppCSSMessageHeadersAndActionsFormOneBlock(t *testing.T) {
 		}
 	}
 
-	if date := cssRuleBody(t, css, ".message-meta-date"); !strings.Contains(date, "margin-left: auto") {
-		t.Errorf(".message-meta-date is not pushed to the end of the row:\n%s", date)
+	// The meta line is one interpunct-joined sequence (v1.9 ticket 04): the date
+	// follows the From value inline instead of being pushed to the row's end, and
+	// the separator is a muted, decorative character in the sheet's own ink.
+	if date := cssRuleBody(t, css, ".message-meta-date"); strings.Contains(date, "margin-left: auto") {
+		t.Errorf(".message-meta-date is still pushed away from the From value it joins:\n%s", date)
+	}
+	if sep := cssRuleBody(t, css, ".message-meta-sep"); !strings.Contains(sep, "color: var(--text-muted)") {
+		t.Errorf(".message-meta-sep is not the muted separator tone:\n%s", sep)
 	}
 
 	actions := cssRuleBody(t, css, ".message-actions")
@@ -132,9 +138,11 @@ func TestAppCSSMessageSenderActionsStaySecondary(t *testing.T) {
 		}
 	}
 
-	// The date keeps the end of the row the actions now share.
-	if date := cssRuleBody(t, css, ".message-meta-date"); !strings.Contains(date, "margin-left: auto") {
-		t.Errorf(".message-meta-date no longer ends the From row:\n%s", date)
+	// The sender links are a plain secondary pair: they sit after the From line's
+	// own meta value and take no edge of their own, so Reply stays the one
+	// emphasised control.
+	if strings.Contains(rule, "margin-left") {
+		t.Errorf(".message-sender-actions takes a margin of its own, pushing it away from the address it acts on:\n%s", rule)
 	}
 }
 
@@ -256,4 +264,67 @@ func TestAppCSSMessageActionsDisclosureFoldsOnPhone(t *testing.T) {
 			t.Errorf("phone-width message actions missing %q:\n%s", want, actions)
 		}
 	}
+}
+
+// TestAppCSSMessageActionGlyphsUseTheMaskTechnique pins the reader's action
+// glyphs (v1.9 ticket 04): each of Reply, Reply all and Forward masks a stroke
+// icon from static/icons into a reserved 1rem box, painted in the label's own
+// ink so the glyph never introduces a second colour into the action row.
+func TestAppCSSMessageActionGlyphsUseTheMaskTechnique(t *testing.T) {
+	css := messageCSS(t)
+
+	glyph := cssRuleBody(t, css, ".message-actions .message-action-glyph")
+	for _, want := range []string{
+		"width: 1rem",
+		"height: 1rem",
+		"background-color: currentColor",
+		"-webkit-mask",
+		"mask:",
+	} {
+		if !strings.Contains(glyph, want) {
+			t.Errorf(".message-actions .message-action-glyph missing %q:\n%s", want, glyph)
+		}
+	}
+	for _, banned := range []string{"--attention", "--accent", "--danger"} {
+		if strings.Contains(glyph, banned) {
+			t.Errorf("the action glyph takes %q; it is painted in the label's ink:\n%s", banned, glyph)
+		}
+	}
+
+	for _, tc := range []struct{ sel, icon string }{
+		{".message-action-glyph-reply", `url("/static/icons/icon-reply.svg")`},
+		{".message-action-glyph-reply-all", `url("/static/icons/icon-reply-all.svg")`},
+		{".message-action-glyph-forward", `url("/static/icons/icon-forward.svg")`},
+	} {
+		if rule := cssRuleBody(t, css, tc.sel); !strings.Contains(rule, tc.icon) {
+			t.Errorf("%s does not mask in %s:\n%s", tc.sel, tc.icon, rule)
+		}
+	}
+
+	// The glyph sits on the label's baseline as a leading mark: one row, a small
+	// gap after the icon, never a stack.
+	group := cssGroupBody(t, css, ".message-reply", ".message-reply-all", ".message-forward")
+	for _, want := range []string{"display: inline-flex", "align-items: center", "gap:"} {
+		if !strings.Contains(group, want) {
+			t.Errorf("the glyph-carrying actions missing %q, so the glyph and label cannot share one line:\n%s", want, group)
+		}
+	}
+}
+
+// cssGroupBody returns the declarations of the rule whose selector list is
+// exactly the given group, so a shared rule can be pinned once instead of being
+// demanded from three separate rules.
+func cssGroupBody(t *testing.T, css string, selectors ...string) string {
+	t.Helper()
+	marker := "\n" + strings.Join(selectors, ",\n") + " {\n"
+	i := strings.Index(css, marker)
+	if i < 0 {
+		t.Fatalf("app.css has no rule for the group %v", selectors)
+	}
+	body := css[i+len(marker):]
+	end := strings.Index(body, "\n}")
+	if end < 0 {
+		t.Fatalf("the rule for the group %v is not terminated", selectors)
+	}
+	return body[:end]
 }

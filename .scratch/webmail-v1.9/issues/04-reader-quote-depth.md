@@ -1,6 +1,6 @@
 # 04: Reader — quote-depth encoding and an interpunct meta line
 
-**Status:** open
+**Status:** claimed
 **Type:** task
 **Blocked by:** 01
 
@@ -41,3 +41,83 @@ Port parcel's reader signals ([`../parcel-analysis.md`](../parcel-analysis.md)
 `static/app.css`, `templates/partials/message.html`,
 `templates/partials/message-body.html` (only if the sanitizer emits depth
 classes today — if it doesn't, do it in CSS by nesting only), tests.
+
+## Comments
+
+- Implemented by a worker subagent (tdd, worktree). Not committed; tree left dirty.
+
+- **The ticket's premise about where the CSS lives is wrong, and the delivery
+  seam moved (supervisor-approved decision 1).** `static/app.css` cannot reach
+  inside the message body at all: the frame is a `sandbox=""` srcdoc document
+  with an opaque origin and its own CSP of `style-src 'unsafe-inline'` only
+  (`sanitize.MessageScopeCSP`, ADR-0005/0009), so no same-origin stylesheet link
+  is permitted and today the frame carries **no** stylesheet — the ticket's
+  "restyle `blockquote` in `app.css`" would have been dead CSS. Depth *is*
+  knowable: bluemonday preserves nested `<blockquote>` (verified: 3-deep in,
+  3-deep out), so pure CSS nesting is the depth mechanism — no depth classes, no
+  attribute, no change to the sanitized markup. The rules therefore live in a new
+  frame-scoped sheet, `internal/sanitize/message.css`, injected by
+  `sanitize.MessageDocument` as one trusted inline `<style>` element — the same
+  mechanism and trust boundary as the CSP meta it already writes. Sandbox
+  attributes, the sanitized body and both CSP scopes are untouched;
+  `app.css`'s "no rule reaches inside the sandbox" note is still true (it now
+  points at the frame sheet) and DESIGN.md records the split.
+
+- Quote rules: per level, indent (`padding-left: 0.75rem`), a `4px` left bar in
+  `var(--quote-N-bar)`, a faint tint of the same hue
+  (`color-mix(in srgb, var(--quote-N-bar) 10%, transparent)`), `border-radius: 0`,
+  and text one tone dimmer (`color-mix(in srgb, currentColor 85%, transparent)`).
+  Levels are `blockquote`, `blockquote blockquote`, `blockquote blockquote
+  blockquote`; those selectors already match every deeper blockquote, so the
+  deepest band repeats, and a fourth-level rule sets `color: inherit` so the ink
+  step stops compounding instead of fading out at six levels of quoting.
+
+- **`!important` on the quote chrome (supervisor-approved decision 2).**
+  `border-left`, `padding-left`, `background-color` and `border-radius` carry it
+  so a sender's inline styles on its own quoted block cannot defeat the reader's
+  structure cue (Gmail puts `margin`/`border-left` inline on `<blockquote>`).
+  Nothing else is forced: the per-level ink step is best-effort and loses to an
+  inline colour, which is the accepted degradation.
+
+- The six ramp values are restated in `message.css` because the two CSP scopes
+  cannot share a stylesheet. `TestFrameQuoteRampMatchesAppCSS` parses both files
+  and holds the light and dark `--quote-N-bar` values equal, so a palette change
+  cannot leave the frame behind.
+
+- Meta line: `templates/partials/message.html` joins From and the date inside the
+  existing `From` `<dd>` — `Alice <…> · 2026-03-04 05:06` — with the separator in
+  an `aria-hidden` span (decorative), the date's label moved into a
+  `visually-hidden` prefix beside its value, and its own `<dt>`/`<dd>` pair
+  dropped. The case is unchanged; **no message-size field exists on
+  `MessageView`**, so the line is From · date only — adding size would be new
+  data surface, not a restyle. CSS: `.message-meta-date` loses
+  `margin-left: auto` (it is no longer pushed to the row's end) and
+  `.message-meta-sep` takes the muted tone. The sender links
+  (`From this sender` / `Add to contacts`) still sit on that row, after the meta
+  pair.
+
+- Action glyphs: `static/icons/icon-reply.svg`, `icon-reply-all.svg`,
+  `icon-forward.svg` — stroke glyphs in the same family as `icon-attachment`
+  (24-unit viewBox, 2-unit round strokes, no fill), masked into a `1rem` box with
+  the `.message-glyph` technique and painted in `currentColor` so Reply keeps
+  `accent-contrast` ink and the others `text`. The `<span>` is `aria-hidden`; the
+  label text is unchanged, so every accessible name is what it was.
+
+- Tests added/updated: `internal/sanitize/frame_css_test.go` (frame carries the
+  sheet, meta-before-style order, body untouched; depth-ramp seam; ramp drift
+  against `app.css`), `internal/server/message_internal_test.go`
+  (`TestMessageViewMetaLineJoinsWithInterpuncts`,
+  `TestMessageViewActionGlyphsAreDecorative`, and the header-shape test updated
+  for the new line), `internal/server/message_sender_internal_test.go` (actions
+  trail the meta pair), `internal/server/message_view_css_test.go` (the
+  `margin-left: auto` pins replaced by the interpunct/no-push assertions; the
+  action-glyph mask seam), `internal/server/assets_test.go`
+  (`TestActionGlyphIconsAreServed`).
+
+- Validation: `go build ./...`, `go vet ./...`, `go test ./...` all green with
+  `/home/claude/webmail-dev/dev.env` sourced (postgres on 127.0.0.1:55432).
+
+- **Not verified in a browser.** The ramp's computed rendering (the
+  `color-mix` tints and the `!important` overrides inside the sandboxed frame) is
+  pinned by CSS-text tests only; a `tools/browser-smoke` run needs a live server,
+  IMAP and a quoted message, which this lane did not set up.

@@ -134,12 +134,16 @@ func TestMessageViewRendersSenderActions(t *testing.T) {
 		}
 	}
 
-	// Both actions sit on the From line, and the date still ends that row.
+	// Both actions sit on the From line, and the interpunct-joined meta line
+	// (From · date) comes first, so the actions trail the value they act on.
 	row := metaRowContaining(t, body, "message-from")
 	for _, want := range []string{"message-sender-search", "message-sender-contact", "message-meta-date"} {
 		if !strings.Contains(row, want) {
 			t.Errorf("From row is missing %q, so the sender actions left the header line:\n%s", want, row)
 		}
+	}
+	if i, j := strings.Index(row, "message-meta-date"), strings.Index(row, "message-sender-search"); i > j {
+		t.Errorf("the sender actions come before the meta line they follow:\n%s", row)
 	}
 	// The disclosure and its summary are untouched by the new row cell.
 	for _, want := range []string{

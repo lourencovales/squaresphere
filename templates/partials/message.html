@@ -5,7 +5,7 @@
 <dl class="message-meta">
 <div class="message-meta-row">
 <dt class="message-meta-label">From</dt>
-<dd class="message-meta-value message-from">{{.From}}</dd>
+<dd class="message-meta-value message-from">{{.From}}{{if .Date}}<span class="message-meta-sep" aria-hidden="true"> &middot; </span><span class="message-meta-date"><span class="visually-hidden">Date </span>{{.Date}}</span>{{end}}</dd>
 {{/* Sender context (D24): what else this person sent, and whether they are in
      the address book. Both are plain secondary links on the From line — a full
      navigation, so they work with JavaScript off — and the contact action is
@@ -15,8 +15,6 @@
 <a class="message-sender-search" href="{{.FromSearchURL}}">From this sender<span class="visually-hidden">, searching all folders</span></a>
 {{if .AddContactURL}}<a class="message-sender-contact" href="{{.AddContactURL}}" hx-get="{{.AddContactURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Add to contacts</a>{{end}}
 </dd>{{end}}
-{{if .Date}}<dt class="visually-hidden">Date</dt>
-<dd class="message-meta-value message-meta-date">{{.Date}}</dd>{{end}}
 </div>
 {{if or .To .Cc}}<div class="message-meta-row">
 <dt class="visually-hidden">Recipients</dt>
@@ -33,12 +31,12 @@
 </dl>
 </header>
 <nav class="message-actions" aria-label="Message actions">
-<a class="message-reply btn-primary" href="{{.ReplyURL}}" data-shortcut-action="reply">Reply</a>
+<a class="message-reply btn-primary" href="{{.ReplyURL}}" data-shortcut-action="reply"><span class="message-action-glyph message-action-glyph-reply" aria-hidden="true"></span>Reply</a>
 <details class="message-actions-more">
 <summary>More actions</summary>
 <div class="message-actions-more-body">
-<a class="message-reply-all" href="{{.ReplyAllURL}}">Reply all</a>
-<a class="message-forward" href="{{.ForwardURL}}" data-shortcut-action="forward">Forward</a>
+<a class="message-reply-all" href="{{.ReplyAllURL}}"><span class="message-action-glyph message-action-glyph-reply-all" aria-hidden="true"></span>Reply all</a>
+<a class="message-forward" href="{{.ForwardURL}}" data-shortcut-action="forward"><span class="message-action-glyph message-action-glyph-forward" aria-hidden="true"></span>Forward</a>
 {{if .FlagURL}}<form class="message-action-form" method="post" action="{{.FlagURL}}" hx-post="{{.FlagURL}}" hx-target="#mail-pane" hx-swap="innerHTML">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <input type="hidden" name="flagged" value="{{if .Flagged}}0{{else}}1{{end}}">

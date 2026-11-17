@@ -146,9 +146,8 @@ func quietHeaderSource(header mailparse.Header) *fakeMessageSource {
 }
 
 // TestMessageViewHeadersRenderOnOneLine pins the compact header: From and the
-// date share one visual row (the date is the last cell, so CSS can push it
-// flush right), and To/Cc collapse into a native disclosure whose summary
-// carries the addresses.
+// date share one visual row, and To/Cc collapse into a native disclosure whose
+// summary carries the addresses.
 func TestMessageViewHeadersRenderOnOneLine(t *testing.T) {
 	src := quietHeaderSource(mailparse.Header{
 		From: []mailparse.Address{{Name: "Alice", Mailbox: "alice", Host: "example.test"}},
@@ -163,7 +162,6 @@ func TestMessageViewHeadersRenderOnOneLine(t *testing.T) {
 	row := metaRowContaining(t, body, "message-from")
 	for _, want := range []string{
 		"Alice &lt;alice@example.test&gt;",
-		`<dd class="message-meta-value message-meta-date">`,
 		"2026-03-04 05:06",
 	} {
 		if !strings.Contains(row, want) {
@@ -171,7 +169,7 @@ func TestMessageViewHeadersRenderOnOneLine(t *testing.T) {
 		}
 	}
 	if strings.LastIndex(row, "message-meta-date") < strings.LastIndex(row, "message-from") {
-		t.Errorf("the date comes before the From value in the row, so it cannot sit flush right:\n%s", row)
+		t.Errorf("the date comes before the From value in the row:\n%s", row)
 	}
 
 	for _, want := range []string{
@@ -184,6 +182,65 @@ func TestMessageViewHeadersRenderOnOneLine(t *testing.T) {
 	}
 	if strings.Contains(body, `<dt class="message-meta-label">To</dt>`) {
 		t.Errorf("To is still a label row in the stack:\n%s", body)
+	}
+}
+
+// TestMessageViewActionGlyphsAreDecorative pins the reader's action row (v1.9
+// ticket 04): Reply, Reply all and Forward each carry a leading glyph from
+// static/icons — same mask technique, same stroke family as the list's state
+// glyphs — and the glyph is aria-hidden, so every accessible name is still the
+// label text it always was.
+func TestMessageViewActionGlyphsAreDecorative(t *testing.T) {
+	src := quietHeaderSource(mailparse.Header{
+		From: []mailparse.Address{{Name: "Alice", Mailbox: "alice", Host: "example.test"}},
+		Date: time.Date(2026, 3, 4, 5, 6, 0, 0, time.UTC),
+	})
+	s := messageViewServer(t, &fakeMessageStore{}, src)
+
+	body := renderMessageView(t, s, "/mail/message?folder=INBOX&uid=2")
+
+	for _, action := range []struct{ glyph, label string }{
+		{"reply", "Reply"},
+		{"reply-all", "Reply all"},
+		{"forward", "Forward"},
+	} {
+		want := `<span class="message-action-glyph message-action-glyph-` + action.glyph + `" aria-hidden="true"></span>` + action.label
+		if !strings.Contains(body, want) {
+			t.Errorf("the %s action is not glyph %q + its unchanged label:\n%s", action.label, want, body)
+		}
+	}
+	// The glyphs are the only markup the labels gained: no label text was
+	// replaced by an icon, so no action lost its accessible name.
+	for _, want := range []string{"</span>Reply</a>", "</span>Reply all</a>", "</span>Forward</a>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("an action's label text is missing (%q):\n%s", want, body)
+		}
+	}
+}
+
+// TestMessageViewMetaLineJoinsWithInterpuncts pins the reader's meta line (v1.9
+// ticket 04): From and the date are one line joined by an interpunct rather than
+// two bracket-labelled cells, and the separator is decorative — it is hidden
+// from assistive tech, which still hears a Date label for the value.
+func TestMessageViewMetaLineJoinsWithInterpuncts(t *testing.T) {
+	src := quietHeaderSource(mailparse.Header{
+		From: []mailparse.Address{{Name: "Alice", Mailbox: "alice", Host: "example.test"}},
+		Date: time.Date(2026, 3, 4, 5, 6, 0, 0, time.UTC),
+	})
+	s := messageViewServer(t, &fakeMessageStore{}, src)
+
+	body := renderMessageView(t, s, "/mail/message?folder=INBOX&uid=2")
+
+	row := metaRowContaining(t, body, "message-from")
+	want := `Alice &lt;alice@example.test&gt;<span class="message-meta-sep" aria-hidden="true"> &middot; </span>` +
+		`<span class="message-meta-date"><span class="visually-hidden">Date </span>2026-03-04 05:06</span>`
+	if !strings.Contains(row, want) {
+		t.Errorf("the meta line is not From %q, joined by an interpunct:\n%s", want, row)
+	}
+	// The date no longer carries a label cell of its own; its label travels
+	// with the value, hidden, so the interpunct is the only separator.
+	if strings.Contains(body, `<dt class="visually-hidden">Date</dt>`) {
+		t.Errorf("the date still has its own stacked label cell:\n%s", body)
 	}
 }
 

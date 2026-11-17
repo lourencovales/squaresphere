@@ -1,0 +1,64 @@
+/* The message frame's own stylesheet: the quote-depth ramp (ADR-0018, v1.9
+ * ticket 04). It is the only stylesheet the message frame carries, and it styles
+ * reader chrome only — never the message's own layout.
+ *
+ * The frame is a sandbox="" srcdoc document with an opaque origin, and its CSP
+ * allows `style-src 'unsafe-inline'` and nothing else (sanitize.MessageScopeCSP,
+ * ADR-0005/0009), so static/app.css can never be linked into it: no same-origin
+ * source matches an opaque origin. sanitize.MessageDocument therefore injects
+ * this file as one inline <style> element, the same way it injects the frame's
+ * policy meta. Outside the frame app.css still owns every token; the six
+ * --quote-N-bar values below are that ramp restated for the one context app.css
+ * cannot reach, and TestFrameQuoteRampMatchesAppCSS keeps the two in step.
+ *
+ * Depth comes from the message's own nesting: the sanitizer preserves nested
+ * <blockquote> elements, so the selectors below are the whole depth mechanism —
+ * no class, no attribute, and no change to the sanitized markup. */
+
+:root {
+  --quote-1-bar: #1177a6;
+  --quote-2-bar: #668c3a;
+  --quote-3-bar: #d22e33;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --quote-1-bar: #7fbbb3;
+    --quote-2-bar: #a7c080;
+    --quote-3-bar: #e67e80;
+  }
+}
+
+/* One quote level: indent, a 4px bar in the level's ramp hue, a 10% tint of that
+ * hue, square corners, and text one tone dimmer than the text it sits in. The
+ * chrome declarations are !important because depth is the reader's structure cue
+ * and a sender's inline styles on its own quoted block must not defeat it. The
+ * ink step is a mix of the inherited ink rather than a token, so it fades toward
+ * whatever the message paints behind it and cannot assume the message's palette;
+ * it therefore stays best-effort, and an inline colour on a quote wins. */
+blockquote {
+  margin: 0.5rem 0;
+  padding: 0.25rem 0;
+  padding-left: 0.75rem !important;
+  border-left: 4px solid var(--quote-1-bar) !important;
+  border-radius: 0 !important;
+  background-color: color-mix(in srgb, var(--quote-1-bar) 10%, transparent) !important;
+  color: color-mix(in srgb, currentColor 85%, transparent);
+}
+
+blockquote blockquote {
+  border-left-color: var(--quote-2-bar) !important;
+  background-color: color-mix(in srgb, var(--quote-2-bar) 10%, transparent) !important;
+}
+
+blockquote blockquote blockquote {
+  border-left-color: var(--quote-3-bar) !important;
+  background-color: color-mix(in srgb, var(--quote-3-bar) 10%, transparent) !important;
+}
+
+/* Past the third level the ramp repeats the deepest band: the rules above match
+ * every deeper blockquote too, and this one stops the ink stepping any further
+ * instead of compounding the mix level after level. */
+blockquote blockquote blockquote blockquote {
+  color: inherit;
+}

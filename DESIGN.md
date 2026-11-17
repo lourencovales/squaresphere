@@ -355,10 +355,26 @@ colours. Nothing else is rounded, and an element is never partially rounded.
   Active criteria are removable chips: `control-bg` pills with a
   `border-control` edge, a muted `×` and a visually hidden "(remove)"; a
   cross-mailbox result row names its folder in muted ink ahead of the date.
+- **Meta line** — the message's From value and its date are one line joined by a
+  muted interpunct, not two labelled cells: `Alice <alice@example.test> ·
+  2026-03-04 05:06`. The separator is decorative (`aria-hidden`) and the date's
+  label travels with its value, hidden, so assistive tech still hears it.
+- **Quoted replies** — depth is encoded in the message reader as indent plus a
+  4px `quote-N-bar` bar, a 10% tint of the same hue and square corners, with the
+  ink one tone dimmer per level; three levels, then the deepest band repeats. The
+  rules live in the message frame's own stylesheet (`internal/sanitize/message.css`),
+  the one context `app.css` cannot reach: the frame is an opaque-origin `srcdoc`
+  document whose CSP allows inline styles and nothing else, so the sanitizer
+  injects that sheet as an inline `<style>`. The chrome declarations win over a
+  sender's inline styles; the ink step is best-effort and may lose to them.
+- **Action glyphs** — Reply, Reply all and Forward lead with a stroke SVG from
+  `static/icons` masked into a 1rem box, the same technique as the list's state
+  glyphs, painted in the label's own ink. The label text is the accessible name;
+  the glyph is `aria-hidden` decoration.
 - **Sender links** — `From this sender` and `Add to contacts` sit on the message's
-  From line as a wrapping pair of plain links one step below body size, with no
-  border and no fill: they are secondary context, so Reply stays the view's one
-  emphasised control.
+  From line after the From · date pair as a wrapping pair of plain links one step
+  below body size, with no border and no fill: they are secondary context, so
+  Reply stays the view's one emphasised control.
 - **Button variants** — `primary` fills with `accent` and takes
   `accent-contrast` ink; it marks the one action a surface leads with — Compose,
   Send, Reply, Sign in, the preference Save. `danger` draws `danger` ink and
@@ -450,7 +466,9 @@ selection tint.
 - Do load assets from the binary under `/static/`; don't add a CDN link, a
   webfont, or a build step.
 - Do keep the message body isolated in its sandboxed frame; don't let message
-  content inherit the application's styles.
+  content inherit the application's styles. The frame's own sheet
+  (`internal/sanitize/message.css`) styles reader chrome there and nothing the
+  message owns.
 - Do respect `prefers-reduced-motion`; don't animate unless it was asked for.
 - Do compose from the layout grammar on `:root` — the shell measure, the
   measures, the control scale, the spacing ladder, the pane proportions; don't
