@@ -455,6 +455,20 @@ a {
   color: var(--text-muted);
 }
 
+/*
+ * A matched stretch is coloured, not highlighted (v1.9 ticket 06, parcel
+ * §4.2): the term takes the accent ink inside the sender, the subject or the
+ * snippet, in the weight the surrounding text already has, and the row keeps
+ * its surface. <mark> stays because it is the semantic element — a screen
+ * reader announces the match — so everything the UA paints on it (the yellow
+ * fill, and the colour it forces the text to) is overridden here.
+ */
+.search-match {
+  color: var(--accent);
+  background: none;
+  text-decoration: none;
+}
+
 /* The narrow-screen menu carries what the desktop nav and the app bar hold at
  * wide widths. These rules describe the wide layout (hidden); the max-width
  * query below reveals it. */

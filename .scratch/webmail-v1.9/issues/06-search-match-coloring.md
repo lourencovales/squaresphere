@@ -1,6 +1,6 @@
 # 06: Search — colour the matches
 
-**Status:** open
+**Status:** claimed
 **Type:** task
 **Blocked by:** 02, 03
 
@@ -41,3 +41,52 @@ subject and snippet — coloured text, no background highlight
 `internal/server/search*.go` (or a new `matches.go`),
 `templates/partials/search.html`, `templates/partials/message-list.html`,
 `static/app.css`, tests.
+
+## Comments
+
+- Implemented in-session by the `worker` subagent, tdd (red: `matches_internal_test.go`,
+  `matches_render_internal_test.go`, `search_match_css_test.go`; then green). Not
+  committed — the working tree is left dirty for review.
+- **Helper** (`internal/server/matches.go`): `span{start,end}` over the raw text,
+  and `markMatches(terms, text) []span` — case-insensitive contains per term
+  (Unicode simple folding via `unicode.SimpleFold`, not `strings.ToLower`, so the
+  offsets stay byte offsets into the original text), first-wins on overlap
+  (sorted by start, the terms' order breaking ties), `maxMarks = 16` spans per
+  field, blank/absent/longer-than-text terms mark nothing. A match whose last
+  byte cuts a character is extended to the whole rune, so a `<mark>` tag can
+  never fall between the bytes of one character.
+- **Escaping.** `markText(terms, text) template.HTML` escapes the text itself
+  (`html.EscapeString` per stretch) and emits only `<mark class="search-match">`
+  around a matched range; the no-match case is the same escaped text. The helper
+  is the only producer of that markup, so auto-escaping is never bypassed — a
+  subject reading `<script>` reaches the browser as text, matched or not, and a
+  term carrying quotes cannot leave the element (`#nosec G203` documents the
+  invariant). Tests pin both the helper and a full row render with hostile
+  subject/sender.
+- **Template seam.** `message-rows` (the partial both surfaces share) now renders
+  `{{$.MarkMatches .From}}`, `{{$.MarkMatches .Subject}}` and
+  `{{$.MarkMatches .Snippet}}`. Both page models carry the same method, so one
+  seam covers both paths: `SearchPage.matchTerms()` is the free-text criteria
+  (subject, from, to, text — the fields the store matched), `MessagePage.matchTerms()`
+  is the quick filter's one term (`listFilter.Text`). `templates/partials/search.html`
+  needed no edit: it renders the same partial.
+- **Not marked, on purpose:** the row's `visually-hidden` "From X:" name and the
+  bulk checkbox's `aria-label` keep the plain text, and nothing else in the app
+  (reader, bodies, other pages) renders a mark.
+- **CSS** (`static/app.css`, search-page surface): `.search-match` is
+  `color: var(--accent)`, `background: none`, `text-decoration: none` — the UA's
+  `<mark>` fill and forced ink are both overridden, the element stays for its
+  semantics, and the weight is inherited (subject 600, snippet 400) so a match
+  is the accent inside the row's own text, per parcel §4.2.
+- **Tests.** `markMatches` table (single, multiple, every occurrence, overlap
+  first-wins, cap, empty query, blank term, empty text, longer-than-text,
+  non-ASCII folding); `markText` escaping table (`<script>`, quote/attribute
+  breakout, markup around a match); render tests for the search rows (subject +
+  snippet + sender marked, unmarked when no text criterion, hostile subject) and
+  for the quick-filtered list (marked with the term, unmarked when unfiltered);
+  CSS-seam test pins the three declarations and that the weight is untouched.
+  Two existing search tests asserted the contiguous subject string and now
+  assert the marked form (`TestSearchRendersResultsAndSource`,
+  `TestSearchRendersOnlyTheFragmentForAnHTMXRequest`).
+- `go build ./...`, `go vet ./...`, `gofmt -l .`, `go test ./...` (env sourced)
+  green.

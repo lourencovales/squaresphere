@@ -105,7 +105,9 @@ func TestSearchRendersResultsAndSource(t *testing.T) {
 		`<div class="message-rows">`,
 		`data-source="cache"`,
 		`Alice Example`,
-		`Quarterly report`,
+		// The row marks the query's match (v1.9 ticket 06), so the subject is
+		// rendered with its term wrapped.
+		`Quarterly <mark class="search-match">report</mark>`,
 		`<span class="message-date">3h</span>`,
 		`class="message-unread-dot" aria-hidden="true"`,
 		`class="message-row unread"`,
@@ -475,7 +477,7 @@ func TestSearchRendersOnlyTheFragmentForAnHTMXRequest(t *testing.T) {
 			t.Errorf("htmx fragment carries the page shell %q:\n%s", banned, body)
 		}
 	}
-	for _, want := range []string{`class="search-results"`, `class="message-rows"`, "Quarterly report"} {
+	for _, want := range []string{`class="search-results"`, `class="message-rows"`, `Quarterly <mark class="search-match">report</mark>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("search fragment missing %q:\n%s", want, body)
 		}
