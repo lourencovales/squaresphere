@@ -452,9 +452,9 @@ func TestMessageListRendersSelectionControls(t *testing.T) {
 		`name="csrf_token" value="csrf-1"`,
 		`name="folder" value="INBOX"`,
 		`name="page" value="1"`,
-		`<th scope="col" class="message-select"><span class="visually-hidden">Select</span></th>`,
-		`<td class="message-select"><input type="checkbox" name="uid" value="42" form="bulk-form" aria-label="Select message from Alice Example"></td>`,
-		`<td class="message-select"><input type="checkbox" name="uid" value="41" form="bulk-form" aria-label="Select message from bob@example.test"></td>`,
+		`<div class="message-rows" data-bulk>`,
+		`<span class="message-select"><input type="checkbox" name="uid" value="42" form="bulk-form" aria-label="Select message from Alice Example"></span>`,
+		`<span class="message-select"><input type="checkbox" name="uid" value="41" form="bulk-form" aria-label="Select message from bob@example.test"></span>`,
 		`<div class="bulk-actions" data-bulk-actions hidden role="group" aria-label="Selected messages">`,
 		`<p class="bulk-count" data-bulk-count>0 selected</p>`,
 		`<button type="submit" class="bulk-flag" name="action" value="flag">Flag</button>`,
@@ -485,6 +485,7 @@ func TestMessageListOmitsSelectionWithoutBulkSeam(t *testing.T) {
 	for _, unwanted := range []string{
 		`id="bulk-form"`,
 		`class="message-select"`,
+		`data-bulk>`,
 		`data-bulk-actions`,
 	} {
 		if strings.Contains(body, unwanted) {

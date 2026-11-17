@@ -1,6 +1,6 @@
 # 02: List row anatomy — inline flow with fixed origins
 
-**Status:** open
+**Status:** claimed
 **Type:** task
 **Blocked by:** 01
 
@@ -60,3 +60,74 @@ One row, CSS grid with fixed-origin tracks (no `<table>`):
 `templates/partials/message-list.html`, `static/app.css`,
 `internal/server/messages.go`, `static/icons/` (reuse or add star/paperclip
 SVGs), tests in `internal/server/`.
+
+## Comments
+
+- Implemented in-session by the `worker` subagent, tdd (red: `messages_age_internal_test.go`,
+  `messages_row_internal_test.go`, `messages_row_css_test.go`; then green). Not committed —
+  the working tree is left dirty for review.
+- **Template** (`templates/partials/message-list.html`): the `<table>`/`<thead>` is gone.
+  `.message-rows` is the rows' container and carries `data-bulk` when the bulk seam is on;
+  a row is `<div class="message-row[ unread]" data-message-row="UID">` with cells
+  `message-select` (bulk only), `message-unread-dot`, `message-from`, the two glyphs,
+  `message-subject` (holding the `message-link`) and `message-date`. Bulk-form wiring,
+  `name="uid"` + `form="bulk-form"`, the Earlier divider, the pager and the count line are
+  unchanged in behaviour. `templates/partials/search.html` lost its table too, because the
+  shared `message-rows` partial now emits rows; a result row is the same row with a wider
+  time track (it names its folder).
+- **Slots and glyphs**: every cell names its grid area instead of relying on auto-placement.
+  That is what keeps the sender's origin fixed when a read row has no dot and a row without
+  an attachment has no glyph — a missing cell cannot pull its neighbours left. `Flagged` /
+  `Has attachment` are empty `<span role="img" aria-label title>` in 1.25rem
+  (`--glyph-slot`) tracks, painted by a CSS mask over `static/icons/icon-flag.svg` and
+  `static/icons/icon-attachment.svg`, so the sheet owns the ink (`--attention`) the same way
+  it owns every other colour; an `<img>` cannot be tinted by a token. The words survive as
+  the accessible name and tooltip.
+- **Accessible name**: the row link is the subject, so it now carries a visually hidden
+  "From <sender>: " prefix. The table's `<th scope="col">From</th>` used to supply the sender
+  to the accessibility tree; with the table gone the name has to carry it (acceptance:
+  "from + subject").
+- **Date** (`internal/server/messages.go`): new `AgeLabel(now time.Time)` seam plus
+  `DateLabel()` = `AgeLabel(time.Now())`. Buckets: `Nm` under an hour, `Nh` under a day,
+  `Nd` under a week, `Jan 2` within the calendar year, `Jan 2, 2006` older, `""` for a zero
+  date; `Location` still localizes (the age buckets are offsets, so only the calendar ones
+  can shift by zone). Two deliberate test updates: `TestMessageRowsUseUserTimezone` moved to
+  the `AgeLabel(now)` seam with a July instant in Lisbon (the label is now a calendar day, so
+  that is the only bucket a zone can change), and the search timezone test does the same.
+- **CSS** (`static/app.css`): `.message-row` is the grid —
+  `1rem | minmax(8rem, 14rem) | var(--glyph-slot) | var(--glyph-slot) | minmax(0, 1fr) | 3.5rem`,
+  `min-height: 2.75rem`, `align-content: center` + `align-items: baseline` so one line of
+  cells centres in the pitch. No row separators anywhere. Densities now retune the pitch only
+  (`compact` 2rem, `comfortable` 3.25rem); `auto` declares nothing. Every old `.message-table`
+  / `.search-table` rule is deleted, including the 48rem two-line card shape.
+- **Deviations / decisions beyond the ticket** (all flagged here rather than taken silently):
+  1. *Phone widths.* Dropping the card shape left the sender's 14rem ceiling eating the whole
+     subject lane at 390px, so the one width query now narrows the tracks
+     (`minmax(5rem, 8rem)` sender, `3rem` time, `6rem` for result rows) instead of restacking
+     the row. The anatomy stays one row at every width, which is what "compact/comfortable
+     adjust pitch only" implies, but the ticket did not say what a phone does.
+  2. *Minutes under an hour.* The ticket's buckets start at "3h under 24h"; a row seconds old
+     would print `0h`, so there is one more bucket: `Nm` under an hour (and a future/skewed
+     timestamp reads `0m`, never a negative count).
+  3. *Subject ink.* `.message-link` now inherits the row's ink instead of the sheet-wide
+     accent on `a`. An accent on every subject spends the list's one state colour and would
+     make the unread dot stop being the only accent in the flow (parcel §6.2). Weight does the
+     work: sender 700 when unread, subject 600 always.
+  4. *`DESIGN.md`.* The "Message row", "Earlier divider", "Selection checkbox" and "Search
+     page" bullets still described the table and the two-line phone card, so they were
+     rewritten to the new anatomy; the noun changed from "table" to "row flow" in the width
+     query paragraph. No token changed, so the DESIGN.md ↔ app.css parity test is untouched.
+- **Tests touched** (old design's contract, updated on purpose, each keeping its intent):
+  `messages_internal_test.go` (rows, not columns; relative date), `messages_earlier_internal_test.go`
+  (divider is a `<p>`, survives every density, still the only decoration-free label),
+  `bulk_internal_test.go` (`<span class="message-select">`, `data-bulk`), `search_internal_test.go`
+  (rows + relative date), `settings_internal_test.go` (timezone at the new seam),
+  `mail_density_css_test.go` (pitch-only densities; the divider assertions moved to the new
+  row CSS test), `bulk_css_test.go` (selection cell is a track, card-shape test retired),
+  `mail_layout_css_test.go` (result rows keep the row origins with a wider time track). New:
+  `messages_age_internal_test.go`, `messages_row_internal_test.go`, `messages_row_css_test.go`,
+  and `TestGlyphIconsAreServed` in `assets_test.go` (the SVGs are in the embedded tree and are
+  what the sheet masks in).
+- Still open for ticket 03: the subject cell has no snippet yet (by design), and the glyph
+  SVGs are not in the service worker's `SHELL_ASSETS` precache list — adding them means a
+  cache-version bump, which is not this ticket.

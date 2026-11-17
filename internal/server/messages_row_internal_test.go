@@ -1,0 +1,130 @@
+package server
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestMessageListRowsAreAGridNotATable pins the row anatomy (v1.9 ticket 02):
+// the list is a stack of grid rows rather than a table, each row carrying the
+// unread dot, the sender, two glyph slots, the subject and the time — with no
+// column headings and no separators.
+func TestMessageListRowsAreAGridNotATable(t *testing.T) {
+	date := time.Now().Add(-3 * time.Hour)
+	store := &fakeMessageStore{rows: []MailMessage{
+		{UID: 42, From: "Alice Example", Subject: "Hello there", Date: date, Unread: true, Flagged: true, HasAttachment: true},
+		{UID: 41, From: "bob@example.test", Subject: "Re: Hello", Date: date},
+	}}
+	s := messageTestServer(t, store)
+
+	body := renderMessages(t, s, "/mail/messages?folder=INBOX")
+
+	for _, want := range []string{
+		`<div class="message-rows">`,
+		`<div class="message-row unread" data-message-row="42">`,
+		`<div class="message-row" data-message-row="41">`,
+		`<span class="message-unread-dot" aria-hidden="true"></span>`,
+		`<span class="message-from">Alice Example</span>`,
+		`<span class="message-subject">`,
+		`<span class="message-date">`,
+		`hx-target="#mail-pane"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("message row markup missing %q:\n%s", want, body)
+		}
+	}
+
+	for _, banned := range []string{"<table", "<thead", "<tbody", "<th ", "<td ", `class="message-table`} {
+		if strings.Contains(body, banned) {
+			t.Errorf("the list still renders table markup %q:\n%s", banned, body)
+		}
+	}
+}
+
+// TestMessageListRowsCarryTwoUnreadSignals pins the state half of the anatomy:
+// unread is the dot *and* the row's unread class (which the sheet turns into a
+// bold sender). The dot is rendered only on the unread row — the sender lane is
+// pinned by CSS, so a read row is not indented differently.
+func TestMessageListRowsCarryTwoUnreadSignals(t *testing.T) {
+	store := &fakeMessageStore{rows: []MailMessage{
+		{UID: 42, From: "Alice Example", Subject: "Hello there", Unread: true},
+		{UID: 41, From: "bob@example.test", Subject: "Re: Hello"},
+	}}
+	s := messageTestServer(t, store)
+
+	body := renderMessages(t, s, "/mail/messages?folder=INBOX")
+
+	if got := strings.Count(body, `class="message-row unread"`); got != 1 {
+		t.Errorf("unread row count = %d, want 1", got)
+	}
+	if got := strings.Count(body, `class="message-unread-dot"`); got != 1 {
+		t.Errorf("unread dot count = %d, want 1", got)
+	}
+}
+
+// TestMessageListRowsRenderFlagAndAttachmentAsGlyphs pins the slot half: the
+// literal words "Flagged" and "Attachment" are gone, replaced by a glyph in its
+// own slot that carries the words as its accessible name and tooltip. A row
+// without the flag renders no glyph at all; the slot is a grid track, so nothing
+// shifts.
+func TestMessageListRowsRenderFlagAndAttachmentAsGlyphs(t *testing.T) {
+	store := &fakeMessageStore{rows: []MailMessage{
+		{UID: 42, From: "Alice Example", Subject: "Hello there", Flagged: true, HasAttachment: true},
+		{UID: 41, From: "bob@example.test", Subject: "Re: Hello"},
+	}}
+	s := messageTestServer(t, store)
+
+	body := renderMessages(t, s, "/mail/messages?folder=INBOX")
+
+	for _, want := range []string{
+		`<span class="message-glyph message-glyph-flag" role="img" aria-label="Flagged" title="Flagged"></span>`,
+		`<span class="message-glyph message-glyph-attachment" role="img" aria-label="Has attachment" title="Has attachment"></span>`,
+	} {
+		if got := strings.Count(body, want); got != 1 {
+			t.Errorf("glyph %q count = %d, want 1 (only the flagged row carries it):\n%s", want, got, body)
+		}
+	}
+	for _, banned := range []string{">Flagged<", ">Attachment<"} {
+		if strings.Contains(body, banned) {
+			t.Errorf("the list still spells out %q:\n%s", banned, body)
+		}
+	}
+}
+
+// TestMessageListRowLinkNamesSenderAndSubject pins the accessibility contract
+// the table's column headings used to satisfy: the subject is the link, so the
+// link's name carries the sender too, and the glyph names add the state words a
+// screen reader no longer reads as text.
+func TestMessageListRowLinkNamesSenderAndSubject(t *testing.T) {
+	store := &fakeMessageStore{rows: []MailMessage{
+		{UID: 42, From: "Alice Example", Subject: "Hello there", Unread: true},
+	}}
+	s := messageTestServer(t, store)
+
+	body := renderMessages(t, s, "/mail/messages?folder=INBOX")
+
+	want := `><span class="visually-hidden">From Alice Example: </span>Hello there</a>`
+	if !strings.Contains(body, want) {
+		t.Errorf("the row link does not name the sender and the subject %q:\n%s", want, body)
+	}
+}
+
+// TestMessageListRowDateIsRelative pins the time column against the render, not
+// just the DateLabel seam: a three-hour-old row reads "3h" and a four-day-old one
+// "4d", and no row prints a timestamp.
+func TestMessageListRowDateIsRelative(t *testing.T) {
+	store := &fakeMessageStore{rows: []MailMessage{
+		{UID: 42, From: "Alice Example", Subject: "Hello there", Date: time.Now().Add(-3 * time.Hour)},
+		{UID: 41, From: "bob@example.test", Subject: "Re: Hello", Date: time.Now().Add(-4 * 24 * time.Hour)},
+	}}
+	s := messageTestServer(t, store)
+
+	body := renderMessages(t, s, "/mail/messages?folder=INBOX")
+
+	for _, want := range []string{`<span class="message-date">3h</span>`, `<span class="message-date">4d</span>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("relative time column missing %q:\n%s", want, body)
+		}
+	}
+}

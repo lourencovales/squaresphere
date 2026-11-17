@@ -28,14 +28,9 @@
 <input type="hidden" name="page" value="{{.Page}}">
 {{template "bulk-filter-fields" .}}
 {{template "bulk-actions" .}}
-{{end}}<table class="message-table">
-<thead>
-<tr>{{if .Bulk}}<th scope="col" class="message-select"><span class="visually-hidden">Select</span></th>{{end}}<th scope="col">From</th><th scope="col">Subject</th><th scope="col">Date</th></tr>
-</thead>
-<tbody>
+{{end}}<div class="message-rows"{{if .Bulk}} data-bulk{{end}}>
 {{template "message-rows" .}}
-</tbody>
-</table>
+</div>
 {{if .Bulk}}</form>{{end}}
 {{template "message-pager" .}}{{end}}
 {{if .NoMatches}}<p class="message-empty message-no-matches">No messages match this filter.</p>{{end}}
@@ -43,11 +38,11 @@
 {{end}}
 
 {{define "message-rows"}}
-{{range .Messages}}{{if .Earlier}}<tr class="message-divider"><td colspan="{{if $.Bulk}}4{{else}}3{{end}}">Earlier</td></tr>{{end}}<tr class="message-row{{if .Unread}} unread{{end}}" data-message-row="{{.UID}}">
-{{if $.Bulk}}<td class="message-select"><input type="checkbox" name="uid" value="{{.UID}}" form="bulk-form" aria-label="Select message from {{.From}}"></td>{{end}}<td class="message-from">{{.From}}</td>
-<td class="message-subject">{{if .Unread}}<span class="message-unread-dot" aria-hidden="true"></span>{{end}}<a class="message-link" href="{{$.MessageURL .}}" hx-get="{{$.MessageURL .}}" hx-target="#mail-pane" hx-swap="innerHTML show:top" hx-push-url="true">{{if .Flagged}}<span class="message-flag" title="Flagged">Flagged</span> {{end}}{{if .HasAttachment}}<span class="message-attachment" title="Has attachment">Attachment</span> {{end}}{{.Subject}}</a></td>
-<td class="message-date">{{if .Folder}}<span class="message-folder">{{.Folder}}</span> {{end}}{{.DateLabel}}</td>
-</tr>
+{{range .Messages}}{{if .Earlier}}<p class="message-divider">Earlier</p>{{end}}<div class="message-row{{if .Unread}} unread{{end}}" data-message-row="{{.UID}}">
+{{if $.Bulk}}<span class="message-select"><input type="checkbox" name="uid" value="{{.UID}}" form="bulk-form" aria-label="Select message from {{.From}}"></span>{{end}}{{if .Unread}}<span class="message-unread-dot" aria-hidden="true"></span>{{end}}<span class="message-from">{{.From}}</span>
+{{if .Flagged}}<span class="message-glyph message-glyph-flag" role="img" aria-label="Flagged" title="Flagged"></span>{{end}}{{if .HasAttachment}}<span class="message-glyph message-glyph-attachment" role="img" aria-label="Has attachment" title="Has attachment"></span>{{end}}<span class="message-subject"><a class="message-link" href="{{$.MessageURL .}}" hx-get="{{$.MessageURL .}}" hx-target="#mail-pane" hx-swap="innerHTML show:top" hx-push-url="true"><span class="visually-hidden">From {{.From}}: </span>{{.Subject}}</a></span>
+<span class="message-date">{{if .Folder}}<span class="message-folder">{{.Folder}}</span> {{end}}{{.DateLabel}}</span>
+</div>
 {{end}}
 {{end}}
 

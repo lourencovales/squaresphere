@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -222,44 +223,31 @@ func TestAppCSSMessageContentHoldsTheProseMeasure(t *testing.T) {
 	}
 }
 
-// TestAppCSSSearchResultsRowsComposeOnAFixedGrid proves the result table does
-// not size itself from its widest subject: a fixed layout gives the sender and
-// the date fixed lanes, both keeping one line and ellipsising, and lets the
-// subject take the rest. Left automatic in the narrower result column, one long
-// subject squeezed the sender to a two-word strip. The mail list's table keeps
-// the automatic layout it shipped with.
-func TestAppCSSSearchResultsRowsComposeOnAFixedGrid(t *testing.T) {
+// TestAppCSSSearchResultsRowsKeepTheRowOrigins proves a result row is the mail
+// list's grid row with one change: the time track is wide enough for the folder
+// label that precedes the time. The fixed origins are what stop a long subject
+// from squeezing the sender, and the subject takes the leftover width — the
+// lane the folder label needs is the only difference between the two lists.
+func TestAppCSSSearchResultsRowsKeepTheRowOrigins(t *testing.T) {
 	css := servedStylesheet(t)
-	table := cssRule(t, css, ".search-table")
-	if !strings.Contains(table, "table-layout: fixed") {
-		t.Errorf("the result table is laid out from its widest subject:\n%s", table)
-	}
 
-	lanes := cssRule(t, css, ".search-table .message-from,\n.search-table .message-date")
-	for _, want := range []string{"white-space: nowrap", "overflow: hidden", "text-overflow: ellipsis"} {
-		if !strings.Contains(lanes, want) {
-			t.Errorf("the result table's metadata lanes are not held to one line; missing %q:\n%s", want, lanes)
-		}
+	const origins = "1rem minmax(8rem, 14rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) "
+	results := cssValue(t, cssRule(t, css, ".search-results .message-row"), "grid-template-columns")
+	time, ok := strings.CutPrefix(results, origins)
+	if !ok {
+		t.Fatalf("the result row does not keep the row's fixed origins: %q", results)
 	}
-	if from := cssRule(t, css, ".search-table th:nth-child(1)"); !strings.Contains(from, "width: 10rem") {
-		t.Errorf("the sender lane is not fixed:\n%s", from)
+	width, ok := strings.CutSuffix(strings.TrimSuffix(time, ";"), "rem")
+	if !ok {
+		t.Fatalf("the result row's time track is not a rem lane: %q", time)
 	}
-	// The date lane carries the folder name as well as the timestamp, so it is
-	// widest of the two metadata lanes and wide enough not to clip its own text.
-	date := cssRule(t, css, ".search-table th:nth-child(3)")
-	dateWidth := strings.TrimSuffix(cssValue(t, date, "width"), ";")
-	if !strings.HasSuffix(dateWidth, "rem") {
-		t.Errorf("the date lane is not a fixed rem lane: %q", dateWidth)
+	rem, err := strconv.ParseFloat(width, 64)
+	if err != nil {
+		t.Fatalf("parse the result row's time track %q: %v", time, err)
 	}
-	if from := cssRule(t, css, ".search-table th:nth-child(1)"); strings.TrimSuffix(cssValue(t, from, "width"), ";") == dateWidth {
-		t.Errorf("both metadata lanes are the same width (%s), so one of them clips its text", dateWidth)
-	}
-
-	if base := cssRule(t, css, ".message-table"); strings.Contains(base, "table-layout") {
-		t.Errorf("the mail list's table changed layout; only the result table is fixed:\n%s", base)
-	}
-	if subject := cssRule(t, css, ".message-table .message-subject"); !strings.Contains(subject, "overflow-wrap: anywhere") {
-		t.Errorf("the subject column does not absorb a long subject:\n%s", subject)
+	// The mail list's 3.5rem holds "3h"; a result row holds "Archive 3h".
+	if rem <= 3.5 {
+		t.Errorf("the result row's time track is %srem, no wider than the mail list's 3.5rem, so the folder label clips", width)
 	}
 }
 

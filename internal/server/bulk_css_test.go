@@ -28,19 +28,23 @@ func phoneRule(t *testing.T, css, sel string) string {
 
 // TestAppCSSSelectionCellIsVisibleAndNarrow proves the row's checkbox is a
 // narrow, always-visible cell: a selection the user can only reach with a hover
-// is a selection touch and keyboard users cannot make.
+// is a selection touch and keyboard users cannot make. Its track is the row's
+// 1.75rem leading column (v1.9 ticket 02), so the cell needs no width of its own.
 func TestAppCSSSelectionCellIsVisibleAndNarrow(t *testing.T) {
 	css := servedStylesheet(t)
-	rule := cssRule(t, css, ".message-select")
-	for _, want := range []string{"width:", "padding-right: 0"} {
+	rule := cssRule(t, css, ".message-row .message-select")
+	for _, want := range []string{"grid-area: select", "align-self: center"} {
 		if !strings.Contains(rule, want) {
-			t.Errorf(".message-select rule missing %q:\n%s", want, rule)
+			t.Errorf(".message-row .message-select rule missing %q:\n%s", want, rule)
 		}
 	}
-	for _, banned := range []string{"display: none", "visibility: hidden", "box-shadow"} {
+	for _, banned := range []string{"display: none", "visibility: hidden", "box-shadow", "width:"} {
 		if strings.Contains(rule, banned) {
-			t.Errorf(".message-select is hidden or raised by %q:\n%s", banned, rule)
+			t.Errorf(".message-select is hidden, raised or sized by %q; its track sizes it:\n%s", banned, rule)
 		}
+	}
+	if !strings.Contains(css, ".message-rows[data-bulk] .message-row {\n  grid-template-columns: 1.75rem") {
+		t.Error("the bulk row does not open with the selection track")
 	}
 	// Hiding a checkbox behind hover is explicitly ruled out; the sheet has no
 	// hover rule for the cell at all.
@@ -140,39 +144,6 @@ func TestAppCSSActionBarIsFixedAboveTheSafeAreaOnMobile(t *testing.T) {
 	} {
 		if !strings.Contains(footer, want) {
 			t.Errorf("the footer does not reserve the bar's height: missing %q:\n%s", want, footer)
-		}
-	}
-}
-
-// TestAppCSSSelectionCellJoinsTheCardShape proves the narrow card row keeps the
-// checkbox: the card grid gains a select column instead of leaving the box to
-// auto-place, and the comfortable density states the same.
-func TestAppCSSSelectionCellJoinsTheCardShape(t *testing.T) {
-	css := servedStylesheet(t)
-
-	phone := phoneRule(t, css, ".message-table [data-message-row]")
-	if !strings.Contains(phone, `"select from date"`) {
-		t.Errorf("the phone card row does not place the selection cell:\n%s", phone)
-	}
-	comfortable := cssRule(t, css, `.message-list[data-density="comfortable"] .message-table [data-message-row]`)
-	if !strings.Contains(comfortable, `"select from date"`) {
-		t.Errorf("the comfortable card row does not place the selection cell:\n%s", comfortable)
-	}
-	cell := cssRule(t, css, `.message-list[data-density="comfortable"] .message-select`)
-	if !strings.Contains(cell, "grid-area: select") {
-		t.Errorf("the comfortable selection cell has no grid area:\n%s", cell)
-	}
-	// Compact keeps the dense table with the extra column pinned narrow, so its
-	// two width rules follow the columns the select cell pushed along.
-	if strings.Contains(css, `.message-list[data-density="compact"] .message-table th:nth-child(1)`) {
-		t.Error("the compact widths still size the select column instead of the From column")
-	}
-	for _, sel := range []string{
-		`.message-list[data-density="compact"] .message-table th:nth-child(2)`,
-		`.message-list[data-density="compact"] .message-table th:nth-child(4)`,
-	} {
-		if !strings.Contains(css, sel+" {") {
-			t.Errorf("compact column width missing for %q", sel)
 		}
 	}
 }

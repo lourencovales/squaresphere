@@ -88,10 +88,11 @@ func searchScopeCookieValue(t *testing.T, rec *httptest.ResponseRecorder) string
 	return ""
 }
 
-// TestSearchRendersResultsAndSource pins the result columns, the cached row, and
-// the data-source marker that tells a warm-cache answer from a fallback.
+// TestSearchRendersResultsAndSource pins the result rows, the cached row, and the
+// data-source marker that tells a warm-cache answer from a fallback. The rows are
+// the mail list's grid rows (v1.9 ticket 02), so the date is the relative label.
 func TestSearchRendersResultsAndSource(t *testing.T) {
-	date := time.Date(2026, 7, 4, 8, 30, 0, 0, time.UTC)
+	date := time.Now().Add(-3 * time.Hour)
 	store := &fakeSearchStore{result: SearchResults{
 		Messages: []MailMessage{{UID: 9, From: "Alice Example", Subject: "Quarterly report", Date: date, Size: 1024, Unread: true, Flagged: true}},
 		Source:   SearchSourceCache,
@@ -101,11 +102,11 @@ func TestSearchRendersResultsAndSource(t *testing.T) {
 	body := renderSearch(t, s, "/mail/search?folder=INBOX&subject=report")
 
 	for _, want := range []string{
-		`<table class="message-table search-table">`,
+		`<div class="message-rows">`,
 		`data-source="cache"`,
 		`Alice Example`,
 		`Quarterly report`,
-		`2026-07-04 08:30`,
+		`<span class="message-date">3h</span>`,
 		`class="message-unread-dot" aria-hidden="true"`,
 		`class="message-row unread"`,
 	} {
@@ -137,8 +138,8 @@ func TestSearchEmptyState(t *testing.T) {
 	if !strings.Contains(body, `class="search-empty"`) {
 		t.Errorf("empty search is missing the empty state:\n%s", body)
 	}
-	if strings.Contains(body, `class="message-table`) {
-		t.Errorf("empty search rendered a table:\n%s", body)
+	if strings.Contains(body, `class="message-rows"`) {
+		t.Errorf("empty search rendered rows:\n%s", body)
 	}
 }
 
@@ -253,13 +254,16 @@ func TestSearchQueryPassedToStore(t *testing.T) {
 
 // TestSearchHonorsStoredPageSizeAndTimezone proves search reads the same stored
 // preferences as the message list: the page window is the user's page size and
-// result dates render in their timezone (review-37).
+// result dates render in their timezone (review-37). The relative label only
+// reaches a calendar day, so the row is placed three weeks back at 23:30 UTC: in
+// Berlin (+01:00 or +02:00, never zero) that is the next day.
 func TestSearchHonorsStoredPageSizeAndTimezone(t *testing.T) {
-	loc, err := time.LoadLocation("Europe/Lisbon")
+	loc, err := time.LoadLocation("Europe/Berlin")
 	if err != nil {
 		t.Fatalf("LoadLocation: %v", err)
 	}
-	date := time.Date(2026, 7, 4, 8, 30, 0, 0, time.UTC)
+	now := time.Now().UTC()
+	date := time.Date(now.Year(), now.Month(), now.Day(), 23, 30, 0, 0, time.UTC).AddDate(0, 0, -21)
 	store := &fakeSearchStore{result: SearchResults{
 		Messages: []MailMessage{{UID: 9, Subject: "Quarterly report", Date: date}},
 	}}
@@ -277,8 +281,13 @@ func TestSearchHonorsStoredPageSizeAndTimezone(t *testing.T) {
 	if store.lastLimit != 11 {
 		t.Errorf("store limit = %d, want stored page size + lookahead (11)", store.lastLimit)
 	}
-	if want := "2026-07-04 09:30"; !strings.Contains(rec.Body.String(), want) {
-		t.Errorf("search date not localized to the user's timezone; want %q:\n%s", want, rec.Body.String())
+	body := rec.Body.String()
+	want := date.In(loc).Format("Jan 2")
+	if !strings.Contains(body, want) {
+		t.Errorf("search date not localized to the user's timezone; want %q:\n%s", want, body)
+	}
+	if utc := date.Format("Jan 2"); utc != want && strings.Contains(body, utc) {
+		t.Errorf("search date rendered the UTC day %q, not the user's %q:\n%s", utc, want, body)
 	}
 }
 
@@ -438,7 +447,7 @@ func TestSearchRendersFullPageForAPlainRequest(t *testing.T) {
 		`This folder (Archive)`,
 		`id="mail-pane"`,
 		`class="search-results"`,
-		`class="message-table search-table"`,
+		`class="message-rows"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("search page missing %q:\n%s", want, body)
@@ -466,7 +475,7 @@ func TestSearchRendersOnlyTheFragmentForAnHTMXRequest(t *testing.T) {
 			t.Errorf("htmx fragment carries the page shell %q:\n%s", banned, body)
 		}
 	}
-	for _, want := range []string{`class="search-results"`, `class="message-table search-table"`, "Quarterly report"} {
+	for _, want := range []string{`class="search-results"`, `class="message-rows"`, "Quarterly report"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("search fragment missing %q:\n%s", want, body)
 		}

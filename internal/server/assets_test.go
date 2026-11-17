@@ -953,3 +953,27 @@ func TestUIScriptFocusesTheMarkedTarget(t *testing.T) {
 		}
 	}
 }
+
+// TestGlyphIconsAreServed proves the two message-list glyphs (v1.9 ticket 02) are
+// in the embedded static tree at the paths the sheet masks in. An SVG the
+// stylesheet references but the server does not serve would leave every flagged
+// and attached row blank, and the stylesheet would be the only hint.
+func TestGlyphIconsAreServed(t *testing.T) {
+	css := servedStylesheet(t)
+	for _, name := range []string{"icon-flag", "icon-attachment"} {
+		target := "/static/icons/" + name + ".svg"
+		if !strings.Contains(css, `url("`+target+`")`) {
+			t.Errorf("app.css does not mask in %s", target)
+		}
+		rec := get(t, target)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", target, rec.Code)
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "image/svg+xml") {
+			t.Errorf("%s served as %q, want image/svg+xml", target, ct)
+		}
+		if !strings.Contains(rec.Body.String(), "<svg") {
+			t.Errorf("%s is not an SVG document", target)
+		}
+	}
+}

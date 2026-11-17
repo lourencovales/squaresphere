@@ -228,7 +228,8 @@ navigation, view switcher, new event — that becomes two deliberate rows below
 The one width query is `max-width: 48rem`; no other breakpoint exists. Below it
 the shell narrows rather than restacking: the app bar keeps Compose and folds
 the destinations and the session controls into a menu disclosure, the folder
-pane becomes a chip strip, the message list renders as two-line blocks, the
+pane becomes a chip strip, the message row sheds the sender's and time's extra
+width rather than restacking, the
 calendar's month grid becomes one column of days, and the message view keeps
 Reply prominent while folding its lower-frequency actions into a native
 disclosure.
@@ -282,10 +283,18 @@ colours. Nothing else is rounded, and an element is never partially rounded.
   one horizontally scrolling strip of chips instead: every folder, at any
   depth, is a pill-shaped chip in that row, and the current chip carries
   `selected` and `aria-current`.
-- **Message row** — one table row above `48rem`: sender, subject, date. Below
-  `48rem` it is a two-line block, sender and date on the first line and the
-  subject on the second, with no Size or Flags column in either. Unread is a
-  `600`-weight subject plus one `accent` dot; every date uses tabular figures.
+- **Message row** — one grid row at every width, with fixed-origin tracks: the
+  unread dot's `1rem` slot, a sender lane (`minmax(8rem, 14rem)`, ellipsised, shed
+  to `minmax(5rem, 8rem)` below `48rem`), two `1.25rem` glyph slots for flagged
+  and attachment, the subject taking the leftover width, and the time right
+  aligned on its own track. There are no row separators: the pitch (`2.75rem`
+  default) and the fixed origins divide the rows, and only the semantic Earlier
+  divider draws a rule. Unread is two signals — an `accent` dot *and* a `700`
+  sender in `text` — while a read row drops the dot and renders the sender
+  regular in `text-muted`; the subject keeps its `600` weight in both states. The
+  date is a relative label (`3h`, `4d`, `Nov 1`, `Nov 1, 2025`) in tabular
+  figures, localized to the user's timezone. Size and flags have no column of
+  their own.
 - **List header** — the mail pane's control strip, and the only place the folder
   names itself: the folder name as the surface heading, then one muted line of
   tabular figures with the folder total and, while filtering, `N matches`
@@ -301,15 +310,15 @@ colours. Nothing else is rounded, and an element is never partially rounded.
   checked chip also takes a heavier label: the state is never colour alone, and
   the chip's edge remains the control boundary. Chips are a group inside the
   filter's form, not links, and they wrap rather than overflow the pane.
-- **Earlier divider** — one labelled row in the table body, `text-muted` at the
+- **Earlier divider** — one labelled row in the row flow, `text-muted` at the
   small step and ruled with `border`, marking where the unread run on page 1
   ends. It is a separator, not a heading and not a second grouping: the rows stay
   in date order and the row model is unchanged. It is absent when the page holds
   no unread, on later pages, and while filtering.
-- **Selection checkbox and action bar** — a leading column holding the platform
-  checkbox, always visible because touch and keyboard both need it and never a
-  hover-only affordance; the column is narrow enough that the sender, subject and
-  date keep the width they had. The bar appears only while something is selected:
+- **Selection checkbox and action bar** — a leading `1.75rem` track holding the
+  platform checkbox, always visible because touch and keyboard both need it and
+  never a hover-only affordance; it is one added track, so the sender's origin is
+  the same with the box as without it. The bar appears only while something is selected:
   `surface` fill, `border` edge, `rounded.base`, the count in muted tabular
   figures, then Flag, Unflag, Delete and Clear, with the Move group — a labelled
   native `<select>` of the folder tree and its button — last so it wraps onto its
@@ -336,7 +345,9 @@ colours. Nothing else is rounded, and an element is never partially rounded.
   the scope fieldset closes the form; the form column gives way below its
   measure rather than overflowing the page. The results take the flexible
   column, floored at `--pane-list-min` (`24rem`), inside the same `.mail-pane`
-  panel the message list uses, so the two surfaces share one result table. Below
+  panel the message list uses, so the two surfaces share one row anatomy; a
+  result row only widens the time track, because it names the folder ahead of the
+  time. Below
   `48rem` the two columns stack into one, the shape the phone shipped with.
   Active criteria are removable chips: `control-bg` pills with a
   `border-control` edge, a muted `×` and a visually hidden "(remove)"; a

@@ -82,16 +82,40 @@ type MailMessage struct {
 	Location *time.Location
 }
 
-// DateLabel renders the message date, or an empty string when it has none. A
-// non-nil Location renders it in the user's timezone (ticket 37).
+// DateLabel renders the message date as the list's relative label, or an empty
+// string when it has none. A non-nil Location renders it in the user's timezone
+// (ticket 37).
 func (m MailMessage) DateLabel() string {
+	return m.AgeLabel(time.Now())
+}
+
+// AgeLabel renders the message date relative to now: minutes under an hour,
+// hours under a day, days under a week, then the calendar day — with the year
+// only once it is not now's. The reference instant is a parameter so the buckets
+// are testable; DateLabel is this at the current time. A date in the future (a
+// skewed sender clock) reads as 0m rather than a negative count.
+func (m MailMessage) AgeLabel(now time.Time) string {
 	if m.Date.IsZero() {
 		return ""
 	}
+	date := m.Date
 	if m.Location != nil {
-		return m.Date.In(m.Location).Format("2006-01-02 15:04")
+		date = date.In(m.Location)
+		now = now.In(m.Location)
 	}
-	return m.Date.Format("2006-01-02 15:04")
+	age := now.Sub(date)
+	switch {
+	case age < time.Hour:
+		return strconv.Itoa(max(int(age/time.Minute), 0)) + "m"
+	case age < 24*time.Hour:
+		return strconv.Itoa(int(age/time.Hour)) + "h"
+	case age < 7*24*time.Hour:
+		return strconv.Itoa(int(age/(24*time.Hour))) + "d"
+	case date.Year() == now.Year():
+		return date.Format("Jan 2")
+	default:
+		return date.Format("Jan 2, 2006")
+	}
 }
 
 // SizeLabel renders the message size in binary units.

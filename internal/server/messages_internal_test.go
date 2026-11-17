@@ -105,10 +105,10 @@ func renderMessages(t *testing.T, s *Server, target string) string {
 	return rec.Body.String()
 }
 
-// TestMessageListRendersCachedRows pins the list columns and the unread and
-// flagged states, all read from the store without a sync.
+// TestMessageListRendersCachedRows pins the rows and the unread and flagged
+// states, all read from the store without a sync.
 func TestMessageListRendersCachedRows(t *testing.T) {
-	date := time.Date(2026, 3, 4, 5, 6, 0, 0, time.UTC)
+	date := time.Now().Add(-3 * time.Hour)
 	store := &fakeMessageStore{rows: []MailMessage{
 		{UID: 42, From: "Alice Example", Subject: "Hello there", Date: date, Size: 2048, Unread: true, Flagged: true, HasAttachment: true},
 		{UID: 41, From: "bob@example.test", Subject: "Re: Hello", Date: date, Size: 512},
@@ -118,17 +118,14 @@ func TestMessageListRendersCachedRows(t *testing.T) {
 	body := renderMessages(t, s, "/mail/messages?folder=INBOX")
 
 	for _, want := range []string{
-		`<table class="message-table">`,
-		`<th scope="col">From</th>`,
-		`<th scope="col">Subject</th>`,
-		`<th scope="col">Date</th>`,
-		`Alice Example`,
+		`<div class="message-row unread" data-message-row="42">`,
+		`<span class="message-from">Alice Example</span>`,
+		`<span class="message-from">bob@example.test</span>`,
 		`Hello there`,
-		`bob@example.test`,
-		`2026-03-04 05:06`,
-		`data-message-row="42"`,
+		`Re: Hello`,
+		`<span class="message-date">3h</span>`,
 		`class="message-unread-dot" aria-hidden="true"`,
-		`class="message-row unread"`,
+		`class="message-glyph message-glyph-flag" role="img" aria-label="Flagged"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("message list missing %q:\n%s", want, body)
@@ -226,8 +223,8 @@ func TestMessageListEmptyState(t *testing.T) {
 	if !strings.Contains(body, `class="message-empty"`) {
 		t.Errorf("empty folder is missing the empty state:\n%s", body)
 	}
-	if strings.Contains(body, `class="message-table"`) {
-		t.Errorf("empty folder rendered a table:\n%s", body)
+	if strings.Contains(body, `class="message-rows"`) {
+		t.Errorf("empty folder rendered rows:\n%s", body)
 	}
 }
 

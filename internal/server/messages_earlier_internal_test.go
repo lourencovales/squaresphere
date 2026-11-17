@@ -6,9 +6,9 @@ import (
 )
 
 // earlierDividerHTML is the marker the row partial draws, as it reaches the
-// browser. Both the table and the card shape render this one row: a card is the
-// same table with different display, so the divider needs no second template.
-const earlierDividerHTML = `<tr class="message-divider"><td colspan="3">Earlier</td></tr>`
+// browser: one full-width label between the unread run and the read rows, in the
+// same block flow as the rows (v1.9 ticket 02 dropped the table around it).
+const earlierDividerHTML = `<p class="message-divider">Earlier</p>`
 
 // TestMessagePageMarksTheEarlierBoundary pins where the divider goes: on the
 // first read row after at least one unread row, page 1 only, unfiltered only. It
@@ -183,33 +183,35 @@ func TestMessageListOmitsTheDividerWhereItWouldLie(t *testing.T) {
 	}
 }
 
-// TestMessagePageDividerSurvivesTheCardShape is the narrow-viewport contract: the
-// divider is the same table row, so a card list (comfortable, or auto under
-// 48rem) needs no second template and no client-side branching.
-func TestMessagePageDividerSurvivesTheCardShape(t *testing.T) {
+// TestMessagePageDividerIgnoresTheDensity is the density contract: the divider is
+// part of the row flow, so a compact or comfortable list needs no second template
+// and no client-side branching — only the row pitch changes.
+func TestMessagePageDividerIgnoresTheDensity(t *testing.T) {
 	rows := []MailMessage{{UID: 2, Unread: true}, {UID: 1}}
-	s := messageTestServer(t, &fakeMessageStore{rows: rows})
-	body := renderedList(t, s, "/mail/messages?folder=INBOX", "comfortable")
+	for _, density := range []string{"compact", "comfortable"} {
+		s := messageTestServer(t, &fakeMessageStore{rows: rows})
+		body := renderedList(t, s, "/mail/messages?folder=INBOX", density)
 
-	if !strings.Contains(body, `data-density="comfortable"`) {
-		t.Fatalf("the card list is missing its density:\n%s", body)
-	}
-	if got := strings.Count(body, earlierDividerHTML); got != 1 {
-		t.Errorf("divider count on the card list = %d, want 1:\n%s", got, body)
+		if !strings.Contains(body, `data-density="`+density+`"`) {
+			t.Fatalf("the %s list is missing its density:\n%s", density, body)
+		}
+		if got := strings.Count(body, earlierDividerHTML); got != 1 {
+			t.Errorf("divider count on the %s list = %d, want 1:\n%s", density, got, body)
+		}
 	}
 }
 
 // TestMessageListDividerIsPlainTextNotDecorative pins the accessibility choice:
-// the label is a text cell in the table, read once, with no role that would hide
-// it from the accessibility tree.
+// the label is plain text in the row flow, read once, with no role that would
+// hide it from the accessibility tree.
 func TestMessageListDividerIsPlainTextNotDecorative(t *testing.T) {
 	s := messageTestServer(t, &fakeMessageStore{rows: []MailMessage{{UID: 2, Unread: true}, {UID: 1}}})
 	body := renderedList(t, s, "/mail/messages?folder=INBOX", "")
 
-	// The exact markup is the assertion: a row with a role or aria-hidden on it
-	// would not match.
+	// The exact markup is the assertion: an element with a role or aria-hidden on
+	// it would not match.
 	if !strings.Contains(body, earlierDividerHTML) {
-		t.Fatalf("the divider is not a plain label cell:\n%s", body)
+		t.Fatalf("the divider is not a plain label:\n%s", body)
 	}
 	// The unread dot is the list's only aria-hidden decoration; the divider adds
 	// none.

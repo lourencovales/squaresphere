@@ -560,51 +560,134 @@ a {
   margin: 0;
 }
 
-.message-table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.message-table th,
-.message-table td {
-  text-align: left;
-  padding: 0.3rem 0.4rem;
-  border-bottom: 1px solid var(--border);
-}
-
-/* The result table is a fixed three-column grid rather than a table that grows
- * to whatever its widest subject needs: the sender keeps a narrow lane with an
- * ellipsis, the date a lane wide enough for the folder name the results carry,
- * and the subject takes what is left. Left automatic in the narrower result
- * column, one long subject squeezed the sender to a two-word strip. The three
- * columns never gain the list's selection column, so their positions are stable
- * and the widths can follow them; the mail list's table keeps the automatic
- * layout it shipped with.
+/* The message rows (v1.9, ticket 02). A row is a grid with fixed-origin tracks
+ * rather than a table: the unread dot's slot, a pinned sender lane, the two glyph
+ * slots, then subject and snippet flowing inline in the width that is left, and
+ * the time flush right. Fixed origins are the point — every sender starts at the
+ * same x, so a short name and a long one put the subject at the same place and
+ * the middle of the row is not dead space (parcel-analysis §1.1, §7.1).
  *
- * The date lane is fourteen rems because it carries "INBOX 2026-10-06 12:49":
- * the compact list's nine rems fits the timestamp alone.
- */
-.search-table {
-  table-layout: fixed;
+ * Every cell names its track instead of relying on auto-placement, because a row
+ * may omit a cell: a read row has no dot, a row with no attachment has no glyph.
+ * The track stays, the text does not move.
+ *
+ * There are no row separators. The pitch and the fixed origins divide the rows;
+ * the only rule in the flow is the semantic "Earlier" divider below (§6.4). */
+.message-row {
+  display: grid;
+  grid-template-columns: 1rem minmax(8rem, 14rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 3.5rem;
+  grid-template-areas: "dot from flag attach subject time";
+  column-gap: var(--space-2);
+  /* One row track, centred in the pitch, with the cells sharing its baseline:
+   * the sender, the subject and the time sit on one line whether the row is 32 or
+   * 52 pixels tall, and a density only moves the pitch. */
+  align-content: center;
+  align-items: baseline;
+  min-height: 2.75rem;
+  padding: 0 var(--space-1);
 }
 
-.search-table .message-from,
-.search-table .message-date {
+/* Bulk mode puts the selection checkbox at the row head. It is one leading track
+ * and nothing else moves, so the sender's origin is the same with the box as
+ * without it. */
+.message-rows[data-bulk] .message-row {
+  grid-template-columns: 1.75rem 1rem minmax(8rem, 14rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 3.5rem;
+  grid-template-areas: "select dot from flag attach subject time";
+}
+
+.message-row .message-select {
+  grid-area: select;
+  align-self: center;
+  justify-self: start;
+}
+
+/* Unread is two signals (parcel §7.9): the accent dot appears *and* the sender
+ * goes bold in the primary ink. A read row has no dot and a regular, muted
+ * sender. The dot's 1rem track is reserved above, so the two states are not
+ * indented differently — the row just gets quieter. */
+.message-row .message-unread-dot {
+  grid-area: dot;
+  align-self: center;
+  justify-self: center;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+}
+
+.message-row.unread .message-unread-dot {
+  background: var(--accent);
+}
+
+.message-row .message-from {
+  grid-area: from;
+  color: var(--text-muted);
+  font-weight: 400;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.search-table th:nth-child(1) {
-  width: 10rem;
+.message-row.unread .message-from {
+  color: var(--text);
+  font-weight: 700;
 }
 
-.search-table th:nth-child(3) {
-  width: 14rem;
+/* Flagged and HasAttachment are glyphs in the reserved --glyph-slot tracks, never
+ * words:
+ * the words had variable width, competed with the subject and forced the sender
+ * lane to be reserved for text (§7.3). The SVG is a mask so the sheet owns the
+ * ink — the attention role, the second chroma, spent on starred/flagged state
+ * only (ADR-0018) — and the glyph is an empty span whose accessible name is the
+ * word it replaced. */
+.message-row .message-glyph {
+  width: 1rem;
+  height: 1rem;
+  align-self: center;
+  justify-self: center;
+  background-color: var(--attention);
+  -webkit-mask: var(--glyph) center / 1rem 1rem no-repeat;
+  mask: var(--glyph) center / 1rem 1rem no-repeat;
 }
 
-.message-table .message-subject {
-  overflow-wrap: anywhere;
+.message-row .message-glyph-flag {
+  grid-area: flag;
+  --glyph: url("/static/icons/icon-flag.svg");
+}
+
+.message-row .message-glyph-attachment {
+  grid-area: attach;
+  --glyph: url("/static/icons/icon-attachment.svg");
+}
+
+/* The subject keeps its weight in both states (§7.9): only the sender answers the
+ * unread state. It takes the leftover width and ellipsises there, so the time
+ * column's origin never moves. */
+.message-row .message-subject {
+  grid-area: subject;
+  margin: 0;
+  font-size: inherit;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The time is metadata: small, muted, tabular, right-aligned on a fixed track, so
+ * the eye finds "when" in one place down the page (§7.2). */
+.message-row .message-date {
+  grid-area: time;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* A result row names the folder the message was found in, in front of the time,
+ * so its time track is wide enough for the label rather than the 3.5rem the mail
+ * list needs for "3h". */
+.search-results .message-row {
+  grid-template-columns: 1rem minmax(8rem, 14rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 8rem;
 }
 
 /* The j/k cursor (static/keyboard.js): the current row is painted, and its
@@ -614,145 +697,40 @@ a {
   background: var(--selected);
 }
 
-.message-row.unread .message-link {
-  font-weight: 600;
-}
-
+/* The row's link is the subject, but it keeps the row's ink instead of taking the
+ * accent: an accent-coloured subject on every row would spend the one state
+ * colour the list has, and the unread dot is meant to be the only accent in it
+ * (parcel-analysis §6.2). The row is the affordance; the sheet-wide
+ * :focus-visible ring marks the keyboard cursor. */
 .message-link {
-  font-weight: 400;
+  font-weight: inherit;
+  color: inherit;
   text-decoration: none;
 }
 
-.message-date {
-  font-variant-numeric: tabular-nums;
+/* Density (v1.5, ticket 02; retuned in v1.9 ticket 02). The list root carries
+ * the user's choice as data-density. With one grid row at every width, the two
+ * explicit values now adjust the row pitch and nothing else: the row's shape is
+ * the anatomy above, and a density that rearranged it would be a second design.
+ * `auto` is the default pitch, so it declares nothing. */
+.message-list[data-density="compact"] .message-row {
+  min-height: 2rem;
 }
 
-/* Density (v1.5, ticket 02). The list root carries the user's choice as
- * data-density. `auto` is the rule this sheet has always had — the table above
- * 48rem, two-line cards below it, which the max-width: 48rem block states — so
- * it needs no declarations here. The two explicit values say the same thing at
- * every width, which is why they are written outside that block: a selector
- * carrying the density attribute out-specifies the viewport rules, so the
- * preference wins wherever the two disagree. */
-
-/* Comfortable: one card per message at every width — sender and date on the
- * first line, subject and its indicators on the second. The card's height is
- * the trade it makes for legibility, so the rows are the same at 390px and at
- * 1440px. */
-.message-list[data-density="comfortable"] .message-table,
-.message-list[data-density="comfortable"] .message-table tbody,
-.message-list[data-density="comfortable"] .message-table tr,
-.message-list[data-density="comfortable"] .message-table td {
-  display: block;
+.message-list[data-density="comfortable"] .message-row {
+  min-height: 3.25rem;
 }
 
-.message-list[data-density="comfortable"] .message-table thead {
-  display: none;
-}
-
-.message-list[data-density="comfortable"] .message-table [data-message-row] {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas:
-    "select from date"
-    "select subject subject";
-  gap: 0 var(--space-2);
-  padding: 0.4rem 0.15rem;
-  border-bottom: 1px solid var(--border);
-}
-
-.message-list[data-density="comfortable"] .message-table td {
-  padding: 0;
-  border-bottom: 0;
-  overflow-wrap: anywhere;
-}
-
-/* The box spans both card lines and stays on the sender's baseline, so it reads
- * as the row's own control rather than a fourth field. */
-.message-list[data-density="comfortable"] .message-select {
-  grid-area: select;
-  align-self: center;
-}
-
-.message-list[data-density="comfortable"] .message-from {
-  grid-area: from;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.message-list[data-density="comfortable"] .message-date {
-  grid-area: date;
-  font-size: 0.8rem;
-  color: var(--text-muted);
-}
-
-.message-list[data-density="comfortable"] .message-subject {
-  grid-area: subject;
-}
-
-/* Compact: the table at every width, dense enough that a row stays one line.
- * The fixed layout pins the three columns instead of letting the subject widen
- * them, and the cells truncate rather than wrap, so a phone lists mail instead
- * of scrolling it sideways. */
-.message-list[data-density="compact"] .message-table {
-  display: table;
-  table-layout: fixed;
-}
-
-.message-list[data-density="compact"] .message-table thead {
-  display: table-header-group;
-}
-
-.message-list[data-density="compact"] .message-table tbody {
-  display: table-row-group;
-}
-
-.message-list[data-density="compact"] .message-table tr {
-  display: table-row;
-}
-
-.message-list[data-density="compact"] .message-table td {
-  display: table-cell;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-/* The narrow block gives a row grid padding and its own border; a compact row is
- * a table row, so those are the cells' business again. */
-.message-list[data-density="compact"] .message-table [data-message-row] {
-  padding: 0;
-  border-bottom: 0;
-}
-
-.message-list[data-density="compact"] .message-table th:nth-child(2) {
-  width: 30%;
-}
-
-.message-list[data-density="compact"] .message-table th:nth-child(4) {
-  width: 9rem;
-}
-
-/* The Earlier divider: one full-width labelled row where the unread run ends on
- * page 1. It is a plain text cell in both shapes — the label is content and is
- * read once — and its separation is a border, not a fill or a shadow. It is
- * written with the table in the selector so it keeps its padding and rule below
- * 48rem, where a cell's own border is dropped for the card shape. */
-.message-table .message-divider td {
-  padding: 0.6rem 0.4rem 0.2rem;
+/* The Earlier divider: one labelled rule where the unread run ends on page 1. The
+ * label is content, read once, and its separation is a border — not a fill and
+ * not a shadow. It is the flow's only rule (§6.4). */
+.message-divider {
+  margin: 0;
+  padding: 0.6rem var(--space-1) var(--space-1);
   border-bottom: 1px solid var(--border);
   color: var(--text-muted);
   font-size: 0.8rem;
   font-weight: 600;
-}
-
-/* The comfortable cell rule above drops every cell border, and it out-specifies
- * the base divider rule, so the comfortable divider states its border again
- * rather than leaving the label with padding only. */
-.message-list[data-density="comfortable"] .message-table .message-divider td {
-  padding: 0.6rem 0.15rem 0.2rem;
-  border-bottom: 1px solid var(--border);
 }
 
 /* The pager closes the list as a row of its own: the way back, the page count
@@ -1833,55 +1811,21 @@ kbd {
     border-color: var(--accent);
   }
 
-  /* One row, two lines: sender and date, then the subject. */
-  .message-table,
-  .message-table tbody,
-  .message-table tr,
-  .message-table td {
-    display: block;
+  /* The row anatomy holds at every width (v1.9 ticket 02): on a phone the sender
+   * and time tracks shed their extra width instead of the subject losing all of
+   * its, and the fixed origins stay put. Without this the sender's 14rem ceiling
+   * leaves a 390px row with no subject lane at all. */
+  .message-row {
+    grid-template-columns: 1rem minmax(5rem, 8rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 3rem;
+    column-gap: var(--space-1);
   }
 
-  .message-table thead {
-    display: none;
+  .message-rows[data-bulk] .message-row {
+    grid-template-columns: 1.75rem 1rem minmax(5rem, 8rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 3rem;
   }
 
-  .message-table [data-message-row] {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas:
-      "select from date"
-      "select subject subject";
-    gap: 0 0.5rem;
-    padding: 0.4rem 0.15rem;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .message-table .message-select {
-    grid-area: select;
-    align-self: center;
-  }
-
-  .message-table td {
-    padding: 0;
-    border-bottom: 0;
-    overflow-wrap: anywhere;
-  }
-
-  .message-from {
-    grid-area: from;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .message-date {
-    grid-area: date;
-    font-size: 0.8rem;
-    color: var(--text-muted);
-  }
-
-  .message-subject {
-    grid-area: subject;
+  .search-results .message-row {
+    grid-template-columns: 1rem minmax(5rem, 8rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 6rem;
   }
 
   /* The action bar moves off the list and onto the viewport bottom, above the
@@ -2897,17 +2841,5 @@ textarea {
 
 .btn-danger:hover {
   background: var(--surface-muted);
-}
-
-/* Unread is a dot plus a heavier subject. The weight alone was the only signal
- * and made every unread subject read like a heading. */
-.message-unread-dot {
-  display: inline-block;
-  width: 0.45rem;
-  height: 0.45rem;
-  margin-right: 0.35rem;
-  border-radius: 50%;
-  background: var(--accent);
-  vertical-align: middle;
 }
 

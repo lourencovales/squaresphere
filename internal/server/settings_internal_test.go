@@ -320,9 +320,10 @@ func TestMessagePageHonorsUserPageSize(t *testing.T) {
 }
 
 // TestMessageRowsUseUserTimezone proves the stored timezone localizes rendered
-// dates.
+// dates: the relative label only reaches a calendar day, so the day it prints is
+// the user's, not UTC's.
 func TestMessageRowsUseUserTimezone(t *testing.T) {
-	date := time.Date(2026, 1, 2, 23, 30, 0, 0, time.UTC)
+	date := time.Date(2026, 7, 2, 23, 30, 0, 0, time.UTC)
 	fake := &fakeMessageStore{rows: []MailMessage{{UID: 1, Date: date}}}
 	s := messageTestServer(t, fake)
 
@@ -337,12 +338,12 @@ func TestMessageRowsUseUserTimezone(t *testing.T) {
 	if len(page.Messages) != 1 {
 		t.Fatalf("messages = %d, want 1", len(page.Messages))
 	}
-	// 23:30 UTC is 00:30 the next day in Lisbon (WET/WEST offset +01:00 in
-	// January is +00:00; use the same instant and formatting to avoid pinning
-	// the DST rule). The point is that the label is shifted by the location.
-	want := date.In(lisbon).Format("2006-01-02 15:04")
-	if got := page.Messages[0].DateLabel(); got != want {
-		t.Errorf("DateLabel = %q, want %q", got, want)
+	// 23:30 UTC on 2 July is 00:30 on 3 July in Lisbon (WEST, +01:00). The
+	// reference instant is a year later so the label is a calendar day, which is
+	// the only bucket the timezone can change.
+	want := date.In(lisbon).Format("Jan 2, 2006")
+	if got := page.Messages[0].AgeLabel(date.AddDate(1, 0, 0)); got != want {
+		t.Errorf("AgeLabel = %q, want %q", got, want)
 	}
 }
 
