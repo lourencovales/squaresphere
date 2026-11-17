@@ -1,6 +1,6 @@
 # 01: ADR-0018 — evolve the design language
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** (none)
 
@@ -59,3 +59,23 @@ It adds:
 `docs/adr/0018-*.md`, `DESIGN.md`, `static/app.css`, tests in
 `internal/server/` (CSS-seam pattern: a `*_css_test.go` asserting the new
 tokens exist and are theme-paired).
+
+## Comments
+
+- Implemented in commits `911ec85` ("ADR-0018, attention role and quote-depth ramp
+  tokens", 5 files, +192/−2) and `e60751f` ("reversal condition and the
+  glyph-slot width") by the implementer in-session, tdd (red:
+  `design_language_css_test.go`; green: the tokens). `--attention` dark
+  `#d9a400` / light `#a35b00` (parcel's amber, fitted); quote-depth ramp
+  aqua/green/red per theme; `--glyph-slot: 1.25rem`. The contrast gate
+  (`TestAppCSSTokenContrast`) gained four 3:1 pairs on `--surface`;
+  `TestDesignMDMatchesAppCSS` enforces the DESIGN.md table. Gotcha found: the
+  gate's CSS parser splits on `;` and glues a preceding comment onto the next
+  declaration — comments inside `:root` must be colon-free and are safest
+  placed after the last declaration of a group.
+- Independent review (reviewer subagent, fresh context): **CHANGES-REQUIRED**
+  once — ADR-0018 lacked the reversal condition (P1); two P2s (glyph-slot token
+  fell between tickets 01 and 02; DESIGN.md chip prose deferred to consuming
+  tickets). Fixed in `e60751f`: `## Reversal` section added; `--glyph-slot`
+  declared and tested. Re-review: **APPROVED** — both follow-ups PASS, no
+  issues, "merge verdict OK".
