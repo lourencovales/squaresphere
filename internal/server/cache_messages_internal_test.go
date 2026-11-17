@@ -142,3 +142,28 @@ func TestAddressLabel(t *testing.T) {
 		}
 	}
 }
+
+// TestMailMessagesCarriesTheSnippet covers the read half of the preview path: the
+// cached snippet reaches the render model, and a row the cache has no body text
+// for (SQL NULL, read back as the empty string) leaves it empty so the row
+// renders subject-only.
+func TestMailMessagesCarriesTheSnippet(t *testing.T) {
+	rows := []cache.Envelope{
+		{UID: 42, Envelope: envelopeJSON(t, imap.Envelope{Subject: "hello"}), Snippet: "a preview line"},
+		{UID: 41, Envelope: envelopeJSON(t, imap.Envelope{Subject: "no body"})},
+	}
+
+	got, err := mailMessages(rows)
+	if err != nil {
+		t.Fatalf("mailMessages: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("len = %d, want 2", len(got))
+	}
+	if got[0].Snippet != "a preview line" {
+		t.Errorf("Snippet = %q, want the cached preview", got[0].Snippet)
+	}
+	if got[1].Snippet != "" {
+		t.Errorf("Snippet = %q, want empty for a row with no cached body", got[1].Snippet)
+	}
+}

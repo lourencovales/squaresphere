@@ -36,15 +36,17 @@ func (f *fakeMessageSource) OpenMessage(_ context.Context, q MessageOpenQuery) (
 }
 
 // messageViewServer builds the real templates over a fake message store and a
-// fake message source.
-func messageViewServer(t *testing.T, store MessageStore, src MessageSource) *Server {
+// fake message source. opts are applied after both, so a test can supply the
+// optional seams (the snippet write-back, the render store).
+func messageViewServer(t *testing.T, store MessageStore, src MessageSource, opts ...Option) *Server {
 	t.Helper()
 	ren, err := web.New(webmail.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return New(logger, ren, nil, WithMessages(store), WithMessageSource(src))
+	options := append([]Option{WithMessages(store), WithMessageSource(src)}, opts...)
+	return New(logger, ren, nil, options...)
 }
 
 // viewRequest builds an authenticated GET request, as requireAuth leaves it.

@@ -305,3 +305,44 @@ func TestMigrateIsIdempotent(t *testing.T) {
 		t.Errorf("applied_at changed from %v to %v; migrations were reapplied", firstApplied, secondApplied)
 	}
 }
+
+// TestEnvelopeCacheSnippetColumn pins the v1.9 preview column on the Postgres
+// set the way TestSessionColumns pins the session shape: the migrations add a
+// nullable text column, so a row the sync writes has no preview until the
+// message-open path backfills one.
+func TestEnvelopeCacheSnippetColumn(t *testing.T) {
+	st := testStore(t)
+	ctx := t.Context()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	var dataType, isNullable string
+	if err := st.pool.QueryRow(ctx, `
+		SELECT data_type, is_nullable FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = 'envelope_cache' AND column_name = 'snippet'`,
+	).Scan(&dataType, &isNullable); err != nil {
+		t.Fatalf("envelope_cache.snippet: %v", err)
+	}
+	if dataType != "text" || isNullable != "YES" {
+		t.Errorf("envelope_cache.snippet = %s %s, want a nullable text column", dataType, isNullable)
+	}
+
+	var userID int64
+	if err := st.pool.QueryRow(ctx,
+		`INSERT INTO users (username) VALUES ($1) RETURNING id`, "snippet-user").Scan(&userID); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	const insert = `INSERT INTO envelope_cache (user_id, mailbox, uidvalidity, uid, envelope, size)
+		VALUES ($1, 'INBOX', 1, 10, '{}'::jsonb, 0)`
+	if _, err := st.pool.Exec(ctx, insert, userID); err != nil {
+		t.Fatalf("insert envelope without a snippet: %v", err)
+	}
+	var snippet *string
+	if err := st.pool.QueryRow(ctx,
+		`SELECT snippet FROM envelope_cache WHERE user_id = $1 AND uid = 10`, userID).Scan(&snippet); err != nil {
+		t.Fatalf("read snippet: %v", err)
+	}
+	if snippet != nil {
+		t.Errorf("snippet = %q on a freshly synced row, want NULL", *snippet)
+	}
+}

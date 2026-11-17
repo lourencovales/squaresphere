@@ -81,6 +81,11 @@ type Server struct {
 	// the second level, leaving only the in-memory cache.
 	renderStore RenderStore
 
+	// snippets backfills the envelope cache's preview line when a message the
+	// handler already opened has a body. Nil means no write-back: the list then
+	// renders subject-only, which is the state every unopened row is in anyway.
+	snippets SnippetStore
+
 	// realtime owns the per-user IDLE watchers the long-poll endpoint drives.
 	realtime *WatcherManager
 
@@ -166,6 +171,24 @@ type RenderStore interface {
 // in-memory one. A server built without it uses only the in-memory cache.
 func WithRenderStore(store RenderStore) Option {
 	return func(s *Server) { s.renderStore = store }
+}
+
+// SnippetStore is the write half of the envelope cache's snippet column: the
+// preview a list row renders after the subject. The message-open path backfills
+// it from a body it has already decoded, so the cache never fetches a body of
+// its own and a row that is never opened stays subject-only.
+// cache.EnvelopeStore satisfies it.
+type SnippetStore interface {
+	// SetSnippet stores snippet for the envelope keyed by
+	// (userID, mailbox, uidValidity, uid).
+	SetSnippet(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, snippet string) error
+}
+
+// WithSnippetStore supplies the envelope cache the message view backfills its
+// preview line into. A server built without it renders no preview: the list is
+// then subject-only, with no other change.
+func WithSnippetStore(store SnippetStore) Option {
+	return func(s *Server) { s.snippets = store }
 }
 
 // New builds the server and registers its routes. static is the vendored asset

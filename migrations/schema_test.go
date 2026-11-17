@@ -382,6 +382,7 @@ var sqliteOnlyMigrations = []string{"0008_envelope_fts.sql"}
 // and both files still have to exist, so it cannot hide a one-sided migration.
 var sqliteMigrationRenames = map[string]string{
 	"0008_user_density.sql": "0009_user_density.sql",
+	"0009_snippet.sql":      "0010_snippet.sql",
 }
 
 // sqliteName returns the SQLite file that carries the Postgres migration name,
@@ -454,7 +455,8 @@ func TestMigrationSetsInLockstep(t *testing.T) {
 // v1.5 (ticket 02) is the first release to do so — 0008_user_density.sql adds the
 // list_density column, and docs/deployment.md's "v1.5 adds a migration" section
 // records the consequence — so the set below is the v1.0 promise plus each
-// later, deliberately recorded migration.
+// later, deliberately recorded migration. v1.9 (ticket 03) adds
+// 0009_snippet.sql for the list row's preview line.
 func TestMigrationSetIsTheV1GoldenSet(t *testing.T) {
 	want := []string{
 		"0001_init.sql",
@@ -465,6 +467,7 @@ func TestMigrationSetIsTheV1GoldenSet(t *testing.T) {
 		"0006_identities.sql",
 		"0007_calendar_prefs.sql",
 		"0008_user_density.sql",
+		"0009_snippet.sql",
 	}
 
 	got := migrationNames(t, migrations.Postgres())
@@ -546,7 +549,7 @@ func TestSchemaParserReadsKnownSchema(t *testing.T) {
 			"pk envelope_cache: mailbox, uid, uidvalidity, user_id",
 			"index envelope_cache_date_idx: envelope_cache(user_id, mailbox, uidvalidity, internaldate desc)",
 			"nullable sessions: ip",
-			"nullable envelope_cache: internaldate",
+			"nullable envelope_cache: internaldate, snippet",
 			"fk sessions.user_id: users(id) on delete cascade",
 			"fk calendar_prefs.user_id: users(id) on delete cascade",
 		} {

@@ -326,6 +326,7 @@ func mailMessages(rows []cache.Envelope) ([]MailMessage, error) {
 			UID:           e.UID,
 			From:          addressLabel(env.From),
 			Subject:       env.Subject,
+			Snippet:       e.Snippet,
 			Date:          date,
 			Size:          e.Size,
 			Unread:        e.Flags&imap.FlagSeen == 0,

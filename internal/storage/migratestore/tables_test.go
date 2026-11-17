@@ -26,6 +26,8 @@ func TestConvertMapsSourceRepresentationsToPostgres(t *testing.T) {
 		{"unix time", kindUnixTime, unixTime.Unix(), unixTime},
 		{"nullable unix time", kindNullableUnixTime, unixTime.Unix(), unixTime},
 		{"nullable unix time null", kindNullableUnixTime, nil, nil},
+		{"nullable text", kindNullableText, "a preview line", "a preview line"},
+		{"nullable text null", kindNullableText, nil, nil},
 		{"bool true", kindBool, int64(1), true},
 		{"bool false", kindBool, int64(0), false},
 		{"json", kindJSON, `{"subject":"hi"}`, []byte(`{"subject":"hi"}`)},

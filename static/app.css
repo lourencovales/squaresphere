@@ -672,6 +672,17 @@ a {
   text-overflow: ellipsis;
 }
 
+/* The preview is the second half of the subject line (v1.9 ticket 03): the
+ * subject stays in the row's ink and weight, the snippet runs on after it in
+ * muted ink, and the pair ellipsises as the one line the cell already clamps.
+ * The gap is a margin rather than a space character, so it is the same width in
+ * every row and survives the sheet's whitespace. */
+.message-row .message-snippet {
+  margin-left: var(--space-3);
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
 /* The time is metadata: small, muted, tabular, right-aligned on a fixed track, so
  * the eye finds "when" in one place down the page (§7.2). */
 .message-row .message-date {

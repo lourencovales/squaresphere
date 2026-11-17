@@ -83,7 +83,7 @@ type EnvelopeRepository struct {
 func NewEnvelopeRepository(db *DB) *EnvelopeRepository { return &EnvelopeRepository{db: db.sql()} }
 
 // envelopeColumns is the projection every read shares, in scan order.
-const envelopeColumns = `user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate`
+const envelopeColumns = `user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate, snippet`
 
 // upsertEnvelope is the single-row upsert shared by Upsert and UpsertBatch.
 const upsertEnvelope = `
@@ -447,6 +447,20 @@ WHERE user_id = ? AND mailbox = ? AND uidvalidity = ? AND uid IN (` + strings.Jo
 	return result.RowsAffected()
 }
 
+// SetSnippet writes the row's plain-text preview from a body the caller has
+// already decoded; a row that has never been opened keeps NULL. A missing row is
+// not an error, for the same reason SetFlag tolerates one.
+func (r *EnvelopeRepository) SetSnippet(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, snippet string) error {
+	const query = `
+UPDATE envelope_cache
+SET snippet = ?
+WHERE user_id = ? AND mailbox = ? AND uidvalidity = ? AND uid = ?`
+	if _, err := r.db.ExecContext(ctx, query, snippet, userID, mailbox, uidValidity, uid); err != nil {
+		return fmt.Errorf("set envelope snippet %d/%q/%d/%d: %w", userID, mailbox, uidValidity, uid, err)
+	}
+	return nil
+}
+
 // Delete removes the envelope keyed by (userID, mailbox, uidValidity, uid). It
 // is idempotent.
 func (r *EnvelopeRepository) Delete(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32) error {
@@ -534,22 +548,26 @@ ON CONFLICT (user_id, mailbox, uidvalidity, uid, sanitize_version, images_allowe
 	return nil
 }
 
-// scanEnvelopes reads every row into a cache.Envelope. internaldate is nullable,
-// so it is read through sql.NullInt64 and left zero when the row has no
-// INTERNALDATE.
+// scanEnvelopes reads every row into a cache.Envelope. internaldate and snippet
+// are nullable, so they are read through sql.Null and left empty when the row
+// has no value.
 func scanEnvelopes(rows *sql.Rows) ([]cache.Envelope, error) {
 	var out []cache.Envelope
 	for rows.Next() {
 		var e cache.Envelope
 		var internalDate sql.NullInt64
+		var snippet sql.NullString
 		if err := rows.Scan(
 			&e.UserID, &e.Mailbox, &e.UIDValidity, &e.UID, &e.Flags, &e.Envelope,
-			&e.ModSeq, &e.Size, &internalDate,
+			&e.ModSeq, &e.Size, &internalDate, &snippet,
 		); err != nil {
 			return nil, fmt.Errorf("scan envelope: %w", err)
 		}
 		if internalDate.Valid {
 			e.InternalDate = timeFromUnix(internalDate.Int64)
+		}
+		if snippet.Valid {
+			e.Snippet = snippet.String
 		}
 		out = append(out, e)
 	}

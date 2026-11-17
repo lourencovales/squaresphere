@@ -209,6 +209,9 @@ func main() {
 		// Persisted render cache (ticket 45): the second level behind the
 		// in-memory sanitize.RenderCache, so a restart does not re-sanitize.
 		server.WithRenderStore(backend.Render),
+		// Preview line (v1.9 ticket 03): the message-open path backfills the
+		// envelope cache's snippet from a body it has already decoded.
+		server.WithSnippetStore(backend.Envelopes),
 	)
 	// Background maintenance: expired sessions and long-stale failed-login
 	// windows are swept periodically so neither table grows without bound.

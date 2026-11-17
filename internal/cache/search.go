@@ -52,7 +52,7 @@ func (r *EnvelopeRepository) Search(ctx context.Context, userID int64, mailbox s
 		return nil, fmt.Errorf("search envelopes %d/%q: offset must not be negative, got %d", userID, mailbox, offset)
 	}
 	const query = `
-SELECT user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate
+SELECT user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate, snippet
 FROM envelope_cache
 WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3
   AND ($4 = '' OR strpos(lower(envelope->>'subject'), lower($4)) > 0)
@@ -83,17 +83,21 @@ LIMIT $11 OFFSET $12`
 	var out []Envelope
 	for rows.Next() {
 		var e Envelope
-		// internaldate is nullable, so scan through a pointer: pgx cannot scan
-		// SQL NULL into a plain time.Time.
+		// internaldate and snippet are nullable, so scan through pointers: pgx
+		// cannot scan SQL NULL into a plain time.Time or string.
 		var internalDate *time.Time
+		var snippet *string
 		if err := rows.Scan(
 			&e.UserID, &e.Mailbox, &e.UIDValidity, &e.UID, &e.Flags, &e.Envelope,
-			&e.ModSeq, &e.Size, &internalDate,
+			&e.ModSeq, &e.Size, &internalDate, &snippet,
 		); err != nil {
 			return nil, fmt.Errorf("scan searched envelope %d/%q/%d: %w", userID, mailbox, uidValidity, err)
 		}
 		if internalDate != nil {
 			e.InternalDate = *internalDate
+		}
+		if snippet != nil {
+			e.Snippet = *snippet
 		}
 		out = append(out, e)
 	}
@@ -123,7 +127,7 @@ func (r *EnvelopeRepository) SearchAll(ctx context.Context, userID int64, f Sear
 		return nil, fmt.Errorf("search all envelopes %d: offset must not be negative, got %d", userID, offset)
 	}
 	const query = `
-SELECT user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate
+SELECT user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate, snippet
 FROM envelope_cache
 WHERE user_id = $1
   AND ($2 = '' OR strpos(lower(envelope->>'subject'), lower($2)) > 0)
@@ -155,14 +159,18 @@ LIMIT $9 OFFSET $10`
 	for rows.Next() {
 		var e Envelope
 		var internalDate *time.Time
+		var snippet *string
 		if err := rows.Scan(
 			&e.UserID, &e.Mailbox, &e.UIDValidity, &e.UID, &e.Flags, &e.Envelope,
-			&e.ModSeq, &e.Size, &internalDate,
+			&e.ModSeq, &e.Size, &internalDate, &snippet,
 		); err != nil {
 			return nil, fmt.Errorf("scan searched envelope of user %d: %w", userID, err)
 		}
 		if internalDate != nil {
 			e.InternalDate = *internalDate
+		}
+		if snippet != nil {
+			e.Snippet = *snippet
 		}
 		out = append(out, e)
 	}

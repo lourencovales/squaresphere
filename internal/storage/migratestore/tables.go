@@ -23,6 +23,8 @@ const (
 	kindUnixTime
 	// kindNullableUnixTime is a nullable unix second (NULL stays NULL).
 	kindNullableUnixTime
+	// kindNullableText is a nullable TEXT (NULL stays NULL).
+	kindNullableText
 	// kindBool is an INTEGER 0/1 copied to boolean.
 	kindBool
 	// kindJSON is a TEXT JSON document copied to jsonb.
@@ -117,6 +119,7 @@ var allTables = []table{
 			{"modseq", kindInt},
 			{"size", kindInt},
 			{"internaldate", kindNullableUnixTime},
+			{"snippet", kindNullableText},
 		},
 		conflict: []string{"user_id", "mailbox", "uidvalidity", "uid"},
 	},
@@ -236,12 +239,12 @@ func (t table) insertSQL() string {
 }
 
 // convert maps one source value to the destination representation. A nil is
-// only valid for the two nullable kinds; anything else is a bug in the spec or
+// only valid for the nullable kinds; anything else is a bug in the spec or
 // a value the driver never produces.
 func convert(kind columnKind, v any) (any, error) {
 	if v == nil {
 		switch kind {
-		case kindNullableUnixTime, kindInet:
+		case kindNullableUnixTime, kindNullableText, kindInet:
 			return nil, nil
 		default:
 			return nil, fmt.Errorf("unexpected NULL")
@@ -254,7 +257,7 @@ func convert(kind columnKind, v any) (any, error) {
 			return nil, fmt.Errorf("expected int64, got %T", v)
 		}
 		return n, nil
-	case kindText:
+	case kindText, kindNullableText:
 		s, ok := v.(string)
 		if !ok {
 			return nil, fmt.Errorf("expected string, got %T", v)

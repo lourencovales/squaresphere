@@ -96,6 +96,7 @@ func Cases() []Case {
 		{"envelope_list_order_and_null_internaldate", caseEnvelopeListOrderAndNullInternalDate},
 		{"envelope_list_filtered_text_flags_and_count", caseEnvelopeListFilteredTextFlagsAndCount},
 		{"envelope_set_flag_delete_and_mailbox_wipe", caseEnvelopeSetFlagDeleteAndMailboxWipe},
+		{"envelope_set_snippet_survives_upsert", caseEnvelopeSetSnippetSurvivesUpsert},
 		{"envelope_set_flags_batch", caseEnvelopeSetFlagsBatch},
 		{"list_and_search_reject_invalid_paging", caseListAndSearchRejectInvalidPaging},
 		{"search_matches_subject_from_to", caseSearchMatchesSubjectFromTo},
@@ -812,6 +813,7 @@ func sameEnvelope(a, b cache.Envelope) bool {
 		sameJSON(a.Envelope, b.Envelope) &&
 		a.ModSeq == b.ModSeq &&
 		a.Size == b.Size &&
+		a.Snippet == b.Snippet &&
 		a.InternalDate.Equal(b.InternalDate)
 }
 
@@ -875,6 +877,70 @@ func caseEnvelopeUpsertIsIdempotent(ctx context.Context, s Store) error {
 	}
 	if len(got) != 1 || !sameEnvelope(got[0], second) {
 		return fmt.Errorf("row = %+v, want the second upsert's values %+v", got, second)
+	}
+	return nil
+}
+
+// caseEnvelopeSetSnippetSurvivesUpsert pins the preview write-back (v1.9 ticket
+// 03): a fresh row has no snippet, the write lands on the row it names, and a
+// later sync's upsert — which carries no body and therefore no snippet — keeps
+// the stored preview instead of blanking it back to NULL. It also pins that the
+// search projection carries the snippet, since search rows share the list's row
+// template.
+func caseEnvelopeSetSnippetSurvivesUpsert(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-envelope-snippet@example.org")
+	if err != nil {
+		return err
+	}
+	when := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	row := envelope(userID, "INBOX", 1000, 10, when)
+	if err := s.Envelopes.Upsert(ctx, row); err != nil {
+		return fmt.Errorf("Upsert: %w", err)
+	}
+	got, err := s.Envelopes.List(ctx, userID, "INBOX", 1000, 10, 0)
+	if err != nil {
+		return fmt.Errorf("List before the snippet write: %w", err)
+	}
+	if len(got) != 1 || got[0].Snippet != "" {
+		return fmt.Errorf("a row written by the sync has snippet %q, want none", got[0].Snippet)
+	}
+
+	const preview = "a preview line"
+	if err := s.Envelopes.SetSnippet(ctx, userID, "INBOX", 1000, 10, preview); err != nil {
+		return fmt.Errorf("SetSnippet: %w", err)
+	}
+	got, err = s.Envelopes.List(ctx, userID, "INBOX", 1000, 10, 0)
+	if err != nil {
+		return fmt.Errorf("List after the snippet write: %w", err)
+	}
+	if len(got) != 1 || got[0].Snippet != preview {
+		return fmt.Errorf("List snippet = %+v, want the written %q", got, preview)
+	}
+	found, err := s.Envelopes.Search(ctx, userID, "INBOX", 1000, cache.SearchFilter{Subject: "hello"}, 10, 0)
+	if err != nil {
+		return fmt.Errorf("Search: %w", err)
+	}
+	if len(found) != 1 || found[0].Snippet != preview {
+		return fmt.Errorf("Search snippet = %+v, want the written %q", found, preview)
+	}
+
+	// A resync re-upserts the same metadata with no body, so the snippet must
+	// survive: it is the one column only the message-open path fills.
+	if err := s.Envelopes.Upsert(ctx, row); err != nil {
+		return fmt.Errorf("re-Upsert: %w", err)
+	}
+	got, err = s.Envelopes.List(ctx, userID, "INBOX", 1000, 10, 0)
+	if err != nil {
+		return fmt.Errorf("List after re-upsert: %w", err)
+	}
+	if len(got) != 1 || got[0].Snippet != preview {
+		return fmt.Errorf("a resync blanked the snippet: %+v, want %q", got, preview)
+	}
+
+	// Writing a preview for a row that is not cached is not an error: the
+	// message may have been expunged between the fetch and the write.
+	if err := s.Envelopes.SetSnippet(ctx, userID, "INBOX", 1000, 999, preview); err != nil {
+		return fmt.Errorf("SetSnippet for a missing row: %w", err)
 	}
 	return nil
 }

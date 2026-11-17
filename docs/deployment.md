@@ -564,6 +564,21 @@ What changes is the downgrade story:
   it was extended deliberately here, and it fails again the moment another
   migration lands without the same decision being taken on purpose.
 
+### v1.9 adds a migration too
+
+**v1.9 adds one more migration pair** — `migrations/postgres/0009_snippet.sql`
+and `migrations/sqlite/0010_snippet.sql` (the SQLite set is offset by one because
+of its 0008 FTS index). Both add one nullable column to `envelope_cache`:
+`snippet text`. It holds the list row's preview line, which the message-open path
+backfills opportunistically from a body it has already decoded, so it is
+additive and needs no data step: an existing row simply has no preview and
+renders its subject alone until the message is opened.
+
+The v1.5 downgrade rule stands unchanged: take a `pg_dump` (`VACUUM INTO` on
+SQLite) before `webmail-migrate`, and roll back by restoring it rather than by
+swapping binaries, because a pre-v1.9 binary's explicit column lists are the only
+reason it still reads the migrated database.
+
 ## 9. Optional: migrating from Roundcube
 
 There is no import tool in v0.1 — the data models differ (Roundcube's unified

@@ -68,6 +68,12 @@ type MailMessage struct {
 	Flagged       bool
 	HasAttachment bool
 
+	// Snippet is the row's preview: the first line of the body, in muted ink
+	// after the subject. It is empty for a message whose body the cache has not
+	// seen (the envelope carries no body), and the row then renders the subject
+	// alone.
+	Snippet string
+
 	// Folder is the mailbox the row was found in. Only a search that spans
 	// folders sets it: the list is one folder already, so its rows leave it
 	// empty and the row renders no folder label.

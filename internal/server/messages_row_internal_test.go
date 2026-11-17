@@ -128,3 +128,29 @@ func TestMessageListRowDateIsRelative(t *testing.T) {
 		}
 	}
 }
+
+// TestMessageListRowRendersTheSnippetAfterTheSubject pins the preview half of
+// the row (v1.9 ticket 03): the snippet follows the subject on the same line, it
+// sits outside the link (it is a preview, not a second affordance), and a row the
+// cache has no body text for renders the subject alone rather than an empty span.
+func TestMessageListRowRendersTheSnippetAfterTheSubject(t *testing.T) {
+	store := &fakeMessageStore{rows: []MailMessage{
+		{UID: 42, From: "Alice Example", Subject: "Hello there", Snippet: "a preview line"},
+		{UID: 41, From: "bob@example.test", Subject: "Re: Hello"},
+	}}
+	s := messageTestServer(t, store)
+
+	body := renderMessages(t, s, "/mail/messages?folder=INBOX")
+
+	want := `</a><span class="message-snippet">a preview line</span></span>`
+	if !strings.Contains(body, want) {
+		t.Errorf("the row does not render subject then snippet %q:\n%s", want, body)
+	}
+	if got := strings.Count(body, `class="message-snippet"`); got != 1 {
+		t.Errorf("snippet count = %d, want 1 (the row with no snippet renders none):\n%s", got, body)
+	}
+	// The snippet must not be inside the subject link.
+	if strings.Contains(body, `a preview line</a>`) {
+		t.Errorf("the snippet is inside the row's link:\n%s", body)
+	}
+}

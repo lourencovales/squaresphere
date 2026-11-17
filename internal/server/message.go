@@ -400,6 +400,9 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 	}
 	view.Flagged = opened.Flags&imap.FlagFlagged != 0
 	s.applyMessage(ctx, &view, opened.Message, folder, uid, policy, origin, user.BodyPreference == bodyHTML, user.Location, renderCacheKey(user.ID, folder, uid, opened.UIDValidity, policy, origin), renderCacheKeyPersisted(user.ID, folder, uid, policy))
+	// The body is decoded here already, so the list's preview line comes for
+	// free: no separate fetch is made for a message the user never opens.
+	s.storeSnippet(ctx, user.ID, folder, uid, opened.UIDValidity, snippetFromMessage(opened.Message))
 	s.applySenderContext(ctx, user, &view, opened.Message.Header.From)
 	s.applyInvitation(ctx, user, &view, opened.Message, folder, uid)
 	return view

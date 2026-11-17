@@ -242,3 +242,51 @@ func TestMigrateSQLiteEnvelopeDateIndexDescending(t *testing.T) {
 		t.Errorf("envelope_cache_date_idx = %q, want internaldate DESC", ddl)
 	}
 }
+
+// TestMigrateSQLiteEnvelopeSnippetColumn pins the v1.9 preview column: the
+// migrations add a nullable snippet to envelope_cache, so a row written by the
+// sync has no preview until a message is opened, and the backfill can store one
+// afterwards.
+func TestMigrateSQLiteEnvelopeSnippetColumn(t *testing.T) {
+	db := openSQLite(t, sqliteFileDSN(t))
+	ctx := t.Context()
+	if err := MigrateSQLite(ctx, db); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if cols := sqliteColumns(t, db, "envelope_cache"); !slices.Contains(cols, "snippet") {
+		t.Fatalf("envelope_cache columns = %v, want one named snippet", cols)
+	}
+	var notNull int
+	if err := db.QueryRowContext(ctx,
+		`SELECT "notnull" FROM pragma_table_info('envelope_cache') WHERE name = 'snippet'`).Scan(&notNull); err != nil {
+		t.Fatalf("read snippet nullability: %v", err)
+	}
+	if notNull != 0 {
+		t.Error("envelope_cache.snippet is NOT NULL; an unopened row must be able to have no preview")
+	}
+
+	if _, err := db.ExecContext(ctx, `INSERT INTO users (username) VALUES ('alice')`); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	var userID int64
+	if err := db.QueryRowContext(ctx, `SELECT id FROM users WHERE username = 'alice'`).Scan(&userID); err != nil {
+		t.Fatalf("read user id: %v", err)
+	}
+	const insert = `INSERT INTO envelope_cache (user_id, mailbox, uidvalidity, uid, envelope, size)
+		VALUES (?, 'INBOX', 1, 10, '{}', 0)`
+	if _, err := db.ExecContext(ctx, insert, userID); err != nil {
+		t.Fatalf("insert envelope without a snippet: %v", err)
+	}
+	var snippet sql.NullString
+	if err := db.QueryRowContext(ctx,
+		`SELECT snippet FROM envelope_cache WHERE user_id = ? AND uid = 10`, userID).Scan(&snippet); err != nil {
+		t.Fatalf("read snippet: %v", err)
+	}
+	if snippet.Valid {
+		t.Errorf("snippet = %q on a freshly synced row, want NULL", snippet.String)
+	}
+	if _, err := db.ExecContext(ctx,
+		`UPDATE envelope_cache SET snippet = 'a preview line' WHERE user_id = ? AND uid = 10`, userID); err != nil {
+		t.Fatalf("write a snippet: %v", err)
+	}
+}

@@ -1,6 +1,6 @@
 # 03: Snippet column — a preview line on every row
 
-**Status:** open
+**Status:** claimed
 **Type:** task
 **Blocked by:** 02
 
@@ -48,3 +48,69 @@ body text, so this is a schema + sync + render ticket.
 `migrations/{sqlite,postgres}/00XX_*.sql`, `internal/store/migrate.go`,
 `internal/server/cache_messages*.go`, `internal/server/messages.go`,
 `templates/partials/message-list.html`, tests alongside each.
+
+## Comments
+
+- Implemented in-session by the `worker` subagent, tdd. Not committed — the working
+  tree is left dirty for review.
+- **Schema.** `migrations/postgres/0009_snippet.sql` and
+  `migrations/sqlite/0010_snippet.sql` add one nullable `TEXT` column,
+  `envelope_cache.snippet` (the SQLite set is offset by one because of its 0008 FTS
+  index; `migrations/schema_test.go`'s rename map and golden set are extended on
+  purpose). `internal/store/migrate.go` needs no change: it already applies whatever
+  is embedded. `Upsert`/`UpsertBatch` deliberately do **not** name the column, so a
+  resync preserves a backfilled preview instead of blanking it; that contract is
+  pinned by a conformance case.
+- **Read path.** `cache.Envelope.Snippet` + `cache.EnvelopeStore.SetSnippet`, wired
+  through both backends (`internal/cache/envelopes.go`, `internal/cache/search.go`,
+  `internal/storage/sqlite/cache.go`). Every list/search projection selects it and
+  scans it through a nullable (`*string` / `sql.NullString`), so a row with no body
+  seen reads back as the empty string. `mailMessages` copies it onto the new
+  `MailMessage.Snippet`, so list rows and search rows (same `message-rows` partial)
+  share it.
+- **Write path.** New `internal/server/snippet.go`: `snippetFromMessage` (plain part
+  preferred, else the text of the HTML part), `snippetText` (whitespace runs
+  collapsed, quote tail dropped, capped at 200 runes — rune-counted, so multi-byte
+  bodies are not cut mid-character) and `unquoted`. `messageViewPolicy` calls
+  `storeSnippet` after `applyMessage`, so only an open the user actually made writes
+  a preview: no new IMAP fetch exists. A write error is logged and never fails the
+  view; with no store wired (`WithSnippetStore` unset) nothing is written.
+  `cmd/webmail/main.go` wires `backend.Envelopes`.
+- **`unquoted`.** A byte-for-byte port of parcel's `Desk.zig` rule (first `" wrote:"`,
+  200-byte lookback, nearest `"On "` that starts a word and has a digit between it
+  and the `" wrote:"`, everything before it kept; an all-quote snippet stays whole).
+  Table test uses parcel's own four cases plus a lookback-bound pair.
+- **Render.** `.message-subject` cell gains `{{if .Snippet}}<span
+  class="message-snippet">` *after* the link, so the preview is not a second
+  affordance. CSS: `margin-left: var(--space-3)` (0.75rem), `color:
+  var(--text-muted)`, `font-weight: 400` — a margin rather than a literal space, and
+  the cell's existing `overflow: hidden` / `white-space: nowrap` / `text-overflow:
+  ellipsis` makes subject+snippet ellipsize as one line.
+- **Tests.** `internal/server/snippet_internal_test.go` (unquoted table, lookback
+  bound, flatten/cap, write-back for plain/HTML/quoted bodies, no body → no write,
+  write failure still renders); `messages_row_internal_test.go` (subject then snippet
+  markup, subject-only row, snippet outside the link); `messages_row_css_test.go`
+  (muted ink, 400 weight, 0.75rem margin, clamp kept); `cache_messages_internal_test.go`
+  (`Snippet` reaches the model); `migrations/schema_test.go` golden set +
+  nullable-column expectation; `internal/store/migrate_test.go` +
+  `sqlite_migrate_test.go` (column exists, is nullable, a synced row reads NULL, both
+  backends); conformance case `envelope_set_snippet_survives_upsert` (fresh row has
+  none → write lands → `Search` carries it → a resync keeps it → writing for a missing
+  row is not an error), run against Postgres and SQLite.
+- **Decisions / deviations (flagged, not silent).**
+  1. *HTML-only bodies are previewed with a small `x/net/html` text walker, not
+     `html2text`.* `html2text.FromString` renders emphasis as markdown ("Plain *as*
+     headings") and its `TextOnly` mode emits a stray period ("Plain as. headings"),
+     both of which would show in the row. The walker (`htmlText`) writes each text
+     node followed by a space, skips head/style/script/title, and leaves the
+     collapsing to `snippetText`; ~20 lines, no new dependency.
+  2. *`internal/storage/migratestore` gains a `snippet` column spec* (new
+     `kindNullableText`) so a SQLite → Postgres store migration does not silently drop
+     previews. Not named in the ticket, but it is the same column and the converter's
+     job is to copy every column of every durable table.
+  3. *Unquote happens before the 200-rune cap*, so a quote header just past the cut is
+     still recognized; parcel applies `unquoted` at render time to an
+     already-short snippet, and this ordering is the faithful equivalent.
+  4. `docs/deployment.md` gains a "v1.9 adds a migration too" subsection beside the
+     v1.5 one, because `TestMigrationSetIsTheV1GoldenSet`'s failure message requires
+     the upgrade/downgrade story to be updated when the pinned set grows.

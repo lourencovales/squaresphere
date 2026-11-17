@@ -191,3 +191,36 @@ func TestAppCSSMessageRowsHaveNoTableStyling(t *testing.T) {
 		}
 	}
 }
+
+// TestAppCSSSnippetIsMutedAndGappedFromTheSubject pins the preview's ink and gap
+// (v1.9 ticket 03): the snippet runs on after the subject on the one line the
+// cell already clamps, in muted ink and at regular weight — never bold — with a
+// constant 0.75rem gap declared as a margin rather than a literal space in the
+// markup, so every row gaps its pair identically.
+func TestAppCSSSnippetIsMutedAndGappedFromTheSubject(t *testing.T) {
+	css := servedStylesheet(t)
+
+	snippet := cssRule(t, css, ".message-row .message-snippet")
+	for _, want := range []string{
+		"margin-left: var(--space-3)",
+		"color: var(--text-muted)",
+		"font-weight: 400",
+	} {
+		if !strings.Contains(snippet, want) {
+			t.Errorf(".message-row .message-snippet missing %q:\n%s", want, snippet)
+		}
+	}
+	for _, banned := range []string{"font-weight: 600", "font-weight: bold", "color: var(--text)", "--accent"} {
+		if strings.Contains(snippet, banned) {
+			t.Errorf("the snippet takes %q; it is muted and never bold:\n%s", banned, snippet)
+		}
+	}
+
+	// The pair ellipsises as one line: the cell keeps its single-line clamp.
+	subject := cssRule(t, css, ".message-row .message-subject")
+	for _, want := range []string{"overflow: hidden", "white-space: nowrap", "text-overflow: ellipsis"} {
+		if !strings.Contains(subject, want) {
+			t.Errorf("the subject cell lost %q, so subject and snippet no longer ellipsise as one line:\n%s", want, subject)
+		}
+	}
+}

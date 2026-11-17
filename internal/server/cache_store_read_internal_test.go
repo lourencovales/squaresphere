@@ -33,6 +33,16 @@ type fakeEnvelopes struct {
 	upserts        []cache.Envelope
 	batches        [][]cache.Envelope
 	deleted        []string
+	snippets       []fakeSnippet
+	snippetErr     error
+}
+
+// fakeSnippet is one recorded SetSnippet write.
+type fakeSnippet struct {
+	Mailbox     string
+	UIDValidity uint32
+	UID         uint32
+	Text        string
 }
 
 func (f *fakeEnvelopes) Upsert(_ context.Context, e cache.Envelope) error {
@@ -82,6 +92,13 @@ func (f *fakeEnvelopes) SetFlag(context.Context, int64, string, uint32, uint32, 
 
 func (f *fakeEnvelopes) SetFlags(context.Context, int64, string, uint32, []uint32, int32, bool) (int64, error) {
 	return 0, nil
+}
+
+// SetSnippet records the preview write-back so a test can assert what the
+// message-open path stored for a body it had already decoded.
+func (f *fakeEnvelopes) SetSnippet(_ context.Context, _ int64, mailbox string, uidValidity, uid uint32, snippet string) error {
+	f.snippets = append(f.snippets, fakeSnippet{Mailbox: mailbox, UIDValidity: uidValidity, UID: uid, Text: snippet})
+	return f.snippetErr
 }
 
 func (f *fakeEnvelopes) Delete(context.Context, int64, string, uint32, uint32) error { return nil }

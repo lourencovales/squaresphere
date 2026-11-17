@@ -25,6 +25,11 @@ type Envelope struct {
 	ModSeq       uint64
 	Size         int64
 	InternalDate time.Time // zero stores SQL NULL
+	// Snippet is the row's plain-text preview, the first line of the body the
+	// message-open path decoded. It is empty until a message has been opened:
+	// the envelope cache never fetches a body of its own, so an unopened row is
+	// subject-only.
+	Snippet string
 }
 
 // ListFilter narrows a cached message list without leaving the envelope
@@ -54,6 +59,10 @@ type EnvelopeStore interface {
 	// carries its own Mailbox; the same criteria and total order apply.
 	SearchAll(ctx context.Context, userID int64, f SearchFilter, limit, offset int) ([]Envelope, error)
 	SetFlag(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, flag int32, on bool) error
+	// SetSnippet backfills the row's preview line from a body the caller has
+	// already decoded. A UID with no row is not an error, for the same reason
+	// SetFlag tolerates one.
+	SetSnippet(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, snippet string) error
 	// SetFlags applies the same change to a whole UID set in one write and
 	// reports how many cached rows it matched, so a batch action's status line
 	// counts the messages the cache actually holds rather than the UIDs asked
@@ -146,7 +155,7 @@ func (r *EnvelopeRepository) List(ctx context.Context, userID int64, mailbox str
 		return nil, fmt.Errorf("list envelopes %d/%q: offset must not be negative, got %d", userID, mailbox, offset)
 	}
 	const query = `
-SELECT user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate
+SELECT user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate, snippet
 FROM envelope_cache
 WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3
 ORDER BY internaldate DESC NULLS LAST, uid DESC
@@ -162,16 +171,20 @@ LIMIT $4 OFFSET $5`
 		var e Envelope
 		// internaldate is nullable, and pgx cannot scan SQL NULL into a plain
 		// time.Time, so scan through a pointer and leave the field zero when the
-		// row has no INTERNALDATE.
+		// row has no INTERNALDATE. snippet is nullable for the same reason.
 		var internalDate *time.Time
+		var snippet *string
 		if err := rows.Scan(
 			&e.UserID, &e.Mailbox, &e.UIDValidity, &e.UID, &e.Flags, &e.Envelope,
-			&e.ModSeq, &e.Size, &internalDate,
+			&e.ModSeq, &e.Size, &internalDate, &snippet,
 		); err != nil {
 			return nil, fmt.Errorf("scan envelope %d/%q/%d: %w", userID, mailbox, uidValidity, err)
 		}
 		if internalDate != nil {
 			e.InternalDate = *internalDate
+		}
+		if snippet != nil {
+			e.Snippet = *snippet
 		}
 		out = append(out, e)
 	}
@@ -205,7 +218,7 @@ func (r *EnvelopeRepository) ListFiltered(ctx context.Context, userID int64, mai
 		return nil, fmt.Errorf("list filtered envelopes %d/%q: offset must not be negative, got %d", userID, mailbox, offset)
 	}
 	const query = `
-SELECT user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate
+SELECT user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate, snippet
 FROM envelope_cache
 WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3
   AND ($4 = '' OR strpos(lower(envelope->>'subject'), lower($4)) > 0 OR EXISTS (
@@ -226,14 +239,18 @@ LIMIT $7 OFFSET $8`
 	for rows.Next() {
 		var e Envelope
 		var internalDate *time.Time
+		var snippet *string
 		if err := rows.Scan(
 			&e.UserID, &e.Mailbox, &e.UIDValidity, &e.UID, &e.Flags, &e.Envelope,
-			&e.ModSeq, &e.Size, &internalDate,
+			&e.ModSeq, &e.Size, &internalDate, &snippet,
 		); err != nil {
 			return nil, fmt.Errorf("scan filtered envelope %d/%q/%d: %w", userID, mailbox, uidValidity, err)
 		}
 		if internalDate != nil {
 			e.InternalDate = *internalDate
+		}
+		if snippet != nil {
+			e.Snippet = *snippet
 		}
 		out = append(out, e)
 	}
@@ -302,6 +319,22 @@ WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3 AND uid = ANY($4)`
 		return 0, fmt.Errorf("set envelope flags %d/%q/%d (%d uids): %w", userID, mailbox, uidValidity, len(uids), err)
 	}
 	return tag.RowsAffected(), nil
+}
+
+// SetSnippet writes the row's plain-text preview. The caller has already
+// decoded the body, so this is the one write that fills a column the envelope
+// cache cannot fill itself; a row that has never been opened keeps SQL NULL. A
+// missing row is not an error: the message may have been expunged between the
+// fetch and the write.
+func (r *EnvelopeRepository) SetSnippet(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, snippet string) error {
+	const query = `
+UPDATE envelope_cache
+SET snippet = $5
+WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3 AND uid = $4`
+	if _, err := r.pool.Exec(ctx, query, userID, mailbox, uidValidity, uid, snippet); err != nil {
+		return fmt.Errorf("set envelope snippet %d/%q/%d/%d: %w", userID, mailbox, uidValidity, uid, err)
+	}
+	return nil
 }
 
 // Delete removes the envelope keyed by (userID, mailbox, uidValidity, uid). It
