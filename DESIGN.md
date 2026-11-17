@@ -293,7 +293,10 @@ colours. Nothing else is rounded, and an element is never partially rounded.
   sender in `text` — while a read row drops the dot and renders the sender
   regular in `text-muted`; the subject keeps its `600` weight in both states. The
   date is a relative label (`3h`, `4d`, `Nov 1`, `Nov 1, 2025`) in tabular
-  figures, localized to the user's timezone. Size and flags have no column of
+  figures, localized to the user's timezone, on a track wide enough for the
+  longest bucket. The subject link keeps the row's ink — weight, not the accent,
+  marks unread — so the unread dot stays the list's only accent-bearing element.
+  Size and flags have no column of
   their own.
 - **List header** — the mail pane's control strip, and the only place the folder
   names itself: the folder name as the surface heading, then one muted line of

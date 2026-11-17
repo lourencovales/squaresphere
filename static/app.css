@@ -575,7 +575,7 @@ a {
  * the only rule in the flow is the semantic "Earlier" divider below (§6.4). */
 .message-row {
   display: grid;
-  grid-template-columns: 1rem minmax(8rem, 14rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 3.5rem;
+  grid-template-columns: 1rem minmax(8rem, 14rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 5rem;
   grid-template-areas: "dot from flag attach subject time";
   column-gap: var(--space-2);
   /* One row track, centred in the pitch, with the cells sharing its baseline:
@@ -591,7 +591,7 @@ a {
  * and nothing else moves, so the sender's origin is the same with the box as
  * without it. */
 .message-rows[data-bulk] .message-row {
-  grid-template-columns: 1.75rem 1rem minmax(8rem, 14rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 3.5rem;
+  grid-template-columns: 1.75rem 1rem minmax(8rem, 14rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 5rem;
   grid-template-areas: "select dot from flag attach subject time";
 }
 
@@ -684,7 +684,7 @@ a {
 }
 
 /* A result row names the folder the message was found in, in front of the time,
- * so its time track is wide enough for the label rather than the 3.5rem the mail
+ * so its time track is wide enough for the label rather than the 5rem the mail
  * list needs for "3h". */
 .search-results .message-row {
   grid-template-columns: 1rem minmax(8rem, 14rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 8rem;
@@ -1816,12 +1816,12 @@ kbd {
    * its, and the fixed origins stay put. Without this the sender's 14rem ceiling
    * leaves a 390px row with no subject lane at all. */
   .message-row {
-    grid-template-columns: 1rem minmax(5rem, 8rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 3rem;
+    grid-template-columns: 1rem minmax(5rem, 8rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 4.5rem;
     column-gap: var(--space-1);
   }
 
   .message-rows[data-bulk] .message-row {
-    grid-template-columns: 1.75rem 1rem minmax(5rem, 8rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 3rem;
+    grid-template-columns: 1.75rem 1rem minmax(5rem, 8rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 4.5rem;
   }
 
   .search-results .message-row {
