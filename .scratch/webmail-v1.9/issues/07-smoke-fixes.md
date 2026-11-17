@@ -100,3 +100,13 @@ F8/F9/F11 are phase-2 verification gaps handled by the final pass, not here).
   throwaway measurement probes (boxprobe, minprobe) were removed.
 - Open for the visual pass: phone search screenshot, quote-depth fixture,
   read/flagged rows, mode-bar back/forward sync (ticket 05's deferred P2).
+
+- Independent review (reviewer subagent, fresh context): **APPROVED** —
+  criteria 1–3 PASS on code evidence (click-point fix, phone tracks, meta
+  line); the gate and build/vet/test were run by the supervisor (smoke exit
+  0, 22 packages ok). The judgment call was endorsed: moving the sr-only
+  prefix outside the link would strip the sender from the accessible name —
+  a real a11y regression — so the product markup stays and the probe aims
+  where a person clicks. Two P2 comment-drift items (CSS said 5rem where the
+  rule says 4.5rem; smoke's stale "text point" wording) fixed in the
+  "review follow-ups" commit. Ticket resolved.
