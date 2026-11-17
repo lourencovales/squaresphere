@@ -29,6 +29,17 @@ func TestAppCSSDeclaresAttentionInBothThemes(t *testing.T) {
 	}
 }
 
+// TestAppCSSDeclaresTheGlyphSlot proves the reserved glyph-slot width
+// (ADR-0018) is declared once, as geometry rather than colour, so a state
+// glyph's appearance never shifts the text beside it.
+func TestAppCSSDeclaresTheGlyphSlot(t *testing.T) {
+	css := servedStylesheet(t)
+	rule := cssRule(t, css, ":root")
+	if !strings.Contains(rule, "--glyph-slot: 1.25rem") {
+		t.Errorf("the root grammar does not declare the glyph slot; missing --glyph-slot:\n%s", rule)
+	}
+}
+
 // TestAppCSSDeclaresQuoteDepthRampInBothThemes proves each of the three quote
 // depths carries its own bar hue, theme-paired: aqua, green, red — everforest
 // literals in dark, the fitted light accents where a literal would fail — so

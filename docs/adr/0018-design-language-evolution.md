@@ -79,6 +79,17 @@ new tokens in both palettes (enforced by `TestDesignMDMatchesAppCSS`).
   parcel maps label colours to theme hues: our labels are user folders, and
   the analysis's own finding (§6.2) is that monochrome chips read as filing.
 
+## Reversal
+
+Reverse any of the five mechanisms if the evidence that justified it goes:
+the attention role if a user test shows the two-role split still reads as two
+competing accents (the original one-accent rule returns); the quote-depth ramp
+if the reader drops depth bars for a text cue or the bars test as noise
+rather than structure; glyph slots and the mode bar if a11y testing shows the
+accessible names or clickable hints harm more than the visuals help. The
+monochrome-chip rule reverses only with a label model that gives hues meaning
+per-user — with folder labels it has none.
+
 ## Follow-ups
 
 | Item | Position |

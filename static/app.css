@@ -39,6 +39,10 @@
   --quote-1-bar: #1177a6;
   --quote-2-bar: #668c3a;
   --quote-3-bar: #d22e33;
+  /* The reserved width of a state glyph's slot (ADR-0018), a fixed track so
+   * text never shifts when a glyph appears or disappears. Geometry, so one
+   * value serves both themes. */
+  --glyph-slot: 1.25rem;
   /* The attention role (ADR-0018) is the second chroma, for starred/flagged
    * state only — never actions, never the focus ring. Parcel's amber
    * #D9A400 fitted for the light surface; the measured pairs live in the ADR.
