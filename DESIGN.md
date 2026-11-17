@@ -16,6 +16,10 @@ colors:
   selected: "#3a515d"
   danger: "#f48a8c"
   focus: "#dbbc7f"
+  attention: "#d9a400"
+  quote-1-bar: "#7fbbb3"
+  quote-2-bar: "#a7c080"
+  quote-3-bar: "#e67e80"
 typography:
   body:
     fontFamily: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif
@@ -64,8 +68,16 @@ is reserved for destructive intent and error text. `focus` belongs to the focus
 ring alone — yellow in everforest — and must not be borrowed as a decorative
 colour.
 
-Use at most one accent-bearing element per view. A second accent is a design
-change, not a detail.
+`attention` (ADR-0018) is the second chroma role: the ink of starred/flagged
+state, in a reserved glyph slot, never the colour of an action. It is parcel's
+amber, fitted per theme so the glyph clears 3:1 on its surface. The
+`quote-N-bar` trio is the quote-depth ramp (ADR-0018): aqua, green, red — one
+hue per nesting level in the message reader, bars and faint tints, never fills
+that carry text on their own.
+
+Use at most one accent-bearing element per view (the `attention` glyph is
+state, not an action, and is exempt). A third accent is a design change, not a
+detail.
 
 ## Themes
 
@@ -89,6 +101,10 @@ daylight counterpart, not a second identity.
 | `selected` | `#e9f0e9` | `#3a515d` |
 | `danger` | `#d22e33` | `#f48a8c` |
 | `focus` | `#c07800` | `#dbbc7f` |
+| `attention` | `#a35b00` | `#d9a400` |
+| `quote-1-bar` | `#1177a6` | `#7fbbb3` |
+| `quote-2-bar` | `#668c3a` | `#a7c080` |
+| `quote-3-bar` | `#d22e33` | `#e67e80` |
 
 Every token is declared in both palettes, so any rule may consume any token in
 either theme and no `var()` fallback is needed. `color-scheme` is declared on

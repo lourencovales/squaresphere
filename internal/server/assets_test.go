@@ -79,6 +79,13 @@ var contrastPairs = []colourPair{
 	{"--danger", "--surface", 4.5},
 	{"--border-control", "--surface", 3.0},
 	{"--border-control", "--bg", 3.0},
+	// ADR-0018: the attention role is glyph ink (non-text, paired with an
+	// accessible name), and a quote-depth bar is a meaningful graphic — both
+	// held to 1.4.11's 3:1 on the surface they sit on.
+	{"--attention", "--surface", 3.0},
+	{"--quote-1-bar", "--surface", 3.0},
+	{"--quote-2-bar", "--surface", 3.0},
+	{"--quote-3-bar", "--surface", 3.0},
 }
 
 // TestAppCSSTokenContrast measures the pairs in the served stylesheet instead

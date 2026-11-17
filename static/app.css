@@ -35,6 +35,15 @@
   --selected: #e9f0e9;
   --danger: #d22e33;
   --focus: #c07800;
+  --attention: #a35b00;
+  --quote-1-bar: #1177a6;
+  --quote-2-bar: #668c3a;
+  --quote-3-bar: #d22e33;
+  /* The attention role (ADR-0018) is the second chroma, for starred/flagged
+   * state only — never actions, never the focus ring. Parcel's amber
+   * #D9A400 fitted for the light surface; the measured pairs live in the ADR.
+   * The quote depth ramp gives the reader one hue per nesting level — aqua,
+   * green, red — and every light bar clears 3 to 1 on its surface. */
   --radius: 6px;
 
   /* Layout grammar (v1.7). Surfaces compose from these instead of restating
@@ -87,6 +96,13 @@
     --selected: #3a515d;
     --danger: #f48a8c;
     --focus: #dbbc7f;
+    --attention: #d9a400;
+    --quote-1-bar: #7fbbb3;
+    --quote-2-bar: #a7c080;
+    --quote-3-bar: #e67e80;
+    /* Attention and the quote depth ramp, dark. Parcel's amber as-is
+     * (5.5 to 1 on the surface), and everforest's aqua, green and red
+     * literals. */
   }
 }
 
