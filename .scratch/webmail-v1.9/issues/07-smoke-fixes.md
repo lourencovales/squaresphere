@@ -37,3 +37,35 @@ F8/F9/F11 are phase-2 verification gaps handled by the final pass, not here).
   truncation, snippet visible where one exists.
 - The reader meta line reads as one separated line.
 - Existing tests stay green; new tests pin the phone row and the probe checks.
+
+## Comments (supervisor diagnosis, phase 2)
+
+- The worker (tdd, worktree) landed F1 (phone tracks: the minmax growth
+  limit was expanding the sender's 8rem ceiling out of the subject's lane;
+  now minmax(0, 4.5rem), measured 390px: sender 80 / subject 140 / time 72),
+  F7 (sender actions joined with interpuncts; the date deliberately keeps the
+  full timestamp — the list already gives relative ages), and F3 (the smoke
+  SEARCH selector now counts the v1.9 grid rows) — patch applied to main,
+  ./internal/... green. It timed out mid-gate before writing this record.
+- Gate triage on a single fresh instance of the current tree:
+  - REAL: **HISTORY fails on v1.9, passes on v1.8** (same probe, v1.8
+    worktree at 410a14d): clicking `.message-link` completes but no message
+    view renders within 15s. Keyboard `o` opens the same message instantly,
+    and diag's own `.message-link` clicks work. Suspect: ticket 02's row
+    markup (the link now carries a visually-hidden "From X: " prefix and
+    lives inside the overflow-hidden subject cell) changes the element's
+    box model so chromedp's node-centered click lands off-target — needs a
+    real browser diagnosis.
+  - PROBE DRIFT (not product): KEYBOARD fails only because ticket 02's row
+    link accessible name gained the "From X: " prefix — the check compares
+    the opened message's subject against the row's full name. Fix the probe
+    to compare against the subject (or strip the visually-hidden prefix).
+  - PROBE DRIFT: SEARCH's "matched nothing" reproduces on v1.8 with the
+    updated selector (v1.8 renders the old table markup); server-side the
+    v1.9 search returns 50 rows with 100 accent marks for the same query.
+  - Environment lesson (recorded for posterity): two app instances syncing
+    the same account against the shared dev Postgres corrupt the INBOX
+    cache state (the singleflight is per-process; interleaved wipe+fill
+    leaves exists=50 with 0 rows). Always ensure exactly one dev app runs.
+    Recovery: delete the INBOX mailbox_index row + envelope rows, then hit
+    /mail/updates once.
