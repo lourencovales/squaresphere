@@ -1,6 +1,6 @@
 # 04: Reader — quote-depth encoding and an interpunct meta line
 
-**Status:** claimed
+**Status:** resolved
 **Type:** task
 **Blocked by:** 01
 
@@ -121,3 +121,32 @@ classes today — if it doesn't, do it in CSS by nesting only), tests.
   `color-mix` tints and the `!important` overrides inside the sandboxed frame) is
   pinned by CSS-text tests only; a `tools/browser-smoke` run needs a live server,
   IMAP and a quoted message, which this lane did not set up.
+
+## Comments
+
+- Implemented by a worker subagent (tdd, use-modern-go, worktree; synced to
+  main and committed as "v1.9 ticket 04: quote depth in the message frame,
+  interpunct meta line, action glyphs", 14 files, +616/−30).
+  **Seam decision (supervisor-approved):** app.css cannot reach the message
+  frame (sandbox="" srcdoc, opaque origin, style-src 'unsafe-inline' only),
+  so the quote-depth stylesheet is a new embedded
+  `internal/sanitize/message.css` injected by `sanitize.MessageDocument` as
+  one trusted inline `<style>` — the same mechanism as its CSP meta. Ramp
+  values mirror app.css and `TestFrameQuoteRampMatchesAppCSS` keeps the two
+  equal (both themes, six values). Depth is pure CSS nesting over the
+  sanitizer-preserved `<blockquote>` structure: no classes, no markup change.
+  `!important` on the four chrome properties only (a sender's inline styles
+  cannot defeat the reader's depth cue); ink dimming is best-effort
+  color-mix, deliberately not `!important`. Meta line: From · date with the
+  interpunct decorative and the date label visually hidden (size dropped —
+  no `Size` field on `MessageView`; review judged a new data surface out of
+  scope). Action glyphs: masked SVGs in currentColor, accessible names
+  unchanged.
+- Independent review (reviewer subagent, fresh context): **APPROVED** — all
+  six criteria PASS with evidence (the sanitizer strips any message-carried
+  `<style>`, so exactly-one injection is structural); the seam decision and
+  the dropped size both endorsed; sandbox/CSP untouched. Gate run by the
+  supervisor after review: build/vet/test green (0 failing packages).
+  Report-only: visual rendering of the tints/interpunct line is pinned by
+  CSS-text and template tests, not a live browser — the browser-smoke lane is
+  the natural follow-up for the whole v1.9 phase. Resolved.
