@@ -1,6 +1,6 @@
 # 05: Mode hint bar — draw the keyboard
 
-**Status:** claimed
+**Status:** resolved
 **Type:** task
 **Blocked by:** 01
 
@@ -151,3 +151,33 @@ has the keys — `static/keyboard.js` — they're just invisible.
   this session — it is pinned at the source level instead; a browser-smoke pass on the mode bar
   would close that gap. The bar hides while a mode-less fragment is on screen (delete
   confirmation, error fragments) and returns with the next list render.
+
+## Comments
+
+- Implemented by a worker subagent (tdd, use-modern-go, worktree; synced to
+  main and committed as "v1.9 ticket 05: the mode hint bar - per-mode badges
+  and clickable key hints", 19 files, +1003/−19), then follow-ups in aa1240e.
+  The bar: server-rendered nav in the app footer, nine mode groups, hint
+  buttons dispatching real KeyboardEvents through the existing keyboard.js
+  handler; data-mode on every surface root; hidden without JS and ≤48rem.
+  Supervisor decisions during implementation: the right-hand hint is `?
+  shortcuts` (the ticket's literal `Ctrl+K commands` would break the
+  ADR-0018 parity rule, since Ctrl+K navigates to /mail/search); badge-only
+  groups on surfaces with no keymap (COMPOSE and the section pages).
+- Independent review (reviewer subagent, fresh context): **CHANGES-REQUIRED**
+  once — P1: READ's j/k pairs were dead (the opened-message fragment replaces
+  the list, so j/k are no-ops there); P2: the `?` hint was dead on every
+  surface without the help dialog. Fixed in aa1240e: j/k dropped from READ
+  (comment records why); the help dialog moved to the base layout (new
+  partial keyboard-help-dialog.html; the shortcut data now lives in
+  internal/web as exported KeyboardShortcuts with a layout template
+  function, help.go aliasing it), so `?` works on every page. Three tests
+  with over-broad bans (the word "Move", any `<form`, "Move to") were
+  narrowed to the actual controls — the dialog's own text and close form
+  trip the broad forms.
+- Re-review: **APPROVED** — (a) no dead pairs anywhere, every offered key
+  bound in keyboard.js and acting on its surface; (b) dialog rendered once
+  per page from base, single source of truth in internal/web; (c) the
+  narrowed tests keep their intents; (d) gate green (run by the supervisor,
+  both packages ok). Resolved. Open for the browser pass: mode sync after
+  back/forward (htmx:restore path).
