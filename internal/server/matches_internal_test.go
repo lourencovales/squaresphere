@@ -123,8 +123,9 @@ func TestMarkMatchesCapsSpans(t *testing.T) {
 // decode as a replacement character in the browser.
 func TestMarkMatchesKeepsCharacterBoundaries(t *testing.T) {
 	// "café" ends in two bytes; a term matching the first of them alone is not
-	// expressible, so the case is driven by the byte-extension rule directly:
-	// a two-byte term whose bytes cover the whole rune stays whole.
+	// expressible, so the invariant is held by construction (matchPrefixFold
+	// always accumulates whole-rune byte lengths). What this case pins is that
+	// a multi-byte term's span covers the whole rune and only the rune.
 	got := markMatches([]string{"café"}, "café")
 	if want := []span{{0, 5}}; !slices.Equal(got, want) {
 		t.Errorf("markMatches = %v, want %v", got, want)

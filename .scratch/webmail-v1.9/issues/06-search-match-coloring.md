@@ -1,6 +1,6 @@
 # 06: Search — colour the matches
 
-**Status:** claimed
+**Status:** resolved
 **Type:** task
 **Blocked by:** 02, 03
 
@@ -90,3 +90,24 @@ subject and snippet — coloured text, no background highlight
   `TestSearchRendersOnlyTheFragmentForAnHTMXRequest`).
 - `go build ./...`, `go vet ./...`, `gofmt -l .`, `go test ./...` (env sourced)
   green.
+
+## Comments
+
+- Implemented by a worker subagent (tdd, use-modern-go, worktree; synced to
+  main and committed as "v1.9 ticket 06: colour the search matches in the
+  accent", 8 files, +604/−5). `markMatches` (simple-fold case-insensitive
+  contains, first-wins, 16-span cap, whole-rune spans) + `markText`
+  (self-escaping, fixed `<mark class="search-match">` pair only — the
+  unmatched path is identical escaped text, so auto-escaping is never
+  bypassed); one seam in the shared message-rows partial marks From, Subject
+  and Snippet for both the search page and the quick filter; accessible
+  names stay unmarked.
+- Independent review (reviewer subagent, fresh context): **APPROVED** — all
+  six criteria PASS with evidence, including the escaping proof (breakout
+  terms covered in unit and end-to-end render tests). Gate run by the
+  supervisor: build/vet + ./internal/server green (full ./tests/... deferred
+  while the browser-smoke worker holds the dev INBOX). Two P2s: (1) the
+  character-boundary test's comment claimed more than the case proves —
+  comment reworded to "held by construction"; (2) report-only: html.EscapeString
+  passes NUL through where html/template rewrote it to U+FFFD — no practical
+  vector, HTML5 tokenizer maps it anyway. Resolved.
