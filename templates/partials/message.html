@@ -11,9 +11,9 @@
      navigation, so they work with JavaScript off — and the contact action is
      absent when the address book already holds the address, cannot be read, or
      the header carries no complete From mailbox. */}}
-{{if .FromSearchURL}}<dd class="message-meta-value message-sender-actions">
+{{if .FromSearchURL}}<dd class="message-meta-value message-sender-actions"><span class="message-meta-sep" aria-hidden="true"> &middot; </span>
 <a class="message-sender-search" href="{{.FromSearchURL}}">From this sender<span class="visually-hidden">, searching all folders</span></a>
-{{if .AddContactURL}}<a class="message-sender-contact" href="{{.AddContactURL}}" hx-get="{{.AddContactURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Add to contacts</a>{{end}}
+{{if .AddContactURL}}<span class="message-meta-sep" aria-hidden="true"> &middot; </span><a class="message-sender-contact" href="{{.AddContactURL}}" hx-get="{{.AddContactURL}}" hx-target="#mail-pane" hx-swap="innerHTML">Add to contacts</a>{{end}}
 </dd>{{end}}
 </div>
 {{if or .To .Cc}}<div class="message-meta-row">

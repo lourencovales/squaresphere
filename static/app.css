@@ -1034,7 +1034,12 @@ a {
 .message-sender-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
+  align-items: baseline;
+  /* The pair joins the meta line's interpunct rhythm (v1.9 ticket 07, F7): the
+   * template draws a separator before the group and between its two links, so the
+   * gap only has to keep the interpuncts off the ink. It was var(--space-3), which
+   * read as an unseparated run of words after the date. */
+  gap: var(--space-1);
   font-size: 0.85rem;
 }
 
@@ -1883,20 +1888,32 @@ kbd {
   }
 
   /* The row anatomy holds at every width (v1.9 ticket 02): on a phone the sender
-   * and time tracks shed their extra width instead of the subject losing all of
-   * its, and the fixed origins stay put. Without this the sender's 14rem ceiling
-   * leaves a 390px row with no subject lane at all. */
+   * lane sheds its ceiling instead of the subject losing all of its, and the fixed
+   * origins stay put.
+   *
+   * The sender's track is minmax(0, 5rem), not minmax(5rem, 8rem) (ticket 07, F1).
+   * A grid grows every track that has a definite growth limit *before* it expands
+   * the flexible one, so an 8rem ceiling on the sender was paid for out of the
+   * subject's lane: at 390px the tracks came out
+   * `1.75rem 1rem 8rem 1.25rem 1.25rem 2.5rem 4.5rem`, i.e. the subject got 40px
+   * while 128px of sender left the row truncating at three characters. With a
+   * zero floor and a 5rem ceiling the lane still widens to 5rem for a full row
+   * and the whole leftover width lands in the subject (measured at 390px: sender
+   * 80px, subject 140px, time 72px). */
   .message-row {
-    grid-template-columns: 1rem minmax(5rem, 8rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 4.5rem;
+    grid-template-columns: 1rem minmax(0, 4.5rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 4.5rem;
     column-gap: var(--space-1);
   }
 
   .message-rows[data-bulk] .message-row {
-    grid-template-columns: 1.75rem 1rem minmax(5rem, 8rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 4.5rem;
+    grid-template-columns: 1.75rem 1rem minmax(0, 4.5rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 4.5rem;
   }
 
+  /* A result row carries the folder in front of its time, so it keeps a wider time
+   * track here too and takes the extra from the sender lane, which leaves the
+   * subject the widest lane at this width as well. */
   .search-results .message-row {
-    grid-template-columns: 1rem minmax(5rem, 8rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 6rem;
+    grid-template-columns: 1rem minmax(0, 4rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 6rem;
   }
 
   /* The action bar moves off the list and onto the viewport bottom, above the

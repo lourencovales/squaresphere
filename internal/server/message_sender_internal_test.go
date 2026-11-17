@@ -156,6 +156,37 @@ func TestMessageViewRendersSenderActions(t *testing.T) {
 	}
 }
 
+// TestMessageViewSenderActionsJoinTheInterpunctLine pins the tail of the reader's
+// meta line (v1.9 ticket 07, F7): the date, the sender search and the contact
+// action are one interpunct-separated line, not three runs of words. Each joining
+// separator is decorative — an aria-hidden span with no text of its own — so the
+// line still announces as "From … · Date … · From this sender · Add to contacts".
+func TestMessageViewSenderActionsJoinTheInterpunctLine(t *testing.T) {
+	src := quietHeaderSource(mailparse.Header{
+		From: []mailparse.Address{{Name: "Alice", Mailbox: "alice", Host: "example.test"}},
+		Date: time.Date(2026, 3, 4, 5, 6, 0, 0, time.UTC),
+	})
+	s := senderViewServer(t, src, bookHolding("bob@example.test"))
+
+	body := renderMessageView(t, s, "/mail/message?folder=INBOX&uid=2")
+
+	const sep = `<span class="message-meta-sep" aria-hidden="true"> &middot; </span>`
+	row := metaRowContaining(t, body, "message-sender-actions")
+	want := `message-sender-actions">` + sep + `
+<a class="message-sender-search"`
+	if !strings.Contains(row, want) {
+		t.Errorf("the sender group does not open with an interpunct separator (%q):\n%s", want, row)
+	}
+	open := strings.Index(row, `<a class="message-sender-search"`)
+	close, contact := strings.Index(row, "</a>"), strings.Index(row, `<a class="message-sender-contact"`)
+	if open < 0 || close < open || contact < close || !strings.Contains(row[close:contact], "message-meta-sep") {
+		t.Errorf("the two sender actions are not separated by an interpunct:\n%s", row)
+	}
+	if n := strings.Count(row[strings.Index(row, "message-sender-actions"):], "message-meta-sep"); n != 2 {
+		t.Errorf("the action group carries %d separators, want 2 (before it and between its links):\n%s", n, row)
+	}
+}
+
 // TestMessageViewSenderActionsOmitAKnownContact: an address already in the
 // address book still gets the search link but no "Add to contacts".
 func TestMessageViewSenderActionsOmitAKnownContact(t *testing.T) {

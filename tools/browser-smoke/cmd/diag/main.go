@@ -1052,11 +1052,26 @@ func checkHtmxSemantics(ctx context.Context, base string, env map[string]string)
 		addResult("HTMX-SEMANTICS", "FAIL", fmt.Sprintf("could not click the delete control: %v", err))
 		return
 	}
-	// The pane should swap to the re-rendered message list (delete re-renders
-	// the folder list) without a top-level navigation.
+	// Delete is two steps by design: the control opens a confirmation panel in
+	// the pane (GET /mail/message/delete/confirm), and only its form POSTs the
+	// delete. Walk both, so the check measures the flow the app actually ships
+	// instead of the one-step delete it used to.
+	confirmDone := waitForSelector(ctx, "#message-delete-confirm", 10*time.Second)
+	postStart := rec.mark()
+	if confirmDone {
+		if err := doSteps(ctx, 8*time.Second,
+			chromedp.Click(chromedp.CSS(`#message-delete-confirm button[type=submit]`)),
+		); err != nil {
+			addUnexpected("HTMX-SEMANTICS confirm delete: %v", err)
+			addResult("HTMX-SEMANTICS", "FAIL", fmt.Sprintf("could not confirm the delete: %v", err))
+			return
+		}
+	}
+	// After the confirmation the pane swaps to the re-rendered message list
+	// (delete re-renders the folder list) without a top-level navigation.
 	delDone := waitForSelector(ctx, "#mail-pane .message-list", 10*time.Second)
 	delEvs := rec.since(delStart)
-	delPost := countRequests(delEvs, "POST", "/mail/message/delete")
+	delPost := countRequests(rec.since(postStart), "POST", "/mail/message/delete")
 	delDocNav := countDocumentNav(delEvs)
 	delSentinelAfter, _ := evalJSON[string](ctx, 5*time.Second, `window.__diagNav`)
 	markerStill := false
@@ -1069,9 +1084,9 @@ func checkHtmxSemantics(ctx context.Context, base string, env map[string]string)
 		(delSentinelBefore != "" && delSentinelBefore != delSentinelAfter) ||
 		flagDocNav > 0 || delDocNav > 0
 
-	evidence := fmt.Sprintf("open=%s inList=%v | FLAG: aria-pressed %s -> %s, POST=%d, docNav=%d, urlChanged=%v | DELETE: POST=%d, paneSwappedToList=%v, markerGone=%v, docNav=%d | fullReload=%v",
+	evidence := fmt.Sprintf("open=%s inList=%v | FLAG: aria-pressed %s -> %s, POST=%d, docNav=%d, urlChanged=%v | DELETE: confirm %v, POST=%d, paneSwappedToList=%v, markerGone=%v, docNav=%d | fullReload=%v",
 		how, inList, flagBefore, flagAfter, flagPost, flagDocNav, flagURLBefore != flagURLAfter,
-		delPost, delDone, !markerStill, delDocNav, fullReload)
+		confirmDone, delPost, delDone, !markerStill, delDocNav, fullReload)
 
 	switch {
 	case flagReq && flagPost > 0 && delPost > 0 && delDone && !fullReload:

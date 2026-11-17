@@ -69,3 +69,34 @@ F8/F9/F11 are phase-2 verification gaps handled by the final pass, not here).
     leaves exists=50 with 0 rows). Always ensure exactly one dev app runs.
     Recovery: delete the INBOX mailbox_index row + envelope rows, then hit
     /mail/updates once.
+
+## Resolution
+
+- F1/F7/F3 landed (worker subagent, two bounded runs; the phone-track
+  minmax root cause, the meta-line interpuncts, the smoke SEARCH selector).
+  The worker's runs timed out twice on gate execution; the supervisor
+  completed the diagnosis and the gate on a single fresh instance.
+- **HISTORY's root cause (measured, not guessed):** the probe, not the
+  product. Ticket 02's row link carries a visually-hidden "From X: " prefix
+  whose 1x1 box is the link's *first* content quad — chromedp.Click clicks
+  quad[0]'s centre, which hit-tests the subject cell OUTSIDE the link
+  (measured at 1280x900, Sent folder: quad[0] centre (640.5, 188.8) →
+  SPAN.message-subject; the link rect's centre (749.4, 199.8) → the anchor
+  itself, and clicking there opens the message: URL pushed, view rendered).
+  The first fix (text-node range centre) was also unreliable — an ellipsized
+  row's text quad extends past the clipped cell. Final fix: aim at the link
+  rect's centre, verified by an elementFromPoint hit-test inside the link,
+  measured and clicked in one CDP action. The 1x1-hidden-prefix-inside-the-
+  link pattern is accepted in the product (standard sr-only technique);
+  recorded here because any content-quad-based automation hits it.
+- **SEARCH/KEYBOARD/SANDBOX/REALTIME/MESSAGE-ACTIONS: PASS.** The earlier
+  failures were, in order: a stale app binary (the phase-1 worker's instance
+  predating ticket 06), a corrupted dev-cache state (two app instances
+  syncing the same account — singleflight is per-process; recovery recipe
+  above), and the two probe issues above. No product regression remains.
+- **Final gate:** `go run ./cmd/smoke` exits 0 — all implemented checks
+  PASS except the documented FRAME-REBIND SKIP; `go build ./...`,
+  `go vet ./...`, `go test ./internal/...` green (22 packages). The
+  throwaway measurement probes (boxprobe, minprobe) were removed.
+- Open for the visual pass: phone search screenshot, quote-depth fixture,
+  read/flagged rows, mode-bar back/forward sync (ticket 05's deferred P2).

@@ -487,7 +487,7 @@ func (s *Server) applyMessage(ctx context.Context, view *MessageView, m *mailpar
 	view.From = addressList(m.Header.From)
 	view.To = addressList(m.Header.To)
 	view.Cc = addressList(m.Header.Cc)
-	view.Date = dateLabel(m.Header.Date, loc)
+	view.Date = readerDateLabel(m.Header.Date, loc)
 	s.applyBody(ctx, view, m, folder, uid, policy, origin, preferHTML, cacheKey, persistedKey)
 	applyAttachments(view, m.Attachments, folder, uid)
 	view.Truncated = m.Truncated
@@ -714,6 +714,22 @@ func dateLabel(d time.Time, loc *time.Location) string {
 		d = d.In(loc)
 	}
 	return d.Format("2006-01-02 15:04")
+}
+
+// readerDateLabel renders the reader's From line date in the calendar-day form
+// the list uses (AgeLabel's long form) followed by the clock time, so the meta
+// line reads "From Alice <alice@example.test> · Mar 4, 2026, 05:06" instead of an
+// ISO stamp (v1.9 ticket 07, F7). The year is always spelled out: the reader is
+// the one place the full timestamp is authoritative, and AgeLabel's elision
+// exists to keep a list column narrow.
+func readerDateLabel(d time.Time, loc *time.Location) string {
+	if d.IsZero() {
+		return ""
+	}
+	if loc != nil {
+		d = d.In(loc)
+	}
+	return d.Format("Jan 2, 2006, 15:04")
 }
 
 // mailboxAddress returns the first complete address in addrs as bare

@@ -96,7 +96,7 @@ func TestMessageViewRendersHeadersAndPlainBody(t *testing.T) {
 		"Alice &lt;alice@example.test&gt;",
 		"bob@example.test",
 		"Carol &lt;carol@example.test&gt;",
-		"2026-03-04 05:06",
+		"Mar 4, 2026, 05:06",
 		"Hello\nplain body",
 	} {
 		if !strings.Contains(body, want) {
@@ -162,7 +162,7 @@ func TestMessageViewHeadersRenderOnOneLine(t *testing.T) {
 	row := metaRowContaining(t, body, "message-from")
 	for _, want := range []string{
 		"Alice &lt;alice@example.test&gt;",
-		"2026-03-04 05:06",
+		"Mar 4, 2026, 05:06",
 	} {
 		if !strings.Contains(row, want) {
 			t.Errorf("from row is missing %q, so From and the date no longer share a row:\n%s", want, row)
@@ -233,7 +233,7 @@ func TestMessageViewMetaLineJoinsWithInterpuncts(t *testing.T) {
 
 	row := metaRowContaining(t, body, "message-from")
 	want := `Alice &lt;alice@example.test&gt;<span class="message-meta-sep" aria-hidden="true"> &middot; </span>` +
-		`<span class="message-meta-date"><span class="visually-hidden">Date </span>2026-03-04 05:06</span>`
+		`<span class="message-meta-date"><span class="visually-hidden">Date </span>Mar 4, 2026, 05:06</span>`
 	if !strings.Contains(row, want) {
 		t.Errorf("the meta line is not From %q, joined by an interpunct:\n%s", want, row)
 	}

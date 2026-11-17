@@ -20,6 +20,8 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -35,6 +37,7 @@ import (
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/network"
+	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 )
@@ -1159,21 +1162,32 @@ func searchRun(ctx context.Context, base, query string) (int, int, error) {
 	}
 
 	type searchState struct {
-		Results bool   `json:"results"`
-		Rows    int    `json:"rows"`
-		Chips   int    `json:"chips"`
-		Empty   bool   `json:"empty"`
-		Error   string `json:"error"`
+		Results bool `json:"results"`
+		Rows    int  `json:"rows"`
+		Chips   int  `json:"chips"`
+		Marks   int  `json:"marks"`
+		// Empty is the status line's text: the search page renders its
+		// no-criteria prompt into the same .search-empty node, so the text, not
+		// the node, says whether the query matched nothing.
+		Empty string `json:"empty"`
+		Error string `json:"error"`
 	}
 	deadline := time.Now().Add(15 * time.Second)
+	var last searchState
 	for {
 		st, err := evalJSON[searchState](ctx, 5*time.Second, `(() => {
 			const r = document.querySelector('#search-results');
 			return {
 				results: !!r,
-				rows: document.querySelectorAll('#search-results [data-message-row]').length,
+				// Rows are the v1.9 grid rows inside the results fragment the pager
+				// swaps (#search-results > .message-rows > .message-row). Counting
+				// the fragment's own rows rather than a table or a bare
+				// .message-row keeps a markup change visible here instead of
+				// silently reporting an empty corpus.
+				rows: document.querySelectorAll('#search-results .message-rows [data-message-row]').length,
 				chips: document.querySelectorAll('#search-results .search-chip').length,
-				empty: !!document.querySelector('.search-empty'),
+				marks: document.querySelectorAll('#search-results mark.search-match').length,
+				empty: (document.querySelector('.search-empty') || {}).textContent || '',
 				error: (document.querySelector('.search-error') || {}).textContent || ''
 			};
 		})()`)
@@ -1184,12 +1198,14 @@ func searchRun(ctx context.Context, base, query string) (int, int, error) {
 			if st.Error != "" {
 				return 0, 0, fmt.Errorf("query %q returned an error fragment: %q", query, strings.TrimSpace(st.Error))
 			}
-			if st.Empty {
-				return 0, 0, fmt.Errorf("query %q matched nothing in the seeded corpus", query)
+			if st.Empty != "" && !strings.Contains(st.Empty, "Enter a search term") {
+				return 0, 0, fmt.Errorf("query %q matched nothing in the seeded corpus (%q; seed it with scripts/seed-mail.sh test1)", query, strings.TrimSpace(st.Empty))
 			}
+			last = st
 		}
 		if time.Now().After(deadline) {
-			return 0, 0, fmt.Errorf("query %q did not render a results list within 15s", query)
+			return 0, 0, fmt.Errorf("query %q did not render a results list within 15s (last: results=%v rows=%d chips=%d marks=%d status=%q error=%q)",
+				query, last.Results, last.Rows, last.Chips, last.Marks, strings.TrimSpace(last.Empty), strings.TrimSpace(last.Error))
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
@@ -1581,8 +1597,11 @@ func checkKeyboard(ctx context.Context, base string) {
 		const row = document.querySelector('[data-message-row].selected');
 		const a = row ? row.querySelector('.message-link') : null;
 		if (!a) return '';
+		// The link's accessible name now carries a visually-hidden "From X: "
+		// prefix (v1.9 ticket 02) that the opened view's heading does not, so
+		// compare against the subject the row visibly shows.
 		const copy = a.cloneNode(true);
-		copy.querySelectorAll('[title]').forEach(n => n.remove());
+		copy.querySelectorAll('[title], .visually-hidden').forEach(n => n.remove());
 		return copy.textContent.trim();
 	})()`
 
@@ -3375,6 +3394,100 @@ func navigateForward(ctx context.Context) error {
 	return err
 }
 
+// messageLinkClickPointJS returns the viewport point a person would hit to open
+// the first row: the centre of the visible subject text inside its link.
+const messageLinkClickPointJS = `(() => {
+	const a = document.querySelector('.message-link');
+	if (!a) return [];
+	// The link's own rect centre, verified by a hit test: the link's first
+	// content quad is the 1x1 box of its visually-hidden "From X: " prefix, so
+	// a node-centred or text-node-quad approach can land off the visible text
+	// (an ellipsized row's text quad extends past the clipped cell). The rect
+	// centre with an elementFromPoint check is the point a user's eye and hand
+	// agree on.
+	const r = a.getBoundingClientRect();
+	if (r.width === 0 || r.height === 0) return [];
+	const candidates = [[r.left + r.width/2, r.top + r.height/2], [r.left + 4, r.top + r.height/2], [r.right - 4, r.top + r.height/2]];
+	for (const [x, y] of candidates) {
+		const el = document.elementFromPoint(x, y);
+		if (el && el.closest && el.closest('a.message-link')) return [x, y];
+	}
+	return [];
+})()`
+
+// describePane reports what the mailbox pane holds now, so a message that did
+// not open says whether the app answered with an error fragment instead.
+func describePane(ctx context.Context) string {
+	type paneState struct {
+		URL   string `json:"url"`
+		Busy  bool   `json:"busy"`
+		Sel   int    `json:"sel"`
+		Error string `json:"error"`
+		Text  string `json:"text"`
+	}
+	st, err := evalJSON[paneState](ctx, 5*time.Second, `(() => {
+		const pane = document.querySelector('#mail-pane');
+		const err = document.querySelector('.message-error, .error-fragment, [role="alert"]');
+		return {
+			url: location.pathname + location.search,
+			busy: !!document.querySelector('.htmx-request'),
+			sel: document.querySelectorAll('[data-message-row]').length,
+			error: err ? err.textContent.trim().slice(0, 120) : '',
+			text: pane ? pane.textContent.replace(/\s+/g, ' ').trim().slice(0, 120) : ''
+		};
+	})()`)
+	if err != nil {
+		return fmt.Sprintf("pane unreadable: %v", err)
+	}
+	return fmt.Sprintf("at %s, rows=%d, pending request=%v, error=%q, pane=%q", st.URL, st.Sel, st.Busy, st.Error, st.Text)
+}
+
+// clickMessageLinkLikeUser clicks the first row's message link at a point
+// verified to hit-test inside the link, the way a person does, and returns the
+// point it used. chromedp.Click cannot be trusted here: it clicks the centre
+// of the node's *first* content quad (DOM.getContentQuads()[0]), and since
+// v1.9 ticket 02 that quad is the 1x1 box of the link's visually-hidden
+// "From X: " prefix — measured at 1280x900 on the Sent folder, quad[0]'s
+// centre (640.5, 188.8) hit-tests the subject cell *outside* the link, while
+// the link rect's centre (749.4, 199.8) hit-tests the anchor itself and opens
+// the message (verified: URL pushed, view rendered). A text-node range
+// centre was also tried and is NOT reliable: an ellipsized row's text quad
+// extends past the clipped cell, and the walker can find no visible node at
+// all on some rows. The measurement and the click run in one action, so a
+// swap cannot move the row between them.
+func clickMessageLinkLikeUser(ctx context.Context) ([]float64, error) {
+	var point []float64
+	err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+		res, err := cdp.Call(ctx, t, runtime.Evaluate, runtime.EvaluateParams{
+			Expression:    messageLinkClickPointJS,
+			ReturnByValue: new(true),
+		})
+		if err != nil {
+			return fmt.Errorf("measuring the message link's text: %w", err)
+		}
+		if err := json.Unmarshal(res.Result.Value, &point); err != nil {
+			return fmt.Errorf("decoding the message link's text point: %w", err)
+		}
+		if len(point) != 2 {
+			return errors.New("the first message link rendered no visible text to click")
+		}
+		press := input.DispatchMouseEventParams{
+			Type:       input.DispatchMouseEventTypeMousePressed,
+			X:          point[0],
+			Y:          point[1],
+			Button:     input.MouseButtonLeft,
+			ClickCount: 1,
+		}
+		if _, err := cdp.Call(ctx, t, input.DispatchMouseEvent, press); err != nil {
+			return err
+		}
+		press.Type = input.DispatchMouseEventTypeMouseReleased
+		_, err = cdp.Call(ctx, t, input.DispatchMouseEvent, press)
+		return err
+	}))
+	return point, err
+}
+
 // checkHistory walks the flow the maintainer reported: select a folder, open a
 // message there and press Back. The folder selection must be a history entry
 // naming the folder, so Back restores that folder rather than INBOX; Forward
@@ -3439,16 +3552,18 @@ func checkHistory(ctx context.Context, base string) {
 		}
 	}
 
-	if err := doSteps(ctx, 25*time.Second,
-		chromedp.WaitVisible(chromedp.CSS(".message-link")),
-		chromedp.Click(chromedp.CSS(".message-link")),
-	); err != nil {
+	if err := doSteps(ctx, 25*time.Second, chromedp.WaitVisible(chromedp.CSS(".message-link"))); err != nil {
+		addResult("HISTORY", "FAIL", fmt.Sprintf("could not open a message in %q: %v%s", folderName, err, note))
+		return
+	}
+	clickPoint, err := clickMessageLinkLikeUser(ctx)
+	if err != nil {
 		addResult("HISTORY", "FAIL", fmt.Sprintf("could not open a message in %q: %v%s", folderName, err, note))
 		return
 	}
 	opened, ok := waitHistory(ctx, 15*time.Second, func(st historyState) bool { return st.Message })
 	if !ok {
-		addResult("HISTORY", "FAIL", fmt.Sprintf("opening a message rendered no message view%s", note))
+		addResult("HISTORY", "FAIL", fmt.Sprintf("opening a message rendered no message view%s (clicked %v, %s)", note, clickPoint, describePane(ctx)))
 		return
 	}
 
