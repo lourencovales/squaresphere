@@ -1891,15 +1891,15 @@ kbd {
    * lane sheds its ceiling instead of the subject losing all of its, and the fixed
    * origins stay put.
    *
-   * The sender's track is minmax(0, 5rem), not minmax(5rem, 8rem) (ticket 07, F1).
+   * The sender's track is minmax(0, 4.5rem), not minmax(5rem, 8rem) (ticket 07, F1).
    * A grid grows every track that has a definite growth limit *before* it expands
    * the flexible one, so an 8rem ceiling on the sender was paid for out of the
    * subject's lane: at 390px the tracks came out
    * `1.75rem 1rem 8rem 1.25rem 1.25rem 2.5rem 4.5rem`, i.e. the subject got 40px
    * while 128px of sender left the row truncating at three characters. With a
-   * zero floor and a 5rem ceiling the lane still widens to 5rem for a full row
+   * zero floor and a 4.5rem ceiling the lane still widens for a full row
    * and the whole leftover width lands in the subject (measured at 390px: sender
-   * 80px, subject 140px, time 72px). */
+   * 72px, subject the leftover, time 72px). */
   .message-row {
     grid-template-columns: 1rem minmax(0, 4.5rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 4.5rem;
     column-gap: var(--space-1);

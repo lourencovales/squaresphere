@@ -3463,10 +3463,10 @@ func clickMessageLinkLikeUser(ctx context.Context) ([]float64, error) {
 			ReturnByValue: new(true),
 		})
 		if err != nil {
-			return fmt.Errorf("measuring the message link's text: %w", err)
+			return fmt.Errorf("measuring the message link's click point: %w", err)
 		}
 		if err := json.Unmarshal(res.Result.Value, &point); err != nil {
-			return fmt.Errorf("decoding the message link's text point: %w", err)
+			return fmt.Errorf("decoding the message link's click point: %w", err)
 		}
 		if len(point) != 2 {
 			return errors.New("the first message link rendered no visible text to click")
