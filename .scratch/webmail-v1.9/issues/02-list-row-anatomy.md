@@ -1,6 +1,6 @@
 # 02: List row anatomy — inline flow with fixed origins
 
-**Status:** claimed
+**Status:** resolved
 **Type:** task
 **Blocked by:** 01
 
@@ -131,3 +131,22 @@ SVGs), tests in `internal/server/`.
 - Still open for ticket 03: the subject cell has no snippet yet (by design), and the glyph
   SVGs are not in the service worker's `SHELL_ASSETS` precache list — adding them means a
   cache-version bump, which is not this ticket.
+
+## Comments
+
+- Implemented by a worker subagent (tdd, use-modern-go, worktree), commit
+  "v1.9 ticket 02: the list as fixed-origin grid rows with glyphs and relative
+  ages" (20 files, +828/−464): table/thead removed for `.message-rows` grid
+  rows (tracks `1rem | minmax(8rem,14rem) | glyph ×2 | minmax(0,1fr) | time`),
+  SVG glyph slots masked in `--attention`, two-signal unread, `AgeLabel`
+  (Nm/Nh/Nd/Jan 2/Jan 2, 2006), 3 new test files + 9 legacy tests updated in
+  intent. Worker decisions (all accepted by review): phone track-narrowing
+  not restacking; an `Nm` bucket under an hour; the row link keeps row ink so
+  the unread dot is the list's only accent.
+- Independent review (reviewer subagent, fresh context): **APPROVED**, all
+  seven criteria PASS at source level, gate run by the supervisor (green).
+  Two P2s fixed in "v1.9 ticket 02: review follow-ups": the time track widened
+  3.5rem→5rem (4.5rem phone) so `Nov 1, 2025` cannot collide with the subject
+  lane; the link-ink rule documented in DESIGN.md's Message row bullet.
+  Noted for ticket 03: glyph SVGs are not in the service worker's SHELL_ASSETS
+  precache (needs a cache-version bump).
