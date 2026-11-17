@@ -29,9 +29,10 @@
 </div>
 <div class="mode-group" data-mode-group="read">
 <span class="mode-badge">READ</span>
+{{/* No j/k here: the opened-message fragment replaces the list, so those keys
+     are no-ops on this surface (ticket 05 review, P1) — the bar never names a
+     key that does nothing in its mode. */}}
 <ul class="mode-hints">
-<li><button type="button" class="mode-hint" data-mode-key="j" aria-label="Press j: next message"><span class="mode-hint-key">j</span> <span class="mode-hint-label">next message</span></button></li>
-<li><button type="button" class="mode-hint" data-mode-key="k" aria-label="Press k: previous message"><span class="mode-hint-key">k</span> <span class="mode-hint-label">previous message</span></button></li>
 <li><button type="button" class="mode-hint" data-mode-key="r" aria-label="Press r: reply"><span class="mode-hint-key">r</span> <span class="mode-hint-label">reply</span></button></li>
 <li><button type="button" class="mode-hint" data-mode-key="f" aria-label="Press f: forward"><span class="mode-hint-key">f</span> <span class="mode-hint-label">forward</span></button></li>
 <li><button type="button" class="mode-hint" data-mode-key="s" aria-label="Press s: flag"><span class="mode-hint-key">s</span> <span class="mode-hint-label">flag</span></button></li>

@@ -1,0 +1,11 @@
+{{define "keyboard-help-dialog"}}{{/* The help dialog every page carries, so the mode bar's `?` hint — and the
+     physical key — work wherever they are drawn (v1.9 ticket 05's review). The
+     shortcut table comes from the layout's own function, not a page model. */}}
+<dialog id="keyboard-help" class="keyboard-help-dialog" aria-labelledby="keyboard-help-title">
+<div class="keyboard-help-panel">
+<h2 id="keyboard-help-title">Keyboard shortcuts</h2>
+{{template "keyboard-shortcuts" (keyboardShortcuts)}}
+<form method="dialog"><button type="submit" class="keyboard-help-close">Close</button></form>
+</div>
+</dialog>
+{{end}}

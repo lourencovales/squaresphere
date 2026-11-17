@@ -468,7 +468,7 @@ func TestMessageListRendersSelectionControls(t *testing.T) {
 			t.Errorf("message list missing %q:\n%s", want, body)
 		}
 	}
-	if strings.Contains(body, "Move") {
+	if strings.Contains(body, "bulk-move") {
 		t.Errorf("the action bar renders a Move control without MOVE:\n%s", body)
 	}
 }

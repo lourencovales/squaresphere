@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
 // TestHelpDocumentsKeyboardShortcuts proves the help surface lists every
@@ -81,7 +83,7 @@ func shortcutGroups(list []shortcut) []string {
 // is documented twice, and each group's rows are contiguous so a single heading
 // per group is enough.
 func TestKeyboardShortcutsAreGrouped(t *testing.T) {
-	allowed := []string{shortcutGroupNavigation, shortcutGroupReading, shortcutGroupActions, shortcutGroupBulk}
+	allowed := []string{web.ShortcutGroupNavigation, web.ShortcutGroupReading, web.ShortcutGroupActions, web.ShortcutGroupBulk}
 	keys := make(map[string]bool, len(keyboardShortcuts))
 	var last string
 	closed := make(map[string]bool, len(allowed))

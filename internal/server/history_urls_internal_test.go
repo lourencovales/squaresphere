@@ -11,6 +11,7 @@ import (
 
 	"git.assilvestrar.club/lourenco/webmail"
 	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
+	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
 // parseTemplateSet parses the embedded templates directly, so a rendered-markup
@@ -18,7 +19,7 @@ import (
 // browser is given.
 func parseTemplateSet(t *testing.T) *template.Template {
 	t.Helper()
-	tpl, err := template.ParseFS(webmail.Templates(), "*.html", "partials/*.html")
+	tpl, err := web.ParseTemplates(webmail.Templates())
 	if err != nil {
 		t.Fatalf("parse templates: %v", err)
 	}

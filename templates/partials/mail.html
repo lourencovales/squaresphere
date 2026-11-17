@@ -75,12 +75,5 @@ hx-trigger="input delay:250ms, search, change" hx-indicator="#message-list-loadi
 </section>
 </div>
 {{if not .Pane}}{{template "realtime" .Messages}}{{end}}
-<dialog id="keyboard-help" class="keyboard-help-dialog" aria-labelledby="keyboard-help-title">
-<div class="keyboard-help-panel">
-<h2 id="keyboard-help-title">Keyboard shortcuts</h2>
-{{template "keyboard-shortcuts" .Shortcuts}}
-<form method="dialog"><button type="submit" class="keyboard-help-close">Close</button></form>
-</div>
-</dialog>
 </section>
 {{end}}

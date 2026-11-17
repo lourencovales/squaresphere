@@ -12,6 +12,14 @@ import (
 	"net/http"
 )
 
+// layoutFuncs are the template functions the base layout itself calls — data
+// every page needs (the keyboard-help dialog) without a per-handler model.
+func layoutFuncs() template.FuncMap {
+	return template.FuncMap{
+		"keyboardShortcuts": func() []Shortcut { return KeyboardShortcuts },
+	}
+}
+
 // layoutName is the template that wraps a page fragment in the full HTML
 // document. It is defined by templates/base.html.
 const layoutName = "base"
@@ -42,11 +50,18 @@ type Renderer struct {
 // New parses the base layout plus every page fragment. The layout lives at the
 // root of templatesFS; fragments live under partials/.
 func New(templatesFS fs.FS) (*Renderer, error) {
-	t, err := template.ParseFS(templatesFS, "*.html", "partials/*.html")
+	t, err := ParseTemplates(templatesFS)
 	if err != nil {
-		return nil, fmt.Errorf("parse templates: %w", err)
+		return nil, err
 	}
 	return &Renderer{templates: t}, nil
+}
+
+// ParseTemplates parses the layout and every fragment with the layout's own
+// template functions registered, so a caller that wants to execute a template
+// directly (a test asserting markup) sees exactly what the renderer parses.
+func ParseTemplates(templatesFS fs.FS) (*template.Template, error) {
+	return template.New(layoutName).Funcs(layoutFuncs()).ParseFS(templatesFS, "*.html", "partials/*.html")
 }
 
 // IsHTMX reports whether r is an htmx swap request and so expects a fragment

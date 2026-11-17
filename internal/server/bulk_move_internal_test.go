@@ -412,7 +412,7 @@ func TestMessageListOmitsTheMoveControlWithoutMOVE(t *testing.T) {
 		t.Errorf("folder LIST calls = %d without MOVE, want 0 (the destination tree is not built)", folders.calls)
 	}
 
-	for _, unwanted := range []string{`id="bulk-move-dest"`, "bulk-move", "Move to"} {
+	for _, unwanted := range []string{`id="bulk-move-dest"`, "bulk-move", `class="bulk-move-label"`} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("the action bar rendered %q without MOVE:\n%s", unwanted, body)
 		}

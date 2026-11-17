@@ -97,8 +97,13 @@ func messageRequest(t *testing.T, target string) *http.Request {
 // fragment body.
 func renderMessages(t *testing.T, s *Server, target string) string {
 	t.Helper()
+	// The htmx header scopes the response to the list fragment; a full page
+	// also carries the layout's keyboard-help dialog, whose own table is not
+	// the list's markup to test.
+	req := messageRequest(t, target)
+	req.Header.Set("HX-Request", "true")
 	rec := httptest.NewRecorder()
-	s.handleMailMessages(rec, messageRequest(t, target))
+	s.handleMailMessages(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("handleMailMessages(%s) status = %d, want 200", target, rec.Code)
 	}
