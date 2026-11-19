@@ -31,3 +31,9 @@ go.work.sum
 .pi-subagents/
 .env
 *.local.toml
+
+# --- webmail: browser-smoke build output and local shot dumps ---
+# Binary built from tools/browser-smoke/cmd/shots (not source)
+tools/browser-smoke/shots
+# Root-level screenshot dump from ad-hoc smoke runs; anchored to the repo root
+/shots/
