@@ -2660,3 +2660,325 @@ Render an empty search query as a neutral role=status hint state instead of the 
 - Independent reviewer pass per ticket
 
 ---
+
+## Phase v1.9-1: Port parcel's UI lessons to webmail
+
+Raise the perceived quality of the UI by porting parcel's information design and interaction affordances — not its pixels — onto a server-rendered htmx app with one stylesheet: the fixed-origin list row with reserved state-glyph slots, the snippet as the subject's second half, quote-depth encoding in the reader, the always-present mode hint bar, and accent-inked search matches. Recorded here after the fact: .scratch/webmail-v1.9/ was implemented, reviewed and closed (its spec's phase outcome) but no phase described it, so the blueprint stopped at v1.8-1. ADR-0018 carries the design-language decision.
+
+### Tasks
+
+### v1.9-1.1 ADR-0018: evolve the design language
+
+**Depends on:** none
+
+Record the design-language decision the phase's other tickets execute: the fixed-origin list row, the reserved state-glyph slot and the attention role (the second chroma, spent on starred/flagged state only), the quote-depth ramp, the mode bar and the yield of the fixed glyph reservation below 48rem. Ticket .scratch/webmail-v1.9/issues/01.
+
+**Acceptance criteria:**
+
+- ADR-0018 records the decisions and their measurements, superseding nothing in ADR-0016/0017 it does not name
+- New colour roles are theme-paired in both palettes
+- Tests pin that the new tokens exist and are paired
+
+**File targets:** `docs/adr/0018-design-language-evolution.md`, `DESIGN.md`, `static/app.css`, `internal/server/`
+
+### v1.9-1.2 List row anatomy: inline flow with fixed origins
+
+**Depends on:** v1.9-1.1
+
+Replace the message-list table (From/Subject/Date columns, the words "Flagged"/"Attachment") with one grid row of fixed-origin tracks: the unread dot's slot, a sender lane, two reserved state-glyph slots holding masked SVG glyphs in the attention ink, the subject, and the time. Ticket .scratch/webmail-v1.9/issues/02.
+
+**Acceptance criteria:**
+
+- Every row cell names its track; a row that omits a cell does not move the others
+- Flag and attachment are masked glyphs in reserved 1.25rem slots, never words
+- Unread is two signals: an accent dot and a 700 sender in the primary ink
+- Table markup and its styling are gone; tests pin the grid and the glyph ink
+
+**File targets:** `templates/partials/message-list.html`, `static/app.css`, `internal/server/messages.go`, `static/icons/`
+
+### v1.9-1.3 Snippet column: a preview line on every row
+
+**Depends on:** v1.9-1.2
+
+Carry a message preview into the envelope cache and render it as the second half of the subject line: subject in the row's ink, snippet after it in muted ink, the pair ellipsising as the one line the cell already clamps. Ticket .scratch/webmail-v1.9/issues/03.
+
+**Acceptance criteria:**
+
+- The snippet is stored through a migration in both dialects and served from the envelope cache
+- A row renders "Subject  snippet" as one flow with a fixed margin, not a space character
+- A message with no body fetched yet renders subject-only, and nothing shifts
+
+**File targets:** `migrations/sqlite/`, `migrations/postgres/`, `internal/store/migrate.go`, `internal/server/cache_messages.go`, `internal/server/messages.go`, `templates/partials/message-list.html`
+
+### v1.9-1.4 Reader: quote-depth encoding and an interpunct meta line
+
+**Depends on:** v1.9-1.1
+
+Encode quote depth in the message reader as indent plus a 4px quote-N-bar, a faint tint of the same hue and square corners, three levels then the deepest band repeats; and join the message's From value and date into one interpunct-separated line. The rules live in the frame's own sheet (internal/sanitize/message.css), the one context app.css cannot reach. Ticket .scratch/webmail-v1.9/issues/04.
+
+**Acceptance criteria:**
+
+- Depth classes reach the frame's stylesheet from the sanitizer, and three levels then repeat
+- The meta line is one line with a decorative interpunct and a labelled, visually hidden date
+- No new colour token; the ramp reuses the quote-N-bar trio
+
+**File targets:** `static/app.css`, `internal/sanitize/message.css`, `templates/partials/message.html`, `templates/partials/message-body.html`
+
+### v1.9-1.5 Mode hint bar: draw the keyboard
+
+**Depends on:** v1.9-1.1
+
+A permanent bar in the footer that shows each mode's keys as accent monospace glyphs with muted labels, keeps exactly one mode on screen, and makes each pair a real button so a press acts. Defined by tone alone: no top border, no layer, no shadow, and hidden below 48rem. Ticket .scratch/webmail-v1.9/issues/05.
+
+**Acceptance criteria:**
+
+- Exactly one mode group is visible, and a hint press performs its key
+- The bar's ink pairs clear the contrast gate on its own surface
+- The bar costs no space at phone width and takes no z-index
+
+**File targets:** `templates/base.html`, `static/app.css`, `static/keyboard.js`, `static/icons/`
+
+### v1.9-1.6 Search: colour the matches
+
+**Depends on:** v1.9-1.2, v1.9-1.3
+
+Mark the matched substring in accent ink inside both subject and snippet of a search result, with no background highlight, by building the match spans server-side. Ticket .scratch/webmail-v1.9/issues/06.
+
+**Acceptance criteria:**
+
+- Matches are marked in subject and snippet by the server, not by client script
+- No highlight fill and no new colour token
+- A query with no match and a store failure keep their existing presentations
+
+**File targets:** `internal/server/search.go`, `templates/partials/search.html`, `templates/partials/message-list.html`, `static/app.css`
+
+### v1.9-1.7 Phase-2 fixes from the browser-smoke visual pass
+
+**Depends on:** v1.9-1.5
+
+The defects the phase-2 visual pass found in the new markup: the phone row starving its subject (the sender lane's growth limit was paid for out of the subject, so the lane became minmax(0, 4.5rem)), the reader meta line's unseparated sender actions, and smoke-probe drift. The intermittent HISTORY failure proved to be the probe, not the product: a row link's visually-hidden prefix is its first content quad, so a content-quad click misses the link. Ticket .scratch/webmail-v1.9/issues/07.
+
+**Acceptance criteria:**
+
+- cmd/smoke exits 0 on the current tree and cmd/diag reports no FAIL
+- A phone capture shows the subject lane dominant with no dead-space truncation
+- The reader meta line reads as one separated line
+- Existing tests stay green; new tests pin the phone row and the probe checks
+
+**File targets:** `internal/server/messages_row_phone_css_test.go`, `static/app.css`, `templates/partials/message.html`, `cmd/smoke/`
+
+### Verification Gates
+
+- Formatting, build and vet
+  ```sh
+  gofmt -l . && CGO_ENABLED=0 go build ./... && go vet ./...
+  ```
+- Full test suite
+  ```sh
+  go test ./...
+  ```
+- Independent reviewer pass per ticket
+
+---
+
+## Phase v1.10-1: Page-shell grammar and the field primitive
+
+Stop every surface inventing its own page anatomy: define one page-shell grammar (title step, back-nav placement, panel chrome, the account-page column, a footer pinned to the viewport bottom) and one .field primitive, apply them to every route, then close what the missing primitives had hidden — state styling, phone density, message-row legibility, filters' contradictory branches, calendar desktop cells — and pin the result with a positive structural gate. Colour, elevation and the layout grammar's token values are untouched; the phase adds no route, handler or htmx behaviour beyond the one field the filters state ticket needs.
+
+### Tasks
+
+### v1.10-1.1 Page shell grammar
+
+**Depends on:** none
+
+Give the sheet one page anatomy instead of eight local decisions: the title step --text-title (1.1rem) consumed by every page and surface heading, the back-nav anchor above every heading, the .panel chrome declared once, the .page column (two form measures and a --pane-gap) for the account pages, and content measures taken from the grammar rather than restated. Ticket .scratch/webmail-v1.10/issues/01.
+
+**Acceptance criteria:**
+
+- TestAppCSSTitlesShareOneStep: every page and surface heading consumes var(--text-title), declared once on :root
+- TestAppCSSPhoneKeepsTheTitleStep: the phone query restates no heading size
+- TestAppCSSPanelIsOneRule: .panel carries the four token declarations and five surfaces stop restating a paint block
+- Each of the eight routes renders its form panel with a panel class (login exempt with its reason), and the back link precedes its heading
+
+**File targets:** `static/app.css`, `templates/base.html`, `templates/partials/search-page.html`, `templates/partials/calendar.html`, `templates/partials/compose.html`, `templates/partials/settings.html`, `templates/partials/contacts.html`, `templates/partials/filters.html`, `templates/partials/login.html`, `templates/partials/mail.html`, `internal/server/page_shell_css_test.go`, `internal/server/calendar_grammar_css_test.go`, `internal/server/settings_css_test.go`, `internal/server/account_pages_css_test.go`
+
+### v1.10-1.2 The .field primitive
+
+**Depends on:** v1.10-1.1
+
+One field row for every form: a label above its control, the ladder's smallest rung between them, the middle rung below, capped at --measure-form, with .field--wide releasing the cap for a control that is the panel's own content. Seven per-surface field classes and both 7rem label columns are deleted. Ticket .scratch/webmail-v1.10/issues/02.
+
+**Acceptance criteria:**
+
+- TestAppCSSFieldIsOnePrimitive: .field and .field label carry the pinned declarations and no retired field class survives (selector-boundary aware, .settings-field-error kept)
+- TestAppCSSComposeHasNoLabelColumn: compose states no 7rem and no .compose-field
+- Every template names the primitive; TestTemplateFieldClassesAreThePrimitive (ticket 10) proves the scan both ways
+- The co-edited tests that pinned the deleted rules land in the same change
+
+**File targets:** `static/app.css`, `templates/partials/compose.html`, `templates/partials/calendar.html`, `templates/partials/settings.html`, `templates/partials/contacts.html`, `templates/partials/filters.html`, `templates/partials/search.html`, `templates/partials/search-page.html`, `templates/partials/login.html`, `internal/server/page_shell_css_test.go`
+
+### v1.10-1.3 Pinned footer
+
+**Depends on:** v1.10-1.1
+
+End short pages on the status footer instead of in a 388-552px void: body becomes a viewport-height flex column, #main its stretching row, and .app-footer position: sticky; bottom: 0 — still in flow, still no layer. Ticket .scratch/webmail-v1.10/issues/03.
+
+**Acceptance criteria:**
+
+- TestAppCSSPinsTheFooterToTheViewportBottom: sticky and bottom: 0 required, the z-index/box-shadow/inset bans kept
+- TestAppCSSShellFillsTheViewportAboveTheFooter: body and #main state the two declarations that lift the footer
+- TestAppCSSDocumentsStackingOrder still counts exactly four z-index values
+- Rendered: contacts, search and login captures end on the footer within 1px of the viewport bottom
+
+**File targets:** `templates/base.html`, `static/app.css`, `templates/partials/mode-bar.html`, `internal/server/assets_test.go`
+
+### v1.10-1.4 Phone density
+
+**Depends on:** v1.10-1.1, v1.10-1.2
+
+Spend a phone's first screen on mail rather than chrome: the duplicate quick-filter label goes, the toolbar takes the touch control height, the quota folds into the folder chip strip, and the filter criteria collapse behind one native disclosure that renders open and is closed by nav.js. Ticket .scratch/webmail-v1.10/issues/04.
+
+**Acceptance criteria:**
+
+- TestAppCSSPhoneCompressesTheChrome and the quota-fold and duplicate-label tests pin the three rules
+- TestAppCSSAutoDensityDeclaresNothing and TestAppCSSDensityAdjustsOnlyThePitch pass unchanged
+- Rendered: at 390x844 the first row's ink is at y <= 220 and rows inside the fold are >= 14
+- The filter block is at most one 44px chip row, and the disclosure is a real details element
+
+**File targets:** `static/app.css`, `templates/partials/mail.html`, `templates/partials/message-list.html`, `templates/partials/search-page.html`, `internal/server/mail_density_css_test.go`
+
+### v1.10-1.5 Message-row legibility at 390px
+
+**Depends on:** v1.10-1.4
+
+Make the phone row readable: the sender lane becomes minmax(0, 5.5rem), the two reserved glyph slots collapse into one auto cell holding both glyphs, the time keeps 4.5rem, adjacent rows take a hairline separator, and the subject is the widest lane. ADR-0018's fixed-origin reservation yields below the breakpoint and is recorded as such. Ticket .scratch/webmail-v1.10/issues/05.
+
+**Acceptance criteria:**
+
+- TestAppCSSPhoneRowGivesTheSubjectTheWidestLane: all three row selectors carry the new arithmetic and the subject floors
+- TestAppCSSPhoneRowsAreSeparated: the phone rule draws the hairline and the base rule still draws none
+- TestAppCSSGlyphsAreAttentionInkInReservedSlots and TestAppCSSUnreadIsTwoSignals pass unchanged
+- A row with flag and attachment renders both glyphs inside the one cell
+
+**File targets:** `static/app.css`, `templates/partials/message-list.html`, `internal/server/messages_row_phone_css_test.go`
+
+### v1.10-1.6 State primitive
+
+**Depends on:** v1.10-1.1, v1.10-1.2
+
+Give the sheet one idiom per state instead of one per surface: a single .empty-state box, one grouped :disabled rule, two pointer idioms (row fill, boxed-control edge, link underline) plus the calendar's inset ring, one global a[aria-current="page"] rule, and an htmx indicator that reserves its line. Ticket .scratch/webmail-v1.10/issues/06.
+
+**Acceptance criteria:**
+
+- TestAppCSSEmptyStateIsOneRule: .empty-state carries the three declarations and no per-surface empty class survives
+- TestAppCSSDisabledControlsHaveOneIdiom: the grouped rule states three non-colour signals and no opacity
+- TestAppCSSHoverIsTwoIdioms and TestAppCSSHoverReachesTheUnderlineLessAnchors: no surface duplicates the shared hovers
+- TestAppCSSStylesAriaCurrentOnce and TestAppCSSIndicatorReservesItsLine pass
+
+**File targets:** `static/app.css`, `templates/partials/message-list.html`, `templates/partials/compose.html`, `templates/partials/folder-list.html`, `templates/partials/search.html`, `templates/partials/contacts.html`, `internal/server/state_css_test.go`
+
+### v1.10-1.7 Compose surface completion
+
+**Depends on:** v1.10-1.1, v1.10-1.2
+
+Finish compose as a page surface: the shared back link above the heading, the title step on #compose-title, a wrapped file control that keeps the control box at both scales, and a reserved status track so the sent/uploading line does not move the form. Ticket .scratch/webmail-v1.10/issues/07.
+
+**Acceptance criteria:**
+
+- The compose define block renders class="section-back" before its heading, in both entry points
+- TestAppCSSComposeFileControlIsAControl holds the control box at both scales
+- TestAppCSSComposeSitsOnTheFormMeasure still finds exactly one measure in the section
+- TestAppCSSComposeReservesTheStatusTrack: #compose-status keeps its line while empty
+
+**File targets:** `templates/partials/compose.html`, `static/app.css`, `internal/server/compose_css_test.go`, `internal/server/compose_internal_test.go`
+
+### v1.10-1.8 Filters coherence
+
+**Depends on:** v1.10-1.1, v1.10-1.2, v1.10-1.6
+
+Replace filters' four simultaneous contradictory states with one branch keyed on a new filtersPage.Loaded: unavailable notice, error plus a boxed Retry, or the editor. A write re-renders through the same view, so a rejected save keeps the user's text and a failed reload collapses to the error branch. The Scripts panel becomes one row and the editor's fields share the panel's ink edges. Ticket .scratch/webmail-v1.10/issues/08.
+
+**Acceptance criteria:**
+
+- TestFiltersRendersOneState: no branch renders a control belonging to another
+- The Revert anchor is a boxed secondary control, and each rule row wraps its controls in one container
+- TestAppCSSFiltersFieldsFillTheirPanels and TestAppCSSFiltersRowsShareOneControlColumn pin the geometry
+- Rendered: the 390px Then-select aligns to its row's control column and no placeholder is clipped
+
+**File targets:** `templates/partials/filters.html`, `static/app.css`, `internal/server/filters_internal_test.go`, `internal/server/account_pages_css_test.go`, `internal/server/filters.go`
+
+### v1.10-1.9 Calendar desktop cells
+
+**Depends on:** v1.10-1.1, v1.10-1.2
+
+Bound a busy desktop month cell with one rule and say what it hides: the first event row shows, the rest are hidden by the sheet, and .cell-more counts them as a plain anchor to the day view. Titles ellipsise inside their column and consecutive events take the row separator; the phone's stacked cell gives every row back and drops the count. Ticket .scratch/webmail-v1.10/issues/09.
+
+**Acceptance criteria:**
+
+- TestAppCSSCalendarCellTitlesStayInsideTheirColumn: the wide title ellipsises, the stacked one wraps
+- TestAppCSSCalendarCellEventsAreSeparated: the separator rule exists and the events list is bounded
+- The stacked-cell tests pass: height auto, overflow visible, every event row back, no count
+- Rendered: no title on THU 19 renders on more than one line and none leaves its column
+
+**File targets:** `static/app.css`, `templates/partials/calendar.html`, `internal/server/calendar_narrow_css_test.go`, `internal/server/calendar_grammar_css_test.go`
+
+### v1.10-1.10 Positive structural gate
+
+**Depends on:** v1.10-1.1, v1.10-1.2, v1.10-1.3, v1.10-1.6
+
+Add the missing half of the CSS gate: positive assertions that a route renders the shell primitives (panel, field, the title-token heading), that no template invents a field class, that the sheet's raw lengths are allowlisted with reasons, and that :root's declarations are inventoried. The gate is deliberately hand-maintained and reads structure, not pixels. Ticket .scratch/webmail-v1.10/issues/10.
+
+**Acceptance criteria:**
+
+- TestEveryRouteRendersTheShellPrimitives covers all eight routes and asserts login's exemption and its reason
+- TestTemplateFieldClassesAreThePrimitive and TestAppCSSRawLengthsAreAllowlisted each carry a table test proving both the pass and the fail path
+- Every allowlist entry has a non-empty reason
+- No existing negative assertion is weakened; the z-index count is unchanged
+
+**File targets:** `internal/server/page_shell_css_test.go`, `internal/server/page_shell_templates_internal_test.go`, `internal/server/compose_css_test.go`
+
+### v1.10-1.11 Documentation, blueprint and CI bookkeeping
+
+**Depends on:** v1.10-1.1, v1.10-1.2, v1.10-1.3, v1.10-1.4, v1.10-1.5, v1.10-1.6, v1.10-1.7, v1.10-1.8, v1.10-1.9
+
+Make the phase survive without being re-derived: bring DESIGN.md's Components and Typography sections back in line with the sheet (the row's track list and snippet, the mode bar, the focus-ring overrides, the second radius, the type scale, the token claim), document the phase's additions (.panel, .field, .empty-state, the page column, the pinned footer, the hover/disabled/aria-current idioms, the month-cell cap, the filters state machine), backfill the missing v1.9-1 phase and add v1.10-1 to docs/blueprint.json and regenerate docs/BLUEPRINT.md, narrow the CI path filter so DESIGN.md is no longer ignored, and record the phase's operational traps and its deliberately open backlog. Ticket .scratch/webmail-v1.10/issues/11.
+
+**Acceptance criteria:**
+
+- TestDesignMDMatchesAppCSS passes and the DESIGN.md diff contains no hunk inside the Colours section
+- Each class and value DESIGN.md names exists in static/app.css
+- python3 scripts/render-blueprint.py exits 0 and a second run leaves docs/BLUEPRINT.md byte-identical
+- docs/blueprint.json parses and contains v1.9-1 and v1.10-1 with twelve v1.10 tasks whose dependencies mirror their Blocked-by lines
+- A DESIGN.md-only commit runs the test job while a .scratch/-only commit still skips it
+
+**File targets:** `DESIGN.md`, `docs/blueprint.json`, `docs/BLUEPRINT.md`, `.gitea/workflows/ci.yaml`, `docs/dev-environment.md`, `docs/frontend.md`, `docs/coverage.md`
+
+### v1.10-1.12 Reader baseline tooling
+
+**Depends on:** none
+
+Restore the reader view to the screenshot baseline: cmd/shots aborts the whole run when one page fails to capture, so the message frame, action row and thread view had no images at all. The capture is fixed and the run per-page fault-tolerant, with the band-viewport decision recorded in both docs. Ticket .scratch/webmail-v1.10/issues/12.
+
+**Acceptance criteria:**
+
+- cmd/shots -pages compose-reply exits 0 and writes a non-empty image, three runs in a row
+- One failing page no longer aborts the rest; the summary lists what was attempted
+- The band-viewport decision is recorded in docs/dev-environment.md and tools/browser-smoke/README.md and matches the tool
+- The root module gains no browser dependency (go.mod and go.sum unchanged)
+
+**File targets:** `tools/browser-smoke/cmd/shots/`, `docs/dev-environment.md`, `tools/browser-smoke/README.md`
+
+### Verification Gates
+
+- Formatting, build and vet
+  ```sh
+  gofmt -l . && CGO_ENABLED=0 go build ./... && go vet ./...
+  ```
+- Full test suite
+  ```sh
+  go test ./...
+  ```
+- Rendered capture at 1440x900, 3072x1728 and 390x844 in both themes via tools/browser-smoke/cmd/shots (not CI)
+- Independent reviewer pass per ticket
+
+---

@@ -293,6 +293,16 @@ captures the surfaces at 1440×900, 390×844 and 3072×1728 in both schemes and 
 reports the document's `scrollWidth` against the viewport, so horizontal
 overflow is measured rather than eyeballed. Browser smoke stays outside CI.
 
+Two rules for a UI change, learned the hard way (details in
+[`dev-environment.md`](dev-environment.md#gotchas-for-the-next-agent)): **use the
+harness, not a hand-written `chromedp` probe** — an ad-hoc probe that leaves
+stdout open deadlocks the shell it was launched from, and `timeout` does not
+reap the child; and **re-seed before you capture** — `go test ./...` runs
+`tests/integration`, whose `TestFixtureCorpusSeedAndReset` ends by resetting
+`test1`'s INBOX, so a screenshot taken after a full suite run shows an empty
+mailbox, and `curl /mail` cannot exonerate it because the row list comes from an
+envelope cache that reconciles on the page's first long poll.
+
 ## The v1.7.1 boundary: the URL names the page
 
 v1.6 made message open, prev/next and Back deliberate history entries, but only

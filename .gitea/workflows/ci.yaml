@@ -13,8 +13,13 @@
 # the separate, tag-only Release workflow (.gitea/workflows/release.yaml), which
 # carries no path filters so a `v*` tag can never be skipped (gitea#34223).
 #
-# Non-code changes (markdown anywhere, .scratch/, docs/) are ignored: they skip
-# CI entirely.
+# `docs/` and `.scratch/` are ignored: the suite reads neither, so a commit that
+# touches only them skips CI. Markdown is NOT ignored as a class, because one
+# file the tests read is markdown — `TestDesignMDMatchesAppCSS`
+# (internal/server/assets_test.go) hand-parses DESIGN.md's `colors:` mapping and
+# fails when it drifts from the dark `:root` block in static/app.css. Ignoring
+# `**.md` meant a DESIGN.md-only commit never ran the one test that guards it.
+# So a markdown commit runs the suite; the cost is a cache-warm test run.
 #
 # Auth: checkout uses the job's built-in GITEA_TOKEN, which is scoped to this
 # repository and expires with the job. There is deliberately no REPO_SECRET any
@@ -35,7 +40,6 @@ on:
     # version branch still runs CI through the `pull_request` filter below.
     branches: [main, 'v*']
     paths-ignore: &noncode
-      - '**.md'
       - '.scratch/**'
       - 'docs/**'
   pull_request:

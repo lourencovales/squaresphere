@@ -106,10 +106,13 @@ daylight counterpart, not a second identity.
 | `quote-2-bar` | `#668c3a` | `#a7c080` |
 | `quote-3-bar` | `#d22e33` | `#e67e80` |
 
-Every token is declared in both palettes, so any rule may consume any token in
-either theme and no `var()` fallback is needed. `color-scheme` is declared on
-the document so form controls and scrollbars follow the same choice as the
-tokens.
+Every **colour** token is declared in both palettes, so any rule may consume any
+colour in either theme and no `var()` fallback is needed. Geometry is not
+palette-dependent and is therefore declared once, in the same light `:root`
+block: the layout grammar, `--glyph-slot`, `--radius` and `--text-title` have no
+dark restatement, and a rule that consumes one gets the same value in both
+themes. `color-scheme` is declared on the document so form controls and
+scrollbars follow the same choice as the tokens.
 
 Light cannot take the raw everforest values literally either — every raw light
 accent measures 2.1–3.1:1 on `bg0` — so five light tokens are **fitted inks**
@@ -158,10 +161,21 @@ whole application; surface headings are the body face one step larger, and no
 component restates a font stack. Code, shortcuts and anything the user must
 read character-by-character use the mono stack.
 
-Dense surfaces reduce size rather than typeface: metadata, badges and table
-cells step down from body size. Subject lines and folder names truncate instead
-of wrapping, and numeric columns — counts, sizes, timestamps — use tabular
-figures so they align down the column.
+Dense surfaces reduce size rather than typeface. The sheet's steps, and what
+takes each: `0.7rem` the hour grid's hour marks; `0.75rem` badges, the calendar's
+header rows and its event rows; `0.8rem` metadata (dates, the Earlier divider,
+the status footer, hints, the calendar's `+N more`); `0.85rem` legends and dense
+text (admin hints, the Sieve cap, compose's hint); `0.875rem` the offline
+banner's one line, the width of a hint between the dense and label steps;
+`0.9rem` every field label (the `.field` primitive's own step); `1rem` the one
+panel heading that is not a surface title; `--text-title` (`1.1rem`) every
+surface heading; and `1.15rem` the opened message's subject, the one line above
+the title step. `kbd` is relative, `0.85em` of whatever sets it. A new step is a
+design change, not a detail: the list above is every size the sheet declares.
+
+Subject lines and folder names truncate instead of wrapping, and numeric
+columns — counts, sizes, timestamps — use tabular figures so they align down
+the column.
 
 Reading measures are `72ch` (`--measure-prose`): the message body (on the
 plain-text element and on the HTML frame element), the message's notices,
@@ -169,8 +183,10 @@ attachments and pager, help prose, the filters hint, and the calendar's day grid
 and agenda. A quoted reply keeps its own layout inside the sandboxed frame; the
 measure stops at the frame boundary.
 
-Headings balance their line breaks and body copy balances ragged edges; spacing
-between letters is never adjusted by hand.
+Headings balance their line breaks and body copy balances ragged edges. Letter
+spacing is adjusted in exactly one place: the mode bar's badge is tracked
+(`letter-spacing: 0.08em`) so its uppercase word reads as a label on a tile
+rather than as a shout. Nothing else changes it.
 
 ## Layout
 
@@ -179,10 +195,14 @@ properties on `:root` rather than restated per component. Five rules cover every
 screen: a capped, centred shell; a reading or form measure per surface; one
 control scale; one spacing ladder; and a pane grid with fixed proportions.
 
-**The shell.** `#main` stops growing at `--shell-measure` (`84rem`) and centres
-what is left over, so a 1440- or 3072-pixel-wide window shows a balanced page
-with even gutters instead of a workspace pinned to its left edge. The offline
-banner and the status footer sit outside the shell and stay full-bleed.
+**The shell.** `body` is a viewport-height column (`min-height: 100vh`, then
+`100dvh`) whose content row stretches, and `#main` is that row: it stops growing
+at `--shell-measure` (`84rem`), centres what is left over, and takes the slack
+above the footer. A 1440- or 3072-pixel-wide window therefore shows a balanced
+page with even gutters instead of a workspace pinned to its left edge, and a
+short page ends on the footer rather than in a void. The offline banner and the
+status footer sit outside the shell and stay full-bleed
+(`TestAppCSSShellFillsTheViewportAboveTheFooter`).
 
 **Panes.** The desktop mailbox is a grid of two columns: a navigation sidebar
 between `--pane-sidebar-min` (`12rem`) and `--pane-sidebar-width` (`16rem`), and
@@ -195,12 +215,21 @@ scroll the page horizontally; the pane that overflows scrolls inside itself.
 **Measures.** `--measure-prose` (`72ch`) is the reading measure and
 `--measure-form` (`30rem`) the width a form's fields run to; `--measure-dialog`
 (`34rem`) caps a panel that opens over the page. Login is a centred
-`26rem`-capped panel and compose uses a `7rem` label column with full-width
-subject and message rows; the search form takes `--measure-form` (`30rem`).
+`26rem`-capped panel and the search form takes `--measure-form`. Compose has no
+label column: its column is `--measure-form` and every row is the `.field`
+primitive — label above control — with `.field--wide` for the controls that are
+the form's own content (subject, message, attachments), so the field rows and
+the message box share both ink edges
+(`TestAppCSSComposeHasNoLabelColumn`).
 
 The account pages — settings, contacts and filters — are pages rather than panes:
 one column of panels at most two form measures and a `--pane-gap` wide (`.page`),
-centred in the shell. Within it settings sets its preferences beside the send-as
+centred in the shell. `.page` is that column declared once —
+`calc(var(--measure-form) * 2 + var(--pane-gap))`, centred, its children a
+`--pane-gap` apart — and a page then says only how its own panels sit inside it
+(`TestAppCSSAccountPagesAreOneMeasuredColumn`). The page's `h1` is its first row
+and takes the title step with no margin of its own, so a surface cannot fall back
+to the browser's default heading size. Within it settings sets its preferences beside the send-as
 identities and closes with the reminders across the foot, contacts sets the
 address book beside the form that edits it, and filters stacks its panels in the
 order its own instructions describe. A delete confirmation is not a page: it
@@ -245,7 +274,9 @@ joining the stack.
 
 Sticky and fixed elements respect the device safe area. Full-height surfaces
 use dynamic viewport units so mobile browser chrome cannot clip them. The
-docked action bar's height is declared once, as `--bulk-bar-height` on `:root`
+status footer is `position: sticky; bottom: 0` — in flow and in paint order, so
+it takes no layer — and the docked action bar's height is declared once, as
+`--bulk-bar-height` on `:root`
 inside the narrow-width query, and reserved by both consumers — the list's last
 row and the in-flow footer, which is a sibling of `#main` and cannot inherit
 the token from the list. The declared height covers the two rows the bar wraps
@@ -263,41 +294,90 @@ shadow, blur or gradient: its panels separate by surface tone alone.
 
 ## Shapes
 
-Panels, inputs and buttons share a single corner radius, which is the only
-radius in the system; the shared control block takes its `rounded.base` from the
-same token, so a field and a button match the panel they sit in. Badges are
-pills — a full-round radius at their own size. Circular dots mark calendar
-colours. Nothing else is rounded, and an element is never partially rounded.
+Panels, inputs and buttons share a single corner radius, `--radius` (`6px`),
+which is the system's radius; the shared control block takes it from the same
+token, so a field and a button match the panel they sit in. Three shapes are not
+that radius and are the whole of the rest: badges and chips are pills (`999px`,
+a full round at their own size), circular dots mark calendar colours (`50%`),
+and `kbd` takes a deliberately smaller `4px` so a keycap reads as a sub-element
+of the control beside it rather than as a second button. A handful of elements
+are square (`border-radius: 0`) because they are bands — the mode bar's badge,
+the docked action bar's phone edge — not boxes. Nothing else is rounded, and an
+element is never partially rounded.
 
 ## Components
 
-- **Panel** — `surface` fill, `border` edge, `rounded.base`, middle-step
-  padding. Both the folder pane and the message pane are panels; a new surface
-  joins them rather than inventing a new container.
+- **Panel** — one rule, `.panel`: `surface` fill, `border` edge, `rounded.base`,
+  the middle rung of the padding ladder. Every surface that is a box names the
+  class instead of restating the paint — the mailbox panes, the toolbar, a
+  settings section, compose, the search page's criteria form — so the chrome is
+  decided once and cannot drift surface by surface. It carries no stacking level
+  and no position: a panel is chrome, not a layer. Login is the one painted
+  surface that keeps its own rule, because `.login` is the anonymous centred card
+  rather than a page column's panel and the two classes would double-paint the
+  same box. A new surface joins the class rather than inventing a container
+  (`TestAppCSSPanelIsOneRule`, `TestPageShellTemplatesNameThePanel`,
+  `TestEveryRouteRendersTheShellPrimitives`).
+- **Field** — one rule, `.field`: a label above its control, the ladder's
+  smallest rung between them, the middle rung below the row, capped at
+  `--measure-form`. `.field--wide` releases the cap for a control that *is* the
+  panel's own content — the message body, the Sieve script. Every form names it
+  (login, settings, contacts, filters, search, compose, the calendar's event
+  form), so no surface can restate a row or drift into a second label placement;
+  a label is muted ink at `0.9rem` on every surface (`TestAppCSSFieldIsOnePrimitive`,
+  `TestTemplateFieldClassesAreThePrimitive`).
 - **Toolbar** — a panel holding a surface heading and a row of actions that
-  wraps at narrow widths; the heading is the surface's only larger-than-body
-  text.
+  wraps at narrow widths. The heading is the surface's only larger-than-body
+  text, and it takes the one title step, `--text-title` (`1.1rem`), declared once
+  on `:root`: a page's `h1` and every surface title — the mail toolbar's, the
+  search page's, the calendar's, login's, `/help`'s, compose's — consume the same
+  property, so no surface falls back to the browser's default heading size and
+  reads two-thirds larger or smaller than the page beside it. The step holds at
+  the phone width too (`TestAppCSSTitlesShareOneStep`,
+  `TestAppCSSPhoneKeepsTheTitleStep`).
 - **Folder link** — full-width row; hover uses `surface-muted`, the current
   folder uses `selected` with a heavier weight, and the unread count sits in an
   `accent` pill aligned to the trailing edge. Below `48rem` the folder pane is
   one horizontally scrolling strip of chips instead: every folder, at any
   depth, is a pill-shaped chip in that row, and the current chip carries
-  `selected` and `aria-current`.
-- **Message row** — one grid row at every width, with fixed-origin tracks: the
-  unread dot's `1rem` slot, a sender lane (`minmax(8rem, 14rem)`, ellipsised, shed
-  to `minmax(5rem, 8rem)` below `48rem`), two `1.25rem` glyph slots for flagged
-  and attachment, the subject taking the leftover width, and the time right
-  aligned on its own track. There are no row separators: the pitch (`2.75rem`
-  default) and the fixed origins divide the rows, and only the semantic Earlier
-  divider draws a rule. Unread is two signals — an `accent` dot *and* a `700`
-  sender in `text` — while a read row drops the dot and renders the sender
-  regular in `text-muted`; the subject keeps its `600` weight in both states. The
-  date is a relative label (`3h`, `4d`, `Nov 1`, `Nov 1, 2025`) in tabular
-  figures, localized to the user's timezone, on a track wide enough for the
-  longest bucket. The subject link keeps the row's ink — weight, not the accent,
-  marks unread — so the unread dot stays the list's only accent-bearing element.
-  Size and flags have no column of
-  their own.
+  `selected` and `aria-current`. The current item is one state for the whole app:
+  folder links and the calendar's view links emit `aria-current="page"` and a
+  single global `a[aria-current="page"]` rule marks it with two non-colour
+  signals — a heavier stem and an underline — so the current folder does not
+  depend on the `selected` fill alone
+  (`TestAppCSSStylesAriaCurrentOnce`).
+- **Message row** — one grid row at every width, with fixed-origin tracks. Above
+  `48rem`: the unread dot's `1rem` slot, a sender lane (`minmax(8rem, 14rem)`,
+  ellipsised), two `1.25rem` glyph slots for flagged and attachment, the subject
+  taking the leftover width, and the time right-aligned on `5rem` (an `8rem`
+  track in search results, where the row names the folder ahead of the time).
+  Below `48rem` the row is five tracks — `1rem minmax(0, 5.5rem) auto
+  minmax(0, 1fr) 4.5rem` — and the arithmetic is deliberate: the sender's ceiling
+  was paid for out of the subject's lane when the lane kept a growth limit, so
+  the lane is `minmax(0, 5.5rem)` (zero floor, half of the identifying pair), the
+  two reserved glyph slots become one `auto` cell holding both glyphs, and the
+  subject is the widest thing in the row; search results keep their wider time
+  track and take it from the sender (`minmax(0, 4.5rem)`). The glyph cell is the
+  trade ADR-0018's fixed origins make at that width: a bare row pays only the two
+  gaps it sits between, a row with one glyph starts its subject 16px later and a
+  row with both 36px later
+  (`TestAppCSSPhoneRowGivesTheSubjectTheWidestLane`,
+  `TestAppCSSMessageRowIsAFixedOriginGrid`). Above the breakpoint there are no row
+  separators: the pitch (`2.75rem` default) and the fixed origins divide the rows,
+  and only the semantic Earlier divider draws a rule. Below it every row is
+  `44px` of one line, so adjacent rows are divided by a hairline `border` — the
+  first row keeps a clean top edge and the wide grid keeps its separator-free
+  anatomy (`TestAppCSSPhoneRowsAreSeparated`). Unread is two signals — an `accent`
+  dot *and* a `700` sender in `text` — while a read row drops the dot and renders
+  the sender regular in `text-muted`; the subject keeps its `600` weight in both
+  states. The subject is followed by the message's preview snippet, muted ink at
+  regular weight after a `--space-3` margin rather than a space character, so the
+  pair reads as one line and ellipsises as one cell; the margin is the same width
+  in every row. The date is a relative label (`3h`, `4d`, `Nov 1`, `Nov 1, 2025`)
+  in tabular figures, localized to the user's timezone, on a track wide enough for
+  the longest bucket. The subject link keeps the row's ink — weight, not the
+  accent, marks unread — so the unread dot stays the list's only accent-bearing
+  element. Size and flags have no column of their own.
 - **List header** — the mail pane's control strip, and the only place the folder
   names itself: the folder name as the surface heading, then one muted line of
   tabular figures with the folder total and, while filtering, `N matches`
@@ -335,12 +415,42 @@ colours. Nothing else is rounded, and an element is never partially rounded.
   new colour. The browser owns the focus trap, `Esc`, the backdrop and the return
   of focus to the trigger, so the component adds no layer, no shadow and no
   focus code of its own. Its table is the same grouped table `/help` renders.
-- **Status footer** — the last in-flow element on every page, outside `#main` and
-  every htmx target so no swap can remove the line it reports on: `border-top` on
-  `bg`, muted text at the small step, centred, carrying exactly one
-  `role="status"` word, Online or Offline. The word carries the state, so the ink
-  stays the metadata tone and the footer never becomes a second banner; it takes
-  no layer and, while a selection is on screen, reserves the docked bar's height.
+- **Status footer** — the last in-flow element on every page, outside `#main`
+  and every htmx target so no swap can remove the line it reports on: `border-top`
+  on `bg`, muted text at the `0.8rem` step, centred, carrying exactly one
+  `role="status"` word, Online or Offline. It is `position: sticky; bottom: 0`,
+  so a short page ends on it instead of in a void and a tall page scrolls
+  beneath it; sticky keeps it in flow and in paint order, so it still takes no
+  layer, and the phone query's bulk-action clearance is padding on this element
+  (`TestAppCSSPinsTheFooterToTheViewportBottom`). The word carries the state, so
+  the ink stays the metadata tone and the footer never becomes a second banner;
+  while a selection is on screen it reserves the docked bar's height.
+- **Mode bar** — the keyboard, drawn (v1.9). A band inside the footer, above the
+  connectivity line, holding a mode badge — a solid `accent` tile with square
+  corners and a tracked uppercase word in `accent-contrast` — then that mode's
+  key/label pairs, and the command hint at the right end. Each pair is a real
+  `<button>` because it presses a key, but it wears no keycap: no border, no
+  fill, no radius, and no hover box. The bar is defined by tone alone, taking
+  `surface` rather than the footer's `bg` for a measured reason (`accent` on `bg`
+  is 4.35:1 light, below AA for a 12.8px glyph), with no top border, no layer and
+  no shadow; it is hidden below `48rem`, where there is no keyboard to describe
+  (`TestAppCSSDrawsTheModeBarAsAPlainBand`, `TestAppCSSHoldsModeBarInkToTheGate`,
+  `TestAppCSSCostsNoSpaceForTheModeBarOnAPhone`).
+- **Hover and disabled state** — every pointer answer is stated once, in a
+  shared rule, so no surface invents its own. A row a click opens takes the
+  `surface-muted` fill (folder, calendar event, contact, message row). A boxed
+  control takes the `accent` edge and nothing else moves — no fill swap, no
+  brightness filter — with one recorded exception: the primary's rest edge *is*
+  the accent, so it takes a `--bg` rim instead (4.35:1 light, 6.70:1 dark, where
+  `--border-control` managed 1.40/1.49:1). A plain inline link thickens its
+  underline and keeps its ink. An anchor that switches its underline off — the
+  calendar's per-day create links and event titles — and the hour grid's event
+  block answer with the inset `accent` ring the calendar already draws around
+  today, which is not a fourth language but the one that surface had. A disabled
+  control says so three ways and only one is a colour: `text-muted` ink, the
+  decorative `border` edge and `cursor: not-allowed` — no opacity and no new token
+  (`TestAppCSSHoverIsTwoIdioms`, `TestAppCSSHoverReachesTheUnderlineLessAnchors`,
+  `TestAppCSSDisabledControlsHaveOneIdiom`, `TestAppCSSCalendarGridEventAnswersThePointer`).
 - **Search page** — two columns above `48rem`: a toolbar spanning both with the
   way back and the heading, the criteria form as a `surface` panel capped at
   `--measure-form` (`30rem`) in the leading column, and the results in the
@@ -409,19 +519,40 @@ colours. Nothing else is rounded, and an element is never partially rounded.
 - **Calendar month grid** — seven columns above `48rem`, one column of days
   below it. The wide grid is a real `<table>`: the day number leads each cell,
   and an event is one row of a muted tabular time, a colour dot and a title that
-  wraps inside its column instead of across the column edge. Stacked, the same
-  table is the month read as a list — the choice the narrow width needs, because
-  a phone's seven columns are about three rems each and clipped both the time
+  wraps inside its column instead of across the column edge. A busy day is
+  bounded by exactly one rule: the wide cell shows its first event row and hides
+  the rest, and `.cell-more` counts them as one link whose text is the whole
+  control (`+17 more`) and whose href is the day view — an ordinary anchor, so it
+  works with no script and takes the sheet's one link treatment. A cap on the
+  list as well would put two bounds on one quantity, so there is none
+  (`TestAppCSSCalendarCellShowsOneRowAndCountsTheRest`). Stacked, the same table
+  is the month read as a list — the choice the narrow width needs, because a
+  phone's seven columns are about three rems each and clipped both the time
   and the title. Every cell becomes a full-width row headed by its own date (the
   label the wide grid gives assistive tech alone) with a `+` that opens that
   day's create form, and its events listed under it across the full width; the
   fixed cell height and the overflow clip hold only above the breakpoint, so a
-  populated day never cuts an event off. The weekday header row gives way to
-  those per-cell labels, and because a display change on a table element strips
-  its native semantics, the table, its rows and its cells declare the roles a
-  table would otherwise have — the stacked month is still a table of dated cells
-  for assistive tech. The week and day hour grids keep their columns at every
-  width: their drag geometry is measured against those columns.
+  populated day never cuts an event off, every row comes back and the count goes.
+  The weekday header row gives way to those per-cell labels, and because a
+  display change on a table element strips its native semantics, the table, its
+  rows and its cells declare the roles a table would otherwise have — the stacked
+  month is still a table of dated cells for assistive tech. The week and day hour
+  grids keep their columns at every width: their drag geometry is measured
+  against those columns.
+- **Filters page** — one state at a time, and one truthful branch. The page
+  renders `filters-unavailable` (no filter store wired, one quiet notice), or
+  `filters-error` with one boxed Retry (the store is wired but the load failed),
+  or the editor (picker, name field, textarea, Sieve cap, rule builder, actions).
+  The branch keys on `Loaded` — did the store return this page's script list? —
+  and not on the error text, so a failed *save* keeps the editor and the text the
+  user just typed, which is still fixable. A write re-renders through the same
+  view, so a rejected save lands in an editor whose picker shows the real scripts,
+  and if that reload fails too the page collapses to the error branch rather than
+  showing half a page (`TestFiltersRendersOneState`). The editor's panels are the
+  page's width: the Scripts row is one flex line whose picker takes the leftover
+  width, and `.filters-editor .field` releases the primitive's measure so the name
+  input and the textarea share both ink edges
+  (`TestAppCSSFiltersFieldsFillTheirPanels`, `TestAppCSSFiltersRowsShareOneControlColumn`).
 - **Confirmation view** — a panel-headed surface that replaces what it acts on:
   a heading naming the object, one identifying line (subject, name, address —
   never a body), and two actions, Confirm in `danger` ink and Cancel as a plain
@@ -431,10 +562,22 @@ colours. Nothing else is rounded, and an element is never partially rounded.
   empty until something is announced. Listed here only so nobody styles them
   into view; they carry no visual design.
 - **Focus ring** — a two-pixel `focus` outline (yellow in everforest) offset
-  from the control, drawn by one global rule for every interactive element. No
-  component overrides it.
-- **Empty state** — a muted line of text plus exactly one next action. It
-  occupies the pane it replaces and never collapses the layout.
+  `2px` from the control, drawn by one global `:focus-visible` rule for every
+  interactive element. Three things state a ring of their own and each says why:
+  `.grid-event:focus-visible` takes the accent at `1px` offset (the calendar's
+  event block is the one place the ring sits inside a clipped, filled box), and
+  the calendar's underline-less anchors — the per-day create links, an event's
+  title, the hour grid's event block — answer the pointer with an inset accent
+  ring, which is also how today's cell is marked. The `#main` and
+  `.confirm-delete h2` programmatic focus targets suppress the ring, because
+  neither is a control. Everything else uses the global ring.
+- **Empty state** — one rule, `.empty-state`, and one meaning: a muted line of
+  text plus exactly one next action. The element names both `.panel` and
+  `.empty-state`, so the box is the panel's surface and edge and the rule adds
+  only the inset — `margin: 0` and a middle-rung padding — because as a bare
+  paragraph the notice inherited the browser's margins and hugged its own left
+  border. It occupies the pane it replaces and never collapses the layout
+  (`TestAppCSSEmptyStateIsOneRule`).
 - **Error state** — `danger` text placed at the point of failure, with the
   control that caused it still visible and correctable.
 

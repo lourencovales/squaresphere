@@ -238,10 +238,38 @@ compose autosave, and full keyboard nav.
 - ManageSieve (4190) is unreachable on the reference server: the filter editor
   renders, its write path `SKIP`s with the observed reason.
 - **Warm-cache gotcha:** the message-list checks read the app's envelope cache.
-  Running the integration suite resets `test1`'s INBOX, and a re-seed while the
+  Running the integration suite resets `test1`'s INBOX (see the next-but-one
+  bullet), and a re-seed while the
   app holds a live watcher may not reach the cache before the probe reads it —
   restart the app so its first long poll reconciles (it does so in well under a
   second), then run the probes.
+- **The root suite empties `test1`'s INBOX, and `/mail` cannot tell you
+  otherwise.** `go test ./...` runs `tests/integration`, and one of its tests —
+  `TestFixtureCorpusSeedAndReset` — ends by running `scripts/reset-mail.sh test1`,
+  which **expunges the seeded fixture corpus from `test1`'s INBOX** (only messages
+  carrying both `X-Webmail-Corpus: v1` and `X-Corpus-Case`, so a mailbox whose
+  mail came from `seed-mail.sh` ends up empty). That reset is in that test's body,
+  not a suite-wide fixture teardown, and no other integration test touches
+  INBOX — but the full `go test ./...` runs it, so any screenshot, smoke run
+  or measurement taken after a full suite run sees an empty mailbox and reports a
+  fake defect. Re-seed before capturing — `scripts/seed-mail.sh test1` — and
+  verify over IMAP, e.g. an implicit-TLS `SELECT INBOX` on
+  `mail.assilvestrar.club:993` returning `MESSAGES = 50`. **`curl /mail` is not a
+  valid check**: the row list is served from the envelope cache, which reconciles
+  on a page's first `/mail/updates` long poll, so curl can report zero rows
+  against a perfectly healthy mailbox (and, worse, against a populated one during
+  a render you then trust). Check the mailbox over IMAP, the render through the
+  app.
+- **Ad-hoc `chromedp` probes hang an agent's shell; use the harness.**
+  `tools/browser-smoke/cmd/{smoke,shots,diag}` already own browser lifetime,
+  timeouts and output. Two hand-written probes in v1.10 deadlocked an agent's
+  shell for over four minutes: the probe printed an error and exited without
+  closing stdout, so the reading side never saw EOF — and killing the wrapper
+  with `timeout` does not kill the child, so the hang outlives the command that
+  looked like it ended. If a probe is genuinely unavoidable: redirect its output
+  to a file (never to the shell's stdout), close stdin, and kill anything
+  running longer than about three minutes — including its
+  `chrome-headless-shell` children, which are not reparented to the wrapper.
 - Keep the browser tooling in the nested module: the **main module must not
   depend on browser tooling** — do not add `chromedp` or a browser test to the
   root `go.mod`.

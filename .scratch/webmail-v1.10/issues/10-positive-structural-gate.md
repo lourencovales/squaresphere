@@ -324,7 +324,7 @@ that lives beside its negative sibling).
 - `**Status:**` left `open`; `static/app.css` is the only product file changed (no template edit was
   needed); no commit, push, tag or stash; nothing staged; `:8080` untouched.
 
-- **Close-out (2026-10-06) — resolved.** Both closure reviews are in, every finding they raised is
+- **Close-out (2026-11-19) — resolved.** Both closure reviews are in, every finding they raised is
   closed, and the last three one-loop fixes landed in the same change.
 
   *Artifacts and verdicts.* `ticket-10-pass.md` (pass 1) → CHANGES REQUESTED;
