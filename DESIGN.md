@@ -186,7 +186,9 @@ measure stops at the frame boundary.
 Headings balance their line breaks and body copy balances ragged edges. Letter
 spacing is adjusted in exactly one place: the mode bar's badge is tracked
 (`letter-spacing: 0.08em`) so its uppercase word reads as a label on a tile
-rather than as a shout. Nothing else changes it.
+rather than as a shout. Nothing else changes it; a rule that sets it is a design
+change, not a detail, and the calendar's micro-labels are tested to carry none
+(`TestAppCSSCalendarMicroLabelsDropLetterSpacing`).
 
 ## Layout
 
@@ -254,6 +256,12 @@ align on a common grid. The calendar toolbar is a three-column grid — period
 navigation, view switcher, new event — that becomes two deliberate rows below
 `48rem`.
 
+Every measure, rung and control height is consumed from `:root` and never
+restated: a literal length where a token exists fails
+`TestAppCSSRawLengthsAreAllowlisted`, and a token invented on `:root` fails
+`TestAppCSSRootDeclarationsAreInventoried`. The ladder therefore cannot grow a
+step without an argument recorded beside it, and neither can the grammar.
+
 The one width query is `max-width: 48rem`; no other breakpoint exists. Below it
 the shell narrows rather than restacking: the app bar keeps Compose and folds
 the destinations and the session controls into a menu disclosure, the folder
@@ -266,11 +274,12 @@ disclosure.
 The grammar caps and composes; it does not compact. Density stays comfortable at
 every width, and a cap is a maximum, never a target.
 
-Layering is a short, closed stack: in-grid affordances, an element being
-dragged, the skip link, and the sticky offline banner, in that order. Nothing
-else takes a layer. The action bar below `48rem` is positioned (`sticky`, then
-`fixed`) and declares no `z-index`, so it paints above the in-flow rows without
-joining the stack.
+Layering is a short, closed stack of exactly four `z-index` values: `2` for
+in-grid affordances, `5` for an element being dragged, `10` for the skip link,
+and `100` for the sticky offline banner. Nothing else takes a layer, and
+`TestAppCSSDocumentsStackingOrder` fails on a fifth. The action bar below
+`48rem` is positioned (`sticky`, then `fixed`) and declares no `z-index`, so it
+paints above the in-flow rows without joining the stack.
 
 Sticky and fixed elements respect the device safe area. Full-height surfaces
 use dynamic viewport units so mobile browser chrome cannot clip them. The
@@ -291,6 +300,21 @@ Anything that needs to read as raised uses `surface` on top of `surface-muted`,
 not a shadow. An element that needs to read as transient (the offline banner)
 positions itself, it does not float. The everforest dark palette added no
 shadow, blur or gradient: its panels separate by surface tone alone.
+
+No rule declares a `box-shadow`, a `filter: blur()`, a gradient or a
+`backdrop-filter`, and each component's test holds the ban inside the rule it
+guards (`TestAppCSSMessageRowIsAFixedOriginGrid`,
+`TestAppCSSActionBarIsStickyUnderTheHeader`,
+`TestAppCSSDrawsTheModeBarAsAPlainBand`) rather than across the whole sheet,
+so a rule outside those guards is caught by reading this paragraph.
+
+## Motion
+
+The sheet declares no `transition` and no `@keyframes`: motion enters as a
+decision, not as a default, and one arrives with its `prefers-reduced-motion`
+branch in the same change. What may move is `transform` and `opacity`; a layout
+property never animates, feedback stays under `200ms`, and nothing moves
+before the user does.
 
 ## Shapes
 
@@ -577,7 +601,13 @@ element is never partially rounded.
   only the inset — `margin: 0` and a middle-rung padding — because as a bare
   paragraph the notice inherited the browser's margins and hugged its own left
   border. It occupies the pane it replaces and never collapses the layout
-  (`TestAppCSSEmptyStateIsOneRule`).
+  (`TestAppCSSEmptyStateIsOneRule`). A new surface joins that idiom rather than
+  inventing a class of its own, and the retired per-surface classes
+  (`.message-empty`, `.search-empty`, `.folder-empty`) are tested to be gone.
+- **Unavailable state** — a surface that cannot render says so in its own slot,
+  `.calendar-unavailable` and `.filters-unavailable`: one quiet notice naming the
+  reason and pointing at no action, because there is none to offer. It is not an
+  empty state and does not borrow `.empty-state`.
 - **Error state** — `danger` text placed at the point of failure, with the
   control that caused it still visible and correctable.
 
@@ -613,6 +643,11 @@ selection tint.
   (`internal/sanitize/message.css`) styles reader chrome there and nothing the
   message owns.
 - Do respect `prefers-reduced-motion`; don't animate unless it was asked for.
+  The sheet ships zero transitions and zero keyframes, so motion arrives as a
+  decision rather than as a default.
+- Do compose a new surface from `.panel`, `.field` and `.empty-state`; don't
+  invent a per-surface container, form row, empty state or control size — each
+  primitive has a test that fails on a second rule.
 - Do compose from the layout grammar on `:root` — the shell measure, the
   measures, the control scale, the spacing ladder, the pane proportions; don't
   restate a width, a control height or a gap as a literal, and don't let content

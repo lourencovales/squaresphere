@@ -2,8 +2,9 @@
 
 Phase `webmail-v1.10` (UI composition), commit range `50f6856..1e5ca91`, thirteen commits,
 twelve tickets resolved. Every item below is a debt the phase found and deliberately did
-**not** pay; none of these was fixed in the phase. Levers are named, decisions are not
-taken. The lessons behind them are in [`docs/agents/engineering-lessons.md`](../../docs/agents/engineering-lessons.md).
+**not** pay; none of these was fixed in the phase, except item 2, resolved by a pass after
+it. Levers are named, decisions are not taken. The lessons behind them are in
+[`docs/agents/engineering-lessons.md`](../../docs/agents/engineering-lessons.md).
 
 ## 1. The capture fixture dies to the repo's own test suite
 
@@ -32,7 +33,7 @@ the interim workaround.
 (the fixture messages are still in `test1`'s INBOX, verified over IMAP), and the doc's
 re-seed protocol can be deleted rather than obeyed.
 
-## 2. The design rules live in a gitignored directory
+## 2. The design rules live in a gitignored directory — **resolved**
 
 **What.** `.gitignore:30` ignores `.pi/`, so `.pi/skills/design/baseline-ui/SKILL.md` — which
 prescribes the empty-state classes, the type scale, and the hover and disabled rules — is not
@@ -56,6 +57,18 @@ per-machine drift.
 **Done looks like.** (a): one source per rule in `DESIGN.md`, a test that keeps it honest, and
 a skill that says where the rules live instead of restating them.
 
+**Resolved by option (a).** The prescriptive content moved into
+[`DESIGN.md`](../../DESIGN.md), which is versioned: the token-only ratchet under `## Layout`
+("Rhythm"), motion as its own `## Motion`, the letter-spacing ban under `## Typography`, the
+four `z-index` values under `## Layout` ("Layering"), the per-rule ban on `box-shadow`,
+`blur()`, gradients and `backdrop-filter` under `## Elevation & Depth`, and the empty-state
+and unavailable-state slots under `## Components` ("Empty state", "Unavailable state").
+Each rule names the test that enforces it where one exists, so a gate reads differently from
+a wish. `.pi/skills/design/baseline-ui/SKILL.md` is now a pointer: it names those sections and
+those tests and holds no enumeration of classes, sizes or layers. Two facts no longer have
+two homes — `TestDesignMDMatchesAppCSS` already keeps the colour block honest, and
+`TestAppCSSRootDeclarationsAreInventoried` keeps the grammar's block honest.
+
 ## 3. Three versions are untagged and the changelog is stale
 
 **What.** `CHANGELOG.md` tops out at `[v1.7.1] - 2026-11-04`. v1.8, v1.9 and v1.10 all exist
@@ -70,6 +83,17 @@ release — and three shipped phases are invisible to anyone reading the changel
 **Options.** Write the three missing sections from the committed history, then tag; or skip
 tagging deliberately and record why. Phase close is not a release, so this is a maintainer
 decision either way.
+
+**Decision (maintainer): tagging is declined for now.** A phase close is not a release: no
+release is being cut, nothing is being published, and a version tag would promise a
+compatibility guarantee this project has made nowhere. v1.8, v1.9 and v1.10 stay untagged and
+`CHANGELOG.md` keeps topping out at `[v1.7.1] - 2026-11-04`.
+
+**The operational warning stands, and gets worse with age.** `.gitea/workflows/release.yaml`
+extracts the `## [vX.Y.Z]` section as the release body, so whoever tags these later must write
+the three changelog sections **first**, from the committed history, and only then push the
+tags. A tag pushed ahead of its section publishes an empty release, and the phase's record
+would be a blank page with a version number on it.
 
 **Done looks like.** Either `CHANGELOG.md` carries `[v1.8.0]`, `[v1.9.0]`, `[v1.10.0]` and the
 tags exist, or a line in this file says tagging was declined and on what grounds.
