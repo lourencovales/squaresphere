@@ -327,3 +327,19 @@ decision 5, `TestLayoutRendersTheModeBarInTheFooter`).
   measured and the shell is unchanged; the sole red in the suite is an unrelated
   transport outage, recorded here rather than papered over. Tall-page sticky
   behaviour at the 390px fold remains ticket 04's re-measure, as designed.
+
+### 2026-11-19 — SMTP certificate exception LIFTED
+
+The submission service on `mail.assilvestrar.club:587` has now reloaded the
+renewed certificate — `sha256 Fingerprint=76:CC:45:C0:41:F8:0B:C1:DF:99:79:B4:A3:EB:4C:A2:F2:16:E2:FF:D1:3E:C1:BC:CE:CE:2A:0E:10:57:66:F9`,
+`notBefore=Nov 16 18:35:49 2026 GMT`, `notAfter=Feb 14 18:35:48 2027 GMT`,
+issuer Let's Encrypt YE1 — so the pass-3 note above ("SMTP … the **expired**
+certificate", "environmental and unrelated to this ticket") is superseded and
+stands only as what was true at 11:23 that day.
+The gate now runs green with the three SMTP-egress tests included: ticket 04's
+pass recorded `go test -count=1 ./...` **exit 0**, 30 packages `ok`,
+`tests/integration` 47.99s, with `TestDevEnvironmentSMTP`, `TestSendRoundTrip` and
+`TestComposeSendCopiesToSentFolder` passing
+([`../../ui-audit/ticket-04-pass.md`](../../ui-audit/ticket-04-pass.md)).
+The environmental exemption no longer applies to any subsequent ticket: a red in
+those three tests is a real failure, not an outage to record and move past.

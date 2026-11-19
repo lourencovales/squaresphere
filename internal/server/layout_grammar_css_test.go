@@ -159,10 +159,13 @@ func TestAppCSSMeasureTokensMatchTheSurfaces(t *testing.T) {
 
 // phoneControlRule returns the 48rem query's block that states the phone step of
 // the control scale, so the assertion stays on the query that owns the scale
-// rather than on the first width query in the sheet.
+// rather than on the first width query in the sheet. The block is found by the
+// docked action bar's exception, because other phone rules state the same
+// 44px step for their own reasons (the mail title card and the filter
+// disclosure's summary, v1.10 ticket 04) and sit earlier in the sheet.
 func phoneControlRule(t *testing.T, css string) string {
 	t.Helper()
-	at := strings.Index(css, "min-height: var(--control-height-touch)")
+	at := strings.Index(css, "\n  .bulk-actions button {")
 	if at < 0 {
 		t.Fatal("app.css never states the phone control step")
 	}

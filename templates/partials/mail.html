@@ -49,6 +49,15 @@
 <section class="mail-pane" id="mail-pane" aria-label="{{if .Pane}}{{.PaneLabel}}{{else}}Message list{{end}}">
 {{if .Pane}}{{.Pane}}{{else}}
 <div class="list-header">
+{{/* The criteria sit behind one native disclosure (v1.10 ticket 04). It renders
+     open, so the desktop shows the filter block with no summary and no click,
+     and a phone whose script never runs keeps the criteria too; on a phone the
+     script narrows it to its summary row, which is where the pane's first
+     ~107px of chrome goes (measured: 200px closed against 307px open at
+     390×844). data-filter-active is what keeps it open while a
+     filter is in force, so the chips being edited cannot vanish under them. */}}
+<details class="list-filters" open{{if .Messages.Filtering}} data-filter-active{{end}}>
+<summary>Filter</summary>
 {{/* A refinement of this page, not a new location: it replaces the current
      history entry rather than adding one, and the entry it leaves is the mail
      page (the server answers with HX-Replace-Url), never the /mail/messages
@@ -69,6 +78,7 @@ hx-trigger="input delay:250ms, search, change" hx-indicator="#message-list-loadi
 </div>
 <noscript><button type="submit">Apply filter</button></noscript>
 </form>
+</details>
 </div>
 {{template "message-list" .Messages}}
 {{end}}

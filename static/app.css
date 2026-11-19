@@ -996,6 +996,17 @@ a {
   max-width: var(--measure-form);
 }
 
+/* The criteria are a disclosure (v1.10 ticket 04): on every width above the
+ * breakpoint the block is drawn as it always was, with no summary to open and
+ * no click to make. The template renders the details open, so the desktop needs
+ * nothing from this rule but the one piece of disclosure chrome a phone uses.
+ * Below 48rem the summary is the block's single row until the user asks for the
+ * criteria: opening it costs the pane's chrome the difference between the
+ * measured 200px closed and 307px open at 390×844, i.e. ~107px of the fold. */
+.list-filters > summary {
+  display: none;
+}
+
 /* A chip is a checkbox behind a pill: the platform box stays visible and a
  * checked chip also takes a heavier label, so the state is never colour alone
  * and the chip's edge stays the control boundary. */
@@ -1820,10 +1831,13 @@ kbd {
     padding: var(--space-2);
   }
 
+  /* The title card compresses to one control-height row carrying the title,
+   * Compose and Menu: the phone cannot spend a desktop bar's padding on it. */
   .mail-toolbar {
-    gap: 0.4rem 0.5rem;
-    padding: 0.4rem 0.5rem;
-    margin-bottom: 0.5rem;
+    gap: var(--space-1) var(--space-2);
+    padding: 0 var(--space-2);
+    min-height: var(--control-height-touch);
+    margin-bottom: var(--space-2);
   }
 
   .mail-toolbar h1 {
@@ -1862,6 +1876,25 @@ kbd {
     flex-direction: column;
   }
 
+  /* The block opens as a summary row and nothing else: the criteria it holds
+   * cost the fold nothing until the user taps it, and the row is the native
+   * summary, so it is announced and keyboard-operable without ARIA. */
+  .list-filters > summary {
+    display: flex;
+    align-items: center;
+    min-height: var(--control-height-touch);
+    padding: 0 var(--space-2);
+    background: var(--surface-muted);
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius);
+    cursor: pointer;
+  }
+
+  /* Open, the summary heads the criteria instead of running into them. */
+  .list-filters[open] > summary {
+    margin-bottom: var(--space-2);
+  }
+
   /* The label takes the row and the field fills it, so the filter stays one
    * block above the rows instead of sharing a line with the chips. */
   .quick-filter-label {
@@ -1889,16 +1922,49 @@ kbd {
 
   /* The folder pane becomes one horizontally scrolling strip of chips: the two
    * wrapper levels are flattened so every folder, at any depth, is a chip in the
-   * same row, and the pane keeps its panel but drops its padding. */
+   * same row, and the pane keeps its panel but drops its padding.
+   *
+   * The strip and the quota are one row (v1.10 ticket 04): the quota is a
+   * trailing muted segment rather than a third line under the chips, so the
+   * card is the height of the chips alone. */
   .folder-pane {
-    padding: 0.25rem 0.4rem;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-2);
   }
 
   .folder-list {
     display: flex;
-    gap: 0.35rem;
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: var(--space-1);
     overflow-x: auto;
     padding-bottom: 0.15rem;
+  }
+
+  .folder-quota {
+    flex: 0 0 auto;
+    /* A trailing segment keeps its own width but may not outgrow the pane,
+     * which is what bounds the meter below instead of a percentage of a box
+     * the meter itself sizes. */
+    max-width: 100%;
+    flex-direction: row;
+    gap: var(--space-2);
+    margin-top: 0;
+  }
+
+  /* The meter is a sidebar-filling percentage in the stack (`width: 100%` of
+   * the column under the folders). In this row the quota is sized by its own
+   * content, so that percentage would resolve against the very box the bar's
+   * width decides — a cyclic constraint whose outcome depends on the engine.
+   * It takes its intrinsic replaced-element width instead, shrinks rather than
+   * pushing the strip or the panel, and the pane's bound keeps it finite.
+   */
+  .folder-quota .quota-bar {
+    flex: 0 1 auto;
+    width: auto;
+    min-width: 0;
   }
 
   .folder-item,
