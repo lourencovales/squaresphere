@@ -2,11 +2,14 @@
 
 Phase `webmail-v1.10` (UI composition), commit range `50f6856..1e5ca91`, thirteen commits,
 twelve tickets resolved. Every item below is a debt the phase found and deliberately did
-**not** pay; none of these was fixed in the phase, except item 2, resolved by a pass after
-it. Levers are named, decisions are not taken. The lessons behind them are in
+**not** pay. None was fixed inside the phase; items 1, 2 and 4 and item 5's selection
+column were closed by passes afterwards, each marked below with the commit that closed it
+and the check that verified it. The drift in item 5, the tagging decision in item 3 and the
+pixel lane in item 6 stay open. Levers are named, decisions are not taken. The lessons
+behind them are in
 [`docs/agents/engineering-lessons.md`](../../docs/agents/engineering-lessons.md).
 
-## 1. The capture fixture dies to the repo's own test suite
+## 1. The capture fixture dies to the repo's own test suite — **resolved**
 
 **What.** `go test ./...` runs `tests/integration`, which expunges `test1`'s INBOX from an
 in-body reset (`runFixtureScript(t, root, "reset-mail.sh", account)` at
@@ -32,6 +35,20 @@ the interim workaround.
 **Done looks like.** `scripts/seed-mail.sh test1` remains valid after `go test -count=1 ./...`
 (the fixture messages are still in `test1`'s INBOX, verified over IMAP), and the doc's
 re-seed protocol can be deleted rather than obeyed.
+
+**Resolved by `2c24e57` + `a01f290`, verified in the tree 2026-11-19.** Four facts, each
+checked rather than inferred from the commits: (1) the suite owns a folder of its own —
+`tests/integration/fixtures_test.go:42` declares `const fixturesFolder = "FixtureCorpus"`
+and both scripts are called with it; (2) INBOX survives the suite —
+`TestFixtureCorpusResetLeavesInboxCorpus` (`fixtures_test.go:143`) seeds the capture corpus
+into INBOX, runs the suite's own `reset-mail.sh … FixtureCorpus`, and fails on any change to
+the INBOX count; (3) the re-seed protocol is gone from the docs —
+`docs/dev-environment.md:245-270` now says the fixture survives, and its dated correction
+records that the old protocol is deleted rather than obeyed, as does
+`docs/frontend.md:308-312`; (4) the marker-filtered INBOX reset is back under test —
+`TestFixtureResetDefaultInboxKeepsNonCorpusMail` (`fixtures_test.go:187`) appends a
+marker-free probe to an INBOX without the corpus and asserts it survives
+`reset-mail.sh <account>` with the mailbox omitted. **Done looks like** is met.
 
 ## 2. The design rules live in a gitignored directory — **resolved**
 
@@ -98,7 +115,7 @@ would be a blank page with a version number on it.
 **Done looks like.** Either `CHANGELOG.md` carries `[v1.8.0]`, `[v1.9.0]`, `[v1.10.0]` and the
 tags exist, or a line in this file says tagging was declined and on what grounds.
 
-## 4. Nothing guards `docs/blueprint.json` → `docs/BLUEPRINT.md`
+## 4. Nothing guards `docs/blueprint.json` → `docs/BLUEPRINT.md` — **resolved**
 
 **What.** `docs/blueprint.json` is the plan of record and `docs/BLUEPRINT.md` is generated
 from it by `scripts/render-blueprint.py`, but no test or CI step checks the render.
@@ -119,6 +136,21 @@ somewhere it runs.
 **Done looks like.** Editing `docs/blueprint.json` without re-rendering fails a command in CI
 (and locally in `go test ./...`), with the fix being to run the renderer.
 
+**Resolved by `e5e6d37`, verified in the tree 2026-11-19.** `TestBlueprintMDMatchesJSON`
+(`internal/server/blueprint_test.go:18`) re-renders `docs/blueprint.json` through
+`scripts/render-blueprint.py` and fails when the committed `docs/BLUEPRINT.md` differs, so a
+stale render now fails `go test ./...`; and `.gitea/workflows/ci.yaml:47-51` lists only
+`.scratch/**` under `paths-ignore`, with `docs/` and markdown deliberately left in (the
+reasoning is the workflow's own comment, `ci.yaml:20-33`), so a blueprint-only commit runs
+the suite that guards it. **Two things were not observed and are not claimed:** the CI
+outcome — the test was made green locally, but no agent watched the workflow fire on a
+blueprint-only push, the sandbox has no route to the runner's log — and `python3` on the
+`linux-amd64` runner, which `scripts/render-blueprint.py` needs and which nothing in the
+workflow installs or asserts — the test `t.Fatalf`s when `python3` is not on `PATH`, so a
+missing interpreter breaks CI loudly rather than passing it, but no run has proved the
+interpreter is there. A local green run says both are likely, not certain. The first
+commit that touches only `docs/blueprint.json` is the experiment that settles them.
+
 ## 5. Two phone row geometry debts — the selection column resolved, the drift open
 
 **What.** At 390px every rendered row pays for a selection column the phone cannot
@@ -133,15 +165,19 @@ carries a flag, an attachment, or both.
 `getBoundingClientRect` on `.message-subject` / `.message-date`, this tree's own
 binary): subject lane **124px** with no glyph, **108px** with a flag, **88px** with
 both; subject origin **x169 / x185 / x205**. After: **156 / 140 / 120px**, origin
-**x137 / x153 / x173** — the lane gained 32px, the drift is unchanged at 0/16/36px.
-Full record: [`row-geometry-phone.md`](row-geometry-phone.md).
+**x137 / x153 / x173** — so the no-glyph lane gained 32px to 156, the both-glyph lane
+reached 120, and the drift is unchanged at 0/16/36px. The gain is **32px, not 28**: the
+`1.75rem` track is 28px and the `4px` gap beside it left with it — ticket 05's expected
+152/116 counted the track alone and was one gap (4px) shy of both measurements. Full
+record: [`row-geometry-phone.md`](row-geometry-phone.md).
 
 **Why it matters.** The column was 9% of the row spent on an unused control, and the
 subject is the one line a phone reads the list by. The drift is the remaining
 half: a subject that starts at a different x on every row.
 
-**Lever (a), selection column: RESOLVED** below 48rem — the `[data-bulk]` phone row
-lost the `1.75rem` track and with it one gap, the checkbox is `display: none` (so it
+**Lever (a), selection column: RESOLVED** by `bc86ac5` below 48rem — the
+`[data-bulk]` phone row lost the `1.75rem` track and with it one gap, the checkbox is
+`display: none` (so it
 leaves the tab order and the accessibility tree rather than becoming a
 focusable-invisible trap), and bulk selection is deliberately unavailable at phone
 width, recorded in `DESIGN.md`'s message-row grammar. Desktop is untouched: 0
@@ -153,6 +189,23 @@ so they stop affecting the subject origin. **Still open**, 0/16/36px, and not fi
 
 **Done looks like.** For the drift: the subject origin identical across the
 flag/attachment combinations at phone width, with its own ticket and measurement.
+
+**Corrected 2026-11-19, in the selection claim's two places.** `DESIGN.md`'s message-row
+grammar said a phone had "no way to select a row"; that is false and is now worded as **no
+pointer affordance** — the column is not rendered — with the keyboard path stated beside
+it.
+
+**Accepted gap, recorded 2026-11-19: the keyboard path is real and untested.** At phone
+width `x` still works end to end — `static/keyboard.js:127-133` dispatches
+`webmail:selection-toggle`, `static/selection.js:159-165` answers it with a programmatic
+`box.click()` on the `display: none` checkbox (a synthetic click fires regardless of
+rendering), and `sync()` (`selection.js:91-102`) then sets `el.hidden = false` on the docked
+bar and announces the new count in `#announce-polite`. Nothing asserts any of this: no test
+covers `webmail:selection-toggle`, and this tree has no JS test harness to put one in, so
+the gap is accepted rather than closed. Read it as unexercised, not as covered. What the
+path still lacks is per-row feedback — there is no `:has(input:checked)` row paint, and
+`.message-row.selected` (`static/app.css:850`) is the j/k cursor, not the checkbox state —
+so a keyboard phone composes a selection seeing only the bar's count.
 
 ## 6. Rendered pixels have no automated guard
 

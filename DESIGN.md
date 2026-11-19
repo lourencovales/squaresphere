@@ -427,9 +427,11 @@ element is never partially rounded.
   need it and never a hover-only affordance; it is one added track, so the
   sender's origin is the same with the box as without it. Below `48rem` the
   column is not rendered — the box is `display: none`, so it leaves the tab order
-  and the accessibility tree — and a phone has **no way to select a row**: the
-  28px it cost went to the subject, which is the line a phone reads the list by
-  (`TestAppCSSPhoneRowSpendsNoTrackOnSelection`). The bar appears only
+  and the accessibility tree — so a phone has **no pointer affordance** for
+  selecting a row, and the 28px the column cost went to the subject, which is the
+  line a phone reads the list by (`TestAppCSSPhoneRowSpendsNoTrackOnSelection`).
+  A hardware keyboard can still toggle a row with `x`; the docked bar then
+  unhides and reports the count. The bar appears only
   while something is selected:
   `surface` fill, `border` edge, `rounded.base`, the count in muted tabular
   figures, then Flag, Unflag, Delete and Clear, with the Move group — a labelled
