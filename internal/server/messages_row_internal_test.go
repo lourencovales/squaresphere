@@ -25,7 +25,7 @@ func TestMessageListRowsAreAGridNotATable(t *testing.T) {
 		`<div class="message-row unread" data-message-row="42">`,
 		`<div class="message-row" data-message-row="41">`,
 		`<span class="message-unread-dot" aria-hidden="true"></span>`,
-		`<span class="message-from">Alice Example</span>`,
+		`<span class="message-from" title="Alice Example">Alice Example</span>`,
 		`<span class="message-subject">`,
 		`<span class="message-date">`,
 		`hx-target="#mail-pane"`,
@@ -66,8 +66,10 @@ func TestMessageListRowsCarryTwoUnreadSignals(t *testing.T) {
 // TestMessageListRowsRenderFlagAndAttachmentAsGlyphs pins the slot half: the
 // literal words "Flagged" and "Attachment" are gone, replaced by a glyph in its
 // own slot that carries the words as its accessible name and tooltip. A row
-// without the flag renders no glyph at all; the slot is a grid track, so nothing
-// shifts.
+// without the flag renders no glyph at all. Above 48rem the slot is a fixed grid
+// track, so nothing shifts; at phone width the two glyphs share one `auto` cell
+// (v1.10 ticket 05), so a row carrying both starts its subject 36px later than a
+// bare one — the trade recorded in that ticket, not a fixed origin.
 func TestMessageListRowsRenderFlagAndAttachmentAsGlyphs(t *testing.T) {
 	store := &fakeMessageStore{rows: []MailMessage{
 		{UID: 42, From: "Alice Example", Subject: "Hello there", Flagged: true, HasAttachment: true},
@@ -89,6 +91,38 @@ func TestMessageListRowsRenderFlagAndAttachmentAsGlyphs(t *testing.T) {
 		if strings.Contains(body, banned) {
 			t.Errorf("the list still spells out %q:\n%s", banned, body)
 		}
+	}
+}
+
+// TestMessageListRowsWrapTheirGlyphsInOneCell pins the phone row's one glyph
+// cell (v1.10 ticket 05): the flagged and attachment glyphs share a single
+// .message-glyphs span, so the row spends one `auto` track on state instead of
+// two reserved 1.25rem tracks, and a row with neither renders no cell at all —
+// there is nothing left to leave a hole. On the wide grid the span is
+// display:contents, so the two glyphs keep the fixed slots ADR-0018 gave them.
+func TestMessageListRowsWrapTheirGlyphsInOneCell(t *testing.T) {
+	store := &fakeMessageStore{rows: []MailMessage{
+		{UID: 42, From: "Alice Example", Subject: "Hello there", Flagged: true, HasAttachment: true},
+		{UID: 41, From: "bob@example.test", Subject: "Re: Hello", Flagged: true},
+		{UID: 40, From: "carol@example.test", Subject: "No state"},
+	}}
+	s := messageTestServer(t, store)
+
+	body := renderMessages(t, s, "/mail/messages?folder=INBOX")
+
+	both := `<span class="message-glyphs"><span class="message-glyph message-glyph-flag" role="img" aria-label="Flagged" title="Flagged"></span><span class="message-glyph message-glyph-attachment" role="img" aria-label="Has attachment" title="Has attachment"></span></span>`
+	if got := strings.Count(body, both); got != 1 {
+		t.Errorf("the flag and attachment glyphs are not one cell on the row that has both; count = %d:\n%s", got, body)
+	}
+	flaggedOnly := `<span class="message-glyphs"><span class="message-glyph message-glyph-flag" role="img" aria-label="Flagged" title="Flagged"></span></span>`
+	if got := strings.Count(body, flaggedOnly); got != 1 {
+		t.Errorf("the row with only a flag does not render it in a one-glyph cell; count = %d:\n%s", got, body)
+	}
+	if got := strings.Count(body, `<span class="message-glyphs">`); got != 2 {
+		t.Errorf("glyph cell count = %d, want 2 (the row with no state glyph renders none):\n%s", got, body)
+	}
+	if got := strings.Count(body, `class="message-glyph `); got != 3 {
+		t.Errorf("glyph count = %d, want 3:\n%s", got, body)
 	}
 }
 

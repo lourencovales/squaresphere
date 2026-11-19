@@ -52,7 +52,7 @@ func TestSearchRowsMarkTheSender(t *testing.T) {
 
 	body := renderSearch(t, s, "/mail/search?folder=INBOX&from=alice")
 
-	if want := `<span class="message-from"><mark class="search-match">Alice</mark> Example</span>`; !strings.Contains(body, want) {
+	if want := `<span class="message-from" title="Alice Example"><mark class="search-match">Alice</mark> Example</span>`; !strings.Contains(body, want) {
 		t.Errorf("sender is not marked:\n%s", body)
 	}
 	if want := `<span class="visually-hidden">From Alice Example: </span>`; !strings.Contains(body, want) {
@@ -75,7 +75,7 @@ func TestSearchRowsWithoutTermsAreUnmarked(t *testing.T) {
 	if strings.Contains(body, "search-match") {
 		t.Errorf("a search with no text term marked a row:\n%s", body)
 	}
-	if !strings.Contains(body, `<span class="message-from">Alice Example</span>`) {
+	if !strings.Contains(body, `<span class="message-from" title="Alice Example">Alice Example</span>`) {
 		t.Errorf("the sender is not the plain escaped text:\n%s", body)
 	}
 }
@@ -128,7 +128,7 @@ func TestQuickFilterRowsMarkTheMatchedStretches(t *testing.T) {
 	body := renderMessages(t, s, "/mail/messages?folder=INBOX&q=lisbon")
 
 	for _, want := range []string{
-		`<span class="message-from"><mark class="search-match">Lisbon</mark> Travel</span>`,
+		`<span class="message-from" title="Lisbon Travel"><mark class="search-match">Lisbon</mark> Travel</span>`,
 		`<mark class="search-match">Lisbon</mark> trip`,
 		`the <mark class="search-match">lisbon</mark> hotel`,
 	} {
@@ -151,7 +151,7 @@ func TestUnfilteredListRowsAreUnmarked(t *testing.T) {
 	if strings.Contains(body, "search-match") {
 		t.Errorf("the unfiltered list marked a row:\n%s", body)
 	}
-	if want := `<span class="message-from">Alice Example</span>`; !strings.Contains(body, want) {
+	if want := `<span class="message-from" title="Alice Example">Alice Example</span>`; !strings.Contains(body, want) {
 		t.Errorf("the sender is not the plain escaped text:\n%s", body)
 	}
 }

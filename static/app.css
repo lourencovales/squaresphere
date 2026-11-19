@@ -728,6 +728,15 @@ a {
   --glyph: url("/static/icons/icon-attachment.svg");
 }
 
+/* The two glyphs share one cell in the markup (v1.10 ticket 05) so the phone row
+ * can spend one track on them instead of two reserved slots. On the wide grid
+ * the cell is not a box at all: display: contents dissolves it, and the glyphs
+ * keep the fixed slots ADR-0018 gave them, in the order the row has always
+ * drawn them. */
+.message-row .message-glyphs {
+  display: contents;
+}
+
 /* The subject keeps its weight in both states (§7.9): only the sender answers the
  * unread state. It takes the leftover width and ellipsises there, so the time
  * column's origin never moves. */
@@ -1996,23 +2005,55 @@ kbd {
    * subject's lane: at 390px the tracks came out
    * `1.75rem 1rem 8rem 1.25rem 1.25rem 2.5rem 4.5rem`, i.e. the subject got 40px
    * while 128px of sender left the row truncating at three characters. With a
-   * zero floor and a 4.5rem ceiling the lane still widens for a full row
-   * and the whole leftover width lands in the subject (measured at 390px: sender
-   * 72px, subject the leftover, time 72px). */
+   * zero floor and a ceiling the lane still widens for a full row and the whole
+   * leftover width lands in the subject.
+   *
+   * Ticket 05 spends those pixels on the text: the two reserved --glyph-slot
+   * tracks become one `auto` cell holding both glyphs, so a row with no state
+   * glyph pays nothing there beyond the two gaps the empty cell sits between
+   * (8px) instead of 54px of empty slot and gap; the sender lane widens
+   * 4.5rem → 5.5rem because the sender is half of the identifying pair, and the
+   * time lane keeps its 4.5rem because "Jan 2, 2006", the longest label the
+   * list prints, already fills it. Measured at 390px the subject went from 128px
+   * of lane (96px of ink) to 156px with no glyph and 120px with flag and
+   * attachment. This is where ADR-0018's fixed glyph reservation yields. */
   .message-row {
-    grid-template-columns: 1rem minmax(0, 4.5rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 4.5rem;
+    grid-template-columns: 1rem minmax(0, 5.5rem) auto minmax(0, 1fr) 4.5rem;
+    grid-template-areas: "dot from glyphs subject time";
     column-gap: var(--space-1);
   }
 
   .message-rows[data-bulk] .message-row {
-    grid-template-columns: 1.75rem 1rem minmax(0, 4.5rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 4.5rem;
+    grid-template-columns: 1.75rem 1rem minmax(0, 5.5rem) auto minmax(0, 1fr) 4.5rem;
+    grid-template-areas: "select dot from glyphs subject time";
   }
 
   /* A result row carries the folder in front of its time, so it keeps a wider time
    * track here too and takes the extra from the sender lane, which leaves the
    * subject the widest lane at this width as well. */
   .search-results .message-row {
-    grid-template-columns: 1rem minmax(0, 4rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 6rem;
+    grid-template-columns: 1rem minmax(0, 4.5rem) auto minmax(0, 1fr) 6rem;
+  }
+
+  /* The one glyph cell is a row of glyphs, not a box: its width is what it holds,
+   * and a row whose message carries neither flag nor attachment renders no cell at
+   * all. The track itself persists at 0 width, so such a row still pays the two
+   * var(--space-1) gaps it sits between — the sender and the subject are 8px
+   * apart, not the 54px of empty slot and gap the reservation cost. */
+  .message-row .message-glyphs {
+    display: flex;
+    grid-area: glyphs;
+    align-self: center;
+    gap: var(--space-1);
+  }
+
+  /* Adjacent rows are divided by a hairline: at 390px a row is 44px tall with one
+   * line of text in it, so the pitch and the fixed origins alone left 50 rows
+   * pixel-identical below the fold (visual-phone.md, "Not in the list" item 1).
+   * The rule is the border token and sits between siblings, so the first row keeps
+   * a clean top edge and the wide grid keeps its separator-free anatomy. */
+  .message-row + .message-row {
+    border-top: 1px solid var(--border);
   }
 
   /* The action bar moves off the list and onto the viewport bottom, above the

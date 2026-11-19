@@ -124,8 +124,8 @@ func TestMessageListRendersCachedRows(t *testing.T) {
 
 	for _, want := range []string{
 		`<div class="message-row unread" data-message-row="42">`,
-		`<span class="message-from">Alice Example</span>`,
-		`<span class="message-from">bob@example.test</span>`,
+		`<span class="message-from" title="Alice Example">Alice Example</span>`,
+		`<span class="message-from" title="bob@example.test">bob@example.test</span>`,
 		`Hello there`,
 		`Re: Hello`,
 		`<span class="message-date">3h</span>`,
