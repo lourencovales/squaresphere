@@ -340,6 +340,28 @@ func TestComposeFormGridHooks(t *testing.T) {
 	}
 }
 
+// TestComposeCarriesTheSharedBackLink proves compose offers the one exit every
+// other surface outside the mailbox already has: the shared .section-back link
+// (section_back_nav_internal_test.go pins its exact shape), rendered once, above
+// the surface's own heading, so it is the first stop in the tab order. Both
+// entry points — the whole-page /compose and the reply that opens it in
+// #mail-pane — render this one define, so pinning the fragment covers both.
+func TestComposeCarriesTheSharedBackLink(t *testing.T) {
+	body := composeFragment(t)
+
+	if got := strings.Count(body, sectionBackLink); got != 1 {
+		t.Fatalf("compose renders %d back links, want the one shared link:\n%s", got, body)
+	}
+	back := strings.Index(body, sectionBackLink)
+	heading := strings.Index(body, `<h2 id="compose-title"`)
+	if heading < 0 {
+		t.Fatalf("compose does not render its heading:\n%s", body)
+	}
+	if back > heading {
+		t.Errorf("compose places the back link after its heading, so the heading is the first tab stop")
+	}
+}
+
 func TestComposeRequiresAuth(t *testing.T) {
 	s := composeTestServer(t, &fakeDraftSaver{})
 

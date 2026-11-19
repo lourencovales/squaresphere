@@ -48,7 +48,7 @@ func TestAppCSSComposeRhythmFromTheLadder(t *testing.T) {
 	for _, want := range []struct{ sel, decl string }{
 		{".compose-format", "margin: 0 0 var(--space-3)"},
 		{".compose-file-control", "padding: var(--space-1)"},
-		{".compose-file-control::file-selector-button", "padding: var(--space-1) var(--space-3)"},
+		{".compose-file-control::file-selector-button", "margin-right: var(--space-2)"},
 		{".compose-file-list", "margin: var(--space-2) 0 0"},
 		{".compose-actions", "gap: var(--space-2)"},
 		{".compose-actions", "margin: var(--space-3) 0 0"},

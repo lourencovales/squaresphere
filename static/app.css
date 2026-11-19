@@ -3047,6 +3047,15 @@ textarea {
   max-width: var(--measure-form);
 }
 
+/* Compose's exit link is the shared .section-back, and the section lays its
+ * children out in normal flow rather than on a page column's grid, so the base
+ * rule's grid placement does nothing here and the link brings its own space
+ * under it — the same treatment the calendar's flow-laid first row takes. */
+.compose > .section-back {
+  display: inline-block;
+  margin-bottom: var(--space-2);
+}
+
 /* Compose's heading is the surface's title, so it takes the one shared step the
  * page titles take; it is the h2 the section names itself with. */
 #compose-title {
@@ -3093,10 +3102,14 @@ textarea {
 }
 
 /* The shared input rule leaves file inputs alone, so the compose attachment
- * control paints its own box from the control tokens; ::file-selector-button
- * styles the inner button as a secondary control beside the chosen names. */
+ * control paints its own box from the control tokens. The inner button is not a
+ * box of its own: the browser draws it inside the field, so a border and a fill
+ * there made a second frame 4px inside the first (the double box the audit
+ * measured). `border: 0`, `background: none` and `padding: 0` leave it as
+ * body-ink action text that opens the picker, inside the one border. */
 .compose-file-control {
   width: 100%;
+  min-height: var(--control-height);
   padding: var(--space-1);
   background: var(--surface-muted);
   border: 1px solid var(--border-control);
@@ -3106,10 +3119,12 @@ textarea {
 
 .compose-file-control::file-selector-button {
   margin-right: var(--space-2);
-  padding: var(--space-1) var(--space-3);
-  background: var(--control-bg);
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius);
+  padding: 0;
+  background: none;
+  border: 0;
+  /* Body ink, not the accent: the accent on this field's --surface-muted fill
+   * measures 4.15:1, under AA for body-sized text, and the chip is text inside
+   * the control rather than a link on the page. */
   color: var(--text);
   font: inherit;
   cursor: pointer;
@@ -3131,6 +3146,36 @@ textarea {
 
 .compose-file-count {
   color: var(--text-muted);
+}
+
+/* The request indicator owns a track on this surface, not just a line: the
+ * uploading line sits between the message box and the actions row, so a line
+ * inserted when a request starts would push "Save draft"/"Send" down the page
+ * and back again when it finishes. It reserves the same height as the status
+ * block below the form, so both states occupy one slot and nothing moves. */
+#compose-uploading {
+  min-height: var(--control-height);
+}
+
+/* The status block is always rendered and usually empty, so it reserves the same
+ * one-control track the uploading line does: a saved notice or an error paints
+ * into the slot instead of inserting a block above the footer. `margin: 0` on
+ * the slot is not enough on its own — the slot has no border or padding, so a
+ * child's margins would collapse through it — hence the reset below. */
+#compose-status {
+  min-height: var(--control-height);
+  margin: 0;
+}
+
+/* The slot is reserved only if everything that can land inside it is margin-free.
+ * htmx swaps `<p class="error">`/`<p class="saved">` into #compose-status, and a
+ * paragraph's UA margins (1em, 15px here) collapse through the borderless slot:
+ * measured, they push the slot down 15px and grow the page by as much — enough
+ * to move what sits below it, which is the shift the reserved track exists to
+ * prevent. Nothing is swapped into #compose-uploading (it is the indicator line
+ * itself, whose `.htmx-indicator` rule already states `margin: 0`). */
+#compose-status > * {
+  margin: 0;
 }
 
 /* Save draft comes first in the markup so a stray Enter saves a draft instead
@@ -3183,6 +3228,21 @@ textarea {
   .compose a.btn-primary,
   .compose a.btn-secondary {
     min-height: var(--control-height-touch);
+  }
+
+  /* The attachment row is a control like the text fields above it, so it takes
+   * the phone's touch height; the inner button fills that height's interior
+   * rather than adding its own padding back to it. The row resolves to 46px, not
+   * 44px: the chip's `calc(44px - 2 * 4px)` = 36px rides on the input's own 8px
+   * padding and 2px border, so the calc subtracts the padding but not the
+   * border. It stays 46px — token-derived, and above the 44px touch floor —
+   * rather than gaining a literal 2px to force the scale step. */
+  .compose-file-control {
+    min-height: var(--control-height-touch);
+  }
+
+  .compose-file-control::file-selector-button {
+    min-height: calc(var(--control-height-touch) - 2 * var(--space-1));
   }
 
   /* A phone has no shell gutter to centre in, so a whole-page compose states
