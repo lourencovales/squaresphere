@@ -920,14 +920,18 @@ func TestUIScriptMirrorsConnectivity(t *testing.T) {
 	}
 }
 
-// TestAppCSSKeepsTheFooterInFlow proves the footer is ordinary in-flow chrome
-// painted from tokens: no fixed or sticky positioning, no layer, no shadow, so
-// the mobile action bar stays the only fixed bottom layer. The words carry the
-// state, so no colour of its own is needed.
-func TestAppCSSKeepsTheFooterInFlow(t *testing.T) {
+// TestAppCSSPinsTheFooterToTheViewportBottom proves the footer is sticky to the
+// viewport bottom (v1.10 ticket 03, the spec's recorded decision) and still
+// painted from tokens: no layer, no shadow, so the mobile action bar stays the
+// only *fixed* bottom layer. Sticky keeps the footer in flow and in paint order
+// without a stacking context, which is why no z-index is added here. The words
+// carry the state, so no colour of its own is needed.
+func TestAppCSSPinsTheFooterToTheViewportBottom(t *testing.T) {
 	css := servedStylesheet(t)
 	footer := cssRule(t, css, ".app-footer")
 	for _, want := range []string{
+		"position: sticky",
+		"bottom: 0",
 		"border-top: 1px solid var(--border)",
 		"background: var(--bg)",
 		"color: var(--text-muted)",
@@ -938,13 +942,59 @@ func TestAppCSSKeepsTheFooterInFlow(t *testing.T) {
 			t.Errorf(".app-footer rule missing %q:\n%s", want, footer)
 		}
 	}
-	for _, banned := range []string{"position:", "z-index", "box-shadow", "inset:", "\n  top:", "\n  bottom:"} {
+	for _, banned := range []string{"z-index", "box-shadow", "inset:", "\n  top:"} {
 		if strings.Contains(footer, banned) {
-			t.Errorf(".app-footer declares %q; it is in flow and takes no layer:\n%s", banned, footer)
+			t.Errorf(".app-footer declares %q; it takes no layer:\n%s", banned, footer)
 		}
 	}
 	if line := cssRule(t, css, ".connectivity"); !strings.Contains(line, "margin: 0") {
 		t.Errorf(".connectivity rule does not drop the paragraph margin:\n%s", line)
+	}
+}
+
+// TestAppCSSShellFillsTheViewportAboveTheFooter proves the page shell is a
+// viewport-height column whose content row stretches and whose last row is the
+// footer, so a short page's footer comes to rest on the viewport bottom instead
+// of under a 388-552px void, while a tall page scrolls normally past it. The
+// layout is the whole answer: sticky alone would need a taller body to stick
+// inside, and neither declaration adds a z-index (the sheet keeps exactly the
+// four TestAppCSSDocumentsStackingOrder documents).
+//
+// Two declarations here are guards, not preferences. `min-height: 100dvh` must
+// follow `min-height: 100vh` at the same weight: the vh value is the fallback for
+// a browser without dvh, but a collapsing-chrome phone measures vh against the
+// large viewport and leaves the page scrolled short. And `width: 100%` on #main
+// is not redundant with `max-width`: in a column flex container the cross axis is
+// horizontal, so #main's auto inline margins absorb the free space and
+// align-items: stretch no longer applies — without the definite width the shell
+// would collapse to fit-content instead of filling to --shell-measure.
+func TestAppCSSShellFillsTheViewportAboveTheFooter(t *testing.T) {
+	css := servedStylesheet(t)
+	shell := cssRule(t, css, "body")
+	for _, want := range []string{
+		"display: flex",
+		"flex-direction: column",
+		"min-height: 100vh",
+	} {
+		if !strings.Contains(shell, want) {
+			t.Errorf("body rule missing %q; the footer cannot reach the viewport bottom without it:\n%s", want, shell)
+		}
+	}
+	fallback, dynamic := strings.Index(shell, "min-height: 100vh"), strings.Index(shell, "min-height: 100dvh")
+	switch {
+	case fallback < 0 || dynamic < 0:
+		t.Errorf("body rule does not declare both min-height: 100vh and min-height: 100dvh:\n%s", shell)
+	case dynamic < fallback:
+		t.Errorf("body rule declares min-height: 100dvh before the 100vh fallback; a browser without dvh would win nothing:\n%s", shell)
+	}
+	main := cssRule(t, css, "#main")
+	for _, want := range []string{"flex: 1 0 auto", "width: 100%", "max-width: var(--shell-measure)", "margin-inline: auto"} {
+		if !strings.Contains(main, want) {
+			t.Errorf("#main rule missing %q:\n%s", want, main)
+		}
+	}
+	if strings.Contains(shell, "z-index") || strings.Contains(main, "z-index") {
+		t.Error("the shell or the content row declares a z-index; the pin needs no layer")
 	}
 }
 

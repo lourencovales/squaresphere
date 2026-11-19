@@ -121,7 +121,15 @@
   box-sizing: border-box;
 }
 
+/* The page shell (v1.10 ticket 03): a viewport-height column whose content row
+ * stretches, so the footer's last row comes to rest on the viewport bottom on a
+ * short page instead of under a 388-552px void, and a tall page simply grows past
+ * the viewport and scrolls. */
 body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
   margin: 0;
   background: var(--bg);
   color: var(--text);
@@ -149,6 +157,8 @@ a {
  * workspace pinned to its left edge. Everything outside the shell — the
  * offline banner, the status footer — stays full-bleed. */
 #main {
+  flex: 1 0 auto;
+  width: 100%;
   max-width: var(--shell-measure);
   margin-inline: auto;
 }
@@ -2642,10 +2652,16 @@ kbd {
 
 /* Status footer (templates/base.html, static/ui.js). It is the last in-flow
  * element, outside #main and every htmx target, so a swap cannot remove the
- * line it reports on. It takes no layer and no shadow: the mobile action bar is
- * the only fixed bottom layer. The words carry the online/offline state, so the
- * ink stays the muted metadata tone rather than a state colour. */
+ * line it reports on. It is sticky to the viewport bottom (v1.10 ticket 03, the
+ * spec's recorded decision) so a short page never ends in a void; sticky keeps
+ * it in flow and in paint order, so it needs no layer — the mobile action bar is
+ * the only fixed bottom layer, and the phone query's bulk-action clearance rule
+ * (which reserves that bar's height in this footer's padding) keeps the two
+ * bands from sharing one. The words carry the online/offline state, so the ink
+ * stays the muted metadata tone rather than a state colour. */
 .app-footer {
+  position: sticky;
+  bottom: 0;
   padding: 0.4rem 1rem calc(0.4rem + env(safe-area-inset-bottom));
   border-top: 1px solid var(--border);
   background: var(--bg);
