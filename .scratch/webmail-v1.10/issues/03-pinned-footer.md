@@ -1,6 +1,6 @@
 # 03: Pinned footer
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** 01
 
@@ -248,3 +248,82 @@ decision 5, `TestLayoutRendersTheModeBarInTheFooter`).
 - **Status left `open` deliberately.** The structural acceptance is satisfied and
   the change is committed, but the ticket's rendered criterion is a commit gate
   and it could not run. A ticket whose verification is blocked is not done.
+- **Pass 3 — the owed measurement, and resolution.** Re-ran on the committed tree
+  (`f450e04`); no source file changed. Full evidence:
+  [`../../ui-audit/ticket-03-resolve.md`](../../ui-audit/ticket-03-resolve.md).
+- **Certificate: IMAP renewed, SMTP not.** `openssl s_client -connect
+  mail.assilvestrar.club:993 -servername mail.assilvestrar.club </dev/null |
+  openssl x509 -noout -dates` → `notBefore=Nov 16 18:35:49 2026 GMT`,
+  `notAfter=Feb 14 18:35:48 2027 GMT`: **in the future, so the pass-2 blocker is
+  gone** — the app logs in (`GET :8081/login` → 200) and every page behind login
+  is capturable. SMTP is a different story: `openssl s_client -starttls smtp
+  -connect mail.assilvestrar.club:587 -servername mail.assilvestrar.club
+  </dev/null | openssl x509 -noout -dates -issuer` → `notBefore=Aug 21 09:10:44
+  2026 GMT`, `notAfter=Nov 19 09:10:43 2026 GMT`, `issuer=C=US, O=Let's
+  Encrypt, CN=YE1` — the **expired** certificate; the submission service has not
+  reloaded the renewal. No TLS workaround was added anywhere.
+- **Fixture restored first.** `scripts/seed-mail.sh test1` → exit 0, "appended 50
+  fixture messages"; read-only IMAP `STATUS INBOX` →
+  `OK INBOX (MESSAGES 50 UNSEEN 50)` (non-zero, so the fixture is real — not read
+  via `curl /mail`, whose envelope cache reconciles only on a page's first
+  long-poll).
+- **Measured — the geometry this ticket was blocked on.** Method: PIL
+  background-differenced scanlines, background = top-left pixel, ink = largest
+  per-channel delta > 8 (borders/fills) and > 32 (glyphs); the first full-width
+  ink row is the footer's full-bleed rule, rows above it are the shell. Server
+  rebuilt from `f450e04` on `127.0.0.1:8081`; `/tmp/shots-bin` built once and run
+  directly (no `go run`, no `timeout`, stdin closed); `mail,settings,contacts` in
+  one run (24 images, 0 failed) and `login` in a second (8 images, 0 failed).
+  - `mail-1440x900-light.png` (1440×2477, `/tmp/t03f/`): shell ink **x=60 …
+    x=1379, width 1320, left edge x=60** (236 rows); same 1320 in
+    `mail-1440x900-dark.png`. Interior landmark: message-list pane left border
+    **x=328**, identical in both themes.
+  - `settings-1440x900-light.png` (1440×1043): the shell's own background equals
+    the page background, so the shell edge is not ink-detectable here; the widest
+    band is the page column **x=246 … 1193 (948px)**, centred on 719.5. Landmark:
+    `h1` glyph left **x=247** (rows 52–69), back link **x=247**.
+  - `contacts-1440x900-light.png` (1440×900): page column **x=246 … 1193
+    (948px)**, centred on 719.5; `h1` glyph left **x=247** (rows 53–65), back link
+    **x=247**. Same in `contacts-1440x900-dark.png`.
+  - **The shell is unchanged at 1320px wide with left edge x=60 at 1440×900, and
+    no interior landmark moved.** The numbers match ticket 01's verified grammar
+    and `../../ui-audit/visual-desktop.md` item 10 (shell x 60–1379 at 1440) and
+    item 8 (page content left edge 246–248px on `settings`/`contacts`, 60px on
+    `mail`). The `width: 100%` guard therefore neither widened the shell past its
+    cap nor moved anything inside it — the pass-2 argument is now a measurement.
+- **Login footer, measured** (`/tmp/t03f-login/login-1440x900-light.png`,
+  1440×900): the footer's 1px full-bleed rule is row **867** = `H−33`, and the
+  band runs to row 899, so the **footer box bottom sits 0px above the image
+  bottom** — no page below the chrome, the 552px login void stays closed. The
+  connectivity line's ink ends at row 887, i.e. **12px above the image bottom**
+  (the footer's `0.4rem` bottom padding plus line-box slack), the same value as
+  pass 2. Rule at `H−33` at every viewport (811 / 1147 / 1695 at 390 / 820 /
+  3072).
+- **Gate, in order, on the committed tree.** `go test -count=1 ./internal/server/`
+  → **0** (`ok … 4.657s`). `gofmt -l .` → **0** (no files listed).
+  `CGO_ENABLED=0 go build ./...` → **0**. `go vet ./...` → **0**.
+  `go test -count=1 ./...` → **1**, and the failure set is now exactly three
+  SMTP-egress tests in `tests/integration` (46.445s for that package; 48s wall
+  for the run): `TestDevEnvironmentSMTP` (`dev_env_test.go:175`, STARTTLS verify
+  "certificate has expired or is not yet valid: current time
+  2026-11-19T11:23:23+01:00 is after 2026-11-19T09:10:43Z"), `TestSendRoundTrip`
+  (`send_test.go:89`, "smtp: authentication failed: server advertises no
+  supported mechanism") and `TestComposeSendCopiesToSentFolder`
+  (`sent_copy_test.go:296`, compose error page). **No other test and no other
+  package failed** — all 28 other packages printed `ok`, including every
+  IMAP-side test that failed in pass 2 on the IMAP certificate.
+- **The remaining failure is environmental and unrelated to this ticket.** It is
+  the SMTP submission service on `mail.assilvestrar.club:587` still presenting
+  the certificate that expired at 2026-11-19T09:10:43Z, while IMAP on 993 presents
+  the renewed one valid to Feb 14 2027 — a service that has not reloaded its
+  renewal. Nothing in this ticket's diff (footer layout CSS) can cause or fix a
+  mail-transport TLS failure. **The phase needs that submission service to reload
+  its renewed certificate**; the suite was not retried and no verification was
+  bypassed.
+- **Post-suite fixture restore:** `scripts/seed-mail.sh test1` → exit 0
+  ("appended 50 fixture messages"); IMAP `STATUS INBOX` →
+  `OK INBOX (MESSAGES 50 UNSEEN 50)`.
+- **Status → `resolved`.** The rendered criterion that blocked pass 2 is now
+  measured and the shell is unchanged; the sole red in the suite is an unrelated
+  transport outage, recorded here rather than papered over. Tall-page sticky
+  behaviour at the 390px fold remains ticket 04's re-measure, as designed.
