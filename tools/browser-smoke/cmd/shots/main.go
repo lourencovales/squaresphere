@@ -29,15 +29,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/chromedp/cdproto/emulation"
+	"git.assilvestrar.club/lourenco/webmail/tools/browser-smoke/probe"
 	"github.com/chromedp/chromedp"
 )
 
 const (
 	appBase     = "http://127.0.0.1:8080"
 	appBaseEnv  = "WEBMAIL_SMOKE_BASE"
-	chromePath  = "/home/claude/.cache/chrome-headless-shell/chrome-headless-shell-linux64/chrome-headless-shell"
-	devEnvPath  = "/home/claude/webmail-dev/dev.env"
 	overallTime = 300 * time.Second
 )
 
@@ -106,14 +104,9 @@ func main() {
 	}
 	base = strings.TrimRight(base, "/")
 
-	env, err := loadDevEnv(devEnvPath)
+	user, pass, err := probe.Credentials()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cannot load dev credentials:", err)
-		os.Exit(2)
-	}
-	user, pass := env["WEBMAIL_TEST1_USER"], env["WEBMAIL_TEST1_PASS"]
-	if user == "" || pass == "" {
-		fmt.Fprintln(os.Stderr, "WEBMAIL_TEST1_USER/PASS missing from", devEnvPath)
 		os.Exit(2)
 	}
 
@@ -184,37 +177,15 @@ func main() {
 // is started per capture so media emulation and viewport cannot leak between
 // shots; the cost is acceptable for a couple of dozen images.
 func capture(base, user, pass string, p page, vp viewport, scheme, dst string) error {
-	opts := append(chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(chromePath),
-		chromedp.NoSandbox,
-		chromedp.DisableGPU,
-		chromedp.Flag("headless", false),
-		chromedp.WindowSize(vp.w, vp.h),
-	)
-	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
-	defer allocCancel()
-
-	ctx, cancel := chromedp.NewContext(allocCtx)
-	defer cancel()
-	ctx, cancel = context.WithTimeout(ctx, 60*time.Second)
+	// A fresh browser per capture, so media emulation and viewport cannot leak
+	// between shots; the cost is acceptable for a couple of dozen images.
+	ctx, cancel := probe.Launch(vp.w, vp.h, 60*time.Second)
 	defer cancel()
 
 	// Emulate the colour scheme BEFORE any navigation so the first paint and
-	// the color-scheme meta both resolve to it. The emulation domain needs the
-	// tab, so it runs as a first step on the already-navigated blank tab.
-	media := "light"
-	if scheme == "dark" {
-		media = "dark"
-	}
-	setScheme := chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
-		_, err := chromedp.Call(ctx, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{
-			Features: []*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: media}},
-		})
-		return err
-	})
-
+	// the color-scheme meta both resolve to it.
 	steps := []chromedp.Action[chromedp.Void]{
-		setScheme,
+		probe.SetColorScheme(scheme),
 		chromedp.Navigate(base + p.path),
 	}
 
@@ -511,30 +482,4 @@ func waitForReader(ctx context.Context, budget time.Duration) (bool, error) {
 			return false, err
 		}
 	}
-}
-
-// loadDevEnv parses the source-style dev.env into a key/value map. Values are
-// never printed.
-func loadDevEnv(path string) (map[string]string, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	vals := map[string]string{}
-	for line := range strings.SplitSeq(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		line = strings.TrimPrefix(line, "export ")
-		k, v, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		vals[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"'`)
-	}
-	if len(vals) == 0 {
-		return nil, errors.New("no key/value lines found")
-	}
-	return vals, nil
 }

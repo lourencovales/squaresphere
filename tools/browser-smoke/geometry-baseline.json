@@ -1,0 +1,1052 @@
+{
+  "provenance": {
+    "captured": "2026-11-19T21:50:12+01:00",
+    "chrome": "Google Chrome for Testing 155.0.8059.39",
+    "base": "http://127.0.0.1:8082",
+    "fixture": "test1 INBOX seeded by scripts/seed-mail.sh test1 (50 fixture messages), app built from this tree",
+    "commit": "f3546d5",
+    "command": "cd tools/browser-smoke \u0026\u0026 ./geometry -update"
+  },
+  "metrics": [
+    {
+      "metric": "calendar.content-left",
+      "page": "/calendar",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 246,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.calendar"
+    },
+    {
+      "metric": "calendar.content-left",
+      "page": "/calendar",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 246,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.calendar"
+    },
+    {
+      "metric": "calendar.content-left",
+      "page": "/calendar",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.calendar"
+    },
+    {
+      "metric": "calendar.content-left",
+      "page": "/calendar",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.calendar"
+    },
+    {
+      "metric": "calendar.content-left",
+      "page": "/calendar",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.calendar"
+    },
+    {
+      "metric": "calendar.content-left",
+      "page": "/calendar",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.calendar"
+    },
+    {
+      "metric": "calendar.week-row-height",
+      "page": "/calendar",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 80,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the tallest of 6 month-grid week rows (the wide grid's 5rem cell pitch)"
+    },
+    {
+      "metric": "calendar.week-row-height",
+      "page": "/calendar",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 80,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the tallest of 6 month-grid week rows (the wide grid's 5rem cell pitch)"
+    },
+    {
+      "metric": "compose.content-left",
+      "page": "/compose",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 493,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.compose"
+    },
+    {
+      "metric": "compose.content-left",
+      "page": "/compose",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 493,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.compose"
+    },
+    {
+      "metric": "compose.content-left",
+      "page": "/compose",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 9,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.compose"
+    },
+    {
+      "metric": "compose.content-left",
+      "page": "/compose",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 9,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.compose"
+    },
+    {
+      "metric": "compose.content-left",
+      "page": "/compose",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 153,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.compose"
+    },
+    {
+      "metric": "compose.content-left",
+      "page": "/compose",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 153,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.compose"
+    },
+    {
+      "metric": "compose.field-pitch",
+      "page": "/compose",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 73.6,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "first compose field top to second field top"
+    },
+    {
+      "metric": "compose.field-pitch",
+      "page": "/compose",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 73.6,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "first compose field top to second field top"
+    },
+    {
+      "metric": "compose.field-pitch",
+      "page": "/compose",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 81.6,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "first compose field top to second field top"
+    },
+    {
+      "metric": "compose.field-pitch",
+      "page": "/compose",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 81.6,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "first compose field top to second field top"
+    },
+    {
+      "metric": "compose.field-pitch",
+      "page": "/compose",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 81.6,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "first compose field top to second field top"
+    },
+    {
+      "metric": "compose.field-pitch",
+      "page": "/compose",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 81.6,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "first compose field top to second field top"
+    },
+    {
+      "metric": "mail.chrome-above",
+      "page": "/mail",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 201.1,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "top of the first message row: all the chrome above the list (toolbar, folder pane, filter, list header)"
+    },
+    {
+      "metric": "mail.chrome-above",
+      "page": "/mail",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 201.1,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "top of the first message row: all the chrome above the list (toolbar, folder pane, filter, list header)"
+    },
+    {
+      "metric": "mail.chrome-above",
+      "page": "/mail",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 223.6,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "top of the first message row: all the chrome above the list (toolbar, folder pane, filter, list header)"
+    },
+    {
+      "metric": "mail.chrome-above",
+      "page": "/mail",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 223.6,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "top of the first message row: all the chrome above the list (toolbar, folder pane, filter, list header)"
+    },
+    {
+      "metric": "mail.chrome-above",
+      "page": "/mail",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 223.6,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "top of the first message row: all the chrome above the list (toolbar, folder pane, filter, list header)"
+    },
+    {
+      "metric": "mail.chrome-above",
+      "page": "/mail",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 223.6,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "top of the first message row: all the chrome above the list (toolbar, folder pane, filter, list header)"
+    },
+    {
+      "metric": "mail.content-left",
+      "page": "/mail",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 60,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.mail"
+    },
+    {
+      "metric": "mail.content-left",
+      "page": "/mail",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 60,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.mail"
+    },
+    {
+      "metric": "mail.content-left",
+      "page": "/mail",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.mail"
+    },
+    {
+      "metric": "mail.content-left",
+      "page": "/mail",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.mail"
+    },
+    {
+      "metric": "mail.content-left",
+      "page": "/mail",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.mail"
+    },
+    {
+      "metric": "mail.content-left",
+      "page": "/mail",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.mail"
+    },
+    {
+      "metric": "mail.footer-height",
+      "page": "/mail",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 77,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the sticky footer (mode bar plus connectivity line)"
+    },
+    {
+      "metric": "mail.footer-height",
+      "page": "/mail",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 77,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the sticky footer (mode bar plus connectivity line)"
+    },
+    {
+      "metric": "mail.footer-height",
+      "page": "/mail",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 33,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the sticky footer (mode bar plus connectivity line)"
+    },
+    {
+      "metric": "mail.footer-height",
+      "page": "/mail",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 33,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the sticky footer (mode bar plus connectivity line)"
+    },
+    {
+      "metric": "mail.footer-height",
+      "page": "/mail",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 33,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the sticky footer (mode bar plus connectivity line)"
+    },
+    {
+      "metric": "mail.footer-height",
+      "page": "/mail",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 33,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the sticky footer (mode bar plus connectivity line)"
+    },
+    {
+      "metric": "mail.modebar-height",
+      "page": "/mail",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 44,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the keymap line in the footer, revealed by keyboard.js"
+    },
+    {
+      "metric": "mail.modebar-height",
+      "page": "/mail",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 44,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the keymap line in the footer, revealed by keyboard.js"
+    },
+    {
+      "metric": "mail.modebar-height",
+      "page": "/mail",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the keymap line in the footer, revealed by keyboard.js"
+    },
+    {
+      "metric": "mail.modebar-height",
+      "page": "/mail",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the keymap line in the footer, revealed by keyboard.js"
+    },
+    {
+      "metric": "mail.modebar-height",
+      "page": "/mail",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the keymap line in the footer, revealed by keyboard.js"
+    },
+    {
+      "metric": "mail.modebar-height",
+      "page": "/mail",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the keymap line in the footer, revealed by keyboard.js"
+    },
+    {
+      "metric": "mail.row-pitch",
+      "page": "/mail",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 44,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "first row top to second row top"
+    },
+    {
+      "metric": "mail.row-pitch",
+      "page": "/mail",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 44,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "first row top to second row top"
+    },
+    {
+      "metric": "mail.row-pitch",
+      "page": "/mail",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 44,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "first row top to second row top"
+    },
+    {
+      "metric": "mail.row-pitch",
+      "page": "/mail",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 44,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "first row top to second row top"
+    },
+    {
+      "metric": "mail.row-pitch",
+      "page": "/mail",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 44,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "first row top to second row top"
+    },
+    {
+      "metric": "mail.row-pitch",
+      "page": "/mail",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 44,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "first row top to second row top"
+    },
+    {
+      "metric": "mail.subject-lane",
+      "page": "/mail",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 590,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the subject cell of the first row (the fixture rows carry no glyph)"
+    },
+    {
+      "metric": "mail.subject-lane",
+      "page": "/mail",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 590,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the subject cell of the first row (the fixture rows carry no glyph)"
+    },
+    {
+      "metric": "mail.subject-lane",
+      "page": "/mail",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 156,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the subject cell of the first row (the fixture rows carry no glyph)"
+    },
+    {
+      "metric": "mail.subject-lane",
+      "page": "/mail",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 156,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the subject cell of the first row (the fixture rows carry no glyph)"
+    },
+    {
+      "metric": "mail.subject-lane",
+      "page": "/mail",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 534,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the subject cell of the first row (the fixture rows carry no glyph)"
+    },
+    {
+      "metric": "mail.subject-lane",
+      "page": "/mail",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 534,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the subject cell of the first row (the fixture rows carry no glyph)"
+    },
+    {
+      "metric": "mail.toolbar-height",
+      "page": "/mail",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 54,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the mail toolbar card"
+    },
+    {
+      "metric": "mail.toolbar-height",
+      "page": "/mail",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 54,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the mail toolbar card"
+    },
+    {
+      "metric": "mail.toolbar-height",
+      "page": "/mail",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 46,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the mail toolbar card"
+    },
+    {
+      "metric": "mail.toolbar-height",
+      "page": "/mail",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 46,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the mail toolbar card"
+    },
+    {
+      "metric": "mail.toolbar-height",
+      "page": "/mail",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 46,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the mail toolbar card"
+    },
+    {
+      "metric": "mail.toolbar-height",
+      "page": "/mail",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 46,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the mail toolbar card"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/compose",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/compose",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/compose",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/compose",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/compose",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/compose",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/contacts",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/contacts",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/contacts",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/contacts",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/contacts",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/contacts",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/mail",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/mail",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/mail",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/mail",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/mail",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/mail",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/settings",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/settings",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/settings",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/settings",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/settings",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/settings",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "page.content-left",
+      "page": "/contacts",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 246,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of the route's #main \u003e section"
+    },
+    {
+      "metric": "page.content-left",
+      "page": "/contacts",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 246,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of the route's #main \u003e section"
+    },
+    {
+      "metric": "page.content-left",
+      "page": "/contacts",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of the route's #main \u003e section"
+    },
+    {
+      "metric": "page.content-left",
+      "page": "/contacts",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of the route's #main \u003e section"
+    },
+    {
+      "metric": "page.content-left",
+      "page": "/contacts",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of the route's #main \u003e section"
+    },
+    {
+      "metric": "page.content-left",
+      "page": "/contacts",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of the route's #main \u003e section"
+    },
+    {
+      "metric": "page.content-left",
+      "page": "/settings",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 246,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of the route's #main \u003e section"
+    },
+    {
+      "metric": "page.content-left",
+      "page": "/settings",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 246,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of the route's #main \u003e section"
+    },
+    {
+      "metric": "page.content-left",
+      "page": "/settings",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of the route's #main \u003e section"
+    },
+    {
+      "metric": "page.content-left",
+      "page": "/settings",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of the route's #main \u003e section"
+    },
+    {
+      "metric": "page.content-left",
+      "page": "/settings",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of the route's #main \u003e section"
+    },
+    {
+      "metric": "page.content-left",
+      "page": "/settings",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of the route's #main \u003e section"
+    }
+  ]
+}

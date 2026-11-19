@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"git.assilvestrar.club/lourenco/webmail/tools/browser-smoke/probe"
 )
 
 // TestCaptureComposeReply covers the reader interaction end to end: the mail
@@ -22,13 +24,9 @@ func TestCaptureComposeReply(t *testing.T) {
 	if base == "" {
 		t.Skip(appBaseEnv + " is unset: no live app to capture")
 	}
-	env, err := loadDevEnv(devEnvPath)
+	user, pass, err := probe.Credentials()
 	if err != nil {
-		t.Fatalf("load dev env: %v", err)
-	}
-	user, pass := env["WEBMAIL_TEST1_USER"], env["WEBMAIL_TEST1_PASS"]
-	if user == "" || pass == "" {
-		t.Fatalf("%s carries no WEBMAIL_TEST1_USER/PASS", devEnvPath)
+		t.Fatalf("load dev credentials: %v", err)
 	}
 
 	dst := filepath.Join(t.TempDir(), "compose-reply-1440x900-light.png")

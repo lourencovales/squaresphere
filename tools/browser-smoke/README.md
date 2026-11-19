@@ -8,11 +8,13 @@ excluded from the parent's `go build ./...` / `go test ./...`, and `chromedp`
 never enters the root `go.mod`. The probes are **not wired into CI**: the CI
 runners have no Chrome, so this is an agent-run, on-demand tool.
 
-Both commands drive a real Chrome for Testing `chrome-headless-shell` through
+Every command drives a real Chrome for Testing `chrome-headless-shell` through
 [`chromedp`](https://github.com/chromedp/chromedp) over CDP
 (`--remote-debugging-pipe`) — there is no Node dependency. They read dev
 credentials from `/home/claude/webmail-dev/dev.env` at runtime and address the
-app at `http://127.0.0.1:8080`.
+app at `http://127.0.0.1:8080` (override with `-base` or
+`WEBMAIL_SMOKE_BASE`). The browser and credential plumbing they share lives in
+the `probe` package.
 
 ## Commands
 
@@ -33,7 +35,17 @@ app at `http://127.0.0.1:8080`.
   error. Covers iframe auto-fit height, a console crawl, a malicious email,
   no-JS browsing, htmx semantics, compose autosave, and full keyboard nav.
 
-Both print a `PASS`/`FAIL`/`SKIP` table with per-check evidence.
+- `cmd/shots` — the **screenshot capture** for visual review; see
+  [`docs/dev-environment.md`](../../docs/dev-environment.md) and the command's
+  own doc comment for its page list and output layout.
+- `cmd/geometry` — the **geometry drift guard**: it measures rendered chrome
+  heights, row pitches, lane widths, alignment edges and horizontal overflow,
+  compares them with the committed [`geometry-baseline.json`](geometry-baseline.json),
+  and exits non-zero on any drift past tolerance. See
+  [The geometry baseline](#the-geometry-baseline).
+
+`smoke` and `diag` print a `PASS`/`FAIL`/`SKIP` table with per-check evidence;
+`geometry` prints one line per metric.
 
 ## Provision Chrome for Testing
 
@@ -46,7 +58,7 @@ Provision it without npm: read the Chrome for Testing
 /home/claude/.cache/chrome-headless-shell/chrome-headless-shell-linux64/chrome-headless-shell
 ```
 
-(`chromePath` in each `main.go`; change it there if you provision elsewhere.)
+(`probe.ChromePath`; change it there if you provision elsewhere.)
 
 The checks are known-good against **Chrome for Testing 155.0.8059.39**
 (`chrome-headless-shell-linux64`). Record or pin that version when provisioning:
@@ -70,9 +82,15 @@ for the full procedure.
 
 ```sh
 cd tools/browser-smoke
-go run ./cmd/smoke   # expect 21 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
-go run ./cmd/diag    # expect all PASS
+go run ./cmd/smoke     # expect 21 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
+go run ./cmd/diag      # expect all PASS
+go build -o /tmp/geometry ./cmd/geometry && /tmp/geometry -check
+go run ./cmd/shots -out /tmp/shots
 ```
+
+Build `cmd/geometry` once and run the binary; `go run` on a capture command is
+slow enough to look like a hang, and piped output has held these probes open for
+minutes. Redirect to a file and close stdin if you script a run.
 
 The smoke probe appends and then expunges a real IMAP message for the realtime
 OOB check, appends and expunges an iMIP REQUEST for the invitation (IMIP) check,
@@ -106,6 +124,123 @@ its `OFFLINE-PAGE` check caches `/mail` online, cuts the network through CDP
 (network-conditions rule + `OverrideNetworkState`), reloads, and asserts the
 cached page plus the offline banner — the guard against reintroducing a
 stale-fragment cache policy (see ADR-0014).
+
+## The geometry baseline
+
+`cmd/geometry` is the answer to "every rendered number in v1.10 was checked by
+an agent squinting at a PNG". It renders the app in the real engine, reads the
+boxes with `getBoundingClientRect`, and compares each number with a committed
+baseline. A stylesheet edit that moves a chrome height, a row pitch, a lane
+width or an alignment edge fails the command instead of being found by eye.
+
+```sh
+cd tools/browser-smoke
+go build -o /tmp/geometry ./cmd/geometry          # build ONCE, never `go run` a capture
+/tmp/geometry -base http://127.0.0.1:8082 -check  # the guard: exit 0 green, 1 drift, 2 cannot measure
+/tmp/geometry -base http://127.0.0.1:8082 -update # regenerate the baseline (see below)
+```
+
+`-baseline PATH` selects another baseline file (default `geometry-baseline.json`
+in this directory).
+
+### What it measures
+
+104 numbers: 5 whole-page routes × 3 viewports × 2 colour schemes, less the
+metrics a viewport does not have.
+
+| group | metrics | measured on |
+| --- | --- | --- |
+| chrome and row pitch | `mail.chrome-above` (top of the first message row — every pixel of chrome above the list), `mail.toolbar-height`, `mail.modebar-height`, `mail.footer-height`, `mail.row-pitch`, `calendar.week-row-height` | `/mail`, `/calendar` |
+| lane width and edges | `mail.subject-lane`, `page.content-left`, `compose.content-left`, `compose.field-pitch` | `/mail`, `/contacts`, `/settings`, `/compose` |
+| horizontal overflow | `overflow.horizontal` = `documentElement.scrollWidth − window.innerWidth` | every route |
+
+Viewports 390×844, 768×900 and 1440×900; colour schemes emulated per pass
+through `prefers-color-scheme`, so `meta name="color-scheme"` and the dark
+`@media` block both resolve before the first paint. The reference figures this
+pins come from the v1.10 tickets: the phone chrome above the first row, ticket
+04's 44px row pitch, ticket 05's 156 / 534 / 590px subject lane at
+390 / 768 / 1440, ticket 02's compose field pitch, ticket 09's 80px calendar
+week row, and ticket 01's content edge.
+
+`page.content-left` is the content edge of the route's `#main > section` — its
+border box plus the border and padding it carries — which is the edge ticket 01
+made stop moving between routes.
+
+### Tolerances, and why they are what they are
+
+- **2px for every edge, pitch and height.** Subpixel layout puts a few tenths
+  between two runs of the same stylesheet (fractional rems, baseline centring,
+  font metrics), and 2px is still finer than any deliberate spacing change: the
+  smallest rung above zero on the spacing ladder is 4px. A tolerance wide enough
+  to hide a 4px move would be hiding the step the design system actually has.
+- **0px for horizontal overflow.** The grammar forbids a page that scrolls
+  sideways, so the only correct value is exactly zero. `scrollWidth` is an
+  integer count of layout overflow, not a subpixel estimate — there is no noise
+  for a tolerance to absorb, and "0.4 of a pixel of overflow" is still a page
+  that scrolls.
+
+A metric the baseline has no entry for is a failure, not a new pass: adding a
+metric obliges a deliberate `-update` with the new number reviewed in the diff.
+A baseline entry nothing measures any more is also a failure — the guard says
+which coverage it lost instead of quietly measuring less.
+
+### The baseline file
+
+`geometry-baseline.json` carries, per metric: the value, its tolerance, the
+route, the viewport and the colour scheme, and a note saying what the number
+is. At the top it carries the **provenance** the numbers were captured against —
+the Chrome version (asked of the binary itself), the viewport set, the
+`captured` timestamp, the base URL, the fixture and the commit. A number without
+provenance is an opinion: re-running `-update` under a different Chrome or
+against a different server must be recorded, not silently absorbed.
+
+**Regenerating is a deliberate act.** `-update` rewrites the baseline, so it is
+run when a geometric change is *intended* — a ticket that moves a height, or a
+deliberate retune — and the new numbers are reviewed in the diff beside the CSS
+that produced them. It is never the response to a failing `-check`: a failure is
+either a regression to fix or a change to accept on purpose, and accepting it
+means saying so in the commit. A guard regenerated to silence it is a guard that
+has stopped guarding.
+
+### Proving the guard still fails
+
+A drift check nobody has seen fail is a guess. When you touch this command,
+mutate one real geometric value in `static/app.css` (a row pitch, a panel inset,
+the calendar cell height), rebuild the app binary — `static/` is `go:embed`ed,
+so the running process serves the *old* sheet until you do — restart it on your
+own port, run `-check`, read the `FAIL` line naming the metric, the got/want and
+the page, then revert and re-run to green. Do the same for a second, unrelated
+metric: one failure proves the check runs, two on different pages prove it is not
+pinned to one route.
+
+Start your own server on a spare port (`:8081`, `:8082`); `:8080` is the
+maintainer's dev server. The capture tool launches at most three pages per
+browser invocation (the sign-in page included), never visits `compose-sent` or
+the delete-confirmation flows, and bounds every navigation step and the whole run
+so a page that never settles costs one bounded command.
+
+### What this does not cover
+
+Limits, not plans:
+
+- **Hover and focus states are never rendered here.** The harness sends no
+  pointer or key events, so nothing about `:hover`, `:focus-visible` or the
+  keyboard cursor's paint is measured — the same classes of defect that needed a
+  human eye still do.
+- **Rows carrying both a flag and an attachment are not measured.** The fixture
+  mail has no real attachment, so `mail.subject-lane` pins the no-glyph lane
+  only; the 0/16/36px subject-origin drift is a recorded open debt
+  (`.scratch/webmail-v1.10/backlog.md` item 5) that a fixture without an
+  attachment cannot exercise.
+- **Motion is not measured at all.** No transition, keyframe or scroll is
+  observed; the sheet currently declares none, and this command would not notice
+  the first one added.
+- **The stacked month grid's row height is deliberately not pinned.** Below
+  48rem `.calendar-cell` is `height: auto`, so a week row follows the fixture's
+  events rather than the stylesheet; pinning it would flap the next time a probe
+  event lands in that week.
+- **It is not in CI.** The runners have no Chrome. This is an agent-run and
+  human-runnable lane, and it stays in the nested module.
 
 ## Gotchas
 
