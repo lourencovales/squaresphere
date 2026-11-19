@@ -293,6 +293,29 @@ a[aria-current="page"] {
   padding: 0 1rem;
 }
 
+/* /help is a prose column rather than the page column — its measure is 72ch, not
+ * two form measures — so it names the shared title step the way .login,
+ * .mail-toolbar, .search-toolbar and .calendar do. Before v1.10 the page had no
+ * rule at all and its h1 fell back to the browser's 2em, two-thirds larger than
+ * every other page's title. One rung below the heading is the paragraph's own
+ * margin, so the two do not add up: the ladder's step replaces the UA's. */
+.help h1 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-title);
+}
+
+/* == surface: error == */
+
+/* The error page is the same shape of exception: a section rendered into #main
+ * (and, for an htmx request, into a pane) with no page column around it. It
+ * names the shared title step for the same reason /help does — without the rule
+ * the one heading a reader lands on after a failure was the browser's 2em h1,
+ * larger than any title in the application. */
+.error h1 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-title);
+}
+
 /* == surface: login == */
 
 /* /login is the one page that is not a pane of the shell, and `--control-bg`
