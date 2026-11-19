@@ -11,10 +11,15 @@ runners have no Chrome, so this is an agent-run, on-demand tool.
 Every command drives a real Chrome for Testing `chrome-headless-shell` through
 [`chromedp`](https://github.com/chromedp/chromedp) over CDP
 (`--remote-debugging-pipe`) — there is no Node dependency. They read dev
-credentials from `/home/claude/webmail-dev/dev.env` at runtime and address the
-app at `http://127.0.0.1:8080` (override with `-base` or
-`WEBMAIL_SMOKE_BASE`). The browser and credential plumbing they share lives in
-the `probe` package.
+credentials from `/home/claude/webmail-dev/dev.env` at runtime.
+
+`smoke`, `diag` and `shots` default to the app at `http://127.0.0.1:8080`:
+`shots` takes `-base` (else `WEBMAIL_SMOKE_BASE`), `smoke` honours
+`WEBMAIL_SMOKE_BASE`, and `diag` takes no override. `geometry` has **no
+default** — it requires an explicit `-base` (else `WEBMAIL_SMOKE_BASE`) and
+exits 2 with the command to run when neither is set; see
+[The geometry baseline](#the-geometry-baseline). The browser and credential
+plumbing they share lives in the `probe` package.
 
 ## Commands
 
