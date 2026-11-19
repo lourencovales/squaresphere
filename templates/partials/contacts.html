@@ -17,15 +17,15 @@
 <input type="hidden" name="path" value="{{.Form.Path}}">
 <input type="hidden" name="uid" value="{{.Form.UID}}">
 <input type="hidden" name="q" value="{{.Query}}">
-<p class="contact-field">
+<p class="field">
 <label for="contact-name">Name</label>
 <input id="contact-name" name="display_name" type="text" value="{{.Form.DisplayName}}"{{.ErrorAttr "contact-name"}}>
 </p>
-<p class="contact-field">
+<p class="field">
 <label for="contact-emails">Emails</label>
 <input id="contact-emails" name="emails" type="text" value="{{.Form.Emails}}" placeholder="comma-separated"{{.ErrorAttr "contact-emails"}}>
 </p>
-<p class="contact-field">
+<p class="field">
 <label for="contact-org">Organization</label>
 <input id="contact-org" name="organization" type="text" value="{{.Form.Organization}}">
 </p>

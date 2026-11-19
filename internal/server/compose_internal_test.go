@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -305,24 +306,9 @@ func TestComposeFormAttachmentHooks(t *testing.T) {
 	}
 }
 
-// composeRowTag returns the opening tag of the <div> row wrapping the field
-// carrying marker, so an assertion can name the grid row a field sits in.
-func composeRowTag(t *testing.T, body, marker string) string {
-	t.Helper()
-	at := strings.Index(body, marker)
-	if at < 0 {
-		t.Fatalf("compose form has no field carrying %q:\n%s", marker, body)
-	}
-	start := strings.LastIndex(body[:at], "<div ")
-	if start < 0 {
-		t.Fatalf("field %q has no <div> row wrapper:\n%s", marker, body)
-	}
-	return body[start : start+strings.Index(body[start:], ">")+1]
-}
-
-// TestComposeFormGridHooks pins the markup the compose grid styles: the field
-// rows, the full-width subject and message rows, and the rows=12 fallback that
-// keeps the message box usable with CSS off.
+// TestComposeFormGridHooks pins the markup the compose grid styles: the shared
+// .field rows, the full-width variant on the subject and message rows, and the
+// rows=12 fallback that keeps the message box usable with CSS off.
 func TestComposeFormGridHooks(t *testing.T) {
 	body := composeFragment(t)
 
@@ -330,20 +316,20 @@ func TestComposeFormGridHooks(t *testing.T) {
 		t.Error("compose form has no compose-grid wrapper")
 	}
 	// The From row renders only when the account has aliases; it carries the same
-	// compose-field class in templates/partials/compose.html.
+	// .field row in templates/partials/compose.html.
 	for _, field := range []string{`id="compose-to"`, `id="compose-cc"`, `id="compose-bcc"`} {
-		row := composeRowTag(t, body, field)
-		if !strings.Contains(row, `class="compose-field"`) {
-			t.Errorf("%s is not in a compose-field row: %s", field, row)
+		row := fieldRowTag(t, body, field)
+		if !slices.Contains(classTokens(row), "field") {
+			t.Errorf("%s is not in a .field row: %s", field, row)
 		}
-		if strings.Contains(row, "compose-field-wide") {
-			t.Errorf("%s takes the full width; it belongs on the shared label/field grid: %s", field, row)
+		if slices.Contains(classTokens(row), "field--wide") {
+			t.Errorf("%s takes the full width; it is a plain .field row: %s", field, row)
 		}
 	}
 	for _, wide := range []string{`id="compose-subject"`, `id="compose-body"`} {
-		row := composeRowTag(t, body, wide)
-		if !strings.Contains(row, "compose-field-wide") {
-			t.Errorf("%s is not in a full-width compose-field-wide row: %s", wide, row)
+		row := fieldRowTag(t, body, wide)
+		if !slices.Contains(classTokens(row), "field--wide") {
+			t.Errorf("%s is not in a .field--wide row: %s", wide, row)
 		}
 	}
 	if !strings.Contains(body, `rows="12"`) {

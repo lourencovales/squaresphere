@@ -167,3 +167,131 @@ func TestPageShellPutsTheBackLinkAboveTheHeading(t *testing.T) {
 		}
 	}
 }
+
+// retiredFieldClasses are the seven per-surface field-layout classes the shared
+// .field row replaced. They are gone from the sheet rather than aliased: an
+// alias leaves two spellings of one concept for the template scan to special-case.
+var retiredFieldClasses = []string{
+	"login-field",
+	"settings-field",
+	"contact-field",
+	"filters-field",
+	"compose-field",
+	"calendar-field",
+	"search-field",
+}
+
+// fieldClassSelector reports whether the sheet styles class as a selector, and
+// returns the selector text it matched. The match is selector-boundary aware —
+// a class token followed by a delimiter from the CSS grammar or a rule's own
+// opening — so `.settings-field-error`, a distinct error-message node that is
+// kept, does not read as a `.settings-field` hit.
+func fieldClassSelector(css, class string) (string, bool) {
+	needle := "." + class
+	for i := 0; ; {
+		at := strings.Index(css[i:], needle)
+		if at < 0 {
+			return "", false
+		}
+		end := i + at + len(needle)
+		if end < len(css) && strings.ContainsRune(" \t\n,{:.(>+~*[", rune(css[end])) {
+			return classSelectorAt(css, i+at), true
+		}
+		i = end
+	}
+}
+
+// classSelectorAt returns the whole selector a class match at offset sits in:
+// the text from the previous rule boundary to the rule's opening brace, so a
+// failure names a selector the reader can find in the sheet.
+func classSelectorAt(css string, at int) string {
+	start := strings.LastIndexAny(css[:at], "}\n") + 1
+	if open := strings.Index(css[at:], " {"); open >= 0 {
+		return strings.TrimSpace(css[start : at+open])
+	}
+	return strings.TrimSpace(css[start:min(at+40, len(css))])
+}
+
+// sectionStatesLength reports whether a section declares length as a whole
+// token, so a glyph's `0.7rem` is never read as a `7rem` label column — the
+// substring trap the field work exists to remove.
+func sectionStatesLength(section, length string) bool {
+	for _, token := range strings.FieldsFunc(section, func(r rune) bool {
+		return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '.' || r == '-' || r == '%')
+	}) {
+		if token == length {
+			return true
+		}
+	}
+	return false
+}
+
+// TestAppCSSFieldIsOnePrimitive proves the field row is decided once: a label
+// above its control, the ladder's smallest rung between them, a ladder rung
+// below the row and the form measure as its width, with the one variant dropping
+// that width so a message body or a Sieve editor takes the panel. The seven
+// per-surface field classes each restated this row with its own margin, gap,
+// label size and width rule; none of them survives as a selector.
+func TestAppCSSFieldIsOnePrimitive(t *testing.T) {
+	css := servedStylesheet(t)
+
+	// cssRule answers with the first matching rule, so a second `.field` selector
+	// later in the sheet would win the cascade and no assertion here would read
+	// it: a label column dropped into that duplicate would render undetected.
+	if got := strings.Count(css, "\n.field {\n"); got != 1 {
+		t.Errorf("app.css declares the .field row %d times, want exactly 1:"+
+			" a second .field rule overrides the primitive and is read by nothing", got)
+	}
+
+	field := cssRule(t, css, ".field")
+	for _, want := range []string{
+		"display: flex",
+		"flex-direction: column",
+		"gap: var(--space-1)",
+		"margin: 0 0 var(--space-3)",
+		"max-width: var(--measure-form)",
+	} {
+		if !strings.Contains(field, want) {
+			t.Errorf(".field is not the one field row; missing %q:\n%s", want, field)
+		}
+	}
+
+	label := cssRule(t, css, ".field label")
+	for _, want := range []string{"color: var(--text-muted)", "font-size: 0.9rem"} {
+		if !strings.Contains(label, want) {
+			t.Errorf(".field label is not the shared label style; missing %q:\n%s", want, label)
+		}
+	}
+
+	wide := cssRule(t, css, ".field--wide")
+	if !strings.Contains(wide, "max-width: none") {
+		t.Errorf(".field--wide does not release the measure for a full-width control:\n%s", wide)
+	}
+
+	for _, retired := range retiredFieldClasses {
+		if sel, ok := fieldClassSelector(css, retired); ok {
+			t.Errorf("app.css still styles .%s (%s); the field row is .field", retired, sel)
+		}
+	}
+}
+
+// TestAppCSSComposeHasNoLabelColumn proves compose's two label placements are
+// gone: no 7rem label column, no per-surface field row, and the primitive the
+// rows now use is stated on the form's column axis at every width, so the phone
+// query cannot reintroduce a column at the breakpoint.
+func TestAppCSSComposeHasNoLabelColumn(t *testing.T) {
+	css := servedStylesheet(t)
+	section := composeCSSSection(t, css)
+
+	if sectionStatesLength(section, "7rem") {
+		t.Errorf("the compose section still states a label column width:\n%s", section)
+	}
+	for _, sel := range []string{"compose-field", "compose-field-wide"} {
+		if found, ok := fieldClassSelector(section, sel); ok {
+			t.Errorf("the compose section still carries .%s (%s); its rows are .field rows", sel, found)
+		}
+	}
+	if phone := phoneRule(t, css, ".field"); !strings.Contains(phone, "flex-direction: column") {
+		t.Errorf("the one width query does not state the stacked field row:\n%s", phone)
+	}
+}

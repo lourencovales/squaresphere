@@ -5,11 +5,27 @@ import (
 	"testing"
 )
 
+// calendarCSSSection returns the served stylesheet's calendar section: from its
+// surface banner up to the next banner, the way composeCSSSection bounds the
+// compose section, so an assertion cannot pass on a rule from a neighbour.
+func calendarCSSSection(t *testing.T, css string) string {
+	t.Helper()
+	banner := strings.Index(css, "/* == surface: calendar == */")
+	if banner < 0 {
+		t.Fatalf("app.css has no /* == surface: calendar == */ banner")
+	}
+	section := css[banner:]
+	if next := strings.Index(section[1:], "/* == "); next >= 0 {
+		section = section[:next+1]
+	}
+	return section
+}
+
 // TestAppCSSCalendarFieldsTakeTheFormMeasure proves the event form is a form
 // surface: it stops at --measure-form instead of running its rows across a wide
-// pane, and each row shares one label column the way compose does, so a label
-// and its control line up down the form rather than drifting with the width of
-// whatever value they carry.
+// pane, and its rows are the shared .field primitive rather than a label column
+// of their own, so every label sits above its control the way it does on every
+// other form.
 func TestAppCSSCalendarFieldsTakeTheFormMeasure(t *testing.T) {
 	css := servedStylesheet(t)
 	form := cssRule(t, css, ".calendar-form")
@@ -17,27 +33,17 @@ func TestAppCSSCalendarFieldsTakeTheFormMeasure(t *testing.T) {
 		t.Errorf(".calendar-form does not state the form measure; missing %q:\n%s", want, form)
 	}
 
-	row := cssRule(t, css, ".calendar-field")
-	for _, want := range []string{
-		"display: grid",
-		"grid-template-columns: 7rem minmax(0, 1fr)",
-		"gap: var(--space-1) var(--space-3)",
-		"margin: 0 0 var(--space-2)",
-	} {
-		if !strings.Contains(row, want) {
-			t.Errorf(".calendar-field does not compose the label column; missing %q:\n%s", want, row)
+	// The form's rows are the primitive, so the surface states no row of its own
+	// and no label column: nothing here can drift from the compose or settings
+	// rows the way a second field implementation would.
+	section := calendarCSSSection(t, css)
+	if sectionStatesLength(section, "7rem") {
+		t.Errorf("the calendar section still states a label column width:\n%s", section)
+	}
+	for _, sel := range []string{".calendar-field", ".calendar-field-wide"} {
+		if strings.Contains(section, sel) {
+			t.Errorf("the calendar section still carries %s; its rows are .field rows", sel)
 		}
-	}
-
-	// Notes takes the whole form width, and below the breakpoint every label
-	// sits above its control instead of beside it.
-	wide := cssRule(t, css, ".calendar-field-wide")
-	if !strings.Contains(wide, "grid-template-columns: minmax(0, 1fr)") {
-		t.Errorf(".calendar-field-wide does not take the full form width:\n%s", wide)
-	}
-	phone := phoneRule(t, css, ".calendar-field")
-	if !strings.Contains(phone, "grid-template-columns: minmax(0, 1fr)") {
-		t.Errorf("the phone event form keeps two columns:\n%s", phone)
 	}
 }
 

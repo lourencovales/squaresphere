@@ -58,21 +58,21 @@ func TestAppCSSSettingsSectionPanels(t *testing.T) {
 	// focus scroll would otherwise leave a field. Every settings field carries
 	// more than the dock's height as scroll margin, so it comes to rest clear of
 	// it. The rule is scoped to .settings so the login panel, which uses the same
-	// field class, keeps the default scroll behaviour.
-	fields := cssRule(t, css, ".settings .settings-field")
+	// .field row, keeps the default scroll behaviour.
+	fields := cssRule(t, css, ".settings .field")
 	if !strings.Contains(fields, "scroll-margin-bottom:") {
-		t.Errorf(".settings .settings-field has no scroll-margin-bottom, so a focused field can rest under the sticky Save:\n%s", fields)
+		t.Errorf(".settings .field has no scroll-margin-bottom, so a focused field can rest under the sticky Save:\n%s", fields)
 	}
 	margin, ok := cssLengthAfter(t, fields, "scroll-margin-bottom:")
 	if !ok {
-		t.Errorf(".settings .settings-field has no rem scroll-margin-bottom to compare with the dock:\n%s", fields)
+		t.Errorf(".settings .field has no rem scroll-margin-bottom to compare with the dock:\n%s", fields)
 	}
 	offset, ok := cssLengthAfter(t, save, "bottom:")
 	if !ok {
 		t.Errorf(".settings-save has no rem sticky offset to compare with the field's scroll margin:\n%s", save)
 	}
 	if margin <= offset {
-		t.Errorf(".settings .settings-field scroll-margin-bottom %grem does not clear the Save's sticky offset %grem; the field can still rest under the dock", margin, offset)
+		t.Errorf(".settings .field scroll-margin-bottom %grem does not clear the Save's sticky offset %grem; the field can still rest under the dock", margin, offset)
 	}
 }
 

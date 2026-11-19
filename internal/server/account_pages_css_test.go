@@ -99,13 +99,12 @@ func TestAppCSSContactsComposesFormBesideTheBook(t *testing.T) {
 		t.Errorf("the search strip is uncapped:\n%s", search)
 	}
 
-	// A contact field is the same label-over-field row the settings and login
-	// panels use.
-	field := cssRule(t, css, ".contact-field")
-	for _, want := range []string{"display: flex", "flex-direction: column", "gap: var(--space-1)"} {
-		if !strings.Contains(field, want) {
-			t.Errorf(".contact-field is not a stacked field row; missing %q:\n%s", want, field)
-		}
+	// A contact field is a row of the shared .field primitive, the same
+	// label-over-control row the settings and login panels use; the primitive
+	// itself is pinned by TestAppCSSFieldIsOnePrimitive.
+	searchLabel := cssRule(t, css, ".contacts-search label")
+	if !strings.Contains(searchLabel, "font-size: 0.9rem") {
+		t.Errorf("the search strip's label is not the field label step:\n%s", searchLabel)
 	}
 
 	row := cssRule(t, css, ".contact-row")

@@ -162,13 +162,41 @@ func TestAppCSSSearchFormTakesTheFormMeasure(t *testing.T) {
 		t.Errorf("the search form's submit stretches to the panel instead of staying a control:\n%s", submit)
 	}
 
-	// A wrapped criteria field takes a width floor; the form's own column axis
-	// must not, or the primary field opens a blank band under itself.
-	if fields := cssRule(t, css, ".search-field"); strings.Contains(fields, "flex:") {
-		t.Errorf("the primary criteria field carries a flex basis on the form's column axis:\n%s", fields)
+	// A wrapped criteria field takes a width floor; the field row itself states
+	// none, or the primary field opens a blank band under itself on the form's
+	// column axis. The row is the shared .field primitive; the floor is a layout
+	// rule of this form's grid, which is why it stays here.
+	if field := cssRule(t, css, ".field"); strings.Contains(field, "flex:") {
+		t.Errorf("the field row carries a flex basis, which is a height on the form's column axis:\n%s", field)
 	}
-	if wrapped := cssRule(t, css, ".search-more-body .search-field"); !strings.Contains(wrapped, "flex: 1 1 10rem") {
+	if wrapped := cssRule(t, css, ".search-more-body .field"); !strings.Contains(wrapped, "flex: 1 1 10rem") {
 		t.Errorf("the wrapped criteria fields do not share their row evenly:\n%s", wrapped)
+	}
+}
+
+// TestAppCSSSearchFormSpacesItsRowsOnce proves the criteria form has one spacing
+// authority on the vertical axis: the field row's bottom margin. The form states
+// no gap — one here adds to that margin, so the field rows fall a rung apart
+// from the blocks between them — and each block that is not a field row states
+// the same rung itself.
+func TestAppCSSSearchFormSpacesItsRowsOnce(t *testing.T) {
+	css := servedStylesheet(t)
+
+	if form := cssRule(t, css, ".search-form"); strings.Contains(form, "gap:") {
+		t.Errorf(".search-form states a gap on top of the rows' own margins:\n%s", form)
+	}
+	for _, sel := range []string{
+		".search-form > .search-more,\n.search-form > .search-scope,\n.search-form > .search-hint",
+		".search-checks",
+	} {
+		if rule := cssRule(t, css, sel); !strings.Contains(rule, "margin: 0 0 var(--space-3)") {
+			t.Errorf("%q does not take the field row's rung:\n%s", sel, rule)
+		}
+	}
+	// The wrapped criteria rows inside the disclosure space the same way: their
+	// own margin, and only the inline gap the wrapped row needs.
+	if body := cssRule(t, css, ".search-more-body"); !strings.Contains(body, "gap: 0 var(--space-3)") {
+		t.Errorf(".search-more-body rows are not spaced by the field row alone:\n%s", body)
 	}
 }
 

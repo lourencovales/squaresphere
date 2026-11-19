@@ -185,54 +185,54 @@
 {{end}}
 <fieldset>
 <legend>Event</legend>
-<div class="calendar-field">
+<div class="field">
 <label for="event-title">Title</label>
 <input id="event-title" type="text" name="title" value="{{.Form.Title}}" size="30">
 </div>
-<div class="calendar-field">
+<div class="field">
 <label for="event-calendar">Calendar</label>
 <select id="event-calendar" name="calendar">
 {{range .Calendars}}<option value="{{.Path}}" {{if eq .Path $.Form.Calendar}}selected{{end}}>{{.Name}}</option>{{end}}
 </select>
 </div>
-<div class="calendar-field">
+<div class="field">
 <label for="event-allday">All day</label>
 <input id="event-allday" type="checkbox" name="all_day" value="1" {{if .Form.AllDay}}checked{{end}}>
 </div>
-<div class="calendar-field">
+<div class="field">
 <label for="event-from">From</label>
 <input id="event-from" type="{{if .Form.AllDay}}date{{else}}datetime-local{{end}}" name="from" value="{{.Form.From}}">
 </div>
-<div class="calendar-field">
+<div class="field">
 <label for="event-to">To</label>
 <input id="event-to" type="{{if .Form.AllDay}}date{{else}}datetime-local{{end}}" name="to" value="{{.Form.To}}">
 </div>
-<div class="calendar-field">
+<div class="field">
 <label for="event-repeats">Repeats</label>
 <select id="event-repeats" name="repeats">
 {{range .Repeats}}<option value="{{.Value}}" {{if eq .Value $.Form.Repeats}}selected{{end}}>{{.Label}}</option>{{end}}
 </select>
 </div>
-<div class="calendar-field">
+<div class="field">
 <label for="event-timezone">Timezone</label>
 <input id="event-timezone" list="calendar-timezones" name="timezone" value="{{.Form.Timezone}}">
 <datalist id="calendar-timezones">{{range .Timezones}}<option value="{{.}}"></option>{{end}}</datalist>
 </div>
-<div class="calendar-field">
+<div class="field">
 <label for="event-organizer">Organizer</label>
 <select id="event-organizer" name="organizer">
 {{range .OrganizerOptions}}<option value="{{.Address}}" {{if .Selected}}selected{{end}}>{{.Label}}</option>{{end}}
 </select>
 </div>
-<div class="calendar-field">
+<div class="field">
 <label for="event-attendees">Attendees</label>
 <input id="event-attendees" type="text" name="attendees" value="{{.Form.Attendees}}" size="40" placeholder="bob@example.com, carol@example.com">
 </div>
-<div class="calendar-field">
+<div class="field">
 <label for="event-location">Location</label>
 <input id="event-location" type="text" name="location" value="{{.Form.Location}}" size="24">
 </div>
-<div class="calendar-field calendar-field-wide">
+<div class="field field--wide">
 <label for="event-notes">Notes</label>
 <textarea id="event-notes" name="notes" rows="3" cols="60">{{.Form.Notes}}</textarea>
 </div>

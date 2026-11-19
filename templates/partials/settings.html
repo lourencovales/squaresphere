@@ -8,11 +8,11 @@
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <fieldset class="panel">
 <legend>Preferences</legend>
-<p class="settings-field">
+<p class="field">
 <label for="settings-page-size">Messages per page</label>
 <input id="settings-page-size" name="page_size" type="number" min="1" max="500" step="1" value="{{.PageSize}}" required>
 </p>
-<p class="settings-field">
+<p class="field">
 <label for="settings-body">Message body</label>
 <select id="settings-body" name="body_preference">
 {{if eq .BodyPreference "html"}}<option value="plain">Plain text first</option>
@@ -20,7 +20,7 @@
 <option value="html">HTML when available</option>{{end}}
 </select>
 </p>
-<p class="settings-field">
+<p class="field">
 <label for="settings-density">List density</label>
 <select id="settings-density" name="list_density">
 {{if eq .ListDensity "compact"}}<option value="auto">Auto</option>
@@ -32,7 +32,7 @@
 <option value="comfortable">Comfortable</option>{{end}}
 </select>
 </p>
-<p class="settings-field">
+<p class="field">
 <label for="settings-remote">Remote images</label>
 <select id="settings-remote" name="remote_policy">
 {{if eq .RemotePolicy "ask"}}<option value="">Use server default</option>
@@ -50,7 +50,7 @@
 <option value="never">Never load</option>{{end}}
 </select>
 </p>
-<p class="settings-field">
+<p class="field">
 <label for="settings-timezone">Timezone</label>
 <input id="settings-timezone" name="timezone" list="settings-timezones" value="{{.Timezone}}" placeholder="UTC" autocomplete="off">
 <datalist id="settings-timezones">{{range .Timezones}}<option value="{{.}}"></option>{{end}}</datalist>
@@ -69,15 +69,15 @@
 <form class="identity-form" method="post" action="/settings/identities" hx-post="/settings/identities" hx-target="closest .settings" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <input type="hidden" name="identity_id" value="{{.ID}}">
-<p class="settings-field">
+<p class="field">
 <label for="identity-{{.ID}}-display-name">Display name</label>
 <input id="identity-{{.ID}}-display-name" name="display_name" value="{{.DisplayName}}" autocomplete="off"{{.ErrorAttr "display_name"}}>
 </p>
-<p class="settings-field">
+<p class="field">
 <label for="identity-{{.ID}}-address">From address</label>
 <input id="identity-{{.ID}}-address" name="address" type="email" value="{{.Address}}" required{{.ErrorAttr "address"}}>
 </p>
-<p class="settings-field">
+<p class="field">
 <label for="identity-{{.ID}}-reply-to">Reply-To</label>
 <input id="identity-{{.ID}}-reply-to" name="reply_to" type="email" value="{{.ReplyTo}}" placeholder="optional"{{.ErrorAttr "reply_to"}}>
 </p>
@@ -92,15 +92,15 @@
 <form class="identity-form identity-new" method="post" action="/settings/identities" hx-post="/settings/identities" hx-target="closest .settings" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <input type="hidden" name="identity_id" value="0">
-<p class="settings-field">
+<p class="field">
 <label for="identity-new-display-name">Display name</label>
 <input id="identity-new-display-name" name="display_name" value="{{.NewIdentity.DisplayName}}" autocomplete="off"{{.NewIdentity.ErrorAttr "display_name"}}>
 </p>
-<p class="settings-field">
+<p class="field">
 <label for="identity-new-address">From address</label>
 <input id="identity-new-address" name="address" type="email" value="{{.NewIdentity.Address}}" required{{.NewIdentity.ErrorAttr "address"}}>
 </p>
-<p class="settings-field">
+<p class="field">
 <label for="identity-new-reply-to">Reply-To</label>
 <input id="identity-new-reply-to" name="reply_to" type="email" value="{{.NewIdentity.ReplyTo}}" placeholder="optional"{{.NewIdentity.ErrorAttr "reply_to"}}>
 </p>

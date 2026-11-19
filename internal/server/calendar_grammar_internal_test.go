@@ -50,8 +50,9 @@ func TestCalendarFormPairsEachLabelWithItsControl(t *testing.T) {
 		}
 	}
 
-	// Notes is the form's widest control, so it takes the whole-measure row.
-	if !strings.Contains(body, `<div class="calendar-field calendar-field-wide">`+"\n"+`<label for="event-notes">`) {
+	// Notes is the form's widest control, so it takes the whole-measure row of the
+	// shared .field primitive.
+	if !strings.Contains(body, `<div class="field field--wide">`+"\n"+`<label for="event-notes">`) {
 		t.Errorf("Notes does not take the form's full-width row:\n%s", body)
 	}
 

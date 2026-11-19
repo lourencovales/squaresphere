@@ -197,6 +197,36 @@ a {
   padding: var(--space-3);
 }
 
+/* == shared: the field == */
+
+/* DESIGN.md's field component, declared once: a label above its control, the
+ * ladder's smallest rung between them and the middle rung below the row, capped
+ * at the width a form's fields run to. Every surface names the class instead of
+ * restating the row, so one form cannot drift into two label placements — which
+ * is what seven per-surface field classes, each with its own margin, gap, label
+ * size and width rule, had produced inside single forms. */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-3);
+  max-width: var(--measure-form);
+}
+
+/* One label style on every surface: muted ink at the size the field classes
+ * already shared, so a label reads as its control's caption rather than as a
+ * second piece of body text. */
+.field label {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+/* The one variant: a control whose value is the panel's own content — a message
+ * body, a Sieve script — takes the panel's width instead of the measure. */
+.field--wide {
+  max-width: none;
+}
+
 /* == surface: prose == */
 
 /* Prose keeps a readable measure: past ~72 characters the eye loses the line it
@@ -238,26 +268,8 @@ a {
   font-size: var(--text-title);
 }
 
-/* Labels sit above their fields on the same rhythm as .settings-field. The class
- * is local so this surface's rules stay in this region. */
-.login-field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin: 0 0 var(--space-3);
-}
-
-.login-field label {
-  color: var(--text-muted);
-  font-size: 0.9rem;
-}
-
-/* The field fills the capped panel; its height and padding come from the shared
- * control block, so the panel states no box of its own and its two rows line up
- * with the scale every other surface uses. */
-.login-field input {
-  width: 100%;
-}
+/* The two field rows are the shared .field primitive, so the panel's fields sit
+ * on the same label-above-control row as every other form's. */
 
 /* The one generic login error: the class is the only thing distinguishing it,
  * and the panel is a surface, so danger ink on the surface is the measured
@@ -366,45 +378,51 @@ a {
 
 /* The criteria form is a form, so it takes the grammar's form measure rather
  * than a width of its own: a panel wider than that, beside a results table
- * running the shell's full width, read as two unrelated blocks. */
+ * running the shell's full width, read as two unrelated blocks. It states no
+ * gap: the row rhythm is the .field primitive's bottom margin, and the form's
+ * own blocks below take the same rung, so one row is one spacing decision. */
 .search-form {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
   width: 100%;
   max-width: var(--measure-form);
 }
 
-.search-form label,
+/* The criteria form's own captions — the disclosure's legend, the checkbox chips
+ * and the scope choices — keep the small muted step. A field's label is the
+ * primitive's, at the size every form's labels share. */
 .search-form legend,
+.search-checks label,
+.search-scope label,
 .search-hint {
   font-size: 0.8rem;
   color: var(--text-muted);
 }
 
-/* A field fills its row of the criteria grid instead of keeping the platform
- * input's intrinsic 20-character box. The floor is a width, so it belongs to
- * the wrapped fields only: on the form's own column axis a flex basis would be
- * a height, and the primary field would open a blank band under itself. */
-.search-field {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  margin: 0;
-}
-
-.search-more-body .search-field {
+/* A wrapped criteria field takes an even share of its row instead of keeping the
+ * platform input's intrinsic width. The floor is a width, so it belongs to the
+ * wrapped fields only: on the form's own column axis a flex basis would be a
+ * height, and the primary field would open a blank band under itself. The field
+ * row itself is the shared .field primitive. */
+.search-more-body .field {
   flex: 1 1 10rem;
-}
-
-.search-field input {
-  width: 100%;
+  min-width: 0;
 }
 
 /* The form's one action is a control, not a banner: left to stretch it would
  * fill the panel's whole measure and outweigh the fields above it. */
 .search-form > button[type="submit"] {
   align-self: start;
+}
+
+/* The disclosure, the scope choices and the hint are not field rows, so they
+ * state the same rung the field row's margin does themselves; a container gap
+ * here would add to the rows' margins and give the form two rhythms on the
+ * vertical axis. */
+.search-form > .search-more,
+.search-form > .search-scope,
+.search-form > .search-hint {
+  margin: 0 0 var(--space-3);
 }
 
 .search-more > summary {
@@ -416,7 +434,7 @@ a {
 .search-more-body {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2) var(--space-3);
+  gap: 0 var(--space-3);
   padding-top: var(--space-1);
 }
 
@@ -424,7 +442,7 @@ a {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-3);
-  margin: 0;
+  margin: 0 0 var(--space-3);
 }
 
 .search-check {
@@ -437,7 +455,6 @@ a {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-3);
-  margin: 0;
   padding: 0;
   border: 0;
 }
@@ -447,10 +464,6 @@ a {
   gap: var(--space-1);
   align-items: center;
   color: var(--text);
-}
-
-.search-hint {
-  margin: 0;
 }
 
 .search-chips {
@@ -1404,13 +1417,6 @@ kbd {
   align-items: center;
 }
 
-.settings-field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  margin: 0 0 0.75rem;
-}
-
 /* == surface: settings == */
 
 /* The fieldset is the section's panel, so it names the shared class for its
@@ -1431,9 +1437,9 @@ kbd {
  * sit over a field that comes to rest at the viewport edge — which is exactly
  * where a focus scroll leaves it. Every settings field therefore carries the
  * dock's height as a scroll margin, so it stops clear of the button. Scoping the
- * rule here rather than on the shared .settings-field keeps the login panel,
- * which uses the same field class, untouched. */
-.settings .settings-field {
+ * rule here rather than on the shared .field primitive keeps the login panel,
+ * which uses the same row, untouched. */
+.settings .field {
   scroll-margin-bottom: 4rem;
 }
 
@@ -1578,8 +1584,7 @@ kbd {
   min-width: 0;
 }
 
-.contacts-search label,
-.contact-field label {
+.contacts-search label {
   color: var(--text-muted);
   font-size: 0.9rem;
 }
@@ -1589,12 +1594,7 @@ kbd {
   min-width: 0;
 }
 
-.contact-field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin: 0 0 var(--space-3);
-}
+/* The contact form's three rows are the shared .field primitive. */
 
 /* One contact is one row: the name leads, the addresses and the organization
  * are its metadata, and Edit sits at the trailing edge. */
@@ -1687,8 +1687,7 @@ kbd {
   margin-bottom: var(--space-2);
 }
 
-.filters-picker label,
-.filters-field label {
+.filters-picker label {
   color: var(--text-muted);
   font-size: 0.9rem;
 }
@@ -1698,14 +1697,8 @@ kbd {
   margin-right: var(--space-2);
 }
 
-.filters-field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  max-width: var(--measure-form);
-  margin: 0 0 var(--space-3);
-}
-
+/* The editor's Script name row is the shared .field primitive; the Sieve
+ * textarea is the panel's own content and takes its width. */
 .filters-editor textarea {
   width: 100%;
   min-width: 0;
@@ -2571,37 +2564,11 @@ kbd {
 }
 
 /* The event form is a form surface, so it states the grammar's form measure
- * instead of running its rows across a wide pane, and each row shares one label
- * column the way compose does. The measure also keeps a control from growing
- * past the width its value needs. */
+ * instead of running its rows across a wide pane; the rows themselves are the
+ * shared .field primitive, so every label sits above its control. The measure
+ * also keeps a control from growing past the width its value needs. */
 .calendar-form {
   max-width: var(--measure-form);
-}
-
-.calendar-field {
-  display: grid;
-  grid-template-columns: 7rem minmax(0, 1fr);
-  align-items: center;
-  gap: var(--space-1) var(--space-3);
-  margin: 0 0 var(--space-2);
-}
-
-/* Notes takes the whole form width rather than the label column's leftover, so
- * the largest control is also the widest row. */
-.calendar-field-wide {
-  grid-template-columns: minmax(0, 1fr);
-  align-items: stretch;
-  gap: var(--space-1);
-}
-
-/* Below the one breakpoint a label sits above its control and the control takes
- * the row, the same collapse compose makes. */
-@media (max-width: 48rem) {
-  .calendar-field {
-    grid-template-columns: minmax(0, 1fr);
-    align-items: stretch;
-    gap: var(--space-1);
-  }
 }
 
 /* The form's action row: a gap between the buttons rather than the whitespace
@@ -2891,12 +2858,13 @@ textarea {
 /* Compose is a form surface, so it takes the grammar's form measure instead of
  * stretching across whatever holds it: the fields run to `--measure-form` and no
  * further, and the width the pane has left over stays empty rather than turning
- * the subject and the message into full-width slabs. The address rows keep the
- * 7rem label column DESIGN.md records — the one literal this surface states,
- * because the grammar names no label column — inside that measure; the wide rows
- * (subject, message, attachments) take the measure itself. The draft notice, the
- * form, the status line and the sent completion are all children of this
- * section, so they land on one column instead of each finding its own width. */
+ * the subject and the message into full-width slabs. Every row is the shared
+ * .field primitive — one label above its control, from the address rows to the
+ * message — so the form cannot drift into two label placements; the rows whose
+ * control is the form's own content (subject, message, attachments) take the
+ * measure itself. The draft notice, the form, the status line and the sent
+ * completion are all children of this section, so they land on one column
+ * instead of each finding its own width. */
 .compose {
   max-width: var(--measure-form);
 }
@@ -2916,38 +2884,23 @@ textarea {
   margin: var(--space-4) auto;
 }
 
-/* One label/field grid for the whole form, so the From/To/Cc/Bcc rows share a
- * label column while Subject and the message take the full width. */
+/* One column for the whole form: every row is a .field, so the rows share one
+ * rhythm instead of a label column — and the rhythm is the primitive's own
+ * bottom margin. A grid gap here would stack on that margin and space the rows
+ * a rung apart from the fieldset between them. */
 .compose-grid {
   display: grid;
-  gap: var(--space-2);
-}
-
-.compose-field {
-  display: grid;
-  grid-template-columns: 7rem minmax(0, 1fr);
-  align-items: center;
-  gap: var(--space-1) var(--space-4);
-  margin: 0;
-}
-
-/* A wide row puts its label above the control and gives the control the whole
- * form width instead of the grid's field column. */
-.compose-field-wide {
-  grid-template-columns: minmax(0, 1fr);
-  align-items: stretch;
-  gap: var(--space-1);
 }
 
 /* rows="12" stays as the no-CSS fallback; with the stylesheet on, the message
  * box is the form's dominant control and never shorter than 40vh. */
-.compose-field-body textarea {
+.compose textarea {
   min-height: 40vh;
   resize: vertical;
 }
 
 .compose-format {
-  margin: 0;
+  margin: 0 0 var(--space-3);
   border: 0;
   padding: 0;
 }
@@ -3049,12 +3002,6 @@ textarea {
 }
 
 @media (max-width: 48rem) {
-  .compose-field {
-    grid-template-columns: minmax(0, 1fr);
-    align-items: stretch;
-    gap: var(--space-1);
-  }
-
   .compose a.btn-primary,
   .compose a.btn-secondary {
     min-height: var(--control-height-touch);
@@ -3095,5 +3042,15 @@ textarea {
 
 .btn-danger:hover {
   background: var(--surface-muted);
+}
+
+/* The phone field row is the desktop field row: the label sits above its control
+ * at every width, so the breakpoint has one placement, not a second one. The
+ * declaration is stated on the width query rather than left to the base rule, so
+ * a label column cannot be reintroduced here by accident. */
+@media (max-width: 48rem) {
+  .field {
+    flex-direction: column;
+  }
 }
 

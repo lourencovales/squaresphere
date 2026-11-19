@@ -24,20 +24,11 @@ func TestAppCSSComposeSitsOnTheFormMeasure(t *testing.T) {
 	if got := composeMeasureDecls(section); got != 1 {
 		t.Errorf("the compose section states %d measures, want the surface's single one", got)
 	}
-	for _, sel := range []string{".compose-grid", ".compose-field", ".compose-field-wide"} {
-		if rule := cssRule(t, css, sel); strings.Contains(rule, "max-width") || strings.Contains(rule, "\n  width:") {
-			t.Errorf("%s states a width of its own; the surface's measure already caps it:\n%s", sel, rule)
-		}
+	if rule := cssRule(t, css, ".compose-grid"); strings.Contains(rule, "max-width") || strings.Contains(rule, "\n  width:") {
+		t.Errorf(".compose-grid states a width of its own; the surface's measure already caps it:\n%s", rule)
 	}
-
-	// The address rows keep the 7rem label column DESIGN.md records; the wide
-	// rows give the whole measure to the control.
-	if field := cssRule(t, css, ".compose-field"); !strings.Contains(field, "grid-template-columns: 7rem minmax(0, 1fr)") {
-		t.Errorf(".compose-field lost its 7rem label column:\n%s", field)
-	}
-	if wide := cssRule(t, css, ".compose-field-wide"); !strings.Contains(wide, "grid-template-columns: minmax(0, 1fr)") {
-		t.Errorf(".compose-field-wide no longer gives the control the full measure:\n%s", wide)
-	}
+	// The rows are the shared .field primitive, which states the row itself; the
+	// surface carries no label column and no per-row width.
 
 	page := cssRule(t, css, "#main > .compose")
 	if !strings.Contains(page, "margin: var(--space-4) auto") {
@@ -55,9 +46,7 @@ func TestAppCSSComposeRhythmFromTheLadder(t *testing.T) {
 	css := servedStylesheet(t)
 
 	for _, want := range []struct{ sel, decl string }{
-		{".compose-grid", "gap: var(--space-2)"},
-		{".compose-field", "gap: var(--space-1) var(--space-4)"},
-		{".compose-field-wide", "gap: var(--space-1)"},
+		{".compose-format", "margin: 0 0 var(--space-3)"},
 		{".compose-file-control", "padding: var(--space-1)"},
 		{".compose-file-control::file-selector-button", "padding: var(--space-1) var(--space-3)"},
 		{".compose-file-list", "margin: var(--space-2) 0 0"},
@@ -69,10 +58,17 @@ func TestAppCSSComposeRhythmFromTheLadder(t *testing.T) {
 		}
 	}
 
-	// Phone: the label moves above the control but the gap stays a rung, so the
-	// narrow grid is the desktop grid rotated, not a second rhythm.
-	if phone := phoneRule(t, css, ".compose-field"); !strings.Contains(phone, "gap: var(--space-1)") {
-		t.Errorf("the phone compose row states its own gap:\n%s", phone)
+	// The grid states no gap of its own: the rows are .field rows, so their bottom
+	// margin is the section's one spacing authority, and a gap here would add to
+	// it and leave the margin-less fieldset a rung apart from the rows.
+	if grid := cssRule(t, css, ".compose-grid"); strings.Contains(grid, "gap:") {
+		t.Errorf(".compose-grid states a gap on top of the rows' own margins:\n%s", grid)
+	}
+
+	// Phone: the rows are the same .field rows at the same rungs, so the narrow
+	// form is the desktop form rotated, not a second rhythm.
+	if phone := phoneRule(t, css, ".field"); !strings.Contains(phone, "flex-direction: column") {
+		t.Errorf("the phone field row is not the stacked row every width has:\n%s", phone)
 	}
 }
 
@@ -128,22 +124,50 @@ func TestAppCSSLoginPanelComposesFromTheGrammar(t *testing.T) {
 	if rule := cssRule(t, css, ".login h1"); !strings.Contains(rule, "margin: 0 0 var(--space-4)") {
 		t.Errorf(".login h1 does not space its heading from the ladder:\n%s", rule)
 	}
-	field := cssRule(t, css, ".login-field")
-	for _, want := range []string{"gap: var(--space-1)", "margin: 0 0 var(--space-3)"} {
-		if !strings.Contains(field, want) {
-			t.Errorf(".login-field is not spaced from the ladder; missing %q:\n%s", want, field)
-		}
-	}
-	input := cssRule(t, css, ".login-field input")
-	if strings.Contains(input, "padding") {
-		t.Errorf(".login-field input overrides the control scale's padding:\n%s", input)
-	}
-	if !strings.Contains(input, "width: 100%") {
-		t.Errorf(".login-field input no longer fills the capped panel:\n%s", input)
-	}
+	// The panel's two rows are the shared .field primitive, so the surface states
+	// no field box of its own; that row is pinned by TestAppCSSFieldIsOnePrimitive.
 	if rule := cssRule(t, css, ".login .error"); !strings.Contains(rule, "margin: 0 0 var(--space-4)") {
 		t.Errorf("the login error line is not spaced from the ladder:\n%s", rule)
 	}
+}
+
+// TestAppCSSLoginFieldsTakeTheSharedControlBox proves the panel's controls take
+// their box from the shared control scale and their width from the field row's
+// column stretch, not from a login rule: the deleted `.login-field input` had to
+// spell out `width: 100%` because its row was not a flex column yet, and a login
+// selector restating a width or a padding would split the two again.
+func TestAppCSSLoginFieldsTakeTheSharedControlBox(t *testing.T) {
+	css := servedStylesheet(t)
+
+	for line := range strings.SplitSeq(loginCSSSection(t, css), "\n") {
+		sel := strings.TrimSuffix(line, "{")
+		if sel == line || strings.HasPrefix(line, " ") || !strings.Contains(sel, "input") {
+			continue
+		}
+		t.Errorf("the login surface styles %q; the field row gives the control its box", strings.TrimSpace(sel))
+	}
+
+	// The fill the deleted rule declared is the shared row's: a column flex box
+	// stretches its children across the row, so the control cannot be narrower
+	// than the field.
+	if field := cssRule(t, css, ".field"); !strings.Contains(field, "flex-direction: column") {
+		t.Errorf("the login rows' control has no column to stretch across:\n%s", field)
+	}
+}
+
+// loginCSSSection returns the `/* == surface: login == */` block, so an
+// assertion about the login surface reads only the rules that surface states.
+func loginCSSSection(t *testing.T, css string) string {
+	t.Helper()
+	banner := strings.Index(css, "/* == surface: login == */")
+	if banner < 0 {
+		t.Fatalf("app.css has no /* == surface: login == */ banner")
+	}
+	section := css[banner:]
+	if next := strings.Index(section[1:], "/* == "); next >= 0 {
+		section = section[:next+1]
+	}
+	return section
 }
 
 // TestComposeTemplateKeepsTheMeasuredSection proves the markup the cap is

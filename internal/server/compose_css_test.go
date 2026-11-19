@@ -23,7 +23,7 @@ func composeCSSSection(t *testing.T, css string) string {
 }
 
 // TestAppCSSStylesComposeSurface proves the stylesheet carries the v1.3 compose
-// section: the label/field grid, the full-width subject and 40vh message box,
+// section: the row grid, the 40vh message box,
 // the attachment control with its file-selector button, and the compact file
 // list the script fills.
 func TestAppCSSStylesComposeSurface(t *testing.T) {
@@ -42,8 +42,6 @@ func TestAppCSSStylesComposeSurface(t *testing.T) {
 
 	for _, want := range []string{
 		".compose-grid",
-		"grid-template-columns",
-		".compose-field-wide",
 		"min-height: 40vh",
 		".compose-file-control",
 		"::file-selector-button",
