@@ -84,7 +84,7 @@ for the full procedure.
 cd tools/browser-smoke
 go run ./cmd/smoke     # expect 21 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
 go run ./cmd/diag      # expect all PASS
-go build -o /tmp/geometry ./cmd/geometry && /tmp/geometry -check
+go build -o /tmp/geometry ./cmd/geometry && /tmp/geometry -base http://127.0.0.1:8081 -check
 go run ./cmd/shots -out /tmp/shots
 ```
 
@@ -136,21 +136,31 @@ width or an alignment edge fails the command instead of being found by eye.
 ```sh
 cd tools/browser-smoke
 go build -o /tmp/geometry ./cmd/geometry          # build ONCE, never `go run` a capture
-/tmp/geometry -base http://127.0.0.1:8082 -check  # the guard: exit 0 green, 1 drift, 2 cannot measure
-/tmp/geometry -base http://127.0.0.1:8082 -update # regenerate the baseline (see below)
+/tmp/geometry -base http://127.0.0.1:8081 -check  # the guard: exit 0 green, 1 drift, 2 cannot measure (no target included)
+/tmp/geometry -base http://127.0.0.1:8081 -update # regenerate the baseline (see below)
 ```
+
+`-base` (or `WEBMAIL_SMOKE_BASE`) is **required**: there is no default target.
+Run bare, the command exits 2 and prints the line to run. The base is not a
+convenience — `static/` is `go:embed`ed, so every process serves the sheet it was
+built with, and measuring a server built from another tree returns a green run
+about a tree you never edited. Both the run summary and the baseline's provenance
+name the base, and a run whose base differs from the baseline's prints a
+`WARN:` block saying so (a worker's `:8082` and the `:8081` the baseline was
+captured against legitimately differ; that is exactly when you need to know).
 
 `-baseline PATH` selects another baseline file (default `geometry-baseline.json`
 in this directory).
 
 ### What it measures
 
-104 numbers: 5 whole-page routes × 3 viewports × 2 colour schemes, less the
+110 numbers: 5 whole-page routes × 3 viewports × 2 colour schemes, less the
 metrics a viewport does not have.
 
 | group | metrics | measured on |
 | --- | --- | --- |
 | chrome and row pitch | `mail.chrome-above` (top of the first message row — every pixel of chrome above the list), `mail.toolbar-height`, `mail.modebar-height`, `mail.footer-height`, `mail.row-pitch`, `calendar.week-row-height` | `/mail`, `/calendar` |
+| footer stickiness | `mail.footer-gap` = the gap between the footer's bottom edge and the viewport bottom, with `/mail` scrolled 600px down | `/mail` |
 | lane width and edges | `mail.subject-lane`, `page.content-left`, `compose.content-left`, `compose.field-pitch` | `/mail`, `/contacts`, `/settings`, `/compose` |
 | horizontal overflow | `overflow.horizontal` = `documentElement.scrollWidth − window.innerWidth` | every route |
 
@@ -162,9 +172,20 @@ pins come from the v1.10 tickets: the phone chrome above the first row, ticket
 390 / 768 / 1440, ticket 02's compose field pitch, ticket 09's 80px calendar
 week row, and ticket 01's content edge.
 
-`page.content-left` is the content edge of the route's `#main > section` — its
+`page.content-left` is the content edge of the route's *own* root section — its
 border box plus the border and padding it carries — which is the edge ticket 01
-made stop moving between routes.
+made stop moving between routes. The selector is declared per route
+(`#main > section.mail`, `.calendar`, `.contacts`, `.settings`, `.compose`), not
+discovered as "the first section in `#main`", so a new or reordered section
+cannot re-point the metric while the note keeps naming an element that was never
+measured; a route whose selector stops matching fails the run (exit 2).
+
+`mail.footer-gap` is what makes `.app-footer`'s `position: sticky` a pinned
+number instead of an assumption: with the page scrolled 600px down, a footer that
+sticks sits at 0 against the viewport bottom, and one that has been un-stuck
+scrolls away with the document and reads far negative. 600px is well short of
+the document bottom, where even a static footer would coincidentally reach the
+viewport bottom and pass. Height alone (`mail.footer-height`) would not notice.
 
 ### Tolerances, and why they are what they are
 
@@ -175,9 +196,11 @@ made stop moving between routes.
   to hide a 4px move would be hiding the step the design system actually has.
 - **0px for horizontal overflow.** The grammar forbids a page that scrolls
   sideways, so the only correct value is exactly zero. `scrollWidth` is an
-  integer count of layout overflow, not a subpixel estimate — there is no noise
-  for a tolerance to absorb, and "0.4 of a pixel of overflow" is still a page
-  that scrolls.
+  integer count of layout overflow, so the browser rounds it: overflow below
+  half a pixel can read as 0 and pass. The tolerance is zero because the correct
+  value is zero — no rounding is allowed for in the metric — not because the
+  number is exact; a half-pixel of overflow is a page that scrolls that simply
+  can't be seen from this reading.
 
 A metric the baseline has no entry for is a failure, not a new pass: adding a
 metric obliges a deliberate `-update` with the new number reviewed in the diff.
@@ -189,10 +212,13 @@ which coverage it lost instead of quietly measuring less.
 `geometry-baseline.json` carries, per metric: the value, its tolerance, the
 route, the viewport and the colour scheme, and a note saying what the number
 is. At the top it carries the **provenance** the numbers were captured against —
-the Chrome version (asked of the binary itself), the viewport set, the
-`captured` timestamp, the base URL, the fixture and the commit. A number without
-provenance is an opinion: re-running `-update` under a different Chrome or
-against a different server must be recorded, not silently absorbed.
+the Chrome version (asked of the binary itself), the `captured` timestamp, the
+base URL, the fixture, the commit and the command. The viewport set is not part
+of it: every metric carries its own `viewport`, so the set is the derived list,
+not a claim the provenance makes. A number without provenance is an opinion:
+re-running `-update` under a different Chrome or against a different server must
+be recorded, not silently absorbed — and a `-check` whose base differs from the
+recorded `base` says so in a `WARN:` block rather than trusting the match.
 
 **Regenerating is a deliberate act.** `-update` rewrites the baseline, so it is
 run when a geometric change is *intended* — a ticket that moves a height, or a
@@ -219,6 +245,19 @@ browser invocation (the sign-in page included), never visits `compose-sent` or
 the delete-confirmation flows, and bounds every navigation step and the whole run
 so a page that never settles costs one bounded command.
 
+### Reproducibility, honestly
+
+Two consecutive `-check` runs against the same server on this machine produced
+byte-identical output, and the baseline was re-captured against `:8081` with all
+104 earlier values landing on the same numbers. That is a measurement, not a
+property: the harness's only structural defences against a page still moving are
+a 400ms settle after the ready selector and `document.fonts.ready` resolving
+before it is read, plus rounding each value to 0.1px before it is compared. The
+sheet declares no `@font-face`, so there is no webfont to arrive late and shift
+text metrics; a run under a different font stack, a slower machine or a Chrome
+change is not guaranteed to reproduce to the tenth of a pixel, and a diff of a
+tenth is what `-update` is for. The 2px tolerance is what absorbs the rest.
+
 ### What this does not cover
 
 Limits, not plans:
@@ -232,6 +271,11 @@ Limits, not plans:
   only; the 0/16/36px subject-origin drift is a recorded open debt
   (`.scratch/webmail-v1.10/backlog.md` item 5) that a fixture without an
   attachment cannot exercise.
+- **The footer is pinned only on `/mail`.** `mail.footer-gap` proves the footer
+  sticks on one route at one scroll offset per viewport; it does not measure the
+  footer at other routes' scroll positions, nor the `body:has(.bulk-actions)`
+  variant that grows the footer's bottom padding while the bulk bar is up (`/mail`
+  renders no selected rows here, so that state is never entered).
 - **Motion is not measured at all.** No transition, keyframe or scroll is
   observed; the sheet currently declares none, and this command would not notice
   the first one added.

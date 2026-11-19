@@ -12,12 +12,15 @@
 //
 // Usage:
 //
-//	go build -o /tmp/geometry ./cmd/geometry && /tmp/geometry -check   # the guard
-//	/tmp/geometry -update                                             # regenerate
+//	go build -o /tmp/geometry ./cmd/geometry
+//	/tmp/geometry -base http://127.0.0.1:8081 -check   # the guard
+//	/tmp/geometry -base http://127.0.0.1:8081 -update  # regenerate
 //
-// Both modes address the app at WEBMAIL_SMOKE_BASE (default
-// http://127.0.0.1:8080) and log in with the test credentials from
-// /home/claude/webmail-dev/dev.env.
+// Both modes require an explicit target (-base, else WEBMAIL_SMOKE_BASE): there
+// is no default, because a pass/fail guard that guesses a server can return
+// green against a binary built from another tree. The summary always prints the
+// base it measured and warns when that is not the base the baseline was
+// captured against. Credentials come from /home/claude/webmail-dev/dev.env.
 //
 // -update is a deliberate act, reviewed in the diff: it rewrites the baseline.
 // Regenerating is never how a failure is silenced — a number that moved is
@@ -36,9 +39,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,8 +52,10 @@ import (
 )
 
 const (
-	appBase         = "http://127.0.0.1:8080"
-	appBaseEnv      = "WEBMAIL_SMOKE_BASE"
+	appBaseEnv = "WEBMAIL_SMOKE_BASE"
+	// smokeBase is the port the README tells an agent to start the app on. It
+	// appears in the no-target guidance only, never as a default.
+	smokeBase       = "http://127.0.0.1:8081"
 	defaultBaseline = "geometry-baseline.json"
 
 	// overallBudget caps the whole run: a capture that hangs must cost one
@@ -61,10 +68,16 @@ const (
 	// a page that never settles names itself instead of running out the
 	// browser's budget.
 	stepBudget = 25 * time.Second
-	// settle is what a rendered page gets after its ready selector matches:
-	// fonts and the sticky footer land well inside it, and it is not a wait for
-	// anything that could hang.
+	// settle is what a rendered page gets after its ready selector matches and
+	// document.fonts.ready has resolved: layout and the sticky footer land well
+	// inside it, and it is not a wait for anything that could hang.
 	settle = 400 * time.Millisecond
+	// mailScroll is how far down /mail is scrolled before its boxes are read.
+	// The list is taller than every viewport, so this puts the footer's sticky
+	// edge under load: unsticking it drops the footer far below the fold, while
+	// 600px is far short of the document bottom where a static footer would
+	// coincidentally sit at the viewport bottom again and pass.
+	mailScroll = 600
 )
 
 // Tolerances, in CSS pixels. Edges and pitches get 2px because subpixel layout
@@ -136,11 +149,16 @@ type found struct {
 }
 
 // route is one whole page the harness measures. ready is the selector that must
-// be visible before anything is read; probe turns the page's boxes into metrics.
+// be visible before anything is read; section is that route's own root section,
+// the element contentLeft is read from, so the number cannot silently re-point at
+// a different section; scroll is how far the page is scrolled down first (0 for
+// no scroll); probe turns the page's boxes into metrics.
 type route struct {
-	path  string
-	ready string
-	probe func(vp viewport, r raw) ([]found, error)
+	path    string
+	section string
+	ready   string
+	scroll  int
+	probe   func(vp viewport, r raw) ([]found, error)
 }
 
 // groups partition the routes into browser invocations of at most three pages
@@ -149,20 +167,20 @@ type route struct {
 // are never measured here.
 var groups = [][]route{
 	{
-		{path: "/mail", ready: ".message-row", probe: mailMetrics},
-		{path: "/calendar", ready: ".calendar-grid", probe: calendarMetrics},
+		{path: "/mail", section: "#main > section.mail", ready: ".message-row", scroll: mailScroll, probe: mailMetrics},
+		{path: "/calendar", section: "#main > section.calendar", ready: ".calendar-grid", probe: calendarMetrics},
 	},
 	{
-		{path: "/contacts", ready: ".contacts", probe: pageMetrics},
-		{path: "/settings", ready: ".settings", probe: pageMetrics},
+		{path: "/contacts", section: "#main > section.contacts", ready: ".contacts", probe: pageMetrics},
+		{path: "/settings", section: "#main > section.settings", ready: ".settings", probe: pageMetrics},
 	},
 	{
-		{path: "/compose", ready: "#compose-to", probe: composeMetrics},
+		{path: "/compose", section: "#main > section.compose", ready: "#compose-to", probe: composeMetrics},
 	},
 }
 
 func main() {
-	baseFlag := flag.String("base", "", "app base URL (default WEBMAIL_SMOKE_BASE or "+appBase+")")
+	baseFlag := flag.String("base", "", "app base URL to measure (required; else "+appBaseEnv+")")
 	baselineFlag := flag.String("baseline", defaultBaseline, "baseline file to read (-check) or write (-update)")
 	checkFlag := flag.Bool("check", false, "measure, compare with the baseline, and exit non-zero on drift")
 	updateFlag := flag.Bool("update", false, "regenerate the baseline from a live capture (a deliberate, reviewable act)")
@@ -177,14 +195,10 @@ func main() {
 		fmt.Println("geometry: -update rewrites the baseline; the drift it absorbs must be reviewed in the diff")
 	}
 
-	base := *baseFlag
-	if base == "" {
-		base = os.Getenv(appBaseEnv)
+	base, err := target(*baseFlag)
+	if err != nil {
+		fail(2, err.Error())
 	}
-	if base == "" {
-		base = appBase
-	}
-	base = strings.TrimRight(base, "/")
 
 	user, pass, err := probe.Credentials()
 	if err != nil {
@@ -218,7 +232,25 @@ func main() {
 	if err != nil {
 		fail(2, err.Error())
 	}
-	os.Exit(compare(os.Stdout, want, got))
+	os.Exit(compare(os.Stdout, want, got, base))
+}
+
+// target resolves the app this run measures. There is deliberately no default: a
+// pass/fail guard that guesses a server can return green against a binary built
+// from another tree — a stale process, a colleague's port, the maintainer's dev
+// server — and the wrong-build failure is the quiet one, green on the wrong thing.
+func target(flagValue string) (string, error) {
+	if base := strings.TrimRight(flagValue, "/"); base != "" {
+		return base, nil
+	}
+	if base := strings.TrimRight(os.Getenv(appBaseEnv), "/"); base != "" {
+		return base, nil
+	}
+	return "", fmt.Errorf("no target: pass -base or set %s, naming the server you started from this tree\n"+
+		"  e.g.  geometry -base %s -check     (after building and starting the app on :8081)\n"+
+		"  there is no default: static/ is go:embed'ed, so each process serves the sheet it was\n"+
+		"  built with, and measuring the wrong build is a green run about the wrong tree",
+		appBaseEnv, smokeBase)
 }
 
 // capture measures every route at every viewport in both schemes.
@@ -268,11 +300,22 @@ func captureGroup(base, user, pass string, vp viewport, theme string, group []ro
 		if err := step(ctx, "load "+rt.path,
 			chromedp.Navigate(base+rt.path),
 			chromedp.WaitVisible(chromedp.CSS(rt.ready)),
+			// The sheet declares no @font-face, so this resolves at once — but it is
+			// the honest wait, and it is bounded by stepBudget.
+			chromedp.Evaluate[chromedp.Void]("document.fonts.ready.then(() => true)", chromedp.EvalAwaitPromise),
 			chromedp.Sleep(settle),
 		); err != nil {
 			return nil, err
 		}
-		raw, err := chromedp.Run(ctx, chromedp.Evaluate[raw](metricsJS))
+		if rt.scroll > 0 {
+			if err := step(ctx, "scroll "+rt.path,
+				chromedp.Evaluate[chromedp.Void](fmt.Sprintf("window.scrollTo(0, %d)", rt.scroll)),
+				chromedp.Sleep(settle),
+			); err != nil {
+				return nil, err
+			}
+		}
+		raw, err := chromedp.Run(ctx, chromedp.Evaluate[raw](metricsJS(rt.section)))
 		if err != nil {
 			return nil, fmt.Errorf("measure %s: %w", rt.path, err)
 		}
@@ -318,8 +361,11 @@ type box struct {
 // raw is everything one page reports in a single evaluation. The boxes a route
 // does not use stay empty.
 type raw struct {
+	Section     string   `json:"section"`
+	ScrollY     float64  `json:"scrollY"`
 	ScrollWidth float64  `json:"scrollWidth"`
 	InnerWidth  float64  `json:"innerWidth"`
+	InnerHeight float64  `json:"innerHeight"`
 	ContentLeft *float64 `json:"contentLeft"`
 	Rows        []box    `json:"rows"`
 	Toolbar     *box     `json:"toolbar"`
@@ -330,10 +376,15 @@ type raw struct {
 	Fields      []box    `json:"fields"`
 }
 
-// metricsJS reads the page's boxes once. contentLeft is the content edge of the
-// route's root section — its border box plus the border and padding it carries —
-// which is the edge ticket 01 made stop moving between routes.
-const metricsJS = `(() => {
+// metricsJS reads the page's boxes once. section is the route's own root section
+// selector, spliced in rather than discovered: contentLeft is the content edge of
+// that element — its border box plus the border and padding it carries — which is
+// the edge ticket 01 made stop moving between routes, and naming it per route
+// means the measured element cannot drift to a different section while the note
+// keeps naming the one that was never read.
+func metricsJS(section string) string {
+	return `(() => {
+	const sectionSel = ` + strconv.Quote(section) + `;
 	const rect = (el) => {
 		const r = el.getBoundingClientRect();
 		return {top: r.top + window.scrollY, left: r.left + window.scrollX, width: r.width, height: r.height};
@@ -343,7 +394,7 @@ const metricsJS = `(() => {
 		return el ? rect(el) : null;
 	};
 	const all = (sel) => Array.from(document.querySelectorAll(sel)).map(rect);
-	const section = document.querySelector('#main > section');
+	const section = document.querySelector(sectionSel);
 	let contentLeft = null;
 	if (section) {
 		const cs = getComputedStyle(section);
@@ -351,8 +402,11 @@ const metricsJS = `(() => {
 			parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft);
 	}
 	return {
+		section: sectionSel,
+		scrollY: window.scrollY,
 		scrollWidth: document.documentElement.scrollWidth,
 		innerWidth: window.innerWidth,
+		innerHeight: window.innerHeight,
 		contentLeft: contentLeft,
 		rows: all('.message-row'),
 		toolbar: one('.mail-toolbar'),
@@ -363,31 +417,42 @@ const metricsJS = `(() => {
 		fields: all('.compose-grid > .field'),
 	};
 })()`
+}
 
 // mailMetrics reads the mailbox: the chrome above the list, the row pitch, the
-// subject lane, the page's content edge and horizontal overflow. Every message
-// row in the fixture carries no flag and no attachment, so the subject lane is
-// the no-glyph lane; the flag/attachment drift is a recorded open debt
-// (.scratch/webmail-v1.10/backlog.md item 5) and is not pinned here.
+// subject lane, the footer's stickiness, the page's content edge and horizontal
+// overflow. Every message row in the fixture carries no flag and no attachment,
+// so the subject lane is the no-glyph lane; the flag/attachment drift is a
+// recorded open debt (.scratch/webmail-v1.10/backlog.md item 5) and is not pinned
+// here.
 func mailMetrics(vp viewport, r raw) ([]found, error) {
 	if len(r.Rows) < 2 {
 		return nil, fmt.Errorf("want at least 2 message rows, got %d", len(r.Rows))
 	}
 	if r.Toolbar == nil || r.ModeBar == nil || r.Footer == nil || r.Subject == nil || r.ContentLeft == nil {
-		return nil, errors.New("a mail shell element is missing (.mail-toolbar, .mode-bar, .app-footer, .message-subject, #main > section)")
+		return nil, fmt.Errorf("a mail shell element is missing (.mail-toolbar, .mode-bar, .app-footer, .message-subject, %s)", r.Section)
+	}
+	if r.ScrollY <= 0 {
+		return nil, fmt.Errorf("the page did not scroll (scrollY=%.0f), so mail.footer-gap would measure an unscrolled footer", r.ScrollY)
 	}
 	overflow, err := overflowOf(r)
 	if err != nil {
 		return nil, err
 	}
+	// The footer's bottom edge in viewport coordinates: its box is in document
+	// coordinates, so subtract the scroll offset. With `.app-footer` sticky at
+	// `bottom: 0` this is 0; a footer that lost its stickiness scrolls away with
+	// the document and reads far below the fold.
+	footerGap := r.InnerHeight - (r.Footer.Top + r.Footer.Height - r.ScrollY)
 	return []found{
 		{"mail.chrome-above", r.Rows[0].Top, tolPitch, "top of the first message row: all the chrome above the list (toolbar, folder pane, filter, list header)"},
 		{"mail.toolbar-height", r.Toolbar.Height, tolEdge, "the mail toolbar card"},
 		{"mail.modebar-height", r.ModeBar.Height, tolEdge, "the keymap line in the footer, revealed by keyboard.js"},
 		{"mail.footer-height", r.Footer.Height, tolEdge, "the sticky footer (mode bar plus connectivity line)"},
+		{"mail.footer-gap", footerGap, tolEdge, fmt.Sprintf("gap from the footer's bottom edge to the viewport bottom, scrolled %dpx down: 0 while .app-footer sticks, strongly negative once it scrolls away", mailScroll)},
 		{"mail.row-pitch", r.Rows[1].Top - r.Rows[0].Top, tolPitch, "first row top to second row top"},
 		{"mail.subject-lane", r.Subject.Width, tolEdge, "the subject cell of the first row (the fixture rows carry no glyph)"},
-		{"mail.content-left", *r.ContentLeft, tolEdge, "content edge of #main > section.mail"},
+		{"mail.content-left", *r.ContentLeft, tolEdge, "content edge of " + r.Section},
 		overflow,
 	}, nil
 }
@@ -407,14 +472,14 @@ func calendarMetrics(vp viewport, r raw) ([]found, error) {
 		return nil, errors.New("no week rows in the month grid (.calendar-grid tbody tr)")
 	}
 	if r.ContentLeft == nil {
-		return nil, errors.New("missing #main > section")
+		return nil, fmt.Errorf("missing section %s", r.Section)
 	}
 	overflow, err := overflowOf(r)
 	if err != nil {
 		return nil, err
 	}
 	out := []found{
-		{"calendar.content-left", *r.ContentLeft, tolEdge, "content edge of #main > section.calendar"},
+		{"calendar.content-left", *r.ContentLeft, tolEdge, "content edge of " + r.Section},
 		overflow,
 	}
 	if vp.w > stackedWidth {
@@ -431,14 +496,14 @@ func calendarMetrics(vp viewport, r raw) ([]found, error) {
 // pageMetrics reads the content edge and the overflow of a section page.
 func pageMetrics(vp viewport, r raw) ([]found, error) {
 	if r.ContentLeft == nil {
-		return nil, errors.New("missing #main > section")
+		return nil, fmt.Errorf("missing section %s", r.Section)
 	}
 	overflow, err := overflowOf(r)
 	if err != nil {
 		return nil, err
 	}
 	return []found{
-		{"page.content-left", *r.ContentLeft, tolEdge, "content edge of the route's #main > section"},
+		{"page.content-left", *r.ContentLeft, tolEdge, "content edge of " + r.Section},
 		overflow,
 	}, nil
 }
@@ -449,7 +514,7 @@ func composeMetrics(vp viewport, r raw) ([]found, error) {
 		return nil, fmt.Errorf("want at least 2 compose fields, got %d", len(r.Fields))
 	}
 	if r.ContentLeft == nil {
-		return nil, errors.New("missing #main > section")
+		return nil, fmt.Errorf("missing section %s", r.Section)
 	}
 	overflow, err := overflowOf(r)
 	if err != nil {
@@ -457,7 +522,7 @@ func composeMetrics(vp viewport, r raw) ([]found, error) {
 	}
 	return []found{
 		{"compose.field-pitch", r.Fields[1].Top - r.Fields[0].Top, tolPitch, "first compose field top to second field top"},
-		{"compose.content-left", *r.ContentLeft, tolEdge, "content edge of #main > section.compose"},
+		{"compose.content-left", *r.ContentLeft, tolEdge, "content edge of " + r.Section},
 		overflow,
 	}, nil
 }
@@ -496,7 +561,19 @@ func sign(v float64) float64 {
 // metric is inside its tolerance, 1 on any drift, and 1 on a baseline that does
 // not cover the measurement (a metric added since the baseline was captured is
 // drift too: the baseline owes a number for it).
-func compare(w *os.File, want baseline, got []sample) int {
+//
+// base is the server this run actually measured. It is printed next to the
+// baseline's own provenance, and a difference between the two is warned about:
+// the one way this guard can be green about the wrong thing is measuring a build
+// that is not the one in the baseline.
+func compare(w io.Writer, want baseline, got []sample, base string) int {
+	if proven := strings.TrimRight(want.Provenance.Base, "/"); proven != "" && proven != base {
+		fmt.Fprintf(w, "\nWARN: measuring %s, but the baseline was captured against %s.\n"+
+			"WARN: a different server is usually a different build (static/ is go:embed'ed, so each\n"+
+			"WARN: process serves the sheet it was built with), so a green line below may describe a\n"+
+			"WARN: tree you never edited. Re-capture with -update against the server you mean, or point\n"+
+			"WARN: -base at the one the baseline names.\n\n", base, want.Provenance.Base)
+	}
 	index := map[string]sample{}
 	for _, s := range want.Metrics {
 		index[s.key()] = s
@@ -539,8 +616,8 @@ func compare(w *os.File, want baseline, got []sample) int {
 		status = "FAILED"
 		code = 1
 	}
-	fmt.Printf("geometry: %d metrics against %s (%s, captured %s) — %d pass, %d fail — %s\n",
-		len(got), "the committed baseline", want.Provenance.Chrome, want.Provenance.Captured,
+	fmt.Fprintf(w, "geometry: %d metrics measured against %s, compared with the committed baseline (%s, captured %s against %s) — %d pass, %d fail — %s\n",
+		len(got), base, want.Provenance.Chrome, want.Provenance.Captured, want.Provenance.Base,
 		len(got)-failures, failures, status)
 	return code
 }
