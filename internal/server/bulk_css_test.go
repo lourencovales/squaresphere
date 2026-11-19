@@ -27,9 +27,13 @@ func phoneRule(t *testing.T, css, sel string) string {
 }
 
 // TestAppCSSSelectionCellIsVisibleAndNarrow proves the row's checkbox is a
-// narrow, always-visible cell: a selection the user can only reach with a hover
-// is a selection touch and keyboard users cannot make. Its track is the row's
-// 1.75rem leading column (v1.9 ticket 02), so the cell needs no width of its own.
+// narrow, always-visible cell above the breakpoint: a selection the user can only
+// reach with a hover is a selection touch and keyboard users cannot make. Its
+// track is the row's 1.75rem leading column (v1.9 ticket 02), so the cell needs
+// no width of its own. Below 48rem the column is not rendered at all — bulk
+// selection is unavailable at phone width (v1.10 backlog item 5,
+// TestAppCSSPhoneRowSpendsNoTrackOnSelection) — so the assertions here are the
+// wide grid's, and the phone override sits in the media query.
 func TestAppCSSSelectionCellIsVisibleAndNarrow(t *testing.T) {
 	css := servedStylesheet(t)
 	rule := cssRule(t, css, ".message-row .message-select")

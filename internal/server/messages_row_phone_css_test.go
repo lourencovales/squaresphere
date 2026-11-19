@@ -158,13 +158,17 @@ func trackWidth(t *testing.T, track string) (px int, flexible bool) {
 // list prints ("Jan 2, 2006") already fills it.
 //
 // The floor is measured on the row the audit's 50 rows were: no state glyph, so
-// `auto` resolves to zero. 150px is the ticket's threshold and the plain rule
-// meets it at 156px; the rule the app actually lays out is the bulk one (the
-// selection column is always wired), which holds 124px. The worst case — flag and
-// attachment, 2×1rem plus one gap — takes 36px of that, leaving the rendered row
-// 88px: under the 96px the audit complained about, so it is pinned at 88px (a
-// floor that keeps it from getting worse) and not presented as a width the ticket
-// paid for.
+// `auto` resolves to zero. 150px is the ticket's threshold and the rule meets it
+// at 156px. The worst case — flag and attachment, 2×1rem plus one gap — takes
+// 36px of that, leaving 120px, which is above the 96px the audit complained
+// about, so it is pinned at 116px (a floor that keeps it from getting worse).
+//
+// The bulk row is the rule the app actually lays out (`ViewList.Bulk = s.bulk !=
+// nil` is always true), and since v1.10 backlog item 5 it states the same five
+// tracks as the plain rule: the selection column's 1.75rem track and its gap are
+// gone below 48rem (`TestAppCSSPhoneRowSpendsNoTrackOnSelection`), which moved
+// this row's subject lane from 120px to 156px and its both-glyph case from 88px
+// to 120px.
 func TestAppCSSPhoneRowGivesTheSubjectTheWidestLane(t *testing.T) {
 	css := servedStylesheet(t)
 
@@ -173,17 +177,15 @@ func TestAppCSSPhoneRowGivesTheSubjectTheWidestLane(t *testing.T) {
 		template string
 		// minSubject is the floor the lane must hold on a row with no state glyph —
 		// the shape of every row whose message carries no attachment, and the case
-		// the audit's double ellipsis was about. The rendered phone row is the
-		// bulk one (the list wires the selection column whenever the store supports
-		// it, so `ViewList.Bulk = s.bulk != nil` is true in the app), and it pays
-		// 28px plus a gap for the checkbox; a result row pays 1.5rem more for the
-		// folder label.
+		// the audit's double ellipsis was about. A result row pays 1.5rem more for
+		// the folder label than the mail list's rows do; the bulk row no longer
+		// pays anything for the selection column below 48rem.
 		minSubject int
 		// minSubjectBoth is the floor on a row carrying both a flag and an
 		// attachment, which spends the glyph cell's 36px (2×1rem plus one gap) out
 		// of the subject's share. It is a keep-it-from-regressing floor, not a
-		// target: 88px is the current truth on the rendered bulk row and it is
-		// already under the 96px the audit found unreadable. Zero pins nothing.
+		// target: 120px is the current truth on the rendered rows. Zero pins
+		// nothing.
 		minSubjectBoth int
 	}{
 		{
@@ -193,9 +195,9 @@ func TestAppCSSPhoneRowGivesTheSubjectTheWidestLane(t *testing.T) {
 		},
 		{
 			sel:            ".message-rows[data-bulk] .message-row",
-			template:       "1.75rem 1rem minmax(0, 5.5rem) auto minmax(0, 1fr) 4.5rem",
-			minSubject:     120,
-			minSubjectBoth: 88,
+			template:       "1rem minmax(0, 5.5rem) auto minmax(0, 1fr) 4.5rem",
+			minSubject:     150,
+			minSubjectBoth: 116,
 		},
 		{
 			sel:        ".search-results .message-row",
@@ -322,4 +324,54 @@ func TestAppCSSPhoneRowDistinctionsSurviveGreyscale(t *testing.T) {
 	if strings.Contains(dot, "background") {
 		t.Errorf("every row paints the dot, so its presence stops carrying the state:\n%s", dot)
 	}
+}
+
+// TestAppCSSPhoneRowSpendsNoTrackOnSelection pins the selection column out of
+// the phone row (v1.10 backlog item 5, lever (a)). The list wires the selection
+// checkbox whenever the store supports bulk actions, which is always, so every
+// rendered phone row paid 28px of the 348px content box — plus a 4px gap — on a
+// control a phone has no way to reach: 8% of the row, taken from the subject, for
+// an action most sessions never use. Below 48rem the row is now the five tracks
+// the wide bulk row's extra track was never worth.
+//
+// Hiding the column is not hiding a control: the checkbox takes `display: none`,
+// which leaves the tab order and the accessibility tree, so a phone never lands
+// focus on a box it cannot see. The trade — bulk selection is unavailable at
+// phone width — is recorded in DESIGN.md's message-row grammar.
+func TestAppCSSPhoneRowSpendsNoTrackOnSelection(t *testing.T) {
+	css := servedStylesheet(t)
+
+	// Desktop does not change: the selection column is still the wide row's
+	// leading 1.75rem track, and its checkbox is still rendered.
+	desktop := cssRule(t, css, ".message-rows[data-bulk] .message-row")
+	if tracks := gridTracks(t, desktop); tracks[0] != "1.75rem" {
+		t.Errorf("the wide bulk row's leading track = %q, want the 1.75rem selection column", tracks[0])
+	}
+	if areas := cssValue(t, desktop, "grid-template-areas"); !strings.Contains(areas, "select") {
+		t.Errorf("the wide bulk row names no select area: %q", areas)
+	}
+	if base := cssRule(t, css, ".message-row .message-select"); strings.Contains(base, "display") {
+		t.Errorf("the wide row's checkbox declares a display, so the phone override is no longer the only thing hiding it:\n%s", base)
+	}
+	// The plain and the bulk row are the same row at phone width: with the
+	// selection column gone, the attribute has nothing left to add.
+	const phoneTracks = "1rem minmax(0, 5.5rem) auto minmax(0, 1fr) 4.5rem"
+	for _, sel := range []string{".message-row", ".message-rows[data-bulk] .message-row"} {
+		rule := cssRuleInMedia(t, css, "(max-width: 48rem)", sel)
+		if got, want := strings.Join(gridTracks(t, rule), " "), phoneTracks; got != want {
+			t.Errorf("%s tracks at ≤48rem = %q, want %q; the selection column costs 28px of the 348px content box at a width that has no room to spare",
+				sel, got, want)
+		}
+		if areas := cssValue(t, rule, "grid-template-areas"); strings.Contains(areas, "select") {
+			t.Errorf("%s at ≤48rem still names a select area: %q", sel, areas)
+		}
+	}
+
+	// The checkbox leaves the tab order by being unrendered, not by being empty:
+	// a focusable box with nothing drawn is worse than no box.
+	selectCell := cssRuleInMedia(t, css, "(max-width: 48rem)", ".message-row .message-select")
+	if got := strings.TrimSuffix(cssValue(t, selectCell, "display"), ";"); got != "none" {
+		t.Errorf(".message-row .message-select display at ≤48rem = %q, want none; a hidden checkbox that keeps focus is a trap", got)
+	}
+
 }

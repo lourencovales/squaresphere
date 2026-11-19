@@ -2173,16 +2173,38 @@ kbd {
    * time lane keeps its 4.5rem because "Jan 2, 2006", the longest label the
    * list prints, already fills it. Measured at 390px the subject went from 128px
    * of lane (96px of ink) to 156px with no glyph and 120px with flag and
-   * attachment. This is where ADR-0018's fixed glyph reservation yields. */
+   * attachment. This is where ADR-0018's fixed glyph reservation yields.
+   *
+   * The selection column goes with it (v1.10 backlog item 5, lever (a)): then
+   * the rendered row measured 124px of subject lane with no glyph and 88px with
+   * flag and attachment, because the always-on selection column's leading
+   * 1.75rem track and the 4px gap beside it spent 32px of the 348px content box
+   * on a control a phone cannot reach. The bulk row and the plain row are the
+   * same five tracks here now and the subject takes that width back: 156px and
+   * 120px measured at 390px. Removing a column is not removing a control
+   * quietly — the checkbox takes display: none, which leaves the tab order and
+   * the accessibility tree — and the trade, that bulk selection is unavailable
+   * at phone width, is stated in DESIGN.md's message-row grammar
+   * (`TestAppCSSPhoneRowSpendsNoTrackOnSelection`). */
   .message-row {
     grid-template-columns: 1rem minmax(0, 5.5rem) auto minmax(0, 1fr) 4.5rem;
     grid-template-areas: "dot from glyphs subject time";
     column-gap: var(--space-1);
   }
 
+  /* The bulk row keeps a rule of its own only because the wide grid's bulk rule
+   * is more specific than .message-row and would otherwise win here; it states
+   * the same five tracks, so the phone row is one anatomy whatever the store
+   * supports. */
   .message-rows[data-bulk] .message-row {
-    grid-template-columns: 1.75rem 1rem minmax(0, 5.5rem) auto minmax(0, 1fr) 4.5rem;
-    grid-template-areas: "select dot from glyphs subject time";
+    grid-template-columns: 1rem minmax(0, 5.5rem) auto minmax(0, 1fr) 4.5rem;
+    grid-template-areas: "dot from glyphs subject time";
+  }
+
+  /* The checkbox that column held: unrendered, so Tab skips it and no assistive
+   * technology announces a control that is not on screen. */
+  .message-row .message-select {
+    display: none;
   }
 
   /* A result row carries the folder in front of its time, so it keeps a wider time

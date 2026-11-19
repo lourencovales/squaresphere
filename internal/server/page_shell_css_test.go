@@ -644,7 +644,7 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	// reasonRowTrack: the fixed tracks a list row grids into.
 	{".message-row", "grid-template-columns", "1rem minmax(0, 5.5rem) auto minmax(0, 1fr) 4.5rem"}:                                                                 reasonRowTrack,
 	{".message-row", "grid-template-columns", "1rem minmax(8rem, 14rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 5rem"}:                                  reasonRowTrack,
-	{".message-rows[data-bulk] .message-row", "grid-template-columns", "1.75rem 1rem minmax(0, 5.5rem) auto minmax(0, 1fr) 4.5rem"}:                                reasonRowTrack,
+	{".message-rows[data-bulk] .message-row", "grid-template-columns", "1rem minmax(0, 5.5rem) auto minmax(0, 1fr) 4.5rem"}:                                        reasonRowTrack,
 	{".message-rows[data-bulk] .message-row", "grid-template-columns", "1.75rem 1rem minmax(8rem, 14rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 5rem"}: reasonRowTrack,
 	{".search-results .message-row", "grid-template-columns", "1rem minmax(0, 4.5rem) auto minmax(0, 1fr) 6rem"}:                                                   reasonRowTrack,
 	{".search-results .message-row", "grid-template-columns", "1rem minmax(8rem, 14rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 8rem"}:                  reasonRowTrack,

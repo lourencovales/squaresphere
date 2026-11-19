@@ -119,29 +119,40 @@ somewhere it runs.
 **Done looks like.** Editing `docs/blueprint.json` without re-rendering fails a command in CI
 (and locally in `go test ./...`), with the fix being to run the renderer.
 
-## 5. Two phone row geometry debts
+## 5. Two phone row geometry debts — the selection column resolved, the drift open
 
-**What.** At 390px the selection column is always present — `Bulk: s.bulk != nil`
-(`internal/server/messages.go:498`), and bulk is always on — and it spends **28px of the
-348px content box** on an action most sessions never use. Because the glyph cell is
-content-sized, a row's subject origin drifts **0 / 16 / 36px** (`2.25rem` worst case)
-depending on whether the row carries a flag, an attachment, or both.
+**What.** At 390px every rendered row pays for a selection column the phone cannot
+use: `Bulk: s.bulk != nil` (`internal/server/messages.go:498`) is always true, so the
+`[data-bulk]` grid applied — its leading `1.75rem` track plus the `4px` gap beside it
+spent **32px of the 348px content box** on an action most sessions never use. The
+second debt stands: because the glyph cell is content-sized, a phone row's subject
+origin drifts **0 / 16 / 36px** (`2.25rem` worst case) depending on whether the row
+carries a flag, an attachment, or both.
 
-**Evidence.** Subject lane measures 124px with no glyph and 88px with both
-(`.scratch/webmail-v1.10/issues/05-row-legibility-phone.md` §"Pass 2" and
-`.scratch/ui-audit/ticket-05-pass.md`; the arithmetic 348 − 28 − 16 − 88 − 72 − 20 = 124 is
-reconciled in `.scratch/ui-audit/review-ticket-05-css.md`).
+**Evidence.** Measured on the phone row before the change (chromedp at 390×844,
+`getBoundingClientRect` on `.message-subject` / `.message-date`, this tree's own
+binary): subject lane **124px** with no glyph, **108px** with a flag, **88px** with
+both; subject origin **x169 / x185 / x205**. After: **156 / 140 / 120px**, origin
+**x137 / x153 / x173** — the lane gained 32px, the drift is unchanged at 0/16/36px.
+Full record: [`row-geometry-phone.md`](row-geometry-phone.md).
 
-**Why it matters.** Both debts are visible on the width most messages are read at: 8% of the
-row spent on an unused control, and a subject column that starts at a different x on every
-row.
+**Why it matters.** The column was 9% of the row spent on an unused control, and the
+subject is the one line a phone reads the list by. The drift is the remaining
+half: a subject that starts at a different x on every row.
 
-**Levers** (named in ticket 05, neither taken). (a) Hide the selection column at phone width.
-(b) Move the glyphs trailing so they stop affecting subject origin.
+**Lever (a), selection column: RESOLVED** below 48rem — the `[data-bulk]` phone row
+lost the `1.75rem` track and with it one gap, the checkbox is `display: none` (so it
+leaves the tab order and the accessibility tree rather than becoming a
+focusable-invisible trap), and bulk selection is deliberately unavailable at phone
+width, recorded in `DESIGN.md`'s message-row grammar. Desktop is untouched: 0
+differing pixels in the row region at 1440×900 in both themes.
 
-**Done looks like.** Either lever landed with its own ticket and measurement: the subject
-origin identical across the flag/attachment combinations, and the 28px accounted for in the
-348px budget.
+**Lever (b) named in ticket 05, neither taken at the time.** Move the glyphs trailing
+so they stop affecting the subject origin. **Still open**, 0/16/36px, and not fixed by
+(a): the subject lane is now 156px, not a fixed origin.
+
+**Done looks like.** For the drift: the subject origin identical across the
+flag/attachment combinations at phone width, with its own ticket and measurement.
 
 ## 6. Rendered pixels have no automated guard
 

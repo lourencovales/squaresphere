@@ -423,9 +423,14 @@ element is never partially rounded.
   in date order and the row model is unchanged. It is absent when the page holds
   no unread, on later pages, and while filtering.
 - **Selection checkbox and action bar** — a leading `1.75rem` track holding the
-  platform checkbox, always visible because touch and keyboard both need it and
-  never a hover-only affordance; it is one added track, so the sender's origin is
-  the same with the box as without it. The bar appears only while something is selected:
+  platform checkbox, always visible above `48rem` because touch and keyboard both
+  need it and never a hover-only affordance; it is one added track, so the
+  sender's origin is the same with the box as without it. Below `48rem` the
+  column is not rendered — the box is `display: none`, so it leaves the tab order
+  and the accessibility tree — and a phone has **no way to select a row**: the
+  28px it cost went to the subject, which is the line a phone reads the list by
+  (`TestAppCSSPhoneRowSpendsNoTrackOnSelection`). The bar appears only
+  while something is selected:
   `surface` fill, `border` edge, `rounded.base`, the count in muted tabular
   figures, then Flag, Unflag, Delete and Clear, with the Move group — a labelled
   native `<select>` of the folder tree and its button — last so it wraps onto its
