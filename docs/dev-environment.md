@@ -207,25 +207,27 @@ scripts/seed-mail.sh test1
 
 # 4. Run the probes (from the nested module)
 cd tools/browser-smoke
-go run ./cmd/smoke   # 18 PASS / 1 SKIP on a healthy dev app
+go run ./cmd/smoke   # the pass/fail gate; the README says what to expect
 go run ./cmd/diag    # all PASS
 ```
 
 ### What it checks
 
-Both commands print a `PASS`/`FAIL`/`SKIP` table with per-check evidence.
-`cmd/smoke` is the gate (non-zero exit on `FAIL`): login; CSP
-enforcement (an inline script is blocked); a sandboxed message iframe with an
-opaque origin; the `/mail/updates` long poll held open; **realtime OOB** (it
-appends a real IMAP message mid-poll and waits for the out-of-band swap, then
-expunges it so reruns are idempotent); search; `j`/`k`/`?` keyboard nav; login
-failure (the 4xx fragment swaps); CSRF failure (a rendered error fragment, not
-plain text); filters; calendar (create + delete via CalDAV); contacts; the
-compose upload indicator; the service worker controlling the page; and an
-offline reload of a visited page from the worker's cache.
-`cmd/diag` is diagnostic (a `FAIL` is a finding, not a crash): iframe auto-fit
-height, a console crawl, a malicious email, no-JS browsing, htmx semantics,
-compose autosave, and full keyboard nav.
+[`tools/browser-smoke/README.md`](../tools/browser-smoke/README.md#commands) is
+the single source for what `cmd/smoke` and `cmd/diag` check and for the results
+to expect; neither the list nor a total is mirrored here, because a copy of the
+list rots the moment a check is added. How many rows `PASS` depends on the
+environment — a `SKIP` is expected wherever a dependency is absent (the
+gotchas below and in that README name them) — so treat the README's figure as
+the reference run's count, not a constant to copy.
+`cmd/smoke` is the gate: non-zero exit on any `FAIL`. `cmd/diag` reports
+findings instead of failing the run; a non-zero exit from it means an
+unexpected CDP/browser/driver error.
+
+(2026-11-19: this section used to mirror the check list and quote a fixed
+`PASS`/`SKIP` total. Both rotted — the tool gained the calendar views and grid,
+alarm, iMIP and compose-send checks while the note here kept the old list and
+count — so the list and the count now live only in the tool's README.)
 
 ### Gotchas for the next agent
 

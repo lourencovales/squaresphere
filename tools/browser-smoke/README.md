@@ -17,12 +17,15 @@ app at `http://127.0.0.1:8080`.
 ## Commands
 
 - `cmd/smoke` — the **pass/fail gate**. A `FAIL` in any implemented check yields
-  a non-zero exit code. Covers login, the app CSP engine, the sandboxed message
-  iframe, the `/mail/updates` long poll, realtime out-of-band delivery, search,
+  a non-zero exit code. Covers login, the app CSP engine (an inline script is
+  actually blocked), the sandboxed message iframe, the `/mail/updates` long poll
+  (asserted to be held open), realtime out-of-band delivery, search,
   keyboard nav (`j`/`k`/`?`), the message action row at desktop and phone width,
-  login failure, CSRF failure, filters, calendar (agenda + month/week/day views
-  and day-cell create), open-tab alarm reminders, contacts, the iMIP invitation
-  (RSVP) banner, the compose upload indicator, and the compose send completion.
+  login failure (the 4xx fragment swaps in place), CSRF failure (a rendered
+  error fragment, not plain text), filters, calendar (agenda + month/week/day
+  views and day-cell create), open-tab alarm reminders, contacts, the iMIP
+  invitation (RSVP) banner, the compose upload indicator, and the compose send
+  completion.
   A `SKIP` is expected where a dependency is absent (see gotchas).
 - `cmd/diag` — the **diagnostic counterpart**. Each check prints the raw measured
   evidence (pixels, DOM state, CDP network records). A `FAIL` is a finding, not a
