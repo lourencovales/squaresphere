@@ -139,7 +139,10 @@ func main() {
 	})
 	defer watchdog.Stop()
 
-	var files []string
+	// A failed capture is recorded and the run carries on: one broken page must
+	// not cost every later image in the same batch. The exit code still reports
+	// the failure once all images have been attempted.
+	var files, failed []string
 	for _, vp := range viewports {
 		for _, scheme := range []string{"light", "dark"} {
 			for _, p := range pages {
@@ -150,7 +153,8 @@ func main() {
 				dst := filepath.Join(*outDir, name)
 				if err := capture(base, user, pass, p, vp, scheme, dst); err != nil {
 					fmt.Fprintf(os.Stderr, "FAIL %s: %v\n", name, err)
-					os.Exit(3)
+					failed = append(failed, name)
+					continue
 				}
 				files = append(files, name)
 				fmt.Println("shot", name)
@@ -165,6 +169,14 @@ func main() {
 	if err := os.WriteFile(filepath.Join(*outDir, "index.md"), []byte(index), 0o644); err != nil {
 		fmt.Fprintln(os.Stderr, "cannot write index:", err)
 		os.Exit(2)
+	}
+
+	fmt.Printf("captured %d images, %d failed\n", len(files), len(failed))
+	for _, f := range failed {
+		fmt.Println("failed: " + f)
+	}
+	if len(failed) > 0 {
+		os.Exit(3)
 	}
 }
 
@@ -244,10 +256,9 @@ func capture(base, user, pass string, p page, vp viewport, scheme, dst string) e
 			}
 			return errors.New("no message row appeared in /mail after reloads")
 		}),
-			chromedp.WaitVisible(chromedp.CSS(".message-link")),
-			chromedp.Click(chromedp.CSS(".message-link")),
-			chromedp.WaitVisible(chromedp.CSS(".message-reply")),
+			openReaderStep(),
 			chromedp.Sleep(500*time.Millisecond),
+			chromedp.WaitVisible(chromedp.CSS(".message-reply")),
 			chromedp.Click(chromedp.CSS(".message-reply")),
 			chromedp.WaitVisible(chromedp.CSS("#compose-to")),
 		)
@@ -393,6 +404,113 @@ func capture(base, user, pass string, p page, vp viewport, scheme, dst string) e
 	}
 
 	return os.WriteFile(dst, buf, 0o644)
+}
+
+// readerState is what the reply interaction observes before it acts: the row's
+// own href, how many rows exist, how many htmx has attached its click trigger
+// to, and whether the reader has rendered into the pane.
+type readerState struct {
+	Href    string `json:"href"`
+	Links   int    `json:"links"`
+	Powered int    `json:"powered"`
+	Reader  bool   `json:"reader"`
+	Pane    int    `json:"pane"`
+	Ready   string `json:"ready"`
+	Htmx    bool   `json:"htmx"`
+}
+
+// readerStateJS reports the list's state. htmx 4 marks every element whose
+// trigger it has attached with data-htmx-powered, so a row that carries it is
+// one whose click will issue a request rather than fall through to a plain
+// navigation.
+const readerStateJS = `(() => ({
+	href: (document.querySelector('.message-link')?.getAttribute('href')) || '',
+	links: document.querySelectorAll('.message-link').length,
+	powered: document.querySelectorAll('.message-link[data-htmx-powered]').length,
+	reader: !!document.querySelector('.message-reply'),
+	pane: document.querySelector('#mail-pane')?.innerHTML.length || 0,
+	ready: document.readyState,
+	htmx: !!window.htmx,
+}))()`
+
+// clickReaderJS clicks a message row from inside the page. chromedp.Click
+// synthesises a mouse event from the node's box model, and for a tight inline
+// box like .message-link that event lands just outside the anchor — measured
+// at 1px left and 2px above its top-left corner, on the row's
+// .message-subject span, which matches no trigger and follows no href, so the
+// reader never opened and the wait for .message-reply ran out the whole 60s
+// capture budget. Dispatching from the page targets the anchor itself.
+const clickReaderJS = `(() => {
+	const link = document.querySelector('.message-link[data-htmx-powered]') || document.querySelector('.message-link');
+	if (!link) return '';
+	const href = link.getAttribute('href') || '';
+	link.click();
+	return href;
+})()`
+
+// openReaderStep opens the newest message in the list into #mail-pane. It
+// clicks at most three times, waiting for the reader between attempts, and its
+// error names the state it last saw so a failure says more than "context
+// deadline exceeded".
+func openReaderStep() chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+		var last readerState
+		clicks := 0
+		deadline := time.Now().Add(20 * time.Second)
+		for {
+			st, err := chromedp.Run(ctx, chromedp.Evaluate[readerState](readerStateJS))
+			if err != nil {
+				return err
+			}
+			last = st
+			if st.Reader {
+				return nil
+			}
+			if st.Links > 0 && clicks < 3 {
+				clicks++
+				href, err := chromedp.Run(ctx, chromedp.Evaluate[string](clickReaderJS))
+				if err != nil {
+					return err
+				}
+				fmt.Printf("     reader: click %d on %q (readyState=%s htmx=%v links=%d powered=%d pane=%d)\n",
+					clicks, href, st.Ready, st.Htmx, st.Links, st.Powered, st.Pane)
+				if found, err := waitForReader(ctx, 6*time.Second); err != nil {
+					return err
+				} else if found {
+					return nil
+				}
+				continue
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("reader did not open: clicks=%d readyState=%s htmx=%v links=%d powered=%d pane=%d href=%q",
+					clicks, last.Ready, last.Htmx, last.Links, last.Powered, last.Pane, last.Href)
+			}
+			if err := chromedp.Do(ctx, chromedp.Sleep(250*time.Millisecond)); err != nil {
+				return err
+			}
+		}
+	})
+}
+
+// waitForReader polls for the reader's own action row until the budget runs
+// out, and reports whether it appeared.
+func waitForReader(ctx context.Context, budget time.Duration) (bool, error) {
+	deadline := time.Now().Add(budget)
+	for {
+		open, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`!!document.querySelector('.message-reply')`))
+		if err != nil {
+			return false, err
+		}
+		if open {
+			return true, nil
+		}
+		if time.Now().After(deadline) {
+			return false, nil
+		}
+		if err := chromedp.Do(ctx, chromedp.Sleep(200*time.Millisecond)); err != nil {
+			return false, err
+		}
+	}
 }
 
 // loadDevEnv parses the source-style dev.env into a key/value map. Values are

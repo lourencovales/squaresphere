@@ -216,7 +216,7 @@ func TestContactListFragmentFiltersWithoutTheForm(t *testing.T) {
 	if !strings.Contains(body, "Alice Gopher") {
 		t.Errorf("list fragment missing the match:\n%s", body)
 	}
-	if strings.Contains(body, `class="contact-form"`) {
+	if strings.Contains(body, `class="contact-form`) {
 		t.Errorf("list fragment should not include the edit form:\n%s", body)
 	}
 	if strings.Contains(body, "Bob Builder") {

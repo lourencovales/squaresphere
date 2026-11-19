@@ -83,6 +83,13 @@
   --pane-sidebar-width: 16rem;
   --pane-list-min: 24rem;
   --pane-gap: var(--space-3);
+
+  /* The title step (v1.10): body text is 15px, and a surface heading is this
+   * one step larger — the single size the typography scale allows a heading,
+   * so every title rule consumes it instead of inheriting the browser's h1 and
+   * reading two-thirds the size of the page beside it. Size, not colour, so the
+   * one declaration serves both palettes. */
+  --text-title: 1.1rem;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -174,6 +181,22 @@ a {
   border-radius: var(--radius);
 }
 
+/* == shared: the panel == */
+
+/* DESIGN.md's panel component, declared once: a surface fill, a border edge, the
+ * base radius and the middle rung of the padding ladder. A form surface joins it
+ * by naming the class, so the paint is decided here instead of restated (and
+ * drifting) surface by surface. It carries no stacking level and no position:
+ * a panel is chrome, not a layer. Login is the one painted surface that keeps
+ * its own rule — .login is the anonymous centred card, not a page column's
+ * panel, and the two classes would double-paint the same box. */
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--space-3);
+}
+
 /* == surface: prose == */
 
 /* Prose keeps a readable measure: past ~72 characters the eye loses the line it
@@ -212,7 +235,7 @@ a {
 
 .login h1 {
   margin: 0 0 var(--space-4);
-  font-size: 1.25rem;
+  font-size: var(--text-title);
 }
 
 /* Labels sit above their fields on the same rhythm as .settings-field. The class
@@ -275,7 +298,7 @@ a {
 }
 
 .mail-toolbar h1 {
-  font-size: 1.1rem;
+  font-size: var(--text-title);
   margin: 0;
 }
 
@@ -308,17 +331,25 @@ a {
  * its 24rem floor: between 48rem and the measure's sum the two tracks must give
  * way inside the page rather than push the grid past it.
  * Below 48rem the two columns become one, which is the shape the phone shipped
- * with. */
+ * with.
+ * The page is a page column like the account pages': capped at two form
+ * measures and the pane gap, centred in the shell, so its heading starts on the
+ * same left edge rather than 186px to the left of theirs. */
 .search-page {
   display: grid;
   grid-template-columns: minmax(0, var(--measure-form)) minmax(var(--pane-list-min), 1fr);
   gap: var(--pane-gap);
   align-items: start;
+  max-width: calc(var(--measure-form) * 2 + var(--pane-gap));
+  margin-inline: auto;
   padding: var(--space-3);
 }
 
-/* The page's own bar is the header of the page, not a pane, so it spans both
- * columns and takes the grid's gap instead of a margin of its own. */
+/* The page's own heading row is the header of the page, not a pane: it spans
+ * both columns and takes the grid's gap instead of a margin of its own. It is a
+ * row, not a toolbar panel — the heading sits on the page column like every
+ * other surface's title, so the page owes it one inset, not its own plus a
+ * box's. */
 .search-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -326,6 +357,11 @@ a {
   gap: var(--space-2) var(--space-3);
   align-items: baseline;
   margin-bottom: 0;
+}
+
+.search-toolbar h1 {
+  margin: 0;
+  font-size: var(--text-title);
 }
 
 /* The criteria form is a form, so it takes the grammar's form measure rather
@@ -337,10 +373,6 @@ a {
   gap: var(--space-2);
   width: 100%;
   max-width: var(--measure-form);
-  padding: var(--space-3);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
 }
 
 .search-form label,
@@ -1381,16 +1413,13 @@ kbd {
 
 /* == surface: settings == */
 
-/* Values are saved per section, so each section is a panel with its own legend
- * and its own Save: the fieldset is what makes that scope visible instead of
- * one form collecting every preference at the foot of the page. */
+/* The fieldset is the section's panel, so it names the shared class for its
+ * paint; what is left here is the section's own measure and the inset its
+ * legend needs — a literal, held equal to --measure-form by the pinned test. */
 .settings fieldset {
   max-width: 30rem;
   margin: 0;
   padding: 0.75rem 1rem 1rem;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
 }
 
 .settings legend {
@@ -1419,12 +1448,13 @@ kbd {
 /* == shared: the way back to the mailbox ==
  *
  * Every surface outside the mailbox opens with the same labelled link back to
- * /mail, in the place the search page's `search-back` takes: the first row,
- * above the surface's own heading. One class for calendar, settings, contacts
- * and filters, so the four read as one affordance rather than four. The rule
- * is placement only — the link keeps the anchor colour and the global focus
- * ring every other link has — and it spans the page column, because the
- * account pages are grids whose heading takes the full row. */
+ * /mail — the search page's own way back included, which is what this class
+ * replaced: the first row, above the surface's own heading. One class for
+ * search, calendar, settings, contacts and filters, so the five read as one
+ * affordance rather than five. The rule is placement only — the link keeps the
+ * anchor colour and the global focus ring every other link has — and it spans
+ * the page column, because the account pages are grids whose heading takes the
+ * full row. */
 .section-back {
   grid-column: 1 / -1;
   align-self: start;
@@ -1460,9 +1490,11 @@ kbd {
 }
 
 /* A page's h1 is its first row, so the column's gap is the only space above the
- * first panel; the default margin would double it. */
+ * first panel; the default margin would double it. Every surface title takes the
+ * one shared step, so no page falls back to the browser's h1. */
 .page h1 {
   margin: 0;
+  font-size: var(--text-title);
 }
 
 /* A page's own lines — its status, notice, error, warning and hint paragraphs —
@@ -1555,10 +1587,6 @@ kbd {
 .contact-form,
 .contacts-list {
   min-width: 0;
-  padding: var(--space-3);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
 }
 
 .contact-field {
@@ -1638,10 +1666,6 @@ kbd {
 .filters-builder {
   min-width: 0;
   margin: 0;
-  padding: var(--space-3);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
 }
 
 .filters legend {
@@ -1775,6 +1799,13 @@ kbd {
     padding: var(--space-2);
   }
 
+  /* The calendar page is a page column too, so it takes the phone's one inset
+   * rather than keeping the desktop step: its heading then starts on the same
+   * left edge as the account pages' on a phone. */
+  #main > .calendar:not(.confirm-delete) {
+    padding: var(--space-2);
+  }
+
   .settings.page,
   .contacts.page {
     grid-template-columns: minmax(0, 1fr);
@@ -1794,7 +1825,6 @@ kbd {
 
   .mail-toolbar h1 {
     margin-right: auto;
-    font-size: 1rem;
   }
 
   /* Compose stays visible; the five destinations and the session controls move
@@ -2034,6 +2064,14 @@ kbd {
   padding: var(--space-3);
 }
 
+/* As the page's only surface it is the page column, so it takes the same capped,
+ * centred measure the account pages use: its heading then starts on the same
+ * left edge as theirs instead of at the shell's edge. */
+#main > .calendar:not(.confirm-delete) {
+  max-width: calc(var(--measure-form) * 2 + var(--pane-gap));
+  margin-inline: auto;
+}
+
 .mail-pane > .calendar:not(.confirm-delete) {
   padding: 0;
 }
@@ -2054,7 +2092,7 @@ kbd {
  * allows it, so it names the surface without competing with the grid. */
 .calendar h1 {
   margin: 0 0 var(--space-2);
-  font-size: 1.1rem;
+  font-size: var(--text-title);
 }
 
 /* Agenda view (ticket 09). The colour dot flows from the --dot custom
@@ -2861,6 +2899,12 @@ textarea {
  * section, so they land on one column instead of each finding its own width. */
 .compose {
   max-width: var(--measure-form);
+}
+
+/* Compose's heading is the surface's title, so it takes the one shared step the
+ * page titles take; it is the h2 the section names itself with. */
+#compose-title {
+  font-size: var(--text-title);
 }
 
 /* A whole-page compose has no pane to sit in, so it centres its capped column in

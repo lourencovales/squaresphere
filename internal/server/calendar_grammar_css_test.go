@@ -92,10 +92,31 @@ func TestAppCSSCalendarIsInsetWithoutDoublePadding(t *testing.T) {
 		t.Errorf("the in-pane delete confirmation moves out of its v1.6 placement:\n%s", inPane)
 	}
 
+	// As the page's only surface it is the page column, capped at two form
+	// measures and the pane gap and centred in the shell, so its heading starts on
+	// the same left edge as the account pages'.
+	column := cssRule(t, css, "#main > .calendar:not(.confirm-delete)")
+	for _, want := range []string{
+		"max-width: calc(var(--measure-form) * 2 + var(--pane-gap))",
+		"margin-inline: auto",
+	} {
+		if !strings.Contains(column, want) {
+			t.Errorf("the calendar page is not the page column; missing %q:\n%s", want, column)
+		}
+	}
+
+	// On a phone every page takes the one small inset, so the calendar's heading
+	// edges agree with the account pages' there too.
+	phone := phoneRule(t, css, "#main > .calendar:not(.confirm-delete)")
+	if !strings.Contains(phone, "padding: var(--space-2)") {
+		t.Errorf("the phone calendar page does not take the phone's one inset:\n%s", phone)
+	}
+
 	// The heading is the surface's only larger-than-body text, at the one step
-	// the typography scale has for it.
+	// the typography scale has for it — the shared title token, so the calendar
+	// reads at the size settings, contacts, filters, search and compose do.
 	heading := cssRule(t, css, ".calendar h1")
-	if !strings.Contains(heading, "font-size: 1.1rem") {
+	if !strings.Contains(heading, "font-size: var(--text-title)") {
 		t.Errorf(".calendar h1 is not the surface heading step:\n%s", heading)
 	}
 }

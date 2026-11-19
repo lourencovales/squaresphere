@@ -1,15 +1,15 @@
 {{define "search-page"}}
 {{/* The dedicated search page (v1.5 ticket 09, D18). A plain GET /mail/search
-     renders this: an app bar with the way back to the mailbox, the criteria
-     form, and the same results fragment the htmx path returns, inside the pane
+     renders this: the way back to the mailbox as the page's first row, the
+     criteria form, and the same results fragment the htmx path returns, inside the pane
      the pager swaps — so both render paths share one result table and one pager
      and cannot drift. */}}
 <section class="search-page" aria-labelledby="search-title" data-mode="search">
-<header class="mail-toolbar search-toolbar">
-<a class="search-back" href="{{.BackURL}}">Back to mail</a>
+<a class="section-back" href="{{.BackURL}}">Back to mail</a>
+<header class="search-toolbar">
 <h1 id="search-title">Search</h1>
 </header>
-<form class="search-form" method="get" action="/mail/search" role="search" aria-label="Search messages">
+<form class="search-form panel" method="get" action="/mail/search" role="search" aria-label="Search messages">
 <input type="hidden" name="folder" value="{{.Folder}}">
 <p class="search-field">
 <label for="search-subject">Subject</label>

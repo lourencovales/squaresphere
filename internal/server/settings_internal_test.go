@@ -390,7 +390,7 @@ func TestSettingsPreferencesAreOneFieldset(t *testing.T) {
 
 	preferences := settingsMarkupBetween(t, body, `<form class="settings-form"`, "</form>")
 	for _, want := range []string{
-		"<fieldset>",
+		`<fieldset class="panel">`,
 		"<legend>Preferences</legend>",
 		`<label for="settings-page-size">Messages per page</label>`,
 		`<label for="settings-density">List density</label>`,

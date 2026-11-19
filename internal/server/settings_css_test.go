@@ -26,10 +26,19 @@ func TestAppCSSSettingsSectionPanels(t *testing.T) {
 		t.Errorf("the settings banner sits at line offset %d, after the mobile shell section at %d; insert it beside the settings rules", banner, mobile)
 	}
 
+	// The fieldset names the shared .panel class for its paint; what is left on
+	// the surface rule is the one measure and the inset its legend needs, a
+	// literal held equal to --measure-form by
+	// TestAppCSSMeasureLiteralsMatchTheirTokens.
 	fieldset := cssRule(t, css, ".settings fieldset")
-	for _, want := range []string{"max-width: 30rem", "1px solid var(--border)", "border-radius: var(--radius)", "padding:"} {
+	for _, want := range []string{"max-width: 30rem", "padding:"} {
 		if !strings.Contains(fieldset, want) {
 			t.Errorf(".settings fieldset is missing %q:\n%s", want, fieldset)
+		}
+	}
+	for _, banned := range []string{"background:", "border:", "border-radius:"} {
+		if strings.Contains(fieldset, banned) {
+			t.Errorf(".settings fieldset restates the %q the shared .panel rule owns:\n%s", banned, fieldset)
 		}
 	}
 

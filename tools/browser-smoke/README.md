@@ -127,5 +127,12 @@ stale-fragment cache policy (see ADR-0014).
   to the product. The checks are known-good against Chrome for Testing
   **155.0.8059.39**; if the drag assertion starts failing after a toolchain
   change, confirm the version before filing a product bug.
+- **Click tight inline boxes from inside the page.** `chromedp.Click`
+  synthesises a mouse event from the node's box model, and for a snug inline
+  anchor it can land a pixel or two outside the element: `cmd/shots`'
+  `compose-reply` step clicked `.message-link`, hit the row's
+  `.message-subject` span instead, issued no request and spent the whole 60 s
+  capture budget waiting for `.message-reply`. The reader step now dispatches
+  the click in-page (`link.click()`). Prefer that for any other tight target.
 - This tool is **on demand**. Do not add it to `go test`, and keep it in this
   nested module so the main module stays free of browser tooling.

@@ -118,6 +118,18 @@ func TestAppCSSSearchPageComposesFormBesideResults(t *testing.T) {
 	if strings.Contains(page, "42rem") || strings.Contains(page, "30rem") {
 		t.Errorf(".search-page restates a measure the grammar already names:\n%s", page)
 	}
+	// The page is a page column, capped and centred in the shell like the account
+	// pages', so its heading starts on their left edge instead of 186px left of
+	// it. Stating a measure token is not enough: an uncapped grid would pass the
+	// check above and drift back to the shell's edge.
+	for _, want := range []string{
+		"max-width: calc(var(--measure-form) * 2 + var(--pane-gap))",
+		"margin-inline: auto",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf(".search-page is not the page column; missing %q:\n%s", want, page)
+		}
+	}
 
 	if bar := cssRule(t, css, ".search-toolbar"); !strings.Contains(bar, "grid-column: 1 / -1") {
 		t.Errorf("the search page's bar does not span both columns:\n%s", bar)

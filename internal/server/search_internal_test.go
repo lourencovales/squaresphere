@@ -472,7 +472,7 @@ func TestSearchRendersOnlyTheFragmentForAnHTMXRequest(t *testing.T) {
 	if strings.Contains(body, "<!doctype html>") {
 		t.Errorf("htmx request got the full layout:\n%s", body)
 	}
-	for _, banned := range []string{`class="search-page"`, `class="search-form"`, "Back to mail", `id="mail-pane"`} {
+	for _, banned := range []string{`class="search-page"`, `class="search-form`, "Back to mail", `id="mail-pane"`} {
 		if strings.Contains(body, banned) {
 			t.Errorf("htmx fragment carries the page shell %q:\n%s", banned, body)
 		}
@@ -736,7 +736,7 @@ func TestSearchHistoryRestoreRendersTheFullPage(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"<!doctype html>", `class="search-page"`, `class="search-form"`, "Back to mail"} {
+	for _, want := range []string{"<!doctype html>", `class="search-page"`, `class="search-form panel"`, "Back to mail"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("history restore missing %q:\n%s", want, body)
 		}

@@ -6,7 +6,7 @@
 {{if .Error}}<p class="settings-error" role="alert">{{.Error}}</p>{{end}}
 <form class="settings-form" method="post" action="/settings" hx-post="/settings" hx-target="closest .settings" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-<fieldset>
+<fieldset class="panel">
 <legend>Preferences</legend>
 <p class="settings-field">
 <label for="settings-page-size">Messages per page</label>
@@ -64,7 +64,7 @@
 {{if .IdentitySaved}}<p class="settings-saved" role="status">Identity saved.</p>{{end}}
 {{if .IdentityError}}<p class="settings-error" role="alert">{{.IdentityError}}</p>{{end}}
 {{range .Identities}}
-<fieldset class="settings-identity">
+<fieldset class="settings-identity panel">
 <legend>{{if .Address}}{{.Address}}{{else}}Send-as identity{{end}}</legend>
 <form class="identity-form" method="post" action="/settings/identities" hx-post="/settings/identities" hx-target="closest .settings" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
@@ -87,7 +87,7 @@
 </form>
 </fieldset>
 {{end}}
-<fieldset class="settings-identity">
+<fieldset class="settings-identity panel">
 <legend>Add a send-as identity</legend>
 <form class="identity-form identity-new" method="post" action="/settings/identities" hx-post="/settings/identities" hx-target="closest .settings" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">

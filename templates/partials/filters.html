@@ -11,7 +11,7 @@
 {{if .Notice}}<p class="filters-notice" role="status">{{.Notice}}</p>{{end}}
 {{if .Warnings}}<p class="filters-warning" role="status">Server warnings: {{.Warnings}}</p>{{end}}
 
-<fieldset class="filters-scripts">
+<fieldset class="filters-scripts panel">
 <legend>Scripts</legend>
 <form class="filters-picker" method="get" action="/filters">
 <label for="filters-script-select">Open script</label>
@@ -34,7 +34,7 @@
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <input type="hidden" name="rule_count" value="{{len .Rules}}">
 
-<fieldset class="filters-editor">
+<fieldset class="filters-editor panel">
 <legend>Raw Sieve</legend>
 <p class="filters-field">
 <label for="filters-name">Script name</label>
@@ -44,7 +44,7 @@
 <p class="filters-cap">Server SIEVE: {{range $i, $e := .Extensions}}{{if $i}}, {{end}}{{$e}}{{else}}none advertised{{end}}</p>
 </fieldset>
 
-<fieldset class="filters-builder">
+<fieldset class="filters-builder panel">
 <legend>Rules builder</legend>
 <p class="filters-hint">The builder generates Sieve for the baseline conditions and actions below. Use <em>Generate Sieve</em> to place the result in the editor above, then review and save.</p>
 {{range $i, $r := .Rules}}

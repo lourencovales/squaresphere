@@ -11,7 +11,7 @@
        hx-trigger="keyup changed delay:300ms, search">
 <button type="submit">Search</button>
 </form>
-<form class="contact-form" id="contact-form" method="post" action="/contacts/save"
+<form class="contact-form panel" id="contact-form" method="post" action="/contacts/save"
       hx-post="/contacts/save" hx-target="#contacts" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <input type="hidden" name="path" value="{{.Form.Path}}">
@@ -37,7 +37,7 @@
 {{end}}
 
 {{define "contacts-list"}}
-<div id="contacts-list" class="contacts-list">
+<div id="contacts-list" class="contacts-list panel">
 {{if .ListError}}<p class="contacts-error" role="alert">{{.ListError}}</p>{{end}}
 {{if .Contacts}}<ul class="contact-rows">
 {{range .Contacts}}<li class="contact-row">

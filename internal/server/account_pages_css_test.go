@@ -1,8 +1,11 @@
 package server_test
 
 import (
+	"io/fs"
 	"strings"
 	"testing"
+
+	"git.assilvestrar.club/lourenco/webmail"
 )
 
 // TestAppCSSAccountPagesAreOneMeasuredColumn proves settings, contacts and
@@ -64,7 +67,9 @@ func TestAppCSSSettingsComposesTwoColumns(t *testing.T) {
 // TestAppCSSContactsComposesFormBesideTheBook proves the contacts page is a form
 // beside the address book rather than two stacked full-width blocks: the form
 // takes the form measure, the list the column that is left, and both are
-// panels with the shared field row.
+// panels with the shared field row. The paint comes from the shared .panel rule
+// (asserted in page_shell_css_test.go), so the templates name the class and the
+// surface rules keep only their own layout.
 func TestAppCSSContactsComposesFormBesideTheBook(t *testing.T) {
 	css := servedStylesheet(t)
 	contacts := cssRule(t, css, ".contacts.page")
@@ -74,17 +79,18 @@ func TestAppCSSContactsComposesFormBesideTheBook(t *testing.T) {
 
 	panels := strings.Join([]string{".contact-form", ".contacts-list"}, ",\n")
 	if !strings.Contains(css, "\n"+panels+" {\n") {
-		t.Fatalf("the contacts panels have no shared panel rule:\n%s", panels)
+		t.Fatalf("the contacts panels have no shared rule:\n%s", panels)
 	}
-	rule := cssRule(t, css, panels)
-	for _, want := range []string{
-		"background: var(--surface)",
-		"border: 1px solid var(--border)",
-		"border-radius: var(--radius)",
-		"padding: var(--space-3)",
-	} {
-		if !strings.Contains(rule, want) {
-			t.Errorf("the contacts panels are not panels; missing %q:\n%s", want, rule)
+	if rule := cssRule(t, css, panels); !strings.Contains(rule, "min-width: 0") {
+		t.Errorf("the contacts panels no longer shrink inside their track:\n%s", rule)
+	}
+	partial, err := fs.ReadFile(webmail.Templates(), "partials/contacts.html")
+	if err != nil {
+		t.Fatalf("read partials/contacts.html: %v", err)
+	}
+	for _, want := range []string{`class="contact-form panel"`, `class="contacts-list panel"`} {
+		if !strings.Contains(string(partial), want) {
+			t.Errorf("the contacts panels do not name the shared panel class; missing %q", want)
 		}
 	}
 
@@ -125,16 +131,22 @@ func TestAppCSSFiltersComposesPanelsWithinTheMeasure(t *testing.T) {
 		".filters-builder",
 	}, "\n")
 	if !strings.Contains(css, "\n"+panels+" {\n") {
-		t.Fatalf("the filters panels have no shared panel rule:\n%s", panels)
+		t.Fatalf("the filters panels have no shared rule:\n%s", panels)
+	}
+	if rule := cssRule(t, css, panels); !strings.Contains(rule, "min-width: 0") {
+		t.Errorf("the filters panels no longer shrink on the page column:\n%s", rule)
+	}
+	partial, err := fs.ReadFile(webmail.Templates(), "partials/filters.html")
+	if err != nil {
+		t.Fatalf("read partials/filters.html: %v", err)
 	}
 	for _, want := range []string{
-		"background: var(--surface)",
-		"border: 1px solid var(--border)",
-		"border-radius: var(--radius)",
-		"padding: var(--space-3)",
+		`class="filters-scripts panel"`,
+		`class="filters-editor panel"`,
+		`class="filters-builder panel"`,
 	} {
-		if !strings.Contains(cssRule(t, css, panels), want) {
-			t.Errorf("the filters panel rule is missing %q:\n%s", want, cssRule(t, css, panels))
+		if !strings.Contains(string(partial), want) {
+			t.Errorf("a filters panel does not name the shared panel class; missing %q", want)
 		}
 	}
 

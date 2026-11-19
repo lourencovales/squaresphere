@@ -514,7 +514,7 @@ func TestIdentitySectionsAreFieldsets(t *testing.T) {
 	s := identityTestServer(t, ids)
 	body := settingsGetBody(t, s, settingsUser())
 
-	row := settingsMarkupBetween(t, body, `<fieldset class="settings-identity">`, "</fieldset>")
+	row := settingsMarkupBetween(t, body, `<fieldset class="settings-identity panel">`, "</fieldset>")
 	for _, want := range []string{
 		"<legend>alias@example.org</legend>",
 		`<form class="identity-form" method="post" action="/settings/identities"`,
@@ -586,7 +586,7 @@ func TestIdentityFieldsetKeepsErrorAssociation(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	row := settingsMarkupBetween(t, body, `<fieldset class="settings-identity">`, "</fieldset>")
+	row := settingsMarkupBetween(t, body, `<fieldset class="settings-identity panel">`, "</fieldset>")
 	for _, want := range []string{
 		`aria-invalid="true" aria-describedby="identity-1-error"`,
 		`id="identity-1-error"`,
