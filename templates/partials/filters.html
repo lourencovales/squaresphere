@@ -6,6 +6,21 @@
 
 {{if not .Available}}
 <p class="filters-unavailable" role="status">Filter editing is unavailable: no ManageSieve server is configured.</p>
+{{else if not .Loaded}}
+<p class="filters-error" role="alert">{{.Error}}</p>
+<p class="filters-retry"><a class="btn-secondary" href="/filters" hx-get="/filters/script" hx-target="#filters" hx-swap="outerHTML">Retry</a></p>
+{{if .Submitted}}
+<p class="filters-hint" role="status">Your submitted script is kept below. The filter server could not be read, so this text was neither checked nor saved — copy it somewhere safe, or save it again once the server answers.</p>
+<form class="filters-form filters-draft" method="post" action="/filters/save">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<p class="field">
+<label for="filters-draft-name">Script name</label>
+<input id="filters-draft-name" name="name" value="{{.Selected}}" autocomplete="off" required>
+</p>
+<textarea id="filters-draft-content" name="content" rows="18" spellcheck="false" aria-label="Your submitted Sieve script">{{.Script}}</textarea>
+<p class="filters-actions"><button type="submit" class="filters-save">Save again</button></p>
+</form>
+{{end}}
 {{else}}
 {{if .Error}}<p class="filters-error" role="alert">{{.Error}}</p>{{end}}
 {{if .Notice}}<p class="filters-notice" role="status">{{.Notice}}</p>{{end}}
@@ -13,6 +28,7 @@
 
 <fieldset class="filters-scripts panel">
 <legend>Scripts</legend>
+<div class="filters-scripts-row">
 <form class="filters-picker" method="get" action="/filters">
 <label for="filters-script-select">Open script</label>
 <select id="filters-script-select" name="script" hx-get="/filters/script" hx-target="#filters" hx-swap="outerHTML" hx-trigger="change">
@@ -26,8 +42,9 @@
 <input type="hidden" name="name" value="{{.Selected}}">
 {{if .Selected}}<button type="submit">Activate</button>{{else}}<button type="submit" disabled>Activate</button>{{end}}
 </form>
-{{if .Selected}}<a class="filters-delete" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-target="#filters" hx-swap="outerHTML">Delete</a>
+{{if .Selected}}<a class="filters-delete btn-secondary" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-target="#filters" hx-swap="outerHTML">Delete</a>
 {{else}}<button type="button" disabled>Delete</button>{{end}}
+</div>
 </fieldset>
 
 <form class="filters-form" method="post" action="/filters/save" hx-post="/filters/save" hx-target:inherited="#filters" hx-swap:inherited="outerHTML">
@@ -52,6 +69,7 @@
 <legend>Rule {{$i}}</legend>
 <p class="filters-row">
 <span class="filters-when">If</span>
+<span class="filters-row-controls">
 <select name="field_{{$i}}" aria-label="Match field">
 {{if eq $r.Field "all"}}<option value="all" selected>all messages</option>{{else}}<option value="all">all messages</option>{{end}}
 {{if eq $r.Field "header"}}<option value="header" selected>header</option>{{else}}<option value="header">header</option>{{end}}
@@ -69,9 +87,11 @@
 </select>
 <input name="key_{{$i}}" value="{{$r.Key}}" size="12" placeholder="header name" aria-label="Header name">
 <input name="value_{{$i}}" value="{{$r.Value}}" size="14" placeholder="value" aria-label="Match value">
+</span>
 </p>
 <p class="filters-row">
 <span class="filters-then">Then</span>
+<span class="filters-row-controls">
 <select name="action_{{$i}}" aria-label="Action">
 {{if eq $r.Action "move"}}<option value="move" selected>move to folder</option>{{else}}<option value="move">move to folder</option>{{end}}
 {{if eq $r.Action "markread"}}<option value="markread" selected>mark as read</option>{{else}}<option value="markread">mark as read</option>{{end}}
@@ -80,9 +100,10 @@
 {{if eq $r.Action "keep"}}<option value="keep" selected>keep in inbox</option>{{else}}<option value="keep">keep in inbox</option>{{end}}
 {{if eq $r.Action "vacation"}}<option value="vacation" selected>vacation reply</option>{{else}}<option value="vacation">vacation reply</option>{{end}}
 </select>
-<input name="target_{{$i}}" value="{{$r.Target}}" size="16" placeholder="folder / address / subject" aria-label="Action target">
+<input name="target_{{$i}}" value="{{$r.Target}}" size="16" placeholder="folder or address" aria-label="Action target">
 <input name="message_{{$i}}" value="{{$r.Message}}" size="20" placeholder="vacation message" aria-label="Vacation message">
 <label class="filters-stop">{{if $r.Stop}}<input type="checkbox" name="stop_{{$i}}" value="1" checked>{{else}}<input type="checkbox" name="stop_{{$i}}" value="1">{{end}} stop processing</label>
+</span>
 </p>
 </fieldset>
 {{end}}
@@ -93,7 +114,7 @@
 <p class="filters-actions">
 <button type="submit" class="filters-save">Check &amp; save</button>
 <button type="submit" formaction="/filters/check" hx-post="/filters/check">Check</button>
-<a href="/filters?script={{.Selected}}" hx-get="/filters/script?script={{.Selected}}" hx-target="#filters" hx-swap="outerHTML">Revert</a>
+<a class="btn-secondary" href="/filters?script={{.Selected}}" hx-get="/filters/script?script={{.Selected}}" hx-target="#filters" hx-swap="outerHTML">Revert</a>
 </p>
 </form>
 {{end}}

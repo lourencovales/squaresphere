@@ -1752,12 +1752,28 @@ kbd {
   gap: var(--pane-gap);
 }
 
-.filters-picker {
+/* The Scripts panel is one row: the picker takes the panel's leftover width and
+ * Activate and Delete keep their own boxes at its end. Before, the three were
+ * independent fragments whose ~200px of content sat in a fieldset as wide as the
+ * page — a panel of empty surface with a strip of controls at its left edge. */
+.filters-scripts-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  margin-bottom: var(--space-2);
+}
+
+.filters-picker {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.filters-picker select {
+  flex: 1;
+  min-width: 0;
 }
 
 .filters-picker label {
@@ -1765,14 +1781,19 @@ kbd {
   font-size: 0.9rem;
 }
 
-.filters-activate {
-  display: inline-block;
-  margin-right: var(--space-2);
+/* The editor's Script name row is the shared .field primitive, and inside the
+ * editor it takes the panel's width: a Sieve line is long, so the textarea below
+ * it runs the panel's ink edges. A 475px name input above a 1152px textarea was
+ * one panel with two widths — the drift `.field`'s measure exists to prevent. */
+.filters-editor .field {
+  max-width: none;
 }
 
-/* The editor's Script name row is the shared .field primitive; the Sieve
- * textarea is the panel's own content and takes its width. */
-.filters-editor textarea {
+/* The Sieve textarea is the panel's own content and takes its width. The draft
+ * form in the no-list branch is the same textarea without the picker, the SIEVE
+ * cap or the builder, so it takes the same width. */
+.filters-editor textarea,
+.filters-draft textarea {
   width: 100%;
   min-width: 0;
   resize: vertical;
@@ -1792,7 +1813,8 @@ kbd {
 
 /* One rule is one sub-panel of the builder: muted fill on the builder's surface,
  * so a rule reads as part of the group above it rather than as a second panel of
- * the same rank. Its controls wrap instead of overflowing the fieldset. */
+ * the same rank. Its controls wrap inside the row's second column instead of
+ * overflowing the fieldset. */
 .filters-rule {
   min-width: 0;
   margin: 0 0 var(--pane-gap);
@@ -1802,10 +1824,17 @@ kbd {
   border-radius: var(--radius);
 }
 
+/* A builder row is two columns: the If/Then label in the first and every one of
+ * the row's controls in the second. Before, each row was an independent flex
+ * line, so the label's width pushed the controls right by whatever the label
+ * happened to measure — at 390px the Then select started 47px right of the
+ * target input it pairs with, and every row's right edge ended somewhere else.
+ * With the label in its own column, every control on every row starts on one x at
+ * any width, and the row's wrap happens inside the controls column. */
 .filters-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
   gap: var(--space-2) var(--space-3);
   margin: 0 0 var(--space-2);
 }
@@ -1814,8 +1843,34 @@ kbd {
   margin-bottom: 0;
 }
 
+.filters-row-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+
+/* A control shares the row's width instead of holding the browser's `size`
+ * width, so the action target's placeholder has room to be read whole rather
+ * than cut mid-phrase on a phone. */
+.filters-row-controls > input {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+
+/* The label is centred on the row's first line of controls, not on the top edge
+ * of the grid, so it reads as the caption of the line it names when the controls
+ * wrap below it. It also takes one control's width: each row is its own grid, so
+ * an `auto` first track would measure "If" and "Then" separately and put the two
+ * rows' controls on two x values 25px apart (measured). One stated width makes
+ * every control on every row start on one x at any viewport. */
 .filters-when,
 .filters-then {
+  display: flex;
+  align-items: center;
+  width: var(--control-height);
+  min-height: var(--control-height);
   color: var(--text-muted);
   font-size: 0.9rem;
 }
@@ -1832,6 +1887,23 @@ kbd {
   align-items: center;
   gap: var(--space-2);
   margin: 0;
+}
+
+/* Revert, Retry and Delete are links sitting in rows of boxed controls, and the
+ * shared control rule matches elements, not classes, so the class carries the
+ * button's box from the same tokens. Revert was the action row's only bare link
+ * beside Check & save and Check; Delete was a bare link beside Activate until it
+ * was measured at 45.7×22.5 next to Activate's 90×36. */
+.filters a.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height);
+  padding: var(--control-pad-block) var(--control-pad-inline);
+  background: var(--surface-muted);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius);
+  color: var(--text);
+  text-decoration: none;
 }
 
 .filters-notice {
@@ -1875,6 +1947,25 @@ kbd {
   .settings.page,
   .contacts.page {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* A link control takes the control scale's phone step, the same target every
+   * button beside it gets from the scale query. */
+  .filters a.btn-secondary {
+    min-height: var(--control-height-touch);
+  }
+
+  /* The If/Then caption follows the controls to the phone's 44px target step. */
+  .filters-when,
+  .filters-then {
+    min-height: var(--control-height-touch);
+  }
+
+  /* One text control per line: sharing the controls column at 390px leaves each
+   * input ~131px, which clips the action target's placeholder mid-phrase. On its
+   * own line the same placeholder reads whole. */
+  .filters-row-controls > input {
+    flex: 1 1 100%;
   }
 }
 

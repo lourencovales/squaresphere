@@ -93,6 +93,24 @@ type filtersPage struct {
 	// shows a quiet notice and no controls.
 	Available bool
 
+	// Loaded reports whether the store returned this page's script list, the
+	// advertised extensions and the selected script. The template renders the
+	// picker, the editor and the builder only when it is true: with no list there
+	// is no script to open, no name to carry and nothing to advertise, so an
+	// error is the surface — carrying only the text the user just submitted (see
+	// Submitted). Keying the branch on the list rather than on Error keeps a
+	// failed save — the store answered, the script did not compile — in the
+	// editor, where the submitted text is still fixable.
+	Loaded bool
+
+	// Submitted reports that this render carries text the user typed in this
+	// request. A write stops before the store when the load above it failed, and
+	// the template's no-list branch has no editor, so it echoes .Script and
+	// .Selected in a draft form instead of discarding them. It is read only when
+	// Loaded is false; with a list the editor is the surface and .Script is its
+	// content.
+	Submitted bool
+
 	Scripts    []filterScript
 	Selected   string
 	Extensions []string
@@ -152,11 +170,6 @@ func (s *Server) handleFilterSave(w http.ResponseWriter, r *http.Request) {
 		s.renderFilters(w, r, page, http.StatusOK)
 		return
 	}
-	if s.filters == nil {
-		page.Error = "Filter editing is unavailable."
-		s.renderFilters(w, r, page, http.StatusOK)
-		return
-	}
 	warnings, err := s.filters.Save(r.Context(), user.Username, user.Password, name, content)
 	if err != nil {
 		page.Error = filterError(r.Context(), s, "save filter script", err)
@@ -178,11 +191,6 @@ func (s *Server) handleFilterCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	page.Script = r.FormValue("content")
 	page.Selected = strings.TrimSpace(r.FormValue("name"))
-	if s.filters == nil {
-		page.Error = "Filter editing is unavailable."
-		s.renderFilters(w, r, page, http.StatusOK)
-		return
-	}
 	warnings, err := s.filters.Check(r.Context(), user.Username, user.Password, page.Script)
 	if err != nil {
 		page.Error = filterError(r.Context(), s, "check filter script", err)
@@ -205,11 +213,6 @@ func (s *Server) handleFilterActivate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(r.FormValue("name"))
-	if s.filters == nil {
-		page.Error = "Filter editing is unavailable."
-		s.renderFilters(w, r, page, http.StatusOK)
-		return
-	}
 	if err := s.filters.Activate(r.Context(), user.Username, user.Password, name); err != nil {
 		page.Error = filterError(r.Context(), s, "activate filter script", err)
 		s.renderFilters(w, r, page, http.StatusOK)
@@ -317,11 +320,6 @@ func (s *Server) handleFilterDelete(w http.ResponseWriter, r *http.Request) {
 		s.renderFilters(w, r, page, http.StatusOK)
 		return
 	}
-	if s.filters == nil {
-		page.Error = "Filter editing is unavailable."
-		s.renderFilters(w, r, page, http.StatusOK)
-		return
-	}
 	if err := s.filters.Delete(r.Context(), user.Username, user.Password, name); err != nil {
 		page.Error = filterError(r.Context(), s, "delete filter script", err)
 		s.renderFilters(w, r, page, http.StatusOK)
@@ -366,9 +364,13 @@ func (s *Server) handleFilterBuild(w http.ResponseWriter, r *http.Request) {
 	s.renderFilters(w, r, page, http.StatusOK)
 }
 
-// beginFilterWrite loads the authenticated user and parses the CSRF-guarded
-// form. It writes the error response itself and reports false when the write
-// must not proceed.
+// beginFilterWrite loads the authenticated user, parses the CSRF-guarded form
+// and returns the page the write will re-render. It writes the response itself
+// and reports false when the write must not proceed: on a CSRF failure, and when
+// the store could not be read — a write's page cannot report a script's fate
+// without knowing the account, so it fails fast with the load error and the
+// submitted text rather than dialing a second time. A true return therefore
+// implies a wired store and a loaded list.
 func (s *Server) beginFilterWrite(w http.ResponseWriter, r *http.Request) (*AuthUser, filtersPage, bool) {
 	user, ok := UserFromContext(r.Context())
 	if !ok {
@@ -379,7 +381,28 @@ func (s *Server) beginFilterWrite(w http.ResponseWriter, r *http.Request) (*Auth
 		s.renderError(w, r, http.StatusForbidden, sessionExpiredError)
 		return nil, filtersPage{}, false
 	}
-	page := filtersPage{CSRFToken: user.CSRFToken, Available: s.filters != nil, Rules: submittedRules(r)}
+	// A write's re-render carries the same script list the editor's picker shows,
+	// so a rejected save or activate cannot land beside an empty "(no scripts
+	// yet)" picker.
+	submittedName := strings.TrimSpace(r.FormValue("name"))
+	page := s.filtersView(r.Context(), user, submittedName)
+	page.Rules = submittedRules(r)
+	// The submitted textarea is echoed here rather than in each handler: a write's
+	// page must never be missing the text the user typed, and the branch that
+	// renders when the load above failed has no editor of its own.
+	if content := r.FormValue("content"); content != "" {
+		page.Script = content
+		page.Submitted = true
+	}
+	if !page.Loaded {
+		// Nothing was read from the store and nothing was sent to it: say that, and
+		// keep the draft. Retrying is a fresh load, and the draft's form re-submits
+		// to /filters/save once the server answers — both work without JS. With no
+		// list there is no selection to take, so the submitted name is the name.
+		page.Selected = submittedName
+		s.renderFilters(w, r, page, http.StatusOK)
+		return user, page, false
+	}
 	return user, page, true
 }
 
@@ -406,9 +429,15 @@ func (s *Server) reloadFilters(ctx context.Context, user *AuthUser, page *filter
 	}
 	snap, err := s.filters.Load(ctx, user.Username, user.Password, selected)
 	if err != nil {
+		page.Loaded = false
 		page.Error = filterError(ctx, s, "load filter scripts", err)
 		return
 	}
+	page.Loaded = true
+	// The load answered, so an earlier transport error is stale: a successful
+	// Activate or Delete must not render "could not be reached" beside its notice.
+	// Every path that sets a write error renders without calling this function.
+	page.Error = ""
 	page.Extensions = snap.Extensions
 	page.Selected = snap.Selected
 	page.Script = snap.Content
