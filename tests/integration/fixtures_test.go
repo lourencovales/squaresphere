@@ -172,6 +172,96 @@ func TestFixtureCorpusResetLeavesInboxCorpus(t *testing.T) {
 	}
 }
 
+// TestFixtureResetDefaultInboxKeepsNonCorpusMail covers the operator workflow:
+// `scripts/reset-mail.sh <account>` with the mailbox omitted targets INBOX, and
+// there it expunges only messages carrying both corpus markers, so ordinary
+// mail survives. Without this test that marker filter is unexercised — swapping
+// the SEARCH for an unconditional STORE+EXPUNGE would leave every other test
+// green while `scripts/reset-mail.sh test1` wiped the operator's INBOX.
+//
+// It runs against test3, the only account whose INBOX holds no corpus: test1's
+// INBOX is the capture fixture and test2's carries the corpus too, so a correct
+// marker-filtered reset would change either. The mailbox is not assumed empty —
+// one marker-free probe message is appended and the count asserted unchanged,
+// so deleting the probe (or any other non-corpus mail) fails.
+func TestFixtureResetDefaultInboxKeepsNonCorpusMail(t *testing.T) {
+	loadFixturesEnv(t)
+	root := fixturesRepoRoot(t)
+
+	const account = "test3"
+	c := dialFixturesAccount(t, account)
+	selectMailbox(t, c, "INBOX")
+	if got := headerCount(t, c, "X-Webmail-Corpus", "v1"); got != 0 {
+		t.Fatalf("%s INBOX holds %d corpus messages; this test needs an INBOX without the corpus", account, got)
+	}
+
+	probe := appendInboxProbe(t, c)
+	// Cleanups run last-registered-first, so this runs before the client that
+	// appended the probe is logged out.
+	t.Cleanup(func() { expungeUID(t, c, "INBOX", probe) })
+
+	before := selectMailbox(t, c, "INBOX")
+	for _, args := range [][]string{
+		{account},          // the operator's default: mailbox omitted
+		{account, "inbox"}, // IMAP is case-insensitive, so this is the same INBOX
+	} {
+		out := runFixtureScriptOutput(t, root, "reset-mail.sh", args...)
+		if !strings.Contains(out, "INBOX") {
+			t.Errorf("reset-mail.sh %v reported %q, want the resolved mailbox INBOX named in it", args, out)
+		}
+		if got := selectMailbox(t, c, "INBOX"); got != before {
+			t.Fatalf("reset-mail.sh %v changed INBOX from %d to %d messages; non-corpus mail must survive",
+				args, before, got)
+		}
+	}
+}
+
+// appendInboxProbe appends one INBOX message that carries no corpus header and
+// returns its UID, so the default reset above has non-corpus mail to spare.
+func appendInboxProbe(t *testing.T, c *imapclient.Client) imap.UID {
+	t.Helper()
+	raw := strings.Join([]string{
+		"From: Probe <probe@webmail.test>",
+		"To: Probe <probe@webmail.test>",
+		"Subject: Non-corpus probe",
+		"Date: Tue, 06 Oct 2026 12:00:00 +0000",
+		"Message-ID: <fixture-probe@webmail.test>",
+		"Content-Type: text/plain; charset=utf-8",
+	}, "\r\n") + "\r\n\r\n" + "not a fixture message\r\n"
+
+	cmd := c.Append("INBOX", int64(len(raw)), nil)
+	if _, err := cmd.Write([]byte(raw)); err != nil {
+		t.Fatalf("append probe: %v", err)
+	}
+	if err := cmd.Close(); err != nil {
+		t.Fatalf("append probe: %v", err)
+	}
+	data, err := cmd.Wait()
+	if err != nil {
+		t.Fatalf("append probe: %v", err)
+	}
+	return data.UID
+}
+
+// expungeUID marks one message deleted and expunges just that UID, so the probe
+// leaves INBOX as clean as it found it.
+func expungeUID(t *testing.T, c *imapclient.Client, mailbox string, uid imap.UID) {
+	t.Helper()
+	if _, err := c.Select(mailbox, nil).Wait(); err != nil {
+		t.Logf("cleanup select %q: %v", mailbox, err)
+		return
+	}
+	set := imap.UIDSetNum(uid)
+	flags := &imap.StoreFlags{Op: imap.StoreFlagsAdd, Silent: true, Flags: []imap.Flag{imap.FlagDeleted}}
+	if _, err := c.Store(set, flags, nil).Collect(); err != nil {
+		t.Logf("cleanup mark %q uid %d deleted: %v", mailbox, uid, err)
+		return
+	}
+	if _, err := c.UIDExpunge(set).Collect(); err != nil {
+		t.Logf("cleanup expunge %q uid %d: %v", mailbox, uid, err)
+	}
+}
+
 // loadFixturesEnv loads the shared dev environment through the suite's single
 // loader. It skips when the file or the tools the scripts need are unavailable.
 func loadFixturesEnv(t *testing.T) {
@@ -215,9 +305,18 @@ func fixturesRepoRoot(t *testing.T) string {
 	}
 }
 
-// runFixtureScript runs one of the scripts in scripts/ from the repo root and
-// fails the test with its combined output on error.
+// runFixtureScript runs one of the scripts in scripts/ from the repo root,
+// logging its combined output and failing the test on error.
 func runFixtureScript(t *testing.T, root, name string, args ...string) {
+	t.Helper()
+	if out := runFixtureScriptOutput(t, root, name, args...); out != "" {
+		t.Logf("%s %v: %s", name, args, out)
+	}
+}
+
+// runFixtureScriptOutput runs one of the scripts in scripts/ from the repo root
+// and returns its trimmed combined output, failing the test on error.
+func runFixtureScriptOutput(t *testing.T, root, name string, args ...string) string {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), filepath.Join(root, "scripts", name), args...)
 	cmd.Dir = root
@@ -225,7 +324,7 @@ func runFixtureScript(t *testing.T, root, name string, args ...string) {
 	if err != nil {
 		t.Fatalf("%s %v: %v\n%s", name, args, err, out)
 	}
-	t.Logf("%s %v: %s", name, args, strings.TrimSpace(string(out)))
+	return strings.TrimSpace(string(out))
 }
 
 // dialFixturesAccount opens an implicit-TLS IMAP connection and logs in as the

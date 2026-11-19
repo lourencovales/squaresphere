@@ -31,6 +31,14 @@ case "$mailbox" in
     exit 2
     ;;
 esac
+# IMAP mailbox names are case-insensitive, so `inbox` already selects INBOX.
+# Normalise the spelling instead of rejecting it (the default is that same
+# mailbox) and print the resolved name below, so an operator can see where the
+# reset actually went rather than guessing from what they typed.
+case "$mailbox" in
+  [Ii][Nn][Bb][Oo][Xx]) mailbox="INBOX" ;;
+esac
+echo "${account}: resetting mailbox ${mailbox}"
 
 readonly DEV_ENV="/home/claude/webmail-dev/dev.env"
 if [ ! -f "$DEV_ENV" ]; then
