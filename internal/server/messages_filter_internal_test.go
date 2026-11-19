@@ -162,7 +162,7 @@ func TestMessageListNoMatchesIsNotAnEmptyFolder(t *testing.T) {
 		t.Errorf("no-match state is missing its notice:\n%s", body)
 	}
 	if strings.Contains(body, "No messages in this folder.") {
-		t.Errorf("no-match state rendered the folder-empty notice:\n%s", body)
+		t.Errorf("no-match state rendered the empty-folder notice:\n%s", body)
 	}
 	if !strings.Contains(body, `class="quick-filter-clear"`) {
 		t.Errorf("no-match state is missing the clear link:\n%s", body)

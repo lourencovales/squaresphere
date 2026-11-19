@@ -117,8 +117,14 @@ func TestAppCSSDrawsTheModeBarAsAPlainBand(t *testing.T) {
 			t.Errorf(".mode-hint rule missing %q:\n%s", want, hint)
 		}
 	}
-	if strings.Contains(hint, "hover") || strings.Contains(cssRule(t, css, ".mode-hint:hover"), "background: var(--border)") {
-		t.Errorf("a hint inherits the button hover fill, so the pair becomes a keycap:\n%s", hint)
+	// The button hover paints no fill at all now (it steps the edge), so a hint
+	// cannot inherit a keycap: the pair declares no hover of its own, and the ink
+	// step lives on the label.
+	if strings.Contains(css, "\n.mode-hint:hover {") {
+		t.Error("a hint declares a hover rule; the button hover paints no fill for it to cancel")
+	}
+	if !strings.Contains(cssRule(t, css, ".mode-hint:hover .mode-hint-label"), "color: var(--text)") {
+		t.Error("the hint pair's label is the only thing that answers the pointer, and it does not")
 	}
 
 	key := cssRule(t, css, ".mode-hint-key")

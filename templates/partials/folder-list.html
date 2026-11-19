@@ -1,7 +1,7 @@
 {{define "folder-list"}}
 {{if .}}<ul class="folder-list" id="folder-list">
 {{range .}}{{template "folder-node" .}}{{end}}
-</ul>{{else}}<p class="folder-empty" id="folder-list">No folders</p>{{end}}
+</ul>{{else}}<p class="panel empty-state" id="folder-list">No folders</p>{{end}}
 {{end}}
 
 {{define "folder-node"}}

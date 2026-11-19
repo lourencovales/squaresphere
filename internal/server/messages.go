@@ -279,7 +279,7 @@ type MessagePage struct {
 
 // Empty reports whether the folder has no messages to show. An error page, a
 // still-syncing page, and a filter that matched nothing are not empty: the
-// error, progress and no-match notices each win over the folder-empty state, so
+// error, progress and no-match notices each win over the empty-state notice, so
 // a cold or filtered folder never claims to be empty.
 func (p MessagePage) Empty() bool {
 	return len(p.Messages) == 0 && p.Error == "" && !p.Syncing && !p.NoMatches

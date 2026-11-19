@@ -140,6 +140,24 @@ a {
   color: var(--accent);
 }
 
+/* One anchor hover for the whole app: the underline thickens and the ink stays
+ * the accent. Weight, colour and position are unchanged, so a link that is
+ * already the accent (every plain link, the pager, Cancel, an attachment name)
+ * answers the pointer without a second colour and without a fill that would
+ * turn a text link into a box. */
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+/* The current item is one global state: the folder links emit
+ * aria-current="page" exactly as the calendar's view links do, so this rule is
+ * what marks it. Both signals are non-colour — a heavier stem and an underline —
+ * so the current folder does not depend on the selected fill alone. */
+a[aria-current="page"] {
+  font-weight: 600;
+  text-decoration: underline;
+}
+
 /* A visible focus ring on every interactive element, so keyboard users can
  * always see where they are. */
 :focus-visible {
@@ -205,6 +223,33 @@ a {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: var(--space-3);
+}
+
+/* == shared: the empty state == */
+
+/* An empty folder, an empty search result and a filtered list with no matches are
+ * one state, so they paint one box: the panel's surface and edge (the markup
+ * names both classes) and this inset. The inset is the point — as a bare
+ * paragraph the notice inherited the browser's 1em margins and no padding, so it
+ * sat about 10px from its panel's left border against about 25px above and below
+ * (visual-desktop.md, "Empty states", refuted as stated and corrected).
+ * `margin: 0` leaves the padding as the only inset, on all four sides. */
+.empty-state {
+  margin: 0;
+  padding: var(--space-3);
+  color: var(--text-muted);
+}
+
+/* One row hover for every list the app renders — the folder link, the calendar
+ * event, the message row and the contact row. The rows are the affordance, so the
+ * pointer gets the muted fill the folder link already used and nothing else moves;
+ * a current row paints over it because .folder-link[aria-current] and
+ * .message-row.selected are declared later in the sheet. */
+.folder-link:hover,
+.calendar-event:hover,
+.contact-row:hover,
+.message-row:hover {
+  background: var(--surface-muted);
 }
 
 /* == shared: the field == */
@@ -593,13 +638,10 @@ a {
   color: var(--text);
 }
 
-.folder-link:hover {
-  background: var(--surface-muted);
-}
-
-.folder-link.selected {
+/* The current folder takes the selected fill; the weight and the underline are the
+ * sheet's one aria-current rule, so the sidebar and the calendar cannot drift. */
+.folder-link[aria-current="page"] {
   background: var(--selected);
-  font-weight: 600;
 }
 
 .unread-badge {
@@ -1302,10 +1344,7 @@ a {
 }
 
 .message-loading,
-.compose-uploading,
-.message-empty,
-.folder-empty,
-.search-empty {
+.compose-uploading {
   color: var(--text-muted);
 }
 
@@ -1345,13 +1384,22 @@ a {
   color: var(--accent);
 }
 
+/* The request indicator owns a line in the flow whether or not a request is in
+ * flight: `visibility: hidden` keeps the box (and its text's height) laid out,
+ * so revealing "Loading messages…" or "Sending…" paints over a reserved slot
+ * instead of inserting a line and pushing the rows or the compose actions below
+ * it down. `display: none` was what collapsed the box between requests. The
+ * min-height holds the slot even for a text-less render, and `margin: 0` keeps
+ * the slot to the one line rather than a line plus the paragraph's margins. */
 .htmx-indicator {
-  display: none;
+  visibility: hidden;
+  min-height: var(--space-4);
+  margin: 0;
 }
 
 .htmx-request .htmx-indicator,
 .htmx-request.htmx-indicator {
-  display: block;
+  visibility: visible;
 }
 
 /* Keyboard shortcut help: the /help page, and the mail page's help dialog
@@ -1659,11 +1707,6 @@ kbd {
 .contact-org {
   color: var(--text-muted);
   font-size: 0.9rem;
-}
-
-.contacts-empty {
-  margin: 0;
-  color: var(--text-muted);
 }
 
 .contacts-notice {
@@ -1991,7 +2034,7 @@ kbd {
     border-radius: 999px;
   }
 
-  .folder-link.selected {
+  .folder-link[aria-current="page"] {
     border-color: var(--accent);
   }
 
@@ -2282,11 +2325,6 @@ kbd {
     grid-area: 2 / 1 / 3 / 3;
     justify-content: flex-start;
   }
-}
-
-.calendar-views a[aria-current="page"] {
-  font-weight: 700;
-  text-decoration: underline;
 }
 
 .calendar-window {
@@ -2597,6 +2635,20 @@ kbd {
   outline-offset: 1px;
 }
 
+/* The calendar's own anchors switch their underline off — the per-day create link
+ * in the month and hour grids and the event-edit title — so the global
+ * `a:hover` thickness step never ran on them and they answered nothing to the
+ * pointer. They take the calendar's existing idiom, the inset accent ring that
+ * marks today's cell, so the step is the ring's presence rather than a second
+ * colour, one property family, and being inset it is not clipped by the event
+ * block's `overflow: hidden` nor does it move any cell's box. */
+.calendar-cell .cell-date:hover,
+.hourgrid-day .cell-date:hover,
+.grid-event .title:hover {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .grid-event.dragging {
   cursor: grabbing;
   opacity: 0.85;
@@ -2642,10 +2694,6 @@ kbd {
   border-radius: var(--radius);
 }
 
-.calendar-event:hover {
-  background: var(--surface-muted);
-}
-
 .calendar-event .time {
   flex: 0 0 7.5rem;
   color: var(--text-muted);
@@ -2662,7 +2710,6 @@ kbd {
   font-size: 0.85rem;
 }
 
-.calendar-empty,
 .calendar-unavailable {
   color: var(--text-muted);
 }
@@ -2870,13 +2917,9 @@ kbd {
   cursor: pointer;
 }
 
-/* The sheet's button hover paints a fill; on a keycap-less pair that would
- * turn the label into a box, so only the ink answers the pointer: the label
- * brightens, the accent glyph stays the accent. */
-.mode-hint:hover {
-  background: none;
-}
-
+/* A keycap-less pair is not a box — it has no edge and no fill — so the shared
+ * boxed hover would paint nothing here. Only the ink answers the pointer: the
+ * label brightens, the accent glyph stays the accent. */
 .mode-hint:hover .mode-hint-label {
   color: var(--text);
 }
@@ -2930,8 +2973,20 @@ button {
   border-radius: var(--radius);
 }
 
-button:hover {
-  background: var(--border);
+/* A disabled control says so three ways, and only one of them is a colour: the
+ * ink drops to the metadata tone, the edge to the decorative boundary, and the
+ * cursor refuses the click. Filters renders disabled Activate and Delete
+ * branches and htmx disables compose's Send mid-request, so without this rule a
+ * control that cannot act looks exactly like one that can. It is stated once, as
+ * a group, and takes no new colour token: every declaration is a role the
+ * contrast table already measures. */
+button:disabled,
+input:disabled,
+select:disabled,
+textarea:disabled {
+  color: var(--text-muted);
+  border-color: var(--border);
+  cursor: not-allowed;
 }
 
 input[type="checkbox"],
@@ -3152,10 +3207,6 @@ textarea {
   font-weight: 600;
 }
 
-.btn-primary:hover {
-  filter: brightness(0.92);
-}
-
 .btn-danger {
   background: transparent;
   border: 1px solid var(--danger);
@@ -3163,8 +3214,54 @@ textarea {
   color: var(--danger);
 }
 
-.btn-danger:hover {
+/* One hover for every boxed control: the edge takes the accent and nothing else
+ * moves, so a hovered secondary, a hovered danger action and a plain button all
+ * answer the pointer the same way. This replaces three idioms that spoke
+ * different languages — a `--border` fill swap, a brightness filter dim and
+ * a `surface-muted` fill: the fill swap and the dim both changed the control's
+ * body, and the filter darkened the accent's ink along with its fill. It sits
+ * after the class rules so it wins the tie on specificity, not on luck.
+ *
+ * The reader's Reply all and Forward actions are in the group because they wear
+ * the shared box without a `btn-` class: they had no fill of their own to swap,
+ * so no class hover matched them, and the edge step below is the whole response
+ * they were missing. */
+button:hover,
+.btn-secondary:hover,
+.btn-danger:hover,
+.message-reply-all:hover,
+.message-forward:hover {
+  border-color: var(--accent);
+}
+
+/* The primary is the one exception, and it is the same property: its rest edge is
+ * already the accent, so the accent edge above would be a no-op on the app's most
+ * used controls (Compose, Send, Activate). It takes --bg instead: measured against
+ * the accent fill, --bg clears the 3:1 a boundary step needs (light #1177a6 on
+ * #f4f0d9 = 4.35:1, dark #7fbbb3 on #232a2e = 6.70:1) while --border-control
+ * reached only 1.40:1 and 1.49:1 — a hue shift with no luminance step, which a
+ * colour-blind reader cannot see. A luminance step is the safest signal the
+ * palette already holds; it reads as a pale rim on the fill. The rim's outer side
+ * is the panel the control sits on (--bg is 1.06:1 against --surface light,
+ * 1.17:1 dark), so the button's boundary against the container still comes from
+ * the accent fill itself (4.62:1 light, 5.74:1 dark). --text was refused: 1.12:1
+ * light and 1.29:1 dark on the accent, fainter than what it replaces.
+ * --accent-contrast was refused: it is text-on-accent ink, not an edge step, and
+ * --border too (documented decorative). */
+.btn-primary:hover {
+  border-color: var(--bg);
+}
+
+/* The boxed controls need their own disabled rule: each carries a fill of its own
+ * class, which beats the element group above, so the disabled state has to restate
+ * the fill, the edge and the ink to override them whole. */
+.btn-primary:disabled,
+.btn-secondary:disabled,
+.btn-danger:disabled {
   background: var(--surface-muted);
+  border-color: var(--border);
+  color: var(--text-muted);
+  cursor: not-allowed;
 }
 
 /* The phone field row is the desktop field row: the label sits above its control

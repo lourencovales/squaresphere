@@ -33,8 +33,8 @@
 </div>
 {{if .Bulk}}</form>{{end}}
 {{template "message-pager" .}}{{end}}
-{{if .NoMatches}}<p class="message-empty message-no-matches">No messages match this filter.</p>{{end}}
-{{if .Empty}}<p class="message-empty">No messages in this folder.</p>{{end}}{{end}}
+{{if .NoMatches}}<p class="panel empty-state message-no-matches">No messages match this filter.</p>{{end}}
+{{if .Empty}}<p class="panel empty-state">No messages in this folder.</p>{{end}}{{end}}
 {{end}}
 
 {{define "message-rows"}}

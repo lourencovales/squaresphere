@@ -137,7 +137,7 @@ func TestSearchEmptyState(t *testing.T) {
 
 	body := renderSearch(t, s, "/mail/search?folder=INBOX&subject=absent")
 
-	if !strings.Contains(body, `class="search-empty"`) {
+	if !strings.Contains(body, `class="panel empty-state"`) {
 		t.Errorf("empty search is missing the empty state:\n%s", body)
 	}
 	if strings.Contains(body, `class="message-rows"`) {
@@ -147,7 +147,7 @@ func TestSearchEmptyState(t *testing.T) {
 
 // TestSearchNoCriteriaRendersNeutralHint proves an empty search asks for a term
 // instead of dumping the whole mailbox. The prompt is the page's normal initial
-// state, so it renders as the neutral `search-empty` status line — never the
+// state, so it renders as the neutral empty-state status line — never the
 // assertive `search-error` alert a failed search uses — on both render paths,
 // and it never reaches the store.
 func TestSearchNoCriteriaRendersNeutralHint(t *testing.T) {
@@ -158,7 +158,7 @@ func TestSearchNoCriteriaRendersNeutralHint(t *testing.T) {
 	fragment := doSearch(t, s, "/mail/search?folder=INBOX", true).Body.String()
 
 	for name, body := range map[string]string{"full page": full, "fragment": fragment} {
-		if !strings.Contains(body, `class="search-empty" role="status"`) {
+		if !strings.Contains(body, `class="panel empty-state" role="status"`) {
 			t.Errorf("%s: empty search is missing the neutral status hint:\n%s", name, body)
 		}
 		if !strings.Contains(body, "Enter a search term") {
@@ -203,7 +203,7 @@ func TestSearchStoreFailureRendersError(t *testing.T) {
 			t.Errorf("store failure is missing %q in the error notice:\n%s", want, body)
 		}
 	}
-	if strings.Contains(body, `class="search-empty"`) {
+	if strings.Contains(body, `class="panel empty-state"`) {
 		t.Errorf("store failure rendered the neutral empty state:\n%s", body)
 	}
 }

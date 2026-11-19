@@ -11,5 +11,5 @@
 {{end}}
 
 {{define "folder-list-oob"}}
-{{if .}}<ul class="folder-list" id="folder-list" hx-swap-oob="true">{{range .}}{{template "folder-node" .}}{{end}}</ul>{{else}}<p class="folder-empty" hx-swap-oob="outerHTML:#folder-list">No folders</p>{{end}}
+{{if .}}<ul class="folder-list" id="folder-list" hx-swap-oob="true">{{range .}}{{template "folder-node" .}}{{end}}</ul>{{else}}<p class="panel empty-state" hx-swap-oob="outerHTML:#folder-list">No folders</p>{{end}}
 {{end}}

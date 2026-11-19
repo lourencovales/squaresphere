@@ -225,7 +225,7 @@ func TestMessageListEmptyState(t *testing.T) {
 
 	body := renderMessages(t, s, "/mail/messages?folder=INBOX")
 
-	if !strings.Contains(body, `class="message-empty"`) {
+	if !strings.Contains(body, `class="panel empty-state"`) {
 		t.Errorf("empty folder is missing the empty state:\n%s", body)
 	}
 	if strings.Contains(body, `class="message-rows"`) {
@@ -381,7 +381,7 @@ func TestMessageListSyncingShowsProgressNotEmpty(t *testing.T) {
 			t.Errorf("syncing list missing %q:\n%s", want, body)
 		}
 	}
-	if strings.Contains(body, `class="message-empty"`) {
+	if strings.Contains(body, `class="panel empty-state"`) {
 		t.Errorf("syncing folder rendered a phantom empty state:\n%s", body)
 	}
 }
