@@ -68,6 +68,87 @@ func TestAppCSSCalendarAgendaKeepsTheProseMeasure(t *testing.T) {
 	}
 }
 
+// TestAppCSSCalendarCellEventsAreSeparated proves a busy month cell reads as a
+// stack of rows instead of one wall of blue, and that the height one busy day can
+// take is bounded by one rule rather than two. Consecutive events take the
+// sheet's row rule — the 1px --border edge v1.9's phone rows already use — so two
+// events read as two rows; the rows past the first are display: none, which is the
+// whole of the bound, so eighteen events cannot stretch the week row while six
+// sibling columns stay empty. The count the cell does not show is its "+M more"
+// control, which the template renders from the day's event count.
+func TestAppCSSCalendarCellEventsAreSeparated(t *testing.T) {
+	css := servedStylesheet(t)
+
+	sep := cssRule(t, css, ".calendar-cell .calendar-event + .calendar-event")
+	if want := "border-top: 1px solid var(--border)"; !strings.Contains(sep, want) {
+		t.Errorf("consecutive events in a day cell are not separated; missing %q:\n%s", want, sep)
+	}
+
+	// One bound on one quantity. The nth-child rule below leaves a single visible
+	// row, so a max-height and its clip on the list would never bind; a second
+	// bound is the pair a later retune gets wrong — someone raises the cap alone
+	// and the cell silently cuts a mid-glyph line the row hiding had prevented.
+	list := cssRule(t, css, ".calendar-cell .calendar-events")
+	if strings.Contains(list, "max-height:") || strings.Contains(list, "overflow:") {
+		t.Errorf("the month cell's event list carries a second, inert bound:\n%s", list)
+	}
+
+	// The cell keeps the wide grid's pitch: the cap is the list's, so the fix is
+	// not a second cell height the grid would then have to clip.
+	if cell := cssRule(t, css, ".calendar-cell"); !strings.Contains(cell, "height: 5rem") {
+		t.Errorf("the wide month cell lost its pitch, so the list's cap has nothing to fit:\n%s", cell)
+	}
+}
+
+// TestAppCSSCalendarCellShowsOneRowAndCountsTheRest proves the wide cell shows a
+// bounded number of event rows and states how many it hides. The rows past the
+// first are display: none (the limit monthCellEvents names), so the cell's 5rem
+// pitch holds and the row stays half-empty instead of one day setting the week's
+// height; the "+M more" anchor is the cell's own line under the list, in the
+// list's type size, so it reads as part of the cell and its count is the link's
+// own text — the accessible name — rather than an icon or a title attribute.
+func TestAppCSSCalendarCellShowsOneRowAndCountsTheRest(t *testing.T) {
+	css := servedStylesheet(t)
+
+	hidden := cssRule(t, css, ".calendar-cell .calendar-event:nth-child(n+2)")
+	if !strings.Contains(hidden, "display: none") {
+		t.Errorf("the wide cell renders every event row, so its cap clips them silently:\n%s", hidden)
+	}
+
+	more := cssRule(t, css, ".calendar-cell .cell-more")
+	for _, want := range []string{"font-size: 0.8rem", "white-space: nowrap"} {
+		if !strings.Contains(more, want) {
+			t.Errorf("the cell's count is not a line of the cell's own; missing %q:\n%s", want, more)
+		}
+	}
+	// No colour of its own: the count is a link, so it takes the sheet's one
+	// anchor treatment (the accent ink and the hover thickness step).
+	for _, banned := range []string{"color:", "text-decoration", "background"} {
+		if strings.Contains(more, banned) {
+			t.Errorf("the cell's count restates the link treatment with %q:\n%s", banned, more)
+		}
+	}
+}
+
+// TestAppCSSCalendarGridEventAnswersThePointer proves the hour grid's event block
+// answers the pointer. It is a div with tabindex="0" and a grab cursor — a
+// draggable, focusable block, not an anchor — so the `a:hover` underline step
+// never reached it while the month cell's event row had a hover. It joins the
+// calendar's one pointer idiom, the inset accent ring its own title link and
+// per-day create link already draw, rather than taking a third one.
+func TestAppCSSCalendarGridEventAnswersThePointer(t *testing.T) {
+	css := servedStylesheet(t)
+	hover := cssRule(t, css, ".calendar-cell .cell-date:hover,\n.hourgrid-day .cell-date:hover,\n.grid-event .title:hover,\n.grid-event:hover")
+	for _, want := range []string{
+		"outline: 2px solid var(--accent)",
+		"outline-offset: -2px",
+	} {
+		if !strings.Contains(hover, want) {
+			t.Errorf("the grid event block's hover missing %q:\n%s", want, hover)
+		}
+	}
+}
+
 // TestAppCSSCalendarIsInsetWithoutDoublePadding proves the calendar owes the
 // page an inset where it is the page's only surface and none where an htmx swap
 // has already put it inside the padded mail pane, and that the delete

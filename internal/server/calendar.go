@@ -240,6 +240,30 @@ type agendaDay struct {
 	DayEndISO   string
 }
 
+// monthCellEvents is how many of a day's events a wide month cell shows. The
+// cell's pitch is 5rem, which leaves about 71px of content box once the 1px
+// border and the padding ladder's first rung are out: the day-number line takes
+// about 22px, one 0.8rem event row about 22px and the "+M more" line about 19px.
+// One row and the count come to roughly 63px and fit with room to spare; a
+// second row would put the cell near 85px and stretch its whole week row, which
+// is the defect ticket 09 fixed. The wide grid's stylesheet hides the rows past
+// this number and the phone gives them back, so the number is stated here once
+// and the sheet's rule (`.calendar-event:nth-child(n+2)`) names its limit.
+const monthCellEvents = 1
+
+// HiddenEvents is how many of the day's events a wide month cell does not show:
+// the cell renders monthCellEvents rows, so this is the rest. It counts the
+// day's own event list rather than inferring a number from the cell's clip, so a
+// clipped cell says how much it is hiding instead of being silently short. A day
+// at or under the limit hides nothing. The phone lists every event, so its cells
+// carry no count — the sheet drops the control below the one breakpoint.
+func (d agendaDay) HiddenEvents() int { return max(len(d.Events)-monthCellEvents, 0) }
+
+// MoreURL is where a month cell's "+M more" control leads: the day view
+// anchored on this day, which lays out every event of the day rather than the
+// month cell's one row.
+func (d agendaDay) MoreURL() string { return calendarHref(viewDay, d.key) }
+
 // agendaEntry is one occurrence paired with the day it sorts and groups under.
 type agendaEntry struct {
 	day    time.Time

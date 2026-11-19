@@ -2484,11 +2484,52 @@ kbd {
 
 .calendar-cell .calendar-events {
   font-size: 0.8rem;
+  /* A busy day is bounded by one rule: the rows past the first are
+   * `display: none` (`.calendar-event:nth-child(n+2)` below). That is the whole
+   * of the limit, and it has to be, because a table cell's height is a minimum —
+   * `.calendar-cell`'s 5rem pitch alone let eighteen events stretch their whole
+   * week row to 3850px while six sibling columns stayed empty. Capping the list
+   * as well would put two bounds on one quantity: with a single visible row
+   * (~22px) under a 1.5rem cap the cap never bound, so the pair only invited a
+   * later retune of the wrong one, silently cutting a mid-glyph line the row
+   * hiding had already prevented. What the rows hide is counted — `.cell-more`
+   * names the number and links to the day view — so the cell is bounded without
+   * being silent about it. */
+}
+
+/* One event row, then the count. A wide month cell is a 5rem pitch: about 71px
+ * of content box after the border and padding, of which the day number takes
+ * ~22px, an event row ~22px and the count's line ~19px — one row and the count
+ * fit with room to spare, a second row would not. So the cell shows the first
+ * row and the sheet hides the rest here rather than in Go, because the phone has
+ * the width for all of them and gives every row back below the breakpoint: the
+ * markup is the whole day at both widths and only the wide grid's rules cut it. */
+.calendar-cell .calendar-event:nth-child(n+2) {
+  display: none;
+}
+
+/* The count of what the cell does not show. Its text is the whole control ("+17
+ * more"), so it is the link's accessible name and nothing depends on an icon; it
+ * is an ordinary anchor with an href to the day view, so it works with no script
+ * and takes the sheet's one link treatment — accent ink, the hover thickness
+ * step, the focus ring — instead of a colour of its own. It sits under the list
+ * at the list's type size so it reads as the cell's last line. */
+.calendar-cell .cell-more {
+  font-size: 0.8rem;
+  white-space: nowrap;
 }
 
 .calendar-cell .calendar-event {
   padding: 0.1rem 0;
   gap: var(--space-1);
+}
+
+/* Consecutive events are separated by the sheet's row rule — the same 1px
+ * --border edge the phone's message rows use — instead of by blank space: a gap
+ * alone left two events reading as one run-on fragment, and a per-event fill
+ * would repaint the row hover the shared list rule already owns. */
+.calendar-cell .calendar-event + .calendar-event {
+  border-top: 1px solid var(--border);
 }
 
 .calendar-cell .calendar-event .time {
@@ -2498,11 +2539,17 @@ kbd {
 /* A month column is narrow and a flex item refuses to shrink below its content
  * by default, so an event-heavy cell pushed its titles past the column edge and
  * the cell's overflow clip cut them mid-word. The title takes a zero minimum
- * width and may break inside a word, so it wraps inside the cell instead of
- * running across the column edge. */
+ * width and one line, cut off with an ellipsis: a title allowed to break inside
+ * a word became eleven underlined fragments in a ~27px-wide title box and, at
+ * eighteen events a cell, made one busy day set the height of the whole week row.
+ * The whole title is still the link's text and the link opens the event, so the
+ * cut is recoverable; the stacked cell below breaks inside a word instead, where
+ * the title has the pane's width. */
 .calendar-cell .calendar-event .title {
   min-width: 0;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The stacked list's create affordance. The wide grid shows the day number in
@@ -2577,6 +2624,29 @@ kbd {
   .calendar-cell .calendar-events {
     margin-top: var(--space-1);
     font-size: 0.85rem;
+  }
+
+  /* Nothing is cut here, so every event row comes back and the count goes: a
+   * stacked cell lists the day, and "+M more" would point at events already on
+   * screen. */
+  .calendar-cell .calendar-event:nth-child(n+2) {
+    display: flex;
+  }
+
+  .calendar-cell .cell-more {
+    display: none;
+  }
+
+  /* Stacked, the title has the pane's width, so it goes back to wrapping inside
+   * a word and the wide rule's clip gives way: nothing is elided on a phone and
+   * nothing runs past the row. `overflow: visible` states the reset rather than
+   * leaving `overflow: hidden`/`text-overflow: ellipsis` applied and inert only
+   * by accident, so a later edit to the wide title rule cannot leak its clip
+   * onto the stacked cell. */
+  .calendar-cell .calendar-event .title {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    overflow: visible;
   }
 }
 
@@ -2732,10 +2802,15 @@ kbd {
  * pointer. They take the calendar's existing idiom, the inset accent ring that
  * marks today's cell, so the step is the ring's presence rather than a second
  * colour, one property family, and being inset it is not clipped by the event
- * block's `overflow: hidden` nor does it move any cell's box. */
+ * block's `overflow: hidden` nor does it move any cell's box. The hour grid's
+ * event block joins them: it is a div with tabindex="0" and a grab cursor, not
+ * an anchor, so it had no pointer step at all while the month cell's event row
+ * did — and a fill would be a no-op against the --surface-muted it already
+ * paints, so the same ring is the whole of what it can say. */
 .calendar-cell .cell-date:hover,
 .hourgrid-day .cell-date:hover,
-.grid-event .title:hover {
+.grid-event .title:hover,
+.grid-event:hover {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
