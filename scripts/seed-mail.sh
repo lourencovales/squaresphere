@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# seed-mail.sh -- APPEND the deterministic fixture corpus into INBOX for ONE
+# seed-mail.sh -- APPEND the deterministic fixture corpus into one mailbox of ONE
 # account, idempotently.
 #
-# Usage: scripts/seed-mail.sh <test1|test2|test3>
+# Usage: scripts/seed-mail.sh <test1|test2|test3> [mailbox]
+#
+# The mailbox defaults to INBOX, so `scripts/seed-mail.sh test1` still loads the
+# capture fixture; the integration suite passes its own folder instead. A missing
+# mailbox is created.
 #
 # Credentials are read only from /home/claude/webmail-dev/dev.env (sourced, never
 # echoed). These scripts target the dedicated dev accounts only. Seeding is
@@ -12,10 +16,19 @@
 set -euo pipefail
 
 account="${1:-}"
+mailbox="${2:-INBOX}"
 case "$account" in
   test1 | test2 | test3) ;;
   *)
-    echo "usage: $(basename "$0") <test1|test2|test3>" >&2
+    echo "usage: $(basename "$0") <test1|test2|test3> [mailbox]" >&2
+    exit 2
+    ;;
+esac
+# A flat IMAP mailbox name: it goes straight into SELECT/CREATE/APPEND commands,
+# so an odd character would be a command injection, not a folder.
+case "$mailbox" in
+  "" | *[!A-Za-z0-9._-]*)
+    echo "usage: $(basename "$0") <test1|test2|test3> [mailbox]; mailbox must match [A-Za-z0-9._-]+" >&2
     exit 2
     ;;
 esac
@@ -36,13 +49,15 @@ corpus_dir="$(mktemp -d)"
 trap 'rm -rf "$corpus_dir"' EXIT
 "$script_dir/import-corpus.sh" "$corpus_dir" >/dev/null
 
-WEBMAIL_SEED_ACCOUNT="$account" WEBMAIL_SEED_CORPUS="$corpus_dir" python3 - <<'PY'
+WEBMAIL_SEED_ACCOUNT="$account" WEBMAIL_SEED_MAILBOX="$mailbox" \
+  WEBMAIL_SEED_CORPUS="$corpus_dir" python3 - <<'PY'
 import datetime
 import imaplib
 import os
 import sys
 
 account = os.environ["WEBMAIL_SEED_ACCOUNT"]
+mailbox = os.environ["WEBMAIL_SEED_MAILBOX"]
 corpus = os.environ["WEBMAIL_SEED_CORPUS"]
 num = account.removeprefix("test")
 files = sorted(f for f in os.listdir(corpus) if f.endswith(".eml"))
@@ -57,7 +72,21 @@ base = datetime.datetime(2026, 10, 6, 12, 0, tzinfo=datetime.timezone.utc)
 conn = imaplib.IMAP4_SSL(host, port)
 try:
     conn.login(user, password)
-    conn.select("INBOX")
+
+    # Create the mailbox when it is missing, so a fresh suite folder starts empty
+    # instead of failing the select below.
+    typ, listed = conn.list('""', mailbox)
+    if typ != "OK":
+        raise SystemExit(f"{account}: LIST of {mailbox!r} failed: {typ} {listed}")
+    if not (listed and listed[0]):
+        typ, data = conn.create(mailbox)
+        if typ != "OK":
+            raise SystemExit(
+                f"{account}: the server refused to create mailbox {mailbox!r}: "
+                f"{typ} {data}; refusing to fall back to INBOX"
+            )
+
+    conn.select(mailbox)
     # Require both corpus headers: the marker value is matched by substring, so
     # a message carrying only one of them must not be counted as a fixture.
     # Every X-Corpus-Case value contains a hyphen (the server rejects an empty
@@ -70,11 +99,11 @@ try:
     existing = data[0].split() if typ == "OK" and data and data[0] else []
 
     if len(existing) == len(files):
-        print(f"{account}: already seeded ({len(existing)} messages); nothing to do")
+        print(f"{account} {mailbox}: already seeded ({len(existing)} messages); nothing to do")
         raise SystemExit(0)
     if existing:
         raise SystemExit(
-            f"{account}: found {len(existing)} fixture messages, expected 0 or "
+            f"{account} {mailbox}: found {len(existing)} fixture messages, expected 0 or "
             f"{len(files)}; run reset-mail.sh first"
         )
 
@@ -84,8 +113,8 @@ try:
             "%d-%b-%Y %H:%M:%S +0000"
         ) + '"'
         with open(os.path.join(corpus, name), "rb") as fh:
-            conn.append("INBOX", None, internaldate, fh.read())
-    print(f"{account}: appended {len(files)} fixture messages")
+            conn.append(mailbox, None, internaldate, fh.read())
+    print(f"{account} {mailbox}: appended {len(files)} fixture messages")
 finally:
     try:
         conn.logout()

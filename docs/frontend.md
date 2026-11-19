@@ -297,11 +297,18 @@ Two rules for a UI change, learned the hard way (details in
 [`dev-environment.md`](dev-environment.md#gotchas-for-the-next-agent)): **use the
 harness, not a hand-written `chromedp` probe** — an ad-hoc probe that leaves
 stdout open deadlocks the shell it was launched from, and `timeout` does not
-reap the child; and **re-seed before you capture** — `go test ./...` runs
-`tests/integration`, whose `TestFixtureCorpusSeedAndReset` ends by resetting
-`test1`'s INBOX, so a screenshot taken after a full suite run shows an empty
-mailbox, and `curl /mail` cannot exonerate it because the row list comes from an
-envelope cache that reconciles on the page's first long poll.
+reap the child; and **know what is in the mailbox before you capture** — the
+integration suite seeds and resets its corpus in `test1`'s own `FixtureCorpus`
+folder, so a full `go test ./...` no longer empties the capture fixture, but
+`curl /mail` still cannot exonerate an empty-looking page because the row list
+comes from an envelope cache that reconciles on the page's first long poll.
+Check the mailbox over IMAP (`SELECT INBOX` → `MESSAGES = 50`) and the render
+through the app.
+
+**Corrected 2026-11-19.** This paragraph used to say "re-seed before you
+capture": `TestFixtureCorpusSeedAndReset` reset `test1`'s INBOX, so a screenshot
+taken after a full suite run showed an empty mailbox. The fixture test now owns a
+folder instead of INBOX, which removes the trap and the workaround with it.
 
 ## The v1.7.1 boundary: the URL names the page
 

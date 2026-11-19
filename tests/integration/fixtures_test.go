@@ -1,7 +1,10 @@
 // This file verifies the dev fixture tooling in scripts/: that
 // scripts/import-corpus.sh derives a deterministic, feature-complete corpus,
-// that scripts/seed-mail.sh APPENDs it into one account's INBOX idempotently,
-// and that scripts/reset-mail.sh expunges it again. It runs against the provided
+// that scripts/seed-mail.sh APPENDs it into one account's own folder
+// idempotently, and that scripts/reset-mail.sh expunges it again. The folder is
+// not INBOX: INBOX of the fixture account holds the capture fixture the
+// screenshots are taken against, so the suite must be able to seed and reset
+// without touching it. It runs against the provided
 // mail server and skips cleanly when the shared dev environment (or python3,
 // which the scripts use) is unavailable, so a plain `go test ./...` stays green
 // on a machine without those services.
@@ -19,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +34,12 @@ import (
 // fixturesEnvPath is the shared, uncommitted dev/test environment file. Only the
 // path is referenced here; credential values never enter the repository.
 const fixturesEnvPath = "/home/claude/webmail-dev/dev.env"
+
+// fixturesFolder is the mailbox on the fixture account that holds this suite's
+// corpus. It is deliberately not INBOX: INBOX of the fixture account holds the
+// capture fixture (the same corpus, loaded by `scripts/seed-mail.sh test1`), so
+// a suite that seeded and reset INBOX would destroy every screenshot's mail.
+const fixturesFolder = "FixtureCorpus"
 
 // corpusCases are the MIME shapes the fixture corpus must cover. Each message
 // carries X-Corpus-Case: <case> so the coverage can be asserted on the server
@@ -46,8 +56,10 @@ var corpusCases = []string{
 
 // TestFixtureCorpusSeedAndReset exercises the fixture scripts end to end: it
 // derives the corpus, checks it covers every required MIME case, seeds one
-// account, asserts the INBOX count matches the corpus, re-seeds to prove
-// idempotency, then resets and asserts the fixture messages are expunged.
+// account's own folder, asserts the folder's count matches the corpus, re-seeds
+// to prove idempotency, then resets and asserts the fixture messages are
+// expunged. INBOX is never one of the mailboxes it seeds or resets — see
+// TestFixtureCorpusResetLeavesInboxCorpus for that guarantee.
 func TestFixtureCorpusSeedAndReset(t *testing.T) {
 	loadFixturesEnv(t)
 	root := fixturesRepoRoot(t)
@@ -79,23 +91,24 @@ func TestFixtureCorpusSeedAndReset(t *testing.T) {
 		other = "test3"
 	}
 
-	// Start from a clean INBOX so the count equals the corpus size exactly.
-	runFixtureScript(t, root, "reset-mail.sh", account)
+	// Start from a clean folder so the count equals the corpus size exactly.
+	runFixtureScript(t, root, "reset-mail.sh", account, fixturesFolder)
 
+	deleteFixtureFolder(t, account)
 	c := dialFixturesAccount(t, account)
-	if got := selectInbox(t, c); got != 0 {
-		t.Fatalf("INBOX has %d messages after reset, want 0", got)
+	if got := selectMailbox(t, c, fixturesFolder); got != 0 {
+		t.Fatalf("%s has %d messages after reset, want 0", fixturesFolder, got)
 	}
 
 	// A second account must be untouched by seeding the first.
 	otherClient := dialFixturesAccount(t, other)
-	selectInbox(t, otherClient)
+	selectMailbox(t, otherClient, "INBOX")
 	otherBefore := headerCount(t, otherClient, "X-Webmail-Corpus", "v1")
 
-	runFixtureScript(t, root, "seed-mail.sh", account)
+	runFixtureScript(t, root, "seed-mail.sh", account, fixturesFolder)
 
-	if got := selectInbox(t, c); int(got) != len(files) {
-		t.Errorf("INBOX has %d messages after seed, want %d", got, len(files))
+	if got := selectMailbox(t, c, fixturesFolder); int(got) != len(files) {
+		t.Errorf("%s has %d messages after seed, want %d", fixturesFolder, got, len(files))
 	}
 	if got := headerCount(t, c, "X-Webmail-Corpus", "v1"); int(got) != len(files) {
 		t.Errorf("fixture messages after seed = %d, want %d", got, len(files))
@@ -110,14 +123,52 @@ func TestFixtureCorpusSeedAndReset(t *testing.T) {
 	}
 
 	// Re-running seed must not duplicate the corpus.
-	runFixtureScript(t, root, "seed-mail.sh", account)
-	if got := selectInbox(t, c); int(got) != len(files) {
-		t.Errorf("INBOX has %d messages after re-seeding, want %d (idempotent)", got, len(files))
+	runFixtureScript(t, root, "seed-mail.sh", account, fixturesFolder)
+	if got := selectMailbox(t, c, fixturesFolder); int(got) != len(files) {
+		t.Errorf("%s has %d messages after re-seeding, want %d (idempotent)", fixturesFolder, got, len(files))
 	}
 
-	runFixtureScript(t, root, "reset-mail.sh", account)
-	if got := selectInbox(t, c); got != 0 {
-		t.Errorf("INBOX has %d messages after reset, want 0", got)
+	runFixtureScript(t, root, "reset-mail.sh", account, fixturesFolder)
+	if got := selectMailbox(t, c, fixturesFolder); got != 0 {
+		t.Errorf("%s has %d messages after reset, want 0", fixturesFolder, got)
+	}
+}
+
+// TestFixtureCorpusResetLeavesInboxCorpus is the regression test for the
+// capture fixture dying to `go test ./...`. INBOX of the fixture account holds
+// the corpus that every screenshot is taken against; the suite's own reset must
+// therefore be scoped to its own folder and leave INBOX alone. Before the
+// scripts took a mailbox argument, the reset below expunged INBOX and this test
+// failed on the changed count.
+func TestFixtureCorpusResetLeavesInboxCorpus(t *testing.T) {
+	loadFixturesEnv(t)
+	root := fixturesRepoRoot(t)
+
+	corpusDir := t.TempDir()
+	runFixtureScript(t, root, "import-corpus.sh", corpusDir)
+	files, err := filepath.Glob(filepath.Join(corpusDir, "*.eml"))
+	if err != nil {
+		t.Fatalf("glob corpus: %v", err)
+	}
+
+	account := cmp.Or(os.Getenv("WEBMAIL_FIXTURE_ACCOUNT"), "test1")
+
+	// This is the capture workflow: the corpus lives in INBOX.
+	runFixtureScript(t, root, "seed-mail.sh", account)
+
+	deleteFixtureFolder(t, account)
+	c := dialFixturesAccount(t, account)
+	before := selectMailbox(t, c, "INBOX")
+	if int(before) < len(files) {
+		t.Fatalf("INBOX has %d messages, want at least the %d-message corpus", before, len(files))
+	}
+
+	// Exactly what the suite runs, including its own folder argument.
+	runFixtureScript(t, root, "reset-mail.sh", account, fixturesFolder)
+
+	if got := selectMailbox(t, c, "INBOX"); got != before {
+		t.Fatalf("resetting %q changed INBOX from %d to %d messages; the capture fixture must survive the suite",
+			fixturesFolder, before, got)
 	}
 }
 
@@ -206,12 +257,31 @@ func dialFixturesAccount(t *testing.T, account string) *imapclient.Client {
 	return c
 }
 
-// selectInbox selects INBOX and returns its message count (EXISTS).
-func selectInbox(t *testing.T, c *imapclient.Client) uint32 {
+// deleteFixtureFolder registers cleanup that removes the suite's folder over its
+// own connection (removeMailbox unselects before deleting), so test1's folder
+// list after a run is the one the capture fixture documents. A cleanup that
+// cannot remove it is logged rather than failed: a stale empty folder is a
+// cosmetic leak, not a fixture defect.
+func deleteFixtureFolder(t *testing.T, account string) {
 	t.Helper()
-	data, err := c.Select("INBOX", nil).Wait()
+	host := fixturesRequireEnv(t, "WEBMAIL_IMAP_HOST")
+	port, err := strconv.Atoi(fixturesRequireEnv(t, "WEBMAIL_IMAP_PORT"))
 	if err != nil {
-		t.Fatalf("SELECT INBOX: %v", err)
+		t.Fatalf("WEBMAIL_IMAP_PORT: %v", err)
+	}
+	suffix := strings.TrimPrefix(account, "test")
+	user := fixturesRequireEnv(t, "WEBMAIL_TEST"+suffix+"_USER")
+	pass := fixturesRequireEnv(t, "WEBMAIL_TEST"+suffix+"_PASS")
+	t.Cleanup(func() { removeMailbox(t, host, port, user, pass, fixturesFolder) })
+}
+
+// selectMailbox selects the named mailbox and returns its message count
+// (EXISTS). headerCount searches whatever this last selected.
+func selectMailbox(t *testing.T, c *imapclient.Client, name string) uint32 {
+	t.Helper()
+	data, err := c.Select(name, nil).Wait()
+	if err != nil {
+		t.Fatalf("SELECT %s: %v", name, err)
 	}
 	return data.NumMessages
 }

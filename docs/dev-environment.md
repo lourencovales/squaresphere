@@ -237,29 +237,37 @@ compose autosave, and full keyboard nav.
   a `FAIL` there means the frame fell back to the browser default ~150px.
 - ManageSieve (4190) is unreachable on the reference server: the filter editor
   renders, its write path `SKIP`s with the observed reason.
-- **Warm-cache gotcha:** the message-list checks read the app's envelope cache.
-  Running the integration suite resets `test1`'s INBOX (see the next-but-one
-  bullet), and a re-seed while the
+- **Warm-cache gotcha:** the message-list checks read the app's envelope cache. A
+  re-seed (`scripts/seed-mail.sh test1`) while the
   app holds a live watcher may not reach the cache before the probe reads it —
   restart the app so its first long poll reconciles (it does so in well under a
   second), then run the probes.
-- **The root suite empties `test1`'s INBOX, and `/mail` cannot tell you
-  otherwise.** `go test ./...` runs `tests/integration`, and one of its tests —
-  `TestFixtureCorpusSeedAndReset` — ends by running `scripts/reset-mail.sh test1`,
-  which **expunges the seeded fixture corpus from `test1`'s INBOX** (only messages
-  carrying both `X-Webmail-Corpus: v1` and `X-Corpus-Case`, so a mailbox whose
-  mail came from `seed-mail.sh` ends up empty). That reset is in that test's body,
-  not a suite-wide fixture teardown, and no other integration test touches
-  INBOX — but the full `go test ./...` runs it, so any screenshot, smoke run
-  or measurement taken after a full suite run sees an empty mailbox and reports a
-  fake defect. Re-seed before capturing — `scripts/seed-mail.sh test1` — and
-  verify over IMAP, e.g. an implicit-TLS `SELECT INBOX` on
-  `mail.assilvestrar.club:993` returning `MESSAGES = 50`. **`curl /mail` is not a
-  valid check**: the row list is served from the envelope cache, which reconciles
-  on a page's first `/mail/updates` long poll, so curl can report zero rows
-  against a perfectly healthy mailbox (and, worse, against a populated one during
-  a render you then trust). Check the mailbox over IMAP, the render through the
-  app.
+- **The suite no longer touches `test1`'s INBOX, and `/mail` still cannot tell
+  you what is in it.** `go test ./...` runs `tests/integration`, and
+  `TestFixtureCorpusSeedAndReset` does seed and reset a 50-message corpus — but
+  in `test1`'s own `FixtureCorpus` folder, which it creates and removes, not in
+  INBOX (`fixtures_test.go` passes the folder to `scripts/seed-mail.sh` and
+  `scripts/reset-mail.sh`; their optional second argument defaults to `INBOX`,
+  so `scripts/seed-mail.sh test1` still loads the capture fixture). A screenshot,
+  smoke run or measurement taken after a full suite run sees the mailbox the
+  capture fixture left there. Seed once
+  (`scripts/seed-mail.sh test1`) after a fresh checkout or an experiment that
+  changed INBOX, and if you need the count verify it over IMAP — an implicit-TLS
+  `SELECT INBOX` on `mail.assilvestrar.club:993` returns `MESSAGES = 50`.
+  **`curl /mail` is not a valid check**: the row list is served from the envelope
+  cache, which reconciles on a page's first `/mail/updates` long poll, so curl can
+  report zero rows against a perfectly healthy mailbox (and, worse, against a
+  populated one during a render you then trust). Check the mailbox over IMAP, the
+  render through the app.
+  **Corrected 2026-11-19.** Until this bullet was rewritten it recorded the
+  opposite and prescribed a protocol — "the root suite empties `test1`'s INBOX,
+  so re-seed `scripts/seed-mail.sh test1` after every full suite run". That was
+  true while the fixture test reset INBOX, and it made the mandated gate one
+  forgotten step away from a screenshot of an empty mailbox; folder isolation
+  removed the trap, so the protocol is deleted rather than left to be obeyed.
+  Background and the ranked options:
+  [`../.scratch/webmail-v1.10/backlog.md`](../.scratch/webmail-v1.10/backlog.md),
+  [`recon-fixture-isolation.md`](../.scratch/webmail-v1.10/recon-fixture-isolation.md).
 - **Ad-hoc `chromedp` probes hang an agent's shell; use the harness.**
   `tools/browser-smoke/cmd/{smoke,shots,diag}` already own browser lifetime,
   timeouts and output. Two hand-written probes in v1.10 deadlocked an agent's

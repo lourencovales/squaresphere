@@ -50,13 +50,24 @@ one **lane** so its APPEND/DELETE/IDLE traffic cannot disturb a sibling:
 
 | Lane | Account | Owned by |
 | --- | --- | --- |
-| 1 | `test1` | fixture corpus seed/reset, folder discovery, quota |
+| 1 | `test1` | fixture corpus seed/reset (in the suite's `FixtureCorpus` folder), folder discovery, quota |
 | 2 | `test2` | cold sync, incremental sync, expunge, IDLE |
 | 3 | `test3` | open/parse, attachments, search, send, compose, reply, sanitizer |
 
 `accountFor(t, laneN)` (`harness_test.go`) is the single lane resolver; tests
 that need scratch state create a named mailbox with `scratchMailbox`, whose
 cleanup runs over its own connection so it survives a test that lost its client.
+
+Lane 1's fixture corpus does **not** live in INBOX. INBOX of `test1` holds the
+capture fixture the screenshots are taken against, so
+`TestFixtureCorpusSeedAndReset` passes its own folder (`fixturesFolder` in
+`fixtures_test.go`) to `scripts/seed-mail.sh` and `scripts/reset-mail.sh` and
+removes it at cleanup; `TestFixtureCorpusResetLeavesInboxCorpus` is the
+regression test that a reset of that folder leaves INBOX's 50 corpus messages
+alone. Both scripts take the mailbox as an optional second argument, defaulting
+to INBOX so the human workflow (`scripts/seed-mail.sh test1`) is unchanged;
+they create a missing mailbox and fail rather than fall back to INBOX if the
+server refuses.
 
 ## Flow coverage
 

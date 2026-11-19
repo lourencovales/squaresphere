@@ -115,10 +115,12 @@ stale-fragment cache policy (see ADR-0014).
   browser default.
 - ManageSieve (4190) is unreachable on the reference server: the filter editor
   renders, but its write path `SKIP`s with the observed reason.
-- **Warm cache:** the message-list checks read the app's envelope cache. Running
-  the integration suite resets `test1`'s INBOX; after re-seeding, restart the app
+- **Warm cache:** the message-list checks read the app's envelope cache. After a
+  re-seed (`scripts/seed-mail.sh test1`), restart the app
   so its first long poll reconciles the cache before you run the probes (it does
-  so in well under a second).
+  so in well under a second). The integration suite no longer empties `test1`'s
+  INBOX — it seeds and resets its own `FixtureCorpus` folder — so a re-seed is
+  only needed after an experiment that changed INBOX, not after `go test ./...`.
 - **`CALENDAR-GRID` drives the drag over CDP mouse input**
   (`chromedp.MouseEvent` press/move/release), and depends on Chrome synthesising
   the matching `pointerdown`/`pointermove`/`pointerup` events the grid script
