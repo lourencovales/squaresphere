@@ -189,3 +189,12 @@ Not established by this probe:
 - *Why* 587/465 still serve the old cert (path in `main.cf`, `smtpd_tls_cert_file` vs `smtpd_tls_chain_files`, missing reload of the actual TLS-loading daemon, SNI map, etc.). postfix config was unreachable from this host.
 - Whether the renewed cert files exist on the mail host and where.
 - Whether port 465 has the same root cause as 587 (identical fingerprint, so same file today).
+
+## Resolution — 2026-11-25
+
+Closed. Ports 587, 465 and 993 now all serve the renewed certificate
+(`notAfter Feb 14 18:35:48 2027 GMT`, the same one 993 already presented when this
+probe was taken), and `go test ./tests/integration/ -run TestDevEnvironmentSMTP -count=1`
+passes for every configured account. The cause recorded above (587/465 left on the
+expired cert after the postfix restart) is no longer reachable, and this note makes
+no claim about the fix path — only that the endpoints and the test agree today.

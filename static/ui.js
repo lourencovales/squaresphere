@@ -20,6 +20,14 @@
 // data-error-for="<field id>". The pairing is moved onto the field here, and
 // dropped again once its error node has been swapped away.
 //
+// The swap target is marked busy for the length of its request: htmx names the
+// element it is about to replace as detail.target, so that region carries
+// aria-busy="true" from before:request until its fragment settles. A busy live
+// region defers its own announcements, which keeps a screen reader from hearing
+// an empty pane mid-swap. The marker is released on every way a request can end
+// — settle, response error, send error — so a failed swap cannot leave a region
+// marked busy, and therefore silent, forever.
+//
 // The footer's connectivity line is not an announcement this file produces: it
 // mirrors navigator.onLine and changes only on a real online/offline transition.
 (function () {
@@ -142,13 +150,47 @@
   window.addEventListener("offline", showConnectivity);
   showConnectivity();
 
-  document.addEventListener("htmx:before:request", clearAnnouncements);
+  // busyTargets is the set of swap targets whose request is still in flight. An
+  // array rather than a Set because a target can only be busy once, and the
+  // bookkeeping is two operations.
+  var busyTargets = [];
+
+  // markBusy marks the element htmx is about to swap as busy, once per request.
+  function markBusy(target) {
+    if (!target || target.nodeType !== 1 || busyTargets.indexOf(target) !== -1) return;
+    target.setAttribute("aria-busy", "true");
+    busyTargets.push(target);
+  }
+
+  // clearBusy releases the marker on an element that has finished (or failed)
+  // its request. A target that was never marked is left alone.
+  function clearBusy(target) {
+    var i = target ? busyTargets.indexOf(target) : -1;
+    if (i === -1) return;
+    busyTargets[i].removeAttribute("aria-busy");
+    busyTargets.splice(i, 1);
+  }
+
+  document.addEventListener("htmx:before:request", function (event) {
+    clearAnnouncements();
+    markBusy(event.detail && event.detail.target);
+  });
+
+  // A request that never settles still has to release the marker: the target
+  // keeps the content it had, which is not busy.
+  document.addEventListener("htmx:responseError", function (event) {
+    clearBusy(event.detail && event.detail.target);
+  });
+  document.addEventListener("htmx:sendError", function (event) {
+    clearBusy(event.detail && event.detail.target);
+  });
 
   // The settlement event, not htmx:after:swap, is the one that names the nodes
   // the swap inserted (detail.newContent); after:swap carries only the request
   // context, so it cannot tell a fresh fragment from a region that was already
   // on the page.
   document.addEventListener("htmx:after:settle", function (event) {
+    clearBusy(event.detail && event.detail.target);
     var nodes = (event.detail && event.detail.newContent) || [];
     if (!nodes.length) return;
     announce(ASSERTIVE, message(nodes, "[role=\"alert\"]"));

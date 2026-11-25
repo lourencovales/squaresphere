@@ -118,7 +118,7 @@
 {{end}}
 
 {{define "compose-sent"}}
-<section id="compose-sent" class="compose compose-sent" aria-labelledby="compose-sent-title" data-focus-after-swap>
+<section id="compose-sent" class="compose compose-sent panel" aria-labelledby="compose-sent-title" data-focus-after-swap>
 <h2 id="compose-sent-title" tabindex="-1">Message sent</h2>
 <p class="compose-sent-summary">Your message{{if .Subject}} &ldquo;{{.Subject}}&rdquo;{{end}}{{if .To}} to {{.To}}{{end}} was sent.</p>
 {{if .Warning}}<p class="error" role="alert">{{.Warning}}</p>{{end}}

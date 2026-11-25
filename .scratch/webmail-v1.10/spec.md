@@ -1,6 +1,6 @@
 # v1.10: Page-shell grammar and the field primitive
 
-**Status:** open
+**Status:** resolved
 
 **Goal:** stop every surface from inventing its own page anatomy. Define **one
 page-shell grammar** (title scale, back-nav placement, panel chrome, content

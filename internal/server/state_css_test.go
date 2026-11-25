@@ -27,7 +27,7 @@ func TestAppCSSEmptyStateIsOneRule(t *testing.T) {
 
 	// The retired classes are gone as whole class tokens: a leftover rule would
 	// restate the inset the primitive now owns.
-	for _, retired := range []string{".search-empty", ".message-empty", ".folder-empty", ".contacts-empty", ".calendar-empty"} {
+	for _, retired := range []string{".search-empty", ".message-empty", ".folder-empty", ".contacts-empty", ".calendar-empty", ".message-no-matches"} {
 		if strings.Contains(css, retired) {
 			t.Errorf("app.css still paints the retired empty-state class %q", retired)
 		}

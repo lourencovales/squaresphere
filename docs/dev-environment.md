@@ -184,9 +184,23 @@ remains an agent-run, on-demand tool.
   Confirm with `ldd <binary> | grep 'not found'` (must be empty). A stale
   no-root workaround lives at `~/.cache/chrome-libs` — redundant once those
   packages are installed; safe to delete.
-- **Module:** the probes live under `tools/browser-smoke/`: `cmd/smoke` is the
-  pass/fail gate, `cmd/diag` the diagnostic counterpart. Both read dev
-  credentials from `/home/claude/webmail-dev/dev.env` at runtime.
+- **Module:** the probes live under `tools/browser-smoke/` and read dev
+  credentials from `/home/claude/webmail-dev/dev.env` at runtime. All four
+  commands are agent-run and on demand; none is in `go test` or CI.
+  - `cmd/smoke` — the pass/fail gate: every check `PASS`/`SKIP`, non-zero exit on
+    any `FAIL`.
+  - `cmd/diag` — the diagnostic counterpart: reports findings instead of failing,
+    and a non-zero exit means an unexpected CDP/browser/driver error.
+  - `cmd/shots` — the screenshot harness: captures the surfaces at 1440×900,
+    390×844 and 3072×1728 in both schemes and reports `scrollWidth` against the
+    viewport.
+  - `cmd/geometry` — the geometry drift guard. It **requires an explicit `-base`**
+    (else `WEBMAIL_SMOKE_BASE`); there is no default, because a guard that
+    guesses a server can pass against another tree. It measures 110 metrics
+    across 5 whole-page routes × 3 viewports × 2 colour schemes against the
+    committed `tools/browser-smoke/geometry-baseline.json`, takes `-check` (fail
+    on drift) or `-update` (regenerate the baseline, a deliberate reviewed act),
+    and exits 0 green, 1 drift, 2 cannot measure.
 
 ### Run
 
@@ -209,6 +223,8 @@ scripts/seed-mail.sh test1
 cd tools/browser-smoke
 go run ./cmd/smoke   # the pass/fail gate; the README says what to expect
 go run ./cmd/diag    # all PASS
+# the guard needs its target spelled out, and should be built once:
+go build -o /tmp/geometry ./cmd/geometry && /tmp/geometry -base http://127.0.0.1:8081 -check
 ```
 
 ### What it checks
@@ -222,7 +238,10 @@ gotchas below and in that README name them) — so treat the README's figure as
 the reference run's count, not a constant to copy.
 `cmd/smoke` is the gate: non-zero exit on any `FAIL`. `cmd/diag` reports
 findings instead of failing the run; a non-zero exit from it means an
-unexpected CDP/browser/driver error.
+unexpected CDP/browser/driver error. `cmd/geometry` is the geometry guard: its
+baseline and exit codes are in the README's
+[geometry section](../tools/browser-smoke/README.md#the-geometry-baseline), and
+like the others it stays outside CI.
 
 (2026-11-19: this section used to mirror the check list and quote a fixed
 `PASS`/`SKIP` total. Both rotted — the tool gained the calendar views and grid,
@@ -244,18 +263,21 @@ count — so the list and the count now live only in the tool's README.)
   app holds a live watcher may not reach the cache before the probe reads it —
   restart the app so its first long poll reconciles (it does so in well under a
   second), then run the probes.
-- **The suite no longer touches `test1`'s INBOX, and `/mail` still cannot tell
-  you what is in it.** `go test ./...` runs `tests/integration`, and
-  `TestFixtureCorpusSeedAndReset` does seed and reset a 50-message corpus — but
-  in `test1`'s own `FixtureCorpus` folder, which it creates and removes, not in
-  INBOX (`fixtures_test.go` passes the folder to `scripts/seed-mail.sh` and
-  `scripts/reset-mail.sh`; their optional second argument defaults to `INBOX`,
-  so `scripts/seed-mail.sh test1` still loads the capture fixture). A screenshot,
-  smoke run or measurement taken after a full suite run sees the mailbox the
-  capture fixture left there. Seed once
-  (`scripts/seed-mail.sh test1`) after a fresh checkout or an experiment that
-  changed INBOX, and if you need the count verify it over IMAP — an implicit-TLS
-  `SELECT INBOX` on `mail.assilvestrar.club:993` returns `MESSAGES = 50`.
+- **The capture fixture survives a full suite run; `/mail` still cannot tell you
+  what is in INBOX.** Fixture isolation leads now: `go test ./...` runs
+  `tests/integration`, and `TestFixtureCorpusSeedAndReset` seeds and resets a
+  50-message corpus inside `test1`'s own `FixtureCorpus` folder, which the test
+  creates and removes — **not** in INBOX. `fixtures_test.go` passes that folder
+  to `scripts/seed-mail.sh` and `scripts/reset-mail.sh`; their optional second
+  argument defaults to `INBOX`, so `scripts/seed-mail.sh test1` still loads the
+  capture fixture. The isolation landed in `2c24e57`, and
+  `TestFixtureCorpusResetLeavesInboxCorpus` plus
+  `TestFixtureResetDefaultInboxKeepsNonCorpusMail` guard it, so a screenshot,
+  smoke run or measurement taken after a full suite run sees the capture corpus
+  the fixture left in INBOX. Seed once (`scripts/seed-mail.sh test1`) after a
+  fresh checkout or an experiment that changed INBOX, and if you need the count
+  verify it over IMAP — an implicit-TLS `SELECT INBOX` on
+  `mail.assilvestrar.club:993` returns `MESSAGES = 50`.
   **`curl /mail` is not a valid check**: the row list is served from the envelope
   cache, which reconciles on a page's first `/mail/updates` long poll, so curl can
   report zero rows against a perfectly healthy mailbox (and, worse, against a
@@ -271,8 +293,8 @@ count — so the list and the count now live only in the tool's README.)
   [`../.scratch/webmail-v1.10/backlog.md`](../.scratch/webmail-v1.10/backlog.md),
   [`recon-fixture-isolation.md`](../.scratch/webmail-v1.10/recon-fixture-isolation.md).
 - **Ad-hoc `chromedp` probes hang an agent's shell; use the harness.**
-  `tools/browser-smoke/cmd/{smoke,shots,diag}` already own browser lifetime,
-  timeouts and output. Two hand-written probes in v1.10 deadlocked an agent's
+  `tools/browser-smoke/cmd/{smoke,shots,diag,geometry}` already own browser
+  lifetime, timeouts and output. Two hand-written probes in v1.10 deadlocked an agent's
   shell for over four minutes: the probe printed an error and exited without
   closing stdout, so the reading side never saw EOF — and killing the wrapper
   with `timeout` does not kill the child, so the hang outlives the command that

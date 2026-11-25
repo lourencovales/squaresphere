@@ -17,6 +17,11 @@
 // a DIR/index.md listing them. The login page is captured before signing in;
 // every other page is captured with a session, one browser context per
 // (width, scheme) pass.
+//
+// A capture is the whole document, not the window: the emulated viewport is
+// grown to the document's height for the shot and restored afterwards, so the
+// sticky status footer is photographed at the page's foot instead of stuck
+// across the middle at the window's height.
 package main
 
 import (
@@ -76,6 +81,29 @@ type viewport struct {
 	w, h int
 	tag  string
 }
+
+// skipCapture marks a capture whose page rendered a one-state view the shot has
+// no subject for — nothing is broken, there is simply nothing to photograph. A
+// skipped page is reported and left out of the run's failures, so a page that
+// cannot render in this environment does not turn the batch red.
+type skipCapture struct{ why string }
+
+func (s skipCapture) Error() string { return s.why }
+
+// filtersState is what the /filters page shows before the script is
+// interacted with: the editor and its delete link when a Sieve store answered,
+// and the notice it rendered instead when none did.
+type filtersState struct {
+	Editor bool   `json:"editor"`
+	Delete bool   `json:"delete"`
+	Notice string `json:"notice"`
+}
+
+const filtersStateJS = `(() => ({
+	editor: !!document.querySelector('#filters-content'),
+	delete: !!document.querySelector('.filters-delete'),
+	notice: ((document.querySelector('.filters-unavailable, .filters-error') || {}).textContent || '').trim(),
+}))()`
 
 // The widths the v1.7 acceptance names: desktop, phone, and 4K at 1.25
 // scaling (3072×1728 CSS viewport). The 820×1180 "band" width is extra:
@@ -145,6 +173,11 @@ func main() {
 				name := fmt.Sprintf("%s-%dx%d-%s.png", p.name, vp.w, vp.h, scheme)
 				dst := filepath.Join(*outDir, name)
 				if err := capture(base, user, pass, p, vp, scheme, dst); err != nil {
+					var skip skipCapture
+					if errors.As(err, &skip) {
+						fmt.Printf("SKIP %s: %v\n", name, err)
+						continue
+					}
 					fmt.Fprintf(os.Stderr, "FAIL %s: %v\n", name, err)
 					failed = append(failed, name)
 					continue
@@ -238,7 +271,22 @@ func capture(base, user, pass string, p page, vp viewport, scheme, dst string) e
 	if p.addFilter {
 		// The test account has no Sieve script: create a throwaway one so the
 		// delete-confirmation flow can be captured (safe to delete or ignore).
+		// The page renders its one-state notice instead of the editor when no
+		// Sieve store is configured or the load failed, and then there is no
+		// script to create and no delete link to click: the capture is skipped
+		// here rather than waiting out the browser budget for a control that
+		// will never render.
 		steps = append(steps,
+			chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+				st, err := chromedp.Run(ctx, chromedp.Evaluate[filtersState](filtersStateJS))
+				if err != nil {
+					return err
+				}
+				if st.Editor || st.Delete {
+					return nil
+				}
+				return skipCapture{why: fmt.Sprintf("/filters rendered its one-state notice (editor=%v delete=%v): %q", st.Editor, st.Delete, st.Notice)}
+			}),
 			chromedp.WaitVisible(chromedp.CSS("#filters-content")),
 			chromedp.SendKeys(chromedp.CSS("#filters-name"), "shots-probe"),
 			chromedp.SendKeys(chromedp.CSS("#filters-content"), "require \"fileinto\";\nif header :contains \"subject\" \"shots-probe\" { fileinto \"INBOX\"; }\n"),
@@ -352,13 +400,10 @@ func capture(base, user, pass string, p page, vp viewport, scheme, dst string) e
 		return err
 	}
 
-	buf, err := chromedp.Run(ctx, chromedp.FullScreenshot(100))
-	if err != nil {
-		return err
-	}
-
-	// Report document overflow next to every capture: scrollWidth beyond the
-	// viewport means the page scrolls horizontally, which the grammar forbids.
+	// Report document overflow next to every capture, at the nominal viewport:
+	// scrollWidth beyond the viewport means the page scrolls horizontally, which
+	// the grammar forbids. It is read before the expansion below, so the number
+	// describes the viewport the grammar is declared at.
 	m, err := chromedp.Run(ctx, chromedp.Evaluate[map[string]any](`(() => ({
 		scrollWidth: document.documentElement.scrollWidth,
 		innerWidth: window.innerWidth,
@@ -374,7 +419,73 @@ func capture(base, user, pass string, p page, vp viewport, scheme, dst string) e
 		fmt.Printf("     %s\n", note)
 	}
 
+	// A full-page capture needs the layout viewport to be as tall as the
+	// document. `.app-footer` is `position: sticky; bottom: 0`, so with the
+	// viewport left at vp.H Chrome paints it stuck at y = vp.H — across the
+	// middle of every page taller than the window — and a reader of the PNG
+	// cannot tell a footer from a section. Expanding the emulated viewport to
+	// the document height puts the footer at the page's foot, where the page
+	// draws it.
+	if err := expandToDocument(ctx, vp); err != nil {
+		return err
+	}
+
+	buf, err := chromedp.Run(ctx, chromedp.FullScreenshot(100))
+	if err != nil {
+		return err
+	}
+
+	// Restore the nominal viewport, so anything measured after a capture reads
+	// the window the grammar is declared at rather than the expanded one.
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(int64(vp.w), int64(vp.h))); err != nil {
+		return err
+	}
+
 	return os.WriteFile(dst, buf, 0o644)
+}
+
+// pinHeightsJS freezes the boxes the sheet sizes in viewport units at the size
+// the nominal viewport gives them, then reports the document height. Without the
+// pin the expansion would feed itself: compose's message box is floored at 40vh
+// and the reader's HTML body is 70vh, so a taller capture viewport makes a
+// taller page, and the shot would show a message box two-thirds taller than the
+// one a reader at vp.H is given.
+const pinHeightsJS = `(() => {
+	for (const el of document.querySelectorAll('.compose textarea, .message-body.message-html')) {
+		el.style.height = el.getBoundingClientRect().height + 'px';
+		el.style.minHeight = '0';
+	}
+	return Math.max(document.documentElement.scrollHeight, document.body.scrollHeight);
+})()`
+
+// expandToDocument grows the emulated viewport to the document's height so the
+// sticky footer lands at the foot of the full-page capture. The height is read
+// after the vh-sized boxes are pinned, so one pass is enough; the re-read only
+// reports a page that grew anyway, and it does not retry, because a loop here
+// would chase a number rather than photograph the page.
+func expandToDocument(ctx context.Context, vp viewport) error {
+	docH, err := chromedp.Run(ctx, chromedp.Evaluate[float64](pinHeightsJS))
+	if err != nil {
+		return err
+	}
+	if docH <= float64(vp.h) {
+		return nil
+	}
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(int64(vp.w), int64(docH))); err != nil {
+		return err
+	}
+	if err := chromedp.Do(ctx, chromedp.Sleep(100*time.Millisecond)); err != nil {
+		return err
+	}
+	grown, err := chromedp.Run(ctx, chromedp.Evaluate[float64](
+		`Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)`))
+	if err != nil {
+		return err
+	}
+	if grown > docH+1 {
+		fmt.Printf("     note: document grew from %v to %v px when the viewport expanded\n", docH, grown)
+	}
+	return nil
 }
 
 // readerState is what the reply interaction observes before it acts: the row's

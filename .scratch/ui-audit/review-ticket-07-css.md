@@ -1,0 +1,46 @@
+All evidence gathered. Here is the review.
+
+## Review (Angle B — `static/app.css` only, diffed against `a235705`)
+
+- **Correct:** the chip's double frame is gone by declaration (3120–3131), no hover/focus/active rule can restore a fill, `#compose-uploading` inherits the ticket-06 `visibility` idiom via its `htmx-indicator` class, the 36px desktop track matches the Subject input's token, and all seven tickets-01–06 invariants still hold.
+- **Finding P1:** `#compose-status` (3163–3166) reserves a 36px track, but the paragraphs htmx innerHTML-swaps into it (`<p class="error">`/`<p class="saved">`, compose.html:91) keep UA default margins — no `p`/`.error`/`.saved` reset matches them (only `.page > p` at 1587 and `.login .error` at 332 do) — so the first saved notice/error still grows the footprint ~16+36+16px and shifts the footer, falsifying the rule's own comment. Smallest fix: `#compose-status > p { margin: 0; }`.
+- **Finding P2 ×2:** the phone calc `calc(var(--control-height-touch) - 2 * var(--space-1))` (3228) subtracts padding but not the control's 2px border, so the row resolves at 46px, 2px off the 44px scale step (stable, token-derived, ≥ floor); and the outer comment at ~3108 says "accent-coloured action text" while the rule sets `color: var(--text)`.
+
+**Verdict: CHANGES REQUESTED** (6 PASS / 1 FAIL / 1 PASS-with-notes group). Full artifact:
+
+````markdown
+# Review — Ticket 07, Angle B: `static/app.css`
+
+Scope: `static/app.css` diffed against `a235705` (git diff shown as working-tree delta vs
+reviewer-launch HEAD; templates read only to identify which element a rule serves).
+Read-only review; nothing was edited or executed.
+
+## Verdict table
+
+| # | Check | Verdict | Measured / derived |
+|---|-------|---------|--------------------|
+| 1 | Inner frame gone by declaration | PASS | Rule at app.css:3120–3131 declares exactly: `margin-right: var(--space-2); padding: 0; background: none; border: 0; color: var(--text); font: inherit; cursor: pointer`. No `border` other than `border: 0`, no `background` other than `background: none`, no `border-radius` left to re-frame the chip, old `padding: var(--space-1) var(--space-3)` fully cancelled by `padding: 0`. Outer box keeps one frame: `background: var(--surface-muted); border: 1px solid var(--border-control)` (3114–3115). |
+| 1b | No hover/focus/active can restore a second frame | PASS | Exhaustive `:hover` inventory (148, 248–251, 2645–2647, 2923, 3272–3276, 3294): none matches `.compose-file-control`, `input`, or `::file-selector-button`; the boxed hover group targets `button`/`btn-*`/message actions only. No `:focus`/`:active` rule touches the control. `input:not([type="file"])` (2955) excludes it from the shared paint. The second frame cannot return from a state rule. |
+| 2 | Height arithmetic | PASS (note → P2) | Desktop: `min-height: var(--control-height)` = 2.25rem = 36px (border-box, app.css:121) = Subject input's shared rule (3009, same token) → 37→36px at 1440 ✓. Phone: control `min-height: var(--control-height-touch)` = 44px; button `calc(2.75rem − 2×0.25rem)` = 36px, but interior at min is 44 − 8 (padding) − 2 (border) = 34px, so the button's 36px forces content to 36 and the total to 46px — the sheet's measured 46. Stable (token arithmetic, not font metrics: button content ≈ 22–24px < 36px min) and ≥ the 44px touch floor, but 2px off the control scale's second step because the calc omits the border. |
+| 3 | Reserved-track idiom | FAIL | `#compose-uploading`: template class `htmx-indicator` (compose.html:74) pulls in the ticket-06 idiom rule (1394–1403: `visibility: hidden; min-height: var(--space-4); margin: 0`; visible on `.htmx-request`), so the slot exists in the idle render and the new `min-height: var(--control-height)` (3157, ID beats class) raises it 16→36px. ✓. `#compose-status` (3163–3166): always-rendered div, `min-height` token, `margin: 0`, no `display: none`. ✓ idle. **FAIL:** the paragraphs htmx swaps into it (`<p class="error">`/`<p class="saved">`, compose.html:91) keep UA default margins — no rule resets them (`#compose-status > p`, bare `.error`/`.saved` unmatched; only `.page > p` 1587 and `.login .error` 332 reset margins) — and with the div's `margin: 0` and no border/padding, the child margins collapse through it: footprint goes 36px → ~16+36+16px ≈ 68px on the first notice, reintroducing exactly the shift the rule's comment ("both states occupy one slot and nothing moves", 3160–3162) claims is gone. |
+| 4 | Back-link treatment | PASS (note → P2) | `.compose > .section-back` (3054–3057) reuses the shared `.section-back` base (1542–1545, region "surfaces: shared") and restates, verbatim, the two declarations of `.calendar > .section-back` (1551–1554) for compose's flow-laid section. It lives inside the compose region where the sheet's markers expect it. Noted: it is a new rule that duplicates the calendar rule's body rather than extending its selector list. |
+| 5 | Invariants | PASS | `z-index`: exactly 4 — 10 (205), 2 (2595), 5 (2655), 100 (2787). `@media (max-width: 48rem)`: 8 blocks, all the same 48rem breakpoint (1863, 1881, 2310, 2432, 2943, 3020, 3214, 3314) — one family; the diff adds no block, only rules inside the existing 3214 block. `filter:` absent. `box-shadow`, `transition`, `@keyframes`, `backdrop-filter`, `!important` absent. `letter-spacing`: single occurrence at 2889 (`.mode-badge`, documented "tracked, uppercase word (parcel §0)") — pre-existing, untouched by this diff. Tokens: every new length is a token or token calc (`var(--control-height)`, `var(--control-height-touch)`, `2 * var(--space-1)`, `var(--space-2)`); literals only as deliberate cancellations (`padding: 0`, `border: 0`, `background: none`) and `margin: 0`. No new colour token (diff touches only existing `--text`, `--surface-muted`, `--border-control`), so `TestAppCSSTokenContrast` (assets_test.go:95) needs no new pair. No new radius (`--radius` unchanged). |
+| 6 | Tickets 01–06 intact | PASS | Diff hunks touch only compose-region lines; nothing before 3046 changed. Verified present: `.panel` (221), `.field` (263), `--text-title` (92), `#main { flex: 1 0 auto; width: 100% }` (177–179), phone disclosure `::details-content` pair (1276/2166–2173), ticket-05 row tracks (687–694), zero floor + separator (`2098–2099`, `2050–2052`), ticket-06 `:disabled` group (2983–2990) and `:hover` boxed group incl. `.message-reply-all:hover`/`.message-forward:hover` (3272–3276), `.htmx-indicator` visibility idiom (1394–1403), calendar hover outline (2645–2649), `.empty-state` (237), global `a[aria-current="page"]` (156). |
+| 7 | Tidy-up | PASS (notes) | No orphaned rule or leftover sizing hack found in the diff. `.compose-file-control` restating the shared control box is necessary — the shared rules deliberately exclude `input[type="file"]` (2953–2955, 3001–3005). Two clean-ups noted below. |
+
+## Findings
+
+1. **P1 — `#compose-status` slot grows when content arrives; margins of swapped paragraphs not cancelled.**
+   `static/app.css:3163–3166` sets `min-height: var(--control-height); margin: 0` on the always-rendered div, but compose.html:91 swaps `<p class="error">` / `<p class="saved">` with UA default margins into it; no rule matches those paragraphs (only `.page > p`, app.css:1587, and `.login .error`, app.css:332, cancel paragraph margins). With the div borderless and paddingless, the child's margins collapse through it, so the first "Message saved." / error turns a 36px track into a ~68px footprint and pushes the pinned footer — contradicting the rule's own comment (3160–3162). Fix: add
+   `#compose-status > p { margin: 0; }` (or extend the 1587 reset).
+2. **P2 — phone calc omits the control's border, so the attachment row is 46px, not the 44px scale step.**
+   `static/app.css:3227–3229`: `min-height: calc(var(--control-height-touch) - 2 * var(--space-1))` = 36px for the chip, but the control's interior at min is 44 − 8 − 2 = 34px; the chip then forces the total to 36 + 8 + 2 = 46px. Meets the 44px floor and is stable (token arithmetic, not font metrics), but the row overshoots the one-control scale by 2px. Fix: subtract the border too — `calc(var(--control-height-touch) - 2 * var(--space-1) - 2px)` — or drop the chip `min-height` and let the 44px border-box control size the interior.
+3. **P2 — diff-introduced comment contradicts its own declaration.**
+   `static/app.css:3106–3109` says the cancellations "leave it as the accent-coloured action text", but the rule sets `color: var(--text)` and the inner comment (3125–3127) explicitly refuses the accent. Reword the outer comment to "body-ink action text".
+4. **P2 — duplicated slot declaration on the back link.**
+   `static/app.css:3054–3057` restates `display: inline-block; margin-bottom: var(--space-2)` exactly as `.calendar > .section-back` (1551–1554). Smallest fix: extend that selector — `.calendar > .section-back, .compose > .section-back` — and adjust its comment to name both flow-laid surfaces.
+
+## Verdict
+
+**CHANGES REQUESTED** — one P1 (reserved status track still shifts on first content) must be fixed before release; the three P2s are small, local corrections.
+````

@@ -16,7 +16,7 @@ func TestAppCSSMessageRowIsAFixedOriginGrid(t *testing.T) {
 	row := cssRule(t, css, ".message-row")
 	for _, want := range []string{
 		"display: grid",
-		"grid-template-columns: 1rem minmax(8rem, 14rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 5rem",
+		"grid-template-columns: 1rem minmax(8rem, min(14rem, 25%)) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 5rem",
 		`grid-template-areas: "dot from flag attach subject time"`,
 		"min-height: 2.75rem",
 	} {
@@ -62,7 +62,7 @@ func TestAppCSSBulkRowsPrependTheSelectionTrack(t *testing.T) {
 
 	rule := cssRule(t, css, ".message-rows[data-bulk] .message-row")
 	for _, want := range []string{
-		"grid-template-columns: 1.75rem 1rem minmax(8rem, 14rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 5rem",
+		"grid-template-columns: 1.75rem 1rem minmax(8rem, min(14rem, 25%)) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 5rem",
 		`grid-template-areas: "select dot from flag attach subject time"`,
 	} {
 		if !strings.Contains(rule, want) {

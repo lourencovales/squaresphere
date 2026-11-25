@@ -128,6 +128,44 @@ _Avoid_: body cache.
 Images and other resources a message references by URL, blocked by default behind a click-to-load placeholder.
 _Avoid_: external images, trackers.
 
+### Design system and layout grammar
+
+**Page shell**:
+The one page anatomy every route composes from: the capped, centred `#main` column, the surface heading at `--text-title`, the back-nav anchor above it, and the `body` → `#main` → footer column that lets a short page end on the footer. A surface says only how its own panels sit inside the shell; it does not restate the shell.
+_Avoid_: layout template, page frame, chrome. _See also_: panel.
+
+**Panel**:
+The one box primitive, `.panel` — `surface` fill, `border` edge, `rounded.base` and the middle rung of the padding ladder, with no position and no stacking level. Every surface that is a box names the class instead of restating the paint; three mailbox surfaces compose it and override only their inset.
+_Avoid_: card, container, box, section wrapper.
+
+**Field**:
+The one form-row primitive, `.field` — a label above its control, the smallest ladder rung between them, the middle rung below, capped at `--measure-form`; `.field--wide` releases the cap for a control that is the panel's own content. Every form names it rather than placing labels locally.
+_Avoid_: form group, input row, label column.
+
+**Empty state**:
+The one notice for "there is nothing here", `.panel.empty-state`: a muted line of text plus at most one next action, occupying the pane it replaces. Unavailable states are a different slot (`.calendar-unavailable`, `.filters-unavailable`), not empty states.
+_Avoid_: blank slate, zero state, placeholder.
+
+**Mode bar**:
+The keyboard, drawn (v1.9): a band inside the status footer, above the connectivity line, holding a mode badge and that mode's clickable key/label pairs. Hidden below `48rem`, where there is no keyboard to describe.
+_Avoid_: shortcut bar, hotkey bar, status bar.
+
+**Pinned footer**:
+The status footer as the last in-flow element on every page, outside `#main` and every htmx target, carrying the one `role="status"` connectivity word. `position: sticky; bottom: 0` so a short page ends on it and a tall page scrolls beneath it, without taking a layer.
+_Avoid_: sticky bar, bottom bar, footbar.
+
+**Selection column**:
+The leading `1.75rem` track in the message-row grid that holds the bulk-selection checkbox, always rendered above `48rem`. Below `48rem` it is not rendered, and the width goes to the subject lane.
+_Avoid_: checkbox column, bulk column.
+
+**Subject lane**:
+The flexible `minmax(0, 1fr)` track in the message-row grid that carries the subject (and snippet); the widest lane on a phone, where it is the line the list is read by. Its left edge is the subject origin, which the content-sized glyph cell shifts by 0/16/36px at phone width.
+_Avoid_: subject column, subject area, title lane.
+
+**Geometry baseline**:
+`tools/browser-smoke/geometry-baseline.json` — the committed set of 110 rendered measurements (chrome heights, row pitches, lane widths, alignment edges, horizontal overflow) across 5 routes × 3 viewports × 2 colour schemes, each with a tolerance. `cmd/geometry -base <url> -check` fails when a number moves past it; `-update` regenerates it deliberately, reviewed in the diff.
+_Avoid_: screenshot diff, visual snapshot, pixel baseline.
+
 ### Development
 
 **Dev mail stack**:

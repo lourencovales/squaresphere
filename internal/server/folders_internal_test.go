@@ -162,6 +162,39 @@ func TestFolderSelectionHighlightsNamedFolder(t *testing.T) {
 	}
 }
 
+// TestFolderLinksMarkOnlyTheCurrentFolder pins the attribute itself, not only
+// its count: the folder the user is viewing states aria-current="page" and every
+// other folder states nothing at all. The retired spelling wrote
+// aria-current="false" on the inactive links, which is a real value — "the item
+// this attribute marks is not current" — so a screen reader touring the sidebar
+// met a current-state marker on every folder but the one it was in.
+func TestFolderLinksMarkOnlyTheCurrentFolder(t *testing.T) {
+	src := &fakeFolderSource{folders: []*FolderNode{
+		{Name: "INBOX"},
+		{Name: "Sent.Old"},
+	}}
+	s := folderTestServer(t, src)
+
+	body := renderMail(t, s, "/mail?folder=Sent.Old", false)
+
+	if got := strings.Count(body, "aria-current"); got != 1 {
+		t.Errorf("aria-current count = %d, want 1 (only the current folder states it):\n%s", got, body)
+	}
+	for link := range strings.SplitSeq(body, `<a class="folder-link`) {
+		if !strings.Contains(link, "</a>") {
+			// The chunk before the first anchor, or trailing markup after the last.
+			continue
+		}
+		selected := strings.HasPrefix(link, ` selected"`)
+		switch {
+		case selected && !strings.Contains(link, `aria-current="page"`):
+			t.Errorf("the current folder states no aria-current=page:\n%s", link)
+		case !selected && strings.Contains(link, "aria-current"):
+			t.Errorf("an inactive folder states aria-current:\n%s", link)
+		}
+	}
+}
+
 // TestFolderSelectionFallsBackToInboxForUnknownFolder covers a ?folder= value
 // that matches no folder: previously nothing was highlighted, so the tree read
 // as if no folder were selected. It must fall back to INBOX.

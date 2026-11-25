@@ -1,6 +1,6 @@
 {{define "mail"}}
 <section class="mail" aria-labelledby="mail-title">
-<header class="mail-toolbar">
+<header class="mail-toolbar panel">
 <h1 id="mail-title">{{.FolderName}}</h1>
 <nav class="mail-toolbar-actions" aria-label="Mail actions">
 <button type="button" class="btn-primary" hx-get="/compose" hx-target="#mail-pane" hx-swap="innerHTML">Compose</button>
@@ -34,10 +34,10 @@
 </form>
 </header>
 <div class="mail-body">
-<aside class="folder-pane" aria-label="Mail folders">
+<aside class="folder-pane panel" aria-label="Mail folders">
 <h2 class="folder-heading visually-hidden">Folders</h2>
 {{template "folder-list" .Folders}}
-<div class="folder-quota" id="folder-quota">
+<div class="folder-quota{{if not .Quota.Available}} folder-quota--unavailable{{end}}" id="folder-quota">
 {{if .Quota.Available}}<span class="quota-usage">{{.Quota.UsedLabel}} of {{.Quota.LimitLabel}} used</span>
 <progress class="quota-bar" max="100" value="{{.Quota.Percent}}" aria-label="Mailbox storage used"></progress>
 {{else}}<span class="quota-unavailable">Quota unavailable</span>{{end}}
@@ -46,7 +46,7 @@
 {{/* The pane is the list for the mailbox page, and the opened message for a
      whole-page message render: one shell composes both, so a history restore
      lands on the same page the user left instead of a bare article. */}}
-<section class="mail-pane" id="mail-pane" aria-label="{{if .Pane}}{{.PaneLabel}}{{else}}Message list{{end}}">
+<section class="mail-pane panel" id="mail-pane" aria-label="{{if .Pane}}{{.PaneLabel}}{{else}}Message list{{end}}">
 {{if .Pane}}{{.Pane}}{{else}}
 <div class="list-header">
 {{/* The criteria sit behind one native disclosure (v1.10 ticket 04). It renders

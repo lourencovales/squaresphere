@@ -2041,12 +2041,16 @@ func checkFilters(ctx context.Context, base string) {
 		Editor      bool   `json:"editor"`
 		Unavailable bool   `json:"unavailable"`
 		Error       string `json:"error"`
+		EmptyState  bool   `json:"emptyState"`
+		PanelText   string `json:"panelText"`
 	}
 	st, err := evalJSON[filtersState](ctx, 5*time.Second, `(() => {
 		return {
 			editor: !!document.querySelector('#filters textarea[name=content]'),
 			unavailable: !!document.querySelector('.filters-unavailable'),
-			error: (document.querySelector('.filters-error') || {}).textContent || ''
+			error: (document.querySelector('.filters-error') || {}).textContent || '',
+			emptyState: !!document.querySelector('#filters .empty-state'),
+			panelText: (document.querySelector('#filters .empty-state, #filters .filters-unavailable, #filters .filters-error') || {}).textContent || ''
 		};
 	})()`)
 	if err != nil {
@@ -2054,13 +2058,19 @@ func checkFilters(ctx context.Context, base string) {
 		return
 	}
 	if !st.Editor {
-		reason := "no filter editor (textarea[name=content]) rendered"
-		if st.Unavailable {
-			reason = "ManageSieve is not configured; editor not rendered"
-		} else if st.Error != "" {
-			reason = fmt.Sprintf("editor not rendered; page error: %q", strings.TrimSpace(st.Error))
+		// v1.10 ticket 08 made the page render exactly one state: the editor when
+		// the store answered, or one coherent notice when it did not — the
+		// unavailable line (no ManageSieve configured), the error line plus its
+		// Retry (unreachable), or an .empty-state panel. That notice is the
+		// designed answer, so a run against a store-less or unreachable server is
+		// a SKIP with the reason quoted from the page, not a failure: this probe
+		// has nothing to drive and no editor to check.
+		if st.Unavailable || st.Error != "" || st.EmptyState {
+			addResult("FILTERS", "SKIP", fmt.Sprintf(
+				"no editor: /filters rendered its one-state notice (%q)", strings.TrimSpace(st.PanelText)))
+			return
 		}
-		addResult("FILTERS", "FAIL", reason)
+		addResult("FILTERS", "FAIL", "no filter editor (textarea[name=content]) and no unavailable notice: the page rendered neither of its one-state branches")
 		return
 	}
 

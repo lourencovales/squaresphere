@@ -236,3 +236,8 @@ Fifty PNGs sit untracked under `.scratch/ui-audit/phase0-shots/` as this phase's
 evidence — deliberately not committed and deliberately not gitignored, so they stay visible
 in `git status`. `tools/browser-smoke/shots` and root `/shots/` were gitignored in `1e5ca91`
 after a 5.9 MB ELF and a duplicate PNG dump were found unignored (`.gitignore`, last section).
+
+**Superseded 2026-11-25.** The "deliberately not gitignored" arrangement no longer holds:
+`.scratch` no longer leaks screenshots into `git status` because `.gitignore` now carries
+`.scratch/**/*shots/` and `.scratch/**/*.png`, while the `.scratch/**/*.md` notes that cite the
+images stay committed and reviewable. The PNGs themselves are re-derivable evidence, not source.

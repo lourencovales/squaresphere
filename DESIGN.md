@@ -232,9 +232,10 @@ centred in the shell. `.page` is that column declared once —
 (`TestAppCSSAccountPagesAreOneMeasuredColumn`). The page's `h1` is its first row
 and takes the title step with no margin of its own, so a surface cannot fall back
 to the browser's default heading size. Within it settings sets its preferences beside the send-as
-identities and closes with the reminders across the foot, contacts sets the
-address book beside the form that edits it, and filters stacks its panels in the
-order its own instructions describe. A delete confirmation is not a page: it
+identities and closes with the reminders across the foot — one `.panel` band, so
+the closing section is a box like the two beside it rather than bare lines on
+the page's fill — contacts sets the address book beside the form that edits it,
+and filters stacks its panels in the order its own instructions describe. A delete confirmation is not a page: it
 replaces one, so it is a panel at `--measure-dialog`, centred inside the shell —
 except the calendar's, which keeps the placement v1.6 gave it: the page inset as a
 margin, not a centred column.
@@ -284,7 +285,10 @@ paints above the in-flow rows without joining the stack.
 Sticky and fixed elements respect the device safe area. Full-height surfaces
 use dynamic viewport units so mobile browser chrome cannot clip them. The
 status footer is `position: sticky; bottom: 0` — in flow and in paint order, so
-it takes no layer — and the docked action bar's height is declared once, as
+it takes no layer — and because it is always at the window's foot, the shell
+carries one rung of bottom padding (`#main`), so the last panel on a page ends a
+step above the footer's rule instead of meeting it flush. The docked action
+bar's height is declared once, as
 `--bulk-bar-height` on `:root`
 inside the narrow-width query, and reserved by both consumers — the list's last
 row and the in-flow footer, which is a sibling of `#main` and cannot inherit
@@ -334,7 +338,8 @@ element is never partially rounded.
 - **Panel** — one rule, `.panel`: `surface` fill, `border` edge, `rounded.base`,
   the middle rung of the padding ladder. Every surface that is a box names the
   class instead of restating the paint — the mailbox panes, the toolbar, a
-  settings section, compose, the search page's criteria form — so the chrome is
+  settings section, compose and its sent completion, the search page's criteria
+  form, the filters page's failed-load notice — so the chrome is
   decided once and cannot drift surface by surface. It carries no stacking level
   and no position: a panel is chrome, not a layer. Login is the one painted
   surface that keeps its own rule, because `.login` is the anonymous centred card
@@ -342,6 +347,15 @@ element is never partially rounded.
   same box. A new surface joins the class rather than inventing a container
   (`TestAppCSSPanelIsOneRule`, `TestPageShellTemplatesNameThePanel`,
   `TestEveryRouteRendersTheShellPrimitives`).
+
+  Three surfaces compose the panel and override only its inset, because mailbox
+  density is theirs: `.mail-toolbar`, `.folder-pane` and `.mail-pane` take the
+  surface, edge and radius from `.panel` and state `--space-2` for padding. The
+  compact step is the point — it preserves the toolbar's height in the shell's
+  chrome budget and the subject lane's measure inside the flexible column, both
+  of which the middle rung would spend on the box instead of the text. An
+  override is a decision with an argument, so `TestAppCSSPanelIsOneRule` scans
+  those three and fails a padding override that states no reason.
 - **Field** — one rule, `.field`: a label above its control, the ladder's
   smallest rung between them, the middle rung below the row, capped at
   `--measure-form`. `.field--wide` releases the cap for a control that *is* the
@@ -369,12 +383,25 @@ element is never partially rounded.
   single global `a[aria-current="page"]` rule marks it with two non-colour
   signals — a heavier stem and an underline — so the current folder does not
   depend on the `selected` fill alone
-  (`TestAppCSSStylesAriaCurrentOnce`).
+  (`TestAppCSSStylesAriaCurrentOnce`). The sidebar's quota is the one meter under
+  the folders, and the phone folds it into the strip's row as a trailing muted
+  segment — except when there is no quota to report: the unavailable notice then
+  gives the row back to the chips, which is the difference between five chips
+  visible at 390px and the fourth clipped and the fifth off-screen
+  (`TestAppCSSPhoneFoldsTheQuotaIntoTheFolderStrip`).
 - **Message row** — one grid row at every width, with fixed-origin tracks. Above
-  `48rem`: the unread dot's `1rem` slot, a sender lane (`minmax(8rem, 14rem)`,
-  ellipsised), two `1.25rem` glyph slots for flagged and attachment, the subject
-  taking the leftover width, and the time right-aligned on `5rem` (an `8rem`
-  track in search results, where the row names the folder ahead of the time).
+  `48rem`: the unread dot's `1rem` slot, a sender lane (`minmax(8rem, min(14rem,
+  25%))`, ellipsised), two `1.25rem` glyph slots for flagged and attachment, the
+  subject taking the leftover width, and the time right-aligned on `5rem` (an
+  `8rem` track in search results, where the row names the folder ahead of the
+  time). The lane's ceiling is a share of the row rather than a flat `14rem`,
+  because a growth limit on a non-flexible track is spent *before* the flexible
+  subject grows: at 820px a flat `14rem` ceiling took 224px of a 510px row and
+  left the subject 66px, so every subject in the list read `Fixture…`. At a
+  quarter of the row the lane still reaches `14rem` once the row is four lanes
+  wide (a 1440px window's 1034px row), keeps that ceiling above it, and falls
+  back to its `8rem` floor below, so a narrow pane pays the sender and not the
+  subject.
   Below `48rem` the row is five tracks — `1rem minmax(0, 5.5rem) auto
   minmax(0, 1fr) 4.5rem` — and the arithmetic is deliberate: the sender's ceiling
   was paid for out of the subject's lane when the lane kept a growth limit, so
@@ -545,8 +572,11 @@ element is never partially rounded.
   New event. Month is the default view; Agenda, Day and Week are explicit. The
   period label appears exactly once: as the grid's accessible `<caption>` for
   Month, Week and Day, and as a visible label above the Agenda's day list. The
-  colour filter is a fieldset whose dot is decoration; event colours come from
-  CalDAV and are deliberately not mapped onto the palette.
+  colour filter is a fieldset whose dot is decoration; an event dot's colour is
+  data, not a palette role: it is the server's 8-colour calendar palette by the
+  calendar's index, or the user's saved legend preference for that calendar
+  (written as `--dot`), and a saved preference is only painted when it is a
+  `#rrggbb` triple.
 - **Calendar month grid** — seven columns above `48rem`, one column of days
   below it. The wide grid is a real `<table>`: the day number leads each cell,
   and an event is one row of a muted tabular time, a colour dot and a title that
@@ -571,8 +601,9 @@ element is never partially rounded.
   grids keep their columns at every width: their drag geometry is measured
   against those columns.
 - **Filters page** — one state at a time, and one truthful branch. The page
-  renders `filters-unavailable` (no filter store wired, one quiet notice), or
-  `filters-error` with one boxed Retry (the store is wired but the load failed),
+  renders `filters-unavailable` (no filter store wired, one quiet notice), or a
+  `.filters-problem` panel holding `filters-error` and its one boxed Retry (the
+  store is wired but the load failed),
   or the editor (picker, name field, textarea, Sieve cap, rule builder, actions).
   The branch keys on `Loaded` — did the store return this page's script list? —
   and not on the error text, so a failed *save* keeps the editor and the text the

@@ -1,6 +1,6 @@
 # 07: Phase-2 fixes from the browser-smoke visual pass
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** 05
 

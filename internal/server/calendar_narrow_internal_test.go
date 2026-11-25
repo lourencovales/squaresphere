@@ -1,10 +1,13 @@
 package server
 
 import (
+	"io/fs"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"git.assilvestrar.club/lourenco/webmail"
 )
 
 // TestCalendarMonthGridDeclaresTheRolesItsStackedLayoutNeeds pins the markup the
@@ -60,5 +63,36 @@ func TestCalendarMonthCellKeepsItsCreatePathInTheStackedList(t *testing.T) {
 		if !strings.Contains(cell, want) {
 			t.Errorf("month cell missing %q:\n%s", want, cell)
 		}
+	}
+}
+
+// TestCalendarEventDotsAreDecorative proves every colour dot the calendar draws
+// is marked decorative. A dot repeats a colour the row's own text already names —
+// the calendar's name in the legend, the event's title beside it — so a screen
+// reader that announced it would read the colour twice and describe nothing a
+// reader can act on. The count is pinned so a new dot cannot slip in unmarked.
+func TestCalendarEventDotsAreDecorative(t *testing.T) {
+	body, err := fs.ReadFile(webmail.Templates(), "partials/calendar.html")
+	if err != nil {
+		t.Fatalf("read partials/calendar.html: %v", err)
+	}
+
+	var dots int
+	for line := range strings.SplitSeq(string(body), "\n") {
+		start := strings.Index(line, `<span class="dot"`)
+		if start < 0 {
+			continue
+		}
+		tag, _, closed := strings.Cut(line[start:], ">")
+		if !closed {
+			t.Fatalf("unterminated dot span: %q", line)
+		}
+		dots++
+		if !strings.Contains(tag, `aria-hidden="true"`) {
+			t.Errorf("dot span is not marked decorative: %s", tag)
+		}
+	}
+	if dots != 4 {
+		t.Errorf("calendar.html draws %d dot spans, want 4 (legend, all-day row, month cell, day view)", dots)
 	}
 }

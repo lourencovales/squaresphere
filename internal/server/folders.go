@@ -46,16 +46,6 @@ func (n *FolderNode) Class() string {
 	return "folder-link"
 }
 
-// AriaCurrent is the anchor's aria-current value: "page" for the selected
-// folder and "false" otherwise, so assistive tech announces it without a
-// template conditional inside the tag.
-func (n *FolderNode) AriaCurrent() string {
-	if n.Selected {
-		return "page"
-	}
-	return "false"
-}
-
 // MoveDestination is one option of the action bar's destination select: a folder
 // a selection can be moved to, and how deep it sits in the tree. Depth is what
 // indents the option, so the select reads as the same hierarchy the sidebar

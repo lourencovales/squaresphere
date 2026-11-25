@@ -2,6 +2,8 @@
 
 The skills speak in terms of five canonical triage roles. This file maps those roles to the actual label strings used in this repo's issue tracker.
 
+These five are **triage-role classifications for incoming work** — what to do with a report before anyone starts it. They are not the lifecycle of a ticket already in flight: `.scratch/` issue headers track that separately with `**Status:** open | claimed | resolved`, plus `ready-for-human` when a finished piece awaits maintainer sign-off (see [`issue-tracker.md`](issue-tracker.md)). The two vocabularies overlap only in the words `ready-for-human` and `wontfix`; a `Status:` line never says `needs-triage` or `ready-for-agent`.
+
 | Label in mattpocock/skills | Label in our tracker | Meaning                                  |
 | -------------------------- | -------------------- | ---------------------------------------- |
 | `needs-triage`             | `needs-triage`       | Maintainer needs to evaluate this issue  |

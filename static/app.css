@@ -173,12 +173,21 @@ a[aria-current="page"] {
  * content stops growing and the remaining width splits evenly on either side,
  * so a 1440- or 3072-pixel viewport reads as a balanced page instead of a
  * workspace pinned to its left edge. Everything outside the shell — the
- * offline banner, the status footer — stays full-bleed. */
+ * offline banner, the status footer — stays full-bleed.
+ *
+ * The bottom inset is the shell's, not a page's: the footer is sticky at the
+ * viewport's foot, so the last panel needs a rung under it or it meets the
+ * footer's rule flush once the page is scrolled to its end. It sits here
+ * because #main is the one element every surface is rendered inside — a page
+ * column, a whole-page compose, a swapped mailbox — and only the surfaces with
+ * their own inset (.page, .mail, .calendar, #main > .compose) would otherwise
+ * each have to state it. */
 #main {
   flex: 1 0 auto;
   width: 100%;
   max-width: var(--shell-measure);
   margin-inline: auto;
+  padding-bottom: var(--space-3);
 }
 
 .visually-hidden {
@@ -200,11 +209,11 @@ a[aria-current="page"] {
 }
 
 .skip-link:focus {
-  left: 0.5rem;
-  top: 0.5rem;
+  left: var(--space-2);
+  top: var(--space-2);
   z-index: 10;
   background: var(--surface);
-  padding: 0.5rem 0.75rem;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
@@ -290,7 +299,7 @@ a[aria-current="page"] {
 .help {
   max-width: 72ch;
   margin: 2rem auto;
-  padding: 0 1rem;
+  padding: 0 var(--space-4);
 }
 
 /* /help is a prose column rather than the page column — its measure is 72ch, not
@@ -380,11 +389,12 @@ a[aria-current="page"] {
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-4);
   align-items: center;
+  /* The bar composes .panel for its surface, edge and corner; only the inset is
+   * its own. A compact --space-2 block inset keeps the mailbox toolbar the
+   * height the shell's chrome budget gives it — the panel's middle rung would
+   * add a step above and below the title for no reading gain. */
   padding: var(--space-2) var(--space-3);
   margin-bottom: var(--space-3);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
 }
 
 .mail-toolbar h1 {
@@ -633,9 +643,10 @@ a[aria-current="page"] {
 
 .folder-pane,
 .mail-pane {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  /* Both panes compose .panel for their surface, edge and corner. The inset is
+   * their own: --space-2 keeps the mailbox dense and preserves the subject
+   * lane's measure inside the flexible column, where the panel's middle rung
+   * would spend a step of each row's width on the pane rather than the text. */
   padding: var(--space-2);
   min-width: 0;
 }
@@ -706,10 +717,18 @@ a[aria-current="page"] {
  * The track stays, the text does not move.
  *
  * There are no row separators. The pitch and the fixed origins divide the rows;
- * the only rule in the flow is the semantic "Earlier" divider below (§6.4). */
+ * the only rule in the flow is the semantic "Earlier" divider below (§6.4).
+ *
+ * The sender lane's ceiling is a share of the row, not a fixed 14rem, because a
+ * growth limit on a non-flexible track is spent before the flexible subject
+ * grows: measured at 820px, a `minmax(8rem, 14rem)` lane took its full 224px of
+ * a 510px row and left the subject 66px, clipping every subject to "Fixture…".
+ * `min(14rem, 25%)` keeps the 14rem ceiling once the row is four lanes wide
+ * (56rem, i.e. a 1440px window's 1034px row) and lets the lane fall back to its
+ * 8rem floor below that, so the narrow pane pays the sender, not the subject. */
 .message-row {
   display: grid;
-  grid-template-columns: 1rem minmax(8rem, 14rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 5rem;
+  grid-template-columns: 1rem minmax(8rem, min(14rem, 25%)) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 5rem;
   grid-template-areas: "dot from flag attach subject time";
   column-gap: var(--space-2);
   /* One row track, centred in the pitch, with the cells sharing its baseline:
@@ -725,7 +744,7 @@ a[aria-current="page"] {
  * and nothing else moves, so the sender's origin is the same with the box as
  * without it. */
 .message-rows[data-bulk] .message-row {
-  grid-template-columns: 1.75rem 1rem minmax(8rem, 14rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 5rem;
+  grid-template-columns: 1.75rem 1rem minmax(8rem, min(14rem, 25%)) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 5rem;
   grid-template-areas: "select dot from flag attach subject time";
 }
 
@@ -841,7 +860,7 @@ a[aria-current="page"] {
  * so its time track is wide enough for the label rather than the 5rem the mail
  * list needs for "3h". */
 .search-results .message-row {
-  grid-template-columns: 1rem minmax(8rem, 14rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 8rem;
+  grid-template-columns: 1rem minmax(8rem, min(14rem, 25%)) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 8rem;
 }
 
 /* The j/k cursor (static/keyboard.js): the current row is painted, and its
@@ -944,9 +963,9 @@ a[aria-current="page"] {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem 0.5rem;
+  gap: 0.4rem var(--space-2);
   margin: 0 0 0.4rem;
-  padding: 0.4rem 0.5rem;
+  padding: 0.4rem var(--space-2);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -996,7 +1015,7 @@ a[aria-current="page"] {
 /* What a completed batch action did, above the count. It is ordinary metadata
  * ink; the live region carries it to assistive tech. */
 .message-status {
-  margin: 0 0 0.5rem;
+  margin: 0 0 var(--space-2);
   color: var(--text-muted);
   font-size: 0.85rem;
 }
@@ -1006,7 +1025,7 @@ a[aria-current="page"] {
  * list the way .message-error does, because the rows the action left behind are
  * still correct; the ink is the danger tone because something did go wrong. */
 .message-warning {
-  margin: 0 0 0.5rem;
+  margin: 0 0 var(--space-2);
   color: var(--danger);
   font-size: 0.85rem;
 }
@@ -1393,14 +1412,14 @@ a[aria-current="page"] {
 }
 
 .message-invite-title {
-  margin: 0 0 0.25rem;
+  margin: 0 0 var(--space-1);
   font-weight: 600;
 }
 
 .message-invite-actions,
 .message-invite-form {
   display: inline-block;
-  margin-right: 0.5rem;
+  margin-right: var(--space-2);
 }
 
 .message-invite-notice {
@@ -1443,7 +1462,7 @@ dialog.keyboard-help-dialog::backdrop {
 }
 
 .keyboard-help-panel {
-  padding: 1rem 1.25rem;
+  padding: var(--space-4) 1.25rem;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -1454,25 +1473,25 @@ dialog.keyboard-help-dialog::backdrop {
 }
 
 .keyboard-help-close {
-  margin-top: 1rem;
+  margin-top: var(--space-4);
 }
 
 .shortcut-table {
   border-collapse: collapse;
-  margin-top: 0.5rem;
+  margin-top: var(--space-2);
 }
 
 .shortcut-table th,
 .shortcut-table td {
   text-align: left;
-  padding: 0.25rem 0.75rem 0.25rem 0;
+  padding: var(--space-1) var(--space-3) var(--space-1) 0;
   border-bottom: 1px solid var(--border);
 }
 
 /* The group heading spans the keys and action columns and labels the rows
  * below it, so the table stays one table with one caption. */
 .shortcut-group th {
-  padding-top: 0.75rem;
+  padding-top: var(--space-3);
   font-weight: 600;
   color: var(--text-muted);
 }
@@ -1494,7 +1513,7 @@ kbd {
  * here first, so the action asks in the pane it will change. */
 .confirm-delete {
   max-width: var(--measure-dialog);
-  padding: 1rem;
+  padding: var(--space-4);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -1514,7 +1533,7 @@ kbd {
 .confirm-delete form {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem;
+  gap: var(--space-3);
   align-items: center;
 }
 
@@ -1526,7 +1545,7 @@ kbd {
 .settings fieldset {
   max-width: 30rem;
   margin: 0;
-  padding: 0.75rem 1rem 1rem;
+  padding: var(--space-3) var(--space-4) var(--space-4);
 }
 
 .settings legend {
@@ -1549,7 +1568,7 @@ kbd {
  * the end of the list. */
 .settings-save {
   position: sticky;
-  bottom: 0.5rem;
+  bottom: var(--space-2);
 }
 
 /* == shared: the way back to the mailbox ==
@@ -1641,9 +1660,14 @@ kbd {
   min-width: 0;
 }
 
+/* The two heading-groups' titles are section titles, so they take the one shared
+ * title step the page's own h1 does. Without it they fell back to the browser's
+ * h2 — 1.5em, 22.5px — and read two-thirds larger than "Settings" above them and
+ * than the legend of the panel they sit over. */
 .settings-identities h2,
 .settings-reminders h2 {
   margin: 0;
+  font-size: var(--text-title);
 }
 
 .settings-hint {
@@ -1943,6 +1967,22 @@ kbd {
   font-weight: 600;
 }
 
+/* The one-state failure view — the store is wired but the load failed — is a
+ * panel like every other block on the page, not a red line on `--bg` with a
+ * button under it: the notice and its Retry are one card, a rung apart. The
+ * `.filters-error` paragraph keeps its class and its role, so the alert a
+ * reader hears is the same one. */
+.filters-problem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.filters-problem > p {
+  margin: 0;
+}
+
 /* The delete confirmation replaces the page it belongs to, so its panel stands
  * alone: .confirm-delete caps it at the dialog measure and this centres it, with
  * the page's inset above it so it does not hug the window's top edge. A phone
@@ -2133,6 +2173,16 @@ kbd {
     min-width: 0;
   }
 
+  /* A phone has no room for a segment that reports nothing: measured at 390px,
+   * "Quota unavailable" took 109px of the strip's row and left the chips 239px
+   * of the 318px they need, so the fourth chip was clipped mid-pill and the
+   * fifth sat off-screen. With no quota to report the segment yields the row to
+   * the chips; a real usage/limit keeps it, and every viewport above the
+   * breakpoint still shows the unavailable notice in the sidebar. */
+  .folder-quota--unavailable {
+    display: none;
+  }
+
   .folder-item,
   .folder-children {
     display: contents;
@@ -2312,7 +2362,7 @@ kbd {
     display: list-item;
     list-style-position: inside;
     min-height: 2.75rem;
-    padding: 0.35rem 0.75rem;
+    padding: 0.35rem var(--space-3);
     background: var(--surface-muted);
     border: 1px solid var(--border-control);
     border-radius: var(--radius);
@@ -2324,8 +2374,8 @@ kbd {
   .message-actions-more-body {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.5rem;
-    padding-top: 0.5rem;
+    gap: var(--space-2);
+    padding-top: var(--space-2);
   }
 
   .message-reply,
@@ -2338,7 +2388,7 @@ kbd {
     align-items: center;
     justify-content: center;
     min-height: 2.75rem;
-    padding: 0.4rem 0.75rem;
+    padding: 0.4rem var(--space-3);
   }
 }
 
@@ -2408,9 +2458,13 @@ kbd {
   gap: var(--space-1);
 }
 
-/* Event colours arrive from CalDAV as the colour the user chose upstream, so
- * this surface deliberately does not map them onto the palette: every rule that
- * paints an event colour takes the inline --dot property and leaves it alone. */
+/* An event dot's colour is the inline --dot property, which the server writes
+ * from one of two places: the 8-colour calendar palette, assigned by the
+ * calendar's index, or the user's saved legend preference for that calendar.
+ * This sheet does not map either onto a token — the value is data, not a
+ * palette role — and every rule that paints an event colour takes --dot and
+ * leaves it alone. The server only paints a saved preference that is a #rrggbb
+ * triple, so --dot never carries a value html/template would rewrite. */
 .calendar .dot {
   display: inline-block;
   width: 0.7rem;
@@ -2738,7 +2792,7 @@ kbd {
 
 .calendar-hourgrid .hourgrid-allday-cell {
   border: 1px solid var(--border);
-  padding: 0.15rem 0.25rem;
+  padding: 0.15rem var(--space-1);
   font-size: 0.8rem;
   vertical-align: top;
 }
@@ -2776,7 +2830,7 @@ kbd {
 .hourgrid-mark {
   position: absolute;
   top: var(--top);
-  left: 0.25rem;
+  left: var(--space-1);
   font-size: 0.7rem;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
@@ -2813,7 +2867,7 @@ kbd {
   background: var(--surface-muted);
   border-left: 3px solid var(--dot, var(--accent));
   border-radius: var(--radius);
-  padding: 0.1rem 0.25rem;
+  padding: 0.1rem var(--space-1);
   overflow: hidden;
   font-size: 0.75rem;
   line-height: 1.2;
@@ -2996,7 +3050,7 @@ kbd {
   position: sticky;
   top: 0;
   z-index: 100;
-  padding: 0.5rem 1rem;
+  padding: var(--space-2) var(--space-4);
   text-align: center;
   font-size: 0.875rem;
   color: var(--text);
@@ -3012,7 +3066,7 @@ kbd {
 .offline-fallback {
   max-width: 32rem;
   margin: 4rem auto;
-  padding: 0 1rem;
+  padding: 0 var(--space-4);
 }
 
 /* Status footer (templates/base.html, static/ui.js). It is the last in-flow
@@ -3027,7 +3081,7 @@ kbd {
 .app-footer {
   position: sticky;
   bottom: 0;
-  padding: 0.4rem 1rem calc(0.4rem + env(safe-area-inset-bottom));
+  padding: 0.4rem var(--space-4) calc(0.4rem + env(safe-area-inset-bottom));
   border-top: 1px solid var(--border);
   background: var(--bg);
   color: var(--text-muted);
@@ -3062,8 +3116,8 @@ kbd {
   /* Full-bleed against the footer's inset, so the badge sits in the corner,
    * and pulled over the footer's top padding so the band reaches its edge. With
    * the bar hidden (a phone, no script) the footer keeps that padding. */
-  margin: -0.4rem -1rem 0.4rem;
-  padding-right: 1rem;
+  margin: -0.4rem calc(-1 * var(--space-4)) 0.4rem;
+  padding-right: var(--space-4);
   background: var(--surface);
 }
 

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -79,6 +80,18 @@ var calendarPalette = []string{
 	"#06b6d4", // cyan
 	"#ec4899", // pink
 	"#84cc16", // lime
+}
+
+// calendarColorPattern is the one shape a saved calendar colour may take: a full
+// #rrggbb hex triple. The legend writes the value into the inline `--dot` custom
+// property, and html/template rewrites a style value it cannot vouch for to
+// ZgotmplZ, which paints nothing — so a stored colour that is not a hex triple
+// has to be refused before it reaches the template, not discovered in the DOM.
+var calendarColorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+// validCalendarColor reports whether colour is a value the legend can paint.
+func validCalendarColor(color string) bool {
+	return calendarColorPattern.MatchString(color)
 }
 
 // repeatOption is one choice in the event form's Repeats select. Value is the
@@ -990,9 +1003,17 @@ func (s *Server) handleCalendarVisibility(w http.ResponseWriter, r *http.Request
 		s.renderCalendar(w, r, page)
 		return
 	}
+	// A colour that is not a #rrggbb triple is dropped rather than stored: an
+	// unusable value would paint nothing and would outlive the request that
+	// submitted it, whereas dropping it falls back to the calendar's palette
+	// colour.
+	color := strings.TrimSpace(r.FormValue("color"))
+	if !validCalendarColor(color) {
+		color = ""
+	}
 	pref := store.CalendarPref{
 		CalendarPath: path,
-		Color:        strings.TrimSpace(r.FormValue("color")),
+		Color:        color,
 		Visible:      r.FormValue("visible") == "1",
 	}
 	if err := s.mergeCalendarPref(r.Context(), user.ID, pref); err != nil {
@@ -1699,7 +1720,11 @@ func legendFor(calendars []calendar.Calendar, prefs map[string]store.CalendarPre
 		color := paletteColor(i)
 		visible := true
 		if pref, ok := prefs[cal.Path]; ok {
-			if pref.Color != "" {
+			// A stored colour is only painted when it is a #rrggbb triple: the
+			// legend's `--dot` is a style value, so anything else would render as
+			// ZgotmplZ rather than as a colour, and the palette is the better
+			// answer than a dot that paints nothing.
+			if validCalendarColor(pref.Color) {
 				color = pref.Color
 			}
 			visible = pref.Visible

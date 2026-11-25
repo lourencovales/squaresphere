@@ -7,8 +7,10 @@
 {{if not .Available}}
 <p class="filters-unavailable" role="status">Filter editing is unavailable: no ManageSieve server is configured.</p>
 {{else if not .Loaded}}
+<div class="filters-problem panel">
 <p class="filters-error" role="alert">{{.Error}}</p>
 <p class="filters-retry"><a class="btn-secondary" href="/filters" hx-get="/filters/script" hx-target="#filters" hx-swap="outerHTML">Retry</a></p>
+</div>
 {{if .Submitted}}
 <p class="filters-hint" role="status">Your submitted script is kept below. The filter server could not be read, so this text was neither checked nor saved — copy it somewhere safe, or save it again once the server answers.</p>
 <form class="filters-form filters-draft" method="post" action="/filters/save">

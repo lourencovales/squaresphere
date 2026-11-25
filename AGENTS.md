@@ -12,6 +12,12 @@ Five canonical roles, label strings equal to their names. See `docs/agents/triag
 
 Single-context: `GLOSSARY.md` + `DESIGN.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 
+### What lives where
+
+- `.pi/` (including `.pi/skills/`) is **gitignored local harness configuration**, not part of the repo. Edits there exist on one machine and are never reviewed or shared.
+- The project's design rules live in the committed, test-guarded `DESIGN.md`; `baseline-ui` is only a pointer at it. When a rule matters to the repo, it belongs in `DESIGN.md`, not in a skill.
+- `use-modern-go` is a **host-level skill** at `~/.pi/agent/skills/use-modern-go/SKILL.md`, not a repo skill; `AGENTS.md` names it so an agent applies it, but nothing in the repo carries its text.
+
 ## Working agreements
 
 - **Independent review is required.** Every implemented ticket is reviewed by the `reviewer` subagent — a *different model* from the implementer — before it counts as done. Implementers may be any model; the reviewer must be the `reviewer` agent with fresh context, reviewing the change against the ticket's acceptance criteria. Findings are addressed by a follow-up `worker` pass, then re-verified.

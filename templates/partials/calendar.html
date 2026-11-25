@@ -59,7 +59,7 @@
 <tr class="hourgrid-allday">
 <th scope="row" class="hourgrid-allday-label">All day</th>
 {{range .Grid}}<td class="hourgrid-allday-cell" data-allday-date="{{.Date}}">
-{{range .AllDay}}<a class="title" href="{{.EditURL}}" hx-get="{{.EditURL}}" hx-target="#calendar" hx-swap="outerHTML"><span class="dot" style="--dot: {{.Color}}"></span>{{.Title}}</a>
+{{range .AllDay}}<a class="title" href="{{.EditURL}}" hx-get="{{.EditURL}}" hx-target="#calendar" hx-swap="outerHTML"><span class="dot" aria-hidden="true" style="--dot: {{.Color}}"></span>{{.Title}}</a>
 {{end}}</td>{{end}}
 </tr>
 <tr class="hourgrid-hours">
@@ -127,7 +127,7 @@
 {{range .Events}}
 <li class="calendar-event{{if .Recurring}} recur{{end}}">
 <span class="time">{{.TimeLabel}}</span>
-<span class="dot" style="--dot: {{.Color}}"></span>
+<span class="dot" aria-hidden="true" style="--dot: {{.Color}}"></span>
 <a class="title" href="{{.EditURL}}" hx-get="{{.EditURL}}" hx-target="#calendar" hx-swap="outerHTML">{{.Title}}</a>
 {{if .Recurring}}<span class="recur-marker" title="Repeats">&#8635;</span>{{end}}
 </li>
@@ -150,7 +150,7 @@
 {{range .Events}}
 <li class="calendar-event{{if .Recurring}} recur{{end}}">
 <span class="time">{{.TimeLabel}}</span>
-<span class="dot" style="--dot: {{.Color}}"></span>
+<span class="dot" aria-hidden="true" style="--dot: {{.Color}}"></span>
 <a class="title" href="{{.EditURL}}" hx-get="{{.EditURL}}" hx-target="#calendar" hx-swap="outerHTML">{{.Title}}</a>
 {{if .Location}}<span class="where">{{.Location}}</span>{{end}}
 {{if .Recurring}}<span class="recur-marker" title="Repeats">&#8635;</span>{{end}}

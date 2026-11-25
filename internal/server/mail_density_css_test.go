@@ -112,6 +112,15 @@ func TestAppCSSPhoneFoldsTheQuotaIntoTheFolderStrip(t *testing.T) {
 			t.Errorf("the phone quota is still a line of its own; missing %q:\n%s", want, quota)
 		}
 	}
+
+	// A quota with nothing to report gives the row back to the chips: measured
+	// at 390px, the "Quota unavailable" segment took 109px of the strip's row,
+	// which clipped the fourth chip and hid the fifth. The segment still keeps
+	// a real usage/limit, and the notice still shows above the breakpoint.
+	empty := phoneRule(t, css, ".folder-quota--unavailable")
+	if !strings.Contains(empty, "display: none") {
+		t.Errorf("the phone still spends the chip strip's row on an unavailable quota:\n%s", empty)
+	}
 }
 
 // TestAppCSSPhoneCompressesTheChrome proves the title card stops spending the

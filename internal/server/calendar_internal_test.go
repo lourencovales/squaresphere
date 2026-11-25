@@ -639,6 +639,70 @@ func TestCalendarVisibilityPersistsAndHidesEvents(t *testing.T) {
 	}
 }
 
+// TestCalendarVisibilityDropsAMalformedColor proves the legend cannot store a
+// value it cannot paint: the colour rides in an inline style, and html/template
+// rewrites a style value it cannot vouch for to ZgotmplZ, which renders a dot
+// with no colour at all. A malformed submission is dropped so the calendar falls
+// back to its palette colour, and the visibility half of the preference is still
+// saved — refusing the whole toggle would lose the user's actual intent.
+func TestCalendarVisibilityDropsAMalformedColor(t *testing.T) {
+	for _, color := range []string{"ZgotmplZ", "rgb(1, 2, 3)", "#12345", "red", "#f59e0b;background:url(x)"} {
+		t.Run(color, func(t *testing.T) {
+			fc := newFakeCalendar()
+			fc.calendars = []calendar.Calendar{workCalendar()}
+			prefs := &fakeCalendarPrefs{}
+			s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, prefs)
+
+			rec := calendarRequest(t, http.MethodPost, "/calendar/visibility", url.Values{
+				"csrf_token":    {"csrf-1"},
+				"calendar_path": {"/cal/work"},
+				"color":         {color},
+				"visible":       {"0"},
+			}, calendarUser(), s.handleCalendarVisibility)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			if len(prefs.saved) != 1 {
+				t.Fatalf("saved prefs = %+v, want one", prefs.saved)
+			}
+			if got := prefs.saved[0].Color; got != "" {
+				t.Errorf("saved colour = %q, want it dropped", got)
+			}
+			if prefs.saved[0].Visible {
+				t.Error("the visibility half of the preference was dropped with the colour")
+			}
+			if body := rec.Body.String(); strings.Contains(body, "ZgotmplZ") {
+				t.Errorf("the page rendered ZgotmplZ for --dot:\n%s", body)
+			}
+		})
+	}
+}
+
+// TestLegendIgnoresAMalformedSavedColor proves the second half of the guard: a
+// preference written before the validation existed (or by another client of the
+// store) cannot put ZgotmplZ in a style attribute, because the legend only paints
+// a saved colour that is a #rrggbb triple and otherwise keeps the palette's
+// deterministic colour. A well-formed saved colour still wins over the palette.
+func TestLegendIgnoresAMalformedSavedColor(t *testing.T) {
+	calendars := []calendar.Calendar{workCalendar(), personalCalendar()}
+	prefs := map[string]store.CalendarPref{
+		"/cal/home": {CalendarPath: "/cal/home", Color: "ZgotmplZ", Visible: true},
+		"/cal/work": {CalendarPath: "/cal/work", Color: "#10b981", Visible: true},
+	}
+
+	legend, colors := legendFor(calendars, prefs)
+
+	for i, want := range []string{"#10b981", paletteColor(1)} {
+		if colors[i] != want {
+			t.Errorf("colors[%d] = %q, want %q", i, colors[i], want)
+		}
+		if legend[i].Color != want {
+			t.Errorf("legend[%d].Color = %q, want %q", i, legend[i].Color, want)
+		}
+	}
+}
+
 func TestCalendarEditLoadsTheForm(t *testing.T) {
 	fc := newFakeCalendar()
 	fc.calendars = []calendar.Calendar{workCalendar()}
@@ -1637,7 +1701,7 @@ func TestSettingsRendersReminderConsent(t *testing.T) {
 	s := settingsTestServer(t, &fakeSettingsStore{})
 	body := settingsGetBody(t, s, settingsUser())
 
-	section := settingsMarkupBetween(t, body, `<section class="settings-reminders"`, "</section>")
+	section := settingsMarkupBetween(t, body, `<section class="settings-reminders panel"`, "</section>")
 	for _, want := range []string{
 		`aria-labelledby="reminders-title"`,
 		`<h2 id="reminders-title">`,

@@ -1,9 +1,13 @@
-# Engineering lessons — v1.10 UI-composition phase
+# Engineering lessons — a cumulative log (started at v1.10)
 
-Twelve tickets, thirteen commits (`50f6856..1e5ca91`). The diagnosis: the repo had a test-pinned
-token and palette layer and **no structural layer**, so every surface could invent its own heading,
-panel, field layout and footer, and nothing failed. Ticket 10 built the positive gate that makes the
-primitives non-optional.
+Originally written for the v1.10 UI-composition phase and kept as a running log: later
+versions append lessons and close items rather than starting a new file, so the incidents stay
+readable beside the check that caught them next time.
+
+**v1.10.** Twelve tickets, thirteen commits (`50f6856..1e5ca91`). The diagnosis: the repo had a
+test-pinned token and palette layer and **no structural layer**, so every surface could invent its
+own heading, panel, field layout and footer, and nothing failed. Ticket 10 built the positive gate
+that makes the primitives non-optional.
 
 Read this before you implement a ticket that cites a number, write a gate, or record a claim. Trail:
 `.scratch/webmail-v1.10/issues/` (per-ticket `## Comments`) and `.scratch/ui-audit/` (pass reports,
@@ -77,7 +81,10 @@ zero rows against a healthy mailbox, the row list coming from the envelope cache
 the first long-poll; ad-hoc `chromedp` probes deadlock an agent shell because killing the wrapper
 leaves the child holding stdout. Each cost a full run. **Check.** The traps are in
 `docs/dev-environment.md`: re-seed and verify over IMAP, never read a zero-row result as an empty
-mailbox.
+mailbox. *(Superseded for the INBOX half, 2026-11-25: `2c24e57` moved the integration corpus into
+its own `FixtureCorpus` folder, so the mandated full suite no longer empties INBOX — re-seeding is
+for a fresh checkout or an experiment, not after every run. The `curl /mail` trap and the probe
+deadlock stand.)*
 
 ### 8. Supersede records; never rewrite them
 
@@ -127,12 +134,31 @@ by angle, give each an artefact and a read budget, and close on the raised findi
 
 ## Still open
 
-- The design rules live in a gitignored `.pi/`, so ticket 11's corrections exist on one machine only.
+**Closed since this log was written (2026-11-25).** Recorded here rather than deleted, because the
+item above is what was true when the phase closed.
+
+- **The design rules are versioned.** `ac94c2d` moved the prescriptive content into committed
+  `DESIGN.md`, each rule naming the test that enforces it, and reduced
+  `baseline-ui` to a pointer — no fact has two homes.
+- **The blueprint render is guarded.** `e5e6d37` added `TestBlueprintMDMatchesJSON`, which fails
+  `go test ./...` when `docs/BLUEPRINT.md` is stale against `docs/blueprint.json`.
+- **The suite no longer empties INBOX.** `2c24e57` isolated `tests/integration` in its own
+  `FixtureCorpus` folder, and `a01f290` restored the INBOX-scoped, marker-filtered reset under test;
+  the re-seed protocol lesson 7 prescribed is now deleted from the docs, not obeyed.
+- **Rendered geometry has a guard.** `c287cef` added `tools/browser-smoke/cmd/geometry` with a
+  committed 110-metric baseline, `-check`/`-update` and a mandatory explicit `-base`. It closes the
+  *pixels* item only halfway: it compares numbers, not images, and stays outside CI.
+
+Still open:
+
 - No hover or focus state has ever been rendered — the capture harness sends no pointer or key
   events, so those claims are rule-presence plus computed contrast.
-- Rendered pixels have no automated guard: `tools/browser-smoke` is outside CI by design.
-- Two geometry debts are recorded, not fixed: the always-on 28px phone selection column and the
-  0/16/36px subject-origin drift it causes.
-- `CHANGELOG.md` stops at `[v1.7.1]`; v1.8, v1.9 and v1.10 are untagged.
+- Rendered pixels have no automated guard: `tools/browser-smoke` is outside CI by design, and the
+  geometry lane measures boxes rather than composited output.
+- The phone subject-origin drift it causes is recorded, not fixed: the always-on selection column
+  was paid by `bc86ac5`, but the subject origin still moves 0/16/36px with the glyph cell.
+- v1.8, v1.9 and v1.10 are in `CHANGELOG.md` now, backfilled from the committed history; they stay
+  **untagged** by maintainer decision, and `.gitea/workflows/release.yaml` will publish an empty
+  release if a tag is ever pushed ahead of its section.
 
-All six, with levers and done-criteria: `.scratch/webmail-v1.10/backlog.md`.
+All of these, with levers and done-criteria: `.scratch/webmail-v1.10/backlog.md`.

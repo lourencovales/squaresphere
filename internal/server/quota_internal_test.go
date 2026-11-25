@@ -45,6 +45,12 @@ func TestFolderQuotaRendersUsageAndLimit(t *testing.T) {
 	if strings.Contains(body, "Quota unavailable") {
 		t.Errorf("mail page shows the unavailable state for an available quota:\n%s", body)
 	}
+	// The phone hides an unavailable quota's segment, so the state is only
+	// marked on the element when there is nothing to show; an available quota
+	// must not carry the modifier or the phone would drop the meter too.
+	if strings.Contains(body, "folder-quota--unavailable") {
+		t.Errorf("mail page marks an available quota unavailable:\n%s", body)
+	}
 }
 
 // TestFolderQuotaUnavailableWithoutStorage covers a server that advertises
@@ -59,6 +65,9 @@ func TestFolderQuotaUnavailableWithoutStorage(t *testing.T) {
 
 	body := renderMail(t, s, "/mail", false)
 
+	if !strings.Contains(body, `class="folder-quota folder-quota--unavailable"`) {
+		t.Errorf("mail page is missing the unavailable quota's modifier, which is what the phone hides:\n%s", body)
+	}
 	if !strings.Contains(body, "Quota unavailable") {
 		t.Errorf("mail page missing the unavailable quota notice:\n%s", body)
 	}

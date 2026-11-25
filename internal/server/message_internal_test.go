@@ -880,10 +880,10 @@ func TestMessageViewHistoryRestoreRendersAFullPage(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		"<!doctype html>",
-		`class="mail-toolbar"`,
+		`class="mail-toolbar panel"`,
 		`class="mail-body"`,
 		`id="folder-list"`,
-		`class="mail-pane" id="mail-pane"`,
+		`class="mail-pane panel" id="mail-pane"`,
 		`class="message-view"`,
 		`id="keyboard-help"`,
 	} {
@@ -911,7 +911,7 @@ func TestMessageViewFragmentCarriesNoShell(t *testing.T) {
 	if !strings.Contains(body, `class="message-view"`) {
 		t.Fatalf("fragment lost the message view:\n%s", body)
 	}
-	for _, unwanted := range []string{"<!doctype html>", `class="mail-toolbar"`, `id="folder-list"`, `class="mail-body"`} {
+	for _, unwanted := range []string{"<!doctype html>", `class="mail-toolbar`, `id="folder-list"`, `class="mail-body"`} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("pane fragment carries the app shell (%q):\n%s", unwanted, body)
 		}

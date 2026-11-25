@@ -37,3 +37,9 @@ go.work.sum
 tools/browser-smoke/shots
 # Root-level screenshot dump from ad-hoc smoke runs; anchored to the repo root
 /shots/
+
+# --- webmail: .scratch screenshot evidence ---
+# Bulk PNG dumps under .scratch/ are re-derivable audit evidence, not source:
+# the markdown notes that cite them stay trackable, the images do not.
+.scratch/**/*shots/
+.scratch/**/*.png

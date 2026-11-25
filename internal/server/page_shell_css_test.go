@@ -25,7 +25,10 @@ func TestAppCSSTitlesShareOneStep(t *testing.T) {
 	// toolbar panel, so it carries its own rule; the surface names the same step.
 	// .help and .error are prose columns rather than page columns, so they name
 	// the step directly too: there is no .page wrapper for them to inherit from.
-	for _, sel := range []string{".page h1", ".mail-toolbar h1", ".search-toolbar h1", ".calendar h1", ".login h1", ".help h1", ".error h1", "#compose-title"} {
+	// The settings page's two heading-groups are section titles inside one page,
+	// so they consume the same step as the page title above them: left to the
+	// browser's h2 they read two-thirds larger than it.
+	for _, sel := range []string{".page h1", ".mail-toolbar h1", ".search-toolbar h1", ".calendar h1", ".login h1", ".help h1", ".error h1", "#compose-title", ".settings-identities h2,\n.settings-reminders h2"} {
 		rule := cssRule(t, css, sel)
 		if !strings.Contains(rule, "font-size: var(--text-title)") {
 			t.Errorf("%s does not consume the shared title step:\n%s", sel, rule)
@@ -68,34 +71,64 @@ func TestAppCSSPanelIsOneRule(t *testing.T) {
 	}
 
 	// The surfaces keep their own layout declarations; only paint and inner
-	// padding moved to .panel, so each of these rules states none of them.
-	for _, sel := range []string{
-		".search-form",
-		".contact-form,\n.contacts-list",
-		".filters-scripts,\n.filters-editor,\n.filters-builder",
-		".settings fieldset",
+	// padding moved to .panel, so each of these rules states none of them. The
+	// three surfaces that keep an inset of their own say why: a settings section
+	// needs room for its legend, and the mailbox's toolbar and panes take the
+	// compact --space-2 step so mailbox density survives the panel's paint.
+	for _, surface := range []struct {
+		selector string
+		// inset is the argument for the padding override this rule states; empty
+		// when the rule must state none.
+		inset string
+	}{
+		{selector: ".search-form"},
+		{selector: ".contact-form,\n.contacts-list"},
+		{selector: ".filters-scripts,\n.filters-editor,\n.filters-builder"},
+		{
+			selector: ".settings fieldset",
+			inset:    "a settings section is a fieldset whose legend sits on the panel's edge, so it keeps the inset the legend needs",
+		},
+		{
+			selector: ".mail-toolbar",
+			inset:    "the app bar keeps a compact --space-2 block inset so the mailbox toolbar holds its chrome height instead of growing a rung",
+		},
+		{
+			selector: ".folder-pane,\n.mail-pane",
+			inset:    "the two panes keep the compact --space-2 inset so the subject lane keeps its measure inside the flexible column",
+		},
 	} {
-		rule := cssRule(t, css, sel)
-		for _, banned := range []string{"background:", "border:", "border-radius:", "padding:"} {
-			if strings.Contains(rule, banned) && !(sel == ".settings fieldset" && banned == "padding:") {
-				t.Errorf("%s restates %q the shared .panel rule owns:\n%s", sel, banned, rule)
+		rule := cssRule(t, css, surface.selector)
+		for _, banned := range []string{"background:", "border:", "border-radius:"} {
+			if strings.Contains(rule, banned) {
+				t.Errorf("%s restates %q the shared .panel rule owns:\n%s", surface.selector, banned, rule)
+			}
+		}
+		switch {
+		case surface.inset == "" && strings.Contains(rule, "padding:"):
+			t.Errorf("%s restates \"padding:\" the shared .panel rule owns:\n%s", surface.selector, rule)
+		case surface.inset != "":
+			if !strings.Contains(rule, "padding:") {
+				t.Errorf("%s claims a padding override (%s) but states none", surface.selector, surface.inset)
 			}
 		}
 	}
 }
 
-// pageShellPartials maps each form surface that paints a panel to the class
-// attribute its template must carry. The mailbox and the calendar page have no
-// form surface of their own — the mailbox's surfaces are its two panes and the
-// calendar's event form is a sub-view — so they take no panel class; login is
-// painted by .login and is the one route the shared rule must not double-paint.
+// pageShellPartials maps each surface that paints a panel to the class attribute
+// its template must carry. The mailbox's page wrapper is the shell itself, so it
+// takes no panel — but the app bar and the two panes inside it do, each naming
+// the shared class instead of restating the paint. The calendar page has no form
+// surface of its own — its event form is a sub-view of the grid — so it takes no
+// panel class; login is painted by .login and is the one route the shared rule
+// must not double-paint.
 func pageShellPartials() map[string][]string {
 	return map[string][]string{
+		"partials/mail.html":        {`class="mail-toolbar panel"`, `class="folder-pane panel"`, `class="mail-pane panel"`},
 		"partials/search-page.html": {`class="search-form panel"`},
-		"partials/settings.html":    {`<fieldset class="panel">`, `class="settings-identity panel"`},
+		"partials/settings.html":    {`<fieldset class="panel">`, `class="settings-identity panel"`, `class="settings-reminders panel"`},
 		"partials/contacts.html":    {`class="contact-form panel"`, `class="contacts-list panel"`},
-		"partials/filters.html":     {`class="filters-scripts panel"`, `class="filters-editor panel"`, `class="filters-builder panel"`},
-		"partials/compose.html":     {`class="compose panel"`},
+		"partials/filters.html":     {`class="filters-scripts panel"`, `class="filters-editor panel"`, `class="filters-builder panel"`, `class="filters-problem panel"`},
+		"partials/compose.html":     {`class="compose panel"`, `class="compose compose-sent panel"`},
 	}
 }
 
@@ -462,7 +495,7 @@ const (
 	// reasonTypeStep: the small-text scale the sheet states as literals.
 	reasonTypeStep = "a step of the small-text scale (0.7-1.15rem), one of the sizes below the title step ticket 01 tokenised; folding the small-text scale into :root is a typography pass, not this ratchet's job"
 	// reasonRung: the insets that sit below the spacing ladder's first rung.
-	reasonRung = "an inset or a small cap that does not land on the ladder's first rung (0.25rem); the ladder is the gap scale, and moving these onto it is a spacing pass, not this ratchet's job"
+	reasonRung = "an inset or a small cap that does not land on the ladder's first rung (0.25rem); a declaration that already carries a rung token for part of its value keeps the entry for the literal beside it. The ladder is the gap scale, and these numbers are not rungs of it"
 	// reasonPill: the fully rounded shape.
 	reasonPill = "the pill radius: larger than any panel's corner, so a chip or badge can never round into a card"
 	// reasonRowTrack: the fixed tracks a list row grids its cells into.
@@ -580,60 +613,48 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{".unread-badge", "font-size", "0.75rem"}:                                                               reasonTypeStep,
 
 	// reasonRung: insets and small caps below the ladder's first rung.
-	{".app-footer", "padding", "0.4rem 1rem calc(0.4rem + env(safe-area-inset-bottom))"}:     reasonRung,
-	{".bulk-actions", "gap", "0.4rem 0.5rem"}:                                                reasonRung,
-	{".bulk-actions", "margin", "0 0 0.4rem"}:                                                reasonRung,
-	{".bulk-actions", "padding", "0.4rem 0.5rem"}:                                            reasonRung,
-	{".bulk-actions", "padding", "0.4rem 0.6rem calc(0.4rem + env(safe-area-inset-bottom))"}: reasonRung,
-	{".bulk-actions button", "padding", "0.2rem 0.65rem"}:                                    reasonRung,
-	{".bulk-move", "gap", "0.3rem 0.4rem"}:                                                   reasonRung,
-	{".bulk-move-dest", "max-width", "12rem"}:                                                reasonRung,
-	{".bulk-move-dest", "padding", "0.15rem 0.3rem"}:                                         reasonRung,
-	{".calendar-cell .calendar-event", "padding", "0.1rem 0"}:                                reasonRung,
-	{".calendar-grid caption", "padding-bottom", "0.4rem"}:                                   reasonRung,
-	{".calendar-grid th", "padding", "0.2rem 0.3rem"}:                                        reasonRung,
-	{".calendar-hourgrid .hourgrid-allday-cell", "padding", "0.15rem 0.25rem"}:               reasonRung,
-	{".calendar-hourgrid caption", "padding-bottom", "0.4rem"}:                               reasonRung,
-	{".calendar-hourgrid th", "padding", "0.2rem 0.3rem"}:                                    reasonRung,
-	{".confirm-delete", "padding", "1rem"}:                                                   reasonRung,
-	{".confirm-delete form", "gap", "0.75rem"}:                                               reasonRung,
-	{".filters legend", "padding", "0 0.35rem"}:                                              reasonRung,
-	{".folder-link", "padding", "0.15rem 0.6rem"}:                                            reasonRung,
-	{".folder-list", "padding-bottom", "0.15rem"}:                                            reasonRung,
-	{".grid-event", "padding", "0.1rem 0.25rem"}:                                             reasonRung,
-	{".help", "padding", "0 1rem"}:                                                           reasonRung,
-	{".keyboard-help-close", "margin-top", "1rem"}:                                           reasonRung,
-	{".keyboard-help-panel", "padding", "1rem 1.25rem"}:                                      reasonRung,
-	{".mail-count-matches::before", "margin-right", "0.4rem"}:                                reasonRung,
-	{".message-actions-more > summary", "padding", "0.35rem 0.75rem"}:                        reasonRung,
-	{".message-actions-more-body", "gap", "0.5rem"}:                                          reasonRung,
-	{".message-actions-more-body", "padding-top", "0.5rem"}:                                  reasonRung,
-	{".message-divider", "padding", "0.6rem var(--space-1) var(--space-1)"}:                  reasonRung,
-	{".message-invite-actions, .message-invite-form", "margin-right", "0.5rem"}:              reasonRung,
-	{".message-invite-title", "margin", "0 0 0.25rem"}:                                       reasonRung,
-	{".message-reply, .message-reply-all, .message-forward, .message-flag, .message-attention, .message-delete", "padding", "0.2rem 0.65rem"}: reasonRung,
-	{".message-reply, .message-reply-all, .message-forward, .message-flag, .message-attention, .message-delete", "padding", "0.4rem 0.75rem"}: reasonRung,
-	{".message-select", "width", "1.75rem"}:                                            reasonRung,
-	{".message-status", "margin", "0 0 0.5rem"}:                                        reasonRung,
-	{".message-warning", "margin", "0 0 0.5rem"}:                                       reasonRung,
-	{".mode-bar", "margin", "-0.4rem -1rem 0.4rem"}:                                    reasonRung,
-	{".mode-bar", "padding-right", "1rem"}:                                             reasonRung,
-	{".offline-banner", "padding", "0.5rem 1rem"}:                                      reasonRung,
-	{".offline-fallback", "max-width", "32rem"}:                                        reasonRung,
-	{".offline-fallback", "padding", "0 1rem"}:                                         reasonRung,
-	{".quick-filter-chip", "padding", "0.1rem 0.6rem"}:                                 reasonRung,
-	{".quick-filter-chips", "padding-bottom", "0.15rem"}:                               reasonRung,
-	{".quick-filter-text", "min-width", "10rem"}:                                       reasonRung,
-	{".search-chip", "padding", "0.1rem 0.6rem"}:                                       reasonRung,
-	{".settings fieldset", "padding", "0.75rem 1rem 1rem"}:                             reasonRung,
-	{".settings legend", "padding", "0 0.35rem"}:                                       reasonRung,
-	{".shortcut-group th", "padding-top", "0.75rem"}:                                   reasonRung,
-	{".shortcut-table", "margin-top", "0.5rem"}:                                        reasonRung,
-	{".shortcut-table th, .shortcut-table td", "padding", "0.25rem 0.75rem 0.25rem 0"}: reasonRung,
-	{".skip-link:focus", "left", "0.5rem"}:                                             reasonRung,
-	{".skip-link:focus", "padding", "0.5rem 0.75rem"}:                                  reasonRung,
-	{".skip-link:focus", "top", "0.5rem"}:                                              reasonRung,
-	{"kbd", "padding", "0.05rem 0.35rem"}:                                              reasonRung,
+	{".app-footer", "padding", "0.4rem var(--space-4) calc(0.4rem + env(safe-area-inset-bottom))"}: reasonRung,
+	{".bulk-actions", "gap", "0.4rem var(--space-2)"}:                                              reasonRung,
+	{".bulk-actions", "margin", "0 0 0.4rem"}:                                                      reasonRung,
+	{".bulk-actions", "padding", "0.4rem var(--space-2)"}:                                          reasonRung,
+	{".bulk-actions", "padding", "0.4rem 0.6rem calc(0.4rem + env(safe-area-inset-bottom))"}:       reasonRung,
+	{".bulk-actions button", "padding", "0.2rem 0.65rem"}:                                          reasonRung,
+	{".bulk-move", "gap", "0.3rem 0.4rem"}:                                                         reasonRung,
+	{".bulk-move-dest", "max-width", "12rem"}:                                                      reasonRung,
+	{".bulk-move-dest", "padding", "0.15rem 0.3rem"}:                                               reasonRung,
+	{".calendar-cell .calendar-event", "padding", "0.1rem 0"}:                                      reasonRung,
+	{".calendar-grid caption", "padding-bottom", "0.4rem"}:                                         reasonRung,
+	{".calendar-grid th", "padding", "0.2rem 0.3rem"}:                                              reasonRung,
+	{".calendar-hourgrid .hourgrid-allday-cell", "padding", "0.15rem var(--space-1)"}:              reasonRung,
+	{".calendar-hourgrid caption", "padding-bottom", "0.4rem"}:                                     reasonRung,
+	{".calendar-hourgrid th", "padding", "0.2rem 0.3rem"}:                                          reasonRung,
+	{".filters legend", "padding", "0 0.35rem"}:                                                    reasonRung,
+	{".folder-link", "padding", "0.15rem 0.6rem"}:                                                  reasonRung,
+	{".folder-list", "padding-bottom", "0.15rem"}:                                                  reasonRung,
+	{".grid-event", "padding", "0.1rem var(--space-1)"}:                                            reasonRung,
+	{".help", "padding", "0 var(--space-4)"}:                                                       reasonRung,
+	{".keyboard-help-panel", "padding", "var(--space-4) 1.25rem"}:                                  reasonRung,
+	{".mail-count-matches::before", "margin-right", "0.4rem"}:                                      reasonRung,
+	{".message-actions-more > summary", "padding", "0.35rem var(--space-3)"}:                       reasonRung,
+	{".message-divider", "padding", "0.6rem var(--space-1) var(--space-1)"}:                        reasonRung,
+	{".message-invite-title", "margin", "0 0 var(--space-1)"}:                                      reasonRung,
+	{".message-reply, .message-reply-all, .message-forward, .message-flag, .message-attention, .message-delete", "padding", "0.2rem 0.65rem"}:        reasonRung,
+	{".message-reply, .message-reply-all, .message-forward, .message-flag, .message-attention, .message-delete", "padding", "0.4rem var(--space-3)"}: reasonRung,
+	{".message-select", "width", "1.75rem"}:                                                                 reasonRung,
+	{".message-status", "margin", "0 0 var(--space-2)"}:                                                     reasonRung,
+	{".message-warning", "margin", "0 0 var(--space-2)"}:                                                    reasonRung,
+	{".mode-bar", "margin", "-0.4rem calc(-1 * var(--space-4)) 0.4rem"}:                                     reasonRung,
+	{".offline-banner", "padding", "var(--space-2) var(--space-4)"}:                                         reasonRung,
+	{".offline-fallback", "max-width", "32rem"}:                                                             reasonRung,
+	{".offline-fallback", "padding", "0 var(--space-4)"}:                                                    reasonRung,
+	{".quick-filter-chip", "padding", "0.1rem 0.6rem"}:                                                      reasonRung,
+	{".quick-filter-chips", "padding-bottom", "0.15rem"}:                                                    reasonRung,
+	{".quick-filter-text", "min-width", "10rem"}:                                                            reasonRung,
+	{".search-chip", "padding", "0.1rem 0.6rem"}:                                                            reasonRung,
+	{".settings fieldset", "padding", "var(--space-3) var(--space-4) var(--space-4)"}:                       reasonRung,
+	{".settings legend", "padding", "0 0.35rem"}:                                                            reasonRung,
+	{".shortcut-table th, .shortcut-table td", "padding", "var(--space-1) var(--space-3) var(--space-1) 0"}: reasonRung,
+	{"kbd", "padding", "0.05rem 0.35rem"}:                                                                   reasonRung,
 
 	// reasonPill: the pill radius.
 	{".folder-link", "border-radius", "999px"}:       reasonPill,
@@ -642,12 +663,12 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{".unread-badge", "border-radius", "999px"}:      reasonPill,
 
 	// reasonRowTrack: the fixed tracks a list row grids into.
-	{".message-row", "grid-template-columns", "1rem minmax(0, 5.5rem) auto minmax(0, 1fr) 4.5rem"}:                                                                 reasonRowTrack,
-	{".message-row", "grid-template-columns", "1rem minmax(8rem, 14rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 5rem"}:                                  reasonRowTrack,
-	{".message-rows[data-bulk] .message-row", "grid-template-columns", "1rem minmax(0, 5.5rem) auto minmax(0, 1fr) 4.5rem"}:                                        reasonRowTrack,
-	{".message-rows[data-bulk] .message-row", "grid-template-columns", "1.75rem 1rem minmax(8rem, 14rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 5rem"}: reasonRowTrack,
-	{".search-results .message-row", "grid-template-columns", "1rem minmax(0, 4.5rem) auto minmax(0, 1fr) 6rem"}:                                                   reasonRowTrack,
-	{".search-results .message-row", "grid-template-columns", "1rem minmax(8rem, 14rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 8rem"}:                  reasonRowTrack,
+	{".message-row", "grid-template-columns", "1rem minmax(0, 5.5rem) auto minmax(0, 1fr) 4.5rem"}:                                                                           reasonRowTrack,
+	{".message-row", "grid-template-columns", "1rem minmax(8rem, min(14rem, 25%)) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 5rem"}:                                  reasonRowTrack,
+	{".message-rows[data-bulk] .message-row", "grid-template-columns", "1rem minmax(0, 5.5rem) auto minmax(0, 1fr) 4.5rem"}:                                                  reasonRowTrack,
+	{".message-rows[data-bulk] .message-row", "grid-template-columns", "1.75rem 1rem minmax(8rem, min(14rem, 25%)) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 5rem"}: reasonRowTrack,
+	{".search-results .message-row", "grid-template-columns", "1rem minmax(0, 4.5rem) auto minmax(0, 1fr) 6rem"}:                                                             reasonRowTrack,
+	{".search-results .message-row", "grid-template-columns", "1rem minmax(8rem, min(14rem, 25%)) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 8rem"}:                  reasonRowTrack,
 
 	// reasonGlyphSquare: the drawn square of one state glyph.
 	{".calendar .dot", "height", "0.7rem"}: reasonGlyphSquare,
@@ -692,7 +713,6 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{".grid-resize", "height", "6px"}:                                     reasonCalendarGeometry,
 	{".hourgrid-day .cell-date", "right", "0.2rem"}:                       reasonCalendarGeometry,
 	{".hourgrid-day .cell-date", "top", "0.1rem"}:                         reasonCalendarGeometry,
-	{".hourgrid-mark", "left", "0.25rem"}:                                 reasonCalendarGeometry,
 
 	// reasonBodyFloor: the floor a framed body scrolls inside.
 	{".message-body.message-html", "min-height", "24rem"}: reasonBodyFloor,
@@ -725,7 +745,6 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 
 	// reasonClearance: the sticky save bar's clearance.
 	{".settings .field", "scroll-margin-bottom", "4rem"}: reasonClearance,
-	{".settings-save", "bottom", "0.5rem"}:               reasonClearance,
 
 	// reasonKeycap: the keycap's radius.
 	{"kbd", "border-radius", "4px"}: reasonKeycap,
@@ -792,7 +811,7 @@ func shellRoutes() []shellRoute {
 		{
 			name:      "mail",
 			template:  "partials/mail.html",
-			exempt:    "the mailbox is the shell itself: its surfaces are the two panes, and it has no form surface of its own to paint",
+			exempt:    "the mailbox's wrapper is the shell itself, not a box: its app bar and its two panes compose .panel, and it has no form surface of its own to paint",
 			noFields:  "the mailbox's only forms are the sign-out and compose buttons, and its rows are message rows, not field rows",
 			heading:   `<h1 id="mail-title">`,
 			titleRule: ".mail-toolbar h1",

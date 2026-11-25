@@ -4,6 +4,121 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
+## [v1.10.0] - 2026-11-19
+
+UI composition: **one page grammar, one field primitive, one idiom per state.** No
+route, handler, htmx behaviour, palette or elevation change — twelve tickets,
+thirteen commits (`50f6856..1e5ca91`), CSS and template structure plus the
+documentation and gates that keep it there. The phase set out to stop every
+surface inventing its own anatomy, and closed with a positive structural gate
+that makes the primitives non-optional.
+
+- **Page shell.** `--text-title` (`1.1rem`) is the one heading step, the back-nav
+  anchor precedes every page heading, `.panel` is declared once, and the account
+  pages share the `.page` column. `TestAppCSSTitlesShareOneStep`,
+  `TestAppCSSPanelIsOneRule`, `TestPageShellTemplatesNameThePanel`.
+- **`.field` primitive.** A label above its control, the ladder's smallest rung
+  between them, the middle rung below, capped at `--measure-form`;
+  `.field--wide` releases the cap. Seven per-surface field classes and both
+  `7rem` label columns are gone (`TestAppCSSFieldIsOnePrimitive`,
+  `TestTemplateFieldClassesAreThePrimitive`).
+- **Pinned footer.** `body` is a viewport-height flex column, `#main` its
+  stretching row, and the status footer is `position: sticky; bottom: 0`, so a
+  short page ends on it instead of in a 388–552px void
+  (`TestAppCSSPinsTheFooterToTheViewportBottom`).
+- **Phone density and the row at 390px.** Chrome above the first row drops to
+  the touch control height, the quota folds into the chip strip and the filter
+  criteria collapse behind a native disclosure; the row becomes the single-line
+  44px phone row with a hairline separator, and the selection column's width
+  goes to the subject (`TestAppCSSPhoneCompressesTheChrome`,
+  `TestAppCSSPhoneRowsAreSeparated`, `TestAppCSSPhoneRowSpendsNoTrackOnSelection`).
+- **State primitive.** One `.empty-state`, one grouped `:disabled` rule, two
+  hover idioms, one `a[aria-current="page"]` rule and one htmx indicator
+  (`TestAppCSSEmptyStateIsOneRule`, `TestAppCSSDisabledControlsHaveOneIdiom`).
+- **Compose, filters and calendar cells.** Compose gains the shared back link, the
+  title step and a reserved status track; filters render one state instead of four
+  simultaneous contradictory ones (`TestFiltersRendersOneState`); a busy month
+  cell bounds its rows behind `.cell-more`.
+- **Screenshot-review fixes.** What only a render showed: `#main` states the shell's
+  bottom inset, so the last panel no longer meets the sticky footer's rule flush, and
+  `cmd/shots` grows the emulated viewport to the document's height — pinning the vh-sized
+  boxes at the nominal size first, then restoring it — so a full-page capture photographs
+  the footer at the page's foot instead of stuck across the middle. `#compose-sent`,
+  `/filters`' one-state `.filters-problem` notice and `/settings`' `Calendar reminders`
+  become `.panel` boxes, and the settings heading-groups take the shared title step. At
+  820px the sender lane caps at `min(14rem, 25%)` of the row, so a growth limit stops
+  being spent before the flexible subject lane grows and subjects stop being clipped
+  (`TestAppCSSMessageRowIsAFixedOriginGrid`); below `48rem` an unavailable quota segment
+  (`#folder-quota.folder-quota--unavailable`) gives the chip strip its row back, so every
+  folder chip fits on one row (`TestAppCSSPhoneFoldsTheQuotaIntoTheFolderStrip`).
+- **Positive structural gate.** `TestEveryRouteRendersTheShellPrimitives`,
+  `TestAppCSSRawLengthsAreAllowlisted` and
+  `TestAppCSSRootDeclarationsAreInventoried` cover the half the negative
+  assertions could not.
+- **Tooling and bookkeeping.** `cmd/shots` is per-page fault-tolerant so the reader
+  view is captured again; DESIGN.md is refreshed; `.scratch/webmail-v1.9` and
+  `v1.10` phases are in `docs/blueprint.json`; and the CI path filter no longer
+  ignores `DESIGN.md`.
+
+Verification: `gofmt`, `CGO_ENABLED=0 go build ./...`, `go vet ./...` and
+`go test ./...` clean; `python3 scripts/render-blueprint.py` byte-stable; browser
+smoke green on the reference environment. Post-close follow-ups landed in the
+same tree: `TestBlueprintMDMatchesJSON` guards the blueprint render, integration
+fixtures moved to their own `FixtureCorpus` folder so the suite stops emptying
+`test1`'s INBOX, `cmd/geometry` added a committed 110-metric geometry baseline,
+and the design gates were tightened onto `DESIGN.md`.
+
+## [v1.9.0] - 2026-11-17
+
+Information-design port: **parcel's lessons, not parcel's pixels.** Seven tickets,
+`4889427..50f6856`, on the existing server-rendered htmx and one-stylesheet
+architecture — no new dependency, no route or schema change beyond the snippet
+column's backfill.
+
+- **ADR-0018 evolves the design language.** Glyph slots for flag/attachment, a
+  second chroma role (`attention`) for starred/flagged state, a quote-depth bar
+  ramp (`quote-1-bar`..`quote-3-bar`) and the mode bar join everforest's flat,
+  token-only system.
+- **The list row is a fixed-origin grid.** Sender at a fixed origin, flags as
+  glyph slots, one snippet column, relative ages pinned right; hierarchy comes
+  from weight and tone, not column headers (`TestAppCSSMessageRowIsAFixedOriginGrid`).
+- **Snippet column.** Schema, opportunistic backfill and inline preview on every
+  row, unquoted.
+- **Reader.** Quote depth is encoded as indent + coloured bar + faint tint per
+  level, the meta line joins the interpunct rhythm, and the action glyphs are
+  drawn.
+- **The keyboard is drawn.** A permanent mode-labelled bar with the live key map,
+  each pair a real button, hidden on a phone (`TestAppCSSDrawsTheModeBarAsAPlainBand`).
+- **Search matches are coloured**, not highlighted: the matched substring renders
+  in the accent inside subject and snippet.
+- **Ticket 07** closed the phase-2 browser-smoke pass: the phone row's subject lane
+  was starved by an over-wide sender ceiling, the reader's meta tail ran on, and
+  the search probe counted rows with a pre-v1.9 selector.
+
+Verification: `go build ./...`, `go vet ./...` and `go test ./...` clean; browser
+smoke `cmd/smoke` exits 0 with every implemented check PASS/SKIP and `cmd/diag`
+reports no FAIL against the current tree.
+
+## [v1.8.0] - 2026-11-07
+
+Post-v1.7 screenshot review: **three ranked findings, three fixes.** Template and
+CSS only — no route, handler or schema change — from an independent review of the
+v1.7-final captures.
+
+- **The calendar month/week grid stacks below `48rem`** instead of clipping seven
+  columns into a phone, and an event-heavy desktop cell no longer overflows.
+- **Every section page has a way back to mail.** Calendar, settings, contacts and
+  filters gained the same back link the search page already had, above the
+  heading.
+- **An empty search query is a neutral empty state**, not the red `role="alert"`
+  error it rendered before.
+
+Recorded as out of scope: desktop sparseness on the marketing-ish surfaces (a
+deliberate density decision), test-data artifacts in the captures, and the
+dev-environment's unreachable ManageSieve. Verification: `go build ./...`,
+`go vet ./...` and `go test ./...` clean; screenshots re-captured for the three
+changed surfaces.
+
 ## [v1.7.1] - 2026-11-04
 
 Navigation and history patch: **the URL names the page.** No schema, route,

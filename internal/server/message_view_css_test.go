@@ -199,7 +199,7 @@ func TestAppCSSMessageActionsDisclosureFoldsOnPhone(t *testing.T) {
 	if !closed {
 		t.Fatalf("phone-width summary rule is not terminated:\n%s", rest)
 	}
-	for _, want := range []string{"display: list-item", "min-height: 2.75rem", "padding: 0.35rem 0.75rem"} {
+	for _, want := range []string{"display: list-item", "min-height: 2.75rem", "padding: 0.35rem var(--space-3)"} {
 		if !strings.Contains(summary, want) {
 			t.Errorf("phone-width summary missing %q:\n%s", want, summary)
 		}
@@ -244,7 +244,7 @@ func TestAppCSSMessageActionsDisclosureFoldsOnPhone(t *testing.T) {
 	if !closed {
 		t.Fatalf("phone-width body rule is not terminated:\n%s", rest)
 	}
-	for _, want := range []string{"display: flex", "flex-wrap: wrap", "gap: 0.5rem"} {
+	for _, want := range []string{"display: flex", "flex-wrap: wrap", "gap: var(--space-2)"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("phone-width body missing %q:\n%s", want, body)
 		}
@@ -259,7 +259,7 @@ func TestAppCSSMessageActionsDisclosureFoldsOnPhone(t *testing.T) {
 	if !closed {
 		t.Fatalf("phone-width message action rule is not terminated:\n%s", rest)
 	}
-	for _, want := range []string{"min-height: 2.75rem", "padding: 0.4rem 0.75rem", "align-items: center"} {
+	for _, want := range []string{"min-height: 2.75rem", "padding: 0.4rem var(--space-3)", "align-items: center"} {
 		if !strings.Contains(actions, want) {
 			t.Errorf("phone-width message actions missing %q:\n%s", want, actions)
 		}

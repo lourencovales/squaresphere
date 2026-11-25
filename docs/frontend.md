@@ -279,11 +279,13 @@ carries `data-focus-after-swap`.
 ### One breakpoint, still
 
 The only width query in the stylesheet is `max-width: 48rem`. Below it the mail
-pane grid stacks, the folder pane becomes a chip strip, the message list renders
-as two-line blocks, the search page's two columns become one, the account pages
-drop to a single column, and the shared control scale takes its second step. No
-second breakpoint was added, and no phone-specific design was introduced beyond
-what v1.6 shipped.
+pane grid stacks, the folder pane becomes a chip strip, the message list becomes
+the v1.10 single-line phone row — 44px tall with one line of text, adjacent rows
+divided by a `--border` hairline (`TestAppCSSPhoneRowsAreSeparated`) — the search
+page's two columns become one, the account pages drop to a single column, and the
+shared control scale takes its second step. No second breakpoint was added; below
+it the phone design is v1.6's rhythm plus v1.10's density work (the single-line
+row, the folded chrome), and nothing else.
 
 ### How the rendered result is checked
 

@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"fmt"
 	"maps"
 	"math"
 	"net/http"
@@ -137,23 +138,39 @@ func TestAppCSSTokenContrast(t *testing.T) {
 	}
 }
 
-// TestDesignMDMatchesAppCSS keeps DESIGN.md's colours mapping from drifting
-// away from the stylesheet it documents: the file describes the dark palette,
-// so every value there must equal the dark :root block, and a token the
-// stylesheet grows must be documented there too.
+// TestDesignMDMatchesAppCSS keeps DESIGN.md's frontmatter from drifting away
+// from the stylesheet it documents. The document describes the dark palette, so
+// every colour there must equal the dark :root block and a token the stylesheet
+// grows must be documented there too; the spacing ladder, the base radius and
+// the two font stacks are described from the light :root block, which is where
+// the grammar declares them.
 func TestDesignMDMatchesAppCSS(t *testing.T) {
 	rec := get(t, "/static/app.css")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
-	dark := colourPalettes(t, rec.Body.String())[1]
+	css := rec.Body.String()
+	palettes := colourPalettes(t, css)
+	dark := palettes[1]
 	if dark.name != "dark" {
 		t.Fatalf("palette = %q, want dark", dark.name)
 	}
-	design := designColours(t)
+	design := designFrontmatter(t)
 
-	for _, name := range slices.Sorted(maps.Keys(design)) {
-		want := design[name]
+	t.Run("colors", func(t *testing.T) { designColorsMatchAppCSS(t, design, dark) })
+	t.Run("spacing", func(t *testing.T) { designSpacingMatchesAppCSS(t, design, rootTokens(t, css)) })
+	t.Run("rounded", func(t *testing.T) { designRoundedMatchesAppCSS(t, design, rootTokens(t, css)) })
+	t.Run("typography", func(t *testing.T) { designTypographyMatchesAppCSS(t, design, css) })
+}
+
+// designColorsMatchAppCSS holds the colors mapping to the dark :root block in
+// both directions, so a token the sheet grows has to be documented and a
+// documented colour has to exist.
+func designColorsMatchAppCSS(t *testing.T, design map[string]string, dark colourPalette) {
+	t.Helper()
+	colours := designColours(t)
+	for _, name := range slices.Sorted(maps.Keys(colours)) {
+		want := colours[name]
 		token := "--" + name
 		got, ok := dark.props[token]
 		if !ok {
@@ -167,8 +184,113 @@ func TestDesignMDMatchesAppCSS(t *testing.T) {
 
 	for _, token := range slices.Sorted(maps.Keys(dark.props)) {
 		name := strings.TrimPrefix(token, "--")
-		if _, ok := design[name]; !ok {
+		if _, ok := colours[name]; !ok {
 			t.Errorf("app.css dark %s = %s is missing from DESIGN.md colours", token, dark.props[token])
+		}
+	}
+}
+
+// designSpacingMatchesAppCSS holds the ladder to the document's steps in both
+// directions: a rung added to either side fails, because the ladder is one
+// decision and a step nobody wrote down is how a made-up number gets a token.
+func designSpacingMatchesAppCSS(t *testing.T, design, root map[string]string) {
+	t.Helper()
+	for _, step := range []string{"1", "2", "3", "4"} {
+		key := "spacing." + step
+		want, ok := design[key]
+		if !ok {
+			t.Errorf("DESIGN.md frontmatter has no %s", key)
+			continue
+		}
+		token := "--space-" + step
+		if got := root[token]; !strings.EqualFold(got, want) {
+			t.Errorf("%s = %s in DESIGN.md, %s = %s in app.css", key, want, token, got)
+		}
+	}
+	for token := range root {
+		step, ok := strings.CutPrefix(token, "--space-")
+		if !ok {
+			continue
+		}
+		if _, documented := design["spacing."+step]; !documented {
+			t.Errorf("app.css declares %s = %s, which DESIGN.md spacing does not document", token, root[token])
+		}
+	}
+}
+
+// designRoundedMatchesAppCSS holds the documented base corner to --radius: one
+// radius is the system's, so the document and the token cannot disagree.
+func designRoundedMatchesAppCSS(t *testing.T, design, root map[string]string) {
+	t.Helper()
+	want, ok := design["rounded.base"]
+	if !ok {
+		t.Fatal("DESIGN.md frontmatter has no rounded.base")
+	}
+	if got := root["--radius"]; !strings.EqualFold(got, want) {
+		t.Errorf("rounded.base = %s in DESIGN.md, --radius = %s in app.css", want, got)
+	}
+}
+
+// designTypographyMatchesAppCSS holds the documented type to the sheet. Body
+// text is one declaration — the `font` shorthand on body — so the family, size
+// and line height are checked as that one string; the mono stack is a
+// font-family declaration the sheet states wherever it needs mono.
+func designTypographyMatchesAppCSS(t *testing.T, design map[string]string, css string) {
+	t.Helper()
+	family, size := design["typography.body.fontfamily"], design["typography.body.fontsize"]
+	if family == "" || size == "" {
+		t.Fatal("DESIGN.md frontmatter has no typography.body font family and size")
+	}
+	lineHeight, ok := design["typography.body.lineheight"]
+	if !ok {
+		t.Fatal("DESIGN.md frontmatter has no typography.body.lineHeight")
+	}
+	want := fmt.Sprintf("font: %s/%s %s", size, lineHeight, family)
+	if rule := cssRule(t, css, "body"); !strings.Contains(rule, want) {
+		t.Errorf("body does not state DESIGN.md's typography.body (%q):\n%s", want, rule)
+	}
+
+	mono, ok := design["typography.mono.fontfamily"]
+	if !ok {
+		t.Fatal("DESIGN.md frontmatter has no typography.mono.fontFamily")
+	}
+	if !strings.Contains(css, "font-family: "+mono) {
+		t.Errorf("app.css states no \"font-family: %s\" for DESIGN.md's mono stack", mono)
+	}
+}
+
+// TestAppCSSFontSizesUseTheDocumentedScale proves the sheet's type scale is the
+// one DESIGN.md lists: every font-size declaration is one of the sizes that
+// section names, so a surface cannot invent a step between them. `inherit`
+// passes because it states no size of its own.
+func TestAppCSSFontSizesUseTheDocumentedScale(t *testing.T) {
+	// The steps DESIGN.md's Typography section lists, plus the title token that
+	// replaced the surface headings' literal 1.1rem.
+	governed := map[string]bool{
+		"0.7rem":            true,
+		"0.75rem":           true,
+		"0.8rem":            true,
+		"0.85rem":           true,
+		"0.875rem":          true,
+		"0.9rem":            true,
+		"1rem":              true,
+		"var(--text-title)": true,
+		"1.1rem":            true,
+		"1.15rem":           true,
+		"0.85em":            true,
+		"inherit":           true,
+	}
+
+	declarations := cssDeclarations(servedStylesheet(t))
+	if len(declarations) == 0 {
+		t.Fatal("the declaration scan read nothing from the served sheet; the scale check would pass vacuously")
+	}
+	for _, decl := range declarations {
+		if decl.property != "font-size" {
+			continue
+		}
+		if !governed[decl.value] {
+			t.Errorf("%s states font-size: %s, a step DESIGN.md's Typography section does not list", decl.selector, decl.value)
 		}
 	}
 }
@@ -201,6 +323,16 @@ func colourPalettes(t *testing.T, css string) []colourPalette {
 	}
 }
 
+// rootTokens returns the first :root block's custom properties with the sheet's
+// comments stripped first. customProperties splits the block on ";" and cuts each
+// segment at its first ":", so a comment between two declarations is read as part
+// of the next token's name and hides it — --radius and --glyph-slot sit behind
+// such a comment, and a gate that could not see them would pass by default.
+func rootTokens(t *testing.T, css string) map[string]string {
+	t.Helper()
+	return customProperties(t, stripCSSComments(css), "light")
+}
+
 // customProperties returns the --name: value declarations of the first :root
 // block in css, named palette in failure messages.
 func customProperties(t *testing.T, css, palette string) map[string]string {
@@ -229,11 +361,14 @@ func customProperties(t *testing.T, css, palette string) map[string]string {
 	return props
 }
 
-// designColours hand-parses the flat `key: "#hex"` lines of the colors
-// mapping in DESIGN.md's YAML frontmatter. The mapping is a dozen scalars, so
-// a YAML dependency would be more machinery than the drift check needs. Keys
-// are returned without the leading --, values normalised to lower case.
-func designColours(t *testing.T) map[string]string {
+// designFrontmatter parses DESIGN.md's YAML frontmatter into flat dotted keys —
+// colors.bg, spacing.1, typography.body.fontsize — so one reader serves the four
+// gates that hold the document to the sheet. The frontmatter is a page of
+// scalars nested one or two levels deep, so a YAML dependency would be more
+// machinery than the drift checks need. Keys come back lower cased and values
+// unquoted but otherwise verbatim: a font stack's case is part of it, while the
+// field names differ only in their camelCase spelling.
+func designFrontmatter(t *testing.T) map[string]string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "DESIGN.md"))
 	if err != nil {
@@ -243,8 +378,8 @@ func designColours(t *testing.T) map[string]string {
 	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
 		t.Fatal("DESIGN.md has no YAML frontmatter")
 	}
-	colours := make(map[string]string)
-	inColours := false
+	values := make(map[string]string)
+	var path []string
 	for _, line := range lines[1:] {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "---" {
@@ -253,19 +388,37 @@ func designColours(t *testing.T) map[string]string {
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		if trimmed == line {
-			// An unindented key ends the colours mapping.
-			inColours = trimmed == "colors:"
-			continue
-		}
-		if !inColours {
-			continue
-		}
 		key, value, ok := strings.Cut(trimmed, ":")
 		if !ok {
-			t.Fatalf("DESIGN.md colors line %q is not a key: value pair", line)
+			t.Fatalf("DESIGN.md frontmatter line %q is not a key: value pair", line)
 		}
-		colours[strings.TrimSpace(key)] = strings.ToLower(strings.Trim(strings.TrimSpace(value), `"'`))
+		depth := (len(line) - len(strings.TrimLeft(line, " "))) / 2
+		if depth > len(path) {
+			t.Fatalf("DESIGN.md frontmatter line %q is indented past its parent key", line)
+		}
+		path = append(path[:depth], strings.Trim(strings.TrimSpace(key), `"'`))
+		value = strings.TrimSpace(value)
+		if value == "" {
+			// A mapping's own header line: it names a path, not a value.
+			continue
+		}
+		values[strings.ToLower(strings.Join(path, "."))] = strings.Trim(value, `"'`)
+	}
+	if len(values) == 0 {
+		t.Fatal("DESIGN.md frontmatter has no key: value pairs")
+	}
+	return values
+}
+
+// designColours returns the colors mapping of the frontmatter, keys without the
+// leading --, so the palette gate can compare it with the dark :root block.
+func designColours(t *testing.T) map[string]string {
+	t.Helper()
+	colours := make(map[string]string)
+	for key, value := range designFrontmatter(t) {
+		if name, ok := strings.CutPrefix(key, "colors."); ok {
+			colours[name] = strings.ToLower(value)
+		}
 	}
 	if len(colours) == 0 {
 		t.Fatal("DESIGN.md frontmatter has no colors mapping")
@@ -995,6 +1148,41 @@ func TestAppCSSShellFillsTheViewportAboveTheFooter(t *testing.T) {
 	}
 	if strings.Contains(shell, "z-index") || strings.Contains(main, "z-index") {
 		t.Error("the shell or the content row declares a z-index; the pin needs no layer")
+	}
+}
+
+// TestUIScriptMarksTheSwapTargetBusy proves static/ui.js announces a swap in
+// progress: the element htmx is about to replace is the request's target, so it
+// carries aria-busy="true" from before:request and loses it on every way the
+// request can end. Without the release on a failed request the region would stay
+// busy — and a busy live region defers its announcements — so an error would go
+// unannounced.
+func TestUIScriptMarksTheSwapTargetBusy(t *testing.T) {
+	rec := get(t, "/static/ui.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`addEventListener("htmx:before:request"`,
+		`addEventListener("htmx:after:settle"`,
+		`addEventListener("htmx:responseError"`,
+		`addEventListener("htmx:sendError"`,
+		`event.detail && event.detail.target`,
+		`setAttribute("aria-busy", "true")`,
+		`removeAttribute("aria-busy")`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("ui.js missing %q", want)
+		}
+	}
+	// One marker per event: the request that starts it, the settle that ends it,
+	// and the two failures that end it without a settle.
+	if got := strings.Count(body, "markBusy(event.detail"); got != 1 {
+		t.Errorf("ui.js marks the swap target busy on %d events, want 1 (htmx:before:request)", got)
+	}
+	if got := strings.Count(body, "clearBusy(event.detail"); got != 3 {
+		t.Errorf("ui.js releases the busy marker on %d events, want 3 (settle, responseError, sendError)", got)
 	}
 }
 

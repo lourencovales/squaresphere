@@ -271,7 +271,7 @@ func TestAppCSSMessageContentHoldsTheProseMeasure(t *testing.T) {
 func TestAppCSSSearchResultsRowsKeepTheRowOrigins(t *testing.T) {
 	css := servedStylesheet(t)
 
-	const origins = "1rem minmax(8rem, 14rem) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) "
+	const origins = "1rem minmax(8rem, min(14rem, 25%)) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) "
 	results := cssValue(t, cssRule(t, css, ".search-results .message-row"), "grid-template-columns")
 	time, ok := strings.CutPrefix(results, origins)
 	if !ok {

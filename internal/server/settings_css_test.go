@@ -63,17 +63,56 @@ func TestAppCSSSettingsSectionPanels(t *testing.T) {
 	if !strings.Contains(fields, "scroll-margin-bottom:") {
 		t.Errorf(".settings .field has no scroll-margin-bottom, so a focused field can rest under the sticky Save:\n%s", fields)
 	}
-	margin, ok := cssLengthAfter(t, fields, "scroll-margin-bottom:")
+	margin, ok := cssPropertyLength(t, css, fields, "scroll-margin-bottom:")
 	if !ok {
 		t.Errorf(".settings .field has no rem scroll-margin-bottom to compare with the dock:\n%s", fields)
 	}
-	offset, ok := cssLengthAfter(t, save, "bottom:")
+	offset, ok := cssPropertyLength(t, css, save, "bottom:")
 	if !ok {
 		t.Errorf(".settings-save has no rem sticky offset to compare with the field's scroll margin:\n%s", save)
 	}
 	if margin <= offset {
 		t.Errorf(".settings .field scroll-margin-bottom %grem does not clear the Save's sticky offset %grem; the field can still rest under the dock", margin, offset)
 	}
+}
+
+// cssPropertyLength returns the rem value a rule states for prop, resolving a
+// spacing-ladder token to the rung :root declares. After the spacing pass a rule
+// may name `var(--space-2)` where it used to restate `0.5rem`, and the
+// comparison below is about the two numbers rather than their spelling — so a
+// rung is read through to its value instead of being treated as unparseable.
+func cssPropertyLength(t *testing.T, css, block, prop string) (float64, bool) {
+	t.Helper()
+	token, ok := cssVarAfter(block, prop)
+	if !ok {
+		return cssLengthAfter(t, block, prop)
+	}
+	i := strings.Index(css, token+":")
+	if i < 0 {
+		return 0, false
+	}
+	rest, _, _ := strings.Cut(css[i+len(token)+1:], ";")
+	length, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(rest), "rem"), 64)
+	if err != nil {
+		return 0, false
+	}
+	return length, true
+}
+
+// cssVarAfter returns the custom property a declaration refers to — "--space-2"
+// for `bottom: var(--space-2);` — so a caller can resolve it.
+func cssVarAfter(block, prop string) (string, bool) {
+	i := strings.Index(block, prop)
+	if i < 0 {
+		return "", false
+	}
+	value := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(block[i+len(prop):]), ";"))
+	token, opened := strings.CutPrefix(value, "var(")
+	token, closed := strings.CutSuffix(token, ")")
+	if !opened || !closed {
+		return "", false
+	}
+	return token, true
 }
 
 // cssLengthAfter returns the rem length declared for prop in a rule block, so a

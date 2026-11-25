@@ -3794,6 +3794,97 @@
           "tools/browser-smoke/README.md"
         ],
         "dependencies": []
+      },
+      {
+        "id": "v1.10-1.13",
+        "title": "Blueprint render guard",
+        "status": "shipped",
+        "description": "Backlog item 4, landed after the phase closed: docs/blueprint.json is the plan of record and docs/BLUEPRINT.md is generated from it, but nothing checked the render. TestBlueprintMDMatchesJSON re-runs scripts/render-blueprint.py against a temp copy of the two files and fails when the committed markdown differs, so a stale render fails go test ./... with the remedy in the message. The CI path filter was already narrowed to .scratch/** so a blueprint-only commit runs the suite that guards it. Commit e5e6d37; record .scratch/webmail-v1.10/blueprint-render-guard.md.",
+        "acceptance_criteria": [
+          "TestBlueprintMDMatchesJSON re-renders docs/blueprint.json and fails on a diff, printing a bounded excerpt and the remedy",
+          "The tracked docs/BLUEPRINT.md is never written by the test",
+          "python3 is required and named in the failure when it is absent",
+          "A blueprint-only commit is not skipped by .gitea/workflows/ci.yaml paths-ignore"
+        ],
+        "file_targets": [
+          "internal/server/blueprint_test.go",
+          "docs/blueprint.json",
+          "docs/BLUEPRINT.md"
+        ],
+        "dependencies": [
+          "v1.10-1.11"
+        ]
+      },
+      {
+        "id": "v1.10-1.14",
+        "title": "Integration fixture folder isolation",
+        "status": "shipped",
+        "description": "Backlog item 1, landed after the phase closed: go test ./... ran tests/integration, whose fixture test expunged test1's INBOX, so the mandated gate emptied the capture fixture and any screenshot taken after it reported a fake defect. The fixture now seeds and resets its own FixtureCorpus folder (created and removed by the test); seed-mail.sh and reset-mail.sh take an optional mailbox defaulting to INBOX, and two tests guard the trap from both sides — TestFixtureCorpusResetLeavesInboxCorpus proves the suite leaves INBOX unchanged, TestFixtureResetDefaultInboxKeepsNonCorpusMail keeps the marker-filtered INBOX reset under test. Docs corrected with dated supersession notes rather than silent rewrites. Commits 2c24e57 and a01f290; records .scratch/webmail-v1.10/fixture-folder-isolation.md and fixture-isolation-followup.md.",
+        "acceptance_criteria": [
+          "tests/integration seeds and resets test1's FixtureCorpus folder, never INBOX, and removes the folder on cleanup",
+          "TestFixtureCorpusResetLeavesInboxCorpus fails when the suite's reset moves the INBOX count",
+          "TestFixtureResetDefaultInboxKeepsNonCorpusMail exercises the default INBOX reset against an account without the corpus",
+          "scripts/seed-mail.sh test1 still loads the 50-message capture fixture into INBOX",
+          "docs/dev-environment.md and docs/frontend.md lead with the isolation and keep the old protocol only as a dated correction"
+        ],
+        "file_targets": [
+          "tests/integration/fixtures_test.go",
+          "scripts/seed-mail.sh",
+          "scripts/reset-mail.sh",
+          "docs/dev-environment.md",
+          "docs/frontend.md",
+          "tools/browser-smoke/README.md"
+        ],
+        "dependencies": []
+      },
+      {
+        "id": "v1.10-1.15",
+        "title": "Rendered-geometry drift guard",
+        "status": "shipped",
+        "description": "Backlog item 6, landed after the phase closed: every rendered number in v1.10 was checked by hand, and the CSS tests assert declarations rather than the geometry they produce. tools/browser-smoke/cmd/geometry measures chrome heights, row pitches, lane widths, alignment edges and horizontal overflow in a real Blink engine and compares them with a committed baseline of 110 metrics (5 whole-page routes x 3 viewports x 2 colour schemes, less the metrics a viewport does not have), each with a tolerance. -base is mandatory with no default, so a guard cannot pass against another tree; -check fails on drift and -update regenerates the baseline as a reviewed act. It stays in the nested module and outside CI. Commits c287cef, 42a2a74 and fd437e3; records .scratch/webmail-v1.10/geometry-lane.md and geometry-lane-followup.md.",
+        "acceptance_criteria": [
+          "cmd/geometry exits 0 green, 1 on drift, 2 when it cannot measure, and requires an explicit -base (else WEBMAIL_SMOKE_BASE)",
+          "tools/browser-smoke/geometry-baseline.json is committed and carries per-metric provenance and tolerance",
+          "-update rewrites the baseline deliberately; a failure is never silenced by regenerating",
+          "The summary prints the base measured and warns when it differs from the baseline's provenance",
+          "The root module gains no browser dependency (go.mod and go.sum unchanged)"
+        ],
+        "file_targets": [
+          "tools/browser-smoke/cmd/geometry/",
+          "tools/browser-smoke/geometry-baseline.json",
+          "tools/browser-smoke/README.md",
+          "docs/dev-environment.md"
+        ],
+        "dependencies": []
+      },
+      {
+        "id": "v1.10-1.16",
+        "title": "Design gate tightening and token paydown",
+        "status": "shipped",
+        "description": "The design document is now the single source of its rules and the tests read it that way: TestAppCSSFontSizesUseTheDocumentedScale fails any font-size the Typography section does not name, and TestDesignMDMatchesAppCSS was extended from colours alone to spacing, the base radius and the two font stacks, in both directions. The mailbox's three panes compose .panel and override only their inset, with a reason TestAppCSSPanelIsOneRule checks, and the spacing ladder is tokenised so the sheet's gaps and paddings consume --space-1..--space-4 instead of literals. The rules themselves moved into committed DESIGN.md under ac94c2d, leaving .pi/skills/design/baseline-ui as a pointer. The screenshot review of the re-captured set then closed what only a render shows: #main states the shell's own bottom inset, so the last panel stops meeting the sticky footer's rule flush; cmd/shots grows the emulated viewport to the document's height — pinning the vh-sized boxes at the nominal size first, so the shot cannot feed itself — and restores it afterwards, so a full-page capture photographs the footer at the page's foot instead of stuck across the middle at the window's height; #compose-sent, /filters' one-state .filters-problem notice and /settings' Calendar reminders become .panel boxes instead of lines on the page ground, and the settings heading-groups' h2 takes the shared title step it had been missing; at 820px the sender lane's ceiling becomes min(14rem, 25%) of the row, so a growth limit stops being spent before the flexible subject lane grows and subjects are no longer clipped, while the toolbar keeps its compact inset so its title and actions stay aligned with the panes below; and below 48rem an unavailable quota segment (#folder-quota.folder-quota--unavailable) yields the chip strip's row, so every folder chip fits one row instead of the fourth clipping mid-pill and the fifth leaving the screen.",
+        "acceptance_criteria": [
+          "TestAppCSSFontSizesUseTheDocumentedScale fails a font-size DESIGN.md's Typography section does not list",
+          "TestDesignMDMatchesAppCSS checks colours against the dark :root and spacing, radius and typography against the light one, in both directions",
+          "TestAppCSSPanelIsOneRule accepts .mail-toolbar, .folder-pane and .mail-pane only with a stated reason for the inset override",
+          "No gap or padding states a literal where a --space-N rung exists",
+          "DESIGN.md is versioned and carries each rule with its enforcing test; the baseline-ui skill only points at it"
+        ],
+        "file_targets": [
+          "DESIGN.md",
+          "static/app.css",
+          "internal/server/assets_test.go",
+          "internal/server/page_shell_css_test.go",
+          "templates/partials/compose.html",
+          "templates/partials/filters.html",
+          "templates/partials/settings.html",
+          "templates/partials/mail.html",
+          "internal/server/mail_density_css_test.go",
+          "internal/server/mail_layout_css_test.go",
+          "internal/server/messages_row_css_test.go",
+          "internal/server/quota_internal_test.go",
+          "tools/browser-smoke/cmd/shots/main.go"
+        ],
+        "dependencies": []
       }
     ],
     "verification_gates": [
@@ -3808,6 +3899,18 @@
       {
         "description": "Rendered capture at 1440x900, 3072x1728 and 390x844 in both themes via tools/browser-smoke/cmd/shots (not CI)",
         "command": ""
+      },
+      {
+        "description": "Blueprint render guard: docs/BLUEPRINT.md must match a fresh render of docs/blueprint.json",
+        "command": "go test ./internal/server/ -run TestBlueprintMDMatchesJSON -count=1"
+      },
+      {
+        "description": "Design document and type scale stay in sync with static/app.css",
+        "command": "go test ./internal/server/ -run 'TestDesignMD|TestAppCSS' -count=1"
+      },
+      {
+        "description": "Rendered geometry drift check via tools/browser-smoke/cmd/geometry against the committed baseline (on demand, needs the app running; not CI)",
+        "command": "cd tools/browser-smoke && go build -o /tmp/geometry ./cmd/geometry && /tmp/geometry -base http://127.0.0.1:8081 -check"
       },
       {
         "description": "Independent reviewer pass per ticket",

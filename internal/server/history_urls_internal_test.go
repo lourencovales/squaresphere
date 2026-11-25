@@ -154,7 +154,7 @@ func TestMessagePageWithoutAUserKeepsTheFragment(t *testing.T) {
 	if !strings.Contains(body, `class="message-view"`) {
 		t.Errorf("message did not render without a user:\n%s", body)
 	}
-	if strings.Contains(body, `class="mail-toolbar"`) {
+	if strings.Contains(body, `class="mail-toolbar`) {
 		t.Errorf("shell was composed without a user:\n%s", body)
 	}
 }
