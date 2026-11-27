@@ -1,6 +1,6 @@
 # 19: An HTML-only message shows its text, not its markup
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** 16
 
@@ -90,3 +90,74 @@ path is why it left this code path).
 `internal/server/snippet.go` (only if `htmlText` is shared rather than duplicated),
 `internal/mailparse/parse.go` or `walk.go` (only if the verification finds the plain field
 itself holding markup).
+
+## Implementation note
+
+**Re-derivation at `e6c58ba`.** The report is symptom (i) of the two the ticket names: with the
+plain preference and no plain part, `applyBody` sent an HTML-only message down
+`renderHTMLBody`, so the reader got the sandboxed frame their setting did not ask for. `m.Plain`
+itself holds no markup on either parse path, so the parser is not involved.
+
+**The old extractor was not restored.** `git show bbf0b8e^:internal/server/message.go` shows the
+removed `messageBody` returned raw `m.HTML` on a `html2text` error — that branch is the literal
+"tags visible" symptom, so restoring it would restore the defect. Read against the pinned module
+(`github.com/jaytaylor/html2text@v0.0.0-20260303211410`), `FromString` never filters `head`,
+`style`, `script` or `title` — `traverse` emits every `TextNode` — so its output carries
+`alert(1)` and the stylesheet text; it also word-wraps and rewrites links as `text (url)`. Using
+it as-is would put script text in the plain view. The repo's own `htmlText`
+(`internal/server/snippet.go`) already skips `head`/`style`/`script`/`title` and is test-covered
+by the snippet path, so the fallback reuses it.
+
+**Change.** `internal/server/message.go`:
+
+- `applyBody` gains the plain branch the comment promised: with the plain preference and no
+  usable plain part, `view.Body = plainBodyText(m.HTML)` and `SRCDoc` stays empty, so
+  `templates/partials/message-body.html` takes its `<pre>` branch. The HTML preference and the
+  both-parts case are untouched, and the `message.render` hook still only gates the HTML frame.
+- `plainBodyText` = `htmlText` (visible text, `head`/`style`/`script`/`title` skipped) with every
+  whitespace run collapsed to one space, the way `snippetText` flattens a preview. It is not a
+  snippet: no 200-rune cap and no quoted-reply trim, and the HTML part it reads is already the
+  parser's capped text. The output is text, and the template auto-escapes it into the `<pre>`, so
+  the extraction cannot reintroduce markup — pinned by the `"<"`-free assertion below.
+- A text-free HTML body (`<p><img …></p>`, an image-only newsletter) extracts to `""`; it keeps
+  the sanitized frame rather than rendering an empty `<pre>` and dropping the message's only
+  content. That guard is what the fourth test pins.
+- Doc comments now say what the code does: `handleMailMessage` (`:265`) and `HTMLBody`
+  (`:134-140`), which is set whenever the HTML part is the rendered one, not "only when the
+  message has no plain part".
+
+No CSS, template or geometry change: the plain body is the existing `<pre class="message-body">`.
+
+**Tests.** `internal/server/message_internal_test.go` (red first — the new test failed on
+`plain preference rendered the HTML frame` before the change):
+
+- `TestMessageViewHTMLOnlyPlainPreferenceShowsText` — an HTML-only message with `head`/`title`/
+  `style`/`script` renders no frame; the `<pre>` inner text is `Hello bold world` (one collapsed
+  space), carries no `<`, and leaks neither `style=`, `alert(1)`, `color: red` nor the page title.
+- `TestMessageViewBothPartsPlainPreferenceKeepsPlainPart` — with both parts the plain text is
+  rendered verbatim (`<b>not markup</b>` escaped) and the HTML part is not extracted instead.
+- `TestMessageViewHTMLOnlyHTMLPreferenceShowsFrame` — the HTML preference still renders the same
+  `frameOpenTag` frame with the body as HTML, exactly one `class="message-body` in the render.
+- `TestMessageViewHTMLOnlyWithNoTextKeepsFrame` — an image-only body keeps the frame, no empty
+  `<pre>`.
+- `TestMessageViewMalformedHTMLStaysClean` (kept, doc comment re-scoped) still passes: the
+  malformed document now goes down the extraction and the fragment holds no `<script`, no
+  `alert(*)`, no `onerror`, no `javascript:` and still carries `Broken bold link`.
+- `TestMessageViewHTMLFallbackSanitized` now drives the HTML preference, because it asserts on the
+  sanitized frame (`<b>HTML</b>` preserved, script dropped) and plain is no longer the frame path.
+
+Fixtures: `remoteUser` (`message_remote_internal_test.go`) now reads HTML (`BodyPreference:
+bodyHTML`) — the frame and the remote-content rules are HTML-path behaviour — and a shared
+`htmlReader()` names that account for `plugin_seams_internal_test.go`'s three `message.render`
+tests, which also had to ask for HTML now that the default path is text extraction.
+
+**Gate.** `go build ./...` exit 0, `go vet ./...` exit 0, `go test ./internal/server/ -count=1`
+→ `ok git.assilvestrar.club/lourenco/webmail/internal/server 5.030s`.
+
+**Not verified / deferred.** No browser check: the smoke harness has no HTML-only-plus-plain-
+preference case to re-point (its corpus assumes "only the html-only fixtures get a frame" under
+the seeded user's `plain` default, `tools/browser-smoke/cmd/smoke/main.go:427`), so `SANDBOX-IFRAME`
+will now report `SKIP` rather than find a frame unless that check's account prefers HTML. Flagged
+for the parent rather than changed here. The visual result of the fallback (a single collapsed
+line in the `pre-wrap` body) is unmeasured; it is a rendering consequence of the ticket's stated
+whitespace rule, not of new markup.

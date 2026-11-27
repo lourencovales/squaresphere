@@ -55,19 +55,31 @@ func authedRequest(t *testing.T, method, target, body string, user *AuthUser) *h
 	return r.WithContext(ctx)
 }
 
-// remoteUser is an authenticated user with the given remote-image preference.
+// remoteUser is an authenticated user with the given remote-image preference
+// who reads HTML: the frame and the remote-content rules are HTML-path
+// behaviour, so these tests ask for HTML rather than inheriting the default
+// plain preference (ticket 19 made plain the text-extracting path).
 func remoteUser(policy sanitize.RemotePolicy) *AuthUser {
 	return &AuthUser{
-		ID:           7,
-		Username:     "test1@example.test",
-		Password:     "s3cret",
-		CSRFToken:    "csrf-token",
-		RemotePolicy: policy,
+		ID:             7,
+		Username:       "test1@example.test",
+		Password:       "s3cret",
+		CSRFToken:      "csrf-token",
+		RemotePolicy:   policy,
+		BodyPreference: bodyHTML,
 	}
 }
 
+// htmlReader is the same account reading HTML: no remote-content preference, the
+// body preference at "html". Tests that render the sandboxed frame or exercise a
+// message.render hook use it, because those are HTML-path behaviour.
+func htmlReader() *AuthUser {
+	return &AuthUser{ID: 7, Username: "test1@example.test", Password: "s3cret", BodyPreference: bodyHTML}
+}
+
 // htmlOnlySource is a message carrying only an HTML body, so the view renders
-// it (ADR-0008 prefers plain only when a plain part exists).
+// it per the reader's body preference: the sanitized frame for HTML, the
+// extracted text for plain (ADR-0008, ticket 19).
 func htmlOnlySource(body string) *fakeMessageSource {
 	return &fakeMessageSource{opened: &OpenedMessage{UID: 1, Message: &mailparse.Message{HTML: body}}}
 }

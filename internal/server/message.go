@@ -131,8 +131,10 @@ type MessageView struct {
 	// all (D11).
 	MoveAvailable bool
 
-	// HTMLBody is the sanitized, remote-content-processed HTML body, set only
-	// when the message has no plain part (ADR-0008 prefers plain). It is the
+	// HTMLBody is the sanitized, remote-content-processed HTML body, set when
+	// the HTML part is the one rendered: the reader's HTML preference, or a
+	// plain preference over an HTML-only body with no text to extract
+	// (ticket 19). ADR-0008 prefers a plain part whenever one exists. It is the
 	// payload the render-cache tests assert on and must NEVER be rendered
 	// directly: SRCDoc is the only render path, and rendering this in the outer
 	// document would put mail HTML outside the sandboxed frame.
@@ -263,10 +265,11 @@ func isMailPagePath(p string) bool {
 	return p == "/mail" || strings.HasPrefix(p, "/mail/")
 }
 
-// handleMailMessage renders one opened message: the decoded headers, the plain
-// body (or a plaintext fallback when only HTML is present), any truncation or
-// per-part parse notices, and prev/next links to the neighbours on the current
-// folder page.
+// handleMailMessage renders one opened message: the decoded headers, the body
+// per the reader's preference — the plain part, the extracted text of an
+// HTML-only part, or the sandboxed HTML frame — any truncation or per-part
+// parse notices, and prev/next links to the neighbours on the current folder
+// page.
 func (s *Server) handleMailMessage(w http.ResponseWriter, r *http.Request) {
 	user, ok := UserFromContext(r.Context())
 	if !ok {
@@ -497,11 +500,13 @@ func (s *Server) applyMessage(ctx context.Context, view *MessageView, m *mailpar
 }
 
 // applyBody selects the body to show: the decoded plain part when present,
-// otherwise the sanitized, remote-content-processed HTML part. ADR-0008 makes
-// plain the preference whenever a message carries both, unless the user's
-// setting forces HTML. Remote images are blocked per policy and cid references
-// resolve to same-origin part URLs. cacheKey memoizes the HTML body in memory;
-// persistedKey is the same render in the Postgres second-level cache.
+// otherwise — with the plain preference — the extracted text of the HTML part,
+// and with the HTML preference the sanitized, remote-content-processed HTML
+// part. ADR-0008 makes plain the preference whenever a message carries both,
+// unless the user's setting forces HTML. Remote images are blocked per policy
+// and cid references resolve to same-origin part URLs. cacheKey memoizes the
+// HTML body in memory; persistedKey is the same render in the Postgres
+// second-level cache.
 func (s *Server) applyBody(ctx context.Context, view *MessageView, m *mailparse.Message, folder string, uid uint32, policy sanitize.RemotePolicy, origin string, preferHTML bool, cacheKey string, persistedKey cache.RenderKey) {
 	if m.Plain != "" && !(preferHTML && m.HTML != "") {
 		view.Body = m.Plain
@@ -510,7 +515,28 @@ func (s *Server) applyBody(ctx context.Context, view *MessageView, m *mailparse.
 	if m.HTML == "" {
 		return
 	}
+	if !preferHTML {
+		// No usable plain part and the reader asked for plain: show the text of
+		// the HTML part rather than the frame their setting did not ask for.
+		// SRCDoc stays empty, so the template takes its <pre> branch. A body
+		// with no text at all (an image-only message) would render an empty
+		// plain view, so it keeps the frame instead of losing its one content.
+		if text := plainBodyText(m.HTML); text != "" {
+			view.Body = text
+			return
+		}
+	}
 	s.renderHTMLBody(ctx, view, m, folder, uid, policy, origin, cacheKey, persistedKey)
+}
+
+// plainBodyText is the plain-text view of an HTML-only body: the part's visible
+// text — htmlText skips the head, the stylesheets and the scripts — with every
+// whitespace run collapsed to one space the way snippetText flattens a preview.
+// It is not a snippet: the body is neither capped nor quote-trimmed, and it
+// arrives here as text, so the template's automatic escaping into the <pre> has
+// no markup to preserve and none can be reintroduced.
+func plainBodyText(doc string) string {
+	return strings.Join(strings.Fields(htmlText(doc)), " ")
 }
 
 // messageRenderArgs is the typed argument for the message.render hook. It

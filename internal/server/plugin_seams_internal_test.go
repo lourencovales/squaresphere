@@ -31,7 +31,7 @@ func TestMessageRenderHookRewritesBody(t *testing.T) {
 		t.Fatalf("Register: %v", err)
 	}
 
-	body := renderMessageView(t, s, "/mail/message?folder=INBOX&page=1&uid=1")
+	body := renderMessage(t, s, "/mail/message?folder=INBOX&page=1&uid=1", htmlReader())
 
 	if !strings.Contains(body, "rewritten body") {
 		t.Errorf("rendered message missing the hook's rewritten body:\n%s", body)
@@ -54,7 +54,7 @@ func TestMessageRenderHookAbortSuppressesHTML(t *testing.T) {
 		t.Fatalf("Register: %v", err)
 	}
 
-	body := renderMessageView(t, s, "/mail/message?folder=INBOX&page=1&uid=1")
+	body := renderMessage(t, s, "/mail/message?folder=INBOX&page=1&uid=1", htmlReader())
 
 	if strings.Contains(body, `class="message-body message-html"`) {
 		t.Errorf("Abort still rendered the HTML frame:\n%s", body)
@@ -107,7 +107,7 @@ func TestMessageRenderHookRewriteBypassesCache(t *testing.T) {
 	}}}
 	s := messageViewServer(t, &fakeMessageStore{}, src)
 
-	first := renderMessageView(t, s, "/mail/message?folder=INBOX&page=1&uid=1")
+	first := renderMessage(t, s, "/mail/message?folder=INBOX&page=1&uid=1", htmlReader())
 	if !strings.Contains(first, "original body") {
 		t.Fatalf("first render missing the original body:\n%s", first)
 	}
@@ -119,7 +119,7 @@ func TestMessageRenderHookRewriteBypassesCache(t *testing.T) {
 		t.Fatalf("Register: %v", err)
 	}
 
-	second := renderMessageView(t, s, "/mail/message?folder=INBOX&page=1&uid=1")
+	second := renderMessage(t, s, "/mail/message?folder=INBOX&page=1&uid=1", htmlReader())
 	if !strings.Contains(second, "hooked body") {
 		t.Errorf("hook rewrite was not rendered:\n%s", second)
 	}

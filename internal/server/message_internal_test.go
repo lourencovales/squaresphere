@@ -426,9 +426,130 @@ func TestMessageViewGroupsLowerFrequencyActionsInADisclosure(t *testing.T) {
 	}
 }
 
-// TestMessageViewHTMLFallbackSanitized covers the fallback: a message that
-// carries only HTML renders it sanitized rather than as converted text. Remote
-// content is rewritten by policy; this input carries none.
+// renderedPlainText returns the text inside the rendered
+// <pre class="message-body"> element, so a test asserts on the plain body alone
+// rather than on the app chrome around it.
+func renderedPlainText(t *testing.T, out string) string {
+	t.Helper()
+	const open = `<pre class="message-body">`
+	i := strings.Index(out, open)
+	if i < 0 {
+		t.Fatalf("no plain message body in the render:\n%s", out)
+	}
+	rest := out[i+len(open):]
+	j := strings.Index(rest, "</pre>")
+	if j < 0 {
+		t.Fatalf("plain message body is not closed:\n%s", out)
+	}
+	return rest[:j]
+}
+
+// TestMessageViewHTMLOnlyPlainPreferenceShowsText covers ticket 19: with the
+// plain preference and no plain part to show, the view renders the text of the
+// HTML part into the <pre> body instead of the sandboxed frame. No tag of the
+// markup survives, and the head, the stylesheet and the scripts are markup
+// rather than text, so none of their content is shown either.
+func TestMessageViewHTMLOnlyPlainPreferenceShowsText(t *testing.T) {
+	src := &fakeMessageSource{opened: &OpenedMessage{UID: 1, Message: &mailparse.Message{
+		Header: mailparse.Header{Subject: "HTML only"},
+		HTML: `<html><head><title>page title</title><style>.hed { color: red }</style></head>` +
+			`<body><p>Hello <b>bold</b> world</p><script>alert(1)</script></body></html>`,
+	}}}
+	s := messageViewServer(t, &fakeMessageStore{}, src)
+
+	body := renderMessageView(t, s, "/mail/message?folder=INBOX&uid=1")
+
+	if strings.Contains(body, frameOpenTag) {
+		t.Fatalf("plain preference rendered the HTML frame:\n%s", body)
+	}
+	frag := renderedPlainText(t, body)
+	// One space between the words: the extraction collapses every whitespace
+	// run the way the snippet path does.
+	if !strings.Contains(frag, "Hello bold world") {
+		t.Errorf("plain body lost the message text:\n%s", frag)
+	}
+	// No tag of the body markup survives, and the head, the stylesheet and the
+	// script text are not text.
+	if strings.Contains(frag, "<") {
+		t.Errorf("plain body carries markup:\n%s", frag)
+	}
+	for _, leaked := range []string{"style=", "alert(1)", "color: red", "page title"} {
+		if strings.Contains(frag, leaked) {
+			t.Errorf("plain body leaked %q:\n%s", leaked, frag)
+		}
+	}
+}
+
+// TestMessageViewBothPartsPlainPreferenceKeepsPlainPart pins the other half of
+// ADR-0008: when a real plain part exists the plain preference renders it as it
+// arrived — escaped by the template, never re-extracted from the HTML part.
+func TestMessageViewBothPartsPlainPreferenceKeepsPlainPart(t *testing.T) {
+	src := &fakeMessageSource{opened: &OpenedMessage{UID: 1, Message: &mailparse.Message{
+		Header: mailparse.Header{Subject: "Both parts"},
+		Plain:  "plain first line\n<b>not markup</b>",
+		HTML:   `<p>the html part</p>`,
+	}}}
+	s := messageViewServer(t, &fakeMessageStore{}, src)
+
+	body := renderMessageView(t, s, "/mail/message?folder=INBOX&uid=1")
+
+	frag := renderedPlainText(t, body)
+	if !strings.Contains(frag, "plain first line") {
+		t.Errorf("plain part missing:\n%s", frag)
+	}
+	if !strings.Contains(frag, "&lt;b&gt;not markup&lt;/b&gt;") {
+		t.Errorf("plain part was not rendered verbatim:\n%s", frag)
+	}
+	if strings.Contains(frag, "the html part") {
+		t.Errorf("HTML part rendered even though plain was present:\n%s", frag)
+	}
+}
+
+// TestMessageViewHTMLOnlyHTMLPreferenceShowsFrame keeps the frame for the
+// reader who asked for HTML: the text fallback only serves the plain
+// preference, and the rendered body is still a single frame.
+func TestMessageViewHTMLOnlyHTMLPreferenceShowsFrame(t *testing.T) {
+	src := htmlOnlySource(`<p>Hello <b>bold</b> world</p>`)
+	s := messageViewServer(t, &fakeMessageStore{}, src)
+
+	body := renderMessage(t, s, "/mail/message?folder=INBOX&uid=1", htmlReader())
+
+	if got := strings.Count(body, `class="message-body`); got != 1 {
+		t.Errorf("message body rendered %d times, want 1:\n%s", got, body)
+	}
+	if !strings.Contains(body, frameOpenTag) {
+		t.Fatalf("HTML preference lost the frame:\n%s", body)
+	}
+	if strings.Contains(body, `<pre class="message-body">`) {
+		t.Errorf("HTML preference rendered the plain body too:\n%s", body)
+	}
+	if frame := frameDoc(body); !strings.Contains(frame, "<b>bold</b>") {
+		t.Errorf("HTML body was not rendered as HTML:\n%s", frame)
+	}
+}
+
+// TestMessageViewHTMLOnlyWithNoTextKeepsFrame covers what the fallback must not
+// hide: a body with no text at all — an image-only newsletter — extracts to
+// nothing, so the plain preference keeps the sanitized frame rather than
+// rendering an empty <pre> and dropping the message's only content.
+func TestMessageViewHTMLOnlyWithNoTextKeepsFrame(t *testing.T) {
+	src := htmlOnlySource(`<p><img src="http://images.example.test/a.png" alt="pic"></p>`)
+	s := messageViewServer(t, &fakeMessageStore{}, src)
+
+	body := renderMessageView(t, s, "/mail/message?folder=INBOX&uid=1")
+
+	if !strings.Contains(body, frameOpenTag) {
+		t.Fatalf("text-free HTML body lost the frame:\n%s", body)
+	}
+	if strings.Contains(body, `<pre class="message-body">`) {
+		t.Errorf("text-free HTML body rendered an empty plain body:\n%s", body)
+	}
+}
+
+// TestMessageViewHTMLFallbackSanitized covers the HTML path: a message that
+// carries only HTML renders it sanitized inside the frame for the reader who
+// asked for HTML, rather than as extracted text. Remote content is rewritten by
+// policy; this input carries none.
 func TestMessageViewHTMLFallbackSanitized(t *testing.T) {
 	src := &fakeMessageSource{opened: &OpenedMessage{UID: 1, Message: &mailparse.Message{
 		Header: mailparse.Header{Subject: "HTML only"},
@@ -436,7 +557,7 @@ func TestMessageViewHTMLFallbackSanitized(t *testing.T) {
 	}}}
 	s := messageViewServer(t, &fakeMessageStore{}, src)
 
-	body := renderMessageView(t, s, "/mail/message?folder=INBOX&uid=1")
+	body := renderMessage(t, s, "/mail/message?folder=INBOX&uid=1", htmlReader())
 
 	frame := frameDoc(body)
 	for _, want := range []string{"Hello", "world", "second line", "<b>HTML</b>"} {
@@ -449,11 +570,12 @@ func TestMessageViewHTMLFallbackSanitized(t *testing.T) {
 	}
 }
 
-// TestMessageViewMalformedHTMLStaysClean re-scopes review-19's FIX 1: the
+// TestMessageViewMalformedHTMLStaysClean re-scopes review-19's FIX 1. The
 // original html2text error fallback is gone (ticket 25 replaced it with
-// sanitize.RenderBody), so this covers the same concern on the current path. A
-// malformed HTML-only message must still render through the sanitizer with no
-// raw or unsafe tag surviving — the fragment is clean, not escaped markup.
+// sanitize.RenderBody), and ticket 19 made the plain preference extract the
+// text of an HTML-only part, so on that path this asserts the extraction: a
+// malformed document must still yield the readable text with no raw or unsafe
+// tag surviving — a clean fragment, not escaped markup.
 func TestMessageViewMalformedHTMLStaysClean(t *testing.T) {
 	src := &fakeMessageSource{opened: &OpenedMessage{UID: 1, Message: &mailparse.Message{
 		Header: mailparse.Header{Subject: "Malformed HTML"},
