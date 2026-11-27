@@ -1,9 +1,12 @@
 package sanitize
 
 import (
+	"fmt"
+	"math"
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -146,6 +149,88 @@ func TestFrameQuoteRampMatchesAppCSS(t *testing.T) {
 	}
 }
 
+// TestFrameDarkSurfaceLandsOnTheDarkBackground pins the two ends of a derived
+// literal (ticket 27). The frame's dark rule cannot read app.css's tokens across
+// the opaque-origin srcdoc boundary, so its background-color is a literal — but
+// it is not a free one: it is the colour that, run through the rule's own
+// filter, must come out as the dark palette's `--bg`. Inverting the light `--bg`
+// instead trades a black seam for an olive one (measured, ticket 27: #f4f0d9 →
+// #151100 against #232a2e), so the check recomputes the filter rather than
+// comparing against a second hardcoded colour. A palette change on either side,
+// or a change to the filter parameters, fails here and asks for both ends to be
+// recomputed together — the same discipline as TestFrameQuoteRampMatchesAppCSS,
+// applied to a value app.css never restates.
+func TestFrameDarkSurfaceLandsOnTheDarkBackground(t *testing.T) {
+	appCSS, err := os.ReadFile("../../static/app.css")
+	if err != nil {
+		t.Fatalf("read static/app.css: %v", err)
+	}
+
+	frameDark := dedent(cssMediaBlock(t, messageFrameCSS, "(prefers-color-scheme: dark)"))
+	frameSurface := cssHexDeclaration(t, cssRuleBody(t, frameDark, "html[data-dark-mail]"), "background-color")
+
+	appDark := dedent(cssMediaBlock(t, string(appCSS), "(prefers-color-scheme: dark)"))
+	wantBG := cssHexDeclaration(t, cssRuleBody(t, appDark, ":root"), "--bg")
+
+	got := invertThenHueRotate180(t, frameSurface)
+	if got != wantBG {
+		t.Errorf("the frame's dark surface %s filters to %s, not the dark palette's --bg %s: "+
+			"recompute the pair — set html[data-dark-mail] background-color so that "+
+			"invert(1) hue-rotate(180deg) of it equals app.css's dark --bg",
+			frameSurface, got, wantBG)
+	}
+}
+
+// cssHexDeclaration returns the #rrggbb literal body sets for one property,
+// expanding a #rgb shorthand so both spellings of a colour name the same value.
+// The property is matched at the start of a declaration, so `--bg` never answers
+// for `--bg-hover` and `background-color` never answers for `background`.
+func cssHexDeclaration(t *testing.T, body, property string) string {
+	t.Helper()
+
+	decl := regexp.MustCompile(`(?m)^\s*` + regexp.QuoteMeta(property) + `:\s*#([0-9a-fA-F]{6}|[0-9a-fA-F]{3});`)
+	m := decl.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("no %s hex literal in:\n%s", property, body)
+	}
+	hex := strings.ToLower(m[1])
+	if len(hex) == 3 {
+		hex = string([]byte{hex[0], hex[0], hex[1], hex[1], hex[2], hex[2]})
+	}
+	return "#" + hex
+}
+
+// invertThenHueRotate180 applies the frame's dark transform to one hex colour
+// the way the engine does: channel-wise invert(1), then the hue-rotate(180deg)
+// matrix from the filter-effects spec, both in sRGB, each channel clamped to
+// the byte range.
+func invertThenHueRotate180(t *testing.T, hex string) string {
+	t.Helper()
+
+	var rgb [3]float64
+	for i := range rgb {
+		v, err := strconv.ParseUint(hex[1+i*2:1+i*2+2], 16, 8)
+		if err != nil {
+			t.Fatalf("parse %s: %v", hex, err)
+		}
+		rgb[i] = float64(255 - v)
+	}
+
+	// The 180° hue filter: cos(180°) = -1 and sin(180°) = 0 collapse the spec
+	// matrix to these coefficients.
+	matrix := [3][3]float64{
+		{-0.574, 1.430, 0.144},
+		{0.426, 0.430, 0.144},
+		{0.426, 1.430, -0.856},
+	}
+	var out [3]byte
+	for row := range out {
+		v := matrix[row][0]*rgb[0] + matrix[row][1]*rgb[1] + matrix[row][2]*rgb[2]
+		out[row] = byte(min(max(math.Round(v), 0), 255))
+	}
+	return fmt.Sprintf("#%02x%02x%02x", out[0], out[1], out[2])
+}
+
 // cssRuleBody returns the declarations of the first rule whose selector is
 // exactly selector, matched on the selector plus its opening brace so a more
 // specific selector never answers for a less specific one.
@@ -182,7 +267,9 @@ func TestFrameStylesheetCarriesTheDarkTransform(t *testing.T) {
 		// so they must be the light ones; aerion asks for dark UA chrome and
 		// inverts it back.
 		"color-scheme: light;",
-		"background-color: #fff;",
+		// The derived light-side partner of the dark --bg; ticket 27 and
+		// TestFrameDarkSurfaceLandsOnTheDarkBackground own the value.
+		"background-color: #d0d7db;",
 	} {
 		if !strings.Contains(root, want) {
 			t.Errorf("the dark-transform rule is missing %q:\n%s", want, root)
@@ -216,10 +303,14 @@ func TestFrameStylesheetCarriesTheDarkTransform(t *testing.T) {
 	}
 
 	// Print resets the transform rather than tuning it, so paper gets the
-	// colours the message was sent in.
+	// colours the message was sent in. Its background stays white: paper is not a
+	// palette, and #fff there is not the dark rule's input (ticket 27).
 	paper := dedent(cssMediaBlock(t, messageFrameCSS, "print"))
 	if got := cssRuleBody(t, paper, "html[data-dark-mail]"); !strings.Contains(got, "filter: none;") {
 		t.Errorf("print does not reset the dark transform:\n%s", got)
+	}
+	if got := cssHexDeclaration(t, cssRuleBody(t, paper, "html[data-dark-mail]"), "background-color"); got != "#ffffff" {
+		t.Errorf("print background is %s, want #ffffff: paper is white, not a palette tone", got)
 	}
 	if got := cssRuleBody(t, paper, "html[data-dark-mail] [data-no-invert]"); !strings.Contains(got, "filter: none;") {
 		t.Errorf("print does not reset the example elements' counter-filter:\n%s", got)

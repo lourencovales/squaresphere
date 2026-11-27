@@ -51,6 +51,18 @@
    *   asks for dark UA chrome and then inverts it back, which is why its form
    *   controls and scrollbars disagree with the content around them.
    *
+   * The background-color is the derived light-side partner of the dark palette's
+   * --bg (aerion ticket 27): invert(1) gives #d0d7db → #2f2824, and
+   * hue-rotate(180deg) turns that into #232a2e, the dark --bg to the channel, so
+   * the frame's own canvas and the page around it are one tone instead of the
+   * black slab a #fff input inverts to. It is a literal because the filter runs
+   * on the light side of the boundary: this sheet styles the unfiltered document
+   * and app.css's tokens cannot cross the srcdoc origin, so both ends are
+   * literals and must be recomputed together — if the dark --bg changes, or the
+   * filter parameters do, this value is the inverse of the new pair and
+   * TestFrameDarkSurfaceLandsOnTheDarkBackground fails until it is. The sheet
+   * states no light-mode background: here the colour is only the filter's input.
+   *
    * Known limit, not a defect: this is a colour transform, so content whose
    * meaning is a colour comes back shifted — a diff's red and green, a status
    * badge, a brand accent, a chart. It is the honest ceiling of inverting arbitrary
@@ -58,7 +70,7 @@
   html[data-dark-mail] {
     filter: invert(1) hue-rotate(180deg);
     color-scheme: light;
-    background-color: #fff;
+    background-color: #d0d7db;
   }
 
   /* Replacements, not content: an image is re-inverted so photos, logos and

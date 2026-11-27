@@ -1,6 +1,6 @@
 # 27: The dark-mail surface sits on the palette, not on black
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** (none)
 
@@ -105,3 +105,45 @@ painted the surface. The per-message toggle (`dark=off`) remains the escape hatc
 
 `internal/sanitize/message.css`, `internal/sanitize/frame_css_test.go`, `DESIGN.md` (the
 **Dark mail content** bullet's quoted declaration), and this ticket.
+
+## Implementation
+
+The rule now reads `background-color: #d0d7db` with the derivation, the both-ends
+sync rule and the srcdoc-literal reason in its comment
+(`internal/sanitize/message.css`); light mode still states no base background and
+the print block still resets to `#fff` (paper is not a palette).
+
+**The guard.** `TestFrameDarkSurfaceLandsOnTheDarkBackground` reads the frame
+literal out of the dark rule, reads the dark `--bg` out of `static/app.css`, runs
+the literal through invert(1) then the 180° hue matrix in the test and requires
+channel equality; the failure names both ends and says to recompute the pair.
+Mutation-checked both ways: with the frame at `#f4f0d9` it fails with
+`#f4f0d9 filters to #151100, not ... #232a2e` (the ticket's measured olive
+landing, reproduced by the maths rather than restated), and with app.css's dark
+`--bg` moved to `#222a2e` it fails naming the new token. `TestFrameStylesheetCarriesTheDarkTransform`
+moved from `#fff` to the new literal and gained a print-background assertion so
+the two `background-color` declarations are not "unified" later.
+
+**The measurement, redone** (`cmd/shots`, `chrome-headless-shell` 200, the
+crafted dark-mail messages, `-pages message,message-row1,message-row2` at
+1440x900 dark, run first against the pre-change app on `:8080` and then against a
+build of this change on `:8090`):
+
+| capture | before | after |
+| --- | --- | --- |
+| `message` (uid 38288, no paint of its own) | frame slab 426 382 px of `#000000` | 0 px of `#000000`; `#232a2e` count rose by 426 384 |
+| `message-row1` (uid 38284) | slab 418 841 px of `#000000` | canvas `#232a2e`; 139 645 px of `#000000` remain in a smaller band (x 522..1184, y 249..470) — the sender's own paint |
+| `message-row2` (uid 38283, self-dark, unmarked) | 0 px of `#000000` | byte-identical PNG |
+
+So the frame's own canvas now lands on the dark `--bg` exactly, and the residual
+black in `message-row1` is the known limit below (a sender-painted surface), not
+a seam: the filter inverts *their* colour. All fifteen light-mode captures of the
+same three pages are byte-identical before and after, which is acceptance (a)'s
+"light mode stays byte-identical" measured rather than argued.
+
+`DESIGN.md`'s **Dark mail content** bullet quotes `#d0d7db` and carries one clause
+of derivation plus the "both literals recomputed together" rule. Its chroma-loss
+known limit (ticket 18's rider) was already present and is not duplicated.
+
+Gates: `go build ./...`, `go vet ./...`, `go test ./internal/sanitize/
+./internal/server/ -count=1`, and `go test ./... -count=1` all green.

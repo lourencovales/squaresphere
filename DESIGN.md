@@ -569,17 +569,23 @@ element is never partially rounded.
 - **Dark mail content** — a light email is inverted inside the message frame, so a
   sender's hard-coded white background does not paint a bright rectangle in the
   dark reader. The transform is one CSS filter on the frame document's root
-  (`filter: invert(1) hue-rotate(180deg)`, `background-color: #fff`,
+  (`filter: invert(1) hue-rotate(180deg)`, `background-color: #d0d7db`,
   `color-scheme: light`), with the replaced elements — `img`, `video`, nested
   `iframe` and `[data-no-invert]` — re-inverted so photos, logos and screenshots
   keep their colours, and a `@media print` block that resets both. It lives in
   `internal/sanitize/message.css` beside the quote ramp, because the frame is the
-  one context `app.css` cannot reach. Three things gate it and no others: the
-  browser's own `prefers-color-scheme` (the same preference the app's palette
-  follows, so the frame needs no class, no script and no value plumbing), the
-  reader's **Dark message content** setting, and the message itself — a message
-  that ships a `color-scheme` meta tag or a `prefers-color-scheme: dark` rule has
-  said it styles its own dark variant, and inverting it would render it light.
+  one context `app.css` cannot reach. That surface is the derived light-side
+  partner of the dark palette's `bg`: `invert(1)` then `hue-rotate(180deg)` of
+  `#d0d7db` lands on `#232a2e` exactly, so the frame's own canvas is the page's
+  tone instead of the black a `#fff` input inverts to, and both literals are
+  recomputed together when either palette changes (a test computes the filter and
+  compares, since the frame cannot read `app.css`'s tokens). Three things gate it
+  and no others: the browser's own `prefers-color-scheme` (the same preference
+  the app's palette follows, so the frame needs no class, no script and no value
+  plumbing), the reader's **Dark message content** setting, and the message
+  itself — a message that ships a `color-scheme` meta tag or a
+  `prefers-color-scheme: dark` rule has said it styles its own dark variant, and
+  inverting it would render it light.
   The message view's per-message toggle overrides all three for the one view,
   carrying `dark=on`/`dark=off` in the message URL. Parameters are fixed: the
   transform is a full invert, so the image counter-filter's invert cancels
