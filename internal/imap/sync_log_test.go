@@ -117,3 +117,41 @@ func TestSyncerLogsRevalidateAtDebug(t *testing.T) {
 		t.Errorf("ladder re-validate logged at %s, want DEBUG (per-folder re-validate)", rec.level)
 	}
 }
+
+// TestSyncerLogsDegradedDecodeAtWarn proves a message the app could not fully
+// read is reported once at the warn tier on the branch that wipes and rebuilds
+// the folder: that row is a first decode attempt, and a folder carrying an
+// unreadable message is a degraded path an operator should see at the default
+// level. Per-message work on the patch path stays at debug, so a permanently
+// degraded message cannot flood the log.
+func TestSyncerLogsDegradedDecodeAtWarn(t *testing.T) {
+	const decodeErr = "line 2 is not a header field"
+	handler := &captureHandler{}
+	syncer := imap.NewSyncerWithLogger(&fakeEnvelopeWriter{}, &fakeIndexWriter{}, slog.New(handler))
+	conn := &fakeMailboxConn{
+		selectData: &goimap.SelectData{UIDValidity: 1000, UIDNext: 3, NumMessages: 2, HighestModSeq: 42},
+		uids:       []goimap.UID{2, 1},
+		degraded:   map[goimap.UID]string{1: decodeErr},
+	}
+
+	if _, err := syncer.Sync(t.Context(), conn, 7, "INBOX", 10); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+
+	rec, ok := handler.find("imap: degraded message metadata")
+	if !ok {
+		t.Fatal("a degraded decode logged nothing")
+	}
+	if rec.level != slog.LevelWarn {
+		t.Errorf("degraded decode logged at %s, want WARN (a carried-on message)", rec.level)
+	}
+	if got := rec.attrs["uid"]; got != uint64(1) {
+		t.Errorf("uid field = %v, want 1", got)
+	}
+	if got := rec.attrs["decode_error"]; got != decodeErr {
+		t.Errorf("decode_error field = %v, want %q", got, decodeErr)
+	}
+	if got := rec.attrs["mailbox"]; got != "INBOX" {
+		t.Errorf("mailbox field = %v, want INBOX", got)
+	}
+}

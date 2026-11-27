@@ -113,6 +113,42 @@ func TestMailMessagesEmptyEnvelopeDocument(t *testing.T) {
 	}
 }
 
+// TestMailMessagesRendersDegradedRow proves a message sync had to salvage still
+// reaches the list: the row is written with whatever headers survived, so a page
+// containing one renders the rest of its metadata instead of failing, and a
+// degraded row whose whole block was unreadable renders blank rather than as an
+// error. This is the read half of ticket 11's bookkeeping — the row set and the
+// list's cached count keep agreeing because the message is cached, not skipped.
+func TestMailMessagesRendersDegradedRow(t *testing.T) {
+	rows := []cache.Envelope{{
+		UID:            7,
+		Envelope:       envelopeJSON(t, imap.Envelope{Subject: "Survivor", From: []imap.Address{{Name: "Ana"}}}),
+		DecodeState:    imap.DecodeStateDegraded,
+		DecodeErr:      "line 2 is not a header field",
+		DecodeAttempts: 1,
+	}, {
+		UID:            6,
+		Envelope:       envelopeJSON(t, imap.Envelope{}),
+		DecodeState:    imap.DecodeStateDegraded,
+		DecodeErr:      "line 1 is a continuation with no field before it",
+		DecodeAttempts: 1,
+	}}
+
+	got, err := mailMessages(rows)
+	if err != nil {
+		t.Fatalf("mailMessages: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("rendered %d rows, want both degraded rows", len(got))
+	}
+	if got[0].Subject != "Survivor" || got[0].From != "Ana" {
+		t.Errorf("row = %+v, want the salvaged subject and sender", got[0])
+	}
+	if got[1].Subject != "" || got[1].From != "" {
+		t.Errorf("row = %+v, want a blank row for an unreadable block", got[1])
+	}
+}
+
 // TestMailMessagesCorruptEnvelopeFails proves a row whose JSON cannot decode
 // surfaces as an error rather than a silently blank row.
 func TestMailMessagesCorruptEnvelopeFails(t *testing.T) {

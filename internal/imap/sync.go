@@ -34,7 +34,15 @@ type FetchedMessage struct {
 	Size         int64
 	InternalDate time.Time
 	Envelope     []byte // JSONB document for envelope_cache.envelope
+	// DecodeErr is non-empty when the message's header block would not parse and
+	// was salvaged: it describes what was dropped. It is a fact recorded about a
+	// degraded message, not a fetch failure — the message still yields a row.
+	DecodeErr string
 }
+
+// DecodeStateDegraded is the envelope_cache.decode_state value of a row whose
+// header block had to be salvaged. Zero means the block parsed as it stood.
+const DecodeStateDegraded int16 = 1
 
 // EnvelopeRecord is one envelope_cache row sync writes: the message key, its
 // decoded list metadata and the flag bitmask.
@@ -48,6 +56,14 @@ type EnvelopeRecord struct {
 	ModSeq       uint64
 	Size         int64
 	InternalDate time.Time
+	// DecodeState, DecodeErr and DecodeAttempts record a degraded decode: the
+	// state is DecodeStateDegraded, the error says what was dropped, and the
+	// attempt count says the row is the product of a decode that did not fully
+	// succeed (0 means a readable message). The store keeps a recorded mark
+	// across a later write that carries none, so a resync cannot erase it.
+	DecodeState    int16
+	DecodeErr      string
+	DecodeAttempts int32
 }
 
 // MailboxState is the mailbox_index bookkeeping sync records once a cold sync
@@ -373,6 +389,9 @@ func (s *Syncer) writeNextPage(ctx context.Context, conn MailboxConn, cs *ColdSy
 	if err := s.envelopes.UpsertBatch(ctx, records); err != nil {
 		return 0, false, fmt.Errorf("imap: sync %q: cache uids %d..%d: %w", cs.mailbox, pageUIDs[0], pageUIDs[len(pageUIDs)-1], err)
 	}
+	for _, r := range records {
+		s.logDegradedDecode(ctx, cs.mailbox, r, slog.LevelWarn)
+	}
 	cs.cached += len(records)
 	cs.nextStart = end
 	if hasNext {
@@ -399,9 +418,27 @@ func (cs *ColdSync) state(syncing bool) MailboxState {
 	}
 }
 
+// logDegradedDecode records one message whose header block had to be salvaged.
+// A rebuild wipes the mailbox's rows before it writes, so a degraded row there
+// is that row's first decode attempt and warrants the warn tier: the one line
+// that says this folder carries a message the app could not fully read. The
+// patch path cannot tell a first attempt from a repeat without reading the row
+// back, and per-message work belongs at debug anyway, so it logs there — never
+// repeating a warning about a folder the operator was already told about.
+func (s *Syncer) logDegradedDecode(ctx context.Context, mailbox string, r EnvelopeRecord, level slog.Level) {
+	if r.DecodeErr == "" {
+		return
+	}
+	s.logger.Log(ctx, level, "imap: degraded message metadata",
+		"user_id", r.UserID, "mailbox", mailbox, "uid", r.UID, "decode_error", r.DecodeErr)
+}
+
 // envelopeRecord maps one fetched message to the cache row sync writes.
+// envelopeRecord maps one fetched message to the cache row sync writes. A
+// message whose header block was salvaged carries the degraded mark, so its row
+// records the failure instead of looking like a message with an empty subject.
 func envelopeRecord(userID int64, mailbox string, uidValidity uint32, m FetchedMessage) EnvelopeRecord {
-	return EnvelopeRecord{
+	r := EnvelopeRecord{
 		UserID:       userID,
 		Mailbox:      mailbox,
 		UIDValidity:  uidValidity,
@@ -412,6 +449,12 @@ func envelopeRecord(userID int64, mailbox string, uidValidity uint32, m FetchedM
 		Size:         m.Size,
 		InternalDate: m.InternalDate,
 	}
+	if m.DecodeErr != "" {
+		r.DecodeState = DecodeStateDegraded
+		r.DecodeErr = m.DecodeErr
+		r.DecodeAttempts = 1
+	}
+	return r
 }
 
 // stateFrom maps fresh SELECT data to the mailbox index row sync records.
@@ -524,7 +567,7 @@ func (c *Conn) FetchListMetadata(uids []goimap.UID) ([]FetchedMessage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("imap: fetch list metadata: %w", err)
 	}
-	return decodeListMetadata(bufs)
+	return decodeListMetadata(bufs), nil
 }
 
 // listMetadataOptions is the FETCH item set shared by the cold and incremental
@@ -547,14 +590,14 @@ func listMetadataOptions() *goimap.FetchOptions {
 }
 
 // decodeListMetadata turns collected FETCH buffers into list metadata, decoding
-// each message's envelope JSON from its header section.
-func decodeListMetadata(bufs []*imapclient.FetchMessageBuffer) ([]FetchedMessage, error) {
+// each message's envelope JSON from its header section. A message that cannot be
+// decoded is carried with DecodeErr set, so one unreadable message costs its own
+// metadata rather than the whole page: only a wire or Collect failure is fatal,
+// and that happens before this point.
+func decodeListMetadata(bufs []*imapclient.FetchMessageBuffer) []FetchedMessage {
 	out := make([]FetchedMessage, 0, len(bufs))
 	for _, buf := range bufs {
-		envelope, err := decodeEnvelope(headerBytes(buf), hasAttachment(buf.BodyStructure))
-		if err != nil {
-			return nil, fmt.Errorf("imap: decode uid %d: %w", buf.UID, err)
-		}
+		envelope, decodeErr := decodeEnvelope(headerBytes(buf), hasAttachment(buf.BodyStructure))
 		out = append(out, FetchedMessage{
 			UID:          buf.UID,
 			Flags:        flagsBitmask(buf.Flags),
@@ -562,9 +605,10 @@ func decodeListMetadata(bufs []*imapclient.FetchMessageBuffer) ([]FetchedMessage
 			Size:         buf.RFC822Size,
 			InternalDate: buf.InternalDate,
 			Envelope:     envelope,
+			DecodeErr:    decodeErr,
 		})
 	}
-	return out, nil
+	return out
 }
 
 // headerBytes returns the raw header section from a collected FETCH buffer.

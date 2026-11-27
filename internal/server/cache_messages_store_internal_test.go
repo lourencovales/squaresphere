@@ -1,7 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"log/slog"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -254,4 +258,87 @@ func TestCachedMessageStoreColdSyncReportsNoChange(t *testing.T) {
 	if changed {
 		t.Error("cold sync reported changed=true; a still-filling folder would hot-loop the poll")
 	}
+}
+
+// updateRecorder is the mailboxIndex seam with a record of every write, so a test
+// can prove the store left a folder's index alone.
+type updateRecorder struct {
+	fakeIndex
+	updates []cache.MailboxState
+}
+
+// Update records the state the store asked for.
+func (r *updateRecorder) Update(_ context.Context, s cache.MailboxState) error {
+	r.updates = append(r.updates, s)
+	return nil
+}
+
+// failingAcquirer is the leaseAcquirer seam with no connection to hand out, so a
+// test can drive the background fill's acquire failure.
+type failingAcquirer struct{ err error }
+
+// Acquire fails with the configured error.
+func (a failingAcquirer) Acquire(context.Context, string, string) (mailboxLease, error) {
+	return nil, a.err
+}
+
+// TestCachedMessageStoreLogsBackgroundFillFailure proves the background fill's
+// failures are no longer silent (ticket 11): a failing FillColdSync is one error
+// line naming the account and folder, the fill stops instead of retrying the same
+// page in a tight loop, and the mailbox index is left marked syncing so the next
+// list request restarts it. Before the fix both exits returned without a line, so
+// a folder truncated at page 1 read exactly like a folder with no older mail.
+func TestCachedMessageStoreLogsBackgroundFillFailure(t *testing.T) {
+	t.Run("fill fails", func(t *testing.T) {
+		var logs bytes.Buffer
+		var fills atomic.Int32
+		syncer := &fakeFolderSyncer{
+			fillColdSync: func(context.Context) (int, bool, error) {
+				fills.Add(1)
+				return 0, false, errors.New("imap: sync \"INBOX\": fetch uids 50..1: broken connection")
+			},
+		}
+		idx := &updateRecorder{fakeIndex: fakeIndex{err: cache.ErrNotFound}}
+		store := &CachedMessageStore{
+			leases: fakeAcquirer{lease: &fakeLease{}},
+			index:  idx,
+			flight: newSingleFlight(),
+			syncer: syncer,
+			log:    slog.New(slog.NewTextHandler(&logs, nil)),
+		}
+
+		store.fillColdSync(t.Context(), coldQuery(), &imap.ColdSync{})
+
+		got := logs.String()
+		if !strings.Contains(got, "level=ERROR") || !strings.Contains(got, "background folder fill failed") {
+			t.Errorf("logged %q, want one ERROR line for the failed fill", got)
+		}
+		if !strings.Contains(got, "mailbox=INBOX") || !strings.Contains(got, "user_id=7") {
+			t.Errorf("logged %q, want the account and folder named", got)
+		}
+		if n := fills.Load(); n != 1 {
+			t.Errorf("fill ran %d times after failing, want 1 (a failure must not retry in place)", n)
+		}
+		if len(idx.updates) != 0 {
+			t.Errorf("the store wrote the mailbox index %+v; a failed fill must leave the folder syncing", idx.updates)
+		}
+	})
+
+	t.Run("lease fails", func(t *testing.T) {
+		var logs bytes.Buffer
+		store := &CachedMessageStore{
+			leases: failingAcquirer{err: errors.New("imap: pool exhausted")},
+			index:  &updateRecorder{fakeIndex: fakeIndex{err: cache.ErrNotFound}},
+			flight: newSingleFlight(),
+			syncer: &fakeFolderSyncer{},
+			log:    slog.New(slog.NewTextHandler(&logs, nil)),
+		}
+
+		store.fillColdSync(t.Context(), coldQuery(), &imap.ColdSync{})
+
+		got := logs.String()
+		if !strings.Contains(got, "level=ERROR") || !strings.Contains(got, "could not acquire a connection") {
+			t.Errorf("logged %q, want one ERROR line for the failed lease", got)
+		}
+	})
 }

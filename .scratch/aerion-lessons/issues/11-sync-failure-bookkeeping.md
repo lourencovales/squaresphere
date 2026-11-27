@@ -1,6 +1,6 @@
 # 11: Per-message sync failures must be bookkeeping, not batch fatality
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** 08 (finding: `08-per-message-sync-failures.md`, `## Answer`)
 
@@ -133,3 +133,74 @@ currently swallows the failure either logs it or surfaces it.
 (+ its test), `internal/server/messages.go` (the `Unreadable` flag into the list view),
 `templates/partials/message-list.html` (the marker), `migrations/postgres/0010_envelope_decode_state.sql`,
 `migrations/sqlite/0011_envelope_decode_state.sql`.
+
+## Implementation
+
+**Decode is total.** `mailparse.SalvageHeader` (next to `ensureHeaderTerminated`, so
+`internal/imap` did not grow a header parser) parses a block as it stands and, when
+`net/mail` rejects it, drops the lines that are not valid fields or continuation of one
+and re-parses the rest, returning a description of the first line dropped.
+`decodeEnvelope` is now `(doc []byte, decodeErr string)`; `decodeListMetadata` returns no
+error at all, so only a wire/`Collect` failure is fatal. `FetchedMessage.DecodeErr` and
+`EnvelopeRecord.{DecodeState,DecodeErr,DecodeAttempts}` carry it, `DecodeStateDegraded`
+is the column's `1`.
+
+**Recorded on the envelope row.** `cache.Envelope` gained `DecodeState int16`,
+`DecodeErr string`, `DecodeAttempts int32`; both writers (Postgres and SQLite `Upsert` /
+`UpsertBatch`) insert them and their `DO UPDATE SET` keeps a recorded mark when the
+incoming write carries none, so a resync cannot erase it. All read projections carry them
+(one shared `envelopeColumns` const per backend, one shared scan helper), so list, filtered
+list, folder search and cross-folder search agree.
+
+**Migrations.** `migrations/postgres/0010_envelope_decode_state.sql` and
+`migrations/sqlite/0011_envelope_decode_state.sql` add the same four columns to
+`envelope_cache` (`decode_state smallint NOT NULL DEFAULT 0`, `decode_error text NOT NULL
+DEFAULT ''`, `decode_attempts integer NOT NULL DEFAULT 0`, nullable `decode_last_attempt`)
+and are entered in `schema_test.go`'s rename map and golden set; `docs/deployment.md`
+records the migration under "v1.11 adds a migration too", as that gate requires.
+
+**Logging.** `Syncer.logDegradedDecode` logs `warn` once per degraded message on the
+cold/rebuild path (those rows were just wiped, so it is the row's first attempt) and
+`debug` on the patch path, where the syncer cannot tell a first attempt from a repeat
+without reading the row back and per-message work belongs at debug. `CachedMessageStore`
+now holds a logger (`slog.Default()` from `NewCachedMessageStore`, falling back to it for a
+bare value) and logs both `fillColdSync` exits — failed lease and failed fill — at `error`
+instead of returning silently.
+
+**Files touched:** `internal/mailparse/parse.go`, `internal/imap/envelope.go`,
+`internal/imap/sync.go`, `internal/imap/incremental.go`, `internal/cache/envelopes.go`,
+`internal/cache/search.go`, `internal/storage/sqlite/cache.go`,
+`internal/storage/conformance/conformance.go`, `internal/storage/migratestore/tables.go`,
+`internal/server/cache_messages.go`, the two migrations, `docs/deployment.md`,
+`migrations/schema_test.go` and the tests below.
+
+**Tests added:** `internal/mailparse` `TestSalvageHeader{DropsUnparseableLines,
+DropsLeadingContinuation,KeepsACleanBlock,EmptyBlock}`; `internal/imap`
+`TestDecodeEnvelopeSalvagesGarbageLine`, `TestDecodeEnvelopeSalvagesLeadingContinuation`,
+`TestSyncerWritesEveryRowOfAPageWithOneDegradedMessage`,
+`TestSyncerPatchAdvancesModSeqPastADegradedMessage`,
+`TestSyncerLogsDegradedDecodeAtWarn`; `internal/storage/conformance`
+`envelope_decode_bookkeeping` (both dialects; verified failing when the `DO UPDATE SET`
+stops preserving the mark); `internal/server`
+`TestCachedMessageStoreLogsBackgroundFillFailure` (fill error and lease error subtests) and
+`TestMailMessagesRendersDegradedRow`.
+
+**Scoped gate:** `go build ./... && go vet ./... && go test ./internal/imap/
+./internal/cache/ ./internal/server/ ./migrations/ -count=1` — all pass. Also run here:
+`go test ./internal/storage/...` (with `WEBMAIL_POSTGRES_DSN`, so the Postgres conformance
+half and the migratestore integration test ran against a real server) — all pass. Full
+suite: deferred to parent.
+
+**Deliberate deviations, for review:**
+- No `MailMessage.Unreadable` flag and no `message-list.html` marker: the template surface
+  was out of this pass's edit boundary, and a salvaged block usually still carries its
+  subject and sender, so the row renders the metadata it kept rather than a blank subject.
+  A row that lost everything renders blank (pinned by `TestMailMessagesRendersDegradedRow`).
+- `decode_last_attempt` lands as the ticket specifies but nothing writes it: the ticket's
+  record/struct enumeration stops at the three fields, and stamping it needs a clock seam
+  the ticket does not describe. NULL is the expected value on every row.
+- `internal/storage/migratestore/tables.go` was extended with the new columns: that tool
+  copies `envelope_cache` by default, so leaving them out would silently drop the
+  bookkeeping on a SQLite → Postgres copy.
+- `decode_attempts` is a record, not a growing count: a row is 1 when its row was written
+  by a failed decode and 0 otherwise, kept across writes that carry no decode information.

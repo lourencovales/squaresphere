@@ -22,6 +22,10 @@ type fakeMailboxConn struct {
 	// and changed is the canned response such a fetch returns.
 	changedSince []uint64
 	changed      []imap.FetchedMessage
+
+	// degraded marks UIDs whose fetch reports a salvaged header block, so a test
+	// can put an undecodable message in a page.
+	degraded map[goimap.UID]string
 }
 
 func (f *fakeMailboxConn) Select(context.Context, string) (*goimap.SelectData, error) {
@@ -34,7 +38,11 @@ func (f *fakeMailboxConn) FetchListMetadata(uids []goimap.UID) ([]imap.FetchedMe
 	f.fetched = append(f.fetched, slices.Clone(uids))
 	out := make([]imap.FetchedMessage, 0, len(uids))
 	for _, uid := range uids {
-		out = append(out, imap.FetchedMessage{UID: uid, Envelope: []byte(`{"subject":"m"}`)})
+		out = append(out, imap.FetchedMessage{
+			UID:       uid,
+			Envelope:  []byte(`{"subject":"m"}`),
+			DecodeErr: f.degraded[uid],
+		})
 	}
 	return out, nil
 }
@@ -313,5 +321,87 @@ func TestStartColdSyncEmptyMailboxCompletes(t *testing.T) {
 	}
 	if len(env.records) != 0 {
 		t.Errorf("wrote %d records, want 0", len(env.records))
+	}
+}
+
+// TestSyncerWritesEveryRowOfAPageWithOneDegradedMessage proves a message whose
+// header block could not be decoded costs its own metadata and nothing more: the
+// whole page is written, the sync returns nil, and the degraded row records the
+// failure instead of looking like a message with no subject.
+func TestSyncerWritesEveryRowOfAPageWithOneDegradedMessage(t *testing.T) {
+	const decodeErr = "line 2 is not a header field"
+	conn := &fakeMailboxConn{
+		selectData: &goimap.SelectData{UIDValidity: 1000, UIDNext: 4, NumMessages: 3, HighestModSeq: 42},
+		uids:       []goimap.UID{3, 2, 1},
+		degraded:   map[goimap.UID]string{2: decodeErr},
+	}
+	env := new(fakeEnvelopeWriter)
+	idx := new(fakeIndexWriter)
+
+	result, err := imap.NewSyncer(env, idx).Sync(t.Context(), conn, 7, "INBOX", 50)
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if result.Cached != 3 || len(env.records) != 3 {
+		t.Fatalf("cached %d records (wrote %d), want all 3 of the page", result.Cached, len(env.records))
+	}
+	for _, r := range env.records {
+		if r.UID == 2 {
+			if r.DecodeState != imap.DecodeStateDegraded {
+				t.Errorf("degraded row state = %d, want %d", r.DecodeState, imap.DecodeStateDegraded)
+			}
+			if r.DecodeErr != decodeErr {
+				t.Errorf("degraded row error = %q, want %q", r.DecodeErr, decodeErr)
+			}
+			if r.DecodeAttempts != 1 {
+				t.Errorf("degraded row attempts = %d, want 1", r.DecodeAttempts)
+			}
+			continue
+		}
+		if r.DecodeState != 0 || r.DecodeErr != "" || r.DecodeAttempts != 0 {
+			t.Errorf("uid %d carries decode bookkeeping %+v, want none for a readable message", r.UID, r)
+		}
+	}
+	if idx.state == nil || idx.state.Syncing {
+		t.Errorf("index = %+v, want a completed sync", idx.state)
+	}
+}
+
+// TestSyncerPatchAdvancesModSeqPastADegradedMessage proves the incremental path
+// is not stuck: a changed message that decodes badly is still written and the
+// index's HIGHESTMODSEQ advances past it, so the next sync does not recompute
+// the same CHANGEDSINCE window and fail on it forever.
+func TestSyncerPatchAdvancesModSeqPastADegradedMessage(t *testing.T) {
+	const decodeErr = "line 1 is a continuation with no field before it"
+	prev := imap.MailboxState{UserID: 1, Mailbox: "INBOX", UIDValidity: 1000, UIDNext: 11, HighestModSeq: 42, Exists: 2}
+	idx := &fakeIndexWriter{stored: &prev}
+	conn := &fakeMailboxConn{
+		selectData: &goimap.SelectData{UIDValidity: 1000, UIDNext: 12, NumMessages: 3, HighestModSeq: 50},
+		changed: []imap.FetchedMessage{
+			{UID: 11, Envelope: []byte(`{"subject":"new"}`), DecodeErr: decodeErr},
+			{UID: 2, Envelope: []byte(`{"subject":"flagged"}`)},
+		},
+	}
+	env := new(fakeEnvelopeWriter)
+
+	result, err := imap.NewSyncer(env, idx).Sync(t.Context(), conn, 1, "INBOX", 50)
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if result.Branch != imap.BranchPatch {
+		t.Fatalf("branch = %s, want patch", result.Branch)
+	}
+	if idx.state == nil {
+		t.Fatal("patch did not update the mailbox index")
+	}
+	if idx.state.HighestModSeq != 50 {
+		t.Errorf("HIGHESTMODSEQ = %d, want 50 so the next patch skips this window", idx.state.HighestModSeq)
+	}
+	if len(env.records) != 2 {
+		t.Fatalf("wrote %d records, want both changed messages", len(env.records))
+	}
+	got := env.records[0]
+	if got.UID != 11 || got.DecodeState != imap.DecodeStateDegraded || got.DecodeErr != decodeErr || got.DecodeAttempts != 1 {
+		t.Errorf("degraded patch record = %+v, want uid 11 with the decode mark and %q", got, decodeErr)
 	}
 }

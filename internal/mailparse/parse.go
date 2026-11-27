@@ -158,6 +158,87 @@ func headerFromRaw(raw []byte) (Header, error) {
 	return headerFromMailHeader(msg.Header), nil
 }
 
+// SalvageHeader parses a raw header block into a header without failing on the
+// two shapes net/mail rejects: a line that is not a field, and a block whose
+// first line is a continuation. The offending lines are dropped and the rest of
+// the block is parsed, so one malformed line costs that line rather than the
+// message's whole list metadata. The second result describes what was dropped
+// and is empty when the block parsed as it stood; when even the salvaged block
+// will not parse, the header is empty and the result is the parse error. It sits
+// here beside ensureHeaderTerminated so the app keeps one header parser, not
+// two.
+func SalvageHeader(raw []byte) (mail.Header, string) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return mail.Header{}, ""
+	}
+	msg, err := mail.ReadMessage(bytes.NewReader(ensureHeaderTerminated(raw)))
+	if err == nil {
+		return msg.Header, ""
+	}
+	block, dropped := dropMalformedHeaderLines(raw)
+	msg, serr := mail.ReadMessage(bytes.NewReader(ensureHeaderTerminated(block)))
+	if serr != nil {
+		return mail.Header{}, strings.TrimSpace(dropped + "; " + serr.Error())
+	}
+	return msg.Header, dropped
+}
+
+// dropMalformedHeaderLines returns raw with every line net/mail cannot accept
+// removed, and a description of the first line dropped. A continuation line is
+// kept only after a field line, since a block that starts with one has nothing
+// to continue; anything else that is not a field line is dropped too.
+func dropMalformedHeaderLines(raw []byte) ([]byte, string) {
+	var (
+		out       []byte
+		dropped   string
+		haveField bool
+		lineNo    int
+	)
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		lineNo++
+		line = strings.TrimSuffix(line, "\r")
+		if line == "" {
+			// A blank line ends the header block; anything after it is body.
+			break
+		}
+		if line[0] == ' ' || line[0] == '\t' {
+			if !haveField {
+				if dropped == "" {
+					dropped = fmt.Sprintf("line %d is a continuation with no field before it", lineNo)
+				}
+				continue
+			}
+		} else {
+			if !isFieldLine(line) {
+				if dropped == "" {
+					dropped = fmt.Sprintf("line %d is not a header field", lineNo)
+				}
+				continue
+			}
+			haveField = true
+		}
+		out = append(out, line...)
+		out = append(out, '\r', '\n')
+	}
+	return out, dropped
+}
+
+// isFieldLine reports whether line can start a header field: a field name of
+// printable US-ASCII other than colon and space, then a colon. It applies the
+// same rule net/mail does, so what it keeps parses.
+func isFieldLine(line string) bool {
+	name, _, ok := strings.Cut(line, ":")
+	if !ok || name == "" {
+		return false
+	}
+	for i := range len(name) {
+		if c := name[i]; c <= ' ' || c >= 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 // ensureHeaderTerminated appends the blank line net/mail requires when the raw
 // header block does not already end at one.
 func ensureHeaderTerminated(raw []byte) []byte {

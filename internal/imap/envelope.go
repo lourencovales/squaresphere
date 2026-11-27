@@ -7,12 +7,13 @@ package imap
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"net/mail"
 	"strings"
 	"time"
 
 	goimap "github.com/emersion/go-imap/v2"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
 )
 
 // Flag bit positions in envelope_cache.flags. A message's flags are stored as a
@@ -80,15 +81,16 @@ func flagsBitmask(flags []goimap.Flag) int32 {
 // attachment verdict into the JSONB document stored in the envelope cache. RFC
 // 2047 encoded words are decoded through the connection's WordDecoder so legacy
 // charsets survive. A message with no matching headers yields an empty envelope
-// rather than an error.
-func decodeEnvelope(raw []byte, hasAttachment bool) ([]byte, error) {
+// rather than an error, and one whose header block will not parse yields the
+// document its salvageable lines give: decodeErr then describes what was
+// dropped, and is empty for a block that parsed as it stood. Decoding is
+// therefore total, so one unreadable message can never abort the page it arrived
+// in; decodeErr is a recorded fact about the message, not a Go error.
+func decodeEnvelope(raw []byte, hasAttachment bool) (doc []byte, decodeErr string) {
 	env := Envelope{HasAttachment: hasAttachment}
 	if len(bytes.TrimSpace(raw)) > 0 {
-		msg, err := mail.ReadMessage(bytes.NewReader(raw))
-		if err != nil {
-			return nil, fmt.Errorf("parse list headers: %w", err)
-		}
-		h := msg.Header
+		var h mail.Header
+		h, decodeErr = mailparse.SalvageHeader(raw)
 		env.Subject = decodeHeader(h.Get("Subject"))
 		env.From = decodeAddressList(h, "From")
 		env.To = decodeAddressList(h, "To")
@@ -100,11 +102,10 @@ func decodeEnvelope(raw []byte, hasAttachment bool) ([]byte, error) {
 			env.Date = date
 		}
 	}
-	doc, err := json.Marshal(env)
-	if err != nil {
-		return nil, fmt.Errorf("encode envelope: %w", err)
-	}
-	return doc, nil
+	// Encoding cannot fail for this type — every field is a string, a slice of
+	// strings or a time.Time — so the message always has a document to write.
+	doc, _ = json.Marshal(env)
+	return doc, decodeErr
 }
 
 // decodeHeader decodes RFC 2047 encoded words, falling back to the raw value

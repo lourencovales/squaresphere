@@ -7,6 +7,7 @@ package imap
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	goimap "github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
@@ -72,9 +73,11 @@ func (s *Syncer) patch(ctx context.Context, conn MailboxConn, userID int64, mail
 		if err := ctx.Err(); err != nil {
 			return SyncResult{}, err
 		}
-		if err := s.envelopes.Upsert(ctx, envelopeRecord(userID, mailbox, sel.UIDValidity, m)); err != nil {
+		record := envelopeRecord(userID, mailbox, sel.UIDValidity, m)
+		if err := s.envelopes.Upsert(ctx, record); err != nil {
 			return SyncResult{}, fmt.Errorf("imap: sync %q: cache uid %d: %w", mailbox, m.UID, err)
 		}
+		s.logDegradedDecode(ctx, mailbox, record, slog.LevelDebug)
 		result.Cached++
 	}
 
@@ -105,5 +108,5 @@ func (c *Conn) FetchChangedListMetadata(since uint64) ([]FetchedMessage, error) 
 	if err != nil {
 		return nil, fmt.Errorf("imap: fetch changed since %d: %w", since, err)
 	}
-	return decodeListMetadata(bufs)
+	return decodeListMetadata(bufs), nil
 }

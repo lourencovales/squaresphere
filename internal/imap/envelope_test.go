@@ -21,9 +21,9 @@ func TestDecodeEnvelopeDecodesHeaders(t *testing.T) {
 		"In-Reply-To: <def@example.test>\r\n" +
 		"References: <def@example.test> <ghi@example.test>\r\n")
 
-	doc, err := decodeEnvelope(raw, true)
-	if err != nil {
-		t.Fatalf("decodeEnvelope: %v", err)
+	doc, decodeErr := decodeEnvelope(raw, true)
+	if decodeErr != "" {
+		t.Fatalf("decodeEnvelope reported %q for a well-formed block", decodeErr)
 	}
 	var got Envelope
 	if err := json.Unmarshal(doc, &got); err != nil {
@@ -60,9 +60,9 @@ func TestDecodeEnvelopeDecodesHeaders(t *testing.T) {
 // TestDecodeEnvelopeEmptyHeaders proves a message whose HEADER.FIELDS section is
 // empty still yields a valid document rather than an error.
 func TestDecodeEnvelopeEmptyHeaders(t *testing.T) {
-	doc, err := decodeEnvelope(nil, false)
-	if err != nil {
-		t.Fatalf("decodeEnvelope(nil): %v", err)
+	doc, decodeErr := decodeEnvelope(nil, false)
+	if decodeErr != "" {
+		t.Fatalf("decodeEnvelope(nil) reported %q", decodeErr)
 	}
 	var got Envelope
 	if err := json.Unmarshal(doc, &got); err != nil {
@@ -70,6 +70,55 @@ func TestDecodeEnvelopeEmptyHeaders(t *testing.T) {
 	}
 	if got.HasAttachment || got.Subject != "" {
 		t.Errorf("envelope = %+v, want empty", got)
+	}
+}
+
+// TestDecodeEnvelopeSalvagesGarbageLine proves the decode is total for the
+// first shape net/mail rejects: a header line with no colon. The document is
+// still built from the headers around it and the salvaged line is reported, so
+// one bad line costs that line rather than the message's whole list metadata —
+// and, in sync, rather than the rest of its page.
+func TestDecodeEnvelopeSalvagesGarbageLine(t *testing.T) {
+	raw := []byte("From: Ana <ana@example.test>\r\n" +
+		"this header line has no colon\r\n" +
+		"Subject: Survivor\r\n")
+
+	doc, decodeErr := decodeEnvelope(raw, false)
+	if decodeErr == "" {
+		t.Fatal("an undecodable header line was not reported")
+	}
+	if len(doc) == 0 {
+		t.Fatal("decodeEnvelope returned no document for a salvageable block")
+	}
+	var got Envelope
+	if err := json.Unmarshal(doc, &got); err != nil {
+		t.Fatalf("unmarshal envelope: %v", err)
+	}
+	if got.Subject != "Survivor" {
+		t.Errorf("subject = %q, want the surviving header %q", got.Subject, "Survivor")
+	}
+	if len(got.From) != 1 || got.From[0].Mailbox != "ana" {
+		t.Errorf("from = %+v, want the surviving From header", got.From)
+	}
+}
+
+// TestDecodeEnvelopeSalvagesLeadingContinuation proves the second shape: a
+// header block whose first line is a continuation, which net/mail rejects
+// because there is no field for it to continue.
+func TestDecodeEnvelopeSalvagesLeadingContinuation(t *testing.T) {
+	raw := []byte(" orphaned continuation line\r\n" +
+		"Subject: After the orphan\r\n")
+
+	doc, decodeErr := decodeEnvelope(raw, false)
+	if decodeErr == "" {
+		t.Fatal("a leading continuation line was not reported")
+	}
+	var got Envelope
+	if err := json.Unmarshal(doc, &got); err != nil {
+		t.Fatalf("unmarshal envelope: %v", err)
+	}
+	if got.Subject != "After the orphan" {
+		t.Errorf("subject = %q, want the field after the orphan line", got.Subject)
 	}
 }
 

@@ -83,27 +83,41 @@ type EnvelopeRepository struct {
 func NewEnvelopeRepository(db *DB) *EnvelopeRepository { return &EnvelopeRepository{db: db.sql()} }
 
 // envelopeColumns is the projection every read shares, in scan order.
-const envelopeColumns = `user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate, snippet`
+const envelopeColumns = `user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate, snippet, decode_state, decode_error, decode_attempts`
 
 // upsertEnvelope is the single-row upsert shared by Upsert and UpsertBatch.
+//
+// A write that carries no decode bookkeeping — every plain resync of a readable
+// message — keeps the mark already on the row instead of blanking it, which is
+// how snippet survives too. A write that does carry it (the message was fetched
+// again and failed decoding again) replaces it.
 const upsertEnvelope = `
-INSERT INTO envelope_cache (user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO envelope_cache (user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate, decode_state, decode_error, decode_attempts)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (user_id, mailbox, uidvalidity, uid) DO UPDATE SET
 	flags        = excluded.flags,
 	envelope     = excluded.envelope,
 	modseq       = excluded.modseq,
 	size         = excluded.size,
-	internaldate = excluded.internaldate`
+	internaldate = excluded.internaldate,
+	decode_state    = CASE WHEN excluded.decode_state = 0 AND excluded.decode_error = '' THEN envelope_cache.decode_state ELSE excluded.decode_state END,
+	decode_error    = CASE WHEN excluded.decode_state = 0 AND excluded.decode_error = '' THEN envelope_cache.decode_error ELSE excluded.decode_error END,
+	decode_attempts = CASE WHEN excluded.decode_attempts = 0 THEN envelope_cache.decode_attempts ELSE excluded.decode_attempts END`
+
+// upsertEnvelopeArgs lists the upsert's arguments in placeholder order.
+func upsertEnvelopeArgs(e cache.Envelope) []any {
+	return []any{
+		e.UserID, e.Mailbox, e.UIDValidity, e.UID, e.Flags, string(e.Envelope),
+		e.ModSeq, e.Size, nullableUnix(e.InternalDate),
+		e.DecodeState, e.DecodeErr, e.DecodeAttempts,
+	}
+}
 
 // Upsert stores e, replacing the cached metadata of a row already present under
 // the same (user_id, mailbox, uidvalidity, uid) key. A zero InternalDate is
 // stored as SQL NULL.
 func (r *EnvelopeRepository) Upsert(ctx context.Context, e cache.Envelope) error {
-	if _, err := r.db.ExecContext(ctx, upsertEnvelope,
-		e.UserID, e.Mailbox, e.UIDValidity, e.UID, e.Flags, string(e.Envelope),
-		e.ModSeq, e.Size, nullableUnix(e.InternalDate),
-	); err != nil {
+	if _, err := r.db.ExecContext(ctx, upsertEnvelope, upsertEnvelopeArgs(e)...); err != nil {
 		return fmt.Errorf("upsert envelope %d/%q/%d/%d: %w", e.UserID, e.Mailbox, e.UIDValidity, e.UID, err)
 	}
 	return nil
@@ -121,10 +135,7 @@ func (r *EnvelopeRepository) UpsertBatch(ctx context.Context, records []cache.En
 	}
 	defer tx.Rollback() //nolint:errcheck // rollback after commit is a no-op
 	for _, e := range records {
-		if _, err := tx.ExecContext(ctx, upsertEnvelope,
-			e.UserID, e.Mailbox, e.UIDValidity, e.UID, e.Flags, string(e.Envelope),
-			e.ModSeq, e.Size, nullableUnix(e.InternalDate),
-		); err != nil {
+		if _, err := tx.ExecContext(ctx, upsertEnvelope, upsertEnvelopeArgs(e)...); err != nil {
 			return fmt.Errorf("upsert envelope %d/%q/%d/%d: %w", e.UserID, e.Mailbox, e.UIDValidity, e.UID, err)
 		}
 	}
@@ -560,6 +571,7 @@ func scanEnvelopes(rows *sql.Rows) ([]cache.Envelope, error) {
 		if err := rows.Scan(
 			&e.UserID, &e.Mailbox, &e.UIDValidity, &e.UID, &e.Flags, &e.Envelope,
 			&e.ModSeq, &e.Size, &internalDate, &snippet,
+			&e.DecodeState, &e.DecodeErr, &e.DecodeAttempts,
 		); err != nil {
 			return nil, fmt.Errorf("scan envelope: %w", err)
 		}

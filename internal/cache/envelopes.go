@@ -30,6 +30,15 @@ type Envelope struct {
 	// the envelope cache never fetches a body of its own, so an unopened row is
 	// subject-only.
 	Snippet string
+	// DecodeState is 0 for a row whose header block parsed as it stood and 1 for
+	// one sync had to salvage; DecodeErr then describes what was dropped and
+	// DecodeAttempts says the row is the product of a failed decode. The row is
+	// still written and rendered — a message the app cannot fully read is
+	// bookkeeping, not a batch failure — and these three are kept across a later
+	// write that carries no decode information, so a resync cannot erase them.
+	DecodeState    int16
+	DecodeErr      string
+	DecodeAttempts int32
 }
 
 // ListFilter narrows a cached message list without leaving the envelope
@@ -82,24 +91,43 @@ func NewEnvelopeRepository(pool *pgxpool.Pool) *EnvelopeRepository {
 	return &EnvelopeRepository{pool: pool}
 }
 
-// Upsert stores e, inserting a first-seen message and replacing the cached
-// metadata of one already present under the same
-// (user_id, mailbox, uidvalidity, uid) key. A zero InternalDate is stored as
-// SQL NULL; a non-zero Envelope must be valid JSON for the jsonb column.
-func (r *EnvelopeRepository) Upsert(ctx context.Context, e Envelope) error {
-	const query = `
-INSERT INTO envelope_cache (user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+// envelopeColumns is the projection every read shares, in scan order.
+const envelopeColumns = `user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate, snippet, decode_state, decode_error, decode_attempts`
+
+// upsertEnvelope is the single-row upsert shared by Upsert and UpsertBatch.
+//
+// A write that carries no decode bookkeeping — every plain resync of a readable
+// message — keeps the mark already on the row instead of blanking it, which is
+// how snippet survives too. A write that does carry it (the message was fetched
+// again and failed decoding again) replaces it.
+const upsertEnvelope = `
+INSERT INTO envelope_cache (user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate, decode_state, decode_error, decode_attempts)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 ON CONFLICT (user_id, mailbox, uidvalidity, uid) DO UPDATE SET
 	flags        = EXCLUDED.flags,
 	envelope     = EXCLUDED.envelope,
 	modseq       = EXCLUDED.modseq,
 	size         = EXCLUDED.size,
-	internaldate = EXCLUDED.internaldate`
-	if _, err := r.pool.Exec(ctx, query,
+	internaldate = EXCLUDED.internaldate,
+	decode_state    = CASE WHEN EXCLUDED.decode_state = 0 AND EXCLUDED.decode_error = '' THEN envelope_cache.decode_state ELSE EXCLUDED.decode_state END,
+	decode_error    = CASE WHEN EXCLUDED.decode_state = 0 AND EXCLUDED.decode_error = '' THEN envelope_cache.decode_error ELSE EXCLUDED.decode_error END,
+	decode_attempts = CASE WHEN EXCLUDED.decode_attempts = 0 THEN envelope_cache.decode_attempts ELSE EXCLUDED.decode_attempts END`
+
+// upsertEnvelopeArgs lists the upsert's bind arguments in placeholder order.
+func upsertEnvelopeArgs(e Envelope) []any {
+	return []any{
 		e.UserID, e.Mailbox, e.UIDValidity, e.UID, e.Flags, e.Envelope,
 		e.ModSeq, e.Size, nullableTime(e.InternalDate),
-	); err != nil {
+		e.DecodeState, e.DecodeErr, e.DecodeAttempts,
+	}
+}
+
+// Upsert stores e, inserting a first-seen message and replacing the cached
+// metadata of one already present under the same
+// (user_id, mailbox, uidvalidity, uid) key. A zero InternalDate is stored as
+// SQL NULL; a non-zero Envelope must be valid JSON for the jsonb column.
+func (r *EnvelopeRepository) Upsert(ctx context.Context, e Envelope) error {
+	if _, err := r.pool.Exec(ctx, upsertEnvelope, upsertEnvelopeArgs(e)...); err != nil {
 		return fmt.Errorf("upsert envelope %d/%q/%d/%d: %w", e.UserID, e.Mailbox, e.UIDValidity, e.UID, err)
 	}
 	return nil
@@ -113,25 +141,13 @@ func (r *EnvelopeRepository) UpsertBatch(ctx context.Context, records []Envelope
 	if len(records) == 0 {
 		return nil
 	}
-	const query = `
-INSERT INTO envelope_cache (user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-ON CONFLICT (user_id, mailbox, uidvalidity, uid) DO UPDATE SET
-	flags        = EXCLUDED.flags,
-	envelope     = EXCLUDED.envelope,
-	modseq       = EXCLUDED.modseq,
-	size         = EXCLUDED.size,
-	internaldate = EXCLUDED.internaldate`
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin upsert batch: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // best-effort; Commit below is authoritative
 	for _, e := range records {
-		if _, err := tx.Exec(ctx, query,
-			e.UserID, e.Mailbox, e.UIDValidity, e.UID, e.Flags, e.Envelope,
-			e.ModSeq, e.Size, nullableTime(e.InternalDate),
-		); err != nil {
+		if _, err := tx.Exec(ctx, upsertEnvelope, upsertEnvelopeArgs(e)...); err != nil {
 			return fmt.Errorf("upsert envelope %d/%q/%d/%d: %w", e.UserID, e.Mailbox, e.UIDValidity, e.UID, err)
 		}
 	}
@@ -139,6 +155,35 @@ ON CONFLICT (user_id, mailbox, uidvalidity, uid) DO UPDATE SET
 		return fmt.Errorf("commit upsert batch: %w", err)
 	}
 	return nil
+}
+
+// rowScanner is the scan surface *pgx.Rows satisfies, so every read path shares
+// one projection and one scan order.
+type rowScanner interface{ Scan(dest ...any) error }
+
+// scanEnvelope reads one projected row. internaldate is nullable and pgx cannot
+// scan SQL NULL into a plain time.Time, so it is read through a pointer and left
+// zero when the row has no INTERNALDATE; snippet is nullable for the same reason.
+func scanEnvelope(row rowScanner) (Envelope, error) {
+	var (
+		e            Envelope
+		internalDate *time.Time
+		snippet      *string
+	)
+	if err := row.Scan(
+		&e.UserID, &e.Mailbox, &e.UIDValidity, &e.UID, &e.Flags, &e.Envelope,
+		&e.ModSeq, &e.Size, &internalDate, &snippet,
+		&e.DecodeState, &e.DecodeErr, &e.DecodeAttempts,
+	); err != nil {
+		return Envelope{}, err
+	}
+	if internalDate != nil {
+		e.InternalDate = *internalDate
+	}
+	if snippet != nil {
+		e.Snippet = *snippet
+	}
+	return e, nil
 }
 
 // List returns up to limit envelopes for (userID, mailbox, uidValidity) in the
@@ -154,8 +199,7 @@ func (r *EnvelopeRepository) List(ctx context.Context, userID int64, mailbox str
 	if offset < 0 {
 		return nil, fmt.Errorf("list envelopes %d/%q: offset must not be negative, got %d", userID, mailbox, offset)
 	}
-	const query = `
-SELECT user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate, snippet
+	query := `SELECT ` + envelopeColumns + `
 FROM envelope_cache
 WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3
 ORDER BY internaldate DESC NULLS LAST, uid DESC
@@ -168,23 +212,9 @@ LIMIT $4 OFFSET $5`
 
 	var out []Envelope
 	for rows.Next() {
-		var e Envelope
-		// internaldate is nullable, and pgx cannot scan SQL NULL into a plain
-		// time.Time, so scan through a pointer and leave the field zero when the
-		// row has no INTERNALDATE. snippet is nullable for the same reason.
-		var internalDate *time.Time
-		var snippet *string
-		if err := rows.Scan(
-			&e.UserID, &e.Mailbox, &e.UIDValidity, &e.UID, &e.Flags, &e.Envelope,
-			&e.ModSeq, &e.Size, &internalDate, &snippet,
-		); err != nil {
+		e, err := scanEnvelope(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan envelope %d/%q/%d: %w", userID, mailbox, uidValidity, err)
-		}
-		if internalDate != nil {
-			e.InternalDate = *internalDate
-		}
-		if snippet != nil {
-			e.Snippet = *snippet
 		}
 		out = append(out, e)
 	}
@@ -217,8 +247,7 @@ func (r *EnvelopeRepository) ListFiltered(ctx context.Context, userID int64, mai
 	if offset < 0 {
 		return nil, fmt.Errorf("list filtered envelopes %d/%q: offset must not be negative, got %d", userID, mailbox, offset)
 	}
-	const query = `
-SELECT user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate, snippet
+	query := `SELECT ` + envelopeColumns + `
 FROM envelope_cache
 WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3
   AND ($4 = '' OR strpos(lower(envelope->>'subject'), lower($4)) > 0 OR EXISTS (
@@ -237,20 +266,9 @@ LIMIT $7 OFFSET $8`
 
 	var out []Envelope
 	for rows.Next() {
-		var e Envelope
-		var internalDate *time.Time
-		var snippet *string
-		if err := rows.Scan(
-			&e.UserID, &e.Mailbox, &e.UIDValidity, &e.UID, &e.Flags, &e.Envelope,
-			&e.ModSeq, &e.Size, &internalDate, &snippet,
-		); err != nil {
+		e, err := scanEnvelope(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan filtered envelope %d/%q/%d: %w", userID, mailbox, uidValidity, err)
-		}
-		if internalDate != nil {
-			e.InternalDate = *internalDate
-		}
-		if snippet != nil {
-			e.Snippet = *snippet
 		}
 		out = append(out, e)
 	}

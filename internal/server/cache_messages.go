@@ -72,6 +72,7 @@ type CachedMessageStore struct {
 	envelopes cache.EnvelopeStore
 	flight    *singleFlight
 	syncer    folderSyncer
+	log       *slog.Logger
 }
 
 // NewCachedMessageStore wires the connection registry and the cache
@@ -83,6 +84,7 @@ func NewCachedMessageStore(registry *imap.Registry, index cache.IndexStore, enve
 		envelopes: envelopes,
 		flight:    newSingleFlight(),
 		syncer:    imap.NewSyncer(envelopeWriter{repo: envelopes}, indexWriter{repo: index}),
+		log:       slog.Default(),
 	}
 }
 
@@ -204,20 +206,38 @@ func (s *CachedMessageStore) beginColdSync(ctx context.Context, q MessageQuery) 
 // fillColdSync writes the older pages of cs on a context detached from the
 // request, so the worker keeps going after the response that started it. A
 // failure leaves the mailbox marked syncing, so the next list request restarts
-// it.
+// it; both failures are logged at error because a broken pass is a degraded
+// folder, not a message the app carried on with, and a silent return would hide
+// a folder truncated at page 1.
 func (s *CachedMessageStore) fillColdSync(ctx context.Context, q MessageQuery, cs *imap.ColdSync) {
 	bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), backgroundSyncTimeout)
 	defer cancel()
 	lease, err := s.leases.Acquire(bg, q.Username, q.Password)
 	if err != nil {
+		s.logger().ErrorContext(bg, "background folder fill could not acquire a connection",
+			"user_id", q.UserID, "mailbox", q.Mailbox, "error", err)
 		return
 	}
 	defer lease.Release()
 	for {
-		if _, done, err := s.syncer.FillColdSync(bg, lease, cs); err != nil || done {
+		if _, done, err := s.syncer.FillColdSync(bg, lease, cs); err != nil {
+			s.logger().ErrorContext(bg, "background folder fill failed",
+				"user_id", q.UserID, "mailbox", q.Mailbox, "error", err)
+			return
+		} else if done {
 			return
 		}
 	}
+}
+
+// logger is the store's logger, defaulting when the store was built as a bare
+// value (as the read-path tests do): a sync failure must never be silent, so a
+// store with no logger of its own still reports one.
+func (s *CachedMessageStore) logger() *slog.Logger {
+	if s.log == nil {
+		return slog.Default()
+	}
+	return s.log
 }
 
 // envelopeWriter adapts the ticket-13 envelope repository to the Syncer's
@@ -236,6 +256,11 @@ func (w envelopeWriter) Upsert(ctx context.Context, r imap.EnvelopeRecord) error
 		ModSeq:       r.ModSeq,
 		Size:         r.Size,
 		InternalDate: r.InternalDate,
+		DecodeState:  r.DecodeState,
+		DecodeErr:    r.DecodeErr,
+		// Sync reports every degraded decode it writes as this attempt, so the
+		// store keeps the mark even though the column is a count.
+		DecodeAttempts: r.DecodeAttempts,
 	})
 }
 
@@ -244,15 +269,18 @@ func (w envelopeWriter) UpsertBatch(ctx context.Context, records []imap.Envelope
 	batch := make([]cache.Envelope, 0, len(records))
 	for _, r := range records {
 		batch = append(batch, cache.Envelope{
-			UserID:       r.UserID,
-			Mailbox:      r.Mailbox,
-			UIDValidity:  r.UIDValidity,
-			UID:          r.UID,
-			Flags:        r.Flags,
-			Envelope:     r.Envelope,
-			ModSeq:       r.ModSeq,
-			Size:         r.Size,
-			InternalDate: r.InternalDate,
+			UserID:         r.UserID,
+			Mailbox:        r.Mailbox,
+			UIDValidity:    r.UIDValidity,
+			UID:            r.UID,
+			Flags:          r.Flags,
+			Envelope:       r.Envelope,
+			ModSeq:         r.ModSeq,
+			Size:           r.Size,
+			InternalDate:   r.InternalDate,
+			DecodeState:    r.DecodeState,
+			DecodeErr:      r.DecodeErr,
+			DecodeAttempts: r.DecodeAttempts,
 		})
 	}
 	return w.repo.UpsertBatch(ctx, batch)

@@ -295,3 +295,65 @@ func TestOpenDecodesBase64AndFlagsTruncation(t *testing.T) {
 		t.Errorf("Truncated = %v / PlainTruncated = %v, want both true", m.Truncated, m.PlainTruncated)
 	}
 }
+
+// TestSalvageHeaderDropsUnparseableLines proves the salvage step keeps a header
+// block usable when one of its lines is not a field: net/mail rejects the whole
+// block, so the malformed line is dropped, the rest is parsed, and the second
+// result names what was lost.
+func TestSalvageHeaderDropsUnparseableLines(t *testing.T) {
+	raw := []byte("From: ana@example.test\r\n" +
+		"this line has no colon\r\n" +
+		"Subject: still here\r\n")
+
+	got, dropped := mailparse.SalvageHeader(raw)
+	if dropped == "" {
+		t.Fatal("no salvage report for a block net/mail rejects")
+	}
+	if want := "still here"; got.Get("Subject") != want {
+		t.Errorf("Subject = %q, want %q", got.Get("Subject"), want)
+	}
+	if want := "ana@example.test"; got.Get("From") != want {
+		t.Errorf("From = %q, want %q", got.Get("From"), want)
+	}
+}
+
+// TestSalvageHeaderDropsLeadingContinuation proves a block whose first line is
+// a continuation — the other shape net/mail rejects — is salvaged the same way:
+// the orphan line goes and the fields after it survive.
+func TestSalvageHeaderDropsLeadingContinuation(t *testing.T) {
+	raw := []byte(" continued from nowhere\r\nSubject: after the orphan\r\n")
+
+	got, dropped := mailparse.SalvageHeader(raw)
+	if dropped == "" {
+		t.Fatal("no salvage report for a block starting with a continuation")
+	}
+	if want := "after the orphan"; got.Get("Subject") != want {
+		t.Errorf("Subject = %q, want %q", got.Get("Subject"), want)
+	}
+}
+
+// TestSalvageHeaderKeepsACleanBlock proves a well-formed block reports nothing
+// dropped, so a decode that needs no salvage is not recorded as degraded.
+func TestSalvageHeaderKeepsACleanBlock(t *testing.T) {
+	raw := []byte("Subject: folded\r\n over two lines\r\nFrom: ana@example.test\r\n")
+
+	got, dropped := mailparse.SalvageHeader(raw)
+	if dropped != "" {
+		t.Errorf("a clean block reported %q dropped", dropped)
+	}
+	if want := "folded over two lines"; got.Get("Subject") != want {
+		t.Errorf("Subject = %q, want %q", got.Get("Subject"), want)
+	}
+}
+
+// TestSalvageHeaderEmptyBlock proves a message with no header section yields an
+// empty header and nothing to report, rather than an error.
+func TestSalvageHeaderEmptyBlock(t *testing.T) {
+	got, dropped := mailparse.SalvageHeader(nil)
+	if dropped != "" {
+		t.Errorf("empty block reported %q dropped", dropped)
+	}
+	if len(got) != 0 {
+		t.Errorf("empty block yielded %d fields, want none", len(got))
+	}
+}

@@ -579,6 +579,29 @@ SQLite) before `webmail-migrate`, and roll back by restoring it rather than by
 swapping binaries, because a pre-v1.9 binary's explicit column lists are the only
 reason it still reads the migrated database.
 
+### v1.11 adds a migration too
+
+**v1.11 adds one more migration pair** —
+`migrations/postgres/0010_envelope_decode_state.sql` and
+`migrations/sqlite/0011_envelope_decode_state.sql` (the SQLite set is offset by
+one because of its 0008 FTS index). Both add four columns to `envelope_cache`:
+`decode_state smallint NOT NULL DEFAULT 0`, `decode_error text NOT NULL DEFAULT
+''`, `decode_attempts integer NOT NULL DEFAULT 0` and a nullable
+`decode_last_attempt`. They record a message whose header block could not be
+parsed: it is no longer dropped from its sync batch, so its row says what was
+lost instead of looking like a message with no subject and no sender.
+
+Additive with defaults and no backfill: an existing row reads as a message that
+decoded cleanly, which is what every row written before this release did (an
+undecodable one used to fail its whole batch and never be cached). `decode_state`
+0 means the block parsed as it stood and 1 means it was salvaged.
+`decode_last_attempt` is nullable and no writer fills it yet, so NULL is the
+expected value on every row.
+
+The downgrade rule stands unchanged: take a `pg_dump` (`VACUUM INTO` on SQLite)
+before `webmail-migrate`, and roll back by restoring it rather than by swapping
+binaries.
+
 ## 9. Optional: migrating from Roundcube
 
 There is no import tool in v0.1 — the data models differ (Roundcube's unified
