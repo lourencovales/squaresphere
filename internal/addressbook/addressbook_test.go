@@ -442,7 +442,7 @@ func roundTripCard() vcard.Card {
 	card.SetValue(vcard.FieldTitle, "Burrow Engineer")
 	card.Add(vcard.FieldTelephone, &vcard.Field{Value: "+1 555 0100", Params: cellParams})
 	card.AddValue(vcard.FieldTelephone, "+1 555 0101")
-	card.AddAddress(&vcard.Address{
+	address := vcard.Address{
 		PostOfficeBox:   "Box 7",
 		ExtendedAddress: "Suite 2",
 		StreetAddress:   "1 Main St",
@@ -450,7 +450,11 @@ func roundTripCard() vcard.Card {
 		Region:          "OR",
 		PostalCode:      "97403",
 		Country:         "USA",
-	})
+	}
+	// A parameter on the address itself: the form has no row for it, so it has
+	// to ride through an edit from the card the write started from.
+	address.Field = &vcard.Field{Params: vcard.Params{vcard.ParamType: []string{"home"}}}
+	card.AddAddress(&address)
 	card.SetValue(vcard.FieldNote, "Met at the conference.")
 	card.SetValue(vcard.FieldBirthday, "1980-01-02")
 	card.SetValue(vcard.FieldURL, "https://example.test/alice")
@@ -458,6 +462,29 @@ func roundTripCard() vcard.Card {
 	card.SetValue(vcard.FieldCategories, "friends,work")
 	card.SetValue("X-ABLABEL", "custom")
 	return card
+}
+
+// assertAddressCarriedThrough proves an ADR rewrite kept the components the form
+// has no row for — the PO box and the extended address — and the field's own
+// parameters. The five modeled components are the form's to replace, so they are
+// not compared here.
+func assertAddressCarriedThrough(t *testing.T, stored, want vcard.Card) {
+	t.Helper()
+	got, wantAddrs := stored.Addresses(), want.Addresses()
+	if len(got) != len(wantAddrs) {
+		t.Fatalf("stored %d ADR field(s), want %d", len(got), len(wantAddrs))
+	}
+	for i := range wantAddrs {
+		if got[i].PostOfficeBox != wantAddrs[i].PostOfficeBox {
+			t.Errorf("ADR[%d] PO box = %q, want %q", i, got[i].PostOfficeBox, wantAddrs[i].PostOfficeBox)
+		}
+		if got[i].ExtendedAddress != wantAddrs[i].ExtendedAddress {
+			t.Errorf("ADR[%d] extended address = %q, want %q", i, got[i].ExtendedAddress, wantAddrs[i].ExtendedAddress)
+		}
+		if !maps.EqualFunc(got[i].Params, wantAddrs[i].Params, slices.Equal) {
+			t.Errorf("ADR[%d] params = %v, want %v", i, got[i].Params, wantAddrs[i].Params)
+		}
+	}
 }
 
 // assertCardProperty proves the stored card still carries exactly the fields the
@@ -598,6 +625,10 @@ func TestUpdatePreservesPropertiesTheModelDoesNotOwn(t *testing.T) {
 			} {
 				assertCardProperty(t, stored, seed, name)
 			}
+			// ADR is modeled, so it cannot be compared whole: the write rebuilds
+			// the five components the form has rows for. The two it has no row
+			// for, and the field's parameters, stay the card's.
+			assertAddressCarriedThrough(t, stored, seed)
 		})
 	}
 }

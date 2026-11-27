@@ -144,10 +144,16 @@ worth having, not part of this one.
 - **Round-trip preservation test** (the gate for the write path):
   `TestUpdatePreservesPropertiesTheModelDoesNotOwn` in
   `internal/addressbook/addressbook_test.go`, using the existing fake backend:
-  seed a card carrying `N`, `TEL;TYPE=cell`, `ADR`, `NOTE`, `BDAY`, `URL`,
-  `IMPP`, `CATEGORIES` and an `X-` property; `Update` it changing only the
-  display name; assert the display name changed, the UID is unchanged, and every
-  other property is still present with the same value and parameters. Assert the
+  seed a card carrying `N`, `TEL;TYPE=cell`, `ADR` (carrying a PO box, an
+  extended address and its own `TYPE`), `NOTE`, `BDAY`, `URL`, `IMPP`,
+  `CATEGORIES` and an `X-` property; `Update` it changing only the display name;
+  assert the display name changed, the UID is unchanged, and every property the
+  model does not own is still present with the same value and parameters. The
+  two properties the model does own are asserted against the edit rather than
+  against the seed, which is the modeled/unmodeled split: `TEL` keeps the TYPE
+  of an unchanged number, and `ADR` keeps the two components the form has no row
+  for — the PO box and the extended address — plus the field's parameters, while
+  the five components the form does show are the form's to replace. Assert the
   same for a card the model has no `raw` for (the read-back path).
 - **Model round-trip test**: `TestContactRoundTripsTheModelledProperties` —
   Create a contact with title, two phones (one typed), an address and a note,
