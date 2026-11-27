@@ -17,8 +17,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,6 +39,34 @@ const defaultTimeout = 15 * time.Second
 // address book yet. It matches Radicale's own default collection name.
 const defaultAddressBookName = "contacts"
 
+// Phone is one vCard TEL: the number as the card spells it, and the TYPE
+// parameters it carries (`cell`, `work`, …). A form has one line per number and
+// no TYPE control, so a value the card already held keeps its types and a new
+// one is written without any — `voice` is the RFC 6350 default.
+type Phone struct {
+	Number string
+	Types  []string
+}
+
+// Address is the vCard ADR entry the contact form shows. PostOfficeBox and
+// Extended are carried through untouched: the form has no row for them, so an
+// edit must neither show nor drop them.
+type Address struct {
+	POBox      string
+	Extended   string
+	Street     string
+	Locality   string
+	Region     string
+	PostalCode string
+	Country    string
+}
+
+// IsEmpty reports whether the form's five address rows are all blank.
+func (a Address) IsEmpty() bool {
+	return a.Street == "" && a.Locality == "" && a.Region == "" &&
+		a.PostalCode == "" && a.Country == ""
+}
+
 // Contact is one address book entry as the UI reads and writes it. Path is the
 // CardDAV resource path and is the stable identity; it is empty for a contact
 // that has not been created yet. UID is the vCard UID and is preserved across
@@ -48,6 +78,18 @@ type Contact struct {
 	DisplayName  string
 	Emails       []string
 	Organization string
+	Title        string
+	Phones       []Phone
+	Address      Address
+	Note         string
+
+	// raw is the card exactly as the server returned it, kept so an update can
+	// rewrite the properties the model owns and leave every other property —
+	// N, BDAY, URL, CATEGORIES, PHOTO, any X-* — as the card had it. The
+	// address book has no local store: the bytes on the server are the contact,
+	// so a write that rebuilt the card from the model would narrow it to what
+	// this struct happens to name.
+	raw vcard.Card
 }
 
 // Store is a per-user address book client.
@@ -202,7 +244,7 @@ func (c *client) Create(ctx context.Context, contact Contact) (Contact, error) {
 		uid = newUID()
 	}
 	resource := strings.TrimSuffix(book, "/") + "/" + url.PathEscape(uid) + ".vcf"
-	object, err := c.dav.PutAddressObject(ctx, resource, cardFromContact(contact, uid))
+	object, err := c.dav.PutAddressObject(ctx, resource, cardFromContact(contact, contact.raw, uid))
 	if err != nil {
 		return Contact{}, fmt.Errorf("carddav: create contact: %w", err)
 	}
@@ -215,17 +257,24 @@ func (c *client) Update(ctx context.Context, contact Contact) (Contact, error) {
 	if contact.Path == "" {
 		return Contact{}, errors.New("carddav: update needs a resource path")
 	}
-	uid := contact.UID
-	if uid == "" {
-		// The caller did not carry the UID through; read it back so an edit
-		// does not silently re-key the contact.
+	uid, base := contact.UID, contact.raw
+	if uid == "" || base == nil {
+		// The caller carried neither the UID nor the card (a form-built
+		// contact does neither), so read the resource back: the UID must not be
+		// silently re-keyed, and the write has to start from the card the
+		// server holds or it would drop everything the model does not name.
 		existing, err := c.Get(ctx, contact.Path)
 		if err != nil {
 			return Contact{}, err
 		}
-		uid = existing.UID
+		if uid == "" {
+			uid = existing.UID
+		}
+		if base == nil {
+			base = existing.raw
+		}
 	}
-	object, err := c.dav.PutAddressObject(ctx, contact.Path, cardFromContact(contact, uid))
+	object, err := c.dav.PutAddressObject(ctx, contact.Path, cardFromContact(contact, base, uid))
 	if err != nil {
 		return Contact{}, fmt.Errorf("carddav: update contact: %w", err)
 	}
@@ -304,13 +353,28 @@ func newUID() string {
 	return hex.EncodeToString(b[:]) + "@webmail"
 }
 
-// cardFromContact builds the vCard for a contact. Only the fields the UI
-// exposes are written; unrelated properties are left alone on update because
-// the webmail owns the whole resource.
-func cardFromContact(contact Contact, uid string) vcard.Card {
-	card := vcard.Card{}
+// cardFromContact builds the card to write. It starts from base — the card the
+// server currently holds, or nil for a new contact — and replaces only the
+// properties the model owns, deleting their stored instances before re-adding
+// them. Everything else (N, BDAY, URL, IMPP, CATEGORIES, PHOTO, X-*) survives the
+// write untouched: a CardDAV PUT is a whole-resource replacement, so rebuilding
+// the card from the model would make every edit a narrowing of the contact.
+func cardFromContact(contact Contact, base vcard.Card, uid string) vcard.Card {
+	card := cloneCard(base)
 	card.SetValue(vcard.FieldVersion, "4.0")
 	card.SetValue(vcard.FieldUID, uid)
+
+	for _, name := range []string{
+		vcard.FieldFormattedName,
+		vcard.FieldEmail,
+		vcard.FieldOrganization,
+		vcard.FieldTitle,
+		vcard.FieldTelephone,
+		vcard.FieldNote,
+	} {
+		delete(card, name)
+	}
+
 	if name := strings.TrimSpace(contact.DisplayName); name != "" {
 		card.SetValue(vcard.FieldFormattedName, name)
 	}
@@ -322,7 +386,87 @@ func cardFromContact(contact Contact, uid string) vcard.Card {
 	if org := strings.TrimSpace(contact.Organization); org != "" {
 		card.SetValue(vcard.FieldOrganization, org)
 	}
+	if title := strings.TrimSpace(contact.Title); title != "" {
+		card.SetValue(vcard.FieldTitle, title)
+	}
+	if note := strings.TrimSpace(contact.Note); note != "" {
+		card.SetValue(vcard.FieldNote, note)
+	}
+	for _, phone := range contact.Phones {
+		number := strings.TrimSpace(phone.Number)
+		if number == "" {
+			continue
+		}
+		// Types the model carries win; otherwise the number inherits the
+		// parameters the card already gave it, so a form that shows no TYPE at
+		// all still round-trips what it read.
+		params := phoneParams(base, number)
+		if len(phone.Types) > 0 {
+			params = vcard.Params{vcard.ParamType: slices.Clone(phone.Types)}
+		}
+		card.Add(vcard.FieldTelephone, &vcard.Field{Value: number, Params: params})
+	}
+	writeAddress(card, contact.Address)
 	return card
+}
+
+// writeAddress replaces the five ADR components the form owns on the card's
+// preferred address, keeping the PO box, the extended address and the field's
+// parameters, which the form neither shows nor edits. A card with no address and
+// nothing filled in gets no ADR, so a blank row set does not invent one.
+func writeAddress(card vcard.Card, address Address) {
+	existing := card.Address()
+	if existing == nil && address.IsEmpty() {
+		return
+	}
+	next := &vcard.Address{
+		PostOfficeBox:   address.POBox,
+		ExtendedAddress: address.Extended,
+		StreetAddress:   address.Street,
+		Locality:        address.Locality,
+		Region:          address.Region,
+		PostalCode:      address.PostalCode,
+		Country:         address.Country,
+	}
+	if existing != nil {
+		next.Field = existing.Field
+		next.PostOfficeBox = existing.PostOfficeBox
+		next.ExtendedAddress = existing.ExtendedAddress
+	}
+	card.SetAddress(next)
+}
+
+// phoneParams returns a copy of the card's TEL parameters with the same number,
+// so an unchanged number keeps its TYPE; an edited or new number gets none. The
+// copy keeps the written card from aliasing a field of the card it started from.
+func phoneParams(base vcard.Card, number string) vcard.Params {
+	if base == nil {
+		return nil
+	}
+	for _, field := range base[vcard.FieldTelephone] {
+		if field != nil && strings.TrimSpace(field.Value) == number {
+			return maps.Clone(field.Params)
+		}
+	}
+	return nil
+}
+
+// cloneCard copies a card deeply enough that rewriting a property cannot reach
+// the card the copy was taken from: the field list and every field's parameters
+// are new, values are strings.
+func cloneCard(card vcard.Card) vcard.Card {
+	clone := make(vcard.Card, len(card))
+	for name, fields := range card {
+		copied := make([]*vcard.Field, len(fields))
+		for i, field := range fields {
+			if field == nil {
+				continue
+			}
+			copied[i] = &vcard.Field{Group: field.Group, Value: field.Value, Params: maps.Clone(field.Params)}
+		}
+		clone[name] = copied
+	}
+	return clone
 }
 
 // contactFromObject maps a CardDAV object onto the UI's contact model.
@@ -334,11 +478,31 @@ func contactFromObject(object *gocarddav.AddressObject) Contact {
 		UID:          card.Value(vcard.FieldUID),
 		DisplayName:  card.Value(vcard.FieldFormattedName),
 		Organization: card.Value(vcard.FieldOrganization),
+		Title:        card.Value(vcard.FieldTitle),
 		Emails:       card.Values(vcard.FieldEmail),
+		Note:         card.Value(vcard.FieldNote),
+		raw:          card,
 	}
 	if contact.DisplayName == "" {
 		if name := card.Name(); name != nil {
 			contact.DisplayName = strings.TrimSpace(name.GivenName + " " + name.FamilyName)
+		}
+	}
+	for _, field := range card[vcard.FieldTelephone] {
+		if field == nil {
+			continue
+		}
+		contact.Phones = append(contact.Phones, Phone{Number: field.Value, Types: field.Params.Types()})
+	}
+	if address := card.Address(); address != nil {
+		contact.Address = Address{
+			POBox:      address.PostOfficeBox,
+			Extended:   address.ExtendedAddress,
+			Street:     address.StreetAddress,
+			Locality:   address.Locality,
+			Region:     address.Region,
+			PostalCode: address.PostalCode,
+			Country:    address.Country,
 		}
 	}
 	return contact

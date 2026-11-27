@@ -565,3 +565,106 @@ func TestContactSaveCreatesFromThePrefilledForm(t *testing.T) {
 		t.Fatalf("created = %+v, want one contact carrying the prefilled address", store.created)
 	}
 }
+
+// pimContact is a contact carrying every tier-1 PIM field, so the form's echo
+// and save paths are exercised on all of them.
+func pimContact() addressbook.Contact {
+	return addressbook.Contact{
+		Path:         "/book/alice.vcf",
+		UID:          "uid-alice",
+		DisplayName:  "Alice Gopher",
+		Emails:       []string{"alice@example.org"},
+		Organization: "Gophers",
+		Title:        "Burrow Engineer",
+		Phones: []addressbook.Phone{
+			{Number: "555 0100", Types: []string{"cell"}},
+			{Number: "555 0101"},
+		},
+		Address: addressbook.Address{
+			POBox:      "Box 7",
+			Extended:   "Suite 2",
+			Street:     "1 Main St",
+			Locality:   "Springfield",
+			Region:     "OR",
+			PostalCode: "97403",
+			Country:    "USA",
+		},
+		Note: "Met at the conference.",
+	}
+}
+
+// TestContactSaveStoresThePimFields proves a submitted form reaches the store as
+// a contact carrying the title, every phone line, the address rows and the note,
+// so widening the form cannot silently stop at the seam.
+func TestContactSaveStoresThePimFields(t *testing.T) {
+	store := newFakeContacts()
+	s := contactsTestServer(t, &fakeContactsFactory{store: store})
+
+	rec := postContacts(t, s, contactsUser(), "/contacts/save", url.Values{
+		"csrf_token":   {"csrf-1"},
+		"display_name": {"Alice Gopher"},
+		"emails":       {"alice@example.org"},
+		"organization": {"Gophers"},
+		"title":        {"Burrow Engineer"},
+		"phones":       {"+1 555 0100\n\n+1 555 0101\n"},
+		"street":       {"1 Main St"},
+		"city":         {"Springfield"},
+		"region":       {"OR"},
+		"postal_code":  {"97403"},
+		"country":      {"USA"},
+		"note":         {"Met at the conference."},
+	}, s.handleContactSave)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if len(store.created) != 1 {
+		t.Fatalf("created %d contacts, want 1", len(store.created))
+	}
+	created := store.created[0]
+	if created.Title != "Burrow Engineer" {
+		t.Errorf("Title = %q", created.Title)
+	}
+	if created.Note != "Met at the conference." {
+		t.Errorf("Note = %q", created.Note)
+	}
+	if len(created.Phones) != 2 || created.Phones[0].Number != "+1 555 0100" || created.Phones[1].Number != "+1 555 0101" {
+		t.Errorf("Phones = %v, want the two typed numbers", created.Phones)
+	}
+	want := addressbook.Address{Street: "1 Main St", Locality: "Springfield", Region: "OR", PostalCode: "97403", Country: "USA"}
+	if created.Address != want {
+		t.Errorf("Address = %+v, want %+v", created.Address, want)
+	}
+}
+
+// TestContactEditPrefillsEveryRow proves editing is the detail view: every tier-1
+// field the card holds is filled into its row, one phone per line, with the PO
+// box and extended address not invented into the form.
+func TestContactEditPrefillsEveryRow(t *testing.T) {
+	store := newFakeContacts()
+	store.add(pimContact())
+	s := contactsTestServer(t, &fakeContactsFactory{store: store})
+
+	rec := getContacts(t, s, contactsUser(), "/contacts/edit?path=%2Fbook%2Falice.vcf", s.handleContactEdit)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`value="Burrow Engineer"`,
+		`value="1 Main St"`,
+		`value="Springfield"`,
+		`value="OR"`,
+		`value="97403"`,
+		`value="USA"`,
+		// One phone per line, in the order the card holds them.
+		">555 0100\n555 0101</textarea>",
+		`>Met at the conference.</textarea>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("edit form missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "Box 7") {
+		t.Errorf("edit form shows the PO box the form does not model:\n%s", body)
+	}
+}

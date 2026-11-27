@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -422,5 +424,211 @@ func TestDeleteRejectsMissingPath(t *testing.T) {
 	store := NewFactory(fs.URL).ForUser("alice", "s3cret")
 	if err := store.Delete(t.Context(), ""); err == nil {
 		t.Fatal("Delete: want error for a missing path, got nil")
+	}
+}
+
+// roundTripCard seeds every property the round-trip tests need: the tier-1 PIM
+// fields the model owns, and the properties it deliberately does not (BDAY, URL,
+// IMPP, CATEGORIES, X-*, N).
+func roundTripCard() vcard.Card {
+	cellParams := vcard.Params{vcard.ParamType: []string{"cell"}}
+	card := vcard.Card{}
+	card.SetValue(vcard.FieldVersion, "4.0")
+	card.SetValue(vcard.FieldUID, "uid-pim")
+	card.SetValue(vcard.FieldFormattedName, "Alice Gopher")
+	card.SetName(&vcard.Name{FamilyName: "Gopher", GivenName: "Alice"})
+	card.SetValue(vcard.FieldEmail, "alice@example.test")
+	card.SetValue(vcard.FieldOrganization, "Gophers Inc")
+	card.SetValue(vcard.FieldTitle, "Burrow Engineer")
+	card.Add(vcard.FieldTelephone, &vcard.Field{Value: "+1 555 0100", Params: cellParams})
+	card.AddValue(vcard.FieldTelephone, "+1 555 0101")
+	card.AddAddress(&vcard.Address{
+		PostOfficeBox:   "Box 7",
+		ExtendedAddress: "Suite 2",
+		StreetAddress:   "1 Main St",
+		Locality:        "Springfield",
+		Region:          "OR",
+		PostalCode:      "97403",
+		Country:         "USA",
+	})
+	card.SetValue(vcard.FieldNote, "Met at the conference.")
+	card.SetValue(vcard.FieldBirthday, "1980-01-02")
+	card.SetValue(vcard.FieldURL, "https://example.test/alice")
+	card.SetValue(vcard.FieldIMPP, "xmpp:alice@example.test")
+	card.SetValue(vcard.FieldCategories, "friends,work")
+	card.SetValue("X-ABLABEL", "custom")
+	return card
+}
+
+// assertCardProperty proves the stored card still carries exactly the fields the
+// source card had for name — same count, same values, same parameters — so a
+// write cannot narrow a card it did not own.
+func assertCardProperty(t *testing.T, stored, want vcard.Card, name string) {
+	t.Helper()
+	got, wantFields := stored[name], want[name]
+	if len(got) != len(wantFields) {
+		t.Fatalf("%s: stored %d field(s) %v, want %d", name, len(got), got, len(wantFields))
+	}
+	for i := range wantFields {
+		if got[i].Value != wantFields[i].Value {
+			t.Errorf("%s[%d] value = %q, want %q", name, i, got[i].Value, wantFields[i].Value)
+		}
+		if !maps.EqualFunc(got[i].Params, wantFields[i].Params, slices.Equal) {
+			t.Errorf("%s[%d] params = %v, want %v", name, i, got[i].Params, wantFields[i].Params)
+		}
+	}
+}
+
+// TestContactRoundTripsTheModelledProperties proves the model carries the tier-1
+// PIM fields both ways: what Create writes, Get reads back unchanged, TEL TYPE
+// included.
+func TestContactRoundTripsTheModelledProperties(t *testing.T) {
+	fs := startFakeServer(t, newFakeBackend())
+	store := NewFactory(fs.URL).ForUser("alice", "s3cret")
+	ctx := t.Context()
+
+	want := Contact{
+		DisplayName:  "Alice Gopher",
+		Emails:       []string{"alice@example.test"},
+		Organization: "Gophers Inc",
+		Title:        "Burrow Engineer",
+		Phones: []Phone{
+			{Number: "+1 555 0100", Types: []string{"cell"}},
+			{Number: "+1 555 0101"},
+		},
+		Address: Address{
+			POBox:      "Box 7",
+			Extended:   "Suite 2",
+			Street:     "1 Main St",
+			Locality:   "Springfield",
+			Region:     "OR",
+			PostalCode: "97403",
+			Country:    "USA",
+		},
+		Note: "Met at the conference.",
+	}
+	created, err := store.Create(ctx, want)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	got, err := store.Get(ctx, created.Path)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.DisplayName != want.DisplayName || got.Organization != want.Organization || got.Title != want.Title {
+		t.Errorf("round trip lost a text field: %+v", got)
+	}
+	if got.Note != want.Note {
+		t.Errorf("Note = %q, want %q", got.Note, want.Note)
+	}
+	if len(got.Phones) != 2 {
+		t.Fatalf("Phones = %v, want two numbers", got.Phones)
+	}
+	for i, phone := range want.Phones {
+		if got.Phones[i].Number != phone.Number {
+			t.Errorf("Phones[%d].Number = %q, want %q", i, got.Phones[i].Number, phone.Number)
+		}
+		if !slices.Equal(got.Phones[i].Types, phone.Types) {
+			t.Errorf("Phones[%d].Types = %v, want %v", i, got.Phones[i].Types, phone.Types)
+		}
+	}
+	if got.Address != want.Address {
+		t.Errorf("Address = %+v, want %+v", got.Address, want.Address)
+	}
+}
+
+// TestUpdatePreservesPropertiesTheModelDoesNotOwn is the gate on the write path:
+// editing a modeled field must not narrow the card. Both ways an update can
+// arrive are covered — a caller-built Contact with no card of its own (Update
+// reads the resource back first) and a Contact that already carries the parsed
+// card from Get.
+func TestUpdatePreservesPropertiesTheModelDoesNotOwn(t *testing.T) {
+	const path = "/test/contacts/book/uid-pim.vcf"
+
+	for _, tc := range []struct {
+		name string
+		// build turns the stored contact into the edit the caller submits.
+		build func(t *testing.T, store Store) Contact
+	}{
+		{
+			name: "caller built contact",
+			build: func(*testing.T, Store) Contact {
+				return Contact{Path: path, UID: "uid-pim", DisplayName: "Alice Renamed"}
+			},
+		},
+		{
+			name: "contact read from the server",
+			build: func(t *testing.T, store Store) Contact {
+				read, err := store.Get(t.Context(), path)
+				if err != nil {
+					t.Fatalf("Get: %v", err)
+				}
+				read.DisplayName = "Alice Renamed"
+				return read
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := newFakeBackend()
+			seed := roundTripCard()
+			backend.seed(t, path, seed)
+			store := NewFactory(startFakeServer(t, backend).URL).ForUser("alice", "s3cret")
+
+			contact := tc.build(t, store)
+			if _, err := store.Update(t.Context(), contact); err != nil {
+				t.Fatalf("Update: %v", err)
+			}
+
+			stored := backend.objects[path]
+			if got := stored.Value(vcard.FieldFormattedName); got != "Alice Renamed" {
+				t.Errorf("FN = %q, want the edited name", got)
+			}
+			if got := stored.Value(vcard.FieldUID); got != "uid-pim" {
+				t.Errorf("UID = %q, want uid-pim", got)
+			}
+			for _, name := range []string{
+				vcard.FieldName,
+				vcard.FieldBirthday,
+				vcard.FieldURL,
+				vcard.FieldIMPP,
+				vcard.FieldCategories,
+				// The decoder uppercases property names, so an X- property
+				// comes back spelled X-ABLABEL whichever case the card used.
+				"X-ABLABEL",
+			} {
+				assertCardProperty(t, stored, seed, name)
+			}
+		})
+	}
+}
+
+// TestUpdateKeepsThePhoneTypeOfAnUnchangedNumber proves the form path is
+// lossless without per-number TYPE UI: the server hands Update numbers alone,
+// and a number the card already carried keeps the TYPE the card gave it.
+func TestUpdateKeepsThePhoneTypeOfAnUnchangedNumber(t *testing.T) {
+	const path = "/test/contacts/book/uid-phone.vcf"
+	backend := newFakeBackend()
+	backend.seed(t, path, roundTripCard())
+	store := NewFactory(startFakeServer(t, backend).URL).ForUser("alice", "s3cret")
+
+	// The form supplies numbers only, and adds one the card did not have.
+	if _, err := store.Update(t.Context(), Contact{
+		Path:        path,
+		UID:         "uid-pim",
+		DisplayName: "Alice Gopher",
+		Phones:      []Phone{{Number: "+1 555 0100"}, {Number: "+1 555 0199"}},
+	}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+
+	tels := backend.objects[path][vcard.FieldTelephone]
+	if len(tels) != 2 {
+		t.Fatalf("stored %d TEL fields, want 2: %v", len(tels), tels)
+	}
+	if got := tels[0].Params.Types(); !slices.Equal(got, []string{"cell"}) {
+		t.Errorf("kept number's TEL types = %v, want [cell]", got)
+	}
+	if got := tels[1].Params.Types(); len(got) != 0 {
+		t.Errorf("new number's TEL types = %v, want none", got)
 	}
 }

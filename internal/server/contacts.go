@@ -39,6 +39,9 @@ const maxContactSuggestions = 100
 // maxContactEmails caps the email addresses one contact may carry.
 const maxContactEmails = 10
 
+// maxContactPhones caps the phone numbers one contact may carry.
+const maxContactPhones = 10
+
 // contactRow is one contact as the list renders it. EditURL carries the
 // resource path and the active search so editing keeps the filter.
 type contactRow struct {
@@ -71,13 +74,41 @@ type contactsPage struct {
 	ListError string
 }
 
+// contactPhonesField is the phones row's input id, and contactErrorID the id of
+// the error element the invalid row points at.
+const (
+	contactPhonesField = "contact-phones"
+	contactErrorID     = "contact-error"
+)
+
 // ErrorAttr is the aria-invalid/aria-describedby pair for the contact input
 // named id, empty for the form's other inputs.
 func (p contactsPage) ErrorAttr(id string) template.HTMLAttr {
 	if p.ErrorField != id {
 		return ""
 	}
-	return template.HTMLAttr(` aria-invalid="true" aria-describedby="contact-error"`)
+	return template.HTMLAttr(` aria-invalid="true" aria-describedby="` + contactErrorID + `"`)
+}
+
+// PhonesInvalid is the phones row's aria-invalid. The row's control is a
+// textarea — a paired element — so it carries the error pair as attribute values
+// rather than through ErrorAttr's bare attribute string; "false" is ARIA's own
+// default, which is what a control without an error should say.
+func (p contactsPage) PhonesInvalid() string {
+	if p.ErrorField == contactPhonesField {
+		return "true"
+	}
+	return "false"
+}
+
+// PhonesDescribedBy is the phones row's aria-describedby: the error element's id
+// when that element is rendered, and an empty value — one a reader ignores — when
+// it is not.
+func (p contactsPage) PhonesDescribedBy() string {
+	if p.ErrorField == contactPhonesField {
+		return contactErrorID
+	}
+	return ""
 }
 
 // DeleteConfirmURL is the GET confirmation endpoint for the contact loaded in
@@ -116,13 +147,23 @@ func contactsURL(query string) string {
 	return "/contacts?q=" + url.QueryEscape(query)
 }
 
-// contactForm is the create/edit form's values.
+// contactForm is the create/edit form's values. Phones is one number per line;
+// the address rows are the five ADR components the form models, so the PO box
+// and extended address stay on the card without getting a row of their own.
 type contactForm struct {
 	Path         string
 	UID          string
 	DisplayName  string
 	Emails       string
 	Organization string
+	Title        string
+	Phones       string
+	Street       string
+	City         string
+	Region       string
+	PostalCode   string
+	Country      string
+	Note         string
 }
 
 // handleContacts renders the address book with its optional search filter. An
@@ -422,26 +463,56 @@ func formFromRequest(r *http.Request) contactForm {
 		DisplayName:  strings.TrimSpace(r.FormValue("display_name")),
 		Emails:       strings.TrimSpace(r.FormValue("emails")),
 		Organization: strings.TrimSpace(r.FormValue("organization")),
+		Title:        strings.TrimSpace(r.FormValue("title")),
+		// The textareas keep their line breaks; trimming the ends only drops
+		// the blank lines around a pasted list.
+		Phones:     strings.TrimSpace(r.FormValue("phones")),
+		Street:     strings.TrimSpace(r.FormValue("street")),
+		City:       strings.TrimSpace(r.FormValue("city")),
+		Region:     strings.TrimSpace(r.FormValue("region")),
+		PostalCode: strings.TrimSpace(r.FormValue("postal_code")),
+		Country:    strings.TrimSpace(r.FormValue("country")),
+		Note:       strings.TrimSpace(r.FormValue("note")),
 	}
 }
 
-// formFromContact fills the edit form from a stored contact.
+// formFromContact fills the edit form from a stored contact. One phone per line
+// is the whole of the TEL model the form shows; the card's TYPE parameters stay
+// on the stored values and are written back by the store.
 func formFromContact(contact addressbook.Contact) contactForm {
+	phones := make([]string, 0, len(contact.Phones))
+	for _, phone := range contact.Phones {
+		phones = append(phones, phone.Number)
+	}
 	return contactForm{
 		Path:         contact.Path,
 		UID:          contact.UID,
 		DisplayName:  contact.DisplayName,
 		Emails:       strings.Join(contact.Emails, ", "),
 		Organization: contact.Organization,
+		Title:        contact.Title,
+		Phones:       strings.Join(phones, "\n"),
+		Street:       contact.Address.Street,
+		City:         contact.Address.Locality,
+		Region:       contact.Address.Region,
+		PostalCode:   contact.Address.PostalCode,
+		Country:      contact.Address.Country,
+		Note:         contact.Note,
 	}
 }
 
 // contactFromForm validates the form and builds a Contact. A contact must carry
-// at least a name or one email address.
+// at least a name or one email address. The address's PO box and extended
+// address are left empty here: the form has no row for them, and the store keeps
+// the ones the card already holds.
 func contactFromForm(form contactForm) (addressbook.Contact, string, error) {
 	emails, err := parseContactEmails(form.Emails)
 	if err != nil {
 		return addressbook.Contact{}, "contact-emails", err
+	}
+	phones, err := parseContactPhones(form.Phones)
+	if err != nil {
+		return addressbook.Contact{}, contactPhonesField, err
 	}
 	if form.DisplayName == "" && len(emails) == 0 {
 		return addressbook.Contact{}, "contact-name", &uerr.Message{Text: "Add a name or at least one email address."}
@@ -452,6 +523,16 @@ func contactFromForm(form contactForm) (addressbook.Contact, string, error) {
 		DisplayName:  form.DisplayName,
 		Emails:       emails,
 		Organization: form.Organization,
+		Title:        form.Title,
+		Phones:       phones,
+		Address: addressbook.Address{
+			Street:     form.Street,
+			Locality:   form.City,
+			Region:     form.Region,
+			PostalCode: form.PostalCode,
+			Country:    form.Country,
+		},
+		Note: form.Note,
 	}, "", nil
 }
 
@@ -476,6 +557,45 @@ func parseContactEmails(raw string) ([]string, error) {
 	return emails, nil
 }
 
+// parseContactPhones splits the one-number-per-line phone field. A number is
+// anything that could be dialled: digits with the separators a written number
+// carries (spaces, + - . and brackets) and at least two digits. A line that is
+// not a number is rejected rather than stored, because a contact whose phone
+// cannot be dialled is worse than an edit the user has to correct.
+func parseContactPhones(raw string) ([]addressbook.Phone, error) {
+	var phones []addressbook.Phone
+	for line := range strings.SplitSeq(raw, "\n") {
+		number := strings.TrimSpace(line)
+		if number == "" {
+			continue
+		}
+		if !looksLikePhoneNumber(number) {
+			return nil, &uerr.Message{Text: "One of the phone numbers is not valid."}
+		}
+		if len(phones) >= maxContactPhones {
+			return nil, &uerr.Message{Text: "A contact can have at most ten phone numbers."}
+		}
+		phones = append(phones, addressbook.Phone{Number: number})
+	}
+	return phones, nil
+}
+
+// looksLikePhoneNumber reports whether s could be dialled: digits and the
+// separators a number is written with, with at least two digits to dial.
+func looksLikePhoneNumber(s string) bool {
+	digits := 0
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9':
+			digits++
+		case r == ' ' || r == '+' || r == '-' || r == '.' || r == '(' || r == ')':
+		default:
+			return false
+		}
+	}
+	return digits >= 2
+}
+
 // filterContacts keeps the contacts matching query in the display name,
 // organization, or any email. An empty query matches everything.
 func filterContacts(contacts []addressbook.Contact, query string) []addressbook.Contact {
@@ -493,14 +613,35 @@ func filterContacts(contacts []addressbook.Contact, query string) []addressbook.
 }
 
 // contactMatches reports whether any searchable field contains the lowercased
-// query.
+// query. A contact is a PIM entry, so the phone numbers, the postal address, the
+// job title and the note are searchable alongside the name, organization and
+// emails — "who was the plumber" is answered by the note as often as by the name.
 func contactMatches(contact addressbook.Contact, lowerQuery string) bool {
-	if strings.Contains(strings.ToLower(contact.DisplayName), lowerQuery) ||
-		strings.Contains(strings.ToLower(contact.Organization), lowerQuery) {
-		return true
+	fields := []string{
+		contact.DisplayName,
+		contact.Organization,
+		contact.Title,
+		contact.Address.POBox,
+		contact.Address.Extended,
+		contact.Address.Street,
+		contact.Address.Locality,
+		contact.Address.Region,
+		contact.Address.PostalCode,
+		contact.Address.Country,
+		contact.Note,
+	}
+	for _, field := range fields {
+		if strings.Contains(strings.ToLower(field), lowerQuery) {
+			return true
+		}
 	}
 	for _, email := range contact.Emails {
 		if strings.Contains(strings.ToLower(email), lowerQuery) {
+			return true
+		}
+	}
+	for _, phone := range contact.Phones {
+		if strings.Contains(strings.ToLower(phone.Number), lowerQuery) {
 			return true
 		}
 	}

@@ -188,3 +188,77 @@ func TestContactStoreIsUnavailableWithoutAFactory(t *testing.T) {
 		t.Errorf("delete does not report the missing address book:\n%s", body)
 	}
 }
+
+// TestContactSaveRejectsAnInvalidPhone proves a phone line that could not be
+// dialled is reported on the phones row and the typed values echo back, so the
+// edit is not lost to a validation failure.
+func TestContactSaveRejectsAnInvalidPhone(t *testing.T) {
+	book := newFakeContacts()
+	s := contactsErrorServer(t, book)
+
+	rec := postContacts(t, s, contactsUser(), "/contacts/save", url.Values{
+		"csrf_token":   {"csrf-1"},
+		"display_name": {"Alice Example"},
+		"phones":       {"555 0100\ncall the office"},
+		"note":         {"kept"},
+	}, s.handleContactSave)
+
+	body := rec.Body.String()
+	if len(book.created) != 0 {
+		t.Fatalf("created %d contacts despite an invalid phone number, want 0", len(book.created))
+	}
+	if !strings.Contains(body, "One of the phone numbers is not valid.") {
+		t.Errorf("save does not report the phone validation failure:\n%s", body)
+	}
+	if !strings.Contains(body, `aria-invalid="true"`) {
+		t.Errorf("the phones row is not marked invalid:\n%s", body)
+	}
+	if !strings.Contains(body, ">555 0100\ncall the office</textarea>") {
+		t.Errorf("save lost the typed phone numbers:\n%s", body)
+	}
+	if !strings.Contains(body, ">kept</textarea>") {
+		t.Errorf("save lost the typed note:\n%s", body)
+	}
+}
+
+// TestParseContactPhonesEnforcesTheCap proves the phone list is bounded with its
+// own message, the way the email list is, so a pasted column cannot grow without
+// limit.
+func TestParseContactPhonesEnforcesTheCap(t *testing.T) {
+	var lines []string
+	for i := range maxContactPhones + 1 {
+		lines = append(lines, fmt.Sprintf("+1 555 %04d", i))
+	}
+
+	if _, err := parseContactPhones(strings.Join(lines, "\n")); err == nil {
+		t.Fatal("parseContactPhones accepted more than the cap")
+	}
+	got, err := parseContactPhones(strings.Join(lines[:maxContactPhones], "\n"))
+	if err != nil || len(got) != maxContactPhones {
+		t.Errorf("parseContactPhones rejected the cap itself: got %d, err %v", len(got), err)
+	}
+}
+
+// TestContactMatchesFindsAPhoneANoteAndAnAddress proves search reaches the PIM
+// fields as well as the name, organization and emails: a contact is found by the
+// number someone rings, the place they live and the note that explains them.
+func TestContactMatchesFindsAPhoneANoteAndAnAddress(t *testing.T) {
+	contact := addressbook.Contact{
+		DisplayName:  "Alice Example",
+		Organization: "Example Ltd",
+		Title:        "Burrow Engineer",
+		Emails:       []string{"alice@example.org"},
+		Phones:       []addressbook.Phone{{Number: "+1 555 0100", Types: []string{"cell"}}},
+		Address:      addressbook.Address{Street: "1 Main St", Locality: "Springfield"},
+		Note:         "Met at the conference.",
+	}
+
+	for _, query := range []string{"555 0100", "conference", "springfield", "burrow"} {
+		if !contactMatches(contact, query) {
+			t.Errorf("contactMatches missed %q", query)
+		}
+	}
+	if contactMatches(contact, "unrelated") {
+		t.Error("contactMatches matched an unrelated query")
+	}
+}

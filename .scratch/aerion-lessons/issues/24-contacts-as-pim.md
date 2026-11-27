@@ -1,6 +1,6 @@
 # 24: Contacts are a PIM, not an address autocomplete source
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** (none)
 
@@ -180,3 +180,73 @@ worth having, not part of this one.
   `internal/server/account_pages_css_test.go`
 - `templates/partials/contacts.html`
 - `static/app.css` (comment only; blocked behind ticket 17's lane)
+
+## Implementation
+
+The contacts surface is a PIM at `--measure-form`: `TITLE`, `TEL`×n, the five `ADR`
+components and `NOTE` join `ORG` on the model, the save path and the form, and the
+write path became read-modify-write so widening the form does not widen what an
+edit loses.
+
+**Design constraint, not an incident.** Storage was never the gap: the CardDAV
+blob is the contact, `List` already requested `AllProp`, and the only thing
+throwing properties away was our own writer. `cardFromContact` built an empty
+`vcard.Card` and set five properties, and `PutAddressObject` is a whole-resource
+PUT — so an edit through the form replaced a card carrying `TEL`, `ADR`, `NOTE`,
+`BDAY`, `URL`, `IMPP`, `CATEGORIES`, `N` or any `X-*` with those five. Nothing is
+deployed, so nothing was lost; the constraint is that a field set added over a
+destructive PUT is not an improvement, which is why the two ship together.
+
+- `internal/addressbook/addressbook.go` — `Contact` gains `Title`, `Phones
+  ([]Phone{Number, Types})`, `Address (Address{POBox, Extended, Street, Locality,
+  Region, PostalCode, Country})` and `Note`, plus an unexported `raw vcard.Card`
+  holding the card exactly as the server returned it. `contactFromObject` fills
+  every field through the library's own helpers (`Card.Addresses`, `Params.Types`)
+  and keeps the card; `Update` reads the resource when it has neither a UID nor a
+  card (a form-built contact has neither) and `cardFromContact(contact, base, uid)`
+  starts from a deep clone of that card, deletes only the properties the model
+  owns — `FN`, `EMAIL`, `ORG`, `TITLE`, `TEL`, `NOTE` — and re-adds them. Delete
+  before add is the discipline `internal/calendar/event.go` applies to `ATTENDEE`.
+- **`TEL` TYPE is preserved without per-number UI.** A number the card already
+  held inherits its parameters by value match (`phoneParams`); a number the form
+  added is written with no TYPE, which is RFC 6350's `voice` default. The form
+  shows numbers only, so the read/modify cycle is lossless for what it shows.
+- **`ADR` keeps the two components the form has no row for.** `writeAddress`
+  replaces the five modelled components on the preferred address and carries the
+  PO box, the extended address and the field's parameters through from the
+  existing field; a card with no address and five blank rows gets no `ADR`.
+- `internal/server/contacts.go` — `contactForm`, `formFromRequest`,
+  `formFromContact` and `contactFromForm` gain the fields; `parseContactPhones`
+  mirrors `parseContactEmails` (own cap, own message, rejects a line that could
+  not be dialled); the phones row's error pair is `PhonesInvalid`/
+  `PhonesDescribedBy` because a textarea is a paired element and cannot carry
+  `ErrorAttr`'s bare attribute string. `contactMatches` searches the phones, the
+  address, the job title and the note alongside name, organization and emails.
+- `templates/partials/contacts.html` — eight new rows, every one `<p class="field">`:
+  Job title, Phones (textarea, one per line), Street, City, Region, Postal code,
+  Country and Note (textarea). A ten-row form at the form measure is a longer
+  form, not a wider one; the page stays one measured column beside the book and
+  the list row is unchanged (a phone in the row is tier 2).
+- `static/app.css` — the stale "three rows" comment now states what the rows are.
+  No new rule: the rows are the primitive and the textareas take the shared
+  control scale.
+
+Tests: `TestContactRoundTripsTheModelledProperties`,
+`TestUpdatePreservesPropertiesTheModelDoesNotOwn` (caller-built and
+read-from-server paths), `TestUpdateKeepsThePhoneTypeOfAnUnchangedNumber`,
+`TestContactSaveStoresThePimFields`, `TestContactEditPrefillsEveryRow`,
+`TestContactSaveRejectsAnInvalidPhone`, `TestParseContactPhonesEnforcesTheCap`,
+`TestContactMatchesFindsAPhoneANoteAndAnAddress`.
+
+Gate: `go build ./...`, `go vet ./...`,
+`go test ./internal/addressbook/ ./internal/server/ -count=1` all pass, with
+`TestAppCSSFieldIsOnePrimitive`, `TestTemplateFieldClassesAreThePrimitive` and
+`TestAppCSSContactsComposesFormBesideTheBook` unchanged and green. Visual check
+(browser smoke) deferred to the closing pass: no dev server or headless Chrome in
+this environment, and the harness's `CONTACTS` check only asserts the page
+renders its search box and list, which the handler tests already cover.
+
+Deferred to tier 2, as the research proposes: `NICKNAME`, `BDAY`, `URL`, `IMPP`,
+`CATEGORIES`, writing `N` from the display name, per-number TYPE editing, and a
+phone/note excerpt in the list row. All of them stay preserved on the card until
+then, which is what the read-modify-write buys.

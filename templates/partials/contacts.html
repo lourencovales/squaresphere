@@ -29,6 +29,38 @@
 <label for="contact-org">Organization</label>
 <input id="contact-org" name="organization" type="text" value="{{.Form.Organization}}">
 </p>
+<p class="field">
+<label for="contact-title">Job title</label>
+<input id="contact-title" name="title" type="text" value="{{.Form.Title}}">
+</p>
+<p class="field">
+<label for="contact-phones">Phones</label>
+<textarea id="contact-phones" name="phones" rows="3" placeholder="one per line" aria-invalid="{{.PhonesInvalid}}" aria-describedby="{{.PhonesDescribedBy}}">{{.Form.Phones}}</textarea>
+</p>
+<p class="field">
+<label for="contact-street">Street</label>
+<input id="contact-street" name="street" type="text" value="{{.Form.Street}}">
+</p>
+<p class="field">
+<label for="contact-city">City</label>
+<input id="contact-city" name="city" type="text" value="{{.Form.City}}">
+</p>
+<p class="field">
+<label for="contact-region">Region</label>
+<input id="contact-region" name="region" type="text" value="{{.Form.Region}}">
+</p>
+<p class="field">
+<label for="contact-postal-code">Postal code</label>
+<input id="contact-postal-code" name="postal_code" type="text" value="{{.Form.PostalCode}}">
+</p>
+<p class="field">
+<label for="contact-country">Country</label>
+<input id="contact-country" name="country" type="text" value="{{.Form.Country}}">
+</p>
+<p class="field">
+<label for="contact-note">Note</label>
+<textarea id="contact-note" name="note" rows="3">{{.Form.Note}}</textarea>
+</p>
 <button type="submit">{{if .Form.Path}}Save contact{{else}}Add contact{{end}}</button>
 {{if .Form.Path}}<a class="contact-delete" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-target="#contacts" hx-swap="outerHTML">Delete contact</a>{{end}}
 </form>

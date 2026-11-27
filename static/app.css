@@ -1809,7 +1809,10 @@ kbd {
   min-width: 0;
 }
 
-/* The contact form's three rows are the shared .field primitive. */
+/* Every row of the contact form — name, emails, organization, job title, the
+ * phones and note textareas and the five address rows — is the shared .field
+ * primitive, so the taller PIM form stays one measured column: it is a longer
+ * form, not a wider one, and no row invents a class of its own. */
 
 /* One contact is one row: the name leads, the addresses and the organization
  * are its metadata, and Edit sits at the trailing edge. */
