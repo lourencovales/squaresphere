@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jaytaylor/html2text"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
 )
 
 // ReplyTarget is the original-message material a reply or forward is built
@@ -198,7 +200,10 @@ func forwardAttribution(orig ReplyTarget) string {
 // quotedBody returns the attribution plus the quoted original as a plain/HTML
 // pair. A plain part is always produced from the original's plain body, or a
 // text rendering when only HTML exists; an HTML part is produced only when the
-// original carried HTML, per ADR-0008's preference for a plain alternative.
+// original carried HTML, per ADR-0008's preference for a plain alternative. The
+// HTML quote is sanitized (sanitize.QuoteBody) before it is wrapped, so the
+// original's markup cannot ride out to the reply's recipients under the user's
+// identity; the plain rendering is text and needs no scrubbing.
 func quotedBody(attribution string, orig ReplyTarget) (string, string) {
 	plain := orig.Text
 	if plain == "" && orig.HTML != "" {
@@ -215,7 +220,7 @@ func quotedBody(attribution string, orig ReplyTarget) (string, string) {
 	var htmlBody string
 	if orig.HTML != "" {
 		htmlBody = "<p>" + lineBreaks(html.EscapeString(attribution)) + "</p>\n" +
-			"<blockquote>\n" + orig.HTML + "\n</blockquote>\n"
+			"<blockquote>\n" + sanitize.QuoteBody(orig.HTML) + "\n</blockquote>\n"
 	}
 	return text.String(), htmlBody
 }

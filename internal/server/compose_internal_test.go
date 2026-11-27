@@ -621,6 +621,74 @@ func TestComposeDraftRejectsBadCSRF(t *testing.T) {
 	}
 }
 
+// TestComposeSendSanitizesQuotedBody proves the unchanged-then-sent path: the
+// body a reply prefill puts in the form is what the user submits unchanged, and
+// the message handed to the SMTP seam carries none of the original's laundering
+// primitives (sanitization review P1-1).
+func TestComposeSendSanitizesQuotedBody(t *testing.T) {
+	var prefilled composePage
+	applyComposePrefill(&prefilled, "alice@example.org", quotedPayloadOriginal().Message, composeReply)
+
+	sender := &fakeSender{}
+	s := sendTestServer(t, sender)
+	rec := postSend(t, s, map[string]string{
+		"csrf_token":  "csrf-1",
+		"to":          "Bob <bob@example.test>",
+		"subject":     "Re: Original subject",
+		"body":        prefilled.Body,
+		"body_format": "html",
+		"in_reply_to": "<orig-1@example.test>",
+	}, true)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	if sender.calls != 1 {
+		t.Fatalf("Send calls = %d, want 1", sender.calls)
+	}
+
+	sent, err := io.ReadAll(mustReadMessage(t, sender.msg.Data).Body)
+	if err != nil {
+		t.Fatalf("read sent body: %v", err)
+	}
+	assertNoQuotedPayload(t, string(sent))
+	for _, want := range []string{"<blockquote>", "</blockquote>", "<p>Account notice</p>"} {
+		if !strings.Contains(string(sent), want) {
+			t.Errorf("sent quote lost %q:\n%s", want, sent)
+		}
+	}
+}
+
+// TestComposeSendLeavesPlainTextBodyVerbatim pins the other half of the seam: a
+// plain-text compose is text, so it is transmitted exactly as the user wrote it
+// and the quote sanitizer never touches it.
+func TestComposeSendLeavesPlainTextBodyVerbatim(t *testing.T) {
+	// One line, so the MIME writer's CRLF normalisation of the body's line breaks
+	// cannot be mistaken for the sanitizer rewriting the text.
+	const body = `> quoted <img src="https://evil.example/pixel.png"> even in text`
+	sender := &fakeSender{}
+	s := sendTestServer(t, sender)
+
+	postSend(t, s, map[string]string{
+		"csrf_token":  "csrf-1",
+		"to":          "Bob <bob@example.test>",
+		"subject":     "Re: Original subject",
+		"body":        body,
+		"body_format": "text",
+	}, true)
+
+	if sender.calls != 1 {
+		t.Fatalf("Send calls = %d, want 1", sender.calls)
+	}
+	sent, err := io.ReadAll(mustReadMessage(t, sender.msg.Data).Body)
+	if err != nil {
+		t.Fatalf("read sent body: %v", err)
+	}
+	if string(sent) != body {
+		t.Errorf("plain-text body = %q, want it sent verbatim (%q)", sent, body)
+	}
+}
+
 // headerContains reports whether the joined header value contains want, keeping
 // the multi-recipient assertion readable.
 func headerContains(haystack, want string) bool {

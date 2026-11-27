@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/mail"
@@ -499,6 +500,50 @@ func keptFieldValue(t *testing.T, body string) string {
 		return ""
 	}
 	return strings.NewReplacer("&#34;", `"`, "&amp;", "&", "&lt;", "<", "&gt;", ">").Replace(rest[:end])
+}
+
+// TestComposeDraftSanitizesQuotedBody proves the draft path saves the same
+// sanitized quote the prefill put in the form: a draft is a message in waiting,
+// so it must not carry the original's laundering primitives either.
+func TestComposeDraftSanitizesQuotedBody(t *testing.T) {
+	var prefilled composePage
+	applyComposePrefill(&prefilled, "alice@example.org", quotedPayloadOriginal().Message, composeReply)
+
+	saver := &fakeDraftSaver{}
+	s := composeTestServer(t, saver)
+
+	body, contentType := composeMultipart(t, map[string]string{
+		"csrf_token":  "csrf-1",
+		"to":          "Bob <bob@example.test>",
+		"subject":     "Re: Original subject",
+		"body":        prefilled.Body,
+		"body_format": "html",
+		"in_reply_to": "<orig-1@example.test>",
+	}, nil)
+	req := composeRequest(http.MethodPost, "/compose/draft", body)
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("HX-Request", "true")
+
+	rec := httptest.NewRecorder()
+	s.handleComposeDraft(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("handleComposeDraft status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	if saver.calls != 1 {
+		t.Fatalf("SaveDraft calls = %d, want 1", saver.calls)
+	}
+
+	saved, err := io.ReadAll(mustReadMessage(t, saver.raw).Body)
+	if err != nil {
+		t.Fatalf("read saved draft body: %v", err)
+	}
+	assertNoQuotedPayload(t, string(saved))
+	for _, want := range []string{"<blockquote>", "</blockquote>", "<p>Account notice</p>"} {
+		if !strings.Contains(string(saved), want) {
+			t.Errorf("saved quote lost %q:\n%s", want, saved)
+		}
+	}
 }
 
 // keptJSON renders a kept attachment as the hidden field's value.

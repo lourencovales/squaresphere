@@ -1,6 +1,6 @@
 # 20: A reply's quoted HTML is sanitized before it is sent
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** (none)
 
@@ -60,3 +60,56 @@ under the user's identity to third-party recipients — a laundering primitive t
 `internal/compose/reply.go`, `internal/compose/reply_test.go`,
 `internal/server/reply_internal_test.go`, `internal/server/compose_internal_test.go`,
 `internal/server/compose_draft_internal_test.go`.
+
+## Implementation note
+
+`quotedBody` (`internal/compose/reply.go`) now wraps `sanitize.QuoteBody(orig.HTML)` in the
+`<blockquote>` instead of the raw part; nothing downstream sanitizes, so the one seam covers the
+prefill, the unchanged-then-sent message and the saved draft.
+
+`internal/sanitize/quote.go` adds `QuoteBody(doc string) string`: the shared email policy
+(`buildEmailPolicy()` in a package-local `quotePolicy`, built once like `emailPolicy`/`cidPolicy`)
+followed by a pass that removes every `<img>`. It is a function rather than a `Policy()`-style
+accessor because the image removal cannot be expressed as a bluemonday policy: v1.0.27 has no
+element-removal API (no `DisallowElements`; `SkipElementsContent` only affects elements outside
+`elsAndAttrs`, so it cannot drop the `img` the UGC base allows). The pass tokenizes rather than
+re-parses, so the rest of the sanitized fragment is reproduced byte-for-byte — no `<html>`/`<body>`
+wrapper, unlike `RenderBody`.
+
+The plain-text alternative is untouched: it is the original's plain part (or `html2text` of the raw
+HTML) quoted line by line — text, so no laundering vector.
+
+Tests (red first, then green): `TestReplyAndForwardQuotesAreSanitized`,
+`TestReplyQuoteKeepsBenignStructure`, `TestReplyPlainQuoteStaysUnsanitized`
+(`internal/compose/reply_test.go`); `TestComposePrefillSanitizesQuotedHTML`
+(`internal/server/reply_internal_test.go`); `TestComposeSendSanitizesQuotedBody`,
+`TestComposeSendLeavesPlainTextBodyVerbatim` (`internal/server/compose_internal_test.go`);
+`TestComposeDraftSanitizesQuotedBody` (`internal/server/compose_draft_internal_test.go`);
+`TestPolicyKeepsARemoteImage`, `TestQuoteBodyDropsEveryImage`, `TestQuoteBodyStripsActiveMarkup`,
+`TestQuoteBodyIsTheEmailPolicyWithoutImages` (`internal/sanitize/quote_test.go`).
+
+**Gate:** `go build ./...` OK, `go vet ./...` OK, `go test ./internal/compose/ ./internal/server/
+./internal/sanitize/ -count=1` all `ok`.
+
+## Comments
+
+**The review's one-line fix was insufficient — superseded.** The citation in P1-1 and in this
+ticket's Acceptance was "run `orig.HTML` through `sanitize.Policy()`". Probed against current HEAD,
+that leaves the tracking pixel, i.e. the vector the finding names:
+
+```
+in : <img src="https://evil.example/pixel.png"> <img src="cid:part1.abc@example.test"> <a href="javascript:alert(1)">x</a> <div style="background:url(https://evil.example/x.png)">s</div> <iframe srcdoc="..."></iframe>
+out: <img src="https://evil.example/pixel.png"> x <div>s</div>
+```
+
+The email policy's URL allowlist is http/https/mailto and `img src` is allowed (`policy.go`), so
+`Policy()` still emits an absolute remote image. `RenderBody` would block it, but it uses the
+extended `cidPolicy` and emits a whole `<html>/<body>` document with `/static/blocked.svg`
+placeholders, which is wrong inside a `<blockquote>`. Hence the dedicated `QuoteBody` above, whose
+policy is the email policy minus images.
+
+**Why a quote may carry no image at all.** A quoted original has no working image to preserve: a
+`cid:` reference points at a part the reply does not attach (so it renders broken for every
+recipient), and a remote `src` is precisely a tracking pixel or a phishing asset loaded by every
+recipient of the reply. Dropping images is not a fidelity loss here, it is the correct semantics;
+the alternative — keeping absolute `http(s)` sources — is the P1-1 laundering primitive.
