@@ -164,8 +164,10 @@ in this directory).
 
 ### What it measures
 
-160 numbers: 5 whole-page routes × 4 viewports × 2 colour schemes, less the
-metrics a viewport does not have.
+192 numbers: 6 whole-page routes × 4 viewports × 2 colour schemes, less the
+metrics a viewport does not have. The calendar is two of those routes — the
+month grid and the week view — because it has two sizing rules and either can
+stop filling the window while the other keeps up.
 
 | group | metrics | measured on |
 | --- | --- | --- |
@@ -173,6 +175,8 @@ metrics a viewport does not have.
 | footer stickiness | `mail.footer-gap` = the gap between the footer's bottom edge and the viewport bottom, with `/mail` scrolled 600px down | `/mail` |
 | lane width and edges | `mail.subject-lane`, `page.content-left`, `compose.content-left`, `compose.field-pitch` | `/mail`, `/contacts`, `/settings`, `/compose` |
 | content fill | `mail.content-fill`, `calendar.content-fill`, `compose.content-fill` = the surface's width ÷ `window.innerWidth`, as a percentage | `/mail`, `/calendar`, `/compose` |
+| height taken | `calendar.grid-height` (the month table), `calendar.week-column-height` (the hour grid's day column), each in px | `/calendar`, `/calendar?view=week` |
+| content gap | `calendar.grid-gap`, `calendar.week-gap` = the empty page between the content's bottom edge and the footer's top edge | `/calendar`, `/calendar?view=week` |
 | horizontal overflow | `overflow.horizontal` = `documentElement.scrollWidth − window.innerWidth` | every route |
 
 Viewports 390×844, 768×900, 1440×900 and 2560×1440; colour schemes emulated
@@ -181,7 +185,8 @@ dark `@media` block both resolve before the first paint. The reference figures
 this pins come from the v1.10 tickets: the phone chrome above the first row,
 ticket 04's 44px row pitch, ticket 05's 156 / 534 / 590px subject lane at
 390 / 768 / 1440, ticket 02's compose field pitch, ticket 09's 80px calendar
-week row, and ticket 01's content edge.
+week-row floor, ticket 15's 95.9px and 185.9px week rows (the same floor grown to
+its share of a 1440×900 and a 2560×1440 window), and ticket 01's content edge.
 
 2560×1440 is the **large-display** width, added because 1440 is exactly where a
 page cap is nearly invisible: the 84rem shell leaves 48px gutters there, so a
@@ -197,6 +202,14 @@ The mail and calendar surfaces take the window (99.1% and 100% at 2560 — the
 mailbox's remainder is its own inset) and the whole-page composer takes the page
 column (38% at 2560, 67.5% at 1440), which is a number a reviewer can now check
 against `DESIGN.md` instead of inferring.
+
+The same argument runs vertically (ticket 15): an edge or a pitch holds still
+while a surface stops short of the window's foot, so `calendar.grid-height` and
+`calendar.week-column-height` pin what the surface takes and `calendar.grid-gap` /
+`calendar.week-gap` pin what it leaves empty — 24px (the two page insets) when the
+grid meets the footer's edge, 659px of a 2560×1440 window before ticket 15. Both
+are measured only above the 48rem query, and the all-day band is *not* pinned: its
+height follows the fixture's all-day events, not the stylesheet.
 
 `page.content-left` is the content edge of the route's *own* root section — its
 border box plus the border and padding it carries — which is the edge ticket 01
@@ -315,7 +328,10 @@ Limits, not plans:
 - **The stacked month grid's row height is deliberately not pinned.** Below
   48rem `.calendar-cell` is `height: auto`, so a week row follows the fixture's
   events rather than the stylesheet; pinning it would flap the next time a probe
-  event lands in that week.
+  event lands in that week. The week view's all-day band is out for the same
+  reason: it grows with the window but its own height is its fixture's all-day
+  events, so the rule that keeps it out of the surplus is
+  `TestAppCSSCalendarFillsThePageHeight`, not a number here.
 - **It is not in CI.** The runners have no Chrome. This is an agent-run and
   human-runnable lane, and it stays in the nested module.
 

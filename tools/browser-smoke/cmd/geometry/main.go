@@ -182,6 +182,13 @@ var groups = [][]route{
 		{path: "/calendar", section: "#main > section.calendar", ready: ".calendar-grid", probe: calendarMetrics},
 	},
 	{
+		// The week view is its own route because it is the other sizing rule on the
+		// same surface (ticket 15): the month grid's rows and the hour grid's day
+		// column both follow the window's height, and a guard that measured only one
+		// of them would pass while the other kept its fixed pitch.
+		{path: "/calendar?view=week", section: "#main > section.calendar", ready: ".calendar-hourgrid", probe: calendarWeekMetrics},
+	},
+	{
 		{path: "/contacts", section: "#main > section.contacts", ready: ".contacts", probe: pageMetrics},
 		{path: "/settings", section: "#main > section.settings", ready: ".settings", probe: pageMetrics},
 	},
@@ -390,6 +397,9 @@ type raw struct {
 	Footer      *box     `json:"footer"`
 	Subject     *box     `json:"subject"`
 	WeekRows    []box    `json:"weekRows"`
+	Grid        *box     `json:"grid"`
+	HourGrid    *box     `json:"hourGrid"`
+	HourDay     *box     `json:"hourDay"`
 	Fields      []box    `json:"fields"`
 }
 
@@ -433,6 +443,9 @@ func metricsJS(section string) string {
 		footer: one('.app-footer'),
 		subject: one('.message-row .message-subject'),
 		weekRows: all('.calendar-grid tbody tr'),
+		grid: one('.calendar-grid'),
+		hourGrid: one('.calendar-hourgrid'),
+		hourDay: one('.hourgrid-day'),
 		fields: all('.compose-grid > .field'),
 	};
 })()`
@@ -484,10 +497,13 @@ func mailMetrics(vp viewport, r raw) ([]found, error) {
 	return out, nil
 }
 
-// calendarMetrics reads the month grid's week-row height. Ticket 09 took it from
-// 3850px — one busy day stretching the whole row — to the cell's own 5rem pitch;
-// the tallest row is the metric because that is the row a regression returns
-// through.
+// calendarMetrics reads the month grid's week-row height and the height the grid
+// takes in the window. Ticket 09 took the row from 3850px — one busy day stretching
+// the whole row — to the cell's 5rem floor; ticket 15 then made the grid share the
+// window's height, so a wide window makes the rows taller rather than leaving empty
+// page under the last one. Both numbers are pinned because the second is what keeps
+// the first honest: a grid that stopped at its 5rem pitch again would show up as a
+// row back at 80px and a gap back at 659px.
 //
 // Only the wide grid is pinned. Below 48rem the month stacks: `.calendar-cell`
 // is `height: auto` there, so a week row's height follows the fixture's events
@@ -515,7 +531,17 @@ func calendarMetrics(vp viewport, r raw) ([]found, error) {
 			tallest = max(tallest, row.Height)
 		}
 		out = append(out, found{name: "calendar.week-row-height", value: tallest, tol: tolPitch,
-			note: fmt.Sprintf("the tallest of %d month-grid week rows (the wide grid's 5rem cell pitch)", len(r.WeekRows))})
+			note: fmt.Sprintf("the tallest of %d month-grid week rows: the 5rem cell floor grown to its share of the window", len(r.WeekRows))})
+		gridHeight, err := contentHeight("calendar.grid-height", r.Grid, "the month grid", vp)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, gridHeight)
+		gap, err := bottomGap("calendar.grid-gap", r.Grid, "the month grid", vp, r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, gap)
 	}
 	fill, ok, err := contentFill("calendar.content-fill", r.SectionBox, "the calendar page section", vp, r)
 	if err != nil {
@@ -523,6 +549,40 @@ func calendarMetrics(vp viewport, r raw) ([]found, error) {
 	}
 	if ok {
 		out = append(out, fill)
+	}
+	return out, nil
+}
+
+// calendarWeekMetrics reads the day/week view's hour column and the height it takes
+// in the window. The hour grid's own sizing rule is `height: 24rem` on the timed row
+// (ticket 15 made it a floor), so the column is where a week view that stopped
+// filling the window would show — a 384px column under 719px of empty page at
+// 2560x1440. The all-day band is deliberately not pinned: its height follows the
+// fixture's all-day events, not the stylesheet, and the rule that keeps it out of the
+// surplus is asserted in TestAppCSSCalendarFillsThePageHeight instead.
+func calendarWeekMetrics(vp viewport, r raw) ([]found, error) {
+	if r.ContentLeft == nil {
+		return nil, fmt.Errorf("missing section %s", r.Section)
+	}
+	overflow, err := overflowOf(r)
+	if err != nil {
+		return nil, err
+	}
+	out := []found{
+		{name: "calendar.content-left", value: *r.ContentLeft, tol: tolEdge, note: "content edge of " + r.Section},
+		overflow,
+	}
+	if vp.w > stackedWidth {
+		column, err := contentHeight("calendar.week-column-height", r.HourDay, "the hour grid's day column", vp)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, column)
+		gap, err := bottomGap("calendar.week-gap", r.HourGrid, "the hour grid", vp, r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, gap)
 	}
 	return out, nil
 }
@@ -594,6 +654,48 @@ func contentFill(name string, b *box, what string, vp viewport, r raw) (found, b
 		unit:  "%",
 		note:  fmt.Sprintf("%s width ÷ window.innerWidth: how much of the window the surface takes", what),
 	}, true, nil
+}
+
+// contentHeight is a box's rendered height in CSS pixels, for the vertical half of
+// the same argument contentFill makes horizontally: a workspace takes the window on
+// both axes, and a height that stops at its content is invisible to every edge and
+// pitch in this file. Only wide viewports get one, because below the one breakpoint
+// the app is a single scrolling column whose heights follow its content.
+func contentHeight(name string, b *box, what string, vp viewport) (found, error) {
+	if vp.w <= stackedWidth {
+		return found{}, errors.New("contentHeight has no wide viewport to measure")
+	}
+	if b == nil {
+		return found{}, fmt.Errorf("%s is missing, so %s cannot be read", what, name)
+	}
+	return found{
+		name:  name,
+		value: b.Height,
+		tol:   tolPitch,
+		note:  fmt.Sprintf("%s height: how much of the window's height the surface takes", what),
+	}, nil
+}
+
+// bottomGap is the empty band between a page's content and the footer's top edge, in
+// CSS pixels: what a workspace leaves unused at the foot of the window. It is the
+// number the calendar's defect showed up in — 659px at 2560x1440 — and it is read in
+// document coordinates, which is what a page that fits the window has.
+func bottomGap(name string, b *box, what string, vp viewport, r raw) (found, error) {
+	if vp.w <= stackedWidth {
+		return found{}, errors.New("bottomGap has no wide viewport to measure")
+	}
+	if b == nil {
+		return found{}, fmt.Errorf("%s is missing, so %s cannot be read", what, name)
+	}
+	if r.Footer == nil {
+		return found{}, errors.New("the .app-footer is missing, so the gap below the content cannot be read")
+	}
+	return found{
+		name:  name,
+		value: r.Footer.Top - (b.Top + b.Height),
+		tol:   tolEdge,
+		note:  fmt.Sprintf("empty page between the bottom of %s and the footer's top edge: the two page insets when the surface fills the window", what),
+	}, nil
 }
 
 // overflow is reported as the horizontal excess the document scrolls by, which

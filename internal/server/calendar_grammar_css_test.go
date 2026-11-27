@@ -208,6 +208,83 @@ func TestAppCSSCalendarIsInsetWithoutDoublePadding(t *testing.T) {
 	}
 }
 
+// TestAppCSSCalendarFillsThePageHeight proves a workspace takes the window on both
+// axes (ticket 15). The shell is already a viewport-height column and #main takes
+// the slack above the footer, but the calendar page was a content-height block, so
+// at 2560x1440 the month grid ended 659px above the footer and the week view's
+// 24rem day column ended 719px above it. The chain is stated rule by rule here: the
+// shell becomes a column when it holds the calendar page, the surface is its flex
+// item and a column itself, and the month grid and the hour grid take the height
+// that reaches them — a table shares its extra height across its rows, so the 5rem
+// cell pitch stays the floor a short window needs.
+func TestAppCSSCalendarFillsThePageHeight(t *testing.T) {
+	css := servedStylesheet(t)
+
+	// The shell spends the height it already stretches to on the surface it holds.
+	// It states this selector twice — once inside the workspace cap exception's
+	// selector list (ticket 13) and once, after it, for the height chain — so the
+	// lookup starts past the exception instead of taking its first match.
+	exception := strings.Index(css, "\n#main:has(> .mail),")
+	if exception < 0 {
+		t.Fatal("app.css has no workspace cap exception")
+	}
+	afterException := css[exception:]
+	if end := strings.Index(afterException, "\n}"); end >= 0 {
+		afterException = afterException[end:]
+	}
+	head := "\n#main:has(> .calendar:not(.confirm-delete)) {\n"
+	at := strings.Index(afterException, head)
+	if at < 0 {
+		t.Fatal("app.css states no height chain for the calendar page's shell")
+	}
+	shell := afterException[at+len(head):]
+	if end := strings.Index(shell, "\n}"); end >= 0 {
+		shell = shell[:end]
+	}
+	for _, want := range []string{"display: flex", "flex-direction: column"} {
+		if !strings.Contains(shell, want) {
+			t.Errorf("the shell is not a column flex container around the calendar page; missing %q:\n%s", want, shell)
+		}
+	}
+
+	// The surface is that container's one flex item and a column in turn, so the
+	// height reaches the grid. width: 100% is load-bearing: an auto inline margin on
+	// a flex item makes it shrink-wrap; the auto inline margin stays because it is what
+	// the page column states about its placement.
+	page := cssRule(t, css, "#main > .calendar:not(.confirm-delete)")
+	for _, want := range []string{"flex: 1 0 auto", "width: 100%", "display: flex", "flex-direction: column", "margin-inline: auto"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the calendar page does not take the shell's height; missing %q:\n%s", want, page)
+		}
+	}
+
+	// Both grids are the content, so both take what is left of the section.
+	for _, sel := range []string{".calendar-grid", ".calendar-hourgrid"} {
+		if rule := cssRule(t, css, sel); !strings.Contains(rule, "flex: 1 0 auto") {
+			t.Errorf("%s does not take the height the section passed down:\n%s", sel, rule)
+		}
+	}
+
+	// The hour grid's timed content is the hour column, so the rows that carry none
+	// of it are pinned out of the surplus: without this the all-day band took the
+	// whole of it and the hour column stayed at 384px.
+	rows := cssRule(t, css, "#main > .calendar > .calendar-hourgrid tr:not(.hourgrid-hours)")
+	if !strings.Contains(rows, "height: 0") {
+		t.Errorf("the hour grid's header and all-day rows still absorb the surplus:\n%s", rows)
+	}
+
+	// The phone's month grid is a stacked column of days at the page's own height,
+	// and the pane's calendar sits in a padded panel with no height chain above it:
+	// the surface's own rule must not make either of them a flex container, or a
+	// phone cell would be stretched to a share of a height it does not have.
+	if general := cssRule(t, css, ".calendar:not(.confirm-delete)"); strings.Contains(general, "display: flex") {
+		t.Errorf("the calendar's own rule makes the in-pane calendar a flex container:\n%s", general)
+	}
+	if stacked := phoneRule(t, css, ".calendar-grid"); !strings.Contains(stacked, "display: block") {
+		t.Errorf("the phone's month grid is no longer a block column:\n%s", stacked)
+	}
+}
+
 // TestAppCSSCalendarPanesAndRhythmComeFromTheGrammar proves the calendar's
 // structural gaps are rungs of the spacing ladder rather than fresh numbers, so
 // its panels and control rows align with every other surface.

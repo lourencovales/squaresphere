@@ -208,10 +208,19 @@ the window instead, because its content *is* the work area — a mailbox's list 
 panes, a month grid's seven day columns — so `#main` releases the cap when it
 holds one (`#main:has(> .mail), #main:has(> .calendar:not(.confirm-delete))`):
 84rem is reasonable gutters at 1440 and two-thirds margin at 2560, and no rule in
-the sheet measures what share of the window its content takes. The offline banner
-and the status footer sit outside the shell and stay full-bleed
+the sheet measures what share of the window its content takes. The vertical axis
+follows the same rule. `body` is a viewport-height column and `#main` takes the
+slack above the footer, so a workspace fills the window downwards as well as
+across: the calendar page is the one surface whose content is *shorter* than the
+window, and there the shell is itself a column flex container, so the surface
+takes the height and passes it to the grid — the month grid's week rows and the
+hour grid's day column share what is available, and a table spends that height
+by distributing it over its rows, which leaves the 5rem cell a floor rather than
+a fixed pitch. The mailbox needs no such chain: its panes are sized by its
+content and the page scrolls. The offline banner and the status footer sit
+outside the shell and stay full-bleed
 (`TestAppCSSShellFillsTheViewportAboveTheFooter`,
-`TestAppCSSShellIsCappedAndCentred`).
+`TestAppCSSShellIsCappedAndCentred`, `TestAppCSSCalendarFillsThePageHeight`).
 
 **Panes.** The desktop mailbox is a grid of two columns: a navigation sidebar
 between `--pane-sidebar-min` (`12rem`) and `--pane-sidebar-width` (`16rem`), and
