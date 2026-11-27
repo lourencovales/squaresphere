@@ -78,8 +78,8 @@ validated when another driver is selected.
 | Key | Env | Default | Notes |
 | --- | --- | --- | --- |
 | `dsn` | `WEBMAIL_POSTGRES_DSN` | `postgres://webmail:webmail@localhost:5432/webmail?sslmode=disable` | libpq/pgx connection string. Required when `storage.driver = "postgres"`. |
-| `max_conns` | `WEBMAIL_POSTGRES_MAX_CONNS` | `10` | Pool maximum, ≥ 1. |
-| `min_conns` | `WEBMAIL_POSTGRES_MIN_CONNS` | `1` | Pool minimum, ≥ 0 and ≤ `max_conns`. |
+| `max_conns` | `WEBMAIL_POSTGRES_MAX_CONNS` | `10` | Cap on the pool maximum, ≥ 1. The pool is otherwise sized from the account count (base 4 + 2 per account, at most 40); this value bounds it. |
+| `min_conns` | `WEBMAIL_POSTGRES_MIN_CONNS` | `1` | Cap on the warm connection count, ≥ 0 and ≤ `max_conns`. The derivation keeps one connection warm per account, up to this value. |
 
 ## `[sqlite]`
 

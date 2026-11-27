@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -155,12 +156,33 @@ type SyncResult struct {
 type Syncer struct {
 	envelopes EnvelopeWriter
 	index     IndexStore
+	logger    *slog.Logger
 }
 
 // NewSyncer returns a Syncer that writes message metadata through envelopes and
-// mailbox bookkeeping through index.
+// mailbox bookkeeping through index. Its log records go to slog.Default();
+// NewSyncerWithLogger sends them elsewhere.
 func NewSyncer(envelopes EnvelopeWriter, index IndexStore) *Syncer {
-	return &Syncer{envelopes: envelopes, index: index}
+	return NewSyncerWithLogger(envelopes, index, slog.Default())
+}
+
+// NewSyncerWithLogger is NewSyncer with an explicit logger.
+func NewSyncerWithLogger(envelopes EnvelopeWriter, index IndexStore, logger *slog.Logger) *Syncer {
+	return &Syncer{envelopes: envelopes, index: index, logger: logger}
+}
+
+// logLadderBranch records which rung of the validation ladder the sync took. A
+// miss — a rebuild or a wipe — costs a whole mailbox of fetches, so it is the one
+// line per folder an operator sees at info; the cheap rungs (valid, patch) are a
+// per-folder re-validate and stay at debug, where per-entry work belongs.
+func (s *Syncer) logLadderBranch(ctx context.Context, userID int64, mailbox string, branch SyncBranch, hasIndex bool) {
+	level := slog.LevelDebug
+	switch branch {
+	case BranchRebuild, BranchWipe:
+		level = slog.LevelInfo
+	}
+	s.logger.Log(ctx, level, "imap: sync ladder branch",
+		"user_id", userID, "mailbox", mailbox, "branch", branch, "indexed", hasIndex)
 }
 
 // Sync brings the envelope cache for mailbox in line with the server, choosing
@@ -192,6 +214,7 @@ func (s *Syncer) Sync(ctx context.Context, conn MailboxConn, userID int64, mailb
 	if hasIndex {
 		branch = chooseBranch(prev, sel)
 	}
+	s.logLadderBranch(ctx, userID, mailbox, branch, hasIndex)
 	switch branch {
 	case BranchValid:
 		// Nothing changed, but refresh EXISTS/UIDNEXT so the index stays current.

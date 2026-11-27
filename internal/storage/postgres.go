@@ -45,7 +45,16 @@ func openPostgres(ctx context.Context, cfg PostgresConfig) (*Backend, error) {
 		},
 		close:   st.Close,
 		migrate: st.Migrate,
-		ping:    func(ctx context.Context) error { return st.Pool().Ping(ctx) },
+		ping: func(ctx context.Context) error {
+			if err := st.Pool().Ping(ctx); err != nil {
+				return err
+			}
+			// The readiness probe is the one place the process already asks the
+			// database a question, so it is where the pool's health is sampled: a
+			// debug line when the level is enabled, nothing otherwise.
+			st.LogPoolStats(ctx)
+			return nil
+		},
 	}, nil
 }
 
