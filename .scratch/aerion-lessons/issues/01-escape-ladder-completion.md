@@ -1,6 +1,6 @@
 # 01: Escape-ladder completion and destructive-key guard
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** (none)
 
@@ -66,3 +66,34 @@ vs `static/keyboard.js:248-307`) and that split is what ticket 03 tests.
 `static/keyboard.js`, `internal/web/shortcuts.go`, `internal/server/assets_test.go`,
 possibly `templates/partials/compose.html` or `templates/base.html` if the
 composer-open state needs a marker `<body>` does not already carry.
+
+## Implementation
+
+- `static/keyboard.js`: new `closeMessage()` helper activates `#message-view
+  .message-back` (the message view's own server-rendered Back control — no new
+  endpoint, no fetch), and the `case "Escape"` ladder is now help dialog → open
+  message → selection → browser default. New `destructiveRefused()` guard
+  (`document.querySelector("dialog[open]")` or `document.getElementById("compose")`)
+  is consulted by `d`, `r` and `f` before they act; each returns rather than
+  breaks, so the key is left unprevented. No template change was needed: the
+  composer already sets `id="compose"` on its section, which is the marker.
+  Header comment documents the ladder order and the guard rule.
+- `internal/web/shortcuts.go`: header comment states both rules; the `Esc` row now
+  reads "Escape ladder: close this help, then the open message, then the
+  selection"; new row `d / r / f` — "Destructive keys are refused while a dialog
+  or the composer is open" (Bulk group, keeping groups contiguous).
+- `internal/server/assets_test.go`: helper `keyboardCaseBlock` slices one `case`
+  block; new `TestKeyboardScriptEscapeLadderClosesTheOpenMessage` (rung call order
+  help < message < selection, plus the rung activates `.message-back` and issues
+  no request) and `TestKeyboardScriptRefusesDestructiveKeysWhileOwned` (each of
+  `d`/`r`/`f` calls the guard *before* its `activate(...)`, the guard checks the
+  dialog and composer markers, and `j`/`k`/`o`/`s`/`x`/`;`//` are not guarded).
+  `TestKeyboardScriptBindsShortcuts` and `TestHelpDocumentsKeyboardShortcuts` are
+  unchanged and pass.
+- Gate: `go build ./... && go vet ./... && go test ./...` all green (Postgres on
+  `127.0.0.1:55432` had to be started for `tests/integration`). Both new tests were
+  mutation-checked: removing the `r` guard, and swapping the message/selection
+  rungs, each turn them red.
+- Left alone deliberately: `docs/adr/0017-v1.5-interaction-model.md:187-188` still
+  quotes the old `Esc` wording ("Close this help, or clear the selection"); it is
+  outside this ticket's edit boundary and is a historical record.

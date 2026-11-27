@@ -21,9 +21,22 @@
 //   /          focus the folder's quick filter (#quick-filter-q)
 //   Ctrl+K     open the dedicated search page (Meta+K on macOS; Ctrl+Shift+K is
 //              not bound)
-//   Esc        close the help dialog when it is open, otherwise clear the
-//              selection
+//   Esc        the ladder: close the help dialog when it is open, otherwise
+//              close the open message, otherwise clear the selection, otherwise
+//              the browser default
 //   ?          open/close the shortcut help dialog
+//
+// The ladder's order is the invariant: Esc always dismisses what is on top and
+// never reaches past it, so closing the help leaves the selection alone and
+// closing the message leaves the checked rows alone — a checked row and an open
+// message are different intentions.
+//
+// Destructive keys — `d` (delete) and the reply/forward pair `r`/`f` — refuse to
+// fire while a dialog or the composer owns the surface, which is the one state
+// isTyping cannot see: a click on the composer's own chrome leaves focus on the
+// page while a message is half-written. Refusing means leaving the key
+// unprevented, so the browser's own meaning for it survives. Ordinary navigation
+// and non-destructive keys keep working there.
 //
 // When the current view has no control for an action (for example delete on the
 // list view, which only the opened message offers), the key still fires a
@@ -81,6 +94,19 @@
     var row = list[index >= 0 ? index : 0];
     var link = row.querySelector(".message-link");
     if (link) link.click();
+  }
+
+  // closeMessage dismisses the opened message by activating the Back control the
+  // message view already renders, which the server wires to the folder it came
+  // from. Like every binding here it clicks a real htmx control, so closing has
+  // one implementation and this file issues no request of its own. It reports
+  // whether a message was open, so Esc can tell whether it had something to
+  // dismiss before it moves down the ladder.
+  function closeMessage() {
+    var back = document.querySelector("#message-view .message-back");
+    if (!back) return false;
+    back.click();
+    return true;
   }
 
   // activate clicks the control for action, or announces the shortcut when the
@@ -167,6 +193,16 @@
     if (!field) return false;
     field.focus();
     return true;
+  }
+
+  // destructiveRefused reports whether the surface belongs to something else —
+  // an open dialog, or the composer, whose own chrome is not a text field and so
+  // slips past isTyping — and therefore refuses the destructive keys. The
+  // composer's section carries id="compose" (templates/partials/compose.html),
+  // which is the marker this reads; no extra state is written on <body>.
+  function destructiveRefused() {
+    if (document.querySelector("dialog[open]")) return true;
+    return document.getElementById("compose") !== null;
   }
 
   // The native dialog owns its own focus trap, its own Esc and its own
@@ -260,12 +296,17 @@
         openSelected();
         break;
       case "r":
+        // Destructive keys yield to a dialog or the composer; `return` rather than
+        // `break` leaves the key unprevented, so the browser keeps its own meaning.
+        if (destructiveRefused()) return;
         activate("reply");
         break;
       case "d":
+        if (destructiveRefused()) return;
         activate("delete");
         break;
       case "f":
+        if (destructiveRefused()) return;
         activate("forward");
         break;
       case "s":
@@ -289,12 +330,15 @@
       case "Escape":
         // Whatever is on top goes first: an open help dialog closes and leaves
         // the selection underneath untouched, because Esc there means "dismiss
-        // this modal". With no dialog, the selection is next. With neither, the
-        // browser keeps its own meaning for the key.
+        // this modal". The open message is the next rung — reading one is the
+        // common state, so Esc must reach it — and it too leaves the selection
+        // alone. The selection is the last rung. With none of them, nothing here
+        // claims the key and the browser keeps its own meaning.
         if (dialog && dialog.open) {
           closeHelp();
           break;
         }
+        if (closeMessage()) break;
         if (!clearSelection()) return;
         break;
       case "?":

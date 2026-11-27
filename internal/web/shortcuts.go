@@ -27,6 +27,19 @@ const (
 // key works wherever it is drawn. It is ordered by Group: the table renders a
 // heading whenever the group changes, so a row whose group differs from its
 // predecessor opens a new section.
+//
+// Two rules the dispatcher keeps are written here because the table and the
+// dispatcher are maintained apart and neither may drift from the other:
+//
+//   - Esc is a ladder, and order is its whole point: the help dialog goes
+//     first, then the open message, then the selection, then the browser's own
+//     meaning. Each rung dismisses only what is on top, so closing the message
+//     leaves the checked rows alone — a checked row and an open message are
+//     different intentions.
+//   - The destructive keys — d, and the reply/forward pair r/f — refuse to fire
+//     while a dialog or the composer owns the surface. They are not prevented
+//     either, so the key keeps whatever meaning the browser gives it there.
+//     Ordinary navigation and the non-destructive keys keep working.
 var KeyboardShortcuts = []Shortcut{
 	{Keys: "j", Action: "Select the next message in the list", Group: ShortcutGroupNavigation},
 	{Keys: "k", Action: "Select the previous message in the list", Group: ShortcutGroupNavigation},
@@ -42,5 +55,6 @@ var KeyboardShortcuts = []Shortcut{
 	{Keys: "?", Action: "Show or hide this shortcut help", Group: ShortcutGroupActions},
 	{Keys: "x", Action: "Select or deselect the current message", Group: ShortcutGroupBulk},
 	{Keys: ";", Action: "Focus the action bar for the selected messages", Group: ShortcutGroupBulk},
-	{Keys: "Esc", Action: "Close this help, or clear the selection", Group: ShortcutGroupBulk},
+	{Keys: "Esc", Action: "Escape ladder: close this help, then the open message, then the selection", Group: ShortcutGroupBulk},
+	{Keys: "d / r / f", Action: "Destructive keys are refused while a dialog or the composer is open", Group: ShortcutGroupBulk},
 }

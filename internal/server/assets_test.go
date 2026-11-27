@@ -743,6 +743,137 @@ func TestKeyboardScriptYieldsToOpenHelpDialog(t *testing.T) {
 	}
 }
 
+// keyboardCaseBlock returns the source of one `case "key":` block inside the
+// keydown switch, from its label up to the next case label, so a test can assert
+// the order of the calls inside it instead of merely that a name appears
+// somewhere in the file.
+func keyboardCaseBlock(t *testing.T, body, key string) string {
+	t.Helper()
+	label := "\n      case \"" + key + "\":"
+	start := strings.Index(body, label)
+	if start < 0 {
+		t.Fatalf("keyboard.js has no %q case in the keydown switch", key)
+	}
+	rest := body[start+len(label):]
+	end := strings.Index(rest, "\n      case ")
+	if def := strings.Index(rest, "\n      default:"); def >= 0 && (end < 0 || def < end) {
+		end = def
+	}
+	if end < 0 {
+		t.Fatalf("the %q case runs past the end of the switch with no following case", key)
+	}
+	return rest[:end]
+}
+
+// TestKeyboardScriptEscapeLadderClosesTheOpenMessage proves the Escape case is a
+// ladder whose rungs run in order: the help dialog, then the open message, then
+// the selection. Closing the message must not clear the selection under it, and
+// the rung must activate the message view's own server-rendered Back control
+// rather than issuing a request of its own.
+func TestKeyboardScriptEscapeLadderClosesTheOpenMessage(t *testing.T) {
+	rec := get(t, "/static/keyboard.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	esc := keyboardCaseBlock(t, body, "Escape")
+
+	helpAt := strings.Index(esc, `closeHelp();`)
+	messageAt := strings.Index(esc, `closeMessage()`)
+	clearAt := strings.Index(esc, `clearSelection()`)
+	if helpAt < 0 || messageAt < 0 || clearAt < 0 {
+		t.Fatalf("the Escape ladder must have all three rungs (help, message, selection), got %q", esc)
+	}
+	if messageAt > clearAt {
+		t.Error("Escape must close the open message before it clears the selection")
+	}
+	if helpAt > messageAt {
+		t.Error("Escape must close the help dialog before it closes the message")
+	}
+
+	// The rung activates the message view's own control; the file issues no
+	// request of its own, so closing has one implementation.
+	start := strings.Index(body, `function closeMessage()`)
+	if start < 0 {
+		t.Fatal("keyboard.js has no closeMessage() for the Escape ladder to reach")
+	}
+	send := strings.Index(body[start:], `function focusQuickFilter()`)
+	if end := strings.Index(body[start:], `function activate(`); end >= 0 && (send < 0 || end < send) {
+		send = end
+	}
+	if send < 0 {
+		t.Fatal("no function follows closeMessage(), so its body cannot be delimited")
+	}
+	fn := body[start : start+send]
+	for _, want := range []string{`#message-view .message-back`, `.click()`, `return true`} {
+		if !strings.Contains(fn, want) {
+			t.Errorf("closeMessage() missing %q:\n%s", want, fn)
+		}
+	}
+	for _, banned := range []string{"fetch(", "XMLHttpRequest", "htmx.ajax"} {
+		if strings.Contains(fn, banned) {
+			t.Errorf("closeMessage() issues its own request (%q); it must activate the rendered control:\n%s", banned, fn)
+		}
+	}
+}
+
+// TestKeyboardScriptRefusesDestructiveKeysWhileOwned proves d, r and f all share
+// one guard and consult it before they act, so a destructive key cannot fire at
+// the page behind a dialog or at a half-written message; and that the guard
+// leaves the key unprevented (it returns rather than breaking) and does not
+// narrow the ordinary keys.
+func TestKeyboardScriptRefusesDestructiveKeysWhileOwned(t *testing.T) {
+	rec := get(t, "/static/keyboard.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+
+	start := strings.Index(body, `function destructiveRefused()`)
+	if start < 0 {
+		t.Fatal("keyboard.js has no destructiveRefused() guard")
+	}
+	end := strings.Index(body[start:], `function helpDialog()`)
+	if end < 0 {
+		t.Fatal("no function follows destructiveRefused(), so its body cannot be delimited")
+	}
+	guard := body[start : start+end]
+	for _, want := range []string{`document.querySelector("dialog[open]")`, `getElementById("compose")`} {
+		if !strings.Contains(guard, want) {
+			t.Errorf("the destructive-key guard does not check %q:\n%s", want, guard)
+		}
+	}
+
+	const refusal = `if (destructiveRefused()) return;`
+	for _, tc := range []struct{ key, action string }{
+		{"d", `activate("delete")`},
+		{"r", `activate("reply")`},
+		{"f", `activate("forward")`},
+	} {
+		block := keyboardCaseBlock(t, body, tc.key)
+		guardAt := strings.Index(block, refusal)
+		if guardAt < 0 {
+			t.Errorf("case %q does not consult the shared guard (%q) before acting:\n%s", tc.key, refusal, block)
+			continue
+		}
+		actAt := strings.Index(block, tc.action)
+		if actAt < 0 {
+			t.Errorf("case %q no longer calls %s:\n%s", tc.key, tc.action, block)
+			continue
+		}
+		if guardAt > actAt {
+			t.Errorf("case %q acts before it consults the guard:\n%s", tc.key, block)
+		}
+	}
+
+	// Ordinary keys keep working on the same surfaces.
+	for _, key := range []string{"j", "k", "o", "s", "x", ";", "/"} {
+		if block := keyboardCaseBlock(t, body, key); strings.Contains(block, "destructiveRefused") {
+			t.Errorf("case %q is guarded although it is not destructive:\n%s", key, block)
+		}
+	}
+}
+
 // TestKeyboardScriptSuppressesWhileTyping proves the keydown handler bails out
 // while a text field is focused, so d/s cannot fire during composition.
 func TestKeyboardScriptSuppressesWhileTyping(t *testing.T) {
