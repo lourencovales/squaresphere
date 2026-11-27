@@ -1996,9 +1996,16 @@ const bulkConfirmJS = `(() => {
 })()`
 
 // undoToastState is the toast region plus the list beside it: the announcement
-// text, whether its Undo control is painted, and whether the row the move took
-// away is in the list (present is asked for one subject, since the list holds
-// fifty rows and only one of them moved).
+// text, whether its Undo control is painted, the list's own status line and its
+// total, and whether the row the move took away is still listed.
+//
+// Present is asked by UID, which is what identifies one row among fifty. It
+// answers the move — the row is gone — and not the undo: a message re-entering a
+// folder is given a fresh UID, so the restored row comes back as a different
+// data-message-row. Neither the subject nor the row text can follow it either,
+// because the capture corpus repeats both (22 rows share the moved row's
+// subject), so what the list can witness about the undo is the status line the
+// undo's own response renders and the folder total it puts back.
 type undoToastState struct {
 	Visible bool   `json:"visible"`
 	Undo    bool   `json:"undo"`
@@ -2010,10 +2017,9 @@ type undoToastState struct {
 }
 
 // readUndoToast reads the toast, the list's own status line (where a refused
-// move says why it refused) and whether the row carrying uid is still listed.
-// The row is matched on its UID, not its text: the capture fixture repeats
-// subjects, but a UID identifies one message.
-func readUndoToast(ctx context.Context, uid string) undoToastState {
+// move says why it refused, and a completed undo says what it put back), the
+// folder total and whether the row carrying row.UID is still listed.
+func readUndoToast(ctx context.Context, row listRow) undoToastState {
 	st, _ := evalJSON[undoToastState](ctx, 5*time.Second, fmt.Sprintf(`(() => {
 		const t = document.querySelector('#toast .toast');
 		const undo = document.querySelector('#toast .toast-undo');
@@ -2030,7 +2036,7 @@ func readUndoToast(ctx context.Context, uid string) undoToastState {
 			rows: rows.length,
 			present: rows.some(r => r.getAttribute('data-message-row') === %q),
 		};
-	})()`, uid))
+	})()`, row.UID))
 	return st
 }
 
@@ -2172,7 +2178,7 @@ func checkActionFlows(ctx context.Context, base string) {
 		addResult(name, "FAIL", fmt.Sprintf("the newest row carries no UID to follow through the move (err=%v)", err))
 		return
 	}
-	before := readUndoToast(ctx, row.UID)
+	before := readUndoToast(ctx, row)
 	if err := press("j"); err != nil {
 		addResult(name, "FAIL", fmt.Sprintf("key j failed before the move: %v", err))
 		return
@@ -2196,7 +2202,7 @@ func checkActionFlows(ctx context.Context, base string) {
 		return
 	}
 	toast := pollState(
-		func() undoToastState { return readUndoToast(ctx, row.UID) },
+		func() undoToastState { return readUndoToast(ctx, row) },
 		func(st undoToastState) bool { return st.Visible && st.Undo && !st.Present },
 		20*time.Second,
 	)
@@ -2220,25 +2226,33 @@ func checkActionFlows(ctx context.Context, base string) {
 		addResult(name, "FAIL", fmt.Sprintf("the toast's undo control could not be activated (err=%v)", err))
 		return
 	}
-	// The list is served from the envelope cache and reconciled on the first
-	// /mail/updates long poll, so the returned row may arrive a poll after the
-	// response: wait for both the row and the emptied toast rather than reading
-	// the swap's first frame.
+	// The undo's response re-renders the list it came from and empties the toast,
+	// so the restoration is read there rather than by following the row: the
+	// toast emptied (the entry was claimed and spent), and the list carrying the
+	// undo's own notice that the messages were put back — which the handler
+	// renders only after the inverse move returns no error. The row itself cannot
+	// be asked for: the inverse gives it a fresh UID, and the folder total is no
+	// witness either, because the list's total still counts the moved message
+	// while the move is pending. The list is served from the envelope cache and
+	// reconciled on the first /mail/updates long poll, so that render may be a
+	// poll behind the response.
 	restored := pollState(
-		func() undoToastState { return readUndoToast(ctx, row.UID) },
-		func(st undoToastState) bool { return st.Present && !st.Undo },
+		func() undoToastState { return readUndoToast(ctx, row) },
+		func(st undoToastState) bool {
+			return !st.Undo && strings.Contains(st.Status, "Moved back to ")
+		},
 		25*time.Second,
 	)
-	if !restored.Present {
+	if restored.Undo || !strings.Contains(restored.Status, "Moved back to ") {
 		addResult(name, "FAIL", fmt.Sprintf(
-			"undoing the move did not bring row %s (%q) back to the list: row present %v, undo still offered %v, toast %q, list status %q, %d rows, total %q",
-			row.UID, row.Subject, restored.Present, restored.Undo, restored.Text, restored.Status, restored.Rows, restored.Total))
+			"undoing the move did not put the message back: undo still offered %v, toast %q, list status %q, %d rows, total %q (want the toast emptied and the list reporting the undone move; the move itself reported %q)",
+			restored.Undo, restored.Text, restored.Status, restored.Rows, restored.Total, toast.Text))
 		return
 	}
 
 	addResult(name, "PASS", fmt.Sprintf(
-		"Esc on an open message returned to the list (reader gone, %d rows, URL %q); x then d on one checked row opened %q as .bulk-delete-confirm inside #mail-pane; moving row %s to Trash announced %q with Undo painted and the row gone, and the undo restored it (%d -> %d -> %d rows)",
-		afterEsc.Rows, afterEsc.URL, confirm.Heading, row.UID, toast.Text, before.Rows, toast.Rows, restored.Rows))
+		"Esc on an open message returned to the list (reader gone, %d rows, URL %q); x then d on one checked row opened %q as .bulk-delete-confirm inside #mail-pane; moving row %s to Trash announced %q with Undo painted and the row gone; the undo emptied the toast and the list reported %q",
+		afterEsc.Rows, afterEsc.URL, confirm.Heading, row.UID, toast.Text, restored.Status))
 }
 
 // ---------- CHECK: failed login fragment ----------
