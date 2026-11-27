@@ -102,6 +102,16 @@ func uidsToIMAP(uids []uint32) []goimap.UID {
 	return out
 }
 
+// uidsToUint32 is the inverse of uidsToIMAP: the wire-level UIDs a server
+// reported, in the plain numbers the flow's own signatures carry.
+func uidsToUint32(uids []goimap.UID) []uint32 {
+	out := make([]uint32, len(uids))
+	for i, uid := range uids {
+		out[i] = uint32(uid)
+	}
+	return out
+}
+
 // StoreFlagged adds or removes \Flagged on the messages in set, a UID set. It
 // is the STORE half of the star toggle and never touches a sequence number.
 func (c *Conn) StoreFlagged(set goimap.UIDSet, flagged bool) error {

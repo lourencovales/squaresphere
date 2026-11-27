@@ -13,6 +13,7 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/cache"
 	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
 	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
+	"git.assilvestrar.club/lourenco/webmail/internal/undo"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
@@ -58,6 +59,14 @@ type Server struct {
 	// (v1.5 ticket 08). Nil means an attention request reports that the folder
 	// could not be created instead of moving messages nowhere.
 	attentionFolders AttentionFolderCreator
+
+	// undo is the per-account stack of reversible actions a toast can take back.
+	// It is never nil: New supplies the default (50 entries, 30 seconds), and the
+	// entries prune themselves on access, so an idle server holds no timer.
+	undo *undo.Stack
+	// undoMove performs the inverse of a completed move. Nil means the server
+	// offers no undo at all: no toast is shown, and every action stays one-way.
+	undoMove UndoMover
 
 	// probe reports whether the storage backend answers, for the readiness
 	// endpoint. Nil means readiness consults no dependency.
@@ -200,6 +209,7 @@ func New(logger *slog.Logger, renderer *web.Renderer, static fs.FS, opts ...Opti
 		mux:     http.NewServeMux(),
 		renders: sanitize.NewRenderCache(0),
 		hooks:   plugins.NewBus(),
+		undo:    undo.NewStack(undo.DefaultMaxSize, undo.DefaultTimeout),
 	}
 	for _, opt := range opts {
 		opt(s)

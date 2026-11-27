@@ -1,6 +1,6 @@
 # 05: Toast-with-undo for trash, spam and move
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** (none)
 
@@ -69,3 +69,95 @@ separate decision this ticket does not take.
 `internal/server/bulk.go`, `internal/server/routes`/mux wiring, `templates/base.html`,
 `templates/partials/toast.html` (new), `static/app.css`,
 `internal/server/*_internal_test.go` (new toast/undo tests).
+
+## Comments
+
+Re-derived against the render before implementing (engineering-lessons §1).
+
+- **`actions.go:98`/`:135` check out**: `:98` renders the confirm view, `:135`
+  calls `DeleteMessage`, whose contract at `:19-21` is mark-`\Deleted`-and-expunge.
+  Delete therefore stays exactly as it is; making it undoable means *deferring*
+  the expunge, which changes delete's contract and is a separate decision this
+  ticket does not take.
+- **There are no trash or spam handlers.** `trash`/`spam`/`junk` appear only in
+  `internal/imap`'s special-use folder classification and its tests — no route, no
+  control, no shortcut. Trash and spam are *destinations of the move control*, so
+  the reversible actions that exist are `handleMailBulkMove` (POST
+  /mail/bulk/move, any destination) and `handleMailAttention` (POST
+  /mail/attention, Reply Later / Set Aside). Ticket 05 hooks those two; adding
+  trash/spam actions of their own would be new UI, not an undo.
+- **Granularity: one entry per request, not per message.** A move is one UID
+  MOVE for the whole selection (D10), so its inverse is one UID MOVE back; N
+  entries would offer N undos of one command. The toast names the batch:
+  "Moved 3 messages to Trash."
+- **The inverse's resolution rule** (the ticket's main risk, stated before
+  implementing): a move records *what identifies the moved messages in the
+  destination*. When the server reports `COPYUID` (UIDPLUS), those destination
+  UIDs are the identity and the inverse is one UID MOVE addressed to them.
+  Otherwise the move captures the messages' `Message-ID` headers from the source
+  before the MOVE, and the inverse finds them with one `UID SEARCH HEADER
+  Message-ID` in the destination (OR-ed across the set) and then sends the same
+  UID MOVE; that path is logged at `debug`. A move that captured neither identity
+  is not undoable and offers no toast, so nothing promises an undo that cannot
+  run. The copy-without-UIDPLUS case costs one extra round trip per move on those
+  servers only.
+- **Ownership.** The stack is process-wide, so entries carry the account that
+  pushed them and `Take` refuses another account's id — an entry's command runs
+  with the pushed account's credentials, so a leaked id must not act as a
+  stranger. Unknown, expired, already-claimed and foreign ids are one answer
+  (`undo.ErrNotFound`, rendered as the 404 error partial), which is also why an
+  expiration tells nothing about whether an id existed.
+
+## Implementation
+
+- **New `internal/undo`**: `Stack` bounded by `DefaultMaxSize = 50` /
+  `DefaultTimeout = 30s`, entries carrying id (`crypto/rand.Text`), owner,
+  description, creation time and `Undo(ctx) error`; expiry pruned on every access
+  (no timer). `undo_test.go`: capacity eviction, expiry at the boundary
+  (timeout−1ns alive, exactly timeout gone), expired `Take` never runs its
+  command, `Take` twice refuses, foreign owner refuses, distinct ids, concurrent
+  push/take (green under `-race`).
+- **`internal/imap/move.go`**: `MoveConn` gains `SupportsUIDPlus`, `MessageIDs`,
+  `SearchMessageIDs`, and `Move` now returns the COPYUID destination UIDs while
+  `MoveResult` carries `DestUIDs` and `MessageIDs`. New `Mover.MoveBack` is the
+  inverse (UIDs when known, else Message-ID resolution, logged at debug). New
+  tests: `TestMoverRecordsCopyUIDsAndSkipsTheHeaderFetch`,
+  `TestMoverCapturesMessageIDsWithoutUIDPLUS`,
+  `TestMoverMovesWithoutAnUndoWhenTheHeaderFetchFails`,
+  `TestMoveBackMovesTheRecordedDestinationUIDs`,
+  `TestMoveBackResolvesByMessageIDInTheDestination`,
+  `TestMoveBackRefusesWithoutAnIdentity`,
+  `TestMoveBackRefusesWhenTheMessagesAreGone`, plus wire tests
+  `TestConnMoveReturnsTheCopyUIDs`, `TestConnMessageIDsFetchesOneHeaderField`,
+  `TestConnSearchMessageIDsSendsAnOrTree` (the fake server gained a COPYUID
+  answer and UID SEARCH/FETCH handling).
+- **`internal/server`**: new `undo.go` (`UndoMover` seam, `UndoMove`, `ToastView`,
+  `pushUndoMove`, `handleMailUndo`, the 404-expired and failed-undo notices), the
+  route `POST /undo/{id}`, and the toast wired into both move handlers
+  (`internal/server/attention.go`, `bulk.go`, with `CachedMessageStore.MoveBack`
+  as the production adapter). A completed move now announces itself with the
+  toast instead of a status line; with no undo seam, or no recorded identity, the
+  status line stays.
+- **Templates**: `templates/partials/toast.html` (`toast`, `toast-oob`,
+  `message-list-toast`), the `#toast` region in `templates/base.html` (outside
+  `#main` and every htmx target, `role="status"` `aria-live="polite"`), and
+  `toast-oob` appended to the attention response. The undo button is a real form
+  post with the CSRF token, not a JS callback.
+- **`static/app.css`**: a `surface: toast` section — no `position`, no `z-index`
+  (the sheet still declares the four the stacking test pins), no `transition`, no
+  `@keyframes`. **`static/toast.js`**: the 30 s dismissal, a timer kept out of
+  `static/ui.js` on purpose (that file's test forbids timers); `ui.js` skips
+  `#toast` when mirroring status text so the sentence is not announced twice.
+- **Server tests**: `undo_internal_test.go` (move response carries the toast OOB
+  fragment with its undo form post; the undo moves the messages back and
+  re-renders the list with the region emptied; the Message-ID path reaches the
+  mover; an unclaimable id — unknown, replayed, foreign — renders the error
+  partial and never calls the mover; bad CSRF; a failed inverse is reported and
+  the entry is spent; the attention move carries the toast; no undo seam, no
+  toast; the route is POST-only and sends an anonymous request to login) and
+  `undo_css_test.go` (the toast rules, the empty-region rule, the base region's
+  place outside `#main`, and `toast.js`'s timeout equal to
+  `undo.DefaultTimeout`).
+- **Gate**: `go build ./...` (exit 0), `go vet ./...` (exit 0), `go test ./...`
+  (exit 0, Postgres-backed packages included), `go test -race ./internal/undo/`
+  (exit 0).

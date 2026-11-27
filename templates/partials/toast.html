@@ -1,0 +1,39 @@
+{{define "toast"}}
+{{/* The undo toast's content (ticket 05). A reversible action's response renders
+     it out of band into #toast, which base.html already holds, so the region
+     exists before any content arrives and a screen reader announces the text
+     because role="status" was there first.
+
+     The undo is a real form post with the CSRF token in the body, not a script
+     callback: it works wherever a form does, it carries the list to re-render
+     (folder, page and the quick filter) so the answer lands on the view the user
+     acted from, and the entry's id in the action is the whole identity of the
+     action being taken back. A nil view renders nothing, which is how a
+     completed undo dismisses the toast it came from. */}}
+{{if .}}<div class="toast">
+<p class="toast-message">{{.Message}}</p>
+<form class="toast-form" method="post" action="{{.UndoURL}}" hx-post="{{.UndoURL}}" hx-target="#message-list" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="folder" value="{{.Folder}}">
+<input type="hidden" name="page" value="{{.Page}}">
+{{template "bulk-filter-fields" .}}
+<button type="submit" class="toast-undo">Undo</button>
+</form>
+</div>{{end}}
+{{end}}
+
+{{define "toast-oob"}}
+{{/* The out-of-band half of the toast: the region #toast as base.html renders
+     it, carrying the content above. An action response that has something to
+     announce appends this to its list fragment, so the list is the swap's main
+     target and the toast rides along. */}}
+<div id="toast" class="toast-region" role="status" aria-live="polite" hx-swap-oob="true">{{template "toast" .}}</div>
+{{end}}
+
+{{define "message-list-toast"}}
+{{/* A list re-render that also updates the toast region: the move that offers an
+     undo, and the undo itself (whose nil toast empties the region). The list is
+     first because it is the swap's main target. */}}
+{{template "message-list" .MessagePage}}
+{{template "toast-oob" .Toast}}
+{{end}}

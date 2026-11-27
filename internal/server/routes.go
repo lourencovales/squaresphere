@@ -71,6 +71,10 @@ func (s *Server) routes(static fs.FS) {
 	// view's Reply Later/Set Aside actions and the list's `l`/`a` shortcuts; it
 	// creates the folder on first use and then moves the posted set into it.
 	s.mux.Handle("POST /mail/attention", s.requireAuth(http.HandlerFunc(s.handleMailAttention)))
+	// The undo a move's toast offers: one reversible move taken back by the
+	// entry's id. Auth-guarded and CSRF-checked like every other write, and an id
+	// the stack cannot claim renders the standard error partial.
+	s.mux.Handle("POST /undo/{id}", s.requireAuth(http.HandlerFunc(s.handleMailUndo)))
 	// Ticket 08: the message view's RSVP banner (accept/tentative/decline, apply
 	// a reply, remove a cancelled event). CSRF-protected like the other writes.
 	s.mux.Handle("POST /mail/invitation", s.requireAuth(http.HandlerFunc(s.handleMailInvitation)))
