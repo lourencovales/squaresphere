@@ -88,58 +88,63 @@ func TestAppCSSMailBarPutsTheSessionControlsAtItsEnd(t *testing.T) {
 	}
 }
 
-// TestAppCSSSearchPageComposesFormBesideResults proves the search page is built
-// from the grammar's pane proportions rather than stacked blocks: a column of
-// the form measure beside the result pane's flexible column, spaced by the pane
-// gap, with the page bar spanning both. Below 48rem one column remains, which
-// is the shape the phone shipped with.
-func TestAppCSSSearchPageComposesFormBesideResults(t *testing.T) {
+// TestAppCSSSearchPageStacksTheFormOverTheResults proves the search page is a
+// workspace with one column: the criteria form at the top on the form measure,
+// centred, and the results list beneath it taking the window. The maintainer
+// directed this over the form-beside-results layout the ticket first assumed —
+// it is a mail client's conventional search page, and it gives the results list
+// the whole width instead of sharing it with a form column (ticket 17).
+//
+// The page states no column cap of its own; the shell releases its page measure
+// for the surface (asserted in TestAppCSSShellIsCappedAndCentred), which is what
+// lets the results pane take the window. The form keeps --measure-form as its
+// measure: a form is a form, centred on the workspace rather than stretched.
+// Below 48rem the phone query keeps the same one column on a tighter inset.
+func TestAppCSSSearchPageStacksTheFormOverTheResults(t *testing.T) {
 	css := servedStylesheet(t)
 	page := cssRule(t, css, ".search-page")
 	for _, want := range []string{
 		"display: grid",
-		"grid-template-columns: minmax(0, var(--measure-form)) minmax(var(--pane-list-min), 1fr)",
+		"grid-template-columns: 1fr",
 		"gap: var(--pane-gap)",
 		"align-items: start",
 	} {
 		if !strings.Contains(page, want) {
-			t.Errorf(".search-page does not compose the form measure beside the result pane; missing %q:\n%s", want, page)
+			t.Errorf(".search-page is not one column for the form and the results; missing %q:\n%s", want, page)
 		}
 	}
-	// The form track shrinks below the measure instead of the page overflowing:
-	// the result column keeps its 24rem floor, so a fixed form track would put a
-	// floor of its own on the whole grid just above the 48rem stacking point.
-	if !strings.Contains(page, "minmax(0, var(--measure-form))") {
-		t.Errorf("the search form's column cannot shrink below its measure, so the grid overflows the page:\n%s", page)
+	// The page is a workspace now, not a page column: a cap or a measure track
+	// here is what gave the results 456px of every window above the phone.
+	if strings.Contains(page, "max-width") || strings.Contains(page, "margin-inline") {
+		t.Errorf(".search-page caps or centres itself as a page; the shell's workspace exception does that now:\n%s", page)
 	}
-	if !strings.Contains(page, "minmax(var(--pane-list-min), 1fr)") {
-		t.Errorf("the result column lost its 24rem floor:\n%s", page)
+	if strings.Contains(page, "minmax(") {
+		t.Errorf(".search-page still splits the page into tracks; the results list takes the full width beneath the form:\n%s", page)
 	}
 	if strings.Contains(page, "42rem") || strings.Contains(page, "30rem") {
 		t.Errorf(".search-page restates a measure the grammar already names:\n%s", page)
 	}
-	// The page is a page column, capped and centred in the shell like the account
-	// pages', so its heading starts on their left edge instead of 186px left of
-	// it. Stating a measure token is not enough: an uncapped grid would pass the
-	// check above and drift back to the shell's edge.
-	for _, want := range []string{
-		"max-width: calc(var(--measure-form) * 2 + var(--pane-gap))",
-		"margin-inline: auto",
-	} {
-		if !strings.Contains(page, want) {
-			t.Errorf(".search-page is not the page column; missing %q:\n%s", want, page)
+
+	// The form is still a measured column, centred on the workspace.
+	form := cssRule(t, css, ".search-form")
+	for _, want := range []string{"width: 100%", "max-width: var(--measure-form)", "margin-inline: auto"} {
+		if !strings.Contains(form, want) {
+			t.Errorf(".search-form is not a centred column of the form measure; missing %q:\n%s", want, form)
 		}
 	}
 
-	if bar := cssRule(t, css, ".search-toolbar"); !strings.Contains(bar, "grid-column: 1 / -1") {
-		t.Errorf("the search page's bar does not span both columns:\n%s", bar)
+	// The heading is the page's own first row on the page inset, and the bar is a
+	// row rather than a panel.
+	if bar := cssRule(t, css, ".search-toolbar"); strings.Contains(bar, "grid-column") {
+		t.Errorf("the search bar still claims grid tracks the one-column page does not have:\n%s", bar)
 	}
 
 	phone := phoneRule(t, css, ".search-page")
-	for _, want := range []string{"grid-template-columns: 1fr", "padding: var(--space-2)"} {
-		if !strings.Contains(phone, want) {
-			t.Errorf("the phone search page is not one inset column; missing %q:\n%s", want, phone)
-		}
+	if !strings.Contains(phone, "padding: var(--space-2)") {
+		t.Errorf("the phone search page is not on the tight inset:\n%s", phone)
+	}
+	if !strings.Contains(phoneRule(t, css, ".search-form"), "max-width: none") {
+		t.Errorf("the phone form is still capped at the form measure, which is wider than the phone:\n%s", phoneRule(t, css, ".search-form"))
 	}
 }
 
@@ -378,10 +383,11 @@ func TestAppCSSMeasureLiteralsMatchTheirTokens(t *testing.T) {
 	}
 
 	// The surfaces this ticket owns consume the tokens directly, so no literal
-	// of theirs is left to drift.
+	// of theirs is left to drift. The search page is not one of them since ticket
+	// 17: it is a workspace with no width of its own, and the measure lives on the
+	// .search-form inside it (pinned in TestAppCSSSearchPageStacksTheFormOverTheResults).
 	for _, sel := range []string{
 		".search-form",
-		".search-page",
 		".quick-filter-text",
 		".message-body",
 		".message-body.message-html",

@@ -205,10 +205,14 @@ it balances: a 1440- or 3072-pixel-wide window shows settings, contacts and
 filters as a page with even gutters instead of a column pinned to its left edge,
 and a short page ends on the footer rather than in a void. A **workspace** takes
 the window instead, because its content *is* the work area — a mailbox's list and
-panes, a month grid's seven day columns — so `#main` releases the cap when it
-holds one (`#main:has(> .mail), #main:has(> .calendar:not(.confirm-delete))`):
-84rem is reasonable gutters at 1440 and two-thirds margin at 2560, and no rule in
-the sheet measures what share of the window its content takes. The vertical axis
+panes, a month grid's seven day columns, a search results list (the mailbox
+list's rows and reading task) — so `#main` releases the cap when it holds one
+(`#main:has(> .mail), #main:has(> .calendar:not(.confirm-delete)),
+#main:has(> .search-page)`): 84rem is reasonable gutters at 1440 and two-thirds
+margin at 2560, and no rule in the sheet measures what share of the window its
+content takes. The search page is the one workspace whose surface is not the
+whole page: the criteria form sits above the list on the form measure, centred
+rather than stretched, because a form is a form. The vertical axis
 follows the same rule. `body` is a viewport-height column and `#main` takes the
 slack above the footer, so a workspace fills the window downwards as well as
 across: the calendar page is the one surface whose content is *shorter* than the

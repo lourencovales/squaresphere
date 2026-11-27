@@ -164,17 +164,19 @@ in this directory).
 
 ### What it measures
 
-192 numbers: 6 whole-page routes × 4 viewports × 2 colour schemes, less the
+220 numbers: 7 whole-page routes × 4 viewports × 2 colour schemes, less the
 metrics a viewport does not have. The calendar is two of those routes — the
 month grid and the week view — because it has two sizing rules and either can
-stop filling the window while the other keeps up.
+stop filling the window while the other keeps up. The search page is a route of
+its own because its results are a workspace (ticket 17): the search is fixed to
+the fixture corpus, so the run measures rows rather than an empty page.
 
 | group | metrics | measured on |
 | --- | --- | --- |
 | chrome and row pitch | `mail.chrome-above` (top of the first message row — every pixel of chrome above the list), `mail.toolbar-height`, `mail.modebar-height`, `mail.footer-height`, `mail.row-pitch`, `calendar.week-row-height` | `/mail`, `/calendar` |
 | footer stickiness | `mail.footer-gap` = the gap between the footer's bottom edge and the viewport bottom, with `/mail` scrolled 600px down | `/mail` |
-| lane width and edges | `mail.subject-lane`, `page.content-left`, `compose.content-left`, `compose.field-pitch` | `/mail`, `/contacts`, `/settings`, `/compose` |
-| content fill | `mail.content-fill`, `calendar.content-fill`, `compose.content-fill` = the surface's width ÷ `window.innerWidth`, as a percentage | `/mail`, `/calendar`, `/compose` |
+| lane width and edges | `mail.subject-lane`, `search.subject-lane`, `page.content-left`, `compose.content-left`, `search.content-left`, `compose.field-pitch` | `/mail`, `/mail/search`, `/contacts`, `/settings`, `/compose` |
+| content fill | `mail.content-fill`, `calendar.content-fill`, `search.content-fill`, `compose.content-fill` = the surface's width ÷ `window.innerWidth`, as a percentage | `/mail`, `/calendar`, `/mail/search`, `/compose` |
 | height taken | `calendar.grid-height` (the month table), `calendar.week-column-height` (the hour grid's day column), each in px | `/calendar`, `/calendar?view=week` |
 | content gap | `calendar.grid-gap`, `calendar.week-gap` = the empty page between the content's bottom edge and the footer's top edge | `/calendar`, `/calendar?view=week` |
 | horizontal overflow | `overflow.horizontal` = `documentElement.scrollWidth − window.innerWidth` | every route |
@@ -186,7 +188,9 @@ this pins come from the v1.10 tickets: the phone chrome above the first row,
 ticket 04's 44px row pitch, ticket 05's 156 / 534 / 590px subject lane at
 390 / 768 / 1440, ticket 02's compose field pitch, ticket 09's 80px calendar
 week-row floor, ticket 15's 95.9px and 185.9px week rows (the same floor grown to
-its share of a 1440×900 and a 2560×1440 window), and ticket 01's content edge.
+its share of a 1440×900 and a 2560×1440 window), ticket 17's search subject lane
+(944px at 1440 and 2064px at 2560, from 80px at both before the results list took
+the window), and ticket 01's content edge.
 
 2560×1440 is the **large-display** width, added because 1440 is exactly where a
 page cap is nearly invisible: the 84rem shell leaves 48px gutters there, so a
@@ -196,12 +200,13 @@ gutter shrinks, so that viewport alone would still not say *how much* of the
 window a surface takes — hence the three `content-fill` proportions, each the
 surface's border-box width over the window's, as a percentage. They are measured
 only above the 48rem width query, and their notes say which element is the
-surface (`.mail-body` for the mailbox, the route's own section for the other two),
-because "fill" means something different for a grid, a page section and a form.
-The mail and calendar surfaces take the window (99.1% and 100% at 2560 — the
-mailbox's remainder is its own inset) and the whole-page composer takes the page
-column (38% at 2560, 67.5% at 1440), which is a number a reviewer can now check
-against `DESIGN.md` instead of inferring.
+surface (`.mail-body` for the mailbox, `.mail-pane` for the search results, the
+route's own section for the other two), because "fill" means something different
+for a grid, a results pane, a page section and a form. The mail, calendar and
+search surfaces take the window (99.1%, 100% and 99.1% at 2560 — the mailbox's
+and the search results' remainder is their own inset) and the whole-page composer
+takes the page column (38% at 2560, 67.5% at 1440), which is a number a reviewer
+can now check against `DESIGN.md` instead of inferring.
 
 The same argument runs vertically (ticket 15): an edge or a pitch holds still
 while a surface stops short of the window's foot, so `calendar.grid-height` and
@@ -225,6 +230,11 @@ sticks sits at 0 against the viewport bottom, and one that has been un-stuck
 scrolls away with the document and reads far negative. 600px is well short of
 the document bottom, where even a static footer would coincidentally reach the
 viewport bottom and pass. Height alone (`mail.footer-height`) would not notice.
+
+The search route is a fixed query (`/mail/search?folder=INBOX&subject=Fixture&scope=folder`)
+against the fixture corpus `scripts/seed-mail.sh test1` appends to INBOX. An INBOX
+without the corpus fails the run at the ready selector instead of pinning an empty
+result page, so seed the fixture first (see the gotchas below).
 
 ### Tolerances, and why they are what they are
 

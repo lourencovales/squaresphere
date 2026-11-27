@@ -1,10 +1,10 @@
 {
   "provenance": {
-    "captured": "2026-11-27T17:12:45+01:00",
+    "captured": "2026-11-27T17:33:20+01:00",
     "chrome": "Google Chrome for Testing 155.0.8059.39",
-    "base": "http://127.0.0.1:8081",
+    "base": "http://127.0.0.1:8082",
     "fixture": "test1 INBOX seeded by scripts/seed-mail.sh test1 (50 fixture messages), app built from this tree",
-    "commit": "fa5a081",
+    "commit": "79c07d0",
     "command": "cd tools/browser-smoke \u0026\u0026 ./geometry -update"
   },
   "metrics": [
@@ -1690,6 +1690,86 @@
     },
     {
       "metric": "overflow.horizontal",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "2560x1440",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "2560x1440",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
       "page": "/settings",
       "viewport": "1440x900",
       "theme": "dark",
@@ -1927,6 +2007,206 @@
       "tolerance": 2,
       "unit": "px",
       "note": "content edge of #main \u003e section.settings"
+    },
+    {
+      "metric": "search.content-fill",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 98.3,
+      "tolerance": 2,
+      "unit": "%",
+      "note": "the search results pane (.search-page \u003e .mail-pane) width ÷ window.innerWidth: how much of the window the surface takes"
+    },
+    {
+      "metric": "search.content-fill",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 98.3,
+      "tolerance": 2,
+      "unit": "%",
+      "note": "the search results pane (.search-page \u003e .mail-pane) width ÷ window.innerWidth: how much of the window the surface takes"
+    },
+    {
+      "metric": "search.content-fill",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "2560x1440",
+      "theme": "dark",
+      "value": 99.1,
+      "tolerance": 2,
+      "unit": "%",
+      "note": "the search results pane (.search-page \u003e .mail-pane) width ÷ window.innerWidth: how much of the window the surface takes"
+    },
+    {
+      "metric": "search.content-fill",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "2560x1440",
+      "theme": "light",
+      "value": 99.1,
+      "tolerance": 2,
+      "unit": "%",
+      "note": "the search results pane (.search-page \u003e .mail-pane) width ÷ window.innerWidth: how much of the window the surface takes"
+    },
+    {
+      "metric": "search.content-left",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 12,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.search-page"
+    },
+    {
+      "metric": "search.content-left",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 12,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.search-page"
+    },
+    {
+      "metric": "search.content-left",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "2560x1440",
+      "theme": "dark",
+      "value": 12,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.search-page"
+    },
+    {
+      "metric": "search.content-left",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "2560x1440",
+      "theme": "light",
+      "value": 12,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.search-page"
+    },
+    {
+      "metric": "search.content-left",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.search-page"
+    },
+    {
+      "metric": "search.content-left",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.search-page"
+    },
+    {
+      "metric": "search.content-left",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.search-page"
+    },
+    {
+      "metric": "search.content-left",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "content edge of #main \u003e section.search-page"
+    },
+    {
+      "metric": "search.subject-lane",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 944,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the subject cell of the first result row: the lane a folder-labelled row leaves for the text"
+    },
+    {
+      "metric": "search.subject-lane",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 944,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the subject cell of the first result row: the lane a folder-labelled row leaves for the text"
+    },
+    {
+      "metric": "search.subject-lane",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "2560x1440",
+      "theme": "dark",
+      "value": 2064,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the subject cell of the first result row: the lane a folder-labelled row leaves for the text"
+    },
+    {
+      "metric": "search.subject-lane",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "2560x1440",
+      "theme": "light",
+      "value": 2064,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the subject cell of the first result row: the lane a folder-labelled row leaves for the text"
+    },
+    {
+      "metric": "search.subject-lane",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 150,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the subject cell of the first result row: the lane a folder-labelled row leaves for the text"
+    },
+    {
+      "metric": "search.subject-lane",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 150,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the subject cell of the first result row: the lane a folder-labelled row leaves for the text"
+    },
+    {
+      "metric": "search.subject-lane",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 528,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the subject cell of the first result row: the lane a folder-labelled row leaves for the text"
+    },
+    {
+      "metric": "search.subject-lane",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 528,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the subject cell of the first result row: the lane a folder-labelled row leaves for the text"
     }
   ]
 }

@@ -1,6 +1,6 @@
 # 17: The search page is a workspace, and its result row leaves the subject no room
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** 15
 
@@ -93,3 +93,104 @@ scope except that it must not move.
 `internal/server/account_pages_css_test.go`, `internal/server/layout_grammar_css_test.go`,
 `tools/browser-smoke/cmd/geometry/main.go`, `tools/browser-smoke/geometry-baseline.json`,
 `tools/browser-smoke/README.md`.
+
+## Implementation
+
+**The re-derivation, measured before any change.** A search route was added to
+`cmd/geometry` first and run against the unmodified sheet (`-update` to a
+throwaway baseline): the results pane was **456px at 1440 and 456px at 2560**
+(`search.content-fill` 31.7% / 17.8%), and the first result row's subject cell was
+**80px at both** (`search.subject-lane`). The arithmetic reconciles exactly: the
+`.search-page` cap is 972px, so the pane is 972 − 480 (form measure) − 12 (pane
+gap) − 24 (page padding) = 456; inside it the row is 456 − 16 (`.mail-pane`
+inset) − 8 (`.message-row` inset) = 432; the fixed tracks are 16 (dot) + 128
+(sender floor; 25% of 432 = 108 < 128) + 40 (two `--glyph-slot`) + 128 (time) +
+40 (five `--space-2` gaps) = 352, leaving the subject `minmax(0, 1fr)` 80px. So
+the collapse was **(a) only** — the pane width — not the row override: the time
+track's 8rem and the sender's `min(14rem, 25%)` ceiling both behave correctly once
+the pane is wide. The `minmax(0, 1fr)` subject lane was never starved by the
+floors; it was handed 80px and did exactly that.
+
+**Direction change (see ## Comments).** The maintainer directed the stacked
+composition — form above, results beneath — over the form-beside-results layout
+this ticket assumed, so (a) is solved by making the results list the page's
+workspace width rather than by sharing a wide page with a form column.
+
+**Changes.** `.search-page` is one column (`grid-template-columns: 1fr`) with no
+`max-width`/`margin-inline` of its own; the shell releases its page measure with
+`#main:has(> .search-page)`, joining `.mail` and `.calendar` in the ticket-13
+exception, so the page fills the window it is given. `.search-form` keeps
+`max-width: var(--measure-form)` and is centred (`margin-inline: auto`): a form is
+a form measure, and the decision recorded here is that the *form* keeps its
+measure while the *results* take the window. `.search-toolbar` lost its
+`grid-column: 1 / -1` (there are no second column to span); the phone query keeps
+only the tighter inset, because the page is one column at every width now. The
+`.search-results .message-row` override is **unchanged** — the re-derivation shows
+it was not the cause — with its comment rewritten to record the 8rem/ceiling
+arithmetic and the new lane widths.
+
+**Measured after the change** (geometry, light scheme; dark identical):
+
+| metric | 1440×900 | 2560×1440 | 390×844 | 768×900 |
+| --- | --- | --- | --- | --- |
+| `search.subject-lane` | 944px | 2064px | 150px | 528px |
+| `search.content-fill` | 98.3% | 99.1% | — | — |
+| `search.content-left` | 12px | 12px | 8px | 8px |
+
+The row arithmetic again reconciles: 1440 − 24 page inset = 1416 pane, row 1392,
+fixed 448 (sender now at its 224px ceiling), subject 944; 2560 − 24 = 2536 pane,
+row 2512, subject 2064. `search.content-fill`'s remainder is the page's own 12px
+inset each side — the same 99.1% the mailbox's `.mail-body` shows at 2560. Phone
+and the 768 band are unchanged (page one column, same five-track row), and every
+`page.content-left`, `calendar.*` and `compose.*` baseline entry is unchanged.
+
+**Tests.** `TestAppCSSSearchPageComposesFormBesideResults` is retired and replaced
+by `TestAppCSSSearchPageStacksTheFormOverTheResults` (one column, no page cap,
+`minmax(` absent, form centred on `--measure-form`, no `grid-column` on the bar,
+phone on the tight inset); `TestAppCSSShellIsCappedAndCentred` gains
+`#main:has(> .search-page)` in the workspace exception;
+`TestAppCSSMeasureLiteralsMatchTheirTokens` drops `.search-page` from the
+measure-consuming surfaces (it has no width now; the form carries the measure) with
+the reason in its comment. `TestAppCSSSearchResultsRowsKeepTheRowOrigins` and
+`TestAppCSSAccountPagesAreOneMeasuredColumn` pass unmodified, which is the point:
+the row's ports did not change and the account pages stay capped and centred.
+
+**Geometry.** New route
+`/mail/search?folder=INBOX&subject=Fixture&scope=all` (`ready:
+".search-results .message-row"`, all-folders so each row carries the folder label
+in the time track) with `search.subject-lane`, `search.content-fill` (wide
+viewports only, per `contentFill`) and `search.content-left`; 220 metrics at 7
+routes, baseline regenerated (`-update`), `-check` 220 pass / 0 fail.
+
+**Gate.** `go build ./...` 0, `go vet ./...` 0, `go test ./internal/server/
+-count=1` ok (5.2s); `cd tools/browser-smoke && go build ./...` 0, `go vet ./...`
+0, `go test ./...` ok; `geometry -base http://127.0.0.1:8082 -check` exit 0 (220
+pass, 0 fail). Scoped suite only: a concurrent lane shares `internal/server`
+fixtures.
+
+**Visual.** Screenshots at 1440×900, 2560×1440 and 390×844 (rendered through
+`cmd/shots` with a temporary, reverted patch that pointed its `search` page at
+the results query and added a 2560 viewport — the committed tool is untouched):
+at both wide widths the results list runs the full window, every subject is
+rendered whole (`Fixture message 049 (multipart-alternative)`), and the folder
+label fits in the time track (`INBOX  Oct 6`, no clipping); at 390 the layout is
+the same one-column form-over-results stack with the same five-track row and its
+ellipsised subject, unchanged from before.
+
+Not measured: hover/focus paint (the harness sends no pointer or key events), the
+results at scroll depth (the shot is the whole document), and a search whose
+folder labels are wider than "INBOX" — the 8rem track was kept and proven with
+the fixture's own label, not with every folder name the app can write.
+
+## Comments
+
+**Maintainer direction (mid-ticket, before the commit).** The search results
+should render **under** the search form — form on top, results beneath — not
+beside it. This is the conventional mail-client search page, it gives the results
+list the full window width instead of sharing it with a form column, and it keeps
+the form on its measure without making the page a two-column composition. The
+ticket's original premise (a wide page with the form column and the results
+column side by side) is therefore superseded: the page is a workspace whose
+surface is the results list, the form is the page's measured block above it, and
+the workspace rule is expressed with `#main:has(> .search-page)` exactly as the
+mailbox and calendar do it. The beside-layout work was not shipped.

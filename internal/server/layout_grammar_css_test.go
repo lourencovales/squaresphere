@@ -50,12 +50,14 @@ func TestAppCSSDeclaresTheLayoutGrammar(t *testing.T) {
 // pinned to the left edge. The cap is a maximum on the shell only: the offline
 // banner and the status footer stay full-bleed.
 //
-// The cap is a page measure, so the shell releases it for the two workspace
+// The cap is a page measure, so the shell releases it for the workspace
 // surfaces (ticket 13): 84rem is reasonable at 1440 and turns two-thirds of a
-// 2560 display into margin, and a mailbox and a month grid are workspaces rather
-// than pages. The exception is declared directly after the cap it excepts, and
-// outranks it — #main carrying a :has() argument is more specific than the bare
-// id — so no ordering accident can resurrect the cap.
+// 2560 display into margin, and a mailbox, a month grid and a search results
+// list are workspaces rather than pages (ticket 17 added search: the same
+// .message-rows table and the same reading task as the mailbox's list). The
+// exception is declared directly after the cap it excepts, and outranks it —
+// #main carrying a :has() argument is more specific than the bare id — so no
+// ordering accident can resurrect the cap.
 func TestAppCSSShellIsCappedAndCentred(t *testing.T) {
 	css := servedStylesheet(t)
 	shell := cssRule(t, css, "#main")
@@ -70,7 +72,7 @@ func TestAppCSSShellIsCappedAndCentred(t *testing.T) {
 		}
 	}
 
-	const workspace = "#main:has(> .mail),\n#main:has(> .calendar:not(.confirm-delete))"
+	const workspace = "#main:has(> .mail),\n#main:has(> .calendar:not(.confirm-delete)),\n#main:has(> .search-page)"
 	exception := cssRule(t, css, workspace)
 	if !strings.Contains(exception, "max-width: none") {
 		t.Errorf("the shell still caps the workspace surfaces, so a wide display reads as gutters:\n%s", exception)

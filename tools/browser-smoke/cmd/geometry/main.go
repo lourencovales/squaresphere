@@ -29,7 +29,7 @@
 // captured.
 //
 // Measured at 390×844, 768×900, 1440×900 and 2560×1440, in both colour schemes, on
-// the five whole-page routes below. The large viewport is there because the sheet's
+// the whole-page routes below. The large viewport is there because the sheet's
 // caps are invisible at 1440 — a page measure tuned at one window can be twice the
 // size it should be at another, and no absolute edge or pitch notices.
 package main
@@ -74,6 +74,12 @@ const (
 	// document.fonts.ready has resolved: layout and the sticky footer land well
 	// inside it, and it is not a wait for anything that could hang.
 	settle = 400 * time.Millisecond
+	// searchPath is a search that returns the fixture corpus's rows: the page is
+	// only a workspace with results in it, and an empty result set renders no
+	// .message-row for the ready selector to wait on. It searches all folders so
+	// each row carries its folder label in front of the time — the wider time
+	// track the result row exists for — even though the corpus sits in INBOX.
+	searchPath = "/mail/search?folder=INBOX&subject=Fixture&scope=all"
 	// mailScroll is how far down /mail is scrolled before its boxes are read.
 	// The list is taller than every viewport, so this puts the footer's sticky
 	// edge under load: unsticking it drops the footer far below the fold, while
@@ -187,6 +193,11 @@ var groups = [][]route{
 		// column both follow the window's height, and a guard that measured only one
 		// of them would pass while the other kept its fixed pitch.
 		{path: "/calendar?view=week", section: "#main > section.calendar", ready: ".calendar-hourgrid", probe: calendarWeekMetrics},
+		// The search results are the list the search page exists for, and ticket 17
+		// made it a workspace: a page-column cap here read as a 460px results pane on
+		// a 2560 display. The section is the route's own root; the results pane is
+		// the surface the content-fill proportion measures.
+		{path: searchPath, section: "#main > section.search-page", ready: ".search-results .message-row", probe: searchMetrics},
 	},
 	{
 		{path: "/contacts", section: "#main > section.contacts", ready: ".contacts", probe: pageMetrics},
@@ -396,6 +407,7 @@ type raw struct {
 	ModeBar     *box     `json:"modeBar"`
 	Footer      *box     `json:"footer"`
 	Subject     *box     `json:"subject"`
+	Results     *box     `json:"results"`
 	WeekRows    []box    `json:"weekRows"`
 	Grid        *box     `json:"grid"`
 	HourGrid    *box     `json:"hourGrid"`
@@ -442,6 +454,7 @@ func metricsJS(section string) string {
 		modeBar: one('.mode-bar'),
 		footer: one('.app-footer'),
 		subject: one('.message-row .message-subject'),
+		results: one('.search-page > .mail-pane'),
 		weekRows: all('.calendar-grid tbody tr'),
 		grid: one('.calendar-grid'),
 		hourGrid: one('.calendar-hourgrid'),
@@ -583,6 +596,43 @@ func calendarWeekMetrics(vp viewport, r raw) ([]found, error) {
 			return nil, err
 		}
 		out = append(out, gap)
+	}
+	return out, nil
+}
+
+// searchMetrics reads the search page's results surface: how much of the window
+// the results pane takes, the subject lane in its first row, the page's content
+// edge and the overflow. Ticket 17 made the results list a workspace (the same
+// rows and reading task as the mailbox), so the proportion is the number that
+// catches a page cap reasserting itself: before it, the results pane was 456px
+// of a 2560 window and the subject lane was 80px at every width above the phone.
+// The form sits above the list on its own measure, so the pane's share of the
+// window is a little under the whole.
+func searchMetrics(vp viewport, r raw) ([]found, error) {
+	if len(r.Rows) == 0 {
+		return nil, errors.New("no result rows in the search results (.search-results .message-row)")
+	}
+	if r.Subject == nil {
+		return nil, errors.New("the first result row has no .message-subject cell")
+	}
+	if r.ContentLeft == nil {
+		return nil, fmt.Errorf("missing section %s", r.Section)
+	}
+	overflow, err := overflowOf(r)
+	if err != nil {
+		return nil, err
+	}
+	out := []found{
+		{name: "search.subject-lane", value: r.Subject.Width, tol: tolEdge, note: "the subject cell of the first result row: the lane a folder-labelled row leaves for the text"},
+		{name: "search.content-left", value: *r.ContentLeft, tol: tolEdge, note: "content edge of " + r.Section},
+		overflow,
+	}
+	fill, ok, err := contentFill("search.content-fill", r.Results, "the search results pane (.search-page > .mail-pane)", vp, r)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		out = append(out, fill)
 	}
 	return out, nil
 }

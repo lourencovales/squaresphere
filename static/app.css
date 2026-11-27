@@ -190,14 +190,19 @@ a[aria-current="page"] {
   padding-bottom: var(--space-3);
 }
 
-/* A mailbox and a month grid are workspaces, not pages: the shell's cap is a page
- * measure, and 84rem is reasonable at 1440 (48px gutters) and two-thirds margin at
- * 2560. So the shell releases it when it holds one of them — the account pages keep
- * the balanced, capped column the shell was designed around. Declared straight after
+/* A mailbox, a month grid and a search results list are workspaces, not pages:
+ * the shell's cap is a page measure, and 84rem is reasonable at 1440 (48px
+ * gutters) and two-thirds margin at 2560. So the shell releases it when it holds
+ * one of them — the account pages keep the balanced, capped column the shell was
+ * designed around. Search joined in ticket 17: its results are the same
+ * .message-rows table as the mailbox's list, and while the cap was on the page
+ * inside (`.search-page`) rather than on the shell, the exception could not reach
+ * it and a 2560 display carried a 456px results pane. Declared straight after
  * the cap it excepts, and it outranks it (#main plus a :has() argument is more
  * specific than the bare id), so no ordering accident resurrects the cap. */
 #main:has(> .mail),
-#main:has(> .calendar:not(.confirm-delete)) {
+#main:has(> .calendar:not(.confirm-delete)),
+#main:has(> .search-page) {
   max-width: none;
 }
 
@@ -454,37 +459,39 @@ a[aria-current="page"] {
  * a border-control edge, the same treatment as the quick filter's chips.
  */
 
-/* The page composes the way the mailbox does: the criteria form is a column of
- * the grammar's form measure beside the result pane, which takes the flexible
- * column and is floored at the list minimum. Stacked, the 30rem form sat over a
- * table running the shell's whole width and the two blocks read as unrelated.
- * The form track is shrinkable — minmax(0, …) — because the result column keeps
- * its 24rem floor: between 48rem and the measure's sum the two tracks must give
- * way inside the page rather than push the grid past it.
- * Below 48rem the two columns become one, which is the shape the phone shipped
- * with.
- * The page is a page column like the account pages': capped at two form
- * measures and the pane gap, centred in the shell, so its heading starts on the
- * same left edge rather than 186px to the left of theirs. */
+/* The search page is a workspace with one column: the criteria form at the top
+ * on the form measure, the results list under it taking the window the way the
+ * mailbox's list does (ticket 17). The maintainer directed the stacked
+ * composition over the form-beside-results layout the ticket first assumed: it
+ * is the shape a mail client's search page has, and it gives the list the whole
+ * width instead of sharing it with a form column.
+ *
+ * The page therefore states no width of its own — the shell releases its page
+ * measure for the surface (`#main:has(> .search-page)`) and this grid fills what
+ * it is given. The form is still a form (a column of fields at --measure-form,
+ * centred on the workspace); the results beneath get the rest of the display,
+ * 944px of subject lane at 1440 and 2064px at 2560. While the page carried a
+ * 972px page column and the results shared it with the form, that lane was 80px
+ * at every width above the phone.
+ *
+ * Below 48rem the page is one column too, on the phone inset, which is the shape
+ * it already had. */
 .search-page {
   display: grid;
-  grid-template-columns: minmax(0, var(--measure-form)) minmax(var(--pane-list-min), 1fr);
+  grid-template-columns: 1fr;
   gap: var(--pane-gap);
   align-items: start;
-  max-width: calc(var(--measure-form) * 2 + var(--pane-gap));
-  margin-inline: auto;
   padding: var(--space-3);
 }
 
-/* The page's own heading row is the header of the page, not a pane: it spans
- * both columns and takes the grid's gap instead of a margin of its own. It is a
- * row, not a toolbar panel — the heading sits on the page column like every
+/* The page's own heading row is the header of the page, not a pane: it is the
+ * page's first row and takes the grid's gap instead of a margin of its own. It
+ * is a row, not a toolbar panel — the heading sits on the page inset like every
  * other surface's title, so the page owes it one inset, not its own plus a
  * box's. */
 .search-toolbar {
   display: flex;
   flex-wrap: wrap;
-  grid-column: 1 / -1;
   gap: var(--space-2) var(--space-3);
   align-items: baseline;
   margin-bottom: 0;
@@ -496,15 +503,19 @@ a[aria-current="page"] {
 }
 
 /* The criteria form is a form, so it takes the grammar's form measure rather
- * than a width of its own: a panel wider than that, beside a results table
- * running the shell's full width, read as two unrelated blocks. It states no
- * gap: the row rhythm is the .field primitive's bottom margin, and the form's
- * own blocks below take the same rung, so one row is one spacing decision. */
+ * than a width of its own: a panel wider than that, over a results table running
+ * the shell's full width, would be a wall of fields above a list. Being the
+ * page's one measured column, it is centred on the workspace rather than pinned
+ * to its leading edge, so the fields read as a form between two window margins
+ * instead of as a sidebar of inputs. It states no gap: the row rhythm is the
+ * .field primitive's bottom margin, and the form's own blocks below take the
+ * same rung, so one row is one spacing decision. */
 .search-form {
   display: flex;
   flex-direction: column;
   width: 100%;
   max-width: var(--measure-form);
+  margin-inline: auto;
 }
 
 /* The criteria form's own captions — the disclosure's legend, the checkbox chips
@@ -889,7 +900,14 @@ a[aria-current="page"] {
 
 /* A result row names the folder the message was found in, in front of the time,
  * so its time track is wide enough for the label rather than the 5rem the mail
- * list needs for "3h". */
+ * list needs for "3h". The rest of the row is the mail row's grid unchanged, and
+ * ticket 17's re-derivation is why: the 8rem time track holds the folder label
+ * in front of the time, and the sender lane's ceiling takes over as soon as the
+ * pane is a workspace — the 2512px row at 2560 gives the lane its 14rem cap and
+ * the subject 2064px, and the 1392px row at 1440 gives the subject 944px. The
+ * 80px subject every width shared before came from the page cap on
+ * `.search-page`, not from these tracks, so the row needed no change once the
+ * results took the window. Below 48rem the phone query restates the five tracks. */
 .search-results .message-row {
   grid-template-columns: 1rem minmax(8rem, min(14rem, 25%)) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 8rem;
 }
@@ -2120,10 +2138,10 @@ kbd {
     flex: 1 0 100%;
   }
 
-  /* One column: the criteria form stacks over the results, which is the shape
-   * the phone shipped with, on the same inset as the mailbox. */
+  /* One column on the same inset as the mailbox. The column itself is not
+   * restated: the page is one column at every width since ticket 17, so the
+   * phone query only tightens the inset. */
   .search-page {
-    grid-template-columns: 1fr;
     padding: var(--space-2);
   }
 
