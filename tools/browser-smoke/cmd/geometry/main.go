@@ -407,12 +407,17 @@ type raw struct {
 	ModeBar     *box     `json:"modeBar"`
 	Footer      *box     `json:"footer"`
 	Subject     *box     `json:"subject"`
-	Results     *box     `json:"results"`
-	WeekRows    []box    `json:"weekRows"`
-	Grid        *box     `json:"grid"`
-	HourGrid    *box     `json:"hourGrid"`
-	HourDay     *box     `json:"hourDay"`
-	Fields      []box    `json:"fields"`
+	// SubjectNoGlyph is the subject cell of the first `.message-row` that holds
+	// no `.message-glyph` child. The glyph cell is content-sized, so a row's
+	// subject width follows the fixture's flags, attachments and invites; the
+	// metric that must not drift with fixture content reads a bare row.
+	SubjectNoGlyph *box  `json:"subjectNoGlyph"`
+	Results        *box  `json:"results"`
+	WeekRows       []box `json:"weekRows"`
+	Grid           *box  `json:"grid"`
+	HourGrid       *box  `json:"hourGrid"`
+	HourDay        *box  `json:"hourDay"`
+	Fields         []box `json:"fields"`
 }
 
 // metricsJS reads the page's boxes once. section is the route's own root section
@@ -454,6 +459,12 @@ func metricsJS(section string) string {
 		modeBar: one('.mode-bar'),
 		footer: one('.app-footer'),
 		subject: one('.message-row .message-subject'),
+		subjectNoGlyph: (() => {
+			const row = Array.from(document.querySelectorAll('.message-row'))
+				.find((el) => !el.querySelector('.message-glyph'));
+			const subject = row ? row.querySelector('.message-subject') : null;
+			return subject ? rect(subject) : null;
+		})(),
 		results: one('.search-page > .mail-pane'),
 		weekRows: all('.calendar-grid tbody tr'),
 		grid: one('.calendar-grid'),
@@ -466,16 +477,22 @@ func metricsJS(section string) string {
 
 // mailMetrics reads the mailbox: the chrome above the list, the row pitch, the
 // subject lane, the footer's stickiness, the page's content edge and horizontal
-// overflow. Every message row in the fixture carries no flag and no attachment,
-// so the subject lane is the no-glyph lane; the flag/attachment drift is a
-// recorded open debt (.scratch/webmail-v1.10/backlog.md item 5) and is not pinned
-// here.
+// overflow. The subject lane is measured on the first row that carries no
+// `.message-glyph`, because the glyph cell is content-sized: at 390px the same
+// row reads 156px with no glyph, 140px with one and 120px with both. Measuring
+// row 0 would make the metric follow the fixture — a smoke run that appends an
+// iMIP invite to the top of INBOX moves it by 16px — so the drift is a property
+// of the stylesheet (still open, .scratch/webmail-v1.10/backlog.md item 5) and
+// the lane that gets pinned is the glyph-free one.
 func mailMetrics(vp viewport, r raw) ([]found, error) {
 	if len(r.Rows) < 2 {
 		return nil, fmt.Errorf("want at least 2 message rows, got %d", len(r.Rows))
 	}
-	if r.Toolbar == nil || r.ModeBar == nil || r.Footer == nil || r.Subject == nil || r.ContentLeft == nil {
-		return nil, fmt.Errorf("a mail shell element is missing (.mail-toolbar, .mode-bar, .app-footer, .message-subject, %s)", r.Section)
+	if r.Toolbar == nil || r.ModeBar == nil || r.Footer == nil || r.ContentLeft == nil {
+		return nil, fmt.Errorf("a mail shell element is missing (.mail-toolbar, .mode-bar, .app-footer, %s)", r.Section)
+	}
+	if r.SubjectNoGlyph == nil {
+		return nil, errors.New("no message row without a .message-glyph to measure the subject lane on, so mail.subject-lane would follow the fixture's flags instead of the stylesheet")
 	}
 	if r.ScrollY <= 0 {
 		return nil, fmt.Errorf("the page did not scroll (scrollY=%.0f), so mail.footer-gap would measure an unscrolled footer", r.ScrollY)
@@ -496,7 +513,7 @@ func mailMetrics(vp viewport, r raw) ([]found, error) {
 		{name: "mail.footer-height", value: r.Footer.Height, tol: tolEdge, note: "the sticky footer (mode bar plus connectivity line)"},
 		{name: "mail.footer-gap", value: footerGap, tol: tolEdge, note: fmt.Sprintf("gap from the footer's bottom edge to the viewport bottom, scrolled %dpx down: 0 while .app-footer sticks, strongly negative once it scrolls away", mailScroll)},
 		{name: "mail.row-pitch", value: r.Rows[1].Top - r.Rows[0].Top, tol: tolPitch, note: "first row top to second row top"},
-		{name: "mail.subject-lane", value: r.Subject.Width, tol: tolEdge, note: "the subject cell of the first row (the fixture rows carry no glyph)"},
+		{name: "mail.subject-lane", value: r.SubjectNoGlyph.Width, tol: tolEdge, note: "the subject cell of the first row that carries no glyph: the lane itself, without a content-sized glyph cell in front of it"},
 		{name: "mail.content-left", value: *r.ContentLeft, tol: tolEdge, note: "content edge of " + r.Section},
 		overflow,
 	}

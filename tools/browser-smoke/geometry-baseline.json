@@ -1,10 +1,10 @@
 {
   "provenance": {
-    "captured": "2026-11-27T17:33:20+01:00",
+    "captured": "2026-11-27T20:24:05+01:00",
     "chrome": "Google Chrome for Testing 155.0.8059.39",
-    "base": "http://127.0.0.1:8082",
+    "base": "http://127.0.0.1:8080",
     "fixture": "test1 INBOX seeded by scripts/seed-mail.sh test1 (50 fixture messages), app built from this tree",
-    "commit": "79c07d0",
+    "commit": "96477cb",
     "command": "cd tools/browser-smoke \u0026\u0026 ./geometry -update"
   },
   "metrics": [
@@ -1136,7 +1136,7 @@
       "value": 686,
       "tolerance": 2,
       "unit": "px",
-      "note": "the subject cell of the first row (the fixture rows carry no glyph)"
+      "note": "the subject cell of the first row that carries no glyph: the lane itself, without a content-sized glyph cell in front of it"
     },
     {
       "metric": "mail.subject-lane",
@@ -1146,7 +1146,7 @@
       "value": 686,
       "tolerance": 2,
       "unit": "px",
-      "note": "the subject cell of the first row (the fixture rows carry no glyph)"
+      "note": "the subject cell of the first row that carries no glyph: the lane itself, without a content-sized glyph cell in front of it"
     },
     {
       "metric": "mail.subject-lane",
@@ -1156,7 +1156,7 @@
       "value": 1806,
       "tolerance": 2,
       "unit": "px",
-      "note": "the subject cell of the first row (the fixture rows carry no glyph)"
+      "note": "the subject cell of the first row that carries no glyph: the lane itself, without a content-sized glyph cell in front of it"
     },
     {
       "metric": "mail.subject-lane",
@@ -1166,47 +1166,47 @@
       "value": 1806,
       "tolerance": 2,
       "unit": "px",
-      "note": "the subject cell of the first row (the fixture rows carry no glyph)"
+      "note": "the subject cell of the first row that carries no glyph: the lane itself, without a content-sized glyph cell in front of it"
     },
     {
       "metric": "mail.subject-lane",
       "page": "/mail",
       "viewport": "390x844",
       "theme": "dark",
-      "value": 140,
+      "value": 156,
       "tolerance": 2,
       "unit": "px",
-      "note": "the subject cell of the first row (the fixture rows carry no glyph)"
+      "note": "the subject cell of the first row that carries no glyph: the lane itself, without a content-sized glyph cell in front of it"
     },
     {
       "metric": "mail.subject-lane",
       "page": "/mail",
       "viewport": "390x844",
       "theme": "light",
-      "value": 140,
+      "value": 156,
       "tolerance": 2,
       "unit": "px",
-      "note": "the subject cell of the first row (the fixture rows carry no glyph)"
+      "note": "the subject cell of the first row that carries no glyph: the lane itself, without a content-sized glyph cell in front of it"
     },
     {
       "metric": "mail.subject-lane",
       "page": "/mail",
       "viewport": "768x900",
       "theme": "dark",
-      "value": 518,
+      "value": 534,
       "tolerance": 2,
       "unit": "px",
-      "note": "the subject cell of the first row (the fixture rows carry no glyph)"
+      "note": "the subject cell of the first row that carries no glyph: the lane itself, without a content-sized glyph cell in front of it"
     },
     {
       "metric": "mail.subject-lane",
       "page": "/mail",
       "viewport": "768x900",
       "theme": "light",
-      "value": 518,
+      "value": 534,
       "tolerance": 2,
       "unit": "px",
-      "note": "the subject cell of the first row (the fixture rows carry no glyph)"
+      "note": "the subject cell of the first row that carries no glyph: the lane itself, without a content-sized glyph cell in front of it"
     },
     {
       "metric": "mail.toolbar-height",
