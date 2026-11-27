@@ -542,8 +542,15 @@ func TestComposeScriptGuardsAgainstDoubleSubmit(t *testing.T) {
 }
 
 // TestKeyboardScriptBindsShortcuts proves the script targets the server-rendered
-// markers and binds every key the help documents. The behaviour itself needs a
-// live browser; this pins the wiring that a browser relies on.
+// markers and dispatches the events the rest of the page listens for. The
+// behaviour itself needs a live browser; this pins the wiring that a browser
+// relies on.
+//
+// It no longer names individual keys: which keys are dispatched and whether the
+// help documents them are one question, and TestShortcutTableCoversTheDispatcher
+// answers it from both sources. A hand-kept list beside that one would be the
+// same drift in a new place. What stays here is what the coverage test does not
+// look at — the DOM markers the script reads and the events it raises.
 func TestKeyboardScriptBindsShortcuts(t *testing.T) {
 	rec := get(t, "/static/keyboard.js")
 	if rec.Code != http.StatusOK {
@@ -554,27 +561,12 @@ func TestKeyboardScriptBindsShortcuts(t *testing.T) {
 		`[data-message-row]`,
 		`data-shortcut-action`,
 		`"webmail:shortcut"`,
-		`case "j":`,
-		`case "k":`,
-		`case "o":`,
-		`case "Enter":`,
-		`case "r":`,
-		`case "d":`,
-		`case "f":`,
-		`case "s":`,
-		`case "l":`,
-		`case "a":`,
 		`data-attention-submit`,
 		`moveToAttention("reply-later")`,
 		`moveToAttention("set-aside")`,
-		`case "x":`,
-		`case ";":`,
-		`case "/":`,
-		`case "Escape":`,
 		`"webmail:selection-toggle"`,
 		`"webmail:selection-clear"`,
 		`[data-bulk-actions]`,
-		`case "?":`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("keyboard.js missing %q", want)

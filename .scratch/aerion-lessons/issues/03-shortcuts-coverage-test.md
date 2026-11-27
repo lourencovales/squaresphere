@@ -1,6 +1,6 @@
 # 03: Shortcut coverage test
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** (none)
 
@@ -62,3 +62,51 @@ be handled without a row, or documented without a handler.
 `internal/server/shortcut_coverage_internal_test.go` (new),
 `internal/server/assets_test.go` (retire/reduce the substring list),
 `internal/web/shortcuts.go` (comment naming the test as the table's guard).
+
+## Implementation
+
+New `internal/server/shortcut_coverage_internal_test.go` (package `server`, matching the
+other `*_internal_test.go` files) with `TestShortcutTableCoversTheDispatcher` and its four
+sources-of-truth helpers: `servedKeyboardScript` (reads `keyboard.js` through the handler,
+so the compared bytes are the embedded copy), `switchCaseLabels` (locates `switch (key) {`
+by its header, reads to the matching brace, and takes the `case "…":` labels),
+`modifierBranchKeys` (reads `event.key === "…"` between the keydown listener and the
+switch, returning `Ctrl+<key>`) and `documentedKeys` (splits each row on the table's ` / `
+separator). Set equality is asserted in both directions with the ticket's two messages,
+and the alias map is itself checked: a stale alias whose source key is no longer dispatched,
+or whose target is no longer documented, fails.
+
+Red-then-green was proved both ways before the commit: a temporary `case "q":` failed with
+`handled in keyboard.js but not documented: q`, a temporary `z` row failed with
+`documented but not handled: z`, and both were reverted.
+
+**Drift found: none beyond the spelling the ticket predicted.** Derived sets:
+handled `[/ ; ? Ctrl+K Enter Escape a d f j k l o r s x]`, documented
+`[/ ; ? Ctrl+K Enter Esc a d f j k l o r s x]`. The only reconciliation needed is the
+`Escape` → `Esc` alias; no `keyboard.js` change and no table row was required.
+
+Two points where the test follows the code rather than the ticket's wording, recorded here
+rather than improvised:
+
+- The alias map holds one entry (`Escape` → `Esc`), not the two the acceptance names.
+  `Enter` needs none: the table files it in the shared `o / Enter` row, and splitting on
+  ` / ` already puts `Enter` in the documented set beside `o`, so an `Enter` → `o / Enter`
+  alias would have to invent a documented token that does not exist after the split. The
+  map's doc comment says this, so the requirement "one documented alias map with a comment
+  saying why each entry exists" is met with one live entry plus the reason `Enter` needs
+  none.
+- The `Ctrl+K` half of the alias concern is handled by derivation rather than aliasing: the
+  modifier branch's key is read with its modifier spelled in, so it matches the table's
+  `Ctrl+K` row directly.
+
+`TestKeyboardScriptBindsShortcuts` (assets_test.go) is **reduced, not retired**: the nine
+case-label strings are gone, leaving the checks the coverage test does not make — the DOM
+markers the script reads (`[data-message-row]`, `data-shortcut-action`,
+`[data-bulk-actions]`, `data-attention-submit`) and the events/selectors it raises
+(`webmail:shortcut`, `webmail:selection-toggle`, `webmail:selection-clear`,
+`moveToAttention("reply-later"|"set-aside")`). `select()` wiring is already covered by
+`TestKeyboardScriptMovesFocusToTheRowLink` in the same file. `internal/web/shortcuts.go`
+gained a paragraph naming this test as the table's guard.
+
+Scoped gate (per the lane brief; the parent runs the full serial suite):
+`go build ./... && go vet ./... && go test ./internal/server/ ./internal/web/` — all pass.

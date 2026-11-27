@@ -53,6 +53,13 @@ const (
 //     action control, so the list's actions are the ones its action bar carries
 //     (Delete, Flag, Unflag, Reply Later, Set Aside). The keyboard-shortcuts
 //     template renders the same note above the table.
+//
+// This table and the dispatcher are compared by
+// TestShortcutTableCoversTheDispatcher (internal/server/shortcut_coverage_internal_test.go):
+// it derives the keys static/keyboard.js handles from the switch's case labels
+// and this table's keys from the rows below, and fails in both directions. A key
+// added to either side alone is therefore a test failure, not an undocumented
+// binding or a help row that promises a dead key.
 var KeyboardShortcuts = []Shortcut{
 	{Keys: "j", Action: "Select the next message in the list", Group: ShortcutGroupNavigation},
 	{Keys: "k", Action: "Select the previous message in the list", Group: ShortcutGroupNavigation},
