@@ -716,6 +716,43 @@ func TestMessageViewBackReturnsToTheOriginatingList(t *testing.T) {
 	}
 }
 
+// TestMessageViewLeadsWithTheSameBackLink proves the view opens with a second
+// copy of its return link (aerion ticket 12): below 48rem the closing one is a
+// page-length scroll away. The leading link states exactly what the closing one
+// states — the same href, the same htmx request, the same pushed entry and the
+// same label — so it adds no URL, no handler and no field to the view, and it
+// sits before the headers, which is the first thing the reader sees.
+func TestMessageViewLeadsWithTheSameBackLink(t *testing.T) {
+	src := &fakeMessageSource{opened: &OpenedMessage{UID: 2, Message: &mailparse.Message{Plain: "body"}}}
+	s := messageViewServer(t, &fakeMessageStore{}, src)
+
+	body := renderMessageView(t, s, "/mail/message?folder=INBOX&page=2&uid=2")
+
+	for _, attr := range []string{"href", "hx-get", "hx-target", "hx-swap", "hx-push-url"} {
+		leading := anchorAttr(t, body, `class="message-back-top"`, attr)
+		closing := anchorAttr(t, body, `class="message-back"`, attr)
+		if leading != closing {
+			t.Errorf("the leading Back link's %s = %q, but the closing one states %q", attr, leading, closing)
+		}
+	}
+
+	if got := strings.Count(body, ">Back to list</a>"); got != 2 {
+		t.Errorf("message view return links = %d, want the leading and the closing one:\n%s", got, body)
+	}
+
+	leading := strings.Index(body, `class="message-back-top"`)
+	headers := strings.Index(body, `<header class="message-headers">`)
+	if leading < 0 {
+		t.Fatalf("message view has no leading Back link:\n%s", body)
+	}
+	if headers < 0 {
+		t.Fatalf("message view has no headers:\n%s", body)
+	}
+	if leading > headers {
+		t.Errorf("the leading Back link sits after the headers:\n%s", body)
+	}
+}
+
 // TestMessageViewFromSearchOffersBackToResults proves a search-opened message
 // returns to the search page with every criterion and the scope intact, not to
 // the folder list.

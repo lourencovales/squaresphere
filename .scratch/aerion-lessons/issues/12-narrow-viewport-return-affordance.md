@@ -1,6 +1,6 @@
 # 12: A return affordance at the top of a message on a narrow viewport
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** 07 (finding: `07-responsive-pane-degradation.md`)
 
@@ -55,3 +55,40 @@ markup.
 `templates/partials/message.html`, `static/app.css` (the existing 48rem mail block,
 `:2035-2391`), `internal/server/message_internal_test.go`, `internal/server/mail_layout_css_test.go`,
 `DESIGN.md`, plus a `tools/browser-smoke/cmd/shots` or `smoke` pass for the measurement.
+
+## Comments
+
+- **Line numbers re-derived against 8d21edf.** The link is `templates/partials/message.html:80`,
+  the last child of `.message-nav` (`:77`), inside the view's last element — so the premise holds:
+  `.message-back` really is the final thing in the article. The stylesheet's `.message-nav` is at
+  `static/app.css:1362` (its flex row at `:1371`, the prose measure at `:1388`) and `.message-back`
+  at `:1372`, not `:1362-1379`. The 48rem mail block is `:2053` onward, not `:2035-2391`.
+- **The measurement in "Measure before building" was not run here** — browser-smoke is
+  deferred to the parent (chrome-headless-shell probes hang agent shells, see
+  `docs/dev-environment.md`). So neither the "close as not worth the markup" branch nor the
+  conditional post-swap-viewport clause was decided by measurement. What argues against the
+  foot-of-list outcome without measuring it: the list fragment carries
+  `data-focus-after-swap data-focus-target` (`templates/partials/message-list.html:2`), which
+  `static/ui.js`'s `focusMarked` resolves to `#message-list` itself, and focusing an element at
+  the top of the pane scrolls its start into view rather than the pane's foot. The back swap
+  therefore still states no `show:`, deliberately, rather than gaining an attribute on a guess.
+- Accessibility: the leading link is an ordinary anchor with the same accessible name as the
+  closing one, so `display: none` above the breakpoint keeps exactly one in the accessibility
+  tree and the tab order; the global `:focus-visible` ring reaches it like any link.
+
+## Implementation
+
+- `templates/partials/message.html`: `<a class="message-back-top">` as the view's first child,
+  before `<header class="message-headers">`, on the same `BackURL`/`BackGetURL` pair,
+  `hx-target`/`hx-swap`/`hx-push-url` and `BackLabel` as the closing link — no new URL, handler
+  or `MessageView` field.
+- `static/app.css`: `.message-back-top { display: none }` beside `.message-back`, and inside the
+  sheet's one 48rem query the shown form (`inline-flex`, `align-self: flex-start`,
+  `min-height: var(--control-height-touch)`). No new breakpoint, token, layer, position or motion.
+- `DESIGN.md`: the below-48rem sentence gains the clause.
+- Tests: `TestMessageViewLeadsWithTheSameBackLink` (`internal/server/message_internal_test.go`,
+  beside `TestMessageViewBackReturnsToTheOriginatingList`) and
+  `TestAppCSSMessageLeadsWithTheBackLinkOnlyBelowTheBreakpoint`
+  (`internal/server/mail_layout_css_test.go`, beside `TestAppCSSMessageContentHoldsTheProseMeasure`).
+- Scoped gate: `go build ./... && go vet ./... && go test ./internal/server/ -count=1` — passed.
+- Full suite + smoke: deferred to parent.

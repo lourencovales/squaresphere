@@ -270,7 +270,8 @@ pane becomes a chip strip, the message row sheds the sender's and time's extra
 width rather than restacking, the
 calendar's month grid becomes one column of days, and the message view keeps
 Reply prominent while folding its lower-frequency actions into a native
-disclosure.
+disclosure and leads with a second copy of its return link, because below the
+breakpoint the only other one closes a page-length column.
 
 The grammar caps and composes; it does not compact. Density stays comfortable at
 every width, and a cap is a maximum, never a target.

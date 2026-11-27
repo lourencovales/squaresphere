@@ -1373,6 +1373,14 @@ a[aria-current="page"] {
   margin-left: auto;
 }
 
+/* The view opens with the same return link (aerion ticket 12): below 48rem the
+ * closing one above is a page-length scroll away. Above the breakpoint the top
+ * copy is not rendered at all, so exactly one Back link is exposed at any width
+ * and the wide view keeps the order it had. */
+.message-back-top {
+  display: none;
+}
+
 /* Everything below the action row is the message's content column: it holds the
  * reading measure the body already reads at, so the notices, the invitation,
  * the attachments and the navigation line up under the text instead of each
@@ -2344,6 +2352,17 @@ kbd {
     display: block;
     flex: 1 1 100%;
     min-width: 0;
+  }
+
+  /* The message view leads with its own Back link (aerion ticket 12): the foot
+   * link closes the article, so on a phone the reader would scroll a whole
+   * message to reach it. The link keeps its shrink-to-fit box on the leading
+   * edge and takes the control scale's touch step. */
+  .message-back-top {
+    display: inline-flex;
+    align-self: flex-start;
+    align-items: center;
+    min-height: var(--control-height-touch);
   }
 
   /* The desktop reveal above must not reach the phone, where the folded
