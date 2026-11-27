@@ -162,6 +162,10 @@ func main() {
 		server.WithMessages(messages),
 		server.WithMessageActions(messages),
 		server.WithBulkActions(messages),
+		// The mover POST /undo/{id} reverses through (ticket 05). The same cached
+		// store that performs the move performs its inverse, so a move's undo
+		// toast has somewhere to go.
+		server.WithUndoMover(messages),
 		// MOVE capability detection (v1.5 ticket 06): the list offers a move only
 		// when the account's server advertises RFC 6851, and never falls back.
 		server.WithMoveProbe(registry),

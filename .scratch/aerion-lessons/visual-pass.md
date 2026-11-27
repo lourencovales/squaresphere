@@ -15,7 +15,7 @@ produced it, per the repo's evidence policy: a number from `geometry`, a
 
 | command | result |
 | --- | --- |
-| `go build -o /tmp/smoke ./cmd/smoke` + `/tmp/smoke` | 24 rows: **20 PASS / 3 SKIP / 1 FAIL** (`FILTERS` SKIP expected — ManageSieve absent; `SANDBOX-IFRAME`/`FRAME-REBIND` SKIP — the fixture rows opened had no HTML body) |
+| `go build -o /tmp/smoke ./cmd/smoke` + `/tmp/smoke` | 24 rows: **20 PASS / 3 SKIP / 1 FAIL** (`FILTERS` SKIP expected — ManageSieve absent; `SANDBOX-IFRAME`/`FRAME-REBIND` SKIP — the fixture rows opened had no HTML body). After F1's fix, `go run ./cmd/smoke` gives **21 PASS / 3 SKIP / 0 FAIL**, exit 0 |
 | `go run ./cmd/diag` | all PASS |
 | `/tmp/geometry -base http://127.0.0.1:8080 -check` | **110/110 metrics pass, 0 drift** (exit 0) |
 | `/tmp/shots -base http://127.0.0.1:8080 -out /tmp/visual-pass -pages mail,message` | 16 images, 0 failed |
@@ -37,8 +37,11 @@ action layer, so three additions were made in `tools/browser-smoke` only:
   reload helper became `ensureRowStep()` so `compose-reply` and `message` share it.
 - `cmd/smoke`: one new check, **`ESCAPE-DELETE-UNDO`**, covering Esc closing an
   open message, `d` on a checked row opening the bulk delete confirmation, and a
-  move to Trash offering the undo toast and its undo restoring the row (the undo
-  keeps the check idempotent).
+  move to Trash offering the undo toast whose undo puts the message back (the
+  undo keeps the check idempotent). Its restoration assertion was rewritten after
+  the fix: the inverse move renumbers the row, so the check reads the undo's own
+  response — emptied toast, list notice, no error — rather than the UID the move
+  took away (see §3).
 - `cmd/smoke` `KEYBOARD`: two waits made bounded instead of single-shot. The
   native `<dialog>` `toggle` event is a queued task, so `static/dialog-guard.js`
   reads the dialog as still open/closed for one task after it changes; the probe
@@ -84,16 +87,42 @@ before it stopped at rung 3).
   Esc closed the dialog before touching the selection, and `/` keeps its keys in
   the quick filter.
 
-### 3. Ticket 05 — the toast with undo after a move to Trash: **FAIL**
+### 3. Ticket 05 — the toast with undo after a move to Trash: **PASS** (after F1's fix)
 
-Command: `/tmp/smoke`, check `ESCAPE-DELETE-UNDO`, viewport as the smoke tab's
-default (desktop).
+Command: `go run ./cmd/smoke`, check `ESCAPE-DELETE-UNDO`, viewport as the smoke
+tab's default (desktop). First run of this pass: **FAIL** (F1, below). Re-run
+against the app rebuilt with the wiring fix (`WithUndoMover`, see F1): PASS, and
+the whole smoke gate green — 21 PASS / 3 SKIP / 0 FAIL, exit 0.
 
-Observed: selecting row 0 and moving it to Trash through the bulk bar's Move
-control **applied the move** (`#message-list` lost row `38007`, the list total
-went 73 → 72, and the row was gone on the next poll) but `#toast` stayed empty:
-`toast visible false, undo painted false, toast text "", row still listed false`.
-No `.toast-undo` was ever rendered, so the undo could not be clicked.
+Observed after the fix: the same rungs, then
+
+```
+PASS ESCAPE-DELETE-UNDO  ... moving row 38174 to Trash announced "Moved 1 message
+to Trash. Undo" with Undo painted and the row gone; the undo emptied the toast
+and the list reported "Moved back to INBOX."
+```
+
+so the toast renders with its undo control, `POST /undo/{id}` claims the entry,
+and the inverse move runs and is reported in the list. Corroborated over IMAP
+after the run: INBOX holds 72 messages and Trash 6 — the check's own pairing (move
+one out, undo it back) left the mailbox exactly as it found it, which is what makes
+the check idempotent across the many runs of this pass.
+
+What the check can and cannot witness is worth stating, because the first
+post-fix run still FAILed for a harness reason: a message re-entering a folder is
+given a **fresh UID** by the server, so the restored row comes back as a different
+`data-message-row` and can never be matched by the UID the move took away; the
+capture corpus also repeats subjects (22 rows share the moved row's), and the
+list's total still counts the moved message while the move is pending. The check
+therefore reads the restoration from the undo's own response — the emptied toast
+and the list's "Moved back to …" notice, which the handler renders only after the
+inverse move returns no error — instead of from the row.
+
+Before the fix, the same rungs showed the defect: selecting row 0 and moving it
+to Trash **applied the move** (`#message-list` lost the row, the list total went
+73 → 72, the row was gone on the next poll) but `#toast` stayed empty — `toast
+visible false, undo painted false, toast text "", row still listed false`. No
+`.toast-undo` was ever rendered, so the undo could not be clicked.
 
 Cause, read from the code and confirmed against the render: the toast is only
 offered when both `s.undo` and `s.undoMove` are set
@@ -121,9 +150,10 @@ Not fixed here, per the brief. Suggested one-line fix for a follow-up worker:
 `cmd/webmail/main.go`, then re-run `cmd/smoke` and expect `ESCAPE-DELETE-UNDO`
 PASS.
 
-Note: because the check cannot undo, each run of it leaves the message it moved
+Note: while the toast was dead, each run of the check left the message it moved
 in Trash (rows 38007–38012, all old "shots sent-view probe" messages; the
-50-message capture corpus in INBOX is intact).
+50-message capture corpus in INBOX is intact). Those six stayed there; with the
+undo working, later runs put back what they moved and changed neither folder.
 
 ### 4. Wide mail list — no layout regression: **PASS**
 
@@ -138,11 +168,16 @@ in Trash (rows 38007–38012, all old "shots sent-view probe" messages; the
 
 ## Findings
 
-- **F1 (blocker, ticket 05):** the undo toast is never rendered in the running
-  app — `cmd/webmail/main.go` does not pass `server.WithUndoMover(messages)`, so
-  `pushUndoMove` returns nil and `#toast` stays empty after every move; the undo
-  route consequently can never claim an entry. Evidence: `ESCAPE-DELETE-UNDO`
-  FAIL row (move applied, `#toast` empty) plus the wiring grep above.
+- **F1 (blocker, ticket 05) — FOUND AND FIXED.** The undo toast was never
+  rendered in the running app: `cmd/webmail/main.go` did not pass
+  `server.WithUndoMover(messages)`, so `pushUndoMove` returned nil and `#toast`
+  stayed empty after every move; the undo route could consequently never claim an
+  entry. Evidence: the `ESCAPE-DELETE-UNDO` FAIL row (move applied, `#toast`
+  empty) plus the wiring grep above. Fixed by passing `WithUndoMover(messages)`
+  beside `WithBulkActions(messages)`, with `cmd/webmail/wiring_test.go` to fail if
+  the option is ever dropped from the entrypoint's `server.New` call; re-verified
+  in §3. F1 is the case for this pass: every unit and handler test was green,
+  because the handler tests supply the seam themselves.
 - **F2 (minor, ticket 06; not user-reachable):** `static/dialog-guard.js` learns a
   `<dialog>`'s state only from the native `toggle` event, which the browser fires
   as a queued task, so `webmail.dialogs.active()`/`count()` lag both `showModal()`
@@ -172,5 +207,5 @@ in Trash (rows 38007–38012, all old "shots sent-view probe" messages; the
 | Ticket 01 — Esc closes an open message | PASS |
 | Ticket 02 — `d` opens the checked set's confirm | PASS |
 | Ticket 06 — keys dead behind the help dialog | PASS (see F2 for the one-task lag) |
-| Ticket 05 — move-to-Trash toast with undo | **FAIL** (F1) |
+| Ticket 05 — move-to-Trash toast with undo | **PASS** (was FAIL, F1 fixed and re-run) |
 | Wide mail list — no layout regression | PASS |

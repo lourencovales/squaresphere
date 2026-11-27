@@ -173,3 +173,52 @@ Re-derived against the render before implementing (engineering-lessons §1).
 - **Gate**: `go build ./...` (exit 0), `go vet ./...` (exit 0), `go test ./...`
   (exit 0, Postgres-backed packages included), `go test -race ./internal/undo/`
   (exit 0).
+
+## Post-review
+
+**The visual pass found a defect every automated test was blind to: the undo
+mover was never wired in production.**
+
+`internal/server` builds the toast only when both the undo stack and the mover
+seam are set (`pushUndoMove`, `undo.go:114`). The stack is created by
+`server.New`; the mover comes only from `server.WithUndoMover`, whose callers
+were `undo_internal_test.go` and nothing else. `cmd/webmail/main.go` wired every
+other seam (`WithBulkActions(messages)`, `WithMessageActions`, `WithMoveProbe`,
+…) and not that one, so in the running app `pushUndoMove` returned nil, `#toast`
+was never populated, every move fell back to the status line, and `POST
+/undo/{id}` could only ever answer "That action can no longer be undone."
+
+Why review missed it: the reviewer's surface was the diff and the handler tests,
+and those tests pass `WithUndoMover` themselves — a server constructed *with* the
+seam is exactly the case the ticket's acceptance criteria described. The gap is
+between the options the tests apply and the options production applies, which no
+test in the package could see; the smoke gate's `ESCAPE-DELETE-UNDO` rung, which
+drives the real server, saw it on the first run (`.scratch/aerion-lessons/visual-pass.md`
+§3, finding F1).
+
+Fix (this pass):
+
+- `cmd/webmail/main.go` passes `server.WithUndoMover(messages)` beside
+  `server.WithBulkActions(messages)` — the same cached store performs the move and
+  its inverse, as `var _ UndoMover = (*CachedMessageStore)(nil)` already promised.
+- `cmd/webmail/wiring_test.go`'s `TestServerConstructionWiresUndoMover` reads the
+  entrypoint's `server.New` call out of the source and fails if `WithUndoMover` is
+  not among its options. Building main's server in a test is not possible (main
+  opens the configured storage backend and listens), and the package's other test
+  seam is a helper function; the option list is the surface that was wrong, so it
+  is the surface the test pins. Verified both ways: with the option removed the
+  test fails naming the options it did see, with it present it passes.
+- The `ESCAPE-DELETE-UNDO` check's restoration assertion was rewritten in the
+  same pass: a message re-entering a folder gets a fresh UID, so the restored row
+  can never be matched by the UID the move took away. The check now reads the
+  undo's own response (emptied toast, the list's "Moved back to …" notice, no
+  error notice) and the folder total, and the run is idempotent — INBOX and Trash
+  counts are unchanged across repeated runs.
+
+Re-verified: `go build ./... && go vet ./... && go test ./internal/server/
+./cmd/webmail/ -count=1` green, and the smoke gate 21 PASS / 3 SKIP / 0 FAIL
+(exit 0) with `ESCAPE-DELETE-UNDO` PASS.
+
+Lesson for the next ticket with a server seam: a new `server.With…` option needs a
+wiring test at the entrypoint, or the handler tests will keep proving the seam
+works while production never supplies it.
