@@ -148,3 +148,50 @@ server-side or needs frame values), `internal/sanitize/frame_css_test.go`,
 `internal/sanitize/render_test.go`, `internal/sanitize/remote.go` (placeholder only if it must
 exempt the filter), `static/app.css` (only to keep `.message-body.message-html`'s frame edge
 consistent in dark mode), `DESIGN.md`.
+
+## Maintainer decisions
+
+Recorded after the research above was reviewed. These override the research's framing where
+they conflict.
+
+1. **The observed aerion dark-mode bugs are app-behaviour bugs, not colour-fidelity bugs.**
+   The maintainer confirms that the failures the research traced to aerion's Svelte client —
+   theme-class plumbing, the `srcdoc` rebuild on toggle, the un-controlled host
+   `prefers-color-scheme` — are bugs *in that implementation*. They do not transfer to this
+   server-rendered, iframe-`srcdoc` codebase, so the frame-side filter carries **less** risk
+   here than the failure-mode list implies. What does remain is the intrinsic fidelity
+   ceiling of inverting colour-coded content (a diff mail's red/green, a status badge, a
+   chart); that is the known limit this ticket still documents, not a reason to reject the
+   filter.
+
+2. **Improve on aerion where practical; do not copy it.** The mechanism is the reference for
+   the *shape* of the feature, not the target quality bar. The following are **design goals**
+   for the implementation, each documented against the aerion mechanism it replaces:
+
+   - **Gate the transform on the app's existing `prefers-color-scheme`** — a media query in
+     `internal/sanitize/message.css` fires against the same user preference as
+     `static/app.css:24,95`, with no JS, class, or value plumbing. Replaces aerion's
+     per-theme fudge variables `--dark-mail-saturate` (`.scratch/aerion-lessons/dark-reader-research.md:30`,
+     defined `EmailBody.svelte:139-149`, used `:183`) and `--dark-mail-hue`
+     (`dark-reader-research.md:31`, `EmailBody.svelte:151-166`, used `:184`), and its
+     "is a dark theme active" class mirror `frontend/src/lib/stores/theme.svelte.ts:18-38`
+     (`dark-reader-research.md:41`). No per-theme knobs: the filter parameters are fixed and
+     there is nothing for a new theme to forget.
+   - **Detect email HTML that opts into its own dark styling** — a `color-scheme`/`dark` media
+     query visible in the sanitized markup — and skip or adapt the filter for those messages.
+     Replaces aerion's unconditional application, which double-processes exactly those emails
+     (`dark-reader-research.md:111-127`; the `color-scheme: dark` declaration at
+     `EmailBody.svelte:190` alongside a host-driven media query). This is the research's
+     failure mode 3 and the densest column of the list; it is an added guard, not a copied one.
+   - **Keep the global-setting-plus-per-message-toggle UX** — a setting like aerion's
+     `darkMailContent` (`settings.svelte.ts:43,118,223,295`, `dark-reader-research.md:37`) and
+     a per-message override in the viewer (`ConversationViewer.svelte:118-131`, button
+     `:1629-1639`, `dark-reader-research.md:38-39`). This is the maintainer's answer to the
+     ticket's toggle decision: neither always-on nor per-message-only. How the override
+     persists across a refresh is left to the implementation (research failure mode 7,
+     `dark-reader-research.md:161-169`; the ticket notes it needs a server-side field) rather
+     than inherited from aerion's client-only reset on conversation change
+     (`ConversationViewer.svelte:378`).
+   - **Document each improvement next to the aerion mechanism it replaces, with `file:line`
+     from `dark-reader-research.md`**, so the next reader can see what was deliberately
+     changed rather than assume an omission.
