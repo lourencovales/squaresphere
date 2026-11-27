@@ -14,6 +14,7 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/compose"
 	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/webmail/internal/uerr"
 )
 
 // errInvitationSend marks an SMTP failure while delivering an iTIP invitation.
@@ -72,7 +73,7 @@ func (s *Server) resolveInvitees(ctx context.Context, user *AuthUser, form event
 	if err != nil {
 		s.logger.ErrorContext(ctx, "calendar: load identities",
 			"request_id", RequestID(ctx), "user", user.Username, "error", err)
-		return inviteeInput{}, fmt.Errorf("Could not load your sending identities. Please try again.")
+		return inviteeInput{}, uerr.WithMessage(err, "Could not load your sending identities. Please try again.")
 	}
 	return inviteeInput{
 		identity:  selectedIdentity(user.Username, identities, form.Organizer),
@@ -92,7 +93,7 @@ func parseAttendeeAddresses(raw string) ([]string, error) {
 	for _, field := range fields {
 		addr, err := mail.ParseAddress(field)
 		if err != nil {
-			return nil, fmt.Errorf("Enter valid attendee email addresses.")
+			return nil, uerr.WithMessage(err, "Enter valid attendee email addresses.")
 		}
 		key := strings.ToLower(addr.Address)
 		if seen[key] {
@@ -174,7 +175,7 @@ func (s *Server) organizerIdentity(ctx context.Context, user *AuthUser, organize
 	if err != nil {
 		s.logger.ErrorContext(ctx, "calendar: load identities",
 			"request_id", RequestID(ctx), "user", user.Username, "error", err)
-		return store.Identity{}, fmt.Errorf("Could not load your sending identities. Please try again.")
+		return store.Identity{}, uerr.WithMessage(err, "Could not load your sending identities. Please try again.")
 	}
 	for _, id := range identities {
 		if strings.EqualFold(strings.TrimSpace(id.Address), strings.TrimSpace(organizer.Address)) {
@@ -230,7 +231,7 @@ func (s *Server) resendStoredInvitation(ctx context.Context, user *AuthUser, act
 	if err != nil {
 		s.logger.ErrorContext(ctx, "calendar: load event for invitation retry",
 			"request_id", RequestID(ctx), "user", user.Username, "error", err)
-		return fmt.Errorf("The event could not be loaded. Please try again.")
+		return uerr.WithMessage(err, "The event could not be loaded. Please try again.")
 	}
 	events, parseErr := calendar.ParseCalendar(object.Data, "")
 	if parseErr != nil {
@@ -239,7 +240,7 @@ func (s *Server) resendStoredInvitation(ctx context.Context, user *AuthUser, act
 	}
 	master, ok := masterEvent(events)
 	if !ok {
-		return fmt.Errorf("The event could not be loaded. Please try again.")
+		return &uerr.Message{Text: "The event could not be loaded. Please try again."}
 	}
 	// A previous save may have failed after writing the resource but before
 	// delivering every removal CANCEL. The stored ledger names exactly the
@@ -308,13 +309,13 @@ func (s *Server) setPendingCancels(ctx context.Context, user *AuthUser, actions 
 	if err != nil {
 		s.logger.ErrorContext(ctx, "calendar: load event for pending-cancel ledger",
 			"request_id", RequestID(ctx), "user", user.Username, "path", path, "error", err)
-		return fmt.Errorf("The event could not be saved. Please try again.")
+		return uerr.WithMessage(err, "The event could not be saved. Please try again.")
 	}
 	calendar.SetPendingCancels(object.Data, uid, pending)
 	if _, err := actions.PutObject(ctx, path, object.Data); err != nil {
 		s.logger.ErrorContext(ctx, "calendar: store pending-cancel ledger",
 			"request_id", RequestID(ctx), "user", user.Username, "path", path, "error", err)
-		return fmt.Errorf("The event could not be saved. Please try again.")
+		return uerr.WithMessage(err, "The event could not be saved. Please try again.")
 	}
 	return nil
 }

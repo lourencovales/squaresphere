@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"html/template"
 	"net/http"
 	"net/mail"
@@ -11,6 +10,7 @@ import (
 	"strings"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/addressbook"
+	"git.assilvestrar.club/lourenco/webmail/internal/uerr"
 )
 
 // ContactStore is the per-user address book the contacts handlers read and
@@ -213,7 +213,7 @@ func (s *Server) handleContactSave(w http.ResponseWriter, r *http.Request) {
 	}
 	contact, field, err := contactFromForm(page.Form)
 	if err != nil {
-		page.Error = err.Error()
+		page.Error = uerr.PageMessage(err)
 		page.ErrorField = field
 		s.renderContactsSection(w, r, user, page)
 		return
@@ -444,7 +444,7 @@ func contactFromForm(form contactForm) (addressbook.Contact, string, error) {
 		return addressbook.Contact{}, "contact-emails", err
 	}
 	if form.DisplayName == "" && len(emails) == 0 {
-		return addressbook.Contact{}, "contact-name", errors.New("Add a name or at least one email address.")
+		return addressbook.Contact{}, "contact-name", &uerr.Message{Text: "Add a name or at least one email address."}
 	}
 	return addressbook.Contact{
 		Path:         form.Path,
@@ -466,10 +466,10 @@ func parseContactEmails(raw string) ([]string, error) {
 		}
 		addr, err := mail.ParseAddress(part)
 		if err != nil {
-			return nil, errors.New("One of the email addresses is not valid.")
+			return nil, uerr.WithMessage(err, "One of the email addresses is not valid.")
 		}
 		if len(emails) >= maxContactEmails {
-			return nil, errors.New("A contact can have at most ten email addresses.")
+			return nil, &uerr.Message{Text: "A contact can have at most ten email addresses."}
 		}
 		emails = append(emails, addr.Address)
 	}

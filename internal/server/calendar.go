@@ -19,6 +19,7 @@ import (
 
 	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/webmail/internal/uerr"
 )
 
 // CalendarStore is the per-user calendar the agenda reads and the event CRUD
@@ -658,7 +659,7 @@ func (s *Server) handleCalendarSave(w http.ResponseWriter, r *http.Request) {
 			page.Form.InviteRetry = true
 			page.Error = "The event was saved, but the invitation email could not be sent. Please try again."
 		} else {
-			page.Error = err.Error()
+			page.Error = uerr.PageMessage(err)
 		}
 		s.renderCalendar(w, r, page)
 		return
@@ -946,7 +947,7 @@ func (s *Server) handleCalendarDelete(w http.ResponseWriter, r *http.Request) {
 		if len(master.Attendees) > 0 {
 			identity, err := s.organizerIdentity(r.Context(), user, master.Organizer)
 			if err != nil {
-				page.Error = err.Error()
+				page.Error = uerr.PageMessage(err)
 				s.renderCalendar(w, r, page)
 				return
 			}
@@ -1250,14 +1251,14 @@ type saveResult struct {
 func (s *Server) saveEvent(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, calendars []calendarLegend) (saveResult, error) {
 	name := calendarNameForPath(calendars, form.Calendar)
 	if name == "" {
-		return saveResult{}, fmt.Errorf("Choose a calendar.")
+		return saveResult{}, &uerr.Message{Text: "Choose a calendar."}
 	}
 	if strings.TrimSpace(form.Title) == "" {
-		return saveResult{}, fmt.Errorf("Add a title.")
+		return saveResult{}, &uerr.Message{Text: "Add a title."}
 	}
 	location, err := calendar.ResolveTimezone(form.Timezone)
 	if err != nil {
-		return saveResult{}, fmt.Errorf("That timezone is not a known IANA location.")
+		return saveResult{}, uerr.WithMessage(err, "That timezone is not a known IANA location.")
 	}
 	start, end, err := parseFormWindow(form, location)
 	if err != nil {
@@ -1276,7 +1277,7 @@ func (s *Server) saveEvent(ctx context.Context, user *AuthUser, actions Calendar
 // createEvent writes a new resource holding a single master VEVENT.
 func (s *Server) createEvent(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, name string, start, end time.Time, invite inviteeInput) (saveResult, error) {
 	if !repeatAllowed(form.Repeats, "") {
-		return saveResult{}, fmt.Errorf("Choose a valid repeat option.")
+		return saveResult{}, &uerr.Message{Text: "Choose a valid repeat option."}
 	}
 	uid := newCalendarUID()
 	path := strings.TrimSuffix(form.Calendar, "/") + "/" + url.PathEscape(uid) + ".ics"
@@ -1305,7 +1306,7 @@ func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions Calend
 	if err != nil {
 		s.logger.ErrorContext(ctx, "calendar: load event for update",
 			"request_id", RequestID(ctx), "user", user.Username, "error", err)
-		return saveResult{}, fmt.Errorf("The event could not be saved. Please try again.")
+		return saveResult{}, uerr.WithMessage(err, "The event could not be saved. Please try again.")
 	}
 	existing, parseErr := calendar.ParseCalendar(object.Data, name)
 	if parseErr != nil {
@@ -1314,7 +1315,7 @@ func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions Calend
 	}
 	master, ok := masterEvent(existing)
 	if !ok {
-		return saveResult{}, fmt.Errorf("That event could not be saved. Please try again.")
+		return saveResult{}, &uerr.Message{Text: "That event could not be saved. Please try again."}
 	}
 	uid := form.UID
 	if uid == "" {
@@ -1331,7 +1332,7 @@ func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions Calend
 	// rewriting the whole series, which is the broader action (ticket 11 folds
 	// in the ticket-10 review note).
 	if recurringEvent(master) && form.Scope != scopeOccurrence && form.Scope != scopeSeries {
-		return saveResult{}, fmt.Errorf("Choose whether to change this occurrence or the whole series.")
+		return saveResult{}, &uerr.Message{Text: "Choose whether to change this occurrence or the whole series."}
 	}
 	if form.Scope == scopeOccurrence {
 		pending, err := s.saveOccurrence(ctx, user, actions, form, name, master, existing, uid, start, end, priorPending, object.Data)
@@ -1349,7 +1350,7 @@ func (s *Server) updateEvent(ctx context.Context, user *AuthUser, actions Calend
 		repeat = master.RRule
 	}
 	if !repeatAllowed(repeat, master.RRule) {
-		return saveResult{}, fmt.Errorf("Choose a valid repeat option.")
+		return saveResult{}, &uerr.Message{Text: "Choose a valid repeat option."}
 	}
 	// Apply the form's fields onto the parsed master rather than rebuilding it:
 	// the form models only the fields set below, so authored EXDATE/RDATE/STATUS
@@ -1505,14 +1506,14 @@ func (s *Server) putEventsPendingCancels(ctx context.Context, user *AuthUser, ac
 	if err != nil {
 		s.logger.ErrorContext(ctx, "calendar: encode event",
 			"request_id", RequestID(ctx), "user", user.Username, "error", err)
-		return fmt.Errorf("The event could not be saved. Please try again.")
+		return uerr.WithMessage(err, "The event could not be saved. Please try again.")
 	}
 	calendar.SetPendingCancels(cal, uid, pending)
 	calendar.ReapplyAttendeeResponseRevisions(prior, cal, uid)
 	if _, err := actions.PutObject(ctx, path, cal); err != nil {
 		s.logger.ErrorContext(ctx, "calendar: put event",
 			"request_id", RequestID(ctx), "user", user.Username, "error", err)
-		return fmt.Errorf("The event could not be saved. Please try again.")
+		return uerr.WithMessage(err, "The event could not be saved. Please try again.")
 	}
 	return nil
 }
@@ -1565,7 +1566,7 @@ func (s *Server) sendUpdateInvitations(ctx context.Context, user *AuthUser, acti
 func (s *Server) saveOccurrence(ctx context.Context, user *AuthUser, actions CalendarActions, form eventForm, name string, master calendar.Event, existing []calendar.Event, uid string, start, end time.Time, priorPending []calendar.PendingCancel, prior *ical.Calendar) ([]calendar.PendingCancel, error) {
 	original, err := parseRecurrenceID(form.RecurrenceID, master.AllDay, master.Start.Location())
 	if err != nil || original.IsZero() {
-		return nil, fmt.Errorf("Choose which occurrence to change.")
+		return nil, uerr.WithMessage(err, "Choose which occurrence to change.")
 	}
 	override := eventFromForm(form, name, uid, start, end, "")
 	override.RecurrenceID = original
@@ -1629,12 +1630,12 @@ func (s *Server) putEvents(ctx context.Context, user *AuthUser, actions Calendar
 	if err != nil {
 		s.logger.ErrorContext(ctx, "calendar: encode event",
 			"request_id", RequestID(ctx), "user", user.Username, "error", err)
-		return fmt.Errorf("The event could not be saved. Please try again.")
+		return uerr.WithMessage(err, "The event could not be saved. Please try again.")
 	}
 	if _, err := actions.PutObject(ctx, path, cal); err != nil {
 		s.logger.ErrorContext(ctx, "calendar: put event",
 			"request_id", RequestID(ctx), "user", user.Username, "error", err)
-		return fmt.Errorf("The event could not be saved. Please try again.")
+		return uerr.WithMessage(err, "The event could not be saved. Please try again.")
 	}
 	return nil
 }
@@ -2072,13 +2073,13 @@ func parseFormWindow(form eventForm, location *time.Location) (time.Time, time.T
 	if form.AllDay {
 		start, err := time.ParseInLocation("2006-01-02", dateOnly(form.From), time.UTC)
 		if err != nil {
-			return time.Time{}, time.Time{}, fmt.Errorf("Enter a valid start date.")
+			return time.Time{}, time.Time{}, uerr.WithMessage(err, "Enter a valid start date.")
 		}
 		end := start.AddDate(0, 0, 1)
 		if form.To != "" {
 			end, err = time.ParseInLocation("2006-01-02", dateOnly(form.To), time.UTC)
 			if err != nil {
-				return time.Time{}, time.Time{}, fmt.Errorf("Enter a valid end date.")
+				return time.Time{}, time.Time{}, uerr.WithMessage(err, "Enter a valid end date.")
 			}
 		}
 		if !end.After(start) {
@@ -2087,21 +2088,21 @@ func parseFormWindow(form eventForm, location *time.Location) (time.Time, time.T
 			if end.Equal(start) {
 				end = start.AddDate(0, 0, 1)
 			} else {
-				return time.Time{}, time.Time{}, fmt.Errorf("The end must be after the start.")
+				return time.Time{}, time.Time{}, &uerr.Message{Text: "The end must be after the start."}
 			}
 		}
 		return start, end, nil
 	}
 	start, err := time.ParseInLocation("2006-01-02T15:04", form.From, location)
 	if err != nil {
-		return time.Time{}, time.Time{}, fmt.Errorf("Enter a valid start time.")
+		return time.Time{}, time.Time{}, uerr.WithMessage(err, "Enter a valid start time.")
 	}
 	end, err := time.ParseInLocation("2006-01-02T15:04", form.To, location)
 	if err != nil {
-		return time.Time{}, time.Time{}, fmt.Errorf("Enter a valid end time.")
+		return time.Time{}, time.Time{}, uerr.WithMessage(err, "Enter a valid end time.")
 	}
 	if !end.After(start) {
-		return time.Time{}, time.Time{}, fmt.Errorf("The end must be after the start.")
+		return time.Time{}, time.Time{}, &uerr.Message{Text: "The end must be after the start."}
 	}
 	return start, end, nil
 }

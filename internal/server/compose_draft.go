@@ -13,6 +13,7 @@ import (
 
 	"git.assilvestrar.club/lourenco/webmail/internal/compose"
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/webmail/internal/uerr"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
@@ -250,14 +251,14 @@ func keptAttachments(form *multipart.Form) ([]compose.Attachment, error) {
 // fresh message obeys.
 func (s *Server) checkAttachments(attachments []compose.Attachment) error {
 	if s.maxAttachments > 0 && len(attachments) > s.maxAttachments {
-		return fmt.Errorf("Too many attachments (limit %d).", s.maxAttachments)
+		return &uerr.Message{Text: fmt.Sprintf("Too many attachments (limit %d).", s.maxAttachments)}
 	}
 	limit := s.messageSizeLimit()
 	var total int64
 	for _, att := range attachments {
 		total += int64(len(att.Data))
 		if total > limit {
-			return fmt.Errorf("The attachments are too large (limit %d MB).", limit>>20)
+			return &uerr.Message{Text: fmt.Sprintf("The attachments are too large (limit %d MB).", limit>>20)}
 		}
 	}
 	return nil

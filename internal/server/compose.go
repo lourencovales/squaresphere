@@ -15,6 +15,7 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/compose"
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/webmail/internal/uerr"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
@@ -239,7 +240,7 @@ func (s *Server) buildMessage(user *AuthUser, identities []store.Identity, r *ht
 
 	to, err := parseRecipients("to", page.To)
 	if err != nil {
-		page.Error, page.ErrorField = err.Error(), "compose-to"
+		page.Error, page.ErrorField = uerr.PageMessage(err), "compose-to"
 		return nil, page
 	}
 	if len(to) == 0 {
@@ -248,17 +249,17 @@ func (s *Server) buildMessage(user *AuthUser, identities []store.Identity, r *ht
 	}
 	cc, err := parseRecipients("cc", page.Cc)
 	if err != nil {
-		page.Error, page.ErrorField = err.Error(), "compose-cc"
+		page.Error, page.ErrorField = uerr.PageMessage(err), "compose-cc"
 		return nil, page
 	}
 	bcc, err := parseRecipients("bcc", page.Bcc)
 	if err != nil {
-		page.Error, page.ErrorField = err.Error(), "compose-bcc"
+		page.Error, page.ErrorField = uerr.PageMessage(err), "compose-bcc"
 		return nil, page
 	}
 	attachments, err := s.readAttachments(r)
 	if err != nil {
-		page.Error = err.Error()
+		page.Error = uerr.PageMessage(err)
 		return nil, page
 	}
 	kept, err := keptAttachments(r.MultipartForm)
@@ -268,7 +269,7 @@ func (s *Server) buildMessage(user *AuthUser, identities []store.Identity, r *ht
 	}
 	attachments = append(kept, attachments...)
 	if err := s.checkAttachments(attachments); err != nil {
-		page.Error = err.Error()
+		page.Error = uerr.PageMessage(err)
 		return nil, page
 	}
 
@@ -315,7 +316,7 @@ func parseRecipients(field, value string) ([]*mail.Address, error) {
 	}
 	addrs, err := mail.ParseAddressList(value)
 	if err != nil {
-		return nil, fmt.Errorf("The %s address is not valid.", field)
+		return nil, uerr.WithMessage(err, fmt.Sprintf("The %s address is not valid.", field))
 	}
 	return addrs, nil
 }
@@ -338,20 +339,20 @@ func (s *Server) readAttachments(r *http.Request) ([]compose.Attachment, error) 
 	attachments := make([]compose.Attachment, 0, len(files))
 	for _, fh := range files {
 		if fh.Size > limit-total {
-			return nil, fmt.Errorf("The attachments are too large (limit %d MB).", limit>>20)
+			return nil, &uerr.Message{Text: fmt.Sprintf("The attachments are too large (limit %d MB).", limit>>20)}
 		}
 		f, err := fh.Open()
 		if err != nil {
-			return nil, fmt.Errorf("Could not read attachment %q.", fh.Filename)
+			return nil, uerr.WithMessage(err, fmt.Sprintf("Could not read attachment %q.", fh.Filename))
 		}
 		data, err := io.ReadAll(io.LimitReader(f, limit-total+1))
 		_ = f.Close()
 		if err != nil {
-			return nil, fmt.Errorf("Could not read attachment %q.", fh.Filename)
+			return nil, uerr.WithMessage(err, fmt.Sprintf("Could not read attachment %q.", fh.Filename))
 		}
 		total += int64(len(data))
 		if total > limit {
-			return nil, fmt.Errorf("The attachments are too large (limit %d MB).", limit>>20)
+			return nil, &uerr.Message{Text: fmt.Sprintf("The attachments are too large (limit %d MB).", limit>>20)}
 		}
 		attachments = append(attachments, compose.Attachment{
 			Filename:    fh.Filename,

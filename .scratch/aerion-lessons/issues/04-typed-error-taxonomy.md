@@ -1,6 +1,6 @@
 # 04: Typed user-facing error taxonomy
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** (none)
 
@@ -64,3 +64,54 @@ shows the same shape as a state-machine signal). We only need the first two.
 `internal/server/*_internal_test.go` (new or existing compose test file),
 possibly `templates/partials/error.html` if the template needs to distinguish the two
 text sources.
+
+## Implementation
+
+Settled the package name as `internal/uerr`. The type is `uerr.Message{Text, Cause}`:
+`Text` is the only text safe to render, `Cause` is the operator detail kept in the
+chain. `uerr.WithMessage(cause, text)` wraps a lower-layer failure whose own wording
+is for operators; `&uerr.Message{Text: "…"}` is the form for a failure that is only a
+validation sentence. `uerr.PageMessage(err)` returns the first `Message.Text` in the
+chain or `uerr.DefaultMessage` ("Something went wrong. Please try again."), and never
+`err.Error()`. `Message.Error()` keeps the cause so a log line still carries it, and
+`Unwrap` keeps `errors.Is`/`errors.As` reaching through the wrapper.
+
+Scope note: the acceptance's grep gate covers `internal/server/*.go`, so the
+`page.Error = err.Error()` sites outside compose were converted too, at the point each
+cause is known — calendar.go (save + delete paths, and the errors those paths build in
+calendar.go/calendar_invite.go), contacts.go, settings.go (preferences *and* identity
+forms). User-visible text is unchanged where it was already a user sentence; errors
+that used to leak developer text (an unclassified save failure, an unparseable
+recurrence id) now render the generic fallback.
+
+Files touched:
+- `internal/uerr/uerr.go`, `internal/uerr/uerr_test.go` (new package)
+- `internal/server/compose.go`, `internal/server/compose_draft.go` — recipient and
+  attachment errors wrapped at the cause; the five `page.Error` sites render
+  `uerr.PageMessage`
+- `internal/server/calendar.go`, `internal/server/calendar_invite.go` — save/delete
+  paths and invitation identity lookups wrapped
+- `internal/server/contacts.go`, `internal/server/settings.go` — contact form,
+  preferences form, identity field messages
+- `internal/server/error_text_internal_test.go` (new) — the server tests and the gate
+
+Tests added:
+- `internal/uerr`: `TestPageMessageRendersTheWrappedText`,
+  `TestPageMessageFallsBackForAnUnwrappedError`, `TestPageMessageFallsBackForNil`,
+  `TestWrappedErrorKeepsItsCauseReachable`, `TestMessageErrorKeepsTheCauseForLogs`,
+  `TestMessageWithoutACauseRendersItsText`
+- `internal/server`: `TestComposeRejectsInvalidRecipientWithoutLeakingTheParseError`
+  (to/cc/bcc subtests; asserts the page carries the safe sentence *and* none of the
+  parser's own token — the fixture re-derives that token from `net/mail` so a wording
+  change fails loudly instead of silently passing), and
+  `TestServerSourceNeverRendersRawErrorText` (the source gate, no exceptions, with a
+  "scanned too few files" guard so a wrong working directory cannot make it vacuous).
+
+Gate: `go build ./... && go vet ./... && go test ./...` green in the worktree.
+
+Known raw-text sites left outside this ticket (they are not page-error assignments and
+were not in the accepted boundary): `internal/server/filters.go:356` concatenates the
+Sieve builder's error into the notice, and `internal/server/invitation.go`'s
+`invitationFailure` default returns `err.Error()` (which `errStaleInvitation`
+deliberately relies on for its verbatim wording). Both would benefit from the same
+treatment in a follow-up.
