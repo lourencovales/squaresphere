@@ -32,6 +32,12 @@
 // closing the message leaves the checked rows alone — a checked row and an open
 // message are different intentions.
 //
+// An open dialog owns the keyboard, and the page has one place that knows it:
+// static/dialog-guard.js counts the modals marked `data-dialog-guard`, and this
+// file asks its active(). Only Esc and `?` pass while one is open, so a key
+// pressed inside a modal cannot act on the page underneath it, and a second
+// dialog needs no gate of its own here.
+//
 // Destructive keys — `d` (delete) and the reply/forward pair `r`/`f` — refuse to
 // fire while a dialog or the composer owns the surface, which is the one state
 // isTyping cannot see: a click on the composer's own chrome leaves focus on the
@@ -231,13 +237,21 @@
     return true;
   }
 
+  // dialogsActive reports whether a modal dialog is open, through the page's one
+  // dialog counter (static/dialog-guard.js). A page that failed to load the
+  // guard reads as "no dialog open", which is the same behaviour this file had
+  // before the counter existed.
+  function dialogsActive() {
+    return window.webmail && window.webmail.dialogs ? window.webmail.dialogs.active() : false;
+  }
+
   // destructiveRefused reports whether the surface belongs to something else —
   // an open dialog, or the composer, whose own chrome is not a text field and so
   // slips past isTyping — and therefore refuses the destructive keys. The
   // composer's section carries id="compose" (templates/partials/compose.html),
   // which is the marker this reads; no extra state is written on <body>.
   function destructiveRefused() {
-    if (document.querySelector("dialog[open]")) return true;
+    if (dialogsActive()) return true;
     return document.getElementById("compose") !== null;
   }
 
@@ -313,12 +327,11 @@
     // Let a focused control handle Enter itself.
     if (key === "Enter" && event.target.closest && event.target.closest(INTERACTIVE)) return;
 
-    // An open help dialog owns the keyboard: the page underneath must not react
-    // to a key the user pressed inside it. Only `?` (toggle) and Esc (close)
-    // pass through, and this return does not preventDefault, so every other key
-    // keeps whatever meaning the dialog or the browser gives it.
-    var dialog = helpDialog();
-    if (dialog && dialog.open && key !== "Escape" && key !== "?") return;
+    // An open dialog owns the keyboard: the page underneath must not react to a
+    // key the user pressed inside it, whichever modal it is. Only `?` (toggle)
+    // and Esc (close) pass through, and this return does not preventDefault, so
+    // every other key keeps whatever meaning the dialog or the browser gives it.
+    if (dialogsActive() && key !== "Escape" && key !== "?") return;
 
     switch (key) {
       case "j":
@@ -369,7 +382,10 @@
         // this modal". The open message is the next rung — reading one is the
         // common state, so Esc must reach it — and it too leaves the selection
         // alone. The selection is the last rung. With none of them, nothing here
-        // claims the key and the browser keeps its own meaning.
+        // claims the key and the browser keeps its own meaning. The first rung is
+        // keyed to the help dialog itself, not to any modal: another dialog owns
+        // its own Esc, so this must not close something the user did not open.
+        var dialog = helpDialog();
         if (dialog && dialog.open) {
           closeHelp();
           break;

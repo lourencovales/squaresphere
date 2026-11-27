@@ -686,21 +686,23 @@ func TestKeyboardScriptOpensTheSearchPage(t *testing.T) {
 	}
 }
 
-// TestKeyboardScriptYieldsToOpenHelpDialog proves the keydown handler stops
-// before it dispatches any page shortcut while the help dialog is open — focus
-// then sits on the dialog's Close button, which isTyping does not recognise —
-// and that Esc dismisses the dialog without first clearing the selection
-// underneath it. Both are pinned as source order, not just presence: the gate
-// must precede the switch, and in the Escape branch the dialog close must
-// precede the selection clear.
-func TestKeyboardScriptYieldsToOpenHelpDialog(t *testing.T) {
+// TestKeyboardScriptYieldsToOpenDialog proves the keydown handler stops before
+// it dispatches any page shortcut while a modal is open — focus then sits on the
+// dialog's Close button, which isTyping does not recognise — and that Esc
+// dismisses the help dialog without first clearing the selection underneath it.
+// The gate it pins is the page's shared dialog counter (static/dialog-guard.js),
+// asked once per event rather than per branch, so a second modal needs no gate of
+// its own. Both are pinned as source order, not just presence: the gate must
+// precede the switch, and in the Escape branch the dialog close must precede the
+// selection clear.
+func TestKeyboardScriptYieldsToOpenDialog(t *testing.T) {
 	rec := get(t, "/static/keyboard.js")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
 
-	gate := `if (dialog && dialog.open && key !== "Escape" && key !== "?") return;`
+	gate := `if (dialogsActive() && key !== "Escape" && key !== "?") return;`
 	gateAt := strings.Index(body, gate)
 	if gateAt < 0 {
 		t.Fatalf("keyboard.js missing the open-dialog gate %q", gate)
@@ -830,7 +832,7 @@ func TestKeyboardScriptRefusesDestructiveKeysWhileOwned(t *testing.T) {
 		t.Fatal("no function follows destructiveRefused(), so its body cannot be delimited")
 	}
 	guard := body[start : start+end]
-	for _, want := range []string{`document.querySelector("dialog[open]")`, `getElementById("compose")`} {
+	for _, want := range []string{`if (dialogsActive()) return true;`, `getElementById("compose")`} {
 		if !strings.Contains(guard, want) {
 			t.Errorf("the destructive-key guard does not check %q:\n%s", want, guard)
 		}

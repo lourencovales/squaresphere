@@ -126,7 +126,7 @@ func TestMailPageRendersShortcutHelpDialog(t *testing.T) {
 	body := renderMail(t, s, "/mail", false)
 
 	for _, want := range []string{
-		`<dialog id="keyboard-help" class="keyboard-help-dialog" aria-labelledby="keyboard-help-title">`,
+		`<dialog id="keyboard-help" class="keyboard-help-dialog" data-dialog-guard aria-labelledby="keyboard-help-title">`,
 		`<h2 id="keyboard-help-title">Keyboard shortcuts</h2>`,
 		`<table class="shortcut-table">`,
 		`<caption class="visually-hidden">Keyboard shortcuts</caption>`,
