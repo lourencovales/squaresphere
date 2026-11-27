@@ -1,6 +1,6 @@
 # 21: Bump x/net off the stale parse path, and make govulncheck part of the release
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** (none)
 
@@ -54,3 +54,65 @@ advisory with `govulncheck` and treat its output, not the ticket text, as the ac
 ## Files likely touched
 
 `go.mod`, `go.sum`, `scripts/ci.sh`, `docs/deployment.md`.
+
+## Implementation note
+
+**The ticket's version hypothesis was too optimistic, in both directions.** The live advisory
+lookup (`govulncheck`, real DB, not model memory) put the minimum fixed x/net far above
+v0.33.0 and named a module the ticket did not: the pre-bump scan reported **13 vulnerabilities
+reachable from this module's call graph, from 2 modules**.
+
+`govulncheck ./...` at x/net v0.26.0 / x/text v0.29.0 (summary line verbatim:
+`Your code is affected by 13 vulnerabilities from 2 modules.`):
+
+| module | advisory | fixed in | reachable via |
+| --- | --- | --- | --- |
+| x/net | GO-2026-6866 | v0.62.0 | `sanitize.render` → `html.Render` (`internal/sanitize/remote.go:246`) |
+| x/net | GO-2026-6860 | v0.62.0 | `sanitize.MessageDocument` → `html.Parse` (`internal/sanitize/render.go:63`) |
+| x/net | GO-2026-5030 / -5029 / -5028 / -5027 / -5025 | v0.55.0 | `html.Parse` |
+| x/net | GO-2026-4441 / -4440 | v0.45.0 | `html.Parse` |
+| x/net | GO-2025-3595 | v0.38.0 | `html.Parse`, and `sanitize.RenderBody` → bluemonday → `html.Tokenizer.Next` (`internal/sanitize/remote.go:62`) |
+| x/net | GO-2024-3333 | v0.33.0 | `html.Parse` |
+| x/text | GO-2026-6629 | v0.41.0 | `store.openPool` → pgxpool → `precis.Profile.String` (`internal/store/store.go:174`) |
+| x/text | GO-2026-5970 | v0.39.0 | `store.openPool` → pgxpool → `norm.Form` |
+
+So the fix version the ticket cited (CVE-2024-45338 / GO-2024-3333 → v0.33.0) was only the *oldest*
+of eleven open x/net findings; the newest required v0.62.0. The x/text pair is the same shape of
+mistake the review warned about — a module nobody had looked up.
+
+**Change.** `golang.org/x/net v0.26.0 => v0.63.0` (latest, and the only version that clears the
+v0.62.0 advisories), `go mod tidy`, `go mod verify` clean. The toolchain itself moved x/text
+`v0.29.0 => v0.44.0`, x/sync `v0.23.0 => v0.25.0` and x/sys `v0.48.0 => v0.50.0` as x/net
+v0.63.0's own requirements — that also clears both x/text advisories, so no separate x/text edit
+was needed. No other module moved, no toolchain bump, and no pin from `bluemonday` or
+`html2text` held x/net back.
+
+**Post-bump scan** (`govulncheck ./...`, verbatim):
+
+```
+No vulnerabilities found.
+
+Your code is affected by 0 vulnerabilities.
+This scan also found 1 vulnerability in packages you import and 0
+vulnerabilities in modules you require, but your code doesn't appear to call
+these vulnerabilities.
+```
+
+**One imported-but-unreachable finding is left open on purpose:** GO-2026-7029 (unbounded
+allocation during a BDAT transaction in `github.com/emersion/go-smtp@v0.25.0`, fixed v0.25.1).
+It is in a package this module imports but never calls — the affected symbol is server-side BDAT
+intake and this app is an SMTP *client* — and bumping it is outside this ticket's "dependency
+update only" boundary. Worth its own patch bump.
+
+**Gate** (dev stack up, secrets sourced from `/home/claude/webmail-dev/dev.env`):
+`go build ./...` OK, `go vet ./...` OK, `go test ./... -count=1` — 32 packages `ok`, 0 failures,
+including `internal/sanitize` (the `probe_test.go` mutation corpus), `internal/compose` and
+`tests/integration` (63s, actually ran against Postgres/the dev mail stack, not skipped).
+
+**Release ritual.** `scripts/ci.sh` gains an `echo "==> govulncheck ./..."` step between
+`go vet ./...` and the tests, run as `go run golang.org/x/vuln/cmd/govulncheck@latest ./...` so
+the tool is never installed into `go.mod` and CI carries no tool state; the script's header
+comment and `docs/deployment.md`'s two gate summaries name the scan. `docs/deployment.md` §10 now
+records that the pre-release gate includes `govulncheck` and why the tag workflow deliberately
+does not (§10 keeps the `GITEA_TOKEN`-only, secret-free rule). `.gitea/workflows/release.yaml`
+is untouched.

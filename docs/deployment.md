@@ -12,7 +12,7 @@ backend in place of the Postgres service; that runbook is [section 11](#11-sqlit
 Everything below is exercised by the same gate CI runs:
 
 ```sh
-./scripts/ci.sh   # gofmt, build, vet, race tests, integration suite
+./scripts/ci.sh   # gofmt, build, vet, govulncheck, race tests, integration suite
 ```
 
 ## 1. Build
@@ -36,10 +36,11 @@ To verify a checkout before installing, the one-command gate is:
 ./scripts/ci.sh
 ```
 
-It runs `gofmt -l .`, `go build ./...`, `go vet ./...`, the full unit suite
-under `-race` with a coverage profile, and the integration suite. Without the
-dev mail stack and dev Postgres it still passes (those tests skip), so it is
-safe to run anywhere.
+It runs `gofmt -l .`, `go build ./...`, `go vet ./...`, `govulncheck ./...`,
+the full unit suite under `-race` with a coverage profile, and the integration
+suite. Without the dev mail stack and dev Postgres it still passes (those tests
+skip); the vulnerability scan is the one step that needs network, because it
+resolves the advisory database through the module proxy.
 
 ## 2. Postgres setup
 
@@ -620,6 +621,12 @@ Releases publish from the separate `Release` workflow
 (`.gitea/workflows/release.yaml`), triggered only by `v*` tags and with no
 path filters, so a tag can never be skipped by `paths-ignore` (gitea#34223, a
 Gitea bug where path filters are evaluated on tag pushes too).
+
+A release is cut only after `./scripts/ci.sh` passes, and that gate includes
+`govulncheck ./...`, so a tag is never published while an advisory is reachable
+from this module's call graph. The `Release` workflow itself does not run
+`govulncheck`: a tag build has no advisory-database availability guarantee, and
+the workflow keeps to the job-scoped `GITEA_TOKEN` with no repository secret.
 
 To exercise the path before cutting a real release:
 

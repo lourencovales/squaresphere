@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
-# One-command CI for webmail: format check, vet, the full test suite under the
-# race detector, then the integration suite against the provided dev stack.
+# One-command CI for webmail: format check, vet, the vulnerability scan, the
+# full test suite under the race detector, then the integration suite against
+# the provided dev stack.
 #
 #   ./scripts/ci.sh
 #
@@ -40,6 +41,13 @@ cgo_free go build ./...
 
 echo "==> go vet ./..."
 CGO_ENABLED=0 go vet ./...
+
+# govulncheck is a tool, not a module dependency: run it through the module
+# proxy so it never enters go.mod. It resolves the advisory database over the
+# network, so this is the one step here that needs connectivity; it exits
+# non-zero on a vulnerability reachable from this module's call graph.
+echo "==> govulncheck ./..."
+go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
 # The coverage profile is written outside the repo by default so a CI run does
 # not dirty the working tree; set COVERAGE_OUT to keep the report.
