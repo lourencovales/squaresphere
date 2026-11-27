@@ -6,8 +6,7 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	)
+)
 
 // recorder is an undo command that counts how often it ran, so a test can prove
 // a refused take never reached it.
