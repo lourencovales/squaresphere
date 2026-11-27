@@ -41,6 +41,32 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
     applied_at INTEGER NOT NULL DEFAULT (unixepoch())
 )`
 
+// ErrSchemaTooNew reports that the database's schema is ahead of this binary:
+// schema_migrations already records a version this build does not embed. That
+// is what a rollback leaves behind when an operator deploys a newer build, lets
+// it migrate the database, then goes back to an older one. The runner refuses
+// in that state rather than apply anything, because a binary writing through
+// columns and constraints it does not know mangles rows silently.
+//
+// The remedy is the operator's: upgrade to the build that migrated the database
+// (or newer), or restore the backup taken before the newer build ran. Rolling
+// the schema backwards is not offered; migrations are forward-only.
+//
+// It is returned by value and reachable from a caller with
+// errors.As/errors.AsType[ErrSchemaTooNew].
+type ErrSchemaTooNew struct {
+	// DBVersion is the highest migration version the database records.
+	DBVersion int64
+	// BuildVersion is the highest migration version this binary embeds.
+	BuildVersion int64
+}
+
+func (e ErrSchemaTooNew) Error() string {
+	return fmt.Sprintf("database schema is at version %d but this build's newest migration is %d: "+
+		"this database was migrated by a newer build; upgrade the binary to that build or later, "+
+		"or restore the pre-migration backup", e.DBVersion, e.BuildVersion)
+}
+
 // migration is one embedded SQL migration, ordered by version.
 type migration struct {
 	version int64
@@ -156,6 +182,19 @@ func applyMigrations(ctx context.Context, tx migrationTx, fsys fs.FS, d migratio
 	if err != nil {
 		return fmt.Errorf("read applied migrations: %w", err)
 	}
+	// Refuse before applying anything when the database has moved past this
+	// build: the newest recorded version is higher than the newest embedded one.
+	var dbVersion int64
+	for version := range applied {
+		dbVersion = max(dbVersion, version)
+	}
+	var buildVersion int64
+	if len(ms) > 0 {
+		buildVersion = ms[len(ms)-1].version
+	}
+	if dbVersion > buildVersion {
+		return ErrSchemaTooNew{DBVersion: dbVersion, BuildVersion: buildVersion}
+	}
 	for _, m := range ms {
 		if applied[m.version] {
 			continue
@@ -175,6 +214,9 @@ func applyMigrations(ctx context.Context, tx migrationTx, fsys fs.FS, d migratio
 // a second call applies nothing. The whole batch runs in one transaction under
 // an advisory lock, so a failure leaves the schema and the version table
 // unchanged, and concurrent runners cannot double-apply.
+//
+// A database migrated by a newer build is refused with ErrSchemaTooNew before
+// any migration is applied.
 func (s *Store) Migrate(ctx context.Context) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -196,7 +238,9 @@ func (s *Store) Migrate(ctx context.Context) error {
 // database/sql. It is the SQLite counterpart to Store.Migrate and shares its
 // runner: same ordering, same skip-if-applied logic, same schema_migrations
 // rows. SQLite needs no advisory lock, so the whole batch runs in one
-// transaction that holds the database's write lock.
+// transaction that holds the database's write lock. Like Store.Migrate, it
+// refuses a database migrated by a newer build with ErrSchemaTooNew before
+// applying anything.
 //
 // db is the caller's; MigrateSQLite borrows it and leaves it open. The caller
 // should open the database with a DSN that sets `_txlock=immediate` (and

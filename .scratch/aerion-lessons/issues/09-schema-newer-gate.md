@@ -1,6 +1,6 @@
 # 09: Schema-newer-than-binary gate
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** (none)
 
@@ -57,3 +57,62 @@ fast with an actionable error".
 `internal/store/migrate.go`, `internal/store/migrate_test.go` (or a new
 `schema_gate_internal_test.go`), `cmd/migrate/main.go`, the server boot path,
 `docs/dev-environment.md` (rollback note).
+
+## Comments
+
+- **Where the rollback procedure lives:** on `store.ErrSchemaTooNew`'s docstring
+  in `internal/store/migrate.go`. It is the one place every caller already reads
+  (the error is what the operator sees), it cannot drift from the versions and
+  the message the type carries, and `docs/dev-environment.md` is scoped to the
+  dev environment rather than operator upgrade procedure. No
+  `docs/SQL_ROLLBACK.md` equivalent is added today; aerion's file stays the
+  precedent the docstring cites in spirit (upgrade, or restore the backup).
+- **Two commands, one 12-line helper each.** `cmd/migrate` and `cmd/webmail` are
+  separate `main` packages, so the schema-too-new log line is written once in
+  each rather than inventing a shared package for it. Both take a logger and
+  return "handled", which is what makes them testable.
+
+## Implementation
+
+Files touched:
+
+- `internal/store/migrate.go` — new exported `ErrSchemaTooNew{DBVersion,
+  BuildVersion}` (value error, wrapped-error reachable); `applyMigrations` reads
+  the highest applied and highest embedded version and returns it **before**
+  applying anything when `applied > embedded`, so `Store.Migrate` and
+  `MigrateSQLite` are both covered by the one gate. `Migrate`/`MigrateSQLite`
+  docstrings name the refusal.
+- `cmd/migrate/main.go` — `logSchemaTooNew` logs the refusal at `error` with
+  `db_version`/`build_version` fields (the message carries the remedy) and the
+  process exits 1; other failures keep the `apply migrations` line.
+- `cmd/webmail/main.go` — same handling on the `storage.Open` failure, which is
+  where a SQLite backend migrates, so a rolled-back server refuses at boot
+  instead of serving against a schema it does not know.
+- `cmd/migrate/main_test.go`, `cmd/webmail/main_test.go` — the refusal's log
+  record and the ordinary-error pass-through.
+- `internal/store/schema_gate_test.go` — new.
+
+Tests added:
+
+- `TestApplyMigrationsRefusesANewerSchemaBeforeApplyingAnything` (no database:
+  proves the gate returns before any migration SQL runs).
+- `TestErrSchemaTooNewNamesBothVersionsAndTheRemedy` (message + `errors.As`
+  through a wrap, the way `storage.openSQLite` wraps it).
+- `TestMigrateRefusesSchemaFromANewerBuild` (Postgres; skips without
+  `WEBMAIL_POSTGRES_DSN`).
+- `TestMigrateSQLiteRefusesSchemaFromANewerBuild` (SQLite file DSN).
+- `TestLogSchemaTooNewNamesBothVersions` and
+  `TestLogSchemaTooNewLeavesOtherErrorsAlone` in both `cmd` packages.
+
+Both refusal tests migrate a private database with the embedded set **plus** a
+synthetic migration at version 9001 that creates `schema_gate_future`, then run
+the build's own runner: it refuses with `DBVersion = 9001`, `BuildVersion = the
+newest embedded version`, the newer build's table is still there, and
+`schema_migrations` gained no row. Existing idempotence tests
+(`TestMigrateIsIdempotent`, `TestMigrateSQLiteRecordsVersions`) stay green, and
+the fresh-database tests cover `applied < embedded`.
+
+Gate: `go build ./... && go vet ./... && go test ./...` pass. Postgres was up,
+so the Postgres legs ran rather than skipped; `go test ./internal/store/
+./internal/storage/... ./cmd/... -race` also passes with `WEBMAIL_POSTGRES_DSN`
+sourced.

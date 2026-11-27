@@ -10,6 +10,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"log/slog"
 	"os"
@@ -18,6 +19,7 @@ import (
 
 	"git.assilvestrar.club/lourenco/webmail/internal/config"
 	"git.assilvestrar.club/lourenco/webmail/internal/storage"
+	"git.assilvestrar.club/lourenco/webmail/internal/store"
 )
 
 // configEnv names the environment variable that points at the TOML config file,
@@ -46,10 +48,29 @@ func main() {
 	defer backend.Close()
 
 	if err := backend.Migrate(ctx); err != nil {
-		slog.Error("apply migrations", "error", err)
+		if !logSchemaTooNew(slog.Default(), err) {
+			slog.Error("apply migrations", "error", err)
+		}
 		os.Exit(1)
 	}
 	slog.Info("migrations applied", "driver", storageCfg.Driver)
+}
+
+// logSchemaTooNew logs err as a schema-too-new refusal, with the database's and
+// this build's migration versions as fields, and reports whether it was one.
+// The error text carries the remedy, so the operator reads an instruction
+// rather than a stack trace. It takes a logger rather than using the default so
+// the refusal is testable.
+func logSchemaTooNew(logger *slog.Logger, err error) bool {
+	tooNew, ok := errors.AsType[store.ErrSchemaTooNew](err)
+	if !ok {
+		return false
+	}
+	logger.Error("database schema is newer than this build",
+		"error", err,
+		"db_version", tooNew.DBVersion,
+		"build_version", tooNew.BuildVersion)
+	return true
 }
 
 // migrationConfig resolves the backend the command opens. A non-empty -dsn
