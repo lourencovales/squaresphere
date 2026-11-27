@@ -17,6 +17,7 @@
 <script src="/static/keyboard.js" defer></script>
 <script src="/static/nav.js" defer></script>
 <script src="/static/ui.js" defer></script>
+<script src="/static/toast.js" defer></script>
 <script src="/static/selection.js" defer></script>
 <script src="/static/calendar-alarms.js" defer></script>
 <script src="/static/pwa.js" defer></script>
@@ -32,6 +33,13 @@
 <main id="main" tabindex="-1">
 {{.Body}}
 </main>
+<!-- The undo toast's region (ticket 05). Outside #main and every htmx target, so
+     an action's out-of-band update finds it already rendered and no pane swap can
+     remove it. Empty on a page load: a toast describes what just happened, and a
+     reload did not just happen. role="status"/aria-live="polite" because the
+     region is there before the text is, which is the only way the text is
+     announced; static/ui.js dismisses it after the undo timeout. -->
+<div id="toast" class="toast-region" role="status" aria-live="polite"></div>
 <!-- Outside #main and every htmx target, so no swap can remove the line it
      reports on. static/ui.js mirrors navigator.onLine into it. The mode bar is
      the footer's other line: the keymap drawn for the surface on screen, which

@@ -28,6 +28,16 @@
 // — settle, response error, send error — so a failed swap cannot leave a region
 // marked busy, and therefore silent, forever.
 //
+// The undo toast (ticket 05) is not an announcement this file produces either:
+// #toast is a live region in base.html, so the sentence an action swaps into it
+// is read out because the region was already there. It is skipped when a
+// settlement mirrors status text into the announcer, or the same sentence would
+// be heard twice.
+//
+// Its dismissal is the one thing about it this file does not own: static/toast.js
+// removes it after the window the server keeps the action undoable, because this
+// file makes no timer (the footer's connectivity line must never poll).
+//
 // The footer's connectivity line is not an announcement this file produces: it
 // mirrors navigator.onLine and changes only on a real online/offline transition.
 (function () {
@@ -36,6 +46,7 @@
   var POLITE = "announce-polite";
   var ASSERTIVE = "announce-assertive";
   var MARKER = "[data-focus-after-swap]";
+  var TOAST = "toast";
 
   function region(id) {
     return document.getElementById(id);
@@ -60,7 +71,7 @@
     var found = collect(nodes, selector);
     for (var i = 0; i < found.length; i++) {
       var node = found[i];
-      if (node.closest("#" + POLITE + ", #" + ASSERTIVE)) continue;
+      if (node.closest("#" + POLITE + ", #" + ASSERTIVE + ", #" + TOAST)) continue;
       if (node.closest(".htmx-indicator, [aria-hidden=\"true\"]")) continue;
       var text = (node.textContent || "").replace(/\s+/g, " ").trim();
       if (text) return text;

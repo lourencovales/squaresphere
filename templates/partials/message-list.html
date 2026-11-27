@@ -7,11 +7,12 @@
 {{define "attention-result"}}
 {{/* The attention endpoint's response (v1.5 ticket 08): the re-rendered source
      list, plus the folder tree out of band so the sidebar gains the folder the
-     request just created without a reload. The list is first because it is the
-     swap's main target; the tree rides along as an out-of-band swap, the same
-     way the realtime poll refreshes the sidebar. */}}
+     request just created without a reload, plus the undo toast when the move is
+     reversible (ticket 05). The list is first because it is the swap's main
+     target; the other two ride along as out-of-band swaps. */}}
 {{template "message-list" .MessagePage}}
 {{template "folder-list-oob" .Folders}}
+{{template "toast-oob" .Toast}}
 {{end}}
 
 {{define "message-list-body"}}

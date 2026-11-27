@@ -453,7 +453,28 @@ func (s *CachedMessageStore) MoveMany(ctx context.Context, q BulkQuery, dest str
 	return imap.NewMover(s.envelopes, s.index, slog.Default()).Move(ctx, lease, q.UserID, q.Mailbox, q.UIDs, dest)
 }
 
+// MoveBack moves the messages a completed move put in u.Mailbox back into
+// u.Origin through the internal/imap Mover: one UID MOVE addressed by the
+// destination UIDs the server reported, or, without COPYUID, by the Message-IDs
+// the move captured. The cache bookkeeping runs the other way — the destination's
+// moved rows are dropped and the origin's index is invalidated — so undoing a
+// move leaves both folders consistent without either being re-synced.
+func (s *CachedMessageStore) MoveBack(ctx context.Context, u UndoMove) error {
+	lease, err := s.leases.Acquire(ctx, u.Username, u.Password)
+	if err != nil {
+		return err
+	}
+	defer lease.Release()
+	uids := make([]goimap.UID, len(u.UIDs))
+	for i, uid := range u.UIDs {
+		uids[i] = goimap.UID(uid)
+	}
+	_, err = imap.NewMover(s.envelopes, s.index, slog.Default()).MoveBack(ctx, lease, u.UserID, u.Mailbox, uids, u.MessageIDs, u.Origin)
+	return err
+}
+
 // Compile-time proof the adapter satisfies the seams.
 var _ MessageStore = (*CachedMessageStore)(nil)
 var _ MessageActions = (*CachedMessageStore)(nil)
 var _ BulkActions = (*CachedMessageStore)(nil)
+var _ UndoMover = (*CachedMessageStore)(nil)

@@ -26,17 +26,28 @@ import (
 )
 
 // fakeMoveConn is the MoveConn seam stand-in: it records the mailbox the Mover
-// selected and the moves it sent, and reports the capability the test
-// configured.
+// selected and the moves it sent, reports the capability and the identity the
+// test configured, and remembers what an undo resolved.
 type fakeMoveConn struct {
 	supports      bool
+	uidPlus       bool
 	uidValidity   uint32
 	selectErr     error
 	capabilityErr error
 	moveErr       error
 
+	// destUIDs is what the server reports in COPYUID, messageIDs what a FETCH
+	// of the source answers, and searchUIDs what a Message-ID search finds.
+	destUIDs     []goimap.UID
+	messageIDs   []string
+	messageIDErr error
+	searchUIDs   []goimap.UID
+	searchErr    error
+
 	selected []string
 	moves    []moveCall
+	fetched  []string
+	searched [][]string
 }
 
 // moveCall is one recorded UID MOVE: the UID set as the server would see it and
@@ -63,9 +74,35 @@ func (f *fakeMoveConn) SupportsMove(context.Context) (bool, error) {
 	return f.supports, nil
 }
 
-func (f *fakeMoveConn) Move(set goimap.UIDSet, dest string) error {
+func (f *fakeMoveConn) SupportsUIDPlus(context.Context) (bool, error) {
+	if f.capabilityErr != nil {
+		return false, f.capabilityErr
+	}
+	return f.uidPlus, nil
+}
+
+func (f *fakeMoveConn) MessageIDs(set goimap.UIDSet) ([]string, error) {
+	f.fetched = append(f.fetched, set.String())
+	if f.messageIDErr != nil {
+		return nil, f.messageIDErr
+	}
+	return f.messageIDs, nil
+}
+
+func (f *fakeMoveConn) SearchMessageIDs(ids []string) ([]goimap.UID, error) {
+	f.searched = append(f.searched, ids)
+	if f.searchErr != nil {
+		return nil, f.searchErr
+	}
+	return f.searchUIDs, nil
+}
+
+func (f *fakeMoveConn) Move(set goimap.UIDSet, dest string) ([]goimap.UID, error) {
 	f.moves = append(f.moves, moveCall{set: set.String(), dest: dest})
-	return f.moveErr
+	if f.moveErr != nil {
+		return nil, f.moveErr
+	}
+	return f.destUIDs, nil
 }
 
 // moveCacheDelete is one recorded source-row delete.
@@ -260,6 +297,13 @@ type moveServer struct {
 	move   bool
 	log    []string
 	probes int
+
+	// copyUIDs is the COPYUID pair list the MOVE reply carries ("3 9"), and
+	// messageID / searchUIDs are what the undo's FETCH and SEARCH answer.
+	copyUIDs   string
+	messageID  string
+	searchUIDs string
+	searches   []string
 }
 
 // newMoveServer starts the fake server advertising MOVE when move is true.
@@ -370,12 +414,34 @@ func (s *moveServer) serve(conn net.Conn) {
 	}
 }
 
-// handleUID answers the UID subcommands the move flow uses. Only MOVE is
-// accepted; a COPY, STORE or EXPUNGE is refused.
+// handleUID answers the UID subcommands the move and undo flows use. MOVE,
+// SEARCH and FETCH are accepted; a COPY, STORE or EXPUNGE is refused.
 func (s *moveServer) handleUID(tag, args string) string {
-	sub, _, _ := strings.Cut(args, " ")
-	if strings.EqualFold(sub, "MOVE") {
-		return fmt.Sprintf("%s OK MOVE completed\r\n", tag)
+	sub, rest, _ := strings.Cut(args, " ")
+	switch {
+	case strings.EqualFold(sub, "MOVE"):
+		// A UIDPLUS server names the destination UIDs in COPYUID; the fake
+		// answers with the number a test configured, which is what the inverse
+		// move is then addressed to.
+		if s.copyUIDs == "" {
+			return fmt.Sprintf("%s OK MOVE completed\r\n", tag)
+		}
+		return fmt.Sprintf("* OK [COPYUID %d %s] copied\r\n%s OK MOVE completed\r\n", s.uidValidity, s.copyUIDs, tag)
+	case strings.EqualFold(sub, "SEARCH"):
+		s.mu.Lock()
+		s.searches = append(s.searches, rest)
+		s.mu.Unlock()
+		if s.searchUIDs == "" {
+			return fmt.Sprintf("%s OK SEARCH completed\r\n", tag)
+		}
+		return fmt.Sprintf("* SEARCH %s\r\n%s OK SEARCH completed\r\n", s.searchUIDs, tag)
+	case strings.EqualFold(sub, "FETCH"):
+		if s.messageID == "" {
+			return fmt.Sprintf("* 1 FETCH (UID 3)\r\n%s OK FETCH completed\r\n", tag)
+		}
+		payload := fmt.Sprintf("Message-ID: <%s>\r\n\r\n", s.messageID)
+		return fmt.Sprintf("* 1 FETCH (UID 3 BODY[HEADER.FIELDS (Message-ID)] {%d}\r\n%s)\r\n%s OK FETCH completed\r\n",
+			len(payload), payload, tag)
 	}
 	return fmt.Sprintf("%s NO unsupported in this fake\r\n", tag)
 }
@@ -420,7 +486,7 @@ func TestConnMoveSendsOneUIDMove(t *testing.T) {
 	if ok, err := conn.SupportsMove(ctx); err != nil || !ok {
 		t.Fatalf("SupportsMove = (%v, %v), want (true, nil)", ok, err)
 	}
-	if err := conn.Move(goimap.UIDSetNum(3), "Archive"); err != nil {
+	if _, err := conn.Move(goimap.UIDSetNum(3), "Archive"); err != nil {
 		t.Fatalf("Move: %v", err)
 	}
 
@@ -467,7 +533,7 @@ func TestConnMoveRefusesWithoutAProbe(t *testing.T) {
 	conn := acquireMove(t, newMovePool(t, srv))
 	defer conn.Release()
 
-	if err := conn.Move(goimap.UIDSetNum(3), "Archive"); !errors.Is(err, imap.ErrMoveUnsupported) {
+	if _, err := conn.Move(goimap.UIDSetNum(3), "Archive"); !errors.Is(err, imap.ErrMoveUnsupported) {
 		t.Fatalf("Move without a probe error = %v, want ErrMoveUnsupported", err)
 	}
 	commands := srv.commands()
@@ -499,5 +565,247 @@ func TestMoverRefusesAServerWithoutMove(t *testing.T) {
 	}
 	if len(cache.deleted) != 0 || len(cache.invalidated) != 0 {
 		t.Errorf("cache = %v / %v, want no writes after a refusal", cache.deleted, cache.invalidated)
+	}
+}
+
+// TestMoverRecordsCopyUIDsAndSkipsTheHeaderFetch proves the UIDPLUS path: the
+// destination UIDs the server reported are the identity an undo uses, so the
+// move pays no extra command for a Message-ID it does not need.
+func TestMoverRecordsCopyUIDsAndSkipsTheHeaderFetch(t *testing.T) {
+	conn := &fakeMoveConn{
+		supports:   true,
+		uidPlus:    true,
+		destUIDs:   []goimap.UID{41, 42},
+		messageIDs: []string{"ignored@example.test"},
+	}
+
+	res, err := imap.NewMover(new(moveCache), new(moveCache), discardLogger()).
+		Move(t.Context(), conn, 7, "INBOX", []uint32{3, 4}, "Trash")
+	if err != nil {
+		t.Fatalf("Move: %v", err)
+	}
+	if !slices.Equal(res.DestUIDs, []goimap.UID{41, 42}) {
+		t.Errorf("DestUIDs = %v, want the COPYUID pair [41 42]", res.DestUIDs)
+	}
+	if len(res.MessageIDs) != 0 {
+		t.Errorf("MessageIDs = %v, want none: the server names the destination", res.MessageIDs)
+	}
+	if len(conn.fetched) != 0 {
+		t.Errorf("fetched = %v, want no header fetch on a UIDPLUS server", conn.fetched)
+	}
+}
+
+// TestMoverCapturesMessageIDsWithoutUIDPLUS proves the fallback identity: a
+// server that will not report COPYUID gets one FETCH of the source's Message-ID
+// headers before the move, so the undo can find the messages afterwards.
+func TestMoverCapturesMessageIDsWithoutUIDPLUS(t *testing.T) {
+	conn := &fakeMoveConn{
+		supports:   true,
+		uidPlus:    false,
+		messageIDs: []string{"abc@example.test"},
+	}
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	res, err := imap.NewMover(new(moveCache), new(moveCache), logger).
+		Move(t.Context(), conn, 7, "INBOX", []uint32{3}, "Junk")
+	if err != nil {
+		t.Fatalf("Move: %v", err)
+	}
+	if !slices.Equal(conn.fetched, []string{"3"}) {
+		t.Errorf("fetched = %v, want one FETCH of the moved set", conn.fetched)
+	}
+	if !slices.Equal(res.MessageIDs, []string{"abc@example.test"}) {
+		t.Errorf("MessageIDs = %v, want the captured header", res.MessageIDs)
+	}
+	if got := logs.String(); !strings.Contains(got, "undo resolves by Message-ID") || !strings.Contains(got, "level=DEBUG") {
+		t.Errorf("logs = %q, want the fallback logged at debug", got)
+	}
+}
+
+// TestMoverMovesWithoutAnUndoWhenTheHeaderFetchFails proves the header fetch is
+// for the undo only: its failure is logged and the move still happens.
+func TestMoverMovesWithoutAnUndoWhenTheHeaderFetchFails(t *testing.T) {
+	conn := &fakeMoveConn{
+		supports:     true,
+		messageIDErr: errors.New("FETCH failed"),
+	}
+	var logs bytes.Buffer
+
+	res, err := imap.NewMover(new(moveCache), new(moveCache), slog.New(slog.NewTextHandler(&logs, nil))).
+		Move(t.Context(), conn, 7, "INBOX", []uint32{3}, "Trash")
+	if err != nil {
+		t.Fatalf("Move error = %v, want the move reported as successful", err)
+	}
+	if len(conn.moves) != 1 {
+		t.Errorf("moves = %v, want the move sent anyway", conn.moves)
+	}
+	if len(res.MessageIDs) != 0 || len(res.DestUIDs) != 0 {
+		t.Errorf("result = %+v, want no undo identity", res)
+	}
+	if got := logs.String(); !strings.Contains(got, "will not be undoable") {
+		t.Errorf("logs = %q, want the lost undo logged", got)
+	}
+}
+
+// TestMoveBackMovesTheRecordedDestinationUIDs proves the inverse of a UIDPLUS
+// move is one UID MOVE of the destination UIDs, and that the cache bookkeeping
+// runs the other way: the destination's rows are dropped and the source's index
+// is invalidated.
+func TestMoveBackMovesTheRecordedDestinationUIDs(t *testing.T) {
+	conn := &fakeMoveConn{supports: true, uidPlus: true, uidValidity: 31}
+	cache := new(moveCache)
+
+	res, err := imap.NewMover(cache, cache, discardLogger()).
+		MoveBack(t.Context(), conn, 7, "Trash", []goimap.UID{41}, nil, "INBOX")
+	if err != nil {
+		t.Fatalf("MoveBack: %v", err)
+	}
+	want := []moveCall{{set: "41", dest: "INBOX"}}
+	if !slices.Equal(conn.moves, want) {
+		t.Errorf("moves = %v, want %v", conn.moves, want)
+	}
+	if len(conn.searched) != 0 {
+		t.Errorf("searched = %v, want no search when the UIDs are known", conn.searched)
+	}
+	if !slices.Equal(res.Moved, []goimap.UID{41}) {
+		t.Errorf("Moved = %v, want [41]", res.Moved)
+	}
+	wantDeletes := []moveCacheDelete{{userID: 7, mailbox: "Trash", uidValidity: 31, uid: 41}}
+	if !slices.Equal(cache.deleted, wantDeletes) {
+		t.Errorf("cache deletes = %v, want %v", cache.deleted, wantDeletes)
+	}
+	if !slices.Equal(cache.invalidated, []string{"INBOX"}) {
+		t.Errorf("invalidated = %v, want [INBOX]", cache.invalidated)
+	}
+}
+
+// TestMoveBackResolvesByMessageIDInTheDestination proves the fallback: without
+// COPYUID the inverse selects the folder the messages are in now, searches it by
+// Message-ID, and moves what it found.
+func TestMoveBackResolvesByMessageIDInTheDestination(t *testing.T) {
+	conn := &fakeMoveConn{supports: true, uidValidity: 31, searchUIDs: []goimap.UID{88}}
+
+	_, err := imap.NewMover(new(moveCache), new(moveCache), discardLogger()).
+		MoveBack(t.Context(), conn, 7, "Trash", nil, []string{"abc@example.test"}, "INBOX")
+	if err != nil {
+		t.Fatalf("MoveBack: %v", err)
+	}
+	if !slices.Equal(conn.selected, []string{"Trash", "Trash"}) {
+		t.Errorf("selected = %v, want the search and the move to address the destination", conn.selected)
+	}
+	if len(conn.searched) != 1 || !slices.Equal(conn.searched[0], []string{"abc@example.test"}) {
+		t.Errorf("searched = %v, want the recorded Message-ID", conn.searched)
+	}
+	want := []moveCall{{set: "88", dest: "INBOX"}}
+	if !slices.Equal(conn.moves, want) {
+		t.Errorf("moves = %v, want %v", conn.moves, want)
+	}
+}
+
+// TestMoveBackRefusesWithoutAnIdentity proves a move that recorded neither UID
+// nor Message-ID is refused instead of moving something else.
+func TestMoveBackRefusesWithoutAnIdentity(t *testing.T) {
+	conn := &fakeMoveConn{supports: true}
+
+	_, err := imap.NewMover(new(moveCache), new(moveCache), discardLogger()).
+		MoveBack(t.Context(), conn, 7, "Trash", nil, nil, "INBOX")
+	if err == nil {
+		t.Fatal("MoveBack without an identity error = nil, want a refusal")
+	}
+	if len(conn.moves) != 0 || len(conn.selected) != 0 {
+		t.Errorf("selected = %v, moves = %v, want no command", conn.selected, conn.moves)
+	}
+}
+
+// TestMoveBackRefusesWhenTheMessagesAreGone proves a Message-ID search that
+// finds nothing refuses rather than sending an empty move.
+func TestMoveBackRefusesWhenTheMessagesAreGone(t *testing.T) {
+	conn := &fakeMoveConn{supports: true}
+
+	_, err := imap.NewMover(new(moveCache), new(moveCache), discardLogger()).
+		MoveBack(t.Context(), conn, 7, "Trash", nil, []string{"gone@example.test"}, "INBOX")
+	if err == nil {
+		t.Fatal("MoveBack with nothing found error = nil, want a refusal")
+	}
+	if len(conn.moves) != 0 {
+		t.Errorf("moves = %v, want none", conn.moves)
+	}
+}
+
+// TestConnMoveReturnsTheCopyUIDs proves the wire half of the inverse: go-imap
+// hands the MOVE reply's COPYUID back, and Conn surfaces the destination UIDs an
+// undo is addressed to.
+func TestConnMoveReturnsTheCopyUIDs(t *testing.T) {
+	srv := newMoveServer(t, true)
+	srv.copyUIDs = "3 9"
+	conn := acquireMove(t, newMovePool(t, srv))
+	defer conn.Release()
+
+	ctx := t.Context()
+	if _, err := conn.Select(ctx, "INBOX"); err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+	if ok, err := conn.SupportsMove(ctx); err != nil || !ok {
+		t.Fatalf("SupportsMove = (%v, %v), want (true, nil)", ok, err)
+	}
+	destUIDs, err := conn.Move(goimap.UIDSetNum(3), "Archive")
+	if err != nil {
+		t.Fatalf("Move: %v", err)
+	}
+	if !slices.Equal(destUIDs, []goimap.UID{9}) {
+		t.Errorf("dest UIDs = %v, want the COPYUID answer [9]", destUIDs)
+	}
+}
+
+// TestConnMessageIDsFetchesOneHeaderField proves the fallback identity comes off
+// the wire: one UID FETCH of BODY.PEEK[HEADER.FIELDS (Message-ID)], parsed into
+// the bare id the search will use.
+func TestConnMessageIDsFetchesOneHeaderField(t *testing.T) {
+	srv := newMoveServer(t, true)
+	srv.messageID = "abc@example.test"
+	conn := acquireMove(t, newMovePool(t, srv))
+	defer conn.Release()
+
+	ids, err := conn.MessageIDs(goimap.UIDSetNum(3))
+	if err != nil {
+		t.Fatalf("MessageIDs: %v", err)
+	}
+	if !slices.Equal(ids, []string{"abc@example.test"}) {
+		t.Errorf("ids = %v, want [abc@example.test]", ids)
+	}
+	commands := strings.Join(srv.commands(), "\n")
+	if !strings.Contains(commands, "UID FETCH 3 ") || !strings.Contains(commands, "BODY.PEEK[HEADER.FIELDS") || !strings.Contains(commands, "Message-ID") {
+		t.Errorf("commands = %q, want one UID FETCH of the Message-ID header", commands)
+	}
+}
+
+// TestConnSearchMessageIDsSendsAnOrTree proves several Message-IDs travel in one
+// SEARCH as an OR tree — the fields of one criteria are AND-ed, so a flat list
+// would match nothing — and that the matching UIDs come back.
+func TestConnSearchMessageIDsSendsAnOrTree(t *testing.T) {
+	srv := newMoveServer(t, true)
+	srv.searchUIDs = "9"
+	conn := acquireMove(t, newMovePool(t, srv))
+	defer conn.Release()
+
+	if _, err := conn.Select(t.Context(), "Trash"); err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+	uids, err := conn.SearchMessageIDs([]string{"a@example.test", "b@example.test"})
+	if err != nil {
+		t.Fatalf("SearchMessageIDs: %v", err)
+	}
+	if !slices.Equal(uids, []goimap.UID{9}) {
+		t.Errorf("uids = %v, want [9]", uids)
+	}
+	srv.mu.Lock()
+	searches := append([]string(nil), srv.searches...)
+	srv.mu.Unlock()
+	if len(searches) != 1 {
+		t.Fatalf("searches = %v, want one command", searches)
+	}
+	if got := searches[0]; !strings.Contains(got, "OR HEADER Message-ID") && !strings.Contains(got, "OR (HEADER") {
+		t.Errorf("search = %q, want the two ids OR-ed", got)
 	}
 }

@@ -265,17 +265,21 @@ func (s *Server) handleMailBulkMove(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		// The UID MOVE succeeded and the destination's cache index could not be
 		// dropped, so the messages are in the destination but its next open may
-		// list a stale view. Both facts are reported: the count that moved and
-		// the refresh the destination still needs.
+		// list a stale view. Both facts are reported: what moved — as a toast when
+		// it can be taken back, as a status line when it cannot — and the refresh
+		// the destination still needs.
 		s.logger.ErrorContext(r.Context(), "bulk move: destination not invalidated",
 			"request_id", RequestID(r.Context()), "user", user.Username,
 			"folder", q.Mailbox, "destination", dest, "uids", len(result.Moved), "error", err)
+		toast, status := s.movedOutcome(user, q, dest, result)
 		s.renderBulkOutcome(w, r, user, q, bulkOutcome{
-			Status:  movedStatus(len(result.Moved), dest),
+			Toast:   toast,
+			Status:  status,
 			Warning: movedRefreshWarning(dest),
 		})
 	default:
-		s.renderBulkList(w, r, user, q, movedStatus(len(result.Moved), dest), "")
+		toast, status := s.movedOutcome(user, q, dest, result)
+		s.renderBulkOutcome(w, r, user, q, bulkOutcome{Toast: toast, Status: status})
 	}
 }
 
@@ -460,6 +464,10 @@ type bulkOutcome struct {
 	Warning string
 	Error   string
 	Adjust  func(*MessagePage)
+	// Toast is the undo affordance a reversible action announces itself with. It
+	// carries the action's own sentence, so a toast takes the place of Status
+	// rather than repeating it, and it rides the response out of band.
+	Toast *ToastView
 }
 
 // renderBulkOutcome re-renders the list a batch action came from with o's
@@ -473,7 +481,11 @@ func (s *Server) renderBulkOutcome(w http.ResponseWriter, r *http.Request, user 
 	list.Status = o.Status
 	list.Warning = o.Warning
 	list.Error = o.Error
-	if err := s.render.Render(w, r, "message-list", list); err != nil {
+	name, data := "message-list", any(list)
+	if o.Toast != nil {
+		name, data = "message-list-toast", listWithToast{MessagePage: list, Toast: o.Toast}
+	}
+	if err := s.render.Render(w, r, name, data); err != nil {
 		s.logger.ErrorContext(r.Context(), "render message list",
 			"request_id", RequestID(r.Context()), "error", err)
 		s.renderError(w, r, http.StatusInternalServerError, "")

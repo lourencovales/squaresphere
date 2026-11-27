@@ -3093,6 +3093,48 @@ kbd {
   text-align: center;
 }
 
+/* == surface: toast == */
+
+/* The undo toast (ticket 05). A reversible mail action — move, trash, spam —
+ * announces itself here and offers its own undo as a form post. The region lives
+ * in base.html outside every htmx target, so the out-of-band swap that fills it
+ * finds it already rendered; empty it takes no space and draws nothing.
+ *
+ * It is a band in the flow between #main and the footer, not a floating layer:
+ * it declares no position and no z-index, so the sheet's stacking scale stays
+ * the four levels TestAppCSSDocumentsStackingOrder pins, and the two bands never
+ * share one. The paint is the panel's own — a surface fill and a one-pixel top
+ * border against the page — because the toast is a line of chrome, not an
+ * elevation (DESIGN.md: separation is a border, never a shadow).
+ *
+ * It moves not at all (DESIGN.md's motion rule): no transition, no keyframes. The
+ * toast appears whole and disappears whole, and static/ui.js removes it after the
+ * undo timeout rather than fading it out. */
+.toast-region:empty {
+  display: none;
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.toast-message {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.toast-form {
+  display: flex;
+  gap: var(--space-2);
+  margin: 0 0 0 auto;
+}
+
 /* == surface: mode bar == */
 
 /* The mode bar (v1.9 ticket 05, ADR-0018 decision 5): the keyboard, drawn. It

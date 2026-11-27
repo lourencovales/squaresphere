@@ -194,14 +194,15 @@ func (s *Server) handleMailAttention(w http.ResponseWriter, r *http.Request) {
 		s.logger.ErrorContext(r.Context(), "attention: destination not invalidated",
 			"request_id", RequestID(r.Context()), "user", user.Username,
 			"destination", name, "uids", len(result.Moved), "error", err)
+		toast, status := s.movedOutcome(user, q, name, result)
 		s.renderAttention(w, r, user, q, attentionOutcome{
-			Status:  movedStatus(len(result.Moved), name),
+			Toast:   toast,
+			Status:  status,
 			Warning: movedRefreshWarning(name),
 		})
 	default:
-		s.renderAttention(w, r, user, q, attentionOutcome{
-			Status: movedStatus(len(result.Moved), name),
-		})
+		toast, status := s.movedOutcome(user, q, name, result)
+		s.renderAttention(w, r, user, q, attentionOutcome{Toast: toast, Status: status})
 	}
 }
 
@@ -213,6 +214,9 @@ type attentionOutcome struct {
 	Warning         string
 	Error           string
 	MoveUnavailable bool
+	// Toast is the undo affordance the reversible move announces itself with,
+	// rendered out of band beside the list (ticket 05).
+	Toast *ToastView
 }
 
 // attentionResult is the endpoint's render model: the re-rendered source list plus
@@ -221,6 +225,7 @@ type attentionOutcome struct {
 type attentionResult struct {
 	MessagePage
 	Folders []*FolderNode
+	Toast   *ToastView
 }
 
 // renderAttention re-renders the list the attention action came from under the
@@ -235,7 +240,8 @@ func (s *Server) renderAttention(w http.ResponseWriter, r *http.Request, user *A
 	list.Warning = o.Warning
 	list.Error = o.Error
 	folders, _ := s.folderTree(r.Context(), user, q.Mailbox)
-	if err := s.render.Render(w, r, "attention-result", attentionResult{MessagePage: list, Folders: folders}); err != nil {
+	result := attentionResult{MessagePage: list, Folders: folders, Toast: o.Toast}
+	if err := s.render.Render(w, r, "attention-result", result); err != nil {
 		s.logger.ErrorContext(r.Context(), "render attention result",
 			"request_id", RequestID(r.Context()), "error", err)
 		s.renderError(w, r, http.StatusInternalServerError, "")

@@ -34,6 +34,10 @@ type fakeBulkActions struct {
 	// UID MOVE that succeeded while the destination's invalidation failed. Nil
 	// reports the whole selection.
 	moved []uint32
+	// destUIDs is what the server reports in COPYUID, and messageIDs what a move
+	// without UIDPLUS captured: the two identities an undo resolves by.
+	destUIDs   []uint32
+	messageIDs []string
 	// flagAffected overrides the count SetFlaggedMany reports, so a test can
 	// prove the status line follows what the cache matched rather than the size
 	// of the selection.
@@ -83,9 +87,12 @@ func (f *fakeBulkActions) MoveMany(_ context.Context, q BulkQuery, dest string) 
 	if moved == nil && f.moveErr == nil {
 		moved = q.UIDs
 	}
-	out := imap.MoveResult{}
+	out := imap.MoveResult{MessageIDs: f.messageIDs}
 	for _, uid := range moved {
 		out.Moved = append(out.Moved, goimap.UID(uid))
+	}
+	for _, uid := range f.destUIDs {
+		out.DestUIDs = append(out.DestUIDs, goimap.UID(uid))
 	}
 	return out, f.moveErr
 }
