@@ -721,7 +721,10 @@ func TestMessageViewBackReturnsToTheOriginatingList(t *testing.T) {
 // page-length scroll away. The leading link states exactly what the closing one
 // states — the same href, the same htmx request, the same pushed entry and the
 // same label — so it adds no URL, no handler and no field to the view, and it
-// sits before the headers, which is the first thing the reader sees.
+// sits before the headers, which is the first thing the reader sees. Both links
+// are in the DOM at every width; above 48rem the stylesheet paints only the
+// foot one, and below it both the leading and the foot link are exposed, by
+// design.
 func TestMessageViewLeadsWithTheSameBackLink(t *testing.T) {
 	src := &fakeMessageSource{opened: &OpenedMessage{UID: 2, Message: &mailparse.Message{Plain: "body"}}}
 	s := messageViewServer(t, &fakeMessageStore{}, src)

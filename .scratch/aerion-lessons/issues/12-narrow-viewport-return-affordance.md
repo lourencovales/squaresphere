@@ -27,9 +27,9 @@ markup.
 - A second return affordance renders as the first control of the message view, before the
   headers, on the same `BackURL`/`BackGetURL` pair and the same label as the existing link — no
   new URL, no new handler, no new field on `MessageView`.
-- It is visible only below `48rem`: above the breakpoint it is `display: none`, so exactly one
-  "Back to list"/"Back to results" link is exposed at any width and the desktop DOM keeps its
-  current order. CSS only — no new breakpoint, no token, no `z-index`, no `position: fixed`, no
+- It is visible only below `48rem`: above the breakpoint it is `display: none`, so only the foot
+  link is painted there; below the breakpoint both the leading and the foot link are exposed, by
+  design. The desktop DOM keeps its current order. CSS only — no new breakpoint, no token, no `z-index`, no `position: fixed`, no
   `transition`/`@keyframes` (`DESIGN.md:266-271`, `:278-283`, `:315-321`).
 - Above `48rem` nothing changes: `TestAppCSSMessageContentHoldsTheProseMeasure` still passes and
   the message view's action row is byte-identical for a wide render.
@@ -75,6 +75,16 @@ markup.
 - Accessibility: the leading link is an ordinary anchor with the same accessible name as the
   closing one, so `display: none` above the breakpoint keeps exactly one in the accessibility
   tree and the tab order; the global `:focus-visible` ring reaches it like any link.
+- **Review P2s (folded into the merge follow-up).** (a) The comment claim that the change keeps
+  "exactly one Back link exposed at any width" is false below 48rem — two identical links are
+  exposed there, by design — so the `static/app.css`, `templates/partials/message.html` and
+  `mail_layout_css_test.go` comments and the acceptance line above now state the split: above
+  48rem exactly one (the foot) is painted, below it both are exposed. (b) The wide CSS comment
+  said "the closing one above" (it is at the foot, below) and "the top copy is not rendered at
+  all" (it is rendered but not painted, `display: none`); both corrected. (c)
+  `TestAppCSSMessageLeadsWithTheBackLinkOnlyBelowTheBreakpoint` now runs the banned list —
+  `position:`, `z-index:`, `transition`, `animation` — against the 48rem rule as well as the wide
+  one, so a sticky or animated narrow override fails the test too.
 
 ## Implementation
 

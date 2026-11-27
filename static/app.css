@@ -1373,10 +1373,11 @@ a[aria-current="page"] {
   margin-left: auto;
 }
 
-/* The view opens with the same return link (aerion ticket 12): below 48rem the
- * closing one above is a page-length scroll away. Above the breakpoint the top
- * copy is not rendered at all, so exactly one Back link is exposed at any width
- * and the wide view keeps the order it had. */
+/* The view opens with the same return link (aerion ticket 12): the closing link
+ * is at the foot (below), a page-length scroll away below 48rem. Above the
+ * breakpoint this leading copy is rendered but not painted (display: none), so
+ * only the foot link is painted there and the wide view keeps the order it had;
+ * below it both the leading and the foot link are exposed, by design. */
 .message-back-top {
   display: none;
 }

@@ -4,7 +4,8 @@
      the closing link is a page-length scroll away, so the same back destination
      leads the view as well. It states exactly what the foot link states — no
      second URL, no second handler — and the stylesheet hides this copy above the
-     breakpoint, so exactly one Back link is exposed at any width. */}}
+     breakpoint, so only the foot link is painted above 48rem; below it both the
+     leading and the foot link are exposed, by design. */}}
 <a class="message-back-top" href="{{.BackURL}}" hx-get="{{.BackGetURL}}" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="{{.BackURL}}">{{.BackLabel}}</a>
 <header class="message-headers">
 <h2 class="message-subject" id="message-subject">{{.Subject}}</h2>

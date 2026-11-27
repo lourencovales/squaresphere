@@ -266,9 +266,11 @@ func TestAppCSSMessageContentHoldsTheProseMeasure(t *testing.T) {
 // TestAppCSSMessageLeadsWithTheBackLinkOnlyBelowTheBreakpoint proves the view's
 // second return link (aerion ticket 12) is a narrow-width affordance and nothing
 // else: hidden above the sheet's one width query, so the wide view keeps its
-// order and exactly one Back link is exposed at any width, and shown inside the
-// query as a touch-sized link on the leading edge. It is a show/hide, not a
-// raise and not a motion.
+// order and paints only the foot Back link — above 48rem exactly one link is
+// painted, while below the query both the leading and the foot link are exposed,
+// by design. Inside the query the leading one is shown as a touch-sized link on
+// the leading edge. It is a show/hide at either width, not a raise and not a
+// motion.
 func TestAppCSSMessageLeadsWithTheBackLinkOnlyBelowTheBreakpoint(t *testing.T) {
 	css := servedStylesheet(t)
 
@@ -276,13 +278,22 @@ func TestAppCSSMessageLeadsWithTheBackLinkOnlyBelowTheBreakpoint(t *testing.T) {
 	if !strings.Contains(wide, "display: none") {
 		t.Errorf("the leading Back link is painted above the breakpoint, so the wide view exposes two:\n%s", wide)
 	}
-	for _, banned := range []string{"position:", "z-index:", "transition", "animation"} {
-		if strings.Contains(wide, banned) {
-			t.Errorf("the leading Back link is positioned or moved by %q; it is a show/hide:\n%s", banned, wide)
-		}
-	}
 
 	narrow := phoneRule(t, css, ".message-back-top")
+
+	// The narrow override gets the same ban as the wide rule: a link that
+	// becomes sticky, layered or animated below the breakpoint is the same
+	// defect the wide assertion rules out.
+	for _, rule := range []struct {
+		where string
+		body  string
+	}{{"above the breakpoint", wide}, {"inside the 48rem query", narrow}} {
+		for _, banned := range []string{"position:", "z-index:", "transition", "animation"} {
+			if strings.Contains(rule.body, banned) {
+				t.Errorf("the leading Back link is positioned or moved by %q %s; it is a show/hide:\n%s", banned, rule.where, rule.body)
+			}
+		}
+	}
 	for _, want := range []string{
 		"display: inline-flex",
 		"align-self: flex-start",
