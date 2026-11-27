@@ -150,9 +150,13 @@ func main() {
 	checkCSP(ctx, base, rec)
 
 	if loggedIn {
-		// CHECK 3: sandboxed message iframe; FRAME-REBIND consumes its result.
+		// CHECK 3: sandboxed message iframe; FRAME-REBIND consumes its result. Both
+		// need a frame, so the reader is asked for HTML bodies for the duration and
+		// the seeded plain default is put back before the long poll.
+		restorePreference := useHTMLBodies(ctx, base)
 		row, iframeOK, iframeEvidence := checkSandboxedIframe(ctx, base)
 		checkFrameRebind(ctx, row, iframeOK, iframeEvidence)
+		restorePreference()
 	} else {
 		addResult("SANDBOX-IFRAME", "FAIL", "skipped: login did not reach /mail")
 		addResult("FRAME-REBIND", "SKIP", "login did not reach /mail")
@@ -180,8 +184,12 @@ func main() {
 		// CHECK: j/k move the row selection and ? toggles the shortcut help.
 		checkKeyboard(ctx, base)
 		// CHECK: the message actions stay complete at desktop and fold behind a
-		// keyboard-reachable disclosure at phone width.
+		// keyboard-reachable disclosure at phone width. The dark-mail toggle is one
+		// of them and renders only for a frame body, so this check asks for HTML
+		// bodies too and restores the preference after it.
+		restorePreference := useHTMLBodies(ctx, base)
 		checkMessageActions(ctx, base)
+		restorePreference()
 		// CHECK: an external link in a message body opens the same-origin leave
 		// warning, whose Continue goes on and whose Go back returns (ticket 23).
 		checkLeaveLink(ctx, base, env)
@@ -424,7 +432,111 @@ type iframeState struct {
 	Threw   bool   `json:"threw"`
 }
 
+// settingsBodySelect is the reader's message-body preference on /settings, the
+// product's own switch between the plain rendering and the HTML frame.
+const settingsBodySelect = `.settings-form select[name=body_preference]`
+
+// bodyPreferenceHTML is that select's HTML value.
+const bodyPreferenceHTML = "html"
+
+// useHTMLBodies asks the app for HTML bodies through the reader's own setting and
+// returns a func that puts the previous preference back. Ticket 19 gave an
+// HTML-only message a plain-preference fallback that renders its extracted text,
+// so under the seeded plain default no fixture renders a frame at all: the frame
+// checks and the eight-action row (the dark-mail toggle renders only for a frame,
+// ticket 18) need an account that asks for HTML. The preference is left as it was
+// found, because the rest of the suite reads the seeded plain default.
+func useHTMLBodies(ctx context.Context, base string) (restore func()) {
+	previous, err := setBodyPreference(ctx, base, bodyPreferenceHTML)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "frame checks: cannot ask for HTML bodies:", err)
+		return func() {}
+	}
+	if previous == bodyPreferenceHTML {
+		return func() {}
+	}
+	return func() {
+		if _, err := setBodyPreference(ctx, base, previous); err != nil {
+			fmt.Fprintln(os.Stderr, "restore body preference after the frame checks:", err)
+		}
+	}
+}
+
+// setBodyPreference drives the settings form to want and reports the value the
+// select held before the change, so the caller can put it back.
+func setBodyPreference(ctx context.Context, base, want string) (string, error) {
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Navigate(base+"/settings"),
+		chromedp.WaitVisible(chromedp.CSS(settingsBodySelect)),
+	); err != nil {
+		return "", fmt.Errorf("open /settings: %w", err)
+	}
+	current, err := evalJSON[string](ctx, 5*time.Second, `(() => {
+		const sel = document.querySelector('`+settingsBodySelect+`');
+		return sel ? sel.value : '';
+	})()`)
+	if err != nil {
+		return "", fmt.Errorf("read the body preference: %w", err)
+	}
+	if current == "" {
+		return "", errors.New("the settings page rendered no body preference select")
+	}
+	if current == want {
+		return current, nil
+	}
+	set, err := evalJSON[bool](ctx, 5*time.Second, fmt.Sprintf(`(() => {
+		const sel = document.querySelector('`+settingsBodySelect+`');
+		if (!sel) return false;
+		sel.value = %q;
+		sel.dispatchEvent(new Event('change', {bubbles: true}));
+		return sel.value === %q;
+	})()`, want, want))
+	if err != nil || !set {
+		return current, fmt.Errorf("choose body preference %q (err=%v)", want, err)
+	}
+	if err := doSteps(ctx, 20*time.Second, chromedp.Click(chromedp.CSS(".settings-form button[type=submit]"))); err != nil {
+		return current, fmt.Errorf("save body preference %q: %w", want, err)
+	}
+	if !waitBodyPreference(ctx, 15*time.Second, want) {
+		return current, fmt.Errorf("the settings form did not save body preference %q", want)
+	}
+	return current, nil
+}
+
+// waitBodyPreference polls the settings page until it reports a save and shows
+// the preference that was asked for.
+func waitBodyPreference(ctx context.Context, d time.Duration, want string) bool {
+	type savedState struct {
+		Saved bool   `json:"saved"`
+		Value string `json:"value"`
+	}
+	deadline := time.Now().Add(d)
+	for {
+		st, err := evalJSON[savedState](ctx, 5*time.Second, `(() => {
+			const sel = document.querySelector('`+settingsBodySelect+`');
+			return {saved: !!document.querySelector('.settings-saved'), value: sel ? sel.value : ''};
+		})()`)
+		if err == nil && st.Saved && st.Value == want {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+}
+
 func checkSandboxedIframe(ctx context.Context, base string) (row int, ok bool, evidence string) {
+	// The check starts wherever the previous one left the browser (the reader's
+	// body preference is set on /settings just before this), so it loads the
+	// list itself instead of assuming it is on screen.
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Navigate(base+"/mail"),
+		chromedp.WaitVisible(chromedp.CSS("a.message-link")),
+	); err != nil {
+		addResult("SANDBOX-IFRAME", "FAIL", fmt.Sprintf("could not load /mail: %v", err))
+		return -1, false, ""
+	}
 	rows, err := evalJSON[int](ctx, 5*time.Second, `document.querySelectorAll('a.message-link').length`)
 	if err != nil || rows == 0 {
 		addResult("SANDBOX-IFRAME", "FAIL", fmt.Sprintf("no .message-link rows found on /mail (err=%v count=%d)", err, rows))
@@ -433,8 +545,8 @@ func checkSandboxedIframe(ctx context.Context, base string) (row int, ok bool, e
 
 	// The message list lives INSIDE #mail-pane, so opening one message replaces
 	// the list itself. Re-navigate to /mail before each row so the link exists.
-	// The seeded corpus renders plain text for most cases; only the html-only
-	// fixtures get a frame, so retry a handful of rows.
+	// The caller has asked the reader for HTML bodies; the corpus still holds
+	// plain-only cases that render no frame, so retry a handful of rows.
 	limit := rows
 	if limit > 15 {
 		limit = 15
@@ -481,7 +593,7 @@ func checkSandboxedIframe(ctx context.Context, base string) (row int, ok bool, e
 		return i, false, ev
 	}
 	addResult("SANDBOX-IFRAME", "SKIP", fmt.Sprintf(
-		"checked %d row(s) without finding an HTML message body iframe (last state: %+v)", limit, lastState))
+		"checked %d row(s) with the reader asking for HTML bodies and found no message body iframe (last state: %+v)", limit, lastState))
 	return -1, false, ""
 }
 
@@ -1803,18 +1915,23 @@ const messageActionsProbeJS = `(() => {
 })()`
 
 // checkMessageActions opens a message and proves the v1.6 ticket 05 action
-// layout: at desktop width all seven actions are painted in one flat row, and
+// layout: at desktop width all eight actions are painted in one flat row, and
 // at 390x844 they fold behind a native disclosure that starts closed, takes
 // focus, reveals every action when toggled, and never widens the document past
-// the viewport. Painting is asserted by hit-testing each control, not by
-// getClientRects: a closed details keeps layout boxes for content it does not
-// paint, so rects alone cannot tell a folded action from a visible one. Both
+// the viewport. The eighth is ticket 18's per-message dark-mail toggle, which
+// renders only for a frame body — the caller asks for HTML bodies so the row it
+// measures is the full one. Painting is asserted by hit-testing each control,
+// not by getClientRects: a closed details keeps layout boxes for content it does
+// not paint, so rects alone cannot tell a folded action from a visible one. Both
 // metrics are emulated, so the browser's own viewport is restored when the
 // check is done.
 func checkMessageActions(ctx context.Context, base string) {
 	const name = "MESSAGE-ACTIONS"
 	const desktopWidth, desktopHeight = 1280, 900
 	const phoneWidth, phoneHeight = 390, 844
+	// The full row, in the order the template renders it: Reply, Reply all,
+	// Forward, Flag, Reply Later, Set Aside, the dark-mail toggle, Delete.
+	const actions = 8
 
 	restore := chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
 		if _, err := cdp.Call(ctx, t, emulation.ClearDeviceMetricsOverride, cdp.Empty{}); err != nil {
@@ -1843,9 +1960,9 @@ func checkMessageActions(ctx context.Context, base string) {
 		return
 	}
 
-	// The attention actions render only when the server advertises MOVE, so try
-	// a few rows: a message that lost a flag action still counts six here, and
-	// the check wants the seven-action view the ticket describes.
+	// The attention actions render only when the server advertises MOVE, and the
+	// dark toggle only for a frame body, so try a few rows: the check wants the
+	// full action row the template describes, not a partial one.
 	limit := min(rows, 5)
 	var desktop messageActionsState
 	openedRow := -1
@@ -1872,7 +1989,7 @@ func checkMessageActions(ctx context.Context, base string) {
 		if serr != nil || !st.Found {
 			continue
 		}
-		if st.Controls == 7 {
+		if st.Controls == actions {
 			desktop, openedRow = st, i
 			break
 		}
@@ -1881,8 +1998,8 @@ func checkMessageActions(ctx context.Context, base string) {
 
 	if openedRow < 0 {
 		addResult(name, "FAIL", fmt.Sprintf(
-			"no message in the first %d rows rendered all seven actions at %dx%d (last state: %+v)",
-			limit, desktopWidth, desktopHeight, desktop))
+			"no message in the first %d rows rendered all %d actions at %dx%d (last state: %+v)",
+			limit, actions, desktopWidth, desktopHeight, desktop))
 		return
 	}
 	if desktop.Visible != desktop.Controls {
@@ -4149,16 +4266,22 @@ func checkModeNav(ctx context.Context, base string) {
 		}
 
 		// Back has to return to the mail view, which stays a page of its own.
+		// The address bar and the shell are not enough to call it restored: htmx's
+		// traverse handler re-requests the page asynchronously and swaps it in
+		// when it arrives, and the toolbar sits outside the swapped pane, so a
+		// click made between the two would be overwritten by the restore's late
+		// swap (the address bar keeping the newer path). The pane's own data-mode
+		// is the surface, so waiting for it is waiting for the restore to land.
 		if err := navigateBack(ctx); err != nil {
 			addResult("MODE-NAV", "FAIL", fmt.Sprintf("driving the browser Back button failed: %v", err))
 			return
 		}
 		back, ok := waitMode(ctx, 20*time.Second, func(st modeState) bool {
-			return st.URL == "/mail" && st.Shell
+			return st.URL == "/mail" && st.Shell && st.Mode == "mail"
 		})
 		if !ok {
 			addResult("MODE-NAV", "FAIL", fmt.Sprintf(
-				"Back from %q restored %q (shell: %t) instead of the mail page", m.url, back.URL, back.Shell))
+				"Back from %q restored %q showing %q (shell: %t) instead of the mail page", m.url, back.URL, back.Mode, back.Shell))
 			return
 		}
 		seen = append(seen, m.url)
