@@ -1,6 +1,6 @@
 # 25: Bump go-smtp past GO-2026-7029
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** (none)
 
@@ -46,3 +46,59 @@ and treat `govulncheck`'s output, not this text, as the acceptance evidence.
 ## Files likely touched
 
 `go.mod`, `go.sum` (plus the ticket itself for the closing note).
+
+## Implementation
+
+**Version.** `github.com/emersion/go-smtp v0.25.0 => v0.25.1` — the minimum version the live
+database names as fixed, i.e. the patch bump this ticket asks for. `go mod tidy` and
+`go mod verify` clean. `v0.26.0` exists and is the latest, but that is a minor bump outside this
+ticket's "patch bump … no unrelated dependency churn" boundary, and v0.25.1 already scans clean.
+
+**Diff shape.** The `go.mod`/`go.sum` change is exactly one line each — the `require` line and the
+module's two `go.sum` hashes. No transitive pin held go-smtp back, nothing else moved, and there is
+no toolchain bump. Nothing outside `go.mod`/`go.sum` changed in the code: the go-smtp *server* API
+used by `tests/faketier/fakesmtp_test.go` and the *client* API used by
+`internal/smtp/client.go` are unchanged in this patch.
+
+**Pre-bump scan** (`go run golang.org/x/vuln/cmd/govulncheck@latest -show verbose ./...`), which is
+the ticket's evidence that the pin was live:
+
+```
+Vulnerability #1: GO-2026-7029
+    Unbounded memory allocation during BDAT transaction in
+    github.com/emersion/go-smtp
+  More info: https://pkg.go.dev/vuln/GO-2026-7029
+  Module: github.com/emersion/go-smtp
+    Found in: github.com/emersion/go-smtp@v0.25.0
+```
+
+with the default (non-verbose) run summary:
+
+```
+=== Symbol Results ===
+
+No vulnerabilities found.
+
+Your code is affected by 0 vulnerabilities.
+This scan also found 1 vulnerability in packages you import and 0
+vulnerabilities in modules you require, but your code doesn't appear to call
+these vulnerabilities.
+```
+
+**Post-bump scan** (`go run golang.org/x/vuln/cmd/govulncheck@latest ./...`, exit 0) — the whole
+output, verbatim:
+
+```
+No vulnerabilities found.
+```
+
+The imported-but-unreachable entry is gone, not merely still unreachable: the run no longer prints
+the "This scan also found 1 vulnerability in packages you import" paragraph, so this module is now
+clean in all three categories (reachable, imported, required).
+
+**Gate** (dev stack up, `go test` with `/home/claude/webmail-dev/dev.env` sourced, Postgres
+cluster on 127.0.0.1:55432): `gofmt -l .` empty, `go build ./...` (CGO_ENABLED=0) OK,
+`go vet ./...` OK, `govulncheck ./...` clean, and `go test ./... -count=1` — 32 packages `ok`,
+0 failures, including `internal/smtp`, `tests/faketier` (the fake SMTP server side) and
+`tests/integration` (61.8s, actually ran against Postgres/the dev mail stack, not skipped).
+`docs/deployment.md` untouched: it carries no dependency version table naming go-smtp.
