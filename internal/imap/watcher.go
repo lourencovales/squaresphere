@@ -172,7 +172,7 @@ func (w *Watcher) run(ctx context.Context) {
 		if reissued {
 			backoff = w.backoffMin
 		}
-		w.logger.Warn("imap: idle watcher reconnecting",
+		w.logger.Info("imap: idle watcher reconnecting",
 			"mailbox", w.mailbox, "error", err, "backoff", backoff)
 		if !sleepCtx(ctx, backoff) {
 			return

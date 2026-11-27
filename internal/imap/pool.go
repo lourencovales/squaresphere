@@ -1,9 +1,11 @@
 package imap
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -54,6 +56,10 @@ type PoolOptions struct {
 	// behalf (LOGIN, the revive re-SELECT, and Conn.Select), so a stalled server
 	// cannot hang Acquire or Select. Zero selects a sensible default.
 	CommandTimeout time.Duration
+	// Logger receives the pool's connection-lifecycle records: a reconnect at
+	// info, a discarded pooled connection at info, an idle expiry at debug. Nil
+	// selects slog.Default().
+	Logger *slog.Logger
 }
 
 // Pool is a bounded set of authenticated IMAP connections for a single account.
@@ -68,6 +74,7 @@ type Pool struct {
 	idleTTL        time.Duration
 	probeTimeout   time.Duration
 	commandTimeout time.Duration
+	logger         *slog.Logger
 
 	// sem holds one token per connection currently checked out, so Acquire
 	// blocks (and honours its context) once max connections are in use.
@@ -110,6 +117,7 @@ func NewPool(cfg Config, username, password string, opts PoolOptions) (*Pool, er
 		idleTTL:        idleTTL,
 		probeTimeout:   probe,
 		commandTimeout: command,
+		logger:         cmp.Or(opts.Logger, slog.Default()),
 		sem:            make(chan struct{}, maxConns),
 		done:           make(chan struct{}),
 	}, nil
@@ -306,6 +314,10 @@ func (p *Pool) takeFree(ctx context.Context) (*Conn, error) {
 	for _, client := range expired {
 		_ = client.Close()
 	}
+	if len(expired) > 0 {
+		// An idle expiry is routine housekeeping, not an outcome, so it is debug.
+		p.logger.Debug("imap: pool closed idle connections", "closed", len(expired), "idle_timeout", p.idleTTL)
+	}
 
 	if c == nil {
 		return nil, nil
@@ -315,6 +327,10 @@ func (p *Pool) takeFree(ctx context.Context) (*Conn, error) {
 		// let checkout fall back to a fresh dial, which satisfies a caller that
 		// does not need the old mailbox rather than failing the whole Acquire.
 		_ = c.client.Close()
+		// Losing a pooled connection and dialling a new one is an outcome an
+		// operator should see at the default level: the pool recovered, and the
+		// error says why it had to.
+		p.logger.Info("imap: pool discarded an unusable connection", "error", err)
 		return nil, nil
 	}
 	return c, nil
@@ -350,6 +366,9 @@ func (p *Pool) revive(ctx context.Context, c *Conn) error {
 	_ = c.client.Close()
 	c.client = client
 	c.moveSupport = nil
+	// A replaced connection is an outcome — the pool lost one and carried on —
+	// so it is one info line, unlike the per-command traffic it took to notice.
+	p.logger.InfoContext(ctx, "imap: pool reconnected a dropped connection", "mailbox", c.mailbox)
 	return nil
 }
 
