@@ -415,6 +415,12 @@ a[aria-current="page"] {
 
 .mail-toolbar-actions {
   display: flex;
+  /* Compose is a control and the seven destinations beside it are links with no
+   * box of their own, so without this they stretched to the button's 36px and
+   * kept their text at the top of it: the links' ink sat 7px above the row's
+   * centre and 9px above the Compose label. Centred, not baseline, because the
+   * bar above this row is centred and so are the sheet's other action rows. */
+  align-items: center;
   gap: var(--space-2);
 }
 
@@ -3050,6 +3056,10 @@ kbd {
 .calendar-form .actions {
   display: flex;
   flex-wrap: wrap;
+  /* Save changes is a button and, on an existing event, Delete is a bare link
+   * beside it: stretched to the button's box the link's text would ride the top
+   * of it, the same ink offset the mail toolbar had. */
+  align-items: center;
   gap: var(--space-2);
   margin-top: var(--space-3);
 }
