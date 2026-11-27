@@ -92,10 +92,11 @@ htmx applies an answer by swapping the poller element; there is no "hold this re
 poller therefore default-prevents `htmx:before:swap` for its own answer while the count is non-zero —
 which cancels the whole answer, out-of-band tasks included — and re-issues the same request (through
 `htmx.ajax`, against the poller's own markup) when the count returns to zero. Cost, stated honestly: an
-event that arrives while a modal is open is not queued; the list is not re-rendered until the next
-event or the 25s timeout re-arm. The server has already reconciled its cache before rendering the
-answer, so the cache stays right — it is the render that is held back. This is the same trade the
-existing compose path makes.
+event that arrives while a modal is open is not queued; the answer is dropped, and because the swap
+was cancelled no poll is left in flight, so nothing can re-arm it on its own — the list stays stale
+until a dialog closes and `rearm()` re-issues the request through `htmx.ajax`. The server has already
+reconciled its cache before rendering the answer, so the cache stays right — it is the render that is
+held back. This is the same trade the existing compose path makes.
 
 **The runtime behaviour is unproven by `go test`.** There is no JS harness in this repo, so the tests
 are source assertions over the bytes the server serves plus one template parse: they pin the counter,
