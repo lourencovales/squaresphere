@@ -231,7 +231,7 @@ scrolls away with the document and reads far negative. 600px is well short of
 the document bottom, where even a static footer would coincidentally reach the
 viewport bottom and pass. Height alone (`mail.footer-height`) would not notice.
 
-The search route is a fixed query (`/mail/search?folder=INBOX&subject=Fixture&scope=folder`)
+The search route is a fixed query (`/mail/search?folder=INBOX&subject=Fixture&scope=all`)
 against the fixture corpus `scripts/seed-mail.sh test1` appends to INBOX. An INBOX
 without the corpus fails the run at the ready selector instead of pinning an empty
 result page, so seed the fixture first (see the gotchas below).
