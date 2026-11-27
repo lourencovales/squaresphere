@@ -150,9 +150,18 @@ func (m *Mover) Move(ctx context.Context, conn MoveConn, userID int64, mailbox s
 		return MoveResult{}, fmt.Errorf("imap: move %q to %q: %w", mailbox, dest, err)
 	}
 	result := MoveResult{Moved: uidsToIMAP(uids), DestUIDs: destUIDs, MessageIDs: messageIDs}
-	if len(destUIDs) == 0 && len(messageIDs) > 0 {
-		m.logger.DebugContext(ctx, "imap: move: server reported no COPYUID, the undo resolves by Message-ID",
-			"user_id", userID, "mailbox", mailbox, "destination", dest, "messages", len(messageIDs))
+	if len(destUIDs) == 0 {
+		// Two ways to end up without destination UIDs, and they differ in what
+		// the undo can do: a server without UIDPLUS was known in advance, so
+		// the Message-IDs stand in; a UIDPLUS server that answered MOVE without
+		// a COPYUID leaves the undo with no identity at all.
+		if uidPlus {
+			m.logger.DebugContext(ctx, "imap: move: server advertised UIDPLUS but reported no COPYUID, the move has no destination UIDs and is not undoable",
+				"user_id", userID, "mailbox", mailbox, "destination", dest)
+		} else if len(messageIDs) > 0 {
+			m.logger.DebugContext(ctx, "imap: move: server reported no COPYUID, the undo resolves by Message-ID",
+				"user_id", userID, "mailbox", mailbox, "destination", dest, "messages", len(messageIDs))
+		}
 	}
 
 	// The UIDVALIDITY the source was just selected under is the one its cache

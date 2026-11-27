@@ -108,6 +108,18 @@ Re-derived against the render before implementing (engineering-lessons §1).
   (`undo.ErrNotFound`, rendered as the 404 error partial), which is also why an
   expiration tells nothing about whether an id existed.
 
+- **A non-htmx response duplicates the `#toast` id, harmlessly** (review P2).
+  `Renderer.Render` wraps a fragment in `base.html` for a request without
+  `HX-Request`, so a full-page render of `message-list-toast` puts the
+  `toast-oob` `<div id="toast">` inside `#main` while `base.html`'s empty region
+  outside `#main` still carries the same id. The toast's message is visible and
+  its undo works either way: the undo is a real form post, so it needs neither
+  htmx nor the out-of-band swap, and the duplicate id only means a script
+  querying `#toast` finds the first one. This is the pre-existing pattern
+  `folder-list-oob` already has in `message-list` and `realtime`, not a new
+  defect the toast introduces; the htmx path — every path these actions are
+  reached by — has the region outside the targets and no duplicate.
+
 ## Implementation
 
 - **New `internal/undo`**: `Stack` bounded by `DefaultMaxSize = 50` /

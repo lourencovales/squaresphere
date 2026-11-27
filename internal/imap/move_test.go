@@ -623,6 +623,31 @@ func TestMoverCapturesMessageIDsWithoutUIDPLUS(t *testing.T) {
 	}
 }
 
+// TestMoverLogsAUIDPLUSMoveWithoutCOPYUID proves the second way to end up with
+// no destination UIDs is named in the log: a UIDPLUS server that answers MOVE
+// without a COPYUID leaves the undo without an identity, and no header fetch
+// was made to fall back on.
+func TestMoverLogsAUIDPLUSMoveWithoutCOPYUID(t *testing.T) {
+	conn := &fakeMoveConn{supports: true, uidPlus: true}
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	res, err := imap.NewMover(new(moveCache), new(moveCache), logger).
+		Move(t.Context(), conn, 7, "INBOX", []uint32{3}, "Junk")
+	if err != nil {
+		t.Fatalf("Move: %v", err)
+	}
+	if len(res.DestUIDs) != 0 || len(res.MessageIDs) != 0 {
+		t.Errorf("result = %+v, want no undo identity", res)
+	}
+	if len(conn.fetched) != 0 {
+		t.Errorf("fetched = %v, want no header fetch on a UIDPLUS server", conn.fetched)
+	}
+	if got := logs.String(); !strings.Contains(got, "advertised UIDPLUS but reported no COPYUID") {
+		t.Errorf("logs = %q, want the missing COPYUID logged", got)
+	}
+}
+
 // TestMoverMovesWithoutAnUndoWhenTheHeaderFetchFails proves the header fetch is
 // for the undo only: its failure is logged and the move still happens.
 func TestMoverMovesWithoutAnUndoWhenTheHeaderFetchFails(t *testing.T) {

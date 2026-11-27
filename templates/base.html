@@ -38,7 +38,7 @@
      remove it. Empty on a page load: a toast describes what just happened, and a
      reload did not just happen. role="status"/aria-live="polite" because the
      region is there before the text is, which is the only way the text is
-     announced; static/ui.js dismisses it after the undo timeout. -->
+     announced; static/toast.js dismisses it after the undo timeout. -->
 <div id="toast" class="toast-region" role="status" aria-live="polite"></div>
 <!-- Outside #main and every htmx target, so no swap can remove the line it
      reports on. static/ui.js mirrors navigator.onLine into it. The mode bar is

@@ -19,7 +19,7 @@ import (
 )
 
 // The stack's parameters. They are named here because the toast's dismissal
-// timer (static/ui.js) and the stack's expiry are the same 30 seconds: a toast
+// timer (static/toast.js) and the stack's expiry are the same 30 seconds: a toast
 // offering an undo that had already expired would be a lie, so the two numbers
 // travel together.
 const (
