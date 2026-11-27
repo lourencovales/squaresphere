@@ -59,11 +59,11 @@ func TestMessageViewConsultsPersistedCacheOnColdL1(t *testing.T) {
 	s := remoteServer(t, htmlOnlySource(real), nil, WithRenderStore(store))
 
 	first := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", sanitize.RemoteAsk, origin)
-	if !strings.Contains(string(first.HTMLBody), "persisted sentinel") {
-		t.Errorf("cold L1 did not read the persisted render:\n%s", first.HTMLBody)
+	if !strings.Contains(first.SRCDoc, "persisted sentinel") {
+		t.Errorf("cold L1 did not read the persisted render:\n%s", first.SRCDoc)
 	}
-	if strings.Contains(string(first.HTMLBody), "the real body") {
-		t.Errorf("deep cache miss re-sanitized despite a persisted hit:\n%s", first.HTMLBody)
+	if strings.Contains(first.SRCDoc, "the real body") {
+		t.Errorf("deep cache miss re-sanitized despite a persisted hit:\n%s", first.SRCDoc)
 	}
 	if len(store.gets) != 1 {
 		t.Fatalf("persisted Get calls = %d, want 1", len(store.gets))
@@ -75,8 +75,8 @@ func TestMessageViewConsultsPersistedCacheOnColdL1(t *testing.T) {
 	// The hit is promoted into L1: the second open is served from memory and
 	// never asks the persisted store again.
 	second := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", sanitize.RemoteAsk, origin)
-	if !strings.Contains(string(second.HTMLBody), "persisted sentinel") {
-		t.Errorf("promoted L1 entry was not served:\n%s", second.HTMLBody)
+	if !strings.Contains(second.SRCDoc, "persisted sentinel") {
+		t.Errorf("promoted L1 entry was not served:\n%s", second.SRCDoc)
 	}
 	if len(store.gets) != 1 {
 		t.Errorf("persisted Get calls after promotion = %d, want 1", len(store.gets))
@@ -99,8 +99,8 @@ func TestMessageViewPersistsRenderOnDeepMiss(t *testing.T) {
 	s := remoteServer(t, htmlOnlySource(body), nil, WithRenderStore(store))
 
 	view := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", sanitize.RemoteAsk, "http://example.com")
-	if !strings.Contains(string(view.HTMLBody), "fresh") {
-		t.Fatalf("deep miss did not render the body:\n%s", view.HTMLBody)
+	if !strings.Contains(view.SRCDoc, "fresh") {
+		t.Fatalf("deep miss did not render the body:\n%s", view.SRCDoc)
 	}
 	key := renderCacheKeyPersisted(user.ID, folder, uid, sanitize.RemoteAsk)
 	if len(store.puts) != 1 || store.puts[0] != key {

@@ -106,7 +106,7 @@ func TestSanitizeProbesThroughFetch(t *testing.T) {
 			if strings.Contains(doc, "'self'") {
 				t.Errorf("message-frame CSP still uses 'self', which never matches an opaque origin:\n%s", doc)
 			}
-			if want := "img-src " + sanitizeMessageOrigin + " data:"; !strings.Contains(doc, want) {
+			if want := "img-src " + sanitizeMessageOrigin + ";"; !strings.Contains(doc, want) {
 				t.Errorf("message-frame CSP does not name the request origin %q:\n%s", want, doc)
 			}
 		})

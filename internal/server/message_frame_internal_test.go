@@ -39,7 +39,7 @@ func TestMessageViewRendersSandboxedFrame(t *testing.T) {
 	// frameDoc returns the srcdoc source; one more unescape yields the attribute
 	// values the browser decodes (the CSP quotes are entity-escaped on the way in).
 	frameDecoded := html.UnescapeString(frame)
-	wantCSP := `content="default-src 'none'; img-src http://example.com data:; style-src 'unsafe-inline'"`
+	wantCSP := `content="default-src 'none'; img-src http://example.com; style-src 'unsafe-inline'"`
 	if !strings.Contains(frameDecoded, wantCSP) {
 		t.Errorf("message frame missing strict CSP %q:\n%s", wantCSP, frame)
 	}

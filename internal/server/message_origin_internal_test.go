@@ -15,6 +15,24 @@ import (
 // trusted only when the transport peer is a configured trusted proxy — the same
 // rule X-Forwarded-For follows. A direct client sending X-Forwarded-Proto gets
 // the request's own scheme, so it cannot spoof the frame's CSP origin.
+// TestRequestOriginTrustsHostVerbatim pins the accepted trade-off: r.Host is
+// taken verbatim, with no allowlist, so a client that reaches the server
+// directly can make its own frame CSP name a host of its choosing. That is
+// self-inflicted — the message-scope CSP only governs the requester's own
+// document, the root-relative part URLs still resolve against the real page
+// origin so their inline images are the ones blocked, and the render cache is
+// keyed by origin, so no other user's render is affected. Pinned here so the
+// absence of validation is a decision on record rather than an oversight.
+func TestRequestOriginTrustsHostVerbatim(t *testing.T) {
+	var s Server
+	r := httptest.NewRequest(http.MethodGet, "http://webmail.test/mail/message", nil)
+	r.Host = "evil.example"
+
+	if got, want := s.requestOrigin(r), "http://evil.example"; got != want {
+		t.Errorf("requestOrigin = %q, want %q (the host is echoed verbatim)", got, want)
+	}
+}
+
 func TestRequestOrigin(t *testing.T) {
 	trustedPeers := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
 

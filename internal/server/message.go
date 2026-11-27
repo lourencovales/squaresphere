@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"html/template"
 	"mime"
 	"net/http"
 	"net/url"
@@ -131,14 +130,6 @@ type MessageView struct {
 	// all (D11).
 	MoveAvailable bool
 
-	// HTMLBody is the sanitized, remote-content-processed HTML body, set when
-	// the HTML part is the one rendered: the reader's HTML preference, or a
-	// plain preference over an HTML-only body with no text to extract
-	// (ticket 19). ADR-0008 prefers a plain part whenever one exists. It is the
-	// payload the render-cache tests assert on and must NEVER be rendered
-	// directly: SRCDoc is the only render path, and rendering this in the outer
-	// document would put mail HTML outside the sandboxed frame.
-	HTMLBody template.HTML
 	// RemoteBlocked reports that remote images were blocked and a click-to-load
 	// banner should be offered. RemoteNever reports that they are blocked for
 	// good and no banner should be shown.
@@ -586,7 +577,6 @@ func (s *Server) renderHTMLBody(ctx context.Context, view *MessageView, m *mailp
 	// marks external links for the parent's leave-confirmation and carries the
 	// message-scope CSP. It operates on already-sanitized HTML, so javascript:
 	// has already been removed.
-	view.HTMLBody = template.HTML(body) // #nosec G203 -- RenderBody sanitizes the untrusted HTML.
 	view.SRCDoc = sanitize.MessageDocument(body, sanitize.MessageScopeCSP(origin, policy == sanitize.RemoteAllow))
 	if !remoteBlocked {
 		return
@@ -716,6 +706,21 @@ func loadImagesURL(folder string, page int, uid uint32, back string) string {
 // direct client cannot spoof the scheme. Only http and https are accepted, and
 // the host always comes from the request, so even a trusted proxy's header can
 // never point the policy at a different host.
+//
+// The host is trusted verbatim, with no allowlist, and that is deliberate
+// (sanitization review P2-4). A client that reaches the server directly with
+// Host: evil.example gets a frame CSP naming http://evil.example, and the impact
+// is self-inflicted only: that CSP governs the requester's own frame document,
+// it cannot widen anyone else's policy, and the render cache key includes the
+// origin (renderCacheKey), so one origin's render is never served for another.
+// The requester loses its own inline images rather than gaining anything — the
+// body's root-relative /mail/message/part URLs resolve against the real page
+// origin, so the mismatched CSP blocks exactly those fetches. Validating would
+// be better only if there were a configured list of names to validate against;
+// there is not. server.base_url is a single canonical URL (config.Server), not
+// an allowlist, and is not consulted here. What would change this: a deployment
+// behind a proxy that fixes Host, or a future ticket that derives an allowlist
+// from server.base_url.
 func (s *Server) requestOrigin(r *http.Request) string {
 	scheme := "http"
 	if r.TLS != nil {

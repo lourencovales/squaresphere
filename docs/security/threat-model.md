@@ -171,16 +171,26 @@ the authority:
 - **Render in an opaque-origin sandbox.** The body is wrapped in its own document
   and delivered via `srcdoc` to `<iframe sandbox="">` — the empty sandbox token
   list, so no scripts, no forms, no same-origin access — with its own stricter
-  CSP (`default-src 'none'; img-src <request origin> data:; style-src
+  CSP (`default-src 'none'; img-src <request origin>; style-src
   'unsafe-inline'`, `sanitize.MessageScopeCSP`). The origin is named explicitly
   rather than `'self'` because an **opaque origin never matches `'self'`**.
-  When the origin is empty no same-origin source is ever named; under
-  `RemoteAllow` the policy still widens `img-src` to `http:`/`https:`, exactly as
-  it otherwise does. It is unaffected by the parent response's frame policy.
+  The policy names only sources the sanitizer can emit — the same origin for
+  `cid:` part URLs, and `http:`/`https:` under `RemoteAllow` — so the frame CSP
+  is never looser than the sanitizer. When the origin is empty no same-origin
+  source is named and the list falls back to `img-src 'none'` (an empty source
+  list is not valid CSP); under `RemoteAllow` it still widens to
+  `http:`/`https:`, exactly as it otherwise does. The origin is the request's
+  `Host` taken verbatim, with no allowlist: a client reaching the server
+  directly can make *its own* frame CSP name a host of its choosing, which is
+  self-inflicted only — that CSP governs the requester's own document, the body's
+  root-relative part URLs still resolve against the real page origin, so its own
+  inline images are the ones blocked, and the render cache key includes the
+  origin, so no other user's render is affected. It is unaffected by the parent
+  response's frame policy.
   `internal/server/message.go`, ADR-0005, ADR-0009.
   Covered by `TestMessageViewRendersSandboxedFrame`,
   `TestMessageFrameRemovesJavascriptLinks`, `TestMessageScopeCSPNamesRequestOrigin`,
-  `TestMessageScopeCSPEmptyIsDataOnly`.
+  `TestMessageScopeCSPEmptyFailsClosed`.
 
 The outer document is additionally covered by the app-global CSP
 (`default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline';
@@ -207,13 +217,17 @@ Covered by `TestRenderBodyBlocksRemoteImagesByDefault`,
 `TestRenderBodyUnknownCIDIsBlocked`, and the integration test
 
 **A defect the v1.0 adversarial pass found here, now fixed.** The frame's CSP was
-built without knowing the policy, so it named only the request origin and
-`data:` even under `RemoteAllow` — the body kept the remote `src` while the policy
-forbade fetching it, making click-to-load a no-op. Security *held* (it failed
-closed), but the feature was dead and this paragraph described behaviour that did
-not happen. `MessageScopeCSP` now takes the policy and widens `img-src` to
-`http:`/`https:` only when the user has allowed remote content, pinned by
-`TestMessageScopeCSPWidensOnlyWhenRemoteIsAllowed`.
+built without knowing the policy, so it named only the request origin even under
+`RemoteAllow` — the body kept the remote `src` while the policy forbade fetching
+it, making click-to-load a no-op. Security *held* (it failed closed), but the
+feature was dead and this paragraph described behaviour that did not happen.
+`MessageScopeCSP` now takes the policy and widens `img-src` to `http:`/`https:`
+only when the user has allowed remote content, pinned by
+`TestMessageScopeCSPWidensOnlyWhenRemoteIsAllowed`. That policy also carried a
+`data:` `img-src` source, which the sanitizer strips from every URL: an
+unreachable allowance that would have pre-approved a later loosening of the
+policy. The token is gone, so the CSP names no source the policy cannot emit and
+falls back to `img-src 'none'`, pinned by `TestMessageScopeCSPEmptyFailsClosed`.
 `TestSanitizeRemoteImageBlocked` (`tests/integration/sanitize_test.go`).
 
 ### T3 — Cross-site request forgery
@@ -559,12 +573,13 @@ gap:
 | Finding | Disposition |
 | --- | --- |
 | T1 said an empty origin "allows `data:` images only and is never widened"; `MessageScopeCSP` widens `img-src` to `http:`/`https:` under `RemoteAllow` even with an empty origin | **Claim corrected** (T1); the boundary held because `requestOrigin` always returns `scheme://host` |
+| T1's frame CSP named a `data:` `img-src` source the sanitizer policy never emits — a CSP looser than the sanitizer, so a later policy loosening would have been pre-approved | **Fixed** — the token is dropped; the empty-origin fallback is `img-src 'none'` rather than an empty source list, pinned by `TestMessageScopeCSPNamesRequestOrigin`, `TestMessageScopeCSPWidensOnlyWhenRemoteIsAllowed` and `TestMessageScopeCSPEmptyFailsClosed` |
 | T12 said panics render "with the request id"; the id is in the `X-Request-Id` header and the log, not the body | **Claim corrected** (T12) |
 | T5 said the vault key "comes from the environment"; it may also be `session.encryption_key` in TOML | **Claim corrected** (T5) |
 | T10 named only the FTS5 match as dynamic SQL; `internal/storage/migratestore` also assembles SQL from table/column-name constants | **Claim corrected** (T10) |
 | The anonymous login form's double-submit CSRF cookie could be fixated by an attacker controlling a sibling subdomain | **Fixed** — the cookie is now `__Host-webmail_csrf`, bound to the exact origin; T3 updated, pinned by `TestLoginCSRFCookieIsHostBound` and `TestLoginIgnoresLegacyCSRFCookie` |
 | iMIP `storeAttendeeResponse` built a DAV path from the sender-controlled `inv.master.UID` via `url.PathEscape`, so `../../victim` became `..%2F..%2Fvictim.ics` | **Fixed** — `calendarUIDComponent` refuses a separator, a leading dot, an empty UID or a control character before the path is built; pinned by `TestCalendarUIDComponent` and `TestStoreAttendeeResponseRefusesHostileUID` |
-| `HTMLBody` is not rendered by any template; a future template rendering it would put mail HTML in the outer document | **Documented** — the field comment now states `SRCDoc` is the only render path and `HTMLBody` must never be rendered directly |
+| `MessageView.HTMLBody` (`template.HTML` of untrusted-derived bytes) was rendered by no template; a future `{{.HTMLBody}}` would have put mail HTML in the outer document, outside the frame's `default-src 'none'` | **Fixed — the field is gone.** `SRCDoc` is the only render path, it is a plain `string`, so it carries no pre-authorized trust marker, and the render-cache tests assert on it instead |
 | T7 per-part bounds were verified only at the global body cap; `readBytesBounded`/`maxPartBytes` had no bomb/nesting/oversize-part test | **Test added** — `TestParseBombPartIsCappedAndPartErrorsCollected` pins the per-part cap and per-part error collection beside the existing nesting and single-part-cap tests |
 | The username-folded rate-limit key adds little against a target whose webmail username is a known e-mail address | **No drift**; recorded so the mitigation is not over-read |
 

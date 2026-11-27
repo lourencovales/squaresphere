@@ -89,8 +89,8 @@ func TestMessageRenderHookAbortFallsBackToPlain(t *testing.T) {
 	if view.Body != "plain body" {
 		t.Errorf("body after Abort = %q, want the plain part %q", view.Body, "plain body")
 	}
-	if view.HTMLBody != "" {
-		t.Errorf("Abort produced an HTML frame: %q", view.HTMLBody)
+	if view.SRCDoc != "" {
+		t.Errorf("Abort produced an HTML frame: %q", view.SRCDoc)
 	}
 }
 

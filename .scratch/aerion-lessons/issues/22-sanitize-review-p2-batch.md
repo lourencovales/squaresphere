@@ -1,6 +1,6 @@
 # 22: Close the three P2 sanitization/security loose ends
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** (none)
 
@@ -76,3 +76,52 @@ not a validation list.
 `internal/server/render_persisted_internal_test.go`,
 `internal/server/message_remote_internal_test.go`, `docs/adr/0005-two-csp-scopes.md`,
 `docs/adr/0009-message-frame-csp-origin.md`, `docs/security/threat-model.md`.
+
+## Implementation note
+
+All three P2s closed at HEAD c1352a5 (+ this change); line numbers re-derived, the review's
+`message.go` numbers had moved with tickets 19/20.
+
+**P2-1 — gone.** `MessageScopeCSP` (`internal/sanitize/render.go:46`) now builds the `img-src`
+source list from a `[]string` that can only hold the request origin and, under `RemoteAllow`,
+`http:`/`https:`. The empty-origin fallback is the single token `'none'` (`img-src 'none';`), so
+an origin-less request fails closed instead of emitting an empty, invalid source list. No `data:`
+token remains anywhere in the policy, and the doc comment states the invariant: the CSP names no
+source the sanitizer cannot emit, so a future policy loosening cannot be pre-approved by the
+header. Tests: `TestMessageScopeCSPNamesRequestOrigin` and
+`TestMessageScopeCSPWidensOnlyWhenRemoteIsAllowed` assert the new strings and that `data:` appears
+nowhere; `TestMessageScopeCSPEmptyIsDataOnly` became `TestMessageScopeCSPEmptyFailsClosed`. The
+two integration-lane expectations that quoted the old string
+(`tests/integration/sanitize_test.go`, `tests/faketier/sanitize_test.go`) and the frame pin in
+`internal/server/message_frame_internal_test.go` were updated with it. Docs: ADR-0005, ADR-0009
+and T1 in `docs/security/threat-model.md` (claimed policy, the "previous correction" paragraph and
+its disposition row) now state the origin-only policy and the `'none'` fallback.
+
+**P2-2 — deleted, not renamed.** `MessageView.HTMLBody` and the `template.HTML(body)` conversion
+are gone; `SRCDoc` is the only render path and stays a plain `string`, so no pre-authorized trust
+marker of mail-derived bytes exists on the view or in the package. The render-cache tests now
+assert through `SRCDoc`: `TestMessageViewConsultsPersistedCacheOnColdL1`,
+`TestMessageViewPersistsRenderOnDeepMiss`, `TestMessageViewServesSecondRenderFromCache`,
+`TestMessageViewUIDValidityChangeMissesCache` and `TestMessageRenderHookAbortFallsBackToPlain`
+(`plugin_seams_internal_test.go`). `docs/security/threat-model.md`'s disposition row now reads
+"Fixed — the field is gone".
+
+**P2-4 — accepted, documented in code.** No configured host list exists to validate against: the
+only host-shaped config is `server.base_url` (`internal/config/config.go:70`, validated as a single
+absolute URL at `:536-537`), a canonical URL rather than an allowlist, and it is not plumbed into
+the server (its only reader is the startup log line in `cmd/webmail/main.go`). Adding a new config
+key was out of scope for this ticket, so the fix is the comment at `requestOrigin`
+(`internal/server/message.go`): a hostile `Host` shapes only the requester's own frame CSP, cannot
+widen another user's policy, loses the requester its own inline images (the body's root-relative
+part URLs resolve against the real page origin) and cannot cross the render cache, which is keyed
+by origin. It records what would change the decision (a proxy that fixes `Host`, or an allowlist
+derived from `server.base_url`). Pinned as accepted behaviour by
+`TestRequestOriginTrustsHostVerbatim`. The same caveat is stated in T1 of the threat model.
+
+Validation: `go build ./...`, `go vet ./...`, `go test ./internal/sanitize/ ./internal/server/
+-count=1` pass. No user-visible rendering change: the cid: part URLs still resolve to the same
+origin and `RemoteAllow` still permits `http:`/`https:`.
+
+Left alone deliberately: `docs/blueprint.json` / `docs/BLUEPRINT.md` still describe the blueprint's
+original `img-src 'self' data:` for task 5.4 — that is the plan of record, rendered by
+`scripts/render-blueprint.py`, and ADR-0009 (with this change) is what the code follows.

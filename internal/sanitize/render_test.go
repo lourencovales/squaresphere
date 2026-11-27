@@ -10,12 +10,17 @@ import (
 
 // TestMessageScopeCSPNamesRequestOrigin pins the opaque-origin refinement: the
 // message frame CSP must name the request's own scheme+host, not the 'self'
-// token (which an opaque origin never matches).
+// token (which an opaque origin never matches). It also pins that the policy
+// names no source the sanitizer never emits: the CSP is never looser than the
+// policy, so a later policy loosening cannot be pre-approved by the header.
 func TestMessageScopeCSPNamesRequestOrigin(t *testing.T) {
 	got := MessageScopeCSP("https://mail.example.test", false)
-	want := "default-src 'none'; img-src https://mail.example.test data:; style-src 'unsafe-inline'"
+	want := "default-src 'none'; img-src https://mail.example.test; style-src 'unsafe-inline'"
 	if got != want {
 		t.Errorf("MessageScopeCSP = %q, want %q", got, want)
+	}
+	if strings.Contains(got, "data:") {
+		t.Errorf("CSP names data:, which the sanitizer policy never emits: %q", got)
 	}
 }
 
@@ -25,11 +30,11 @@ func TestMessageScopeCSPNamesRequestOrigin(t *testing.T) {
 // to a wildcard, and never to file:/blob:.
 func TestMessageScopeCSPWidensOnlyWhenRemoteIsAllowed(t *testing.T) {
 	allowed := MessageScopeCSP("https://mail.example.test", true)
-	want := "default-src 'none'; img-src https://mail.example.test data: http: https:; style-src 'unsafe-inline'"
+	want := "default-src 'none'; img-src https://mail.example.test http: https:; style-src 'unsafe-inline'"
 	if allowed != want {
 		t.Errorf("allowRemote CSP = %q, want %q", allowed, want)
 	}
-	for _, forbidden := range []string{"*", "file:", "blob:", "'self'"} {
+	for _, forbidden := range []string{"*", "file:", "blob:", "data:", "'self'"} {
 		if strings.Contains(allowed, forbidden) {
 			t.Errorf("allowRemote CSP contains %q: %q", forbidden, allowed)
 		}
@@ -41,15 +46,16 @@ func TestMessageScopeCSPWidensOnlyWhenRemoteIsAllowed(t *testing.T) {
 	}
 }
 
-// TestMessageScopeCSPEmptyIsDataOnly pins the fallback: with no usable origin
-// the policy narrows to data: images and never widens to https: or a wildcard.
-func TestMessageScopeCSPEmptyIsDataOnly(t *testing.T) {
+// TestMessageScopeCSPEmptyFailsClosed pins the fallback: with no usable origin
+// the source list is the single token 'none' — a valid, empty source list —
+// rather than an empty img-src or a data: allowance the policy never emits.
+func TestMessageScopeCSPEmptyFailsClosed(t *testing.T) {
 	got := MessageScopeCSP("", false)
-	want := "default-src 'none'; img-src data:; style-src 'unsafe-inline'"
+	want := "default-src 'none'; img-src 'none'; style-src 'unsafe-inline'"
 	if got != want {
 		t.Errorf("MessageScopeCSP(\"\") = %q, want %q", got, want)
 	}
-	for _, forbidden := range []string{"https:", "http:", "*", "'self'"} {
+	for _, forbidden := range []string{"https:", "http:", "*", "data:", "'self'"} {
 		if strings.Contains(got, forbidden) {
 			t.Errorf("empty-origin CSP widens to %q: %q", forbidden, got)
 		}

@@ -140,24 +140,24 @@ func TestMessageViewServesSecondRenderFromCache(t *testing.T) {
 
 	// Same identity, policy and origin: the cached body is served verbatim.
 	hit := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", sanitize.RemoteAsk, origin)
-	if !strings.Contains(string(hit.HTMLBody), "cached sentinel") {
-		t.Errorf("identical render did not come from the cache:\n%s", hit.HTMLBody)
+	if !strings.Contains(hit.SRCDoc, "cached sentinel") {
+		t.Errorf("identical render did not come from the cache:\n%s", hit.SRCDoc)
 	}
-	if strings.Contains(string(hit.HTMLBody), "the real body") {
-		t.Errorf("identical render re-sanitized instead of using the cache:\n%s", hit.HTMLBody)
+	if strings.Contains(hit.SRCDoc, "the real body") {
+		t.Errorf("identical render re-sanitized instead of using the cache:\n%s", hit.SRCDoc)
 	}
 
 	// A different remote-image policy is a different key, so it re-renders.
 	allow := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", sanitize.RemoteAllow, origin)
-	if !strings.Contains(string(allow.HTMLBody), "the real body") {
-		t.Errorf("different policy did not miss the cache:\n%s", allow.HTMLBody)
+	if !strings.Contains(allow.SRCDoc, "the real body") {
+		t.Errorf("different policy did not miss the cache:\n%s", allow.SRCDoc)
 	}
 
 	// A different frame origin is a different key too: the CSP is baked into
 	// the rendered document, so it must not be shared across origins.
 	other := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", sanitize.RemoteAsk, "https://other.test")
-	if !strings.Contains(string(other.HTMLBody), "the real body") {
-		t.Errorf("different origin did not miss the cache:\n%s", other.HTMLBody)
+	if !strings.Contains(other.SRCDoc, "the real body") {
+		t.Errorf("different origin did not miss the cache:\n%s", other.SRCDoc)
 	}
 }
 
@@ -181,11 +181,11 @@ func TestMessageViewUIDValidityChangeMissesCache(t *testing.T) {
 	s := remoteServer(t, src, nil, WithRenderCache(cache))
 
 	view := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", sanitize.RemoteAsk, origin)
-	if strings.Contains(string(view.HTMLBody), "stale sentinel") {
-		t.Errorf("a render from the old UIDVALIDITY was served for the new folder:\n%s", view.HTMLBody)
+	if strings.Contains(view.SRCDoc, "stale sentinel") {
+		t.Errorf("a render from the old UIDVALIDITY was served for the new folder:\n%s", view.SRCDoc)
 	}
-	if !strings.Contains(string(view.HTMLBody), "recreated folder body") {
-		t.Errorf("the new UIDVALIDITY did not re-render the body:\n%s", view.HTMLBody)
+	if !strings.Contains(view.SRCDoc, "recreated folder body") {
+		t.Errorf("the new UIDVALIDITY did not re-render the body:\n%s", view.SRCDoc)
 	}
 }
 

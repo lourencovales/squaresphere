@@ -22,31 +22,39 @@ var messageFrameCSS string
 
 // MessageScopeCSP builds the Content-Security-Policy for the sandboxed message
 // iframe's srcdoc document. ADR-0005 names this scope as
-// "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'", but a
-// frame with sandbox="" (no allow-same-origin) has an opaque origin, and the
-// 'self' token never matches an opaque origin — it would block this app's own
+// "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'", but a frame
+// with sandbox="" (no allow-same-origin) has an opaque origin, and the 'self'
+// token never matches an opaque origin — it would block this app's own
 // same-origin /mail/message/part inline-image URLs. We therefore name the
-// request's own origin explicitly instead of the token.
+// request's own origin explicitly instead of the token (ADR-0009).
 //
-// origin is "scheme://host". When it is empty no same-origin source is named in
-// img-src; the policy still widens to http: and https: under allowRemote,
-// exactly as it does for a non-empty origin.
+// The policy names only sources the sanitizer policy can actually emit: the same
+// origin for cid: part URLs, and http:/https: under allowRemote. It is never
+// looser than the sanitizer, so a future policy loosening cannot be pre-approved
+// by the header — it would have to widen this CSP deliberately too.
+//
+// origin is "scheme://host". When it is empty no same-origin source is named and
+// the source list falls back to the single token 'none' — an empty list is
+// invalid CSP and would be read as no restriction. Under allowRemote the policy
+// still widens to http: and https:, exactly as it does for a non-empty origin.
 //
 // allowRemote widens img-src for a message whose remote content the user has
 // explicitly allowed (RemoteAllow). Without it the policy and the body disagree
 // and the feature is dead — the body keeps the remote src while the policy
 // forbids fetching it, so click-to-load does nothing. http: and https: are named
-// rather than a wildcard, so the frame still cannot reach file:, blob:, or a
-// data: document.
+// rather than a wildcard, so the frame still cannot reach file: or blob:.
 func MessageScopeCSP(origin string, allowRemote bool) string {
-	img := "data:"
+	sources := make([]string, 0, 3)
 	if origin != "" {
-		img = origin + " data:"
+		sources = append(sources, origin)
 	}
 	if allowRemote {
-		img += " http: https:"
+		sources = append(sources, "http:", "https:")
 	}
-	return "default-src 'none'; img-src " + img + "; style-src 'unsafe-inline'"
+	if len(sources) == 0 {
+		sources = append(sources, "'none'")
+	}
+	return "default-src 'none'; img-src " + strings.Join(sources, " ") + "; style-src 'unsafe-inline'"
 }
 
 // MessageDocument prepares an already-sanitized message body for the sandboxed

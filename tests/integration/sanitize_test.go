@@ -162,7 +162,7 @@ func TestSanitizeProbesThroughFetch(t *testing.T) {
 			if want := `http-equiv="Content-Security-Policy"`; !strings.Contains(doc, want) {
 				t.Errorf("rendered frame document is missing the CSP meta %s:\n%s", want, doc)
 			}
-			if want := "img-src " + sanitizeMessageOrigin + " data:"; !strings.Contains(doc, want) {
+			if want := "img-src " + sanitizeMessageOrigin + ";"; !strings.Contains(doc, want) {
 				t.Errorf("message-frame CSP does not name the request origin %q:\n%s", sanitizeMessageOrigin, doc)
 			}
 		})
