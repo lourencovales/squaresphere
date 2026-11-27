@@ -28,7 +28,7 @@ const (
 // heading whenever the group changes, so a row whose group differs from its
 // predecessor opens a new section.
 //
-// Two rules the dispatcher keeps are written here because the table and the
+// Three rules the dispatcher keeps are written here because the table and the
 // dispatcher are maintained apart and neither may drift from the other:
 //
 //   - Esc is a ladder, and order is its whole point: the help dialog goes
@@ -40,6 +40,19 @@ const (
 //     while a dialog or the composer owns the surface. They are not prevented
 //     either, so the key keeps whatever meaning the browser gives it there.
 //     Ordinary navigation and the non-destructive keys keep working.
+//   - A mail action has three candidate targets and one order. (1) The checked
+//     rows win: when any row is checked the action applies to exactly that set,
+//     even when the keyboard cursor sits on another row. (2) With nothing checked
+//     the action belongs to the row the cursor is on. (3) The opened message is
+//     never added to that set and never substituted for it: it is a separate
+//     surface with controls of its own, and the checked set has a posting form
+//     only where the list is rendered, so with a message open the message's own
+//     controls are the only target there is. static/keyboard.js resolves (1) and
+//     (3) in one helper, actionTarget, and never falls back from a checked set to
+//     a message; rule (2) is not wired yet, because the list renders no per-row
+//     action control, so the list's actions are the ones its action bar carries
+//     (Delete, Flag, Unflag, Reply Later, Set Aside). The keyboard-shortcuts
+//     template renders the same note above the table.
 var KeyboardShortcuts = []Shortcut{
 	{Keys: "j", Action: "Select the next message in the list", Group: ShortcutGroupNavigation},
 	{Keys: "k", Action: "Select the previous message in the list", Group: ShortcutGroupNavigation},
@@ -49,9 +62,9 @@ var KeyboardShortcuts = []Shortcut{
 	{Keys: "r", Action: "Reply to the opened message", Group: ShortcutGroupReading},
 	{Keys: "f", Action: "Forward the opened message", Group: ShortcutGroupReading},
 	{Keys: "s", Action: "Toggle the flag (star) on the opened message", Group: ShortcutGroupReading},
-	{Keys: "d", Action: "Delete the opened message", Group: ShortcutGroupActions},
-	{Keys: "l", Action: "Move to Reply Later: the selected messages, or the opened message", Group: ShortcutGroupActions},
-	{Keys: "a", Action: "Move to Set Aside: the selected messages, or the opened message", Group: ShortcutGroupActions},
+	{Keys: "d", Action: "Delete the checked messages, else the opened message", Group: ShortcutGroupActions},
+	{Keys: "l", Action: "Move to Reply Later: the checked messages, else the opened message", Group: ShortcutGroupActions},
+	{Keys: "a", Action: "Move to Set Aside: the checked messages, else the opened message", Group: ShortcutGroupActions},
 	{Keys: "?", Action: "Show or hide this shortcut help", Group: ShortcutGroupActions},
 	{Keys: "x", Action: "Select or deselect the current message", Group: ShortcutGroupBulk},
 	{Keys: ";", Action: "Focus the action bar for the selected messages", Group: ShortcutGroupBulk},

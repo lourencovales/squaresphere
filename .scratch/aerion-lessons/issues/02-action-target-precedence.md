@@ -1,6 +1,6 @@
 # 02: Action-target precedence contract
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** (none)
 
@@ -52,3 +52,58 @@ The ticket writes the contract, then makes the code and the tests match it.
 `internal/web/shortcuts.go`, `templates/partials/keyboard-shortcuts.html`,
 `static/selection.js`, `static/keyboard.js`, `internal/server/actions_internal_test.go`
 or a new `internal/server/shortcut_targets_internal_test.go`.
+
+## Comments
+
+**The ticket's three states are not three DOM states in this app.** `templates/partials/mail.html`
+renders `#mail-pane` as *either* the list *or* the message (`{{if .Pane}}{{.Pane}}{{else}}list{{end}}`),
+and the two candidates live on opposite sides of that switch: the checked rows and the action bar in
+`templates/partials/message-list.html` / `bulk-actions.html`, every `[data-shortcut-action]` control in
+`templates/partials/message.html`. So "checked + focused + open" and "focused + open" cannot be
+rendered — the hierarchy is borrowed from a split-pane app. Per `docs/agents/engineering-lessons.md`
+lesson 1 the rule was re-derived against the render before it was written: rule (1) and rule (3) are
+enforced in `static/keyboard.js`'s `actionTarget`, and `TestShortcutTargetsKeepTheThreeCandidatesApart`
+holds the architecture that makes the order decidable, so a future split pane turns the test red
+rather than silently dating the contract.
+
+**Rule (2) — "no checked rows ⇒ the focused row" — has no control to act through.** The list renders no
+per-row action control; the action bar's controls post the *checked* set, so a focused row with nothing
+checked has nothing to click. It is therefore written in `internal/web/shortcuts.go` as a rule and
+named there as not wired, rather than left as prose the code contradicts. Candidate follow-up work (per
+row controls in the list partials, plus a flag-vs-unflag decision, since the bar offers two explicit
+buttons where a key has one toggle): recorded here for the parent to ticket, not built here.
+
+**`s` and `f` deliberately have no set-side target.** The bar offers *Flag* and *Unflag* as two explicit
+buttons, so one toggle key cannot choose for a mixed set, and forward takes one message. They are absent
+from `BULK_CONTROL`, which means a checked set makes them announce themselves (`webmail:shortcut`)
+instead of falling back to the message that happens to be open — rule (3) forbids that substitution.
+
+**`static/selection.js` needed no change.** Its `sync()` already writes the set into the checkboxes, and
+those boxes are the form's `uid` fields, so the boxes *are* the resolver's source of truth.
+
+**One behaviour change beyond the wording.** `d` on a list with checked rows now opens the bar's own
+delete confirmation for exactly that set (before, the key announced itself, because the only delete
+control lives in the message view). `l`/`a`'s resolution order flipped in code from "the opened
+message, otherwise the selection" to the contract's order; that is behaviour-neutral today only because
+the two surfaces never coexist, and it removes the disagreement this ticket names.
+
+## Implementation
+
+- `internal/web/shortcuts.go`: the precedence rule as rule (3) of the header comment, beside the
+  table, with the enforced/not-wired split stated; the `d`/`l`/`a` rows now read "the checked
+  messages, else the opened message".
+- `templates/partials/keyboard-shortcuts.html`: a one-paragraph "Which message does a key act on?"
+  note above the table, so `/help` and the mail page's help dialog carry it (same style as ticket 01:
+  the rule beside the table it governs). No CSS added — plain prose in the existing panel.
+- `static/keyboard.js`: `BULK_CONTROL` names the bar's set controls (delete + the two attention
+  submits), `hasCheckedRows()` reads the checked `uid` boxes, and one `actionTarget()` resolves
+  checked rows → opened message's control; `activate()`, `moveToAttention()` and therefore `d`, `f`,
+  `s`, `l`, `a` all go through it, and the header comment documents the order.
+- `internal/server/shortcut_targets_internal_test.go` (new): `TestShortcutTargetsKeepTheThreeCandidatesApart`
+  (markup of both surfaces), `TestShortcutActionTargetsFollowTheContract` (table over the five keys ×
+  the three renderable states, asserting the UID set the server acts on),
+  `TestKeyboardScriptResolvesActionTargetsInContractOrder` (resolver order and single-route cases) and
+  `TestHelpRendersTheActionTargetNote` (positive gate on both help surfaces).
+- Gate: `go build ./... && go vet ./... && go test ./...` all green (31 packages, exit 0; Postgres on
+  127.0.0.1:55432 was already up). Two mutations were checked red: an `actionTarget` without the
+  checked-first branch, and a `moveToAttention` that looks its own control up.

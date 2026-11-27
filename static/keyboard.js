@@ -9,11 +9,12 @@
 //   o / Enter  open the current message (o clicks its .message-link; Enter on a
 //              focused link is the browser's own activation)
 //   r          reply   (clicks [data-shortcut-action="reply"])
-//   d          delete  (clicks [data-shortcut-action="delete"])
+//   d          delete  (clicks the action bar's Delete for a checked set, else
+//              [data-shortcut-action="delete"])
 //   f          forward (clicks [data-shortcut-action="forward"])
 //   s          flag    (clicks [data-shortcut-action="flag"])
-//   l          move to Reply Later: the opened message's own control when one is
-//              on screen, otherwise the list's selection
+//   l          move to Reply Later (the checked rows, else the opened message's
+//              own control)
 //   a          move to Set Aside, by the same rule
 //   x          toggle the focused row's selection (dispatches
 //              webmail:selection-toggle for static/selection.js)
@@ -38,10 +39,21 @@
 // unprevented, so the browser's own meaning for it survives. Ordinary navigation
 // and non-destructive keys keep working there.
 //
+// Every mail action resolves its target in one order, which is written down
+// beside the binding table (internal/web/shortcuts.go) and rendered in the help:
+// the checked rows win, so an action applies to exactly the set the user checked;
+// with nothing checked the opened message's own control applies, and that message
+// is never added to the set or substituted for it. The list and the reader never
+// share the pane, so on the message view the message's controls are the only
+// target there is — rule three, not an exception to it. `l` and `a` used to prefer
+// the opened message over the selection; they now resolve like every other mail
+// action.
+//
 // When the current view has no control for an action (for example delete on the
-// list view, which only the opened message offers), the key still fires a
-// `webmail:shortcut` CustomEvent on <body> with {action}, so the binding is
-// observable and a later control can respond without touching this file. The
+// list view with nothing checked, which offers only the set's own Delete), the key
+// still fires a `webmail:shortcut` CustomEvent on <body> with {action}, so the
+// binding is observable and a later control can respond without touching this
+// file. It never falls back to a message the user did not target. The
 // bindings are documented in the keyboard-shortcuts template, rendered on /help
 // and in the mail page's <dialog id="keyboard-help">.
 (function () {
@@ -109,10 +121,50 @@
     return true;
   }
 
-  // activate clicks the control for action, or announces the shortcut when the
-  // current view offers none. Returns whether a control was found.
+  // BULK_CONTROL names the action bar's control for each action that can take a
+  // whole checked set: the bar's own Delete, which opens the confirmation for the
+  // checked boxes, and the two hidden attention submits, which post the whole form
+  // as one UID MOVE. Flag is absent because the bar offers Flag and Unflag as two
+  // explicit buttons and one toggle key cannot choose between them for a mixed set;
+  // reply and forward are absent because they take one message each. Absent means
+  // the action has no set-side target, never that it falls back to the message that
+  // happens to be open.
+  var BULK_CONTROL = {
+    delete: ".bulk-delete",
+    "reply-later": '[data-attention-submit="reply-later"]',
+    "set-aside": '[data-attention-submit="set-aside"]',
+  };
+
+  // hasCheckedRows reports whether the user has rows checked. The boxes are the
+  // truth: static/selection.js writes its set into them on every sync, and they are
+  // the form's uid fields, so a control inside #bulk-form posts exactly this set.
+  function hasCheckedRows() {
+    return document.querySelector("#bulk-form input[name='uid']:checked") !== null;
+  }
+
+  // bulkControl returns the action bar's control for action, or null when the bar
+  // is hidden (nothing checked) or carries no control for that action.
+  function bulkControl(action) {
+    var bar = actionBar();
+    var selector = BULK_CONTROL[action];
+    if (!bar || bar.hidden || !selector) return null;
+    return bar.querySelector(selector);
+  }
+
+  // actionTarget resolves the control a mail action acts through, in the order the
+  // help documents: the checked rows win, so a checked set is targeted exactly and
+  // the opened message is never added to it or put in its place; only with nothing
+  // checked does the opened message's own control apply. A view that offers neither
+  // returns null, and the key announces itself instead of guessing.
+  function actionTarget(action) {
+    if (hasCheckedRows()) return bulkControl(action);
+    return document.querySelector('[data-shortcut-action="' + action + '"]');
+  }
+
+  // activate clicks the target control for action, or announces the shortcut when
+  // the current view offers none. Returns whether a control was found.
   function activate(action) {
-    var el = document.querySelector('[data-shortcut-action="' + action + '"]');
+    var el = actionTarget(action);
     if (el) {
       el.click();
       return true;
@@ -123,28 +175,12 @@
     return false;
   }
 
-  // moveToAttention moves messages into one attention folder (D28). The opened
-  // message has its own control, which posts its single UID; the list has no open
-  // message, so the key submits the action bar's hidden attention button, which
-  // posts the whole selection (one UID MOVE for the set). With neither — an empty
-  // list, or a view that offers no attention control — the key dispatches the
-  // observable webmail:shortcut event like every other unbound action.
+  // moveToAttention is the attention keys' entry point (D28). It resolves through
+  // activate, so `l` and `a` act on the checked set when there is one — the bar's
+  // submit posts the whole form as one UID MOVE — and fall back to the opened
+  // message's own control only when nothing is checked.
   function moveToAttention(action) {
-    var control = document.querySelector('[data-shortcut-action="' + action + '"]');
-    if (control) {
-      control.click();
-      return true;
-    }
-    var bar = actionBar();
-    var submit = document.querySelector('[data-attention-submit="' + action + '"]');
-    if (bar && !bar.hidden && submit) {
-      submit.click();
-      return true;
-    }
-    document.body.dispatchEvent(
-      new CustomEvent("webmail:shortcut", { detail: { action: action }, bubbles: true })
-    );
-    return false;
+    return activate(action);
   }
 
   // toggleSelection asks static/selection.js to flip the focused row's checkbox.
