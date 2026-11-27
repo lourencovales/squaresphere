@@ -174,6 +174,9 @@ func main() {
 		// CHECK: the message actions stay complete at desktop and fold behind a
 		// keyboard-reachable disclosure at phone width.
 		checkMessageActions(ctx, base)
+		// CHECK: Esc closes an open message, `d` opens the checked set's delete
+		// confirmation, and a trash move's toast undo moves the message back.
+		checkActionFlows(ctx, base)
 		// CHECK: the PWA service worker registers and controls the page.
 		checkServiceWorker(ctx, base)
 	} else {
@@ -182,6 +185,7 @@ func main() {
 		addResult("IMIP", "SKIP", "login did not reach /mail")
 		addResult("KEYBOARD", "SKIP", "login did not reach /mail")
 		addResult("MESSAGE-ACTIONS", "SKIP", "login did not reach /mail")
+		addResult("ESCAPE-DELETE-UNDO", "SKIP", "login did not reach /mail")
 		addResult("SW-REGISTERED", "SKIP", "login did not reach /mail")
 	}
 
@@ -1476,6 +1480,26 @@ func checkKeyboard(ctx context.Context, base string) {
 		addResult("KEYBOARD", "FAIL", "shortcut help did not reopen for the modal-gating step")
 		return
 	}
+	// static/dialog-guard.js learns about the native <dialog> from its `toggle`
+	// event, which the browser fires as a queued task, so the counter still reads
+	// zero for a moment after showModal() returns. A probe presses the next key
+	// inside that window; a person typing cannot. Wait (bounded) for the counter
+	// to register the dialog instead of reporting one frame as a product failure —
+	// and still fail when it never registers, which is the defect this step
+	// exists to catch.
+	guardCount, _ := evalJSON[int](ctx, 5*time.Second,
+		`(window.webmail && window.webmail.dialogs) ? window.webmail.dialogs.count() : -1`)
+	guardDeadline := time.Now().Add(3 * time.Second)
+	for guardCount <= 0 && time.Now().Before(guardDeadline) {
+		time.Sleep(50 * time.Millisecond)
+		guardCount, _ = evalJSON[int](ctx, 5*time.Second,
+			`(window.webmail && window.webmail.dialogs) ? window.webmail.dialogs.count() : -1`)
+	}
+	if guardCount <= 0 {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf(
+			"the dialog guard never counted the open help dialog (count %d; -1 means webmail.dialogs never loaded)", guardCount))
+		return
+	}
 	gateBefore := readKeyboardCursor(ctx)
 	if err := press("j"); err != nil {
 		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key j behind the dialog failed: %v", err))
@@ -1500,13 +1524,53 @@ func checkKeyboard(ctx context.Context, base string) {
 		addResult("KEYBOARD", "FAIL", fmt.Sprintf("closing the shortcut help failed: %v", err))
 		return
 	}
+	// waitBar polls the bar's visibility for a short budget instead of reading it
+	// once. The dialog guard makes the realtime poller hold a swap back while the
+	// help dialog is open and apply it the moment the count returns to zero — the
+	// instant the dialog closes — so a read a few milliseconds after a key can
+	// land inside that re-render, before the fresh list's boxes are re-synced from
+	// the selection set. A selection that never appears still fails; a selection
+	// that appears one re-render later is the deferral working, not a lost key.
+	waitBar := func(want bool) bool {
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			shown, _ := barShown()
+			if shown == want || time.Now().After(deadline) {
+				return shown
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	// readGuardCount reads the page's open-dialog count.
+	readGuardCount := func() int {
+		n, _ := evalJSON[int](ctx, 5*time.Second,
+			`(window.webmail && window.webmail.dialogs) ? window.webmail.dialogs.count() : -1`)
+		return n
+	}
+	// A native <dialog>'s `toggle` event is a queued task and static/dialog-guard.js
+	// learns the state from it alone, so the count still reads one for a moment
+	// after the dialog closes — and keyboard.js drops every page key while the
+	// count is non-zero. A probe presses `x` inside that window and the key is
+	// swallowed; a person cannot. Wait (bounded) for the count to reach zero.
+	closeDeadline := time.Now().Add(3 * time.Second)
+	for readGuardCount() != 0 && time.Now().Before(closeDeadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if n := readGuardCount(); n != 0 {
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf(
+			"the dialog guard still counted %d after the help dialog was dismissed (want 0)", n))
+		return
+	}
 	if err := press("x"); err != nil {
 		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key x to select a row failed: %v", err))
 		return
 	}
-	selectedBar, _ := barShown()
+	selectedBar := waitBar(true)
 	if !selectedBar {
-		addResult("KEYBOARD", "FAIL", "x did not show the bulk bar, so the Esc order could not be checked")
+		cur := readKeyboardCursor(ctx)
+		addResult("KEYBOARD", "FAIL", fmt.Sprintf(
+			"x did not show the bulk bar, so the Esc order could not be checked (list rows %d, current row %d, focused row %d, on the message link %v)",
+			cur.Total, cur.Current, cur.Focused, cur.OnLink))
 		return
 	}
 	if err := press("?"); err != nil {
@@ -1518,12 +1582,12 @@ func checkKeyboard(ctx context.Context, base string) {
 		return
 	}
 	escOpen, _ := helpOpen()
-	escBar, _ := barShown()
+	escBar := waitBar(true)
 	if err := press(kb.Escape); err != nil {
 		addResult("KEYBOARD", "FAIL", fmt.Sprintf("key Escape outside the dialog failed: %v", err))
 		return
 	}
-	secondBar, _ := barShown()
+	secondBar := waitBar(false)
 	if escOpen || !escBar || secondBar {
 		addResult("KEYBOARD", "FAIL", fmt.Sprintf(
 			"Esc order wrong: after Esc in the dialog open=%v selectionShown=%v, after the next Esc selectionShown=%v (want false, true, false)",
@@ -1890,6 +1954,291 @@ func checkMessageActions(ctx context.Context, base string) {
 		openedRow, desktopWidth, desktopHeight, desktop.Controls, desktop.Labels,
 		phoneWidth, phoneHeight, rest.Visible, revealed.Controls,
 		rest.ScrollWidth, rest.ClientWidth))
+}
+
+// ---------- CHECK: Esc, `d`, and the trash toast with undo ----------
+
+// escapeLadderState is what the mail surface reports around Esc: whether the
+// reader is open, how many list rows the pane holds, and the URL the swap left
+// behind (the reader's own /mail/message entry is pushed, the list's entry is
+// restored by the back swap).
+type escapeLadderState struct {
+	Reader bool   `json:"reader"`
+	Rows   int    `json:"rows"`
+	URL    string `json:"url"`
+}
+
+const escapeLadderJS = `(() => ({
+	reader: !!document.querySelector('#message-view'),
+	rows: document.querySelectorAll('#message-list [data-message-row]').length,
+	url: location.pathname + location.search,
+}))()`
+
+// bulkConfirmState is the delete confirmation the bulk bar's Delete opens: it
+// must be the checked set's confirmation (.bulk-delete-confirm), rendered into
+// the mail pane, and it must name the size of the set.
+type bulkConfirmState struct {
+	Present bool   `json:"present"`
+	Bulk    bool   `json:"bulk"`
+	Pane    bool   `json:"pane"`
+	Heading string `json:"heading"`
+}
+
+const bulkConfirmJS = `(() => {
+	const c = document.getElementById('bulk-delete-confirm');
+	const title = document.getElementById('bulk-delete-title');
+	return {
+		present: !!(c && c.getBoundingClientRect().height > 0),
+		bulk: !!(c && c.classList.contains('bulk-delete-confirm')),
+		pane: !!(c && c.closest('#mail-pane')),
+		heading: title ? title.textContent.trim() : '',
+	};
+})()`
+
+// undoToastState is the toast region plus the list beside it: the announcement
+// text, whether its Undo control is painted, and whether the row the move took
+// away is in the list (present is asked for one subject, since the list holds
+// fifty rows and only one of them moved).
+type undoToastState struct {
+	Visible bool   `json:"visible"`
+	Undo    bool   `json:"undo"`
+	Text    string `json:"text"`
+	Status  string `json:"status"`
+	Total   string `json:"total"`
+	Rows    int    `json:"rows"`
+	Present bool   `json:"present"`
+}
+
+// readUndoToast reads the toast, the list's own status line (where a refused
+// move says why it refused) and whether the row carrying uid is still listed.
+// The row is matched on its UID, not its text: the capture fixture repeats
+// subjects, but a UID identifies one message.
+func readUndoToast(ctx context.Context, uid string) undoToastState {
+	st, _ := evalJSON[undoToastState](ctx, 5*time.Second, fmt.Sprintf(`(() => {
+		const t = document.querySelector('#toast .toast');
+		const undo = document.querySelector('#toast .toast-undo');
+		const list = document.getElementById('message-list');
+		const rows = Array.prototype.slice.call(document.querySelectorAll('#message-list [data-message-row]'));
+		const status = list ? Array.prototype.slice.call(list.querySelectorAll('.message-status, .message-error, .message-warning')).map(n => n.textContent.trim()).join(' | ') : '';
+		const total = document.getElementById('mail-count');
+		return {
+			visible: !!(t && t.getBoundingClientRect().height > 0),
+			undo: !!(undo && undo.getBoundingClientRect().height > 0),
+			text: t ? t.textContent.trim().replace(/\s+/g, ' ') : '',
+			status: status.replace(/\s+/g, ' '),
+			total: total ? total.textContent.trim().replace(/\s+/g, ' ') : '',
+			rows: rows.length,
+			present: rows.some(r => r.getAttribute('data-message-row') === %q),
+		};
+	})()`, uid))
+	return st
+}
+
+// listRow is one row of the list as the check follows it: the UID the row is
+// keyed by and the subject it paints, which is what the evidence quotes.
+type listRow struct {
+	UID     string `json:"uid"`
+	Subject string `json:"subject"`
+}
+
+// pollState polls read until it reports done or the budget runs out, and returns
+// the last state it saw either way, so a failure can print what the page was
+// actually showing.
+func pollState[T any](read func() T, done func(T) bool, budget time.Duration) T {
+	deadline := time.Now().Add(budget)
+	for {
+		st := read()
+		if done(st) || time.Now().After(deadline) {
+			return st
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// checkActionFlows drives the three mail-surface behaviours that meet at the
+// action layer: Esc closing an open message back to the list, `d` on a checked
+// row opening the bulk delete confirmation for that set, and the move-to-Trash
+// toast whose Undo moves the message back. The undo is what makes the check
+// idempotent: it restores the row it moved, so a rerun starts from the same
+// mailbox instead of dropping a fixture message into Trash each time.
+func checkActionFlows(ctx context.Context, base string) {
+	const name = "ESCAPE-DELETE-UNDO"
+	press := func(key string) error {
+		return doSteps(ctx, 5*time.Second, chromedp.KeyEvent(key))
+	}
+
+	// Rung one: Esc with a message open returns to the list. The row is opened
+	// from inside the page — its link is a tight inline box that a synthetic
+	// click can miss (README, "Click tight inline boxes from inside the page").
+	if err := ensureMailRows(ctx, base); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("could not open /mail with message rows: %v", err))
+		return
+	}
+	opened, err := evalJSON[bool](ctx, 5*time.Second, `(() => {
+		const a = document.querySelector('a.message-link');
+		if (!a) return false;
+		a.click();
+		return true;
+	})()`)
+	if err != nil || !opened {
+		addResult(name, "FAIL", fmt.Sprintf("the newest row could not be opened (err=%v)", err))
+		return
+	}
+	if err := doSteps(ctx, 15*time.Second, chromedp.WaitVisible(chromedp.CSS("#message-view .message-back"))); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("the message view did not open over the list: %v", err))
+		return
+	}
+	openedState, _ := evalJSON[escapeLadderState](ctx, 5*time.Second, escapeLadderJS)
+	if err := press(kb.Escape); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("key Escape with a message open failed: %v", err))
+		return
+	}
+	afterEsc := pollState(
+		func() escapeLadderState {
+			st, _ := evalJSON[escapeLadderState](ctx, 5*time.Second, escapeLadderJS)
+			return st
+		},
+		func(st escapeLadderState) bool {
+			return !st.Reader && st.Rows > 0 && !strings.Contains(st.URL, "/mail/message")
+		},
+		15*time.Second)
+	fmt.Printf("     escape: reader opened at %q, Esc returned to the list at %q with %d rows\n",
+		openedState.URL, afterEsc.URL, afterEsc.Rows)
+	if afterEsc.Reader || afterEsc.Rows == 0 || strings.Contains(afterEsc.URL, "/mail/message") {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"Esc with a message open did not return to the list: reader still open %v, list rows %d, URL %q (opened at %q)",
+			afterEsc.Reader, afterEsc.Rows, afterEsc.URL, openedState.URL))
+		return
+	}
+
+	// Rung two: `d` with a checked row opens the confirmation for the checked
+	// set, not the open message's own delete.
+	if err := ensureMailRows(ctx, base); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("could not reopen /mail for the delete key: %v", err))
+		return
+	}
+	if err := press("j"); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("key j failed: %v", err))
+		return
+	}
+	if err := press("x"); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("key x failed: %v", err))
+		return
+	}
+	selected := readKeyboardSelection(ctx)
+	if !selected.Bar || selected.Checked != 1 {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"x did not check a row, so `d` could not be aimed at a set: checked %d, count %q, bar shown %v",
+			selected.Checked, selected.Count, selected.Bar))
+		return
+	}
+	if err := press("d"); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("key d failed: %v", err))
+		return
+	}
+	confirm := pollState(
+		func() bulkConfirmState {
+			st, _ := evalJSON[bulkConfirmState](ctx, 5*time.Second, bulkConfirmJS)
+			return st
+		},
+		func(st bulkConfirmState) bool { return st.Present },
+		15*time.Second)
+	// The heading names the size of the checked set, which is what tells this
+	// confirmation from the single message view's own one ("Delete this message?").
+	if !confirm.Present || !confirm.Bulk || !confirm.Pane || !strings.Contains(confirm.Heading, "1") {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"d with one checked row did not open the bulk delete confirmation for that set: present %v, bulk %v, in #mail-pane %v, heading %q (want the confirmation in the pane naming the one checked message)",
+			confirm.Present, confirm.Bulk, confirm.Pane, confirm.Heading))
+		return
+	}
+
+	fmt.Printf("     delete: d on the checked set opened %q (.bulk-delete-confirm in #mail-pane)\n", confirm.Heading)
+
+	// Rung three: the move to Trash announces itself with a toast whose Undo
+	// puts the message back. The destination is set on the bar's own select, and
+	// the bar's Move button is clicked from inside the page, so the click lands
+	// on the control whatever its box.
+	if err := ensureMailRows(ctx, base); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("could not reopen /mail for the move: %v", err))
+		return
+	}
+	row, err := evalJSON[listRow](ctx, 5*time.Second, `(() => {
+		const r = document.querySelector('#message-list [data-message-row]');
+		if (!r) return { uid: '', subject: '' };
+		const s = r.querySelector('.message-subject');
+		return { uid: r.getAttribute('data-message-row') || '', subject: s ? s.textContent.trim().replace(/\s+/g, ' ') : '' };
+	})()`)
+	if err != nil || row.UID == "" {
+		addResult(name, "FAIL", fmt.Sprintf("the newest row carries no UID to follow through the move (err=%v)", err))
+		return
+	}
+	before := readUndoToast(ctx, row.UID)
+	if err := press("j"); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("key j failed before the move: %v", err))
+		return
+	}
+	if err := press("x"); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("key x failed before the move: %v", err))
+		return
+	}
+	moved, err := evalJSON[string](ctx, 5*time.Second, `(() => {
+		const sel = document.getElementById('bulk-move-dest');
+		if (!sel) return 'no-move-control';
+		const btn = document.querySelector('.bulk-move-submit');
+		if (!btn) return 'no-move-submit';
+		if (!Array.prototype.some.call(sel.options, o => o.value === 'Trash')) return 'no-trash-option';
+		sel.value = 'Trash';
+		btn.click();
+		return 'clicked';
+	})()`)
+	if err != nil || moved != "clicked" {
+		addResult(name, "FAIL", fmt.Sprintf("the move-to-Trash control could not be used: %q (err=%v)", moved, err))
+		return
+	}
+	toast := pollState(
+		func() undoToastState { return readUndoToast(ctx, row.UID) },
+		func(st undoToastState) bool { return st.Visible && st.Undo && !st.Present },
+		20*time.Second,
+	)
+	if !toast.Visible || !toast.Undo || toast.Present {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"moving row %s (%q) to Trash did not offer an undo toast: toast visible %v, undo painted %v, toast text %q, list status %q, row still listed %v (%d rows before, %d after, total %q)",
+			row.UID, row.Subject, toast.Visible, toast.Undo, toast.Text, toast.Status, toast.Present, before.Rows, toast.Rows, toast.Total))
+		return
+	}
+	if !strings.Contains(toast.Text, "Trash") {
+		addResult(name, "FAIL", fmt.Sprintf("the toast does not name the destination: %q", toast.Text))
+		return
+	}
+	undone, err := evalJSON[bool](ctx, 5*time.Second, `(() => {
+		const b = document.querySelector('#toast .toast-undo');
+		if (!b) return false;
+		b.click();
+		return true;
+	})()`)
+	if err != nil || !undone {
+		addResult(name, "FAIL", fmt.Sprintf("the toast's undo control could not be activated (err=%v)", err))
+		return
+	}
+	// The list is served from the envelope cache and reconciled on the first
+	// /mail/updates long poll, so the returned row may arrive a poll after the
+	// response: wait for both the row and the emptied toast rather than reading
+	// the swap's first frame.
+	restored := pollState(
+		func() undoToastState { return readUndoToast(ctx, row.UID) },
+		func(st undoToastState) bool { return st.Present && !st.Undo },
+		25*time.Second,
+	)
+	if !restored.Present {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"undoing the move did not bring row %s (%q) back to the list: row present %v, undo still offered %v, toast %q, list status %q, %d rows, total %q",
+			row.UID, row.Subject, restored.Present, restored.Undo, restored.Text, restored.Status, restored.Rows, restored.Total))
+		return
+	}
+
+	addResult(name, "PASS", fmt.Sprintf(
+		"Esc on an open message returned to the list (reader gone, %d rows, URL %q); x then d on one checked row opened %q as .bulk-delete-confirm inside #mail-pane; moving row %s to Trash announced %q with Undo painted and the row gone, and the undo restored it (%d -> %d -> %d rows)",
+		afterEsc.Rows, afterEsc.URL, confirm.Heading, row.UID, toast.Text, before.Rows, toast.Rows, restored.Rows))
 }
 
 // ---------- CHECK: failed login fragment ----------

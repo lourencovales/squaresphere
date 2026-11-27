@@ -12,11 +12,14 @@
 //
 //	go run ./cmd/shots [-out DIR] [-base URL] [-pages login,mail,compose,...]
 //
-// Pages: login mail compose calendar settings contacts filters.
+// Pages: login mail message compose calendar settings contacts filters.
 // Each capture is written as DIR/<page>-<width>x<height>-<scheme>.png, plus
 // a DIR/index.md listing them. The login page is captured before signing in;
 // every other page is captured with a session, one browser context per
-// (width, scheme) pass.
+// (width, scheme) pass. `message` opens the newest message in the list and
+// photographs the reader, so a return affordance that lives at the top of the
+// view (aerion ticket 12) is in the image at every width it is declared for,
+// and the line beside the capture says whether it was painted.
 //
 // A capture is the whole document, not the window: the emulated viewport is
 // grown to the document's height for the shot and restored afterwards, so the
@@ -59,11 +62,16 @@ type page struct {
 	selectFirst string
 	confirmSel  string
 	confirmWait string
+	// openReader opens the newest message into #mail-pane and photographs the
+	// reader rather than the list, so a surface that only exists inside the
+	// message view (its leading return link, its headers) is captured.
+	openReader bool
 }
 
 var pages = []page{
 	{name: "login", path: "/login", anonymous: true},
 	{name: "mail", path: "/mail"},
+	{name: "message", path: "/mail", openReader: true},
 	{name: "search", path: "/mail/search?folder=INBOX&scope=all"},
 	{name: "compose", path: "/compose"},
 	{name: "calendar", path: "/calendar"},
@@ -239,32 +247,25 @@ func capture(base, user, pass string, p page, vp viewport, scheme, dst string) e
 
 	if p.reply {
 		// Open the newest message and reply, so the compose form renders in
-		// the mail pane rather than as a whole page. A freshly delivered probe
-		// message can take a moment to reach the cached list, so reload a few
-		// times while no row is present.
-		steps = append(steps, chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
-			for range 6 {
-				found, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`!!document.querySelector('.message-link')`))
-				if err != nil {
-					return err
-				}
-				if found {
-					return nil
-				}
-				if err := chromedp.Do(ctx, chromedp.Reload()); err != nil {
-					return err
-				}
-				if err := chromedp.Do(ctx, chromedp.Sleep(2*time.Second)); err != nil {
-					return err
-				}
-			}
-			return errors.New("no message row appeared in /mail after reloads")
-		}),
+		// the mail pane rather than as a whole page.
+		steps = append(steps, ensureRowStep(),
 			openReaderStep(),
 			chromedp.Sleep(500*time.Millisecond),
 			chromedp.WaitVisible(chromedp.CSS(".message-reply")),
 			chromedp.Click(chromedp.CSS(".message-reply")),
 			chromedp.WaitVisible(chromedp.CSS("#compose-to")),
+		)
+	}
+
+	if p.openReader {
+		// Photograph the reader itself: row 0 opened into #mail-pane, settled on
+		// the view's own headers. The return link the ticket 12 change leads with
+		// is the first thing above them, so a shot that waits for the headers
+		// contains it (or shows it is not painted at this width).
+		steps = append(steps, ensureRowStep(),
+			openReaderStep(),
+			chromedp.Sleep(500*time.Millisecond),
+			chromedp.WaitVisible(chromedp.CSS(".message-headers")),
 		)
 	}
 
@@ -419,6 +420,19 @@ func capture(base, user, pass string, p page, vp viewport, scheme, dst string) e
 		fmt.Printf("     %s\n", note)
 	}
 
+	// The reader's return affordances, reported beside the capture: a shot shows
+	// whether a link was painted, this line names which one and where, so a
+	// reader of the run does not have to squint at the PNG to tell the leading
+	// link (below 48rem) from the foot one (every width).
+	if p.openReader {
+		st, err := chromedp.Run(ctx, chromedp.Evaluate[readerLinks](readerLinksJS))
+		if err != nil {
+			return err
+		}
+		fmt.Printf("     return links at %dx%d: leading %s; headers y=%v; leading precedes headers=%v; foot %s\n",
+			vp.w, vp.h, st.Top, st.HeadersTop, st.Precedes, st.Foot)
+	}
+
 	// A full-page capture needs the layout viewport to be as tall as the
 	// document. `.app-footer` is `position: sticky; bottom: 0`, so with the
 	// viewport left at vp.H Chrome paints it stuck at y = vp.H — across the
@@ -443,6 +457,35 @@ func capture(base, user, pass string, p page, vp viewport, scheme, dst string) e
 
 	return os.WriteFile(dst, buf, 0o644)
 }
+
+// readerLinks is what the reader reports about its two return affordances: how
+// each one is painted (display plus box height), where the headers start, and
+// whether the leading link really precedes them in the document.
+type readerLinks struct {
+	Top        string  `json:"top"`
+	Foot       string  `json:"foot"`
+	HeadersTop float64 `json:"headersTop"`
+	Precedes   bool    `json:"precedes"`
+}
+
+const readerLinksJS = `(() => {
+	const painted = el => {
+		if (!el) return 'absent';
+		const s = getComputedStyle(el);
+		const r = el.getBoundingClientRect();
+		return s.display + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + 'px at y=' + Math.round(r.top + window.scrollY);
+	};
+	const top = document.querySelector('.message-back-top');
+	const foot = document.querySelector('.message-nav .message-back');
+	const headers = document.querySelector('.message-headers');
+	const headerTop = headers ? headers.getBoundingClientRect().top + window.scrollY : -1;
+	return {
+		top: painted(top),
+		foot: painted(foot),
+		headersTop: Math.round(headerTop),
+		precedes: !!(top && headers && (top.getBoundingClientRect().top + window.scrollY) < headerTop),
+	};
+})()`
 
 // pinHeightsJS freezes the boxes the sheet sizes in viewport units at the size
 // the nominal viewport gives them, then reports the document height. Without the
@@ -529,6 +572,31 @@ const clickReaderJS = `(() => {
 	link.click();
 	return href;
 })()`
+
+// ensureRowStep makes sure the list has a row to open. A freshly delivered
+// probe message can take a moment to reach the cached list, so it reloads a few
+// times while no row is present rather than waiting out the capture budget on a
+// list that rendered empty.
+func ensureRowStep() chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+		for range 6 {
+			found, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`!!document.querySelector('.message-link')`))
+			if err != nil {
+				return err
+			}
+			if found {
+				return nil
+			}
+			if err := chromedp.Do(ctx, chromedp.Reload()); err != nil {
+				return err
+			}
+			if err := chromedp.Do(ctx, chromedp.Sleep(2*time.Second)); err != nil {
+				return err
+			}
+		}
+		return errors.New("no message row appeared in /mail after reloads")
+	})
+}
 
 // openReaderStep opens the newest message in the list into #mail-pane. It
 // clicks at most three times, waiting for the reader between attempts, and its

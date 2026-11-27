@@ -28,11 +28,13 @@ plumbing they share lives in the `probe` package.
   actually blocked), the sandboxed message iframe, the `/mail/updates` long poll
   (asserted to be held open), realtime out-of-band delivery, search,
   keyboard nav (`j`/`k`/`?`), the message action row at desktop and phone width,
-  login failure (the 4xx fragment swaps in place), CSRF failure (a rendered
-  error fragment, not plain text), filters, calendar (agenda + month/week/day
-  views and day-cell create), open-tab alarm reminders, contacts, the iMIP
-  invitation (RSVP) banner, the compose upload indicator, and the compose send
-  completion.
+  the action layer (`Esc` closing an open message, `d` opening the checked set's
+  delete confirmation, and a move to Trash announcing the undo toast that moves
+  the message back), login failure (the 4xx fragment swaps in place), CSRF
+  failure (a rendered error fragment, not plain text), filters, calendar (agenda
+  + month/week/day views and day-cell create), open-tab alarm reminders,
+  contacts, the iMIP invitation (RSVP) banner, the compose upload indicator, and
+  the compose send completion.
   A `SKIP` is expected where a dependency is absent (see gotchas).
 - `cmd/diag` — the **diagnostic counterpart**. Each check prints the raw measured
   evidence (pixels, DOM state, CDP network records). A `FAIL` is a finding, not a
@@ -87,7 +89,7 @@ for the full procedure.
 
 ```sh
 cd tools/browser-smoke
-go run ./cmd/smoke     # expect 21 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
+go run ./cmd/smoke     # expect 22 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
 go run ./cmd/diag      # expect all PASS
 go build -o /tmp/geometry ./cmd/geometry && /tmp/geometry -base http://127.0.0.1:8081 -check
 go run ./cmd/shots -out /tmp/shots
