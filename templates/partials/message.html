@@ -1,5 +1,11 @@
 {{define "message"}}
 <article class="message-view" id="message-view" aria-labelledby="message-subject" data-focus-after-swap data-mode="read">
+{{/* The return affordance at the top of the view (aerion ticket 12): below 48rem
+     the closing link is a page-length scroll away, so the same back destination
+     leads the view as well. It states exactly what the foot link states — no
+     second URL, no second handler — and the stylesheet hides this copy above the
+     breakpoint, so exactly one Back link is exposed at any width. */}}
+<a class="message-back-top" href="{{.BackURL}}" hx-get="{{.BackGetURL}}" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="{{.BackURL}}">{{.BackLabel}}</a>
 <header class="message-headers">
 <h2 class="message-subject" id="message-subject">{{.Subject}}</h2>
 <dl class="message-meta">

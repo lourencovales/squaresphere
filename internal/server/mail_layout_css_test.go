@@ -263,6 +263,40 @@ func TestAppCSSMessageContentHoldsTheProseMeasure(t *testing.T) {
 	}
 }
 
+// TestAppCSSMessageLeadsWithTheBackLinkOnlyBelowTheBreakpoint proves the view's
+// second return link (aerion ticket 12) is a narrow-width affordance and nothing
+// else: hidden above the sheet's one width query, so the wide view keeps its
+// order and exactly one Back link is exposed at any width, and shown inside the
+// query as a touch-sized link on the leading edge. It is a show/hide, not a
+// raise and not a motion.
+func TestAppCSSMessageLeadsWithTheBackLinkOnlyBelowTheBreakpoint(t *testing.T) {
+	css := servedStylesheet(t)
+
+	wide := cssRule(t, css, ".message-back-top")
+	if !strings.Contains(wide, "display: none") {
+		t.Errorf("the leading Back link is painted above the breakpoint, so the wide view exposes two:\n%s", wide)
+	}
+	for _, banned := range []string{"position:", "z-index:", "transition", "animation"} {
+		if strings.Contains(wide, banned) {
+			t.Errorf("the leading Back link is positioned or moved by %q; it is a show/hide:\n%s", banned, wide)
+		}
+	}
+
+	narrow := phoneRule(t, css, ".message-back-top")
+	for _, want := range []string{
+		"display: inline-flex",
+		"align-self: flex-start",
+		"min-height: var(--control-height-touch)",
+	} {
+		if !strings.Contains(narrow, want) {
+			t.Errorf("the leading Back link is not a touch-sized link on the leading edge; missing %q:\n%s", want, narrow)
+		}
+	}
+	if strings.Contains(narrow, "display: none") {
+		t.Errorf("the 48rem query keeps the leading Back link hidden:\n%s", narrow)
+	}
+}
+
 // TestAppCSSSearchResultsRowsKeepTheRowOrigins proves a result row is the mail
 // list's grid row with one change: the time track is wide enough for the folder
 // label that precedes the time. The fixed origins are what stop a long subject
