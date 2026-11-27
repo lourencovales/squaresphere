@@ -287,6 +287,33 @@ lstien_addr = ":8080"
 	}
 }
 
+// TestLoadMalformedTOML pins the shape of a parse error after go-toml/v2
+// v2.4.x rewrote the parser and wrapped every decode error as *toml.DecodeError:
+// an operator editing config.toml must still get the file name and the offending
+// source line, not a bare "toml: ..." string.
+func TestLoadMalformedTOML(t *testing.T) {
+	clearWebmailEnv(t)
+	setRequiredKey(t)
+
+	path := writeConfig(t, "[server]\nlisten_addr = \n")
+
+	_, err := config.Load(path)
+	if err == nil {
+		t.Fatal("Load: want error for malformed TOML, got nil")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "config.toml") {
+		t.Errorf("error = %v, want it to name the file", err)
+	}
+	// The rendered source line names the offending key and its line number.
+	if !strings.Contains(msg, "2| listen_addr") {
+		t.Errorf("error = %v, want the offending source line", err)
+	}
+	if strings.HasPrefix(msg, "toml: ") {
+		t.Errorf("error = %v, want a located DecodeError, not a bare toml error", err)
+	}
+}
+
 func TestLoadInvalidConfig(t *testing.T) {
 	clearWebmailEnv(t)
 	tests := []struct {

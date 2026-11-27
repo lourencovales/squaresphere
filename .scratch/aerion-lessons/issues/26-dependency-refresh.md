@@ -1,6 +1,6 @@
 # 26: Dependency refresh — the SAFE list
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** (none)
 
@@ -86,3 +86,77 @@ its latest release (there is **no** second stale x/ module behind the x/net advi
   that work lands; do not treat the audit's green run as this ticket's gate.
 - Do not "helpfully" extend this ticket with go-webdav or modernc.org/sqlite. They are separate
   tickets for the reasons above, and both have an acceptance sketch waiting in the audit.
+
+## Implementation
+
+Landed on top of `7a6667c` (dark-reader, ticket 18), so the gate below is a re-verification against
+current `HEAD`, not the audit's snapshot run.
+
+### Root module — as landed
+
+| Module | Before | After |
+|---|---|---|
+| `github.com/emersion/go-vcard` | `v0.0.0-20241024213814-c9703dde27ff` | `v0.1.0` |
+| `github.com/emersion/go-smtp` | `v0.25.1` | `v0.26.0` |
+| `github.com/migadu/go-managesieve` | `v0.1.3` | `v0.1.7` |
+| `github.com/pelletier/go-toml/v2` | `v2.2.3` | `v2.4.3` |
+| `github.com/jackc/pgx/v5` | `v5.11.0` | `v5.13.0` |
+| `github.com/jackc/puddle/v2` (indirect) | `v2.2.2` | `v2.2.3` |
+
+`go mod tidy` and `go mod verify` (`all modules verified`) clean. The `go.mod`/`go.sum` diff is
+exactly those six lines: no toolchain-line change, no other indirect moved, nothing pinned anything
+back. `tools/browser-smoke/go.mod` is where the smoke module's versions stay; the root `go.mod` has
+no `chromedp` line.
+
+### Nested module `tools/browser-smoke` — as landed
+
+| Module | Before | After |
+|---|---|---|
+| `github.com/chromedp/chromedp` | `v0.21.0` | `v0.24.0` |
+| `github.com/chromedp/cdproto` | `v0.157.8` | `v0.160.12` |
+| `github.com/go-json-experiment/json` (indirect) | `v0.0.0-20260213210345-44df1a37e875` | `v1.27.2` |
+
+`go mod tidy`, `go build ./...` and `go vet ./...` clean there.
+
+### New test
+
+`internal/config/config_test.go`: `TestLoadMalformedTOML` — a `[server]` / `listen_addr = ` syntax
+error must fail with a message naming the file (`config.toml`) and the offending source line
+(`2| listen_addr`, plus go-toml's caret and `unexpected character` text), and must not be a bare
+`toml: ...` string. This is the go-toml/v2 v2.4.x parser/`*toml.DecodeError` rewrite's only visible
+surface here.
+
+### Gate — `scripts/ci.sh`, full run, exit 0
+
+- `gofmt -l .` empty; `go build ./...` and `go vet ./...` (`CGO_ENABLED=0`) clean.
+- `govulncheck ./...` — quoted verbatim: `No vulnerabilities found.` (still zero findings).
+- `go test ./... -race -count=1` (with coverage) all packages `ok`; coverage floor gate passed.
+- `go test ./tests/integration -count=1` all pass (61.8s), against the dev stack: DSNs sourced from
+  `/home/claude/webmail-dev/dev.env`, Postgres on `127.0.0.1:55432` verified with
+  `pg_isready -h 127.0.0.1 -p 55432` (the bare form probes the wrong port).
+
+### Manual smoke run — the nested trio's gate (not green; not attributable to this bump)
+
+`tools/browser-smoke/cmd/smoke` against a `/tmp` build of `./cmd/webmail` from this tree on
+`127.0.0.1:8090` (8081/8082 were held by other agents' instances, so `WEBMAIL_SMOKE_BASE` pointed
+the probe elsewhere; output redirected to a file, killed past 3 minutes): **22 PASS / 2 SKIP /
+2 FAIL**, exit 1.
+
+- `SKIP FRAME-REBIND` and `SKIP FILTERS` (ManageSieve 4190 unreachable) are the documented
+expected skips.
+- `FAIL MESSAGE-ACTIONS`: `no message in the first 5 rows rendered all seven actions ...
+  Controls:8 ... [Reply Reply all Forward Flag Reply Later Set Aside Lighten this message Delete]`.
+  The action row now has **eight** controls because ticket 18 added the reader's
+  "Lighten this message" toggle; the check still demands `Controls == 7`, so it is stale against the
+  concurrent tree, not a regression from these bumps.
+- `FAIL MODE-NAV` (intermittent): one run failed with `clicking mail-calendar left the address bar
+  at "/calendar" with "mail" rendered`; the other two runs of the day passed it.
+
+**Parity evidence that none of this comes from the bump:** the same app was probed with a
+`cmd/smoke` binary built from the pre-bump nested module (a detached worktree of `7a6667c`,
+chromedp `v0.21.0`/cdproto `v0.157.8`). It reproduced `MODE-NAV`, `KEYBOARD` and `MESSAGE-ACTIONS`
+failures identically, including against another agent's running app tree. The `KEYBOARD` failure
+(`context deadline exceeded` reopening `/mail`) appeared with both binaries while the dev IMAP
+server was carrying several agents' app instances, and cleared on a fresh app start — an environment
+load timeout, not a driver difference. No smoke check behaves differently between the two chromedp
+versions on this tree.
