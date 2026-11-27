@@ -28,6 +28,7 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/session"
 	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
 	"git.assilvestrar.club/lourenco/webmail/internal/storage"
+	"git.assilvestrar.club/lourenco/webmail/internal/store"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
@@ -89,7 +90,9 @@ func main() {
 		SQLite: storage.SQLite{Path: cfg.SQLite.Path},
 	})
 	if err != nil {
-		slog.Error("failed to open storage", "error", err)
+		if !logSchemaTooNew(slog.Default(), err) {
+			slog.Error("failed to open storage", "error", err)
+		}
 		os.Exit(1)
 	}
 	defer backend.Close()
@@ -235,6 +238,24 @@ func main() {
 		slog.Error("http server stopped", "error", err)
 		os.Exit(1)
 	}
+}
+
+// logSchemaTooNew logs err as a schema-too-new refusal, with the database's and
+// this build's migration versions as fields, and reports whether it was one.
+// Opening a SQLite backend migrates it, so a rollback to an older binary reaches
+// the server as an ErrSchemaTooNew from storage.Open; the refusal has to read as
+// an instruction to the operator, not as a generic open failure. It takes a
+// logger rather than using the default so the refusal is testable.
+func logSchemaTooNew(logger *slog.Logger, err error) bool {
+	tooNew, ok := errors.AsType[store.ErrSchemaTooNew](err)
+	if !ok {
+		return false
+	}
+	logger.Error("database schema is newer than this build",
+		"error", err,
+		"db_version", tooNew.DBVersion,
+		"build_version", tooNew.BuildVersion)
+	return true
 }
 
 // startMaintenance sweeps expired sessions and long-stale failed-login windows
