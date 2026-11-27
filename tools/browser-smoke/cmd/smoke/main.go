@@ -494,8 +494,21 @@ func setBodyPreference(ctx context.Context, base, want string) (string, error) {
 	if err != nil || !set {
 		return current, fmt.Errorf("choose body preference %q (err=%v)", want, err)
 	}
-	if err := doSteps(ctx, 20*time.Second, chromedp.Click(chromedp.CSS(".settings-form button[type=submit]"))); err != nil {
-		return current, fmt.Errorf("save body preference %q: %w", want, err)
+	// Submit from inside the page. chromedp.Click synthesises a mouse event at
+	// the node's box centre, and after scrolling a control into view that point
+	// can sit under the sticky `.app-footer`, so the click lands on the footer
+	// and no request is issued — the same box-model trap clickReaderJS exists
+	// for, and it made this save intermittently vanish. Dispatching on the
+	// control itself always submits the form it belongs to.
+	submitted, err := evalJSON[bool](ctx, 5*time.Second, `(() => {
+		const form = document.querySelector('.settings-form');
+		const button = form && form.querySelector('button[type=submit]');
+		if (!button) return false;
+		button.click();
+		return true;
+	})()`)
+	if err != nil || !submitted {
+		return current, fmt.Errorf("save body preference %q (err=%v)", want, err)
 	}
 	if !waitBodyPreference(ctx, 15*time.Second, want) {
 		return current, fmt.Errorf("the settings form did not save body preference %q", want)

@@ -5,14 +5,18 @@
 // It addresses the app at WEBMAIL_SMOKE_BASE (default http://127.0.0.1:8080),
 // logs in with the test credentials from /home/claude/webmail-dev/dev.env,
 // and renders each surface at the widths the v1.7 grammar acceptance names
-// (1440×900, 390×844, 3072×1728) in both colour schemes (the app follows
-// prefers-color-scheme; the media feature is emulated per pass).
+// (1440×900, 390×844, 3072×1728), the 820×1180 band and the 2560×1440 large
+// display, in both colour schemes (the app follows prefers-color-scheme; the
+// media feature is emulated per pass).
 //
 // Usage:
 //
 //	go run ./cmd/shots [-out DIR] [-base URL] [-pages login,mail,compose,...]
 //
-// Pages: login mail message compose calendar settings contacts filters.
+// Pages: login mail message compose calendar settings contacts filters, plus
+// calendar-week (the week view), message-row1/message-row2 (the second and
+// third messages in the reader) and message-toggle (the reader after the
+// per-message dark-mail control is clicked).
 // Each capture is written as DIR/<page>-<width>x<height>-<scheme>.png, plus
 // a DIR/index.md listing them. The login page is captured before signing in;
 // every other page is captured with a session, one browser context per
@@ -62,19 +66,36 @@ type page struct {
 	selectFirst string
 	confirmSel  string
 	confirmWait string
-	// openReader opens the newest message into #mail-pane and photographs the
-	// reader rather than the list, so a surface that only exists inside the
-	// message view (its leading return link, its headers) is captured.
+	// openReader opens a message into #mail-pane and photographs the reader
+	// rather than the list, so a surface that only exists inside the message
+	// view (its leading return link, its headers, its dark-mail control) is
+	// captured.
 	openReader bool
+	// row is the list index openReader clicks, 0 being the newest message. The
+	// dark-mail cases are three crafted messages in list order, so a capture
+	// has to name which of them it photographs.
+	row int
+	// darkToggle clicks the per-message dark-mail control (ticket 18) after the
+	// reader opens and waits for the pane to re-render, so the capture shows the
+	// override's result rather than the setting's.
+	darkToggle bool
 }
 
 var pages = []page{
 	{name: "login", path: "/login", anonymous: true},
 	{name: "mail", path: "/mail"},
 	{name: "message", path: "/mail", openReader: true},
+	{name: "message-toggle", path: "/mail", openReader: true, darkToggle: true},
+	{name: "message-row1", path: "/mail", openReader: true, row: 1},
+	{name: "message-row2", path: "/mail", openReader: true, row: 2},
 	{name: "search", path: "/mail/search?folder=INBOX&scope=all"},
+	// search-results runs a real query, so the capture shows the stacked
+	// results list rather than the criteria form's empty page: the shape ticket
+	// 17 moved the results into is the subject lane and the window it takes.
+	{name: "search-results", path: "/mail/search?folder=INBOX&subject=Fixture&scope=all"},
 	{name: "compose", path: "/compose"},
 	{name: "calendar", path: "/calendar"},
+	{name: "calendar-week", path: "/calendar?view=week"},
 	{name: "settings", path: "/settings"},
 	{name: "contacts", path: "/contacts"},
 	{name: "filters", path: "/filters"},
@@ -118,11 +139,15 @@ const filtersStateJS = `(() => ({
 // it sits between the 48rem width query and the search grid's old ~900px
 // floor, the range a review found overflowing before the form track was
 // made shrinkable.
+// The 2560×1440 "wide" viewport is the large display the geometry baseline
+// measures (ticket 13) and the size the aerion-lessons visual passes are
+// asked for, so a capture can be shown beside the numbers it is checked by.
 var viewports = []viewport{
 	{1440, 900, "desktop"},
 	{390, 844, "phone"},
 	{3072, 1728, "4k"},
 	{820, 1180, "band"},
+	{2560, 1440, "wide"},
 }
 
 func main() {
@@ -249,7 +274,7 @@ func capture(base, user, pass string, p page, vp viewport, scheme, dst string) e
 		// Open the newest message and reply, so the compose form renders in
 		// the mail pane rather than as a whole page.
 		steps = append(steps, ensureRowStep(),
-			openReaderStep(),
+			openReaderStep(p.row),
 			chromedp.Sleep(500*time.Millisecond),
 			chromedp.WaitVisible(chromedp.CSS(".message-reply")),
 			chromedp.Click(chromedp.CSS(".message-reply")),
@@ -258,15 +283,18 @@ func capture(base, user, pass string, p page, vp viewport, scheme, dst string) e
 	}
 
 	if p.openReader {
-		// Photograph the reader itself: row 0 opened into #mail-pane, settled on
-		// the view's own headers. The return link the ticket 12 change leads with
-		// is the first thing above them, so a shot that waits for the headers
-		// contains it (or shows it is not painted at this width).
+		// Photograph the reader itself: row p.row opened into #mail-pane, settled
+		// on the view's own headers. The return link the ticket 12 change leads
+		// with is the first thing above them, so a shot that waits for the
+		// headers contains it (or shows it is not painted at this width).
 		steps = append(steps, ensureRowStep(),
-			openReaderStep(),
+			openReaderStep(p.row),
 			chromedp.Sleep(500*time.Millisecond),
 			chromedp.WaitVisible(chromedp.CSS(".message-headers")),
 		)
+		if p.darkToggle {
+			steps = append(steps, darkToggleStep(), chromedp.Sleep(500*time.Millisecond))
+		}
 	}
 
 	if p.addFilter {
@@ -431,6 +459,15 @@ func capture(base, user, pass string, p page, vp viewport, scheme, dst string) e
 		}
 		fmt.Printf("     return links at %dx%d: leading %s; headers y=%v; leading precedes headers=%v; foot %s\n",
 			vp.w, vp.h, st.Top, st.HeadersTop, st.Precedes, st.Foot)
+
+		// The dark-mail state beside the capture, so a reader of the run can
+		// tell a message the filter left alone from one it darkened without
+		// opening the PNG.
+		dm, derr := chromedp.Run(ctx, chromedp.Evaluate[darkMailState](darkMailStateJS))
+		if derr == nil {
+			fmt.Printf("     dark-mail at %dx%d: frame marked=%v; control %q -> %q; url %s\n",
+				vp.w, vp.h, dm.Marked, dm.Label, dm.Href, dm.URL)
+		}
 	}
 
 	// A full-page capture needs the layout viewport to be as tall as the
@@ -544,39 +581,113 @@ type readerState struct {
 	Htmx    bool   `json:"htmx"`
 }
 
-// readerStateJS reports the list's state. htmx 4 marks every element whose
-// trigger it has attached with data-htmx-powered, so a row that carries it is
-// one whose click will issue a request rather than fall through to a plain
-// navigation.
-const readerStateJS = `(() => ({
-	href: (document.querySelector('.message-link')?.getAttribute('href')) || '',
+// readerStateJS reports the list's state, for the row the capture will open.
+// htmx 4 marks every element whose trigger it has attached with
+// data-htmx-powered, so a row that carries it is one whose click will issue a
+// request rather than fall through to a plain navigation.
+func readerStateJS(row int) string {
+	return fmt.Sprintf(`(() => ({
+	href: (document.querySelectorAll('.message-link')[%d]?.getAttribute('href')) || '',
 	links: document.querySelectorAll('.message-link').length,
 	powered: document.querySelectorAll('.message-link[data-htmx-powered]').length,
 	reader: !!document.querySelector('.message-reply'),
 	pane: document.querySelector('#mail-pane')?.innerHTML.length || 0,
 	ready: document.readyState,
 	htmx: !!window.htmx,
-}))()`
+}))()`, row)
+}
 
-// clickReaderJS clicks a message row from inside the page. chromedp.Click
+// clickReaderJS clicks message row `row` from inside the page. chromedp.Click
 // synthesises a mouse event from the node's box model, and for a tight inline
 // box like .message-link that event lands just outside the anchor — measured
 // at 1px left and 2px above its top-left corner, on the row's
 // .message-subject span, which matches no trigger and follows no href, so the
 // reader never opened and the wait for .message-reply ran out the whole 60s
 // capture budget. Dispatching from the page targets the anchor itself.
-const clickReaderJS = `(() => {
-	const link = document.querySelector('.message-link[data-htmx-powered]') || document.querySelector('.message-link');
+func clickReaderJS(row int) string {
+	return fmt.Sprintf(`(() => {
+	const link = document.querySelectorAll('.message-link[data-htmx-powered]')[%d] || document.querySelectorAll('.message-link')[%d];
 	if (!link) return '';
 	const href = link.getAttribute('href') || '';
 	link.click();
 	return href;
-})()`
+})()`, row, row)
+}
 
 // ensureRowStep makes sure the list has a row to open. A freshly delivered
 // probe message can take a moment to reach the cached list, so it reloads a few
 // times while no row is present rather than waiting out the capture budget on a
 // list that rendered empty.
+// darkMailState is the reader's dark-mail evidence (ticket 18): whether the
+// frame document carries the marker that arms the filter, what the
+// per-message control says, and the URL the reader is showing. The frame has an
+// opaque origin, so the marker is read from the iframe's srcdoc attribute —
+// the document the app handed the frame — rather than from inside it.
+type darkMailState struct {
+	Marked bool   `json:"marked"`
+	Label  string `json:"label"`
+	Href   string `json:"href"`
+	URL    string `json:"url"`
+}
+
+const darkMailStateJS = `(() => {
+	const frame = document.querySelector('iframe.message-body');
+	// The marker is an attribute on the frame document's root element. It cannot
+	// be a plain substring test on the srcdoc: the inlined stylesheet carries
+	// the selector html[data-dark-mail] in every frame, marked or not.
+	const doc = frame ? (frame.getAttribute('srcdoc') || '') : '';
+	return {
+		marked: /<html[^>]*\bdata-dark-mail\b/.test(doc),
+		label: (document.querySelector('.message-dark-toggle')?.textContent || '').trim(),
+		href: document.querySelector('.message-dark-toggle')?.getAttribute('href') || '',
+		url: location.pathname + location.search,
+	};
+})()`
+
+// darkToggleStep clicks the per-message dark-mail control and waits for the
+// pane to re-render, which it reports by the control's label changing. It
+// fails when the message offers no control, so a capture cannot silently claim
+// the override was exercised on a plain-text message.
+func darkToggleStep() chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+		before, err := chromedp.Run(ctx, chromedp.Evaluate[darkMailState](darkMailStateJS))
+		if err != nil {
+			return err
+		}
+		if before.Label == "" {
+			return errors.New("the reader has no .message-dark-toggle: the message has no frame body")
+		}
+		clicked, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`(() => {
+	const el = document.querySelector('.message-dark-toggle');
+	if (!el) return false;
+	el.click();
+	return true;
+})()`))
+		if err != nil {
+			return err
+		}
+		if !clicked {
+			return errors.New("the dark-mail control disappeared before it could be clicked")
+		}
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			after, err := chromedp.Run(ctx, chromedp.Evaluate[darkMailState](darkMailStateJS))
+			if err != nil {
+				return err
+			}
+			if after.Label != before.Label {
+				fmt.Printf("     dark-mail toggle at %s: %q -> %q; frame marked %v -> %v; url %s\n",
+					before.URL, before.Label, after.Label, before.Marked, after.Marked, after.URL)
+				return nil
+			}
+			if err := chromedp.Do(ctx, chromedp.Sleep(200*time.Millisecond)); err != nil {
+				return err
+			}
+		}
+		return fmt.Errorf("the dark-mail control did not re-render the reader (label still %q, href %q)", before.Label, before.Href)
+	})
+}
+
 func ensureRowStep() chromedp.Action[chromedp.Void] {
 	return chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
 		for range 6 {
@@ -598,17 +709,17 @@ func ensureRowStep() chromedp.Action[chromedp.Void] {
 	})
 }
 
-// openReaderStep opens the newest message in the list into #mail-pane. It
+// openReaderStep opens the message at list index row into #mail-pane. It
 // clicks at most three times, waiting for the reader between attempts, and its
 // error names the state it last saw so a failure says more than "context
 // deadline exceeded".
-func openReaderStep() chromedp.Action[chromedp.Void] {
+func openReaderStep(row int) chromedp.Action[chromedp.Void] {
 	return chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
 		var last readerState
 		clicks := 0
 		deadline := time.Now().Add(20 * time.Second)
 		for {
-			st, err := chromedp.Run(ctx, chromedp.Evaluate[readerState](readerStateJS))
+			st, err := chromedp.Run(ctx, chromedp.Evaluate[readerState](readerStateJS(row)))
 			if err != nil {
 				return err
 			}
@@ -618,7 +729,7 @@ func openReaderStep() chromedp.Action[chromedp.Void] {
 			}
 			if st.Links > 0 && clicks < 3 {
 				clicks++
-				href, err := chromedp.Run(ctx, chromedp.Evaluate[string](clickReaderJS))
+				href, err := chromedp.Run(ctx, chromedp.Evaluate[string](clickReaderJS(row)))
 				if err != nil {
 					return err
 				}

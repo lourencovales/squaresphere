@@ -192,8 +192,8 @@ remains an agent-run, on-demand tool.
   - `cmd/diag` — the diagnostic counterpart: reports findings instead of failing,
     and a non-zero exit means an unexpected CDP/browser/driver error.
   - `cmd/shots` — the screenshot harness: captures the surfaces at 1440×900,
-    390×844 and 3072×1728 in both schemes and reports `scrollWidth` against the
-    viewport.
+    390×844, 3072×1728, 820×1180 and 2560×1440 in both schemes and reports
+    `scrollWidth` against the viewport.
   - `cmd/geometry` — the geometry drift guard. It **requires an explicit `-base`**
     (else `WEBMAIL_SMOKE_BASE`); there is no default, because a guard that
     guesses a server can pass against another tree. It measures 160 metrics
