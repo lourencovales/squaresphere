@@ -235,11 +235,30 @@ func TestAppCSSPagersCloseTheListAsARow(t *testing.T) {
 // date at the trailing edge, while the notices, the invitation, the attachments
 // and the navigation hold the reading measure the body already reads at, and the
 // message's own navigation closes that column as a ruled row.
+//
+// The column is centred in the pane rather than pinned to its leading edge: the
+// shell no longer caps the mailbox (ticket 13), so a 2560-wide pane leaves the
+// reading measure ~1000px of room, and un-centred it would all sit on one side.
 func TestAppCSSMessageContentHoldsTheProseMeasure(t *testing.T) {
 	css := servedStylesheet(t)
 	column := cssRule(t, css, ".message-notice,\n.message-invite,\n.message-attachments,\n.message-nav")
-	if !strings.Contains(column, "max-width: var(--measure-prose)") {
-		t.Errorf("the message content column does not hold the reading measure:\n%s", column)
+	for _, want := range []string{"width: 100%", "max-width: var(--measure-prose)", "margin-inline: auto"} {
+		if !strings.Contains(column, want) {
+			t.Errorf("the message content column does not hold the centred reading measure; missing %q:\n%s", want, column)
+		}
+	}
+
+	body := cssRule(t, css, ".message-body")
+	// width: 100% is what makes the centring hold: these are flex items, and an
+	// auto inline margin on its own makes a flex item shrink-wrap its content, so
+	// each message's text would start on a different left edge.
+	for _, want := range []string{"width: 100%", "max-width: var(--measure-prose)"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the message body does not hold the reading measure (%q missing):\n%s", want, body)
+		}
+	}
+	if !strings.Contains(body, "margin: var(--space-2) auto") {
+		t.Errorf("the message body is not centred inside its content column:\n%s", body)
 	}
 
 	if view := cssRule(t, css, ".message-view"); strings.Contains(view, "max-width") {

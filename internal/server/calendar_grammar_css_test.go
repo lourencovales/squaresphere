@@ -179,17 +179,17 @@ func TestAppCSSCalendarIsInsetWithoutDoublePadding(t *testing.T) {
 		t.Errorf("the in-pane delete confirmation moves out of its v1.6 placement:\n%s", inPane)
 	}
 
-	// As the page's only surface it is the page column, capped at two form
-	// measures and the pane gap and centred in the shell, so its heading starts on
-	// the same left edge as the account pages'.
+	// As the page's only surface it is the page column and states its placement,
+	// and it states no cap of its own (ticket 13): the shell already yields to a
+	// workspace, so a second page cap here was the surface that wasted the most —
+	// 972px of a 2560 window, 38%. A month grid's seven day columns are the one
+	// thing in the app that wants the width.
 	column := cssRule(t, css, "#main > .calendar:not(.confirm-delete)")
-	for _, want := range []string{
-		"max-width: calc(var(--measure-form) * 2 + var(--pane-gap))",
-		"margin-inline: auto",
-	} {
-		if !strings.Contains(column, want) {
-			t.Errorf("the calendar page is not the page column; missing %q:\n%s", want, column)
-		}
+	if strings.Contains(column, "max-width") {
+		t.Errorf("the calendar page is capped a second time on top of the shell:\n%s", column)
+	}
+	if !strings.Contains(column, "margin-inline: auto") {
+		t.Errorf("the calendar page does not centre itself as the page column:\n%s", column)
 	}
 
 	// On a phone every page takes the one small inset, so the calendar's heading

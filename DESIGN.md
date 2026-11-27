@@ -200,11 +200,18 @@ control scale; one spacing ladder; and a pane grid with fixed proportions.
 **The shell.** `body` is a viewport-height column (`min-height: 100vh`, then
 `100dvh`) whose content row stretches, and `#main` is that row: it stops growing
 at `--shell-measure` (`84rem`), centres what is left over, and takes the slack
-above the footer. A 1440- or 3072-pixel-wide window therefore shows a balanced
-page with even gutters instead of a workspace pinned to its left edge, and a
-short page ends on the footer rather than in a void. The offline banner and the
-status footer sit outside the shell and stay full-bleed
-(`TestAppCSSShellFillsTheViewportAboveTheFooter`).
+above the footer. The cap is a **page** measure, and the account pages are what
+it balances: a 1440- or 3072-pixel-wide window shows settings, contacts and
+filters as a page with even gutters instead of a column pinned to its left edge,
+and a short page ends on the footer rather than in a void. A **workspace** takes
+the window instead, because its content *is* the work area — a mailbox's list and
+panes, a month grid's seven day columns — so `#main` releases the cap when it
+holds one (`#main:has(> .mail), #main:has(> .calendar:not(.confirm-delete))`):
+84rem is reasonable gutters at 1440 and two-thirds margin at 2560, and no rule in
+the sheet measures what share of the window its content takes. The offline banner
+and the status footer sit outside the shell and stay full-bleed
+(`TestAppCSSShellFillsTheViewportAboveTheFooter`,
+`TestAppCSSShellIsCappedAndCentred`).
 
 **Panes.** The desktop mailbox is a grid of two columns: a navigation sidebar
 between `--pane-sidebar-min` (`12rem`) and `--pane-sidebar-width` (`16rem`), and
@@ -217,12 +224,22 @@ scroll the page horizontally; the pane that overflows scrolls inside itself.
 **Measures.** `--measure-prose` (`72ch`) is the reading measure and
 `--measure-form` (`30rem`) the width a form's fields run to; `--measure-dialog`
 (`34rem`) caps a panel that opens over the page. Login is a centred
-`26rem`-capped panel and the search form takes `--measure-form`. Compose has no
-label column: its column is `--measure-form` and every row is the `.field`
-primitive — label above control — with `.field--wide` for the controls that are
-the form's own content (subject, message, attachments), so the field rows and
-the message box share both ink edges
-(`TestAppCSSComposeHasNoLabelColumn`).
+`26rem`-capped panel and the search form takes `--measure-form`. A reading-measure
+column is centred in whatever holds it (the message body, its notices,
+attachments and pager), so a workspace's width becomes even space beside the text
+instead of a one-sided gutter. Compose has no label column: every row is the
+`.field` primitive — label above control — and the surface is a column rather than
+a field. A whole-page compose takes the page column (`calc(var(--measure-form) *
+2 + var(--pane-gap))`) and a compose swapped into the mailbox pane takes the pane,
+because what is written there is open-ended content. The address rows keep
+`--measure-form` — an address is a short token input, and the form's least-read
+control must not take its widest lane — while the rows that *are* the form's own
+content (subject, message, attachments) take the surface's column through
+`.field--wide`, so the subject and the message box share both ink edges
+(`TestAppCSSComposeHasNoLabelColumn`, `TestAppCSSComposeTakesTheSurfaceColumn`).
+The calendar page states its own placement and no cap: the shell already yields to
+a workspace, and a second page measure there made the month grid the narrowest
+surface in the app (`TestAppCSSCalendarIsInsetWithoutDoublePadding`).
 
 The account pages — settings, contacts and filters — are pages rather than panes:
 one column of panels at most two form measures and a `--pane-gap` wide (`.page`),
@@ -689,5 +706,6 @@ selection tint.
   primitive has a test that fails on a second rule.
 - Do compose from the layout grammar on `:root` — the shell measure, the
   measures, the control scale, the spacing ladder, the pane proportions; don't
-  restate a width, a control height or a gap as a literal, and don't let content
-  run the full width of a wide viewport.
+  restate a width, a control height or a gap as a literal, and don't let a page
+  column or a line of prose run the full width of a wide viewport. A workspace
+  takes the window; what reads inside it stays on its measure, centred.

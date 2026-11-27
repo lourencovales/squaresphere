@@ -45,9 +45,17 @@ func TestAppCSSDeclaresTheLayoutGrammar(t *testing.T) {
 }
 
 // TestAppCSSShellIsCappedAndCentred proves the shell stops growing at the
-// grammar's measure and centres what is left, so neither a 1440- nor a
-// 3072-pixel window pins its content to the left edge. The cap is a maximum on
-// the shell only: the offline banner and the status footer stay full-bleed.
+// grammar's measure and centres what is left, so an account page in a 1440- or
+// 3072-pixel window is a balanced page with even gutters instead of a column
+// pinned to the left edge. The cap is a maximum on the shell only: the offline
+// banner and the status footer stay full-bleed.
+//
+// The cap is a page measure, so the shell releases it for the two workspace
+// surfaces (ticket 13): 84rem is reasonable at 1440 and turns two-thirds of a
+// 2560 display into margin, and a mailbox and a month grid are workspaces rather
+// than pages. The exception is declared directly after the cap it excepts, and
+// outranks it — #main carrying a :has() argument is more specific than the bare
+// id — so no ordering accident can resurrect the cap.
 func TestAppCSSShellIsCappedAndCentred(t *testing.T) {
 	css := servedStylesheet(t)
 	shell := cssRule(t, css, "#main")
@@ -60,6 +68,15 @@ func TestAppCSSShellIsCappedAndCentred(t *testing.T) {
 		if rule := cssRule(t, css, fullBleed); strings.Contains(rule, "max-width") {
 			t.Errorf("%s is capped with the shell; it stays full-bleed:\n%s", fullBleed, rule)
 		}
+	}
+
+	const workspace = "#main:has(> .mail),\n#main:has(> .calendar:not(.confirm-delete))"
+	exception := cssRule(t, css, workspace)
+	if !strings.Contains(exception, "max-width: none") {
+		t.Errorf("the shell still caps the workspace surfaces, so a wide display reads as gutters:\n%s", exception)
+	}
+	if at, capped := strings.Index(css, "\n#main {\n"), strings.Index(css, workspace); at < 0 || capped < at {
+		t.Errorf("the workspace exception is not declared after the #main cap it excepts (#main at %d, exception at %d)", at, capped)
 	}
 }
 

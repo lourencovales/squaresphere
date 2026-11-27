@@ -190,6 +190,17 @@ a[aria-current="page"] {
   padding-bottom: var(--space-3);
 }
 
+/* A mailbox and a month grid are workspaces, not pages: the shell's cap is a page
+ * measure, and 84rem is reasonable at 1440 (48px gutters) and two-thirds margin at
+ * 2560. So the shell releases it when it holds one of them — the account pages keep
+ * the balanced, capped column the shell was designed around. Declared straight after
+ * the cap it excepts, and it outranks it (#main plus a :has() argument is more
+ * specific than the bare id), so no ordering accident resurrects the cap. */
+#main:has(> .mail),
+#main:has(> .calendar:not(.confirm-delete)) {
+  max-width: none;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -1329,12 +1340,18 @@ a[aria-current="page"] {
 }
 
 /* A plain-text body gets a readable measure instead of a full-pane line; a long
- * unbreakable token scrolls inside the block rather than widening the pane. */
+ * unbreakable token scrolls inside the block rather than widening the pane. The
+ * measure is centred in the pane: an un-capped mailbox leaves the reading column
+ * a wide pane to sit in, and pinned left all of that room would fall on one side.
+ * It keeps a full width so the cap is what sizes it — an auto inline margin on its
+ * own would make the flex item shrink-wrap its longest line, so every message's
+ * text would start on a different left edge. */
 .message-body {
+  width: 100%;
   max-width: var(--measure-prose);
   overflow-x: auto;
   white-space: pre-wrap;
-  margin: var(--space-2) 0;
+  margin: var(--space-2) auto;
 }
 
 /* An HTML body renders in the sandboxed message iframe. The frame has an opaque
@@ -1385,13 +1402,20 @@ a[aria-current="page"] {
 /* Everything below the action row is the message's content column: it holds the
  * reading measure the body already reads at, so the notices, the invitation,
  * the attachments and the navigation line up under the text instead of each
- * block claiming the full pane. The header block above stays chrome and spans
- * the pane, with the date at its trailing edge. */
+ * block claiming the full pane. The column is centred in the pane for the same
+ * reason the body is (the shell no longer caps the mailbox, so the room beside
+ * the measure is real), while the header block above stays chrome and spans the
+ * pane, with the date at its trailing edge. `width: 100%` is what keeps the
+ * centring honest: these are flex items, and an auto inline margin alone would
+ * shrink-wrap each one — the pager would size to its links and Back would stop
+ * ending the row. */
 .message-notice,
 .message-invite,
 .message-attachments,
 .message-nav {
+  width: 100%;
   max-width: var(--measure-prose);
+  margin-inline: auto;
 }
 
 .message-loading,
@@ -2423,11 +2447,12 @@ kbd {
   padding: var(--space-3);
 }
 
-/* As the page's only surface it is the page column, so it takes the same capped,
- * centred measure the account pages use: its heading then starts on the same
- * left edge as theirs instead of at the shell's edge. */
+/* As the page's only surface it is the page column, and it states its placement —
+ * centred in whatever shell it lands in — and no cap: the shell already yields to
+ * a workspace (see #main:has()), so a second page cap here made the calendar the
+ * worst surface in the app. 972px of a 2560 window is 38%; the month grid's seven
+ * day columns are the one thing in the app that wants the width. */
 #main > .calendar:not(.confirm-delete) {
-  max-width: calc(var(--measure-form) * 2 + var(--pane-gap));
   margin-inline: auto;
 }
 
@@ -3360,18 +3385,29 @@ textarea {
 
 /* == surface: compose == */
 
-/* Compose is a form surface, so it takes the grammar's form measure instead of
- * stretching across whatever holds it: the fields run to `--measure-form` and no
- * further, and the width the pane has left over stays empty rather than turning
- * the subject and the message into full-width slabs. Every row is the shared
- * .field primitive — one label above its control, from the address rows to the
- * message — so the form cannot drift into two label placements; the rows whose
- * control is the form's own content (subject, message, attachments) take the
- * measure itself. The draft notice, the form, the status line and the sent
- * completion are all children of this section, so they land on one column
- * instead of each finding its own width. */
+/* Compose is a surface, not a field: its column is the page column's two form
+ * measures and the pane gap, the width every other multi-column form surface
+ * takes, because what is written here is open-ended content rather than one
+ * field's value. Inside the mailbox pane it takes the pane itself — a reply on a
+ * wide display is the work area, not a strip — and the fields run to whatever
+ * holds them and no further. Every row is the shared .field primitive — one label
+ * above its control, from the address rows to the message — so the form cannot
+ * drift into two label placements; the rows whose control is the form's own
+ * content (subject, message, attachments) take the surface's column, so
+ * .field--wide means what it says and the subject and the message box share both
+ * ink edges. The address rows keep the form measure: an address is a short token
+ * input, and stretching it would give the form's least-read control the most
+ * width. The draft notice, the form, the status line and the sent completion are
+ * all children of this section, so they land on one column instead of each
+ * finding its own width. */
 .compose {
-  max-width: var(--measure-form);
+  max-width: calc(var(--measure-form) * 2 + var(--pane-gap));
+}
+
+/* A compose swapped into the mailbox pane (#mail-pane: Compose, reply, forward)
+ * is the pane's content, so it takes the pane. */
+.mail-pane > .compose {
+  max-width: none;
 }
 
 /* Compose's exit link is the shared .section-back, and the section lays its

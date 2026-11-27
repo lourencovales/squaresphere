@@ -161,7 +161,7 @@ in this directory).
 
 ### What it measures
 
-110 numbers: 5 whole-page routes × 3 viewports × 2 colour schemes, less the
+160 numbers: 5 whole-page routes × 4 viewports × 2 colour schemes, less the
 metrics a viewport does not have.
 
 | group | metrics | measured on |
@@ -169,15 +169,31 @@ metrics a viewport does not have.
 | chrome and row pitch | `mail.chrome-above` (top of the first message row — every pixel of chrome above the list), `mail.toolbar-height`, `mail.modebar-height`, `mail.footer-height`, `mail.row-pitch`, `calendar.week-row-height` | `/mail`, `/calendar` |
 | footer stickiness | `mail.footer-gap` = the gap between the footer's bottom edge and the viewport bottom, with `/mail` scrolled 600px down | `/mail` |
 | lane width and edges | `mail.subject-lane`, `page.content-left`, `compose.content-left`, `compose.field-pitch` | `/mail`, `/contacts`, `/settings`, `/compose` |
+| content fill | `mail.content-fill`, `calendar.content-fill`, `compose.content-fill` = the surface's width ÷ `window.innerWidth`, as a percentage | `/mail`, `/calendar`, `/compose` |
 | horizontal overflow | `overflow.horizontal` = `documentElement.scrollWidth − window.innerWidth` | every route |
 
-Viewports 390×844, 768×900 and 1440×900; colour schemes emulated per pass
-through `prefers-color-scheme`, so `meta name="color-scheme"` and the dark
-`@media` block both resolve before the first paint. The reference figures this
-pins come from the v1.10 tickets: the phone chrome above the first row, ticket
-04's 44px row pitch, ticket 05's 156 / 534 / 590px subject lane at
+Viewports 390×844, 768×900, 1440×900 and 2560×1440; colour schemes emulated
+per pass through `prefers-color-scheme`, so `meta name="color-scheme"` and the
+dark `@media` block both resolve before the first paint. The reference figures
+this pins come from the v1.10 tickets: the phone chrome above the first row,
+ticket 04's 44px row pitch, ticket 05's 156 / 534 / 590px subject lane at
 390 / 768 / 1440, ticket 02's compose field pitch, ticket 09's 80px calendar
 week row, and ticket 01's content edge.
+
+2560×1440 is the **large-display** width, added because 1440 is exactly where a
+page cap is nearly invisible: the 84rem shell leaves 48px gutters there, so a
+cap that turns two-thirds of a 2560 window into margin reads green. Every
+absolute number in the table above holds still while the content beside a growing
+gutter shrinks, so that viewport alone would still not say *how much* of the
+window a surface takes — hence the three `content-fill` proportions, each the
+surface's border-box width over the window's, as a percentage. They are measured
+only above the 48rem width query, and their notes say which element is the
+surface (`.mail-body` for the mailbox, the route's own section for the other two),
+because "fill" means something different for a grid, a page section and a form.
+The mail and calendar surfaces take the window (99.1% and 100% at 2560 — the
+mailbox's remainder is its own inset) and the whole-page composer takes the page
+column (38% at 2560, 67.5% at 1440), which is a number a reviewer can now check
+against `DESIGN.md` instead of inferring.
 
 `page.content-left` is the content edge of the route's *own* root section — its
 border box plus the border and padding it carries — which is the edge ticket 01
@@ -201,6 +217,9 @@ viewport bottom and pass. Height alone (`mail.footer-height`) would not notice.
   font metrics), and 2px is still finer than any deliberate spacing change: the
   smallest rung above zero on the spacing ladder is 4px. A tolerance wide enough
   to hide a 4px move would be hiding the step the design system actually has.
+- **2 percentage points for a content-fill proportion**, which is 51px of a
+  2560 window: the same argument in the metric's own unit — finer than any
+  deliberate change to a cap, wide enough to absorb subpixel layout.
 - **0px for horizontal overflow.** The grammar forbids a page that scrolls
   sideways, so the only correct value is exactly zero. `scrollWidth` is an
   integer count of layout overflow, so the browser rounds it: overflow below
@@ -278,6 +297,10 @@ Limits, not plans:
   only; the 0/16/36px subject-origin drift is a recorded open debt
   (`.scratch/webmail-v1.10/backlog.md` item 5) that a fixture without an
   attachment cannot exercise.
+- **The reader and an in-pane compose are not measured.** The harness never
+  opens a message or clicks Compose, so `.message-view` inside a wide
+  `.mail-pane` and a reply's compose section have no metric: their centring and
+  their pane fill were read once, by hand, at 2560 (ticket 13's `## Implementation`).
 - **The footer is pinned only on `/mail`.** `mail.footer-gap` proves the footer
   sticks on one route at one scroll offset per viewport; it does not measure the
   footer at other routes' scroll positions, nor the `body:has(.bulk-actions)`

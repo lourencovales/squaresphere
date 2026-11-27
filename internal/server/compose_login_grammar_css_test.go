@@ -8,21 +8,28 @@ import (
 	"git.assilvestrar.club/lourenco/webmail"
 )
 
-// TestAppCSSComposeSitsOnTheFormMeasure proves the compose surface stops at the
-// grammar's form measure instead of stretching across the pane or the shell it
-// renders in, and that the measure is stated once: if a row grew a width of its
-// own the subject and the message would be slabs again while the address rows
-// stayed narrow. A whole-page compose centres that capped column in the shell
-// the way the help page and the login panel do.
-func TestAppCSSComposeSitsOnTheFormMeasure(t *testing.T) {
+// TestAppCSSComposeTakesTheSurfaceColumn proves the compose surface is a
+// surface, not a field: it takes the page column's two form measures and the pane
+// gap on the whole-page route and the whole work area inside the mailbox pane
+// (ticket 13), instead of the single field measure that made a 2560-wide screen
+// show a 480px strip. The address rows keep --measure-form — a mailbox address is
+// a short token input — while the editor rows release it to the surface's column,
+// so `.field--wide` finally means what it says and the subject and the message box
+// still share both ink edges. The measure is stated twice, once per home, and a
+// row that grew a width of its own would show up as a third.
+func TestAppCSSComposeTakesTheSurfaceColumn(t *testing.T) {
 	css := servedStylesheet(t)
 	section := composeCSSSection(t, css)
 
-	if rule := cssRule(t, css, ".compose"); !strings.Contains(rule, "max-width: var(--measure-form)") {
-		t.Errorf(".compose does not take the grammar's form measure:\n%s", rule)
+	page := cssRule(t, css, ".compose")
+	if want := "max-width: calc(var(--measure-form) * 2 + var(--pane-gap))"; !strings.Contains(page, want) {
+		t.Errorf(".compose does not take the page column: missing %q:\n%s", want, page)
 	}
-	if got := composeMeasureDecls(section); got != 1 {
-		t.Errorf("the compose section states %d measures, want the surface's single one", got)
+	if pane := cssRule(t, css, ".mail-pane > .compose"); !strings.Contains(pane, "max-width: none") {
+		t.Errorf("a compose inside the mailbox pane is still a strip, not the pane's content:\n%s", pane)
+	}
+	if got := composeMeasureDecls(section); got != 2 {
+		t.Errorf("the compose section states %d measures, want the surface's two homes and no row of its own", got)
 	}
 	if rule := cssRule(t, css, ".compose-grid"); strings.Contains(rule, "max-width") || strings.Contains(rule, "\n  width:") {
 		t.Errorf(".compose-grid states a width of its own; the surface's measure already caps it:\n%s", rule)
@@ -30,9 +37,9 @@ func TestAppCSSComposeSitsOnTheFormMeasure(t *testing.T) {
 	// The rows are the shared .field primitive, which states the row itself; the
 	// surface carries no label column and no per-row width.
 
-	page := cssRule(t, css, "#main > .compose")
-	if !strings.Contains(page, "margin: var(--space-4) auto") {
-		t.Errorf("a whole-page compose is not centred and set clear of the viewport edge:\n%s", page)
+	centred := cssRule(t, css, "#main > .compose")
+	if !strings.Contains(centred, "margin: var(--space-4) auto") {
+		t.Errorf("a whole-page compose is not centred and set clear of the viewport edge:\n%s", centred)
 	}
 	if inset := phoneRule(t, css, "#main > .compose"); !strings.Contains(inset, "padding-inline: var(--space-2)") {
 		t.Errorf("a phone's whole-page compose has no inset, so its labels run to the window edge:\n%s", inset)

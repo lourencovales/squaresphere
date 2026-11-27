@@ -28,8 +28,10 @@
 // baseline carrying the provenance that says when and against what it was
 // captured.
 //
-// Measured at 390×844, 768×900 and 1440×900, in both colour schemes, on the five
-// whole-page routes below.
+// Measured at 390×844, 768×900, 1440×900 and 2560×1440, in both colour schemes, on
+// the five whole-page routes below. The large viewport is there because the sheet's
+// caps are invisible at 1440 — a page measure tuned at one window can be twice the
+// size it should be at another, and no absolute edge or pitch notices.
 package main
 
 import (
@@ -86,10 +88,15 @@ const (
 // spacing change on the ladder — the smallest rung above zero is 4px. Overflow
 // gets exactly zero: the grammar forbids a page that scrolls horizontally, so
 // the only correct value is none at all, not "none within 2px".
+// A content-fill proportion gets 2 percentage points, which is 51px of a 2560
+// window: the same argument as the 2px edge tolerance, expressed in the metric's own
+// unit — finer than any deliberate change to a cap, and wide enough to absorb the
+// subpixel layout that never quite repeats.
 const (
 	tolEdge     = 2.0
 	tolPitch    = 2.0
 	tolOverflow = 0.0
+	tolFill     = 2.0
 )
 
 // stackedWidth is the one breakpoint the stylesheet has: `max-width: 48rem`, so
@@ -100,8 +107,11 @@ type viewport struct{ w, h int }
 
 func (v viewport) String() string { return fmt.Sprintf("%dx%d", v.w, v.h) }
 
-// The three widths the phone, tablet and desktop grammars are declared at.
-var viewports = []viewport{{390, 844}, {768, 900}, {1440, 900}}
+// The widths the phone, tablet, desktop and large-display grammars are declared at.
+// 1440 is where a page cap is nearly invisible (84rem leaves 48px gutters) and 2560
+// is where the same cap turns two-thirds of the window into margin, so a guard with
+// only the first cannot tell a workspace that fills from one that does not.
+var viewports = []viewport{{390, 844}, {768, 900}, {1440, 900}, {2560, 1440}}
 
 var themes = []string{"light", "dark"}
 
@@ -145,6 +155,7 @@ type found struct {
 	name  string
 	value float64
 	tol   float64
+	unit  string // empty means px, the unit every edge, pitch and height is read in
 	note  string
 }
 
@@ -324,6 +335,10 @@ func captureGroup(base, user, pass string, vp viewport, theme string, group []ro
 			return nil, fmt.Errorf("%s at %s %s: %w", rt.path, vp, theme, err)
 		}
 		for _, f := range found {
+			unit := f.unit
+			if unit == "" {
+				unit = "px"
+			}
 			out = append(out, sample{
 				Metric:    f.name,
 				Page:      rt.path,
@@ -331,7 +346,7 @@ func captureGroup(base, user, pass string, vp viewport, theme string, group []ro
 				Theme:     theme,
 				Value:     round(f.value),
 				Tolerance: f.tol,
-				Unit:      "px",
+				Unit:      unit,
 				Note:      f.note,
 			})
 		}
@@ -368,6 +383,8 @@ type raw struct {
 	InnerHeight float64  `json:"innerHeight"`
 	ContentLeft *float64 `json:"contentLeft"`
 	Rows        []box    `json:"rows"`
+	SectionBox  *box     `json:"sectionBox"`
+	Body        *box     `json:"body"`
 	Toolbar     *box     `json:"toolbar"`
 	ModeBar     *box     `json:"modeBar"`
 	Footer      *box     `json:"footer"`
@@ -408,6 +425,8 @@ func metricsJS(section string) string {
 		innerWidth: window.innerWidth,
 		innerHeight: window.innerHeight,
 		contentLeft: contentLeft,
+		sectionBox: section ? rect(section) : null,
+		body: one('.mail-body'),
 		rows: all('.message-row'),
 		toolbar: one('.mail-toolbar'),
 		modeBar: one('.mode-bar'),
@@ -444,17 +463,25 @@ func mailMetrics(vp viewport, r raw) ([]found, error) {
 	// `bottom: 0` this is 0; a footer that lost its stickiness scrolls away with
 	// the document and reads far below the fold.
 	footerGap := r.InnerHeight - (r.Footer.Top + r.Footer.Height - r.ScrollY)
-	return []found{
-		{"mail.chrome-above", r.Rows[0].Top, tolPitch, "top of the first message row: all the chrome above the list (toolbar, folder pane, filter, list header)"},
-		{"mail.toolbar-height", r.Toolbar.Height, tolEdge, "the mail toolbar card"},
-		{"mail.modebar-height", r.ModeBar.Height, tolEdge, "the keymap line in the footer, revealed by keyboard.js"},
-		{"mail.footer-height", r.Footer.Height, tolEdge, "the sticky footer (mode bar plus connectivity line)"},
-		{"mail.footer-gap", footerGap, tolEdge, fmt.Sprintf("gap from the footer's bottom edge to the viewport bottom, scrolled %dpx down: 0 while .app-footer sticks, strongly negative once it scrolls away", mailScroll)},
-		{"mail.row-pitch", r.Rows[1].Top - r.Rows[0].Top, tolPitch, "first row top to second row top"},
-		{"mail.subject-lane", r.Subject.Width, tolEdge, "the subject cell of the first row (the fixture rows carry no glyph)"},
-		{"mail.content-left", *r.ContentLeft, tolEdge, "content edge of " + r.Section},
+	out := []found{
+		{name: "mail.chrome-above", value: r.Rows[0].Top, tol: tolPitch, note: "top of the first message row: all the chrome above the list (toolbar, folder pane, filter, list header)"},
+		{name: "mail.toolbar-height", value: r.Toolbar.Height, tol: tolEdge, note: "the mail toolbar card"},
+		{name: "mail.modebar-height", value: r.ModeBar.Height, tol: tolEdge, note: "the keymap line in the footer, revealed by keyboard.js"},
+		{name: "mail.footer-height", value: r.Footer.Height, tol: tolEdge, note: "the sticky footer (mode bar plus connectivity line)"},
+		{name: "mail.footer-gap", value: footerGap, tol: tolEdge, note: fmt.Sprintf("gap from the footer's bottom edge to the viewport bottom, scrolled %dpx down: 0 while .app-footer sticks, strongly negative once it scrolls away", mailScroll)},
+		{name: "mail.row-pitch", value: r.Rows[1].Top - r.Rows[0].Top, tol: tolPitch, note: "first row top to second row top"},
+		{name: "mail.subject-lane", value: r.Subject.Width, tol: tolEdge, note: "the subject cell of the first row (the fixture rows carry no glyph)"},
+		{name: "mail.content-left", value: *r.ContentLeft, tol: tolEdge, note: "content edge of " + r.Section},
 		overflow,
-	}, nil
+	}
+	fill, ok, err := contentFill("mail.content-fill", r.Body, "the mailbox grid (.mail-body)", vp, r)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		out = append(out, fill)
+	}
+	return out, nil
 }
 
 // calendarMetrics reads the month grid's week-row height. Ticket 09 took it from
@@ -479,7 +506,7 @@ func calendarMetrics(vp viewport, r raw) ([]found, error) {
 		return nil, err
 	}
 	out := []found{
-		{"calendar.content-left", *r.ContentLeft, tolEdge, "content edge of " + r.Section},
+		{name: "calendar.content-left", value: *r.ContentLeft, tol: tolEdge, note: "content edge of " + r.Section},
 		overflow,
 	}
 	if vp.w > stackedWidth {
@@ -487,8 +514,15 @@ func calendarMetrics(vp viewport, r raw) ([]found, error) {
 		for _, row := range r.WeekRows {
 			tallest = max(tallest, row.Height)
 		}
-		out = append(out, found{"calendar.week-row-height", tallest, tolPitch,
-			fmt.Sprintf("the tallest of %d month-grid week rows (the wide grid's 5rem cell pitch)", len(r.WeekRows))})
+		out = append(out, found{name: "calendar.week-row-height", value: tallest, tol: tolPitch,
+			note: fmt.Sprintf("the tallest of %d month-grid week rows (the wide grid's 5rem cell pitch)", len(r.WeekRows))})
+	}
+	fill, ok, err := contentFill("calendar.content-fill", r.SectionBox, "the calendar page section", vp, r)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		out = append(out, fill)
 	}
 	return out, nil
 }
@@ -503,7 +537,7 @@ func pageMetrics(vp viewport, r raw) ([]found, error) {
 		return nil, err
 	}
 	return []found{
-		{"page.content-left", *r.ContentLeft, tolEdge, "content edge of " + r.Section},
+		{name: "page.content-left", value: *r.ContentLeft, tol: tolEdge, note: "content edge of " + r.Section},
 		overflow,
 	}, nil
 }
@@ -520,11 +554,46 @@ func composeMetrics(vp viewport, r raw) ([]found, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []found{
-		{"compose.field-pitch", r.Fields[1].Top - r.Fields[0].Top, tolPitch, "first compose field top to second field top"},
-		{"compose.content-left", *r.ContentLeft, tolEdge, "content edge of " + r.Section},
+	out := []found{
+		{name: "compose.field-pitch", value: r.Fields[1].Top - r.Fields[0].Top, tol: tolPitch, note: "first compose field top to second field top"},
+		{name: "compose.content-left", value: *r.ContentLeft, tol: tolEdge, note: "content edge of " + r.Section},
 		overflow,
-	}, nil
+	}
+	fill, ok, err := contentFill("compose.content-fill", r.SectionBox, "the compose section", vp, r)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		out = append(out, fill)
+	}
+	return out, nil
+}
+
+// contentFill is the share of the window a box takes, as a percentage. It is the
+// one kind of number an edge or a pitch cannot express: every absolute metric in
+// this file holds still while the content beside a growing gutter shrinks, so a
+// page cap applied to a workspace reads green at 1440 and as two-thirds empty at
+// 2560. Only wide viewports get one — below the sheet's one breakpoint the app is a
+// single column whatever frame it is given, so the proportion decides nothing there
+// — and the note says which element is measured, because "fill" means something
+// different for a grid, a page section and a form.
+func contentFill(name string, b *box, what string, vp viewport, r raw) (found, bool, error) {
+	if vp.w <= stackedWidth {
+		return found{}, false, nil
+	}
+	if b == nil {
+		return found{}, false, fmt.Errorf("%s is missing, so %s cannot be read", what, name)
+	}
+	if r.InnerWidth == 0 {
+		return found{}, false, errors.New("window.innerWidth is 0")
+	}
+	return found{
+		name:  name,
+		value: b.Width / r.InnerWidth * 100,
+		tol:   tolFill,
+		unit:  "%",
+		note:  fmt.Sprintf("%s width ÷ window.innerWidth: how much of the window the surface takes", what),
+	}, true, nil
 }
 
 // overflow is reported as the horizontal excess the document scrolls by, which
@@ -583,19 +652,19 @@ func compare(w io.Writer, want baseline, got []sample, base string) int {
 		base, ok := index[g.key()]
 		if !ok {
 			failures++
-			fmt.Fprintf(w, "FAIL %-26s %-10s %-8s %-5s  got %6.1fpx  no baseline entry (re-run with -update and review the number)\n",
-				g.Metric, g.Page, g.Viewport, g.Theme, g.Value)
+			fmt.Fprintf(w, "FAIL %-26s %-10s %-8s %-5s  got %6.1f%s  no baseline entry (re-run with -update and review the number)\n",
+				g.Metric, g.Page, g.Viewport, g.Theme, g.Value, g.Unit)
 			continue
 		}
 		drift := g.Value - base.Value
 		if abs(drift) > base.Tolerance {
 			failures++
-			fmt.Fprintf(w, "FAIL %-26s %-10s %-8s %-5s  got %6.1fpx  want %6.1f ±%.0f  (drift %+.1f)\n",
-				g.Metric, g.Page, g.Viewport, g.Theme, g.Value, base.Value, base.Tolerance, drift)
+			fmt.Fprintf(w, "FAIL %-26s %-10s %-8s %-5s  got %6.1f%s  want %6.1f%s ±%.0f  (drift %+.1f)\n",
+				g.Metric, g.Page, g.Viewport, g.Theme, g.Value, g.Unit, base.Value, base.Unit, base.Tolerance, drift)
 			continue
 		}
-		fmt.Fprintf(w, "✓    %-26s %-10s %-8s %-5s  got %6.1fpx  want %6.1f ±%.0f\n",
-			g.Metric, g.Page, g.Viewport, g.Theme, g.Value, base.Value, base.Tolerance)
+		fmt.Fprintf(w, "✓    %-26s %-10s %-8s %-5s  got %6.1f%s  want %6.1f%s ±%.0f\n",
+			g.Metric, g.Page, g.Viewport, g.Theme, g.Value, g.Unit, base.Value, base.Unit, base.Tolerance)
 	}
 	// A baseline entry no longer measured is stale in the other direction: the
 	// metric vanished from the harness, so the guard stopped covering it.
