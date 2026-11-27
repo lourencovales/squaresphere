@@ -13,6 +13,7 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
 	"git.assilvestrar.club/lourenco/webmail/internal/storage"
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/webmail/internal/uerr"
 )
 
 // SettingsStore is the narrow persistence seam the settings handlers read and
@@ -315,7 +316,7 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	submitted = s.completeSettingsView(r.Context(), user, submitted)
 	settings, err := parseSettingsForm(r, user.ID)
 	if err != nil {
-		submitted.Error = err.Error()
+		submitted.Error = uerr.PageMessage(err)
 		s.renderSettings(w, r, submitted, http.StatusOK)
 		return
 	}
@@ -517,13 +518,13 @@ func parseIdentitySubmission(r *http.Request, userID int64) (identitySubmission,
 	}
 	address, err := parseIdentityAddress("From address", draft.Address)
 	if err != nil {
-		return draft, &identityFieldError{Field: "address", Message: err.Error()}
+		return draft, &identityFieldError{Field: "address", Message: uerr.PageMessage(err)}
 	}
 	draft.Address = address
 	if draft.ReplyTo != "" {
 		replyTo, err := parseIdentityAddress("Reply-To", draft.ReplyTo)
 		if err != nil {
-			return draft, &identityFieldError{Field: "reply_to", Message: err.Error()}
+			return draft, &identityFieldError{Field: "reply_to", Message: uerr.PageMessage(err)}
 		}
 		draft.ReplyTo = replyTo
 	}
@@ -535,11 +536,11 @@ func parseIdentitySubmission(r *http.Request, userID int64) (identitySubmission,
 func parseIdentityAddress(field, value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
-		return "", fmt.Errorf("The %s is required.", field)
+		return "", &uerr.Message{Text: fmt.Sprintf("The %s is required.", field)}
 	}
 	addr, err := mail.ParseAddress(value)
 	if err != nil {
-		return "", fmt.Errorf("The %s is not a valid email address.", field)
+		return "", uerr.WithMessage(err, fmt.Sprintf("The %s is not a valid email address.", field))
 	}
 	return addr.Address, nil
 }
@@ -575,30 +576,30 @@ func submittedSettings(r *http.Request) settingsPage {
 func parseSettingsForm(r *http.Request, userID int64) (store.UserSettings, error) {
 	pageSize, err := strconv.Atoi(strings.TrimSpace(r.FormValue("page_size")))
 	if err != nil || pageSize < minSettingsPageSize || pageSize > maxSettingsPageSize {
-		return store.UserSettings{}, fmt.Errorf("Page size must be a whole number between %d and %d.", minSettingsPageSize, maxSettingsPageSize)
+		return store.UserSettings{}, &uerr.Message{Text: fmt.Sprintf("Page size must be a whole number between %d and %d.", minSettingsPageSize, maxSettingsPageSize)}
 	}
 	body := strings.ToLower(strings.TrimSpace(r.FormValue("body_preference")))
 	switch body {
 	case bodyPlain, bodyHTML:
 	default:
-		return store.UserSettings{}, fmt.Errorf("Message body preference must be %s or %s.", bodyPlain, bodyHTML)
+		return store.UserSettings{}, &uerr.Message{Text: fmt.Sprintf("Message body preference must be %s or %s.", bodyPlain, bodyHTML)}
 	}
 	policy := strings.ToLower(strings.TrimSpace(r.FormValue("remote_policy")))
 	switch policy {
 	case remotePolicyDefault, remotePolicyAsk, remotePolicyAllow, remotePolicyNever:
 	default:
-		return store.UserSettings{}, fmt.Errorf("Remote image policy is not recognized.")
+		return store.UserSettings{}, &uerr.Message{Text: "Remote image policy is not recognized."}
 	}
 	tz := strings.TrimSpace(r.FormValue("timezone"))
 	if tz != "" {
 		if _, err := time.LoadLocation(tz); err != nil {
-			return store.UserSettings{}, fmt.Errorf("Timezone %q is not a known IANA location.", tz)
+			return store.UserSettings{}, uerr.WithMessage(err, fmt.Sprintf("Timezone %q is not a known IANA location.", tz))
 		}
 	}
 	density := strings.ToLower(strings.TrimSpace(r.FormValue("list_density")))
 	if !validListDensity(density) {
-		return store.UserSettings{}, fmt.Errorf("List density must be %s, %s, or %s.",
-			store.ListDensityAuto, store.ListDensityCompact, store.ListDensityComfortable)
+		return store.UserSettings{}, &uerr.Message{Text: fmt.Sprintf("List density must be %s, %s, or %s.",
+			store.ListDensityAuto, store.ListDensityCompact, store.ListDensityComfortable)}
 	}
 	return store.UserSettings{
 		UserID:         userID,
