@@ -82,8 +82,11 @@ mistake the review warned about — a module nobody had looked up.
 
 **Change.** `golang.org/x/net v0.26.0 => v0.63.0` (latest, and the only version that clears the
 v0.62.0 advisories), `go mod tidy`, `go mod verify` clean. The toolchain itself moved x/text
-`v0.29.0 => v0.44.0`, x/sync `v0.23.0 => v0.25.0` and x/sys `v0.48.0 => v0.50.0` as x/net
-v0.63.0's own requirements — that also clears both x/text advisories, so no separate x/text edit
+`v0.29.0 => v0.44.0` and x/sys `v0.48.0 => v0.50.0` as x/net v0.63.0's own requirements, and
+x/sync `v0.23.0 => v0.25.0` as x/text v0.44.0's — `go mod graph` shows both edges
+(`golang.org/x/net@v0.63.0 golang.org/x/text@v0.44.0`,
+`golang.org/x/text@v0.44.0 golang.org/x/sync@v0.25.0`) — and the x/text move
+clears both x/text advisories, so no separate x/text edit
 was needed. No other module moved, no toolchain bump, and no pin from `bluemonday` or
 `html2text` held x/net back.
 

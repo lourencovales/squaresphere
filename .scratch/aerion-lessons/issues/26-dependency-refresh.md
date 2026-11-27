@@ -123,8 +123,12 @@ no `chromedp` line.
 `internal/config/config_test.go`: `TestLoadMalformedTOML` — a `[server]` / `listen_addr = ` syntax
 error must fail with a message naming the file (`config.toml`) and the offending source line
 (`2| listen_addr`, plus go-toml's caret and `unexpected character` text), and must not be a bare
-`toml: ...` string. This is the go-toml/v2 v2.4.x parser/`*toml.DecodeError` rewrite's only visible
-surface here.
+`toml: ...` string. It is an **independent regression pin**, not proof of the go-toml/v2 v2.4.x
+parser/`*toml.DecodeError` rewrite: v2.2.3 already rendered the numbered source line through
+`DecodeError.String()` (checked against the pinned v2.2.3 module: the same `[server]` /
+`listen_addr = ` document prints `2| listen_addr` there too), so the test would have passed
+before the bump. What it holds is that an operator keeps getting a usable, located error —
+file, line and caret — whatever the parser revision underneath.
 
 ### Gate — `scripts/ci.sh`, full run, exit 0
 
