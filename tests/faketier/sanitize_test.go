@@ -102,7 +102,7 @@ func TestSanitizeProbesThroughFetch(t *testing.T) {
 				}
 			}
 
-			doc := sanitize.MessageDocument(body, sanitize.MessageScopeCSP(sanitizeMessageOrigin, false), "")
+			doc := sanitize.MessageDocument(body, sanitize.MessageScopeCSP(sanitizeMessageOrigin, false), sanitize.FrameOptions{})
 			if strings.Contains(doc, "'self'") {
 				t.Errorf("message-frame CSP still uses 'self', which never matches an opaque origin:\n%s", doc)
 			}

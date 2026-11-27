@@ -139,7 +139,7 @@ func TestMessageViewServesSecondRenderFromCache(t *testing.T) {
 	s := remoteServer(t, htmlOnlySource(real), nil, WithRenderCache(cache))
 
 	// Same identity, policy and origin: the cached body is served verbatim.
-	hit := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", sanitize.RemoteAsk, origin)
+	hit := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", darkMailDefault, sanitize.RemoteAsk, origin)
 	if !strings.Contains(hit.SRCDoc, "cached sentinel") {
 		t.Errorf("identical render did not come from the cache:\n%s", hit.SRCDoc)
 	}
@@ -148,14 +148,14 @@ func TestMessageViewServesSecondRenderFromCache(t *testing.T) {
 	}
 
 	// A different remote-image policy is a different key, so it re-renders.
-	allow := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", sanitize.RemoteAllow, origin)
+	allow := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", darkMailDefault, sanitize.RemoteAllow, origin)
 	if !strings.Contains(allow.SRCDoc, "the real body") {
 		t.Errorf("different policy did not miss the cache:\n%s", allow.SRCDoc)
 	}
 
 	// A different frame origin is a different key too: the CSP is baked into
 	// the rendered document, so it must not be shared across origins.
-	other := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", sanitize.RemoteAsk, "https://other.test")
+	other := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", darkMailDefault, sanitize.RemoteAsk, "https://other.test")
 	if !strings.Contains(other.SRCDoc, "the real body") {
 		t.Errorf("different origin did not miss the cache:\n%s", other.SRCDoc)
 	}
@@ -180,7 +180,7 @@ func TestMessageViewUIDValidityChangeMissesCache(t *testing.T) {
 	src.opened.UIDValidity = 2000 // the folder was recreated
 	s := remoteServer(t, src, nil, WithRenderCache(cache))
 
-	view := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", sanitize.RemoteAsk, origin)
+	view := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", darkMailDefault, sanitize.RemoteAsk, origin)
 	if strings.Contains(view.SRCDoc, "stale sentinel") {
 		t.Errorf("a render from the old UIDVALIDITY was served for the new folder:\n%s", view.SRCDoc)
 	}

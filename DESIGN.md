@@ -566,6 +566,32 @@ element is never partially rounded.
   document whose CSP allows inline styles and nothing else, so the sanitizer
   injects that sheet as an inline `<style>`. The chrome declarations win over a
   sender's inline styles; the ink step is best-effort and may lose to them.
+- **Dark mail content** — a light email is inverted inside the message frame, so a
+  sender's hard-coded white background does not paint a bright rectangle in the
+  dark reader. The transform is one CSS filter on the frame document's root
+  (`filter: invert(1) hue-rotate(180deg)`, `background-color: #fff`,
+  `color-scheme: light`), with the replaced elements — `img`, `video`, nested
+  `iframe` and `[data-no-invert]` — re-inverted so photos, logos and screenshots
+  keep their colours, and a `@media print` block that resets both. It lives in
+  `internal/sanitize/message.css` beside the quote ramp, because the frame is the
+  one context `app.css` cannot reach. Three things gate it and no others: the
+  browser's own `prefers-color-scheme` (the same preference the app's palette
+  follows, so the frame needs no class, no script and no value plumbing), the
+  reader's **Dark message content** setting, and the message itself — a message
+  that ships a `color-scheme` meta tag or a `prefers-color-scheme: dark` rule has
+  said it styles its own dark variant, and inverting it would render it light.
+  The message view's per-message toggle overrides all three for the one view,
+  carrying `dark=on`/`dark=off` in the message URL. Parameters are fixed: the
+  transform is a full invert precisely so the image counter-filter is exact, and
+  there are no per-theme knobs for a new palette to forget.
+  **Known limit, not a defect:** this is a colour transform, so content whose
+  meaning *is* a colour comes back shifted — a diff mail's red and green, a red
+  "overdue" status, a brand accent, a chart. It is the ceiling of inverting
+  arbitrary HTML, the per-message toggle is the way out of it, and the frame
+  stylesheet says so where a reader of the CSS will meet it. Two smaller limits
+  come with the same mechanism: a `background-image` is not a replaced element and
+  inverts with the page, and the filter promotes the document to one composited
+  layer, so a long image-heavy message costs more to scroll.
 - **Action glyphs** — Reply, Reply all and Forward lead with a stroke SVG from
   `static/icons` masked into a 1rem box, the same technique as the list's state
   glyphs, painted in the label's own ink. The label text is the accessible name;
@@ -711,6 +737,11 @@ selection tint.
   content inherit the application's styles. The frame's own sheet
   (`internal/sanitize/message.css`) styles reader chrome there and nothing the
   message owns.
+- Do gate anything colour-scheme-dependent on `prefers-color-scheme`, in the
+  frame as in the app; don't add a theme class, a second dark palette or a
+  per-theme knob to make a surface dark. The one exception is stated where it
+  lives: the message reader inverts a sender's light email, because no rule of
+  ours can rewrite their inline colours.
 - Do respect `prefers-reduced-motion`; don't animate unless it was asked for.
   The sheet ships zero transitions and zero keyframes, so motion arrives as a
   decision rather than as a default.

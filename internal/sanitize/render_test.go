@@ -92,7 +92,7 @@ func TestMessageDocumentCarriesMessageCSP(t *testing.T) {
 	body := `<html><head></head><body><p>hello</p></body></html>`
 	csp := MessageScopeCSP("https://mail.example.test", false)
 
-	doc := MessageDocument(body, csp, "")
+	doc := MessageDocument(body, csp, FrameOptions{})
 
 	if !strings.HasPrefix(doc, "<!doctype html><html>") {
 		t.Errorf("document is not a single html document:\n%s", doc)
@@ -160,7 +160,7 @@ func TestMessageDocumentRewritesRemoteLinksToTheLeaveWarning(t *testing.T) {
 		`<a href="mailto:a@example.test">mail</a>`)
 	const back = "/mail/message?folder=INBOX&uid=7"
 
-	doc := MessageDocument(body, MessageScopeCSP("", false), back)
+	doc := MessageDocument(body, MessageScopeCSP("", false), FrameOptions{Back: back})
 
 	found := anchors(t, doc)
 	if len(found) != 3 {
@@ -201,7 +201,7 @@ func TestMessageDocumentRewritesRemoteLinksToTheLeaveWarning(t *testing.T) {
 	// A relative href never reaches the rewrite: the policy refuses relative
 	// URLs outright, so the sanitized body carries no relative anchor at all and
 	// the frame cannot reach a same-origin path of its own either.
-	if rel := MessageDocument(sanitize(t, `<a href="/relative">rel</a>`), MessageScopeCSP("", false), ""); strings.Contains(rel, `href="/relative"`) || strings.Contains(rel, LeavePath) {
+	if rel := MessageDocument(sanitize(t, `<a href="/relative">rel</a>`), MessageScopeCSP("", false), FrameOptions{}); strings.Contains(rel, `href="/relative"`) || strings.Contains(rel, LeavePath) {
 		t.Errorf("a relative href survived the sanitizer or was given a redirector link:\n%s", rel)
 	}
 
@@ -222,7 +222,7 @@ func TestMessageDocumentRewritesRemoteLinksToTheLeaveWarning(t *testing.T) {
 // ignore.
 func TestMessageDocumentLeaveLinkOmitsAnEmptyBack(t *testing.T) {
 	doc := MessageDocument(sanitize(t, `<a href="https://evil.example/x">go</a>`),
-		MessageScopeCSP("", false), "")
+		MessageScopeCSP("", false), FrameOptions{})
 
 	found := anchors(t, doc)
 	if len(found) != 1 {
@@ -240,5 +240,34 @@ func TestMessageDocumentLeaveLinkOmitsAnEmptyBack(t *testing.T) {
 	}
 	if href, _ := attr(found[0], "href"); strings.Contains(href, "back=") {
 		t.Errorf("redirector href %q carries an empty back parameter", href)
+	}
+}
+
+// TestMessageDocumentMarksADarkFrame pins the frame half of the dark-mail
+// transform (ticket 18): the dark marker goes on the document's root element
+// only when the reader's decision asked for it, and a light-mode document is
+// exactly what it was. The decision itself — setting, per-message override and a
+// message that ships its own dark styling — is the server's, so this seam only
+// proves the marker lands where the frame stylesheet looks for it.
+func TestMessageDocumentMarksADarkFrame(t *testing.T) {
+	body := sanitize(t, `<p>hello</p>`)
+
+	light := MessageDocument(body, MessageScopeCSP("", false), FrameOptions{})
+	if len(light) > len("<!doctype html><html") && strings.HasPrefix(light[len("<!doctype html>"):], "<html"+darkMailAttr) {
+		t.Errorf("a light frame carries the dark marker:\n%.120s", light)
+	}
+
+	dark := MessageDocument(body, MessageScopeCSP("", false), FrameOptions{DarkFilter: true})
+	if !strings.HasPrefix(dark[len("<!doctype html>"):], "<html "+darkMailAttr) {
+		t.Errorf("the dark frame does not mark its root element:\n%.120s", dark)
+	}
+	// The marker is on <html>, not <body>: the filter has to reach the canvas the
+	// message is painted on.
+	if strings.Contains(dark, `<body `+darkMailAttr) {
+		t.Errorf("the dark marker is on the body rather than the root element:\n%s", dark)
+	}
+	// The message itself is untouched.
+	if !strings.Contains(dark, "<p>hello</p>") {
+		t.Errorf("marking the frame rewrote the message:\n%s", dark)
 	}
 }

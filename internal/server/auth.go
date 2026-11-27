@@ -159,6 +159,11 @@ type AuthUser struct {
 	// BodyPreference is "html" to force HTML rendering when a message carries a
 	// renderable HTML part; anything else follows ADR-0008's plain preference.
 	BodyPreference string
+	// DarkMail is the reader's dark-mail setting (ticket 18): whether a light
+	// message's frame is inverted when the browser reports a dark colour scheme.
+	// It is a preference, not a promise — a message that ships its own dark
+	// styling is skipped, and the message view's toggle overrides it per view.
+	DarkMail bool
 	// Location is the user's timezone for rendering dates; nil means UTC.
 	Location *time.Location
 }

@@ -154,6 +154,23 @@ type MessageView struct {
 	// text for the iframe's srcdoc attribute; the browser decodes it back to the
 	// document to render.
 	SRCDoc string
+
+	// DarkFilter reports that this view's frame carries the dark transform
+	// (ticket 18): the reader's setting or their per-message override allows it
+	// and the message does not ship its own dark styling. darkMail and
+	// darkOverride are the decisions' inputs, kept off the template: the frame
+	// marker and the toggle below are derived from them once, so the control and
+	// the document cannot disagree.
+	DarkFilter   bool
+	darkMail     bool
+	darkOverride darkMailOverride
+
+	// DarkToggleURL re-renders this message with the opposite per-message dark
+	// override, and DarkToggleLabel names what that does. Both are empty for a
+	// body that is not a frame: plain text has no colours to invert, which is
+	// why aerion skips its filter there too (dark-reader-research.md:55).
+	DarkToggleURL   string
+	DarkToggleLabel string
 }
 
 // AttachmentView is one rendered attachment row: its display name, media type,
@@ -274,7 +291,7 @@ func (s *Server) handleMailMessage(w http.ResponseWriter, r *http.Request) {
 	// ParseUint bounds the value to uint32, so a huge or negative ?uid= is
 	// treated as absent rather than wrapping.
 	uid, _ := strconv.ParseUint(strings.TrimSpace(r.URL.Query().Get("uid")), 10, 32)
-	view := s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), backParam(r), s.requestOrigin(r))
+	view := s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), backParam(r), darkParam(r), s.requestOrigin(r))
 	s.renderMessage(w, r, view)
 }
 
@@ -318,12 +335,12 @@ func (s *Server) handleMailLoadImages(w http.ResponseWriter, r *http.Request) {
 	if s.remotePolicyFor(user) == sanitize.RemoteNever {
 		// Keep the message in the pane: the refusal is about the image load, not
 		// the message, and htmx swaps the whole target.
-		view := s.messageViewPolicy(r.Context(), user, folder, pageNumber(r), uint32(uid), backParam(r), sanitize.RemoteNever, s.requestOrigin(r))
+		view := s.messageViewPolicy(r.Context(), user, folder, pageNumber(r), uint32(uid), backParam(r), darkParam(r), sanitize.RemoteNever, s.requestOrigin(r))
 		view.Error = "Remote images are disabled for this account."
 		s.renderMessageStatus(w, r, http.StatusForbidden, view)
 		return
 	}
-	view := s.messageViewPolicy(r.Context(), user, folder, pageNumber(r), uint32(uid), backParam(r), sanitize.RemoteAllow, s.requestOrigin(r))
+	view := s.messageViewPolicy(r.Context(), user, folder, pageNumber(r), uint32(uid), backParam(r), darkParam(r), sanitize.RemoteAllow, s.requestOrigin(r))
 	s.renderMessage(w, r, view)
 }
 
@@ -333,20 +350,77 @@ func backParam(r *http.Request) string {
 	return strings.TrimSpace(r.URL.Query().Get("back"))
 }
 
+// darkMailOverride is the per-message override of the dark-mail setting (ticket
+// 18). It travels in the message URL as dark=on or dark=off rather than in a
+// cookie or a store row: the choice then survives a refresh and a copied link,
+// and it applies to the one view it was made in — aerion keeps the same override
+// in a component store and resets it whenever the conversation changes
+// (dark-reader-research.md:38-39, failure mode 7), which loses it on reload.
+type darkMailOverride int8
+
+const (
+	// darkMailDefault follows the reader's setting and the message's own markup.
+	darkMailDefault darkMailOverride = iota
+	// darkMailOn forces the transform on, even for a message that ships its own
+	// dark styling: the reader asked for it in this view.
+	darkMailOn
+	// darkMailOff forces it off for this view.
+	darkMailOff
+)
+
+// darkParam reads the message URL's dark parameter. Anything but on or off —
+// including no parameter at all — is the default, so a hand-edited URL falls back
+// to the reader's setting instead of guessing.
+func darkParam(r *http.Request) darkMailOverride {
+	switch strings.TrimSpace(r.URL.Query().Get("dark")) {
+	case "on":
+		return darkMailOn
+	case "off":
+		return darkMailOff
+	}
+	return darkMailDefault
+}
+
+// filter reports whether this view's frame carries the dark transform. An
+// explicit override wins over both inputs. Otherwise the reader's setting
+// decides, and a message that ships its own dark styling is left alone: inverting
+// it would turn its dark document light, which is the double-processed case
+// aerion applies its filter to unconditionally (dark-reader-research.md:111-127).
+func (o darkMailOverride) filter(setting, selfDark bool) bool {
+	switch o {
+	case darkMailOn:
+		return true
+	case darkMailOff:
+		return false
+	}
+	return setting && !selfDark
+}
+
+// darkToggle builds the control that flips this view's dark transform: the same
+// message URL carrying the opposite override, so one click re-renders the message
+// with the choice in its URL and no state anywhere else.
+func darkToggle(folder string, page int, uid uint32, back string, filterOn bool) (toggleURL, label string) {
+	if filterOn {
+		return messageURL(folder, page, uid, back) + "&dark=off", "Lighten this message"
+	}
+	return messageURL(folder, page, uid, back) + "&dark=on", "Darken this message"
+}
+
 // messageView builds the view model for one message. The message is opened
 // through the MessageSource seam; the neighbours come from the same cached list
 // page the user came from, so no extra IMAP work is done just for navigation.
-func (s *Server) messageView(ctx context.Context, user *AuthUser, folder string, page int, uid uint32, back, origin string) MessageView {
-	return s.messageViewPolicy(ctx, user, folder, page, uid, back, s.remotePolicyFor(user), origin)
+func (s *Server) messageView(ctx context.Context, user *AuthUser, folder string, page int, uid uint32, back string, dark darkMailOverride, origin string) MessageView {
+	return s.messageViewPolicy(ctx, user, folder, page, uid, back, dark, s.remotePolicyFor(user), origin)
 }
 
 // messageViewPolicy is messageView with an explicit remote-image policy, used
-// by the click-to-load endpoint to re-render with images allowed. origin is the
-// request's scheme+host, used to build the message-frame CSP.
-func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder string, page int, uid uint32, back string, policy sanitize.RemotePolicy, origin string) MessageView {
+// by the click-to-load endpoint to re-render with images allowed, and an
+// explicit dark-mail override from the message URL. origin is the request's
+// scheme+host, used to build the message-frame CSP.
+func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder string, page int, uid uint32, back string, dark darkMailOverride, policy sanitize.RemotePolicy, origin string) MessageView {
 	backLink := resolveBackTarget(back, folder, page)
 	view := MessageView{Folder: folder, Page: page, UID: uid, BackURL: backLink.Href, BackGetURL: backLink.Get, BackLabel: backLink.Label, CSRFToken: user.CSRFToken,
-		MoveAvailable: s.moveAvailable(ctx, user)}
+		MoveAvailable: s.moveAvailable(ctx, user), darkMail: user.DarkMail, darkOverride: dark}
 	if uid != 0 {
 		view.ReplyURL = composePrefillURL("reply", folder, uid)
 		view.ReplyAllURL = composePrefillURL("reply-all", folder, uid)
@@ -578,8 +652,16 @@ func (s *Server) renderHTMLBody(ctx context.Context, view *MessageView, m *mailp
 	// CSP. It operates on already-sanitized HTML, so javascript: has already
 	// been removed. The warning returns to this message view, so the link
 	// carries it as the back parameter.
+	// The dark-mail decision (ticket 18) is made once, here, and both the frame
+	// marker and the toggle control below are derived from it. args.HTML is the
+	// raw part, which is the last point a color-scheme meta tag or a
+	// prefers-color-scheme rule exists: the policy drops both elements, so the
+	// sanitized body could not answer this question.
+	selfDark := sanitize.SelfDarkStyling(args.HTML)
+	view.DarkFilter = view.darkOverride.filter(view.darkMail, selfDark)
+	view.DarkToggleURL, view.DarkToggleLabel = darkToggle(folder, pageOfMessage(view), uid, view.BackURL, view.DarkFilter)
 	view.SRCDoc = sanitize.MessageDocument(body, sanitize.MessageScopeCSP(origin, policy == sanitize.RemoteAllow),
-		messageURL(folder, pageOfMessage(view), uid, view.BackURL))
+		sanitize.FrameOptions{Back: messageURL(folder, pageOfMessage(view), uid, view.BackURL), DarkFilter: view.DarkFilter})
 	if !remoteBlocked {
 		return
 	}

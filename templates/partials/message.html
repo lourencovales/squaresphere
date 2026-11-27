@@ -68,6 +68,12 @@
 <input type="hidden" name="uid" value="{{.UID}}">
 <button type="submit" class="message-attention" data-shortcut-action="set-aside">Set Aside</button>
 </form>{{end}}
+{{/* The per-message dark-mail toggle (ticket 18): the reader's setting decides
+     the default, and this flips it for the one message on screen by carrying
+     dark=on or dark=off in the message URL — so the choice survives a refresh and
+     a copied link without any state of its own. It renders only for a body that
+     is a frame: plain text has no colours to invert. */}}
+{{if .DarkToggleURL}}<a class="message-dark-toggle" href="{{.DarkToggleURL}}" hx-get="{{.DarkToggleURL}}" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="true">{{.DarkToggleLabel}}</a>{{end}}
 {{if .DeleteURL}}<a class="message-delete btn-danger" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-target="#mail-pane" hx-swap="innerHTML" data-shortcut-action="delete">Delete</a>{{end}}
 </div>
 </details>

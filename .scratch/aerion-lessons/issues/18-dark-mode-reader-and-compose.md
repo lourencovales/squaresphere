@@ -1,6 +1,6 @@
 # 18: Dark mail content — a mechanism that survives the sandboxed frame
 
-**Status:** open
+**Status:** resolved
 **Type:** research → task
 **Blocked by:** (none)
 
@@ -195,3 +195,135 @@ they conflict.
    - **Document each improvement next to the aerion mechanism it replaces, with `file:line`
      from `dark-reader-research.md`**, so the next reader can see what was deliberately
      changed rather than assume an omission.
+
+## Answer
+
+**(i) Frame-side CSS filter, gated on `prefers-color-scheme`, with the four
+additions the maintainer's decisions asked for.** The message frame is already a
+`srcdoc` document with exactly one stylesheet of ours (`internal/sanitize/message.css`,
+injected by `sanitize.MessageDocument`), so the transform belongs there: it needs no
+JavaScript, no theme class, no value plumbing, and it cannot touch the app's own
+chrome.
+
+- `@media (prefers-color-scheme: dark)` — the same preference `static/app.css:24,95`
+  follows, so the frame and the app flip together (re-derived at HEAD: the
+  `color-scheme` declaration is `static/app.css:23` and the dark palette block
+  starts at `static/app.css:95`).
+- `html[data-dark-mail] { filter: invert(1) hue-rotate(180deg); color-scheme: light;
+  background-color: #fff }`, with `img`, `video`, nested `iframe` and
+  `[data-no-invert]` re-inverted so replaced content keeps its colours, and a
+  `@media print` block that resets both.
+- The marker is the opt-out: `sanitize.MessageDocument` sets `data-dark-mail` only
+  when the reader's setting allows it, the per-message URL override allows it, and
+  the message does not ship its own dark styling.
+- `invert(1)`, not aerion's `A = 1 - chromeBgLightness`: at 1 the surface is exactly
+  the complement, the image counter-filter is exactly its inverse, and there is no
+  per-theme fudge variable for a new palette to forget.
+
+**Alternatives rejected.** (ii) a server-side inline-style colour rewrite (the
+sanitizer's style allowlist is a small subset, `<style>` is dropped outright, and
+every colour literal would need colour math against an unknown background — a much
+larger change for a first cut); (iii) `color-scheme` defaults only, which cannot fix
+an email that hard-codes `background:#fff` — the whole complaint. (iv) filter now,
+rewrite later, is what this ships.
+
+**Failure modes inherited, and which are accepted.** 1 colour-coded content is
+hue-shifted (accepted, documented); 2 near-white stays near-white — not inherited,
+a full invert maps white to black; 3 images compensated by a second filter — kept,
+but exact at `A = 1`, and measured to lose chroma rather than invert (below);
+4 nested chrome inconsistent — partly avoided by asking for `color-scheme: light`
+instead of dark; 5 print — explicitly reset; 6 per-theme tuning — removed; 7 the
+toggle is client state — replaced by a URL parameter; 9 cost — accepted (the filter
+promotes the document to one composited layer), noted in `DESIGN.md`.
+
+**Toggle decision (as the maintainer decided).** A global setting
+(`user_settings.dark_mail`, default on) plus a per-message override carried in the
+message URL as `dark=on`/`dark=off`, so it survives a refresh and a copied link
+without a store row.
+
+## Implementation
+
+**Mechanism as built.** `sanitize.SelfDarkStyling` (`internal/sanitize/selfdark.go`)
+reads the *raw* part — the last point a `color-scheme` meta tag, a
+`prefers-color-scheme: dark` media query or a `color-scheme: dark` declaration
+exists, because the policy drops `<style>` and `<meta>` outright — and answers
+whether the message styles its own dark variant. `internal/server/message.go`
+decides once, from three inputs: the reader's setting (`AuthUser.DarkMail`), the
+URL override (`darkParam`), and that detection. `darkMailOverride.filter` is the
+whole decision table; `MessageDocument` then either marks the frame's root element
+or does not, and the toggle link is built from the same bool, so the control and the
+document cannot disagree. The stylesheet needs no negated selector: an unmarked
+document is simply not filtered.
+
+**Compose side: already covered, no change needed.** Our composer is a plain
+`<textarea>` (`templates/partials/compose.html`) painted by the sheet's shared
+control block — `background: var(--control-bg); color: var(--text)`
+(`static/app.css:3410-3416`), both of which the dark palette redefines — so it is
+dark in dark mode with no filter, no setting and no script. Aerion needed
+`darkComposerBody` and a `composer-body--light` variable-redefinition
+(`dark-reader-research.md:56`, `Composer.svelte:61-63`) because its editor is a rich
+contenteditable surface whose own document had to be kept white; we have no such
+surface, and there is nothing to keep in step with what a recipient sees, because
+we do not author HTML. The rider's stale comment in `static/app.css` (which still
+named the deleted `message-frame.js`) is reworded to say the frame carries no
+scripts at all.
+
+**Measured, not inferred** (headless Chrome, chrome-headless-shell, emulated
+`prefers-color-scheme`, the *real* `sanitize.MessageDocument` output served and
+sampled pixel by pixel; 400×300):
+
+| scheme | document | computed `filter` on `html` | background pixel | image pixel (red PNG) |
+| --- | --- | --- | --- | --- |
+| dark | white body, marker on | `invert(1) hue-rotate(180deg)` | `(0,0,0)` | `(172,63,63)` |
+| dark | white body, marker off | `none` | `(255,255,255)` | `(255,0,0)` |
+| dark | self-dark body, skipped | `none` | `(16,16,16)` | — |
+| dark | self-dark body, forced on | `invert(1) hue-rotate(180deg)` | `(0,0,0)` | — |
+| light | all four | `none` | unchanged | `(255,0,0)` |
+
+So: a white message renders dark, a self-dark message is not double-processed, the
+override flips it, and light mode is untouched. The one number worth recording is
+the image: a red PNG comes back `(172,63,63)`, not `(255,0,0)` — the two
+`hue-rotate(180deg)` passes do **not** cancel exactly, because CSS's hue-rotate is a
+luminance-preserving linear approximation, not an orthogonal rotation: `M² ≠ I` and
+the intermediate value clips. Images keep their orientation and brightness (never a
+negative) but lose roughly a third of their chroma on saturated colours. That is a
+measured, fixed property of the mechanism, not a theme-tunable knob, and it is
+documented rather than papered over with a `saturate()` fudge. `A = 1` still buys
+the important thing: the *invert* cancels exactly, so no image is washed out the way
+aerion's fractional double-invert leaves it (`dark-reader-research.md:74-90`).
+
+**App-level, in the running app** (test2, headless Chrome, dark scheme): the
+settings form saved `dark_mail=on`; the newest HTML message opened with the frame
+marked and the control labelled "Lighten this message"; clicking it re-rendered the
+message with `&dark=off` in the URL, the marker gone and the label read "Darken this
+message"; a reload kept `dark=off` — the property aerion's client-only override
+loses (failure mode 7). The dev account's body preference the probe changed was
+restored afterwards.
+
+**Documented where a reader meets it.** `DESIGN.md` gains a **Dark mail content**
+component bullet (mechanism, the three gates, the fidelity warning) and a do/don't
+rule; `internal/sanitize/message.css` carries the same warning at the rule itself,
+plus the three deliberate differences from aerion with `dark-reader-research.md`
+line references.
+
+**Tests.** `internal/sanitize/selfdark_test.go` (the detector's signal table);
+`frame_css_test.go` (the dark block, its exempt list, the print reset, no filter
+outside those two blocks, no per-theme variable);
+`render_test.go` (the marker lands on `<html>`, and a light frame has none);
+`internal/server/message_dark_mail_internal_test.go` (the decision table and the
+view's four conditions, including that plain text offers no control);
+`settings_internal_test.go` (the setting round-trips, renders stored, and reaches
+`AuthUser`).
+
+**Schema.** One additive, defaulted column: `migrations/postgres/0011_user_dark_mail.sql`
+and `migrations/sqlite/0012_user_dark_mail.sql` add `user_settings.dark_mail`
+(`NOT NULL DEFAULT true`). `docs/deployment.md` records it under "v1.12 adds a
+migration too", as that gate requires.
+
+**Known limits carried forward** (all in `DESIGN.md`): colour-coded content is
+shifted; a `background-image` is not a replaced element and inverts with the page;
+saturated images lose about a third of their chroma (measured above); the filter
+makes the frame one composited layer, so a long image-heavy message costs more to
+scroll; and the toggle states the intent for the message, so in a light-preference
+browser it is inert — the price of gating on the media query with no script.
+

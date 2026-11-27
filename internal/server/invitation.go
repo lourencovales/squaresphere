@@ -510,13 +510,13 @@ func (s *Server) handleMailInvitation(w http.ResponseWriter, r *http.Request) {
 	if err != nil || opened == nil || opened.Message == nil {
 		s.logger.ErrorContext(r.Context(), "invitation: open message",
 			"request_id", RequestID(r.Context()), "user", user.Username, "uid", uid, "error", err)
-		s.renderMessage(w, r, s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), backParam(r), s.requestOrigin(r)))
+		s.renderMessage(w, r, s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), backParam(r), darkParam(r), s.requestOrigin(r)))
 		return
 	}
 	inv := s.resolveInvitation(r.Context(), user, opened.Message)
 	notice, actionErr := s.runInvitationIntent(r.Context(), user, inv, intent)
 
-	view := s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), backParam(r), s.requestOrigin(r))
+	view := s.messageView(r.Context(), user, folder, pageNumber(r), uint32(uid), backParam(r), darkParam(r), s.requestOrigin(r))
 	if view.Invitation != nil {
 		view.Invitation.Handled = true
 		view.Invitation.Notice = notice

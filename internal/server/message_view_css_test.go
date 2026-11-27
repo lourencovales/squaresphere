@@ -250,7 +250,7 @@ func TestAppCSSMessageActionsDisclosureFoldsOnPhone(t *testing.T) {
 		}
 	}
 
-	const actionsHead = "\n  .message-reply,\n  .message-reply-all,\n  .message-forward,\n  .message-flag,\n  .message-attention,\n  .message-delete {\n"
+	const actionsHead = "\n  .message-reply,\n  .message-reply-all,\n  .message-forward,\n  .message-flag,\n  .message-attention,\n  .message-dark-toggle,\n  .message-delete {\n"
 	_, rest, found = strings.Cut(css, actionsHead)
 	if !found {
 		t.Fatal("app.css has no phone-width message action touch rule")

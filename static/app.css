@@ -1321,6 +1321,7 @@ a[aria-current="page"] {
 .message-forward,
 .message-flag,
 .message-attention,
+.message-dark-toggle,
 .message-delete {
   padding: 0.2rem 0.65rem;
   border: 1px solid var(--border-control);
@@ -1411,14 +1412,14 @@ a[aria-current="page"] {
 }
 
 /* An HTML body renders in the sandboxed message iframe. The frame has an opaque
- * origin, so message-frame.js cannot read its scrollHeight to auto-fit it: this
- * viewport-relative height is the fallback it leaves in place, and a longer
- * message scrolls inside the frame instead of clipping to the browser default
- * (~150px). The measure caps the frame like the plain-text body, outside the
- * frame document: no rule in this sheet reaches inside the sandbox. The frame is
- * styled by its own sheet instead — internal/sanitize/message.css, injected as
+ * origin and carries no scripts at all, so nothing can read its scrollHeight to
+ * auto-fit it: this viewport-relative height is the frame's whole height, and a
+ * longer message scrolls inside the frame instead of clipping to the browser
+ * default (~150px). The measure caps the frame like the plain-text body, outside
+ * the frame document: no rule in this sheet reaches inside the sandbox. The frame
+ * is styled by its own sheet instead — internal/sanitize/message.css, injected as
  * an inline <style> because the frame's CSP allows inline styles alone — which
- * carries the quote-depth ramp. */
+ * carries the quote-depth ramp and the dark-mail transform. */
 .message-body.message-html {
   display: block;
   width: 100%;
@@ -2483,6 +2484,7 @@ kbd {
   .message-forward,
   .message-flag,
   .message-attention,
+  .message-dark-toggle,
   .message-delete {
     display: inline-flex;
     align-items: center;
@@ -3746,15 +3748,16 @@ textarea {
  * body, and the filter darkened the accent's ink along with its fill. It sits
  * after the class rules so it wins the tie on specificity, not on luck.
  *
- * The reader's Reply all and Forward actions are in the group because they wear
- * the shared box without a `btn-` class: they had no fill of their own to swap,
- * so no class hover matched them, and the edge step below is the whole response
- * they were missing. */
+ * The reader's Reply all, Forward and dark-mail toggle actions are in the group
+ * because they wear the shared box without a `btn-` class: they had no fill of
+ * their own to swap, so no class hover matched them, and the edge step below is
+ * the whole response they were missing. */
 button:hover,
 .btn-secondary:hover,
 .btn-danger:hover,
 .message-reply-all:hover,
-.message-forward:hover {
+.message-forward:hover,
+.message-dark-toggle:hover {
   border-color: var(--accent);
 }
 

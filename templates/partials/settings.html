@@ -33,6 +33,14 @@
 </select>
 </p>
 <p class="field">
+<label for="settings-dark-mail">Dark message content</label>
+<select id="settings-dark-mail" name="dark_mail">
+{{if .DarkMail}}<option value="on" selected>Invert light emails in dark mode</option>
+<option value="off">Leave emails as sent</option>{{else}}<option value="on">Invert light emails in dark mode</option>
+<option value="off" selected>Leave emails as sent</option>{{end}}
+</select>
+</p>
+<p class="field">
 <label for="settings-remote">Remote images</label>
 <select id="settings-remote" name="remote_policy">
 {{if eq .RemotePolicy "ask"}}<option value="">Use server default</option>

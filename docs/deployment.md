@@ -603,6 +603,25 @@ The downgrade rule stands unchanged: take a `pg_dump` (`VACUUM INTO` on SQLite)
 before `webmail-migrate`, and roll back by restoring it rather than by swapping
 binaries.
 
+### v1.12 adds a migration too
+
+**v1.12 adds one more migration pair** —
+`migrations/postgres/0011_user_dark_mail.sql` and
+`migrations/sqlite/0012_user_dark_mail.sql` (the SQLite set is offset by one
+because of its 0008 FTS index). Both add one column to `user_settings`:
+`dark_mail`, a NOT NULL boolean (an INTEGER 0/1 on SQLite) defaulting to true.
+
+It is the reader's dark-mail setting: with it on — the default — a light HTML
+email that hard-codes its own white background is inverted inside the sandboxed
+message frame when the browser reports a dark colour scheme. Additive with a
+default and no backfill: an existing row reads back as true, the behaviour the
+release ships, and a reader who wants the old unchanged rendering switches it off
+on the settings page (or per message, from the message view).
+
+The downgrade rule stands unchanged: take a `pg_dump` (`VACUUM INTO` on SQLite)
+before `webmail-migrate`, and roll back by restoring it rather than by swapping
+binaries.
+
 ## 9. Optional: migrating from Roundcube
 
 There is no import tool in v0.1 — the data models differ (Roundcube's unified

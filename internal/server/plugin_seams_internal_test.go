@@ -84,7 +84,7 @@ func TestMessageRenderHookAbortFallsBackToPlain(t *testing.T) {
 	// Force the HTML path so Abort is what decides the displayed body, even
 	// though a plain part exists.
 	user := &AuthUser{ID: 7, Username: "test1@example.test", Password: "s3cret", BodyPreference: bodyHTML}
-	view := s.messageViewPolicy(t.Context(), user, "INBOX", 1, 1, "", sanitize.RemoteAsk, "http://example.com")
+	view := s.messageViewPolicy(t.Context(), user, "INBOX", 1, 1, "", darkMailDefault, sanitize.RemoteAsk, "http://example.com")
 
 	if view.Body != "plain body" {
 		t.Errorf("body after Abort = %q, want the plain part %q", view.Body, "plain body")

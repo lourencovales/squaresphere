@@ -58,7 +58,7 @@ func TestMessageViewConsultsPersistedCacheOnColdL1(t *testing.T) {
 
 	s := remoteServer(t, htmlOnlySource(real), nil, WithRenderStore(store))
 
-	first := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", sanitize.RemoteAsk, origin)
+	first := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", darkMailDefault, sanitize.RemoteAsk, origin)
 	if !strings.Contains(first.SRCDoc, "persisted sentinel") {
 		t.Errorf("cold L1 did not read the persisted render:\n%s", first.SRCDoc)
 	}
@@ -74,7 +74,7 @@ func TestMessageViewConsultsPersistedCacheOnColdL1(t *testing.T) {
 
 	// The hit is promoted into L1: the second open is served from memory and
 	// never asks the persisted store again.
-	second := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", sanitize.RemoteAsk, origin)
+	second := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", darkMailDefault, sanitize.RemoteAsk, origin)
 	if !strings.Contains(second.SRCDoc, "persisted sentinel") {
 		t.Errorf("promoted L1 entry was not served:\n%s", second.SRCDoc)
 	}
@@ -98,7 +98,7 @@ func TestMessageViewPersistsRenderOnDeepMiss(t *testing.T) {
 	store := newFakeRenderStore()
 	s := remoteServer(t, htmlOnlySource(body), nil, WithRenderStore(store))
 
-	view := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", sanitize.RemoteAsk, "http://example.com")
+	view := s.messageViewPolicy(t.Context(), user, folder, 1, uid, "", darkMailDefault, sanitize.RemoteAsk, "http://example.com")
 	if !strings.Contains(view.SRCDoc, "fresh") {
 		t.Fatalf("deep miss did not render the body:\n%s", view.SRCDoc)
 	}

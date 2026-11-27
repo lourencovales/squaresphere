@@ -40,6 +40,10 @@ const (
 	bodyPlain = "plain"
 	bodyHTML  = "html"
 
+	// darkMailOnValue is the settings form's "invert a light email in dark mode"
+	// value; the other accepted value is "off".
+	darkMailOnValue = "on"
+
 	// remotePolicyDefault is the empty value: defer to the server-wide default.
 	remotePolicyDefault = ""
 	remotePolicyAsk     = string(sanitize.RemoteAsk)
@@ -96,6 +100,9 @@ type settingsPage struct {
 	Timezone       string
 	// ListDensity is the list shape the density select shows as chosen.
 	ListDensity string
+	// DarkMail is the dark-mail setting: whether a light HTML body is inverted
+	// in the message frame when the browser reports a dark colour scheme.
+	DarkMail bool
 
 	Timezones []string
 
@@ -212,6 +219,7 @@ func (s *Server) applyUserSettings(ctx context.Context, u *AuthUser) {
 	u.PageSize = st.PageSize
 	u.BodyPreference = st.BodyPreference
 	u.ListDensity = listDensity(st.ListDensity)
+	u.DarkMail = st.DarkMail
 	if st.RemotePolicy != "" {
 		// An explicit user choice overrides the server-wide default; the empty
 		// value keeps deferring to it.
@@ -240,6 +248,7 @@ func (s *Server) settingsView(user *AuthUser) settingsPage {
 		Timezone:       locationName(user.Location),
 		Timezones:      commonTimezones,
 		ListDensity:    listDensity(user.ListDensity),
+		DarkMail:       user.DarkMail,
 	}
 }
 
@@ -337,6 +346,7 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	user.PageSize = settings.PageSize
 	user.BodyPreference = settings.BodyPreference
 	user.ListDensity = settings.ListDensity
+	user.DarkMail = settings.DarkMail
 	user.RemotePolicy = ""
 	if settings.RemotePolicy != "" {
 		user.RemotePolicy = sanitize.ParseRemotePolicy(settings.RemotePolicy)
@@ -567,6 +577,7 @@ func submittedSettings(r *http.Request) settingsPage {
 		Timezone:       strings.TrimSpace(r.FormValue("timezone")),
 		Timezones:      commonTimezones,
 		ListDensity:    strings.TrimSpace(r.FormValue("list_density")),
+		DarkMail:       formDarkMail(r),
 	}
 }
 
@@ -608,5 +619,15 @@ func parseSettingsForm(r *http.Request, userID int64) (store.UserSettings, error
 		RemotePolicy:   policy,
 		Timezone:       tz,
 		ListDensity:    density,
+		DarkMail:       formDarkMail(r),
 	}, nil
+}
+
+// formDarkMail reads the dark-mail select. The form posts "on" or "off" —
+// two explicit values rather than a checkbox, so an absent field is a malformed
+// submission and not a silently-disabled preference. Anything unrecognised
+// reads as off: a preference this reader has to switch on is the safe answer for
+// an unparseable one.
+func formDarkMail(r *http.Request) bool {
+	return strings.ToLower(strings.TrimSpace(r.FormValue("dark_mail"))) == darkMailOnValue
 }

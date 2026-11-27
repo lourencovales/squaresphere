@@ -638,8 +638,8 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{".message-actions-more > summary", "padding", "0.35rem var(--space-3)"}:                       reasonRung,
 	{".message-divider", "padding", "0.6rem var(--space-1) var(--space-1)"}:                        reasonRung,
 	{".message-invite-title", "margin", "0 0 var(--space-1)"}:                                      reasonRung,
-	{".message-reply, .message-reply-all, .message-forward, .message-flag, .message-attention, .message-delete", "padding", "0.2rem 0.65rem"}:        reasonRung,
-	{".message-reply, .message-reply-all, .message-forward, .message-flag, .message-attention, .message-delete", "padding", "0.4rem var(--space-3)"}: reasonRung,
+	{".message-reply, .message-reply-all, .message-forward, .message-flag, .message-attention, .message-dark-toggle, .message-delete", "padding", "0.2rem 0.65rem"}:        reasonRung,
+	{".message-reply, .message-reply-all, .message-forward, .message-flag, .message-attention, .message-dark-toggle, .message-delete", "padding", "0.4rem var(--space-3)"}: reasonRung,
 	{".message-select", "width", "1.75rem"}:                                                                 reasonRung,
 	{".message-status", "margin", "0 0 var(--space-2)"}:                                                     reasonRung,
 	{".message-warning", "margin", "0 0 var(--space-2)"}:                                                    reasonRung,
@@ -696,10 +696,10 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{":focus-visible", "outline-offset", "2px"}:                                                                                                            reasonRing,
 
 	// reasonTouch: the 44px phone target.
-	{".message-actions-more > summary", "min-height", "2.75rem"}:                                                                          reasonTouch,
-	{".message-reply, .message-reply-all, .message-forward, .message-flag, .message-attention, .message-delete", "min-height", "2.75rem"}: reasonTouch,
-	{".message-row", "min-height", "2.75rem"}:                                                                                             reasonTouch,
-	{".mode-bar", "min-height", "2.75rem"}:                                                                                                reasonTouch,
+	{".message-actions-more > summary", "min-height", "2.75rem"}: reasonTouch,
+	{".message-reply, .message-reply-all, .message-forward, .message-flag, .message-attention, .message-dark-toggle, .message-delete", "min-height", "2.75rem"}: reasonTouch,
+	{".message-row", "min-height", "2.75rem"}: reasonTouch,
+	{".mode-bar", "min-height", "2.75rem"}:    reasonTouch,
 
 	// reasonMeasureLiteral: the field measure, pinned as a literal.
 	{".settings fieldset", "max-width", "30rem"}: reasonMeasureLiteral,

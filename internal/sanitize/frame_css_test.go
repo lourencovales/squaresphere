@@ -17,7 +17,7 @@ import (
 // document from the position it appears at.
 func TestMessageDocumentCarriesTheFrameStylesheet(t *testing.T) {
 	body := "<html><head></head><body><blockquote>quoted</blockquote><p>reply</p></body></html>"
-	doc := MessageDocument(body, MessageScopeCSP("https://mail.example.test", false), "")
+	doc := MessageDocument(body, MessageScopeCSP("https://mail.example.test", false), FrameOptions{})
 
 	styleAt := strings.Index(doc, "<style>")
 	if styleAt < 0 {
@@ -162,4 +162,98 @@ func cssRuleBody(t *testing.T, css, selector string) string {
 		t.Fatalf("the %q rule is not terminated", selector)
 	}
 	return body[:end]
+}
+
+// TestFrameStylesheetCarriesTheDarkTransform pins the dark-mail block (ticket
+// 18) as the frame sheet writes it: one filter on the document's root, gated by
+// the app's own prefers-color-scheme query and by the document's data-dark-mail
+// marker, with the replaced elements re-inverted and print reset to the colours
+// the message was sent in. The marker is the whole opt-out mechanism — a message
+// that ships dark styling, a reader who turned the setting off and a per-message
+// override to light all simply render a document without it — so no negated
+// selector appears here.
+func TestFrameStylesheetCarriesTheDarkTransform(t *testing.T) {
+	dark := dedent(cssMediaBlock(t, messageFrameCSS, "(prefers-color-scheme: dark)"))
+
+	root := cssRuleBody(t, dark, "html[data-dark-mail]")
+	for _, want := range []string{
+		"filter: invert(1) hue-rotate(180deg);",
+		// The UA canvas and ink are what the filter turns into the dark surface,
+		// so they must be the light ones; aerion asks for dark UA chrome and
+		// inverts it back.
+		"color-scheme: light;",
+		"background-color: #fff;",
+	} {
+		if !strings.Contains(root, want) {
+			t.Errorf("the dark-transform rule is missing %q:\n%s", want, root)
+		}
+	}
+
+	// A full invert, not a fraction: a fractional invert is what forces aerion's
+	// per-theme fudge variables, and it makes the image compensation inexact.
+	if strings.Contains(root, "invert(0.") {
+		t.Errorf("the transform uses a fractional invert:\n%s", root)
+	}
+	if regexp.MustCompile(`--dark-mail[\w-]*\s*:`).MatchString(messageFrameCSS) {
+		t.Errorf("the frame sheet declares a per-theme dark-mail variable; the filter parameters are fixed")
+	}
+
+	// The replaced elements are not inverted with the page: photos, logos and
+	// screenshots keep their colours. [data-no-invert] is the one authored
+	// escape hatch.
+	for _, selector := range []string{
+		"html[data-dark-mail] img",
+		"html[data-dark-mail] video",
+		"html[data-dark-mail] iframe",
+		"html[data-dark-mail] [data-no-invert]",
+	} {
+		if !strings.Contains(dark, selector+",") && !strings.Contains(dark, selector+" {") {
+			t.Errorf("the dark block does not exempt %q:\n%s", selector, dark)
+		}
+	}
+	if counter := cssRuleBody(t, dark, "html[data-dark-mail] [data-no-invert]"); !strings.Contains(counter, "filter: invert(1) hue-rotate(180deg);") {
+		t.Errorf("the exempt elements are not re-inverted:\n%s", counter)
+	}
+
+	// Print resets the transform rather than tuning it, so paper gets the
+	// colours the message was sent in.
+	paper := dedent(cssMediaBlock(t, messageFrameCSS, "print"))
+	if got := cssRuleBody(t, paper, "html[data-dark-mail]"); !strings.Contains(got, "filter: none;") {
+		t.Errorf("print does not reset the dark transform:\n%s", got)
+	}
+	if got := cssRuleBody(t, paper, "html[data-dark-mail] [data-no-invert]"); !strings.Contains(got, "filter: none;") {
+		t.Errorf("print does not reset the example elements' counter-filter:\n%s", got)
+	}
+
+	// Light mode is untouched: every filter declaration in the sheet lives in
+	// one of those two blocks, so no rule applies a filter to an unfiltered
+	// document.
+	if total, gated := strings.Count(messageFrameCSS, "filter:"), strings.Count(dark, "filter:")+strings.Count(paper, "filter:"); total != gated {
+		t.Errorf("%d of the sheet's %d filter declarations are outside the dark and print blocks", total-gated, total)
+	}
+}
+
+// cssMediaBlock returns the body of the first at-rule whose prelude is exactly
+// query, matched on the prelude and its opening brace. The block ends at the
+// first closing brace that starts a line — the sheet indents every nested rule's
+// brace, so that is the at-rule's own close.
+func cssMediaBlock(t *testing.T, css, query string) string {
+	t.Helper()
+	marker := "@media " + query + " {\n"
+	i := strings.Index(css, marker)
+	if i < 0 {
+		t.Fatalf("the frame stylesheet has no @media %s block:\n%s", query, css)
+	}
+	body := css[i+len(marker):]
+	end := strings.Index(body, "\n}\n")
+	if end < 0 {
+		t.Fatalf("the @media %s block is not terminated", query)
+	}
+	return body[:end]
+}
+
+// dedent strips the two-space indent a rule carries inside an at-rule, so
+// cssRuleBody's exact-selector match works on a block as it does on the sheet.
+func dedent(css string) string {
+	return strings.ReplaceAll("\n"+css, "\n  ", "\n")
 }

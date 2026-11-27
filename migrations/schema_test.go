@@ -384,6 +384,7 @@ var sqliteMigrationRenames = map[string]string{
 	"0008_user_density.sql":          "0009_user_density.sql",
 	"0009_snippet.sql":               "0010_snippet.sql",
 	"0010_envelope_decode_state.sql": "0011_envelope_decode_state.sql",
+	"0011_user_dark_mail.sql":        "0012_user_dark_mail.sql",
 }
 
 // sqliteName returns the SQLite file that carries the Postgres migration name,
@@ -457,8 +458,10 @@ func TestMigrationSetsInLockstep(t *testing.T) {
 // list_density column, and docs/deployment.md's "v1.5 adds a migration" section
 // records the consequence — so the set below is the v1.0 promise plus each
 // later, deliberately recorded migration. v1.9 (ticket 03) adds
-// 0009_snippet.sql for the list row's preview line, and v1.11 (ticket 11) adds
-// 0010_envelope_decode_state.sql for per-message sync failure bookkeeping.
+// 0009_snippet.sql for the list row's preview line, v1.11 (ticket 11) adds
+// 0010_envelope_decode_state.sql for per-message sync failure bookkeeping, and
+// v1.12 (aerion ticket 18) adds 0011_user_dark_mail.sql for the reader's
+// dark-mail setting.
 func TestMigrationSetIsTheV1GoldenSet(t *testing.T) {
 	want := []string{
 		"0001_init.sql",
@@ -471,6 +474,7 @@ func TestMigrationSetIsTheV1GoldenSet(t *testing.T) {
 		"0008_user_density.sql",
 		"0009_snippet.sql",
 		"0010_envelope_decode_state.sql",
+		"0011_user_dark_mail.sql",
 	}
 
 	got := migrationNames(t, migrations.Postgres())
@@ -548,7 +552,7 @@ func TestSchemaParserReadsKnownSchema(t *testing.T) {
 		for _, want := range []string{
 			"table users: created_at, id, username",
 			"table sessions: created_at, csrf_token, encrypted_password, expires_at, id, ip, key_id, last_seen, user_agent, user_id",
-			"table user_settings: body_preference, list_density, page_size, remote_policy, timezone, updated_at, user_id",
+			"table user_settings: body_preference, dark_mail, list_density, page_size, remote_policy, timezone, updated_at, user_id",
 			"pk envelope_cache: mailbox, uid, uidvalidity, user_id",
 			"index envelope_cache_date_idx: envelope_cache(user_id, mailbox, uidvalidity, internaldate desc)",
 			"nullable sessions: ip",

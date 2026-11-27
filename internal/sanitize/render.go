@@ -66,25 +66,48 @@ func MessageScopeCSP(origin string, allowRemote bool) string {
 // it validated). The handler is internal/server's handleLeave.
 const LeavePath = "/leave"
 
+// FrameOptions carries the reader-side choices that shape one frame document.
+// They are decided by the server (internal/server's messageView) rather than
+// re-derived here, so the frame and the toggle control cannot disagree about
+// what this view is showing.
+type FrameOptions struct {
+	// Back is the message view the leave warning returns to; it travels in the
+	// redirector URL so the warning page needs no state of its own. It is escaped
+	// with the destination, never concatenated into the href.
+	Back string
+
+	// DarkFilter asks for the dark transform: the document's root is marked with
+	// data-dark-mail, which is the only condition message.css's filter adds to
+	// its prefers-color-scheme query. It is false for a message that ships its own
+	// dark styling, for a reader who turned the setting off, and for a per-message
+	// override to light — so the dark document simply carries no marker and the
+	// sheet needs no negated selector to opt out.
+	DarkFilter bool
+}
+
+// darkMailAttr marks a frame document for the dark transform (ticket 18).
+// message.css selects on the attribute's presence, so "on" is documentation for
+// a reader of the markup rather than a value the sheet reads.
+const darkMailAttr = "data-dark-mail"
+
 // MessageDocument prepares an already-sanitized message body for the sandboxed
 // srcdoc iframe. It rewrites every http(s) link to LeavePath and inserts csp as
 // a meta http-equiv policy in the document head. RenderBody already returns a
 // complete document, so this renders the same document with the meta added
 // rather than nesting a second <html>/<head>/<body>.
 //
-// back is the message view the leave warning returns to; it travels in the
-// redirector URL so the warning page needs no state of its own. It is escaped
-// with the destination, never concatenated into the href.
-//
 // The body is trusted (it has passed through the sanitizer); the only scheme it
 // could carry is an allowed one, so javascript: never reaches this far. On a
 // parse failure the document is returned unchanged rather than dropped.
-func MessageDocument(sanitizedBody, csp, back string) string {
+func MessageDocument(sanitizedBody, csp string, opts FrameOptions) string {
 	root, err := xhtml.Parse(strings.NewReader(sanitizedBody))
 	if err != nil {
 		return sanitizedBody
 	}
-	walk(root, rewriteExternalLinks(back))
+	walk(root, rewriteExternalLinks(opts.Back))
+	if opts.DarkFilter {
+		markDarkMail(root)
+	}
 	// The stylesheet goes in first so the policy meta ends up ahead of it: a meta
 	// policy governs the document from the position it appears at.
 	insertFrameStyles(root)
@@ -131,6 +154,19 @@ func frameHead(root *xhtml.Node) *xhtml.Node {
 		}
 	})
 	return head
+}
+
+// markDarkMail sets the dark-transform marker on the document's root element.
+// The attribute goes on <html> rather than <body> because the filter has to
+// reach the canvas the body is painted on: an email that hard-codes a white
+// body would otherwise leave a white band around the inverted content, and the
+// frame's own white background is what the filter is there to turn dark.
+func markDarkMail(root *xhtml.Node) {
+	walk(root, func(n *xhtml.Node) {
+		if n.Type == xhtml.ElementNode && n.DataAtom == atom.Html {
+			setAttr(n, darkMailAttr, "on")
+		}
+	})
 }
 
 // insertFrameStyles prepends the frame's stylesheet to the document head. It is

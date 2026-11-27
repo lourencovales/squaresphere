@@ -73,9 +73,9 @@ func TestAppCSSDisabledControlsHaveOneIdiom(t *testing.T) {
 // TestAppCSSHoverIsTwoIdioms proves the sheet answers the pointer in two
 // languages and no more: an anchor thickens its underline and keeps its ink, a
 // boxed control takes the accent edge and keeps its fill. Every list row shares
-// one fill. The reader's Reply all and Forward actions wear the shared box but
-// carry no btn- class, so they are named in the boxed group itself rather than
-// given a rule of their own; the group is pinned whole here because a hover that
+// one fill. The reader's Reply all, Forward and dark-mail toggle actions wear the
+// shared box but carry no btn- class, so they are named in the boxed group itself
+// rather than given a rule of their own; the group is pinned whole here because a hover that
 // is not in it answers nothing to the pointer. The primary cannot take the
 // accent edge — its rest edge is already the accent (see the .btn-primary rule) —
 // so it takes --bg, the palette token that clears 3:1 against the accent fill
@@ -89,7 +89,7 @@ func TestAppCSSHoverIsTwoIdioms(t *testing.T) {
 		t.Errorf("a:hover is not the sheet's one anchor idiom:\n%s", anchors)
 	}
 
-	boxed := cssRule(t, css, "button:hover,\n.btn-secondary:hover,\n.btn-danger:hover,\n.message-reply-all:hover,\n.message-forward:hover")
+	boxed := cssRule(t, css, "button:hover,\n.btn-secondary:hover,\n.btn-danger:hover,\n.message-reply-all:hover,\n.message-forward:hover,\n.message-dark-toggle:hover")
 	if !strings.Contains(boxed, "border-color: var(--accent)") {
 		t.Errorf("the boxed-control hover does not take the accent edge:\n%s", boxed)
 	}

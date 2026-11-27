@@ -131,11 +131,11 @@ WHERE rowid IN (
 // store.DefaultUserSettings rather than sql.ErrNoRows.
 func (s *Store) GetUserSettings(ctx context.Context, userID int64) (store.UserSettings, error) {
 	const query = `
-SELECT user_id, page_size, body_preference, remote_policy, timezone, list_density
+SELECT user_id, page_size, body_preference, remote_policy, timezone, list_density, dark_mail
 FROM user_settings WHERE user_id = ?`
 	var st store.UserSettings
 	err := s.db.QueryRowContext(ctx, query, userID).Scan(
-		&st.UserID, &st.PageSize, &st.BodyPreference, &st.RemotePolicy, &st.Timezone, &st.ListDensity,
+		&st.UserID, &st.PageSize, &st.BodyPreference, &st.RemotePolicy, &st.Timezone, &st.ListDensity, &st.DarkMail,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.DefaultUserSettings(userID), nil
@@ -150,17 +150,18 @@ FROM user_settings WHERE user_id = ?`
 // replaces the row.
 func (s *Store) SaveUserSettings(ctx context.Context, st store.UserSettings) error {
 	const query = `
-INSERT INTO user_settings (user_id, page_size, body_preference, remote_policy, timezone, list_density, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, unixepoch())
+INSERT INTO user_settings (user_id, page_size, body_preference, remote_policy, timezone, list_density, dark_mail, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, unixepoch())
 ON CONFLICT (user_id) DO UPDATE SET
     page_size       = excluded.page_size,
     body_preference = excluded.body_preference,
     remote_policy   = excluded.remote_policy,
     timezone        = excluded.timezone,
     list_density    = excluded.list_density,
+    dark_mail       = excluded.dark_mail,
     updated_at      = unixepoch()`
 	if _, err := s.db.ExecContext(ctx, query,
-		st.UserID, st.PageSize, st.BodyPreference, st.RemotePolicy, st.Timezone, st.ListDensity,
+		st.UserID, st.PageSize, st.BodyPreference, st.RemotePolicy, st.Timezone, st.ListDensity, st.DarkMail,
 	); err != nil {
 		return fmt.Errorf("save user settings %d: %w", st.UserID, err)
 	}

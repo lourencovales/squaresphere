@@ -82,6 +82,7 @@ func validSettingsForm() url.Values {
 		"remote_policy":   {"allow"},
 		"timezone":        {"Europe/Lisbon"},
 		"list_density":    {"comfortable"},
+		"dark_mail":       {"on"},
 	}
 }
 
@@ -106,12 +107,13 @@ func TestSettingsRoundTrip(t *testing.T) {
 		RemotePolicy:   "allow",
 		Timezone:       "Europe/Lisbon",
 		ListDensity:    store.ListDensityComfortable,
+		DarkMail:       true,
 	}
 	if st.saved != want {
 		t.Errorf("saved = %+v, want %+v", st.saved, want)
 	}
 	body := rec.Body.String()
-	for _, wantHTML := range []string{"Settings saved.", `value="20"`, `value="Europe/Lisbon"`, `value="comfortable" selected`} {
+	for _, wantHTML := range []string{"Settings saved.", `value="20"`, `value="Europe/Lisbon"`, `value="comfortable" selected`, `value="on" selected`} {
 		if !strings.Contains(body, wantHTML) {
 			t.Errorf("saved page missing %q:\n%s", wantHTML, body)
 		}
@@ -441,5 +443,87 @@ func TestSettingsSectionsPostOnlyTheirOwnFields(t *testing.T) {
 		if !strings.Contains(identities, want) {
 			t.Errorf("identity section missing %q:\n%s", want, identities)
 		}
+	}
+}
+
+// TestSettingsDarkMailRoundTrips pins the dark-mail preference (ticket 18): the
+// select posts two explicit values, the setting is stored as a bool, and turning
+// it off is stored as off rather than as an absent column — a reader who has
+// switched the transform off must not have it come back on the next save.
+func TestSettingsDarkMailRoundTrips(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		form string // the dark_mail value; "" leaves the field out entirely
+		want bool
+	}{
+		{name: "on", form: "on", want: true},
+		{name: "off", form: "off", want: false},
+		{name: "absent reads as off", form: "", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &fakeSettingsStore{}
+			s := settingsTestServer(t, st)
+			form := validSettingsForm()
+			if tc.form == "" {
+				form.Del("dark_mail")
+			} else {
+				form.Set("dark_mail", tc.form)
+			}
+
+			settingsPost(t, s, settingsUser(), form)
+
+			if st.savedCalls != 1 {
+				t.Fatalf("SaveUserSettings calls = %d, want 1", st.savedCalls)
+			}
+			if st.saved.DarkMail != tc.want {
+				t.Errorf("saved DarkMail = %t, want %t", st.saved.DarkMail, tc.want)
+			}
+		})
+	}
+}
+
+// TestSettingsViewShowsTheStoredDarkMail proves the form renders the stored
+// preference rather than a fixed default: a reader whose setting is off must see
+// the option that says so selected, or the next save silently turns it back on.
+func TestSettingsViewShowsTheStoredDarkMail(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		stored    bool
+		wantLabel string
+	}{
+		{name: "on", stored: true, wantLabel: `value="on" selected`},
+		{name: "off", stored: false, wantLabel: `value="off" selected`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &fakeSettingsStore{get: store.UserSettings{UserID: 4, PageSize: 20, BodyPreference: "plain", DarkMail: tc.stored}}
+			s := settingsTestServer(t, st)
+
+			user := settingsUser()
+			s.applyUserSettings(t.Context(), user)
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/settings", nil)
+			req = req.WithContext(context.WithValue(t.Context(), authUserKey{}, user))
+			s.handleSettings(rec, req)
+
+			body := rec.Body.String()
+			if !strings.Contains(body, tc.wantLabel) {
+				t.Errorf("the dark-mail select does not show %q:\n%s", tc.wantLabel, body)
+			}
+		})
+	}
+}
+
+// TestApplyUserSettingsLoadsDarkMail pins the seam between the stored row and the
+// request's user: the message view reads the setting off AuthUser, so a value
+// that never reaches it would silently leave the transform on for everyone.
+func TestApplyUserSettingsLoadsDarkMail(t *testing.T) {
+	st := &fakeSettingsStore{get: store.UserSettings{UserID: 4, PageSize: 20, DarkMail: false}}
+	s := settingsTestServer(t, st)
+
+	user := settingsUser()
+	s.applyUserSettings(t.Context(), user)
+
+	if user.DarkMail {
+		t.Errorf("AuthUser.DarkMail = true, want the stored false")
 	}
 }

@@ -136,6 +136,7 @@ var allTables = []table{
 			{"remote_policy", kindText},
 			{"timezone", kindText},
 			{"list_density", kindText},
+			{"dark_mail", kindBool},
 			{"updated_at", kindUnixTime},
 		},
 		conflict: []string{"user_id"},
