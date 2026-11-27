@@ -495,10 +495,9 @@ func TestAppCSSDefinesLightDarkThemes(t *testing.T) {
 }
 
 // TestAppCSSSizesMessageHTMLFrame proves the stylesheet gives the sandboxed
-// message iframe a usable height. Its opaque origin means message-frame.js
-// cannot read the frame to auto-fit it, so a CSS height is the only thing
-// keeping a long HTML message from clipping to the browser's default ~150px
-// box.
+// message iframe a usable height. Its opaque origin means no parent script can
+// measure the frame, so a CSS height is the only thing keeping a long HTML
+// message from clipping to the browser's default ~150px box.
 func TestAppCSSSizesMessageHTMLFrame(t *testing.T) {
 	rec := get(t, "/static/app.css")
 	if rec.Code != http.StatusOK {

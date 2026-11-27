@@ -42,6 +42,11 @@ import (
 	"github.com/chromedp/chromedp/kb"
 )
 
+// frameSandboxTokens is the message frame's whole sandbox attribute (ticket 23):
+// no allow-scripts, allow-same-origin, allow-forms or allow-top-navigation, and
+// exactly the popup allowance the same-origin leave warning needs.
+const frameSandboxTokens = "allow-popups allow-popups-to-escape-sandbox"
+
 const (
 	appBase = "http://127.0.0.1:8080"
 	// appBaseEnv overrides appBase, so a probe can address an app started from
@@ -177,6 +182,9 @@ func main() {
 		// CHECK: the message actions stay complete at desktop and fold behind a
 		// keyboard-reachable disclosure at phone width.
 		checkMessageActions(ctx, base)
+		// CHECK: an external link in a message body opens the same-origin leave
+		// warning, whose Continue goes on and whose Go back returns (ticket 23).
+		checkLeaveLink(ctx, base, env)
 		// CHECK: Esc closes an open message, `d` opens the checked set's delete
 		// confirmation, and a trash move's toast undo moves the message back.
 		checkActionFlows(ctx, base)
@@ -189,6 +197,7 @@ func main() {
 		addResult("IMIP", "SKIP", "login did not reach /mail")
 		addResult("KEYBOARD", "SKIP", "login did not reach /mail")
 		addResult("MESSAGE-ACTIONS", "SKIP", "login did not reach /mail")
+		addResult("LEAVE-LINK", "SKIP", "login did not reach /mail")
 		addResult("ESCAPE-DELETE-UNDO", "SKIP", "login did not reach /mail")
 		addResult("SW-REGISTERED", "SKIP", "login did not reach /mail")
 	}
@@ -461,11 +470,14 @@ func checkSandboxedIframe(ctx context.Context, base string) (row int, ok bool, e
 		ev := fmt.Sprintf(
 			"message row %d: sandbox=%q; parent contentDocument readable=%v (threw=%v)",
 			i, st.Sandbox, st.HasDoc, st.Threw)
-		if st.Sandbox == "" && !st.HasDoc {
+		// Ticket 23 relaxed the sandbox by exactly the two popup tokens: the
+		// message's own links are rewritten to the same-origin /leave warning,
+		// and nothing else may run or navigate out of the frame.
+		if st.Sandbox == frameSandboxTokens && !st.HasDoc && !strings.Contains(st.Sandbox, "allow-scripts") {
 			addResult("SANDBOX-IFRAME", "PASS", ev)
 			return i, true, ev
 		}
-		addResult("SANDBOX-IFRAME", "FAIL", ev+" (expected sandbox=\"\" with an unreadable opaque-origin frame)")
+		addResult("SANDBOX-IFRAME", "FAIL", ev+" (expected sandbox="+frameSandboxTokens+" with an unreadable opaque-origin frame)")
 		return i, false, ev
 	}
 	addResult("SANDBOX-IFRAME", "SKIP", fmt.Sprintf(
@@ -512,7 +524,7 @@ func checkFrameRebind(ctx context.Context, row int, iframeOK bool, iframeEvidenc
 		return
 	}
 	addResult("FRAME-REBIND", "SKIP", fmt.Sprintf(
-		"inline iframe height is %q (unset): sandbox=\"\" gives the frame an opaque origin, so message-frame.js fitFrame() cannot read scrollHeight. %s",
+		"inline iframe height is %q (unset), as designed: the stylesheet sizes the frame and no script auto-fits it (message-frame.js was deleted with ticket 23; its fitFrame could never read an opaque-origin frame anyway). %s",
 		height, iframeEvidence))
 }
 
@@ -950,7 +962,7 @@ finally:
 
 // runIMAP runs one of the scripts above against the test1 account. The
 // password is passed in the environment and redacted from any output.
-func runIMAP(env map[string]string, script, subject string) (string, error) {
+func runIMAP(env map[string]string, script, subject string, extraEnv ...string) (string, error) {
 	host, port := env["WEBMAIL_IMAP_HOST"], env["WEBMAIL_IMAP_PORT"]
 	user, pass := env["WEBMAIL_TEST1_USER"], env["WEBMAIL_TEST1_PASS"]
 	if host == "" || port == "" || user == "" || pass == "" {
@@ -964,6 +976,7 @@ func runIMAP(env map[string]string, script, subject string) (string, error) {
 		"SPIKE_IMAP_PASS="+pass,
 		"SPIKE_SUBJECT="+subject,
 	)
+	cmd.Env = append(cmd.Env, extraEnv...)
 	out, err := cmd.CombinedOutput()
 	return redact(strings.TrimSpace(string(out)), pass), err
 }

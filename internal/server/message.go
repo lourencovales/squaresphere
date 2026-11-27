@@ -574,10 +574,12 @@ func (s *Server) renderHTMLBody(ctx context.Context, view *MessageView, m *mailp
 		body, remoteBlocked = s.renderCached(ctx, cacheKey, persistedKey, args.HTML, m.InlineCID, policy, part)
 	}
 	// Wrap the sanitized body in the sandboxed frame's own document, which
-	// marks external links for the parent's leave-confirmation and carries the
-	// message-scope CSP. It operates on already-sanitized HTML, so javascript:
-	// has already been removed.
-	view.SRCDoc = sanitize.MessageDocument(body, sanitize.MessageScopeCSP(origin, policy == sanitize.RemoteAllow))
+	// points external links at the leave warning and carries the message-scope
+	// CSP. It operates on already-sanitized HTML, so javascript: has already
+	// been removed. The warning returns to this message view, so the link
+	// carries it as the back parameter.
+	view.SRCDoc = sanitize.MessageDocument(body, sanitize.MessageScopeCSP(origin, policy == sanitize.RemoteAllow),
+		messageURL(folder, pageOfMessage(view), uid, view.BackURL))
 	if !remoteBlocked {
 		return
 	}

@@ -252,10 +252,14 @@ count — so the list and the count now live only in the tool's README.)
 
 - **htmx 4 ignores synthetic `input` events** (`dispatchEvent` and
   `htmx.trigger` are no-ops); raise real input via CDP `SendKeys`.
-- A `sandbox=""` iframe has an **opaque origin**, so `message-frame.js` cannot
-  auto-fit it — `FRAME-REBIND` is expected to `SKIP`. The `diag` `IFRAME-HEIGHT`
-  check instead verifies the CSS height fallback (`.message-body.message-html`);
-  a `FAIL` there means the frame fell back to the browser default ~150px.
+- The message iframe has an **opaque origin** (no `allow-same-origin`), so no
+  parent script can measure it. The stylesheet sizes it — `FRAME-REBIND` is
+  expected to `SKIP`, and the `diag` `IFRAME-HEIGHT` check verifies the CSS
+  height fallback (`.message-body.message-html`); a `FAIL` there means the frame
+  fell back to the browser default ~150px. The old `static/message-frame.js`
+  auto-fit and link-confirm helpers were deleted with ticket 23 (they could
+  never run): message links now open the same-origin `/leave` warning, and
+  `cmd/smoke`'s `LEAVE-LINK` drives that click path in a real browser.
 - ManageSieve (4190) is unreachable on the reference server: the filter editor
   renders, its write path `SKIP`s with the observed reason.
 - **Warm-cache gotcha:** the message-list checks read the app's envelope cache. A

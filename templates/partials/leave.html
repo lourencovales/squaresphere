@@ -1,0 +1,16 @@
+{{define "leave"}}
+{{/* The redirector's warning page (aerion ticket 23). It is a page, not a
+     dialog: one labelled section in #main, the destination named as text, and
+     two plain links in the document's own tab order — no focus trap, no script,
+     and the global :focus-visible ring on both controls. Continue is the only
+     path to the destination, so the reader's click is what leaves the app. */}}
+<section class="leave page" aria-labelledby="leave-title">
+<h1 id="leave-title">You are about to leave webmail</h1>
+<p class="leave-destination">This link opens <strong>{{.Host}}</strong>:</p>
+<p class="leave-url">{{.URL}}</p>
+<p class="leave-actions">
+<a class="btn-primary" href="{{.URL}}" target="_blank" rel="noopener noreferrer">Continue to {{.Host}}</a>
+<a class="btn-secondary" href="{{.Back}}">Go back</a>
+</p>
+</section>
+{{end}}

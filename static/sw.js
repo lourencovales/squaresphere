@@ -49,7 +49,6 @@ const SHELL_ASSETS = [
   "/static/app.css",
   "/static/htmx.min.js",
   "/static/compose.js",
-  "/static/message-frame.js",
   "/static/keyboard.js",
   "/static/calendar-alarms.js",
   "/static/pwa.js",

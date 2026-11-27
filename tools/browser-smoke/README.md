@@ -349,11 +349,14 @@ Limits, not plans:
 
 - **htmx 4 ignores synthetic `input` events** (`dispatchEvent` and
   `htmx.trigger` are no-ops). The probes raise real input via CDP `SendKeys`.
-- A `sandbox=""` iframe has an **opaque origin**, so `message-frame.js` cannot
-  auto-fit it. `FRAME-REBIND` in `cmd/smoke` therefore `SKIP`s; `cmd/diag`'s
+- The message iframe has an **opaque origin** (its sandbox is
+  `allow-popups allow-popups-to-escape-sandbox`), so no parent script can measure
+  it. `FRAME-REBIND` in `cmd/smoke` therefore `SKIP`s; `cmd/diag`'s
   `IFRAME-HEIGHT` instead verifies the stylesheet's deliberate height for
   `.message-body.message-html` and `FAIL`s if the frame falls back to the
-  browser default.
+  browser default. `cmd/smoke`'s `LEAVE-LINK` check opens a message with an
+  external link, clicks it inside the frame with a real mouse press, and asserts
+  the leave warning, its Continue tab and its Go back.
 - ManageSieve (4190) is unreachable on the reference server: the filter editor
   renders, but its write path `SKIP`s with the observed reason.
 - **Warm cache:** the message-list checks read the app's envelope cache. After a

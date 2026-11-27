@@ -355,6 +355,24 @@ a[aria-current="page"] {
   font-size: var(--text-title);
 }
 
+/* == surface: leave warning (ticket 23) == */
+
+/* The destination URL a message link carried is arbitrary in length and has no
+ * break opportunities, so without a wrap it pushes the page column sideways on
+ * a phone. It is the one rule the warning page needed: everything else it
+ * paints comes from .page and the two control classes. */
+.leave-url {
+  overflow-wrap: anywhere;
+}
+
+/* The two ways out are one action row that wraps rather than overflows, the
+ * shape every other action row in the app takes. */
+.leave-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 /* == surface: login == */
 
 /* /login is the one page that is not a pane of the shell, and `--control-bg`

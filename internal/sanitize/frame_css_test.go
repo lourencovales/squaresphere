@@ -17,7 +17,7 @@ import (
 // document from the position it appears at.
 func TestMessageDocumentCarriesTheFrameStylesheet(t *testing.T) {
 	body := "<html><head></head><body><blockquote>quoted</blockquote><p>reply</p></body></html>"
-	doc := MessageDocument(body, MessageScopeCSP("https://mail.example.test", false))
+	doc := MessageDocument(body, MessageScopeCSP("https://mail.example.test", false), "")
 
 	styleAt := strings.Index(doc, "<style>")
 	if styleAt < 0 {

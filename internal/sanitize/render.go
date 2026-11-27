@@ -1,10 +1,11 @@
 // Message-document rendering for the sandboxed message iframe: the wrapper
-// document that carries the message-scope CSP, and the external-link marker the
-// parent uses to warn before the user leaves.
+// document that carries the message-scope CSP, and the rewrite that turns an
+// external message link into the app's own leave warning.
 package sanitize
 
 import (
 	_ "embed"
+	"net/url"
 	"strings"
 
 	xhtml "golang.org/x/net/html"
@@ -57,22 +58,33 @@ func MessageScopeCSP(origin string, allowRemote bool) string {
 	return "default-src 'none'; img-src " + strings.Join(sources, " ") + "; style-src 'unsafe-inline'"
 }
 
+// LeavePath is the app route a message's external links point at: a same-origin
+// page that names the destination and lets the reader go on or go back. The
+// message frame's sandbox has no scripts and no top-level navigation, so this
+// route is the only way out of a message body — and because every rewritten
+// href is confined to it, an escaping popup can only ever open it (or the host
+// it validated). The handler is internal/server's handleLeave.
+const LeavePath = "/leave"
+
 // MessageDocument prepares an already-sanitized message body for the sandboxed
-// srcdoc iframe. It adds a data-external="true" marker to every http(s) link so
-// the parent can warn before the user leaves, and inserts csp as a meta
-// http-equiv policy in the document head. RenderBody already returns a complete
-// document, so this renders the same document with the meta added rather than
-// nesting a second <html>/<head>/<body>.
+// srcdoc iframe. It rewrites every http(s) link to LeavePath and inserts csp as
+// a meta http-equiv policy in the document head. RenderBody already returns a
+// complete document, so this renders the same document with the meta added
+// rather than nesting a second <html>/<head>/<body>.
+//
+// back is the message view the leave warning returns to; it travels in the
+// redirector URL so the warning page needs no state of its own. It is escaped
+// with the destination, never concatenated into the href.
 //
 // The body is trusted (it has passed through the sanitizer); the only scheme it
 // could carry is an allowed one, so javascript: never reaches this far. On a
 // parse failure the document is returned unchanged rather than dropped.
-func MessageDocument(sanitizedBody, csp string) string {
+func MessageDocument(sanitizedBody, csp, back string) string {
 	root, err := xhtml.Parse(strings.NewReader(sanitizedBody))
 	if err != nil {
 		return sanitizedBody
 	}
-	walk(root, markExternalLinks)
+	walk(root, rewriteExternalLinks(back))
 	// The stylesheet goes in first so the policy meta ends up ahead of it: a meta
 	// policy governs the document from the position it appears at.
 	insertFrameStyles(root)
@@ -84,16 +96,28 @@ func MessageDocument(sanitizedBody, csp string) string {
 	return "<!doctype html>" + out
 }
 
-// markExternalLinks adds the data-external marker to one anchor node when its
-// href is an absolute http or https URL. It never rewrites the href, so it
-// cannot reintroduce a scheme the sanitizer removed.
-func markExternalLinks(n *xhtml.Node) {
-	if n.Type != xhtml.ElementNode || n.DataAtom != atom.A {
-		return
-	}
-	href, ok := attr(n, "href")
-	if ok && isRemote(href) {
-		setAttr(n, "data-external", "true")
+// rewriteExternalLinks points one anchor node at the leave warning when its href
+// is an absolute http or https URL, and returns the visitor unchanged otherwise.
+//
+// The destination is carried whole and query-escaped in the redirector URL: the
+// frame cannot navigate anywhere the redirector did not validate, so a bare
+// external href would be the one link that skips the warning. The policy's
+// target="_blank" and noopener/noreferrer rel are set by bluemonday before this
+// runs and are left exactly as it wrote them (render_test.go asserts them).
+func rewriteExternalLinks(back string) func(*xhtml.Node) {
+	return func(n *xhtml.Node) {
+		if n.Type != xhtml.ElementNode || n.DataAtom != atom.A {
+			return
+		}
+		href, ok := attr(n, "href")
+		if !ok || !isRemote(href) {
+			return
+		}
+		query := url.Values{"url": {href}}
+		if back != "" {
+			query.Set("back", back)
+		}
+		setAttr(n, "href", LeavePath+"?"+query.Encode())
 	}
 }
 

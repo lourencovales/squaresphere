@@ -105,6 +105,10 @@ func (s *Server) routes(static fs.FS) {
 	s.mux.Handle("GET /settings/identities/delete/confirm", s.requireAuth(http.HandlerFunc(s.handleIdentityDeleteConfirm)))
 	s.mux.Handle("POST /settings/identities/delete", s.requireAuth(http.HandlerFunc(s.handleIdentityDelete)))
 	s.mux.Handle("GET /help", s.requireAuth(http.HandlerFunc(s.handleHelp)))
+	// Ticket 23: the leave warning every external link in a message body points
+	// at. GET and no CSRF, because it mutates nothing; rendered as a full page,
+	// and it is the sandboxed frame's only way out, so no link skips it.
+	s.mux.Handle("GET /leave", s.requireAuth(http.HandlerFunc(s.handleLeave)))
 
 	// Ticket 16: the CardDAV-backed address book and its compose autocomplete.
 	s.mux.Handle("GET /contacts", s.requireAuth(http.HandlerFunc(s.handleContacts)))

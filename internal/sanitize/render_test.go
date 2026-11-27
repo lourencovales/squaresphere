@@ -1,6 +1,8 @@
 package sanitize
 
 import (
+	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -90,7 +92,7 @@ func TestMessageDocumentCarriesMessageCSP(t *testing.T) {
 	body := `<html><head></head><body><p>hello</p></body></html>`
 	csp := MessageScopeCSP("https://mail.example.test", false)
 
-	doc := MessageDocument(body, csp)
+	doc := MessageDocument(body, csp, "")
 
 	if !strings.HasPrefix(doc, "<!doctype html><html>") {
 		t.Errorf("document is not a single html document:\n%s", doc)
@@ -106,34 +108,137 @@ func TestMessageDocumentCarriesMessageCSP(t *testing.T) {
 	}
 }
 
-// TestMessageDocumentMarksOnlyRemote anchors the marker: http(s) links get
-// data-external, while mailto and relative hrefs do not.
-func TestMessageDocumentMarksOnlyRemote(t *testing.T) {
-	body := `<html><head></head><body>` +
-		`<a href="https://evil.example/x">go</a>` +
-		`<a href="http://tracker.example/y">t</a>` +
-		`<a href="mailto:a@example.test">mail</a>` +
-		`<a href="/relative">rel</a>` +
-		`</body></html>`
-
-	doc := MessageDocument(body, MessageScopeCSP("", false))
-
-	if got := strings.Count(doc, `data-external="true"`); got != 2 {
-		t.Errorf("data-external marker count = %d, want 2:\n%s", got, doc)
+// anchors returns the <a> nodes of doc in document order, each with its anchor
+// text, so a test can assert on the attributes the browser will actually see
+// without re-parsing escaped markup by hand.
+func anchors(t *testing.T, doc string) []*xhtml.Node {
+	t.Helper()
+	root, err := xhtml.Parse(strings.NewReader(doc))
+	if err != nil {
+		t.Fatalf("parse rendered document: %v\n%s", err, doc)
 	}
-	for _, notMarked := range []string{"mailto:a@example.test", "/relative"} {
-		i := strings.Index(doc, notMarked)
-		if i < 0 {
-			t.Errorf("MessageDocument dropped %q:\n%s", notMarked, doc)
+	var out []*xhtml.Node
+	walk(root, func(n *xhtml.Node) {
+		if n.Type == xhtml.ElementNode && n.DataAtom == atom.A {
+			out = append(out, n)
+		}
+	})
+	return out
+}
+
+// leaveTargetOf returns the destination a rewritten anchor sends the reader to,
+// and reports whether the anchor is a redirector link at all.
+func leaveTargetOf(t *testing.T, a *xhtml.Node) (target, back string, ok bool) {
+	t.Helper()
+	href, has := attr(a, "href")
+	if !has {
+		return "", "", false
+	}
+	u, err := url.Parse(href)
+	if err != nil {
+		t.Fatalf("rewritten href %q does not parse: %v", href, err)
+	}
+	if u.Path != LeavePath {
+		return "", "", false
+	}
+	q := u.Query()
+	return q.Get("url"), q.Get("back"), true
+}
+
+// TestMessageDocumentRewritesRemoteLinksToTheLeaveWarning pins the redirector
+// seam (ticket 23). Every sanitized http(s) anchor points at the app's own
+// /leave route carrying the destination and the message view as escaped query
+// values, keeps the policy's target="_blank" and its noopener/noreferrer rel,
+// and leaves no bare external href for the frame to navigate to. mailto: and
+// relative links are not rewritten: mailto: opens a mail client rather than a
+// page, and the policy already strips a relative href.
+func TestMessageDocumentRewritesRemoteLinksToTheLeaveWarning(t *testing.T) {
+	// The input goes through the real policy first: target="_blank" and the
+	// noopener/noreferrer rel are bluemonday's, and the rewrite must keep them.
+	body := sanitize(t, `<a href="https://evil.example/x?y=1&amp;z=2">go</a>`+
+		`<a href="http://tracker.example/y">t</a>`+
+		`<a href="mailto:a@example.test">mail</a>`)
+	const back = "/mail/message?folder=INBOX&uid=7"
+
+	doc := MessageDocument(body, MessageScopeCSP("", false), back)
+
+	found := anchors(t, doc)
+	if len(found) != 3 {
+		t.Fatalf("rendered document has %d anchors, want 3:\n%s", len(found), doc)
+	}
+
+	wantTargets := []string{"https://evil.example/x?y=1&z=2", "http://tracker.example/y"}
+	for i, want := range wantTargets {
+		target, gotBack, ok := leaveTargetOf(t, found[i])
+		if !ok {
+			t.Errorf("anchor %d (%q) is not rewritten to the leave redirector:\n%s", i, want, doc)
 			continue
 		}
-		start := strings.LastIndex(doc[:i], "<a ")
-		end := strings.Index(doc[i:], "</a>")
-		if start >= 0 && end >= 0 {
-			anchor := doc[start : i+end]
-			if strings.Contains(anchor, "data-external") {
-				t.Errorf("MessageDocument marked non-remote anchor %q:\n%s", anchor, doc)
+		if target != want {
+			t.Errorf("anchor %d redirects to %q, want %q", i, target, want)
+		}
+		if gotBack != back {
+			t.Errorf("anchor %d carries back = %q, want %q", i, gotBack, back)
+		}
+		if got, _ := attr(found[i], "target"); got != "_blank" {
+			t.Errorf("rewritten anchor %d lost target=\"_blank\": %q", i, got)
+		}
+		rel, _ := attr(found[i], "rel")
+		for _, want := range []string{"noopener", "noreferrer"} {
+			if !slices.Contains(strings.Fields(rel), want) {
+				t.Errorf("rewritten anchor %d rel = %q, want it to carry %q", i, rel, want)
 			}
 		}
+	}
+
+	// mailto: keeps its own href and is not a redirector link.
+	if href, _ := attr(found[2], "href"); href != "mailto:a@example.test" {
+		t.Errorf("mailto href = %q, want it untouched", href)
+	}
+	if _, _, ok := leaveTargetOf(t, found[2]); ok {
+		t.Errorf("mailto anchor was rewritten to the leave redirector:\n%s", doc)
+	}
+	// A relative href never reaches the rewrite: the policy refuses relative
+	// URLs outright, so the sanitized body carries no relative anchor at all and
+	// the frame cannot reach a same-origin path of its own either.
+	if rel := MessageDocument(sanitize(t, `<a href="/relative">rel</a>`), MessageScopeCSP("", false), ""); strings.Contains(rel, `href="/relative"`) || strings.Contains(rel, LeavePath) {
+		t.Errorf("a relative href survived the sanitizer or was given a redirector link:\n%s", rel)
+	}
+
+	// No bare external href survives anywhere in the frame document.
+	for _, bare := range []string{`href="https://evil.example`, `href="http://tracker.example`} {
+		if strings.Contains(doc, bare) {
+			t.Errorf("frame document still carries a bare external href %q:\n%s", bare, doc)
+		}
+	}
+	if strings.Contains(doc, "data-external") {
+		t.Errorf("the retired data-external marker is still emitted:\n%s", doc)
+	}
+}
+
+// TestMessageDocumentLeaveLinkOmitsAnEmptyBack pins the direct-open case: with
+// no message view to return to, the redirector link carries the destination
+// alone rather than an empty back parameter the warning page would have to
+// ignore.
+func TestMessageDocumentLeaveLinkOmitsAnEmptyBack(t *testing.T) {
+	doc := MessageDocument(sanitize(t, `<a href="https://evil.example/x">go</a>`),
+		MessageScopeCSP("", false), "")
+
+	found := anchors(t, doc)
+	if len(found) != 1 {
+		t.Fatalf("rendered document has %d anchors, want 1:\n%s", len(found), doc)
+	}
+	target, back, ok := leaveTargetOf(t, found[0])
+	if !ok {
+		t.Fatalf("external anchor was not rewritten:\n%s", doc)
+	}
+	if target != "https://evil.example/x" {
+		t.Errorf("redirector target = %q, want the original href", target)
+	}
+	if back != "" {
+		t.Errorf("redirector carries back = %q, want none", back)
+	}
+	if href, _ := attr(found[0], "href"); strings.Contains(href, "back=") {
+		t.Errorf("redirector href %q carries an empty back parameter", href)
 	}
 }

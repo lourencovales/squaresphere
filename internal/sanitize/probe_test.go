@@ -324,8 +324,9 @@ func TestHostileProbesThroughRenderBody(t *testing.T) {
 // gap: bluemonday strips the disallowed <svg> container but keeps its allowed
 // <img> child, so the remote image element survives sanitization. This is
 // accepted for now because ticket 26's sandboxed render is the authoritative
-// boundary — its iframe CSP (default-src 'none'; img-src 'self' data:) blocks
-// the load, and the message view also rewrites remote images through
+// boundary — its iframe CSP names the request's own origin as the only img-src
+// source and carries no data: token (MessageScopeCSP), which blocks the load,
+// and the message view also rewrites remote images through
 // sanitize.RenderBody. The assertion records current output so any policy
 // change shows up as a visible test diff; it does not mean the markup is safe.
 func TestSVGDescendantSurvivalDocumentedGap(t *testing.T) {

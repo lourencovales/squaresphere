@@ -96,9 +96,13 @@ not control it — the operator does):
 4. **App ↔ database.** If an attacker reaches the DB they hold the envelope
    cache and calendar data in plaintext, and the vault in ciphertext only.
 5. **The sandboxed message frame.** Sanitized mail HTML is rendered into an
-   opaque-origin `<iframe sandbox="">`, the boundary that makes a sanitizer
-   bypass non-exploitable (T1). It is a boundary, not just a mitigation: nothing
-   inside it may reach the parent document.
+   opaque-origin iframe under `sandbox="allow-popups
+   allow-popups-to-escape-sandbox"`, the boundary that makes a sanitizer bypass
+   non-exploitable (T1). It is a boundary, not just a mitigation: nothing inside
+   it may reach the parent document, and the two popup tokens are the only
+   capability it carries — a message's links are rewritten to the same-origin
+   leave warning, so the popup can only ever open that page (or, on the reader's
+   own click there, the host it validated).
 6. **The service worker.** `static/sw.js` caches **rendered mail pages** in its
    page cache and serves them on same-origin navigation. That cache holds
    message content on the client, so it is a boundary with its own rule: it is
@@ -169,8 +173,9 @@ the authority:
   Covered by `TestHostileProbes`, `TestHostileProbesThroughRenderBody`,
   `TestInlineStyleRejectsPositioning`, `TestNoSrcsetOrPing`.
 - **Render in an opaque-origin sandbox.** The body is wrapped in its own document
-  and delivered via `srcdoc` to `<iframe sandbox="">` — the empty sandbox token
-  list, so no scripts, no forms, no same-origin access — with its own stricter
+  and delivered via `srcdoc` to an iframe whose sandbox token list is exactly
+  `allow-popups allow-popups-to-escape-sandbox` — no scripts, no forms, no
+  same-origin access, no top-level navigation — with its own stricter
   CSP (`default-src 'none'; img-src <request origin>; style-src
   'unsafe-inline'`, `sanitize.MessageScopeCSP`). The origin is named explicitly
   rather than `'self'` because an **opaque origin never matches `'self'`**.
@@ -191,6 +196,25 @@ the authority:
   Covered by `TestMessageViewRendersSandboxedFrame`,
   `TestMessageFrameRemovesJavascriptLinks`, `TestMessageScopeCSPNamesRequestOrigin`,
   `TestMessageScopeCSPEmptyFailsClosed`.
+
+  **Why the popup allowance, and why it is the only relaxation.** Under
+  `sandbox=""` a message's `target="_blank"` links did nothing at all, and the
+  "warn before the user leaves" behaviour the old `static/message-frame.js`
+  claimed was dead code (the review's P2-3). `sanitize.MessageDocument` now
+  rewrites every sanitized http(s) anchor to `GET /leave?url=…`, the app's own
+  leave warning, and deletes the marker that nothing read. The warning page names
+  the host, offers "Go back" to the message and "Continue to <host>" as a plain
+  link, and never redirects: the destination is navigated to only by the reader's
+  click, so an open redirect cannot occur. `handleLeave` still validates fail
+  closed (absolute http/https, non-empty host, no userinfo, no backslash, no
+  control bytes) and refuses anything else with the 400 error page.
+  Because every rewritten href is confined to that same-origin route, an
+  escaping popup can only open the warning (or the host it validated). Pinned by
+  `TestMessageFrameRewritesExternalLinks`, `TestLeaveTargetValidation`,
+  `TestLeaveBackValidation`, `TestLeaveWarningPage`,
+  `TestLeaveWarningPageEscapesAHostileDestination`,
+  `TestLeaveRefusesAnInvalidDestination`, `TestLeaveRouteRequiresAuth`, and
+  `TestMessageDocumentRewritesRemoteLinksToTheLeaveWarning`.
 
 The outer document is additionally covered by the app-global CSP
 (`default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline';
