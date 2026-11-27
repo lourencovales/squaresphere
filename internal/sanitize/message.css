@@ -62,11 +62,12 @@
   }
 
   /* Replacements, not content: an image is re-inverted so photos, logos and
-   * screenshots keep their colours. At invert(1) the two filters cancel exactly,
-   * which is the point of the full invert above; aerion applies its fractional
-   * invert twice and its images come back flat (dark-reader-research.md:74-90).
-   * An image that is a CSS background-image gets no exception — it is not a
-   * replaced element — and inverts with the page. */
+   * screenshots keep their colours. The invert cancels exactly; the hue-rotate
+   * pair loses chroma on saturated colours (measured). aerion applies its
+   * fractional invert twice and its images come back flat
+   * (dark-reader-research.md:74-90). An image that is a CSS background-image
+   * gets no exception — it is not a replaced element — and inverts with the
+   * page. */
   html[data-dark-mail] img,
   html[data-dark-mail] video,
   html[data-dark-mail] iframe,

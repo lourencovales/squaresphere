@@ -582,16 +582,20 @@ element is never partially rounded.
   said it styles its own dark variant, and inverting it would render it light.
   The message view's per-message toggle overrides all three for the one view,
   carrying `dark=on`/`dark=off` in the message URL. Parameters are fixed: the
-  transform is a full invert precisely so the image counter-filter is exact, and
-  there are no per-theme knobs for a new palette to forget.
+  transform is a full invert, so the image counter-filter's invert cancels
+  exactly — the hue-rotate pair loses chroma on saturated colours (measured) —
+  and there are no per-theme knobs for a new palette to forget.
   **Known limit, not a defect:** this is a colour transform, so content whose
   meaning *is* a colour comes back shifted — a diff mail's red and green, a red
   "overdue" status, a brand accent, a chart. It is the ceiling of inverting
   arbitrary HTML, the per-message toggle is the way out of it, and the frame
-  stylesheet says so where a reader of the CSS will meet it. Two smaller limits
+  stylesheet says so where a reader of the CSS will meet it. Three smaller limits
   come with the same mechanism: a `background-image` is not a replaced element and
-  inverts with the page, and the filter promotes the document to one composited
-  layer, so a long image-heavy message costs more to scroll.
+  inverts with the page; the re-inverted image's own `invert` cancels exactly but
+  its `hue-rotate(180deg)` pair does not, so saturated colours in a photo or a
+  logo lose chroma rather than coming back unchanged (measured); and the filter
+  promotes the document to one composited layer, so a long image-heavy message
+  costs more to scroll.
 - **Action glyphs** — Reply, Reply all and Forward lead with a stroke SVG from
   `static/icons` masked into a 1rem box, the same technique as the list's state
   glyphs, painted in the label's own ink. The label text is the accessible name;
