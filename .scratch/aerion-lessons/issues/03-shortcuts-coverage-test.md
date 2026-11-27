@@ -99,9 +99,9 @@ rather than improvised:
   modifier branch's key is read with its modifier spelled in, so it matches the table's
   `Ctrl+K` row directly.
 
-`TestKeyboardScriptBindsShortcuts` (assets_test.go) is **reduced, not retired**: the nine
-case-label strings are gone, leaving the checks the coverage test does not make — the DOM
-markers the script reads (`[data-message-row]`, `data-shortcut-action`,
+`TestKeyboardScriptBindsShortcuts` (assets_test.go) is **reduced, not retired**: its fifteen
+case-label strings are superseded by the derived coverage test, while its nine DOM/event
+markers are kept verbatim — the DOM markers the script reads (`[data-message-row]`, `data-shortcut-action`,
 `[data-bulk-actions]`, `data-attention-submit`) and the events/selectors it raises
 (`webmail:shortcut`, `webmail:selection-toggle`, `webmail:selection-clear`,
 `moveToAttention("reply-later"|"set-aside")`). `select()` wiring is already covered by
