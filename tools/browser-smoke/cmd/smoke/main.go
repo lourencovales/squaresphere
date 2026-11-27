@@ -165,6 +165,9 @@ func main() {
 		// CHECK: the browser's Back/Forward buttons restore the folder a
 		// message was opened from, and the message inside the mailbox shell.
 		checkHistory(ctx, base)
+		// CHECK: switching mode is a location — the URL names the view, so a
+		// reload and the Back button land where the user is.
+		checkModeNav(ctx, base)
 		// CHECK: search renders a result list from the seeded corpus.
 		checkSearch(ctx, base)
 		// CHECK: an iMIP REQUEST renders the message view's RSVP banner.
@@ -181,6 +184,7 @@ func main() {
 		checkServiceWorker(ctx, base)
 	} else {
 		addResult("HISTORY", "SKIP", "login did not reach /mail")
+		addResult("MODE-NAV", "SKIP", "login did not reach /mail")
 		addResult("SEARCH", "SKIP", "login did not reach /mail")
 		addResult("IMIP", "SKIP", "login did not reach /mail")
 		addResult("KEYBOARD", "SKIP", "login did not reach /mail")
@@ -4015,4 +4019,168 @@ func checkHistory(ctx context.Context, base string) {
 	addResult("HISTORY", "PASS", fmt.Sprintf(
 		"selecting %q pushed %q, Back restored its %d row(s) as %q, Forward restored the message inside the shell with %q current, and filtering replaced the entry with %q%s",
 		folderName, wantURL, restored.Rows, restored.URL, forwarded.Current, filtered.URL, note))
+}
+
+// ---------- CHECK: a mode switch is a location ----------
+
+// modeState is what one mode page says about itself: the URL the browser is on,
+// the surface the server says it rendered, whether the contact-sheet shell is
+// still around it, and which group the footer's mode bar is showing.
+type modeState struct {
+	URL   string `json:"url"`
+	Mode  string `json:"mode"`
+	Shell bool   `json:"shell"`
+	Bar   string `json:"bar"`
+}
+
+// modeProbeJS reads the mode page's own claims, the same way the page's script
+// does: the surface names its data-mode, and the mode bar shows the group that
+// matches.
+const modeProbeJS = `(() => {
+	const el = document.querySelector('#main [data-mode]');
+	const group = document.querySelector('.mode-bar .mode-group:not([hidden])');
+	return {
+		url: location.pathname + location.search,
+		mode: el ? (el.getAttribute('data-mode') || '') : '',
+		shell: !!document.querySelector('.mail-toolbar'),
+		bar: group ? (group.getAttribute('data-mode-group') || '') : '',
+	};
+})()`
+
+// waitMode polls until pred holds, returning the last state seen.
+func waitMode(ctx context.Context, d time.Duration, pred func(modeState) bool) (modeState, bool) {
+	deadline := time.Now().Add(d)
+	var last modeState
+	for {
+		if st, err := evalJSON[modeState](ctx, 5*time.Second, modeProbeJS); err == nil {
+			last = st
+			if pred(st) {
+				return st, true
+			}
+		}
+		if time.Now().After(deadline) {
+			return last, false
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// modeSnapshot describes what the page actually holds, for a failure message:
+// every element that names a mode, and what sits inside the pane.
+func modeSnapshot(ctx context.Context) string {
+	type snapshot struct {
+		Modes []string `json:"modes"`
+		Pane  string   `json:"pane"`
+		URL   string   `json:"url"`
+	}
+	snap, err := evalJSON[snapshot](ctx, 5*time.Second, `(() => {
+		const pane = document.querySelector('#mail-pane');
+		return {
+			modes: Array.prototype.map.call(document.querySelectorAll('[data-mode]'), function (el) {
+				return (el.getAttribute('data-mode') || '') + ' on ' + el.tagName.toLowerCase() +
+					(el.id ? '#' + el.id : '') + (el.className ? '.' + el.className.trim().split(/\s+/).join('.') : '');
+			}),
+			pane: pane ? (pane.firstElementChild ? pane.firstElementChild.className || pane.firstElementChild.tagName : '(empty)') : '(no #mail-pane)',
+			url: location.pathname + location.search,
+		};
+	})()`)
+	if err != nil {
+		return fmt.Sprintf("could not read the page: %v", err)
+	}
+	return fmt.Sprintf("url %q, #mail-pane holds %q, mode-naming elements %v", snap.URL, snap.Pane, snap.Modes)
+}
+
+// checkModeNav drives the mailbox toolbar's mode links, the browser's Back
+// button and a reload, because switching mode used to swap the pane while the
+// address bar stayed on the mail page: a refresh then re-opened the inbox (or
+// the message that was open) instead of the view on screen (v1.11 ticket 16).
+func checkModeNav(ctx context.Context, base string) {
+	modes := []struct{ class, url, mode string }{
+		{"mail-settings", "/settings", "settings"},
+		{"mail-filters", "/filters", "filters"},
+		{"mail-contacts", "/contacts", "contacts"},
+		{"mail-calendar", "/calendar", "calendar"},
+		{"mail-help", "/help", "help"},
+	}
+
+	// A reload is the leg the reported bug was: the URL has to still name the
+	// view, or the browser asks for the mail page again.
+	selectLeg := ".mail-toolbar-actions a."
+	if err := doSteps(ctx, 25*time.Second,
+		chromedp.Navigate(base+"/mail"),
+		chromedp.WaitVisible(chromedp.CSS(selectLeg+"mail-calendar")),
+	); err != nil {
+		addResult("MODE-NAV", "SKIP", fmt.Sprintf("the mail page rendered no mode nav: %v", err))
+		return
+	}
+
+	var seen []string
+	for _, m := range modes {
+		if err := doSteps(ctx, 20*time.Second, chromedp.Click(chromedp.CSS(selectLeg+m.class))); err != nil {
+			addResult("MODE-NAV", "FAIL", fmt.Sprintf("could not click the %s link: %v", m.class, err))
+			return
+		}
+		landed, ok := waitMode(ctx, 15*time.Second, func(st modeState) bool {
+			return st.URL == m.url && st.Mode == m.mode
+		})
+		if !ok {
+			addResult("MODE-NAV", "FAIL", fmt.Sprintf(
+				"clicking %s left the address bar at %q with %q rendered (want %q showing %q); on the page: %s",
+				m.class, landed.URL, landed.Mode, m.url, m.mode, modeSnapshot(ctx)))
+			return
+		}
+		if landed.Bar != m.mode {
+			addResult("MODE-NAV", "FAIL", fmt.Sprintf(
+				"%s pushed %q but the footer mode bar shows %q, want %q", m.class, landed.URL, landed.Bar, m.mode))
+			return
+		}
+
+		// Back has to return to the mail view, which stays a page of its own.
+		if err := navigateBack(ctx); err != nil {
+			addResult("MODE-NAV", "FAIL", fmt.Sprintf("driving the browser Back button failed: %v", err))
+			return
+		}
+		back, ok := waitMode(ctx, 20*time.Second, func(st modeState) bool {
+			return st.URL == "/mail" && st.Shell
+		})
+		if !ok {
+			addResult("MODE-NAV", "FAIL", fmt.Sprintf(
+				"Back from %q restored %q (shell: %t) instead of the mail page", m.url, back.URL, back.Shell))
+			return
+		}
+		seen = append(seen, m.url)
+	}
+
+	// The reload leg, on the reported view: after a refresh the calendar has to
+	// be on screen and the inbox gone. This is also the standalone page the URL
+	// serves, so the mailbox shell is not expected around it.
+	if err := doSteps(ctx, 20*time.Second, chromedp.Click(chromedp.CSS(selectLeg+"mail-calendar"))); err != nil {
+		addResult("MODE-NAV", "FAIL", fmt.Sprintf("could not open the calendar again: %v", err))
+		return
+	}
+	if _, ok := waitMode(ctx, 15*time.Second, func(st modeState) bool { return st.URL == "/calendar" }); !ok {
+		addResult("MODE-NAV", "FAIL", "the calendar link did not push /calendar before the reload leg")
+		return
+	}
+	if err := doSteps(ctx, 25*time.Second, chromedp.Reload(), chromedp.WaitVisible(chromedp.CSS(".calendar"))); err != nil {
+		addResult("MODE-NAV", "FAIL", fmt.Sprintf("reloading /calendar did not render the calendar: %v", err))
+		return
+	}
+	reloaded, ok := waitMode(ctx, 15*time.Second, func(st modeState) bool {
+		return st.URL == "/calendar" && st.Mode == "calendar"
+	})
+	if !ok {
+		addResult("MODE-NAV", "FAIL", fmt.Sprintf(
+			"reloading /calendar landed on %q with %q rendered", reloaded.URL, reloaded.Mode))
+		return
+	}
+	if reloaded.Shell {
+		addResult("MODE-NAV", "FAIL", fmt.Sprintf(
+			"reloading /calendar rendered the mailbox shell around it (%q)", reloaded.URL))
+		return
+	}
+
+	addResult("MODE-NAV", "PASS", fmt.Sprintf(
+		"clicking each mode pushed its own URL (%s) with the mode bar following, Back restored /mail each time, and a reload of /calendar rendered the calendar, not the inbox",
+		strings.Join(seen, ", ")))
 }

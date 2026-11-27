@@ -27,7 +27,10 @@ plumbing they share lives in the `probe` package.
   a non-zero exit code. Covers login, the app CSP engine (an inline script is
   actually blocked), the sandboxed message iframe, the `/mail/updates` long poll
   (asserted to be held open), realtime out-of-band delivery, search,
-  keyboard nav (`j`/`k`/`?`), the message action row at desktop and phone width,
+  keyboard nav (`j`/`k`/`?`), the history a navigation creates (a folder is an
+  entry, Back restores the list, Forward restores the message inside the shell,
+  and each mode the toolbar switches to pushes its own page URL so a reload and
+  Back land where the user is), the message action row at desktop and phone width,
   the action layer (`Esc` closing an open message, `d` opening the checked set's
   delete confirmation, and a move to Trash announcing the undo toast that moves
   the message back), login failure (the 4xx fragment swaps in place), CSRF
@@ -89,7 +92,7 @@ for the full procedure.
 
 ```sh
 cd tools/browser-smoke
-go run ./cmd/smoke     # expect 22 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
+go run ./cmd/smoke     # expect 23 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
 go run ./cmd/diag      # expect all PASS
 go build -o /tmp/geometry ./cmd/geometry && /tmp/geometry -base http://127.0.0.1:8081 -check
 go run ./cmd/shots -out /tmp/shots

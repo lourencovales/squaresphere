@@ -4,22 +4,30 @@
 <h1 id="mail-title">{{.FolderName}}</h1>
 <nav class="mail-toolbar-actions" aria-label="Mail actions">
 <button type="button" class="btn-primary" hx-get="/compose" hx-target="#mail-pane" hx-swap="innerHTML">Compose</button>
+{{/* A mode is a location, not a pane swap (v1.11 ticket 16). The href is the
+     surface's own page for a browser with no script; the htmx request swaps the
+     surface into the pane it has a home in; hx-push-url puts that page URL in the
+     address bar, so a refresh or a browser Back lands on the view on screen
+     instead of re-opening the inbox (or the message that was open). The pane
+     target is deliberate: the calendar states its two homes in app.css, so a
+     direct GET renders the standalone page and a click renders it inside the
+     shell — the same surface, one URL. */}}
 <a class="mail-search-link" href="/mail/search?folder={{.Selected}}">Search</a>
-<a class="mail-settings" href="/settings" hx-get="/settings" hx-target="#mail-pane" hx-swap="innerHTML">Settings</a>
-<a class="mail-filters" href="/filters" hx-get="/filters" hx-target="#mail-pane" hx-swap="innerHTML">Filters</a>
-<a class="mail-contacts" href="/contacts" hx-get="/contacts" hx-target="#mail-pane" hx-swap="innerHTML">Contacts</a>
-<a class="mail-calendar" href="/calendar" hx-get="/calendar" hx-target="#mail-pane" hx-swap="innerHTML">Calendar</a>
-<a class="mail-help" href="/help" hx-get="/help" hx-target="#mail-pane" hx-swap="innerHTML">Keyboard shortcuts</a>
+<a class="mail-settings" href="/settings" hx-get="/settings" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="true">Settings</a>
+<a class="mail-filters" href="/filters" hx-get="/filters" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="true">Filters</a>
+<a class="mail-contacts" href="/contacts" hx-get="/contacts" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="true">Contacts</a>
+<a class="mail-calendar" href="/calendar" hx-get="/calendar" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="true">Calendar</a>
+<a class="mail-help" href="/help" hx-get="/help" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="true">Keyboard shortcuts</a>
 </nav>
 <details class="mail-menu">
 <summary>Menu</summary>
 <nav aria-label="Mail menu">
 <a class="mail-search-link" href="/mail/search?folder={{.Selected}}">Search</a>
-<a class="mail-settings" href="/settings" hx-get="/settings" hx-target="#mail-pane" hx-swap="innerHTML">Settings</a>
-<a class="mail-filters" href="/filters" hx-get="/filters" hx-target="#mail-pane" hx-swap="innerHTML">Filters</a>
-<a class="mail-contacts" href="/contacts" hx-get="/contacts" hx-target="#mail-pane" hx-swap="innerHTML">Contacts</a>
-<a class="mail-calendar" href="/calendar" hx-get="/calendar" hx-target="#mail-pane" hx-swap="innerHTML">Calendar</a>
-<a class="mail-help" href="/help" hx-get="/help" hx-target="#mail-pane" hx-swap="innerHTML">Keyboard shortcuts</a>
+<a class="mail-settings" href="/settings" hx-get="/settings" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="true">Settings</a>
+<a class="mail-filters" href="/filters" hx-get="/filters" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="true">Filters</a>
+<a class="mail-contacts" href="/contacts" hx-get="/contacts" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="true">Contacts</a>
+<a class="mail-calendar" href="/calendar" hx-get="/calendar" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="true">Calendar</a>
+<a class="mail-help" href="/help" hx-get="/help" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="true">Keyboard shortcuts</a>
 <span class="identity">Signed in as {{.Username}}</span>
 <form method="post" action="/logout" hx-post="/logout" hx-target="#main" hx-swap="innerHTML">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
