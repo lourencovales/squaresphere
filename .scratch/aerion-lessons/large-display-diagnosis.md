@@ -414,3 +414,49 @@ in `cmd/geometry`, add a `1920x1080` and a `2560x1440` viewport plus two *ratio*
 metric comparing the Compose button's and the last link's text centres with a 2px
 tolerance. The baseline would then fail on today's tree with 0.52 / 0.38 / 0.19 / 9px —
 i.e. all three symptoms, on one run.
+
+## Resolution
+
+Fixed by two CSS tickets, both green at `go build ./... && go vet ./... &&
+go test ./... -count=1` in one serial run (32 packages `ok`, 0 `FAIL`, DSNs from
+`dev.env` against Postgres on `:55432`):
+
+| commit | ticket | change |
+| --- | --- | --- |
+| `039178a` | 13 — `issues/13-large-display-workspace-measures.md` | the workspace exception in `#main` (mailbox and calendar take the window; pages keep 84rem), the calendar's second cap deleted, the reading column centred in its pane, compose split into surface and rows; `cmd/geometry` gained the 2560×1440 viewport and three `content-fill` proportions (110 → 160 metrics) |
+| `0385398` | 14 — `issues/14-toolbar-ink-alignment.md` | the toolbar's ink alignment: the Compose control and the seven links share one line at every width, pinned by `internal/server/alignment_css_test.go` |
+
+Measured at **2560×1440** against the committed `geometry-baseline.json` with
+`/tmp/geometry-final -base http://127.0.0.1:8081 -check` (Chrome for Testing
+155.0.8059.39, app built from `0385398`): **160/160 metrics pass, exit 0**, two
+consecutive runs byte-identical. The numbers the diagnosis complained about, now
+pinned in the baseline (light pass; the dark pass agrees):
+
+| metric | before | after |
+| --- | --- | --- |
+| `mail.content-fill` | 52% | **99.1%** |
+| `calendar.content-fill` | 38% | **100%** |
+| `compose.content-fill` | 19% | **38%** (page column; 67.5% at 1440) |
+| `mail.subject-lane` | 590 (at 1440) | **1806** |
+| `mail.chrome-above` | — | 201.1 at 1440 and 2560, 223.6 at 390 and 768 |
+| `page.content-left` (`/settings`, `/contacts`) | — | **806** (unchanged page cap) |
+| `overflow.horizontal`, every route | — | **0** |
+
+The browser smoke gate is green on the same server: 21 PASS / 3 SKIP / 0 FAIL,
+exit 0 — the three SKIPs are the documented environment ones (`SANDBOX-IFRAME`
+and `FRAME-REBIND` because the rows opened carry no HTML body, `FILTERS` because
+ManageSieve 4190 is absent), matching `visual-pass.md`'s reference run.
+`cmd/shots` captured the 2560×1440 evidence: `mail-2560x1440-light.png`,
+`mail-2560x1440-dark.png`, `calendar-2560x1440-light.png`,
+`calendar-2560x1440-dark.png`, each reporting no horizontal overflow.
+
+One honest blemish: the first `-check` of this closing run reported a single
+`FAIL mail.chrome-above /mail 390x844 light got 268.1 want 223.6 (+44.5)` — one
+transient extra line above the phone list. It did not reproduce in three later
+runs, including one against a freshly started app and one immediately after a
+full smoke suite (all 160/160 green), so it is recorded here as an unexplained
+one-off rather than a drift to accept with `-update`.
+
+Geometry verdict: **the three symptoms the diagnosis listed are closed and the
+guard now fails if they come back** — the proportions are baseline entries at
+2560, and the toolbar ink has a CSS test of its own.
