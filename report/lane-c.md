@@ -10,7 +10,7 @@ Validation for every landed ticket: `go build ./...`, `go vet ./...`,
 | 01 named text part is an attachment | done | `mailparse: a named text part is an attachment too (ticket 01)` |
 | 14 Sieve name with an embedded break | done | `managesieve: reject an embedded break in a script name (ticket 14)` |
 | 12 dark answer + frame document cached | done (79% ≥ the 20% threshold) | `message: cache the dark answer and the frame document (ticket 12)` |
-| 06 multi-address contacts | **blocked** — parked complete on branch `v1.11-lane-c-ticket06-wip` | `wip(06): …` (2 commits) |
+| 06 multi-address contacts | done | `contacts: model every address (ticket 06)` |
 
 ## 13 — one part classifier (done)
 
@@ -124,49 +124,42 @@ body). `docs/benchmarks.md` gains the cap-sized section and corrects the
 "removes essentially the entire sanitize cost" sentence, which is true for
 `BenchmarkRenderCacheHit` and not for a repeated open at the cap.
 
-## 06 — multi-address contacts (BLOCKED, work parked)
+## 06 — multi-address contacts (done)
 
-**Reproduction (written first).** `TestContactRoundTripKeepsEveryAddress` and
+**Reproduced first.** `TestContactRoundTripKeepsEveryAddress` and
 `TestEqualNumbersKeepTheirOwnPhoneTypes` in
 `internal/addressbook/addressbook_test.go`. Red at HEAD: `Contact has no field
-Addresses` (the model holds one address), and the equal-number phone case
-returned the first TEL's TYPE twice.
+Addresses` (the model held one address), and the equal-number phone case returned
+the first TEL's TYPE twice.
 
-**Implemented so far (all on branch `v1.11-lane-c-ticket06-wip`).**
-`Contact.Addresses []Address` with `Address.Types`; `writeAddresses` writes one
-ADR per modelled address, keeping each position's parameters, group, PO box and
-extended address, appending an added entry and dropping a removed one, writing no
-ADR when the list is empty and no `SetAddress` anywhere; `contactFromObject` reads
-every ADR in order; `phoneParams` consumes TEL fields in order so equal numbers
-keep their own TYPE; the form model is `[]contactAddressForm` with repeated
-`street/city/region/postal_code/country` fields; the template renders one
-`<div class="address-row" role="group">` of `.field` rows per address with a
-`remove_address` button each and one `add_address` button (both submit the
+**Implemented.** `Contact.Addresses []Address` with `Address.Types`;
+`writeAddresses` writes one ADR per modelled address, keeping each position's
+parameters, group, PO box and extended address, appending an added entry and
+dropping a removed one, writing no ADR when the list is empty and no `SetAddress`
+anywhere; `contactFromObject` reads every ADR in order; `phoneParams` consumes
+TEL fields in order so equal numbers keep their own TYPE; the form model is
+`[]contactAddressForm` over the repeated
+`street/city/region/postal_code/country` fields, capped at ten; the template
+renders one `<div class="address-row" role="group">` of `.field` rows per address
+with a `remove_address` button each and one `add_address` button (both submit the
 existing `/contacts/save` route — no new route, no script, CSP-safe), and the
 handler applies the row edit to the echoed form and re-renders without writing.
-Tests added there: `TestContactSaveStoresEveryAddressRow`,
-`TestContactAddressRowAddAndRemove`, `TestContactEditRendersOneRowGroupPerAddress`.
-**Verified green** in a throwaway worktree once the two blocked struct literals
-below are updated: `go build ./...`, `go vet ./...`, `go test ./...`.
+`static/app.css` groups the rows with the sheet's border and radius tokens.
 
-**Why it is blocked.** Renaming the field breaks two *ungranted* server test
-files, each a single struct literal:
-`internal/server/contacts_internal_test.go` (`pimContact()`'s `Address:` and the
-`created.Address` assertion — this file is in ticket 06's ownership row but not
-in this lane's brief file list) and
-`internal/server/contacts_errors_internal_test.go:252` (`TestContactMatchesFindsAPhoneANoteAndAnAddress` —
-not in the spec's ownership table at all). Without them `./internal/server/`
-does not compile. `contact_supervisor` reported the parent is blocked in an
-async:false workflow and cannot answer, so no permission was granted and the work
-was parked rather than committed outside the grant.
+Multiple addresses are modelled end to end: a card with two ADRs renders two
+editable rows, edit and remove each write, and a blank row is dropped on save
+rather than written as an empty ADR. (The "preserve verbatim" alternative was
+rejected; this is the decided rule.)
 
-**Resume with:** permission for those two literal edits, then `git switch
-v1.11-lane-c-ticket06-wip`, apply them, run the suite, and rebase the two `wip(06)`
-commits onto `v1.11-lane-c` as one commit titled
-`contacts: model every address (ticket 06)`.
+Tests: `TestContactRoundTripKeepsEveryAddress`,
+`TestEqualNumbersKeepTheirOwnPhoneTypes` (addressbook);
+`TestContactSaveStoresEveryAddressRow`, `TestContactAddressRowAddAndRemove`,
+`TestContactEditRendersOneRowGroupPerAddress` (server). Two single-address
+struct literals in the server's contact tests followed the field rename
+(`pimContact()` and the `created.Address` assertion in
+`contacts_internal_test.go`, and the match test's literal in
+`contacts_errors_internal_test.go`) — the grant for those two files was extended
+for this landing.
 
-## Files needed but not granted
-- `internal/server/contacts_errors_internal_test.go` — one struct literal (ticket 06).
-- `internal/server/contacts_internal_test.go` — granted by ticket 06's ownership row,
-  absent from this lane's brief list; needed for the same reason (two literals).
-  The row tests themselves were added there.
+`go build ./...`, `go vet ./...`, `go test ./...` green in this worktree;
+`gofmt -l` clean.
