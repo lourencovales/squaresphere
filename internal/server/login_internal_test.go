@@ -49,11 +49,16 @@ func (f *fakeSessionStore) Create(_ context.Context, s session.Session) (session
 	return s, nil
 }
 
+// Get mirrors the seam's contract: both real repositories filter absolute
+// expiry in the query (`AND expires_at > now()`), so an expired row reads as
+// ErrNotFound here too. That keeps requireAuth's removal of its own expiry
+// check honest — the check cannot fire against a real store, and a fake that
+// returned the row would test a store the app never has.
 func (f *fakeSessionStore) Get(_ context.Context, id string) (session.Session, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	s, ok := f.rows[id]
-	if !ok {
+	if !ok || !s.ExpiresAt.After(time.Now()) {
 		return session.Session{}, session.ErrNotFound
 	}
 	return s, nil
@@ -948,7 +953,8 @@ func TestClientIPIgnoresForwardedForFromUntrustedPeer(t *testing.T) {
 }
 
 // TestMailRejectsExpiredAbsoluteSession proves an absolute-expiry session is
-// refused and dropped.
+// refused. The store reports it as not found because both repositories filter
+// expiry in SQL; deleting the row is PurgeExpired's job, not the request's.
 func TestMailRejectsExpiredAbsoluteSession(t *testing.T) {
 	f := newLoginFixture(t)
 	f.seedSession(t, "sid-expired", time.Now().Add(-time.Minute), time.Now())

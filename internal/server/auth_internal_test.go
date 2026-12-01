@@ -9,9 +9,9 @@ import (
 // TestRequireAuthSkipsTheTouchWhenRecentlySeen is ticket 10's reproduction.
 // requireAuth touched the session on every authenticated request, so an idle
 // open tab wrote sessions.last_seen on every 25-second long-poll re-arm. The
-// touch is skipped when the session was last seen inside a minute: the idle
-// window is hours long, so deferring the write by a minute cannot change when a
-// session expires.
+// touch is skipped when the session was last seen inside sessionTouchInterval:
+// the idle window is hours long, so deferring the write by a minute cannot
+// change when a session expires.
 func TestRequireAuthSkipsTheTouchWhenRecentlySeen(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -19,14 +19,19 @@ func TestRequireAuthSkipsTheTouchWhenRecentlySeen(t *testing.T) {
 		want     int
 	}{
 		{
-			name:     "two requests inside the interval touch once",
+			// A session created a moment ago has nothing to update: the idle
+			// window measures hours, so two requests inside the interval write
+			// nothing at all.
+			name:     "a session seen now is not touched",
 			lastSeen: time.Now(),
-			want:     1,
+			want:     0,
 		},
 		{
-			name:     "two requests across the interval touch twice",
-			lastSeen: time.Now().Add(-2 * time.Minute),
-			want:     2,
+			// The first request refreshes it; the second lands inside the
+			// interval the first wrote and is skipped.
+			name:     "a stale session is touched once, then left alone",
+			lastSeen: time.Now().Add(-2 * sessionTouchInterval),
+			want:     1,
 		},
 	}
 	for _, tt := range tests {

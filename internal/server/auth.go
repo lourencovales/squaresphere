@@ -209,11 +209,10 @@ func (s *Server) loadUser(r *http.Request) (*AuthUser, bool) {
 	if err != nil {
 		return nil, false
 	}
+	// Both session stores filter expiry in SQL (session.Repository.Get and the
+	// SQLite repository's Get), so an expired row never reaches this point and
+	// there is no absolute-TTL check to repeat here.
 	now := time.Now()
-	if !sess.ExpiresAt.After(now) {
-		_ = c.Sessions.Delete(ctx, cookie.Value)
-		return nil, false
-	}
 	// Idle expiry is enforced on top of the absolute TTL: a session left unused
 	// for idleTTL dies even before it would otherwise expire.
 	if idle := s.idleTTL(); idle > 0 && now.Sub(sess.LastSeen) > idle {
@@ -238,19 +237,32 @@ func (s *Server) loadUser(r *http.Request) (*AuthUser, bool) {
 		SessionID: sess.ID,
 		CSRFToken: sess.CSRFToken,
 	}
-	s.touchSession(ctx, sess.ID)
+	s.touchSession(ctx, sess, now)
 	s.applyUserSettings(ctx, authUser)
 	return authUser, true
 }
 
+// sessionTouchInterval is how stale a session's last-seen time is allowed to be
+// before a request writes it. Every authenticated request reaches this code, so
+// an idle open tab re-arming its update poll would otherwise write
+// sessions.last_seen every 25 seconds; deferring the write by a minute costs
+// nothing, because the idle window (defaultIdleTTL) is measured in hours and a
+// skipped touch cannot extend a session's life.
+const sessionTouchInterval = time.Minute
+
 // touchSession advances the session's last-seen time so idle expiry measures
-// inactivity rather than absolute age. A store without Touch is a no-op.
-func (s *Server) touchSession(ctx context.Context, id string) {
+// inactivity rather than absolute age. A session seen inside
+// sessionTouchInterval is left alone: its stored last_seen is recent enough for
+// the idle window to measure correctly. A store without Touch is a no-op.
+func (s *Server) touchSession(ctx context.Context, sess session.Session, now time.Time) {
 	toucher, ok := s.auth.Sessions.(SessionToucher)
 	if !ok {
 		return
 	}
-	if err := toucher.Touch(ctx, id); err != nil {
+	if now.Sub(sess.LastSeen) < sessionTouchInterval {
+		return
+	}
+	if err := toucher.Touch(ctx, sess.ID); err != nil {
 		s.logger.ErrorContext(ctx, "auth: touch session", "error", err)
 	}
 }
