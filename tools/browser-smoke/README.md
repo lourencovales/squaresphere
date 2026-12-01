@@ -37,8 +37,8 @@ plumbing they share lives in the `probe` package.
   failure (a rendered error fragment, not plain text), the settings save, filters
   (including a real save when the editor renders), calendar (agenda +
   month/week/day views, a real view switch and day-cell create, and a
-  `CALENDAR-GRID-CLICK` that opens an event by a real press after both a plain
-  click and a cancelled drag), open-tab alarm reminders, contacts (search plus a
+  `CALENDAR-GRID` that opens an event by a real press on the block's body and
+  again by Tab plus Enter), open-tab alarm reminders, contacts (search plus a
   real save), the iMIP invitation (RSVP) banner, the compose upload indicator, and
   the compose send completion.
   A `SKIP` is expected where a dependency is absent (see gotchas).
@@ -119,11 +119,10 @@ asserts the grid cell counts (the month grid's 42 cells and the week hour
 columns), navigates Next/Prev, and opens the prefilled create form from a day
 cell; it leaves the create form open, which the later compose check does not
 depend on. Its `CALENDAR-GRID` check creates a probe event through that same
-form, opens the day hour grid for it, drags the block down an hour and then
-drags its resize handle down another, then presses ArrowDown twice to confirm a
-keyboard move persists and keeps focus on the block across the htmx swap, and
-asserts the re-rendered block reflects the persisted times before deleting the
-event. Its `ALARMS` check grants the notifications
+form, opens the day hour grid for it, presses the block's box body with a real
+mouse press at a hit-tested point below its title and asserts the edit form
+opens, then repeats with Tab and Enter to prove the block is reachable and
+operable from the keyboard, and deletes the event afterwards. Its `ALARMS` check grants the notifications
 permission over CDP, then asserts the settings page carries the reminder
 consent row — `.settings-reminders` with its `[data-reminders-enable]` button
 and `[data-reminders-state]` line, the button hidden once the choice is made
@@ -417,14 +416,16 @@ Limits, not plans:
   so in well under a second). The integration suite no longer empties `test1`'s
   INBOX — it seeds and resets its own `FixtureCorpus` folder — so a re-seed is
   only needed after an experiment that changed INBOX, not after `go test ./...`.
-- **`CALENDAR-GRID` drives the drag over CDP mouse input**
-  (`chromedp.MouseEvent` press/move/release), and depends on Chrome synthesising
-  the matching `pointerdown`/`pointermove`/`pointerup` events the grid script
-  listens for. A Chrome for Testing or chromedp upgrade that changed that
-  synthesis would fail the check for an environment reason and misattribute it
-  to the product. The checks are known-good against Chrome for Testing
-  **155.0.8059.39**; if the drag assertion starts failing after a toolchain
-  change, confirm the version before filing a product bug.
+- **`CALENDAR-GRID` presses and types for real.** The box-body press goes over CDP
+  mouse input and the keyboard rung goes over CDP key events (`pressKey`, which
+  dispatches keydown/keyup rather than typing runes), so the check depends on
+  Chrome synthesising the matching `pointerdown`/`pointerup` and `keydown`/
+  `keyup` events the browser's own activation uses. A Chrome for Testing or
+  chromedp upgrade that changed that synthesis would fail the check for an
+  environment reason and misattribute it to the product. The checks are
+  known-good against Chrome for Testing **155.0.8059.39**; if either rung starts
+  failing after a toolchain change, confirm the version before filing a product
+  bug.
 - **Press controls like a user, not from inside the page.** The smoke checks
   that press something measure the target's box, hit-test candidate points with
   `document.elementFromPoint` (walking from the centre outward) and dispatch a

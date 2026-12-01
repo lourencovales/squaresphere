@@ -176,14 +176,13 @@ func TestAppCSSCalendarCellShowsOneRowAndCountsTheRest(t *testing.T) {
 }
 
 // TestAppCSSCalendarGridEventAnswersThePointer proves the hour grid's event block
-// answers the pointer. It is a div with tabindex="0" and a grab cursor — a
-// draggable, focusable block, not an anchor — so the `a:hover` underline step
-// never reached it while the month cell's event row had a hover. It joins the
-// calendar's one pointer idiom, the inset accent ring its own title link and
-// per-day create link already draw, rather than taking a third one.
+// answers the pointer. The block is an anchor wrapping its whole box, so the
+// `a:hover` underline step would land on text that has its underline off; it
+// takes the calendar's one pointer idiom, the inset accent ring its per-day
+// create link already draws, rather than a second one.
 func TestAppCSSCalendarGridEventAnswersThePointer(t *testing.T) {
 	css := servedStylesheet(t)
-	hover := cssRule(t, css, ".calendar-cell .cell-date:hover,\n.hourgrid-day .cell-date:hover,\n.grid-event .title:hover,\n.grid-event:hover")
+	hover := cssRule(t, css, ".calendar-cell .cell-date:hover,\n.hourgrid-day .cell-date:hover,\n.grid-event:hover")
 	for _, want := range []string{
 		"outline: 2px solid var(--accent)",
 		"outline-offset: -2px",

@@ -94,7 +94,6 @@ func TestAppCSSDocumentsStackingOrder(t *testing.T) {
 	levels := map[string]string{
 		".skip-link:focus":         "z-index: 10",
 		".hourgrid-day .cell-date": "z-index: 2",
-		".grid-event.dragging":     "z-index: 5",
 		".offline-banner":          "z-index: 100",
 	}
 	for sel, decl := range levels {

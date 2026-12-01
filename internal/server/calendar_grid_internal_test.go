@@ -251,8 +251,8 @@ func TestCalendarGridInviteRetryStaysInTheGrid(t *testing.T) {
 	if !strings.Contains(retryBody, `class="calendar-hourgrid"`) {
 		t.Errorf("successful grid retry dropped out of the hour grid:\n%s", retryBody)
 	}
-	if !strings.Contains(retryBody, `name="view" value="day"`) {
-		t.Errorf("re-rendered grid lost its view context:\n%s", retryBody)
+	if !strings.Contains(retryBody, `data-single-day="1"`) {
+		t.Errorf("re-rendered grid lost its view context (the day view's single column):\n%s", retryBody)
 	}
 	if len(sender.msgs) != 1 {
 		t.Errorf("retry sent %d messages, want 1", len(sender.msgs))
@@ -394,6 +394,13 @@ func TestAssignLanesSplitsOverlappingEventsSideBySide(t *testing.T) {
 	}
 }
 
+// TestCalendarDayViewRendersHourGridBlocks proves a day view's event block is an
+// anchor wrapping its whole box. That markup is the interaction: the browser
+// focuses the block with Tab, opens the edit form with Enter or Space, and
+// follows href on a press anywhere in the box — no script and no drag handler
+// stands between the user and the form. The block used to be a div whose title
+// alone was the link, with a drag script owning the pointer, and that split is
+// what let a press on the box body do nothing at all.
 func TestCalendarDayViewRendersHourGridBlocks(t *testing.T) {
 	start := time.Date(2026, time.March, 15, 9, 0, 0, 0, time.UTC)
 	s := calendarViewServer(t, icsEvent("m", "March Standup", start, start.Add(time.Hour), ""))
@@ -401,8 +408,7 @@ func TestCalendarDayViewRendersHourGridBlocks(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		`class="calendar-hourgrid"`,
-		`class="grid-event`,
-		`tabindex="0"`,
+		`<a class="grid-event`,
 		`data-path="/cal/work/e.ics"`,
 		`data-uid="m"`,
 		`data-calendar="/cal/work"`,
@@ -412,36 +418,44 @@ func TestCalendarDayViewRendersHourGridBlocks(t *testing.T) {
 		`data-day-end="2026-03-16T00:00:00Z"`,
 		// 09:00 is 9/24 down the day column.
 		`--top: 37.5%`,
-		`data-grid-save`,
-		`name="view" value="day"`,
-		`src="/static/calendar-grid.js"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("day hour grid missing %q:\n%s", want, body)
 		}
 	}
 
-	// A click on a block is how the day and week grids open an event, and it
-	// reaches the server only through the block's title anchor: the block itself
-	// is a div, and htmx acts on the anchor's own href and hx-get. Assert the
-	// anchor inside the block, not just the enclosing markup, so a block that
-	// renders its title as inert text fails here — the grid's pointer handling
-	// can then no longer be the only thing standing between the user and the
-	// edit form.
 	block := ""
 	if at := strings.Index(body, `class="grid-event`); at >= 0 {
 		block = body[at:]
-		if end := strings.Index(block, "</div>"); end >= 0 {
+		if end := strings.Index(block, "</a>"); end >= 0 {
 			block = block[:end]
 		}
 	}
+	// The block's own href and hx-get are what a press anywhere in the box
+	// follows, and its title is inert text inside it.
 	for _, want := range []string{
-		`<a class="title" href="/calendar/event?path=%2Fcal%2Fwork%2Fe.ics`,
+		`href="/calendar/event?path=%2Fcal%2Fwork%2Fe.ics`,
 		`hx-get="/calendar/event?path=%2Fcal%2Fwork%2Fe.ics`,
 		`hx-target="#calendar"`,
+		`<span class="title">March Standup</span>`,
 	} {
 		if !strings.Contains(block, want) {
-			t.Errorf("day hour grid block's title anchor missing %q:\n%s", want, block)
+			t.Errorf("day hour grid block missing %q:\n%s", want, block)
+		}
+	}
+	// Neither drag nor its resize handle survives: not the handle element, not
+	// the inner title link it used to shadow, and not the grid script or the
+	// hidden save form a drag submitted through.
+	for _, gone := range []string{
+		`data-grid-resize`,
+		`class="grid-resize"`,
+		`<a class="title"`,
+		`tabindex="0"`,
+		`data-grid-save`,
+		`src="/static/calendar-grid.js"`,
+	} {
+		if strings.Contains(body, gone) {
+			t.Errorf("day hour grid still renders %q:\n%s", gone, body)
 		}
 	}
 }
@@ -588,35 +602,16 @@ func TestCalendarGridSaveInvitesBumpSequenceAndResend(t *testing.T) {
 	}
 }
 
-func TestCalendarGridScriptIsExternalAndWired(t *testing.T) {
-	script, err := fs.ReadFile(webmail.Static(), "calendar-grid.js")
-	if err != nil {
-		t.Fatalf("read calendar-grid.js: %v", err)
+func TestCalendarGridShipsNoScript(t *testing.T) {
+	// The block is a plain anchor, so the grid carries no script at all: nothing
+	// to load, nothing to hydrate, and no second interaction model to disagree
+	// with the anchor's own.
+	if _, err := fs.ReadFile(webmail.Static(), "calendar-grid.js"); err == nil {
+		t.Error("static/calendar-grid.js is still shipped; the grid's interaction is the block anchor")
 	}
-	for _, want := range []string{
-		`pointerdown`,
-		`pointermove`,
-		`pointerup`,
-		`calendar-grid-save`,
-		`requestSubmit`,
-		`Intl.DateTimeFormat`,
-		`ArrowUp`,
-		`ArrowDown`,
-		`setPointerCapture`,
-	} {
-		if !strings.Contains(string(script), want) {
-			t.Errorf("calendar-grid.js missing %q", want)
-		}
-	}
-	// The script is loaded as an external file (CSP script-src 'self'), never
-	// inline.
-	if strings.Contains(string(script), "<script") {
-		t.Errorf("calendar-grid.js must not contain an inline script tag")
-	}
-
 	s := calendarViewServer(t, "")
 	rec := calendarRequest(t, http.MethodGet, "/calendar?view=week&date=2026-03-11", nil, calendarUser(), s.handleCalendar)
-	if !strings.Contains(rec.Body.String(), `src="/static/calendar-grid.js"`) {
-		t.Errorf("week view does not load the grid script:\n%s", rec.Body.String())
+	if body := rec.Body.String(); strings.Contains(body, "calendar-grid.js") {
+		t.Errorf("week view still loads a grid script:\n%s", body)
 	}
 }

@@ -685,15 +685,15 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{".message-row .message-unread-dot", "width", "0.5rem"}:                                                 reasonGlyphSquare,
 
 	// reasonRing: the focus and current-cell ring.
-	{".calendar-cell .cell-date:hover, .hourgrid-day .cell-date:hover, .grid-event .title:hover, .grid-event:hover", "outline", "2px solid var(--accent)"}: reasonRing,
-	{".calendar-cell .cell-date:hover, .hourgrid-day .cell-date:hover, .grid-event .title:hover, .grid-event:hover", "outline-offset", "-2px"}:             reasonRing,
-	{".calendar-cell.today", "outline", "2px solid var(--accent)"}:                                                                                         reasonRing,
-	{".calendar-cell.today", "outline-offset", "-2px"}:                                                                                                     reasonRing,
-	{".calendar-hourgrid .hourgrid-day.today", "outline", "2px solid var(--accent)"}:                                                                       reasonRing,
-	{".calendar-hourgrid .hourgrid-day.today", "outline-offset", "-2px"}:                                                                                   reasonRing,
-	{".grid-event:focus-visible", "outline", "2px solid var(--accent)"}:                                                                                    reasonRing,
-	{":focus-visible", "outline", "2px solid var(--focus)"}:                                                                                                reasonRing,
-	{":focus-visible", "outline-offset", "2px"}:                                                                                                            reasonRing,
+	{".calendar-cell .cell-date:hover, .hourgrid-day .cell-date:hover, .grid-event:hover", "outline", "2px solid var(--accent)"}: reasonRing,
+	{".calendar-cell .cell-date:hover, .hourgrid-day .cell-date:hover, .grid-event:hover", "outline-offset", "-2px"}:             reasonRing,
+	{".calendar-cell.today", "outline", "2px solid var(--accent)"}:                                                               reasonRing,
+	{".calendar-cell.today", "outline-offset", "-2px"}:                                                                           reasonRing,
+	{".calendar-hourgrid .hourgrid-day.today", "outline", "2px solid var(--accent)"}:                                             reasonRing,
+	{".calendar-hourgrid .hourgrid-day.today", "outline-offset", "-2px"}:                                                         reasonRing,
+	{".grid-event:focus-visible", "outline", "2px solid var(--accent)"}:                                                          reasonRing,
+	{":focus-visible", "outline", "2px solid var(--focus)"}:                                                                      reasonRing,
+	{":focus-visible", "outline-offset", "2px"}:                                                                                  reasonRing,
 
 	// reasonTouch: the 44px phone target.
 	{".message-actions-more > summary", "min-height", "2.75rem"}: reasonTouch,
@@ -709,7 +709,6 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{".calendar-event .time", "flex", "0 0 7.5rem"}:                       reasonCalendarGeometry,
 	{".calendar-hourgrid .hourgrid-axis-head", "width", "3.5rem"}:         reasonCalendarGeometry,
 	{".grid-event", "border-left", "3px solid var(--dot, var(--accent))"}: reasonCalendarGeometry,
-	{".grid-resize", "height", "6px"}:                                     reasonCalendarGeometry,
 	{".hourgrid-day .cell-date", "right", "0.2rem"}:                       reasonCalendarGeometry,
 	{".hourgrid-day .cell-date", "top", "0.1rem"}:                         reasonCalendarGeometry,
 

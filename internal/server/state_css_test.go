@@ -124,13 +124,10 @@ func TestAppCSSHoverIsTwoIdioms(t *testing.T) {
 // the links that switch their underline off. `a:hover` only thickens an
 // underline, so every anchor that sets `text-decoration: none` was answering
 // nothing to the pointer: the calendar's per-day create link (month grid and
-// hour grid) and the event-edit title. They take the calendar's own idiom — the
-// inset accent ring `.calendar-cell.today` already draws — so the step is the
-// ring's presence, it stays one property family, and being inset it is not
-// clipped by the event block's `overflow: hidden`. The hour grid's event block is
-// the group's one non-anchor: a div with tabindex="0" and a grab cursor, it had
-// no pointer step of its own, and its --surface-muted fill means a row-style
-// fill would be the same colour, so the ring is what it takes.
+// hour grid) and the hour grid's event block. They take the calendar's own idiom
+// — the inset accent ring `.calendar-cell.today` already draws — so the step is
+// the ring's presence, it stays one property family, and being inset it is not
+// clipped by the event block's `overflow: hidden`.
 func TestAppCSSHoverReachesTheUnderlineLessAnchors(t *testing.T) {
 	css := servedStylesheet(t)
 
@@ -138,14 +135,14 @@ func TestAppCSSHoverReachesTheUnderlineLessAnchors(t *testing.T) {
 	for _, rest := range []string{
 		".calendar-cell .cell-date",
 		".hourgrid-day .cell-date",
-		".grid-event .title",
+		".grid-event",
 	} {
 		if !strings.Contains(cssRule(t, css, rest), "text-decoration: none") {
 			t.Errorf("%s no longer switches its underline off; the hover rule below may be stale", rest)
 		}
 	}
 
-	hover := cssRule(t, css, ".calendar-cell .cell-date:hover,\n.hourgrid-day .cell-date:hover,\n.grid-event .title:hover,\n.grid-event:hover")
+	hover := cssRule(t, css, ".calendar-cell .cell-date:hover,\n.hourgrid-day .cell-date:hover,\n.grid-event:hover")
 	for _, want := range []string{
 		"outline: 2px solid var(--accent)",
 		"outline-offset: -2px",

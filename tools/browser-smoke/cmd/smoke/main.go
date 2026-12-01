@@ -245,7 +245,6 @@ func main() {
 		checkCalendar(ctx, base)
 		checkCalendarViews(ctx, base)
 		checkCalendarGrid(ctx, base)
-		checkCalendarGridClick(ctx, base)
 		checkCalendarAlarms(ctx, base)
 		checkContacts(ctx, base)
 	} else {
@@ -254,7 +253,6 @@ func main() {
 		addResult("CALENDAR", "SKIP", "login did not reach /mail")
 		addResult("CALENDAR-VIEWS", "SKIP", "login did not reach /mail")
 		addResult("CALENDAR-GRID", "SKIP", "login did not reach /mail")
-		addResult("CALENDAR-GRID-CLICK", "SKIP", "login did not reach /mail")
 		addResult("ALARMS", "SKIP", "login did not reach /mail")
 		addResult("CONTACTS", "SKIP", "login did not reach /mail")
 	}
@@ -2985,47 +2983,33 @@ func waitCalendarViews(ctx context.Context, d time.Duration, pred func(calendarV
 	}
 }
 
-// ---------- CHECK: hour grid drag/resize ----------
+// ---------- CHECK: the day hour grid opens an event from the whole box ----------
 
-// gridBlockState is the DOM snapshot of one probe event's hour-grid block: the
-// block's viewport geometry (for dispatching a drag), its column's pixel height,
-// and its absolute start/end instants.
+// gridBlockState is the DOM snapshot of one probe event's hour-grid block: that it
+// rendered, that the browser can focus it, and its absolute start/end instants.
 type gridBlockState struct {
-	Found     bool    `json:"found"`
-	Focusable bool    `json:"focusable"`
-	X         float64 `json:"x"`
-	Y         float64 `json:"y"`
-	Bottom    float64 `json:"bottom"`
-	HourPx    float64 `json:"hourPx"`
-	Start     int64   `json:"start"`
-	End       int64   `json:"end"`
+	Found     bool  `json:"found"`
+	Focusable bool  `json:"focusable"`
+	Start     int64 `json:"start"`
+	End       int64 `json:"end"`
 }
 
-// gridBlockProbeJS returns a probe for the hour-grid block whose title link
-// carries the given text. x/y hit the block just below its top edge (a move
-// grab, clear of the resize handle); bottom is the bottom edge (a resize grab).
-// The block is scrolled into view before its box is read: an hour grid is taller
-// than the probe's viewport, so a morning event sits below the fold and a mouse
-// press at its unscrolled coordinates would land outside the viewport and do
-// nothing — which is what a person avoids by scrolling, so the probe scrolls too.
+// gridBlockProbeJS returns a probe for the hour-grid block whose title carries
+// the given text. The block is an anchor wrapping its whole box, so `focusable`
+// asks the DOM for the tabIndex the browser itself assigned — the property a
+// keyboard user depends on — rather than for an attribute this check supplied.
 func gridBlockProbeJS(title string) string {
 	return fmt.Sprintf(`(() => {
 		const blocks = Array.prototype.slice.call(document.querySelectorAll('#calendar .calendar-hourgrid .grid-event'));
 		const block = blocks.find(b => {
-			const a = b.querySelector('a.title');
-			return a && a.textContent.trim() === %q;
+			const t = b.querySelector('.title');
+			return t && t.textContent.trim() === %q;
 		});
 		if (!block) return {found:false};
 		block.scrollIntoView({block: 'center'});
-		const r = block.getBoundingClientRect();
-		const col = block.closest('.hourgrid-day').getBoundingClientRect();
 		return {
 			found: true,
-			focusable: block.getAttribute('tabindex') === '0',
-			x: r.left + r.width / 2,
-			y: r.top + Math.min(8, r.height / 2),
-			bottom: r.bottom - 3,
-			hourPx: col.height / 24,
+			focusable: block.tabIndex >= 0,
 			start: Date.parse(block.getAttribute('data-start')),
 			end: Date.parse(block.getAttribute('data-end'))
 		};
@@ -3033,14 +3017,15 @@ func gridBlockProbeJS(title string) string {
 }
 
 // checkCalendarGrid creates a probe event through the existing form, opens the
-// day hour grid, drags the block down one hour and resizes its end down an
-// hour, asserting the re-rendered block's times each time. It deletes the event
-// afterwards so reruns stay clean. The persisted times are read from the
-// server-rendered block, so the check covers the whole save path.
+// day hour grid, and proves the block opens its edit form both ways a person
+// reaches it: a real press on the box body — a hit-tested point inside the block
+// that is NOT its title — and Tab followed by Enter, which is genuine key input.
+// The box-body press is the whole point: the block used to be a div whose title
+// alone was the link while a drag handler owned the pointer, so a press below the
+// title did nothing. It deletes the event afterwards so reruns stay clean.
 func checkCalendarGrid(ctx context.Context, base string) {
 	title := fmt.Sprintf("spike-grid-%d", time.Now().UnixNano())
-	day := time.Now().AddDate(0, 0, 2)
-	date := day.Format("2006-01-02")
+	date := time.Now().AddDate(0, 0, 2).Format("2006-01-02")
 
 	if err := createGridProbeEvent(ctx, base, title, date+"T09:00", date+"T10:00"); err != nil {
 		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf("could not create the probe event: %v", err))
@@ -3048,88 +3033,71 @@ func checkCalendarGrid(ctx context.Context, base string) {
 	}
 	defer deleteGridProbeEvent(ctx, base, title)
 
-	if err := doSteps(ctx, 20*time.Second,
-		chromedp.Navigate(base+"/calendar?view=day&date="+date),
-		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-hourgrid")),
-	); err != nil {
+	openDayGrid := func() error {
+		return doSteps(ctx, 20*time.Second,
+			chromedp.Navigate(base+"/calendar?view=day&date="+date),
+			chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-hourgrid")),
+		)
+	}
+	if err := openDayGrid(); err != nil {
 		addResult("CALENDAR-GRID", "SKIP", fmt.Sprintf("could not open the day hour grid (calendar unavailable?): %v", err))
 		return
 	}
-
-	before, ok := waitGridBlock(ctx, title, 10*time.Second)
-	if !ok {
+	if _, ok := waitGridBlock(ctx, title, 10*time.Second); !ok {
 		// A freshly written event can lag one render behind the navigation that
 		// immediately follows the save; reload the day view once before declaring
 		// the block absent. The block probe reads the loaded page, so a reload is
 		// the only way a late write can be observed.
-		_ = doSteps(ctx, 20*time.Second, chromedp.Navigate(base+"/calendar?view=day&date="+date))
-		before, ok = waitGridBlock(ctx, title, 10*time.Second)
+		_ = openDayGrid()
+		if _, ok := waitGridBlock(ctx, title, 10*time.Second); !ok {
+			addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf("probe event %q did not render as a focusable hour-grid block", title))
+			return
+		}
 	}
+
+	// Rung one: press the body of the box, below the title line.
+	if err := clickGridBlockBodyLikeUser(ctx, title); err != nil {
+		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf("pressing %q's box body failed: %v", title, err))
+		return
+	}
+	bodyForm, ok := waitGridEditForm(ctx, title, 10*time.Second)
 	if !ok {
-		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf("probe event %q did not render as a focusable hour-grid block", title))
+		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf(
+			"a real mouse press on the body of the day-grid block %q did not open its edit form (form open=%v, form title %q): the whole box is not one anchor",
+			title, bodyForm.Open, bodyForm.Title))
 		return
 	}
 
-	// Drag the block down one hour (a move): the start and end both advance.
-	if err := dragGridBlock(ctx, before.X, before.Y, before.HourPx); err != nil {
-		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf("dragging the block failed: %v", err))
+	// Rung two: keyboard only. Reload so the grid is back, Tab until the block
+	// holds focus — the anchor is natively focusable, no script makes it so — and
+	// press Enter, which the browser turns into the anchor's activation.
+	if err := openDayGrid(); err != nil {
+		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf("could not reopen the day hour grid: %v", err))
 		return
 	}
-	afterMove, ok := waitGridBlockShifted(ctx, title, before.Start, 3600*1000)
-	if !ok {
+	if _, ok := waitGridBlock(ctx, title, 10*time.Second); !ok {
+		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf("probe event %q did not render for the keyboard step", title))
+		return
+	}
+	if err := tabToGridBlock(ctx, title, 120); err != nil {
+		addResult("CALENDAR-GRID", "FAIL", err.Error())
+		return
+	}
+	if err := doSteps(ctx, 5*time.Second, pressKey("Enter", 13)); err != nil {
+		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf("pressing Enter on the focused grid block failed: %v", err))
+		return
+	}
+	keyForm, opened := waitGridEditForm(ctx, title, 10*time.Second)
+	if !opened {
 		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf(
-			"drag did not persist a one-hour shift (start %d -> %d ms)", before.Start, afterMove.Start))
-		return
-	}
-
-	// Resize: drag the bottom handle down another hour; only the end advances.
-	if err := dragGridBlock(ctx, afterMove.X, afterMove.Bottom, afterMove.HourPx); err != nil {
-		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf("resizing the block failed: %v", err))
-		return
-	}
-	afterResize, ok := waitGridBlockEndShifted(ctx, title, afterMove.End, 3600*1000)
-	if !ok {
-		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf(
-			"resize did not persist a one-hour longer end (end %d -> %d ms)", afterMove.End, afterResize.End))
-		return
-	}
-
-	// Keyboard moves (ticket 05 P2): focus the block and press ArrowDown twice.
-	// Each press submits through htmx and swaps #calendar, destroying the
-	// focused block, so focus restoration must put the cursor back on the same
-	// block. If it drops to body, the second press is a no-op and the times do
-	// not advance again, which the check catches as a failed second move.
-	if err := focusGridBlockElement(ctx, title); err != nil {
-		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf("could not focus the grid block: %v", err))
-		return
-	}
-	afterKey1, ok := pressArrowAndWait(ctx, title, afterResize.Start, 900*1000)
-	if !ok {
-		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf(
-			"keyboard move did not persist a fifteen-minute shift (start %d -> %d ms)", afterResize.Start, afterKey1.Start))
-		return
-	}
-	if !waitGridBlockFocused(ctx, title, 10*time.Second) {
-		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf(
-			"focus was not restored to %q after a keyboard move: the htmx swap dropped it from the block", title))
-		return
-	}
-	afterKey2, ok := pressArrowAndWait(ctx, title, afterKey1.Start, 900*1000)
-	if !ok {
-		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf(
-			"second keyboard move failed after the first swap (start %d -> %d ms); focus was lost between moves", afterKey1.Start, afterKey2.Start))
-		return
-	}
-	if !waitGridBlockFocused(ctx, title, 10*time.Second) {
-		addResult("CALENDAR-GRID", "FAIL", fmt.Sprintf(
-			"focus was not restored to %q after the second keyboard move", title))
+			"Enter on the focused day-grid block %q did not open its edit form (form open=%v, form title %q): the block is not a focusable anchor",
+			title, keyForm.Open, keyForm.Title))
 		return
 	}
 
 	addResult("CALENDAR-GRID", "PASS", fmt.Sprintf(
-		"dragged %q down one hour (start shifted %d ms) and dragged its resize handle down another (end shifted %d ms); two keyboard moves advanced the start %d then %d ms with focus retained on the block across both swaps; the server-rendered block reflects the persisted times",
-		title, afterMove.Start-before.Start, afterResize.End-afterMove.End,
-		afterKey1.Start-afterResize.Start, afterKey2.Start-afterKey1.Start))
+		"a real mouse press on the body of %q's day-grid box, below its title, opened the edit form (form title %q); Tab to the block and Enter opened it again (form title %q): the whole box is one anchor, operable by pointer and by keyboard, with no grid script loaded",
+		title, bodyForm.Title, keyForm.Title))
 }
 
 // waitGridBlock polls the block probe until the focusable block appears.
@@ -3147,117 +3115,44 @@ func waitGridBlock(ctx context.Context, title string, d time.Duration) (gridBloc
 	}
 }
 
-// waitGridBlockShifted waits for the re-rendered block's start to move by the
-// expected delta from the original, then returns it.
-func waitGridBlockShifted(ctx context.Context, title string, originalStart, delta int64) (gridBlockState, bool) {
-	deadline := time.Now().Add(10 * time.Second)
-	var last gridBlockState
-	for {
-		st, err := evalJSON[gridBlockState](ctx, 5*time.Second, gridBlockProbeJS(title))
-		if err == nil && st.Found {
-			last = st
-			if abs64(st.Start-originalStart-delta) <= 1000 {
-				return st, true
-			}
-		}
-		if time.Now().After(deadline) {
-			return last, false
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-}
-
-// waitGridBlockEndShifted waits for the re-rendered block's end to move by the
-// expected delta from the original, then returns it.
-func waitGridBlockEndShifted(ctx context.Context, title string, originalEnd, delta int64) (gridBlockState, bool) {
-	deadline := time.Now().Add(10 * time.Second)
-	var last gridBlockState
-	for {
-		st, err := evalJSON[gridBlockState](ctx, 5*time.Second, gridBlockProbeJS(title))
-		if err == nil && st.Found {
-			last = st
-			if abs64(st.End-originalEnd-delta) <= 1000 {
-				return st, true
-			}
-		}
-		if time.Now().After(deadline) {
-			return last, false
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-}
-
-func abs64(v int64) int64 {
-	if v < 0 {
-		return -v
-	}
-	return v
-}
-
 // gridFocusState reports whether the probe block currently holds DOM focus.
-// The browser harness drives keyboard moves through chromedp.KeyEvent, which
-// goes to document.activeElement, so this is how it observes focus retention
-// across an htmx swap.
+// The harness walks the tab order with real key events, which move
+// document.activeElement, so this is how it observes that the block is
+// reachable from the keyboard at all.
 type gridFocusState struct {
 	Focused bool `json:"focused"`
 }
 
-// gridFocusProbeJS returns a probe that reports whether the block with the
-// given title link text is document.activeElement.
+// gridFocusProbeJS returns a probe that reports whether the block carrying the
+// given title is document.activeElement. The block is the anchor itself now, so
+// this is what proves Tab really landed on it.
 func gridFocusProbeJS(title string) string {
 	return fmt.Sprintf(`(() => {
 		const block = Array.prototype.slice.call(document.querySelectorAll('#calendar .calendar-hourgrid .grid-event')).find(b => {
-			const a = b.querySelector('a.title');
-			return a && a.textContent.trim() === %q;
+			const t = b.querySelector('.title');
+			return t && t.textContent.trim() === %q;
 		});
 		return {focused: !!block && document.activeElement === block};
 	})()`, title)
 }
 
-// focusGridBlockElement focuses the probe block in the page so a following
-// chromedp.KeyEvent lands on it.
-func focusGridBlockElement(ctx context.Context, title string) error {
-	ok, err := evalJSON[bool](ctx, 5*time.Second, fmt.Sprintf(`(() => {
-		const block = Array.prototype.slice.call(document.querySelectorAll('#calendar .calendar-hourgrid .grid-event')).find(b => {
-			const a = b.querySelector('a.title');
-			return a && a.textContent.trim() === %q;
-		});
-		if (!block) return false;
-		block.focus();
-		return document.activeElement === block;
-	})()`, title))
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("block %q was not focusable", title)
-	}
-	return nil
-}
-
-// waitGridBlockFocused polls until the probe block holds focus again, which is
-// what the post-swap focus restoration must achieve.
-func waitGridBlockFocused(ctx context.Context, title string, d time.Duration) bool {
-	deadline := time.Now().Add(d)
-	for {
+// tabToGridBlock presses Tab, up to maxPresses times, until the probe block holds
+// focus. Each Tab is a genuine key event the browser dispatches, so reaching the
+// block this way proves the tab order really does include it.
+func tabToGridBlock(ctx context.Context, title string, maxPresses int) error {
+	for range maxPresses {
+		if err := doSteps(ctx, 5*time.Second, pressKey("Tab", 9)); err != nil {
+			return fmt.Errorf("pressing Tab failed: %w", err)
+		}
 		st, err := evalJSON[gridFocusState](ctx, 5*time.Second, gridFocusProbeJS(title))
-		if err == nil && st.Focused {
-			return true
+		if err != nil {
+			return fmt.Errorf("reading focus after Tab: %w", err)
 		}
-		if time.Now().After(deadline) {
-			return false
+		if st.Focused {
+			return nil
 		}
-		time.Sleep(200 * time.Millisecond)
 	}
-}
-
-// pressArrowAndWait presses ArrowDown on the focused block and waits for the
-// re-rendered block's start to advance by the expected snap increment.
-func pressArrowAndWait(ctx context.Context, title string, originalStart, delta int64) (gridBlockState, bool) {
-	if err := doSteps(ctx, 5*time.Second, pressKey("ArrowDown", 40)); err != nil {
-		return gridBlockState{}, false
-	}
-	return waitGridBlockShifted(ctx, title, originalStart, delta)
+	return fmt.Errorf("Tab did not reach the %q grid block in %d presses: the block is not in the tab order", title, maxPresses)
 }
 
 // pressKey dispatches a named key to the focused element, as keydown then keyup.
@@ -3266,9 +3161,9 @@ func pressArrowAndWait(ctx context.Context, title string, originalStart, delta i
 // passing a name such as "ArrowDown" would type those nine letters instead of
 // pressing the key, and a keydown handler matching event.key === "ArrowDown"
 // would never fire. vk is the Windows virtual-key code CDP expects alongside the
-// name (ArrowDown is 40). This helper is for named, non-printable keys whose DOM
-// code equals the key name (arrows, function keys); a printable key would need
-// its real code ("a" -> "KeyA") instead of Code: key.
+// name (Tab is 9, Enter is 13). This helper is for named, non-printable keys
+// whose DOM code equals the key name (Tab, Enter, function keys); a printable key
+// would need its real code ("a" -> "KeyA") instead of Code: key.
 func pressKey(key string, vk int64) chromedp.Action[chromedp.Void] {
 	return chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
 		for _, typ := range []input.DispatchKeyEventType{
@@ -3287,18 +3182,6 @@ func pressKey(key string, vk int64) chromedp.Action[chromedp.Void] {
 		}
 		return nil
 	})
-}
-
-// dragGridBlock dispatches a left-button press, a move of dy pixels, and a
-// release at (x, y). Chained moves give the pointermove handler a real
-// trajectory, and the press/release are a genuine drag the pointer handlers see.
-func dragGridBlock(ctx context.Context, x, y, dy float64) error {
-	return doSteps(ctx, 10*time.Second,
-		chromedp.MouseEvent(chromedp.MousePressed, x, y, chromedp.Button("left")),
-		chromedp.MouseEvent(chromedp.MouseMoved, x, y+dy/2, chromedp.Button("left")),
-		chromedp.MouseEvent(chromedp.MouseMoved, x, y+dy, chromedp.Button("left")),
-		chromedp.MouseEvent(chromedp.MouseReleased, x, y+dy, chromedp.Button("left")),
-	)
 }
 
 // createGridProbeEvent creates one timed probe event through the existing
@@ -3364,8 +3247,8 @@ func waitCalendarTitle(ctx context.Context, title string, d time.Duration) bool 
 // best-effort, but it waits for the event to actually disappear so a failed
 // delete is not silently left behind for the next run.
 func deleteGridProbeEvent(ctx context.Context, base, title string) {
-	// Any event-title link works: the agenda uses .calendar-event a.title and the
-	// hour grid uses .grid-event a.title, so match the shared a.title in #calendar.
+	// The month view's event rows carry a.title; match that shared link, since the
+	// hour grid's blocks are anchors of their own and are not in this view.
 	titleLinkJS := fmt.Sprintf(`(() => {
 		const links = Array.prototype.slice.call(document.querySelectorAll('#calendar a.title'));
 		return links.some(a => a.textContent.trim() === %q);
@@ -3560,9 +3443,7 @@ func waitCalendarDeleted(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// ---------- CHECK: a real click on a day-grid event opens it ----------
-
-// gridEditFormState is the edit form the grid block's title anchor must open.
+// gridEditFormState is the edit form the day-grid block must open.
 type gridEditFormState struct {
 	Open  bool   `json:"open"`
 	Title string `json:"title"`
@@ -3575,117 +3456,46 @@ const gridEditFormProbeJS = `(() => {
 	return {open: true, title: field ? field.value : ''};
 })()`
 
-// gridTitlePointJS returns the viewport point of the title anchor inside the
-// hour-grid block whose link text is title. The block's title is matched by text,
-// which a CSS selector cannot express, so the caller measures it here and passes
-// the expression to clickPointLikeUser.
-func gridTitlePointJS(title string) string {
+// gridBodyPointJS returns a viewport point inside the hour-grid block whose title
+// is title, hit-tested so the press lands inside the block but NOT on its title
+// line: that is the box body, which is what has to open the event. Points are
+// tried below the title line first, and a hit that is only the title (or a layer
+// covering the block) is skipped — a block whose title is the only pressable part
+// returns no point, and the press then fails instead of passing on the one spot
+// that already worked.
+func gridBodyPointJS(title string) string {
 	return fmt.Sprintf(`(() => {
-	const block = Array.prototype.slice.call(document.querySelectorAll('#calendar .calendar-hourgrid .grid-event')).find(b => {
-		const a = b.querySelector('a.title');
-		return a && a.textContent.trim() === %q;
-	});
-	if (!block) return [];
-	const a = block.querySelector('a.title');
-	a.scrollIntoView({block: 'center'});
-	const r = a.getBoundingClientRect();
-	if (r.width === 0 || r.height === 0) return [];
-	return [r.left + r.width / 2, r.top + r.height / 2];
-})()`, title)
-}
-
-// checkCalendarGridClick proves a plain click on a day-grid event opens its edit
-// form. It is the check the grid regression needed and did not have: the grid's
-// pointer handling took a pointer capture on every pointerdown, which retargeted
-// the pointerup to the block, so the click was dispatched at the block div and
-// never at the title anchor inside it — a real user's click did nothing while
-// every programmatic a.click() step in this probe kept passing, because a
-// programmatic click never fires pointerdown at all. The click here is therefore
-// a real press at the anchor's own point, not a JS click.
-func checkCalendarGridClick(ctx context.Context, base string) {
-	title := fmt.Sprintf("spike-grid-click-%d", time.Now().UnixNano())
-	date := time.Now().AddDate(0, 0, 2).Format("2006-01-02")
-
-	if err := createGridProbeEvent(ctx, base, title, date+"T09:00", date+"T10:00"); err != nil {
-		addResult("CALENDAR-GRID-CLICK", "FAIL", fmt.Sprintf("could not create the probe event: %v", err))
-		return
-	}
-	defer deleteGridProbeEvent(ctx, base, title)
-
-	if err := doSteps(ctx, 20*time.Second,
-		chromedp.Navigate(base+"/calendar?view=day&date="+date),
-		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-hourgrid")),
-	); err != nil {
-		addResult("CALENDAR-GRID-CLICK", "SKIP", fmt.Sprintf("could not open the day hour grid (calendar unavailable?): %v", err))
-		return
-	}
-	if _, ok := waitGridBlock(ctx, title, 10*time.Second); !ok {
-		_ = doSteps(ctx, 20*time.Second, chromedp.Navigate(base+"/calendar?view=day&date="+date))
-		if _, ok := waitGridBlock(ctx, title, 10*time.Second); !ok {
-			addResult("CALENDAR-GRID-CLICK", "FAIL", fmt.Sprintf("probe event %q did not render as a focusable hour-grid block", title))
-			return
-		}
-	}
-
-	if err := clickGridBlockTitleLikeUser(ctx, title); err != nil {
-		addResult("CALENDAR-GRID-CLICK", "FAIL", fmt.Sprintf("clicking the block's title failed: %v", err))
-		return
-	}
-	if form, ok := waitGridEditForm(ctx, title, 10*time.Second); !ok {
-		addResult("CALENDAR-GRID-CLICK", "FAIL", fmt.Sprintf(
-			"a real mouse click on the day-grid block %q did not open its edit form (form open=%v, form title %q)",
-			title, form.Open, form.Title))
-		return
-	}
-
-	// Rung two: an interrupted drag. A pointer that is cancelled mid-drag (a
-	// browser gesture takes it, the window loses focus) never delivers the click
-	// that follows a completed drag, so the "this drag ended in a click" flag
-	// must not outlive it and swallow the next genuine click on the block.
-	// Reload the day view so the form opened above is gone and the block is
-	// fresh, then drag, cancel the pointer, release the button, and click the
-	// title for real.
-	if err := doSteps(ctx, 20*time.Second,
-		chromedp.Navigate(base+"/calendar?view=day&date="+date),
-		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-hourgrid")),
-	); err != nil {
-		addResult("CALENDAR-GRID-CLICK", "FAIL", fmt.Sprintf("could not reopen the day hour grid for the cancelled drag: %v", err))
-		return
-	}
-	before, ok := waitGridBlock(ctx, title, 10*time.Second)
-	if !ok {
-		addResult("CALENDAR-GRID-CLICK", "FAIL", fmt.Sprintf("probe event %q did not render for the cancelled drag", title))
-		return
-	}
-	if err := dragAndCancelGridBlock(ctx, title, before.X, before.Y, before.HourPx); err != nil {
-		addResult("CALENDAR-GRID-CLICK", "FAIL", fmt.Sprintf("could not interrupt a drag on %q: %v", title, err))
-		return
-	}
-	stale, _ := evalJSON[bool](ctx, 5*time.Second, fmt.Sprintf(`(() => {
 		const block = Array.prototype.slice.call(document.querySelectorAll('#calendar .calendar-hourgrid .grid-event')).find(b => {
-			const a = b.querySelector('a.title');
-			return a && a.textContent.trim() === %q;
+			const t = b.querySelector('.title');
+			return t && t.textContent.trim() === %q;
 		});
-		return !!block && block.dataset.suppressClick === '1';
-	})()`, title))
-	if err := clickGridBlockTitleLikeUser(ctx, title); err != nil {
-		addResult("CALENDAR-GRID-CLICK", "FAIL", fmt.Sprintf("clicking the block's title after the cancelled drag failed: %v", err))
-		return
-	}
-	form, opened := waitGridEditForm(ctx, title, 10*time.Second)
-	if !opened {
-		addResult("CALENDAR-GRID-CLICK", "FAIL", fmt.Sprintf(
-			"a real mouse click on the day-grid block %q after a cancelled drag did not open its edit form (form open=%v, form title %q, stale suppress flag %v): the cancelled pointer left the drag's click-suppression behind",
-			title, form.Open, form.Title, stale))
-		return
-	}
-	addResult("CALENDAR-GRID-CLICK", "PASS", fmt.Sprintf(
-		"a real mouse click on %q's title in the day hour grid opened its edit form (focusable block, form title %q); the block's anchor received the click, not the block div; and after a real drag was cancelled mid-pointer the next real click on the same block opened the form again (stale suppress flag %v, form title %q)",
-		title, form.Title, stale, form.Title))
+		if (!block) return [];
+		block.scrollIntoView({block: 'center'});
+		const r = block.getBoundingClientRect();
+		if (r.width === 0 || r.height === 0) return [];
+		const heading = block.querySelector('.title');
+		for (const fy of [0.85, 0.7, 0.95, 0.5, 0.3]) {
+			for (const fx of [0.5, 0.15, 0.85]) {
+				const x = r.left + r.width * fx;
+				const y = r.top + r.height * fy;
+				const hit = document.elementFromPoint(x, y);
+				if (!hit || !block.contains(hit)) continue;
+				if (heading && (hit === heading || heading.contains(hit))) continue;
+				return [x, y];
+			}
+		}
+		return [];
+	})()`, title)
 }
 
-// waitGridEditForm polls the calendar's edit form until it is open for the
-// named event, returning the last observed state.
+// clickGridBlockBodyLikeUser presses and releases the left button at a point on
+// the probe block's box body, the way a person opens an event from the hour grid.
+func clickGridBlockBodyLikeUser(ctx context.Context, title string) error {
+	return clickPointLikeUser(ctx, gridBodyPointJS(title), "the day-grid block's box body")
+}
+
+// waitGridEditForm polls the calendar's edit form until it is open for the named
+// event, returning the last observed state.
 func waitGridEditForm(ctx context.Context, title string, d time.Duration) (gridEditFormState, bool) {
 	deadline := time.Now().Add(d)
 	var last gridEditFormState
@@ -3702,91 +3512,6 @@ func waitGridEditForm(ctx context.Context, title string, d time.Duration) (gridE
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-}
-
-// dragAndCancelGridBlock presses the probe block, moves the pointer past the
-// drag threshold so the grid claims the gesture, then cancels that pointer with
-// a pointercancel event (which is how the browser reports a gesture the page
-// does not get to finish), and finally releases the mouse button so the input
-// state is clean. The pointer id is the real one the press produced, read from a
-// one-shot listener, so the cancel targets the live gesture rather than a
-// made-up one.
-func dragAndCancelGridBlock(ctx context.Context, title string, x, y, dy float64) error {
-	if _, err := evalJSON[bool](ctx, 5*time.Second, `(() => {
-		window.__probePointerId = null;
-		document.addEventListener('pointerdown', e => { window.__probePointerId = e.pointerId; }, {capture: true, once: true});
-		return true;
-	})()`); err != nil {
-		return err
-	}
-	if err := doSteps(ctx, 10*time.Second,
-		chromedp.MouseEvent(chromedp.MousePressed, x, y, chromedp.Button("left")),
-		chromedp.MouseEvent(chromedp.MouseMoved, x, y+dy/2, chromedp.Button("left")),
-		chromedp.MouseEvent(chromedp.MouseMoved, x, y+dy, chromedp.Button("left")),
-	); err != nil {
-		return err
-	}
-	id, err := evalJSON[int](ctx, 5*time.Second, `(() => window.__probePointerId === null ? -1 : window.__probePointerId)()`)
-	if err != nil {
-		return err
-	}
-	if id < 0 {
-		return errors.New("the press did not arm a pointer")
-	}
-	cancelled, err := evalJSON[bool](ctx, 5*time.Second, fmt.Sprintf(`(() => {
-		const block = Array.prototype.slice.call(document.querySelectorAll('#calendar .calendar-hourgrid .grid-event')).find(b => {
-			const a = b.querySelector('a.title');
-			return a && a.textContent.trim() === %q;
-		});
-		if (!block) return false;
-		block.dispatchEvent(new PointerEvent('pointercancel', {pointerId: %d, bubbles: true, cancelable: true}));
-		return true;
-	})()`, title, id))
-	if err != nil {
-		return err
-	}
-	if !cancelled {
-		return errors.New("the dragged block disappeared before the pointer could be cancelled")
-	}
-	return doSteps(ctx, 10*time.Second,
-		chromedp.MouseEvent(chromedp.MouseReleased, x, y+dy, chromedp.Button("left")),
-	)
-}
-
-// clickGridBlockTitleLikeUser presses and releases the left button at the point
-// of the probe block's title anchor, the way a person opens an event from the
-// hour grid. The point is measured for the anchor itself, so the press lands on
-// the anchor and not on the block that contains it.
-func clickGridBlockTitleLikeUser(ctx context.Context, title string) error {
-	return chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
-		res, err := cdp.Call(ctx, t, runtime.Evaluate, runtime.EvaluateParams{
-			Expression:    gridTitlePointJS(title),
-			ReturnByValue: new(true),
-		})
-		if err != nil {
-			return fmt.Errorf("measuring %q's title: %w", title, err)
-		}
-		var point []float64
-		if err := json.Unmarshal(res.Result.Value, &point); err != nil {
-			return fmt.Errorf("decoding %q's click point: %w", title, err)
-		}
-		if len(point) != 2 {
-			return fmt.Errorf("block %q rendered no visible title to click", title)
-		}
-		press := input.DispatchMouseEventParams{
-			Type:       input.DispatchMouseEventTypeMousePressed,
-			X:          point[0],
-			Y:          point[1],
-			Button:     input.MouseButtonLeft,
-			ClickCount: 1,
-		}
-		if _, err := cdp.Call(ctx, t, input.DispatchMouseEvent, press); err != nil {
-			return err
-		}
-		press.Type = input.DispatchMouseEventTypeMouseReleased
-		_, err = cdp.Call(ctx, t, input.DispatchMouseEvent, press)
-		return err
-	}))
 }
 
 // ---------- CHECK: reminder consent in settings, scheduling on the calendar ----------

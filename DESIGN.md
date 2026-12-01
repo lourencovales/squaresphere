@@ -320,10 +320,10 @@ breakpoint the only other one closes a page-length column.
 The grammar caps and composes; it does not compact. Density stays comfortable at
 every width, and a cap is a maximum, never a target.
 
-Layering is a short, closed stack of exactly four `z-index` values: `2` for
-in-grid affordances, `5` for an element being dragged, `10` for the skip link,
-and `100` for the sticky offline banner. Nothing else takes a layer, and
-`TestAppCSSDocumentsStackingOrder` fails on a fifth. The action bar below
+Layering is a short, closed stack of exactly three `z-index` values: `2` for
+in-grid affordances, `10` for the skip link, and `100` for the sticky offline
+banner. Nothing else takes a layer, and
+`TestAppCSSDocumentsStackingOrder` fails on a fourth. The action bar below
 `48rem` is positioned (`sticky`, then `fixed`) and declares no `z-index`, so it
 paints above the in-flow rows without joining the stack.
 
@@ -547,7 +547,7 @@ element is never partially rounded.
   the accent, so it takes a `--bg` rim instead (4.35:1 light, 6.70:1 dark, where
   `--border-control` managed 1.40/1.49:1). A plain inline link thickens its
   underline and keeps its ink. An anchor that switches its underline off — the
-  calendar's per-day create links and event titles — and the hour grid's event
+  calendar's per-day create links and event blocks — and the hour grid's event
   block answer with the inset `accent` ring the calendar already draws around
   today, which is not a fourth language but the one that surface had. A disabled
   control says so three ways and only one is a colour: `text-muted` ink, the
@@ -679,7 +679,7 @@ element is never partially rounded.
   display change on a table element strips its native semantics, the table, its
   rows and its cells declare the roles a table would otherwise have — the stacked
   month is still a table of dated cells for assistive tech. The week and day hour
-  grids keep their columns at every width: their drag geometry is measured
+  grids keep their columns at every width: their block geometry is measured
   against those columns.
 - **Filters page** — one state at a time, and one truthful branch. The page
   renders `filters-unavailable` (no filter store wired, one quiet notice), or a
@@ -709,8 +709,8 @@ element is never partially rounded.
   interactive element. Three things state a ring of their own and each says why:
   `.grid-event:focus-visible` takes the accent at `1px` offset (the calendar's
   event block is the one place the ring sits inside a clipped, filled box), and
-  the calendar's underline-less anchors — the per-day create links, an event's
-  title, the hour grid's event block — answer the pointer with an inset accent
+  the calendar's underline-less anchors — the per-day create links and an hour
+  grid event's whole block — answer the pointer with an inset accent
   ring, which is also how today's cell is marked. The `#main` and
   `.confirm-delete h2` programmatic focus targets suppress the ring, because
   neither is a control. Everything else uses the global ring.

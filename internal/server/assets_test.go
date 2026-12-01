@@ -1235,7 +1235,7 @@ func TestAppCSSPinsTheFooterToTheViewportBottom(t *testing.T) {
 // of under a 388-552px void, while a tall page scrolls normally past it. The
 // layout is the whole answer: sticky alone would need a taller body to stick
 // inside, and neither declaration adds a z-index (the sheet keeps exactly the
-// four TestAppCSSDocumentsStackingOrder documents).
+// three TestAppCSSDocumentsStackingOrder documents).
 //
 // Two declarations here are guards, not preferences. `min-height: 100dvh` must
 // follow `min-height: 100vh` at the same weight: the vh value is the fallback for

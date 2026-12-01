@@ -69,7 +69,7 @@ The upcoming-events view: events over a fixed window, grouped by day with per-ca
 _Avoid_: calendar view, schedule, month view. _See also_: hour grid.
 
 **Hour grid**:
-The day/week calendar view that positions each event by its start and end on a real-hour axis, with drag-to-move, drag-to-resize, and keyboard moves. It is an enhancement over the create/edit form, not a replacement — the form and cell-click paths still work, and it degrades without JavaScript.
+The day/week calendar view that positions each event by its start and end on a real-hour axis. Each event is one anchor over its whole box: a press anywhere in it opens the edit form, and so do Tab and Enter, with no script involved. It is an enhancement over the create/edit form, not a replacement — the form and cell-click paths still work, and it degrades without JavaScript.
 _Avoid_: time grid, timeline, day view.
 
 **Occurrence**:

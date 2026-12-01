@@ -76,7 +76,7 @@ promised rather than merely present.
 | Keyboard shortcuts | Yes (`j` `k` `o`/Enter `r` `f` `d` `s` `?`) | Yes |
 | Per-user settings, light/dark theme, responsive layout | Yes | Yes |
 | Address book / contacts (CardDAV) | Yes | Yes |
-| Calendar (CalDAV): day/week/month/agenda views, event CRUD, recurrence | Yes (config-gated; day/week hour grid with drag-move, drag-resize, and keyboard moves) | Yes |
+| Calendar (CalDAV): day/week/month/agenda views, event CRUD, recurrence | Yes (config-gated; day/week hour grid whose events open from the whole box, by pointer or keyboard) | Yes |
 | Calendar invitations (iMIP: send request/cancel, RSVP, apply replies) | Yes (unsigned — no S/MIME; prompt/confirm) | Yes |
 | Calendar reminders (`VALARM`, notifications) | Yes (background best-effort via the service worker) | Yes |
 | Installable PWA (manifest, service worker, home-screen) | Yes | Partial |

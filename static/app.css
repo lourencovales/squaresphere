@@ -16,9 +16,8 @@
  *
  * Stacking: three levels, each the lowest that carries its job. The offline
  * banner paints at 100 above everything; the skip link takes 10 so it clears
- * page content when it takes focus; the calendar grid keeps 2 and 5 inside
- * itself, where a cell's date link sits above the absolutely positioned events
- * and a dragged event rises above them both. */
+ * page content when it takes focus; the calendar grid keeps 2 inside itself,
+ * where a cell's date link sits above the absolutely positioned events. */
 
 :root {
   color-scheme: light dark;
@@ -3072,13 +3071,13 @@ kbd {
   overflow: hidden;
   font-size: 0.75rem;
   line-height: 1.2;
-  cursor: grab;
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
 }
 
 .grid-event .title {
   display: block;
-  color: inherit;
-  text-decoration: none;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
@@ -3097,37 +3096,20 @@ kbd {
 }
 
 /* The calendar's own anchors switch their underline off — the per-day create link
- * in the month and hour grids and the event-edit title — so the global
- * `a:hover` thickness step never ran on them and they answered nothing to the
- * pointer. They take the calendar's existing idiom, the inset accent ring that
- * marks today's cell, so the step is the ring's presence rather than a second
- * colour, one property family, and being inset it is not clipped by the event
- * block's `overflow: hidden` nor does it move any cell's box. The hour grid's
- * event block joins them: it is a div with tabindex="0" and a grab cursor, not
- * an anchor, so it had no pointer step at all while the month cell's event row
- * did — and a fill would be a no-op against the --surface-muted it already
- * paints, so the same ring is the whole of what it can say. */
+ * in the month and hour grids and the event block — so the global `a:hover`
+ * thickness step never ran on them and they answered nothing to the pointer.
+ * They take the calendar's existing idiom, the inset accent ring that marks
+ * today's cell, so the step is the ring's presence rather than a second colour,
+ * one property family, and being inset it is not clipped by the event block's
+ * `overflow: hidden` nor does it move any cell's box. The hour grid's event
+ * block is one of those anchors now that it wraps its whole box, so the ring is
+ * the whole of what it says — a fill would be a no-op against the
+ * --surface-muted it already paints. */
 .calendar-cell .cell-date:hover,
 .hourgrid-day .cell-date:hover,
-.grid-event .title:hover,
 .grid-event:hover {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
-}
-
-.grid-event.dragging {
-  cursor: grabbing;
-  opacity: 0.85;
-  z-index: 5;
-}
-
-.grid-resize {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 6px;
-  cursor: ns-resize;
 }
 
 .calendar-day {

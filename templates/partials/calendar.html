@@ -70,7 +70,8 @@
 {{end}}
 {{range .Marks}}<span class="hourgrid-mark" style="--top: {{.Top}}">{{.Label}}</span>
 {{end}}
-{{range .GridBlocks}}<div class="grid-event{{if .Recurring}} recur{{end}}" tabindex="0"
+{{range .GridBlocks}}<a class="grid-event{{if .Recurring}} recur{{end}}" href="{{.EditURL}}"
+     hx-get="{{.EditURL}}" hx-target="#calendar" hx-swap="outerHTML"
      style="--top: {{.Top}}; --height: {{.Height}}; --left: {{.Left}}; --width: {{.Width}}; --dot: {{.Color}}"
      data-path="{{.Path}}" data-calendar="{{.CalendarPath}}" data-uid="{{.UID}}" data-title="{{.Title}}"
      data-timezone="{{.Timezone}}" data-start="{{.StartISO}}" data-end="{{.EndISO}}"
@@ -78,34 +79,13 @@
      data-recurrence-id="{{.RecurrenceID}}" data-scope="{{.Scope}}"
      data-attendees="{{.Attendees}}" data-organizer="{{.Organizer}}"
      aria-label="{{.Title}}, {{.TimeLabel}}">
-<a class="title" href="{{.EditURL}}" hx-get="{{.EditURL}}" hx-target="#calendar" hx-swap="outerHTML">{{.Title}}</a>
+<span class="title">{{.Title}}</span>
 <time class="time">{{.TimeLabel}}</time>
-<span class="grid-resize" data-grid-resize aria-hidden="true"></span>
-</div>{{end}}
+</a>{{end}}
 </td>{{end}}
 </tr>
 </tbody>
 </table>
-<form class="calendar-grid-save" data-grid-save hidden method="post" action="/calendar/save"
-      hx-post="/calendar/save" hx-target="#calendar" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-<input type="hidden" name="view" value="{{.View}}">
-<input type="hidden" name="date" value="{{(index .Grid 0).Date}}">
-<input type="hidden" name="path">
-<input type="hidden" name="uid">
-<input type="hidden" name="calendar">
-<input type="hidden" name="title">
-<input type="hidden" name="timezone">
-<input type="hidden" name="from">
-<input type="hidden" name="to">
-<input type="hidden" name="all_day" disabled>
-<input type="hidden" name="recurring" disabled>
-<input type="hidden" name="recurrence_id" disabled>
-<input type="hidden" name="scope" disabled>
-<input type="hidden" name="attendees" disabled>
-<input type="hidden" name="organizer" disabled>
-</form>
-<script src="/static/calendar-grid.js" defer></script>
 {{else if .Weeks}}
 <table class="calendar-grid" role="table">
 <caption>{{.WindowLabel}}</caption>
