@@ -771,10 +771,12 @@ func TestWatcherManagerStopDoesNotHoldTheMutex(t *testing.T) {
 	acquired := make(chan error, 1)
 	go func() {
 		_, rel, _, err := m.AcquireFresh("alice", "pw", "INBOX")
+		acquired <- err
+		// Released after the result is reported: the release stops the fresh
+		// watcher, which is held on the same gate as the stop under test.
 		if rel != nil {
 			rel()
 		}
-		acquired <- err
 	}()
 	select {
 	case err := <-acquired:

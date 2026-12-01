@@ -120,7 +120,12 @@ func TestWatcherStopReleasesConnection(t *testing.T) {
 	bus := updates.NewBus()
 	defer bus.Close()
 
-	w, err := imap.NewWatcher(srv.config(), "alice", "s3cret", "INBOX", bus, imap.WatcherOptions{IdleReissue: time.Minute})
+	w, err := imap.NewWatcher(srv.config(), "alice", "s3cret", "INBOX", bus, imap.WatcherOptions{
+		IdleReissue: time.Minute,
+		// A short grace keeps the test fast; the default ceiling is
+		// DefaultStopGrace, and either way the wait is bounded.
+		StopGrace: 50 * time.Millisecond,
+	})
 	if err != nil {
 		t.Fatalf("NewWatcher: %v", err)
 	}
@@ -429,7 +434,12 @@ func TestWatcherStopReturnsWhenTheServerNeverAcknowledges(t *testing.T) {
 	bus := updates.NewBus()
 	defer bus.Close()
 
-	w, err := imap.NewWatcher(srv.config(), "alice", "s3cret", "INBOX", bus, imap.WatcherOptions{IdleReissue: time.Minute})
+	w, err := imap.NewWatcher(srv.config(), "alice", "s3cret", "INBOX", bus, imap.WatcherOptions{
+		IdleReissue: time.Minute,
+		// A short grace keeps the test fast; the default ceiling is
+		// DefaultStopGrace, and either way the wait is bounded.
+		StopGrace: 50 * time.Millisecond,
+	})
 	if err != nil {
 		t.Fatalf("NewWatcher: %v", err)
 	}

@@ -280,20 +280,31 @@ func (m *WatcherManager) evictLRULocked(u *realtimeUser) {
 	if victim == "" {
 		return
 	}
-	m.stopWatcherLocked(u, victim)
+	m.stopWatchers(u.username, map[string]*watcherEntry{victim: m.takeWatcherLocked(u, victim)})
 }
 
-// stopWatcherLocked stops and forgets one mailbox's watcher. The caller must
-// hold m.mu.
-func (m *WatcherManager) stopWatcherLocked(u *realtimeUser, mailbox string) {
+// takeWatcherLocked forgets one mailbox's watcher and returns it, so the caller
+// can stop it after unlocking. The caller must hold m.mu.
+func (m *WatcherManager) takeWatcherLocked(u *realtimeUser, mailbox string) *watcherEntry {
 	e := u.watchers[mailbox]
 	if e == nil {
-		return
+		return nil
 	}
 	delete(u.watchers, mailbox)
-	if err := e.watcher.Stop(); err != nil {
-		m.logger.Warn("realtime: stop watcher",
-			"user", u.username, "mailbox", mailbox, "error", err)
+	return e
+}
+
+// stopWatchers stops the watchers collected under m.mu, outside it. Stop waits
+// for the watcher's IDLE goroutine, which a half-open socket can hold for up to
+// imap.DefaultStopGrace; running that under the manager's mutex would block every
+// open mail page's Acquire for the same length, so the manager collects its
+// victims under the lock and stops them after releasing it.
+func (m *WatcherManager) stopWatchers(username string, victims map[string]*watcherEntry) {
+	for mailbox, e := range victims {
+		if err := e.watcher.Stop(); err != nil {
+			m.logger.Warn("realtime: stop watcher",
+				"user", username, "mailbox", mailbox, "error", err)
+		}
 	}
 }
 
@@ -303,46 +314,53 @@ func (m *WatcherManager) stopWatcherLocked(u *realtimeUser, mailbox string) {
 // connections.
 func (m *WatcherManager) release(username string) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	u := m.users[username]
 	if u == nil {
+		m.mu.Unlock()
 		return
 	}
 	if u.refs > 0 {
 		u.refs--
 	}
 	if u.refs > 0 {
+		m.mu.Unlock()
 		return
 	}
-	m.scheduleStopLocked(u)
+	victims := m.scheduleStopLocked(u)
+	m.mu.Unlock()
+	m.stopWatchers(u.username, victims)
 }
 
 // scheduleStopLocked stops u's watchers once its refs have reached zero:
 // immediately when the grace period is disabled, otherwise after the idle
 // timeout so a page navigation can re-subscribe without churning the IDLE
-// connections. The caller must hold m.mu.
-func (m *WatcherManager) scheduleStopLocked(u *realtimeUser) {
+// connections. It returns the watchers to stop now — none when the grace timer
+// was armed, because expire collects them then — so the caller can stop them
+// outside m.mu. The caller must hold m.mu.
+func (m *WatcherManager) scheduleStopLocked(u *realtimeUser) map[string]*watcherEntry {
 	if m.idleTimeout < 0 {
-		m.stopUserLocked(u)
-		return
+		return m.takeUserLocked(u)
 	}
 	if u.idleTimer == nil {
 		username := u.username
 		u.idleTimer = time.AfterFunc(m.idleTimeout, func() { m.expire(username) })
 	}
+	return nil
 }
 
 // expire stops a user's watchers after the grace period, unless a session
 // subscribed again in the meantime.
 func (m *WatcherManager) expire(username string) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	u := m.users[username]
 	if u == nil || u.refs > 0 {
+		m.mu.Unlock()
 		return
 	}
 	u.idleTimer = nil
-	m.stopUserLocked(u)
+	victims := m.takeUserLocked(u)
+	m.mu.Unlock()
+	m.stopWatchers(username, victims)
 }
 
 // StopUser stops a user's watchers and closes their bus, ending every open
@@ -350,25 +368,28 @@ func (m *WatcherManager) expire(username string) {
 // user with no watcher.
 func (m *WatcherManager) StopUser(username string) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	var victims map[string]*watcherEntry
 	if u := m.users[username]; u != nil {
 		u.refs = 0
-		m.stopUserLocked(u)
+		victims = m.takeUserLocked(u)
 	}
+	m.mu.Unlock()
+	m.stopWatchers(username, victims)
 }
 
-// stopUserLocked stops every one of u's watchers, closes its bus and forgets
-// the user. The caller must hold m.mu.
-func (m *WatcherManager) stopUserLocked(u *realtimeUser) {
+// takeUserLocked forgets the user and returns its watchers so the caller can stop
+// them outside m.mu; the bus is closed and the grace timer disarmed here, because
+// both are map and field state. The caller must hold m.mu.
+func (m *WatcherManager) takeUserLocked(u *realtimeUser) map[string]*watcherEntry {
 	if u.idleTimer != nil {
 		u.idleTimer.Stop()
 		u.idleTimer = nil
 	}
-	for mailbox := range u.watchers {
-		m.stopWatcherLocked(u, mailbox)
-	}
+	victims := u.watchers
+	u.watchers = nil
 	u.bus.Close()
 	delete(m.users, u.username)
+	return victims
 }
 
 // Close stops every watcher and releases every bus. It is idempotent, and
@@ -376,11 +397,15 @@ func (m *WatcherManager) stopUserLocked(u *realtimeUser) {
 func (m *WatcherManager) Close() {
 	m.closeOnce.Do(func() {
 		m.mu.Lock()
+		collected := make(map[string]map[string]*watcherEntry, len(m.users))
 		for _, u := range m.users {
-			m.stopUserLocked(u)
+			collected[u.username] = m.takeUserLocked(u)
 		}
 		m.closed = true
 		m.mu.Unlock()
 		m.cancel()
+		for username, victims := range collected {
+			m.stopWatchers(username, victims)
+		}
 	})
 }
