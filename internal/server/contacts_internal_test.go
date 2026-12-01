@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -580,7 +581,7 @@ func pimContact() addressbook.Contact {
 			{Number: "555 0100", Types: []string{"cell"}},
 			{Number: "555 0101"},
 		},
-		Address: addressbook.Address{
+		Addresses: []addressbook.Address{{
 			POBox:      "Box 7",
 			Extended:   "Suite 2",
 			Street:     "1 Main St",
@@ -588,7 +589,7 @@ func pimContact() addressbook.Contact {
 			Region:     "OR",
 			PostalCode: "97403",
 			Country:    "USA",
-		},
+		}},
 		Note: "Met at the conference.",
 	}
 }
@@ -630,9 +631,13 @@ func TestContactSaveStoresThePimFields(t *testing.T) {
 	if len(created.Phones) != 2 || created.Phones[0].Number != "+1 555 0100" || created.Phones[1].Number != "+1 555 0101" {
 		t.Errorf("Phones = %v, want the two typed numbers", created.Phones)
 	}
-	want := addressbook.Address{Street: "1 Main St", Locality: "Springfield", Region: "OR", PostalCode: "97403", Country: "USA"}
-	if created.Address != want {
-		t.Errorf("Address = %+v, want %+v", created.Address, want)
+	want := []addressbook.Address{{Street: "1 Main St", Locality: "Springfield", Region: "OR", PostalCode: "97403", Country: "USA"}}
+	if !slices.EqualFunc(created.Addresses, want, func(a, b addressbook.Address) bool {
+		return a.POBox == b.POBox && a.Extended == b.Extended && a.Street == b.Street &&
+			a.Locality == b.Locality && a.Region == b.Region &&
+			a.PostalCode == b.PostalCode && a.Country == b.Country
+	}) {
+		t.Errorf("Addresses = %+v, want %+v", created.Addresses, want)
 	}
 }
 
@@ -666,5 +671,139 @@ func TestContactEditPrefillsEveryRow(t *testing.T) {
 	}
 	if strings.Contains(body, "Box 7") {
 		t.Errorf("edit form shows the PO box the form does not model:\n%s", body)
+	}
+}
+
+// TestContactSaveStoresEveryAddressRow proves the form's repeated address rows
+// reach the store as an ordered list and that an all-blank row is dropped rather
+// than written as an empty ADR: the row count is the browser's, and a contact
+// with one filled row and one empty one carries exactly one address.
+func TestContactSaveStoresEveryAddressRow(t *testing.T) {
+	store := newFakeContacts()
+	s := contactsTestServer(t, &fakeContactsFactory{store: store})
+
+	rec := postContacts(t, s, contactsUser(), "/contacts/save", url.Values{
+		"csrf_token":   {"csrf-1"},
+		"display_name": {"Alice Gopher"},
+		"street":       {"1 Main St", ""},
+		"city":         {"Springfield", ""},
+		"region":       {"OR", ""},
+		"postal_code":  {"97403", ""},
+		"country":      {"USA", ""},
+	}, s.handleContactSave)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if len(store.created) != 1 {
+		t.Fatalf("created %d contacts, want 1", len(store.created))
+	}
+	addresses := store.created[0].Addresses
+	if len(addresses) != 1 {
+		t.Fatalf("Addresses = %+v, want the one filled row and no blank ADR", addresses)
+	}
+	if addresses[0].Street != "1 Main St" || addresses[0].Locality != "Springfield" || addresses[0].Region != "OR" {
+		t.Errorf("Addresses[0] = %+v, want the typed row", addresses[0])
+	}
+}
+
+// TestContactAddressRowAddAndRemove proves the address rows' two controls work
+// without a script: both buttons submit the form to the save handler, which
+// applies the row edit to the values it echoed and re-renders without writing.
+// The submitted contact is never reached, so a half-typed edit survives the row
+// edit.
+func TestContactAddressRowAddAndRemove(t *testing.T) {
+	cases := []struct {
+		name   string
+		form   url.Values
+		rows   int // the address row groups the re-rendered form carries
+		street string
+	}{
+		{
+			name: "add another row",
+			form: url.Values{
+				"csrf_token": {"csrf-1"}, "display_name": {"Alice Gopher"},
+				"add_address": {"1"},
+				"street":      {"1 Main St"}, "city": {"Springfield"},
+			},
+			rows:   2,
+			street: "1 Main St",
+		},
+		{
+			name: "remove the first row",
+			form: url.Values{
+				"csrf_token": {"csrf-1"}, "display_name": {"Alice Gopher"},
+				"remove_address": {"0"},
+				"street":         {"1 Main St", "9 Office Park"}, "city": {"Springfield", "Portland"},
+			},
+			rows:   1,
+			street: "9 Office Park",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newFakeContacts()
+			s := contactsTestServer(t, &fakeContactsFactory{store: store})
+
+			rec := postContacts(t, s, contactsUser(), "/contacts/save", tc.form, s.handleContactSave)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			if len(store.created) != 0 || len(store.updated) != 0 {
+				t.Errorf("a row edit wrote to the store: created %d, updated %d", len(store.created), len(store.updated))
+			}
+			body := rec.Body.String()
+			if got := strings.Count(body, `class="address-row"`); got != tc.rows {
+				t.Errorf("form carries %d address rows, want %d:\n%s", got, tc.rows, body)
+			}
+			if !strings.Contains(body, `value="`+tc.street+`"`) {
+				t.Errorf("the re-rendered form lost the typed street %q:\n%s", tc.street, body)
+			}
+		})
+	}
+}
+
+// TestContactEditRendersOneRowGroupPerAddress proves the edit form shows every
+// address the card carries, each with its own remove control, instead of
+// collapsing them onto one set of street/city rows.
+func TestContactEditRendersOneRowGroupPerAddress(t *testing.T) {
+	store := newFakeContacts()
+	store.add(addressbook.Contact{
+		Path:        "/book/alice.vcf",
+		UID:         "uid-alice",
+		DisplayName: "Alice Gopher",
+		Addresses: []addressbook.Address{
+			{Street: "1 Main St", Locality: "Springfield", Region: "OR", PostalCode: "97403", Country: "USA"},
+			{Street: "9 Office Park", Locality: "Portland"},
+		},
+	})
+	s := contactsTestServer(t, &fakeContactsFactory{store: store})
+
+	rec := getContacts(t, s, contactsUser(), "/contacts/edit?path=%2Fbook%2Falice.vcf", s.handleContactEdit)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if got := strings.Count(body, `class="address-row"`); got != 2 {
+		t.Errorf("form carries %d address rows, want one per stored address:\n%s", got, body)
+	}
+	for _, want := range []string{
+		`value="1 Main St"`, `value="9 Office Park"`,
+		`name="remove_address" value="0"`, `name="remove_address" value="1"`,
+		`name="add_address"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the edit form is missing %q:\n%s", want, body)
+		}
+	}
+	// A contact with no address renders no row group, only the add control.
+	store2 := newFakeContacts()
+	store2.add(addressbook.Contact{Path: "/book/alice.vcf", UID: "uid-alice", DisplayName: "Alice Gopher"})
+	plain := contactsTestServer(t, &fakeContactsFactory{store: store2})
+	rec = getContacts(t, plain, contactsUser(), "/contacts/edit?path=%2Fbook%2Falice.vcf", plain.handleContactEdit)
+	if strings.Contains(rec.Body.String(), `class="address-row"`) {
+		t.Error("a contact with no address rendered an address row")
+	}
+	if !strings.Contains(rec.Body.String(), `name="add_address"`) {
+		t.Error("a contact with no address has no control to add one")
 	}
 }

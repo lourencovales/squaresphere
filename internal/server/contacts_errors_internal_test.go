@@ -249,7 +249,7 @@ func TestContactMatchesFindsAPhoneANoteAndAnAddress(t *testing.T) {
 		Title:        "Burrow Engineer",
 		Emails:       []string{"alice@example.org"},
 		Phones:       []addressbook.Phone{{Number: "+1 555 0100", Types: []string{"cell"}}},
-		Address:      addressbook.Address{Street: "1 Main St", Locality: "Springfield"},
+		Addresses:    []addressbook.Address{{Street: "1 Main St", Locality: "Springfield"}},
 		Note:         "Met at the conference.",
 	}
 
