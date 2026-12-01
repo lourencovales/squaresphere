@@ -787,3 +787,36 @@ func TestWatcherManagerStopDoesNotHoldTheMutex(t *testing.T) {
 		t.Fatal("AcquireFresh did not complete while a watcher's Stop was in flight: the manager holds its mutex across Stop")
 	}
 }
+
+// TestWatcherManagerDoesNotChurnWatchersAcrossAlternatingAcquires reproduces the
+// churn the ticket reports. Two mail tabs on different folders each re-arm their
+// poll every 25 seconds; the idle grace is longer than that, so a watcher is
+// meant to survive between re-arms. At HEAD the cap plus the LRU eviction means
+// every poll of the other folder tears this one's IDLE connection down: twenty
+// polls cost twenty dial+LOGIN+SELECT round trips, from one idle browser.
+//
+// The count is a creation count, not an observation of a mail server — the
+// 25-second cadence is read from the code, not captured.
+func TestWatcherManagerDoesNotChurnWatchersAcrossAlternatingAcquires(t *testing.T) {
+	f := &fakeWatcherFactory{}
+	m := NewWatcherManager(f.new, WatcherManagerOptions{IdleTimeout: time.Minute, Logger: discardLogger()})
+	t.Cleanup(m.Close)
+
+	const polls = 20
+	for i := range polls {
+		mailbox := "Archive"
+		if i%2 == 1 {
+			mailbox = "Sent"
+		}
+		_, release, _, err := m.AcquireFresh("alice", "pw", mailbox)
+		if err != nil {
+			t.Fatalf("AcquireFresh %s: %v", mailbox, err)
+		}
+		release()
+	}
+
+	if got := f.count(); got > DefaultMaxWatchersPerUser {
+		t.Fatalf("watchers created = %d across %d polls, want at most the cap %d: a poll must not tear down the other folder's IDLE connection",
+			got, polls, DefaultMaxWatchersPerUser)
+	}
+}
