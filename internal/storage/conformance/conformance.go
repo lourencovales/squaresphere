@@ -252,7 +252,7 @@ func caseSessionTouchAndCap(ctx context.Context, s Store) error {
 	if err := s.Sessions.Touch(ctx, "conformance-cap-old"); err != nil {
 		return fmt.Errorf("Touch: %w", err)
 	}
-	deleted, err := s.Sessions.CapSessionsPerUser(ctx, userID, 1)
+	deleted, err := s.Sessions.CapSessionsPerUser(ctx, userID, 1, "")
 	if err != nil {
 		return fmt.Errorf("CapSessionsPerUser: %w", err)
 	}
@@ -265,7 +265,33 @@ func caseSessionTouchAndCap(ctx context.Context, s Store) error {
 	if _, err := s.Sessions.Get(ctx, "conformance-cap-new"); !errors.Is(err, session.ErrNotFound) {
 		return fmt.Errorf("Get(stale session) error = %v, want session.ErrNotFound", err)
 	}
-	if _, err := s.Sessions.CapSessionsPerUser(ctx, userID, 0); err == nil {
+
+	// A named keepID survives the cap even when it is the least recently seen
+	// session, which is what the server relies on: the cap runs right after a
+	// login, so the newest row can tie with an older one and lose the
+	// tie-break. Old was touched above, so it is now the most recently seen.
+	if _, err := s.Sessions.Create(ctx, sessionFor("conformance-cap-keep", userID, expires)); err != nil {
+		return fmt.Errorf("create session to keep: %w", err)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if err := s.Sessions.Touch(ctx, "conformance-cap-old"); err != nil {
+		return fmt.Errorf("Touch old again: %w", err)
+	}
+	deleted, err = s.Sessions.CapSessionsPerUser(ctx, userID, 1, "conformance-cap-keep")
+	if err != nil {
+		return fmt.Errorf("CapSessionsPerUser(keep): %w", err)
+	}
+	if deleted != 1 {
+		return fmt.Errorf("CapSessionsPerUser(keep) deleted %d sessions, want 1", deleted)
+	}
+	if _, err := s.Sessions.Get(ctx, "conformance-cap-keep"); err != nil {
+		return fmt.Errorf("the named keep session was evicted: %w", err)
+	}
+	if _, err := s.Sessions.Get(ctx, "conformance-cap-old"); !errors.Is(err, session.ErrNotFound) {
+		return fmt.Errorf("Get(most recently seen session) error = %v, want session.ErrNotFound above a named keepID", err)
+	}
+
+	if _, err := s.Sessions.CapSessionsPerUser(ctx, userID, 0, ""); err == nil {
 		return fmt.Errorf("CapSessionsPerUser(max=0) returned no error; max must be at least 1")
 	}
 	return nil

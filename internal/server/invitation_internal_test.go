@@ -20,6 +20,7 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
 	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/webmail/internal/uerr"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
@@ -1145,5 +1146,82 @@ func TestCalendarEditKeepsReplyLedgerRejectsSupersededReply(t *testing.T) {
 	}
 	if got := propertyForAttendee(t, fc.objects["/cal/work"][0].Data, "bob@example.net").Params.Get(ical.ParamParticipationStatus); got != "ACCEPTED" {
 		t.Errorf("superseded reply changed the stored PARTSTAT to %q, want ACCEPTED", got)
+	}
+}
+
+// TestInvitationFailureNeverRendersAnInternalError is ticket 08's reproduction.
+// invitationFailure maps an internal invitation error onto the sentence the
+// message view's banner shows, and its default branch used to return
+// err.Error(): a cause nobody wrote a sentence for therefore reached the page
+// with its own developer wording, and any sender-chosen value quoted inside it.
+// The mapper must render only text uerr.WithMessage vouched for, and the
+// taxonomy's generic sentence otherwise.
+func TestInvitationFailureNeverRendersAnInternalError(t *testing.T) {
+	// The address parser's wording, which is what a reply that cannot be
+	// prepared carries out of net/mail. The banner must never show it.
+	const parserText = `mail: invalid address "Bob <bob@example.org"`
+
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{
+			name: "a reply that could not be prepared",
+			err:  uerr.WithMessage(errors.New(parserText), "The response email could not be prepared."),
+			want: "The response email could not be prepared.",
+		},
+		{
+			name: "a cause nobody vouched for",
+			err:  errors.New(parserText),
+			want: uerr.DefaultMessage,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := invitationFailure(tt.err)
+			if got != tt.want {
+				t.Errorf("invitationFailure = %q, want %q", got, tt.want)
+			}
+			for _, leak := range []string{parserText, "mail:"} {
+				if strings.Contains(got, leak) {
+					t.Errorf("invitationFailure leaked the cause's own text %q: %q", leak, got)
+				}
+			}
+		})
+	}
+}
+
+// TestInvitationAcceptWithUnusableOrganizerKeepsTheBannerClean drives an RSVP
+// accept over a message whose ORGANIZER address no mail client could use and
+// asserts the banner still carries a sentence rather than an address the sender
+// chose. An accept on such a message succeeds today — the reply is written with
+// the address verbatim — so this guards the rendered text on the branch the
+// ticket names without depending on which internal step fails.
+func TestInvitationAcceptWithUnusableOrganizerKeepsTheBannerClean(t *testing.T) {
+	const organizer = "alice example.org"
+	fc := newFakeCalendar()
+	fc.calendars = []calendar.Calendar{workCalendar()}
+	part := calendarPart(t, calendar.MethodRequest, requestEvent("invite-1@example.test", "Project sync", 0,
+		calendar.Attendee{Address: "bob@example.net", CN: "Bob", RSVP: true}))
+	part.Data = bytes.Replace(part.Data, []byte("mailto:alice@example.org"), []byte(organizer), 1)
+	s := invitationServerFor(t, fc, &recordingSender{}, nil, invitationMessageSource(part))
+
+	rec := calendarRequest(t, http.MethodPost, "/mail/invitation?folder=INBOX&page=1&uid=1", url.Values{
+		"csrf_token": {"csrf-1"},
+		"intent":     {"accept"},
+	}, invitationUser(), s.handleMailInvitation)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `class="message-invite-notice" role="status"`) {
+		t.Errorf("the accept reported no notice:\n%s", body)
+	}
+	for _, leak := range []string{"mail:", "calendar:", "server:"} {
+		if strings.Contains(body, leak) {
+			t.Errorf("the banner leaked internal error text %q:\n%s", leak, body)
+		}
 	}
 }

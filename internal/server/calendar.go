@@ -595,6 +595,25 @@ func (s *Server) handleCalendarEvent(w http.ResponseWriter, r *http.Request) {
 	s.renderCalendar(w, r, page)
 }
 
+// calendarChoices loads the calendar list and the user's visibility preferences
+// and returns the legend, without loading a single event. A write handler
+// validates the chosen calendar before it renders, and the chosen calendar needs
+// only this list, so the validation costs no event-window query.
+func (s *Server) calendarChoices(ctx context.Context, user *AuthUser) ([]calendarLegend, string) {
+	calStore, ok := s.calendarStore(user)
+	if !ok {
+		return nil, "The calendar is unavailable."
+	}
+	calendars, err := calStore.ListCalendars(ctx)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "calendar: list calendars",
+			"request_id", RequestID(ctx), "user", user.Username, "error", err)
+		return nil, "Calendars could not be loaded. Please try again."
+	}
+	legend, _ := legendFor(calendars, s.calendarPrefsByPath(ctx, user.ID))
+	return legend, ""
+}
+
 // handleCalendarSave creates a new event or updates the one named by the form's
 // path, then re-renders the agenda so the list and form agree.
 func (s *Server) handleCalendarSave(w http.ResponseWriter, r *http.Request) {
@@ -623,15 +642,22 @@ func (s *Server) handleCalendarSave(w http.ResponseWriter, r *http.Request) {
 		}
 		return s.calendarPage(r.Context(), user, form, open, gridView, gridAnchor)
 	}
-	page := buildPage(form, true)
-	if page.Unavailable {
+	// fail renders the agenda with the submitted form open and msg as its
+	// message. The page is built here instead of before validation, so a write
+	// pays one event-window load rather than two.
+	fail := func(form eventForm, msg string) {
+		page := buildPage(form, true)
+		page.Error = msg
 		s.renderCalendar(w, r, page)
+	}
+	calendars, listErr := s.calendarChoices(r.Context(), user)
+	if listErr != "" {
+		fail(form, listErr)
 		return
 	}
 	actions, ok := s.calendarActions(user)
 	if !ok {
-		page.Error = "The calendar is unavailable."
-		s.renderCalendar(w, r, page)
+		fail(form, "The calendar is unavailable.")
 		return
 	}
 	// A retry submission resends the invitation stored for the named resource
@@ -639,8 +665,7 @@ func (s *Server) handleCalendarSave(w http.ResponseWriter, r *http.Request) {
 	// idempotent for the attendee and must not bump the revision).
 	if form.InviteRetry {
 		if err := s.resendStoredInvitation(r.Context(), user, actions, form); err != nil {
-			page.Error = "The invitation email could not be sent. Please try again."
-			s.renderCalendar(w, r, page)
+			fail(form, "The invitation email could not be sent. Please try again.")
 			return
 		}
 		sent := buildPage(eventForm{Timezone: defaultTimezone(user)}, false)
@@ -648,24 +673,23 @@ func (s *Server) handleCalendarSave(w http.ResponseWriter, r *http.Request) {
 		s.renderCalendar(w, r, sent)
 		return
 	}
-	result, err := s.saveEvent(r.Context(), user, actions, form, page.Calendars)
+	result, err := s.saveEvent(r.Context(), user, actions, form, calendars)
 	if err != nil {
 		if errors.Is(err, errInvitationSend) {
 			// The resource was written before the send failed. Re-render the form
 			// as an edit of it (path/uid set) carrying invite_retry, so resubmitting
 			// resends the stored invitation rather than creating a duplicate.
-			page.Form.Path = result.path
-			page.Form.UID = result.uid
-			page.Form.InviteRetry = true
-			page.Error = "The event was saved, but the invitation email could not be sent. Please try again."
-		} else {
-			page.Error = uerr.PageMessage(err)
+			retry := form
+			retry.Path = result.path
+			retry.UID = result.uid
+			retry.InviteRetry = true
+			fail(retry, "The event was saved, but the invitation email could not be sent. Please try again.")
+			return
 		}
-		s.renderCalendar(w, r, page)
+		fail(form, uerr.PageMessage(err))
 		return
 	}
-	// Rebuild the view after the write so the rendered grid reflects the
-	// mutation; the pre-built page above is only the validation/error echo.
+	// Build the view after the write so the rendered grid reflects the mutation.
 	saved := buildPage(eventForm{Timezone: defaultTimezone(user)}, false)
 	if len(result.pending) > 0 {
 		// An earlier save left a removal CANCEL undelivered and this save did not
@@ -847,23 +871,38 @@ func (s *Server) handleCalendarDelete(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, r, http.StatusForbidden, sessionExpiredError)
 		return
 	}
-	page := s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, true)
-	if page.Unavailable {
+	// buildPage renders the agenda with the form open. It is called on the paths
+	// that render rather than before the write, so a delete that succeeds pays
+	// one event-window load instead of two; the unavailable store answers without
+	// loading a window either way.
+	buildPage := func() agendaPage {
+		return s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, true)
+	}
+	// fail renders the agenda with msg as its message, optionally replacing the
+	// form the page echoes so a failed delete offers its retry.
+	fail := func(form *eventForm, msg string) {
+		page := buildPage()
+		if form != nil {
+			page.Form = *form
+			page.FormOpen = true
+		}
+		page.Error = msg
 		s.renderCalendar(w, r, page)
+	}
+	if _, ok := s.calendarStore(user); !ok {
+		s.renderCalendar(w, r, buildPage())
 		return
 	}
 	path := strings.TrimSpace(r.FormValue("path"))
 	scope := strings.TrimSpace(r.FormValue("scope"))
 	recurrenceValue := strings.TrimSpace(r.FormValue("recurrence_id"))
 	if path == "" {
-		page.Error = "No event was selected."
-		s.renderCalendar(w, r, page)
+		fail(nil, "No event was selected.")
 		return
 	}
 	actions, ok := s.calendarActions(user)
 	if !ok {
-		page.Error = "The calendar is unavailable."
-		s.renderCalendar(w, r, page)
+		fail(nil, "The calendar is unavailable.")
 		return
 	}
 	// A recurring event must state which instances the delete applies to. An
@@ -875,8 +914,7 @@ func (s *Server) handleCalendarDelete(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.logger.ErrorContext(r.Context(), "calendar: load event for delete",
 			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
-		page.Error = "That event could not be deleted. Please try again."
-		s.renderCalendar(w, r, page)
+		fail(nil, "That event could not be deleted. Please try again.")
 		return
 	}
 	events, parseErr := calendar.ParseCalendar(object.Data, "")
@@ -886,19 +924,16 @@ func (s *Server) handleCalendarDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	master, ok := masterEvent(events)
 	if !ok {
-		page.Error = "That event could not be deleted. Please try again."
-		s.renderCalendar(w, r, page)
+		fail(nil, "That event could not be deleted. Please try again.")
 		return
 	}
 	if recurringEvent(master) && scope != scopeOccurrence && scope != scopeSeries {
-		page.Error = "Choose whether to delete this occurrence or the whole series."
-		s.renderCalendar(w, r, page)
+		fail(nil, "Choose whether to delete this occurrence or the whole series.")
 		return
 	}
 	if scope == scopeOccurrence {
 		if recurrenceValue == "" {
-			page.Error = "Choose which occurrence to delete."
-			s.renderCalendar(w, r, page)
+			fail(nil, "Choose which occurrence to delete.")
 			return
 		}
 		// Preserve any undelivered removal-CANCEL ledger this resource still owes
@@ -907,8 +942,7 @@ func (s *Server) handleCalendarDelete(w http.ResponseWriter, r *http.Request) {
 		if err := s.cancelOccurrence(r.Context(), user, actions, path, master, events, recurrenceValue, priorPending, object.Data); err != nil {
 			s.logger.ErrorContext(r.Context(), "calendar: cancel occurrence",
 				"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
-			page.Error = "The event could not be deleted. Please try again."
-			s.renderCalendar(w, r, page)
+			fail(nil, "The event could not be deleted. Please try again.")
 			return
 		}
 		// The override write preserved the resource's outstanding removal-CANCEL
@@ -919,9 +953,8 @@ func (s *Server) handleCalendarDelete(w http.ResponseWriter, r *http.Request) {
 			if err := s.resendPendingCancels(r.Context(), user, actions, path, master, priorPending); err != nil {
 				s.logger.ErrorContext(r.Context(), "calendar: send pending cancellation",
 					"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
-				page.Form = occurrenceDeleteRetryForm(path, user, master, recurrenceValue)
-				page.Error = "The occurrence was deleted, but the cancellation email could not be sent. Please try again."
-				s.renderCalendar(w, r, page)
+				retry := occurrenceDeleteRetryForm(path, user, master, recurrenceValue)
+				fail(&retry, "The occurrence was deleted, but the cancellation email could not be sent. Please try again.")
 				return
 			}
 		}
@@ -938,17 +971,15 @@ func (s *Server) handleCalendarDelete(w http.ResponseWriter, r *http.Request) {
 			if err := s.resendPendingCancels(r.Context(), user, actions, path, master, pending); err != nil {
 				s.logger.ErrorContext(r.Context(), "calendar: send pending cancellation",
 					"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
-				page.Form = deleteRetryForm(path, user, master)
-				page.Error = "The event was not deleted because the cancellation email could not be sent. Please try again."
-				s.renderCalendar(w, r, page)
+				retry := deleteRetryForm(path, user, master)
+				fail(&retry, "The event was not deleted because the cancellation email could not be sent. Please try again.")
 				return
 			}
 		}
 		if len(master.Attendees) > 0 {
 			identity, err := s.organizerIdentity(r.Context(), user, master.Organizer)
 			if err != nil {
-				page.Error = uerr.PageMessage(err)
-				s.renderCalendar(w, r, page)
+				fail(nil, uerr.PageMessage(err))
 				return
 			}
 			cancelled := master
@@ -959,22 +990,20 @@ func (s *Server) handleCalendarDelete(w http.ResponseWriter, r *http.Request) {
 					"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
 				// Nothing was deleted, so re-render the stored event's form so the
 				// Delete control is available to retry the cancellation.
-				page.Form = deleteRetryForm(path, user, master)
-				page.Error = "The event was not deleted because the cancellation email could not be sent. Please try again."
-				s.renderCalendar(w, r, page)
+				retry := deleteRetryForm(path, user, master)
+				fail(&retry, "The event was not deleted because the cancellation email could not be sent. Please try again.")
 				return
 			}
 		}
 		if err := actions.DeleteObject(r.Context(), path); err != nil {
 			s.logger.ErrorContext(r.Context(), "calendar: delete event",
 				"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
-			page.Error = "The event could not be deleted. Please try again."
-			s.renderCalendar(w, r, page)
+			fail(nil, "The event could not be deleted. Please try again.")
 			return
 		}
 	}
-	// Rebuild the agenda after the write so the deleted event is gone from the
-	// rendered list; the pre-built page above is only the validation/error echo.
+	// Build the agenda after the write so the deleted event is gone from the
+	// rendered list.
 	deleted := s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, false)
 	deleted.Notice = "Event deleted."
 	s.renderCalendar(w, r, deleted)
