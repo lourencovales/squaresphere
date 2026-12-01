@@ -295,6 +295,14 @@ type rebuildIndex struct {
 
 // done is the channel that closes when the folder is marked complete.
 func (i *rebuildIndex) done() <-chan struct{} {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.completeLocked()
+}
+
+// completeLocked returns the completion channel, creating it on first use. The
+// caller must hold i.mu.
+func (i *rebuildIndex) completeLocked() chan struct{} {
 	if i.complete == nil {
 		i.complete = make(chan struct{})
 	}
@@ -321,10 +329,11 @@ func (i *rebuildIndex) Update(_ context.Context, s cache.MailboxState) error {
 	if !s.Syncing {
 		// Closing the completion channel is the fill's last write; guard against
 		// a second complete write.
+		complete := i.completeLocked()
 		select {
-		case <-i.done():
+		case <-complete:
 		default:
-			close(i.complete)
+			close(complete)
 		}
 	}
 	return nil
