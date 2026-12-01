@@ -2,7 +2,10 @@ package imap_test
 
 import (
 	"errors"
+	"fmt"
+	"log/slog"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -259,6 +262,236 @@ func TestRegistryCloseStopsJanitor(t *testing.T) {
 	}
 	if got := runtime.NumGoroutine(); got > baseline {
 		t.Errorf("goroutines = %d, want <= %d: the janitor leaked past Close", got, baseline)
+	}
+}
+
+// TestRegistryReusesPoolForMatchingCredentials proves the credential compare the
+// replacement path depends on costs nothing when it matches: a second Acquire
+// with the same password hands back the pool's own session, dials nothing and
+// logs no replacement.
+func TestRegistryReusesPoolForMatchingCredentials(t *testing.T) {
+	srv := newFakeServer(t)
+	handler := &captureHandler{}
+	r := newTestRegistry(t, srv, imap.RegistryOptions{
+		Pool: imap.PoolOptions{MaxConns: 1, Logger: slog.New(handler)},
+	})
+
+	first, err := r.Acquire(t.Context(), "alice", "s3cret")
+	if err != nil {
+		t.Fatalf("first Acquire: %v", err)
+	}
+	firstClient := first.Client()
+	first.Release()
+
+	second, err := r.Acquire(t.Context(), "alice", "s3cret")
+	if err != nil {
+		t.Fatalf("second Acquire: %v", err)
+	}
+	defer second.Release()
+
+	if second.Client() != firstClient {
+		t.Error("a matching password rebuilt the pool; want the same pool reused")
+	}
+	if dials, logins, _ := srv.stats(); dials != 1 || logins != 1 {
+		t.Errorf("dials %d logins %d after two matching Acquires, want 1 and 1", dials, logins)
+	}
+	if _, ok := handler.find(poolReplacedMsg); ok {
+		t.Error("a matching password logged a pool replacement; want no churn")
+	}
+}
+
+// TestRegistryRebuildsPoolOnCredentialChange is the test the credential
+// invariant exists for: when the supplied password differs from the pool's, the
+// request must not be served over the old authenticated session. The stale pool
+// is closed, a new one is built with the supplied credential, and the fact is
+// logged once at info without the password.
+func TestRegistryRebuildsPoolOnCredentialChange(t *testing.T) {
+	srv := newFakeServer(t)
+	handler := &captureHandler{}
+	r := newTestRegistry(t, srv, imap.RegistryOptions{
+		Pool: imap.PoolOptions{MaxConns: 1, Logger: slog.New(handler)},
+	})
+
+	stale := acquireLease(t, r, "alice")
+	staleClient := stale.Client()
+	stale.Release()
+
+	fresh, err := r.Acquire(t.Context(), "alice", "n3wpass")
+	if err != nil {
+		t.Fatalf("Acquire with a changed password: %v", err)
+	}
+	defer fresh.Release()
+
+	if fresh.Client() == staleClient {
+		t.Error("a changed password was served over the old pool's authenticated session")
+	}
+	dials, logins, _ := srv.stats()
+	if dials != 2 || logins != 2 {
+		t.Errorf("dials %d logins %d after a credential change, want 2 and 2 (one rebuilt pool)", dials, logins)
+	}
+	if got := srv.lastLoginPassword(); got != "n3wpass" {
+		t.Errorf("last LOGIN used password %q, want the newly supplied one", got)
+	}
+
+	// The stale pool's connection must be gone from the server, not leaked.
+	waitForLiveConnections(t, srv, 1)
+
+	rec, ok := handler.find(poolReplacedMsg)
+	if !ok {
+		t.Fatal("a credential change logged no pool replacement")
+	}
+	if rec.level != slog.LevelInfo {
+		t.Errorf("pool replacement logged at %s, want INFO (one line per outcome)", rec.level)
+	}
+	if got := rec.attrs["user"]; got != "alice" {
+		t.Errorf("user field = %v, want alice", got)
+	}
+	for key, value := range rec.attrs {
+		if strings.Contains(fmt.Sprint(value), "n3wpass") || strings.Contains(fmt.Sprint(value), "s3cret") {
+			t.Errorf("log attribute %q carries the raw password", key)
+		}
+	}
+}
+
+// TestRegistryConcurrentCredentialChange proves a credential change racing other
+// Acquires neither panics nor serves a caller from the other credential's pool:
+// the pool the change invalidates exists before the racers start, every racer
+// still gets a connection, and only the rebuilt pool's connection is left open.
+func TestRegistryConcurrentCredentialChange(t *testing.T) {
+	srv := newFakeServer(t)
+	r := newTestRegistry(t, srv, imap.RegistryOptions{Pool: imap.PoolOptions{MaxConns: 1}})
+
+	// Built with the old password: every concurrent Acquire below must force the
+	// replacement, which is where the credential race lives.
+	stale := acquireLease(t, r, "alice")
+	staleClient := stale.Client()
+	stale.Release()
+
+	const callers = 12
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		failures []error
+	)
+	fail := func(err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		failures = append(failures, err)
+	}
+	for range callers {
+		wg.Go(func() {
+			for range 4 {
+				lease, err := r.Acquire(t.Context(), "alice", "n3wpass")
+				if err != nil {
+					fail(fmt.Errorf("Acquire with the changed password: %w", err))
+					return
+				}
+				if lease.Client() == staleClient {
+					fail(errors.New("Acquire with the changed password was served the stale pool's session"))
+				}
+				lease.Release()
+			}
+		})
+	}
+	wg.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, err := range failures {
+		t.Error(err)
+	}
+
+	// Serving a request from the old credential's pool would leave the changed
+	// password never presented at LOGIN: the pool for it would never be built.
+	if got := srv.loginsFor("n3wpass"); got == 0 {
+		t.Error("no LOGIN ever used the changed password; a request was served from the stale pool")
+	}
+
+	// One pool survives the race, so at most one connection stays open.
+	waitForLiveConnections(t, srv, 1)
+}
+
+// TestRegistryCloseUserClosesRebuiltPool proves CloseUser still keys on the
+// username after a credential change: it drops the rebuilt pool, and the next
+// Acquire builds a fresh one.
+func TestRegistryCloseUserClosesRebuiltPool(t *testing.T) {
+	srv := newFakeServer(t)
+	r := newTestRegistry(t, srv, imap.RegistryOptions{Pool: imap.PoolOptions{MaxConns: 1}})
+
+	acquireLease(t, r, "alice").Release()
+	changed, err := r.Acquire(t.Context(), "alice", "n3wpass")
+	if err != nil {
+		t.Fatalf("Acquire with a changed password: %v", err)
+	}
+	changedClient := changed.Client()
+	changed.Release()
+
+	if err := r.CloseUser("alice"); err != nil {
+		t.Fatalf("CloseUser: %v", err)
+	}
+	rebuilt, err := r.Acquire(t.Context(), "alice", "n3wpass")
+	if err != nil {
+		t.Fatalf("Acquire after CloseUser: %v", err)
+	}
+	defer rebuilt.Release()
+	if rebuilt.Client() == changedClient {
+		t.Error("CloseUser left the rebuilt pool in place; want a fresh pool")
+	}
+	if dials, _, _ := srv.stats(); dials != 3 {
+		t.Errorf("dials = %d, want 3 (initial, rebuilt after the change, fresh after CloseUser)", dials)
+	}
+}
+
+// TestRegistryIdleEvictionStillAppliesAfterCredentialChange proves the janitor's
+// eviction path is unaffected by the credential bookkeeping: the rebuilt pool is
+// evicted on the same schedule and the next Acquire builds it fresh rather than
+// treating the eviction as a credential change.
+func TestRegistryIdleEvictionStillAppliesAfterCredentialChange(t *testing.T) {
+	srv := newFakeServer(t)
+	handler := &captureHandler{}
+	r := newTestRegistry(t, srv, imap.RegistryOptions{
+		Pool:          imap.PoolOptions{MaxConns: 1, Logger: slog.New(handler)},
+		IdleTimeout:   40 * time.Millisecond,
+		SweepInterval: 10 * time.Millisecond,
+	})
+
+	acquireLease(t, r, "alice").Release()
+	changed, err := r.Acquire(t.Context(), "alice", "n3wpass")
+	if err != nil {
+		t.Fatalf("Acquire with a changed password: %v", err)
+	}
+	changed.Release()
+
+	// Let several sweeps pass beyond the idle timeout.
+	time.Sleep(300 * time.Millisecond)
+
+	rebuilt, err := r.Acquire(t.Context(), "alice", "n3wpass")
+	if err != nil {
+		t.Fatalf("Acquire after idle eviction: %v", err)
+	}
+	rebuilt.Release()
+	if dials, _, _ := srv.stats(); dials != 3 {
+		t.Errorf("dials = %d, want 3 (the idle rebuilt pool was evicted)", dials)
+	}
+}
+
+// poolReplacedMsg is the record the registry writes when it rebuilds a pool for
+// a changed credential.
+const poolReplacedMsg = "imap: registry rebuilt the pool after a credential change"
+
+// waitForLiveConnections waits until the fake server holds want connections
+// open; closed pools close their connections a moment after Close returns.
+func waitForLiveConnections(t *testing.T, srv *fakeServer, want int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if got := srv.liveConnections(); got == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("live connections = %d, want %d (a closed pool leaked a connection)", srv.liveConnections(), want)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 

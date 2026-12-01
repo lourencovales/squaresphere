@@ -1,9 +1,12 @@
 package imap
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,9 +27,16 @@ const (
 // ErrRegistryClosed reports that Acquire was called on a closed Registry.
 var ErrRegistryClosed = errors.New("imap: registry is closed")
 
+// maxAcquireAttempts bounds how many times Acquire retries after a concurrent
+// credential change closed the pool it had picked. Each attempt sees the entry a
+// competing Acquire just rebuilt, so one retry is normally enough; the bound
+// keeps a pathological password flip-flop from spinning forever.
+const maxAcquireAttempts = 8
+
 // RegistryOptions tune a Registry. The zero value is usable.
 type RegistryOptions struct {
-	// Pool is applied to every Pool the registry creates.
+	// Pool is applied to every Pool the registry creates. Its Logger also
+	// receives the registry's own outcome records, defaulting to slog.Default().
 	Pool PoolOptions
 	// IdleTimeout is how long a user's Pool may go unused before the janitor
 	// closes it. Zero selects DefaultRegistryIdleTimeout; a negative value
@@ -44,10 +54,19 @@ type RegistryOptions struct {
 type Registry struct {
 	cfg           Config
 	poolOpts      PoolOptions
+	logger        *slog.Logger
 	idleTimeout   time.Duration
 	sweepInterval time.Duration
 
-	mu     sync.Mutex
+	mu sync.Mutex
+	// pools holds one entry per user, keyed by the bare username, which carries
+	// the invariant the registry relies on without a per-user account id:
+	// one username maps to exactly one host and exactly one credential. The
+	// instance-wide server config fixes the host, so the credential is the only
+	// thing that can vary, and an entry whose credential no longer matches the
+	// supplied one is replaced rather than reused. See
+	// docs/adr/0019-multi-account.md: a second credential sharing a username
+	// would otherwise be served over the first account's authenticated session.
 	pools  map[string]*entry
 	closed bool
 
@@ -58,9 +77,13 @@ type Registry struct {
 }
 
 // entry is one user's pool plus the bookkeeping the janitor needs: how many
-// connections are currently checked out, and when the pool was last used.
+// connections are currently checked out, when the pool was last used, and a
+// fingerprint of the credential the pool was built with.
 type entry struct {
-	pool     *Pool
+	pool *Pool
+	// cred identifies the pool's credential without keeping the password as a
+	// key: an Acquire that supplies a different one must not reuse this pool.
+	cred     [sha256.Size]byte
 	inUse    int
 	lastUsed time.Time
 }
@@ -83,6 +106,7 @@ func NewRegistry(cfg Config, opts RegistryOptions) (*Registry, error) {
 	r := &Registry{
 		cfg:           cfg,
 		poolOpts:      opts.Pool,
+		logger:        cmp.Or(opts.Pool.Logger, slog.Default()),
 		idleTimeout:   idle,
 		sweepInterval: sweep,
 		pools:         make(map[string]*entry),
@@ -116,20 +140,31 @@ func (l *Lease) Release() {
 }
 
 // Acquire checks a connection out of the user's pool, creating the pool lazily
-// on first use. A password supplied after the first call is ignored: the pool
-// keeps the credentials it was created with. The returned Lease must be
-// Released.
+// on first use. The pool is built with the supplied credentials; if it holds a
+// different password than the one supplied, the stale pool is closed and a new
+// one is built, so a changed password recovers instead of being served over the
+// old authenticated session. The returned Lease must be Released.
 func (r *Registry) Acquire(ctx context.Context, username, password string) (*Lease, error) {
-	e, err := r.getOrCreate(username, password)
-	if err != nil {
-		return nil, err
+	// Another request may rebuild the user's pool with a different credential
+	// between the lookup and the checkout, closing the pool this attempt picked.
+	// Retrying rather than failing keeps a request with a current credential from
+	// being broken by an unrelated one that is stale.
+	for range maxAcquireAttempts {
+		e, err := r.getOrCreate(username, password)
+		if err != nil {
+			return nil, err
+		}
+		conn, err := e.pool.Acquire(ctx)
+		if err != nil {
+			r.release(e)
+			if errors.Is(err, ErrPoolClosed) && ctx.Err() == nil {
+				continue
+			}
+			return nil, err
+		}
+		return &Lease{Conn: conn, registry: r, entry: e}, nil
 	}
-	conn, err := e.pool.Acquire(ctx)
-	if err != nil {
-		r.release(e)
-		return nil, err
-	}
-	return &Lease{Conn: conn, registry: r, entry: e}, nil
+	return nil, fmt.Errorf("imap: acquire connection: %w", ErrPoolClosed)
 }
 
 // MoveAvailable reports whether the account's IMAP server advertises MOVE (RFC
@@ -188,24 +223,45 @@ func (r *Registry) Close() error {
 // getOrCreate returns the user's entry, creating the pool and counting the
 // checkout in the same critical section. Counting before the pool is acquired
 // is what keeps the janitor from evicting a pool that a request is about to
-// use.
+// use. An entry built with a different credential is dropped here so no request
+// is served over a session that authenticated with a password its caller did
+// not supply.
 func (r *Registry) getOrCreate(username, password string) (*entry, error) {
+	cred := sha256.Sum256([]byte(password))
+
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.closed {
+		r.mu.Unlock()
 		return nil, ErrRegistryClosed
 	}
 	e := r.pools[username]
-	if e == nil {
+	var stale *Pool
+	if e == nil || e.cred != cred {
 		p, err := NewPool(r.cfg, username, password, r.poolOpts)
 		if err != nil {
+			r.mu.Unlock()
 			return nil, err
 		}
-		e = &entry{pool: p, lastUsed: time.Now()}
+		if e != nil {
+			stale = e.pool
+		}
+		e = &entry{pool: p, cred: cred, lastUsed: time.Now()}
 		r.pools[username] = e
 	}
 	e.inUse++
 	e.lastUsed = time.Now()
+	r.mu.Unlock()
+
+	if stale != nil {
+		// Closing outside the lock keeps a slow close from blocking every other
+		// user's Acquire. The username is the only identity logged: the credential
+		// fingerprint is bookkeeping, and the password never reaches a log line.
+		attrs := []any{"user", username}
+		if err := stale.Close(); err != nil {
+			attrs = append(attrs, "error", err)
+		}
+		r.logger.Info("imap: registry rebuilt the pool after a credential change", attrs...)
+	}
 	return e, nil
 }
 
