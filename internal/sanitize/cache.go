@@ -14,11 +14,30 @@ import (
 // change so a body from an older policy is never served from the cache.
 const SanitizeVersion = 1
 
-// RenderEntry is one cached render: the sanitized body and whether remote
-// images were blocked for it, matching RenderBody's two results.
+// RenderEntry is one cached render: the sanitized body, whether remote images
+// were blocked for it (RenderBody's two results), and whether the raw part said
+// it styles itself for the dark scheme.
+//
+// SelfDark rides on the entry because the detector scans the whole raw part, and
+// that scan used to run again on every open of a message the cache had already
+// rendered — the per-open work ticket 12 removed. It is decided once, on the miss
+// that produced the entry, by the same render path that produced the body.
 type RenderEntry struct {
-	Body    string
-	Blocked bool
+	Body     string
+	Blocked  bool
+	SelfDark bool
+}
+
+// selfDarkScan is the seam the render path reaches the dark detector through, so
+// an in-package test can count the scans a cache hit does — none — rather than
+// infer them from a cache-hit proxy (ticket 12). It is a variable for that test
+// alone; production never replaces it.
+var selfDarkScan = SelfDarkStyling
+
+// NewRenderEntry builds the cache entry for an already-rendered body: doc is the
+// raw part the body was rendered from, and it is what the dark detector reads.
+func NewRenderEntry(doc, body string, blocked bool) RenderEntry {
+	return RenderEntry{Body: body, Blocked: blocked, SelfDark: selfDarkScan(doc)}
 }
 
 // defaultRenderCacheEntries bounds a cache given a non-positive size.
@@ -98,17 +117,18 @@ func (c *RenderCache) Put(key string, e RenderEntry) {
 	}
 }
 
-// Render returns the cached body for key, or sanitizes doc through RenderBody
-// and caches the result. A hit never re-sanitizes: the cached body and blocked
-// flag are returned unchanged. The reported blocked flag has the same meaning
-// as RenderBody's.
-func (c *RenderCache) Render(key, doc string, inlineCID map[string]string, policy RemotePolicy, part func(section string) string) (string, bool) {
+// Render returns the cached entry for key, or sanitizes doc through RenderBody,
+// decides the self-dark answer once, and caches the result. A hit never
+// re-sanitizes and never re-scans: the entry is returned unchanged, which is what
+// makes a repeat open of a long message cheap.
+func (c *RenderCache) Render(key, doc string, inlineCID map[string]string, policy RemotePolicy, part func(section string) string) RenderEntry {
 	if entry, ok := c.Get(key); ok {
-		return entry.Body, entry.Blocked
+		return entry
 	}
 	body, blocked := RenderBody(doc, inlineCID, policy, part)
-	c.Put(key, RenderEntry{Body: body, Blocked: blocked})
-	return body, blocked
+	entry := NewRenderEntry(doc, body, blocked)
+	c.Put(key, entry)
+	return entry
 }
 
 // Len reports the number of entries currently cached.
