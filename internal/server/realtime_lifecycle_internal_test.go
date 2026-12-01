@@ -747,6 +747,35 @@ func TestAcquireFreshReportsStartedOnlyForNewWatchers(t *testing.T) {
 	rel()
 }
 
+// TestAcquireFreshReportsWatchingWhenTheWatcherIsCreated proves the second
+// folder is reported live on the very poll that created its watcher. watching
+// means "no event can arrive for this folder", and the fresh watcher is already
+// running, so reporting false here would make the caller reconcile every poll
+// for a folder it is in fact subscribed to.
+func TestAcquireFreshReportsWatchingWhenTheWatcherIsCreated(t *testing.T) {
+	f := &fakeWatcherFactory{}
+	m := NewWatcherManager(f.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
+	t.Cleanup(m.Close)
+
+	_, relINBOX, _, _, err := m.AcquireFresh("alice", "pw", "INBOX")
+	if err != nil {
+		t.Fatalf("AcquireFresh INBOX: %v", err)
+	}
+	t.Cleanup(relINBOX)
+
+	_, rel, started, watching, err := m.AcquireFresh("alice", "pw", "Archive")
+	if err != nil {
+		t.Fatalf("AcquireFresh Archive: %v", err)
+	}
+	defer rel()
+	if !started {
+		t.Error("Archive AcquireFresh started = false, want true (watcher created)")
+	}
+	if !watching {
+		t.Error("Archive AcquireFresh watching = false, want true (the watcher it just created is live)")
+	}
+}
+
 // TestWatcherManagerStopDoesNotHoldTheMutex proves a slow Stop cannot freeze the
 // manager. Stop waits for the watcher's IDLE goroutine, and a half-open socket
 // can hold that wait open; if the stop ran inside the manager's critical section,

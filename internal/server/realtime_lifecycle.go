@@ -229,7 +229,7 @@ func (m *WatcherManager) ensureWatchedLocked(u *realtimeUser, password, mailbox 
 		return started, true, nil
 	}
 	more, err := m.watchLocked(u, password, mailbox)
-	return started || more, err == nil && !more && u.watchers[mailbox] != nil, err
+	return started || more, err == nil && u.watchers[mailbox] != nil, err
 }
 
 // watchLocked starts a watcher for mailbox if none is live. At the user's cap
