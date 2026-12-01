@@ -73,7 +73,7 @@ type SessionStore interface {
 	Get(ctx context.Context, id string) (session.Session, error)
 	Delete(ctx context.Context, id string) error
 	Touch(ctx context.Context, id string) error
-	CapSessionsPerUser(ctx context.Context, userID int64, max int) (int64, error)
+	CapSessionsPerUser(ctx context.Context, userID int64, max int, keepID string) (int64, error)
 	PurgeExpired(ctx context.Context) (int64, error)
 
 	// RotationRows and RewritePassword re-encrypt the password vault without a

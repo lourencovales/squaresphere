@@ -192,7 +192,7 @@ func TestCapSessionsPerUserDeletesLeastRecentlySeen(t *testing.T) {
 		}
 	}
 
-	n, err := repo.CapSessionsPerUser(ctx, userID, 1)
+	n, err := repo.CapSessionsPerUser(ctx, userID, 1, "")
 	if err != nil {
 		t.Fatalf("CapSessionsPerUser: %v", err)
 	}
@@ -206,6 +206,43 @@ func TestCapSessionsPerUserDeletesLeastRecentlySeen(t *testing.T) {
 		if _, err := repo.Get(ctx, id); !errors.Is(err, session.ErrNotFound) {
 			t.Errorf("Get(%s) = %v, want it evicted", id, err)
 		}
+	}
+}
+
+// TestCapSessionsPerUserKeepsTheNewSession pins the tie the server lives with:
+// last_seen is whole unix seconds on SQLite, so two logins in the same second
+// tie on both timestamps and the id alone would pick the survivor. The caller
+// names the session it just created, and that session survives even when its id
+// sorts lowest.
+func TestCapSessionsPerUserKeepsTheNewSession(t *testing.T) {
+	db := newTestDB(t)
+	st := NewStore(db)
+	repo := NewSessionRepository(db)
+	ctx := t.Context()
+	userID := newUser(t, st, "cap-keep@example.org")
+
+	// s9 sorts above s1, so the id tie-break alone would keep s9.
+	for _, id := range []string{"s9", "s1"} {
+		if _, err := repo.Create(ctx, newSession(id, userID)); err != nil {
+			t.Fatalf("Create %s: %v", id, err)
+		}
+		if _, err := db.sql().ExecContext(ctx, `UPDATE sessions SET last_seen = 100, created_at = 50 WHERE id = ?`, id); err != nil {
+			t.Fatalf("tie %s: %v", id, err)
+		}
+	}
+
+	n, err := repo.CapSessionsPerUser(ctx, userID, 1, "s1")
+	if err != nil {
+		t.Fatalf("CapSessionsPerUser: %v", err)
+	}
+	if n != 1 {
+		t.Errorf("deleted = %d, want 1", n)
+	}
+	if _, err := repo.Get(ctx, "s1"); err != nil {
+		t.Errorf("Get(s1, the named session) = %v, want it kept", err)
+	}
+	if _, err := repo.Get(ctx, "s9"); !errors.Is(err, session.ErrNotFound) {
+		t.Errorf("Get(s9) = %v, want it evicted", err)
 	}
 }
 

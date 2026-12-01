@@ -32,6 +32,7 @@ type fakeSessionStore struct {
 	mu      sync.Mutex
 	rows    map[string]session.Session
 	touched []string
+	kept    string
 }
 
 func newFakeSessionStore() *fakeSessionStore {
@@ -84,9 +85,10 @@ func (f *fakeSessionStore) Touch(_ context.Context, id string) error {
 	return nil
 }
 
-func (f *fakeSessionStore) CapSessionsPerUser(_ context.Context, userID int64, max int) (int64, error) {
+func (f *fakeSessionStore) CapSessionsPerUser(_ context.Context, userID int64, max int, keepID string) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.kept = keepID
 	type row struct {
 		id   string
 		seen time.Time
@@ -110,6 +112,13 @@ func (f *fakeSessionStore) count() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.rows)
+}
+
+// keptLast returns the keepID the most recent cap call named.
+func (f *fakeSessionStore) keptLast() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.kept
 }
 
 func (f *fakeSessionStore) touchCount() int {
@@ -1044,6 +1053,35 @@ func TestLoginEnforcesConcurrentSessionCap(t *testing.T) {
 	newID := cookieNamed(t, rec, "webmail_session").Value
 	if _, err := f.sessions.Get(t.Context(), newID); err != nil {
 		t.Errorf("the new session was evicted by the cap: %v", err)
+	}
+}
+
+// TestLoginCapKeepsTheSessionItJustCreated pins the caller's half of the cap:
+// the cap is told which session it may not evict. Every stored session is more
+// recently seen than the new one, so a cap ranking purely by last_seen would
+// evict the session the login just set a cookie for.
+func TestLoginCapKeepsTheSessionItJustCreated(t *testing.T) {
+	f := newLoginFixture(t, func(c *AuthConfig) { c.MaxSessionsPerUser = 3 })
+	future := time.Now().Add(time.Hour)
+	for i := range 3 {
+		f.seedSession(t, fmt.Sprintf("sid-%d", i), future.Add(time.Hour), future)
+	}
+
+	token, cookie := f.csrfToken(t)
+	rec := f.post(t, "/login", url.Values{
+		"csrf_token": {token},
+		"username":   {"alice@example.org"},
+		"password":   {"s3cret"},
+	}, cookie)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303", rec.Code)
+	}
+	newID := cookieNamed(t, rec, "webmail_session").Value
+	if _, err := f.sessions.Get(t.Context(), newID); err != nil {
+		t.Errorf("the cap evicted the session the login just created: %v", err)
+	}
+	if got := f.sessions.keptLast(); got != newID {
+		t.Errorf("cap keepID = %q, want the new session id %q", got, newID)
 	}
 }
 

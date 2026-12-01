@@ -329,7 +329,7 @@ func TestCapSessionsPerUserKeepsMostRecent(t *testing.T) {
 		t.Fatalf("create bob: %v", err)
 	}
 
-	n, err := repo.CapSessionsPerUser(ctx, alice, 2)
+	n, err := repo.CapSessionsPerUser(ctx, alice, 2, "")
 	if err != nil {
 		t.Fatalf("cap: %v", err)
 	}
@@ -351,7 +351,7 @@ func TestCapSessionsPerUserKeepsMostRecent(t *testing.T) {
 
 func TestCapSessionsPerUserRejectsNonPositiveMax(t *testing.T) {
 	repo := New(nil)
-	if _, err := repo.CapSessionsPerUser(t.Context(), 1, 0); err == nil {
+	if _, err := repo.CapSessionsPerUser(t.Context(), 1, 0, ""); err == nil {
 		t.Fatal("cap with max=0: want an error, got nil")
 	}
 }
@@ -373,7 +373,7 @@ func TestCapSessionsPerUserDeletesAllAboveCap(t *testing.T) {
 		}
 	}
 
-	n, err := repo.CapSessionsPerUser(ctx, alice, 2)
+	n, err := repo.CapSessionsPerUser(ctx, alice, 2, "")
 	if err != nil {
 		t.Fatalf("cap: %v", err)
 	}
@@ -411,7 +411,9 @@ func TestCapSessionsPerUserBreaksTiesByID(t *testing.T) {
 		}
 	}
 
-	n, err := repo.CapSessionsPerUser(ctx, alice, 2)
+	// No keepID is named here, so the tie-break stays in charge: a keepID that
+	// names no row must not cost the user a session slot.
+	n, err := repo.CapSessionsPerUser(ctx, alice, 2, "sid-absent")
 	if err != nil {
 		t.Fatalf("cap: %v", err)
 	}
@@ -428,6 +430,84 @@ func TestCapSessionsPerUserBreaksTiesByID(t *testing.T) {
 	}
 }
 
+// TestCapSessionsPerUserKeepsTheNewSessionOnATie pins the login path: the cap
+// runs immediately after a session is created, and two logins in the same
+// second tie on both timestamps, so the id alone would decide the survivor and
+// a random token could evict the session the caller is holding.
+func TestCapSessionsPerUserKeepsTheNewSessionOnATie(t *testing.T) {
+	repo, pool := testRepo(t)
+	ctx := t.Context()
+	alice := createUser(t, pool, "alice")
+
+	// sid-a sorts lowest, so ORDER BY ... id DESC alone would evict it; it is
+	// created second, i.e. it is the session the caller just logged in with.
+	sameSeen := time.Now().Add(-time.Hour).Truncate(time.Microsecond)
+	sameCreated := time.Now().Add(-2 * time.Hour).Truncate(time.Microsecond)
+	for _, id := range []string{"sid-b", "sid-a"} {
+		if _, err := repo.Create(ctx, newSession(alice, id)); err != nil {
+			t.Fatalf("create %s: %v", id, err)
+		}
+		if _, err := pool.Exec(ctx,
+			`UPDATE sessions SET last_seen = $2, created_at = $3 WHERE id = $1`, id, sameSeen, sameCreated); err != nil {
+			t.Fatalf("tie %s: %v", id, err)
+		}
+	}
+
+	n, err := repo.CapSessionsPerUser(ctx, alice, 1, "sid-a")
+	if err != nil {
+		t.Fatalf("cap: %v", err)
+	}
+	if n != 1 {
+		t.Errorf("capped %d sessions, want 1", n)
+	}
+	if _, err := repo.Get(ctx, "sid-a"); err != nil {
+		t.Errorf("get sid-a = %v, want nil (the session just created must survive the tie)", err)
+	}
+	if _, err := repo.Get(ctx, "sid-b"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("get sid-b = %v, want ErrNotFound (it lost the slot to the named session)", err)
+	}
+}
+
+// TestCapSessionsPerUserKeepsTheNewSessionAndTheMostRecentOther pins the cap
+// above 1: the named session survives even as the least recently seen, and the
+// remaining slots still go to the most recently seen others.
+func TestCapSessionsPerUserKeepsTheNewSessionAndTheMostRecentOther(t *testing.T) {
+	repo, pool := testRepo(t)
+	ctx := t.Context()
+	alice := createUser(t, pool, "alice")
+
+	seen := map[string]time.Duration{
+		"sid-newest": -time.Hour,
+		"sid-oldest": -3 * time.Hour,
+		"sid-new":    -4 * time.Hour,
+	}
+	for _, id := range []string{"sid-newest", "sid-oldest", "sid-new"} {
+		if _, err := repo.Create(ctx, newSession(alice, id)); err != nil {
+			t.Fatalf("create %s: %v", id, err)
+		}
+		if _, err := pool.Exec(ctx,
+			`UPDATE sessions SET last_seen = $2 WHERE id = $1`, id, time.Now().Add(seen[id])); err != nil {
+			t.Fatalf("age %s: %v", id, err)
+		}
+	}
+
+	n, err := repo.CapSessionsPerUser(ctx, alice, 2, "sid-new")
+	if err != nil {
+		t.Fatalf("cap: %v", err)
+	}
+	if n != 1 {
+		t.Errorf("capped %d sessions, want 1", n)
+	}
+	for _, id := range []string{"sid-new", "sid-newest"} {
+		if _, err := repo.Get(ctx, id); err != nil {
+			t.Errorf("get %s = %v, want nil (kept)", id, err)
+		}
+	}
+	if _, err := repo.Get(ctx, "sid-oldest"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("get sid-oldest = %v, want ErrNotFound (the least recently seen other drops first)", err)
+	}
+}
+
 func TestCapSessionsPerUserAtCapIsNoOp(t *testing.T) {
 	repo, pool := testRepo(t)
 	ctx := t.Context()
@@ -439,7 +519,7 @@ func TestCapSessionsPerUserAtCapIsNoOp(t *testing.T) {
 		}
 	}
 
-	n, err := repo.CapSessionsPerUser(ctx, alice, 2)
+	n, err := repo.CapSessionsPerUser(ctx, alice, 2, "")
 	if err != nil {
 		t.Fatalf("cap: %v", err)
 	}

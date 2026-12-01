@@ -139,8 +139,9 @@ func (r *Repository) PurgeExpired(ctx context.Context) (int64, error) {
 
 // CapSessionsPerUser keeps at most max sessions for userID, deleting the least
 // recently seen first, and returns the number deleted. max must be at least 1:
-// a smaller cap would delete the session the caller is holding.
-func (r *Repository) CapSessionsPerUser(ctx context.Context, userID int64, max int) (int64, error) {
+// a smaller cap would delete the session the caller is holding. keepID names
+// the session that must survive the cap.
+func (r *Repository) CapSessionsPerUser(ctx context.Context, userID int64, max int, keepID string) (int64, error) {
 	if max < 1 {
 		return 0, fmt.Errorf("cap sessions per user %d: max must be at least 1", userID)
 	}

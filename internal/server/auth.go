@@ -132,7 +132,7 @@ type SessionToucher interface {
 // extension of SessionStore: a store that does not implement it runs without a
 // concurrent-session cap.
 type SessionCapper interface {
-	CapSessionsPerUser(ctx context.Context, userID int64, max int) (int64, error)
+	CapSessionsPerUser(ctx context.Context, userID int64, max int, keepID string) (int64, error)
 }
 
 // AuthUser is the authenticated identity the guard loaded from the session:

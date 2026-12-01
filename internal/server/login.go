@@ -236,14 +236,15 @@ func (s *Server) createSession(r *http.Request, username, password string) (sess
 	if err != nil {
 		return session.Session{}, err
 	}
-	s.capUserSessions(ctx, userID)
+	s.capUserSessions(ctx, userID, sess.ID)
 	return sess, nil
 }
 
 // capUserSessions enforces the per-user concurrent-session cap after a new
-// session is stored, evicting the least recently seen extras. A failure is
-// logged but does not fail the login: the new session is already valid.
-func (s *Server) capUserSessions(ctx context.Context, userID int64) {
+// session is stored, evicting the least recently seen extras but never the
+// session just created. A failure is logged but does not fail the login: the
+// new session is already valid.
+func (s *Server) capUserSessions(ctx context.Context, userID int64, keepID string) {
 	capper, ok := s.auth.Sessions.(SessionCapper)
 	if !ok {
 		return
@@ -252,7 +253,7 @@ func (s *Server) capUserSessions(ctx context.Context, userID int64) {
 	if max < 1 {
 		return
 	}
-	if _, err := capper.CapSessionsPerUser(ctx, userID, max); err != nil {
+	if _, err := capper.CapSessionsPerUser(ctx, userID, max, keepID); err != nil {
 		s.logger.ErrorContext(ctx, "login: cap sessions per user", "error", err)
 	}
 }
