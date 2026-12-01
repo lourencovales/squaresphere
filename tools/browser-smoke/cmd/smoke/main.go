@@ -2805,6 +2805,8 @@ func checkCalendar(ctx context.Context, base string) {
 
 // calendarViewsState is the DOM snapshot the view checks assert against.
 type calendarViewsState struct {
+	URL       string `json:"url"`
+	Shell     bool   `json:"shell"`
 	Grid      bool   `json:"grid"`
 	Cells     int    `json:"cells"`
 	Caption   string `json:"caption"`
@@ -2823,6 +2825,8 @@ const calendarViewsProbeJS = `(() => {
 	const sel = document.querySelector('#calendar .calendar-views a[aria-current="page"]');
 	const from = document.querySelector('#calendar .calendar-form input[name=from]');
 	return {
+		url: location.pathname + location.search,
+		shell: !!document.querySelector('.mail-toolbar, .app-bar'),
 		grid: !!document.querySelector('#calendar .calendar-grid'),
 		cells: document.querySelectorAll('#calendar .calendar-grid .calendar-cell').length,
 		caption: (document.querySelector('#calendar .calendar-grid caption') || {}).textContent || '',
@@ -2951,9 +2955,31 @@ func checkCalendarViews(ctx context.Context, base string) {
 		return
 	}
 
+	// Every period and view change is a history entry naming its own page, so the
+	// browser's Back button has to return to the week on screen before the day,
+	// not fall through to the mailbox page the calendar was opened from — the
+	// reported bug, where the address bar never left /calendar?view=month's entry
+	// at all because the swaps pushed nothing. htmx answers a traverse by
+	// re-requesting the pushed page, so the address bar and the restored view are
+	// both waited for.
+	if err := navigateBack(ctx); err != nil {
+		addResult("CALENDAR-VIEWS", "FAIL", fmt.Sprintf("driving the browser Back button failed: %v", err))
+		return
+	}
+	back, ok := waitCalendarViews(ctx, 20*time.Second, func(s calendarViewsState) bool {
+		return strings.HasPrefix(s.URL, "/calendar?view=week") && s.Selected == "Week" &&
+			s.HourGrid && s.HourDays == 7 && s.Shell
+	})
+	if !ok {
+		addResult("CALENDAR-VIEWS", "FAIL", fmt.Sprintf(
+			"Back from the day view landed on %q showing %q (hour grid: %t, %d columns, chrome: %t) instead of the week view",
+			back.URL, back.Selected, back.HourGrid, back.HourDays, back.Shell))
+		return
+	}
+
 	addResult("CALENDAR-VIEWS", "PASS", fmt.Sprintf(
-		"month grid 42 cells (%q), Next/Prev moved the window, week hour grid 7 columns, day view rendered; clicking %s opened the create form prefilled with that date and exposing the organizer/attendees invite fields",
-		monthWindow, clickedDate))
+		"month grid 42 cells (%q), Next/Prev moved the window, week hour grid 7 columns, day view rendered; clicking %s opened the create form prefilled with that date and exposing the organizer/attendees invite fields; Back from the day view re-requested %s and restored the week view inside the app's chrome",
+		monthWindow, clickedDate, back.URL))
 }
 
 // clickCalendarView presses a Day/Week/Month/Agenda selector link, matched by
@@ -4309,6 +4335,7 @@ func describePane(ctx context.Context) string {
 		const err = document.querySelector('.message-error, .error-fragment, [role="alert"]');
 		return {
 			url: location.pathname + location.search,
+		shell: !!document.querySelector('.mail-toolbar, .app-bar'),
 			busy: !!document.querySelector('.htmx-request'),
 			sel: document.querySelectorAll('[data-message-row]').length,
 			error: err ? err.textContent.trim().slice(0, 120) : '',
@@ -4546,6 +4573,7 @@ const modeProbeJS = `(() => {
 	const group = document.querySelector('.mode-bar .mode-group:not([hidden])');
 	return {
 		url: location.pathname + location.search,
+		shell: !!document.querySelector('.mail-toolbar, .app-bar'),
 		mode: el ? (el.getAttribute('data-mode') || '') : '',
 		shell: !!document.querySelector('.mail-toolbar, .app-bar'),
 		bar: group ? (group.getAttribute('data-mode-group') || '') : '',
@@ -4587,6 +4615,7 @@ func modeSnapshot(ctx context.Context) string {
 			}),
 			pane: pane ? (pane.firstElementChild ? pane.firstElementChild.className || pane.firstElementChild.tagName : '(empty)') : '(no #mail-pane)',
 			url: location.pathname + location.search,
+		shell: !!document.querySelector('.mail-toolbar, .app-bar'),
 		};
 	})()`)
 	if err != nil {

@@ -1832,10 +1832,25 @@ func TestCalendarOccurrenceWritesKeepReplyLedger(t *testing.T) {
 	})
 }
 
-// TestCalendarSwapsTakeFocus proves a calendar period or view swap does not drop
-// focus to <body>: the section is marked, and each nav control carries a stable
-// id so htmx can restore focus to the equivalent control in the new render.
-func TestCalendarSwapsTakeFocus(t *testing.T) {
+// calendarNavIDs are the seven controls that change the calendar's view or
+// period. Each is a history entry of its own, so a test can name them once.
+var calendarNavIDs = []string{
+	"calendar-prev",
+	"calendar-today",
+	"calendar-next",
+	"calendar-view-agenda",
+	"calendar-view-day",
+	"calendar-view-week",
+	"calendar-view-month",
+}
+
+// TestCalendarSwapsTakeFocusAndPushTheirURL proves a calendar period or view
+// swap does not drop focus to <body> — the section is marked and each nav
+// control carries a stable id, so htmx can restore focus to the equivalent
+// control in the new render — and that each control also names its own page in
+// history. Without the push the address bar kept the mail page the user
+// arrived from, so Back from the calendar fell through to the mailbox.
+func TestCalendarSwapsTakeFocusAndPushTheirURL(t *testing.T) {
 	fc := newFakeCalendar()
 	fc.calendars = []calendar.Calendar{workCalendar()}
 	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
@@ -1845,20 +1860,41 @@ func TestCalendarSwapsTakeFocus(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{
-		`id="calendar" aria-labelledby="calendar-title" data-focus-after-swap`,
-		`id="calendar-prev"`,
-		`id="calendar-today"`,
-		`id="calendar-next"`,
-		`id="calendar-view-agenda"`,
-		`id="calendar-view-day"`,
-		`id="calendar-view-week"`,
-		`id="calendar-view-month"`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("calendar missing %q:\n%s", want, body)
+	if want := `id="calendar" aria-labelledby="calendar-title" data-focus-after-swap`; !strings.Contains(body, want) {
+		t.Errorf("calendar missing %q:\n%s", want, body)
+	}
+
+	for _, id := range calendarNavIDs {
+		anchor := anchorWithID(body, id)
+		if anchor == "" {
+			t.Fatalf("calendar renders no control with id %q:\n%s", id, body)
+		}
+		// htmx takes a bare "true" as the URL it requested, so the request and
+		// the no-JS href have to be the same page for the pushed entry to be
+		// one: /calendar?view=…&amp;date=…, never a fragment route.
+		if !strings.Contains(anchor, `hx-push-url="true"`) {
+			t.Errorf("calendar control %q does not push a history entry: %s", id, anchor)
+		}
+		attrs := attributes(anchor)
+		href, get := attrs["href"], attrs["hx-get"]
+		if href != get {
+			t.Errorf("calendar control %q pushes what it requests, so href %q and hx-get %q must agree", id, href, get)
+		}
+		if !strings.HasPrefix(href, "/calendar?view=") || !strings.Contains(href, "&amp;date=") {
+			t.Errorf("calendar control %q does not name a calendar page URL: %q", id, href)
 		}
 	}
+}
+
+// anchorWithID returns the opening tag of the <a> in body that carries id.
+func anchorWithID(body, id string) string {
+	for _, tag := range strings.Split(body, "<a ")[1:] {
+		opening, _, _ := strings.Cut(tag, ">")
+		if strings.Contains(opening, `id="`+id+`"`) {
+			return opening
+		}
+	}
+	return ""
 }
 
 // TestCalendarDeleteConfirmNamesTheEvent pins the ticket v1.6/04 delete flow

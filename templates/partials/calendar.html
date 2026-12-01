@@ -24,16 +24,20 @@
 <p class="calendar-unavailable">The calendar is unavailable.</p>
 {{else}}
 <div class="calendar-toolbar">
+{{/* Every control below pushes the page it requests: its href is that page (the
+     no-JS path), so hx-push-url names the view and date in history instead of
+     leaving the address bar on the page the user arrived from, which is what
+     made Back leave the calendar for mail. */}}
 <nav class="calendar-nav" aria-label="Calendar period">
-<a class="prev" id="calendar-prev" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#calendar" hx-swap="outerHTML" aria-label="Previous period">&#8249; Prev</a>
-<a class="today" id="calendar-today" href="{{.TodayURL}}" hx-get="{{.TodayURL}}" hx-target="#calendar" hx-swap="outerHTML">Today</a>
-<a class="next" id="calendar-next" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#calendar" hx-swap="outerHTML" aria-label="Next period">Next &#8250;</a>
+<a class="prev" id="calendar-prev" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#calendar" hx-swap="outerHTML" hx-push-url="true" aria-label="Previous period">&#8249; Prev</a>
+<a class="today" id="calendar-today" href="{{.TodayURL}}" hx-get="{{.TodayURL}}" hx-target="#calendar" hx-swap="outerHTML" hx-push-url="true">Today</a>
+<a class="next" id="calendar-next" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#calendar" hx-swap="outerHTML" hx-push-url="true" aria-label="Next period">Next &#8250;</a>
 </nav>
 <nav class="calendar-views" aria-label="Calendar view">
-<a id="calendar-view-agenda" href="{{.AgendaURL}}" hx-get="{{.AgendaURL}}" hx-target="#calendar" hx-swap="outerHTML"{{if .AgendaCurrent}} aria-current="page"{{end}}>Agenda</a>
-<a id="calendar-view-day" href="{{.DayURL}}" hx-get="{{.DayURL}}" hx-target="#calendar" hx-swap="outerHTML"{{if .DayCurrent}} aria-current="page"{{end}}>Day</a>
-<a id="calendar-view-week" href="{{.WeekURL}}" hx-get="{{.WeekURL}}" hx-target="#calendar" hx-swap="outerHTML"{{if .WeekCurrent}} aria-current="page"{{end}}>Week</a>
-<a id="calendar-view-month" href="{{.MonthURL}}" hx-get="{{.MonthURL}}" hx-target="#calendar" hx-swap="outerHTML"{{if .MonthCurrent}} aria-current="page"{{end}}>Month</a>
+<a id="calendar-view-agenda" href="{{.AgendaURL}}" hx-get="{{.AgendaURL}}" hx-target="#calendar" hx-swap="outerHTML"{{if .AgendaCurrent}} aria-current="page"{{end}} hx-push-url="true">Agenda</a>
+<a id="calendar-view-day" href="{{.DayURL}}" hx-get="{{.DayURL}}" hx-target="#calendar" hx-swap="outerHTML"{{if .DayCurrent}} aria-current="page"{{end}} hx-push-url="true">Day</a>
+<a id="calendar-view-week" href="{{.WeekURL}}" hx-get="{{.WeekURL}}" hx-target="#calendar" hx-swap="outerHTML"{{if .WeekCurrent}} aria-current="page"{{end}} hx-push-url="true">Week</a>
+<a id="calendar-view-month" href="{{.MonthURL}}" hx-get="{{.MonthURL}}" hx-target="#calendar" hx-swap="outerHTML"{{if .MonthCurrent}} aria-current="page"{{end}} hx-push-url="true">Month</a>
 </nav>
 <button type="button" class="new" hx-get="/calendar/new" hx-target="#calendar" hx-swap="outerHTML">+ New event</button>
 </div>
