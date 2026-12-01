@@ -456,6 +456,11 @@ func filterError(ctx context.Context, s *Server, action string, err error) strin
 	if errors.As(err, &serr) {
 		return serr.Response
 	}
+	// A name the Sieve protocol cannot carry is the user's to fix, so it gets a
+	// sentence that says what to change rather than the generic failure line.
+	if errors.Is(err, managesieve.ErrScriptName) {
+		return "A script name cannot contain a line break or a NUL character."
+	}
 	s.logger.ErrorContext(ctx, action,
 		"request_id", RequestID(ctx), "error", err)
 	if errors.Is(err, managesieve.ErrDial) || errors.Is(err, managesieve.ErrConn) {

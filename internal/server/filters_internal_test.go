@@ -704,3 +704,43 @@ func TestFiltersDeleteControlOpensTheConfirmation(t *testing.T) {
 		t.Errorf("filters page still deletes without confirming:\n%s", body)
 	}
 }
+
+// TestFilterSaveRejectsAnEmbeddedLineBreakInTheName proves the handler surfaces
+// the client's refusal in the page's normal error branch with a sentence the
+// user can act on, and keeps the submitted script. The name the form carries is
+// trimmed of leading and trailing whitespace, as it is for every write, so the
+// rule that bites is the embedded break alone.
+func TestFilterSaveRejectsAnEmbeddedLineBreakInTheName(t *testing.T) {
+	store := testFilterStore()
+	store.saveErr = managesieve.ErrScriptName
+	s := filtersTestServer(t, store)
+
+	const submitted = "keep;\nstop;\n"
+	rec := filtersRequest(t, s, http.MethodPost, "/filters/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"name":       {"a\r\nb"},
+		"content":    {submitted},
+	}, s.handleFilterSave)
+
+	body := rec.Body.String()
+	if !strings.Contains(body, "A script name cannot contain a line break or a NUL character.") {
+		t.Errorf("the refusal's sentence is missing from the page:\n%s", body)
+	}
+	if !strings.Contains(body, "keep;") {
+		t.Errorf("submitted content lost on the refusal:\n%s", body)
+	}
+
+	// The handler trims the name it hands the store, so edge whitespace is not
+	// this rule's business — the narrower rule is visible here, not only in the
+	// ticket.
+	trimmed := testFilterStore()
+	trimming := filtersTestServer(t, trimmed)
+	filtersRequest(t, trimming, http.MethodPost, "/filters/save", url.Values{
+		"csrf_token": {"csrf-1"},
+		"name":       {"  work  "},
+		"content":    {submitted},
+	}, trimming.handleFilterSave)
+	if trimmed.savedName != "work" {
+		t.Errorf("saved name = %q, want the trimmed name", trimmed.savedName)
+	}
+}

@@ -74,6 +74,10 @@ var (
 	// ErrTooLarge reports a server response or script that exceeds the client's
 	// bounds.
 	ErrTooLarge = errors.New("managesieve: response too large")
+	// ErrScriptName reports a script name a Sieve quoted string cannot carry: an
+	// embedded CR, LF or NUL would end the command line early and desynchronise
+	// the session, which is cached per account and reused by the next request.
+	ErrScriptName = errors.New("managesieve: script name must not contain a line break or a NUL")
 )
 
 // ServerError is a NO or BYE reply from the server. The manager of a mutation
@@ -414,6 +418,9 @@ func (c *Client) GetScript(ctx context.Context, name string) (string, error) {
 // PutScript stores name with content, returning any warnings the server sent
 // with its OK (WARNINGS) reply. A validation failure is a *ServerError.
 func (c *Client) PutScript(ctx context.Context, name, content string) (string, error) {
+	if err := checkScriptName(name); err != nil {
+		return "", err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -448,6 +455,9 @@ func (c *Client) putOrCheck(ctx context.Context, command, content string) (strin
 
 // SetActive makes the named script active; an empty name deactivates all.
 func (c *Client) SetActive(ctx context.Context, name string) error {
+	if err := checkScriptName(name); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -463,6 +473,9 @@ func (c *Client) SetActive(ctx context.Context, name string) error {
 
 // DeleteScript removes the named script.
 func (c *Client) DeleteScript(ctx context.Context, name string) error {
+	if err := checkScriptName(name); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -832,6 +845,18 @@ func unquote(s string) string {
 // double-quote so a script name cannot break response framing.
 func quote(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
+// checkScriptName rejects a name the protocol cannot carry in one quoted string
+// before the command line is built, so the refusal costs the shared connection
+// nothing. It mirrors BuildScript's rejection of a line break inside a Sieve
+// string: the two quoting paths apply one rule. A name only trimmed of edge
+// whitespace is the handler's business and is accepted here.
+func checkScriptName(name string) error {
+	if strings.ContainsAny(name, "\r\n\x00") {
+		return ErrScriptName
+	}
+	return nil
 }
 
 // isOK reports whether line is an OK status response.
