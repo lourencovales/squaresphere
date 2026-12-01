@@ -4,6 +4,75 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
+## [v1.11] - 2026-12-01
+
+Ponytail audit: **twenty findings, one per ticket, and no new feature.** A
+whole-repo quality audit ranked twenty defects against `5598173`; this phase paid
+them in its order — the eight must-fix correctness and availability defects where
+the cache, the sync ladder and the request deadline meet, then twelve should-fix
+and nice-to-have findings, mostly duplication, dead weight and one
+migration-posture change. Four lane merges (`85fc007`, `1b96eab`, `fdfb1ed`,
+`242ce57`) carry them. The audit's report is not carried on `main`, so every
+finding is restated in its ticket under `.scratch/webmail-v1.11/issues/`, and
+the seven findings that rested on a timing, query-plan or wire-protocol
+hypothesis opened with a reproduction whose result decided the fix.
+
+- **User-visible fixes.** A named `text/plain` part is an attachment *and* a body
+  candidate again, through the shared classifier at both call sites
+  (`TestParseKeepsNamedTextPartsAsAttachments`). Editing a contact keeps every
+  address instead of the first: addresses are modelled as a list end to end
+  through model, form, template and CardDAV write. The session cap can no longer
+  evict the session that just logged in — `CapSessionsPerUser` takes a `keepID`.
+  A refused CalDAV, CardDAV or ManageSieve call renders a generic sentence
+  instead of raw internal error text, and the source gate now catches that shape.
+  A Sieve script name carrying an embedded CR/LF/NUL is refused before the
+  command line is built. A calendar save or delete builds its agenda page once,
+  not twice, and two calendar toggles in different tabs no longer overwrite each
+  other (single-row upsert on the existing primary key). The contacts form
+  numbers its address rows from one.
+- **Sync and realtime.** A delete or move the app performed records a local
+  expunge in the mailbox index, so the next sync takes the patch rung instead of
+  re-fetching the folder. A rebuild or wipe now runs on the detached cold-sync
+  path: the page is served from the stale or partial cache and the next poll
+  shows the result, so a large folder no longer fails the request that reached
+  it. The syncing mark precedes the wipe and stays set when the UID listing
+  fails. Stopping an IDLE watcher is bounded and runs outside the manager's
+  mutex, and the eviction path that had two mail tabs tear down each other's
+  watcher is deleted — at the cap the requested folder polls instead.
+- **Performance, measured before it was claimed.** The Postgres date index now
+  matches the `internaldate DESC NULLS LAST, uid DESC` order every list and
+  search uses; on a 60 000-row INBOX the list query went from a parallel seq scan
+  with a top-N heapsort (1681 shared buffers, 22.5 ms) to an index scan (6
+  buffers, 0.06 ms). A message open at the part cap improved 78.5% on a render
+  cache hit (98.02 ms → 21.08 ms) because the cache entry carries the
+  dark-styling answer and the frame document's per-message inputs. The four round
+  trips behind every authenticated request lost the per-request session write
+  (the touch is skipped inside a one-minute interval, well inside the twelve-hour
+  idle window) and an `ExpiresAt` branch that could not fire; the settings read
+  traced at exactly one per request, below the two that would have justified
+  memoising it, so it was left alone and the count recorded as the result.
+- **Schema and the lean sweep.** One migration pair per dialect
+  (`0012_date_index.sql`, `0013_date_index.sql`) recreates the index and drops
+  seven columns nothing read: four per-message decode columns — three of which
+  also recorded a wrong value — and three sync columns never written at all. It
+  is the set's first non-additive migration, so the comment states the rollback
+  path (restore the backup). The Postgres filter predicates are factored into
+  `listFilterConds` and `searchConds` as SQLite already had them, and five dead
+  exports including `store.Open` are deleted against a pre-change `deadcode`
+  capture.
+- **Gates.** One route-table test drives the real router with a valid session and
+  a wrong CSRF token over every mutating route, and asserts its row count equals
+  the number of `POST` patterns the router registers, so a mutating route added
+  without a row fails the suite. The blueprint's `v1.11-1` phase is marked
+  shipped.
+
+Verification: per ticket, `gofmt -l .`, `CGO_ENABLED=0 go build ./...`,
+`go vet ./...` and `go test ./...` clean, plus an independent reviewer; the
+schema work ran against the dev Postgres cluster with `EXPLAIN (ANALYZE,
+BUFFERS)` captured before and after, and the message-open benchmark is recorded
+in `docs/benchmarks.md`. No ticket closed `wontfix`: every reproduction showed
+the defect it was written for.
+
 ## [v1.10.0] - 2026-11-19
 
 UI composition: **one page grammar, one field primitive, one idiom per state.** No
@@ -161,6 +230,60 @@ Verification: `gofmt`, `CGO_ENABLED=0 go build ./...`, `go vet ./...` and
 `go test ./...` clean; `./scripts/check-gate.sh` green; browser smoke adds a
 `HISTORY` check that walks folder → message → Back → Forward and asserts the
 folder's rows return and the message returns inside the shell.
+
+## [v1.7.3] - 2026-11-04
+
+Error-branch coverage: **the half of `internal/server` a user only meets when
+something is wrong.** Tests, plus one narrow seam change in the connection-pool
+adapters so their behaviour is reachable from an in-package test — no route,
+schema, template or script change, and the production constructor still wraps the
+same registry.
+
+- **Calendar and contacts refusals.** A failed CalDAV read reports its reason, a
+  malformed `recurrence_id` is refused rather than silently widening a delete to
+  the whole series, the delete confirmation requires an event path, and an
+  incomplete visibility post saves nothing. On contacts, a failed confirmation
+  read, delete and save are reported, a failed save keeps the typed values, and
+  the per-contact email cap, the email search match, the display-name fallback
+  and autocomplete's bound and failure tolerance are pinned.
+- **Session, confirmation and compose.** A route reached without a session, a
+  confirmation that cannot name its object, and a sent copy that fails to file
+  but must still clear its draft.
+- **The pool adapters.** A closed registry makes every `Borrow` return
+  `imap.ErrRegistryClosed` with no network, which also exercises
+  `cache_search.searchServer`'s checkout failure and `CachedMessageStore`'s
+  `registryAcquirer`.
+- **ManageSieve's pure helpers** gain their table.
+
+`internal/server` 80.0% (915 uncovered statements) → 83.4% (763), module
+80.7% → 82.2%, both re-measured from a clean worktree. Verification:
+`./scripts/ci.sh` reports CI OK; `go build ./...`, `go vet ./...` and
+`go test ./...` clean.
+
+## [v1.7.2] - 2026-11-04
+
+Coverage-floor patch: **the number the pre-release gate enforces is measured
+against code that is tested.** Maintenance only — tests, `docs/coverage.md` and
+the tracker; no behaviour, route, schema or template change, and the measurement
+basis is unchanged (`scripts/ci.sh`, plain `go test ./... -coverprofile`, floor
+80%).
+
+- Both SQL backends had gained the filtered list, the cross-folder search and the
+  batch flag write since v1.0 and were exercised only through the server's fakes:
+  `internal/cache` had fallen to 53.6% and `internal/storage/sqlite` to 68.8%,
+  which is what put the module at 79.7% against its floor. The shortfall
+  predated the navigation patch and reproduced on a clean worktree.
+- Real tests against both databases now pin the filter's subject-or-sender OR and
+  the flag bitmask in both directions, page/count agreement, the bad-paging
+  guards, `SetFlags` (batch, uncached UID, empty selection), `Invalidate` and its
+  idempotence, `SearchAll`'s cross-folder order and paging, session deletion and
+  the SQLite ping.
+- `docs/coverage.md` carries the measured table and names the remaining thin
+  spots (`internal/server`'s error branches, the conformance suite's helpers,
+  `internal/managesieve`'s unreachable live server).
+
+`internal/cache` 53.6% → 84.5%, `internal/storage/sqlite` 68.8% → 81.9%, module
+79.7% → 80.7%; `./scripts/ci.sh` passes.
 
 ## [v1.7] - 2026-10-30
 
