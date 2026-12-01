@@ -27,6 +27,8 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"text/tabwriter"
@@ -217,6 +219,7 @@ func main() {
 	checkCSRF(ctx, base, rec)
 
 	if loggedIn {
+		checkSettingsSave(ctx, base)
 		checkFilters(ctx, base)
 		checkCalendar(ctx, base)
 		checkCalendarViews(ctx, base)
@@ -225,6 +228,7 @@ func main() {
 		checkCalendarAlarms(ctx, base)
 		checkContacts(ctx, base)
 	} else {
+		addResult("SETTINGS-SAVE", "SKIP", "login did not reach /mail")
 		addResult("FILTERS", "SKIP", "login did not reach /mail")
 		addResult("CALENDAR", "SKIP", "login did not reach /mail")
 		addResult("CALENDAR-VIEWS", "SKIP", "login did not reach /mail")
@@ -438,8 +442,11 @@ type iframeState struct {
 // product's own switch between the plain rendering and the HTML frame.
 const settingsBodySelect = `.settings-form select[name=body_preference]`
 
-// bodyPreferenceHTML is that select's HTML value.
-const bodyPreferenceHTML = "html"
+// bodyPreferenceHTML and bodyPreferencePlain are that select's two values.
+const (
+	bodyPreferenceHTML  = "html"
+	bodyPreferencePlain = "plain"
+)
 
 // useHTMLBodies asks the app for HTML bodies through the reader's own setting and
 // returns a func that puts the previous preference back. Ticket 19 gave an
@@ -462,6 +469,43 @@ func useHTMLBodies(ctx context.Context, base string) (restore func()) {
 			fmt.Fprintln(os.Stderr, "restore body preference after the frame checks:", err)
 		}
 	}
+}
+
+// checkSettingsSave proves the preferences form saves on a real press of its
+// Save button. setBodyPreference drives the form and asserts the saved
+// preference (waitBodyPreference), so the check only has to pick a value that is
+// not the current one and put it back afterwards; the flip is what makes the
+// press happen at all.
+func checkSettingsSave(ctx context.Context, base string) {
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Navigate(base+"/settings"),
+		chromedp.WaitVisible(chromedp.CSS(settingsBodySelect)),
+	); err != nil {
+		addResult("SETTINGS-SAVE", "FAIL", fmt.Sprintf("could not open /settings: %v", err))
+		return
+	}
+	current, err := evalJSON[string](ctx, 5*time.Second, `(() => {
+		const sel = document.querySelector('`+settingsBodySelect+`');
+		return sel ? sel.value : '';
+	})()`)
+	if err != nil || current == "" {
+		addResult("SETTINGS-SAVE", "FAIL", fmt.Sprintf("the settings page rendered no body preference select (err=%v)", err))
+		return
+	}
+	want := bodyPreferenceHTML
+	if current == want {
+		want = bodyPreferencePlain
+	}
+	if _, err := setBodyPreference(ctx, base, want); err != nil {
+		addResult("SETTINGS-SAVE", "FAIL", fmt.Sprintf("a real press on Save did not save the body preference: %v", err))
+		return
+	}
+	if _, err := setBodyPreference(ctx, base, current); err != nil {
+		addResult("SETTINGS-SAVE", "FAIL", fmt.Sprintf("the preference was saved but could not be restored to %q: %v", current, err))
+		return
+	}
+	addResult("SETTINGS-SAVE", "PASS", fmt.Sprintf(
+		"a real, hit-tested press on the preferences form's Save button stored body preference %q (the page confirmed the save) and a second press restored %q", want, current))
 }
 
 // setBodyPreference drives the settings form to want and reports the value the
@@ -496,21 +540,15 @@ func setBodyPreference(ctx context.Context, base, want string) (string, error) {
 	if err != nil || !set {
 		return current, fmt.Errorf("choose body preference %q (err=%v)", want, err)
 	}
-	// Submit from inside the page. chromedp.Click synthesises a mouse event at
-	// the node's box centre, and after scrolling a control into view that point
-	// can sit under the sticky `.app-footer`, so the click lands on the footer
-	// and no request is issued — the same box-model trap clickReaderJS exists
-	// for, and it made this save intermittently vanish. Dispatching on the
-	// control itself always submits the form it belongs to.
-	submitted, err := evalJSON[bool](ctx, 5*time.Second, `(() => {
-		const form = document.querySelector('.settings-form');
-		const button = form && form.querySelector('button[type=submit]');
-		if (!button) return false;
-		button.click();
-		return true;
-	})()`)
-	if err != nil || !submitted {
-		return current, fmt.Errorf("save body preference %q (err=%v)", want, err)
+	// Press the save control like a user. chromedp.Click uses the node's box
+	// centre, and after scrolling a control into view that point can sit under
+	// the sticky `.app-footer`, so the press lands on the footer and no request
+	// is issued — the same box-model trap clickReaderJS exists for, and the
+	// reason this save used to dispatch a `button.click()` from inside the page.
+	// clickElementLikeUser hit-tests its point instead, so it presses the button
+	// itself and still goes through pointerdown/pointerup.
+	if err := clickElementLikeUser(ctx, ".settings-form .settings-save"); err != nil {
+		return current, fmt.Errorf("save body preference %q: %w", want, err)
 	}
 	if !waitBodyPreference(ctx, 15*time.Second, want) {
 		return current, fmt.Errorf("the settings form did not save body preference %q", want)
@@ -2310,9 +2348,8 @@ func checkActionFlows(ctx context.Context, base string) {
 	fmt.Printf("     delete: d on the checked set opened %q (.bulk-delete-confirm in #mail-pane)\n", confirm.Heading)
 
 	// Rung three: the move to Trash announces itself with a toast whose Undo
-	// puts the message back. The destination is set on the bar's own select, and
-	// the bar's Move button is clicked from inside the page, so the click lands
-	// on the control whatever its box.
+	// puts the message back. The destination is set on the bar's own select, as
+	// a person picks it, and the bar's Move button is then pressed for real.
 	if err := ensureMailRows(ctx, base); err != nil {
 		addResult(name, "FAIL", fmt.Sprintf("could not reopen /mail for the move: %v", err))
 		return
@@ -2336,18 +2373,20 @@ func checkActionFlows(ctx context.Context, base string) {
 		addResult(name, "FAIL", fmt.Sprintf("key x failed before the move: %v", err))
 		return
 	}
-	moved, err := evalJSON[string](ctx, 5*time.Second, `(() => {
+	chosen, err := evalJSON[string](ctx, 5*time.Second, `(() => {
 		const sel = document.getElementById('bulk-move-dest');
 		if (!sel) return 'no-move-control';
-		const btn = document.querySelector('.bulk-move-submit');
-		if (!btn) return 'no-move-submit';
 		if (!Array.prototype.some.call(sel.options, o => o.value === 'Trash')) return 'no-trash-option';
 		sel.value = 'Trash';
-		btn.click();
-		return 'clicked';
+		sel.dispatchEvent(new Event('change', {bubbles: true}));
+		return 'chosen';
 	})()`)
-	if err != nil || moved != "clicked" {
-		addResult(name, "FAIL", fmt.Sprintf("the move-to-Trash control could not be used: %q (err=%v)", moved, err))
+	if err != nil || chosen != "chosen" {
+		addResult(name, "FAIL", fmt.Sprintf("the move-to-Trash destination could not be chosen: %q (err=%v)", chosen, err))
+		return
+	}
+	if err := clickElementLikeUser(ctx, ".bulk-move-submit"); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("pressing the bar's Move button failed: %v", err))
 		return
 	}
 	toast := pollState(
@@ -2365,14 +2404,11 @@ func checkActionFlows(ctx context.Context, base string) {
 		addResult(name, "FAIL", fmt.Sprintf("the toast does not name the destination: %q", toast.Text))
 		return
 	}
-	undone, err := evalJSON[bool](ctx, 5*time.Second, `(() => {
-		const b = document.querySelector('#toast .toast-undo');
-		if (!b) return false;
-		b.click();
-		return true;
-	})()`)
-	if err != nil || !undone {
-		addResult(name, "FAIL", fmt.Sprintf("the toast's undo control could not be activated (err=%v)", err))
+	// The toast sits in the flow just above the sticky `.app-footer`, so its
+	// controls can be covered at the box centre; the hit-tested press is what
+	// makes this the user's click rather than a programmatic one.
+	if err := clickElementLikeUser(ctx, "#toast .toast-undo"); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("the toast's undo control could not be pressed: %v", err))
 		return
 	}
 	// The undo's response re-renders the list it came from and empties the toast,
@@ -2586,14 +2622,103 @@ func checkFilters(ctx context.Context, base string) {
 		return
 	}
 
-	writeNote := "CRUD write path not exercised (optional)"
-	switch {
-	case st.Unavailable:
-		writeNote = "CRUD SKIP: ManageSieve is not configured"
-	case strings.TrimSpace(st.Error) != "":
-		writeNote = fmt.Sprintf("CRUD SKIP: ManageSieve unreachable (%q)", strings.TrimSpace(st.Error))
+	// The editor is up, so the write path is available: save a throwaway script
+	// through the form's own Save button, pressed for real, and require the
+	// server-reported confirmation. The shots capture drove this with a plain
+	// chromedp.Click, which is not part of the smoke gate; the hit test here is
+	// what keeps the press on the button rather than on whatever covers it.
+	name := fmt.Sprintf("spike-filter-%d", time.Now().UnixNano())
+	content := "require \"fileinto\";\nif header :contains \"subject\" \"spike-filter\" { fileinto \"INBOX\"; }\n"
+	filled, err := evalJSON[bool](ctx, 5*time.Second, fmt.Sprintf(`(() => {
+		const form = document.querySelector('#filters form.filters-form');
+		if (!form) return false;
+		const name = form.querySelector('#filters-name');
+		const body = form.querySelector('#filters-content');
+		if (!name || !body) return false;
+		name.value = %q;
+		body.value = %q;
+		return true;
+	})()`, name, content))
+	if err != nil || !filled {
+		addResult("FILTERS", "FAIL", fmt.Sprintf("the filter editor's name and content fields could not be filled (err=%v)", err))
+		return
 	}
-	addResult("FILTERS", "PASS", fmt.Sprintf("filter editor rendered (raw Sieve textarea present); %s", writeNote))
+	defer deleteProbeFilter(ctx, name)
+	if err := clickElementLikeUser(ctx, "#filters .filters-save"); err != nil {
+		addResult("FILTERS", "FAIL", fmt.Sprintf("the filter save button could not be pressed: %v", err))
+		return
+	}
+	saved, ok := waitFilterNotice(ctx, 20*time.Second, func(n filterNoticeState) bool {
+		return strings.Contains(n.Notice, "saved.") && n.Name == name
+	})
+	if !ok {
+		addResult("FILTERS", "FAIL", fmt.Sprintf(
+			"pressing Save did not save the script: notice %q, editor %v, error %q", saved.Notice, saved.Editor, saved.Error))
+		return
+	}
+	addResult("FILTERS", "PASS", fmt.Sprintf(
+		"filter editor rendered (raw Sieve textarea present); a real press on Save stored %q and the page reported %q", name, saved.Notice))
+}
+
+// filterNoticeState is the filters page's post-save snapshot: the editor, the
+// script name it holds, and the notice or error the save reported.
+type filterNoticeState struct {
+	Editor bool   `json:"editor"`
+	Name   string `json:"name"`
+	Notice string `json:"notice"`
+	Error  string `json:"error"`
+}
+
+const filterNoticeProbeJS = `(() => {
+	const section = document.querySelector('#filters');
+	const name = section ? section.querySelector('#filters-name') : null;
+	const notice = section ? section.querySelector('.filters-notice') : null;
+	const err = section ? section.querySelector('.filters-error') : null;
+	return {
+		editor: !!section && !!section.querySelector('textarea[name=content]'),
+		name: name ? name.value : '',
+		notice: notice ? notice.textContent.trim() : '',
+		error: err ? err.textContent.trim() : ''
+	};
+})()`
+
+// waitFilterNotice polls the filters page until pred holds, returning the last
+// observed state.
+func waitFilterNotice(ctx context.Context, d time.Duration, pred func(filterNoticeState) bool) (filterNoticeState, bool) {
+	deadline := time.Now().Add(d)
+	var last filterNoticeState
+	for {
+		st, err := evalJSON[filterNoticeState](ctx, 5*time.Second, filterNoticeProbeJS)
+		if err == nil {
+			last = st
+			if pred(st) {
+				return st, true
+			}
+		}
+		if time.Now().After(deadline) {
+			return last, false
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// deleteProbeFilter removes the script the FILTERS check saved, pressing its
+// Delete link and the confirmation's button for real so reruns leave no
+// throwaway scripts behind. Cleanup is best-effort: the check's result is
+// already recorded.
+func deleteProbeFilter(ctx context.Context, name string) {
+	if err := clickElementLikeUser(ctx, "#filters .filters-delete"); err != nil {
+		return
+	}
+	if err := doSteps(ctx, 15*time.Second, chromedp.WaitVisible(chromedp.CSS("#filters.confirm-delete .btn-danger"))); err != nil {
+		return
+	}
+	if err := clickElementLikeUser(ctx, "#filters.confirm-delete .btn-danger"); err != nil {
+		return
+	}
+	waitFilterNotice(ctx, 15*time.Second, func(n filterNoticeState) bool {
+		return strings.Contains(n.Notice, "deleted.")
+	})
 }
 
 // ---------- CHECK: calendar agenda (best-effort CRUD) ----------
@@ -2718,14 +2843,11 @@ func checkCalendarViews(ctx context.Context, base string) {
 	}
 	monthWindow := month.Window
 
-	// Next moves the anchor on; Prev returns it.
-	if !clickCalendarJS(ctx, `(() => {
-		const a = document.querySelector('#calendar .calendar-nav a.next');
-		if (!a) return false;
-		a.click();
-		return true;
-	})()`) {
-		addResult("CALENDAR-VIEWS", "FAIL", "could not click Next")
+	// Next moves the anchor on; Prev returns it. Both are pressed for real:
+	// chromedp.Click would aim at the link's box centre, which an htmx swap or a
+	// sticky footer can move or cover, so the probe hit-tests the point instead.
+	if err := clickElementLikeUser(ctx, "#calendar .calendar-nav a.next"); err != nil {
+		addResult("CALENDAR-VIEWS", "FAIL", fmt.Sprintf("could not press Next: %v", err))
 		return
 	}
 	next, ok := waitCalendarViews(ctx, 10*time.Second, func(s calendarViewsState) bool {
@@ -2735,13 +2857,8 @@ func checkCalendarViews(ctx context.Context, base string) {
 		addResult("CALENDAR-VIEWS", "FAIL", fmt.Sprintf("Next did not change the window (still %q)", next.Window))
 		return
 	}
-	if !clickCalendarJS(ctx, `(() => {
-		const a = document.querySelector('#calendar .calendar-nav a.prev');
-		if (!a) return false;
-		a.click();
-		return true;
-	})()`) {
-		addResult("CALENDAR-VIEWS", "FAIL", "could not click Prev")
+	if err := clickElementLikeUser(ctx, "#calendar .calendar-nav a.prev"); err != nil {
+		addResult("CALENDAR-VIEWS", "FAIL", fmt.Sprintf("could not press Prev: %v", err))
 		return
 	}
 	if _, ok := waitCalendarViews(ctx, 10*time.Second, func(s calendarViewsState) bool {
@@ -2752,8 +2869,8 @@ func checkCalendarViews(ctx context.Context, base string) {
 	}
 
 	// Week: an hour grid of seven day columns.
-	if !clickCalendarView(ctx, "Week") {
-		addResult("CALENDAR-VIEWS", "FAIL", "could not click the Week selector")
+	if err := clickCalendarView(ctx, "Week"); err != nil {
+		addResult("CALENDAR-VIEWS", "FAIL", fmt.Sprintf("could not press the Week selector: %v", err))
 		return
 	}
 	week, ok := waitCalendarViews(ctx, 10*time.Second, func(s calendarViewsState) bool {
@@ -2768,16 +2885,21 @@ func checkCalendarViews(ctx context.Context, base string) {
 
 	// Clicking a day cell opens the create form prefilled with that date. The
 	// week grid is the hour grid, whose day columns carry the same create link.
+	// The date is read first and the press is a real one at a hit-tested point;
+	// the create-and-save half of this path is already driven for real by
+	// checkCalendarGrid's form, so this does not duplicate it.
 	clickedDate, err := evalJSON[string](ctx, 5*time.Second, `(() => {
 		const a = document.querySelector('#calendar .cell-date');
 		if (!a) return '';
 		const cell = a.closest('.calendar-cell, .hourgrid-day');
-		const date = cell ? (cell.getAttribute('data-date') || '') : '';
-		a.click();
-		return date;
+		return cell ? (cell.getAttribute('data-date') || '') : '';
 	})()`)
 	if err != nil || clickedDate == "" {
-		addResult("CALENDAR-VIEWS", "FAIL", fmt.Sprintf("could not click a day cell (err=%v date=%q)", err, clickedDate))
+		addResult("CALENDAR-VIEWS", "FAIL", fmt.Sprintf("could not read the first day cell (err=%v date=%q)", err, clickedDate))
+		return
+	}
+	if err := clickElementLikeUser(ctx, "#calendar .cell-date"); err != nil {
+		addResult("CALENDAR-VIEWS", "FAIL", fmt.Sprintf("could not press day cell %s: %v", clickedDate, err))
 		return
 	}
 	form, ok := waitCalendarViews(ctx, 10*time.Second, func(s calendarViewsState) bool { return s.Form })
@@ -2799,8 +2921,8 @@ func checkCalendarViews(ctx context.Context, base string) {
 	}
 
 	// Day: a single-column hour grid, marked with its day heading.
-	if !clickCalendarView(ctx, "Day") {
-		addResult("CALENDAR-VIEWS", "FAIL", "could not click the Day selector")
+	if err := clickCalendarView(ctx, "Day"); err != nil {
+		addResult("CALENDAR-VIEWS", "FAIL", fmt.Sprintf("could not press the Day selector: %v", err))
 		return
 	}
 	if _, ok := waitCalendarViews(ctx, 10*time.Second, func(s calendarViewsState) bool {
@@ -2815,21 +2937,11 @@ func checkCalendarViews(ctx context.Context, base string) {
 		monthWindow, clickedDate))
 }
 
-// clickCalendarJS evaluates a click expression and reports whether it ran.
-func clickCalendarJS(ctx context.Context, expr string) bool {
-	ok, err := evalJSON[bool](ctx, 5*time.Second, expr)
-	return err == nil && ok
-}
-
-// clickCalendarView clicks a Day/Week/Month/Agenda selector link by its text.
-func clickCalendarView(ctx context.Context, name string) bool {
-	expr := fmt.Sprintf(`(() => {
-		const a = Array.prototype.slice.call(document.querySelectorAll('#calendar .calendar-views a')).find(x => x.textContent.trim() === %q);
-		if (!a) return false;
-		a.click();
-		return true;
-	})()`, name)
-	return clickCalendarJS(ctx, expr)
+// clickCalendarView presses a Day/Week/Month/Agenda selector link, matched by
+// its text, at a hit-tested point inside the link.
+func clickCalendarView(ctx context.Context, name string) error {
+	finder := fmt.Sprintf(`Array.prototype.slice.call(document.querySelectorAll('#calendar .calendar-views a')).find(x => x.textContent.trim() === %q)`, name)
+	return clickPointLikeUser(ctx, elementHitPointJS(finder), "the "+name+" calendar view selector")
 }
 
 // waitCalendarViews polls the view probe until pred holds or the deadline
@@ -3309,8 +3421,9 @@ func confirmDeleteLikeUser(ctx context.Context) bool {
 	return waitCalendarDeleted(ctx, 20*time.Second)
 }
 
-// clickElementLikeUser presses and releases the left button at the centre of the
-// first element matching sel, the way a person does.
+// clickElementLikeUser presses and releases the left button at a point inside
+// the first element matching sel that genuinely receives the press, the way a
+// person does.
 //
 // This is deliberately not a programmatic a.click(): that fires the click event
 // alone, skipping pointerdown and pointerup, so a pointerdown handler that takes
@@ -3319,9 +3432,11 @@ func confirmDeleteLikeUser(ctx context.Context) bool {
 // also not a form submit: htmx sends the delete confirmation's form only on the
 // button's own click, and a press that arrives while the confirmation's request
 // is still in flight has its POST canceled by the client, which is how earlier
-// probes reported a click and left the event behind.
+// probes reported a click and left the event behind. The hit test is what keeps
+// a real press honest: the sticky `.app-footer` can cover the box centre of a
+// control scrolled into view, and a press there lands on the footer instead.
 func clickElementLikeUser(ctx context.Context, sel string) error {
-	return clickPointLikeUser(ctx, elementCentreJS(sel), sel)
+	return clickPointLikeUser(ctx, elementHitPointJS("document.querySelector("+strconv.Quote(sel)+")"), sel)
 }
 
 // clickPointLikeUser measures the viewport point the given expression reports and
@@ -3342,7 +3457,7 @@ func clickPointLikeUser(ctx context.Context, pointJS, what string) error {
 			return fmt.Errorf("decoding %s's click point: %w", what, err)
 		}
 		if len(point) != 2 {
-			return fmt.Errorf("%s rendered no visible box to click", what)
+			return fmt.Errorf("%s rendered no point that receives a click (missing, or covered by another layer)", what)
 		}
 		press := input.DispatchMouseEventParams{
 			Type:       input.DispatchMouseEventTypeMousePressed,
@@ -3360,17 +3475,28 @@ func clickPointLikeUser(ctx context.Context, pointJS, what string) error {
 	}))
 }
 
-// elementCentreJS returns the viewport point at the centre of the first element
-// matching sel, scrolled into view, or [] when there is no such element.
-func elementCentreJS(sel string) string {
+// elementHitPointJS returns a viewport point inside the element finder resolves,
+// scrolled into view, that hit-tests back to that element (or a descendant), or
+// [] when the element is missing or every candidate point is covered. The points
+// walk from the centre outward, so a control whose middle is covered by a sticky
+// footer still reports a corner a person can press.
+func elementHitPointJS(finder string) string {
 	return fmt.Sprintf(`(() => {
-	const el = document.querySelector(%q);
+	const el = %s;
 	if (!el) return [];
 	el.scrollIntoView({block: 'center'});
 	const r = el.getBoundingClientRect();
 	if (r.width === 0 || r.height === 0) return [];
-	return [r.left + r.width / 2, r.top + r.height / 2];
-})()`, sel)
+	for (const fy of [0.5, 0.25, 0.75, 0.1, 0.9]) {
+		for (const fx of [0.5, 0.1, 0.9, 0.25, 0.75]) {
+			const x = r.left + r.width * fx;
+			const y = r.top + r.height * fy;
+			const hit = document.elementFromPoint(x, y);
+			if (hit && (hit === el || el.contains(hit))) return [x, y];
+		}
+	}
+	return [];
+})()`, finder)
 }
 
 // waitHtmxSettled waits until no element reports an in-flight htmx request, so a
@@ -3484,28 +3610,126 @@ func checkCalendarGridClick(ctx context.Context, base string) {
 		addResult("CALENDAR-GRID-CLICK", "FAIL", fmt.Sprintf("clicking the block's title failed: %v", err))
 		return
 	}
+	if form, ok := waitGridEditForm(ctx, title, 10*time.Second); !ok {
+		addResult("CALENDAR-GRID-CLICK", "FAIL", fmt.Sprintf(
+			"a real mouse click on the day-grid block %q did not open its edit form (form open=%v, form title %q)",
+			title, form.Open, form.Title))
+		return
+	}
 
-	deadline := time.Now().Add(10 * time.Second)
+	// Rung two: an interrupted drag. A pointer that is cancelled mid-drag (a
+	// browser gesture takes it, the window loses focus) never delivers the click
+	// that follows a completed drag, so the "this drag ended in a click" flag
+	// must not outlive it and swallow the next genuine click on the block.
+	// Reload the day view so the form opened above is gone and the block is
+	// fresh, then drag, cancel the pointer, release the button, and click the
+	// title for real.
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Navigate(base+"/calendar?view=day&date="+date),
+		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-hourgrid")),
+	); err != nil {
+		addResult("CALENDAR-GRID-CLICK", "FAIL", fmt.Sprintf("could not reopen the day hour grid for the cancelled drag: %v", err))
+		return
+	}
+	before, ok := waitGridBlock(ctx, title, 10*time.Second)
+	if !ok {
+		addResult("CALENDAR-GRID-CLICK", "FAIL", fmt.Sprintf("probe event %q did not render for the cancelled drag", title))
+		return
+	}
+	if err := dragAndCancelGridBlock(ctx, title, before.X, before.Y, before.HourPx); err != nil {
+		addResult("CALENDAR-GRID-CLICK", "FAIL", fmt.Sprintf("could not interrupt a drag on %q: %v", title, err))
+		return
+	}
+	stale, _ := evalJSON[bool](ctx, 5*time.Second, fmt.Sprintf(`(() => {
+		const block = Array.prototype.slice.call(document.querySelectorAll('#calendar .calendar-hourgrid .grid-event')).find(b => {
+			const a = b.querySelector('a.title');
+			return a && a.textContent.trim() === %q;
+		});
+		return !!block && block.dataset.suppressClick === '1';
+	})()`, title))
+	if err := clickGridBlockTitleLikeUser(ctx, title); err != nil {
+		addResult("CALENDAR-GRID-CLICK", "FAIL", fmt.Sprintf("clicking the block's title after the cancelled drag failed: %v", err))
+		return
+	}
+	form, opened := waitGridEditForm(ctx, title, 10*time.Second)
+	if !opened {
+		addResult("CALENDAR-GRID-CLICK", "FAIL", fmt.Sprintf(
+			"a real mouse click on the day-grid block %q after a cancelled drag did not open its edit form (form open=%v, form title %q, stale suppress flag %v): the cancelled pointer left the drag's click-suppression behind",
+			title, form.Open, form.Title, stale))
+		return
+	}
+	addResult("CALENDAR-GRID-CLICK", "PASS", fmt.Sprintf(
+		"a real mouse click on %q's title in the day hour grid opened its edit form (focusable block, form title %q); the block's anchor received the click, not the block div; and after a real drag was cancelled mid-pointer the next real click on the same block opened the form again (stale suppress flag %v, form title %q)",
+		title, form.Title, stale, form.Title))
+}
+
+// waitGridEditForm polls the calendar's edit form until it is open for the
+// named event, returning the last observed state.
+func waitGridEditForm(ctx context.Context, title string, d time.Duration) (gridEditFormState, bool) {
+	deadline := time.Now().Add(d)
 	var last gridEditFormState
 	for {
 		st, err := evalJSON[gridEditFormState](ctx, 5*time.Second, gridEditFormProbeJS)
 		if err == nil {
 			last = st
 			if st.Open && st.Title == title {
-				addResult("CALENDAR-GRID-CLICK", "PASS", fmt.Sprintf(
-					"a real mouse click on %q's title in the day hour grid opened its edit form (focusable block, form title %q); the block's anchor received the click, not the block div",
-					title, st.Title))
-				return
+				return st, true
 			}
 		}
 		if time.Now().After(deadline) {
-			break
+			return last, false
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	addResult("CALENDAR-GRID-CLICK", "FAIL", fmt.Sprintf(
-		"a real mouse click on the day-grid block %q did not open its edit form (form open=%v, form title %q)",
-		title, last.Open, last.Title))
+}
+
+// dragAndCancelGridBlock presses the probe block, moves the pointer past the
+// drag threshold so the grid claims the gesture, then cancels that pointer with
+// a pointercancel event (which is how the browser reports a gesture the page
+// does not get to finish), and finally releases the mouse button so the input
+// state is clean. The pointer id is the real one the press produced, read from a
+// one-shot listener, so the cancel targets the live gesture rather than a
+// made-up one.
+func dragAndCancelGridBlock(ctx context.Context, title string, x, y, dy float64) error {
+	if _, err := evalJSON[bool](ctx, 5*time.Second, `(() => {
+		window.__probePointerId = null;
+		document.addEventListener('pointerdown', e => { window.__probePointerId = e.pointerId; }, {capture: true, once: true});
+		return true;
+	})()`); err != nil {
+		return err
+	}
+	if err := doSteps(ctx, 10*time.Second,
+		chromedp.MouseEvent(chromedp.MousePressed, x, y, chromedp.Button("left")),
+		chromedp.MouseEvent(chromedp.MouseMoved, x, y+dy/2, chromedp.Button("left")),
+		chromedp.MouseEvent(chromedp.MouseMoved, x, y+dy, chromedp.Button("left")),
+	); err != nil {
+		return err
+	}
+	id, err := evalJSON[int](ctx, 5*time.Second, `(() => window.__probePointerId === null ? -1 : window.__probePointerId)()`)
+	if err != nil {
+		return err
+	}
+	if id < 0 {
+		return errors.New("the press did not arm a pointer")
+	}
+	cancelled, err := evalJSON[bool](ctx, 5*time.Second, fmt.Sprintf(`(() => {
+		const block = Array.prototype.slice.call(document.querySelectorAll('#calendar .calendar-hourgrid .grid-event')).find(b => {
+			const a = b.querySelector('a.title');
+			return a && a.textContent.trim() === %q;
+		});
+		if (!block) return false;
+		block.dispatchEvent(new PointerEvent('pointercancel', {pointerId: %d, bubbles: true, cancelable: true}));
+		return true;
+	})()`, title, id))
+	if err != nil {
+		return err
+	}
+	if !cancelled {
+		return errors.New("the dragged block disappeared before the pointer could be cancelled")
+	}
+	return doSteps(ctx, 10*time.Second,
+		chromedp.MouseEvent(chromedp.MouseReleased, x, y+dy, chromedp.Button("left")),
+	)
 }
 
 // clickGridBlockTitleLikeUser presses and releases the left button at the point
@@ -3846,7 +4070,129 @@ func checkContacts(ctx context.Context, base string) {
 			"contacts page rendered (search box + list region); note: CardDAV unreachable (%q)", strings.TrimSpace(st.Error)))
 		return
 	}
-	addResult("CONTACTS", "PASS", "contacts page rendered: search box and address-book list region present")
+	// The address book answered, so drive the save the way a person does: fill
+	// the form and press its own submit button for real. The shots capture used
+	// form.requestSubmit() here, which never exercises the button or its
+	// pointerdown path, and the smoke check was render-only.
+	name := fmt.Sprintf("spike-contact-%d", time.Now().UnixNano())
+	email := name + "@example.test"
+	filled, err := evalJSON[bool](ctx, 5*time.Second, fmt.Sprintf(`(() => {
+		const form = document.querySelector('#contact-form');
+		if (!form) return false;
+		const name = form.querySelector('#contact-name');
+		const emails = form.querySelector('#contact-emails');
+		if (!name || !emails) return false;
+		name.value = %q;
+		emails.value = %q;
+		return true;
+	})()`, name, email))
+	if err != nil || !filled {
+		addResult("CONTACTS", "FAIL", fmt.Sprintf("the contact form's name and email fields could not be filled (err=%v)", err))
+		return
+	}
+	defer deleteProbeContactLikeUser(ctx, name)
+	// The save button is the form's last direct submit child: the address-row
+	// add/remove buttons are submits too and come earlier in the form.
+	if err := clickElementLikeUser(ctx, "#contact-form > button[type=submit]:last-of-type"); err != nil {
+		addResult("CONTACTS", "FAIL", fmt.Sprintf("the contact save button could not be pressed: %v", err))
+		return
+	}
+	saved, ok := waitContactSaved(ctx, 20*time.Second, name)
+	if !ok {
+		addResult("CONTACTS", "FAIL", fmt.Sprintf(
+			"pressing Add contact did not save %q: notice %q, rows %v, error %q",
+			name, saved.Notice, saved.Names, saved.Error))
+		return
+	}
+	addResult("CONTACTS", "PASS", fmt.Sprintf(
+		"contacts page rendered: search box and address-book list region present; a real press on Add contact saved %q and the page reported %q with it listed",
+		name, saved.Notice))
+}
+
+// contactSaveState is the contacts page's post-save snapshot: the rendered
+// notice, the error line if the save was refused, and the display names of the
+// rows the list rendered.
+type contactSaveState struct {
+	Notice string   `json:"notice"`
+	Error  string   `json:"error"`
+	Names  []string `json:"names"`
+}
+
+const contactSaveProbeJS = `(() => {
+	const section = document.querySelector('#contacts');
+	const notice = section ? section.querySelector('.contacts-notice') : null;
+	const err = section ? section.querySelector('.contacts-error') : null;
+	const names = Array.prototype.map.call(document.querySelectorAll('#contacts-list .contact-row .contact-name'),
+		n => n.textContent.trim());
+	return {
+		notice: notice ? notice.textContent.trim() : '',
+		error: err ? err.textContent.trim() : '',
+		names: names
+	};
+})()`
+
+// waitContactSaved polls the contacts page until the notice reports the save and
+// the list carries the saved name, returning the last observed state.
+func waitContactSaved(ctx context.Context, d time.Duration, name string) (contactSaveState, bool) {
+	deadline := time.Now().Add(d)
+	var last contactSaveState
+	for {
+		st, err := evalJSON[contactSaveState](ctx, 5*time.Second, contactSaveProbeJS)
+		if err == nil {
+			last = st
+			if strings.Contains(st.Notice, "Contact saved.") && slices.Contains(st.Names, name) {
+				return st, true
+			}
+		}
+		if time.Now().After(deadline) {
+			return last, false
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// deleteProbeContactLikeUser removes the contact the CONTACTS check saved so
+// reruns leave no probe rows behind: it opens the row's own Edit form and
+// presses its Delete link and the confirmation's button, all real presses.
+// Cleanup is best-effort; the check's result is already recorded.
+func deleteProbeContactLikeUser(ctx context.Context, name string) {
+	finder := fmt.Sprintf(`(() => {
+		const row = Array.prototype.slice.call(document.querySelectorAll('#contacts .contact-row')).find(r => {
+			const n = r.querySelector('.contact-name');
+			return n && n.textContent.trim() === %q;
+		});
+		return row ? row.querySelector('button') : null;
+	})()`, name)
+	if err := clickPointLikeUser(ctx, elementHitPointJS(finder), "the probe contact's edit button"); err != nil {
+		return
+	}
+	if err := doSteps(ctx, 15*time.Second, chromedp.WaitVisible(chromedp.CSS("#contacts .contact-delete"))); err != nil {
+		return
+	}
+	if err := clickElementLikeUser(ctx, "#contacts .contact-delete"); err != nil {
+		return
+	}
+	if err := doSteps(ctx, 15*time.Second, chromedp.WaitVisible(chromedp.CSS("#contacts.confirm-delete .btn-danger"))); err != nil {
+		return
+	}
+	if err := clickElementLikeUser(ctx, "#contacts.confirm-delete .btn-danger"); err != nil {
+		return
+	}
+	// Wait for the delete to land, or the next check's navigation would cancel
+	// the in-flight request and leave the probe row behind.
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		remaining, err := evalJSON[bool](ctx, 5*time.Second, fmt.Sprintf(`(() => {
+			return Array.prototype.some.call(document.querySelectorAll('#contacts-list .contact-row .contact-name'), n => n.textContent.trim() === %q);
+		})()`, name))
+		if err == nil && !remaining {
+			return
+		}
+		if time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 // ---------- summary ----------

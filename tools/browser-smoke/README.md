@@ -34,9 +34,12 @@ plumbing they share lives in the `probe` package.
   the action layer (`Esc` closing an open message, `d` opening the checked set's
   delete confirmation, and a move to Trash announcing the undo toast that moves
   the message back), login failure (the 4xx fragment swaps in place), CSRF
-  failure (a rendered error fragment, not plain text), filters, calendar (agenda
-  + month/week/day views and day-cell create), open-tab alarm reminders,
-  contacts, the iMIP invitation (RSVP) banner, the compose upload indicator, and
+  failure (a rendered error fragment, not plain text), the settings save, filters
+  (including a real save when the editor renders), calendar (agenda +
+  month/week/day views, a real view switch and day-cell create, and a
+  `CALENDAR-GRID-CLICK` that opens an event by a real press after both a plain
+  click and a cancelled drag), open-tab alarm reminders, contacts (search plus a
+  real save), the iMIP invitation (RSVP) banner, the compose upload indicator, and
   the compose send completion.
   A `SKIP` is expected where a dependency is absent (see gotchas).
 - `cmd/diag` — the **diagnostic counterpart**. Each check prints the raw measured
@@ -92,7 +95,7 @@ for the full procedure.
 
 ```sh
 cd tools/browser-smoke
-go run ./cmd/smoke     # expect 23 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
+go run ./cmd/smoke     # expect 27 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
 go run ./cmd/diag      # expect all PASS
 go build -o /tmp/geometry ./cmd/geometry && /tmp/geometry -base http://127.0.0.1:8081 -check
 go run ./cmd/shots -out /tmp/shots
@@ -375,7 +378,10 @@ Limits, not plans:
   external link, clicks it inside the frame with a real mouse press, and asserts
   the leave warning, its Continue tab and its Go back.
 - ManageSieve (4190) is unreachable on the reference server: the filter editor
-  renders, but its write path `SKIP`s with the observed reason.
+  renders, but its write path `SKIP`s with the observed reason. Against a
+  ManageSieve server (a local double is enough) `FILTERS` saves a throwaway
+  script through a real press and deletes it again, so the write path is gated
+  too.
 - **Warm cache:** the message-list checks read the app's envelope cache. After a
   re-seed (`scripts/seed-mail.sh test1`), restart the app
   so its first long poll reconciles the cache before you run the probes (it does
@@ -390,6 +396,16 @@ Limits, not plans:
   to the product. The checks are known-good against Chrome for Testing
   **155.0.8059.39**; if the drag assertion starts failing after a toolchain
   change, confirm the version before filing a product bug.
+- **Press controls like a user, not from inside the page.** The smoke checks
+  that press something measure the target's box, hit-test candidate points with
+  `document.elementFromPoint` (walking from the centre outward) and dispatch a
+  real CDP press/release only at a point that reaches the control
+  (`clickElementLikeUser` / `elementHitPointJS`). This is what keeps a press
+  honest where the sticky `.app-footer` covers a control's box centre, and it
+  still fires `pointerdown`/`pointerup`, which a programmatic `.click()` does
+  not. Use it for new controls; a programmatic click keeps the blind spot that
+  let the day/week grid regression through.
+
 - **Click tight inline boxes from inside the page.** `chromedp.Click`
   synthesises a mouse event from the node's box model, and for a snug inline
   anchor it can land a pixel or two outside the element: `cmd/shots`'

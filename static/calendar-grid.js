@@ -245,6 +245,24 @@
     paint(drag.block, drag.win, drag.start, drag.end);
   }
 
+  // onPointerCancel drops an interrupted gesture: the pointer was taken away
+  // (a browser gesture, the window losing focus), so there is no release to
+  // persist and no click follows. It must not leave the suppress flag a
+  // completed drag sets, because that flag would swallow the next genuine
+  // click on the block.
+  function onPointerCancel(event) {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    var d = drag;
+    drag = null;
+    d.block.classList.remove("dragging");
+    delete d.block.dataset.suppressClick;
+    try {
+      d.block.releasePointerCapture(event.pointerId);
+    } catch {
+      // Already released.
+    }
+  }
+
   function onPointerUp(event) {
     if (!drag || event.pointerId !== drag.pointerId) return;
     var d = drag;
@@ -312,7 +330,7 @@
   document.addEventListener("pointerdown", onPointerDown, true);
   document.addEventListener("pointermove", onPointerMove, true);
   document.addEventListener("pointerup", onPointerUp, true);
-  document.addEventListener("pointercancel", onPointerUp, true);
+  document.addEventListener("pointercancel", onPointerCancel, true);
   document.addEventListener("click", onClick, true);
   document.addEventListener("keydown", onKeyDown);
   document.addEventListener("htmx:after:swap", onAfterSwap);
