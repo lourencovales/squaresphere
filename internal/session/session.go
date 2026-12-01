@@ -139,8 +139,13 @@ func (r *Repository) PurgeExpired(ctx context.Context) (int64, error) {
 
 // CapSessionsPerUser keeps at most max sessions for userID, deleting the least
 // recently seen first, and returns the number deleted. max must be at least 1:
-// a smaller cap would delete the session the caller is holding. keepID names
-// the session that must survive the cap.
+// a smaller cap would delete the session the caller is holding.
+//
+// keepID names the session that must survive the cap — the caller just created
+// it — and an empty or unknown id keeps nothing in particular. The ordering
+// sorts the named row ahead of every other one, so it takes the first slot and
+// the remaining max-1 go to the most recently seen others; when it names no row
+// the cap still keeps max sessions.
 func (r *Repository) CapSessionsPerUser(ctx context.Context, userID int64, max int, keepID string) (int64, error) {
 	if max < 1 {
 		return 0, fmt.Errorf("cap sessions per user %d: max must be at least 1", userID)
@@ -150,10 +155,10 @@ DELETE FROM sessions
 WHERE user_id = $1 AND id NOT IN (
 	SELECT id FROM sessions
 	WHERE user_id = $1
-	ORDER BY last_seen DESC, created_at DESC, id DESC
-	LIMIT $2
+	ORDER BY (id = $2) DESC, last_seen DESC, created_at DESC, id DESC
+	LIMIT $3
 )`
-	tag, err := r.pool.Exec(ctx, query, userID, max)
+	tag, err := r.pool.Exec(ctx, query, userID, keepID, max)
 	if err != nil {
 		return 0, fmt.Errorf("cap sessions for user %d: %w", userID, err)
 	}

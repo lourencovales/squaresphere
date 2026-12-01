@@ -99,7 +99,17 @@ func (f *fakeSessionStore) CapSessionsPerUser(_ context.Context, userID int64, m
 			rows = append(rows, row{id, s.LastSeen})
 		}
 	}
-	slices.SortFunc(rows, func(a, b row) int { return b.seen.Compare(a.seen) })
+	// Same rule as the real stores: the named session takes the first slot and
+	// the rest go to the most recently seen others.
+	slices.SortFunc(rows, func(a, b row) int {
+		if (a.id == keepID) != (b.id == keepID) {
+			if a.id == keepID {
+				return -1
+			}
+			return 1
+		}
+		return b.seen.Compare(a.seen)
+	})
 	var deleted int64
 	for _, r := range rows[min(max, len(rows)):] {
 		delete(f.rows, r.id)
