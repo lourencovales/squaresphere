@@ -245,6 +245,8 @@ type PartClass struct {
 // cannot disagree about which part is the body, which is an attachment and
 // which is inline. They did, on an alternative part with two renderable HTML
 // siblings and on a Content-ID image with no disposition, before it existed.
+//
+// A text part carrying a filename is both a body candidate and an attachment.
 func Classify(h PartHeader) PartClass {
 	mediaType := strings.ToLower(h.MediaType)
 	disposition := strings.ToLower(h.Disposition)
@@ -257,9 +259,14 @@ func Classify(h PartHeader) PartClass {
 
 	explicitAttachment := strings.EqualFold(disposition, "attachment")
 	text := mediaType == "text/plain" || mediaType == "text/html"
+	// A named text part is both a candidate body and an attachment: older
+	// Outlook and several list mailers send a log or a report as a second
+	// text/plain part carrying a name parameter and no disposition, and neither
+	// reading alone reaches the reader. Only an unnamed text part is body text
+	// alone.
 	return PartClass{
 		Body:       text && !explicitAttachment,
-		Attachment: !text || explicitAttachment,
+		Attachment: !text || explicitAttachment || h.Filename != "",
 		Inline:     strings.EqualFold(disposition, "inline") || (h.ContentID != "" && !explicitAttachment),
 	}
 }

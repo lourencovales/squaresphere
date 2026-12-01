@@ -290,6 +290,10 @@ type bodyAgreementRow struct {
 	message  string
 	bs       goimap.BodyStructure
 	sections map[string][]byte
+	// wantAttachments is the attachment set both paths must report, rendered by
+	// describeAttachments. A named text part is on it as well as in the body
+	// (ticket 01: a text part carrying a filename is both).
+	wantAttachments []string
 }
 
 // bodyAgreementRows is the one table both open paths are driven from. Every row
@@ -327,7 +331,8 @@ func bodyAgreementRows() []bodyAgreementRow {
 				textLeaf("plain", 11, map[string]string{"charset": "utf-8"}),
 				textLeaf("plain", 9, map[string]string{"name": "log.txt"}),
 			}},
-			sections: map[string][]byte{"1": []byte("PLAIN BODY"), "2": []byte("LOG TEXT")},
+			sections:        map[string][]byte{"1": []byte("PLAIN BODY"), "2": []byte("LOG TEXT")},
+			wantAttachments: []string{"log.txt|text/plain||inline=false"},
 		},
 		{
 			name:    "named plain with an inline disposition",
@@ -342,7 +347,8 @@ func bodyAgreementRows() []bodyAgreementRow {
 					},
 				},
 			}},
-			sections: map[string][]byte{"1": []byte("PLAIN BODY"), "2": []byte("LOG TEXT")},
+			sections:        map[string][]byte{"1": []byte("PLAIN BODY"), "2": []byte("LOG TEXT")},
+			wantAttachments: []string{"log.txt|text/plain|inline|inline=true"},
 		},
 		{
 			name: "text attachment with a filename",
@@ -354,7 +360,8 @@ func bodyAgreementRows() []bodyAgreementRow {
 				textLeaf("plain", 11, map[string]string{"charset": "utf-8"}),
 				attachmentPart("text", "plain", "report.txt", "7bit", 8),
 			}},
-			sections: map[string][]byte{"1": []byte("PLAIN BODY")},
+			sections:        map[string][]byte{"1": []byte("PLAIN BODY")},
+			wantAttachments: []string{"report.txt|text/plain|attachment|inline=false"},
 		},
 		{
 			name: "image referenced by Content-ID with no disposition",
@@ -367,7 +374,8 @@ func bodyAgreementRows() []bodyAgreementRow {
 				textLeaf("plain", 11, map[string]string{"charset": "utf-8"}),
 				attachmentLeaf("image", "png", "<pixel-1>", ""),
 			}},
-			sections: map[string][]byte{"1": []byte("PLAIN BODY")},
+			sections:        map[string][]byte{"1": []byte("PLAIN BODY")},
+			wantAttachments: []string{"pixel.png|image/png||inline=true"},
 		},
 		{
 			name:    "iMIP calendar part",
@@ -424,8 +432,13 @@ func TestClassifyAgreesAcrossBothOpenPaths(t *testing.T) {
 			if got, want := opened.Message.HTML, parsed.HTML; got != want {
 				t.Errorf("HTML = %q on the IMAP path, %q on the parse path, want one answer", got, want)
 			}
-			if got, want := describeAttachments(opened.Message.Attachments), describeAttachments(parsed.Attachments); !slices.Equal(got, want) {
-				t.Errorf("Attachments = %v on the IMAP path, %v on the parse path, want one set", got, want)
+			imapAtts := describeAttachments(opened.Message.Attachments)
+			parseAtts := describeAttachments(parsed.Attachments)
+			if !slices.Equal(imapAtts, parseAtts) {
+				t.Errorf("Attachments = %v on the IMAP path, %v on the parse path, want one set", imapAtts, parseAtts)
+			}
+			if !slices.Equal(imapAtts, row.wantAttachments) {
+				t.Errorf("Attachments = %v, want %v", imapAtts, row.wantAttachments)
 			}
 			if got, want := len(opened.Message.Calendars), len(parsed.Calendars); got != want {
 				t.Errorf("Calendars = %d on the IMAP path, %d on the parse path, want one count", got, want)
