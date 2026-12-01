@@ -165,6 +165,6 @@ func moveServerExists(t *testing.T, host string, port int, user, pass, mailbox s
 // compile-time proof the cache repositories satisfy the move seams directly, so
 // the production wiring needs no adapter for either half.
 var (
-	_ imap.EnvelopeDeleter    = (*cache.EnvelopeRepository)(nil)
-	_ imap.MailboxInvalidator = (*cache.IndexRepository)(nil)
+	_ imap.EnvelopeDeleter = (*cache.EnvelopeRepository)(nil)
+	_ imap.MailboxIndex    = (*cache.IndexRepository)(nil)
 )

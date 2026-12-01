@@ -369,3 +369,51 @@ func TestRealtimeFilterResetsThePolledPage(t *testing.T) {
 		t.Errorf("re-armed poll does not reset the page (%q):\n%s", want, rec.Body.String())
 	}
 }
+
+// TestRealtimeReconcilesAFolderTheWatcherCapLeftUnwatched proves the fallback
+// that keeps a folder past the watcher cap current: it has no IDLE connection,
+// so no event can ever arrive for it, and every poll reconciles it at arm time
+// instead of blocking on an event that will not come. Without this the second
+// open folder would stop updating entirely, which is a worse bug than the
+// watcher churn the cap's eviction caused.
+func TestRealtimeReconcilesAFolderTheWatcherCapLeftUnwatched(t *testing.T) {
+	store := &fakeMessageStore{
+		rows:        []MailMessage{{UID: 4, Subject: "unwatched but current"}},
+		syncChanged: true,
+	}
+	factory := &fakeWatcherFactory{}
+	mgr := NewWatcherManager(factory.new, WatcherManagerOptions{
+		// A grace longer than one poll, as production runs: the pinned INBOX
+		// watcher survives between re-arms, so the second poll must not dial again.
+		IdleTimeout:        time.Minute,
+		MaxWatchersPerUser: 1, // INBOX only, so every other folder is left unwatched
+		Logger:             discardLogger(),
+	})
+	t.Cleanup(mgr.Close)
+	s := realtimeTestServer(t, store, nil, mgr)
+
+	for poll := 1; poll <= 2; poll++ {
+		req := messageRequest(t, "/mail/updates?folder=Sent&page=1")
+		req.Header.Set("HX-Request", "true")
+		rec := httptest.NewRecorder()
+		done := make(chan struct{})
+		go func() { s.handleMailUpdates(rec, req); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("poll %d blocked: an unwatched folder must reconcile at arm time, not wait for an event that cannot arrive", poll)
+		}
+		if rec.Code != http.StatusOK {
+			t.Fatalf("poll %d: status = %d, want 200", poll, rec.Code)
+		}
+		if body := rec.Body.String(); !strings.Contains(body, "unwatched but current") {
+			t.Fatalf("poll %d: response does not carry the reconciled list:\n%s", poll, body)
+		}
+		if got := store.syncCalls; got != poll {
+			t.Fatalf("poll %d: sync calls = %d, want %d (every poll reconciles an unwatched folder)", poll, got, poll)
+		}
+	}
+	if got := factory.count(); got != 1 {
+		t.Errorf("watchers created = %d, want 1 (the pinned INBOX only)", got)
+	}
+}

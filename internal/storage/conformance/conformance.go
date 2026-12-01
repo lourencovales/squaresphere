@@ -107,6 +107,7 @@ func Cases() []Case {
 		{"search_all_spans_mailboxes_with_folder_attribution", caseSearchAllSpansMailboxesWithFolderAttribution},
 		{"search_partial_word_matches", caseSearchPartialWordMatches},
 		{"search_address_span_matches_single_address", caseSearchAddressSpanMatchesSingleAddress},
+		{"mailbox_index_record_expunged_clamps_at_zero", caseMailboxIndexRecordExpungedClampsAtZero},
 	}
 }
 
@@ -779,6 +780,46 @@ func caseMailboxIndexInvalidateDropsTheRow(ctx context.Context, s Store) error {
 	// two moves into the same destination both invalidate it.
 	if err := s.Index.Invalidate(ctx, userID, destination.Mailbox); err != nil {
 		return fmt.Errorf("second Invalidate(%q): %w", destination.Mailbox, err)
+	}
+	return nil
+}
+
+// caseMailboxIndexRecordExpungedClampsAtZero pins the delete and move paths'
+// cache contract: the cached count drops with the messages the app expunged, so
+// the next sync's append-only rung still reconciles the server's smaller EXISTS
+// with the index instead of rebuilding the whole folder. The count floors at
+// zero, and a mailbox with no row is not an error.
+func caseMailboxIndexRecordExpungedClampsAtZero(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-index-expunge@example.org")
+	if err != nil {
+		return err
+	}
+	state := cache.MailboxState{
+		UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UIDNext: 10, HighestModSeq: 4, Exists: 3,
+	}
+	if err := s.Index.Update(ctx, state); err != nil {
+		return fmt.Errorf("Update: %w", err)
+	}
+	if err := s.Index.RecordExpunged(ctx, userID, "INBOX", 2); err != nil {
+		return fmt.Errorf("RecordExpunged(2): %w", err)
+	}
+	state.Exists = 1
+	if got, err := s.Index.Get(ctx, userID, "INBOX"); err != nil || got != state {
+		return fmt.Errorf("index after expunging 2 of 3 = (%+v, %v), want %+v", got, err, state)
+	}
+	// A batch that overlaps messages the cache already stopped counting must
+	// floor at zero rather than wrap: the column is unsigned in the seam.
+	if err := s.Index.RecordExpunged(ctx, userID, "INBOX", 5); err != nil {
+		return fmt.Errorf("RecordExpunged(5) past zero: %w", err)
+	}
+	state.Exists = 0
+	if got, err := s.Index.Get(ctx, userID, "INBOX"); err != nil || got != state {
+		return fmt.Errorf("index after expunging past zero = (%+v, %v), want %+v", got, err, state)
+	}
+	// A delete can land before the first sync has recorded a row; that is not a
+	// failure, it is a folder the next sync rebuilds from nothing.
+	if err := s.Index.RecordExpunged(ctx, userID, "NeverSynced", 1); err != nil {
+		return fmt.Errorf("RecordExpunged on a mailbox with no row: %w", err)
 	}
 	return nil
 }

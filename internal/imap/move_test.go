@@ -122,6 +122,22 @@ type moveCache struct {
 	deleteFails   map[uint32]error
 	invalidated   []string
 	invalidateErr error
+	// expunged is every (mailbox, count) the Mover reported to the index, so a
+	// test can prove the source's cached count followed the moved messages out.
+	expunged []moveCacheExpunge
+}
+
+// moveCacheExpunge is one recorded RecordExpunged call.
+type moveCacheExpunge struct {
+	mailbox string
+	n       uint32
+}
+
+// RecordExpunged subtracts n from the source's cached count, the half of the
+// move's bookkeeping that keeps the next sync patching rather than rebuilding.
+func (c *moveCache) RecordExpunged(_ context.Context, _ int64, mailbox string, n uint32) error {
+	c.expunged = append(c.expunged, moveCacheExpunge{mailbox: mailbox, n: n})
+	return nil
 }
 
 func (c *moveCache) Delete(_ context.Context, userID int64, mailbox string, uidValidity, uid uint32) error {
@@ -171,6 +187,11 @@ func TestMoverMovesOneMessage(t *testing.T) {
 	}
 	if !slices.Equal(cache.invalidated, []string{"Archive"}) {
 		t.Errorf("invalidated = %v, want [Archive]", cache.invalidated)
+	}
+	// The source's cached count loses the moved message, so the next sync
+	// patches the source rather than rebuilding it.
+	if want := []moveCacheExpunge{{mailbox: "INBOX", n: 1}}; !slices.Equal(cache.expunged, want) {
+		t.Errorf("recorded expunges = %v, want %v", cache.expunged, want)
 	}
 }
 

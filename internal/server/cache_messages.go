@@ -54,9 +54,11 @@ func (a registryAcquirer) Acquire(ctx context.Context, username, password string
 // folderSyncer is the sync command surface the store drives over one lease.
 // *imap.Syncer satisfies it; a test injects a fake to observe that the
 // background fill is detached from the request context and shared by
-// single flight.
+// single flight. Plan is the ladder's verdict on its own, so the store can hand
+// a rebuild to the progressive path instead of paying for it on the request.
 type folderSyncer interface {
-	Sync(ctx context.Context, conn imap.MailboxConn, userID int64, mailbox string, pageSize int) (imap.SyncResult, error)
+	Plan(ctx context.Context, conn imap.MailboxConn, userID int64, mailbox string) (imap.SyncPlan, error)
+	Execute(ctx context.Context, conn imap.MailboxConn, userID int64, mailbox string, pageSize int, plan imap.SyncPlan) (imap.SyncResult, error)
 	StartColdSync(ctx context.Context, conn imap.MailboxConn, userID int64, mailbox string, pageSize int, branch imap.SyncBranch) (*imap.ColdSync, error)
 	FillColdSync(ctx context.Context, conn imap.MailboxConn, cs *imap.ColdSync) (int, bool, error)
 }
@@ -142,10 +144,10 @@ func (s *CachedMessageStore) list(ctx context.Context, q MessageQuery, uidValidi
 }
 
 // SyncFolder brings q's folder up to date. A complete folder takes the
-// incremental ladder (valid/patch/rebuild) on this request's context; a folder
-// that is unsynced or still syncing is populated progressively, newest page
-// first, with older pages filled by one detached background worker that
-// concurrent requests share.
+// validation ladder on this request's context — valid and patch are cheap
+// enough — while a rebuild, a wipe, an unsynced folder or one still syncing goes
+// through the progressive path: newest page first, older pages filled by one
+// detached background worker that concurrent requests share.
 func (s *CachedMessageStore) SyncFolder(ctx context.Context, q MessageQuery) (bool, error) {
 	state, err := s.index.Get(ctx, q.UserID, q.Mailbox)
 	switch {
@@ -157,34 +159,55 @@ func (s *CachedMessageStore) SyncFolder(ctx context.Context, q MessageQuery) (bo
 	default:
 		return false, err
 	}
+	return false, s.progressiveSync(ctx, q, imap.BranchRebuild)
+}
 
+// progressiveSync populates q's folder newest page first through the single
+// flight: page 1 is written on this request, the older pages by one detached
+// worker on the won't-cancel background context. branch is why the folder is
+// being filled — a cold start, a UIDVALIDITY wipe or a ladder rebuild — and is
+// carried to the result so a caller can tell them apart.
+//
+// It reports no change: the list render path already syncs and re-renders a
+// folder that needs it, so an arm-time swap is unnecessary. It must not report
+// one either — a still-filling folder would re-arm the poll immediately and
+// hot-loop until the background fill finished.
+func (s *CachedMessageStore) progressiveSync(ctx context.Context, q MessageQuery, branch imap.SyncBranch) error {
 	var cs *imap.ColdSync
 	key := syncKey{userID: q.UserID, mailbox: q.Mailbox}
-	err = s.flight.do(ctx, key,
+	return s.flight.do(ctx, key,
 		func(ctx context.Context) error {
 			var cerr error
-			cs, cerr = s.beginColdSync(ctx, q)
+			cs, cerr = s.beginColdSync(ctx, q, branch)
 			return cerr
 		},
 		func() { s.fillColdSync(ctx, q, cs) },
 	)
-	// A cold sync reports no change: the list render path already cold-syncs and
-	// re-renders a folder that needs it, so an arm-time swap is unnecessary. It
-	// must not report one either: a still-filling folder would re-arm the poll
-	// immediately and hot-loop until the background fill finished.
-	return false, err
 }
 
-// incrementalSync runs the validation ladder on a complete folder on the
-// request's context. Its boolean reports whether the ladder took a branch that
-// changed the cache, so a caller can decide whether a re-read is worthwhile.
+// incrementalSync runs the validation ladder on a complete folder. It asks for
+// the ladder's verdict first, because the verdict decides where the work runs: a
+// valid or patch branch finishes here on the request's context, while a rebuild
+// or a wipe is a whole-mailbox fetch that goes to the progressive path, so no
+// request is ever held for a folder's every header. Its boolean reports whether
+// the cache changed, so a caller can decide whether a re-read is worthwhile; a
+// rebuild reports no change, because it is handed off unfinished.
 func (s *CachedMessageStore) incrementalSync(ctx context.Context, q MessageQuery) (bool, error) {
 	lease, err := s.leases.Acquire(ctx, q.Username, q.Password)
 	if err != nil {
 		return false, err
 	}
+	plan, err := s.syncer.Plan(ctx, lease, q.UserID, q.Mailbox)
+	if err != nil {
+		lease.Release()
+		return false, err
+	}
+	if plan.Branch == imap.BranchRebuild || plan.Branch == imap.BranchWipe {
+		lease.Release()
+		return false, s.progressiveSync(ctx, q, plan.Branch)
+	}
 	defer lease.Release()
-	res, err := s.syncer.Sync(ctx, lease, q.UserID, q.Mailbox, imap.DefaultSyncPageSize)
+	res, err := s.syncer.Execute(ctx, lease, q.UserID, q.Mailbox, imap.DefaultSyncPageSize, plan)
 	if err != nil {
 		return false, err
 	}
@@ -194,13 +217,13 @@ func (s *CachedMessageStore) incrementalSync(ctx context.Context, q MessageQuery
 // beginColdSync writes q's newest page and returns the handle the background
 // worker advances. It runs on the request's bounded context so page 1 cannot
 // hang the request.
-func (s *CachedMessageStore) beginColdSync(ctx context.Context, q MessageQuery) (*imap.ColdSync, error) {
+func (s *CachedMessageStore) beginColdSync(ctx context.Context, q MessageQuery, branch imap.SyncBranch) (*imap.ColdSync, error) {
 	lease, err := s.leases.Acquire(ctx, q.Username, q.Password)
 	if err != nil {
 		return nil, err
 	}
 	defer lease.Release()
-	return s.syncer.StartColdSync(ctx, lease, q.UserID, q.Mailbox, imap.DefaultSyncPageSize, imap.BranchRebuild)
+	return s.syncer.StartColdSync(ctx, lease, q.UserID, q.Mailbox, imap.DefaultSyncPageSize, branch)
 }
 
 // fillColdSync writes the older pages of cs on a context detached from the
@@ -411,7 +434,7 @@ func (s *CachedMessageStore) DeleteMessage(ctx context.Context, q MessageOpenQue
 		return err
 	}
 	defer lease.Release()
-	_, err = imap.NewDeleter(s.envelopes).DeleteMany(ctx, lease, q.UserID, q.Mailbox, []goimap.UID{goimap.UID(q.UID)})
+	_, err = imap.NewDeleter(s.envelopes, s.index).DeleteMany(ctx, lease, q.UserID, q.Mailbox, []goimap.UID{goimap.UID(q.UID)})
 	return err
 }
 
@@ -459,7 +482,7 @@ func (s *CachedMessageStore) DeleteMany(ctx context.Context, q BulkQuery) (imap.
 	for i, uid := range q.UIDs {
 		uids[i] = goimap.UID(uid)
 	}
-	return imap.NewDeleter(s.envelopes).DeleteMany(ctx, lease, q.UserID, q.Mailbox, uids)
+	return imap.NewDeleter(s.envelopes, s.index).DeleteMany(ctx, lease, q.UserID, q.Mailbox, uids)
 }
 
 // MoveMany moves a whole selection through the internal/imap Mover: one UID MOVE

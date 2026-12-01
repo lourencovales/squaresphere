@@ -13,11 +13,61 @@ import (
 	"github.com/emersion/go-imap/v2/imapclient"
 )
 
+// Rung names the condition of the validation ladder that decided a sync's
+// branch. The ladder has five rungs and only the last one is a plain
+// fall-through, so a rebuild on its own says nothing about why it happened: the
+// rung is what tells a caller (and a failing test) whether the cached count, the
+// syncing mark or the UIDVALIDITY was responsible.
+type Rung int
+
+const (
+	// RungNoIndex is not a rung: the mailbox has no index row, so the sync is
+	// cold and rebuilds without validating anything.
+	RungNoIndex Rung = iota
+	// RungUIDValidity is the first rung: the server's UIDVALIDITY differs from
+	// the cached one, so every cached row is keyed to a mailbox that is gone.
+	RungUIDValidity
+	// RungSyncing is the second rung: a prior progressive cold sync never
+	// finished, so the cache is partial whatever its count says.
+	RungSyncing
+	// RungHighestModSeq is the third rung: the mod-sequence is unchanged, so
+	// nothing can have changed.
+	RungHighestModSeq
+	// RungAppendOnly is the fourth rung: the mailbox only grew, by exactly the
+	// UIDs handed out since the last sync, so the CHANGEDSINCE delta is enough.
+	RungAppendOnly
+	// RungFallthrough is the fifth rung: no condition above accounted for the
+	// change, so the folder is rebuilt.
+	RungFallthrough
+)
+
+// String renders the rung for logs and test failures, spelled as its constant
+// is so a failure message names the rung the ladder actually took.
+func (r Rung) String() string {
+	switch r {
+	case RungNoIndex:
+		return "noIndex"
+	case RungUIDValidity:
+		return "uidValidity"
+	case RungSyncing:
+		return "syncing"
+	case RungHighestModSeq:
+		return "highestModSeq"
+	case RungAppendOnly:
+		return "appendOnly"
+	case RungFallthrough:
+		return "fallthrough"
+	default:
+		return fmt.Sprintf("Rung(%d)", int(r))
+	}
+}
+
 // chooseBranch applies the sync validation ladder to the mailbox's cached index
 // and its fresh SELECT data. It never fetches; it only names the rung the sync
-// should take:
+// should take and the branch that rung decided:
 //
 //   - UIDVALIDITY changed          -> BranchWipe (cache is keyed to the old one)
+//   - syncing mark set             -> BranchRebuild (the cache is partial)
 //   - HIGHESTMODSEQ unchanged      -> BranchValid (nothing can have changed)
 //   - no message expunged          -> BranchPatch (fetch the CHANGEDSINCE delta)
 //   - anything else                -> BranchRebuild
@@ -26,23 +76,23 @@ import (
 // sequences (no CONDSTORE), so the ladder cannot patch and rebuilds. A fresh
 // HIGHESTMODSEQ of zero likewise means the server cannot track mod sequences
 // now, so the patch rung is skipped even when the cached value is non-zero.
-func chooseBranch(prev MailboxState, sel *goimap.SelectData) SyncBranch {
+func chooseBranch(prev MailboxState, sel *goimap.SelectData) (SyncBranch, Rung) {
 	if sel.UIDValidity != prev.UIDValidity {
-		return BranchWipe
+		return BranchWipe, RungUIDValidity
 	}
 	if prev.Syncing {
 		// A prior progressive cold sync never finished, so the cache is partial;
 		// rebuild it rather than trusting a valid/patch rung against half a
 		// mailbox.
-		return BranchRebuild
+		return BranchRebuild, RungSyncing
 	}
 	if prev.HighestModSeq != 0 && sel.HighestModSeq == prev.HighestModSeq {
-		return BranchValid
+		return BranchValid, RungHighestModSeq
 	}
 	if prev.HighestModSeq != 0 && sel.HighestModSeq != 0 && appendOnly(prev, sel) {
-		return BranchPatch
+		return BranchPatch, RungAppendOnly
 	}
-	return BranchRebuild
+	return BranchRebuild, RungFallthrough
 }
 
 // appendOnly reports whether sel added messages to prev without expunging any:
@@ -68,7 +118,9 @@ func (s *Syncer) patch(ctx context.Context, conn MailboxConn, userID int64, mail
 		return SyncResult{}, fmt.Errorf("imap: sync %q: fetch changed since %d: %w", mailbox, prev.HighestModSeq, err)
 	}
 
-	result := SyncResult{UIDValidity: sel.UIDValidity, Exists: sel.NumMessages, Branch: BranchPatch}
+	// The patch rung is chosen only by the append-only condition, so naming it
+	// here is the ladder's verdict, not a second guess.
+	result := SyncResult{UIDValidity: sel.UIDValidity, Exists: sel.NumMessages, Branch: BranchPatch, Rung: RungAppendOnly}
 	for _, m := range changed {
 		if err := ctx.Err(); err != nil {
 			return SyncResult{}, err

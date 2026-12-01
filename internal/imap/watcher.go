@@ -33,6 +33,15 @@ const (
 	// watcher — not the library — owns the re-issue.
 	DefaultIdleReissue = 29 * time.Minute
 
+	// DefaultStopGrace bounds how long Stop waits for the IDLE command to
+	// acknowledge its DONE. A peer that never answers — a half-open socket left
+	// by a resuming laptop or a flapping VPN — cannot be detected from the
+	// client side, and IMAP replies cannot be cancelled in flight, so the wait
+	// needs a ceiling: a live server answers DONE in milliseconds, and five
+	// seconds is far below the ~30 minutes the IDLE command itself can run, so
+	// a stop that reaches it means the socket is gone rather than slow.
+	DefaultStopGrace = 5 * time.Second
+
 	// defaultWatcherBackoffMin and defaultWatcherBackoffMax bound the
 	// exponential reconnect backoff.
 	defaultWatcherBackoffMin = time.Second
@@ -51,6 +60,9 @@ type WatcherOptions struct {
 	// CommandTimeout bounds LOGIN and SELECT on the watcher's connection. Zero
 	// selects the pool default.
 	CommandTimeout time.Duration
+	// StopGrace bounds how long Stop waits for the pending IDLE reply. Zero
+	// selects DefaultStopGrace.
+	StopGrace time.Duration
 	// Logger receives reconnect diagnostics. Nil selects slog.Default().
 	Logger *slog.Logger
 }
@@ -62,6 +74,7 @@ type Watcher struct {
 	mailbox     string
 	bus         *updates.Bus
 	idleReissue time.Duration
+	stopGrace   time.Duration
 	backoffMin  time.Duration
 	backoffMax  time.Duration
 	logger      *slog.Logger
@@ -97,11 +110,16 @@ func NewWatcher(cfg Config, username, password, mailbox string, bus *updates.Bus
 	if backoffMax < backoffMin {
 		backoffMax = backoffMin
 	}
+	stopGrace := opts.StopGrace
+	if stopGrace <= 0 {
+		stopGrace = DefaultStopGrace
+	}
 
 	w := &Watcher{
 		mailbox:     mailbox,
 		bus:         bus,
 		idleReissue: idleReissue,
+		stopGrace:   stopGrace,
 		backoffMin:  backoffMin,
 		backoffMax:  backoffMax,
 		logger:      cmp.Or(opts.Logger, slog.Default()),
@@ -245,8 +263,19 @@ func (w *Watcher) idle(ctx context.Context, conn *Conn) (bool, error) {
 
 	select {
 	case <-ctx.Done():
+		// Ending the command is not enough on its own: the reply is what the
+		// pending read waits for, and a half-open socket never sends one, so an
+		// unbounded wait here would hold Stop — and, through the realtime
+		// manager, every open mail page — for as long as the socket lives.
+		// Waiting is still the tidy path, so it gets the grace period first; the
+		// pending read is unblocked by the pool close Stop performs next, which
+		// closes the connection and lets the read return.
 		_ = cmd.Close()
-		_ = <-done
+		select {
+		case <-done:
+		case <-time.After(w.stopGrace):
+			w.logger.Debug("imap: idle watcher stopped with its IDLE reply outstanding", "mailbox", w.mailbox)
+		}
 		return false, nil
 	case <-timer.C:
 		if err := cmd.Close(); err != nil {
