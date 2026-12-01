@@ -54,7 +54,7 @@ func TestDeleteExpungesAndDropsCacheRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Acquire: %v", err)
 	}
-	result, err := webimap.NewDeleter(envelopes).DeleteMany(ctx, lease, userID, "DeleteTest", []goimap.UID{target})
+	result, err := webimap.NewDeleter(envelopes, index).DeleteMany(ctx, lease, userID, "DeleteTest", []goimap.UID{target})
 	lease.Release()
 	if err != nil {
 		t.Fatalf("Delete: %v", err)
@@ -74,6 +74,12 @@ func TestDeleteExpungesAndDropsCacheRow(t *testing.T) {
 		if goimap.UID(row.UID) == target {
 			t.Errorf("cached row for deleted uid %d survived", target)
 		}
+	}
+
+	// The index's count follows the message out, so the next sync patches this
+	// folder instead of rebuilding it.
+	if state, err := index.Get(ctx, userID, "DeleteTest"); err != nil || state.Exists != 2 {
+		t.Errorf("index = (%+v, %v), want the count dropped to 2", state, err)
 	}
 
 	// The server agrees: SELECT reports one fewer message.
@@ -111,12 +117,13 @@ func TestDeleteManyExpungesTheWholeSet(t *testing.T) {
 	t.Cleanup(func() { _ = registry.Close() })
 
 	envelopes := newMemEnvelopes()
+	index := newMemIndex()
 	const userID = 1
 	lease, err := registry.Acquire(ctx, fakeUser, fakePass)
 	if err != nil {
 		t.Fatalf("Acquire: %v", err)
 	}
-	if _, err := webimap.NewSyncer(envelopes, newMemIndex()).Sync(ctx, lease, userID, "BatchDeleteTest", 50); err != nil {
+	if _, err := webimap.NewSyncer(envelopes, index).Sync(ctx, lease, userID, "BatchDeleteTest", 50); err != nil {
 		lease.Release()
 		t.Fatalf("cold sync: %v", err)
 	}
@@ -127,7 +134,7 @@ func TestDeleteManyExpungesTheWholeSet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Acquire: %v", err)
 	}
-	result, err := webimap.NewDeleter(envelopes).DeleteMany(ctx, lease, userID, "BatchDeleteTest", deleted)
+	result, err := webimap.NewDeleter(envelopes, index).DeleteMany(ctx, lease, userID, "BatchDeleteTest", deleted)
 	lease.Release()
 	if err != nil {
 		t.Fatalf("DeleteMany: %v", err)

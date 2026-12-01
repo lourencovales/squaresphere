@@ -131,6 +131,10 @@ func (f *fakeIndexRepo) Update(_ context.Context, s cache.MailboxState) error {
 // Invalidate is the move flow's write; these read-path tests do not move.
 func (f *fakeIndexRepo) Invalidate(context.Context, int64, string) error { return nil }
 
+// RecordExpunged is the delete and move flow's count adjustment; the read-path
+// tests do not expunge.
+func (f *fakeIndexRepo) RecordExpunged(context.Context, int64, string, uint32) error { return nil }
+
 // oneEnvelope builds a cached row carrying a decodable envelope document.
 func oneEnvelope(t *testing.T, uid uint32, subject string) cache.Envelope {
 	t.Helper()

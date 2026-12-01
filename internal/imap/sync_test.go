@@ -122,7 +122,19 @@ func (f *fakeIndexWriter) Update(_ context.Context, state imap.MailboxState) err
 	return nil
 }
 
-// Invalidate drops the row Get serves, the MailboxInvalidator seam a move
+// RecordExpunged subtracts n from the served row's count, the ExpungeRecorder
+// seam a delete and a move call. It mirrors the production column's floor: the
+// count cannot go below zero.
+func (f *fakeIndexWriter) RecordExpunged(_ context.Context, _ int64, mailbox string, n uint32) error {
+	if f.stored == nil || f.stored.Mailbox != mailbox {
+		return nil
+	}
+	f.stored.Exists -= min(n, f.stored.Exists)
+	f.state = f.stored
+	return nil
+}
+
+// Invalidate drops the row Get serves, the MailboxIndex seam a move
 // calls for its destination. It drops it only when the named mailbox is the one
 // the fake serves, so invalidating a destination leaves the source's row alone,
 // as the real repository does. A mailbox with no row is not an error.

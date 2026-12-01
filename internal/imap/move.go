@@ -18,8 +18,8 @@
 //
 // Every command addresses messages by UID, never by sequence number, which is
 // session-scoped and reshuffles on EXPUNGE (ADR-0002). The cache is reached only
-// through the narrow EnvelopeDeleter and MailboxInvalidator seams, so this
-// package keeps no database dependency.
+// through the narrow EnvelopeDeleter and MailboxIndex seams, so this package
+// keeps no database dependency.
 package imap
 
 import (
@@ -46,12 +46,15 @@ var ErrMoveUnsupported = errors.New("imap: server does not support MOVE")
 // not select a mailbox or send a command that could move everything.
 var errMoveNoUIDs = errors.New("imap: move requires at least one uid")
 
-// MailboxInvalidator deletes a mailbox's cached index row keyed by
-// (userID, mailbox). internal/cache's IndexStore.Invalidate is the production
-// store; the caller adapts it to this narrow seam. A mailbox with no row is not
-// an error, so a second move into the same destination invalidates it again
-// without failing.
-type MailboxInvalidator interface {
+// MailboxIndex is the mailbox_index surface a move writes: the destination's
+// row is dropped, because the cache cannot know its new UIDVALIDITY nor which
+// UIDs the messages landed on, and the source's cached count loses the moved
+// messages, so the next sync patches the source instead of rebuilding it.
+// internal/cache's IndexStore is the production store; the caller adapts it to
+// this narrow seam. A mailbox with no row is not an error, so a second move into
+// the same destination invalidates it again without failing.
+type MailboxIndex interface {
+	ExpungeRecorder
 	Invalidate(ctx context.Context, userID int64, mailbox string) error
 }
 
@@ -87,14 +90,14 @@ type MoveResult struct {
 // Mover moves messages through the injected cache seams.
 type Mover struct {
 	envelopes EnvelopeDeleter
-	mailboxes MailboxInvalidator
+	mailboxes MailboxIndex
 	logger    *slog.Logger
 }
 
 // NewMover returns a Mover that removes source cache rows through envelopes and
-// invalidates the destination's index row through mailboxes. A nil logger
+// writes the index rows of both mailboxes through mailboxes. A nil logger
 // discards the cache-cleanup warnings.
-func NewMover(envelopes EnvelopeDeleter, mailboxes MailboxInvalidator, logger *slog.Logger) *Mover {
+func NewMover(envelopes EnvelopeDeleter, mailboxes MailboxIndex, logger *slog.Logger) *Mover {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
@@ -172,6 +175,19 @@ func (m *Mover) Move(ctx context.Context, conn MoveConn, userID int64, mailbox s
 		if err := m.envelopes.Delete(ctx, userID, mailbox, uidValidity, uint32(uid)); err != nil {
 			m.logger.WarnContext(ctx, "imap: move: drop cached source row",
 				"user_id", userID, "mailbox", mailbox, "uid", uint32(uid), "destination", dest, "error", err)
+		}
+	}
+
+	// The moved messages have left the source, so its cached count follows them:
+	// the next sync's append-only rung compares the server's EXISTS against this
+	// count, and one still claiming them would rebuild the whole source folder
+	// for a move it already served. Like the row drops above, a failure here is
+	// logged rather than returned — the move happened, and the next sync
+	// reconciles the source.
+	if moved := len(result.Moved); moved > 0 {
+		if err := m.mailboxes.RecordExpunged(ctx, userID, mailbox, uint32(moved)); err != nil {
+			m.logger.WarnContext(ctx, "imap: move: record the source's expunged count",
+				"user_id", userID, "mailbox", mailbox, "destination", dest, "error", err)
 		}
 	}
 

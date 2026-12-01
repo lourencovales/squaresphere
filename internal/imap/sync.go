@@ -164,8 +164,11 @@ type SyncResult struct {
 	Exists uint32
 	// Cached is the number of envelope rows written by this sync.
 	Cached int
-	// Branch is the validation-ladder rung this sync took.
+	// Branch is the validation-ladder branch this sync took.
 	Branch SyncBranch
+	// Rung is the ladder condition that decided Branch. It is RungNoIndex for a
+	// cold sync, which has no cached index to validate.
+	Rung Rung
 }
 
 // Syncer runs syncs of a mailbox through the injected cache seams.
@@ -191,14 +194,14 @@ func NewSyncerWithLogger(envelopes EnvelopeWriter, index IndexStore, logger *slo
 // miss — a rebuild or a wipe — costs a whole mailbox of fetches, so it is the one
 // line per folder an operator sees at info; the cheap rungs (valid, patch) are a
 // per-folder re-validate and stay at debug, where per-entry work belongs.
-func (s *Syncer) logLadderBranch(ctx context.Context, userID int64, mailbox string, branch SyncBranch, hasIndex bool) {
+func (s *Syncer) logLadderBranch(ctx context.Context, userID int64, mailbox string, branch SyncBranch, rung Rung, hasIndex bool) {
 	level := slog.LevelDebug
 	switch branch {
 	case BranchRebuild, BranchWipe:
 		level = slog.LevelInfo
 	}
 	s.logger.Log(ctx, level, "imap: sync ladder branch",
-		"user_id", userID, "mailbox", mailbox, "branch", branch, "indexed", hasIndex)
+		"user_id", userID, "mailbox", mailbox, "branch", branch, "rung", rung, "indexed", hasIndex)
 }
 
 // Sync brings the envelope cache for mailbox in line with the server, choosing
@@ -226,18 +229,18 @@ func (s *Syncer) Sync(ctx context.Context, conn MailboxConn, userID int64, mailb
 	}
 	hasIndex := err == nil
 
-	branch := BranchRebuild
+	branch, rung := BranchRebuild, RungNoIndex
 	if hasIndex {
-		branch = chooseBranch(prev, sel)
+		branch, rung = chooseBranch(prev, sel)
 	}
-	s.logLadderBranch(ctx, userID, mailbox, branch, hasIndex)
+	s.logLadderBranch(ctx, userID, mailbox, branch, rung, hasIndex)
 	switch branch {
 	case BranchValid:
 		// Nothing changed, but refresh EXISTS/UIDNEXT so the index stays current.
 		if err := s.index.Update(ctx, stateFrom(userID, mailbox, sel)); err != nil {
 			return SyncResult{}, fmt.Errorf("imap: sync %q: update index: %w", mailbox, err)
 		}
-		return SyncResult{UIDValidity: sel.UIDValidity, Exists: sel.NumMessages, Branch: BranchValid}, nil
+		return SyncResult{UIDValidity: sel.UIDValidity, Exists: sel.NumMessages, Branch: BranchValid, Rung: rung}, nil
 	case BranchPatch:
 		return s.patch(ctx, conn, userID, mailbox, sel, prev)
 	}
@@ -255,7 +258,7 @@ func (s *Syncer) Sync(ctx context.Context, conn MailboxConn, userID int64, mailb
 			return SyncResult{}, err
 		}
 	}
-	return SyncResult{UIDValidity: cs.uidValidity, Exists: cs.exists, Cached: cs.cached, Branch: cs.branch}, nil
+	return SyncResult{UIDValidity: cs.uidValidity, Exists: cs.exists, Cached: cs.cached, Branch: cs.branch, Rung: rung}, nil
 }
 
 // ColdSync is a progressive cold sync of one mailbox. StartColdSync writes the

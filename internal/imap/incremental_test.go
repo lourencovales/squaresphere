@@ -94,8 +94,8 @@ func TestSyncValidBranchSkipsFetch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
-	if result.Branch != imap.BranchValid {
-		t.Errorf("branch = %v, want valid", result.Branch)
+	if result.Branch != imap.BranchValid || result.Rung != imap.RungHighestModSeq {
+		t.Errorf("branch = %v (rung %s), want valid (rung %s)", result.Branch, result.Rung, imap.RungHighestModSeq)
 	}
 	if result.Cached != 0 || len(env.records) != 0 {
 		t.Errorf("cached %d rows, want 0 on the valid branch", result.Cached)
@@ -204,8 +204,9 @@ func TestSyncRebuildBranchWhenExpunged(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
-	if result.Branch != imap.BranchRebuild {
-		t.Fatalf("branch = %v, want rebuild", result.Branch)
+	if result.Branch != imap.BranchRebuild || result.Rung != imap.RungFallthrough {
+		t.Fatalf("branch = %v (rung %s), want rebuild (rung %s): an expunge the app did not perform leaves nothing to patch",
+			result.Branch, result.Rung, imap.RungFallthrough)
 	}
 	if env.wipes != 1 {
 		t.Errorf("wipes = %d, want 1 (a rebuild clears stale rows)", env.wipes)
@@ -306,8 +307,8 @@ func TestSyncWipeBranchOnUIDValidityChange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
-	if result.Branch != imap.BranchWipe {
-		t.Fatalf("branch = %v, want wipe", result.Branch)
+	if result.Branch != imap.BranchWipe || result.Rung != imap.RungUIDValidity {
+		t.Fatalf("branch = %v (rung %s), want wipe (rung %s)", result.Branch, result.Rung, imap.RungUIDValidity)
 	}
 	if env.wipes != 1 {
 		t.Errorf("wipes = %d, want 1", env.wipes)
@@ -337,8 +338,9 @@ func TestSyncSyncingIndexRebuilds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
-	if result.Branch != imap.BranchRebuild {
-		t.Errorf("branch = %v, want rebuild for a syncing index", result.Branch)
+	if result.Branch != imap.BranchRebuild || result.Rung != imap.RungSyncing {
+		t.Errorf("branch = %v (rung %s), want rebuild (rung %s) for a syncing index",
+			result.Branch, result.Rung, imap.RungSyncing)
 	}
 	if env.wipes != 1 {
 		t.Errorf("wipes = %d, want 1 so the partial cache is cleared", env.wipes)
@@ -369,7 +371,7 @@ func TestSyncTakesPatchRungAfterLocalExpunge(t *testing.T) {
 		env := new(fakeEnvelopeWriter)
 		conn := &fakeDeleteConn{uidPlus: true, uidValidity: 1000, uids: []goimap.UID{6, 7, 8, 9, 10}}
 
-		if _, err := imap.NewDeleter(env).DeleteMany(t.Context(), conn, 7, "INBOX", []goimap.UID{9}); err != nil {
+		if _, err := imap.NewDeleter(env, idx).DeleteMany(t.Context(), conn, 7, "INBOX", []goimap.UID{9}); err != nil {
 			t.Fatalf("DeleteMany: %v", err)
 		}
 		if got := idx.stored.Exists; got != 4 {
@@ -414,7 +416,8 @@ func assertNextSyncPatches(t *testing.T, idx *fakeIndexWriter, env *fakeEnvelope
 		t.Fatalf("Sync: %v", err)
 	}
 	if result.Branch != imap.BranchPatch {
-		t.Fatalf("branch = %v, want patch: a local expunge must not force a whole-mailbox rebuild", result.Branch)
+		t.Fatalf("branch = %v (rung %s), want patch (rung %s): a local expunge must not force a whole-mailbox rebuild",
+			result.Branch, result.Rung, imap.RungAppendOnly)
 	}
 	if env.wipes != 0 {
 		t.Errorf("wipes = %d, want 0: a patch must not clear the cache", env.wipes)

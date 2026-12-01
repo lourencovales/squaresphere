@@ -24,6 +24,18 @@ type EnvelopeDeleter interface {
 	Delete(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32) error
 }
 
+// ExpungeRecorder subtracts the messages the app itself expunged from a
+// mailbox's cached count. A delete and a move are the only triage actions whose
+// effect on the folder cannot be derived from the server: the rows are dropped
+// here, and without this the cached count keeps claiming the messages, so the
+// next sync's append-only rung cannot reconcile it with the server's smaller
+// EXISTS and rebuilds the whole folder — 5,000 header fetches for one deleted
+// newsletter. internal/cache's IndexStore is the production store; the caller
+// adapts it to this narrow seam.
+type ExpungeRecorder interface {
+	RecordExpunged(ctx context.Context, userID int64, mailbox string, n uint32) error
+}
+
 // ExpungePath names the mechanism a Delete used, so a caller and its tests can
 // tell the UIDPLUS path from the fallback one.
 type ExpungePath int
@@ -69,15 +81,16 @@ type DeleteConn interface {
 	SearchUIDs() ([]goimap.UID, error)
 }
 
-// Deleter deletes messages through the injected cache seam.
+// Deleter deletes messages through the injected cache seams.
 type Deleter struct {
 	envelopes EnvelopeDeleter
+	index     ExpungeRecorder
 }
 
 // NewDeleter returns a Deleter that removes envelope-cache rows through
-// envelopes.
-func NewDeleter(envelopes EnvelopeDeleter) *Deleter {
-	return &Deleter{envelopes: envelopes}
+// envelopes and records each expunged message through index.
+func NewDeleter(envelopes EnvelopeDeleter, index ExpungeRecorder) *Deleter {
+	return &Deleter{envelopes: envelopes, index: index}
 }
 
 // DeleteMany marks uids \Deleted in mailbox, expunges them, and removes their
@@ -136,6 +149,15 @@ func (d *Deleter) DeleteMany(ctx context.Context, conn DeleteConn, userID int64,
 	for _, uid := range result.Expunged {
 		if err := d.envelopes.Delete(ctx, userID, mailbox, uidValidity, uint32(uid)); err != nil {
 			return DeleteResult{}, fmt.Errorf("imap: delete %q: drop cached uid %d: %w", mailbox, uid, err)
+		}
+	}
+	// The messages have left the mailbox, so the cached count follows them: the
+	// next sync's append-only rung compares the server's EXISTS against this
+	// count, and one still claiming the expunged messages would rebuild the
+	// whole folder for a delete it already served.
+	if expunged := len(result.Expunged); expunged > 0 {
+		if err := d.index.RecordExpunged(ctx, userID, mailbox, uint32(expunged)); err != nil {
+			return DeleteResult{}, fmt.Errorf("imap: delete %q: record expunge: %w", mailbox, err)
 		}
 	}
 	return result, nil

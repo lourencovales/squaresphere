@@ -411,7 +411,7 @@ func (s *CachedMessageStore) DeleteMessage(ctx context.Context, q MessageOpenQue
 		return err
 	}
 	defer lease.Release()
-	_, err = imap.NewDeleter(s.envelopes).DeleteMany(ctx, lease, q.UserID, q.Mailbox, []goimap.UID{goimap.UID(q.UID)})
+	_, err = imap.NewDeleter(s.envelopes, s.index).DeleteMany(ctx, lease, q.UserID, q.Mailbox, []goimap.UID{goimap.UID(q.UID)})
 	return err
 }
 
@@ -459,7 +459,7 @@ func (s *CachedMessageStore) DeleteMany(ctx context.Context, q BulkQuery) (imap.
 	for i, uid := range q.UIDs {
 		uids[i] = goimap.UID(uid)
 	}
-	return imap.NewDeleter(s.envelopes).DeleteMany(ctx, lease, q.UserID, q.Mailbox, uids)
+	return imap.NewDeleter(s.envelopes, s.index).DeleteMany(ctx, lease, q.UserID, q.Mailbox, uids)
 }
 
 // MoveMany moves a whole selection through the internal/imap Mover: one UID MOVE
