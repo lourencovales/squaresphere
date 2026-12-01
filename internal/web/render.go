@@ -39,6 +39,92 @@ const historyRestoreHeader = "HX-History-Restore-Request"
 // user input.
 type Page struct {
 	Body template.HTML
+
+	// Footer is set on a page with a mailbox behind it: the footer is the
+	// connectivity line, and the keymap the layout draws with it. The bare pages
+	// (see barePages) have nothing to report and ask for neither.
+	Footer bool
+
+	// AppBar holds the app bar's links, with the surface on screen marked current;
+	// it is empty on a page that draws no app bar (see appBarModes).
+	AppBar []AppBarLink
+}
+
+// barePages are the page fragments the layout wraps that have neither a mailbox
+// nor a mode: they ask for no footer, because the status line reports on the
+// mailbox and there is none behind these pages. Every other page keeps the
+// footer it has always carried.
+var barePages = map[string]bool{
+	"login": true,
+	"leave": true,
+	"error": true,
+}
+
+// AppBarLink is one mode in the layout's app bar: where it goes, what it is
+// called, and whether it is the surface on screen.
+type AppBarLink struct {
+	Mode    string
+	Label   string
+	Href    string
+	Current bool
+}
+
+// Attr is the attribute that marks the link as the surface on screen, spelled
+// here rather than in the layout because a template conditional inside a tag
+// would have to carry the quotes of aria-current's value as well as the markup.
+// The value is this package's own constant, never input. The layout states the
+// space before it, so an unmarked link renders as `href="/mail" `.
+func (l AppBarLink) Attr() template.HTMLAttr {
+	if l.Current {
+		return `aria-current="page"` // #nosec G203 -- a constant of this package.
+	}
+	return ""
+}
+
+// appBarModes names the surfaces that render bare: they keep their own layout
+// (a full-bleed calendar, a bounded results column, the account pages' column)
+// and carry no mailbox toolbar to switch modes with, so the layout draws the
+// app bar above them. A surface absent from this table draws its own chrome —
+// the mailbox's toolbar, the composer's panel — or has no mode at all.
+//
+// The mode is the name the surface's content root carries in data-mode, which is
+// what static/keyboard.js reads to pick the footer's keymap; the app bar marks
+// the link of that mode current with it.
+var appBarModes = map[string]string{
+	"calendar":    "calendar",
+	"settings":    "settings",
+	"filters":     "filters",
+	"contacts":    "contacts",
+	"help":        "help",
+	"search-page": "search",
+}
+
+// appBarLinks is the app bar's one order: the mailbox first, then the surfaces
+// that take the bar, with the names the footer's keymap gives them. Search has no
+// link of its own — it is reached from the mailbox or a keyword, not from a
+// bar — so the current mode can name a mode no link carries.
+var appBarLinks = []AppBarLink{
+	{Mode: "mail", Label: "Mail", Href: "/mail"},
+	{Mode: "calendar", Label: "Calendar", Href: "/calendar"},
+	{Mode: "contacts", Label: "Contacts", Href: "/contacts"},
+	{Mode: "settings", Label: "Settings", Href: "/settings"},
+	{Mode: "filters", Label: "Filters", Href: "/filters"},
+	{Mode: "help", Label: "Help", Href: "/help"},
+}
+
+// appBarFor returns the app bar's links for a page of the given fragment name,
+// marking the current surface, or nothing when that page draws no bar.
+func appBarFor(name string) []AppBarLink {
+	mode, ok := appBarModes[name]
+	if !ok {
+		return nil
+	}
+	links := make([]AppBarLink, len(appBarLinks))
+	copy(links, appBarLinks)
+	for i := range links {
+		links[i].Current = links[i].Mode == mode
+	}
+	return links
 }
 
 // Renderer renders page fragments and the full layout from a parsed template
@@ -103,8 +189,13 @@ func (ren *Renderer) RenderStatus(w http.ResponseWriter, r *http.Request, status
 
 	out := fragment.Bytes()
 	if !IsHTMX(r) {
+		view := Page{
+			Body:   template.HTML(fragment.String()),
+			Footer: !barePages[name],
+			AppBar: appBarFor(name),
+		}
 		var page bytes.Buffer
-		if err := ren.templates.ExecuteTemplate(&page, layoutName, Page{Body: template.HTML(fragment.String())}); err != nil {
+		if err := ren.templates.ExecuteTemplate(&page, layoutName, view); err != nil {
 			return fmt.Errorf("render layout %q: %w", layoutName, err)
 		}
 		out = page.Bytes()

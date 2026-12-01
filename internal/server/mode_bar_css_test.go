@@ -6,13 +6,13 @@ import (
 )
 
 // TestLayoutRendersTheModeBarInTheFooter proves the bar is part of the footer
-// chrome every page carries (templates/base.html), composed with the
+// chrome a page with a mailbox carries (templates/base.html), composed with the
 // connectivity line rather than replacing it: the badge and hint groups are
 // server-rendered for every mode, and static/keyboard.js reveals the one the
 // page asks for. `hidden` in the markup is the no-JS answer — the buttons do
 // nothing without script, so the bar is not shown.
 func TestLayoutRendersTheModeBarInTheFooter(t *testing.T) {
-	body := get(t, "/login").Body.String()
+	body := layoutPage(t, "help")
 
 	if !strings.Contains(body, `<nav class="mode-bar" aria-label="Keyboard shortcuts" hidden>`) {
 		t.Fatalf("the layout has no hidden, labelled mode bar:\n%s", body)

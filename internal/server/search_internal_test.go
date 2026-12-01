@@ -415,9 +415,9 @@ func TestSearchRejectsUnparseableDate(t *testing.T) {
 }
 
 // TestSearchRendersFullPageForAPlainRequest proves the route is now a dedicated
-// page: an app bar with the way back to the mailbox, one primary input, the rest
-// of the criteria behind a disclosure, the scope control, and the results in the
-// pane the pager swaps — wrapped in the base layout.
+// page: the layout's app bar above it, the way back to the mailbox, one primary
+// input, the rest of the criteria behind a disclosure, the scope control, and the
+// results in the pane the pager swaps — wrapped in the base layout.
 func TestSearchRendersFullPageForAPlainRequest(t *testing.T) {
 	store := &fakeSearchStore{result: SearchResults{
 		Messages: []MailMessage{{UID: 4, Subject: "Quarterly report", Folder: "Archive"}},
@@ -447,7 +447,8 @@ func TestSearchRendersFullPageForAPlainRequest(t *testing.T) {
 		`name="scope" value="all" checked`,
 		`name="scope" value="folder"`,
 		`This folder (Archive)`,
-		`id="mail-pane"`,
+		`<header class="app-bar">`,
+		`<section class="mail-pane" aria-label="Search results">`,
 		`class="search-results"`,
 		`class="message-rows"`,
 	} {

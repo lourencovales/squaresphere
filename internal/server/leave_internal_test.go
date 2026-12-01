@@ -147,10 +147,17 @@ func TestLeaveWarningPage(t *testing.T) {
 	if section := leaveSection(t, body); strings.Contains(section, "<script") {
 		t.Errorf("leave section renders a script:\n%s", section)
 	}
-	// The page wears the shell: the base layout, the skip link and the mode bar.
-	for _, want := range []string{"<!doctype html>", `class="skip-link"`, `class="app-footer"`} {
+	// The page is rendered through the base layout, and that is all it gets: the
+	// leave warning has no mailbox behind it, so it asks for no app bar and no
+	// status footer.
+	for _, want := range []string{"<!doctype html>", `class="skip-link"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("leave page is not rendered through the base layout (missing %q):\n%s", want, body)
+		}
+	}
+	for _, banned := range []string{`class="app-bar"`, `class="app-footer"`} {
+		if strings.Contains(body, banned) {
+			t.Errorf("the leave warning drew chrome it has no mailbox for (%q):\n%s", banned, body)
 		}
 	}
 }

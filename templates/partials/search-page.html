@@ -52,7 +52,13 @@
 <p class="search-hint" id="search-text-hint">A body search runs in one folder, so it needs “This folder”.</p>
 <button type="submit" class="btn-primary">Search</button>
 </form>
-<section class="mail-pane" id="mail-pane" aria-label="Search results">
+{{/* The results live in a pane, never in #mail-pane. The results fragment's pager
+     and chips target the nearest `.mail-pane` (templates/partials/search.html), so
+     one fragment serves both homes: the mailbox's #mail-pane, which carries the
+     class, and this section. The id would make this page a second element named
+     #mail-pane as soon as it is rendered inside a shell, so it carries the class
+     alone — the panel's paint, without the shell's name. */}}
+<section class="mail-pane" aria-label="Search results">
 {{template "search" .}}
 </section>
 </section>

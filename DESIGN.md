@@ -340,6 +340,22 @@ row and the in-flow footer, which is a sibling of `#main` and cannot inherit
 the token from the list. The declared height covers the two rows the bar wraps
 to at phone width; a one-row reserve would let the bar cover the last message.
 
+Two bands of chrome belong to the layout rather than to a surface, because both
+describe the app and not the page: the status footer, and the app bar above
+`#main`. The mailbox draws its own bar and is the surface the destinations lead
+back to, so the layout's bar is owed to the surfaces that render *bare* — the
+calendar, the account pages, the search page — which have no toolbar of their
+own. Those pages keep the layout they were designed around (a full-bleed
+calendar, a bounded results column, the page column) and gain the row above
+them, instead of being re-nested inside the mailbox shell; a bare page reached
+by URL — a Back/Forward restore, the search form's own post — otherwise showed
+no top bar and no footer at all, while the same surface swapped in by htmx kept
+the shell's. The chrome is the layout's alone, so an htmx fragment never
+carries it, and neither band is drawn on a page with no mailbox and no mode
+(sign in, the leave warning, an error page). The app bar is in-flow chrome: no
+position, no layer, no fill of its own — one inset, one hairline, and the
+accent ink and `aria-current` every other link already uses.
+
 ## Elevation & Depth
 
 There is no elevation: no shadows, no blurs, no gradients. Separation is a

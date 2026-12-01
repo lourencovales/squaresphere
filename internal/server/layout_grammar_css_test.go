@@ -66,7 +66,7 @@ func TestAppCSSShellIsCappedAndCentred(t *testing.T) {
 			t.Errorf("#main is not a capped, centred shell; missing %q:\n%s", want, shell)
 		}
 	}
-	for _, fullBleed := range []string{".offline-banner", ".app-footer"} {
+	for _, fullBleed := range []string{".offline-banner", ".app-bar", ".app-footer"} {
 		if rule := cssRule(t, css, fullBleed); strings.Contains(rule, "max-width") {
 			t.Errorf("%s is capped with the shell; it stays full-bleed:\n%s", fullBleed, rule)
 		}

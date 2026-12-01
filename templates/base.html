@@ -31,6 +31,21 @@
      role="status"/.saved and role="alert" nodes a swap inserts into them. -->
 <div id="announce-polite" class="visually-hidden" role="status" aria-atomic="true"></div>
 <div id="announce-assertive" class="visually-hidden" role="alert" aria-atomic="true"></div>
+{{/* The app bar, owed to the surfaces that render bare: a calendar page, the account
+     pages, the search page have no mailbox toolbar to switch modes with, and the
+     difference used to only show when one of them arrived by URL — a Back/Forward
+     restore or the search form, which always posts a whole page. They keep their
+     own layout and take this row instead of being re-nested in the mailbox. The
+     links are locations, not pane swaps: on these pages there is no pane to swap
+     into, so each is a plain request for the surface's own page. The current
+     surface is marked the one global way, with aria-current, and the mode is the
+     one the server rendered, so the bar cannot describe another page. */}}
+{{if .AppBar}}<header class="app-bar">
+<nav class="app-bar-modes" aria-label="Modes">
+{{range .AppBar}}
+<a href="{{.Href}}" {{.Attr}}>{{.Label}}</a>
+{{end}}</nav>
+</header>{{end}}
 <main id="main" tabindex="-1">
 {{.Body}}
 </main>
@@ -44,11 +59,13 @@
 <!-- Outside #main and every htmx target, so no swap can remove the line it
      reports on. static/ui.js mirrors navigator.onLine into it. The mode bar is
      the footer's other line: the keymap drawn for the surface on screen, which
-     static/keyboard.js reveals and wires to the same keys it listens for. -->
-<footer class="app-footer">
+     static/keyboard.js reveals and wires to the same keys it listens for. Both
+     describe a mailbox, so a page with none — sign in, the leave warning, an
+     error — is rendered without either. -->
+{{if .Footer}}<footer class="app-footer">
 {{template "mode-bar"}}
 <p id="connectivity" class="connectivity" role="status" aria-live="polite">Online</p>
-</footer>
+</footer>{{end}}
 {{template "keyboard-help-dialog"}}
 </body>
 </html>

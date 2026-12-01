@@ -2204,6 +2204,18 @@ kbd {
     flex: 1 0 100%;
   }
 
+  /* The bar narrows rather than restacking, like the shell it sits on: the
+   * destinations keep one row on the phone inset, which is the same rule the
+   * mailbox's toolbar follows by folding its own destinations into a menu. A
+   * wrapped second row is 60px of the fold the calendar cannot spare. */
+  .app-bar {
+    padding: var(--space-2);
+  }
+
+  .app-bar-modes {
+    gap: var(--space-1) var(--space-2);
+  }
+
   /* One column on the same inset as the mailbox. The column itself is not
    * restated: the page is one column at every width since ticket 17, so the
    * phone query only tightens the inset. */
@@ -3288,6 +3300,29 @@ kbd {
   background: var(--bg);
   color: var(--text-muted);
   font-size: 0.8rem;
+}
+
+/* The app bar (templates/base.html). A surface that renders bare — the calendar,
+ * the account pages, the search page — has no mailbox toolbar above it to switch
+ * modes with, so the layout draws this row of destinations above #main. It is
+ * in-flow chrome rather than a second shell: it takes no position, no layer and
+ * no fill of its own, stating only the one inset and the hairline that separate
+ * it from the surface under it, and it stays full-bleed so the calendar's
+ * workspace keeps the whole window.
+ *
+ * The links are locations, so they are painted like every other link — the
+ * accent ink, and the global `a[aria-current="page"]` rule for the surface on
+ * screen — and the row wraps rather than shrinking a label on a phone. */
+.app-bar {
+  border-bottom: 1px solid var(--border);
+  padding: var(--space-2) var(--space-4);
+}
+
+.app-bar-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  align-items: baseline;
 }
 
 .connectivity {

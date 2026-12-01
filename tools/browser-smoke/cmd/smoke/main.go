@@ -4526,8 +4526,8 @@ func checkHistory(ctx context.Context, base string) {
 // ---------- CHECK: a mode switch is a location ----------
 
 // modeState is what one mode page says about itself: the URL the browser is on,
-// the surface the server says it rendered, whether the contact-sheet shell is
-// still around it, and which group the footer's mode bar is showing.
+// the surface the server says it rendered, whether the app's chrome is around it,
+// and which group the footer's mode bar is showing.
 type modeState struct {
 	URL   string `json:"url"`
 	Mode  string `json:"mode"`
@@ -4537,14 +4537,17 @@ type modeState struct {
 
 // modeProbeJS reads the mode page's own claims, the same way the page's script
 // does: the surface names its data-mode, and the mode bar shows the group that
-// matches.
+// matches. shell means the chrome around the surface, which comes in one of two
+// shapes: the mailbox's own toolbar on /mail, and the layout's app bar on the
+// surfaces that render bare (templates/base.html). Reading only the first is how
+// a calendar reloaded by URL counted as shelled while it had no bar at all.
 const modeProbeJS = `(() => {
 	const el = document.querySelector('#main [data-mode]');
 	const group = document.querySelector('.mode-bar .mode-group:not([hidden])');
 	return {
 		url: location.pathname + location.search,
 		mode: el ? (el.getAttribute('data-mode') || '') : '',
-		shell: !!document.querySelector('.mail-toolbar'),
+		shell: !!document.querySelector('.mail-toolbar, .app-bar'),
 		bar: group ? (group.getAttribute('data-mode-group') || '') : '',
 	};
 })()`
@@ -4660,8 +4663,13 @@ func checkModeNav(ctx context.Context, base string) {
 	}
 
 	// The reload leg, on the reported view: after a refresh the calendar has to
-	// be on screen and the inbox gone. This is also the standalone page the URL
-	// serves, so the mailbox shell is not expected around it.
+	// be on screen and the inbox gone. The URL is a whole page load, so the surface
+	// arrives bare — and a bare calendar is still a page of the app, with the app
+	// bar above it and the status footer under it. Asserting the chrome is ABSENT
+	// here was the bug written down as the expectation (v1.11 follow-up): every
+	// other leg of this check arrives through an htmx swap, which keeps the shell
+	// the page already had, so a page that only lost its chrome on a reload went
+	// unnoticed until someone pressed Back or submitted the search form.
 	if err := doSteps(ctx, 20*time.Second, chromedp.Click(chromedp.CSS(selectLeg+"mail-calendar"))); err != nil {
 		addResult("MODE-NAV", "FAIL", fmt.Sprintf("could not open the calendar again: %v", err))
 		return
@@ -4682,13 +4690,13 @@ func checkModeNav(ctx context.Context, base string) {
 			"reloading /calendar landed on %q with %q rendered", reloaded.URL, reloaded.Mode))
 		return
 	}
-	if reloaded.Shell {
+	if !reloaded.Shell {
 		addResult("MODE-NAV", "FAIL", fmt.Sprintf(
-			"reloading /calendar rendered the mailbox shell around it (%q)", reloaded.URL))
+			"reloading /calendar rendered the calendar with no app bar and no footer (%q): the page arrived by URL, so nothing else draws its chrome", reloaded.URL))
 		return
 	}
 
 	addResult("MODE-NAV", "PASS", fmt.Sprintf(
-		"clicking each mode pushed its own URL (%s) with the mode bar following, Back restored /mail each time, and a reload of /calendar rendered the calendar, not the inbox",
+		"clicking each mode pushed its own URL (%s) with the mode bar following, Back restored /mail each time, and a reload of /calendar rendered the calendar, not the inbox, still inside the app's chrome",
 		strings.Join(seen, ", ")))
 }

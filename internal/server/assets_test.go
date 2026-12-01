@@ -12,6 +12,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
 // get fetches a path from the real handler and returns the recorder.
@@ -1123,13 +1126,33 @@ func TestSelectionScriptKeysTheSetToTheFolder(t *testing.T) {
 	}
 }
 
-// TestBaseRendersOneConnectivityFooter proves every page carries exactly one
-// status footer, after </main> and outside every htmx target: the line reports
-// on the swaps, so a swap of #main must not be able to remove it. The mode bar
-// lives in that same footer (v1.9 ticket 05) and changes nothing about the
-// invariant.
+// layoutPage renders the base layout around one surface fragment the way a plain
+// page load does, so a test can read the chrome the layout owns. Which chrome a
+// page gets is the layout's decision (internal/web/render.go), and "help" is a
+// surface that takes both bars. The sign-in page, the leave warning and an error
+// page render through the same layout with neither, and are asserted where they
+// are served.
+func layoutPage(t *testing.T, surface string) string {
+	t.Helper()
+	ren, err := web.New(webmail.Templates())
+	if err != nil {
+		t.Fatalf("web.New: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	data := map[string]any{"Shortcuts": web.KeyboardShortcuts}
+	if err := ren.RenderStatus(rec, httptest.NewRequest(http.MethodGet, "/help", nil), http.StatusOK, surface, data); err != nil {
+		t.Fatalf("render %q through the layout: %v", surface, err)
+	}
+	return rec.Body.String()
+}
+
+// TestBaseRendersOneConnectivityFooter proves every page with a mailbox behind it
+// carries exactly one status footer, after </main> and outside every htmx target:
+// the line reports on the swaps, so a swap of #main must not be able to remove
+// it. The mode bar lives in that same footer (v1.9 ticket 05) and changes nothing
+// about the invariant.
 func TestBaseRendersOneConnectivityFooter(t *testing.T) {
-	body := get(t, "/login").Body.String()
+	body := layoutPage(t, "help")
 	const open = `<footer class="app-footer">`
 	const line = `<p id="connectivity" class="connectivity" role="status" aria-live="polite">Online</p>`
 	if got := strings.Count(body, open); got != 1 {
