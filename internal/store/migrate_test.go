@@ -14,6 +14,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"git.assilvestrar.club/lourenco/webmail/migrations"
 )
 
 // testSchema creates a private schema on the dev database and returns its DSN
@@ -88,9 +90,9 @@ func tableExists(t *testing.T, pool *pgxpool.Pool, table string) bool {
 }
 
 func TestLoadMigrationsOrdered(t *testing.T) {
-	ms, err := loadMigrations()
+	ms, err := loadMigrationsFrom(migrations.Postgres())
 	if err != nil {
-		t.Fatalf("loadMigrations: %v", err)
+		t.Fatalf("loadMigrationsFrom: %v", err)
 	}
 	if len(ms) == 0 {
 		t.Fatal("no migrations embedded")
@@ -262,9 +264,9 @@ func TestMigrateConcurrentRunnersApplyOnce(t *testing.T) {
 		}
 	}
 
-	ms, err := loadMigrations()
+	ms, err := loadMigrationsFrom(migrations.Postgres())
 	if err != nil {
-		t.Fatalf("loadMigrations: %v", err)
+		t.Fatalf("loadMigrationsFrom: %v", err)
 	}
 	var applied int
 	if err := first.pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&applied); err != nil {

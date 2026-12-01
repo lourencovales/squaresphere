@@ -435,46 +435,6 @@ func TestEnvelopeSearchIndexTracksWrites(t *testing.T) {
 	}
 }
 
-// TestRebuildSearchIndexReproducesIndex clears the index behind the
-// repository's back and proves RebuildSearchIndex reconstructs it from
-// envelope_cache.
-func TestRebuildSearchIndexReproducesIndex(t *testing.T) {
-	db := newTestDB(t)
-	st := NewStore(db)
-	repo := NewEnvelopeRepository(db)
-	ctx := t.Context()
-	userID := newUser(t, st, "rebuild@example.org")
-	base := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
-	seedSearchRows(t, repo, userID, 1000, base)
-
-	uids := func(f cache.SearchFilter) []uint32 {
-		t.Helper()
-		got, err := repo.Search(ctx, userID, "INBOX", 1000, f, 50, 0)
-		if err != nil {
-			t.Fatalf("Search: %v", err)
-		}
-		out := make([]uint32, 0, len(got))
-		for _, e := range got {
-			out = append(out, e.UID)
-		}
-		return out
-	}
-
-	before := uids(cache.SearchFilter{From: "carol"})
-	if _, err := db.sql().ExecContext(ctx, `DELETE FROM envelope_fts`); err != nil {
-		t.Fatalf("clear index: %v", err)
-	}
-	if got := uids(cache.SearchFilter{From: "carol"}); len(got) != 0 {
-		t.Fatalf("search with a cleared index = %v, want none", got)
-	}
-	if err := repo.RebuildSearchIndex(ctx); err != nil {
-		t.Fatalf("RebuildSearchIndex: %v", err)
-	}
-	if got := uids(cache.SearchFilter{From: "carol"}); !slices.Equal(got, before) {
-		t.Errorf("search after rebuild = %v, want the pre-rebuild %v", got, before)
-	}
-}
-
 // TestEnvelopeSearchMatchesFields pins subject (case-insensitive), from and to
 // address matching, and exclusion of an unmatched row.
 func TestEnvelopeSearchMatchesFields(t *testing.T) {

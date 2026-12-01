@@ -831,9 +831,9 @@ sqlite3 /var/lib/webmail/webmail.sqlite3 "PRAGMA integrity_check;"
   sqlite3 /var/lib/webmail/webmail.sqlite3 "UPDATE envelope_cache SET envelope = envelope;"
   ```
 
-  This is the CLI equivalent of the app's `RebuildSearchIndex`. Nothing wires a
-  rebuild into the periodic sweep and nothing should: it rewrites every row
-  (O(rows) writes), not a no-op, so it stays an operator-run repair. The
+  The app has no call that does this — the statement above *is* the repair — and
+  nothing wires a rebuild into the periodic sweep: it rewrites every row
+  (O(rows) writes), not a no-op, so it stays an operator-run step. The
   documented backup path (`VACUUM INTO`) does not rewrite the source, so a
   normal backup never needs this.
 

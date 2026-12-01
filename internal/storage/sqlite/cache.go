@@ -387,33 +387,6 @@ func addressScanCond(field string) string {
            OR instr(lower(coalesce(json_extract(a.value, '$.mailbox'), '') || '@' || coalesce(json_extract(a.value, '$.host'), '')), lower(?)) > 0)`
 }
 
-// RebuildSearchIndex drops every row of the envelope_fts index and rebuilds it
-// from envelope_cache. The triggers keep the index in step on every write, so
-// this is needed only to repair it — for example after an in-place VACUUM, which
-// can renumber envelope_cache rowids and leave an index row pointing at the
-// wrong envelope. It rewrites every envelope row, so it is a maintenance-time
-// call, not a request-path one.
-func (r *EnvelopeRepository) RebuildSearchIndex(ctx context.Context) error {
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin rebuild search index: %w", err)
-	}
-	defer tx.Rollback() //nolint:errcheck // rollback after commit is a no-op
-	if _, err := tx.ExecContext(ctx, `DELETE FROM envelope_fts`); err != nil {
-		return fmt.Errorf("clear search index: %w", err)
-	}
-	// A self-update fires the AFTER UPDATE OF envelope trigger once per row,
-	// which rebuilds the index from the trigger's definition of the searchable
-	// fields rather than repeating those expressions here.
-	if _, err := tx.ExecContext(ctx, `UPDATE envelope_cache SET envelope = envelope`); err != nil {
-		return fmt.Errorf("rebuild search index: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit rebuild search index: %w", err)
-	}
-	return nil
-}
-
 // SetFlag sets or clears the bits in flag on the envelope keyed by
 // (userID, mailbox, uidValidity, uid). A missing row is not an error.
 func (r *EnvelopeRepository) SetFlag(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, flag int32, on bool) error {

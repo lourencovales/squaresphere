@@ -21,9 +21,6 @@ const (
 	DriverSQLite   = "sqlite"
 )
 
-// ErrSQLiteNotImplemented used to report that storage.driver = "sqlite" was not
-// available yet; the SQLite backend now ships, so the driver is opened.
-
 // Config carries the values Open needs to select and open a backend. It mirrors
 // the connection settings from the config file's [storage], [postgres], and
 // [sqlite] sections.

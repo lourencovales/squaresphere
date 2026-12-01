@@ -38,16 +38,9 @@ func (d *Duration) UnmarshalText(b []byte) error {
 	return nil
 }
 
-// MarshalText implements encoding.TextMarshaler.
-func (d Duration) MarshalText() ([]byte, error) {
-	return []byte(time.Duration(d).String()), nil
-}
-
-// Std returns the value as a time.Duration.
+// Std returns the value as a time.Duration. UnmarshalText is the only text
+// conversion Duration needs: nothing writes a duration back out.
 func (d Duration) Std() time.Duration { return time.Duration(d) }
-
-// String returns the duration in Go's canonical string form.
-func (d Duration) String() string { return time.Duration(d).String() }
 
 // Config is the fully validated webmail configuration.
 type Config struct {

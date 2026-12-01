@@ -77,11 +77,6 @@ type migration struct {
 // migrationFile matches embedded migration filenames such as 0001_init.sql.
 var migrationFile = regexp.MustCompile(`^(\d+)_([a-zA-Z0-9_-]+)\.sql$`)
 
-// loadMigrations reads and parses the embedded Postgres migrations.
-func loadMigrations() ([]migration, error) {
-	return loadMigrationsFrom(migrations.Postgres())
-}
-
 // loadMigrationsFrom reads and parses every migration in fsys, returning them
 // in ascending version order. A malformed filename or duplicate version is an
 // error: silently skipping either would apply an incomplete schema.

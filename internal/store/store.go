@@ -106,12 +106,6 @@ type Config struct {
 	MinConns    int32
 }
 
-// Open creates a pool for dsn and verifies connectivity before returning.
-// It is OpenWithConfig with the connection limits left to their derivation.
-func Open(ctx context.Context, dsn string) (*Store, error) {
-	return OpenWithConfig(ctx, Config{DSN: dsn})
-}
-
 // OpenWithConfig creates a pool from cfg, sizes it from the account count, and
 // verifies connectivity before returning.
 //
