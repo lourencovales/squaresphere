@@ -116,22 +116,16 @@ func TestMailMessagesEmptyEnvelopeDocument(t *testing.T) {
 // TestMailMessagesRendersDegradedRow proves a message sync had to salvage still
 // reaches the list: the row is written with whatever headers survived, so a page
 // containing one renders the rest of its metadata instead of failing, and a
-// degraded row whose whole block was unreadable renders blank rather than as an
-// error. This is the read half of ticket 11's bookkeeping — the row set and the
-// list's cached count keep agreeing because the message is cached, not skipped.
+// salvaged row whose whole block was unreadable renders blank rather than as an
+// error. The row set and the list's cached count keep agreeing because the
+// message is cached, not skipped.
 func TestMailMessagesRendersDegradedRow(t *testing.T) {
 	rows := []cache.Envelope{{
-		UID:            7,
-		Envelope:       envelopeJSON(t, imap.Envelope{Subject: "Survivor", From: []imap.Address{{Name: "Ana"}}}),
-		DecodeState:    imap.DecodeStateDegraded,
-		DecodeErr:      "line 2 is not a header field",
-		DecodeAttempts: 1,
+		UID:      7,
+		Envelope: envelopeJSON(t, imap.Envelope{Subject: "Survivor", From: []imap.Address{{Name: "Ana"}}}),
 	}, {
-		UID:            6,
-		Envelope:       envelopeJSON(t, imap.Envelope{}),
-		DecodeState:    imap.DecodeStateDegraded,
-		DecodeErr:      "line 1 is a continuation with no field before it",
-		DecodeAttempts: 1,
+		UID:      6,
+		Envelope: envelopeJSON(t, imap.Envelope{}),
 	}}
 
 	got, err := mailMessages(rows)

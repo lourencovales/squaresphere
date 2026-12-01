@@ -347,19 +347,13 @@ func TestSyncerWritesEveryRowOfAPageWithOneDegradedMessage(t *testing.T) {
 	}
 	for _, r := range env.records {
 		if r.UID == 2 {
-			if r.DecodeState != imap.DecodeStateDegraded {
-				t.Errorf("degraded row state = %d, want %d", r.DecodeState, imap.DecodeStateDegraded)
-			}
 			if r.DecodeErr != decodeErr {
 				t.Errorf("degraded row error = %q, want %q", r.DecodeErr, decodeErr)
 			}
-			if r.DecodeAttempts != 1 {
-				t.Errorf("degraded row attempts = %d, want 1", r.DecodeAttempts)
-			}
 			continue
 		}
-		if r.DecodeState != 0 || r.DecodeErr != "" || r.DecodeAttempts != 0 {
-			t.Errorf("uid %d carries decode bookkeeping %+v, want none for a readable message", r.UID, r)
+		if r.DecodeErr != "" {
+			t.Errorf("uid %d carries a decode error %q, want none for a readable message", r.UID, r.DecodeErr)
 		}
 	}
 	if idx.state == nil || idx.state.Syncing {
@@ -401,7 +395,7 @@ func TestSyncerPatchAdvancesModSeqPastADegradedMessage(t *testing.T) {
 		t.Fatalf("wrote %d records, want both changed messages", len(env.records))
 	}
 	got := env.records[0]
-	if got.UID != 11 || got.DecodeState != imap.DecodeStateDegraded || got.DecodeErr != decodeErr || got.DecodeAttempts != 1 {
-		t.Errorf("degraded patch record = %+v, want uid 11 with the decode mark and %q", got, decodeErr)
+	if got.UID != 11 || got.DecodeErr != decodeErr {
+		t.Errorf("degraded patch record = %+v, want uid 11 carrying %q", got, decodeErr)
 	}
 }

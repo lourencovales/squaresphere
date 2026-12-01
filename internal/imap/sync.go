@@ -35,14 +35,11 @@ type FetchedMessage struct {
 	InternalDate time.Time
 	Envelope     []byte // JSONB document for envelope_cache.envelope
 	// DecodeErr is non-empty when the message's header block would not parse and
-	// was salvaged: it describes what was dropped. It is a fact recorded about a
-	// degraded message, not a fetch failure — the message still yields a row.
+	// was salvaged: it describes what was dropped. It is a fact about a degraded
+	// message, not a fetch failure — the message still yields a row — and sync
+	// logs it rather than storing it.
 	DecodeErr string
 }
-
-// DecodeStateDegraded is the envelope_cache.decode_state value of a row whose
-// header block had to be salvaged. Zero means the block parsed as it stood.
-const DecodeStateDegraded int16 = 1
 
 // EnvelopeRecord is one envelope_cache row sync writes: the message key, its
 // decoded list metadata and the flag bitmask.
@@ -56,14 +53,11 @@ type EnvelopeRecord struct {
 	ModSeq       uint64
 	Size         int64
 	InternalDate time.Time
-	// DecodeState, DecodeErr and DecodeAttempts record a degraded decode: the
-	// state is DecodeStateDegraded, the error says what was dropped, and the
-	// attempt count says the row is the product of a decode that did not fully
-	// succeed (0 means a readable message). The store keeps a recorded mark
-	// across a later write that carries none, so a resync cannot erase it.
-	DecodeState    int16
-	DecodeErr      string
-	DecodeAttempts int32
+	// DecodeErr says what a salvaged header block dropped, or is empty when the
+	// block parsed as it stood. The row is written either way — a message the
+	// app cannot fully read is a log line, not a batch failure — so this field
+	// travels with the record for the sync log and is not stored.
+	DecodeErr string
 }
 
 // MailboxState is the mailbox_index bookkeeping sync records once a cold sync
@@ -433,12 +427,12 @@ func (s *Syncer) logDegradedDecode(ctx context.Context, mailbox string, r Envelo
 		"user_id", r.UserID, "mailbox", mailbox, "uid", r.UID, "decode_error", r.DecodeErr)
 }
 
-// envelopeRecord maps one fetched message to the cache row sync writes.
 // envelopeRecord maps one fetched message to the cache row sync writes. A
-// message whose header block was salvaged carries the degraded mark, so its row
-// records the failure instead of looking like a message with an empty subject.
+// message whose header block was salvaged is written like any other — its
+// document holds whatever the salvageable lines gave — and carries the reason
+// along for the log line that reports it.
 func envelopeRecord(userID int64, mailbox string, uidValidity uint32, m FetchedMessage) EnvelopeRecord {
-	r := EnvelopeRecord{
+	return EnvelopeRecord{
 		UserID:       userID,
 		Mailbox:      mailbox,
 		UIDValidity:  uidValidity,
@@ -448,13 +442,8 @@ func envelopeRecord(userID int64, mailbox string, uidValidity uint32, m FetchedM
 		ModSeq:       m.ModSeq,
 		Size:         m.Size,
 		InternalDate: m.InternalDate,
+		DecodeErr:    m.DecodeErr,
 	}
-	if m.DecodeErr != "" {
-		r.DecodeState = DecodeStateDegraded
-		r.DecodeErr = m.DecodeErr
-		r.DecodeAttempts = 1
-	}
-	return r
 }
 
 // stateFrom maps fresh SELECT data to the mailbox index row sync records.

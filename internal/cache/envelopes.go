@@ -30,15 +30,6 @@ type Envelope struct {
 	// the envelope cache never fetches a body of its own, so an unopened row is
 	// subject-only.
 	Snippet string
-	// DecodeState is 0 for a row whose header block parsed as it stood and 1 for
-	// one sync had to salvage; DecodeErr then describes what was dropped and
-	// DecodeAttempts says the row is the product of a failed decode. The row is
-	// still written and rendered — a message the app cannot fully read is
-	// bookkeeping, not a batch failure — and these three are kept across a later
-	// write that carries no decode information, so a resync cannot erase them.
-	DecodeState    int16
-	DecodeErr      string
-	DecodeAttempts int32
 }
 
 // ListFilter narrows a cached message list without leaving the envelope
@@ -92,7 +83,7 @@ func NewEnvelopeRepository(pool *pgxpool.Pool) *EnvelopeRepository {
 }
 
 // envelopeColumns is the projection every read shares, in scan order.
-const envelopeColumns = `user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate, snippet, decode_state, decode_error, decode_attempts`
+const envelopeColumns = `user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate, snippet`
 
 // envelopeOrder is the total order every paging read returns: newest internal
 // date first, with the UID breaking ties so the order is stable across pages.
@@ -108,29 +99,24 @@ func limitOffset(n int) string {
 
 // upsertEnvelope is the single-row upsert shared by Upsert and UpsertBatch.
 //
-// A write that carries no decode bookkeeping — every plain resync of a readable
-// message — keeps the mark already on the row instead of blanking it, which is
-// how snippet survives too. A write that does carry it (the message was fetched
-// again and failed decoding again) replaces it.
+// A plain resync — a message whose metadata was fetched again unchanged — keeps
+// the snippet already on the row instead of blanking it: the envelope carries no
+// body, so a write is not evidence the preview is stale.
 const upsertEnvelope = `
-INSERT INTO envelope_cache (user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate, decode_state, decode_error, decode_attempts)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+INSERT INTO envelope_cache (user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT (user_id, mailbox, uidvalidity, uid) DO UPDATE SET
 	flags        = EXCLUDED.flags,
 	envelope     = EXCLUDED.envelope,
 	modseq       = EXCLUDED.modseq,
 	size         = EXCLUDED.size,
-	internaldate = EXCLUDED.internaldate,
-	decode_state    = CASE WHEN EXCLUDED.decode_state = 0 AND EXCLUDED.decode_error = '' THEN envelope_cache.decode_state ELSE EXCLUDED.decode_state END,
-	decode_error    = CASE WHEN EXCLUDED.decode_state = 0 AND EXCLUDED.decode_error = '' THEN envelope_cache.decode_error ELSE EXCLUDED.decode_error END,
-	decode_attempts = CASE WHEN EXCLUDED.decode_attempts = 0 THEN envelope_cache.decode_attempts ELSE EXCLUDED.decode_attempts END`
+	internaldate = EXCLUDED.internaldate`
 
 // upsertEnvelopeArgs lists the upsert's bind arguments in placeholder order.
 func upsertEnvelopeArgs(e Envelope) []any {
 	return []any{
 		e.UserID, e.Mailbox, e.UIDValidity, e.UID, e.Flags, e.Envelope,
 		e.ModSeq, e.Size, nullableTime(e.InternalDate),
-		e.DecodeState, e.DecodeErr, e.DecodeAttempts,
 	}
 }
 
@@ -185,7 +171,6 @@ func scanEnvelope(row rowScanner) (Envelope, error) {
 	if err := row.Scan(
 		&e.UserID, &e.Mailbox, &e.UIDValidity, &e.UID, &e.Flags, &e.Envelope,
 		&e.ModSeq, &e.Size, &internalDate, &snippet,
-		&e.DecodeState, &e.DecodeErr, &e.DecodeAttempts,
 	); err != nil {
 		return Envelope{}, err
 	}

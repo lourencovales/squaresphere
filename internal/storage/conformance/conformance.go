@@ -92,7 +92,6 @@ func Cases() []Case {
 		{"mailbox_index_upsert_is_idempotent", caseMailboxIndexUpsertIsIdempotent},
 		{"mailbox_index_invalidate_drops_the_row", caseMailboxIndexInvalidateDropsTheRow},
 		{"envelope_upsert_is_idempotent", caseEnvelopeUpsertIsIdempotent},
-		{"envelope_decode_bookkeeping", caseEnvelopeDecodeBookkeeping},
 		{"envelope_upsert_batch_is_idempotent", caseEnvelopeUpsertBatchIsIdempotent},
 		{"envelope_list_order_and_null_internaldate", caseEnvelopeListOrderAndNullInternalDate},
 		{"envelope_list_filtered_text_flags_and_count", caseEnvelopeListFilteredTextFlagsAndCount},
@@ -815,9 +814,6 @@ func sameEnvelope(a, b cache.Envelope) bool {
 		a.ModSeq == b.ModSeq &&
 		a.Size == b.Size &&
 		a.Snippet == b.Snippet &&
-		a.DecodeState == b.DecodeState &&
-		a.DecodeErr == b.DecodeErr &&
-		a.DecodeAttempts == b.DecodeAttempts &&
 		a.InternalDate.Equal(b.InternalDate)
 }
 
@@ -881,76 +877,6 @@ func caseEnvelopeUpsertIsIdempotent(ctx context.Context, s Store) error {
 	}
 	if len(got) != 1 || !sameEnvelope(got[0], second) {
 		return fmt.Errorf("row = %+v, want the second upsert's values %+v", got, second)
-	}
-	return nil
-}
-
-// caseEnvelopeDecodeBookkeeping pins the per-message sync failure columns (v1.11
-// ticket 11): a row sync had to salvage records the degraded state, the reason
-// and the attempt, all three survive a listing and a search, and a later write
-// that carries no decode information — a plain resync of the same message —
-// keeps the recorded mark rather than blanking it back to "decoded cleanly".
-func caseEnvelopeDecodeBookkeeping(ctx context.Context, s Store) error {
-	userID, err := ensureUser(ctx, s, "conformance-envelope-decode@example.org")
-	if err != nil {
-		return err
-	}
-	when := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
-	const decodeErr = "line 2 is not a header field"
-	degraded := envelope(userID, "INBOX", 1000, 10, when)
-	degraded.Envelope = []byte(`{"subject":""}`)
-	degraded.DecodeState = 1
-	degraded.DecodeErr = decodeErr
-	degraded.DecodeAttempts = 1
-	if err := s.Envelopes.Upsert(ctx, degraded); err != nil {
-		return fmt.Errorf("Upsert: %w", err)
-	}
-	got, err := s.Envelopes.List(ctx, userID, "INBOX", 1000, 10, 0)
-	if err != nil {
-		return fmt.Errorf("List: %w", err)
-	}
-	if len(got) != 1 || !sameEnvelope(got[0], degraded) {
-		return fmt.Errorf("row = %+v, want the degraded bookkeeping %+v", got, degraded)
-	}
-	found, err := s.Envelopes.Search(ctx, userID, "INBOX", 1000, cache.SearchFilter{}, 10, 0)
-	if err != nil {
-		return fmt.Errorf("Search: %w", err)
-	}
-	if len(found) != 1 || found[0].DecodeState != 1 || found[0].DecodeErr != decodeErr || found[0].DecodeAttempts != 1 {
-		return fmt.Errorf("search row = %+v, want the decode bookkeeping the list carries", found)
-	}
-
-	// A resync re-upserts the same message with no decode information. It must
-	// not clear the mark: the message was already recorded as unreadable and the
-	// row still is.
-	resync := envelope(userID, "INBOX", 1000, 10, when)
-	if err := s.Envelopes.Upsert(ctx, resync); err != nil {
-		return fmt.Errorf("re-Upsert: %w", err)
-	}
-	got, err = s.Envelopes.List(ctx, userID, "INBOX", 1000, 10, 0)
-	if err != nil {
-		return fmt.Errorf("List after re-upsert: %w", err)
-	}
-	if len(got) != 1 || got[0].DecodeState != 1 || got[0].DecodeErr != decodeErr || got[0].DecodeAttempts != 1 {
-		return fmt.Errorf("a resync cleared the decode bookkeeping: %+v", got)
-	}
-
-	// A write that does carry the bookkeeping replaces it, through the batch path
-	// as well: the same message fetched again records the new reason.
-	const rerunErr = "line 3 is not a header field"
-	rerun := envelope(userID, "INBOX", 1000, 10, when)
-	rerun.DecodeState = 1
-	rerun.DecodeErr = rerunErr
-	rerun.DecodeAttempts = 1
-	if err := s.Envelopes.UpsertBatch(ctx, []cache.Envelope{rerun}); err != nil {
-		return fmt.Errorf("UpsertBatch: %w", err)
-	}
-	got, err = s.Envelopes.List(ctx, userID, "INBOX", 1000, 10, 0)
-	if err != nil {
-		return fmt.Errorf("List after the batch write: %w", err)
-	}
-	if len(got) != 1 || got[0].DecodeState != 1 || got[0].DecodeErr != rerunErr {
-		return fmt.Errorf("row = %+v, want the batch write's decode bookkeeping %q", got, rerunErr)
 	}
 	return nil
 }

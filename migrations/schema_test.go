@@ -24,7 +24,9 @@ import (
 var (
 	reCreateTable = regexp.MustCompile(`(?is)^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\((.*)\)$`)
 	reAlterAdd    = regexp.MustCompile(`(?is)^ALTER\s+TABLE\s+([A-Za-z_][A-Za-z0-9_]*)\s+ADD\s+COLUMN\s+(.*)$`)
+	reAlterDrop   = regexp.MustCompile(`(?is)^ALTER\s+TABLE\s+([A-Za-z_][A-Za-z0-9_]*)\s+DROP\s+COLUMN\s+(?:IF\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)`)
 	reDropTable   = regexp.MustCompile(`(?is)^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)`)
+	reDropIndex   = regexp.MustCompile(`(?is)^DROP\s+INDEX\s+(?:IF\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)`)
 	reRenameTable = regexp.MustCompile(`(?is)^ALTER\s+TABLE\s+([A-Za-z_][A-Za-z0-9_]*)\s+RENAME\s+TO\s+([A-Za-z_][A-Za-z0-9_]*)`)
 	reCreateIndex = regexp.MustCompile(`(?is)^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+ON\s+([A-Za-z_][A-Za-z0-9_]*)\s*\((.*)\)$`)
 	// Both dialects put the cascade inline on the referencing column
@@ -140,6 +142,13 @@ func (s *schema) apply(stmt string) {
 		s.tables[name][col] = true
 		s.setNullable(name, col, m[2])
 		s.setForeignKey(name, col, m[2])
+	case reAlterDrop.MatchString(stmt):
+		m := reAlterDrop.FindStringSubmatch(stmt)
+		table, column := strings.ToLower(m[1]), strings.ToLower(m[2])
+		delete(s.tables[table], column)
+		delete(s.pk[table], column)
+		delete(s.nullable[table], column)
+		delete(s.fk, table+"."+column)
 	case reDropTable.MatchString(stmt):
 		name := strings.ToLower(reDropTable.FindStringSubmatch(stmt)[1])
 		delete(s.tables, name)
@@ -174,6 +183,8 @@ func (s *schema) apply(stmt string) {
 	case reCreateIndex.MatchString(stmt):
 		m := reCreateIndex.FindStringSubmatch(stmt)
 		s.indexes[strings.ToLower(m[1])] = strings.ToLower(m[2]) + "(" + normalizeColumns(m[3]) + ")"
+	case reDropIndex.MatchString(stmt):
+		delete(s.indexes, strings.ToLower(reDropIndex.FindStringSubmatch(stmt)[1]))
 	}
 }
 
@@ -307,13 +318,22 @@ func firstIdentifier(def string) string {
 	return strings.ToLower(strings.Trim(fields[0], `"'`+"`"+`[]`))
 }
 
-// normalizeColumns collapses a comma-separated column list to "a, b DESC".
+// normalizeColumns collapses a comma-separated column list to "a, b DESC",
+// dropping a NULLS LAST suffix. Postgres defaults a DESC index key to NULLS
+// FIRST, so the list index has to spell NULLS LAST to match the query; SQLite
+// sorts NULLs last under DESC already and rejects the clause in an index. The
+// two therefore declare one key order in two spellings, and "internaldate desc
+// nulls last" and "internaldate desc" are the same line here. NULLS FIRST is
+// kept: that one is a real disagreement.
 func normalizeColumns(cols string) string {
 	var parts []string
 	for _, part := range strings.Split(cols, ",") {
-		if part = strings.Join(strings.Fields(part), " "); part != "" {
-			parts = append(parts, strings.ToLower(part))
+		part = strings.Join(strings.Fields(part), " ")
+		if part == "" {
+			continue
 		}
+		part = strings.TrimSuffix(strings.ToLower(part), " nulls last")
+		parts = append(parts, part)
 	}
 	return strings.Join(parts, ", ")
 }
@@ -385,6 +405,7 @@ var sqliteMigrationRenames = map[string]string{
 	"0009_snippet.sql":               "0010_snippet.sql",
 	"0010_envelope_decode_state.sql": "0011_envelope_decode_state.sql",
 	"0011_user_dark_mail.sql":        "0012_user_dark_mail.sql",
+	"0012_date_index.sql":            "0013_date_index.sql",
 }
 
 // sqliteName returns the SQLite file that carries the Postgres migration name,
@@ -461,7 +482,8 @@ func TestMigrationSetsInLockstep(t *testing.T) {
 // 0009_snippet.sql for the list row's preview line, v1.11 (ticket 11) adds
 // 0010_envelope_decode_state.sql for per-message sync failure bookkeeping, and
 // v1.12 (aerion ticket 18) adds 0011_user_dark_mail.sql for the reader's
-// dark-mail setting.
+// dark-mail setting, and v1.11 (tickets 09 and 18) adds 0012_date_index.sql:
+// the ordered list index plus the seven column drops.
 func TestMigrationSetIsTheV1GoldenSet(t *testing.T) {
 	want := []string{
 		"0001_init.sql",
@@ -475,6 +497,7 @@ func TestMigrationSetIsTheV1GoldenSet(t *testing.T) {
 		"0009_snippet.sql",
 		"0010_envelope_decode_state.sql",
 		"0011_user_dark_mail.sql",
+		"0012_date_index.sql",
 	}
 
 	got := migrationNames(t, migrations.Postgres())
@@ -554,9 +577,9 @@ func TestSchemaParserReadsKnownSchema(t *testing.T) {
 			"table sessions: created_at, csrf_token, encrypted_password, expires_at, id, ip, key_id, last_seen, user_agent, user_id",
 			"table user_settings: body_preference, dark_mail, list_density, page_size, remote_policy, timezone, updated_at, user_id",
 			"pk envelope_cache: mailbox, uid, uidvalidity, user_id",
-			"index envelope_cache_date_idx: envelope_cache(user_id, mailbox, uidvalidity, internaldate desc)",
+			"index envelope_cache_date_idx: envelope_cache(user_id, mailbox, uidvalidity, internaldate desc, uid desc)",
 			"nullable sessions: ip",
-			"nullable envelope_cache: decode_last_attempt, internaldate, snippet",
+			"nullable envelope_cache: internaldate, snippet",
 			"fk sessions.user_id: users(id) on delete cascade",
 			"fk calendar_prefs.user_id: users(id) on delete cascade",
 		} {
@@ -579,6 +602,40 @@ CREATE TABLE users (id INTEGER PRIMARY KEY);
 CREATE TABLE notes (body TEXT);`)}}
 	if slices.Equal(readSchema(t, withNotNull), readSchema(t, withoutNotNull)) {
 		t.Error("dropping NOT NULL did not change the parsed schema; nullability is not compared")
+	}
+
+	// A DROP COLUMN and a DROP INDEX must be visible too: the v1.11 pair drops
+	// seven columns and replaces an index, and a parser that ignored the drops
+	// would describe a schema the database no longer has.
+	withDrops := fstest.MapFS{
+		"0001_init.sql": {Data: []byte(`
+CREATE TABLE notes (body TEXT, draft TEXT);
+CREATE INDEX notes_body_idx ON notes (body);`)},
+		"0002_drops.sql": {Data: []byte(`
+ALTER TABLE notes DROP COLUMN draft;
+DROP INDEX notes_body_idx;`)},
+	}
+	if got, want := readSchema(t, withDrops), []string{"nullable notes: body", "table notes: body"}; !slices.Equal(got, want) {
+		t.Errorf("parsed schema after DROP COLUMN and DROP INDEX = %v, want %v", got, want)
+	}
+
+	// The two dialects spell the list index's NULLS placement differently and
+	// the parser treats those as one key order; a NULLS FIRST is still a
+	// difference it catches.
+	nullsLast := fstest.MapFS{"0001_init.sql": {Data: []byte(`
+CREATE TABLE notes (body TEXT);
+CREATE INDEX notes_body_idx ON notes (body DESC NULLS LAST);`)}}
+	implicit := fstest.MapFS{"0001_init.sql": {Data: []byte(`
+CREATE TABLE notes (body TEXT);
+CREATE INDEX notes_body_idx ON notes (body DESC);`)}}
+	if !slices.Equal(readSchema(t, nullsLast), readSchema(t, implicit)) {
+		t.Error("NULLS LAST on an index key was not normalized to the implicit order")
+	}
+	nullsFirst := fstest.MapFS{"0001_init.sql": {Data: []byte(`
+CREATE TABLE notes (body TEXT);
+CREATE INDEX notes_body_idx ON notes (body DESC NULLS FIRST);`)}}
+	if slices.Equal(readSchema(t, nullsLast), readSchema(t, nullsFirst)) {
+		t.Error("NULLS FIRST on an index key normalized away; it is a different key order")
 	}
 
 	cascading := fstest.MapFS{"0001_init.sql": {Data: []byte(`

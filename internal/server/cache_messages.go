@@ -256,11 +256,6 @@ func (w envelopeWriter) Upsert(ctx context.Context, r imap.EnvelopeRecord) error
 		ModSeq:       r.ModSeq,
 		Size:         r.Size,
 		InternalDate: r.InternalDate,
-		DecodeState:  r.DecodeState,
-		DecodeErr:    r.DecodeErr,
-		// Sync reports every degraded decode it writes as this attempt, so the
-		// store keeps the mark even though the column is a count.
-		DecodeAttempts: r.DecodeAttempts,
 	})
 }
 
@@ -269,18 +264,15 @@ func (w envelopeWriter) UpsertBatch(ctx context.Context, records []imap.Envelope
 	batch := make([]cache.Envelope, 0, len(records))
 	for _, r := range records {
 		batch = append(batch, cache.Envelope{
-			UserID:         r.UserID,
-			Mailbox:        r.Mailbox,
-			UIDValidity:    r.UIDValidity,
-			UID:            r.UID,
-			Flags:          r.Flags,
-			Envelope:       r.Envelope,
-			ModSeq:         r.ModSeq,
-			Size:           r.Size,
-			InternalDate:   r.InternalDate,
-			DecodeState:    r.DecodeState,
-			DecodeErr:      r.DecodeErr,
-			DecodeAttempts: r.DecodeAttempts,
+			UserID:       r.UserID,
+			Mailbox:      r.Mailbox,
+			UIDValidity:  r.UIDValidity,
+			UID:          r.UID,
+			Flags:        r.Flags,
+			Envelope:     r.Envelope,
+			ModSeq:       r.ModSeq,
+			Size:         r.Size,
+			InternalDate: r.InternalDate,
 		})
 	}
 	return w.repo.UpsertBatch(ctx, batch)

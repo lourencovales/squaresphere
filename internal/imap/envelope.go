@@ -85,7 +85,7 @@ func flagsBitmask(flags []goimap.Flag) int32 {
 // document its salvageable lines give: decodeErr then describes what was
 // dropped, and is empty for a block that parsed as it stood. Decoding is
 // therefore total, so one unreadable message can never abort the page it arrived
-// in; decodeErr is a recorded fact about the message, not a Go error.
+// in; decodeErr is a fact sync logs about the message, not a Go error.
 func decodeEnvelope(raw []byte, hasAttachment bool) (doc []byte, decodeErr string) {
 	env := Envelope{HasAttachment: hasAttachment}
 	if len(bytes.TrimSpace(raw)) > 0 {

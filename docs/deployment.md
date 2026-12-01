@@ -594,10 +594,14 @@ lost instead of looking like a message with no subject and no sender.
 
 Additive with defaults and no backfill: an existing row reads as a message that
 decoded cleanly, which is what every row written before this release did (an
-undecodable one used to fail its whole batch and never be cached). `decode_state`
-0 means the block parsed as it stood and 1 means it was salvaged.
-`decode_last_attempt` is nullable and no writer fills it yet, so NULL is the
-expected value on every row.
+undecodable one used to fail its whole batch and never be cached). The columns
+are gone again in this phase's migration — no page, handler or query ever read
+them, and the mark they recorded was wrong twice over (an empty header section
+counted as a clean decode, and a failure mark outlived every later resync while
+the attempt count could only ever be 1). Salvage itself did not change: an
+unparseable message is still cached from the headers that did parse, and the
+sync log still names what was dropped. See "This phase's migration pair is the
+first one that drops anything" above for the upgrade consequence.
 
 The downgrade rule stands unchanged: take a `pg_dump` (`VACUUM INTO` on SQLite)
 before `webmail-migrate`, and roll back by restoring it rather than by swapping
@@ -621,6 +625,49 @@ on the settings page (or per message, from the message view).
 The downgrade rule stands unchanged: take a `pg_dump` (`VACUUM INTO` on SQLite)
 before `webmail-migrate`, and roll back by restoring it rather than by swapping
 binaries.
+
+### This phase's migration pair is the first one that drops anything
+
+**The v1.11 quality phase adds one migration pair** —
+`migrations/postgres/0012_date_index.sql` and
+`migrations/sqlite/0013_date_index.sql` (the SQLite set is offset by one because
+of its 0008 FTS index). Every migration before it only added tables, columns or
+indexes; this one also removes. It makes two changes:
+
+- **It replaces `envelope_cache_date_idx`.** The index was
+  `(user_id, mailbox, uidvalidity, internaldate DESC)`, but every message list
+  and every search page with
+  `ORDER BY internaldate DESC NULLS LAST, uid DESC`. Postgres puts a `DESC`
+  index key's NULLs *first* unless told otherwise and the old key carried no
+  `uid` tiebreak, so it could not serve that order and the planner sorted the
+  whole folder before applying `LIMIT`. Its replacement is
+  `(user_id, mailbox, uidvalidity, internaldate DESC NULLS LAST, uid DESC)`.
+  The old index is dropped rather than kept beside the new one: its key is a
+  prefix of the new one. SQLite sorts NULLs last under `DESC` already and
+  rejects the clause in an index, so its file spells the same key without it.
+- **It drops seven columns nothing read.** Four on `envelope_cache`
+  (`decode_state`, `decode_error`, `decode_attempts`, `decode_last_attempt`) and
+  three on `mailbox_index` (`uid_list`, `sort_field`, `valid`). The decode
+  columns recorded per-message salvage bookkeeping that no page, handler or
+  query ever read — and recorded it wrongly: an empty header section counted as
+  a clean decode, and a failure mark survived every later resync while the
+  attempt count could only ever be 1. The `mailbox_index` three were never
+  written at all. The salvage behaviour itself is unchanged: an unparseable
+  message is still cached from its salvageable headers, with a log line, rather
+  than failing its sync batch.
+
+**This one is not reversible in place.** The two index statements could be
+replayed backwards, but the seven `DROP COLUMN` statements cannot: their data is
+gone, and no down-migration can rebuild decode marks for rows that were never
+fully parsed. An operator who needs the previous schema restores the `pg_dump`
+(`VACUUM INTO` on SQLite) taken before the upgrade — the same remedy
+`webmail-migrate` names when it refuses a schema from a newer build. Take that
+dump before running this migration; `webmail-migrate` does not take one for you.
+
+The migration is a drop-and-recreate of one index plus metadata-only column
+drops. It rewrites no table, so the downtime is the migration transaction, not a
+`VACUUM FULL`; on SQLite, `ALTER TABLE … DROP COLUMN` rewrites the table, which
+is why the file says `VACUUM INTO` for the backup.
 
 ## 9. Optional: migrating from Roundcube
 
