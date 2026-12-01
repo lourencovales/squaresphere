@@ -164,7 +164,11 @@ func (r *Registry) Acquire(ctx context.Context, username, password string) (*Lea
 		}
 		return &Lease{Conn: conn, registry: r, entry: e}, nil
 	}
-	return nil, fmt.Errorf("imap: acquire connection: %w", ErrPoolClosed)
+	// The username and the attempt count are the whole diagnosis a log line gets
+	// from this error: which user's acquire lost the race every time, and that the
+	// bound rather than the caller's context is what ended the retries.
+	return nil, fmt.Errorf("imap: acquire connection for %q: gave up after %d attempts: %w",
+		username, maxAcquireAttempts, ErrPoolClosed)
 }
 
 // MoveAvailable reports whether the account's IMAP server advertises MOVE (RFC

@@ -58,14 +58,18 @@ just the username string.** `Config` holds one `IMAP`, `SMTP`, `ManageSieve`,
 and the DAV blocks state that "the session's mail credentials authenticate every
 request" (`config.go:193-210`). The IMAP registry therefore keys its pools by
 bare username — `e := r.pools[username]`
-([`internal/imap/registry.go:198`](../../internal/imap/registry.go), stored at
-`:205`, read by `CloseUser` at `:154`) — and bakes the credentials in at
-construction: "A password supplied after the first call is ignored: the pool
-keeps the credentials it was created with" (`registry.go:118-120`). Two accounts
-under one login would therefore not merely queue: account B's requests would be
-served **over account A's authenticated connection, on A's server, with A's
-password**, with no error path, because the password argument to `Acquire` is
-discarded once the entry exists. The same single-key assumption repeats on the
+([`internal/imap/registry.go:241`](../../internal/imap/registry.go), stored at
+`:253`, read by `CloseUser` at `:193`). At the time of this assessment it also
+baked the credentials in at construction — a password supplied after the first
+call was ignored, so account B's requests would have been served **over account
+A's authenticated connection, on A's server, with A's password**, with no error
+path. The v1.12 fix merged after this ADR closed that specific hole: an entry now
+carries a SHA-256 fingerprint of the password its pool was built with
+(`registry.go:86`, `:234`) and a mismatch rebuilds the pool, so two accounts
+under one login are no longer served over each other's session. They thrash
+instead — one rebuilding and closing what the other just built — at the cost
+recorded under *The invariant the registry now enforces, and the cost it leaves*
+below. The same single-key assumption repeats on the
 watcher map, the single-flight key (`internal/server/syncflight.go:9-14`), the
 per-username draft/sent mutexes and the ManageSieve connection cache.
 
@@ -243,33 +247,47 @@ second login serve a second mailbox** was rejected as a support burden that does
 not fix the invariant below — two `users` rows that share a login name still
 collide in the registry, which keys on the username string.
 
-## A latent invariant the code relies on and does not assert
+## The invariant the registry enforces, and the cost it leaves
 
 This is the actionable remnant of the assessment, and it survives the rejection
 because it is true of the code that ships today.
 
 **The invariant:** *one username maps to exactly one host and one credential.*
-The registry keys pools by username (`registry.go:198`, `:205`, `:154`), the
-watcher map keys by username and mailbox, the ManageSieve cache keys by username,
-and `Acquire` discards any password supplied after pool creation
-(`registry.go:118-120`). Every one of those is correct only while the invariant
-holds. It holds today for a reason outside the code: the host is a process-wide
-constant, so a username cannot name two servers, and there is one vault password
-per session, so a username cannot name two credentials.
+The registry keys pools by username (`registry.go:241`, `:253`, read by
+`CloseUser` at `:193`), the watcher map keys by username and mailbox, and the
+ManageSieve cache keys by username. Every one of those is correct only while the
+invariant holds. It holds today for a reason outside the code: the host is a
+process-wide constant, so a username cannot name two servers, and there is one
+vault password per session, so a username cannot name two credentials.
 
-Nothing asserts it. If a future change ever lets one username reach two
-credentials or two hosts — a second server block in config, an alias table, a
-per-user server override — the failure is silent and wrong rather than an error:
-the second account's requests are served over the first account's authenticated
-connection, on the first account's server.
+**What the registry now asserts (v1.12), and what it still assumes.** The
+credential half is asserted rather than assumed: an entry carries a SHA-256
+fingerprint of the password its pool was built with (`registry.go:86`, `:234`),
+a mismatching `Acquire` closes the stale pool and builds a new one
+(`registry.go:241-268`, one `info` line naming the user), and an attempt whose
+pool was closed underneath it by such a rebuild retries, bounded by
+`maxAcquireAttempts` (`registry.go:34`). The host half is untouched and still
+assumed: nothing compares a host, because the config fixes one.
 
-**Suggested guard, not implemented here:** state the invariant where the registry
-is constructed (one documented comment naming the assumption and what would break
-it), and add one test that fails if a second pool is ever created for a username
-with different credentials or a different host — the cheapest form being a
-registry-level assertion at creation time plus a unit test that driving
-`Acquire` with two different passwords for one username yields one pool whose
-credentials are the first. No schema change, no product decision.
+**The accepted cost of that keying.** Because the key is the bare username, two
+differing credentials for one username **flip-flop**: each request rebuilds the
+pool with its own password and closes the pool the other request just built, and
+the retry then rebuilds again. The bound makes each request pay at most
+`maxAcquireAttempts` rebuilds and then fail with an error naming the user and the
+attempt count — but the churn is **unbounded over time** under continuous
+mixed-credential traffic for one username, and transiently two pools (≤3
+connections each, `maxPoolMaxConns`, [`pool.go:25`](../../internal/imap/pool.go))
+can exist at once, the closed one draining as its checked-out connections are
+released. This is an **accepted consequence of the current keying, not a fixed
+defect**: it is the price of serving a changed password correctly while the key
+stays the username. Account-scoped keying — one entry per (account, credential)
+— would remove it outright, and that is the rejected feature.
+
+**The guard not yet written:** the host half. A test that fails if one username
+ever reaches two hosts — a second server block in config, an alias table, a
+per-user server override — is still absent, and until it exists that failure
+stays silent: the second account's requests are served over the first account's
+authenticated connection, on the first account's server.
 
 ## Supersedes and relates
 
@@ -287,7 +305,7 @@ assertion.
 
 | Item | Position |
 | --- | --- |
-| Document the one-username-one-credential invariant at the registry | Small ticket; comment plus a test, no behaviour change |
+| Document and enforce the one-username-one-credential invariant at the registry | Credential half shipped in v1.12: commented key, fingerprint, bounded retry, tests in `internal/imap/registry_test.go`. The host half is still only assumed |
 | Account picker | Not planned; re-opening needs a new ADR that answers the eight questions above |
 | Unified inbox across accounts | Not planned; the spanning-session model is a prerequisite |
 | `countAccounts` rename, `Account` glossary entry, account-scoped cache keys | Withdrawn with the feature; no work |
