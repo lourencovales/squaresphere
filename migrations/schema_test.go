@@ -590,6 +590,76 @@ func TestSchemaParserReadsKnownSchema(t *testing.T) {
 	}
 }
 
+// TestEnvelopeDateIndexMatchesTheListOrder pins the RAW spelling of the ordered
+// date index in both migration sets — not the parsed, normalized form.
+//
+// TestSchemaParserReadsKnownSchema above asserts the index as
+// "internaldate desc, uid desc" for both dialects, because normalizeColumns
+// deliberately drops a NULLS LAST suffix: that is what lets "internaldate DESC
+// NULLS LAST" (Postgres) and "internaldate DESC" (SQLite, which sorts NULLs
+// last under DESC and rejects the clause in an index) compare as one key order.
+// That tolerance is precisely why the equality test cannot guard this. Postgres
+// indexes a DESC key as NULLS FIRST, so deleting NULLS LAST from the Postgres
+// CREATE INDEX leaves an index that does not match
+// "ORDER BY internaldate DESC NULLS LAST, uid DESC" — the defect ticket 09
+// fixes — while every schema, drift and lockstep test above stays green.
+//
+// This test exists to be that check, so it compares the statement's own text:
+// do not rewrite it against normalizeColumns or drop it as redundant.
+func TestEnvelopeDateIndexMatchesTheListOrder(t *testing.T) {
+	for _, tc := range []struct {
+		dialect string
+		fsys    fs.FS
+		file    string
+		want    string
+	}{
+		{
+			dialect: "postgres",
+			fsys:    migrations.Postgres(),
+			file:    "0012_date_index.sql",
+			// Postgres defaults a DESC index key to NULLS FIRST, so the index has
+			// to spell NULLS LAST to be the query's order.
+			want: "CREATE INDEX envelope_cache_date_idx ON envelope_cache (user_id, mailbox, uidvalidity, internaldate DESC NULLS LAST, uid DESC)",
+		},
+		{
+			dialect: "sqlite",
+			fsys:    migrations.SQLite(),
+			file:    "0013_date_index.sql",
+			// SQLite sorts NULLs last under DESC already and rejects NULLS LAST
+			// in an index definition, so its key is the bare DESC with the uid
+			// tiebreak that makes the order total.
+			want: "CREATE INDEX envelope_cache_date_idx ON envelope_cache (user_id, mailbox, uidvalidity, internaldate DESC, uid DESC)",
+		},
+	} {
+		t.Run(tc.dialect, func(t *testing.T) {
+			body, err := fs.ReadFile(tc.fsys, tc.file)
+			if err != nil {
+				t.Fatalf("read %s: %v", tc.file, err)
+			}
+			if got := createIndexStatement(t, string(body), "envelope_cache_date_idx"); got != tc.want {
+				t.Errorf("%s %s index mismatch\n--- got ---\n%s\n--- want ---\n%s", tc.dialect, tc.file, got, tc.want)
+			}
+		})
+	}
+}
+
+// createIndexStatement returns the CREATE INDEX statement for name in body with
+// its line breaks and runs of spaces collapsed to one space, so the comparison
+// is the statement's text and not its indentation. The file's comments are
+// outside the statement and never compared.
+func createIndexStatement(t *testing.T, body, name string) string {
+	t.Helper()
+	start := strings.Index(body, "CREATE INDEX "+name)
+	if start < 0 {
+		t.Fatalf("no CREATE INDEX %s in the migration", name)
+	}
+	end := strings.Index(body[start:], ";")
+	if end < 0 {
+		t.Fatalf("CREATE INDEX %s is not terminated by a semicolon", name)
+	}
+	return strings.Join(strings.Fields(body[start:start+end]), " ")
+}
+
 // TestSchemaDriftChecksCatchDrift guards the drift checks themselves: a dropped
 // NOT NULL or a dropped cascade must change the parsed schema, or the
 // nullability/cascade assertions would be tautological.
