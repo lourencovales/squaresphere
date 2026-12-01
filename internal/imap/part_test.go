@@ -2,12 +2,15 @@ package imap_test
 
 import (
 	"encoding/base64"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	goimap "github.com/emersion/go-imap/v2"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
 )
 
 // attachmentPart builds a non-text BODYSTRUCTURE leaf with the given encoding
@@ -207,4 +210,236 @@ func TestDownloadPartMissingPart(t *testing.T) {
 	if _, err := c.DownloadPart(t.Context(), 7, "9", imap.PartOptions{BodyStructure: bs}); err == nil {
 		t.Fatal("DownloadPart for a missing part returned no error")
 	}
+}
+
+// rawMessage builds an RFC 822 message from its header lines and body.
+func rawMessage(headers []string, body string) string {
+	return strings.Join(headers, "\r\n") + "\r\n\r\n" + body
+}
+
+// mimePart builds one MIME part from its header lines and body.
+func mimePart(headers []string, body string) string {
+	return strings.Join(headers, "\r\n") + "\r\n\r\n" + body
+}
+
+// mixedMessage builds a multipart/mixed message from its parts, in document
+// order.
+func mixedMessage(parts ...string) string {
+	const boundary = "mix-boundary"
+	body := ""
+	for _, p := range parts {
+		body += "--" + boundary + "\r\n" + p
+	}
+	body += "--" + boundary + "--\r\n"
+	return rawMessage([]string{
+		"From: Dev Fixture <fixture@webmail.test>",
+		"Subject: mixed",
+		"MIME-Version: 1.0",
+		"Content-Type: multipart/mixed; boundary=\"" + boundary + "\"",
+	}, body)
+}
+
+// alternativeMessage builds a multipart/alternative message from its parts, in
+// document order.
+func alternativeMessage(parts ...string) string {
+	const boundary = "alt-boundary"
+	body := ""
+	for _, p := range parts {
+		body += "--" + boundary + "\r\n" + p
+	}
+	body += "--" + boundary + "--\r\n"
+	return rawMessage([]string{
+		"From: Dev Fixture <fixture@webmail.test>",
+		"Subject: alternative",
+		"MIME-Version: 1.0",
+		"Content-Type: multipart/alternative; boundary=\"" + boundary + "\"",
+	}, body)
+}
+
+// textLeaf is a text BODYSTRUCTURE leaf of the given subtype.
+func textLeaf(subtype string, size uint32, params map[string]string) *goimap.BodyStructureSinglePart {
+	return &goimap.BodyStructureSinglePart{
+		Type: "text", Subtype: subtype,
+		Params: params, Encoding: "7bit", Size: size,
+	}
+}
+
+// attachmentLeaf is a non-text BODYSTRUCTURE leaf with a Content-ID and, when
+// the disposition is not empty, a disposition value.
+func attachmentLeaf(typ, subtype, contentID, disposition string) *goimap.BodyStructureSinglePart {
+	leaf := &goimap.BodyStructureSinglePart{
+		Type: typ, Subtype: subtype,
+		Params: map[string]string{"name": "pixel.png"},
+		ID:     contentID, Encoding: "base64", Size: 8,
+	}
+	if disposition != "" {
+		leaf.Extended = &goimap.BodyStructureSinglePartExt{
+			Disposition: &goimap.BodyStructureDisposition{
+				Value: disposition, Params: map[string]string{"filename": "pixel.png"},
+			},
+		}
+	}
+	return leaf
+}
+
+// bodyAgreementRow is one MIME shape driven through both open paths: message is
+// what mailparse.Parse reads, bs and sections are what the IMAP server reports
+// for the same shape.
+type bodyAgreementRow struct {
+	name     string
+	message  string
+	bs       goimap.BodyStructure
+	sections map[string][]byte
+}
+
+// bodyAgreementRows is the one table both open paths are driven from. Every row
+// is either a message with a single body or a multipart/mixed carrying an
+// unnamed plain body at section 1 plus the part under test, so the body and the
+// part's classification are compared on the same shape.
+func bodyAgreementRows() []bodyAgreementRow {
+	plainBody := mimePart([]string{"Content-Type: text/plain; charset=utf-8"}, "PLAIN BODY\r\n")
+	namedPlain := func(disposition string) string {
+		headers := []string{`Content-Type: text/plain; name="log.txt"`}
+		if disposition != "" {
+			headers = append(headers, `Content-Disposition: `+disposition+`; filename="log.txt"`)
+		}
+		return mimePart(headers, "LOG TEXT\r\n")
+	}
+	calendarPart := mimePart([]string{"Content-Type: text/calendar; method=REQUEST; component=VEVENT"}, "BEGIN:VCALENDAR\r\n")
+
+	return []bodyAgreementRow{
+		{
+			name:     "unnamed plain body",
+			message:  plainBody,
+			bs:       textLeaf("plain", 11, map[string]string{"charset": "utf-8"}),
+			sections: map[string][]byte{"1": []byte("PLAIN BODY\r\n")},
+		},
+		{
+			name:     "unnamed html body",
+			message:  mimePart([]string{"Content-Type: text/html; charset=utf-8"}, "<p>HTML BODY</p>\r\n"),
+			bs:       textLeaf("html", 18, map[string]string{"charset": "utf-8"}),
+			sections: map[string][]byte{"1": []byte("<p>HTML BODY</p>\r\n")},
+		},
+		{
+			name:    "named plain with no disposition",
+			message: mixedMessage(plainBody, namedPlain("")),
+			bs: &goimap.BodyStructureMultiPart{Subtype: "mixed", Children: []goimap.BodyStructure{
+				textLeaf("plain", 11, map[string]string{"charset": "utf-8"}),
+				textLeaf("plain", 9, map[string]string{"name": "log.txt"}),
+			}},
+			sections: map[string][]byte{"1": []byte("PLAIN BODY"), "2": []byte("LOG TEXT")},
+		},
+		{
+			name:    "named plain with an inline disposition",
+			message: mixedMessage(plainBody, namedPlain("inline")),
+			bs: &goimap.BodyStructureMultiPart{Subtype: "mixed", Children: []goimap.BodyStructure{
+				textLeaf("plain", 11, map[string]string{"charset": "utf-8"}),
+				&goimap.BodyStructureSinglePart{
+					Type: "text", Subtype: "plain",
+					Params: map[string]string{"name": "log.txt"}, Encoding: "7bit", Size: 9,
+					Extended: &goimap.BodyStructureSinglePartExt{
+						Disposition: &goimap.BodyStructureDisposition{Value: "inline", Params: map[string]string{"filename": "log.txt"}},
+					},
+				},
+			}},
+			sections: map[string][]byte{"1": []byte("PLAIN BODY"), "2": []byte("LOG TEXT")},
+		},
+		{
+			name: "text attachment with a filename",
+			message: mixedMessage(plainBody, mimePart([]string{
+				`Content-Type: text/plain; name="report.txt"`,
+				`Content-Disposition: attachment; filename="report.txt"`,
+			}, "REPORT\r\n")),
+			bs: &goimap.BodyStructureMultiPart{Subtype: "mixed", Children: []goimap.BodyStructure{
+				textLeaf("plain", 11, map[string]string{"charset": "utf-8"}),
+				attachmentPart("text", "plain", "report.txt", "7bit", 8),
+			}},
+			sections: map[string][]byte{"1": []byte("PLAIN BODY")},
+		},
+		{
+			name: "image referenced by Content-ID with no disposition",
+			message: mixedMessage(plainBody, mimePart([]string{
+				"Content-Type: image/png; name=\"pixel.png\"",
+				"Content-Transfer-Encoding: base64",
+				"Content-ID: <pixel-1>",
+			}, "iVBORw0K\r\n")),
+			bs: &goimap.BodyStructureMultiPart{Subtype: "mixed", Children: []goimap.BodyStructure{
+				textLeaf("plain", 11, map[string]string{"charset": "utf-8"}),
+				attachmentLeaf("image", "png", "<pixel-1>", ""),
+			}},
+			sections: map[string][]byte{"1": []byte("PLAIN BODY")},
+		},
+		{
+			name:    "iMIP calendar part",
+			message: mixedMessage(plainBody, calendarPart),
+			bs: &goimap.BodyStructureMultiPart{Subtype: "mixed", Children: []goimap.BodyStructure{
+				textLeaf("plain", 11, map[string]string{"charset": "utf-8"}),
+				textLeaf("calendar", 27, map[string]string{"method": "REQUEST", "component": "VEVENT"}),
+			}},
+			sections: map[string][]byte{"1": []byte("PLAIN BODY"), "2": []byte("BEGIN:VCALENDAR")},
+		},
+		{
+			name: "alternative with two html siblings",
+			message: alternativeMessage(
+				mimePart([]string{"Content-Type: text/html; charset=utf-8"}, "<p>FIRST</p>\r\n"),
+				mimePart([]string{"Content-Type: text/html; charset=utf-8"}, "<p>SECOND</p>\r\n"),
+			),
+			bs: &goimap.BodyStructureMultiPart{Subtype: "alternative", Children: []goimap.BodyStructure{
+				textLeaf("html", 15, map[string]string{"charset": "utf-8"}),
+				textLeaf("html", 16, map[string]string{"charset": "utf-8"}),
+			}},
+			sections: map[string][]byte{"1": []byte("<p>FIRST</p>"), "2": []byte("<p>SECOND</p>")},
+		},
+	}
+}
+
+// TestClassifyAgreesAcrossBothOpenPaths drives one table through the full
+// message walk (mailparse.Parse) and through the production open path
+// (imap.OpenMessage) and requires both to agree on the body parts and the
+// attachment set. The two paths classified parts on their own until ticket 13,
+// and the alternative-HTML winner and the Content-ID inline flag already
+// disagreed.
+func TestClassifyAgreesAcrossBothOpenPaths(t *testing.T) {
+	for _, row := range bodyAgreementRows() {
+		t.Run(row.name, func(t *testing.T) {
+			parsed, err := mailparse.Parse(strings.NewReader(row.message), mailparse.Options{})
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+
+			srv := newFakeOpenServer(t)
+			srv.header = []byte("Subject: agreement\r\n\r\n")
+			for label, data := range row.sections {
+				srv.sections[label] = data
+			}
+			c := openTestConn(t, srv)
+			opened, err := c.OpenMessage(t.Context(), 7, imap.OpenOptions{BodyStructure: row.bs})
+			if err != nil {
+				t.Fatalf("OpenMessage: %v", err)
+			}
+
+			if got, want := opened.Message.Plain, parsed.Plain; got != want {
+				t.Errorf("Plain = %q on the IMAP path, %q on the parse path, want one answer", got, want)
+			}
+			if got, want := opened.Message.HTML, parsed.HTML; got != want {
+				t.Errorf("HTML = %q on the IMAP path, %q on the parse path, want one answer", got, want)
+			}
+			if got, want := describeAttachments(opened.Message.Attachments), describeAttachments(parsed.Attachments); !slices.Equal(got, want) {
+				t.Errorf("Attachments = %v on the IMAP path, %v on the parse path, want one set", got, want)
+			}
+			if got, want := len(opened.Message.Calendars), len(parsed.Calendars); got != want {
+				t.Errorf("Calendars = %d on the IMAP path, %d on the parse path, want one count", got, want)
+			}
+		})
+	}
+}
+
+// describeAttachments renders an attachment list as the tuples both paths must
+// agree on.
+func describeAttachments(atts []mailparse.Attachment) []string {
+	out := make([]string, len(atts))
+	for i, a := range atts {
+		out[i] = fmt.Sprintf("%s|%s|%s|inline=%t", a.Filename, a.ContentType, a.Disposition, a.Inline)
+	}
+	return out
 }

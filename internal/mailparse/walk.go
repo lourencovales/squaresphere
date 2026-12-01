@@ -132,38 +132,48 @@ func (w *walker) walkMultipart(mediaType string, params map[string]string, body 
 	return res
 }
 
-// walkLeaf classifies a non-multipart part: an inline text/plain or text/html
-// part becomes a body, everything else becomes an attachment. A message/rfc822
-// part is captured as an opaque attachment and its body drained — we deliberately
-// do not recurse into an embedded message, so a nested-message bomb costs one
-// bounded read instead of unbounded work, and an embedded message never leaks
-// into the outer body.
+// walkLeaf classifies a non-multipart part through Classify: a body part is read
+// as the plain or HTML body, and every part Classify calls an attachment is
+// listed as one. A message/rfc822 part is captured as an opaque attachment and
+// its body drained — we deliberately do not recurse into an embedded message, so
+// a nested-message bomb costs one bounded read instead of unbounded work, and an
+// embedded message never leaks into the outer body.
 func (w *walker) walkLeaf(header headerGetter, mediaType string, params map[string]string, body io.Reader, path []int) walkResult {
 	if len(path) == 0 {
 		path = []int{1}
 	}
 	disposition, _ := parseMediaValue(header.Get("Content-Disposition"))
-	inline := disposition == "inline" || (disposition != "attachment" && strings.HasPrefix(mediaType, "text/"))
 	contentID := cleanContentID(header.Get("Content-ID"))
+	filename := filenameOf(header)
+	class := Classify(PartHeader{
+		MediaType:   mediaType,
+		Disposition: disposition,
+		Params:      params,
+		Filename:    filename,
+		ContentID:   contentID,
+	})
 
 	var res walkResult
+	read := false
 	switch {
-	case inline && mediaType == "text/plain":
+	case class.Body && mediaType == "text/plain":
 		text, truncated, err := w.readText(body, header.Get("Content-Transfer-Encoding"), params["charset"])
 		res.plain, res.plainSet, res.plainTrunc = text, true, truncated
+		read = true
 		if err != nil {
 			res.errs = append(res.errs, PartError{Section: slices.Clone(path), Err: err})
 		}
-	case inline && mediaType == "text/html":
+	case class.Body && mediaType == "text/html":
 		text, truncated, err := w.readText(body, header.Get("Content-Transfer-Encoding"), params["charset"])
 		res.html, res.htmlSet, res.htmlTrunc = text, true, truncated
+		read = true
 		if err != nil {
 			res.errs = append(res.errs, PartError{Section: slices.Clone(path), Err: err})
 		}
 	case mediaType == "text/calendar" && params["method"] != "":
 		// An iMIP part: decoded like a text part and surfaced instead of being
 		// drained as an attachment. A part without a method parameter is not
-		// iMIP (RFC 6047 §2.4) and falls through to the attachment case below.
+		// iMIP (RFC 6047 §2.4) and Classify reports it as an attachment.
 		text, truncated, err := w.readText(body, header.Get("Content-Transfer-Encoding"), params["charset"])
 		res.calendars = append(res.calendars, CalendarPart{
 			Method:    params["method"],
@@ -171,26 +181,101 @@ func (w *walker) walkLeaf(header headerGetter, mediaType string, params map[stri
 			Data:      []byte(text),
 		})
 		res.calendarTrunc = truncated
+		read = true
 		if err != nil {
 			res.errs = append(res.errs, PartError{Section: slices.Clone(path), Err: err})
 		}
-	default:
+	}
+
+	if class.Attachment {
 		res.attachments = append(res.attachments, Attachment{
 			Section:     slices.Clone(path),
-			Filename:    filenameOf(header),
+			Filename:    filename,
 			ContentType: sanitizeHeaderValue(mediaType),
 			Disposition: sanitizeHeaderValue(disposition),
-			Inline:      inline,
+			Inline:      class.Inline,
 			ContentID:   contentID,
 		})
 		if contentID != "" {
 			res.cid = map[string]string{contentID: sectionLabel(path)}
 		}
+	}
+	if !read {
 		if _, err := io.Copy(io.Discard, body); err != nil {
 			res.errs = append(res.errs, PartError{Section: slices.Clone(path), Err: err})
 		}
 	}
 	return res
+}
+
+// PartHeader is what an open path knows about one leaf part before it reads the
+// part's bytes: the walk fills it from the part headers, and the IMAP open path
+// fills it from BODYSTRUCTURE.
+type PartHeader struct {
+	// MediaType is the lowercased Content-Type value, e.g. "text/plain". A caller
+	// applies the RFC 5322 text/plain default for a part that carries none.
+	MediaType string
+	// Disposition is the lowercased Content-Disposition value, empty when the
+	// part carries none.
+	Disposition string
+	// Params holds the Content-Type parameters (name, charset, method, component).
+	// Keys are matched case-insensitively.
+	Params map[string]string
+	// Filename is the resolved filename: Content-Disposition's filename, then
+	// Content-Type's name. Empty when the part is unnamed.
+	Filename string
+	// ContentID is the Content-ID without its angle brackets, empty when absent.
+	ContentID string
+}
+
+// PartClass is what one leaf part is to the reader.
+type PartClass struct {
+	// Body reports a part that may be shown as the message body.
+	Body bool
+	// Attachment reports a part that belongs in the attachment list.
+	Attachment bool
+	// Inline reports an attachment the sender means as inline content: an inline
+	// disposition, or a Content-ID reference.
+	Inline bool
+}
+
+// Classify decides what one leaf MIME part is. This is the only place that rule
+// lives: the full-message walk (walkLeaf) and the IMAP open path
+// (selectTextParts, attachmentMetadata) all call it, so the two open paths
+// cannot disagree about which part is the body, which is an attachment and
+// which is inline. They did, on an alternative part with two renderable HTML
+// siblings and on a Content-ID image with no disposition, before it existed.
+func Classify(h PartHeader) PartClass {
+	mediaType := strings.ToLower(h.MediaType)
+	disposition := strings.ToLower(h.Disposition)
+
+	// An iMIP part (RFC 6047 §2.4) is surfaced as an invitation, so it is
+	// neither body text nor an attachment.
+	if mediaType == "text/calendar" && paramFold(h.Params, "method") != "" {
+		return PartClass{}
+	}
+
+	explicitAttachment := strings.EqualFold(disposition, "attachment")
+	text := mediaType == "text/plain" || mediaType == "text/html"
+	return PartClass{
+		Body:       text && !explicitAttachment,
+		Attachment: !text || explicitAttachment,
+		Inline:     strings.EqualFold(disposition, "inline") || (h.ContentID != "" && !explicitAttachment),
+	}
+}
+
+// paramFold returns a parameter by name, case-insensitively, so a server that
+// reports METHOD rather than method still yields the value.
+func paramFold(params map[string]string, name string) string {
+	if v := params[name]; v != "" {
+		return v
+	}
+	for key, value := range params {
+		if strings.EqualFold(key, name) && value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 // readText reads one leaf text part within the size cap, undoes its transfer

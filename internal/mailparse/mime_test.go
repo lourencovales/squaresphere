@@ -491,3 +491,69 @@ func errStrings(m *mailparse.Message) []string {
 	}
 	return out
 }
+
+// TestClassify pins the one part rule both open paths call: a text part with no
+// attachment disposition is body text, everything else is an attachment, and an
+// attachment is inline when the sender said so or referenced it by Content-ID.
+// The rows are the shapes the two paths are driven through in
+// TestClassifyAgreesAcrossBothOpenPaths (internal/imap/part_test.go).
+func TestClassify(t *testing.T) {
+	tests := []struct {
+		name string
+		part mailparse.PartHeader
+		want mailparse.PartClass
+	}{
+		{
+			name: "unnamed plain",
+			part: mailparse.PartHeader{MediaType: "text/plain", Params: map[string]string{"charset": "utf-8"}},
+			want: mailparse.PartClass{Body: true},
+		},
+		{
+			name: "unnamed html",
+			part: mailparse.PartHeader{MediaType: "text/html"},
+			want: mailparse.PartClass{Body: true},
+		},
+		{
+			name: "named plain with no disposition",
+			part: mailparse.PartHeader{MediaType: "text/plain", Filename: "log.txt"},
+			want: mailparse.PartClass{Body: true},
+		},
+		{
+			name: "named plain with an inline disposition",
+			part: mailparse.PartHeader{MediaType: "text/plain", Disposition: "inline", Filename: "log.txt"},
+			want: mailparse.PartClass{Body: true, Inline: true},
+		},
+		{
+			name: "text attachment with a filename",
+			part: mailparse.PartHeader{MediaType: "text/plain", Disposition: "attachment", Filename: "report.txt"},
+			want: mailparse.PartClass{Attachment: true},
+		},
+		{
+			name: "image referenced by Content-ID with no disposition",
+			part: mailparse.PartHeader{MediaType: "image/png", Filename: "pixel.png", ContentID: "pixel-1"},
+			want: mailparse.PartClass{Attachment: true, Inline: true},
+		},
+		{
+			name: "image with an attachment disposition and a Content-ID",
+			part: mailparse.PartHeader{MediaType: "image/png", Disposition: "attachment", ContentID: "pixel-1"},
+			want: mailparse.PartClass{Attachment: true},
+		},
+		{
+			name: "iMIP calendar part",
+			part: mailparse.PartHeader{MediaType: "text/calendar", Params: map[string]string{"METHOD": "REQUEST"}},
+			want: mailparse.PartClass{},
+		},
+		{
+			name: "calendar part with no method is an attachment",
+			part: mailparse.PartHeader{MediaType: "text/calendar", Filename: "invite.ics"},
+			want: mailparse.PartClass{Attachment: true},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := mailparse.Classify(tt.part); got != tt.want {
+				t.Errorf("Classify(%+v) = %+v, want %+v", tt.part, got, tt.want)
+			}
+		})
+	}
+}
