@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"git.assilvestrar.club/lourenco/webmail"
@@ -182,6 +183,9 @@ func seededContacts() *fakeContacts {
 // lowercased, "alice" and "Bob" pin the case-insensitivity, and the nameless
 // contact — which the row labels with its first email — is seeded in the middle
 // and must land last instead of sitting between "Bob" and "Zoe" by that email.
+// "Åse" and "émile" pin the collation: both sort among the ASCII names by the
+// letter they start with, where a byte comparison would send them past "Zoe"
+// into the tail of the list.
 func TestContactsListSortsByNameCaseInsensitively(t *testing.T) {
 	store := newFakeContacts()
 	store.add(addressbook.Contact{Path: "/book/zoe.vcf", DisplayName: "Zoe", Emails: []string{"zoe@example.org"}})
@@ -189,20 +193,48 @@ func TestContactsListSortsByNameCaseInsensitively(t *testing.T) {
 	store.add(addressbook.Contact{Path: "/book/alice.vcf", DisplayName: "alice", Emails: []string{"alice@example.org"}})
 	store.add(addressbook.Contact{Path: "/book/bob.vcf", DisplayName: "Bob", Emails: []string{"bob@example.org"}})
 	store.add(addressbook.Contact{Path: "/book/emile.vcf", DisplayName: "émile", Emails: []string{"emile@example.org"}})
+	store.add(addressbook.Contact{Path: "/book/ase.vcf", DisplayName: "Åse", Emails: []string{"ase@example.org"}})
 	s := contactsTestServer(t, &fakeContactsFactory{store: store})
 
 	rec := getContacts(t, s, contactsUser(), "/contacts", s.handleContacts)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
-	// "émile" reads after the ASCII names because the comparison is byte order
-	// of the lowercased name — the server sorts and has no collation — and the
-	// nameless row, labelled with the email it falls back to, reads after every
-	// named one instead of between them.
-	want := []string{"alice", "Bob", "Zoe", "émile", "aaron@example.org"}
+	// "Åse" reads as an A and "émile" as an E, because the names compare by
+	// English collation rather than by byte; the nameless row, labelled with the
+	// email it falls back to, reads after every named one instead of between
+	// them.
+	want := []string{"alice", "Åse", "Bob", "émile", "Zoe", "aaron@example.org"}
 	if got := contactNameOrder(t, rec.Body.String()); !slices.Equal(got, want) {
 		t.Errorf("the list reads %v, want %v", got, want)
 	}
+}
+
+// TestContactRowsSortsInParallel proves the sort can run in the concurrent
+// renders an HTTP server gives it: a collator is not safe for shared use, so
+// the pool must hand each caller its own, and one shared collator would make
+// this test fail under -race.
+func TestContactRowsSortsInParallel(t *testing.T) {
+	contacts := []addressbook.Contact{
+		{Path: "/book/zoe.vcf", DisplayName: "Zoe"},
+		{Path: "/book/emile.vcf", DisplayName: "émile"},
+		{Path: "/book/ase.vcf", DisplayName: "Åse"},
+	}
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			rows := contactRows(contacts, "")
+			var names []string
+			for _, row := range rows {
+				names = append(names, row.DisplayName)
+			}
+			if want := []string{"Åse", "émile", "Zoe"}; !slices.Equal(names, want) {
+				t.Errorf("the list reads %v, want %v", names, want)
+			}
+		})
+	}
+	wg.Wait()
 }
 
 // TestContactRowsSortsByPathOnATiedName proves the tiebreak: a book holding two

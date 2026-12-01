@@ -10,9 +10,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/addressbook"
 	"git.assilvestrar.club/lourenco/webmail/internal/uerr"
+	"golang.org/x/text/collate"
+	"golang.org/x/text/language"
 )
 
 // ContactStore is the per-user address book the contacts handlers read and
@@ -793,13 +796,17 @@ func contactMatches(contact addressbook.Contact, lowerQuery string) bool {
 }
 
 // contactRows maps stored contacts onto the list's rows, in the order the list
-// reads: by display name, case-insensitively, with the CardDAV resource path as
-// the tiebreak so two contacts with one name keep one order between requests.
-// The store returns the server's own order, which is why the list looked
-// unsorted.
+// reads: by display name in English collation, case-insensitively, with the
+// CardDAV resource path as the tiebreak so two contacts with one name keep one
+// order between requests. The store returns the server's own order, which is
+// why the list looked unsorted.
 func contactRows(contacts []addressbook.Contact, query string) []contactRow {
 	sorted := slices.Clone(contacts)
-	slices.SortFunc(sorted, compareContactNames)
+	collator := contactCollator.Get().(*collate.Collator)
+	defer contactCollator.Put(collator)
+	slices.SortFunc(sorted, func(a, b addressbook.Contact) int {
+		return compareContactNames(collator, a, b)
+	})
 	rows := make([]contactRow, 0, len(sorted))
 	for _, contact := range sorted {
 		rows = append(rows, contactRow{
@@ -824,21 +831,30 @@ func contactEditURL(path, query string) string {
 	return "/contacts/edit?" + v.Encode()
 }
 
+// contactCollator hands out the collator the list sorts with. A *collate.Collator
+// is not safe for concurrent use and the sort runs in an HTTP handler, so each
+// render borrows one and hands it back instead of sharing a package-level value;
+// a pool keeps a collator per concurrent request without building the English
+// tables again each time.
+var contactCollator = sync.Pool{
+	New: func() any { return collate.New(language.English, collate.IgnoreCase) },
+}
+
 // compareContactNames orders two contacts the way the list reads them. The
 // name is contactDisplayName — the value the row shows — so a contact that
 // falls back to its first email sorts where the reader sees it, and a contact
 // with no name at all sorts after every named one rather than scattering
 // through the alphabet under the address that stands in for it. Names compare
-// lowercased, so "alice" and "Alice" are one entry in the order; the resource
+// by English collation, so "Åse" reads among the A's and "émile" among the E's
+// rather than after the ASCII letters as byte order would put them, and
+// IgnoreCase makes "alice" and "Alice" one entry in the order; the resource
 // path breaks the remaining ties, and it is unique, so the order is total
-// rather than dependent on the order the server happened to answer in. The
-// comparison is byte order of the lowercased name: the server sorts, it has no
-// collation to consult, and so an accented name reads after the ASCII ones.
-func compareContactNames(a, b addressbook.Contact) int {
+// rather than dependent on the order the server happened to answer in.
+func compareContactNames(collator *collate.Collator, a, b addressbook.Contact) int {
 	if c := cmp.Compare(namelessRank(a), namelessRank(b)); c != 0 {
 		return c
 	}
-	if c := cmp.Compare(strings.ToLower(contactDisplayName(a)), strings.ToLower(contactDisplayName(b))); c != 0 {
+	if c := collator.CompareString(contactDisplayName(a), contactDisplayName(b)); c != 0 {
 		return c
 	}
 	return cmp.Compare(a.Path, b.Path)

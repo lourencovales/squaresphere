@@ -287,7 +287,14 @@ track 456px against the form's 480px, so a name wrapped while half the page went
 to inputs, and it therefore caps at `--measure-contacts` (`82rem`, the shell less
 a rung of slack each side) instead of `.page`'s two form measures — the list track
 reads 796px and settings and filters keep the page column
-(`TestAppCSSContactsComposesFormBesideTheBook`). A delete confirmation is not a page: it
+(`TestAppCSSContactsComposesFormBesideTheBook`). Its list reads in name order
+as English collation defines it (`golang.org/x/text/collate`), not byte order, so
+`Åse` sits among the A's and `émile` among the E's; the order is stable across
+requests — a resource-path tiebreak settles two rows with one name — and the
+entries with no name, which the row labels with the email they fall back to, are
+one block at the end rather than scattered through the alphabet
+(`TestContactsListSortsByNameCaseInsensitively`,
+`TestContactRowsSortsByPathOnATiedName`). A delete confirmation is not a page: it
 replaces one, so it is a panel at `--measure-dialog`, centred inside the shell —
 except the calendar's, which keeps the placement v1.6 gave it: the page inset as a
 margin, not a centred column.
