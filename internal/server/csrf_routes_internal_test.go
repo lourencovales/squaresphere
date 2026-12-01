@@ -128,7 +128,7 @@ func (f *csrfCalendarPrefs) GetCalendarPrefs(context.Context, int64) ([]store.Ca
 	return nil, nil
 }
 
-func (f *csrfCalendarPrefs) SaveCalendarPrefs(context.Context, int64, []store.CalendarPref) error {
+func (f *csrfCalendarPrefs) SaveCalendarPref(context.Context, int64, store.CalendarPref) error {
 	f.record()
 	return nil
 }

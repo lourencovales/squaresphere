@@ -89,9 +89,7 @@ FROM mailbox_index WHERE user_id = $1 AND mailbox = $2`
 }
 
 // Update writes the mailbox index for s, inserting it when the mailbox has not
-// been synced yet and replacing the sync values when it has. Columns owned by
-// later sync stages (uid_list, sort_field, valid) are left at their defaults
-// or untouched.
+// been synced yet and replacing the sync values when it has.
 func (r *IndexRepository) Update(ctx context.Context, s MailboxState) error {
 	const query = `
 INSERT INTO mailbox_index (user_id, mailbox, uidvalidity, uidnext, highestmodseq, exists_count, syncing)
