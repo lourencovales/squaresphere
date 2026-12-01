@@ -1,9 +1,15 @@
 package imap_test
 
 import (
+	"bufio"
 	"context"
+	"crypto/tls"
+	"fmt"
 	"log/slog"
+	"net"
 	"runtime"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -324,5 +330,124 @@ func waitEvent(t *testing.T, sub *updates.Subscription, kind updates.Kind) updat
 		case <-deadline:
 			t.Fatalf("no %q event arrived", kind)
 		}
+	}
+}
+
+// haltIdleServer is a minimal IMAP server whose IDLE accepts the command and
+// then ignores DONE without ever closing the socket: the half-open peer a
+// resuming laptop or a flapping VPN leaves behind. The pool tests' fakeServer
+// answers DONE, which is the case that already worked.
+type haltIdleServer struct {
+	host string
+	port int
+	// idled is closed when the first IDLE arrives, so a test knows the watcher
+	// is inside the command before it asks for a stop.
+	idled chan struct{}
+}
+
+// newHaltIdleServer starts a server for one test and closes it at cleanup.
+func newHaltIdleServer(t *testing.T) *haltIdleServer {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	tlsLn := tls.NewListener(ln, selfSignedTLSConfig(t))
+	srv := &haltIdleServer{idled: make(chan struct{})}
+	var once sync.Once
+	go func() {
+		for {
+			conn, err := tlsLn.Accept()
+			if err != nil {
+				return // listener closed at cleanup
+			}
+			go srv.serve(conn, &once)
+		}
+	}()
+	t.Cleanup(func() { tlsLn.Close() })
+
+	host, portStr, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		t.Fatalf("split addr: %v", err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		t.Fatalf("parse port: %v", err)
+	}
+	srv.host, srv.port = host, port
+	return srv
+}
+
+// config returns the client configuration pointing at the server.
+func (s *haltIdleServer) config() imap.Config {
+	return imap.Config{Host: s.host, Port: s.port, TLSConfig: &tls.Config{InsecureSkipVerify: true}}
+}
+
+// serve answers just enough of the session to reach IDLE, then swallows DONE.
+func (s *haltIdleServer) serve(conn net.Conn, once *sync.Once) {
+	defer conn.Close()
+	if _, err := conn.Write([]byte("* OK [CAPABILITY IMAP4rev1] halting server ready\r\n")); err != nil {
+		return
+	}
+	br := bufio.NewReader(conn)
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			return
+		}
+		tag, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
+		command, _, _ := strings.Cut(rest, " ")
+		switch strings.ToUpper(command) {
+		case "LOGIN":
+			fmt.Fprintf(conn, "%s OK [CAPABILITY IMAP4rev1] LOGIN completed\r\n", tag)
+		case "SELECT":
+			fmt.Fprintf(conn, "* 0 EXISTS\r\n* OK [UIDVALIDITY 1] UIDs valid\r\n* OK [UIDNEXT 1] Predicted next UID\r\n%s OK [READ-WRITE] SELECT completed\r\n", tag)
+		case "IDLE":
+			fmt.Fprintf(conn, "+ idling\r\n")
+			once.Do(func() { close(s.idled) })
+			// Deliberately never answer DONE and never close: the socket stays
+			// half-open, which is the state that wedges a pending read. The loop
+			// returns only when the client gives up and closes its end.
+			for {
+				if _, err := br.ReadString('\n'); err != nil {
+					return
+				}
+			}
+		default:
+			fmt.Fprintf(conn, "%s OK completed\r\n", tag)
+		}
+	}
+}
+
+// TestWatcherStopReturnsWhenTheServerNeverAcknowledges proves Stop cannot hang
+// on a half-open socket. The watcher is idling against a peer that never
+// answers DONE, so the cancellation branch's wait for the IDLE reply has nothing
+// to wait for; Stop must still return, or every caller behind it — the realtime
+// manager holds its mutex when it stops a watcher — stalls with it.
+func TestWatcherStopReturnsWhenTheServerNeverAcknowledges(t *testing.T) {
+	srv := newHaltIdleServer(t)
+	bus := updates.NewBus()
+	defer bus.Close()
+
+	w, err := imap.NewWatcher(srv.config(), "alice", "s3cret", "INBOX", bus, imap.WatcherOptions{IdleReissue: time.Minute})
+	if err != nil {
+		t.Fatalf("NewWatcher: %v", err)
+	}
+	w.Start(t.Context())
+	select {
+	case <-srv.idled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("watcher never issued IDLE")
+	}
+
+	stopped := make(chan error, 1)
+	go func() { stopped <- w.Stop() }()
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Errorf("Stop: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stop did not return within 2s: the half-open IDLE socket never answers DONE")
 	}
 }

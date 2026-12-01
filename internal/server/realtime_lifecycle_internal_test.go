@@ -27,6 +27,13 @@ type fakeWatcher struct {
 	cancel   context.CancelFunc
 	done     chan struct{}
 	stopOnce sync.Once
+
+	// stopGate, when non-nil, holds Stop inside the call until the test closes
+	// it, standing in for a watcher whose IDLE socket never answers DONE.
+	// stopStarted, when non-nil, is closed once Stop is entered, so a test knows
+	// the stop is genuinely in flight.
+	stopGate    chan struct{}
+	stopStarted chan struct{}
 }
 
 func (f *fakeWatcher) Start(ctx context.Context) {
@@ -44,11 +51,17 @@ func (f *fakeWatcher) Start(ctx context.Context) {
 
 func (f *fakeWatcher) Stop() error {
 	f.stopOnce.Do(func() {
+		if f.stopStarted != nil {
+			close(f.stopStarted)
+		}
 		f.mu.Lock()
 		cancel, done := f.cancel, f.done
 		f.mu.Unlock()
 		if cancel != nil {
 			cancel()
+		}
+		if f.stopGate != nil {
+			<-f.stopGate
 		}
 		if done != nil {
 			<-done
@@ -80,6 +93,10 @@ func (f *fakeWatcher) closed() bool {
 type fakeWatcherFactory struct {
 	err     error
 	started chan *updates.Bus
+	// stopGate and stopStarted are handed to every watcher the factory builds,
+	// so a test can hold a Stop in flight.
+	stopGate    chan struct{}
+	stopStarted chan struct{}
 
 	mu        sync.Mutex
 	watchers  []*fakeWatcher
@@ -91,8 +108,13 @@ func (f *fakeWatcherFactory) new(_, _, mailbox string, bus *updates.Bus) (Watche
 	if f.err != nil {
 		return nil, f.err
 	}
-	w := &fakeWatcher{mailbox: mailbox}
+	w := &fakeWatcher{mailbox: mailbox, stopGate: f.stopGate}
 	f.mu.Lock()
+	if len(f.watchers) == 0 {
+		// Only the first watcher signals: a test that holds one Stop in flight
+		// reads one channel, and a later watcher closing it again would panic.
+		w.stopStarted = f.stopStarted
+	}
 	f.watchers = append(f.watchers, w)
 	f.mailboxes = append(f.mailboxes, mailbox)
 	f.buses = append(f.buses, bus)
@@ -715,4 +737,51 @@ func TestAcquireFreshReportsStartedOnlyForNewWatchers(t *testing.T) {
 		t.Error("second AcquireFresh started = true, want false (watcher already live)")
 	}
 	rel()
+}
+
+// TestWatcherManagerStopDoesNotHoldTheMutex proves a slow Stop cannot freeze the
+// manager. Stop waits for the watcher's IDLE goroutine, and a half-open socket
+// can hold that wait open; if the stop ran inside the manager's critical section,
+// every Acquire from every open mail page would queue behind it and realtime
+// would stop for the whole process.
+func TestWatcherManagerStopDoesNotHoldTheMutex(t *testing.T) {
+	gate := make(chan struct{})
+	f := &fakeWatcherFactory{stopGate: gate, stopStarted: make(chan struct{})}
+	m := NewWatcherManager(f.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
+	t.Cleanup(m.Close)
+	t.Cleanup(func() { close(gate) }) // runs first, so Close cannot block either
+
+	// The subscription's release is deliberately not deferred: release takes the
+	// manager's mutex, which is the mutex this test is about.
+	if _, _, err := m.Acquire("alice", "pw", "INBOX"); err != nil {
+		t.Fatalf("Acquire: %v", err)
+	}
+
+	stopped := make(chan struct{})
+	go func() {
+		m.StopUser("alice")
+		close(stopped)
+	}()
+	select {
+	case <-f.watcher(0).stopStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("StopUser never reached the watcher's Stop")
+	}
+
+	acquired := make(chan error, 1)
+	go func() {
+		_, rel, _, err := m.AcquireFresh("alice", "pw", "INBOX")
+		if rel != nil {
+			rel()
+		}
+		acquired <- err
+	}()
+	select {
+	case err := <-acquired:
+		if err != nil {
+			t.Fatalf("AcquireFresh: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("AcquireFresh did not complete while a watcher's Stop was in flight: the manager holds its mutex across Stop")
+	}
 }
