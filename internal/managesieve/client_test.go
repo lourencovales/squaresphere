@@ -674,3 +674,63 @@ func TestReadLineBounded(t *testing.T) {
 	}
 	srv.wait(t)
 }
+
+// TestScriptNameWithAnEmbeddedLineBreakIsRejected proves a script name carrying
+// an embedded CR, LF or NUL is refused before any command line is written: at
+// HEAD `quote` escaped only the backslash and the double quote, so
+// `PUTSCRIPT "a<CRLF>b" {...+}` put two protocol lines on the stream, the session
+// desynchronised, and the next request on that cached connection read the
+// previous command's reply. A leading or trailing line break is not this case —
+// the filters handler trims the name before the client sees it.
+func TestScriptNameWithAnEmbeddedLineBreakIsRejected(t *testing.T) {
+	store := testStore()
+	if err := store.AddScript(testUser, "work", "keep;\n", false); err != nil {
+		t.Fatalf("seed script: %v", err)
+	}
+	h := startServer(t, store, nil)
+
+	c, err := Dial(t.Context(), plainConfig(h), testUser, testPass)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer c.Close()
+
+	for _, name := range []string{"a\r\nb", "a\rb", "a\nb", "a\x00b"} {
+		if _, err := c.PutScript(t.Context(), name, "keep;\n"); !errors.Is(err, ErrScriptName) {
+			t.Errorf("PutScript(%q) = %v, want ErrScriptName", name, err)
+		}
+		if err := c.SetActive(t.Context(), name); !errors.Is(err, ErrScriptName) {
+			t.Errorf("SetActive(%q) = %v, want ErrScriptName", name, err)
+		}
+		if err := c.DeleteScript(t.Context(), name); !errors.Is(err, ErrScriptName) {
+			t.Errorf("DeleteScript(%q) = %v, want ErrScriptName", name, err)
+		}
+	}
+
+	// Nothing was written to the shared connection, so the session still works
+	// and holds no extra script: the refusals did not leave it desynchronised.
+	if _, err := c.PutScript(t.Context(), "after", "keep;\n"); err != nil {
+		t.Fatalf("PutScript after the refusals: %v", err)
+	}
+	scripts, err := c.ListScripts(t.Context())
+	if err != nil {
+		t.Fatalf("list scripts: %v", err)
+	}
+	if len(scripts) != 2 {
+		t.Fatalf("scripts = %+v, want the seeded script and the one saved after the refusals", scripts)
+	}
+	for _, script := range scripts {
+		if script.Name != "work" && script.Name != "after" {
+			t.Errorf("scripts = %+v, want only work and after", scripts)
+		}
+	}
+	if content, err := c.GetScript(t.Context(), "work"); err != nil || content != "keep;\n" {
+		t.Errorf("GetScript(work) = (%q, %v), want the seeded content intact", content, err)
+	}
+
+	// Whitespace the handler trims is not rejected here: the client's rule is
+	// the embedded break, and a name that only has edges keeps working.
+	if _, err := c.PutScript(t.Context(), "late", "keep;\n"); err != nil {
+		t.Errorf("PutScript(late) = %v, want a name without an embedded break accepted", err)
+	}
+}

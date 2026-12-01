@@ -37,26 +37,32 @@
 <label for="contact-phones">Phones</label>
 <textarea id="contact-phones" name="phones" rows="3" placeholder="one per line" aria-invalid="{{.PhonesInvalid}}" aria-describedby="{{.PhonesDescribedBy}}">{{.Form.Phones}}</textarea>
 </p>
+{{range .AddressRows}}
+<div class="address-row" role="group" aria-label="Address {{.Number}}">
 <p class="field">
-<label for="contact-street">Street</label>
-<input id="contact-street" name="street" type="text" value="{{.Form.Street}}">
+<label for="{{.ID}}-street">Street</label>
+<input id="{{.ID}}-street" name="street" type="text" value="{{.Street}}">
 </p>
 <p class="field">
-<label for="contact-city">City</label>
-<input id="contact-city" name="city" type="text" value="{{.Form.City}}">
+<label for="{{.ID}}-city">City</label>
+<input id="{{.ID}}-city" name="city" type="text" value="{{.City}}">
 </p>
 <p class="field">
-<label for="contact-region">Region</label>
-<input id="contact-region" name="region" type="text" value="{{.Form.Region}}">
+<label for="{{.ID}}-region">Region</label>
+<input id="{{.ID}}-region" name="region" type="text" value="{{.Region}}">
 </p>
 <p class="field">
-<label for="contact-postal-code">Postal code</label>
-<input id="contact-postal-code" name="postal_code" type="text" value="{{.Form.PostalCode}}">
+<label for="{{.ID}}-postal-code">Postal code</label>
+<input id="{{.ID}}-postal-code" name="postal_code" type="text" value="{{.PostalCode}}">
 </p>
 <p class="field">
-<label for="contact-country">Country</label>
-<input id="contact-country" name="country" type="text" value="{{.Form.Country}}">
+<label for="{{.ID}}-country">Country</label>
+<input id="{{.ID}}-country" name="country" type="text" value="{{.Country}}">
 </p>
+<button type="submit" name="remove_address" value="{{.Index}}" class="address-row-remove">Remove address {{.Number}}</button>
+</div>
+{{end}}
+<button type="submit" name="add_address" value="1" class="address-row-add">Add another address</button>
 <p class="field">
 <label for="contact-note">Note</label>
 <textarea id="contact-note" name="note" rows="3">{{.Form.Note}}</textarea>

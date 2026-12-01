@@ -243,6 +243,46 @@ bluemonday pass, the same allocations the sanitize benchmark reports; the MIME
 parse is a small share of the 1,411 allocations. A repeated open of the same
 message is served by the render cache instead (see the sanitize section).
 
+### At the per-part cap (ticket 12)
+
+`BenchmarkMessageOpenAtThePartCap` opens a message whose HTML part is at
+`mailparse.DefaultMaxPartBytes` (1 MiB), in two shapes: *cache hit* repeats the
+same message so the render cache serves the sanitized body, and *cache miss*
+advances the UID so the sanitizer runs. The hit shape is the reader paging back
+through one long message, and it is where the work the render cache did not
+cover showed up: the self-dark scan over the raw part, and building the frame
+document (a parse, four tree walks and a serialize) again on every open.
+
+```sh
+go test ./internal/server/ -run '^$' -bench 'BenchmarkMessageOpen' -count=5 -benchmem
+```
+
+Machine: AMD Ryzen 5 3600 (6 cores / 12 threads, `GOMAXPROCS=12`), linux/amd64,
+Go 1.27.1. Recorded 2026-12-01, before and after caching the dark answer on the
+render entry and the frame document under a key extended with its own inputs.
+Each figure is the median of `-count=5` on the same machine in one session.
+
+| Benchmark | before ns/op | after ns/op | change |
+| --- | ---: | ---: | ---: |
+| `BenchmarkMessageOpenAtThePartCap/cache_hit` | 96,167,000 | 20,446,000 | −79% |
+| `BenchmarkMessageOpenAtThePartCap/cache_miss` | 177,700,000 | 175,700,000 | −1% |
+| `BenchmarkMessageOpen` (1.6 KB) | 264,280 | 264,040 | — |
+
+**Result.** A repeat open of a cap-sized message fell from **~96ms to ~20ms**,
+and its allocation count from 95,687 to 48,296 per open. The miss path is
+unchanged within noise, as it should be: at the cap the sanitize pass itself
+dominates a miss, so the two calls this removes were never a large share of it —
+they were a large share of the *hit*, where nothing else ran.
+
+**Corrected sentence.** The sanitize section's "the cache removes essentially
+the entire sanitize cost on a repeated open" holds for the sanitize benchmark
+(`BenchmarkRenderCacheHit`, ~20ns) and not for a repeated *open* at the cap: the
+other per-open work — the MIME parse of a 1 MiB part above all — is what the
+~20ms that remains is made of. The frame document is now cached under a key
+extended with its dark answer and its return path, so the cap-sized entry also
+holds the frame; the LRU bound (256 entries) is unchanged, so a message now
+occupies two of them.
+
 ## IDLE wake-to-UI latency (blueprint 8.3) — proxy only
 
 True IDLE wake-to-UI latency needs a live IMAP server (the IDLE notification)

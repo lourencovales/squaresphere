@@ -6,6 +6,7 @@ package sanitize
 import (
 	_ "embed"
 	"net/url"
+	"strconv"
 	"strings"
 
 	xhtml "golang.org/x/net/html"
@@ -209,4 +210,14 @@ func insertCSPMeta(root *xhtml.Node, csp string) {
 			{Key: "content", Val: csp},
 		},
 	}, head.FirstChild)
+}
+
+// FrameKey extends a body's render-cache key with the two per-message inputs the
+// frame document adds on top of it: the dark decision, and the path the leave
+// warning returns the reader to. The body key already carries the message
+// identity, the remote-content policy and the origin, which together shape the
+// CSP the frame writes, so a frame is only ever reused for a body, a policy, an
+// origin, a dark answer and a return path it was built for (ticket 12).
+func FrameKey(bodyKey string, darkFilter bool, back string) string {
+	return bodyKey + "\x00frame\x00" + strconv.FormatBool(darkFilter) + "\x00" + back
 }

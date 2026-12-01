@@ -640,28 +640,27 @@ func (s *Server) renderHTMLBody(ctx context.Context, view *MessageView, m *mailp
 	part := func(section string) string {
 		return partURL(folder, uid, section)
 	}
-	var body string
-	var remoteBlocked bool
+	var entry sanitize.RenderEntry
 	if hooked {
-		body, remoteBlocked = s.renders.Render(cacheKey, args.HTML, m.InlineCID, policy, part)
+		entry = s.renders.Render(cacheKey, args.HTML, m.InlineCID, policy, part)
 	} else {
-		body, remoteBlocked = s.renderCached(ctx, cacheKey, persistedKey, args.HTML, m.InlineCID, policy, part)
+		entry = s.renderCached(ctx, cacheKey, persistedKey, args.HTML, m.InlineCID, policy, part)
 	}
+	body, remoteBlocked := entry.Body, entry.Blocked
 	// Wrap the sanitized body in the sandboxed frame's own document, which
 	// points external links at the leave warning and carries the message-scope
 	// CSP. It operates on already-sanitized HTML, so javascript: has already
 	// been removed. The warning returns to this message view, so the link
 	// carries it as the back parameter.
-	// The dark-mail decision (ticket 18) is made once, here, and both the frame
-	// marker and the toggle control below are derived from it. args.HTML is the
-	// raw part, which is the last point a color-scheme meta tag or a
+	// The dark-mail decision (ticket 18) is made once, on the render that produced
+	// the entry, and carried on it: the frame marker, the toggle control below and
+	// the cached frame document are all derived from that one answer. args.HTML is
+	// the raw part, which is the last point a color-scheme meta tag or a
 	// prefers-color-scheme rule exists: the policy drops both elements, so the
-	// sanitized body could not answer this question.
-	selfDark := sanitize.SelfDarkStyling(args.HTML)
-	view.DarkFilter = view.darkOverride.filter(view.darkMail, selfDark)
+	// sanitized body could not answer the question.
+	view.DarkFilter = view.darkOverride.filter(view.darkMail, entry.SelfDark)
 	view.DarkToggleURL, view.DarkToggleLabel = darkToggle(folder, pageOfMessage(view), uid, view.BackURL, view.DarkFilter)
-	view.SRCDoc = sanitize.MessageDocument(body, sanitize.MessageScopeCSP(origin, policy == sanitize.RemoteAllow),
-		sanitize.FrameOptions{Back: messageURL(folder, pageOfMessage(view), uid, view.BackURL), DarkFilter: view.DarkFilter})
+	view.SRCDoc = s.frameCached(cacheKey, folder, uid, view, body, policy, origin)
 	if !remoteBlocked {
 		return
 	}
@@ -674,15 +673,19 @@ func (s *Server) renderHTMLBody(ctx context.Context, view *MessageView, m *mailp
 	}
 }
 
-// renderCached returns the sanitized body for doc, consulting the in-memory
+// renderCached returns the cached render for doc, consulting the in-memory
 // render cache (L1) and then the persisted render cache (L2) before
 // re-sanitizing. A hit at either level is promoted into L1, so the next open is
 // served from memory. A miss is sanitized once and written back to both levels;
 // a store error is logged and treated as a miss, so a broken cache never fails
 // a message view.
-func (s *Server) renderCached(ctx context.Context, cacheKey string, persistedKey cache.RenderKey, doc string, inlineCID map[string]string, policy sanitize.RemotePolicy, part func(section string) string) (string, bool) {
+//
+// The persisted entry carries the body and the blocked flag only, so an L2 hit
+// pays the dark scan once, here, while it warms L1: every later open reads the
+// answer off the entry instead of scanning the part again.
+func (s *Server) renderCached(ctx context.Context, cacheKey string, persistedKey cache.RenderKey, doc string, inlineCID map[string]string, policy sanitize.RemotePolicy, part func(section string) string) sanitize.RenderEntry {
 	if e, ok := s.renders.Get(cacheKey); ok {
-		return e.Body, e.Blocked
+		return e
 	}
 	if s.renderStore != nil {
 		e, ok, err := s.renderStore.Get(ctx, persistedKey)
@@ -691,19 +694,42 @@ func (s *Server) renderCached(ctx context.Context, cacheKey string, persistedKey
 			s.logger.WarnContext(ctx, "render cache: read persisted render",
 				"request_id", RequestID(ctx), "error", err)
 		case ok:
-			s.renders.Put(cacheKey, sanitize.RenderEntry{Body: e.Body, Blocked: e.Blocked})
-			return e.Body, e.Blocked
+			entry := sanitize.NewRenderEntry(doc, e.Body, e.Blocked)
+			s.renders.Put(cacheKey, entry)
+			return entry
 		}
 	}
 	body, blocked := sanitize.RenderBody(doc, inlineCID, policy, part)
-	s.renders.Put(cacheKey, sanitize.RenderEntry{Body: body, Blocked: blocked})
+	entry := sanitize.NewRenderEntry(doc, body, blocked)
+	s.renders.Put(cacheKey, entry)
 	if s.renderStore != nil {
 		if err := s.renderStore.Put(ctx, persistedKey, cache.RenderEntry{Body: body, Blocked: blocked}); err != nil {
 			s.logger.WarnContext(ctx, "render cache: persist render",
 				"request_id", RequestID(ctx), "error", err)
 		}
 	}
-	return body, blocked
+	return entry
+}
+
+// frameCached wraps a sanitized body in the sandboxed frame document, serving a
+// cached frame when the same body, policy, origin, dark answer and return path
+// were wrapped before. Building the document is a parse plus four tree walks plus
+// a serialize of the whole body, so at the part cap it cost more than the
+// sanitize it wrapped, on every open that hit the body cache (ticket 12).
+//
+// The frame is stored in the same bounded cache under a key extended with its own
+// two inputs, so the version stamping and the LRU bound are the ones the body
+// cache already had. An evicted frame is rebuilt, never served wrong: the key
+// names every input the document depends on.
+func (s *Server) frameCached(cacheKey, folder string, uid uint32, view *MessageView, body string, policy sanitize.RemotePolicy, origin string) string {
+	key := sanitize.FrameKey(cacheKey, view.DarkFilter, view.BackURL)
+	if e, ok := s.renders.Get(key); ok {
+		return e.Body
+	}
+	doc := sanitize.MessageDocument(body, sanitize.MessageScopeCSP(origin, policy == sanitize.RemoteAllow),
+		sanitize.FrameOptions{Back: messageURL(folder, pageOfMessage(view), uid, view.BackURL), DarkFilter: view.DarkFilter})
+	s.renders.Put(key, sanitize.RenderEntry{Body: doc})
+	return doc
 }
 
 // pageOfMessage returns the page the opened message belongs to, defaulting to

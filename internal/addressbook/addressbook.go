@@ -48,9 +48,11 @@ type Phone struct {
 	Types  []string
 }
 
-// Address is the vCard ADR entry the contact form shows. PostOfficeBox and
-// Extended are carried through untouched: the form has no row for them, so an
-// edit must neither show nor drop them.
+// Address is one vCard ADR entry the contact form shows. A contact carries an
+// ordered list of them and the first is the card's preferred address. Types
+// carries the ADR's own TYPE parameters (`home`, `work`, …) so an edit keeps
+// them; PostOfficeBox and Extended are carried through untouched, because the
+// form has no row for either and an edit must neither show nor drop them.
 type Address struct {
 	POBox      string
 	Extended   string
@@ -59,6 +61,7 @@ type Address struct {
 	Region     string
 	PostalCode string
 	Country    string
+	Types      []string
 }
 
 // IsEmpty reports whether the form's five address rows are all blank.
@@ -80,7 +83,7 @@ type Contact struct {
 	Organization string
 	Title        string
 	Phones       []Phone
-	Address      Address
+	Addresses    []Address
 	Note         string
 
 	// raw is the card exactly as the server returned it, kept so an update can
@@ -392,61 +395,89 @@ func cardFromContact(contact Contact, base vcard.Card, uid string) vcard.Card {
 	if note := strings.TrimSpace(contact.Note); note != "" {
 		card.SetValue(vcard.FieldNote, note)
 	}
+	// A TEL field the model took is consumed, so two numbers that are equal but
+	// carry different TYPEs keep their own: the form hands the numbers back in
+	// order and each one inherits its own position's parameters.
+	used := make([]bool, len(base[vcard.FieldTelephone]))
 	for _, phone := range contact.Phones {
 		number := strings.TrimSpace(phone.Number)
 		if number == "" {
 			continue
 		}
 		// Types the model carries win; otherwise the number inherits the
-		// parameters the card already gave it, so a form that shows no TYPE at
-		// all still round-trips what it read.
-		params := phoneParams(base, number)
+		// parameters the card already gave its TEL, so a form that shows no TYPE
+		// at all still round-trips what it read.
+		params := phoneParams(base, number, used)
 		if len(phone.Types) > 0 {
 			params = vcard.Params{vcard.ParamType: slices.Clone(phone.Types)}
 		}
 		card.Add(vcard.FieldTelephone, &vcard.Field{Value: number, Params: params})
 	}
-	writeAddress(card, contact.Address)
+	writeAddresses(card, contact.Addresses)
 	return card
 }
 
-// writeAddress replaces the five ADR components the form owns on the card's
-// preferred address, keeping the PO box, the extended address and the field's
-// parameters, which the form neither shows nor edits. A card with no address and
-// nothing filled in gets no ADR, so a blank row set does not invent one.
-func writeAddress(card vcard.Card, address Address) {
-	existing := card.Address()
-	if existing == nil && address.IsEmpty() {
+// writeAddresses writes one ADR per modelled address, in the model's order. Each
+// entry takes the components the form shows from the model and keeps the
+// parameters and the two components it does not show — the PO box and the
+// extended address — from the card field in the same position, so a kept address
+// is neither re-styled nor narrowed. An added entry is appended without
+// parameters and a removed one takes its ADR with it; a contact with no address
+// writes no ADR at all, so a blank row set cannot invent one.
+func writeAddresses(card vcard.Card, addresses []Address) {
+	existing := card.Addresses()
+	fields := make([]*vcard.Field, 0, len(addresses))
+	for i, address := range addresses {
+		if address.IsEmpty() {
+			continue
+		}
+		field := &vcard.Field{
+			Value: strings.Join([]string{
+				address.POBox,
+				address.Extended,
+				address.Street,
+				address.Locality,
+				address.Region,
+				address.PostalCode,
+				address.Country,
+			}, ";"),
+		}
+		if i < len(existing) {
+			field.Group = existing[i].Group
+			field.Params = maps.Clone(existing[i].Params)
+			if address.POBox == "" {
+				field.Value = strings.Replace(field.Value, address.POBox+";", existing[i].PostOfficeBox+";", 1)
+			}
+			if address.Extended == "" {
+				field.Value = strings.Replace(field.Value, ";"+address.Extended+";", ";"+existing[i].ExtendedAddress+";", 1)
+			}
+		}
+		if len(address.Types) > 0 {
+			field.Params = vcard.Params{vcard.ParamType: slices.Clone(address.Types)}
+		}
+		fields = append(fields, field)
+	}
+	if len(fields) == 0 {
+		delete(card, vcard.FieldAddress)
 		return
 	}
-	next := &vcard.Address{
-		PostOfficeBox:   address.POBox,
-		ExtendedAddress: address.Extended,
-		StreetAddress:   address.Street,
-		Locality:        address.Locality,
-		Region:          address.Region,
-		PostalCode:      address.PostalCode,
-		Country:         address.Country,
-	}
-	if existing != nil {
-		next.Field = existing.Field
-		next.PostOfficeBox = existing.PostOfficeBox
-		next.ExtendedAddress = existing.ExtendedAddress
-	}
-	card.SetAddress(next)
+	card[vcard.FieldAddress] = fields
 }
 
-// phoneParams returns a copy of the card's TEL parameters with the same number,
-// so an unchanged number keeps its TYPE; an edited or new number gets none. The
-// copy keeps the written card from aliasing a field of the card it started from.
-func phoneParams(base vcard.Card, number string) vcard.Params {
+// phoneParams returns a copy of the parameters of the first TEL field the model
+// has not taken yet whose number matches, and marks it taken, so an unchanged
+// number keeps its TYPE and a repeated number keeps its own rather than the
+// first copy's. An edited or new number gets none.
+func phoneParams(base vcard.Card, number string, used []bool) vcard.Params {
 	if base == nil {
 		return nil
 	}
-	for _, field := range base[vcard.FieldTelephone] {
-		if field != nil && strings.TrimSpace(field.Value) == number {
-			return maps.Clone(field.Params)
+	for i, field := range base[vcard.FieldTelephone] {
+		if used[i] || field == nil || strings.TrimSpace(field.Value) != number {
+			continue
 		}
+		used[i] = true
+		return maps.Clone(field.Params)
 	}
 	return nil
 }
@@ -494,8 +525,8 @@ func contactFromObject(object *gocarddav.AddressObject) Contact {
 		}
 		contact.Phones = append(contact.Phones, Phone{Number: field.Value, Types: field.Params.Types()})
 	}
-	if address := card.Address(); address != nil {
-		contact.Address = Address{
+	for _, address := range card.Addresses() {
+		contact.Addresses = append(contact.Addresses, Address{
 			POBox:      address.PostOfficeBox,
 			Extended:   address.ExtendedAddress,
 			Street:     address.StreetAddress,
@@ -503,7 +534,8 @@ func contactFromObject(object *gocarddav.AddressObject) Contact {
 			Region:     address.Region,
 			PostalCode: address.PostalCode,
 			Country:    address.Country,
-		}
+			Types:      address.Params.Types(),
+		})
 	}
 	return contact
 }

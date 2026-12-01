@@ -60,3 +60,20 @@ sides.
 
 `internal/mailparse/walk.go`, `internal/mailparse/mime_test.go`,
 `internal/imap/open.go`, `internal/imap/part_test.go`.
+
+## Comments
+
+- **A fourth call site, found in review.** `hasAttachment` /
+  `hasAttachmentPart` (`internal/imap/envelope.go`) kept its own
+  media-type/disposition rule for the folder list's paperclip and disagreed with
+  `Classify` on ticket 01's shapes: a message whose only attachment is a named
+  `text/plain` part was listed by the reader and showed no paperclip.
+  `hasAttachment` now answers from `attachmentMetadata` — the same
+  BODYSTRUCTURE-derived list the reader renders — so there is one predicate and
+  no part bytes are needed. `TestAttachmentFlagAgreesWithReader` fails on the
+  named part before the change and passes after.
+- **Test co-edited, not deleted:** the `inline image under multipart related` row
+  of `TestHasAttachment` asserted no paperclip while `Classify` calls an inline
+  image an attachment and the reader lists it in the attachment strip. The row
+  now expects the paperclip and carries the reason; a `named text part` row was
+  added beside it.

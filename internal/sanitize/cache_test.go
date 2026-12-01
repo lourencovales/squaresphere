@@ -18,7 +18,8 @@ func TestRenderCacheMissThenHit(t *testing.T) {
 		t.Fatal("Get on an empty cache reported a hit")
 	}
 
-	body, blocked := c.Render("m1", hostile, nil, RemoteAsk, nil)
+	entry := c.Render("m1", hostile, nil, RemoteAsk, nil)
+	body, blocked := entry.Body, entry.Blocked
 	if !blocked {
 		t.Fatal("remote image under RemoteAsk was not reported blocked")
 	}
@@ -29,19 +30,18 @@ func TestRenderCacheMissThenHit(t *testing.T) {
 		t.Fatalf("Len after one Render = %d, want 1", got)
 	}
 
-	entry, ok := c.Get("m1")
+	cached, ok := c.Get("m1")
 	if !ok {
 		t.Fatal("Get after Render missed")
 	}
-	if entry.Body != body || entry.Blocked != blocked {
-		t.Errorf("cached entry = %+v, want {%q %v}", entry, body, blocked)
+	if cached != entry {
+		t.Errorf("cached entry = %+v, want %+v", cached, entry)
 	}
 
-	// Different input under the same key must return the cached body: proof
+	// Different input under the same key must return the cached entry: proof
 	// the hit did not re-sanitize.
-	body2, blocked2 := c.Render("m1", `<p>different</p>`, nil, RemoteAsk, nil)
-	if body2 != body || blocked2 != blocked {
-		t.Errorf("Render re-sanitized on a hit: got (%q, %v), want (%q, %v)", body2, blocked2, body, blocked)
+	if again := c.Render("m1", `<p>different</p>`, nil, RemoteAsk, nil); again != entry {
+		t.Errorf("Render re-sanitized on a hit: got %+v, want %+v", again, entry)
 	}
 }
 
@@ -51,10 +51,10 @@ func TestRenderCacheHitAvoidsReSanitize(t *testing.T) {
 	c := NewRenderCache(2)
 	c.Put("k", RenderEntry{Body: "<p>cached</p>", Blocked: true})
 
-	body, blocked := c.Render("k", `<script>alert(1)</script>`, nil, RemoteAsk, nil)
+	entry := c.Render("k", `<script>alert(1)</script>`, nil, RemoteAsk, nil)
 
-	if body != "<p>cached</p>" || !blocked {
-		t.Errorf("Render = (%q, %v), want (%q, true)", body, blocked, "<p>cached</p>")
+	if entry.Body != "<p>cached</p>" || !entry.Blocked {
+		t.Errorf("Render = %+v, want the cached entry", entry)
 	}
 }
 
