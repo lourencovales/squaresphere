@@ -350,3 +350,79 @@ func TestSyncSyncingIndexRebuilds(t *testing.T) {
 		t.Errorf("index = %+v, want the rebuild to leave it complete", idx.state)
 	}
 }
+
+// TestSyncTakesPatchRungAfterLocalExpunge proves the sync that follows a delete
+// or a move the app performed itself patches the folder instead of rebuilding
+// it. Both actions drop the affected envelope rows, so nothing has to be
+// re-fetched; only the index's message count has to stop claiming the expunged
+// messages.
+//
+// At HEAD it fails with branch=rebuild: neither DeleteMany nor Move touches
+// mailbox_index, so the ladder's append-only rung cannot reconcile the server's
+// smaller EXISTS with the cached one and falls through to a whole-mailbox
+// rebuild — on a 5,000-message INBOX, 5,000 header fetches for one deleted
+// newsletter.
+func TestSyncTakesPatchRungAfterLocalExpunge(t *testing.T) {
+	t.Run("after a local delete", func(t *testing.T) {
+		prev := syncedIndex()
+		idx := &fakeIndexWriter{stored: &prev}
+		env := new(fakeEnvelopeWriter)
+		conn := &fakeDeleteConn{uidPlus: true, uidValidity: 1000, uids: []goimap.UID{6, 7, 8, 9, 10}}
+
+		if _, err := imap.NewDeleter(env).DeleteMany(t.Context(), conn, 7, "INBOX", []goimap.UID{9}); err != nil {
+			t.Fatalf("DeleteMany: %v", err)
+		}
+		if got := idx.stored.Exists; got != 4 {
+			t.Errorf("index exists_count = %d after expunging one of five, want 4: the count the ladder reads must drop with the message",
+				got)
+		}
+		assertNextSyncPatches(t, idx, env)
+	})
+
+	t.Run("after a local move", func(t *testing.T) {
+		prev := syncedIndex()
+		idx := &fakeIndexWriter{stored: &prev}
+		env := new(fakeEnvelopeWriter)
+		conn := &fakeMoveConn{supports: true, uidPlus: true, uidValidity: 1000}
+
+		if _, err := imap.NewMover(env, idx, nil).Move(t.Context(), conn, 7, "INBOX", []uint32{9}, "Archive"); err != nil {
+			t.Fatalf("Move: %v", err)
+		}
+		if got := idx.stored.Exists; got != 4 {
+			t.Errorf("index exists_count = %d after moving one of five, want 4: the source's count must drop with the message",
+				got)
+		}
+		assertNextSyncPatches(t, idx, env)
+	})
+}
+
+// assertNextSyncPatches runs the sync that follows a local expunge against the
+// server state one message smaller — the expunge also bumped HIGHESTMODSEQ, as a
+// CONDSTORE server does — and asserts the ladder patches instead of rebuilding:
+// no wipe, no full fetch, and one CHANGEDSINCE fetch bound at the cached
+// mod-sequence.
+func assertNextSyncPatches(t *testing.T, idx *fakeIndexWriter, env *fakeEnvelopeWriter) {
+	t.Helper()
+	conn := &fakeMailboxConn{
+		selectData: &goimap.SelectData{UIDValidity: 1000, UIDNext: 11, NumMessages: 4, HighestModSeq: 50},
+		uids:       []goimap.UID{10, 8, 7, 6},
+		changed:    []imap.FetchedMessage{{UID: 10}},
+	}
+
+	result, err := imap.NewSyncer(env, idx).Sync(t.Context(), conn, 7, "INBOX", 50)
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if result.Branch != imap.BranchPatch {
+		t.Fatalf("branch = %v, want patch: a local expunge must not force a whole-mailbox rebuild", result.Branch)
+	}
+	if env.wipes != 0 {
+		t.Errorf("wipes = %d, want 0: a patch must not clear the cache", env.wipes)
+	}
+	if len(conn.fetched) != 0 {
+		t.Errorf("full fetches = %v, want none: only the changed set crosses the wire", conn.fetched)
+	}
+	if !slices.Equal(conn.changedSince, []uint64{42}) {
+		t.Errorf("CONDSTORE fetches = %v, want one bound at the cached 42", conn.changedSince)
+	}
+}

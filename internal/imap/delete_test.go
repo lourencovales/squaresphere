@@ -515,3 +515,62 @@ func TestDeleteManyFallbackDropsTheWholeSet(t *testing.T) {
 		t.Errorf("cache deletes = %v, want %v", store.deleted, want)
 	}
 }
+
+// fakeDeleteConn is the DeleteConn seam for the tests that delete without a
+// server: it keeps the mailbox's UIDs in memory, so UID EXPUNGE and the
+// fallback EXPUNGE really remove what they name, and it records the commands the
+// Deleter sent.
+type fakeDeleteConn struct {
+	uidPlus     bool
+	uidValidity uint32
+	uids        []goimap.UID
+
+	marked        []goimap.UID
+	uidExpunges   []string
+	plainExpunges int
+}
+
+// Select reports the mailbox with the UIDVALIDITY the cache is keyed by.
+func (f *fakeDeleteConn) Select(context.Context, string) (*goimap.SelectData, error) {
+	return &goimap.SelectData{UIDValidity: f.uidValidity, NumMessages: uint32(len(f.uids))}, nil
+}
+
+// UIDValidity is the selected mailbox's UIDVALIDITY.
+func (f *fakeDeleteConn) UIDValidity() uint32 { return f.uidValidity }
+
+// SupportsUIDPlus reports the capability the test configured.
+func (f *fakeDeleteConn) SupportsUIDPlus(context.Context) (bool, error) { return f.uidPlus, nil }
+
+// MarkDeleted records the \Deleted flag the Deleter set.
+func (f *fakeDeleteConn) MarkDeleted(set goimap.UIDSet) error {
+	for _, uid := range f.uids {
+		if set.Contains(uid) {
+			f.marked = append(f.marked, uid)
+		}
+	}
+	return nil
+}
+
+// ExpungeUIDs removes exactly the flagged UIDs in set, as UID EXPUNGE does.
+func (f *fakeDeleteConn) ExpungeUIDs(set goimap.UIDSet) error {
+	f.uidExpunges = append(f.uidExpunges, set.String())
+	f.remove(func(uid goimap.UID) bool { return set.Contains(uid) })
+	return nil
+}
+
+// ExpungeAll removes every flagged UID, as plain EXPUNGE does.
+func (f *fakeDeleteConn) ExpungeAll() error {
+	f.plainExpunges++
+	f.remove(func(uid goimap.UID) bool { return slices.Contains(f.marked, uid) })
+	return nil
+}
+
+// SearchUIDs reports the surviving UIDs, as UID SEARCH 1:* does.
+func (f *fakeDeleteConn) SearchUIDs() ([]goimap.UID, error) {
+	return slices.Clone(f.uids), nil
+}
+
+// remove drops the UIDs matching gone from the mailbox.
+func (f *fakeDeleteConn) remove(gone func(goimap.UID) bool) {
+	f.uids = slices.DeleteFunc(f.uids, gone)
+}

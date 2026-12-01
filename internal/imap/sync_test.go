@@ -89,6 +89,16 @@ func (f *fakeEnvelopeWriter) DeleteMailbox(_ context.Context, _ int64, _ string)
 	return 0, nil
 }
 
+// Delete drops one message's row, the EnvelopeDeleter seam a delete and a move
+// call. It is what makes the expunge reproduction's cache shrink like the real
+// one: the row set the sync ladder writes back describes fewer messages.
+func (f *fakeEnvelopeWriter) Delete(_ context.Context, userID int64, mailbox string, uidValidity, uid uint32) error {
+	f.records = slices.DeleteFunc(f.records, func(r imap.EnvelopeRecord) bool {
+		return r.UserID == userID && r.Mailbox == mailbox && r.UIDValidity == uidValidity && r.UID == uid
+	})
+	return nil
+}
+
 // fakeIndexWriter records the last mailbox index written and serves a preset
 // index to Get, so the ladder can be exercised branch by branch.
 type fakeIndexWriter struct {
@@ -97,6 +107,8 @@ type fakeIndexWriter struct {
 	stored *imap.MailboxState
 	// calls is the shared cold-sync call log. Nil means no recording.
 	calls *callLog
+	// invalidated is every mailbox a caller invalidated, in call order.
+	invalidated []string
 }
 
 func (f *fakeIndexWriter) Update(_ context.Context, state imap.MailboxState) error {
@@ -107,6 +119,18 @@ func (f *fakeIndexWriter) Update(_ context.Context, state imap.MailboxState) err
 	}
 	f.state = &state
 	f.stored = &state
+	return nil
+}
+
+// Invalidate drops the row Get serves, the MailboxInvalidator seam a move
+// calls for its destination. It drops it only when the named mailbox is the one
+// the fake serves, so invalidating a destination leaves the source's row alone,
+// as the real repository does. A mailbox with no row is not an error.
+func (f *fakeIndexWriter) Invalidate(_ context.Context, _ int64, mailbox string) error {
+	f.invalidated = append(f.invalidated, mailbox)
+	if f.stored != nil && f.stored.Mailbox == mailbox {
+		f.stored = nil
+	}
 	return nil
 }
 
