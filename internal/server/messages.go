@@ -22,8 +22,12 @@ var ErrFolderNotSynced = errors.New("server: folder not synced")
 // defaultMessagePageSize is how many messages one list page shows.
 const defaultMessagePageSize = 50
 
-// coldSyncTimeout bounds one cold sync, which walks every UID in the folder, so
-// a huge first folder cannot hang a single list request unboundedly.
+// coldSyncTimeout bounds the sync work a single request may do on a folder: the
+// first cold page and the validation ladder's cheap branches. It deliberately
+// does not bound a whole-mailbox fill — a rebuild or wipe is handed to the
+// background worker (see CachedMessageStore.SyncFolder), so this budget covers
+// one SELECT, page 1, and a valid or patch branch, never every UID in the
+// folder.
 const coldSyncTimeout = 60 * time.Second
 
 // maxMessagePage bounds the requested page so Offset cannot overflow into a

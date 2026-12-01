@@ -64,13 +64,25 @@ func (f fakeIndex) RecordExpunged(context.Context, int64, string, uint32) error 
 type fakeFolderSyncer struct {
 	startColdSync func(ctx context.Context) (*imap.ColdSync, error)
 	fillColdSync  func(ctx context.Context) (int, bool, error)
-	// syncResult is what the incremental Sync path reports, so a test can drive
-	// the store's changed flag through each validation-ladder rung.
+	// planResult is the ladder verdict the store routes on, and syncResult what
+	// the execute half reports, so a test can drive the store's changed flag and
+	// its handoff through each branch.
+	planResult imap.SyncPlan
 	syncResult imap.SyncResult
+	// executes counts the branches carried out inside the request; a test
+	// asserts it stays zero for a rebuild or a wipe. The background fill runs on
+	// its own goroutine, so the count is atomic.
+	executes atomic.Int32
 }
 
-// Sync is the incremental path; the store-level tests exercise the cold path.
-func (f *fakeFolderSyncer) Sync(context.Context, imap.MailboxConn, int64, string, int) (imap.SyncResult, error) {
+// Plan is the ladder verdict, which the store routes on.
+func (f *fakeFolderSyncer) Plan(context.Context, imap.MailboxConn, int64, string) (imap.SyncPlan, error) {
+	return f.planResult, nil
+}
+
+// Execute is the branch the store decided it could finish inside the request.
+func (f *fakeFolderSyncer) Execute(context.Context, imap.MailboxConn, int64, string, int, imap.SyncPlan) (imap.SyncResult, error) {
+	f.executes.Add(1)
 	return f.syncResult, nil
 }
 
@@ -214,24 +226,33 @@ func TestCachedMessageStoreColdSyncSharedAcrossConcurrentCalls(t *testing.T) {
 }
 
 // TestCachedMessageStoreIncrementalSyncReportsChange proves the warm path's
-// boolean tracks the validation ladder: only a non-valid rung changed the
-// cache, so a realtime poll arming knows whether a re-read is worthwhile.
+// boolean tracks the validation ladder: only a branch that finished inside the
+// request and was not valid changed the cache, so a realtime poll arming knows
+// whether a re-read is worthwhile. A rebuild reports no change because it is
+// handed to the progressive path unfinished.
 func TestCachedMessageStoreIncrementalSyncReportsChange(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		branch imap.SyncBranch
-		want   bool
+		name      string
+		branch    imap.SyncBranch
+		want      bool
+		wantInReq bool
 	}{
-		{"valid", imap.BranchValid, false},
-		{"patch", imap.BranchPatch, true},
-		{"rebuild", imap.BranchRebuild, true},
+		{"valid", imap.BranchValid, false, true},
+		{"patch", imap.BranchPatch, true, true},
+		{"rebuild", imap.BranchRebuild, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			syncer := &fakeFolderSyncer{
+				planResult:    imap.SyncPlan{Branch: tc.branch},
+				syncResult:    imap.SyncResult{Branch: tc.branch},
+				startColdSync: func(context.Context) (*imap.ColdSync, error) { return &imap.ColdSync{}, nil },
+				fillColdSync:  func(context.Context) (int, bool, error) { return 0, true, nil },
+			}
 			store := &CachedMessageStore{
 				leases: fakeAcquirer{lease: &fakeLease{}},
 				index:  fakeIndex{state: cache.MailboxState{UIDValidity: 1, Exists: 3}},
 				flight: newSingleFlight(),
-				syncer: &fakeFolderSyncer{syncResult: imap.SyncResult{Branch: tc.branch}},
+				syncer: syncer,
 			}
 			changed, err := store.SyncFolder(t.Context(), coldQuery())
 			if err != nil {
@@ -239,6 +260,9 @@ func TestCachedMessageStoreIncrementalSyncReportsChange(t *testing.T) {
 			}
 			if changed != tc.want {
 				t.Errorf("branch %s: changed = %v, want %v", tc.branch, changed, tc.want)
+			}
+			if got := syncer.executes.Load() > 0; got != tc.wantInReq {
+				t.Errorf("branch %s: executed on the request = %v, want %v", tc.branch, got, tc.wantInReq)
 			}
 		})
 	}

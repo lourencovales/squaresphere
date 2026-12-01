@@ -204,28 +204,30 @@ func (s *Syncer) logLadderBranch(ctx context.Context, userID int64, mailbox stri
 		"user_id", userID, "mailbox", mailbox, "branch", branch, "rung", rung, "indexed", hasIndex)
 }
 
-// Sync brings the envelope cache for mailbox in line with the server, choosing
-// how much work to do with the validation ladder. On a first sync (no index
-// row) it rebuilds cold; on a reopen it may leave the cache valid, patch only
-// the CONDSTORE delta, wipe after a UIDVALIDITY change, or rebuild. Only the
-// patch and rebuild branches fetch anything, and a message body is never
-// fetched.
-//
-// conn is borrowed; the caller owns it and must Release it. Sync never closes or
-// re-acquires it.
-func (s *Syncer) Sync(ctx context.Context, conn MailboxConn, userID int64, mailbox string, pageSize int) (SyncResult, error) {
-	if pageSize <= 0 {
-		pageSize = DefaultSyncPageSize
-	}
+// SyncPlan is the validation ladder's verdict for one mailbox together with the
+// state it was decided from. Plan returns it without fetching or writing
+// anything, so a caller can tell how much work the branch implies before any of
+// it runs: a valid or patch branch finishes inside a request, while a rebuild is
+// a whole-mailbox fetch that belongs to the progressive path.
+type SyncPlan struct {
+	// Branch is the ladder's verdict for this mailbox.
+	Branch SyncBranch
+	// Rung names the condition that decided Branch.
+	Rung Rung
+	prev MailboxState
+	sel  *goimap.SelectData
+}
 
+// Plan selects mailbox and applies the validation ladder: one SELECT and one
+// index read, no fetch and no write. conn is borrowed and never released.
+func (s *Syncer) Plan(ctx context.Context, conn MailboxConn, userID int64, mailbox string) (SyncPlan, error) {
 	sel, err := conn.Select(ctx, mailbox)
 	if err != nil {
-		return SyncResult{}, fmt.Errorf("imap: sync %q: select: %w", mailbox, err)
+		return SyncPlan{}, fmt.Errorf("imap: sync %q: select: %w", mailbox, err)
 	}
-
 	prev, err := s.index.Get(ctx, userID, mailbox)
 	if err != nil && !errors.Is(err, ErrNotIndexed) {
-		return SyncResult{}, fmt.Errorf("imap: sync %q: read index: %w", mailbox, err)
+		return SyncPlan{}, fmt.Errorf("imap: sync %q: read index: %w", mailbox, err)
 	}
 	hasIndex := err == nil
 
@@ -234,22 +236,38 @@ func (s *Syncer) Sync(ctx context.Context, conn MailboxConn, userID int64, mailb
 		branch, rung = chooseBranch(prev, sel)
 	}
 	s.logLadderBranch(ctx, userID, mailbox, branch, rung, hasIndex)
-	switch branch {
+	return SyncPlan{Branch: branch, Rung: rung, prev: prev, sel: sel}, nil
+}
+
+// Execute carries out plan on conn, which must be the connection the plan was
+// made on: the branch was decided from that connection's SELECT data. A rebuild
+// or wipe fills the whole mailbox on ctx, so a caller that must not pay for it
+// uses StartColdSync/FillColdSync instead and lets the ladder's Plan decide
+// whether to.
+func (s *Syncer) Execute(ctx context.Context, conn MailboxConn, userID int64, mailbox string, pageSize int, plan SyncPlan) (SyncResult, error) {
+	if pageSize <= 0 {
+		pageSize = DefaultSyncPageSize
+	}
+
+	switch plan.Branch {
 	case BranchValid:
 		// Nothing changed, but refresh EXISTS/UIDNEXT so the index stays current.
-		if err := s.index.Update(ctx, stateFrom(userID, mailbox, sel)); err != nil {
+		if err := s.index.Update(ctx, stateFrom(userID, mailbox, plan.sel)); err != nil {
 			return SyncResult{}, fmt.Errorf("imap: sync %q: update index: %w", mailbox, err)
 		}
-		return SyncResult{UIDValidity: sel.UIDValidity, Exists: sel.NumMessages, Branch: BranchValid, Rung: rung}, nil
+		return SyncResult{
+			UIDValidity: plan.sel.UIDValidity, Exists: plan.sel.NumMessages,
+			Branch: BranchValid, Rung: plan.Rung,
+		}, nil
 	case BranchPatch:
-		return s.patch(ctx, conn, userID, mailbox, sel, prev)
+		return s.patch(ctx, conn, userID, mailbox, plan.sel, plan.prev)
 	}
 
 	// Rebuild and wipe both re-fetch the whole mailbox; they differ only in
 	// why. startColdSync clears the cache first so stale rows never survive:
 	// not rows cached under the old UIDVALIDITY, and not rows a prior cold sync
 	// left behind if it crashed before recording its index row.
-	cs, err := s.startColdSync(ctx, conn, userID, mailbox, pageSize, branch, sel)
+	cs, err := s.startColdSync(ctx, conn, userID, mailbox, pageSize, plan.Branch, plan.sel)
 	if err != nil {
 		return SyncResult{}, err
 	}
@@ -258,7 +276,31 @@ func (s *Syncer) Sync(ctx context.Context, conn MailboxConn, userID int64, mailb
 			return SyncResult{}, err
 		}
 	}
-	return SyncResult{UIDValidity: cs.uidValidity, Exists: cs.exists, Cached: cs.cached, Branch: cs.branch, Rung: rung}, nil
+	return SyncResult{
+		UIDValidity: cs.uidValidity, Exists: cs.exists, Cached: cs.cached,
+		Branch: cs.branch, Rung: plan.Rung,
+	}, nil
+}
+
+// Sync brings the envelope cache for mailbox in line with the server, choosing
+// how much work to do with the validation ladder. On a first sync (no index
+// row) it rebuilds cold; on a reopen it may leave the cache valid, patch only
+// the CONDSTORE delta, wipe after a UIDVALIDITY change, or rebuild. Only the
+// patch and rebuild branches fetch anything, and a message body is never
+// fetched.
+//
+// Sync is Plan followed by Execute, on this context throughout: a caller that
+// must not pay for a rebuild on its own context calls Plan first and hands the
+// rebuild to the progressive cold-sync path instead.
+//
+// conn is borrowed; the caller owns it and must Release it. Sync never closes or
+// re-acquires it.
+func (s *Syncer) Sync(ctx context.Context, conn MailboxConn, userID int64, mailbox string, pageSize int) (SyncResult, error) {
+	plan, err := s.Plan(ctx, conn, userID, mailbox)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	return s.Execute(ctx, conn, userID, mailbox, pageSize, plan)
 }
 
 // ColdSync is a progressive cold sync of one mailbox. StartColdSync writes the

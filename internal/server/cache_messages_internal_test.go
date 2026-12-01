@@ -288,6 +288,17 @@ type rebuildIndex struct {
 	state   cache.MailboxState
 	missing bool
 	updates []cache.MailboxState
+	// complete is closed the first time a write marks the folder complete, so a
+	// test can wait for the detached fill to settle without polling.
+	complete chan struct{}
+}
+
+// done is the channel that closes when the folder is marked complete.
+func (i *rebuildIndex) done() <-chan struct{} {
+	if i.complete == nil {
+		i.complete = make(chan struct{})
+	}
+	return i.complete
 }
 
 // Get returns the row, or the not-found the store maps to ErrFolderNotSynced.
@@ -307,6 +318,15 @@ func (i *rebuildIndex) Update(_ context.Context, s cache.MailboxState) error {
 	i.state = s
 	i.missing = false
 	i.updates = append(i.updates, s)
+	if !s.Syncing {
+		// Closing the completion channel is the fill's last write; guard against
+		// a second complete write.
+		select {
+		case <-i.done():
+		default:
+			close(i.complete)
+		}
+	}
 	return nil
 }
 
@@ -455,7 +475,9 @@ func TestSyncFolderRebuildWipesOnceAcrossTwoRenders(t *testing.T) {
 	if _, err := store.SyncFolder(t.Context(), q); err != nil {
 		t.Fatalf("first SyncFolder: %v", err)
 	}
-	if !waitForFill(t, index, messages) {
+	select {
+	case <-index.done():
+	case <-time.After(5 * time.Second):
 		t.Fatal("the background fill never completed; the folder would stay syncing")
 	}
 	if _, err := store.SyncFolder(t.Context(), q); err != nil {
@@ -467,22 +489,6 @@ func TestSyncFolderRebuildWipesOnceAcrossTwoRenders(t *testing.T) {
 	if got := index.snapshot().Syncing; got {
 		t.Error("index still marked syncing after the fill completed")
 	}
-}
-
-// waitForFill waits for the detached fill to mark the folder complete, so a test
-// asserts on a settled cache instead of racing a background worker. It reports
-// false if the folder is still syncing after a generous bound.
-func waitForFill(t *testing.T, index *rebuildIndex, messages int) bool {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		state := index.snapshot()
-		if !state.Syncing && state.Exists == uint32(messages) {
-			return true
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	return false
 }
 
 // rebuildEnvelopes is the EnvelopeWriter the rebuild reproduction syncs through:
