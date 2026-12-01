@@ -38,7 +38,7 @@
 <textarea id="contact-phones" name="phones" rows="3" placeholder="one per line" aria-invalid="{{.PhonesInvalid}}" aria-describedby="{{.PhonesDescribedBy}}">{{.Form.Phones}}</textarea>
 </p>
 {{range .AddressRows}}
-<div class="address-row" role="group" aria-label="Address {{.Index}}">
+<div class="address-row" role="group" aria-label="Address {{.Number}}">
 <p class="field">
 <label for="{{.ID}}-street">Street</label>
 <input id="{{.ID}}-street" name="street" type="text" value="{{.Street}}">
@@ -59,7 +59,7 @@
 <label for="{{.ID}}-country">Country</label>
 <input id="{{.ID}}-country" name="country" type="text" value="{{.Country}}">
 </p>
-<button type="submit" name="remove_address" value="{{.Index}}" class="address-row-remove">Remove address {{.Index}}</button>
+<button type="submit" name="remove_address" value="{{.Index}}" class="address-row-remove">Remove address {{.Number}}</button>
 </div>
 {{end}}
 <button type="submit" name="add_address" value="1" class="address-row-add">Add another address</button>

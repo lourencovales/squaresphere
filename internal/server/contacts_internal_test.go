@@ -788,6 +788,10 @@ func TestContactEditRendersOneRowGroupPerAddress(t *testing.T) {
 	}
 	for _, want := range []string{
 		`value="1 Main St"`, `value="9 Office Park"`,
+		// The rows are numbered from one for a person reading them, while the
+		// index each remove button submits stays 0-based.
+		`aria-label="Address 1"`, `aria-label="Address 2"`,
+		`>Remove address 1</button>`, `>Remove address 2</button>`,
 		`name="remove_address" value="0"`, `name="remove_address" value="1"`,
 		`name="add_address"`,
 	} {
@@ -805,5 +809,60 @@ func TestContactEditRendersOneRowGroupPerAddress(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `name="add_address"`) {
 		t.Error("a contact with no address has no control to add one")
+	}
+}
+
+// TestContactAddressRowLabelledOneSubmitsIndexZero pins the two halves of the
+// row numbering together: the first row is "Address 1" to a person and
+// `remove_address=0` on the wire, so relabelling the rows from one cannot
+// silently shift which row a remove button deletes.
+func TestContactAddressRowLabelledOneSubmitsIndexZero(t *testing.T) {
+	store := newFakeContacts()
+	store.add(addressbook.Contact{
+		Path:        "/book/alice.vcf",
+		UID:         "uid-alice",
+		DisplayName: "Alice Gopher",
+		Addresses: []addressbook.Address{
+			{Street: "1 Main St", Locality: "Springfield"},
+			{Street: "9 Office Park", Locality: "Portland"},
+		},
+	})
+	s := contactsTestServer(t, &fakeContactsFactory{store: store})
+	body := getContacts(t, s, contactsUser(), "/contacts/edit?path=%2Fbook%2Falice.vcf", s.handleContactEdit).Body.String()
+
+	const firstRemove = `>Remove address 1</button>`
+	if !strings.Contains(body, `aria-label="Address 1"`) || !strings.Contains(body, firstRemove) {
+		t.Fatalf("the first row is not labelled as address 1:\n%s", body)
+	}
+	if strings.Contains(body, `aria-label="Address 0"`) || strings.Contains(body, "Remove address 0") {
+		t.Errorf("an address row is still labelled from zero:\n%s", body)
+	}
+
+	// The remove control the label names carries the 0-based index of that row.
+	at := strings.Index(body, firstRemove)
+	button := body[strings.LastIndex(body[:at], "<button"):at]
+	const prefix = `name="remove_address" value="`
+	start := strings.Index(button, prefix)
+	if start < 0 {
+		t.Fatalf("the first row's remove button carries no index: %s", button)
+	}
+	index, _, ok := strings.Cut(button[start+len(prefix):], `"`)
+	if !ok {
+		t.Fatalf("the first row's remove button has an unterminated index: %s", button)
+	}
+	if index != "0" {
+		t.Errorf("the row labelled Address 1 submits remove_address=%q, want the 0-based index \"0\"", index)
+	}
+
+	rec := postContacts(t, s, contactsUser(), "/contacts/save", url.Values{
+		"csrf_token":     {"csrf-1"},
+		"display_name":   {"Alice Gopher"},
+		"remove_address": {index},
+		"street":         {"1 Main St", "9 Office Park"},
+		"city":           {"Springfield", "Portland"},
+	}, s.handleContactSave)
+	rendered := rec.Body.String()
+	if strings.Contains(rendered, `value="1 Main St"`) || !strings.Contains(rendered, `value="9 Office Park"`) {
+		t.Errorf("removing the row labelled Address 1 did not drop the first row:\n%s", rendered)
 	}
 }

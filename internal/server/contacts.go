@@ -178,10 +178,15 @@ type contactAddressForm struct {
 	Country    string
 }
 
-// addressRow is one address row as the template renders it: the row's own index,
-// its field ids, and its values.
+// addressRow is one address row as the template renders it: the row's index on
+// the wire, the number a person reads, its field ids, and its values.
 type addressRow struct {
-	Index   int
+	// Index is the row's 0-based position, which the remove button submits; it
+	// is the form's wire format, not spoken or shown.
+	Index int
+	// Number is Index counted from one, for every human-facing label: the first
+	// address is address 1.
+	Number  int
 	ID      string
 	address contactAddressForm
 }
@@ -196,10 +201,17 @@ func (r addressRow) Country() string    { return r.address.Country }
 
 // AddressRows numbers the form's address rows and gives each one its field ids,
 // so the template renders one row group per address without repeating an index.
+// Index stays 0-based because the remove button submits it; Number is what the
+// row's labels read.
 func (p contactsPage) AddressRows() []addressRow {
 	rows := make([]addressRow, len(p.Form.Addresses))
 	for i, address := range p.Form.Addresses {
-		rows[i] = addressRow{Index: i, ID: "contact-address-" + strconv.Itoa(i), address: address}
+		rows[i] = addressRow{
+			Index:   i,
+			Number:  i + 1,
+			ID:      "contact-address-" + strconv.Itoa(i),
+			address: address,
+		}
 	}
 	return rows
 }
