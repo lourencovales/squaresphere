@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -290,10 +291,12 @@ func TestWatcherManagerWatchesInboxWhenOtherFolderSelected(t *testing.T) {
 	}
 }
 
-// TestWatcherManagerEvictsLRUAndKeepsInbox proves the cap bounds the live
-// watchers: opening a third folder evicts the least recently used non-INBOX
-// watcher, while the pinned INBOX watcher stays live.
-func TestWatcherManagerEvictsLRUAndKeepsInbox(t *testing.T) {
+// TestWatcherManagerLeavesAFolderPastTheCapUnwatched proves the cap bounds the
+// live watchers without evicting: opening a third folder leaves it unwatched and
+// keeps the pinned INBOX and the folder already open. It is the same degradation
+// a cap of one already had, so there is one code path for "at the cap" — and no
+// eviction to tear down another tab's IDLE connection.
+func TestWatcherManagerLeavesAFolderPastTheCapUnwatched(t *testing.T) {
 	f := &fakeWatcherFactory{}
 	m := NewWatcherManager(f.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
 	t.Cleanup(m.Close)
@@ -303,26 +306,25 @@ func TestWatcherManagerEvictsLRUAndKeepsInbox(t *testing.T) {
 			t.Fatalf("Acquire %s: %v", mailbox, err)
 		}
 	}
-	if got := f.count(); got != 3 {
-		t.Fatalf("watcher count = %d, want 3 (INBOX, Sent, then Trash)", got)
+	if got := f.count(); got != 2 {
+		t.Fatalf("watcher count = %d, want 2 (INBOX and Sent; Trash left unwatched)", got)
 	}
 	if got := liveWatchers(m, "alice"); got != 2 {
 		t.Fatalf("live watchers = %d, want 2 (cap)", got)
 	}
-	if got := f.watcher(0).stopped.Load(); got != 0 {
-		t.Fatalf("INBOX watcher stopped = %d, want 0 (pinned)", got)
+	for i, mailbox := range f.mailboxes {
+		if got := f.watcher(i).stopped.Load(); got != 0 {
+			t.Fatalf("%s watcher stopped = %d, want 0: at the cap nothing is torn down", mailbox, got)
+		}
 	}
-	if got := f.watcher(1).stopped.Load(); got != 1 {
-		t.Fatalf("Sent watcher stopped = %d, want 1 (LRU victim)", got)
-	}
-	if got := f.watcher(2).stopped.Load(); got != 0 {
-		t.Fatalf("Trash watcher stopped = %d, want 0 (most recently used)", got)
+	if got := f.mailboxes; !slices.Equal(got, []string{"INBOX", "Sent"}) {
+		t.Fatalf("watched mailboxes = %q, want [INBOX Sent]", got)
 	}
 }
 
-// TestWatcherManagerInboxSurvivesFolderSwitches proves INBOX is never the
-// eviction victim: switching INBOX→Sent→Trash→Sent churns the selected-folder
-// watcher but leaves INBOX running throughout.
+// TestWatcherManagerInboxSurvivesFolderSwitches proves INBOX stays live through
+// folder switches: opening Sent fills the cap, Trash is left unwatched rather
+// than displacing either, and the pinned INBOX watcher runs throughout.
 func TestWatcherManagerInboxSurvivesFolderSwitches(t *testing.T) {
 	f := &fakeWatcherFactory{}
 	m := NewWatcherManager(f.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
@@ -722,19 +724,25 @@ func TestAcquireFreshReportsStartedOnlyForNewWatchers(t *testing.T) {
 	m := NewWatcherManager(f.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
 	t.Cleanup(m.Close)
 
-	_, rel, started, err := m.AcquireFresh("alice", "pw", "INBOX")
+	_, rel, started, watching, err := m.AcquireFresh("alice", "pw", "INBOX")
 	if err != nil {
 		t.Fatalf("first AcquireFresh: %v", err)
 	}
 	if !started {
 		t.Error("first AcquireFresh started = false, want true (watcher created)")
 	}
-	_, _, started2, err := m.AcquireFresh("alice", "pw", "INBOX")
+	if !watching {
+		t.Error("first AcquireFresh watching = false, want true (INBOX watcher is live)")
+	}
+	_, _, started2, watching2, err := m.AcquireFresh("alice", "pw", "INBOX")
 	if err != nil {
 		t.Fatalf("second AcquireFresh: %v", err)
 	}
 	if started2 {
 		t.Error("second AcquireFresh started = true, want false (watcher already live)")
+	}
+	if !watching2 {
+		t.Error("second AcquireFresh watching = false, want true (the live watcher is reused)")
 	}
 	rel()
 }
@@ -770,7 +778,7 @@ func TestWatcherManagerStopDoesNotHoldTheMutex(t *testing.T) {
 
 	acquired := make(chan error, 1)
 	go func() {
-		_, rel, _, err := m.AcquireFresh("alice", "pw", "INBOX")
+		_, rel, _, _, err := m.AcquireFresh("alice", "pw", "INBOX")
 		acquired <- err
 		// Released after the result is reported: the release stops the fresh
 		// watcher, which is held on the same gate as the stop under test.
@@ -808,7 +816,7 @@ func TestWatcherManagerDoesNotChurnWatchersAcrossAlternatingAcquires(t *testing.
 		if i%2 == 1 {
 			mailbox = "Sent"
 		}
-		_, release, _, err := m.AcquireFresh("alice", "pw", mailbox)
+		_, release, _, _, err := m.AcquireFresh("alice", "pw", mailbox)
 		if err != nil {
 			t.Fatalf("AcquireFresh %s: %v", mailbox, err)
 		}

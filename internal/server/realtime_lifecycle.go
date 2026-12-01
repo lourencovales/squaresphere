@@ -153,29 +153,31 @@ func NewWatcherManager(factory WatcherFactory, opts WatcherManagerOptions) *Watc
 
 // Acquire subscribes one browser session to the user's mailbox events. It
 // starts the user's INBOX watcher and the watcher for the requested mailbox on
-// the first call for each, reusing a live watcher when one already exists, and
-// evicting the least recently used non-INBOX watcher when the user's cap is
-// reached. The returned Subscription is closed by Unsubscribe, StopUser or
-// Close, and the returned release function must be called once the session
-// ends. The user's live watchers are bounded by MaxWatchersPerUser.
+// the first call for each and reuses a live watcher when one already exists. At
+// the user's cap the requested mailbox is left unwatched rather than evicting
+// another folder's watcher. The returned Subscription is closed by Unsubscribe,
+// StopUser or Close, and the returned release function must be called once the
+// session ends. The user's live watchers are bounded by MaxWatchersPerUser.
 func (m *WatcherManager) Acquire(username, password, mailbox string) (*updates.Subscription, func(), error) {
-	sub, release, _, err := m.AcquireFresh(username, password, mailbox)
+	sub, release, _, _, err := m.AcquireFresh(username, password, mailbox)
 	return sub, release, err
 }
 
-// AcquireFresh is Acquire and also reports whether it (re)started a watcher for
-// mailbox. started is true only when a watcher was newly created, so a caller
-// can run a one-off reconciliation exactly when a change could have been missed
-// while no watcher was live — not on every poll re-arm, which would hot-loop an
-// immediate-swap response.
-func (m *WatcherManager) AcquireFresh(username, password, mailbox string) (*updates.Subscription, func(), bool, error) {
+// AcquireFresh is Acquire and also reports what the caller must do to keep the
+// folder current. started is true only when a watcher was newly created, so a
+// caller can run a one-off reconciliation exactly when a change could have been
+// missed while no watcher was live — not on every poll re-arm, which would
+// hot-loop an immediate-swap response. watching says whether the requested
+// mailbox has a live watcher at all: when it does not (the cap was reached), no
+// event can arrive for it, so the caller reconciles on every poll instead.
+func (m *WatcherManager) AcquireFresh(username, password, mailbox string) (sub *updates.Subscription, release func(), started, watching bool, err error) {
 	if mailbox == "" {
-		return nil, nil, false, errors.New("server: realtime mailbox is empty")
+		return nil, nil, false, false, errors.New("server: realtime mailbox is empty")
 	}
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
-		return nil, nil, false, ErrRealtimeClosed
+		return nil, nil, false, false, ErrRealtimeClosed
 	}
 	u := m.users[username]
 	if u == nil {
@@ -193,8 +195,8 @@ func (m *WatcherManager) AcquireFresh(username, password, mailbox string) (*upda
 	// Subscribe before the watchers are built, so an event published the moment
 	// one starts is queued for this session rather than dropped.
 	u.refs++
-	sub := u.bus.Subscribe(0)
-	started, err := m.ensureWatchedLocked(u, password, mailbox)
+	sub = u.bus.Subscribe(0)
+	started, watching, err = m.ensureWatchedLocked(u, password, mailbox)
 	if err != nil {
 		sub.Unsubscribe()
 		if u.refs > 0 {
@@ -207,43 +209,47 @@ func (m *WatcherManager) AcquireFresh(username, password, mailbox string) (*upda
 			m.scheduleStopLocked(u)
 		}
 		m.mu.Unlock()
-		return nil, nil, false, err
+		return nil, nil, false, false, err
 	}
 	m.mu.Unlock()
-	return sub, func() { m.release(username) }, started, nil
+	return sub, func() { m.release(username) }, started, watching, nil
 }
 
 // ensureWatchedLocked makes sure the user has a live watcher for mailbox. It
 // first ensures the pinned INBOX watcher, then the requested mailbox, so a
 // change in INBOX is pushed even while another folder is selected. It reports
-// whether either watcher was newly created. The caller must hold m.mu.
-func (m *WatcherManager) ensureWatchedLocked(u *realtimeUser, password, mailbox string) (bool, error) {
-	started, err := m.watchLocked(u, password, defaultFolder)
+// whether either watcher was newly created and whether the requested mailbox has
+// a live watcher at all. The caller must hold m.mu.
+func (m *WatcherManager) ensureWatchedLocked(u *realtimeUser, password, mailbox string) (started, watching bool, err error) {
+	started, err = m.watchLocked(u, password, defaultFolder)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	if mailbox == defaultFolder {
-		return started, nil
+		return started, true, nil
 	}
 	more, err := m.watchLocked(u, password, mailbox)
-	return started || more, err
+	return started || more, err == nil && !more && u.watchers[mailbox] != nil, err
 }
 
-// watchLocked starts a watcher for mailbox if none is live, evicting the least
-// recently used non-INBOX watcher when the user is at the cap. A folder that
-// cannot be made live within the cap is left unwatched — it updates on the next
-// fetch. The caller must hold m.mu.
+// watchLocked starts a watcher for mailbox if none is live. At the user's cap
+// the requested folder is left unwatched instead of evicting another one: an
+// eviction would tear down a live IDLE connection on this poll and force the
+// other folder's next poll to dial, LOG IN and SELECT again, so two open tabs
+// would churn each other's watchers forever. An unwatched folder is kept current
+// by the poll that asked for it (handleMailUpdates reconciles a poll with no
+// watcher). The caller must hold m.mu.
 func (m *WatcherManager) watchLocked(u *realtimeUser, password, mailbox string) (bool, error) {
 	if e, ok := u.watchers[mailbox]; ok {
 		m.touchLocked(u, e)
 		return false, nil
 	}
 	if len(u.watchers) >= m.maxWatchers {
-		m.evictLRULocked(u)
-	}
-	if len(u.watchers) >= m.maxWatchers {
-		// The cap is already filled by the pinned INBOX watcher (a cap of 1), so
-		// this folder stays unwatched.
+		// One path for the whole deformation: a cap of 1 (filled by the pinned
+		// INBOX watcher) and a cap reached by other folders behave the same, and
+		// this is a per-poll decision, so it belongs at debug.
+		m.logger.Debug("realtime: folder left unwatched at the watcher cap",
+			"user", u.username, "mailbox", mailbox, "cap", m.maxWatchers)
 		return false, nil
 	}
 	w, err := m.factory(u.username, password, mailbox, u.bus)
@@ -262,25 +268,6 @@ func (m *WatcherManager) watchLocked(u *realtimeUser, password, mailbox string) 
 func (m *WatcherManager) touchLocked(u *realtimeUser, e *watcherEntry) {
 	u.useSeq++
 	e.seq = u.useSeq
-}
-
-// evictLRULocked stops and forgets the least recently used non-INBOX watcher.
-// INBOX is pinned and is never the victim. The caller must hold m.mu.
-func (m *WatcherManager) evictLRULocked(u *realtimeUser) {
-	var victim string
-	var victimSeq uint64
-	for mailbox, e := range u.watchers {
-		if mailbox == defaultFolder {
-			continue
-		}
-		if victim == "" || e.seq < victimSeq {
-			victim, victimSeq = mailbox, e.seq
-		}
-	}
-	if victim == "" {
-		return
-	}
-	m.stopWatchers(u.username, map[string]*watcherEntry{victim: m.takeWatcherLocked(u, victim)})
 }
 
 // takeWatcherLocked forgets one mailbox's watcher and returns it, so the caller
