@@ -1,7 +1,7 @@
 # 01: everforest dark palette
 
 **Type:** task
-**Status:** open
+**Status:** resolved
 **Blocked by:** —
 
 ## Context
@@ -121,3 +121,52 @@ Local run: SQLite backend, `WEBMAIL_CONFIG` pointing at a config with
 harness is a throwaway copy of `tools/browser-smoke` outside the repo
 (`/tmp/shots/cmd/shots`, `-only light:desktop,dark:desktop`, optional `-css` override);
 the main module must not gain a browser dependency.
+
+## Resolution
+
+**Resolved 2026-12-01.** Shipped in `621f58f` (v1.1 ticket 01, 2026-10-26): the dark block
+became everforest `dark`/`medium` with the thirteen tokens above, `DESIGN.md` became
+dark-normative, and the dark-scoped control block landed in the same commit. This ticket was
+left `open` in error — the work was done, the only thing missing was the status.
+
+### What this ticket prescribed that no longer holds
+
+The ticket is a record, not a work order: re-applying it as written would regress the app.
+
+- **Superseded by v1.2 ticket 03 (`70bbc19`, "everforest light palette and shared control
+  rules").** That ticket moved the control rules out of `prefers-color-scheme: dark` so both
+  themes style controls from tokens, which reverses §2 and its "every rule is inside the dark
+  query" rationale, reverses the "do not add `--border-control`/`--control-bg` to the light
+  block" instruction, and voids the **"the light theme is pixel-identical"** acceptance
+  criterion. It also made light reasonable: light is now everforest's daylight counterpart,
+  not the legacy blue this ticket's `## Themes` step told the author to label.
+- **The "do not add a contrast test in this ticket" deferral was closed.** The deferral is
+  gone: `TestAppCSSTokenContrast` recomputes every measured pair from the served stylesheet,
+  `TestDesignMDMatchesAppCSS` holds `DESIGN.md` to the dark block in both directions, and
+  `reasonRootPalette` freezes the `:root` declaration inventory.
+- **ADR-0016 §8's branding deferral** (`theme-color`, manifest and icons left at `#2b6cb0`)
+  was resolved in v1.4; all three now carry the palette.
+- **The palette grew past thirteen tokens.** ADR-0018 added `--attention` and the
+  `quote-1-bar`..`quote-3-bar` ramp (v1.9–v1.10), so the sheet now has seventeen colour
+  tokens in both themes.
+
+### Re-applying this ticket would break the app
+
+Applying it literally would overwrite the dark `:root` block with the thirteen-token list and
+therefore **delete `--attention` and the three quote bars** (ADR-0018's second chroma and the
+reader's nesting ramp), and its light instructions — keep the blue, label it legacy, add no
+light counterparts to the two control tokens — would **break light mode**, where both themes
+now style controls from the same tokens. Read it for the reasoning, not for the diff.
+
+### Audit
+
+The palette's fidelity to upstream was audited on 2026-12-01 against the pinned citation
+(`sainnhe/everforest` @ `85a86eb`, dark/`medium`); the verdict table, the fit arguments and
+the light-mode caveat are in
+[`docs/research/everforest-palette-audit.md`](../../../docs/research/everforest-palette-audit.md),
+against the value table in
+[`docs/research/everforest-upstream-palette.md`](../../../docs/research/everforest-upstream-palette.md).
+Result: every dark token still holds its claimed upstream hex, `--danger` remains the one
+documented fit, `--attention` is bespoke by design, and the only drift found was a role
+*label* — `--quote-1-bar` was described as everforest `aqua` in prose while its value has
+always been `blue` `#7fbbb3` — corrected on 2026-12-01 with no hex moved.
