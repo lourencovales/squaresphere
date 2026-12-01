@@ -54,11 +54,13 @@ const (
 
 // The probe rows shots creates carry the prefixes cmd/smoke/sweep.go deletes
 // (see ../README.md, "Probe rows are prefix-namespaced"): a shots run leaves a
-// contact and a Sieve script behind, and a row without a prefix is invisible to
-// the sweep that exists to clean up after an interrupted run.
+// contact, a Sieve script and a settings identity behind, and a row without a
+// prefix is invisible to the sweep that exists to clean up after an interrupted
+// run.
 const (
-	contactRowPrefix = "spike-contact-shots-"
-	filterRowPrefix  = "spike-filter-shots-"
+	contactRowPrefix  = "spike-contact-shots-"
+	filterRowPrefix   = "spike-filter-shots-"
+	identityRowPrefix = "spike-identity-shots-"
 )
 
 // shotsRun tags the rows one run creates, so two runs never collide while both
@@ -69,6 +71,7 @@ var (
 	shotsContactName  = contactRowPrefix + shotsRun
 	shotsContactEmail = contactRowPrefix + shotsRun + "@example.test"
 	shotsFilterName   = filterRowPrefix + shotsRun
+	shotsIdentityName = identityRowPrefix + shotsRun
 )
 
 // page is one captured surface. login is anonymous; the rest assume the
@@ -410,8 +413,8 @@ func capture(base, user, pass string, p page, vp viewport, scheme, dst string) e
 			if (document.querySelector('.identity-delete')) return 'exists';
 			const f = document.querySelector('.identity-new');
 			if (!f) throw new Error('identity form not found');
-			f.querySelector('#identity-new-display-name').value = 'shots probe';
-			f.querySelector('#identity-new-address').value = 'shots-probe@example.test';
+			f.querySelector('#identity-new-display-name').value = '` + shotsIdentityName + `';
+			f.querySelector('#identity-new-address').value = '` + shotsIdentityName + `@example.test';
 			f.requestSubmit();
 			return 'submitted';
 		})()`

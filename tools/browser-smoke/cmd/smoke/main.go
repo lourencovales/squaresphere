@@ -89,7 +89,7 @@ func addResult(name, status, evidence string) {
 }
 
 func main() {
-	// -selftest proves the sweep's three delete paths and exits; it runs no
+	// -selftest proves the sweep's four delete paths and exits; it runs no
 	// checks, and the default run never sets it.
 	selftest := flag.Bool("selftest", false, "create one probe row per sweep category, run the sweep, verify every row is gone, and exit")
 	flag.Parse()

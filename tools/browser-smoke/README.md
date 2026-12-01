@@ -142,13 +142,14 @@ stale-fragment cache policy (see ADR-0014).
 
 Every row a probe writes on the test account must carry a probe prefix:
 `spike-contact-*` for a contact, `spike-event-*` or `spike-grid-*` for a
-calendar event, `spike-filter-*` for a Sieve script. That is what makes the
-sweep possible. Each check removes its own row with a `defer`, but a run that is
+calendar event, `spike-filter-*` for a Sieve script, `spike-identity-*` for a
+settings send-as identity. That is what makes the sweep possible. Each check
+removes its own row with a `defer`, but a run that is
 killed, times out (the watchdog exits) or crashes never reaches those defers,
 and its rows stay for good — one interrupted evening left 5 contacts and 156
 events behind. So `cmd/smoke` **sweeps before it checks**: it signs in over HTTP
 (session cookie and CSRF token scraped from a rendered page, not a browser),
-enumerates those three surfaces, deletes the rows whose names carry a prefix,
+enumerates those four surfaces, deletes the rows whose names carry a prefix,
 and re-reads them to print one `SWEEP` line saying what it removed and what is
 left. It is bounded (a whole-sweep budget, a per-request timeout, a cap on
 deletions) and it reports failure loudly rather than cleaning up silently. It
@@ -157,10 +158,11 @@ reported. **Do not introduce a probe that writes a row without a prefix** — th
 next run cannot find it, and the debris accumulates.
 
 The sweep's own delete paths are proved on demand with `go run ./cmd/smoke
--selftest`: it creates one `spike-contact-selftest-*`, `spike-event-selftest-*`
-and `spike-filter-selftest-*` row over the same HTTP routes the sweep deletes
-through, runs the normal sweep, asserts the `SWEEP` line reported each category
-and that every row it created is gone, and exits non-zero if any of the three
+-selftest`: it creates one `spike-contact-selftest-*`, `spike-event-selftest-*`,
+`spike-filter-selftest-*` and `spike-identity-selftest-*` row over the same HTTP
+routes the sweep deletes through, runs the normal sweep, asserts the `SWEEP`
+line reported each category and that every row it created is gone, and exits
+non-zero if any of the four
 fails. It is opt-in — the default run never sets it — and it is the only
 exercise the filter-script delete branch gets, since no ordinary probe leaves a
 `spike-filter-*` script for the sweep to find.
