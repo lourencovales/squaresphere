@@ -138,6 +138,24 @@ its `OFFLINE-PAGE` check caches `/mail` online, cuts the network through CDP
 cached page plus the offline banner — the guard against reintroducing a
 stale-fragment cache policy (see ADR-0014).
 
+## Probe rows are prefix-namespaced
+
+Every row a probe writes on the test account must carry a probe prefix:
+`spike-contact-*` for a contact, `spike-event-*` or `spike-grid-*` for a
+calendar event, `spike-filter-*` for a Sieve script. That is what makes the
+sweep possible. Each check removes its own row with a `defer`, but a run that is
+killed, times out (the watchdog exits) or crashes never reaches those defers,
+and its rows stay for good — one interrupted evening left 5 contacts and 156
+events behind. So `cmd/smoke` **sweeps before it checks**: it signs in over HTTP
+(session cookie and CSRF token scraped from a rendered page, not a browser),
+enumerates those three surfaces, deletes the rows whose names carry a prefix,
+and re-reads them to print one `SWEEP` line saying what it removed and what is
+left. It is bounded (a whole-sweep budget, a per-request timeout, a cap on
+deletions) and it reports failure loudly rather than cleaning up silently. It
+also touches nothing else: a row without a prefix is never deleted, only
+reported. **Do not introduce a probe that writes a row without a prefix** — the
+next run cannot find it, and the debris accumulates.
+
 ## The geometry baseline
 
 `cmd/geometry` is the answer to "every rendered number in v1.10 was checked by

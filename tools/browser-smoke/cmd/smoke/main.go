@@ -101,6 +101,13 @@ func main() {
 
 	base := probeBase()
 
+	// Start-of-run cleanup: delete the probe rows an interrupted earlier run left
+	// behind. The checks' own deferred cleanups only run when a run reaches its
+	// end, so this is what makes a killed or timed-out run self-healing. It is
+	// bounded and prints its own SWEEP line; it is not a check, so it does not
+	// take a row in the summary table (or, on failure, flip the pass/fail gate).
+	sweepProbeRows(base, user, pass)
+
 	// Overall watchdog: the probe must never hang a lane.
 	watchdog := time.AfterFunc(overallTime, func() {
 		fmt.Fprintln(os.Stderr, "watchdog: probe exceeded overall time budget")
