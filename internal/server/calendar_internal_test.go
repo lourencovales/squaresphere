@@ -143,7 +143,7 @@ func (f *fakeCalendar) DeleteObject(_ context.Context, path string) error {
 // fakeCalendarFactory records the credentials it was handed and returns one
 // fake store, so a test can assert the session password reached the seam.
 type fakeCalendarFactory struct {
-	store    *fakeCalendar
+	store    CalendarStore
 	username string
 	password string
 }
