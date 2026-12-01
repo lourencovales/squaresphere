@@ -420,6 +420,30 @@ func TestCalendarDayViewRendersHourGridBlocks(t *testing.T) {
 			t.Errorf("day hour grid missing %q:\n%s", want, body)
 		}
 	}
+
+	// A click on a block is how the day and week grids open an event, and it
+	// reaches the server only through the block's title anchor: the block itself
+	// is a div, and htmx acts on the anchor's own href and hx-get. Assert the
+	// anchor inside the block, not just the enclosing markup, so a block that
+	// renders its title as inert text fails here — the grid's pointer handling
+	// can then no longer be the only thing standing between the user and the
+	// edit form.
+	block := ""
+	if at := strings.Index(body, `class="grid-event`); at >= 0 {
+		block = body[at:]
+		if end := strings.Index(block, "</div>"); end >= 0 {
+			block = block[:end]
+		}
+	}
+	for _, want := range []string{
+		`<a class="title" href="/calendar/event?path=%2Fcal%2Fwork%2Fe.ics`,
+		`hx-get="/calendar/event?path=%2Fcal%2Fwork%2Fe.ics`,
+		`hx-target="#calendar"`,
+	} {
+		if !strings.Contains(block, want) {
+			t.Errorf("day hour grid block's title anchor missing %q:\n%s", want, block)
+		}
+	}
 }
 
 func TestCalendarDayViewPlacesAllDayEventInItsBand(t *testing.T) {

@@ -182,6 +182,12 @@
     }
   }
 
+  // onPointerDown only arms a candidate drag; it claims nothing. The capture,
+  // the prevented default and the dragging style belong to beginDrag, which
+  // runs once the press has actually become a drag. Taking the capture here
+  // retargets the following pointerup to the block, so the click is dispatched
+  // at the block div and never at the title anchor inside it — and a plain
+  // click, which is how the day and week grids open an event, would be lost.
   function onPointerDown(event) {
     if (event.button !== 0) return;
     var block = event.target.closest(".grid-event");
@@ -199,10 +205,21 @@
       start: original.start,
       end: original.end,
       moved: false,
+      claimed: false,
     };
-    block.classList.add("dragging");
+  }
+
+  // beginDrag claims a press that has crossed the move threshold: the capture
+  // keeps tracking when the pointer outruns the block, preventDefault stops the
+  // press from becoming a text selection, and the block takes the dragging
+  // style. Until then the press is an ordinary click the browser still
+  // delivers to whatever the pointer is on.
+  function beginDrag(event) {
+    if (drag.claimed) return;
+    drag.claimed = true;
+    drag.block.classList.add("dragging");
     try {
-      block.setPointerCapture(event.pointerId);
+      drag.block.setPointerCapture(drag.pointerId);
     } catch {
       // Pointer capture is best-effort; the document listeners still track.
     }
@@ -213,6 +230,7 @@
     if (!drag || event.pointerId !== drag.pointerId) return;
     if (Math.abs(event.clientY - drag.y) > MOVE_THRESHOLD || Math.abs(event.clientX - drag.x) > MOVE_THRESHOLD) {
       drag.moved = true;
+      beginDrag(event);
     }
     var delta = ((event.clientY - drag.y) / drag.win.height) * (drag.win.end - drag.win.start);
     if (drag.resize) {

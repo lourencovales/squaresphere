@@ -221,6 +221,7 @@ func main() {
 		checkCalendar(ctx, base)
 		checkCalendarViews(ctx, base)
 		checkCalendarGrid(ctx, base)
+		checkCalendarGridClick(ctx, base)
 		checkCalendarAlarms(ctx, base)
 		checkContacts(ctx, base)
 	} else {
@@ -228,6 +229,7 @@ func main() {
 		addResult("CALENDAR", "SKIP", "login did not reach /mail")
 		addResult("CALENDAR-VIEWS", "SKIP", "login did not reach /mail")
 		addResult("CALENDAR-GRID", "SKIP", "login did not reach /mail")
+		addResult("CALENDAR-GRID-CLICK", "SKIP", "login did not reach /mail")
 		addResult("ALARMS", "SKIP", "login did not reach /mail")
 		addResult("CONTACTS", "SKIP", "login did not reach /mail")
 	}
@@ -2869,6 +2871,10 @@ type gridBlockState struct {
 // gridBlockProbeJS returns a probe for the hour-grid block whose title link
 // carries the given text. x/y hit the block just below its top edge (a move
 // grab, clear of the resize handle); bottom is the bottom edge (a resize grab).
+// The block is scrolled into view before its box is read: an hour grid is taller
+// than the probe's viewport, so a morning event sits below the fold and a mouse
+// press at its unscrolled coordinates would land outside the viewport and do
+// nothing — which is what a person avoids by scrolling, so the probe scrolls too.
 func gridBlockProbeJS(title string) string {
 	return fmt.Sprintf(`(() => {
 		const blocks = Array.prototype.slice.call(document.querySelectorAll('#calendar .calendar-hourgrid .grid-event'));
@@ -2877,6 +2883,7 @@ func gridBlockProbeJS(title string) string {
 			return a && a.textContent.trim() === %q;
 		});
 		if (!block) return {found:false};
+		block.scrollIntoView({block: 'center'});
 		const r = block.getBoundingClientRect();
 		const col = block.closest('.hourgrid-day').getBoundingClientRect();
 		return {
@@ -3258,14 +3265,10 @@ func deleteGridProbeEvent(ctx context.Context, base, title string) {
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
-	// The edit form links to the server confirmation; its button deletes. Both
-	// swaps are waited for so the next probe cannot read the pre-delete page.
-	if err := doSteps(ctx, 10*time.Second,
-		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-form a.danger")),
-		chromedp.Click(chromedp.CSS("#calendar .calendar-form a.danger")),
-		chromedp.WaitVisible(chromedp.CSS("#calendar.confirm-delete button.btn-danger")),
-		chromedp.Click(chromedp.CSS("#calendar.confirm-delete button.btn-danger")),
-	); err != nil {
+	// The edit form links to the server confirmation; the confirmation's own
+	// submit button performs the delete. Both swaps are waited for, and the button
+	// is pressed like a user — see confirmDeleteLikeUser.
+	if !confirmDeleteLikeUser(ctx) {
 		return
 	}
 	// The delete is fire-and-forget too; wait until the link is gone.
@@ -3280,6 +3283,265 @@ func deleteGridProbeEvent(ctx context.Context, base, title string) {
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
+}
+
+// confirmDeleteLikeUser opens the open event form's delete confirmation and
+// presses its submit button with a real mouse press, reporting whether the
+// calendar came back with its "Event deleted." notice. The confirmation form is
+// correct; the input path is what decides whether the delete happens at all, so
+// this presses the button rather than submitting the form.
+func confirmDeleteLikeUser(ctx context.Context) bool {
+	if err := doSteps(ctx, 10*time.Second,
+		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-form a.danger")),
+		chromedp.Click(chromedp.CSS("#calendar .calendar-form a.danger")),
+		chromedp.WaitVisible(chromedp.CSS("#calendar.confirm-delete button[type=submit]")),
+	); err != nil {
+		return false
+	}
+	// A press sent while the confirmation's own request is still in flight has its
+	// POST canceled by the client, so the click has to wait for the swap to settle.
+	if !waitHtmxSettled(ctx, 10*time.Second) {
+		return false
+	}
+	if err := clickElementLikeUser(ctx, "#calendar.confirm-delete button[type=submit]"); err != nil {
+		return false
+	}
+	return waitCalendarDeleted(ctx, 20*time.Second)
+}
+
+// clickElementLikeUser presses and releases the left button at the centre of the
+// first element matching sel, the way a person does.
+//
+// This is deliberately not a programmatic a.click(): that fires the click event
+// alone, skipping pointerdown and pointerup, so a pointerdown handler that takes
+// the pointer capture and swallows the follow-up click (the fdbcb6f regression
+// this probe grew a grid-click step for) would pass such a step unchanged. It is
+// also not a form submit: htmx sends the delete confirmation's form only on the
+// button's own click, and a press that arrives while the confirmation's request
+// is still in flight has its POST canceled by the client, which is how earlier
+// probes reported a click and left the event behind.
+func clickElementLikeUser(ctx context.Context, sel string) error {
+	return clickPointLikeUser(ctx, elementCentreJS(sel), sel)
+}
+
+// clickPointLikeUser measures the viewport point the given expression reports and
+// dispatches a left-button press and release there. The measurement and the press
+// run in one action, so an htmx swap cannot move the target between the two. what
+// names the target in errors.
+func clickPointLikeUser(ctx context.Context, pointJS, what string) error {
+	return chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+		res, err := cdp.Call(ctx, t, runtime.Evaluate, runtime.EvaluateParams{
+			Expression:    pointJS,
+			ReturnByValue: new(true),
+		})
+		if err != nil {
+			return fmt.Errorf("measuring %s: %w", what, err)
+		}
+		var point []float64
+		if err := json.Unmarshal(res.Result.Value, &point); err != nil {
+			return fmt.Errorf("decoding %s's click point: %w", what, err)
+		}
+		if len(point) != 2 {
+			return fmt.Errorf("%s rendered no visible box to click", what)
+		}
+		press := input.DispatchMouseEventParams{
+			Type:       input.DispatchMouseEventTypeMousePressed,
+			X:          point[0],
+			Y:          point[1],
+			Button:     input.MouseButtonLeft,
+			ClickCount: 1,
+		}
+		if _, err := cdp.Call(ctx, t, input.DispatchMouseEvent, press); err != nil {
+			return err
+		}
+		press.Type = input.DispatchMouseEventTypeMouseReleased
+		_, err = cdp.Call(ctx, t, input.DispatchMouseEvent, press)
+		return err
+	}))
+}
+
+// elementCentreJS returns the viewport point at the centre of the first element
+// matching sel, scrolled into view, or [] when there is no such element.
+func elementCentreJS(sel string) string {
+	return fmt.Sprintf(`(() => {
+	const el = document.querySelector(%q);
+	if (!el) return [];
+	el.scrollIntoView({block: 'center'});
+	const r = el.getBoundingClientRect();
+	if (r.width === 0 || r.height === 0) return [];
+	return [r.left + r.width / 2, r.top + r.height / 2];
+})()`, sel)
+}
+
+// waitHtmxSettled waits until no element reports an in-flight htmx request, so a
+// press is never sent into the middle of a swap.
+func waitHtmxSettled(ctx context.Context, d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for {
+		busy, err := evalJSON[bool](ctx, 5*time.Second, `(() => !!document.querySelector('.htmx-request'))()`)
+		if err == nil && !busy {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// waitCalendarDeleted waits for the delete to swap the confirmation back to a
+// calendar view carrying the "Event deleted." notice. The notice is the proof
+// the delete completed: the confirmation section names the event but holds no
+// event links, so waiting for the title to vanish there would pass while the
+// event was still on the server.
+func waitCalendarDeleted(ctx context.Context, d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for {
+		done, err := evalJSON[bool](ctx, 5*time.Second, `(() => {
+			const cal = document.querySelector('#calendar');
+			if (!cal || cal.classList.contains('confirm-delete')) return false;
+			const notice = cal.querySelector('.calendar-notice');
+			return !!notice && notice.textContent.includes('Event deleted');
+		})()`)
+		if err == nil && done {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// ---------- CHECK: a real click on a day-grid event opens it ----------
+
+// gridEditFormState is the edit form the grid block's title anchor must open.
+type gridEditFormState struct {
+	Open  bool   `json:"open"`
+	Title string `json:"title"`
+}
+
+const gridEditFormProbeJS = `(() => {
+	const form = document.querySelector('#calendar .calendar-form');
+	if (!form) return {open: false, title: ''};
+	const field = form.querySelector('#event-title');
+	return {open: true, title: field ? field.value : ''};
+})()`
+
+// gridTitlePointJS returns the viewport point of the title anchor inside the
+// hour-grid block whose link text is title. The block's title is matched by text,
+// which a CSS selector cannot express, so the caller measures it here and passes
+// the expression to clickPointLikeUser.
+func gridTitlePointJS(title string) string {
+	return fmt.Sprintf(`(() => {
+	const block = Array.prototype.slice.call(document.querySelectorAll('#calendar .calendar-hourgrid .grid-event')).find(b => {
+		const a = b.querySelector('a.title');
+		return a && a.textContent.trim() === %q;
+	});
+	if (!block) return [];
+	const a = block.querySelector('a.title');
+	a.scrollIntoView({block: 'center'});
+	const r = a.getBoundingClientRect();
+	if (r.width === 0 || r.height === 0) return [];
+	return [r.left + r.width / 2, r.top + r.height / 2];
+})()`, title)
+}
+
+// checkCalendarGridClick proves a plain click on a day-grid event opens its edit
+// form. It is the check the grid regression needed and did not have: the grid's
+// pointer handling took a pointer capture on every pointerdown, which retargeted
+// the pointerup to the block, so the click was dispatched at the block div and
+// never at the title anchor inside it — a real user's click did nothing while
+// every programmatic a.click() step in this probe kept passing, because a
+// programmatic click never fires pointerdown at all. The click here is therefore
+// a real press at the anchor's own point, not a JS click.
+func checkCalendarGridClick(ctx context.Context, base string) {
+	title := fmt.Sprintf("spike-grid-click-%d", time.Now().UnixNano())
+	date := time.Now().AddDate(0, 0, 2).Format("2006-01-02")
+
+	if err := createGridProbeEvent(ctx, base, title, date+"T09:00", date+"T10:00"); err != nil {
+		addResult("CALENDAR-GRID-CLICK", "FAIL", fmt.Sprintf("could not create the probe event: %v", err))
+		return
+	}
+	defer deleteGridProbeEvent(ctx, base, title)
+
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Navigate(base+"/calendar?view=day&date="+date),
+		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-hourgrid")),
+	); err != nil {
+		addResult("CALENDAR-GRID-CLICK", "SKIP", fmt.Sprintf("could not open the day hour grid (calendar unavailable?): %v", err))
+		return
+	}
+	if _, ok := waitGridBlock(ctx, title, 10*time.Second); !ok {
+		_ = doSteps(ctx, 20*time.Second, chromedp.Navigate(base+"/calendar?view=day&date="+date))
+		if _, ok := waitGridBlock(ctx, title, 10*time.Second); !ok {
+			addResult("CALENDAR-GRID-CLICK", "FAIL", fmt.Sprintf("probe event %q did not render as a focusable hour-grid block", title))
+			return
+		}
+	}
+
+	if err := clickGridBlockTitleLikeUser(ctx, title); err != nil {
+		addResult("CALENDAR-GRID-CLICK", "FAIL", fmt.Sprintf("clicking the block's title failed: %v", err))
+		return
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	var last gridEditFormState
+	for {
+		st, err := evalJSON[gridEditFormState](ctx, 5*time.Second, gridEditFormProbeJS)
+		if err == nil {
+			last = st
+			if st.Open && st.Title == title {
+				addResult("CALENDAR-GRID-CLICK", "PASS", fmt.Sprintf(
+					"a real mouse click on %q's title in the day hour grid opened its edit form (focusable block, form title %q); the block's anchor received the click, not the block div",
+					title, st.Title))
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	addResult("CALENDAR-GRID-CLICK", "FAIL", fmt.Sprintf(
+		"a real mouse click on the day-grid block %q did not open its edit form (form open=%v, form title %q)",
+		title, last.Open, last.Title))
+}
+
+// clickGridBlockTitleLikeUser presses and releases the left button at the point
+// of the probe block's title anchor, the way a person opens an event from the
+// hour grid. The point is measured for the anchor itself, so the press lands on
+// the anchor and not on the block that contains it.
+func clickGridBlockTitleLikeUser(ctx context.Context, title string) error {
+	return chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+		res, err := cdp.Call(ctx, t, runtime.Evaluate, runtime.EvaluateParams{
+			Expression:    gridTitlePointJS(title),
+			ReturnByValue: new(true),
+		})
+		if err != nil {
+			return fmt.Errorf("measuring %q's title: %w", title, err)
+		}
+		var point []float64
+		if err := json.Unmarshal(res.Result.Value, &point); err != nil {
+			return fmt.Errorf("decoding %q's click point: %w", title, err)
+		}
+		if len(point) != 2 {
+			return fmt.Errorf("block %q rendered no visible title to click", title)
+		}
+		press := input.DispatchMouseEventParams{
+			Type:       input.DispatchMouseEventTypeMousePressed,
+			X:          point[0],
+			Y:          point[1],
+			Button:     input.MouseButtonLeft,
+			ClickCount: 1,
+		}
+		if _, err := cdp.Call(ctx, t, input.DispatchMouseEvent, press); err != nil {
+			return err
+		}
+		press.Type = input.DispatchMouseEventTypeMouseReleased
+		_, err = cdp.Call(ctx, t, input.DispatchMouseEvent, press)
+		return err
+	}))
 }
 
 // ---------- CHECK: reminder consent in settings, scheduling on the calendar ----------
