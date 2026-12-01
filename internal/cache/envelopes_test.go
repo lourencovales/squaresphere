@@ -1,12 +1,18 @@
 package cache
 
 import (
+	"context"
 	"errors"
+	"os"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // envelopeFor builds an envelope row with distinct field values so a
@@ -571,5 +577,270 @@ func TestEnvelopeRepositorySetFlag(t *testing.T) {
 	// authority and the missing update is a no-op.
 	if err := repo.SetFlag(ctx, userID, "INBOX", 1000, 999, flagged, true); err != nil {
 		t.Fatalf("SetFlag missing row: %v", err)
+	}
+}
+
+// The statements the four Postgres envelope reads emitted at HEAD, captured
+// verbatim from the inline literals they used to carry: ListFiltered
+// (internal/cache/envelopes.go:252-260), CountFiltered (:288-296), Search
+// (internal/cache/search.go:58-70) and SearchAll (:112-131). Each is pinned
+// byte for byte so the shared predicate helpers cannot change what the
+// dialect sends. The projection is the shared envelopeColumns constant, which
+// is not a predicate and so is written into the goldens by name.
+const (
+	goldenListFilteredSQL = `SELECT ` + envelopeColumns + `
+FROM envelope_cache
+WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3
+  AND ($4 = '' OR strpos(lower(envelope->>'subject'), lower($4)) > 0 OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(envelope->'from') = 'array' THEN envelope->'from' ELSE '[]'::jsonb END) AS a
+        WHERE strpos(lower(coalesce(a->>'name', '')), lower($4)) > 0
+           OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($4)) > 0))
+  AND (flags & $5) = $5
+  AND (flags & $6) = 0
+ORDER BY internaldate DESC NULLS LAST, uid DESC
+LIMIT $7 OFFSET $8`
+
+	goldenCountFilteredSQL = `
+SELECT count(*)
+FROM envelope_cache
+WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3
+  AND ($4 = '' OR strpos(lower(envelope->>'subject'), lower($4)) > 0 OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(envelope->'from') = 'array' THEN envelope->'from' ELSE '[]'::jsonb END) AS a
+        WHERE strpos(lower(coalesce(a->>'name', '')), lower($4)) > 0
+           OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($4)) > 0))
+  AND (flags & $5) = $5
+  AND (flags & $6) = 0`
+
+	goldenSearchSQL = `SELECT ` + envelopeColumns + `
+FROM envelope_cache
+WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3
+  AND ($4 = '' OR strpos(lower(envelope->>'subject'), lower($4)) > 0)
+  AND ($5 = '' OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(envelope->'from') = 'array' THEN envelope->'from' ELSE '[]'::jsonb END) AS a
+        WHERE strpos(lower(coalesce(a->>'name', '')), lower($5)) > 0
+           OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($5)) > 0))
+  AND ($6 = '' OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(envelope->'to') = 'array' THEN envelope->'to' ELSE '[]'::jsonb END) AS a
+        WHERE strpos(lower(coalesce(a->>'name', '')), lower($6)) > 0
+           OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($6)) > 0))
+  AND ($7::timestamptz IS NULL OR internaldate >= $7)
+  AND ($8::timestamptz IS NULL OR internaldate < $8)
+  AND (flags & $9) = $9
+  AND (flags & $10) = 0
+ORDER BY internaldate DESC NULLS LAST, uid DESC
+LIMIT $11 OFFSET $12`
+
+	goldenSearchAllSQL = `SELECT ` + envelopeColumns + `
+FROM envelope_cache
+WHERE user_id = $1
+  AND ($2 = '' OR strpos(lower(envelope->>'subject'), lower($2)) > 0)
+  AND ($3 = '' OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(envelope->'from') = 'array' THEN envelope->'from' ELSE '[]'::jsonb END) AS a
+        WHERE strpos(lower(coalesce(a->>'name', '')), lower($3)) > 0
+           OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($3)) > 0))
+  AND ($4 = '' OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(envelope->'to') = 'array' THEN envelope->'to' ELSE '[]'::jsonb END) AS a
+        WHERE strpos(lower(coalesce(a->>'name', '')), lower($4)) > 0
+           OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($4)) > 0))
+  AND ($5::timestamptz IS NULL OR internaldate >= $5)
+  AND ($6::timestamptz IS NULL OR internaldate < $6)
+  AND (flags & $7) = $7
+  AND (flags & $8) = 0
+ORDER BY internaldate DESC NULLS LAST, uid DESC, mailbox ASC
+LIMIT $9 OFFSET $10`
+)
+
+// capturedStatement is one statement a pool sent, as the tracer saw it before
+// it was executed.
+type capturedStatement struct {
+	SQL  string
+	Args []any
+}
+
+// sqlCapture is a pgx.QueryTracer that records the statements a pool sends, so
+// a characterization test can pin the exact SQL and bind arguments a read emits
+// without needing the tables to exist.
+type sqlCapture struct {
+	mu    sync.Mutex
+	stmts []capturedStatement
+}
+
+func (c *sqlCapture) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stmts = append(c.stmts, capturedStatement{SQL: data.SQL, Args: data.Args})
+	return ctx
+}
+
+func (c *sqlCapture) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// take returns and clears the statements captured so far.
+func (c *sqlCapture) take() []capturedStatement {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := c.stmts
+	c.stmts = nil
+	return out
+}
+
+// captureRepository returns a repository whose statements are recorded but
+// never executed: the pool resolves unqualified names to pg_catalog, where
+// envelope_cache does not exist, and the tracer sees the SQL before the query
+// fails.
+func captureRepository(t *testing.T, capture *sqlCapture) *EnvelopeRepository {
+	t.Helper()
+	dsn := os.Getenv("WEBMAIL_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping Postgres-backed cache tests")
+	}
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatalf("parse dsn: %v", err)
+	}
+	cfg.ConnConfig.Tracer = capture
+	cfg.ConnConfig.RuntimeParams["search_path"] = "pg_catalog"
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("connect capture pool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	return NewEnvelopeRepository(pool)
+}
+
+// TestEnvelopesListAndCountShareOnePredicate pins the SQL and bind arguments
+// every Postgres envelope read emits. Read together, the four call sites are
+// one predicate written four times; this test is what makes the extraction
+// that follows a pure refactor — a single predicate that drifts at one call
+// site fails here, with both statements in the diff.
+func TestEnvelopesListAndCountShareOnePredicate(t *testing.T) {
+	capture := &sqlCapture{}
+	repo := captureRepository(t, capture)
+	ctx := t.Context()
+
+	const (
+		userID      int64  = 7
+		mailbox            = "INBOX"
+		uidValidity uint32 = 1000
+		limit              = 50
+		offset             = 100
+	)
+	base := []any{userID, mailbox, uidValidity}
+	since := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	before := since.Add(48 * time.Hour)
+	cases := []struct {
+		name     string
+		run      func(ctx context.Context) error
+		wantSQL  string
+		wantArgs []any
+	}{
+		{
+			name: "ListFiltered/zero filter",
+			run: func(ctx context.Context) error {
+				_, err := repo.ListFiltered(ctx, userID, mailbox, uidValidity, ListFilter{}, limit, offset)
+				return err
+			},
+			wantSQL:  goldenListFilteredSQL,
+			wantArgs: append(append([]any{}, base...), "", int32(0), int32(0), limit, offset),
+		},
+		{
+			name: "ListFiltered/text and flags",
+			run: func(ctx context.Context) error {
+				_, err := repo.ListFiltered(ctx, userID, mailbox, uidValidity, ListFilter{Text: "invoice", HasFlags: 1, NotFlags: 4}, limit, offset)
+				return err
+			},
+			wantSQL:  goldenListFilteredSQL,
+			wantArgs: append(append([]any{}, base...), "invoice", int32(1), int32(4), limit, offset),
+		},
+		{
+			name: "CountFiltered/zero filter",
+			run: func(ctx context.Context) error {
+				_, err := repo.CountFiltered(ctx, userID, mailbox, uidValidity, ListFilter{})
+				return err
+			},
+			wantSQL:  goldenCountFilteredSQL,
+			wantArgs: append(append([]any{}, base...), "", int32(0), int32(0)),
+		},
+		{
+			name: "CountFiltered/text and flags",
+			run: func(ctx context.Context) error {
+				_, err := repo.CountFiltered(ctx, userID, mailbox, uidValidity, ListFilter{Text: "invoice", HasFlags: 1, NotFlags: 4})
+				return err
+			},
+			wantSQL:  goldenCountFilteredSQL,
+			wantArgs: append(append([]any{}, base...), "invoice", int32(1), int32(4)),
+		},
+		{
+			name: "Search/zero filter",
+			run: func(ctx context.Context) error {
+				_, err := repo.Search(ctx, userID, mailbox, uidValidity, SearchFilter{}, limit, offset)
+				return err
+			},
+			wantSQL: goldenSearchSQL,
+			wantArgs: append(append([]any{}, base...),
+				"", "", "",
+				nullableTime(time.Time{}), nullableTime(time.Time{}),
+				int32(0), int32(0), limit, offset),
+		},
+		{
+			name: "Search/every criterion",
+			run: func(ctx context.Context) error {
+				_, err := repo.Search(ctx, userID, mailbox, uidValidity, SearchFilter{
+					Subject: "invoice", From: "alice", To: "bob",
+					Since: since, Before: before, HasFlags: 1, NotFlags: 4,
+				}, limit, offset)
+				return err
+			},
+			wantSQL: goldenSearchSQL,
+			wantArgs: append(append([]any{}, base...),
+				"invoice", "alice", "bob",
+				nullableTime(since), nullableTime(before),
+				int32(1), int32(4), limit, offset),
+		},
+		{
+			name: "SearchAll/zero filter",
+			run: func(ctx context.Context) error {
+				_, err := repo.SearchAll(ctx, userID, SearchFilter{}, limit, offset)
+				return err
+			},
+			wantSQL: goldenSearchAllSQL,
+			wantArgs: append([]any{userID},
+				"", "", "",
+				nullableTime(time.Time{}), nullableTime(time.Time{}),
+				int32(0), int32(0), limit, offset),
+		},
+		{
+			name: "SearchAll/every criterion",
+			run: func(ctx context.Context) error {
+				_, err := repo.SearchAll(ctx, userID, SearchFilter{
+					Subject: "invoice", From: "alice", To: "bob",
+					Since: since, Before: before, HasFlags: 1, NotFlags: 4,
+				}, limit, offset)
+				return err
+			},
+			wantSQL: goldenSearchAllSQL,
+			wantArgs: append([]any{userID},
+				"invoice", "alice", "bob",
+				nullableTime(since), nullableTime(before),
+				int32(1), int32(4), limit, offset),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			capture.take()
+			if err := tc.run(ctx); err == nil {
+				t.Fatal("query unexpectedly succeeded against a search_path with no envelope_cache")
+			}
+			stmts := capture.take()
+			if len(stmts) != 1 {
+				t.Fatalf("captured %d statements, want 1: %+v", len(stmts), stmts)
+			}
+			if stmts[0].SQL != tc.wantSQL {
+				t.Errorf("SQL mismatch\n--- got ---\n%s\n--- want ---\n%s", stmts[0].SQL, tc.wantSQL)
+			}
+			if !reflect.DeepEqual(stmts[0].Args, tc.wantArgs) {
+				t.Errorf("args = %#v, want %#v", stmts[0].Args, tc.wantArgs)
+			}
+		})
 	}
 }
