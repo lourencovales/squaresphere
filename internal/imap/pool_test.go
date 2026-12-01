@@ -560,6 +560,12 @@ type fakeServer struct {
 	capabilityProbes  int
 	conns             map[net.Conn]struct{}
 	idleConns         map[net.Conn]struct{}
+	// loginsByPassword counts the LOGINs each password was presented with, so a
+	// test can prove which credential a connection authenticated with; the
+	// registry's credential-change tests need that to show a served request ran
+	// on the supplied credential and not the pool's old one.
+	loginsByPassword map[string]int
+	lastLogin        string
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -570,7 +576,12 @@ func newFakeServer(t *testing.T) *fakeServer {
 		t.Fatalf("listen: %v", err)
 	}
 	tlsLn := tls.NewListener(ln, selfSignedTLSConfig(t))
-	f := &fakeServer{uidValidity: 1, conns: map[net.Conn]struct{}{}, idleConns: map[net.Conn]struct{}{}}
+	f := &fakeServer{
+		uidValidity:      1,
+		conns:            map[net.Conn]struct{}{},
+		idleConns:        map[net.Conn]struct{}{},
+		loginsByPassword: map[string]int{},
+	}
 	go func() {
 		for {
 			conn, err := tlsLn.Accept()
@@ -687,6 +698,29 @@ func (f *fakeServer) dropAll() {
 	}
 }
 
+// loginsFor reports how many LOGINs the server accepted with the password, so a
+// test can prove which credential a pool authenticated with.
+func (f *fakeServer) loginsFor(password string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.loginsByPassword[password]
+}
+
+// lastLoginPassword reports the password of the most recent LOGIN.
+func (f *fakeServer) lastLoginPassword() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lastLogin
+}
+
+// liveConnections reports how many connections the server currently holds open,
+// so a test can prove a closed pool's connections were closed, not leaked.
+func (f *fakeServer) liveConnections() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.conns)
+}
+
 // stats returns the counters tests assert against: connections accepted,
 // logins, selects and IDLEs.
 func (f *fakeServer) stats() (dials, logins, selects int) {
@@ -750,7 +784,7 @@ func (f *fakeServer) serve(conn net.Conn) {
 			return
 		}
 		tag, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
-		command, _, _ := strings.Cut(rest, " ")
+		command, args, _ := strings.Cut(rest, " ")
 
 		switch strings.ToUpper(command) {
 		case "CAPABILITY":
@@ -784,8 +818,11 @@ func (f *fakeServer) serve(conn net.Conn) {
 			}
 			fmt.Fprintf(conn, "%s OK completed\r\n", tag)
 		case "LOGIN":
+			_, password := parseLoginArgs(args)
 			f.mu.Lock()
 			f.logins++
+			f.loginsByPassword[password]++
+			f.lastLogin = password
 			stall := f.stallLogin
 			f.mu.Unlock()
 			if stall {
