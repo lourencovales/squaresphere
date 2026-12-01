@@ -4179,10 +4179,15 @@ func deleteProbeContactLikeUser(ctx context.Context, name string) {
 	if err := clickElementLikeUser(ctx, "#contacts .contact-delete"); err != nil {
 		return
 	}
-	if err := doSteps(ctx, 15*time.Second, chromedp.WaitVisible(chromedp.CSS("#contacts.confirm-delete .btn-danger"))); err != nil {
+	// The confirmation is matched by its classes, not by `#contacts`: the swap
+	// replaces the section with one that carries `contacts confirm-delete` and no
+	// id, unlike the calendar and filters confirmations, which keep theirs. An
+	// `#contacts.confirm-delete` wait can never match and timed out on every run,
+	// leaving the probe row for the next run's sweep to remove.
+	if err := doSteps(ctx, 15*time.Second, chromedp.WaitVisible(chromedp.CSS(".contacts.confirm-delete .btn-danger"))); err != nil {
 		return
 	}
-	if err := clickElementLikeUser(ctx, "#contacts.confirm-delete .btn-danger"); err != nil {
+	if err := clickElementLikeUser(ctx, ".contacts.confirm-delete .btn-danger"); err != nil {
 		return
 	}
 	// Wait for the delete to land, or the next check's navigation would cancel
