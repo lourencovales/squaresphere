@@ -1,6 +1,6 @@
 # 15: Toggling one calendar's visibility can lose another tab's toggle
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Lane:** D — `../../ponytail/lane2-server-auth.md` finding 8 and
 `../../ponytail/lane4-storage-lean.md` finding 2
@@ -105,3 +105,23 @@ the first toggle is gone, on both dialects.
 `internal/server/calendar.go` (`mergeCalendarPref` only),
 `internal/server/calendar_prefs_internal_test.go` (new). No file under
 `migrations/`.
+
+## Resolution
+
+**Merged:** `242ce57` (`merge v1.11-lane-d`); reproduction `1206238`, fix
+`13e83a8`.
+
+**Pinning test:** `TestTwoCalendarTogglesDoNotLoseEachOther`
+(`internal/server/calendar_prefs_internal_test.go`) — red at HEAD with the later
+write replacing the set. The conformance case
+`calendar_pref_upsert_is_a_single_row` pins the seam for both dialects.
+
+**Review:** lane D verdict **OK with notes**; the reviewer verified the upsert is
+single-row against the existing primary key and that the reproduction genuinely
+fails against the old read-merge-replace handler.
+
+**No migration, no new constraint:** `0007_calendar_prefs.sql` already declares
+`PRIMARY KEY (user_id, calendar_path)`, and `SaveCalendarPrefs` (the delete-all
+write) is gone from the seam. `internal/server/calendar.go` changed only inside
+`mergeCalendarPref` plus the one seam-interface line the method rename forced;
+`renderCalendar` was not touched.

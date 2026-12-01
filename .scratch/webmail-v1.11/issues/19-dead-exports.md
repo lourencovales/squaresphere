@@ -1,6 +1,6 @@
 # 19: Dead exports with no caller
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Lane:** D — `../../ponytail/lane4-storage-lean.md` finding 8
 **Report finding:** 19 (nice to have)
@@ -86,3 +86,23 @@ only report nothing — and must not be offered as the proof.
 `internal/store/migrate_test.go`, `internal/store/store.go`,
 `internal/store/store_test.go`, `internal/storage/storage.go` (the dangling
 comment only). No file under `migrations/`.
+
+## Resolution
+
+**Merged:** `242ce57` (`merge v1.11-lane-d`); `e9606ff`.
+
+**Pinning test: not identified.** This ticket is a deletion, so nothing pins it
+by assertion: the gate is the **pre-change** `deadcode -test ./...` capture, quoted
+in lane D's report, which named `store.Open` among the five unreachable symbols
+while `TestDurationUnmarshalText` (the one surviving test, co-edited) proves the
+kept unmarshal path. A green `go build ./...` plus that capture is the evidence;
+`go test ./...` alone would prove nothing once the symbols are gone.
+
+**Review:** lane D verdict **OK with notes**; the reviewer verified all five
+symbols are deleted rather than fixed, that `store.Open` had no caller and no
+sizing-skipping path survives, and that the two `loadMigrations` call sites moved
+to `loadMigrationsFrom(migrations.Postgres())`.
+
+**Size:** net −103 lines, including the deletion of `RebuildSearchIndex`'s test
+and the reduction of `config/duration_test.go`; `docs/deployment.md`'s claim that
+the app could run `RebuildSearchIndex` is corrected in the same commit.

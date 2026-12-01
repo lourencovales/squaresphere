@@ -1,6 +1,6 @@
 # 18: Seven schema columns nothing reads — three of them hold a wrong value
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Lane:** D — `../../ponytail/lane4-storage-lean.md` finding 4 and
 `../../ponytail/lane1-imap-sync.md` finding 7
@@ -81,3 +81,38 @@ because these are SQL columns, not symbols.
 `internal/storage/migratestore/tables.go`,
 `internal/storage/conformance/conformance.go` (the decode cases only),
 `docs/deployment.md` (the decode paragraph). No file under `migrations/`.
+
+## Resolution
+
+**Merged:** `242ce57` (`merge v1.11-lane-d`); code side `e5c2c40`, which also
+carries the `0012`/`0013` migration pair that drops the columns (the two are one
+change: the drops are ticket 09's vehicle).
+
+**Pinning test:** `TestSchemaParserReadsKnownSchema` (`migrations/schema_test.go`)
+— the column and nullability pins describe the schema the database now has —
+with `TestSchemaDriftChecksCatchDrift` guarding the parser's new
+`ALTER TABLE … DROP COLUMN` arm and `TestMigrationSetsInLockstep` proving both
+dialects parse identically. The removed decode bookkeeping loses its conformance
+case in the same commit.
+
+**Review:** lane D verdict **OK with notes**; the reviewer confirmed all seven
+`DROP COLUMN` statements are present in both dialects and that no code reference
+to the removed columns survives (the one `decode_error` hit is the intentional
+log carrier).
+
+**Size:** production code shrank by 123 lines across the eight files (struct
+fields, the three-arm SQL `CASE` in both dialects' upserts, the two write
+adapters, the copy tool's column list, the stale `index.go` comment); the commit
+is larger than that because it also adds the migration pair and the schema
+parser's two new statement cases.
+
+**Known limitations, carried forward:**
+
+- **`docs/BLUEPRINT.md` is stale.** It still names `uid_list`, `sort_field` and
+  `valid` in its historical phase text. It is generated from
+  `docs/blueprint.json` by `scripts/render-blueprint.py`, and both are out of
+  scope for this phase; the phase close-out is where the `v1.11-1` entry belongs.
+- **Bisect hazard (P2).** The migration commit and the code-side removal are
+  separable commits, so a bisect that stops between them sees the live-database
+  suites red. Deliberate, and stated in the migration's own header and in
+  `docs/deployment.md`.

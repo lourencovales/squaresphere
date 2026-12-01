@@ -1,6 +1,6 @@
 # 16: Nothing fails if the CSRF guard is deleted from seven mutating routes
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Lane:** B — `../../ponytail/lane2-server-auth.md` finding 5
 **Report finding:** 16 (should fix)
@@ -92,3 +92,26 @@ committed.
 `internal/server/csrf_routes_internal_test.go` (new),
 `internal/server/routes.go` (the `routeRegistrar` seam and, only if a route needs
 it, reachability), and whichever handler turns out to be missing its guard.
+
+## Resolution
+
+**Merged:** `1b96eab` (`merge v1.11-lane-b`); seam `d2c4e64`, test `6006651`,
+widened probe coverage `53cbd32`.
+
+**Pinning test:** `TestMutatingRoutesRefuseAWrongCSRFToken`
+(`internal/server/csrf_routes_internal_test.go`). Completeness is runtime
+introspection, not a source scan: `registerRoutes` is driven into a recording
+`routeRegistrar`, the registered `POST` patterns are compared with the table both
+ways plus a count equality, and the table has 27 rows against 27 registered
+patterns (the count is computed, not hard-coded). Each row drives `s.Handler()`
+with a wrong token and then a valid one; the deletion experiment recorded in the
+lane report (removing one guard fails its row with `status 200, want 403`) is the
+reproduction.
+
+**Review:** lane B verdict **OK with P2 notes**; the reviewer's P2 — the
+zero-store-call assertion held on only 9 of the rows — was fixed before landing
+by `53cbd32`, which is why the post-landing test asserts "refused before it
+touched a store" on the probe-wired rows.
+
+**Per-route audit held:** none of the seven named routes had a refusal test, so
+the ticket's list was correct and unchanged.

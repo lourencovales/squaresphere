@@ -1,6 +1,6 @@
 # 06: Editing a contact deletes every address but the first
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Lane:** C — `../../ponytail/lane3-mail-security.md` finding 5
 **Report finding:** 6 (must fix)
@@ -72,3 +72,23 @@ survive.
 `internal/server/contacts.go`, `internal/server/contacts_internal_test.go`,
 `templates/partials/contacts.html`, `static/app.css` only if a new address row
 group needs one rule.
+
+## Resolution
+
+**Merged:** `fdfb1ed` (`merge v1.11-lane-c`); `ba84847` (model, form, template,
+write path) and `26bf556` (the address rows numbered from one).
+
+**Pinning test:** `TestContactRoundTripKeepsEveryAddress`
+(`internal/addressbook/addressbook_test.go`) — red at HEAD with
+`Contact has no field Addresses`; `TestEqualNumbersKeepTheirOwnPhoneTypes` pins
+the per-position TEL types, and `TestContactSaveStoresEveryAddressRow`,
+`TestContactAddressRowAddAndRemove` and
+`TestContactEditRendersOneRowGroupPerAddress` pin the server half.
+
+**Review:** lane C verdict **OK with notes**; the multi-address work passed with
+no P0/P1, and the address-row accessibility fix that landed in the same merge was
+verified separately (`TestContactAddressRowLabelledOneSubmitsIndexZero`).
+
+**Decided rule held:** "preserve the extra ADRs verbatim and edit only the
+first" was not chosen; every address is modelled, added, edited and removed end
+to end.

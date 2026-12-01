@@ -1,6 +1,6 @@
 # 09: The Postgres date index does not match the ORDER BY every list and search uses
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Lane:** D — `../../ponytail/lane4-storage-lean.md` finding 3
 **Report finding:** 9 (should fix)
@@ -109,3 +109,33 @@ cannot wait on a plan. The migration file is never skipped.
 (new), `migrations/schema_test.go` (the golden schema lines, the golden migration
 list, and the `sqliteMigrationRenames` entry at `:383`), `docs/deployment.md`
 (the migration story).
+
+## Resolution
+
+**Merged:** `242ce57` (`merge v1.11-lane-d: tickets 09, 15, 18, 19, 20`);
+migration pair and first pin `e5c2c40`, the P1's fix `a8c2564`.
+
+**Pinning test:** `TestEnvelopeDateIndexMatchesTheListOrder`
+(`migrations/schema_test.go`) — it compares the **raw** `CREATE INDEX` text of
+`migrations/postgres/0012_date_index.sql` and `migrations/sqlite/0013_date_index.sql`,
+`NULLS LAST` included. `TestMigrationSetsInLockstep`,
+`TestMigrationSetIsTheV1GoldenSet` and `TestSchemaParserReadsKnownSchema` pin the
+rest of the pair.
+
+**Review:** lane D verdict **OK with notes**, carrying one **P1**:
+
+> ticket 09's named pin test did not exist, and the only index pin asserts the
+> NORMALIZED form because `normalizeColumns` strips `nulls last`. Deleting
+> `NULLS LAST` from the Postgres migration would reintroduce the defect while
+> every schema, drift and lockstep test stayed green.
+
+**Fixed, not accepted:** `a8c2564` adds `TestEnvelopeDateIndexMatchesTheListOrder`,
+which asserts the migration files' own text rather than the parsed schema, and
+the test's comment states why it must not be rewritten against
+`normalizeColumns`. The P1 is closed.
+
+**Measurement (evidence, not a gate on the file).** `EXPLAIN (ANALYZE, BUFFERS)`
+on the dev cluster, 60 000-row INBOX with ~1 % NULL `internaldate`: before, a
+parallel seq scan plus top-N heapsort, 1681 buffers, 22.49 ms; after, an index
+scan on `envelope_cache_date_idx`, 6 buffers, 0.06 ms. `ListFiltered` changed
+access path with no win and no regression; `Search` was unchanged.

@@ -1,6 +1,6 @@
 # 17: One calendar save or delete renders the whole agenda twice
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Lane:** B — `../../ponytail/lane2-server-auth.md` finding 7
 **Report finding:** 17 (should fix)
@@ -70,3 +70,30 @@ case is one.
 
 `internal/server/calendar.go` (the two handlers and the `buildPage` calls they
 make; **not** `renderCalendar`), `internal/server/calendar_internal_test.go`.
+
+## Resolution
+
+**Merged:** `1b96eab` (`merge v1.11-lane-b`); reproduction `cff7dcb`, fix
+`8a5890e`.
+
+**Pinning test:** `TestCalendarWriteBuildsOnePage`
+(`internal/server/calendar_internal_test.go`) — four sub-cases over a fake DAV
+client counting event-window loads: a successful save and a successful delete
+were 2 at HEAD, a rejected save and a rejected delete 1; after, 1/1/1/1.
+
+**Review:** lane B verdict **OK with P2 notes**; both P2s are accepted, not
+fixed, and are recorded here so they are not lost:
+
+- **Ticket prose vs the reproduction.** The acceptance said "a rejected save pays
+  no event window load", while the ticket's own reproduction says the rejected
+  case is 1 at HEAD. A rejected write still has to render the agenda that carries
+  the message, so 1 is the reachable number; the lane implemented the only
+  self-consistent reading (1/1/1/1) and flagged the contradiction rather than
+  trimming the load to match the prose.
+- **Rendered-unchanged is asserted by fragment containment, not full bytes.**
+  The acceptance words said "comparing rendered bytes"; the test asserts the
+  branch-specific markup with `strings.Contains`. Accepted as recorded.
+
+**Boundary held:** `renderCalendar` and `mergeCalendarPref` were untouched;
+`calendar.go` changed inside the two handlers plus the new `calendarChoices`
+helper.

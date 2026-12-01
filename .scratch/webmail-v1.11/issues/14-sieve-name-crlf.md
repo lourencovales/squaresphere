@@ -1,6 +1,6 @@
 # 14: A Sieve script name reaches a protocol line with an embedded line break
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Lane:** C — `../../ponytail/lane3-mail-security.md` finding 4
 **Report finding:** 14 (should fix)
@@ -55,3 +55,20 @@ through the handler. At HEAD the client emits a two-line command.
 
 `internal/managesieve/client.go`, `internal/managesieve/client_test.go`,
 `internal/server/filters.go`, `internal/server/filters_internal_test.go`.
+
+## Resolution
+
+**Merged:** `fdfb1ed` (`merge v1.11-lane-c`); `89c90a1`.
+
+**Pinning test:** `TestScriptNameWithAnEmbeddedLineBreakIsRejected`
+(`internal/managesieve/client_test.go`) — `a\r\nb`, `a\rb`, `a\nb` and
+`a\x00b` through `PutScript`, `SetActive` and `DeleteScript`, followed by a save
+on the same connection that must still work, which is what proves the framing was
+not desynchronised. `TestFilterSaveRejectsAnEmbeddedLineBreakInTheName`
+(`internal/server/filters_internal_test.go`) pins the handler half.
+
+**Review:** lane C verdict **OK with notes**; no finding against this ticket.
+
+**Scope as narrowed:** an embedded break is rejected (`checkScriptName`, before
+any byte is written); leading and trailing whitespace is still trimmed by the
+handler, and the ticket never claimed otherwise.

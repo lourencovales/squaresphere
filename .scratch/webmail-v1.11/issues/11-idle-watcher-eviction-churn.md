@@ -1,6 +1,6 @@
 # 11: Two mail tabs on different folders keep tearing down each other's IDLE connection
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Lane:** A — `../../ponytail/lane1-imap-sync.md` finding 5
 **Report finding:** 11 (should fix)
@@ -60,3 +60,29 @@ the evidence that the churn exists.
 `internal/server/realtime_lifecycle.go`,
 `internal/server/realtime_lifecycle_internal_test.go`,
 `internal/server/realtime.go` only if the unwatched path needs a log line.
+
+## Resolution
+
+**Merged:** `85fc007` (`merge v1.11-lane-a`); reproduction `10b9e8b`, fix
+`0ea8597`, reviewer's fix `7b8b266`.
+
+**Pinning tests:** `TestWatcherManagerDoesNotChurnWatchersAcrossAlternatingAcquires`
+(`internal/server/realtime_lifecycle_internal_test.go`) — 21 creations across 20
+polls at HEAD, at most the cap after —
+`TestWatcherManagerLeavesAFolderPastTheCapUnwatched`,
+`TestAcquireFreshReportsStartedOnlyForNewWatchers`,
+`TestAcquireFreshReportsWatchingWhenTheWatcherIsCreated` and
+`TestRealtimeReconcilesAFolderTheWatcherCapLeftUnwatched`.
+
+**Review:** lane A verdict **OK after one pre-landing fix.** The reviewer found
+that `ensureWatchedLocked` reported `watching = false` on the poll that *created*
+the requested folder's watcher, masked only by its caller's `started || !watching`
+gate; the `!more` term was dropped and
+`TestAcquireFreshReportsWatchingWhenTheWatcherIsCreated` added (`7b8b266`).
+
+**Product-visible change (approved).** This ticket carries the one product
+decision of the phase: the eviction path is gone, a folder at the cap is left
+unwatched, and the mail page now **polls** — `handleMailUpdates` reconciles when
+the watcher was started *or* when the folder has no watcher. Per-poll work rises
+(one SELECT plus one ladder per poll for an unwatched folder) and a folder past
+the cap updates indefinitely instead of going silently stale.

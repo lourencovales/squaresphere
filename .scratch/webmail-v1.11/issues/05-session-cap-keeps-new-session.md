@@ -1,6 +1,6 @@
 # 05: The session cap can delete the session that just logged in
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Lane:** B — `../../ponytail/lane2-server-auth.md` finding 1
 **Report finding:** 5 (must fix)
@@ -82,3 +82,24 @@ session test so both dialects are covered, and
 `internal/server/login_internal_test.go`, `internal/storage/storage.go`
 (`SessionStore.CapSessionsPerUser` only),
 `internal/storage/conformance/conformance.go` (the session-cap case only).
+
+## Resolution
+
+**Merged:** `1b96eab` (`merge v1.11-lane-b: tickets 05, 08, 10, 16, 17`);
+reproduction `8ae7d7f`, fix `97c9eb8`.
+
+**Pinning test:** `TestCapSessionsPerUserKeepsTheNewSessionOnATie`
+(`internal/session/session_test.go`), with
+`TestCapSessionsPerUserKeepsTheNewSessionAndTheMostRecentOther`,
+`TestCapSessionsPerUserKeepsTheNewSession` (SQLite),
+`TestLoginCapKeepsTheSessionItJustCreated` (`internal/server`) and the `keepID`
+leg of the conformance case `session_touch_and_cap` for both dialects.
+`TestCapSessionsPerUserBreaksTiesByID` was co-edited and still pins the old
+id tie-break.
+
+**Review:** lane B verdict **OK with P2 notes**; none of the P2s attaches to this
+ticket, and the reviewer verified the ordering is sound in both dialects with no
+under-fill.
+
+**No schema change:** `last_seen` keeps its type, `migrations/` was not touched,
+and the report's sub-second `last_seen` alternative stays rejected.

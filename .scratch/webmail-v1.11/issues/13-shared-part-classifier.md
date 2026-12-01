@@ -1,6 +1,6 @@
 # 13: Two copies of "is this part an attachment" already disagree
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Lane:** C — `../../ponytail/lane3-mail-security.md` finding 8
 **Report finding:** 13 (should fix)
@@ -77,3 +77,26 @@ sides.
   image an attachment and the reader lists it in the attachment strip. The row
   now expects the paperclip and carries the reason; a `named text part` row was
   added beside it.
+
+## Resolution
+
+**Merged:** `fdfb1ed` (`merge v1.11-lane-c`); `8bc963d` (the classifier) and
+`79e4886` (the fourth call site).
+
+**Pinning test:** `TestClassifyAgreesAcrossBothOpenPaths`
+(`internal/imap/part_test.go`) — one table of MIME shapes driven through
+`mailparse.Parse` and through `imap.OpenMessage`, requiring the same plain body,
+HTML body, attachment set and calendar count. Red at HEAD on exactly the two
+probe cases. `TestClassify` holds the acceptance rows.
+
+**Review:** lane C verdict **OK with notes**; the classifier passed, and the
+review's P2 — a surviving second predicate — was closed before the phase ended.
+
+**The fourth call site.** `hasAttachmentPart`
+(`internal/imap/envelope.go`) kept its own media-type/disposition rule for the
+folder list's paperclip, so two predicates remained. It was deleted and
+`hasAttachment` now answers from `attachmentMetadata` (`79e4886`), which is what
+makes `mailparse.Classify` the one predicate. The behaviour delta is
+product-visible: HTML mail whose only attachment is an embedded image now shows
+a paperclip in the list, matching the reader
+(`TestAttachmentFlagAgreesWithReader`).

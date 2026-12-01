@@ -1,6 +1,6 @@
 # 01: A text attachment with a filename is dropped
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Lane:** C — `../../ponytail/lane3-mail-security.md` finding 1
 **Report finding:** 1 (must fix)
@@ -60,3 +60,26 @@ first two rows fail at HEAD with `Attachments=[]`.
 
 `internal/mailparse/walk.go`, `internal/mailparse/mime_test.go`,
 `internal/imap/open.go`, `internal/imap/part_test.go`.
+
+## Resolution
+
+**Merged:** `fdfb1ed` (`merge v1.11-lane-c: tickets 01, 06, 12, 13, 14 and the
+address-row a11y fix`); ticket commits `dd2e11f` (the rule, through the shared
+classifier) and `79e4886` (the fourth call site).
+
+**Pinning test:** `TestParseKeepsNamedTextPartsAsAttachments`
+(`internal/mailparse/mime_test.go`) — five rows, three red at HEAD (named with no
+disposition, named with an `inline` disposition, named first plain part);
+`TestAttachmentFlagAgreesWithReader` (`internal/imap/envelope_test.go`) pins the
+paperclip half of the same rule.
+
+**Review:** lane C verdict **OK with notes**; no P0/P1 against this ticket.
+
+**The fourth call site, and the behaviour delta.** `hasAttachmentPart`
+(`internal/imap/envelope.go`) was deleted. `hasAttachment` now answers from
+`attachmentMetadata`, the same BODYSTRUCTURE-derived list the reader renders, so
+one predicate (`mailparse.Classify`) decides and no part bytes are fetched. The
+delta is user-visible in the folder list: HTML mail whose only attachment is an
+embedded image now shows a paperclip, matching the reader's attachment strip —
+the `inline image under multipart related` row of `TestHasAttachment` moved from
+"no paperclip" to "paperclip" and carries the reason.

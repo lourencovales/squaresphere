@@ -1,6 +1,6 @@
 # v1.11: Ponytail audit — the eight must-fixes, then the lean sweep
 
-**Status:** open
+**Status:** resolved
 
 **Goal:** pay the twenty findings a whole-repo quality audit raised against
 HEAD `5598173`, in the order the audit ranked them: first the eight must-fix
@@ -417,4 +417,49 @@ this spec and in four tickets. Nothing else moved; tickets 01–08, 10–15, 18 
   introspection — the router's registered `POST` patterns, counted through a
   `routeRegistrar` seam in `routes.go` and never by reading or grepping the
   file.
+
+## Close-out
+
+**Phase status: resolved.** Twenty tickets, all implemented and merged onto
+`ponytail-audit`; every lane passed an independent review, and the review
+artifacts are consolidated under `reviews/lane-{a,b,c,d}.md`.
+
+| Merge | Lane | Tickets |
+|-------|------|---------|
+| `fdfb1ed` | C | 01, 06, 12, 13, 14 (and the address-row a11y fix) |
+| `85fc007` | A | 02, 03, 04, 07, 11 |
+| `1b96eab` | B | 05, 08, 10, 16, 17 |
+| `242ce57` | D | 09, 15, 18, 19, 20 |
+
+**Counts:** 20 tickets, 4 lanes, 0 `wontfix`. Every reproduce-first ticket
+landed its reproduction, and the two measurement-first tickets closed on their
+measurements — `12` cleared its ≥20 % threshold (98.02 ms → 21.08 ms at the part
+cap, −78.5 %, independently re-measured) and `10` closed on a count below its
+threshold (exactly one settings read per authenticated request, so no
+memoisation was added). `08`'s stated defect did not reproduce at HEAD; that is
+recorded on its ticket, not passed over.
+
+**The P1 review caught.** Lane D's review found that ticket 09's named pin test
+`TestEnvelopeDateIndexMatchesTheListOrder` did not exist, and that the only index
+pin asserted the *normalized* form because `normalizeColumns` strips
+`NULLS LAST` — so deleting `NULLS LAST` from
+`migrations/postgres/0012_date_index.sql` would have reintroduced exactly the
+defect ticket 09 fixes while every schema, drift and lockstep test stayed green.
+Fixed before landing by `a8c2564`, which pins the raw `CREATE INDEX` text of both
+migration files; the P1 is closed.
+
+**Carried forward.** Every accepted P2 and known limitation is recorded under its
+ticket's `## Resolution` rather than dropped: ticket 03's `Plan`+execute re-begin
+window (a wasted refetch, not corruption), ticket 17's prose-vs-reproduction
+contradiction and its fragment-based rendered-output assertion, ticket 20's
+unasserted SQLite golden pairs and its +24 source lines, ticket 18's stale
+`docs/BLUEPRINT.md` column text and its 09→18 bisect hazard, ticket 10's
+unimplemented optional third case, and ticket 08's corrected premise (an unusable
+`ORGANIZER` does not fail the reply build at HEAD, so that fix is
+defence-in-depth plus a widened gate).
+
+**Not edited by this close-out:** `docs/blueprint.json` and the generated
+`docs/BLUEPRINT.md` — the `v1.11-1` phase entry and the regeneration of
+`BLUEPRINT.md` remain the plan-of-record action, as recorded under **Out of
+scope**.
 

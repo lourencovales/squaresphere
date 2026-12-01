@@ -1,6 +1,6 @@
 # 10: Every authenticated request does four database round trips, one a write
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Lane:** B — `../../ponytail/lane2-server-auth.md` finding 6
 **Report finding:** 10 (should fix)
@@ -77,3 +77,30 @@ the first commit's evidence and decides whether the settings read is memoised.
 
 `internal/server/auth.go`, `internal/server/auth_internal_test.go`,
 `internal/server/login.go` only if the touch helper is shared.
+
+## Resolution
+
+**Merged:** `1b96eab` (`merge v1.11-lane-b`); trace `e632791`, fix `71bd858`.
+
+**Pinning test:** `TestRequireAuthSkipsTheTouchWhenRecentlySeen`
+(`internal/server/auth_internal_test.go`) — two cases (seen now → 0 touches,
+seen outside the interval → exactly 1), red at HEAD with 2 touches for 2
+re-arms inside a minute. `TestMailRejectsExpiredAbsoluteSession` and
+`TestMailRejectsIdleSession` pin the expiry paths the deleted branch used to
+cover.
+
+**Review:** lane B verdict **OK with P2 notes**; the reviewer confirmed no
+memoisation was slipped in.
+
+**Closed with the measurement only.** With `log_statement = 'all'` on the dev
+cluster, an authenticated request issued 4 statements — session load, user load,
+`last_seen` update, settings load — of which **exactly 1 was a settings read**,
+for both a fresh request and a second one inside the minute. That is below the
+ticket's two-read threshold, so **no memoisation was added**: the count is the
+result. The dead `ExpiresAt` branch was deleted, and `touchSession` now skips the
+write inside a one-minute interval.
+
+**Accepted P2:** the ticket's optional third table case (two requests spaced
+past the interval, asserting 2 touches) was not implemented; the table asserts 0
+and 1, both revert directions fail, and the positive branch is pinned by
+`TestMailRefreshesIdleSessionOnActivity`.

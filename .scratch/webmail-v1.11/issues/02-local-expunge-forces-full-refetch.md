@@ -1,6 +1,6 @@
 # 02: Deleting or moving one message makes the next sync re-fetch the folder
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Lane:** A — `../../ponytail/lane1-imap-sync.md` finding 1
 **Report finding:** 2 (must fix)
@@ -101,3 +101,25 @@ the state 03 and 04 leave behind.
 `internal/imap/move.go`, `internal/cache/index.go`,
 `internal/storage/sqlite/index.go` (new),
 `internal/storage/conformance/conformance.go` (the index case only).
+
+## Resolution
+
+**Merged:** `85fc007` (`merge v1.11-lane-a: tickets 02, 03, 04, 07, 11`);
+reproduction `29c0be0`, fix `e96da5b`.
+
+**Pinning test:** `TestSyncTakesPatchRungAfterLocalExpunge`
+(`internal/imap/incremental_test.go`) — two cases, a local `DeleteMany` and a
+`Move`, each red at HEAD on both the cached count and the branch. The rung
+assertions (`valid`, `wipe`, `syncing`, `fallthrough`) and the
+`fakeExpungeRecorder` counts in `tests/faketier/delete_test.go` and
+`move_test.go` pin the rest; the conformance case
+`mailbox_index_record_expunged_clamps_at_zero` pins both dialects.
+
+**Review:** lane A verdict **OK after one pre-landing fix** (that fix was ticket
+11's, not this ticket's); no finding against 02.
+
+**Mechanism, as measured rather than as reported.** The reproduction confirmed
+the ladder's `appendOnly`/HIGHESTMODSEQ rung was what failed, not the report's
+count-arithmetic story, and the fix records the expunge in the mailbox index
+instead of patching around a symptom. External-expunge handling stayed out of
+scope, as decided.

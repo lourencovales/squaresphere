@@ -1,6 +1,6 @@
 # 04: The wipe is committed before the "syncing" mark
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Lane:** A + D — `../../ponytail/lane1-imap-sync.md` finding 3 and
 `../../ponytail/lane4-storage-lean.md` finding 1
@@ -57,3 +57,20 @@ asserts the same order holds on the happy path.
 ## Files likely touched
 
 `internal/imap/sync.go`, `internal/imap/sync_test.go`.
+
+## Resolution
+
+**Merged:** `85fc007` (`merge v1.11-lane-a`); reproduction `2bf6235`, fix
+`756a124`.
+
+**Pinning test:** `TestStartColdSyncMarksSyncingBeforeWiping`
+(`internal/imap/sync_test.go`) — two cases (`ListUIDs` fails, first page
+succeeds) over one shared `callLog`, so the *order* of the wipe and the syncing
+mark is asserted, not just their presence. Red at HEAD on both cases.
+
+**Review:** lane A verdict **OK after one pre-landing fix** (ticket 11's); no
+finding against 04.
+
+**Not claimed:** the report's "permanently blank folder" flash is an unreproduced
+crash window and is not claimed here. The acceptance is the call order plus the
+mark left set when the UID listing fails, and that is what the test pins.

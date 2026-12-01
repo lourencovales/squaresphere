@@ -1,6 +1,6 @@
 # 08: Raw internal error text reaches a page, and the gate cannot see this shape
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Lane:** B — `../../ponytail/lane2-server-auth.md` finding 2
 **Report finding:** 8 (must fix)
@@ -59,3 +59,28 @@ banner contains the parser's message.
 `internal/server/invitation.go`, `internal/server/calendar_invite.go`,
 `internal/server/invitation_internal_test.go`,
 `internal/server/error_text_internal_test.go`.
+
+## Resolution
+
+**Merged:** `1b96eab` (`merge v1.11-lane-b`); reproduction `d1d24a0`, fix
+`76ca78c`, gate widened by `19f39bf`.
+
+**Pinning tests:** `TestInvitationFailureNeverRendersAnInternalError`
+(`internal/server/invitation_internal_test.go`) — red at HEAD with the unparsed
+address rendered on the banner — and the widened source gate
+`TestServerSourceNeverRendersRawErrorText`, which now forbids `Error()` on any
+identifier, not the literal receiver `err` (a P2 from the review, fixed before
+landing).
+
+**Review:** lane B verdict **OK with P2 notes**; the gate P2 was fixed
+(`19f39bf`), the rest are recorded below.
+
+**The ticket's reproduce-first premise was factually wrong at HEAD.** An
+unusable `ORGANIZER` address does **not** fail the reply build: the lane drove
+five unusable values through an accept and every one succeeded, with the address
+written into the reply. The reachable failure on that path is the store's, mapped
+to `errCalendarWrite`, so `buildReply`'s cause is unreachable through the handler
+today. What landed is therefore **defence-in-depth** (wrap the cause, render only
+a vouched-for sentence or the taxonomy's generic fallback) **plus a widened
+gate** — not a reproduced page-error fix. `TestInvitationAcceptWithUnusableOrganizerKeepsTheBannerClean`
+guards the sender-chosen text on the page regardless.

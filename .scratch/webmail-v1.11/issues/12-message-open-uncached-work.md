@@ -1,6 +1,6 @@
 # 12: Every message open re-does work the render cache does not cover
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Lane:** C — `../../ponytail/lane3-mail-security.md` findings 2, 3 and 10
 **Report finding:** 12 (should fix)
@@ -101,3 +101,30 @@ benchmark was written in the fix's own commit.
 
 The hit improves 78.5% at the part cap, so the ticket's ≥20% threshold holds; the
 miss is unchanged within noise, as recorded.
+
+## Resolution
+
+**Merged:** `fdfb1ed` (`merge v1.11-lane-c`); fix `dca4a6b`, re-measurement
+recorded in `79e4886`.
+
+**Pinning tests:** `TestRenderCacheScansForDarkStylingOnce`
+(`internal/sanitize/cache_selfdark_test.go`) — exactly one scan for a miss, zero
+across five hits, two for a second message — plus
+`TestFrameDocumentComesFromTheRenderCache` and
+`TestCachedAndUncachedOpensRenderTheSameDocument` (same bytes and same dark
+outcome cached vs uncached). The benchmark is
+`BenchmarkMessageOpenAtThePartCap` (`internal/server/bench_internal_test.go`).
+
+**Measurement, independently re-measured.** AMD Ryzen 5 3600, `-count=5
+-benchmem`, median of five: the cap-sized cache hit went **98.02 ms → 21.08 ms
+(−78.5 %)**, allocations 95 686 → 48 296 per op; the miss was unchanged within
+noise (179.20 → 175.29 ms). The lane C verdict called the magnitude
+self-reported, so the benchmark was re-run independently and is recorded in
+`79e4886`; the ticket's ≥20 % threshold holds with room.
+
+**Review:** lane C verdict **OK with notes**; no P0/P1. The P2 it raised — that
+the counter proves the mechanism but not the magnitude — is answered by the
+re-run above.
+
+**Scope held:** the dark detector's matching semantics did not change; the
+regexes and `selfdark_test.go`'s pinned match set are untouched.

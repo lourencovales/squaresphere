@@ -1,6 +1,6 @@
 # 20: Postgres writes its filter predicates four times where SQLite factored them once
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Lane:** D — `../../ponytail/lane4-storage-lean.md` finding 7 and
 `../../ponytail/lane1-imap-sync.md` finding 9
@@ -89,3 +89,37 @@ append.
 `internal/cache/envelopes_test.go`, and the capture-only scratch test
 `internal/storage/sqlite/cache_capture_test.go` (new; deleted before the ticket
 closes).
+
+## Resolution
+
+**Merged:** `242ce57` (`merge v1.11-lane-d`); capture `c8d55b5` (compiles and
+passes at HEAD), extraction `122cd57`.
+
+**Pinning tests:** `TestEnvelopesListAndCountShareOnePredicate`
+(`internal/cache/envelopes_test.go`) pins the four call sites' SQL, observed
+through a `pgx.QueryTracer` rather than read from source, and
+`TestEnvelopePredicateHelpersMatchTheCapturedSQL` pins the two helpers against the
+same golden statements. `CountFiltered` still sends no `ORDER BY`, pinned
+separately.
+
+**Review:** lane D verdict **OK with notes**; the reviewer confirmed the four
+statements are byte-identical, the helpers return `(fragment, args)` together,
+and the scratch capture test under `internal/storage/sqlite/` is gone.
+
+**Accepted P2s, carried forward:**
+
+- **The SQLite golden pairs are not asserted.** The ticket asked for golden
+  `(fragment, args)` pairs for the mirrored SQLite helpers. They were captured
+  from the unexported helpers by the scratch test as the ticket allowed, but that
+  file was deleted before close, and `internal/cache`'s test cannot call across
+  into the `sqlite` package, so the committed pin covers Postgres only. The
+  SQLite helpers were not touched by this diff and the mirroring is structural,
+  but they have no byte-pin.
+- **The net diff is +24 source lines, not negative.** The ticket predicted a
+  negative count. Postgres numbers its bound parameters, so one shared search
+  predicate needs a placeholder counter SQLite's anonymous `?` does not; the four
+  literals cost 61 lines and the helpers plus the order constant and
+  `limitOffset` cost 85 (+85 / −61 over `internal/cache/envelopes.go` and
+  `internal/cache/search.go`). The duplication is gone, which is what the finding
+  asked for; the line count claim does not hold and comments were not trimmed to
+  manufacture it.

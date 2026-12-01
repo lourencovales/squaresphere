@@ -1,6 +1,6 @@
 # 03: The rebuild runs inside the request's budget, so big folders never finish
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Lane:** A — `../../ponytail/lane1-imap-sync.md` finding 2
 **Report finding:** 3 (must fix)
@@ -60,3 +60,28 @@ value — the reproduction records the folder size it actually used.
 
 `internal/server/cache_messages.go`, `internal/imap/sync.go`,
 `internal/server/messages.go`, `internal/server/cache_messages_internal_test.go`.
+
+## Resolution
+
+**Merged:** `85fc007` (`merge v1.11-lane-a`); reproduction `e295848` (120
+messages, real `imap.Syncer`, request context cancelled during page 2), fix
+`6c53d4c`.
+
+**Pinning test:** `TestSyncFolderRebuildWithExpiredContextLeavesAReadablePage`
+(`internal/server/cache_messages_internal_test.go`) — red at HEAD with
+`SyncFolder = context canceled`, green after, with exactly one `DeleteMailbox`,
+page 1's 50 rows cached and the index left `syncing`.
+`TestSyncFolderRebuildWipesOnceAcrossTwoRenders` pins one wipe across two
+renders.
+
+**Review:** lane A verdict **OK after one pre-landing fix** (ticket 11's); no
+finding against 03.
+
+**Accepted known limitation (P2, not a regression).** Lane A's reviewer:
+
+> P2 (note, not a regression) — a render that reads the index just before a fill
+> completes can re-begin and wipe a complete folder (window widened by Plan+
+> release before `progressiveSync`); same shape as the pre-existing cold path,
+> outcome is a wasted refetch, not corruption.
+
+Recorded as accepted; not re-verified during close-out.

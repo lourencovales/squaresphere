@@ -1,6 +1,6 @@
 # 07: Stopping an IDLE watcher can block forever under the manager's lock
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Lane:** A — `../../ponytail/lane1-imap-sync.md` finding 4
 **Report finding:** 7 (must fix)
@@ -56,3 +56,21 @@ mutex.
 `internal/imap/watcher.go`, `internal/imap/watcher_test.go`,
 `internal/server/realtime_lifecycle.go`,
 `internal/server/realtime_lifecycle_internal_test.go`.
+
+## Resolution
+
+**Merged:** `85fc007` (`merge v1.11-lane-a`); reproduction `d478c7d`, fix
+`f08c918`.
+
+**Pinning tests:** `TestWatcherStopReturnsWhenTheServerNeverAcknowledges`
+(`internal/imap/watcher_test.go`) — a server that ignores DONE without closing
+the socket — and `TestWatcherManagerStopDoesNotHoldTheMutex`
+(`internal/server/realtime_lifecycle_internal_test.go`), which reproduces a
+manager holding its mutex across `Stop`.
+
+**Review:** lane A verdict **OK after one pre-landing fix** (ticket 11's); no
+finding against 07.
+
+**Shape of the fix:** a bounded `DefaultStopGrace` (5 s, overridable through
+`WatcherOptions.StopGrace`) on the IDLE DONE wait, and victims collected under
+the manager's mutex and stopped after unlocking.
