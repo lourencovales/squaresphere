@@ -1,10 +1,10 @@
 {
   "provenance": {
-    "captured": "2026-12-01T16:22:36+01:00",
+    "captured": "2026-12-01T20:25:23+01:00",
     "chrome": "Google Chrome for Testing 155.0.8059.39",
     "base": "http://127.0.0.1:8090",
     "fixture": "test1 INBOX seeded by scripts/seed-mail.sh test1 (50 fixture messages) and one event in test1's calendar (the agenda route renders no day heading for an empty day), app built from this tree",
-    "commit": "3d15530",
+    "commit": "412a717",
     "command": "cd tools/browser-smoke \u0026\u0026 ./geometry -update"
   },
   "metrics": [
@@ -573,7 +573,7 @@
       "page": "/calendar",
       "viewport": "1440x900",
       "theme": "dark",
-      "value": 629.4,
+      "value": 589.9,
       "tolerance": 2,
       "unit": "px",
       "note": "the month grid height: how much of the window's height the surface takes"
@@ -583,7 +583,7 @@
       "page": "/calendar",
       "viewport": "1440x900",
       "theme": "light",
-      "value": 629.4,
+      "value": 589.9,
       "tolerance": 2,
       "unit": "px",
       "note": "the month grid height: how much of the window's height the surface takes"
@@ -593,7 +593,7 @@
       "page": "/calendar",
       "viewport": "2560x1440",
       "theme": "dark",
-      "value": 1169.4,
+      "value": 1129.9,
       "tolerance": 2,
       "unit": "px",
       "note": "the month grid height: how much of the window's height the surface takes"
@@ -603,7 +603,7 @@
       "page": "/calendar",
       "viewport": "2560x1440",
       "theme": "light",
-      "value": 1169.4,
+      "value": 1129.9,
       "tolerance": 2,
       "unit": "px",
       "note": "the month grid height: how much of the window's height the surface takes"
@@ -633,20 +633,20 @@
       "page": "/calendar?view=day",
       "viewport": "2560x1440",
       "theme": "dark",
-      "value": 45.3,
+      "value": 43.7,
       "tolerance": 2,
       "unit": "px",
-      "note": "the 1087.5px row that carries the day's 24 hours ÷ 24: the pitch one hour gets, floored by calc(24 * --hour-row-min) so a short window scrolls the page instead of compressing the grid"
+      "note": "the 1049.0px row that carries the day's 24 hours ÷ 24: the pitch one hour gets, floored by calc(24 * --hour-row-min) so a short window scrolls the page instead of compressing the grid"
     },
     {
       "metric": "calendar.hour-row-height",
       "page": "/calendar?view=day",
       "viewport": "2560x1440",
       "theme": "light",
-      "value": 45.3,
+      "value": 43.7,
       "tolerance": 2,
       "unit": "px",
-      "note": "the 1087.5px row that carries the day's 24 hours ÷ 24: the pitch one hour gets, floored by calc(24 * --hour-row-min) so a short window scrolls the page instead of compressing the grid"
+      "note": "the 1049.0px row that carries the day's 24 hours ÷ 24: the pitch one hour gets, floored by calc(24 * --hour-row-min) so a short window scrolls the page instead of compressing the grid"
     },
     {
       "metric": "calendar.hour-row-height",
@@ -713,7 +713,7 @@
       "page": "/calendar?view=week",
       "viewport": "2560x1440",
       "theme": "dark",
-      "value": 1087.5,
+      "value": 1049,
       "tolerance": 2,
       "unit": "px",
       "note": "the hour grid's day column height: how much of the window's height the surface takes"
@@ -723,7 +723,7 @@
       "page": "/calendar?view=week",
       "viewport": "2560x1440",
       "theme": "light",
-      "value": 1087.5,
+      "value": 1049,
       "tolerance": 2,
       "unit": "px",
       "note": "the hour grid's day column height: how much of the window's height the surface takes"
@@ -733,7 +733,7 @@
       "page": "/calendar?view=week",
       "viewport": "1440x900",
       "theme": "dark",
-      "value": -385.3,
+      "value": -424.8,
       "tolerance": 2,
       "unit": "px",
       "note": "empty page between the bottom of the hour grid and the footer's top edge: the two page insets when the surface fills the window"
@@ -743,7 +743,7 @@
       "page": "/calendar?view=week",
       "viewport": "1440x900",
       "theme": "light",
-      "value": -385.3,
+      "value": -424.8,
       "tolerance": 2,
       "unit": "px",
       "note": "empty page between the bottom of the hour grid and the footer's top edge: the two page insets when the surface fills the window"
@@ -773,7 +773,7 @@
       "page": "/calendar",
       "viewport": "1440x900",
       "theme": "dark",
-      "value": 95.9,
+      "value": 89.3,
       "tolerance": 2,
       "unit": "px",
       "note": "the tallest of 6 month-grid week rows: the 5rem cell floor grown to its share of the window"
@@ -783,7 +783,7 @@
       "page": "/calendar",
       "viewport": "1440x900",
       "theme": "light",
-      "value": 95.9,
+      "value": 89.3,
       "tolerance": 2,
       "unit": "px",
       "note": "the tallest of 6 month-grid week rows: the 5rem cell floor grown to its share of the window"
@@ -793,7 +793,7 @@
       "page": "/calendar",
       "viewport": "2560x1440",
       "theme": "dark",
-      "value": 185.9,
+      "value": 179.3,
       "tolerance": 2,
       "unit": "px",
       "note": "the tallest of 6 month-grid week rows: the 5rem cell floor grown to its share of the window"
@@ -803,7 +803,7 @@
       "page": "/calendar",
       "viewport": "2560x1440",
       "theme": "light",
-      "value": 185.9,
+      "value": 179.3,
       "tolerance": 2,
       "unit": "px",
       "note": "the tallest of 6 month-grid week rows: the 5rem cell floor grown to its share of the window"
@@ -2413,7 +2413,7 @@
       "page": "/contacts",
       "viewport": "1440x900",
       "theme": "dark",
-      "value": 246,
+      "value": 76,
       "tolerance": 2,
       "unit": "px",
       "note": "content edge of #main \u003e section.contacts"
@@ -2423,7 +2423,7 @@
       "page": "/contacts",
       "viewport": "1440x900",
       "theme": "light",
-      "value": 246,
+      "value": 76,
       "tolerance": 2,
       "unit": "px",
       "note": "content edge of #main \u003e section.contacts"
@@ -2433,7 +2433,7 @@
       "page": "/contacts",
       "viewport": "2560x1440",
       "theme": "dark",
-      "value": 806,
+      "value": 636,
       "tolerance": 2,
       "unit": "px",
       "note": "content edge of #main \u003e section.contacts"
@@ -2443,7 +2443,7 @@
       "page": "/contacts",
       "viewport": "2560x1440",
       "theme": "light",
-      "value": 806,
+      "value": 636,
       "tolerance": 2,
       "unit": "px",
       "note": "content edge of #main \u003e section.contacts"
