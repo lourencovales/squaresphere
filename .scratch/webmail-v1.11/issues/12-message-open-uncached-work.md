@@ -86,3 +86,18 @@ it (`-cpuprofile`), because the point is which share each call takes.
 `internal/server/message.go`, `internal/server/bench_internal_test.go`,
 `internal/sanitize/cache.go`, `internal/sanitize/render.go`,
 `internal/sanitize/selfdark.go`, `docs/benchmarks.md`.
+
+## Comments
+
+The magnitude is measured, not self-reported. Machine and session: AMD Ryzen 5
+3600, `-count=5 -benchmem`, median of the five. "Before" is `89c90a1` (the commit
+before `dca4a6b`) with this ticket's benchmark harness carried onto it, since the
+benchmark was written in the fix's own commit.
+
+    before  cache_hit   96.0-104.2 ms   median  98.02 ms   95686 allocs/op  41.86 MB/op
+    after   cache_hit   21.08-21.81 ms   median  21.08 ms   48296 allocs/op  32.06 MB/op
+    before  cache_miss 177.6-208.1 ms    median 179.20 ms  502099 allocs/op 64.32 MB/op
+    after   cache_miss 172.6-176.0 ms    median 175.29 ms  502101 allocs/op 64.32 MB/op
+
+The hit improves 78.5% at the part cap, so the ticket's ≥20% threshold holds; the
+miss is unchanged within noise, as recorded.
