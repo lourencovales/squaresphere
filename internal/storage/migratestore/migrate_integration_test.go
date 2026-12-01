@@ -127,10 +127,10 @@ func populateSource(t *testing.T, ctx context.Context, backend *storage.Backend)
 	}); err != nil {
 		t.Fatalf("SaveUserSettings: %v", err)
 	}
-	if err := backend.CalendarPrefs.SaveCalendarPrefs(ctx, id, []store.CalendarPref{
-		{CalendarPath: "/cal/work", Color: "#ff0000", Visible: false},
+	if err := backend.CalendarPrefs.SaveCalendarPref(ctx, id, store.CalendarPref{
+		CalendarPath: "/cal/work", Color: "#ff0000", Visible: false,
 	}); err != nil {
-		t.Fatalf("SaveCalendarPrefs: %v", err)
+		t.Fatalf("SaveCalendarPref: %v", err)
 	}
 	identity, err := backend.Identities.SaveIdentity(ctx, store.Identity{
 		UserID: id, DisplayName: "Alice", Address: "alice@example.org", ReplyTo: "reply@example.org",

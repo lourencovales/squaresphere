@@ -100,28 +100,20 @@ FROM calendar_prefs WHERE user_id = $1 ORDER BY calendar_path`
 	return prefs, nil
 }
 
-// SaveCalendarPrefs replaces every preference row for userID with prefs, so a
-// calendar removed from the list leaves no row behind. An empty slice clears
-// the user's preferences.
-func (s *Store) SaveCalendarPrefs(ctx context.Context, userID int64, prefs []CalendarPref) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("save calendar prefs %d: %w", userID, err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck // rollback after commit is a no-op
-	if _, err := tx.Exec(ctx, `DELETE FROM calendar_prefs WHERE user_id = $1`, userID); err != nil {
-		return fmt.Errorf("save calendar prefs %d: %w", userID, err)
-	}
-	const insert = `
+// SaveCalendarPref upserts one preference row, keyed by (user_id,
+// calendar_path). It writes one row rather than the whole set, so two callers
+// toggling two calendars cannot overwrite each other with the set each read
+// before the other wrote. The primary key is the conflict target.
+func (s *Store) SaveCalendarPref(ctx context.Context, userID int64, pref CalendarPref) error {
+	const query = `
 INSERT INTO calendar_prefs (user_id, calendar_path, color, visible, updated_at)
-VALUES ($1, $2, $3, $4, now())`
-	for _, p := range prefs {
-		if _, err := tx.Exec(ctx, insert, userID, p.CalendarPath, p.Color, p.Visible); err != nil {
-			return fmt.Errorf("save calendar prefs %d: %w", userID, err)
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("save calendar prefs %d: %w", userID, err)
+VALUES ($1, $2, $3, $4, now())
+ON CONFLICT (user_id, calendar_path) DO UPDATE SET
+    color      = EXCLUDED.color,
+    visible    = EXCLUDED.visible,
+    updated_at = EXCLUDED.updated_at`
+	if _, err := s.pool.Exec(ctx, query, userID, pref.CalendarPath, pref.Color, pref.Visible); err != nil {
+		return fmt.Errorf("save calendar pref %d/%q: %w", userID, pref.CalendarPath, err)
 	}
 	return nil
 }

@@ -108,8 +108,10 @@ func TestCalendarPrefsRoundTrip(t *testing.T) {
 		{CalendarPath: "/cal/work", Color: "#3b82f6", Visible: true},
 		{CalendarPath: "/cal/home", Color: "#10b981", Visible: false},
 	}
-	if err := st.SaveCalendarPrefs(ctx, userID, first); err != nil {
-		t.Fatalf("SaveCalendarPrefs: %v", err)
+	for _, p := range first {
+		if err := st.SaveCalendarPref(ctx, userID, p); err != nil {
+			t.Fatalf("SaveCalendarPref(%s): %v", p.CalendarPath, err)
+		}
 	}
 	got, err := st.GetCalendarPrefs(ctx, userID)
 	if err != nil {
@@ -130,15 +132,17 @@ func TestCalendarPrefsRoundTrip(t *testing.T) {
 		}
 	}
 
-	second := []CalendarPref{{CalendarPath: "/cal/work", Color: "#ef4444", Visible: true}}
-	if err := st.SaveCalendarPrefs(ctx, userID, second); err != nil {
-		t.Fatalf("second SaveCalendarPrefs: %v", err)
+	// A second write for one calendar replaces that row and leaves the other
+	// calendar's row alone.
+	second := CalendarPref{CalendarPath: "/cal/work", Color: "#ef4444", Visible: true}
+	if err := st.SaveCalendarPref(ctx, userID, second); err != nil {
+		t.Fatalf("second SaveCalendarPref: %v", err)
 	}
 	got, err = st.GetCalendarPrefs(ctx, userID)
 	if err != nil {
 		t.Fatalf("second GetCalendarPrefs: %v", err)
 	}
-	if len(got) != 1 || got[0] != second[0] {
-		t.Fatalf("prefs after replace = %+v, want %+v", got, second)
+	if len(got) != 2 || got[0].CalendarPath != "/cal/home" || got[1] != second {
+		t.Fatalf("prefs after update = %+v, want the home row plus %+v", got, second)
 	}
 }

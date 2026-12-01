@@ -56,7 +56,7 @@ func WithCalendar(f CalendarStoreFactory) Option {
 // deterministic palette colour and refuses visibility changes.
 type CalendarPrefStore interface {
 	GetCalendarPrefs(ctx context.Context, userID int64) ([]store.CalendarPref, error)
-	SaveCalendarPrefs(ctx context.Context, userID int64, prefs []store.CalendarPref) error
+	SaveCalendarPref(ctx context.Context, userID int64, pref store.CalendarPref) error
 }
 
 // WithCalendarPrefs supplies the calendar preference store. A server built
@@ -1678,27 +1678,11 @@ func (s *Server) calendarPrefsByPath(ctx context.Context, userID int64) map[stri
 	return byPath
 }
 
-// mergeCalendarPref upserts one preference and saves the full set, since the
-// store replaces every row for the user.
+// mergeCalendarPref upserts one calendar's preference. The store writes that
+// one row, keyed by (user_id, calendar_path), so a toggle in one tab cannot
+// replace another tab's toggle reached from the same read.
 func (s *Server) mergeCalendarPref(ctx context.Context, userID int64, pref store.CalendarPref) error {
-	existing, err := s.calendarPrefs.GetCalendarPrefs(ctx, userID)
-	if err != nil {
-		return err
-	}
-	merged := make([]store.CalendarPref, 0, len(existing)+1)
-	replaced := false
-	for _, p := range existing {
-		if p.CalendarPath == pref.CalendarPath {
-			merged = append(merged, pref)
-			replaced = true
-			continue
-		}
-		merged = append(merged, p)
-	}
-	if !replaced {
-		merged = append(merged, pref)
-	}
-	return s.calendarPrefs.SaveCalendarPrefs(ctx, userID, merged)
+	return s.calendarPrefs.SaveCalendarPref(ctx, userID, pref)
 }
 
 // renderCalendar renders the calendar template, logging a render failure rather

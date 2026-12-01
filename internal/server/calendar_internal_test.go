@@ -170,13 +170,19 @@ func (f *fakeCalendarPrefs) GetCalendarPrefs(context.Context, int64) ([]store.Ca
 	return f.prefs, nil
 }
 
-func (f *fakeCalendarPrefs) SaveCalendarPrefs(_ context.Context, _ int64, prefs []store.CalendarPref) error {
+func (f *fakeCalendarPrefs) SaveCalendarPref(_ context.Context, _ int64, pref store.CalendarPref) error {
 	if f.saveErr != nil {
 		return f.saveErr
 	}
 	f.saveCalls++
-	f.saved = prefs
-	f.prefs = prefs
+	f.saved = []store.CalendarPref{pref}
+	merged := make([]store.CalendarPref, 0, len(f.prefs)+1)
+	for _, p := range f.prefs {
+		if p.CalendarPath != pref.CalendarPath {
+			merged = append(merged, p)
+		}
+	}
+	f.prefs = append(merged, pref)
 	return nil
 }
 
@@ -625,7 +631,7 @@ func TestCalendarVisibilityPersistsAndHidesEvents(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	if prefs.saveCalls != 1 {
-		t.Fatalf("SaveCalendarPrefs calls = %d, want 1", prefs.saveCalls)
+		t.Fatalf("SaveCalendarPref calls = %d, want 1", prefs.saveCalls)
 	}
 	if len(prefs.saved) != 1 || prefs.saved[0].Visible || prefs.saved[0].CalendarPath != "/cal/home" {
 		t.Fatalf("saved prefs = %+v", prefs.saved)

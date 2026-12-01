@@ -7,21 +7,25 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
 )
 
-// staleReadCalendarPrefs is a CalendarPrefStore whose reads answer from a
-// snapshot fixed when the store was built, so two callers that read before
-// either write see the same set — the shape two browser tabs toggling two
-// calendars have. Writes land in a separate list the test reads back.
-type staleReadCalendarPrefs struct {
-	snapshot []store.CalendarPref
-	written  []store.CalendarPref
+// toggledCalendarPrefs is a CalendarPrefStore that writes one row per call, the
+// way both dialects' upsert does, so the test reads back the set the two
+// toggles actually left behind.
+type toggledCalendarPrefs struct {
+	stored []store.CalendarPref
 }
 
-func (f *staleReadCalendarPrefs) GetCalendarPrefs(context.Context, int64) ([]store.CalendarPref, error) {
-	return f.snapshot, nil
+func (f *toggledCalendarPrefs) GetCalendarPrefs(context.Context, int64) ([]store.CalendarPref, error) {
+	return f.stored, nil
 }
 
-func (f *staleReadCalendarPrefs) SaveCalendarPrefs(_ context.Context, _ int64, prefs []store.CalendarPref) error {
-	f.written = prefs
+func (f *toggledCalendarPrefs) SaveCalendarPref(_ context.Context, _ int64, pref store.CalendarPref) error {
+	for i, p := range f.stored {
+		if p.CalendarPath == pref.CalendarPath {
+			f.stored[i] = pref
+			return nil
+		}
+	}
+	f.stored = append(f.stored, pref)
 	return nil
 }
 
@@ -31,15 +35,15 @@ func (f *staleReadCalendarPrefs) SaveCalendarPrefs(_ context.Context, _ int64, p
 // resurrect the earlier calendar's old value; one row's write must not touch
 // another row.
 func TestTwoCalendarTogglesDoNotLoseEachOther(t *testing.T) {
-	prefs := &staleReadCalendarPrefs{snapshot: []store.CalendarPref{
+	prefs := &toggledCalendarPrefs{stored: []store.CalendarPref{
 		{CalendarPath: "/cal/work", Color: "#3b82f6", Visible: true},
 		{CalendarPath: "/cal/home", Color: "#10b981", Visible: true},
 	}}
 	s := calendarTestServer(t, nil, prefs)
 	ctx := t.Context()
 
-	// Tab 1 hides the work calendar; tab 2 hides the home calendar from the
-	// same starting set.
+	// Tab 1 hides the work calendar; tab 2 hides the home calendar. Each toggle
+	// is one row's write, so neither can resurrect the other's old value.
 	if err := s.mergeCalendarPref(ctx, 1, store.CalendarPref{CalendarPath: "/cal/work", Color: "#3b82f6"}); err != nil {
 		t.Fatalf("first mergeCalendarPref: %v", err)
 	}
@@ -48,16 +52,16 @@ func TestTwoCalendarTogglesDoNotLoseEachOther(t *testing.T) {
 	}
 
 	byPath := map[string]store.CalendarPref{}
-	for _, p := range prefs.written {
+	for _, p := range prefs.stored {
 		byPath[p.CalendarPath] = p
 	}
 	for _, path := range []string{"/cal/work", "/cal/home"} {
 		p, ok := byPath[path]
 		if !ok {
-			t.Fatalf("%s vanished from the store: %+v", path, prefs.written)
+			t.Fatalf("%s vanished from the store: %+v", path, prefs.stored)
 		}
 		if p.Visible {
-			t.Errorf("%s is visible after its toggle was hidden; the other toggle's write replaced the set: %+v", path, prefs.written)
+			t.Errorf("%s is visible after its toggle was hidden; the other toggle's write replaced the set: %+v", path, prefs.stored)
 		}
 	}
 }

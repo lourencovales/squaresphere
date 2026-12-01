@@ -91,7 +91,7 @@ type SettingsStore interface {
 // CalendarPrefStore is the per-user calendar legend preferences table.
 type CalendarPrefStore interface {
 	GetCalendarPrefs(ctx context.Context, userID int64) ([]store.CalendarPref, error)
-	SaveCalendarPrefs(ctx context.Context, userID int64, prefs []store.CalendarPref) error
+	SaveCalendarPref(ctx context.Context, userID int64, pref store.CalendarPref) error
 }
 
 // IdentityStore is the per-user send-as identities table.
