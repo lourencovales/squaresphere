@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"html/template"
 	"net/http"
@@ -9,9 +10,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/addressbook"
 	"git.assilvestrar.club/lourenco/webmail/internal/uerr"
+	"golang.org/x/text/collate"
+	"golang.org/x/text/language"
 )
 
 // ContactStore is the per-user address book the contacts handlers read and
@@ -503,7 +507,7 @@ func (s *Server) contactRows(ctx context.Context, user *AuthUser, query string) 
 			"request_id", RequestID(ctx), "user", user.Username, "error", err)
 		return nil, "Contacts could not be loaded. Please try again."
 	}
-	return contactRows(filterContacts(contacts, query)), ""
+	return contactRows(filterContacts(contacts, query), query), ""
 }
 
 // renderContacts renders the named contacts template, logging a render
@@ -791,19 +795,79 @@ func contactMatches(contact addressbook.Contact, lowerQuery string) bool {
 	return false
 }
 
-// contactRows maps stored contacts onto the list's rows.
-func contactRows(contacts []addressbook.Contact) []contactRow {
-	rows := make([]contactRow, 0, len(contacts))
-	for _, contact := range contacts {
+// contactRows maps stored contacts onto the list's rows, in the order the list
+// reads: by display name in English collation, case-insensitively, with the
+// CardDAV resource path as the tiebreak so two contacts with one name keep one
+// order between requests. The store returns the server's own order, which is
+// why the list looked unsorted.
+func contactRows(contacts []addressbook.Contact, query string) []contactRow {
+	sorted := slices.Clone(contacts)
+	collator := contactCollator.Get().(*collate.Collator)
+	defer contactCollator.Put(collator)
+	slices.SortFunc(sorted, func(a, b addressbook.Contact) int {
+		return compareContactNames(collator, a, b)
+	})
+	rows := make([]contactRow, 0, len(sorted))
+	for _, contact := range sorted {
 		rows = append(rows, contactRow{
 			Path:         contact.Path,
 			DisplayName:  contactDisplayName(contact),
 			EmailsLabel:  strings.Join(contact.Emails, ", "),
 			Organization: contact.Organization,
-			EditURL:      "/contacts/edit?path=" + url.QueryEscape(contact.Path),
+			EditURL:      contactEditURL(contact.Path, query),
 		})
 	}
 	return rows
+}
+
+// contactEditURL is the edit endpoint for one contact, carrying the active
+// search so editing keeps the list filtered around the contact.
+func contactEditURL(path, query string) string {
+	v := url.Values{}
+	v.Set("path", path)
+	if query != "" {
+		v.Set("q", query)
+	}
+	return "/contacts/edit?" + v.Encode()
+}
+
+// contactCollator hands out the collator the list sorts with. A *collate.Collator
+// is not safe for concurrent use and the sort runs in an HTTP handler, so each
+// render borrows one and hands it back instead of sharing a package-level value;
+// a pool keeps a collator per concurrent request without building the English
+// tables again each time.
+var contactCollator = sync.Pool{
+	New: func() any { return collate.New(language.English, collate.IgnoreCase) },
+}
+
+// compareContactNames orders two contacts the way the list reads them. The
+// name is contactDisplayName — the value the row shows — so a contact that
+// falls back to its first email sorts where the reader sees it, and a contact
+// with no name at all sorts after every named one rather than scattering
+// through the alphabet under the address that stands in for it. Names compare
+// by English collation, so "Åse" reads among the A's and "émile" among the E's
+// rather than after the ASCII letters as byte order would put them, and
+// IgnoreCase makes "alice" and "Alice" one entry in the order; the resource
+// path breaks the remaining ties, and it is unique, so the order is total
+// rather than dependent on the order the server happened to answer in.
+func compareContactNames(collator *collate.Collator, a, b addressbook.Contact) int {
+	if c := cmp.Compare(namelessRank(a), namelessRank(b)); c != 0 {
+		return c
+	}
+	if c := collator.CompareString(contactDisplayName(a), contactDisplayName(b)); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.Path, b.Path)
+}
+
+// namelessRank sorts a contact with no display name after every named one, so
+// the nameless are one block at the end instead of a scatter through the list.
+// A name of only spaces is no name.
+func namelessRank(contact addressbook.Contact) int {
+	if strings.TrimSpace(contact.DisplayName) == "" {
+		return 1
+	}
+	return 0
 }
 
 // contactDisplayName falls back to the first email when a contact has no name,

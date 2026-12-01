@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"git.assilvestrar.club/lourenco/webmail"
@@ -174,6 +175,124 @@ func seededContacts() *fakeContacts {
 		Emails:      []string{"bob@example.org"},
 	})
 	return f
+}
+
+// TestContactsListSortsByNameCaseInsensitively proves the list the reader sees
+// is ordered by name rather than in whatever order the CardDAV collection
+// answers in. The seed is deliberately not alphabetical, one name is
+// lowercased, "alice" and "Bob" pin the case-insensitivity, and the nameless
+// contact — which the row labels with its first email — is seeded in the middle
+// and must land last instead of sitting between "Bob" and "Zoe" by that email.
+// "Åse" and "émile" pin the collation: both sort among the ASCII names by the
+// letter they start with, where a byte comparison would send them past "Zoe"
+// into the tail of the list.
+func TestContactsListSortsByNameCaseInsensitively(t *testing.T) {
+	store := newFakeContacts()
+	store.add(addressbook.Contact{Path: "/book/zoe.vcf", DisplayName: "Zoe", Emails: []string{"zoe@example.org"}})
+	store.add(addressbook.Contact{Path: "/book/nameless.vcf", Emails: []string{"aaron@example.org"}})
+	store.add(addressbook.Contact{Path: "/book/alice.vcf", DisplayName: "alice", Emails: []string{"alice@example.org"}})
+	store.add(addressbook.Contact{Path: "/book/bob.vcf", DisplayName: "Bob", Emails: []string{"bob@example.org"}})
+	store.add(addressbook.Contact{Path: "/book/emile.vcf", DisplayName: "émile", Emails: []string{"emile@example.org"}})
+	store.add(addressbook.Contact{Path: "/book/ase.vcf", DisplayName: "Åse", Emails: []string{"ase@example.org"}})
+	s := contactsTestServer(t, &fakeContactsFactory{store: store})
+
+	rec := getContacts(t, s, contactsUser(), "/contacts", s.handleContacts)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	// "Åse" reads as an A and "émile" as an E, because the names compare by
+	// English collation rather than by byte; the nameless row, labelled with the
+	// email it falls back to, reads after every named one instead of between
+	// them.
+	want := []string{"alice", "Åse", "Bob", "émile", "Zoe", "aaron@example.org"}
+	if got := contactNameOrder(t, rec.Body.String()); !slices.Equal(got, want) {
+		t.Errorf("the list reads %v, want %v", got, want)
+	}
+}
+
+// TestContactRowsSortsInParallel proves the sort can run in the concurrent
+// renders an HTTP server gives it: a collator is not safe for shared use, so
+// the pool must hand each caller its own, and one shared collator would make
+// this test fail under -race.
+func TestContactRowsSortsInParallel(t *testing.T) {
+	contacts := []addressbook.Contact{
+		{Path: "/book/zoe.vcf", DisplayName: "Zoe"},
+		{Path: "/book/emile.vcf", DisplayName: "émile"},
+		{Path: "/book/ase.vcf", DisplayName: "Åse"},
+	}
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			rows := contactRows(contacts, "")
+			var names []string
+			for _, row := range rows {
+				names = append(names, row.DisplayName)
+			}
+			if want := []string{"Åse", "émile", "Zoe"}; !slices.Equal(names, want) {
+				t.Errorf("the list reads %v, want %v", names, want)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// TestContactRowsSortsByPathOnATiedName proves the tiebreak: a book holding two
+// contacts called the same thing renders them in resource-path order, so a
+// reload cannot swap the two rows.
+func TestContactRowsSortsByPathOnATiedName(t *testing.T) {
+	rows := contactRows([]addressbook.Contact{
+		{Path: "/book/b-smith.vcf", DisplayName: "Alex Smith"},
+		{Path: "/book/a-smith.vcf", DisplayName: "Alex Smith"},
+	}, "")
+	var paths []string
+	for _, row := range rows {
+		paths = append(paths, row.Path)
+	}
+	if want := []string{"/book/a-smith.vcf", "/book/b-smith.vcf"}; !slices.Equal(paths, want) {
+		t.Errorf("tied names read %v, want %v", paths, want)
+	}
+}
+
+// TestContactEditKeepsTheActiveSearch proves the row's Edit link carries the
+// active search, so editing a contact from a filtered list returns to that
+// filtered list rather than to the whole address book.
+func TestContactEditKeepsTheActiveSearch(t *testing.T) {
+	s := contactsTestServer(t, &fakeContactsFactory{store: seededContacts()})
+
+	filtered := getContacts(t, s, contactsUser(), "/contacts?q=bob", s.handleContacts).Body.String()
+	if !strings.Contains(filtered, `hx-get="/contacts/edit?path=%2Fbook%2Fbob.vcf&amp;q=bob"`) {
+		t.Errorf("the filtered list's Edit link does not carry the search:\n%s", filtered)
+	}
+
+	unfiltered := getContacts(t, s, contactsUser(), "/contacts", s.handleContacts).Body.String()
+	if !strings.Contains(unfiltered, `hx-get="/contacts/edit?path=%2Fbook%2Fbob.vcf"`) {
+		t.Errorf("the unfiltered list's Edit link does not name the contact path:\n%s", unfiltered)
+	}
+	if strings.Contains(unfiltered, "&amp;q=") {
+		t.Errorf("an unfiltered list's Edit link carries an empty search:\n%s", unfiltered)
+	}
+}
+
+// contactNameOrder returns the display names the list rendered, in the order it
+// rendered them, so an assertion reads the order the person reads.
+func contactNameOrder(t *testing.T, body string) []string {
+	t.Helper()
+	const open = `class="contact-name">`
+	var names []string
+	for rest := body; ; {
+		start := strings.Index(rest, open)
+		if start < 0 {
+			return names
+		}
+		rest = rest[start+len(open):]
+		end := strings.Index(rest, "</span>")
+		if end < 0 {
+			t.Fatalf("a rendered contact name has no closing span:\n%s", body)
+		}
+		names = append(names, rest[:end])
+		rest = rest[end:]
+	}
 }
 
 func TestContactsPageListsAndCarriesCredentials(t *testing.T) {

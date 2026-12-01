@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"io/fs"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -12,7 +13,9 @@ import (
 // filters compose from the grammar's page shape: one column, two form measures
 // wide, centred in the shell and spaced by the rhythm ladder. Before it, these
 // three surfaces had no page rule at all, so a fieldset stretched across the
-// whole shell.
+// whole shell. The column is asserted on `.page` itself because contacts — the
+// one surface whose second column is a list — widens it to its own measure
+// instead (pinned in TestAppCSSContactsComposesFormBesideTheBook).
 func TestAppCSSAccountPagesAreOneMeasuredColumn(t *testing.T) {
 	css := servedStylesheet(t)
 	page := cssRule(t, css, ".page")
@@ -33,6 +36,21 @@ func TestAppCSSAccountPagesAreOneMeasuredColumn(t *testing.T) {
 			t.Errorf("app.css has no %q rule, so the surface never joins the page column", sel)
 		}
 	}
+}
+
+// cssRem returns the rem value of a custom property on :root, so an assertion
+// about a measure compares numbers instead of restating them.
+func cssRem(t *testing.T, root, name string) float64 {
+	t.Helper()
+	value, ok := strings.CutSuffix(strings.TrimSuffix(cssValue(t, root, name), ";"), "rem")
+	if !ok {
+		t.Fatalf("%s is not a rem value", name)
+	}
+	rem, err := strconv.ParseFloat(value, 64)
+	if err != nil {
+		t.Fatalf("parse %s: %v", name, err)
+	}
+	return rem
 }
 
 // TestAppCSSSettingsComposesTwoColumns proves the preferences panel and the
@@ -75,6 +93,27 @@ func TestAppCSSContactsComposesFormBesideTheBook(t *testing.T) {
 	contacts := cssRule(t, css, ".contacts.page")
 	if !strings.Contains(contacts, "grid-template-columns: minmax(0, var(--measure-form)) minmax(0, 1fr)") {
 		t.Errorf(".contacts.page is not a form measure beside a flexible list:\n%s", contacts)
+	}
+
+	// The list track is why the page is wider than the shared column: at two form
+	// measures it read 456px against the form's 480px. Contacts takes
+	// --measure-contacts and the page column's own centring, and the token sits
+	// between the page column and the shell, so the wider page still fits inside
+	// the shell it is centred in.
+	if !strings.Contains(contacts, "max-width: var(--measure-contacts)") {
+		t.Errorf(".contacts.page does not take the contacts measure:\n%s", contacts)
+	}
+	root := cssRule(t, css, ":root")
+	contactsMeasure := cssRem(t, root, "--measure-contacts")
+	form := cssRem(t, root, "--measure-form")
+	shell := cssRem(t, root, "--shell-measure")
+	// The page column is two form measures plus a pane gap, so beating the two
+	// measures is what widens the list track.
+	if contactsMeasure <= 2*form {
+		t.Errorf("--measure-contacts (%grem) is no wider than the page column's two form measures (%grem), so the list track does not grow", contactsMeasure, 2*form)
+	}
+	if contactsMeasure > shell {
+		t.Errorf("--measure-contacts (%grem) is wider than --shell-measure (%grem), so the shell clips it and the extra width never renders", contactsMeasure, shell)
 	}
 
 	panels := strings.Join([]string{".contact-form", ".contacts-list"}, ",\n")
