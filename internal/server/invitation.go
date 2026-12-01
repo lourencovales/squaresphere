@@ -12,6 +12,7 @@ import (
 
 	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
 	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
+	"git.assilvestrar.club/lourenco/webmail/internal/uerr"
 )
 
 // The intents the message view's RSVP banner posts. They name the user's choice
@@ -286,8 +287,10 @@ func (s *Server) storeAttendeeResponse(ctx context.Context, user *AuthUser, inv 
 	}
 	if stored != nil && staleRevision(stored.master, inv.master) {
 		// A re-delivered REQUEST for a revision the user already superseded must
-		// not roll the stored copy back (design §5.4's staleness rule).
-		return errStaleInvitation
+		// not roll the stored copy back (design §5.4's staleness rule). The
+		// sentence is wrapped so the banner renders it verbatim; the sentinel
+		// stays matchable through the wrapper.
+		return uerr.WithMessage(errStaleInvitation, errStaleInvitation.Error())
 	}
 	if stored != nil {
 		cal, err := encodeCalendar([]calendar.Event{inv.master})
@@ -375,7 +378,10 @@ func (s *Server) sendReply(ctx context.Context, user *AuthUser, inv *invitation,
 	if err != nil {
 		s.logger.ErrorContext(ctx, "invitation: build reply",
 			"request_id", RequestID(ctx), "user", user.Username, "uid", inv.master.UID, "error", err)
-		return err
+		// The clip that could not be prepared carries the address parser's own
+		// text, and a sender chose part of it: only the sentence reaches the
+		// banner, the cause stays on the log line above.
+		return uerr.WithMessage(err, "The response email could not be prepared.")
 	}
 	if err := s.sender.Send(ctx, user.Username, user.Password, out); err != nil {
 		s.logger.ErrorContext(ctx, "invitation: send reply",
@@ -573,7 +579,12 @@ func invitationFailure(err error) string {
 	case errors.Is(err, errInvitationSend), errors.Is(err, errReplyUnavailable):
 		return "The response email could not be sent. Please try again."
 	default:
-		return err.Error()
+		// Every cause that reaches this branch is operator detail, or a sentence
+		// the failing step wrapped with uerr.WithMessage. PageMessage renders the
+		// vouched-for sentence and the taxonomy's generic fallback otherwise; it
+		// never renders a cause's own text, so the banner cannot show developer
+		// wording or a value a sender chose.
+		return uerr.PageMessage(err)
 	}
 }
 
