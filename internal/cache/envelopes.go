@@ -30,15 +30,6 @@ type Envelope struct {
 	// the envelope cache never fetches a body of its own, so an unopened row is
 	// subject-only.
 	Snippet string
-	// DecodeState is 0 for a row whose header block parsed as it stood and 1 for
-	// one sync had to salvage; DecodeErr then describes what was dropped and
-	// DecodeAttempts says the row is the product of a failed decode. The row is
-	// still written and rendered — a message the app cannot fully read is
-	// bookkeeping, not a batch failure — and these three are kept across a later
-	// write that carries no decode information, so a resync cannot erase them.
-	DecodeState    int16
-	DecodeErr      string
-	DecodeAttempts int32
 }
 
 // ListFilter narrows a cached message list without leaving the envelope
@@ -92,33 +83,40 @@ func NewEnvelopeRepository(pool *pgxpool.Pool) *EnvelopeRepository {
 }
 
 // envelopeColumns is the projection every read shares, in scan order.
-const envelopeColumns = `user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate, snippet, decode_state, decode_error, decode_attempts`
+const envelopeColumns = `user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate, snippet`
+
+// envelopeOrder is the total order every paging read returns: newest internal
+// date first, with the UID breaking ties so the order is stable across pages.
+// Rows with no INTERNALDATE (SQL NULL) sort after every dated row. It is the
+// order ticket 09's index is built against, so it is written once.
+const envelopeOrder = `ORDER BY internaldate DESC NULLS LAST, uid DESC`
+
+// limitOffset is the page-bounds clause closing a paging read: its two
+// placeholders are numbered after the n bind arguments already collected.
+func limitOffset(n int) string {
+	return fmt.Sprintf("LIMIT $%d OFFSET $%d", n+1, n+2)
+}
 
 // upsertEnvelope is the single-row upsert shared by Upsert and UpsertBatch.
 //
-// A write that carries no decode bookkeeping — every plain resync of a readable
-// message — keeps the mark already on the row instead of blanking it, which is
-// how snippet survives too. A write that does carry it (the message was fetched
-// again and failed decoding again) replaces it.
+// A plain resync — a message whose metadata was fetched again unchanged — keeps
+// the snippet already on the row instead of blanking it: the envelope carries no
+// body, so a write is not evidence the preview is stale.
 const upsertEnvelope = `
-INSERT INTO envelope_cache (user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate, decode_state, decode_error, decode_attempts)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+INSERT INTO envelope_cache (user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT (user_id, mailbox, uidvalidity, uid) DO UPDATE SET
 	flags        = EXCLUDED.flags,
 	envelope     = EXCLUDED.envelope,
 	modseq       = EXCLUDED.modseq,
 	size         = EXCLUDED.size,
-	internaldate = EXCLUDED.internaldate,
-	decode_state    = CASE WHEN EXCLUDED.decode_state = 0 AND EXCLUDED.decode_error = '' THEN envelope_cache.decode_state ELSE EXCLUDED.decode_state END,
-	decode_error    = CASE WHEN EXCLUDED.decode_state = 0 AND EXCLUDED.decode_error = '' THEN envelope_cache.decode_error ELSE EXCLUDED.decode_error END,
-	decode_attempts = CASE WHEN EXCLUDED.decode_attempts = 0 THEN envelope_cache.decode_attempts ELSE EXCLUDED.decode_attempts END`
+	internaldate = EXCLUDED.internaldate`
 
 // upsertEnvelopeArgs lists the upsert's bind arguments in placeholder order.
 func upsertEnvelopeArgs(e Envelope) []any {
 	return []any{
 		e.UserID, e.Mailbox, e.UIDValidity, e.UID, e.Flags, e.Envelope,
 		e.ModSeq, e.Size, nullableTime(e.InternalDate),
-		e.DecodeState, e.DecodeErr, e.DecodeAttempts,
 	}
 }
 
@@ -173,7 +171,6 @@ func scanEnvelope(row rowScanner) (Envelope, error) {
 	if err := row.Scan(
 		&e.UserID, &e.Mailbox, &e.UIDValidity, &e.UID, &e.Flags, &e.Envelope,
 		&e.ModSeq, &e.Size, &internalDate, &snippet,
-		&e.DecodeState, &e.DecodeErr, &e.DecodeAttempts,
 	); err != nil {
 		return Envelope{}, err
 	}
@@ -202,7 +199,7 @@ func (r *EnvelopeRepository) List(ctx context.Context, userID int64, mailbox str
 	query := `SELECT ` + envelopeColumns + `
 FROM envelope_cache
 WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3
-ORDER BY internaldate DESC NULLS LAST, uid DESC
+` + envelopeOrder + `
 LIMIT $4 OFFSET $5`
 	rows, err := r.pool.Query(ctx, query, userID, mailbox, uidValidity, limit, offset)
 	if err != nil {
@@ -247,18 +244,14 @@ func (r *EnvelopeRepository) ListFiltered(ctx context.Context, userID int64, mai
 	if offset < 0 {
 		return nil, fmt.Errorf("list filtered envelopes %d/%q: offset must not be negative, got %d", userID, mailbox, offset)
 	}
+	conds, args := listFilterConds(userID, mailbox, uidValidity, f)
 	query := `SELECT ` + envelopeColumns + `
 FROM envelope_cache
-WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3
-  AND ($4 = '' OR strpos(lower(envelope->>'subject'), lower($4)) > 0 OR EXISTS (
-        SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(envelope->'from') = 'array' THEN envelope->'from' ELSE '[]'::jsonb END) AS a
-        WHERE strpos(lower(coalesce(a->>'name', '')), lower($4)) > 0
-           OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($4)) > 0))
-  AND (flags & $5) = $5
-  AND (flags & $6) = 0
-ORDER BY internaldate DESC NULLS LAST, uid DESC
-LIMIT $7 OFFSET $8`
-	rows, err := r.pool.Query(ctx, query, userID, mailbox, uidValidity, f.Text, f.HasFlags, f.NotFlags, limit, offset)
+WHERE ` + conds + `
+` + envelopeOrder + `
+` + limitOffset(len(args))
+	args = append(args, limit, offset)
+	rows, err := r.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list filtered envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
 	}
@@ -281,21 +274,30 @@ LIMIT $7 OFFSET $8`
 // CountFiltered counts the cached envelopes matching f, using the same
 // predicates as ListFiltered so a page and its match count cannot disagree.
 func (r *EnvelopeRepository) CountFiltered(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f ListFilter) (int, error) {
-	const query = `
+	conds, args := listFilterConds(userID, mailbox, uidValidity, f)
+	query := `
 SELECT count(*)
 FROM envelope_cache
-WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3
+WHERE ` + conds
+	var n int
+	if err := r.pool.QueryRow(ctx, query, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count filtered envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	return n, nil
+}
+
+// listFilterConds returns the WHERE body a filtered list and its match count
+// share, and its bind arguments in placeholder order, so the page and the count
+// cannot disagree. A zero field is guarded in SQL rather than omitted, so both
+// callers send one statement.
+func listFilterConds(userID int64, mailbox string, uidValidity uint32, f ListFilter) (string, []any) {
+	return `user_id = $1 AND mailbox = $2 AND uidvalidity = $3
   AND ($4 = '' OR strpos(lower(envelope->>'subject'), lower($4)) > 0 OR EXISTS (
         SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(envelope->'from') = 'array' THEN envelope->'from' ELSE '[]'::jsonb END) AS a
         WHERE strpos(lower(coalesce(a->>'name', '')), lower($4)) > 0
            OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($4)) > 0))
   AND (flags & $5) = $5
-  AND (flags & $6) = 0`
-	var n int
-	if err := r.pool.QueryRow(ctx, query, userID, mailbox, uidValidity, f.Text, f.HasFlags, f.NotFlags).Scan(&n); err != nil {
-		return 0, fmt.Errorf("count filtered envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
-	}
-	return n, nil
+  AND (flags & $6) = 0`, []any{userID, mailbox, uidValidity, f.Text, f.HasFlags, f.NotFlags}
 }
 
 // SetFlag sets or clears the bits in flag on the envelope keyed by

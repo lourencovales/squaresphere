@@ -143,7 +143,7 @@ func (f *fakeCalendar) DeleteObject(_ context.Context, path string) error {
 // fakeCalendarFactory records the credentials it was handed and returns one
 // fake store, so a test can assert the session password reached the seam.
 type fakeCalendarFactory struct {
-	store    *fakeCalendar
+	store    CalendarStore
 	username string
 	password string
 }
@@ -170,13 +170,19 @@ func (f *fakeCalendarPrefs) GetCalendarPrefs(context.Context, int64) ([]store.Ca
 	return f.prefs, nil
 }
 
-func (f *fakeCalendarPrefs) SaveCalendarPrefs(_ context.Context, _ int64, prefs []store.CalendarPref) error {
+func (f *fakeCalendarPrefs) SaveCalendarPref(_ context.Context, _ int64, pref store.CalendarPref) error {
 	if f.saveErr != nil {
 		return f.saveErr
 	}
 	f.saveCalls++
-	f.saved = prefs
-	f.prefs = prefs
+	f.saved = []store.CalendarPref{pref}
+	merged := make([]store.CalendarPref, 0, len(f.prefs)+1)
+	for _, p := range f.prefs {
+		if p.CalendarPath != pref.CalendarPath {
+			merged = append(merged, p)
+		}
+	}
+	f.prefs = append(merged, pref)
 	return nil
 }
 
@@ -625,7 +631,7 @@ func TestCalendarVisibilityPersistsAndHidesEvents(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	if prefs.saveCalls != 1 {
-		t.Fatalf("SaveCalendarPrefs calls = %d, want 1", prefs.saveCalls)
+		t.Fatalf("SaveCalendarPref calls = %d, want 1", prefs.saveCalls)
 	}
 	if len(prefs.saved) != 1 || prefs.saved[0].Visible || prefs.saved[0].CalendarPath != "/cal/home" {
 		t.Fatalf("saved prefs = %+v", prefs.saved)
@@ -2036,5 +2042,100 @@ func TestCalendarDeleteConfirmSubmitsTheSeriesDelete(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "Event deleted.") {
 		t.Errorf("response missing the deleted notice:\n%s", rec.Body.String())
+	}
+}
+
+// TestCalendarWriteBuildsOnePage is ticket 17's reproduction. A write handler
+// built the whole agenda before it validated and again after the write: a
+// successful save or delete paid two event-window loads over every visible
+// calendar, and a rejected one paid a load that existed only to echo the
+// message. Each case pins the load count and the branch's rendered text, so the
+// fix must remove the duplicate load without changing what the page says.
+func TestCalendarWriteBuildsOnePage(t *testing.T) {
+	start := withinWindow(1, 9)
+	tests := []struct {
+		name string
+		post func(*Server) *httptest.ResponseRecorder
+		// wantLoads is the number of event-window queries the handler may run.
+		wantLoads int
+		// wantBody are the fragments the rendered page must carry.
+		wantBody []string
+	}{
+		{
+			name: "a save that succeeds",
+			post: func(s *Server) *httptest.ResponseRecorder {
+				return calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+					"csrf_token": {"csrf-1"},
+					"calendar":   {"/cal/work"},
+					"title":      {"Project sync"},
+					"from":       {start.Format("2006-01-02T15:04")},
+					"to":         {start.Add(time.Hour).Format("2006-01-02T15:04")},
+					"timezone":   {"UTC"},
+				}, calendarUser(), s.handleCalendarSave)
+			},
+			wantLoads: 1,
+			wantBody:  []string{"Event saved.", "Project sync"},
+		},
+		{
+			name: "a save that is rejected",
+			post: func(s *Server) *httptest.ResponseRecorder {
+				return calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+					"csrf_token": {"csrf-1"},
+					"calendar":   {"/cal/work"},
+					"title":      {""},
+					"from":       {start.Format("2006-01-02T15:04")},
+					"to":         {start.Add(time.Hour).Format("2006-01-02T15:04")},
+					"timezone":   {"UTC"},
+				}, calendarUser(), s.handleCalendarSave)
+			},
+			wantLoads: 1,
+			wantBody:  []string{"Add a title.", `name="calendar"`},
+		},
+		{
+			name: "a delete that succeeds",
+			post: func(s *Server) *httptest.ResponseRecorder {
+				return calendarRequest(t, http.MethodPost, "/calendar/delete", url.Values{
+					"csrf_token": {"csrf-1"},
+					"path":       {"/cal/work/e.ics"},
+					"scope":      {"series"},
+				}, calendarUser(), s.handleCalendarDelete)
+			},
+			wantLoads: 1,
+			wantBody:  []string{"Event deleted.", `<section class="calendar" id="calendar"`},
+		},
+		{
+			name: "a delete that is rejected",
+			post: func(s *Server) *httptest.ResponseRecorder {
+				return calendarRequest(t, http.MethodPost, "/calendar/delete", url.Values{
+					"csrf_token": {"csrf-1"},
+				}, calendarUser(), s.handleCalendarDelete)
+			},
+			wantLoads: 1,
+			wantBody:  []string{"No event was selected.", `<section class="calendar" id="calendar"`},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fc := newFakeCalendar()
+			fc.calendars = []calendar.Calendar{workCalendar()}
+			fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+				icsEventStamped("e.ics", "Project sync", start, start.Add(time.Hour), "20260601T120000Z", ""))}
+			s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, &fakeCalendarPrefs{})
+			fc.queryPaths = nil
+
+			rec := tt.post(s)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+			}
+			if got := len(fc.queryPaths); got != tt.wantLoads {
+				t.Errorf("the handler loaded the event window %d times, want %d", got, tt.wantLoads)
+			}
+			body := rec.Body.String()
+			for _, want := range tt.wantBody {
+				if !strings.Contains(body, want) {
+					t.Errorf("the page is missing %q:\n%s", want, body)
+				}
+			}
+		})
 	}
 }

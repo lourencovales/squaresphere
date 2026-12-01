@@ -2,10 +2,13 @@ package imap
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
 	goimap "github.com/emersion/go-imap/v2"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
 )
 
 // TestDecodeEnvelopeDecodesHeaders proves the raw HEADER.FIELDS bytes become the
@@ -161,6 +164,82 @@ func attachmentPart(typ, subtype string) *goimap.BodyStructureSinglePart {
 	}
 }
 
+// TestAttachmentFlagAgreesWithReader proves the folder list's paperclip and the
+// reader's attachment list are one verdict. hasAttachment answers from the
+// BODYSTRUCTURE the list has already fetched; the reader answers from the parts
+// it parsed. They disagreed on ticket 01's shape — a message whose only
+// attachment is a named text/plain part — because the list kept a media-type
+// rule of its own: the reader listed the file and the list showed no paperclip.
+func TestAttachmentFlagAgreesWithReader(t *testing.T) {
+	const namedPartMessage = "From: Ana <ana@example.test>\r\n" +
+		"MIME-Version: 1.0\r\n" +
+		"Content-Type: multipart/mixed; boundary=\"b\"\r\n" +
+		"\r\n" +
+		"--b\r\n" +
+		"Content-Type: text/plain; charset=utf-8\r\n" +
+		"\r\n" +
+		"PLAIN BODY\r\n" +
+		"--b\r\n" +
+		"Content-Type: text/plain; name=\"log.txt\"\r\n" +
+		"\r\n" +
+		"LOG TEXT\r\n" +
+		"--b--\r\n"
+	const inlineImageMessage = "From: Ana <ana@example.test>\r\n" +
+		"MIME-Version: 1.0\r\n" +
+		"Content-Type: multipart/related; boundary=\"b\"\r\n" +
+		"\r\n" +
+		"--b\r\n" +
+		"Content-Type: text/html; charset=utf-8\r\n" +
+		"\r\n" +
+		"<p>HTML BODY</p>\r\n" +
+		"--b\r\n" +
+		"Content-Type: image/png; name=\"pixel.png\"\r\n" +
+		"Content-Disposition: inline\r\n" +
+		"Content-Transfer-Encoding: base64\r\n" +
+		"\r\n" +
+		"iVBORw0K\r\n" +
+		"--b--\r\n"
+
+	cases := []struct {
+		name    string
+		message string
+		bs      goimap.BodyStructure
+	}{
+		{
+			name:    "named plain part is the only attachment",
+			message: namedPartMessage,
+			bs: &goimap.BodyStructureMultiPart{Subtype: "mixed", Children: []goimap.BodyStructure{
+				&goimap.BodyStructureSinglePart{Type: "text", Subtype: "plain", Params: map[string]string{"charset": "utf-8"}},
+				&goimap.BodyStructureSinglePart{Type: "text", Subtype: "plain", Params: map[string]string{"name": "log.txt"}},
+			}},
+		},
+		{
+			name:    "unnamed plain body only",
+			message: "From: Ana <ana@example.test>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nPLAIN BODY\r\n",
+			bs:      &goimap.BodyStructureSinglePart{Type: "text", Subtype: "plain", Params: map[string]string{"charset": "utf-8"}},
+		},
+		{
+			name:    "inline image under multipart related",
+			message: inlineImageMessage,
+			bs: &goimap.BodyStructureMultiPart{Subtype: "related", Children: []goimap.BodyStructure{
+				&goimap.BodyStructureSinglePart{Type: "text", Subtype: "html", Params: map[string]string{"charset": "utf-8"}},
+				inlinePart("image", "png"),
+			}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			parsed, err := mailparse.Parse(strings.NewReader(tc.message), mailparse.Options{})
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if flagged, readerLists := hasAttachment(tc.bs), len(parsed.Attachments) > 0; flagged != readerLists {
+				t.Errorf("hasAttachment = %t, the reader lists %d attachment(s), want one verdict", flagged, len(parsed.Attachments))
+			}
+		})
+	}
+}
+
 // TestHasAttachment covers the BODYSTRUCTURE verdict: a plain text leaf is not
 // an attachment, an attachment disposition is, and a non-text leaf is.
 func TestHasAttachment(t *testing.T) {
@@ -202,11 +281,27 @@ func TestHasAttachment(t *testing.T) {
 			want: true,
 		},
 		{
+			// The reader lists an inline image in its attachment strip (Classify
+			// calls every non-text part an attachment), so the paperclip must
+			// follow it: one predicate, as TestAttachmentFlagAgreesWithReader
+			// requires. This row pinned the opposite while the list kept its own
+			// rule.
 			name: "inline image under multipart related",
 			bs: &goimap.BodyStructureMultiPart{Subtype: "related", Children: []goimap.BodyStructure{
 				&goimap.BodyStructureSinglePart{Type: "text", Subtype: "html"},
 				inlinePart("image", "png"),
 			}},
+			want: true,
+		},
+		{
+			// Ticket 01: a named text/plain part is an attachment the reader
+			// lists, so it raises the paperclip.
+			name: "named text part",
+			bs: &goimap.BodyStructureMultiPart{Subtype: "mixed", Children: []goimap.BodyStructure{
+				&goimap.BodyStructureSinglePart{Type: "text", Subtype: "plain"},
+				&goimap.BodyStructureSinglePart{Type: "text", Subtype: "plain", Params: map[string]string{"name": "log.txt"}},
+			}},
+			want: true,
 		},
 		{
 			name: "real attachment under multipart related",

@@ -52,6 +52,11 @@ type IndexStore interface {
 	// the destination UIDs only the server knows, so its row is dropped rather
 	// than patched. Invalidating a mailbox with no row is not an error.
 	Invalidate(ctx context.Context, userID int64, mailbox string) error
+	// RecordExpunged subtracts n from the mailbox's cached message count, so the
+	// validation ladder's append-only predicate still reconciles the server's
+	// smaller EXISTS with the index after the app itself expunged messages. The
+	// count never goes below zero, and a mailbox with no row is not an error.
+	RecordExpunged(ctx context.Context, userID int64, mailbox string, n uint32) error
 }
 
 // IndexRepository reads and writes the mailbox_index table.
@@ -84,9 +89,7 @@ FROM mailbox_index WHERE user_id = $1 AND mailbox = $2`
 }
 
 // Update writes the mailbox index for s, inserting it when the mailbox has not
-// been synced yet and replacing the sync values when it has. Columns owned by
-// later sync stages (uid_list, sort_field, valid) are left at their defaults
-// or untouched.
+// been synced yet and replacing the sync values when it has.
 func (r *IndexRepository) Update(ctx context.Context, s MailboxState) error {
 	const query = `
 INSERT INTO mailbox_index (user_id, mailbox, uidvalidity, uidnext, highestmodseq, exists_count, syncing)
@@ -101,6 +104,28 @@ ON CONFLICT (user_id, mailbox) DO UPDATE SET
 		s.UserID, s.Mailbox, s.UIDValidity, s.UIDNext, s.HighestModSeq, s.Exists, s.Syncing,
 	); err != nil {
 		return fmt.Errorf("update mailbox index %d/%q: %w", s.UserID, s.Mailbox, err)
+	}
+	return nil
+}
+
+// RecordExpunged subtracts n from the mailbox's cached message count, so the
+// count describes the folder the app left behind rather than the one it found.
+// The delete and move paths drop the envelope rows themselves and call this so
+// the next validation ladder's append-only rung still holds: without it the
+// server's smaller EXISTS fails that rung and the whole folder is rebuilt.
+//
+// GREATEST floors the count at zero, so a batch that overlaps an expunge the
+// cache already recorded cannot wrap the column; a mailbox with no index row is
+// untouched, which is not an error — the next sync rebuilds it from nothing.
+func (r *IndexRepository) RecordExpunged(ctx context.Context, userID int64, mailbox string, n uint32) error {
+	if n == 0 {
+		return nil
+	}
+	const query = `
+UPDATE mailbox_index SET exists_count = GREATEST(exists_count - $3, 0)
+WHERE user_id = $1 AND mailbox = $2`
+	if _, err := r.pool.Exec(ctx, query, userID, mailbox, int64(n)); err != nil {
+		return fmt.Errorf("record expunge in mailbox index %d/%q: %w", userID, mailbox, err)
 	}
 	return nil
 }

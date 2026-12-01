@@ -20,11 +20,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"git.assilvestrar.club/lourenco/webmail"
 	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
+	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
 	"git.assilvestrar.club/lourenco/webmail/internal/updates"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
@@ -209,6 +211,21 @@ func benchViewRequest(target string) *http.Request {
 	return httptest.NewRequest(http.MethodGet, target, nil).WithContext(ctx)
 }
 
+// benchHTMLViewRequest is benchViewRequest for a reader whose body preference is
+// HTML, so the open benchmarks measure the sanitize-and-frame path. The default
+// reader extracts the HTML part's text instead, which costs a different (and
+// much smaller) amount and touches none of the message-frame work.
+func benchHTMLViewRequest(target string) *http.Request {
+	req := benchViewRequest(target)
+	ctx := context.WithValue(context.Background(), authUserKey{}, &AuthUser{
+		ID:             7,
+		Username:       "test1@example.test",
+		Password:       "s3cret",
+		BodyPreference: bodyHTML,
+	})
+	return req.WithContext(ctx)
+}
+
 // benchUpdatesRequest builds the authenticated long-poll request for INBOX.
 func benchUpdatesRequest() *http.Request {
 	return benchViewRequest("/mail/updates?folder=INBOX&page=1")
@@ -230,4 +247,181 @@ func reportLatency(b *testing.B, durations []time.Duration) {
 	}
 	b.ReportMetric(percentile(50), "p50-ms")
 	b.ReportMetric(percentile(95), "p95-ms")
+}
+
+// benchCapFiller is the paragraph the cap-sized message repeats: ordinary
+// marketing copy in the shape of the fixture's own body, long enough that the
+// repetition loop does not dominate the build.
+const benchCapFiller = `<p style="font-size:16px;line-height:1.5;margin:0 0 16px 0">
+Our annual clearance is here. Save up to 50% across the whole store, on brands
+you already love and a few you are about to. Offer ends Sunday, and the codes
+below are valid in every region we ship to.</p>
+`
+
+// benchCapInput returns the open input with its HTML part grown to the parser's
+// per-part cap: the largest part a sender can hand the reader before the open
+// fetch truncates it.
+func benchCapInput() mailparse.Input {
+	var body strings.Builder
+	body.WriteString("<!doctype html>\n<html><head><title>Spring sale</title></head>\n<body>\n")
+	for body.Len() < int(mailparse.DefaultMaxPartBytes) {
+		body.WriteString(benchCapFiller)
+	}
+	body.WriteString("</body></html>\n")
+	html := body.String()
+	if len(html) > int(mailparse.DefaultMaxPartBytes) {
+		html = html[:mailparse.DefaultMaxPartBytes]
+	}
+
+	input := benchOpenInput
+	input.Parts = []mailparse.TextPart{{
+		Section:   []int{1},
+		MediaType: "text/html",
+		Charset:   "utf-8",
+		Encoding:  "8bit",
+		Bytes:     []byte(html),
+	}}
+	return input
+}
+
+// BenchmarkMessageOpenAtThePartCap measures the open path at the per-part cap,
+// in two shapes, because the ticket-12 work is invisible at 1.6 KB:
+//
+//   - "cache hit" repeats the same message, so the render cache serves the
+//     sanitized body and what remains is the work the cache did not cover: the
+//     self-dark scan over the raw part and building the sandboxed frame
+//     document. This is the case the reader pays on every open of a long
+//     message, and the case the ticket's threshold is measured on.
+//   - "cache miss" advances the UID every iteration, so the sanitizer runs too;
+//     it bounds what the two uncached calls cost next to a real sanitize.
+func BenchmarkMessageOpenAtThePartCap(b *testing.B) {
+	b.Run("cache hit", func(b *testing.B) {
+		s := benchViewServer(b, &fakeMessageStore{}, &benchMessageSource{input: benchCapInput()})
+		req := benchHTMLViewRequest("/mail/message?folder=INBOX&page=1&uid=1")
+		// One open first, so the measured iterations all hit the render cache.
+		if warm := httptest.NewRecorder(); true {
+			s.handleMailMessage(warm, req)
+			if warm.Code != http.StatusOK {
+				b.Fatalf("warm-up open status = %d, want 200", warm.Code)
+			}
+		}
+		for b.Loop() {
+			rec := httptest.NewRecorder()
+			s.handleMailMessage(rec, req)
+			if rec.Code != http.StatusOK {
+				b.Fatalf("open status = %d, want 200", rec.Code)
+			}
+		}
+	})
+
+	b.Run("cache miss", func(b *testing.B) {
+		s := benchViewServer(b, &fakeMessageStore{}, &benchMessageSource{input: benchCapInput()})
+		for i := 0; b.Loop(); i++ {
+			req := benchHTMLViewRequest(fmt.Sprintf("/mail/message?folder=INBOX&page=1&uid=%d", i+1))
+			rec := httptest.NewRecorder()
+			s.handleMailMessage(rec, req)
+			if rec.Code != http.StatusOK {
+				b.Fatalf("open status = %d, want 200", rec.Code)
+			}
+		}
+	})
+}
+
+// TestFrameDocumentComesFromTheRenderCache proves the frame document is cached
+// and served, not rebuilt: an entry seeded under the frame's own key — the body's
+// key extended with the dark answer and the return path — is what the view
+// renders, so a hit does no parse (ticket 12).
+func TestFrameDocumentComesFromTheRenderCache(t *testing.T) {
+	const (
+		folder = "INBOX"
+		origin = "http://example.com"
+		body   = `<p style="color:#111">hi</p>`
+	)
+	const sentinel = "<!doctype html><p>frame served from the cache</p>"
+	user := htmlReader()
+
+	probe := remoteServer(t, htmlOnlySource(body), nil)
+	warm := probe.messageViewPolicy(t.Context(), user, folder, 1, 1, "", darkMailDefault, sanitize.RemoteAsk, origin)
+	if warm.SRCDoc == sentinel {
+		t.Fatal("the probe view already carries the sentinel frame")
+	}
+
+	cache := sanitize.NewRenderCache(8)
+	cache.Put(sanitize.FrameKey(renderCacheKey(user.ID, folder, 1, 0, sanitize.RemoteAsk, origin), warm.DarkFilter, warm.BackURL),
+		sanitize.RenderEntry{Body: sentinel})
+	s := remoteServer(t, htmlOnlySource(body), nil, WithRenderCache(cache))
+
+	hit := s.messageViewPolicy(t.Context(), user, folder, 1, 1, "", darkMailDefault, sanitize.RemoteAsk, origin)
+	if hit.SRCDoc != sentinel {
+		t.Errorf("SRCDoc = %q, want the cached frame document", hit.SRCDoc)
+	}
+
+	// The dark answer is part of the key: a frame built for the other answer is
+	// not served to this view.
+	other := s.messageViewPolicy(t.Context(), user, folder, 1, 1, "", darkMailInverted(warm.DarkFilter), sanitize.RemoteAsk, origin)
+	if other.SRCDoc == sentinel {
+		t.Error("a frame cached for the other dark answer was served")
+	}
+}
+
+// darkMailInverted returns the per-message dark override opposite to on, so a
+// test can flip the one input the frame key shares with the toggle.
+func darkMailInverted(on bool) darkMailOverride {
+	if on {
+		return darkMailOff
+	}
+	return darkMailOn
+}
+
+// TestCachedAndUncachedOpensRenderTheSameDocument proves the cache changes cost,
+// not output: the same message rendered twice on one server (the second open hits
+// the body and frame caches) and once on a fresh server (no cache) produce the
+// same frame document and the same dark decision, for a body that styles itself
+// dark and for one that does not.
+func TestCachedAndUncachedOpensRenderTheSameDocument(t *testing.T) {
+	const (
+		folder = "INBOX"
+		origin = "http://example.com"
+	)
+	// The reader asks for the dark transform; a message that ships its own dark
+	// styling is then left alone, which is the answer the cached entry has to
+	// carry and the one a rescan would have to agree with.
+	reader := htmlReader()
+	reader.DarkMail = true
+
+	for _, tc := range []struct {
+		name       string
+		body       string
+		wantFilter bool
+	}{
+		{
+			name: "self-dark message",
+			body: `<style>@media (prefers-color-scheme: dark){body{background:#111}}</style><p>hi</p>`,
+		},
+		{name: "ordinary message", body: `<p style="color:#111">hi</p>`, wantFilter: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			user := reader
+			cached := remoteServer(t, htmlOnlySource(tc.body), nil)
+			first := cached.messageViewPolicy(t.Context(), user, folder, 1, 1, "", darkMailDefault, sanitize.RemoteAsk, origin)
+			second := cached.messageViewPolicy(t.Context(), user, folder, 1, 1, "", darkMailDefault, sanitize.RemoteAsk, origin)
+
+			fresh := remoteServer(t, htmlOnlySource(tc.body), nil)
+			uncached := fresh.messageViewPolicy(t.Context(), user, folder, 1, 1, "", darkMailDefault, sanitize.RemoteAsk, origin)
+
+			if second.SRCDoc != first.SRCDoc {
+				t.Errorf("the second (cached) open rendered a different document than the first")
+			}
+			if uncached.SRCDoc != first.SRCDoc {
+				t.Errorf("the uncached open rendered a different document than the cached one")
+			}
+			if first.DarkFilter != tc.wantFilter || second.DarkFilter != tc.wantFilter || uncached.DarkFilter != tc.wantFilter {
+				t.Errorf("DarkFilter = %t/%t/%t, want %t on every open",
+					first.DarkFilter, second.DarkFilter, uncached.DarkFilter, tc.wantFilter)
+			}
+			if got := strings.Contains(first.SRCDoc, `data-dark-mail="on"`); got != tc.wantFilter {
+				t.Errorf("frame document carries the dark marker = %t, want %t", got, tc.wantFilter)
+			}
+		})
+	}
 }

@@ -86,13 +86,12 @@ func Cases() []Case {
 		{"rate_limit_windows_and_concurrency", caseRateLimitWindowsAndConcurrency},
 		{"rate_limit_release_is_atomic", caseRateLimitReleaseIsAtomic},
 		{"settings_default_and_replace", caseSettingsDefaultAndReplace},
-		{"calendar_prefs_replace_and_order", caseCalendarPrefsReplaceAndOrder},
+		{"calendar_pref_upsert_is_a_single_row", caseCalendarPrefUpsertIsASingleRow},
 		{"identities_round_trip_and_unique_violation", caseIdentitiesRoundTripAndUniqueViolation},
 		{"render_cache_round_trip_and_invalidation", caseRenderCacheRoundTripAndInvalidation},
 		{"mailbox_index_upsert_is_idempotent", caseMailboxIndexUpsertIsIdempotent},
 		{"mailbox_index_invalidate_drops_the_row", caseMailboxIndexInvalidateDropsTheRow},
 		{"envelope_upsert_is_idempotent", caseEnvelopeUpsertIsIdempotent},
-		{"envelope_decode_bookkeeping", caseEnvelopeDecodeBookkeeping},
 		{"envelope_upsert_batch_is_idempotent", caseEnvelopeUpsertBatchIsIdempotent},
 		{"envelope_list_order_and_null_internaldate", caseEnvelopeListOrderAndNullInternalDate},
 		{"envelope_list_filtered_text_flags_and_count", caseEnvelopeListFilteredTextFlagsAndCount},
@@ -107,6 +106,7 @@ func Cases() []Case {
 		{"search_all_spans_mailboxes_with_folder_attribution", caseSearchAllSpansMailboxesWithFolderAttribution},
 		{"search_partial_word_matches", caseSearchPartialWordMatches},
 		{"search_address_span_matches_single_address", caseSearchAddressSpanMatchesSingleAddress},
+		{"mailbox_index_record_expunged_clamps_at_zero", caseMailboxIndexRecordExpungedClampsAtZero},
 	}
 }
 
@@ -251,7 +251,7 @@ func caseSessionTouchAndCap(ctx context.Context, s Store) error {
 	if err := s.Sessions.Touch(ctx, "conformance-cap-old"); err != nil {
 		return fmt.Errorf("Touch: %w", err)
 	}
-	deleted, err := s.Sessions.CapSessionsPerUser(ctx, userID, 1)
+	deleted, err := s.Sessions.CapSessionsPerUser(ctx, userID, 1, "")
 	if err != nil {
 		return fmt.Errorf("CapSessionsPerUser: %w", err)
 	}
@@ -264,7 +264,33 @@ func caseSessionTouchAndCap(ctx context.Context, s Store) error {
 	if _, err := s.Sessions.Get(ctx, "conformance-cap-new"); !errors.Is(err, session.ErrNotFound) {
 		return fmt.Errorf("Get(stale session) error = %v, want session.ErrNotFound", err)
 	}
-	if _, err := s.Sessions.CapSessionsPerUser(ctx, userID, 0); err == nil {
+
+	// A named keepID survives the cap even when it is the least recently seen
+	// session, which is what the server relies on: the cap runs right after a
+	// login, so the newest row can tie with an older one and lose the
+	// tie-break. Old was touched above, so it is now the most recently seen.
+	if _, err := s.Sessions.Create(ctx, sessionFor("conformance-cap-keep", userID, expires)); err != nil {
+		return fmt.Errorf("create session to keep: %w", err)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if err := s.Sessions.Touch(ctx, "conformance-cap-old"); err != nil {
+		return fmt.Errorf("Touch old again: %w", err)
+	}
+	deleted, err = s.Sessions.CapSessionsPerUser(ctx, userID, 1, "conformance-cap-keep")
+	if err != nil {
+		return fmt.Errorf("CapSessionsPerUser(keep): %w", err)
+	}
+	if deleted != 1 {
+		return fmt.Errorf("CapSessionsPerUser(keep) deleted %d sessions, want 1", deleted)
+	}
+	if _, err := s.Sessions.Get(ctx, "conformance-cap-keep"); err != nil {
+		return fmt.Errorf("the named keep session was evicted: %w", err)
+	}
+	if _, err := s.Sessions.Get(ctx, "conformance-cap-old"); !errors.Is(err, session.ErrNotFound) {
+		return fmt.Errorf("Get(most recently seen session) error = %v, want session.ErrNotFound above a named keepID", err)
+	}
+
+	if _, err := s.Sessions.CapSessionsPerUser(ctx, userID, 0, ""); err == nil {
 		return fmt.Errorf("CapSessionsPerUser(max=0) returned no error; max must be at least 1")
 	}
 	return nil
@@ -529,7 +555,13 @@ func caseSettingsDefaultAndReplace(ctx context.Context, s Store) error {
 	return nil
 }
 
-func caseCalendarPrefsReplaceAndOrder(ctx context.Context, s Store) error {
+// caseCalendarPrefUpsertIsASingleRow pins the upsert (ticket 15): a preference
+// is written one row at a time, keyed by (user_id, calendar_path), so the write
+// never touches another calendar's row. Two upserts for two calendars
+// interleaved — each started from the same read, the shape two browser tabs
+// toggling have — both survive, and a second upsert for one calendar replaces
+// that row's colour and visibility instead of adding a duplicate.
+func caseCalendarPrefUpsertIsASingleRow(ctx context.Context, s Store) error {
 	userID, err := ensureUser(ctx, s, "conformance-calendar@example.org")
 	if err != nil {
 		return err
@@ -541,38 +573,56 @@ func caseCalendarPrefsReplaceAndOrder(ctx context.Context, s Store) error {
 	if len(prefs) != 0 {
 		return fmt.Errorf("calendar prefs = %+v, want none for a fresh user", prefs)
 	}
-	// Saved out of order to prove the read orders by calendar path.
-	all := []store.CalendarPref{
-		{CalendarPath: "/cal/z", Color: "#00ff00", Visible: false},
-		{CalendarPath: "/cal/a", Color: "#ff0000", Visible: true},
+	// Written out of order to prove the read orders by calendar path.
+	work := store.CalendarPref{CalendarPath: "/cal/z", Color: "#00ff00", Visible: true}
+	home := store.CalendarPref{CalendarPath: "/cal/a", Color: "#ff0000", Visible: true}
+	if err := s.CalendarPrefs.SaveCalendarPref(ctx, userID, work); err != nil {
+		return fmt.Errorf("SaveCalendarPref (%s): %w", work.CalendarPath, err)
 	}
-	if err := s.CalendarPrefs.SaveCalendarPrefs(ctx, userID, all); err != nil {
-		return fmt.Errorf("SaveCalendarPrefs: %w", err)
+	if err := s.CalendarPrefs.SaveCalendarPref(ctx, userID, home); err != nil {
+		return fmt.Errorf("SaveCalendarPref (%s): %w", home.CalendarPath, err)
 	}
 	got, err := s.CalendarPrefs.GetCalendarPrefs(ctx, userID)
 	if err != nil {
 		return fmt.Errorf("GetCalendarPrefs: %w", err)
 	}
-	want := []store.CalendarPref{all[1], all[0]}
+	want := []store.CalendarPref{home, work}
 	if !slices.Equal(got, want) {
 		return fmt.Errorf("calendar prefs = %+v, want %+v (ordered by path)", got, want)
 	}
-	// A save replaces the whole set, so a removed calendar leaves no row.
-	if err := s.CalendarPrefs.SaveCalendarPrefs(ctx, userID, all[:1]); err != nil {
-		return fmt.Errorf("SaveCalendarPrefs (subset): %w", err)
+
+	// A second write for one calendar replaces that row and leaves the other
+	// one alone.
+	work.Visible = false
+	work.Color = "#0000ff"
+	if err := s.CalendarPrefs.SaveCalendarPref(ctx, userID, work); err != nil {
+		return fmt.Errorf("SaveCalendarPref (update): %w", err)
 	}
 	got, err = s.CalendarPrefs.GetCalendarPrefs(ctx, userID)
 	if err != nil {
-		return fmt.Errorf("GetCalendarPrefs after replace: %w", err)
+		return fmt.Errorf("GetCalendarPrefs after update: %w", err)
 	}
-	if !slices.Equal(got, all[:1]) {
-		return fmt.Errorf("calendar prefs after replace = %+v, want %+v", got, all[:1])
+	want = []store.CalendarPref{home, work}
+	if !slices.Equal(got, want) {
+		return fmt.Errorf("calendar prefs after update = %+v, want %+v (one row per calendar)", got, want)
 	}
-	if err := s.CalendarPrefs.SaveCalendarPrefs(ctx, userID, nil); err != nil {
-		return fmt.Errorf("SaveCalendarPrefs(empty): %w", err)
+
+	// Two toggles that both started from the same read do not lose each other:
+	// the extension of the interleaving above, where each write was decided
+	// before the other landed.
+	vis := false
+	if err := s.CalendarPrefs.SaveCalendarPref(ctx, userID, store.CalendarPref{CalendarPath: home.CalendarPath, Color: home.Color, Visible: vis}); err != nil {
+		return fmt.Errorf("SaveCalendarPref (hidden %s): %w", home.CalendarPath, err)
 	}
-	if got, err = s.CalendarPrefs.GetCalendarPrefs(ctx, userID); err != nil || len(got) != 0 {
-		return fmt.Errorf("calendar prefs after clearing = (%+v, %v), want none", got, err)
+	if err := s.CalendarPrefs.SaveCalendarPref(ctx, userID, store.CalendarPref{CalendarPath: work.CalendarPath, Color: work.Color, Visible: vis}); err != nil {
+		return fmt.Errorf("SaveCalendarPref (hidden %s): %w", work.CalendarPath, err)
+	}
+	got, err = s.CalendarPrefs.GetCalendarPrefs(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("GetCalendarPrefs after both toggles: %w", err)
+	}
+	if len(got) != 2 || got[0].Visible || got[1].Visible {
+		return fmt.Errorf("calendar prefs after both toggles = %+v, want both hidden", got)
 	}
 	return nil
 }
@@ -783,6 +833,46 @@ func caseMailboxIndexInvalidateDropsTheRow(ctx context.Context, s Store) error {
 	return nil
 }
 
+// caseMailboxIndexRecordExpungedClampsAtZero pins the delete and move paths'
+// cache contract: the cached count drops with the messages the app expunged, so
+// the next sync's append-only rung still reconciles the server's smaller EXISTS
+// with the index instead of rebuilding the whole folder. The count floors at
+// zero, and a mailbox with no row is not an error.
+func caseMailboxIndexRecordExpungedClampsAtZero(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-index-expunge@example.org")
+	if err != nil {
+		return err
+	}
+	state := cache.MailboxState{
+		UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UIDNext: 10, HighestModSeq: 4, Exists: 3,
+	}
+	if err := s.Index.Update(ctx, state); err != nil {
+		return fmt.Errorf("Update: %w", err)
+	}
+	if err := s.Index.RecordExpunged(ctx, userID, "INBOX", 2); err != nil {
+		return fmt.Errorf("RecordExpunged(2): %w", err)
+	}
+	state.Exists = 1
+	if got, err := s.Index.Get(ctx, userID, "INBOX"); err != nil || got != state {
+		return fmt.Errorf("index after expunging 2 of 3 = (%+v, %v), want %+v", got, err, state)
+	}
+	// A batch that overlaps messages the cache already stopped counting must
+	// floor at zero rather than wrap: the column is unsigned in the seam.
+	if err := s.Index.RecordExpunged(ctx, userID, "INBOX", 5); err != nil {
+		return fmt.Errorf("RecordExpunged(5) past zero: %w", err)
+	}
+	state.Exists = 0
+	if got, err := s.Index.Get(ctx, userID, "INBOX"); err != nil || got != state {
+		return fmt.Errorf("index after expunging past zero = (%+v, %v), want %+v", got, err, state)
+	}
+	// A delete can land before the first sync has recorded a row; that is not a
+	// failure, it is a folder the next sync rebuilds from nothing.
+	if err := s.Index.RecordExpunged(ctx, userID, "NeverSynced", 1); err != nil {
+		return fmt.Errorf("RecordExpunged on a mailbox with no row: %w", err)
+	}
+	return nil
+}
+
 // envelope builds a fully-populated cache envelope so a round-trip proves every
 // column survives.
 func envelope(userID int64, mailbox string, uidValidity, uid uint32, internalDate time.Time) cache.Envelope {
@@ -815,9 +905,6 @@ func sameEnvelope(a, b cache.Envelope) bool {
 		a.ModSeq == b.ModSeq &&
 		a.Size == b.Size &&
 		a.Snippet == b.Snippet &&
-		a.DecodeState == b.DecodeState &&
-		a.DecodeErr == b.DecodeErr &&
-		a.DecodeAttempts == b.DecodeAttempts &&
 		a.InternalDate.Equal(b.InternalDate)
 }
 
@@ -881,76 +968,6 @@ func caseEnvelopeUpsertIsIdempotent(ctx context.Context, s Store) error {
 	}
 	if len(got) != 1 || !sameEnvelope(got[0], second) {
 		return fmt.Errorf("row = %+v, want the second upsert's values %+v", got, second)
-	}
-	return nil
-}
-
-// caseEnvelopeDecodeBookkeeping pins the per-message sync failure columns (v1.11
-// ticket 11): a row sync had to salvage records the degraded state, the reason
-// and the attempt, all three survive a listing and a search, and a later write
-// that carries no decode information — a plain resync of the same message —
-// keeps the recorded mark rather than blanking it back to "decoded cleanly".
-func caseEnvelopeDecodeBookkeeping(ctx context.Context, s Store) error {
-	userID, err := ensureUser(ctx, s, "conformance-envelope-decode@example.org")
-	if err != nil {
-		return err
-	}
-	when := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
-	const decodeErr = "line 2 is not a header field"
-	degraded := envelope(userID, "INBOX", 1000, 10, when)
-	degraded.Envelope = []byte(`{"subject":""}`)
-	degraded.DecodeState = 1
-	degraded.DecodeErr = decodeErr
-	degraded.DecodeAttempts = 1
-	if err := s.Envelopes.Upsert(ctx, degraded); err != nil {
-		return fmt.Errorf("Upsert: %w", err)
-	}
-	got, err := s.Envelopes.List(ctx, userID, "INBOX", 1000, 10, 0)
-	if err != nil {
-		return fmt.Errorf("List: %w", err)
-	}
-	if len(got) != 1 || !sameEnvelope(got[0], degraded) {
-		return fmt.Errorf("row = %+v, want the degraded bookkeeping %+v", got, degraded)
-	}
-	found, err := s.Envelopes.Search(ctx, userID, "INBOX", 1000, cache.SearchFilter{}, 10, 0)
-	if err != nil {
-		return fmt.Errorf("Search: %w", err)
-	}
-	if len(found) != 1 || found[0].DecodeState != 1 || found[0].DecodeErr != decodeErr || found[0].DecodeAttempts != 1 {
-		return fmt.Errorf("search row = %+v, want the decode bookkeeping the list carries", found)
-	}
-
-	// A resync re-upserts the same message with no decode information. It must
-	// not clear the mark: the message was already recorded as unreadable and the
-	// row still is.
-	resync := envelope(userID, "INBOX", 1000, 10, when)
-	if err := s.Envelopes.Upsert(ctx, resync); err != nil {
-		return fmt.Errorf("re-Upsert: %w", err)
-	}
-	got, err = s.Envelopes.List(ctx, userID, "INBOX", 1000, 10, 0)
-	if err != nil {
-		return fmt.Errorf("List after re-upsert: %w", err)
-	}
-	if len(got) != 1 || got[0].DecodeState != 1 || got[0].DecodeErr != decodeErr || got[0].DecodeAttempts != 1 {
-		return fmt.Errorf("a resync cleared the decode bookkeeping: %+v", got)
-	}
-
-	// A write that does carry the bookkeeping replaces it, through the batch path
-	// as well: the same message fetched again records the new reason.
-	const rerunErr = "line 3 is not a header field"
-	rerun := envelope(userID, "INBOX", 1000, 10, when)
-	rerun.DecodeState = 1
-	rerun.DecodeErr = rerunErr
-	rerun.DecodeAttempts = 1
-	if err := s.Envelopes.UpsertBatch(ctx, []cache.Envelope{rerun}); err != nil {
-		return fmt.Errorf("UpsertBatch: %w", err)
-	}
-	got, err = s.Envelopes.List(ctx, userID, "INBOX", 1000, 10, 0)
-	if err != nil {
-		return fmt.Errorf("List after the batch write: %w", err)
-	}
-	if len(got) != 1 || got[0].DecodeState != 1 || got[0].DecodeErr != rerunErr {
-		return fmt.Errorf("row = %+v, want the batch write's decode bookkeeping %q", got, rerunErr)
 	}
 	return nil
 }

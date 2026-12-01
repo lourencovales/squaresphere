@@ -7,6 +7,7 @@ import (
 	"net/mail"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/addressbook"
@@ -41,6 +42,11 @@ const maxContactEmails = 10
 
 // maxContactPhones caps the phone numbers one contact may carry.
 const maxContactPhones = 10
+
+// maxContactAddresses caps the postal addresses one contact may carry. It is
+// also the row count the form stops adding at, so the cap is visible in the UI
+// rather than only on save.
+const maxContactAddresses = 10
 
 // contactRow is one contact as the list renders it. EditURL carries the
 // resource path and the active search so editing keeps the filter.
@@ -148,8 +154,9 @@ func contactsURL(query string) string {
 }
 
 // contactForm is the create/edit form's values. Phones is one number per line;
-// the address rows are the five ADR components the form models, so the PO box
-// and extended address stay on the card without getting a row of their own.
+// Addresses is one entry per address row, and each row is the five ADR
+// components the form shows, so the PO box and the extended address stay on the
+// card without getting a row of their own.
 type contactForm struct {
 	Path         string
 	UID          string
@@ -158,12 +165,55 @@ type contactForm struct {
 	Organization string
 	Title        string
 	Phones       string
-	Street       string
-	City         string
-	Region       string
-	PostalCode   string
-	Country      string
+	Addresses    []contactAddressForm
 	Note         string
+}
+
+// contactAddressForm is one address row's five components.
+type contactAddressForm struct {
+	Street     string
+	City       string
+	Region     string
+	PostalCode string
+	Country    string
+}
+
+// addressRow is one address row as the template renders it: the row's index on
+// the wire, the number a person reads, its field ids, and its values.
+type addressRow struct {
+	// Index is the row's 0-based position, which the remove button submits; it
+	// is the form's wire format, not spoken or shown.
+	Index int
+	// Number is Index counted from one, for every human-facing label: the first
+	// address is address 1.
+	Number  int
+	ID      string
+	address contactAddressForm
+}
+
+// Street, City, Region, PostalCode and Country are the row's values, named for
+// the template so a row reads one field at a time.
+func (r addressRow) Street() string     { return r.address.Street }
+func (r addressRow) City() string       { return r.address.City }
+func (r addressRow) Region() string     { return r.address.Region }
+func (r addressRow) PostalCode() string { return r.address.PostalCode }
+func (r addressRow) Country() string    { return r.address.Country }
+
+// AddressRows numbers the form's address rows and gives each one its field ids,
+// so the template renders one row group per address without repeating an index.
+// Index stays 0-based because the remove button submits it; Number is what the
+// row's labels read.
+func (p contactsPage) AddressRows() []addressRow {
+	rows := make([]addressRow, len(p.Form.Addresses))
+	for i, address := range p.Form.Addresses {
+		rows[i] = addressRow{
+			Index:   i,
+			Number:  i + 1,
+			ID:      "contact-address-" + strconv.Itoa(i),
+			address: address,
+		}
+	}
+	return rows
 }
 
 // handleContacts renders the address book with its optional search filter. An
@@ -252,6 +302,14 @@ func (s *Server) handleContactSave(w http.ResponseWriter, r *http.Request) {
 		Query:     strings.TrimSpace(r.FormValue("q")),
 		Form:      formFromRequest(r),
 	}
+	// The address rows' add and remove buttons submit the form itself: the row
+	// edit is applied to the values it echoed and re-rendered, so nothing typed
+	// is lost and no script is needed (the app's CSP allows no inline script).
+	if r.FormValue("add_address") != "" || r.FormValue("remove_address") != "" {
+		page.Form.Addresses = editAddressRow(page.Form.Addresses, r)
+		s.renderContactsSection(w, r, user, page)
+		return
+	}
 	contact, field, err := contactFromForm(page.Form)
 	if err != nil {
 		page.Error = uerr.PageMessage(err)
@@ -280,6 +338,25 @@ func (s *Server) handleContactSave(w http.ResponseWriter, r *http.Request) {
 	page.Form = contactForm{}
 	page.Notice = "Contact saved."
 	s.renderContactsSection(w, r, user, page)
+}
+
+// editAddressRow applies the address row the submitted button acts on: an add
+// appends one empty row (up to the cap the save enforces) and a remove drops the
+// row whose index the button carried. An action that names an out-of-range row
+// changes nothing rather than failing the form, because the row list the button
+// was rendered from cannot be trusted more than the index it submits.
+func editAddressRow(rows []contactAddressForm, r *http.Request) []contactAddressForm {
+	if r.FormValue("add_address") != "" {
+		if len(rows) >= maxContactAddresses {
+			return rows
+		}
+		return append(rows, contactAddressForm{})
+	}
+	index, err := strconv.Atoi(r.FormValue("remove_address"))
+	if err != nil || index < 0 || index >= len(rows) {
+		return rows
+	}
+	return slices.Delete(rows, index, index+1)
 }
 
 // handleContactDelete removes the contact named by the form's path.
@@ -444,15 +521,40 @@ func (s *Server) renderContacts(w http.ResponseWriter, r *http.Request, name str
 // value that parses as exactly one RFC 5322 address is used, so a hand-edited
 // link cannot put something unparseable into a field that would fail on save.
 func newContactForm(email string) contactForm {
+	// A new contact starts with one empty address row, so the form offers the
+	// first address without an extra click; a blank row is dropped on save.
+	form := contactForm{Addresses: []contactAddressForm{{}}}
 	email = strings.TrimSpace(email)
 	if email == "" {
-		return contactForm{}
+		return form
 	}
 	addr, err := mail.ParseAddress(email)
 	if err != nil {
-		return contactForm{}
+		return form
 	}
-	return contactForm{Emails: addr.Address}
+	form.Emails = addr.Address
+	return form
+}
+
+// contactAddresses maps the form's rows onto the contact model, dropping a row
+// whose five components are all blank: a row the user never filled in is not an
+// address, and writing it would put an empty ADR on the card.
+func contactAddresses(rows []contactAddressForm) []addressbook.Address {
+	out := make([]addressbook.Address, 0, len(rows))
+	for _, row := range rows {
+		address := addressbook.Address{
+			Street:     row.Street,
+			Locality:   row.City,
+			Region:     row.Region,
+			PostalCode: row.PostalCode,
+			Country:    row.Country,
+		}
+		if address.IsEmpty() {
+			continue
+		}
+		out = append(out, address)
+	}
+	return out
 }
 
 // formFromRequest echoes the submitted contact form for re-rendering.
@@ -466,14 +568,47 @@ func formFromRequest(r *http.Request) contactForm {
 		Title:        strings.TrimSpace(r.FormValue("title")),
 		// The textareas keep their line breaks; trimming the ends only drops
 		// the blank lines around a pasted list.
-		Phones:     strings.TrimSpace(r.FormValue("phones")),
-		Street:     strings.TrimSpace(r.FormValue("street")),
-		City:       strings.TrimSpace(r.FormValue("city")),
-		Region:     strings.TrimSpace(r.FormValue("region")),
-		PostalCode: strings.TrimSpace(r.FormValue("postal_code")),
-		Country:    strings.TrimSpace(r.FormValue("country")),
-		Note:       strings.TrimSpace(r.FormValue("note")),
+		Phones:    strings.TrimSpace(r.FormValue("phones")),
+		Addresses: addressRowsFromRequest(r),
+		Note:      strings.TrimSpace(r.FormValue("note")),
 	}
+}
+
+// addressRowsFromRequest reads the form's repeated address rows. The five
+// components are five parallel lists — the browser submits them in document
+// order — so the row count is the longest list and a component the browser omitted
+// (a disabled input, say) is empty rather than shifting the row above it.
+func addressRowsFromRequest(r *http.Request) []contactAddressForm {
+	retrieve := func(name string) []string { return r.PostForm[name] }
+	components := [5][]string{
+		retrieve("street"), retrieve("city"), retrieve("region"),
+		retrieve("postal_code"), retrieve("country"),
+	}
+	rows := slices.Max(slices.Collect(func(yield func(int) bool) {
+		for _, values := range components {
+			if !yield(len(values)) {
+				return
+			}
+		}
+	}))
+	rows = min(rows, maxContactAddresses)
+	out := make([]contactAddressForm, 0, rows)
+	for i := range rows {
+		at := func(values []string) string {
+			if i < len(values) {
+				return strings.TrimSpace(values[i])
+			}
+			return ""
+		}
+		out = append(out, contactAddressForm{
+			Street:     at(components[0]),
+			City:       at(components[1]),
+			Region:     at(components[2]),
+			PostalCode: at(components[3]),
+			Country:    at(components[4]),
+		})
+	}
+	return out
 }
 
 // formFromContact fills the edit form from a stored contact. One phone per line
@@ -484,6 +619,16 @@ func formFromContact(contact addressbook.Contact) contactForm {
 	for _, phone := range contact.Phones {
 		phones = append(phones, phone.Number)
 	}
+	addresses := make([]contactAddressForm, 0, len(contact.Addresses))
+	for _, address := range contact.Addresses {
+		addresses = append(addresses, contactAddressForm{
+			Street:     address.Street,
+			City:       address.Locality,
+			Region:     address.Region,
+			PostalCode: address.PostalCode,
+			Country:    address.Country,
+		})
+	}
 	return contactForm{
 		Path:         contact.Path,
 		UID:          contact.UID,
@@ -492,11 +637,7 @@ func formFromContact(contact addressbook.Contact) contactForm {
 		Organization: contact.Organization,
 		Title:        contact.Title,
 		Phones:       strings.Join(phones, "\n"),
-		Street:       contact.Address.Street,
-		City:         contact.Address.Locality,
-		Region:       contact.Address.Region,
-		PostalCode:   contact.Address.PostalCode,
-		Country:      contact.Address.Country,
+		Addresses:    addresses,
 		Note:         contact.Note,
 	}
 }
@@ -525,14 +666,8 @@ func contactFromForm(form contactForm) (addressbook.Contact, string, error) {
 		Organization: form.Organization,
 		Title:        form.Title,
 		Phones:       phones,
-		Address: addressbook.Address{
-			Street:     form.Street,
-			Locality:   form.City,
-			Region:     form.Region,
-			PostalCode: form.PostalCode,
-			Country:    form.Country,
-		},
-		Note: form.Note,
+		Addresses:    contactAddresses(form.Addresses),
+		Note:         form.Note,
 	}, "", nil
 }
 
@@ -621,18 +756,26 @@ func contactMatches(contact addressbook.Contact, lowerQuery string) bool {
 		contact.DisplayName,
 		contact.Organization,
 		contact.Title,
-		contact.Address.POBox,
-		contact.Address.Extended,
-		contact.Address.Street,
-		contact.Address.Locality,
-		contact.Address.Region,
-		contact.Address.PostalCode,
-		contact.Address.Country,
 		contact.Note,
 	}
 	for _, field := range fields {
 		if strings.Contains(strings.ToLower(field), lowerQuery) {
 			return true
+		}
+	}
+	for _, address := range contact.Addresses {
+		for _, field := range []string{
+			address.POBox,
+			address.Extended,
+			address.Street,
+			address.Locality,
+			address.Region,
+			address.PostalCode,
+			address.Country,
+		} {
+			if strings.Contains(strings.ToLower(field), lowerQuery) {
+				return true
+			}
 		}
 	}
 	for _, email := range contact.Emails {

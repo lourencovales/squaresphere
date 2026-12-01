@@ -2,7 +2,10 @@ package imap_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
+	"sync"
 	"testing"
 
 	goimap "github.com/emersion/go-imap/v2"
@@ -18,6 +21,10 @@ type fakeMailboxConn struct {
 	uids       []goimap.UID
 	fetched    [][]goimap.UID
 
+	// listUIDsErr makes ListUIDs fail, so a test can stop a cold sync between
+	// the wipe and the first page.
+	listUIDsErr error
+
 	// changedSince records the mod-sequence each CONDSTORE fetch was bound by,
 	// and changed is the canned response such a fetch returns.
 	changedSince []uint64
@@ -32,7 +39,9 @@ func (f *fakeMailboxConn) Select(context.Context, string) (*goimap.SelectData, e
 	return f.selectData, nil
 }
 
-func (f *fakeMailboxConn) ListUIDs(context.Context) ([]goimap.UID, error) { return f.uids, nil }
+func (f *fakeMailboxConn) ListUIDs(context.Context) ([]goimap.UID, error) {
+	return f.uids, f.listUIDsErr
+}
 
 func (f *fakeMailboxConn) FetchListMetadata(uids []goimap.UID) ([]imap.FetchedMessage, error) {
 	f.fetched = append(f.fetched, slices.Clone(uids))
@@ -56,6 +65,9 @@ func (f *fakeMailboxConn) FetchChangedListMetadata(since uint64) ([]imap.Fetched
 type fakeEnvelopeWriter struct {
 	records []imap.EnvelopeRecord
 	wipes   int
+	// calls is the shared cold-sync call log a test uses to assert the order of
+	// the wipe against the index writes. Nil means no recording.
+	calls *callLog
 }
 
 func (f *fakeEnvelopeWriter) Upsert(_ context.Context, record imap.EnvelopeRecord) error {
@@ -71,9 +83,20 @@ func (f *fakeEnvelopeWriter) UpsertBatch(_ context.Context, records []imap.Envel
 }
 
 func (f *fakeEnvelopeWriter) DeleteMailbox(_ context.Context, _ int64, _ string) (int64, error) {
+	f.calls.record("wipe")
 	f.wipes++
 	f.records = nil
 	return 0, nil
+}
+
+// Delete drops one message's row, the EnvelopeDeleter seam a delete and a move
+// call. It is what makes the expunge reproduction's cache shrink like the real
+// one: the row set the sync ladder writes back describes fewer messages.
+func (f *fakeEnvelopeWriter) Delete(_ context.Context, userID int64, mailbox string, uidValidity, uid uint32) error {
+	f.records = slices.DeleteFunc(f.records, func(r imap.EnvelopeRecord) bool {
+		return r.UserID == userID && r.Mailbox == mailbox && r.UIDValidity == uidValidity && r.UID == uid
+	})
+	return nil
 }
 
 // fakeIndexWriter records the last mailbox index written and serves a preset
@@ -82,12 +105,71 @@ type fakeIndexWriter struct {
 	state *imap.MailboxState
 	// stored is what Get returns; nil means the mailbox has no index yet.
 	stored *imap.MailboxState
+	// calls is the shared cold-sync call log. Nil means no recording.
+	calls *callLog
+	// invalidated is every mailbox a caller invalidated, in call order.
+	invalidated []string
 }
 
 func (f *fakeIndexWriter) Update(_ context.Context, state imap.MailboxState) error {
+	if state.Syncing {
+		f.calls.record("mark syncing")
+	} else {
+		f.calls.record("mark complete")
+	}
 	f.state = &state
 	f.stored = &state
 	return nil
+}
+
+// RecordExpunged subtracts n from the served row's count, the ExpungeRecorder
+// seam a delete and a move call. It mirrors the production column's floor: the
+// count cannot go below zero.
+func (f *fakeIndexWriter) RecordExpunged(_ context.Context, _ int64, mailbox string, n uint32) error {
+	if f.stored == nil || f.stored.Mailbox != mailbox {
+		return nil
+	}
+	f.stored.Exists -= min(n, f.stored.Exists)
+	f.state = f.stored
+	return nil
+}
+
+// Invalidate drops the row Get serves, the MailboxIndex seam a move
+// calls for its destination. It drops it only when the named mailbox is the one
+// the fake serves, so invalidating a destination leaves the source's row alone,
+// as the real repository does. A mailbox with no row is not an error.
+func (f *fakeIndexWriter) Invalidate(_ context.Context, _ int64, mailbox string) error {
+	f.invalidated = append(f.invalidated, mailbox)
+	if f.stored != nil && f.stored.Mailbox == mailbox {
+		f.stored = nil
+	}
+	return nil
+}
+
+// callLog records the order in which the sync fakes were called, so a test can
+// assert that the folder is marked syncing before its rows are wiped. The zero
+// value is usable, and a nil *callLog records nothing.
+type callLog struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+// record appends one call name. A nil log is a no-op, so a fake built without
+// one behaves exactly as before.
+func (l *callLog) record(call string) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.calls = append(l.calls, call)
+}
+
+// String renders the recorded order for a failure message.
+func (l *callLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return fmt.Sprint(l.calls)
 }
 
 func (f *fakeIndexWriter) Get(_ context.Context, _ int64, _ string) (imap.MailboxState, error) {
@@ -347,19 +429,13 @@ func TestSyncerWritesEveryRowOfAPageWithOneDegradedMessage(t *testing.T) {
 	}
 	for _, r := range env.records {
 		if r.UID == 2 {
-			if r.DecodeState != imap.DecodeStateDegraded {
-				t.Errorf("degraded row state = %d, want %d", r.DecodeState, imap.DecodeStateDegraded)
-			}
 			if r.DecodeErr != decodeErr {
 				t.Errorf("degraded row error = %q, want %q", r.DecodeErr, decodeErr)
 			}
-			if r.DecodeAttempts != 1 {
-				t.Errorf("degraded row attempts = %d, want 1", r.DecodeAttempts)
-			}
 			continue
 		}
-		if r.DecodeState != 0 || r.DecodeErr != "" || r.DecodeAttempts != 0 {
-			t.Errorf("uid %d carries decode bookkeeping %+v, want none for a readable message", r.UID, r)
+		if r.DecodeErr != "" {
+			t.Errorf("uid %d carries a decode error %q, want none for a readable message", r.UID, r.DecodeErr)
 		}
 	}
 	if idx.state == nil || idx.state.Syncing {
@@ -401,7 +477,54 @@ func TestSyncerPatchAdvancesModSeqPastADegradedMessage(t *testing.T) {
 		t.Fatalf("wrote %d records, want both changed messages", len(env.records))
 	}
 	got := env.records[0]
-	if got.UID != 11 || got.DecodeState != imap.DecodeStateDegraded || got.DecodeErr != decodeErr || got.DecodeAttempts != 1 {
-		t.Errorf("degraded patch record = %+v, want uid 11 with the decode mark and %q", got, decodeErr)
+	if got.UID != 11 || got.DecodeErr != decodeErr {
+		t.Errorf("degraded patch record = %+v, want uid 11 carrying %q", got, decodeErr)
 	}
+}
+
+// TestStartColdSyncMarksSyncingBeforeWiping pins the order a rebuild commits its
+// two cache writes in: the mailbox index says "syncing" before the rows are
+// wiped, and the mark survives a failure between the two. Between a wipe and a
+// mark the index describes a complete folder over zero rows; a failure there
+// would leave the next open trusting a folder whose messages are gone.
+func TestStartColdSyncMarksSyncingBeforeWiping(t *testing.T) {
+	sel := &goimap.SelectData{UIDValidity: 1000, UIDNext: 3, NumMessages: 2, HighestModSeq: 9}
+
+	t.Run("uid listing fails", func(t *testing.T) {
+		log := new(callLog)
+		env := &fakeEnvelopeWriter{calls: log}
+		idx := &fakeIndexWriter{calls: log}
+		conn := &fakeMailboxConn{selectData: sel, listUIDsErr: errors.New("uid search failed")}
+
+		if _, err := imap.NewSyncer(env, idx).StartColdSync(t.Context(), conn, 7, "INBOX", 50, imap.BranchRebuild); err == nil {
+			t.Fatal("StartColdSync = nil error, want the uid listing failure")
+		}
+		if got, want := log.String(), "[mark syncing wipe]"; got != want {
+			t.Errorf("call order = %s, want %s (the mark must come first)", got, want)
+		}
+		if idx.state == nil || !idx.state.Syncing {
+			t.Errorf("index = %+v, want it left syncing so the next request re-enters the progressive path", idx.state)
+		}
+		if env.wipes != 1 {
+			t.Errorf("wipes = %d, want 1", env.wipes)
+		}
+	})
+
+	t.Run("first page succeeds", func(t *testing.T) {
+		log := new(callLog)
+		env := &fakeEnvelopeWriter{calls: log}
+		idx := &fakeIndexWriter{calls: log}
+		conn := &fakeMailboxConn{selectData: sel, uids: []goimap.UID{2, 1}}
+
+		cs, err := imap.NewSyncer(env, idx).StartColdSync(t.Context(), conn, 7, "INBOX", 50, imap.BranchRebuild)
+		if err != nil {
+			t.Fatalf("StartColdSync: %v", err)
+		}
+		if got, want := log.String(), "[mark syncing wipe mark complete]"; got != want {
+			t.Errorf("call order = %s, want %s", got, want)
+		}
+		if !cs.Done() || idx.state == nil || idx.state.Syncing {
+			t.Errorf("cold sync = (done=%v, index=%+v), want it completed", cs.Done(), idx.state)
+		}
+	})
 }

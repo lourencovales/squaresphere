@@ -25,9 +25,10 @@ func TestDeleteManyUsesUIDExpungeWhenUIDPlusAdvertised(t *testing.T) {
 	srv.preDelete(1) // an unrelated message already flagged \Deleted
 
 	store := new(fakeEnvelopeDeleter)
+	idx := new(fakeExpungeRecorder)
 	p := newExpungePool(t, srv)
 	conn := acquireExpunge(t, p)
-	res, err := imap.NewDeleter(store).DeleteMany(t.Context(), conn, 7, "INBOX", []goimap.UID{2})
+	res, err := imap.NewDeleter(store, idx).DeleteMany(t.Context(), conn, 7, "INBOX", []goimap.UID{2})
 	conn.Release()
 	if err != nil {
 		t.Fatalf("DeleteMany: %v", err)
@@ -56,6 +57,11 @@ func TestDeleteManyUsesUIDExpungeWhenUIDPlusAdvertised(t *testing.T) {
 	if !slices.Equal(store.deleted, want) {
 		t.Errorf("cache deletes = %v, want %v", store.deleted, want)
 	}
+	// The cached count follows the message out, so the next sync patches this
+	// folder instead of rebuilding it.
+	if want := []expungedCount{{mailbox: "INBOX", n: 1}}; !slices.Equal(idx.counts, want) {
+		t.Errorf("recorded expunges = %v, want %v", idx.counts, want)
+	}
 }
 
 // TestDeleteManyFallsBackToSearchDiffWithoutUIDPlus proves the fallback path: the
@@ -67,9 +73,10 @@ func TestDeleteManyFallsBackToSearchDiffWithoutUIDPlus(t *testing.T) {
 	srv.preDelete(1) // concurrently flagged \Deleted, so plain EXPUNGE takes it too
 
 	store := new(fakeEnvelopeDeleter)
+	idx := new(fakeExpungeRecorder)
 	p := newExpungePool(t, srv)
 	conn := acquireExpunge(t, p)
-	res, err := imap.NewDeleter(store).DeleteMany(t.Context(), conn, 7, "INBOX", []goimap.UID{3})
+	res, err := imap.NewDeleter(store, idx).DeleteMany(t.Context(), conn, 7, "INBOX", []goimap.UID{3})
 	conn.Release()
 	if err != nil {
 		t.Fatalf("DeleteMany: %v", err)
@@ -101,6 +108,11 @@ func TestDeleteManyFallsBackToSearchDiffWithoutUIDPlus(t *testing.T) {
 	if !slices.Equal(store.deleted, want) {
 		t.Errorf("cache deletes = %v, want %v", store.deleted, want)
 	}
+	// One count adjustment for the whole batch, covering both UIDs the search
+	// diff showed had vanished.
+	if want := []expungedCount{{mailbox: "INBOX", n: 2}}; !slices.Equal(idx.counts, want) {
+		t.Errorf("recorded expunges = %v, want %v", idx.counts, want)
+	}
 }
 
 // TestDeleteManyNoUIDsIsNoOp proves deleting nothing issues no command and removes
@@ -110,7 +122,7 @@ func TestDeleteManyNoUIDsIsNoOp(t *testing.T) {
 	store := new(fakeEnvelopeDeleter)
 	p := newExpungePool(t, srv)
 	conn := acquireExpunge(t, p)
-	res, err := imap.NewDeleter(store).DeleteMany(t.Context(), conn, 7, "INBOX", nil)
+	res, err := imap.NewDeleter(store, new(fakeExpungeRecorder)).DeleteMany(t.Context(), conn, 7, "INBOX", nil)
 	conn.Release()
 	if err != nil {
 		t.Fatalf("DeleteMany: %v", err)
@@ -139,6 +151,23 @@ type fakeEnvelopeDeleter struct {
 
 func (f *fakeEnvelopeDeleter) Delete(_ context.Context, _ int64, _ string, uidValidity, uid uint32) error {
 	f.deleted = append(f.deleted, deletedRow{uidValidity: uidValidity, uid: uid})
+	return nil
+}
+
+// expungedCount is one recorded ExpungeRecorder.RecordExpunged call.
+type expungedCount struct {
+	mailbox string
+	n       uint32
+}
+
+// fakeExpungeRecorder records the counts the Deleter reports to the mailbox
+// index, so a test can prove the cached count followed the messages out.
+type fakeExpungeRecorder struct {
+	counts []expungedCount
+}
+
+func (f *fakeExpungeRecorder) RecordExpunged(_ context.Context, _ int64, mailbox string, n uint32) error {
+	f.counts = append(f.counts, expungedCount{mailbox: mailbox, n: n})
 	return nil
 }
 
@@ -447,7 +476,7 @@ func TestDeleteManySendsOneStoreAndOneExpunge(t *testing.T) {
 	store := new(fakeEnvelopeDeleter)
 	p := newExpungePool(t, srv)
 	conn := acquireExpunge(t, p)
-	res, err := imap.NewDeleter(store).DeleteMany(t.Context(), conn, 7, "INBOX", []goimap.UID{1, 2, 4})
+	res, err := imap.NewDeleter(store, new(fakeExpungeRecorder)).DeleteMany(t.Context(), conn, 7, "INBOX", []goimap.UID{1, 2, 4})
 	conn.Release()
 	if err != nil {
 		t.Fatalf("DeleteMany: %v", err)
@@ -489,7 +518,7 @@ func TestDeleteManyFallbackDropsTheWholeSet(t *testing.T) {
 	store := new(fakeEnvelopeDeleter)
 	p := newExpungePool(t, srv)
 	conn := acquireExpunge(t, p)
-	res, err := imap.NewDeleter(store).DeleteMany(t.Context(), conn, 7, "INBOX", []goimap.UID{1, 3})
+	res, err := imap.NewDeleter(store, new(fakeExpungeRecorder)).DeleteMany(t.Context(), conn, 7, "INBOX", []goimap.UID{1, 3})
 	conn.Release()
 	if err != nil {
 		t.Fatalf("DeleteMany: %v", err)
@@ -514,4 +543,63 @@ func TestDeleteManyFallbackDropsTheWholeSet(t *testing.T) {
 	if !slices.Equal(store.deleted, want) {
 		t.Errorf("cache deletes = %v, want %v", store.deleted, want)
 	}
+}
+
+// fakeDeleteConn is the DeleteConn seam for the tests that delete without a
+// server: it keeps the mailbox's UIDs in memory, so UID EXPUNGE and the
+// fallback EXPUNGE really remove what they name, and it records the commands the
+// Deleter sent.
+type fakeDeleteConn struct {
+	uidPlus     bool
+	uidValidity uint32
+	uids        []goimap.UID
+
+	marked        []goimap.UID
+	uidExpunges   []string
+	plainExpunges int
+}
+
+// Select reports the mailbox with the UIDVALIDITY the cache is keyed by.
+func (f *fakeDeleteConn) Select(context.Context, string) (*goimap.SelectData, error) {
+	return &goimap.SelectData{UIDValidity: f.uidValidity, NumMessages: uint32(len(f.uids))}, nil
+}
+
+// UIDValidity is the selected mailbox's UIDVALIDITY.
+func (f *fakeDeleteConn) UIDValidity() uint32 { return f.uidValidity }
+
+// SupportsUIDPlus reports the capability the test configured.
+func (f *fakeDeleteConn) SupportsUIDPlus(context.Context) (bool, error) { return f.uidPlus, nil }
+
+// MarkDeleted records the \Deleted flag the Deleter set.
+func (f *fakeDeleteConn) MarkDeleted(set goimap.UIDSet) error {
+	for _, uid := range f.uids {
+		if set.Contains(uid) {
+			f.marked = append(f.marked, uid)
+		}
+	}
+	return nil
+}
+
+// ExpungeUIDs removes exactly the flagged UIDs in set, as UID EXPUNGE does.
+func (f *fakeDeleteConn) ExpungeUIDs(set goimap.UIDSet) error {
+	f.uidExpunges = append(f.uidExpunges, set.String())
+	f.remove(func(uid goimap.UID) bool { return set.Contains(uid) })
+	return nil
+}
+
+// ExpungeAll removes every flagged UID, as plain EXPUNGE does.
+func (f *fakeDeleteConn) ExpungeAll() error {
+	f.plainExpunges++
+	f.remove(func(uid goimap.UID) bool { return slices.Contains(f.marked, uid) })
+	return nil
+}
+
+// SearchUIDs reports the surviving UIDs, as UID SEARCH 1:* does.
+func (f *fakeDeleteConn) SearchUIDs() ([]goimap.UID, error) {
+	return slices.Clone(f.uids), nil
+}
+
+// remove drops the UIDs matching gone from the mailbox.
+func (f *fakeDeleteConn) remove(gone func(goimap.UID) bool) {
+	f.uids = slices.DeleteFunc(f.uids, gone)
 }

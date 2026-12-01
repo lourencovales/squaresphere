@@ -226,8 +226,9 @@ func TestUserSettingsRoundTripAndDefault(t *testing.T) {
 	}
 }
 
-// TestCalendarPrefsReplace pins that a save replaces the whole preference set.
-func TestCalendarPrefsReplace(t *testing.T) {
+// TestCalendarPrefUpsert pins that a save writes one row: a second write for a
+// calendar replaces that row and leaves every other calendar's row alone.
+func TestCalendarPrefUpsert(t *testing.T) {
 	db := newTestDB(t)
 	st := NewStore(db)
 	ctx := t.Context()
@@ -237,8 +238,10 @@ func TestCalendarPrefsReplace(t *testing.T) {
 		{CalendarPath: "/cal/a", Color: "#ff0000", Visible: true},
 		{CalendarPath: "/cal/b", Color: "", Visible: false},
 	}
-	if err := st.SaveCalendarPrefs(ctx, userID, prefs); err != nil {
-		t.Fatalf("SaveCalendarPrefs: %v", err)
+	for _, p := range prefs {
+		if err := st.SaveCalendarPref(ctx, userID, p); err != nil {
+			t.Fatalf("SaveCalendarPref(%s): %v", p.CalendarPath, err)
+		}
 	}
 	got, err := st.GetCalendarPrefs(ctx, userID)
 	if err != nil {
@@ -248,16 +251,17 @@ func TestCalendarPrefsReplace(t *testing.T) {
 		t.Fatalf("prefs = %+v, want %+v (ordered by path)", got, prefs)
 	}
 
-	// A save with one entry drops the removed calendar.
-	if err := st.SaveCalendarPrefs(ctx, userID, prefs[:1]); err != nil {
-		t.Fatalf("SaveCalendarPrefs second: %v", err)
+	// A second write for one calendar replaces that row only.
+	updated := store.CalendarPref{CalendarPath: "/cal/a", Color: "#00ff00", Visible: false}
+	if err := st.SaveCalendarPref(ctx, userID, updated); err != nil {
+		t.Fatalf("SaveCalendarPref second: %v", err)
 	}
 	got, err = st.GetCalendarPrefs(ctx, userID)
 	if err != nil {
 		t.Fatalf("GetCalendarPrefs second: %v", err)
 	}
-	if len(got) != 1 || got[0] != prefs[0] {
-		t.Fatalf("prefs after replace = %+v, want only the first", got)
+	if len(got) != 2 || got[0] != updated || got[1] != prefs[1] {
+		t.Fatalf("prefs after update = %+v, want the updated first row plus the second", got)
 	}
 }
 

@@ -83,33 +83,28 @@ type EnvelopeRepository struct {
 func NewEnvelopeRepository(db *DB) *EnvelopeRepository { return &EnvelopeRepository{db: db.sql()} }
 
 // envelopeColumns is the projection every read shares, in scan order.
-const envelopeColumns = `user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate, snippet, decode_state, decode_error, decode_attempts`
+const envelopeColumns = `user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate, snippet`
 
 // upsertEnvelope is the single-row upsert shared by Upsert and UpsertBatch.
 //
-// A write that carries no decode bookkeeping — every plain resync of a readable
-// message — keeps the mark already on the row instead of blanking it, which is
-// how snippet survives too. A write that does carry it (the message was fetched
-// again and failed decoding again) replaces it.
+// A plain resync — a message whose metadata was fetched again unchanged — keeps
+// the snippet already on the row instead of blanking it: the envelope carries no
+// body, so a write is not evidence the preview is stale.
 const upsertEnvelope = `
-INSERT INTO envelope_cache (user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate, decode_state, decode_error, decode_attempts)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO envelope_cache (user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (user_id, mailbox, uidvalidity, uid) DO UPDATE SET
 	flags        = excluded.flags,
 	envelope     = excluded.envelope,
 	modseq       = excluded.modseq,
 	size         = excluded.size,
-	internaldate = excluded.internaldate,
-	decode_state    = CASE WHEN excluded.decode_state = 0 AND excluded.decode_error = '' THEN envelope_cache.decode_state ELSE excluded.decode_state END,
-	decode_error    = CASE WHEN excluded.decode_state = 0 AND excluded.decode_error = '' THEN envelope_cache.decode_error ELSE excluded.decode_error END,
-	decode_attempts = CASE WHEN excluded.decode_attempts = 0 THEN envelope_cache.decode_attempts ELSE excluded.decode_attempts END`
+	internaldate = excluded.internaldate`
 
 // upsertEnvelopeArgs lists the upsert's arguments in placeholder order.
 func upsertEnvelopeArgs(e cache.Envelope) []any {
 	return []any{
 		e.UserID, e.Mailbox, e.UIDValidity, e.UID, e.Flags, string(e.Envelope),
 		e.ModSeq, e.Size, nullableUnix(e.InternalDate),
-		e.DecodeState, e.DecodeErr, e.DecodeAttempts,
 	}
 }
 
@@ -392,33 +387,6 @@ func addressScanCond(field string) string {
            OR instr(lower(coalesce(json_extract(a.value, '$.mailbox'), '') || '@' || coalesce(json_extract(a.value, '$.host'), '')), lower(?)) > 0)`
 }
 
-// RebuildSearchIndex drops every row of the envelope_fts index and rebuilds it
-// from envelope_cache. The triggers keep the index in step on every write, so
-// this is needed only to repair it — for example after an in-place VACUUM, which
-// can renumber envelope_cache rowids and leave an index row pointing at the
-// wrong envelope. It rewrites every envelope row, so it is a maintenance-time
-// call, not a request-path one.
-func (r *EnvelopeRepository) RebuildSearchIndex(ctx context.Context) error {
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin rebuild search index: %w", err)
-	}
-	defer tx.Rollback() //nolint:errcheck // rollback after commit is a no-op
-	if _, err := tx.ExecContext(ctx, `DELETE FROM envelope_fts`); err != nil {
-		return fmt.Errorf("clear search index: %w", err)
-	}
-	// A self-update fires the AFTER UPDATE OF envelope trigger once per row,
-	// which rebuilds the index from the trigger's definition of the searchable
-	// fields rather than repeating those expressions here.
-	if _, err := tx.ExecContext(ctx, `UPDATE envelope_cache SET envelope = envelope`); err != nil {
-		return fmt.Errorf("rebuild search index: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit rebuild search index: %w", err)
-	}
-	return nil
-}
-
 // SetFlag sets or clears the bits in flag on the envelope keyed by
 // (userID, mailbox, uidValidity, uid). A missing row is not an error.
 func (r *EnvelopeRepository) SetFlag(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, flag int32, on bool) error {
@@ -571,7 +539,6 @@ func scanEnvelopes(rows *sql.Rows) ([]cache.Envelope, error) {
 		if err := rows.Scan(
 			&e.UserID, &e.Mailbox, &e.UIDValidity, &e.UID, &e.Flags, &e.Envelope,
 			&e.ModSeq, &e.Size, &internalDate, &snippet,
-			&e.DecodeState, &e.DecodeErr, &e.DecodeAttempts,
 		); err != nil {
 			return nil, fmt.Errorf("scan envelope: %w", err)
 		}

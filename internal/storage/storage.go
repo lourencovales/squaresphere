@@ -21,9 +21,6 @@ const (
 	DriverSQLite   = "sqlite"
 )
 
-// ErrSQLiteNotImplemented used to report that storage.driver = "sqlite" was not
-// available yet; the SQLite backend now ships, so the driver is opened.
-
 // Config carries the values Open needs to select and open a backend. It mirrors
 // the connection settings from the config file's [storage], [postgres], and
 // [sqlite] sections.
@@ -73,7 +70,7 @@ type SessionStore interface {
 	Get(ctx context.Context, id string) (session.Session, error)
 	Delete(ctx context.Context, id string) error
 	Touch(ctx context.Context, id string) error
-	CapSessionsPerUser(ctx context.Context, userID int64, max int) (int64, error)
+	CapSessionsPerUser(ctx context.Context, userID int64, max int, keepID string) (int64, error)
 	PurgeExpired(ctx context.Context) (int64, error)
 
 	// RotationRows and RewritePassword re-encrypt the password vault without a
@@ -91,7 +88,7 @@ type SettingsStore interface {
 // CalendarPrefStore is the per-user calendar legend preferences table.
 type CalendarPrefStore interface {
 	GetCalendarPrefs(ctx context.Context, userID int64) ([]store.CalendarPref, error)
-	SaveCalendarPrefs(ctx context.Context, userID int64, prefs []store.CalendarPref) error
+	SaveCalendarPref(ctx context.Context, userID int64, pref store.CalendarPref) error
 }
 
 // IdentityStore is the per-user send-as identities table.

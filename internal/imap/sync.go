@@ -35,14 +35,11 @@ type FetchedMessage struct {
 	InternalDate time.Time
 	Envelope     []byte // JSONB document for envelope_cache.envelope
 	// DecodeErr is non-empty when the message's header block would not parse and
-	// was salvaged: it describes what was dropped. It is a fact recorded about a
-	// degraded message, not a fetch failure — the message still yields a row.
+	// was salvaged: it describes what was dropped. It is a fact about a degraded
+	// message, not a fetch failure — the message still yields a row — and sync
+	// logs it rather than storing it.
 	DecodeErr string
 }
-
-// DecodeStateDegraded is the envelope_cache.decode_state value of a row whose
-// header block had to be salvaged. Zero means the block parsed as it stood.
-const DecodeStateDegraded int16 = 1
 
 // EnvelopeRecord is one envelope_cache row sync writes: the message key, its
 // decoded list metadata and the flag bitmask.
@@ -56,14 +53,11 @@ type EnvelopeRecord struct {
 	ModSeq       uint64
 	Size         int64
 	InternalDate time.Time
-	// DecodeState, DecodeErr and DecodeAttempts record a degraded decode: the
-	// state is DecodeStateDegraded, the error says what was dropped, and the
-	// attempt count says the row is the product of a decode that did not fully
-	// succeed (0 means a readable message). The store keeps a recorded mark
-	// across a later write that carries none, so a resync cannot erase it.
-	DecodeState    int16
-	DecodeErr      string
-	DecodeAttempts int32
+	// DecodeErr says what a salvaged header block dropped, or is empty when the
+	// block parsed as it stood. The row is written either way — a message the
+	// app cannot fully read is a log line, not a batch failure — so this field
+	// travels with the record for the sync log and is not stored.
+	DecodeErr string
 }
 
 // MailboxState is the mailbox_index bookkeeping sync records once a cold sync
@@ -164,8 +158,11 @@ type SyncResult struct {
 	Exists uint32
 	// Cached is the number of envelope rows written by this sync.
 	Cached int
-	// Branch is the validation-ladder rung this sync took.
+	// Branch is the validation-ladder branch this sync took.
 	Branch SyncBranch
+	// Rung is the ladder condition that decided Branch. It is RungNoIndex for a
+	// cold sync, which has no cached index to validate.
+	Rung Rung
 }
 
 // Syncer runs syncs of a mailbox through the injected cache seams.
@@ -191,14 +188,92 @@ func NewSyncerWithLogger(envelopes EnvelopeWriter, index IndexStore, logger *slo
 // miss — a rebuild or a wipe — costs a whole mailbox of fetches, so it is the one
 // line per folder an operator sees at info; the cheap rungs (valid, patch) are a
 // per-folder re-validate and stay at debug, where per-entry work belongs.
-func (s *Syncer) logLadderBranch(ctx context.Context, userID int64, mailbox string, branch SyncBranch, hasIndex bool) {
+func (s *Syncer) logLadderBranch(ctx context.Context, userID int64, mailbox string, branch SyncBranch, rung Rung, hasIndex bool) {
 	level := slog.LevelDebug
 	switch branch {
 	case BranchRebuild, BranchWipe:
 		level = slog.LevelInfo
 	}
 	s.logger.Log(ctx, level, "imap: sync ladder branch",
-		"user_id", userID, "mailbox", mailbox, "branch", branch, "indexed", hasIndex)
+		"user_id", userID, "mailbox", mailbox, "branch", branch, "rung", rung, "indexed", hasIndex)
+}
+
+// SyncPlan is the validation ladder's verdict for one mailbox together with the
+// state it was decided from. Plan returns it without fetching or writing
+// anything, so a caller can tell how much work the branch implies before any of
+// it runs: a valid or patch branch finishes inside a request, while a rebuild is
+// a whole-mailbox fetch that belongs to the progressive path.
+type SyncPlan struct {
+	// Branch is the ladder's verdict for this mailbox.
+	Branch SyncBranch
+	// Rung names the condition that decided Branch.
+	Rung Rung
+	prev MailboxState
+	sel  *goimap.SelectData
+}
+
+// Plan selects mailbox and applies the validation ladder: one SELECT and one
+// index read, no fetch and no write. conn is borrowed and never released.
+func (s *Syncer) Plan(ctx context.Context, conn MailboxConn, userID int64, mailbox string) (SyncPlan, error) {
+	sel, err := conn.Select(ctx, mailbox)
+	if err != nil {
+		return SyncPlan{}, fmt.Errorf("imap: sync %q: select: %w", mailbox, err)
+	}
+	prev, err := s.index.Get(ctx, userID, mailbox)
+	if err != nil && !errors.Is(err, ErrNotIndexed) {
+		return SyncPlan{}, fmt.Errorf("imap: sync %q: read index: %w", mailbox, err)
+	}
+	hasIndex := err == nil
+
+	branch, rung := BranchRebuild, RungNoIndex
+	if hasIndex {
+		branch, rung = chooseBranch(prev, sel)
+	}
+	s.logLadderBranch(ctx, userID, mailbox, branch, rung, hasIndex)
+	return SyncPlan{Branch: branch, Rung: rung, prev: prev, sel: sel}, nil
+}
+
+// Execute carries out plan on conn, which must be the connection the plan was
+// made on: the branch was decided from that connection's SELECT data. A rebuild
+// or wipe fills the whole mailbox on ctx, so a caller that must not pay for it
+// uses StartColdSync/FillColdSync instead and lets the ladder's Plan decide
+// whether to.
+func (s *Syncer) Execute(ctx context.Context, conn MailboxConn, userID int64, mailbox string, pageSize int, plan SyncPlan) (SyncResult, error) {
+	if pageSize <= 0 {
+		pageSize = DefaultSyncPageSize
+	}
+
+	switch plan.Branch {
+	case BranchValid:
+		// Nothing changed, but refresh EXISTS/UIDNEXT so the index stays current.
+		if err := s.index.Update(ctx, stateFrom(userID, mailbox, plan.sel)); err != nil {
+			return SyncResult{}, fmt.Errorf("imap: sync %q: update index: %w", mailbox, err)
+		}
+		return SyncResult{
+			UIDValidity: plan.sel.UIDValidity, Exists: plan.sel.NumMessages,
+			Branch: BranchValid, Rung: plan.Rung,
+		}, nil
+	case BranchPatch:
+		return s.patch(ctx, conn, userID, mailbox, plan.sel, plan.prev)
+	}
+
+	// Rebuild and wipe both re-fetch the whole mailbox; they differ only in
+	// why. startColdSync clears the cache first so stale rows never survive:
+	// not rows cached under the old UIDVALIDITY, and not rows a prior cold sync
+	// left behind if it crashed before recording its index row.
+	cs, err := s.startColdSync(ctx, conn, userID, mailbox, pageSize, plan.Branch, plan.sel)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	for !cs.complete {
+		if _, _, err := s.FillColdSync(ctx, conn, cs); err != nil {
+			return SyncResult{}, err
+		}
+	}
+	return SyncResult{
+		UIDValidity: cs.uidValidity, Exists: cs.exists, Cached: cs.cached,
+		Branch: cs.branch, Rung: plan.Rung,
+	}, nil
 }
 
 // Sync brings the envelope cache for mailbox in line with the server, choosing
@@ -208,54 +283,18 @@ func (s *Syncer) logLadderBranch(ctx context.Context, userID int64, mailbox stri
 // patch and rebuild branches fetch anything, and a message body is never
 // fetched.
 //
+// Sync is Plan followed by Execute, on this context throughout: a caller that
+// must not pay for a rebuild on its own context calls Plan first and hands the
+// rebuild to the progressive cold-sync path instead.
+//
 // conn is borrowed; the caller owns it and must Release it. Sync never closes or
 // re-acquires it.
 func (s *Syncer) Sync(ctx context.Context, conn MailboxConn, userID int64, mailbox string, pageSize int) (SyncResult, error) {
-	if pageSize <= 0 {
-		pageSize = DefaultSyncPageSize
-	}
-
-	sel, err := conn.Select(ctx, mailbox)
-	if err != nil {
-		return SyncResult{}, fmt.Errorf("imap: sync %q: select: %w", mailbox, err)
-	}
-
-	prev, err := s.index.Get(ctx, userID, mailbox)
-	if err != nil && !errors.Is(err, ErrNotIndexed) {
-		return SyncResult{}, fmt.Errorf("imap: sync %q: read index: %w", mailbox, err)
-	}
-	hasIndex := err == nil
-
-	branch := BranchRebuild
-	if hasIndex {
-		branch = chooseBranch(prev, sel)
-	}
-	s.logLadderBranch(ctx, userID, mailbox, branch, hasIndex)
-	switch branch {
-	case BranchValid:
-		// Nothing changed, but refresh EXISTS/UIDNEXT so the index stays current.
-		if err := s.index.Update(ctx, stateFrom(userID, mailbox, sel)); err != nil {
-			return SyncResult{}, fmt.Errorf("imap: sync %q: update index: %w", mailbox, err)
-		}
-		return SyncResult{UIDValidity: sel.UIDValidity, Exists: sel.NumMessages, Branch: BranchValid}, nil
-	case BranchPatch:
-		return s.patch(ctx, conn, userID, mailbox, sel, prev)
-	}
-
-	// Rebuild and wipe both re-fetch the whole mailbox; they differ only in
-	// why. startColdSync clears the cache first so stale rows never survive:
-	// not rows cached under the old UIDVALIDITY, and not rows a prior cold sync
-	// left behind if it crashed before recording its index row.
-	cs, err := s.startColdSync(ctx, conn, userID, mailbox, pageSize, branch, sel)
+	plan, err := s.Plan(ctx, conn, userID, mailbox)
 	if err != nil {
 		return SyncResult{}, err
 	}
-	for !cs.complete {
-		if _, _, err := s.FillColdSync(ctx, conn, cs); err != nil {
-			return SyncResult{}, err
-		}
-	}
-	return SyncResult{UIDValidity: cs.uidValidity, Exists: cs.exists, Cached: cs.cached, Branch: cs.branch}, nil
+	return s.Execute(ctx, conn, userID, mailbox, pageSize, plan)
 }
 
 // ColdSync is a progressive cold sync of one mailbox. StartColdSync writes the
@@ -305,16 +344,15 @@ func (s *Syncer) StartColdSync(ctx context.Context, conn MailboxConn, userID int
 
 // startColdSync is StartColdSync taking SELECT data the caller already fetched,
 // so the synchronous ladder does not issue a second SELECT.
+//
+// The two index writes are ordered so the cache never describes a complete
+// folder over no rows: the folder is marked syncing first, then its rows are
+// wiped. A reader between the two sees "syncing" and, because a failure after
+// the mark leaves it set, the next request re-enters the progressive path
+// instead of trusting an index whose rows are gone.
 func (s *Syncer) startColdSync(ctx context.Context, conn MailboxConn, userID int64, mailbox string, pageSize int, branch SyncBranch, sel *goimap.SelectData) (*ColdSync, error) {
 	if pageSize <= 0 {
 		pageSize = DefaultSyncPageSize
-	}
-	if _, err := s.envelopes.DeleteMailbox(ctx, userID, mailbox); err != nil {
-		return nil, fmt.Errorf("imap: sync %q: wipe cache: %w", mailbox, err)
-	}
-	uids, err := conn.ListUIDs(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("imap: sync %q: list uids: %w", mailbox, err)
 	}
 	cs := &ColdSync{
 		userID:        userID,
@@ -324,14 +362,22 @@ func (s *Syncer) startColdSync(ctx context.Context, conn MailboxConn, userID int
 		uidNext:       uint32(sel.UIDNext),
 		highestModSeq: sel.HighestModSeq,
 		exists:        sel.NumMessages,
-		uids:          uids,
 		pageSize:      pageSize,
 	}
-	// Record the mailbox as syncing before writing rows, so a concurrent reader
-	// sees a partial cache (and a progress signal) rather than no index at all.
+	// Record the mailbox as syncing before the wipe, so a reader in the gap sees
+	// a partial cache (and a progress signal) rather than a complete folder over
+	// no rows. Every failure below returns with the mark still set.
 	if err := s.index.Update(ctx, cs.state(true)); err != nil {
 		return nil, fmt.Errorf("imap: sync %q: mark syncing: %w", mailbox, err)
 	}
+	if _, err := s.envelopes.DeleteMailbox(ctx, userID, mailbox); err != nil {
+		return nil, fmt.Errorf("imap: sync %q: wipe cache: %w", mailbox, err)
+	}
+	uids, err := conn.ListUIDs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("imap: sync %q: list uids: %w", mailbox, err)
+	}
+	cs.uids = uids
 	if _, _, err := s.writeNextPage(ctx, conn, cs); err != nil {
 		return nil, err
 	}
@@ -433,12 +479,12 @@ func (s *Syncer) logDegradedDecode(ctx context.Context, mailbox string, r Envelo
 		"user_id", r.UserID, "mailbox", mailbox, "uid", r.UID, "decode_error", r.DecodeErr)
 }
 
-// envelopeRecord maps one fetched message to the cache row sync writes.
 // envelopeRecord maps one fetched message to the cache row sync writes. A
-// message whose header block was salvaged carries the degraded mark, so its row
-// records the failure instead of looking like a message with an empty subject.
+// message whose header block was salvaged is written like any other — its
+// document holds whatever the salvageable lines gave — and carries the reason
+// along for the log line that reports it.
 func envelopeRecord(userID int64, mailbox string, uidValidity uint32, m FetchedMessage) EnvelopeRecord {
-	r := EnvelopeRecord{
+	return EnvelopeRecord{
 		UserID:       userID,
 		Mailbox:      mailbox,
 		UIDValidity:  uidValidity,
@@ -448,13 +494,8 @@ func envelopeRecord(userID int64, mailbox string, uidValidity uint32, m FetchedM
 		ModSeq:       m.ModSeq,
 		Size:         m.Size,
 		InternalDate: m.InternalDate,
+		DecodeErr:    m.DecodeErr,
 	}
-	if m.DecodeErr != "" {
-		r.DecodeState = DecodeStateDegraded
-		r.DecodeErr = m.DecodeErr
-		r.DecodeAttempts = 1
-	}
-	return r
 }
 
 // stateFrom maps fresh SELECT data to the mailbox index row sync records.

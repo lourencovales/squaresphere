@@ -523,7 +523,7 @@ func TestContactRoundTripsTheModelledProperties(t *testing.T) {
 			{Number: "+1 555 0100", Types: []string{"cell"}},
 			{Number: "+1 555 0101"},
 		},
-		Address: Address{
+		Addresses: []Address{{
 			POBox:      "Box 7",
 			Extended:   "Suite 2",
 			Street:     "1 Main St",
@@ -531,7 +531,7 @@ func TestContactRoundTripsTheModelledProperties(t *testing.T) {
 			Region:     "OR",
 			PostalCode: "97403",
 			Country:    "USA",
-		},
+		}},
 		Note: "Met at the conference.",
 	}
 	created, err := store.Create(ctx, want)
@@ -559,8 +559,12 @@ func TestContactRoundTripsTheModelledProperties(t *testing.T) {
 			t.Errorf("Phones[%d].Types = %v, want %v", i, got.Phones[i].Types, phone.Types)
 		}
 	}
-	if got.Address != want.Address {
-		t.Errorf("Address = %+v, want %+v", got.Address, want.Address)
+	if !slices.EqualFunc(got.Addresses, want.Addresses, func(a, b Address) bool {
+		return a.POBox == b.POBox && a.Extended == b.Extended && a.Street == b.Street &&
+			a.Locality == b.Locality && a.Region == b.Region &&
+			a.PostalCode == b.PostalCode && a.Country == b.Country
+	}) {
+		t.Errorf("Addresses = %+v, want %+v", got.Addresses, want.Addresses)
 	}
 }
 
@@ -580,7 +584,12 @@ func TestUpdatePreservesPropertiesTheModelDoesNotOwn(t *testing.T) {
 		{
 			name: "caller built contact",
 			build: func(*testing.T, Store) Contact {
-				return Contact{Path: path, UID: "uid-pim", DisplayName: "Alice Renamed"}
+				// The form hands the addresses it showed back with the edit, so a
+				// caller-built contact carries them too.
+				return Contact{
+					Path: path, UID: "uid-pim", DisplayName: "Alice Renamed",
+					Addresses: []Address{{Street: "1 Main St", Locality: "Springfield"}},
+				}
 			},
 		},
 		{
@@ -661,5 +670,142 @@ func TestUpdateKeepsThePhoneTypeOfAnUnchangedNumber(t *testing.T) {
 	}
 	if got := tels[1].Params.Types(); len(got) != 0 {
 		t.Errorf("new number's TEL types = %v, want none", got)
+	}
+}
+
+// twoAddressCard is a card with two ADRs whose TYPE parameters differ, so a
+// write that collapses the list to one address is visible.
+func twoAddressCard() vcard.Card {
+	card := vcard.Card{}
+	card.SetValue(vcard.FieldVersion, "4.0")
+	card.SetValue(vcard.FieldUID, "uid-two-addresses")
+	card.SetValue(vcard.FieldFormattedName, "Alice Gopher")
+	home := vcard.Address{
+		StreetAddress: "1 Main St",
+		Locality:      "Springfield",
+		Region:        "OR",
+		PostalCode:    "97403",
+		Country:       "USA",
+	}
+	home.Field = &vcard.Field{Params: vcard.Params{vcard.ParamType: []string{"home"}}}
+	card.AddAddress(&home)
+	work := vcard.Address{
+		StreetAddress: "9 Office Park",
+		Locality:      "Portland",
+		Region:        "OR",
+		PostalCode:    "97201",
+		Country:       "USA",
+	}
+	work.Field = &vcard.Field{Params: vcard.Params{vcard.ParamType: []string{"work"}}}
+	card.AddAddress(&work)
+	card.SetValue(vcard.FieldNote, "Met at the conference.")
+	return card
+}
+
+// TestContactRoundTripKeepsEveryAddress proves the model carries every ADR, in
+// order and with its own parameters, from the card the server holds back through
+// a write. It failed while Contact held one Address: the second was gone before
+// the round trip started, so an edit that only changed a note still deleted a
+// colleague's home address from the server copy.
+func TestContactRoundTripKeepsEveryAddress(t *testing.T) {
+	card := twoAddressCard()
+	object := &gocarddav.AddressObject{Path: "/test/contacts/book/uid-two.vcf", ETag: "etag", Card: card}
+
+	contact := contactFromObject(object)
+	if len(contact.Addresses) != 2 {
+		t.Fatalf("Addresses = %d, want both ADRs: %+v", len(contact.Addresses), contact.Addresses)
+	}
+	if got := contact.Addresses[0].Street; got != "1 Main St" {
+		t.Errorf("Addresses[0].Street = %q, want the first ADR", got)
+	}
+	if got := contact.Addresses[1].Locality; got != "Portland" {
+		t.Errorf("Addresses[1].Locality = %q, want the second ADR", got)
+	}
+	if got := contact.Addresses[1].Types; !slices.Equal(got, []string{"work"}) {
+		t.Errorf("Addresses[1].Types = %v, want [work]", got)
+	}
+
+	// An edit that touches only the note must still write both addresses.
+	contact.Note = "Met at the conference again."
+	stored := cardFromContact(contact, card, contact.UID)
+	addresses := stored.Addresses()
+	if len(addresses) != 2 {
+		t.Fatalf("stored %d ADR field(s), want 2", len(addresses))
+	}
+	for i, want := range []struct {
+		street, locality string
+		types            []string
+	}{
+		{"1 Main St", "Springfield", []string{"home"}},
+		{"9 Office Park", "Portland", []string{"work"}},
+	} {
+		if addresses[i].StreetAddress != want.street || addresses[i].Locality != want.locality {
+			t.Errorf("ADR[%d] = %q/%q, want %q/%q", i, addresses[i].StreetAddress, addresses[i].Locality, want.street, want.locality)
+		}
+		if got := addresses[i].Params.Types(); !slices.Equal(got, want.types) {
+			t.Errorf("ADR[%d] types = %v, want %v", i, got, want.types)
+		}
+	}
+
+	// An edited entry replaces its own ADR and keeps that ADR's parameters; a
+	// removed one takes its ADR with it.
+	contact.Addresses = []Address{
+		{Street: "1 Main St", Locality: "Springfield", Region: "OR", PostalCode: "97403", Country: "USA"},
+		{Street: "5 New Road", Locality: "Bend"},
+	}
+	stored = cardFromContact(contact, card, contact.UID)
+	addresses = stored.Addresses()
+	if len(addresses) != 2 {
+		t.Fatalf("stored %d ADR field(s) after the edit, want 2", len(addresses))
+	}
+	if addresses[1].StreetAddress != "5 New Road" {
+		t.Errorf("ADR[1] street = %q, want the edited address", addresses[1].StreetAddress)
+	}
+	if got := addresses[0].Params.Types(); !slices.Equal(got, []string{"home"}) {
+		t.Errorf("kept ADR types = %v, want [home]", got)
+	}
+	if got := addresses[1].Params.Types(); !slices.Equal(got, []string{"work"}) {
+		t.Errorf("edited ADR types = %v, want [work]", got)
+	}
+
+	// A contact with one address writes one ADR, in the model's order.
+	contact.Addresses = contact.Addresses[:1]
+	stored = cardFromContact(contact, card, contact.UID)
+	if got := stored.Addresses(); len(got) != 1 || got[0].Region != "OR" {
+		t.Fatalf("stored %d ADR field(s) after the removal, want the survivor: %+v", len(got), got)
+	}
+
+	// A contact with no addresses writes no ADR at all, rather than an empty one.
+	contact.Addresses = nil
+	if got := cardFromContact(contact, card, contact.UID).Addresses(); len(got) != 0 {
+		t.Errorf("stored %d ADR field(s) for a contact with no address, want 0: %+v", len(got), got)
+	}
+}
+
+// TestEqualNumbersKeepTheirOwnPhoneTypes proves two TEL entries sharing a number
+// but not a TYPE stay two TELs with their own parameters: the form hands the
+// numbers back in order, and each entry takes the parameters of the card field
+// in the same position rather than every copy inheriting the first one's.
+func TestEqualNumbersKeepTheirOwnPhoneTypes(t *testing.T) {
+	card := vcard.Card{}
+	card.SetValue(vcard.FieldVersion, "4.0")
+	card.SetValue(vcard.FieldUID, "uid-phones")
+	card.SetValue(vcard.FieldFormattedName, "Alice Gopher")
+	card.Add(vcard.FieldTelephone, &vcard.Field{Value: "+1 555 0100", Params: vcard.Params{vcard.ParamType: []string{"cell"}}})
+	card.Add(vcard.FieldTelephone, &vcard.Field{Value: "+1 555 0100", Params: vcard.Params{vcard.ParamType: []string{"work"}}})
+
+	contact := contactFromObject(&gocarddav.AddressObject{Path: "/test/contacts/book/uid-phones.vcf", Card: card})
+	contact.Phones = []Phone{{Number: "+1 555 0100"}, {Number: "+1 555 0100"}}
+	stored := cardFromContact(contact, card, contact.UID)
+
+	tels := stored[vcard.FieldTelephone]
+	if len(tels) != 2 {
+		t.Fatalf("stored %d TEL field(s), want 2: %v", len(tels), tels)
+	}
+	if got := tels[0].Params.Types(); !slices.Equal(got, []string{"cell"}) {
+		t.Errorf("TEL[0] types = %v, want [cell]", got)
+	}
+	if got := tels[1].Params.Types(); !slices.Equal(got, []string{"work"}) {
+		t.Errorf("TEL[1] types = %v, want [work]", got)
 	}
 }

@@ -7,8 +7,10 @@
 // ships no SSE extension and the app vendors its browser assets (ADR-0006): a
 // blocking GET the page re-arms with hx-trigger="load" gets the same event-driven
 // behaviour with no new client dependency and degrades to a plain 204 when the
-// realtime manager is not wired. There is no polling fallback: the request
-// blocks until an event, the timeout, or the client disconnects.
+// realtime manager is not wired. The request blocks until an event, the timeout,
+// or the client disconnects; the one folder it cannot watch — the watcher cap
+// leaves it without an IDLE connection — is reconciled at the start of every poll
+// instead, so it still updates on the page's own cadence.
 package server
 
 import (
@@ -91,7 +93,7 @@ func (s *Server) handleMailUpdates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sub, release, started, err := s.realtime.AcquireFresh(user.Username, user.Password, folder)
+	sub, release, started, watching, err := s.realtime.AcquireFresh(user.Username, user.Password, folder)
 	if err != nil {
 		s.logger.ErrorContext(r.Context(), "realtime: acquire watcher",
 			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
@@ -102,11 +104,14 @@ func (s *Server) handleMailUpdates(w http.ResponseWriter, r *http.Request) {
 
 	// Reconcile once when the watcher was (re)started: that is the only moment a
 	// change could have been missed while no watcher was live — mail delivered
-	// during a restart, or an external expunge. Re-arms of a live watcher skip
-	// this, so an immediate-swap answer cannot re-arm into another reconcile and
-	// hot-loop. A compose in progress is left alone so the reconcile cannot
-	// clobber the draft.
-	if started && s.messages != nil && !composing(r) && s.reconcile(r.Context(), user, folder) {
+	// during a restart, or an external expunge. A folder the watcher cap left
+	// unwatched is reconciled on every poll instead: no event can ever arrive for
+	// it, so this poll's own cadence is what keeps it current, and a folder that
+	// is past the cap updates indefinitely rather than going silently stale.
+	// Re-arms of a live, already-running watcher skip both, so an immediate-swap
+	// answer cannot re-arm into another reconcile and hot-loop. A compose in
+	// progress is left alone so the reconcile cannot clobber the draft.
+	if (started || !watching) && s.messages != nil && !composing(r) && s.reconcile(r.Context(), user, folder) {
 		s.renderRealtime(w, r, "realtime-swaps", s.realtimeSwaps(r.Context(), user, target))
 		return
 	}

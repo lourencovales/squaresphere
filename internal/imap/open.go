@@ -159,68 +159,127 @@ type textPart struct {
 	size      int64
 }
 
-// selectTextParts names the inline body parts to fetch: the first text/plain,
-// the first text/html leaf, and the first text/calendar iMIP part. All are
+// selectTextParts names the body parts to fetch: the first text/plain, the
+// HTML part ADR-0008 selects, and the first text/calendar iMIP part. All are
 // returned when a message carries them, so the model holds the plain and raw
 // HTML bodies plus any invitation (ADR-0008 decides which body the reader
-// shows). A text/calendar part with no method parameter is not iMIP and is
-// skipped, so it stays an ordinary attachment. Attachments and nested message
-// parts are skipped.
+// shows). Attachments and nested message parts are skipped: mailparse.Classify
+// decides what a leaf is, exactly as it does on the full-message path.
+//
+// The HTML winner follows mailparse's merge rule so both open paths show the
+// same body: the last renderable child of a multipart/alternative (RFC 2046's
+// "last part you can render", ADR-0008's fallback when no text/plain sibling
+// exists), the first renderable part everywhere else.
 func selectTextParts(bs goimap.BodyStructure) []textPart {
-	var plain, html, calendar *textPart
-	bs.Walk(func(path []int, part goimap.BodyStructure) bool {
-		p, ok := part.(*goimap.BodyStructureSinglePart)
-		if !ok {
-			return true // multipart container: keep walking its children
-		}
-		mediaType := p.MediaType()
-		if mediaType != "text/plain" && mediaType != "text/html" && mediaType != "text/calendar" {
-			return true
-		}
-		method := paramValue(p.Params, "method")
-		if mediaType == "text/calendar" && method == "" {
-			return true // not an iMIP part
-		}
-		if d := p.Disposition(); d != nil && strings.EqualFold(d.Value, "attachment") && mediaType != "text/calendar" {
-			return true
-		}
-		tp := textPart{
-			path:      slices.Clone(path),
-			mediaType: mediaType,
-			charset:   p.Params["charset"],
-			encoding:  p.Encoding,
-			method:    method,
-			component: paramValue(p.Params, "component"),
-			size:      int64(p.Size),
-		}
-		switch mediaType {
-		case "text/plain":
-			if plain == nil {
-				plain = &tp
-			}
-		case "text/html":
-			if html == nil {
-				html = &tp
-			}
-		case "text/calendar":
-			if calendar == nil {
-				calendar = &tp
-			}
-		}
-		return true
-	})
-
+	sel := selectBodyParts(bs, nil)
 	parts := make([]textPart, 0, 3)
-	if plain != nil {
-		parts = append(parts, *plain)
+	if sel.plain != nil {
+		parts = append(parts, *sel.plain)
 	}
-	if html != nil {
-		parts = append(parts, *html)
+	if sel.html != nil {
+		parts = append(parts, *sel.html)
 	}
-	if calendar != nil {
-		parts = append(parts, *calendar)
+	if sel.calendar != nil {
+		parts = append(parts, *sel.calendar)
 	}
 	return parts
+}
+
+// bodyParts is the body selection for one body structure subtree.
+type bodyParts struct {
+	plain    *textPart
+	html     *textPart
+	calendar *textPart
+}
+
+// selectBodyParts walks one body structure subtree in document order and picks
+// the body parts, mirroring the merge rules of the full-message walk so the two
+// open paths cannot disagree about which part is the body. path is the parent's
+// IMAP path; a body structure with no parent is section 1.
+func selectBodyParts(bs goimap.BodyStructure, path []int) bodyParts {
+	if single, ok := bs.(*goimap.BodyStructureSinglePart); ok {
+		if len(path) == 0 {
+			path = []int{1}
+		}
+		return bodyPart(single, path).selection()
+	}
+	mp, ok := bs.(*goimap.BodyStructureMultiPart)
+	if !ok {
+		return bodyParts{}
+	}
+	var sel bodyParts
+	for i, child := range mp.Children {
+		sub := selectBodyParts(child, append(slices.Clone(path), i+1))
+		if sel.plain == nil {
+			sel.plain = sub.plain
+		}
+		if sel.calendar == nil {
+			sel.calendar = sub.calendar
+		}
+		if strings.EqualFold(mp.Subtype, "alternative") {
+			if sub.html != nil {
+				sel.html = sub.html
+			}
+		} else if sel.html == nil {
+			sel.html = sub.html
+		}
+	}
+	return sel
+}
+
+// selection places one leaf's body part in its slot of a bodyParts value. A leaf
+// that is not a body part contributes nothing.
+func (bp leafBody) selection() bodyParts {
+	if !bp.found {
+		return bodyParts{}
+	}
+	switch bp.mediaType {
+	case "text/plain":
+		return bodyParts{plain: &bp.textPart}
+	case "text/html":
+		return bodyParts{html: &bp.textPart}
+	default:
+		return bodyParts{calendar: &bp.textPart}
+	}
+}
+
+// leafBody is one leaf's contribution to the selection: its fetched-part
+// description plus the media type that decides which slot it fills.
+type leafBody struct {
+	textPart
+	found bool
+}
+
+// bodyPart classifies one leaf and returns it as a body part: a body candidate
+// according to mailparse.Classify, or an iMIP calendar part.
+func bodyPart(p *goimap.BodyStructureSinglePart, path []int) leafBody {
+	mediaType := p.MediaType()
+	method := paramValue(p.Params, "method")
+	disp := ""
+	var dispParams map[string]string
+	if d := p.Disposition(); d != nil {
+		disp = d.Value
+		dispParams = d.Params
+	}
+	class := mailparse.Classify(mailparse.PartHeader{
+		MediaType:   mediaType,
+		Disposition: disp,
+		Params:      p.Params,
+		Filename:    mailparse.DecodeFilename(dispParams, p.Params),
+		ContentID:   strings.Trim(p.ID, "<>"),
+	})
+	if !class.Body && !(mediaType == "text/calendar" && method != "") {
+		return leafBody{}
+	}
+	return leafBody{found: true, textPart: textPart{
+		path:      slices.Clone(path),
+		mediaType: mediaType,
+		charset:   p.Params["charset"],
+		encoding:  p.Encoding,
+		method:    method,
+		component: paramValue(p.Params, "component"),
+		size:      int64(p.Size),
+	}}
 }
 
 // paramValue returns a BODYSTRUCTURE parameter by name, case-insensitively,
@@ -235,8 +294,8 @@ func paramValue(params map[string]string, name string) string {
 }
 
 // attachmentMetadata walks BODYSTRUCTURE without fetching any bytes: every leaf
-// that is not an inline body text becomes an attachment, and a Content-ID is
-// recorded in the cid map with its dotted section label.
+// mailparse.Classify calls an attachment is recorded, and a Content-ID is put in
+// the cid map with its dotted section label.
 func attachmentMetadata(bs goimap.BodyStructure) ([]mailparse.Attachment, map[string]string) {
 	var attachments []mailparse.Attachment
 	cid := map[string]string{}
@@ -252,13 +311,17 @@ func attachmentMetadata(bs goimap.BodyStructure) ([]mailparse.Attachment, map[st
 			disp = d.Value
 			dispParams = d.Params
 		}
-		if (mediaType == "text/plain" || mediaType == "text/html") && !strings.EqualFold(disp, "attachment") {
-			return true // inline body text, not an attachment
-		}
-		if mediaType == "text/calendar" && paramValue(p.Params, "method") != "" {
-			return true // an iMIP part, surfaced as a calendar part, not an attachment
-		}
 		contentID := strings.Trim(p.ID, "<>")
+		class := mailparse.Classify(mailparse.PartHeader{
+			MediaType:   mediaType,
+			Disposition: disp,
+			Params:      p.Params,
+			Filename:    mailparse.DecodeFilename(dispParams, p.Params),
+			ContentID:   contentID,
+		})
+		if !class.Attachment {
+			return true
+		}
 		section := slices.Clone(path)
 		attachments = append(attachments, mailparse.Attachment{
 			Section:     section,
@@ -266,7 +329,7 @@ func attachmentMetadata(bs goimap.BodyStructure) ([]mailparse.Attachment, map[st
 			ContentType: mediaType,
 			Size:        int64(p.Size),
 			Disposition: disp,
-			Inline:      strings.EqualFold(disp, "inline") || (contentID != "" && !strings.EqualFold(disp, "attachment")),
+			Inline:      class.Inline,
 			ContentID:   contentID,
 		})
 		if contentID != "" {

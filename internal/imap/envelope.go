@@ -85,7 +85,7 @@ func flagsBitmask(flags []goimap.Flag) int32 {
 // document its salvageable lines give: decodeErr then describes what was
 // dropped, and is empty for a block that parsed as it stood. Decoding is
 // therefore total, so one unreadable message can never abort the page it arrived
-// in; decodeErr is a recorded fact about the message, not a Go error.
+// in; decodeErr is a fact sync logs about the message, not a Go error.
 func decodeEnvelope(raw []byte, hasAttachment bool) (doc []byte, decodeErr string) {
 	env := Envelope{HasAttachment: hasAttachment}
 	if len(bytes.TrimSpace(raw)) > 0 {
@@ -165,45 +165,19 @@ func messageIDs(s string) []string {
 	return ids
 }
 
-// hasAttachment reports whether a body structure has an attachment anywhere in
-// its tree: an explicit attachment disposition, or a leaf part that is not
-// inline body content. An image embedded by an HTML body (Content-Disposition:
-// inline under a multipart/related container) is body content, not an
-// attachment, so a message with inline images does not show a paperclip. This
-// is the BODYSTRUCTURE-derived has_attachment verdict stored in the flag
-// bitmask.
+// hasAttachment reports whether a message's BODYSTRUCTURE has an attachment
+// anywhere in its tree, which is the paperclip a message list shows. It answers
+// from the same attachment list the reader renders (attachmentMetadata), so the
+// two cannot disagree about a message: both defer to mailparse.Classify, and
+// neither keeps a media-type rule of its own. They did disagree while the list
+// decided for itself — a message whose only attachment is a named text/plain
+// part was listed by the reader and showed no paperclip. No part bytes are read
+// here: every input Classify reads (media type, disposition, name, Content-ID)
+// is in the BODYSTRUCTURE the list already fetched.
 func hasAttachment(bs goimap.BodyStructure) bool {
-	return hasAttachmentPart(bs, "")
-}
-
-// hasAttachmentPart reports whether part carries an attachment, given the
-// subtype of its parent multipart container ("" at the root). A non-text leaf is
-// an attachment unless it is inline under a multipart/related parent.
-func hasAttachmentPart(part goimap.BodyStructure, parentSubtype string) bool {
-	switch p := part.(type) {
-	case *goimap.BodyStructureMultiPart:
-		for _, child := range p.Children {
-			if hasAttachmentPart(child, p.Subtype) {
-				return true
-			}
-		}
-		return false
-	case *goimap.BodyStructureSinglePart:
-		if disp := p.Disposition(); disp != nil {
-			if strings.EqualFold(disp.Value, "attachment") {
-				return true
-			}
-			if strings.EqualFold(disp.Value, "inline") && strings.EqualFold(parentSubtype, "related") {
-				return false
-			}
-		}
-		switch p.MediaType() {
-		case "text/plain", "text/html":
-			return false
-		default:
-			return true
-		}
-	default:
+	if bs == nil {
 		return false
 	}
+	attachments, _ := attachmentMetadata(bs)
+	return len(attachments) > 0
 }

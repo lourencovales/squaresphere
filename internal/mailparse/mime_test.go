@@ -2,6 +2,7 @@ package mailparse_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -490,4 +491,171 @@ func errStrings(m *mailparse.Message) []string {
 		out[i] = e.Error()
 	}
 	return out
+}
+
+// TestClassify pins the one part rule both open paths call: a text part with no
+// attachment disposition is body text, everything else is an attachment, and an
+// attachment is inline when the sender said so or referenced it by Content-ID.
+// The rows are the shapes the two paths are driven through in
+// TestClassifyAgreesAcrossBothOpenPaths (internal/imap/part_test.go).
+func TestClassify(t *testing.T) {
+	tests := []struct {
+		name string
+		part mailparse.PartHeader
+		want mailparse.PartClass
+	}{
+		{
+			name: "unnamed plain",
+			part: mailparse.PartHeader{MediaType: "text/plain", Params: map[string]string{"charset": "utf-8"}},
+			want: mailparse.PartClass{Body: true},
+		},
+		{
+			name: "unnamed html",
+			part: mailparse.PartHeader{MediaType: "text/html"},
+			want: mailparse.PartClass{Body: true},
+		},
+		{
+			name: "named plain with no disposition",
+			part: mailparse.PartHeader{MediaType: "text/plain", Filename: "log.txt"},
+			want: mailparse.PartClass{Body: true, Attachment: true},
+		},
+		{
+			name: "named plain with an inline disposition",
+			part: mailparse.PartHeader{MediaType: "text/plain", Disposition: "inline", Filename: "log.txt"},
+			want: mailparse.PartClass{Body: true, Attachment: true, Inline: true},
+		},
+		{
+			name: "text attachment with a filename",
+			part: mailparse.PartHeader{MediaType: "text/plain", Disposition: "attachment", Filename: "report.txt"},
+			want: mailparse.PartClass{Attachment: true},
+		},
+		{
+			name: "image referenced by Content-ID with no disposition",
+			part: mailparse.PartHeader{MediaType: "image/png", Filename: "pixel.png", ContentID: "pixel-1"},
+			want: mailparse.PartClass{Attachment: true, Inline: true},
+		},
+		{
+			name: "image with an attachment disposition and a Content-ID",
+			part: mailparse.PartHeader{MediaType: "image/png", Disposition: "attachment", ContentID: "pixel-1"},
+			want: mailparse.PartClass{Attachment: true},
+		},
+		{
+			name: "iMIP calendar part",
+			part: mailparse.PartHeader{MediaType: "text/calendar", Params: map[string]string{"METHOD": "REQUEST"}},
+			want: mailparse.PartClass{},
+		},
+		{
+			name: "calendar part with no method is an attachment",
+			part: mailparse.PartHeader{MediaType: "text/calendar", Filename: "invite.ics"},
+			want: mailparse.PartClass{Attachment: true},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := mailparse.Classify(tt.part); got != tt.want {
+				t.Errorf("Classify(%+v) = %+v, want %+v", tt.part, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestParseKeepsNamedTextPartsAsAttachments pins ticket 01's rule: a text part
+// that carries a filename (or a name parameter) is an attachment as well as a
+// candidate body, so an Outlook-shaped message whose file sits in a second
+// text/plain part keeps the file. The three shapes are the ones the ticket's
+// probe covers; the last two rows are the shapes that already worked and must
+// keep working.
+func TestParseKeepsNamedTextPartsAsAttachments(t *testing.T) {
+	unnamedPlain := part([]string{"Content-Type: text/plain; charset=utf-8"}, "PLAIN BODY\r\n")
+	unnamedHTML := part([]string{"Content-Type: text/html; charset=utf-8"}, "<p>HTML BODY</p>\r\n")
+	namedPlain := func(disposition string) string {
+		headers := []string{`Content-Type: text/plain; name="log.txt"`}
+		if disposition != "" {
+			headers = append(headers, `Content-Disposition: `+disposition+`; filename="log.txt"`)
+		}
+		return part(headers, "LOG TEXT\r\n")
+	}
+
+	tests := []struct {
+		name       string
+		parts      []string
+		wantPlain  string
+		wantHTML   string
+		wantAttach []string
+	}{
+		{
+			name:       "named with no disposition",
+			parts:      []string{unnamedPlain, namedPlain("")},
+			wantPlain:  "PLAIN BODY",
+			wantAttach: []string{"log.txt"},
+		},
+		{
+			name:       "named with an inline disposition",
+			parts:      []string{unnamedPlain, namedPlain("inline")},
+			wantPlain:  "PLAIN BODY",
+			wantAttach: []string{"log.txt"},
+		},
+		{
+			name:       "named with an attachment disposition",
+			parts:      []string{unnamedPlain, namedPlain("attachment")},
+			wantPlain:  "PLAIN BODY",
+			wantAttach: []string{"log.txt"},
+		},
+		{
+			name:       "named part that is the first plain part",
+			parts:      []string{namedPlain(""), unnamedHTML},
+			wantPlain:  "LOG TEXT",
+			wantHTML:   "<p>HTML BODY</p>",
+			wantAttach: []string{"log.txt"},
+		},
+		{
+			name:      "unnamed first plain part stays the body and nothing else",
+			parts:     []string{unnamedPlain, unnamedHTML},
+			wantPlain: "PLAIN BODY",
+			wantHTML:  "<p>HTML BODY</p>",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := mailparse.Parse(strings.NewReader(multipartMessage("mixed", tt.parts...)), mailparse.Options{})
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if !strings.Contains(m.Plain, tt.wantPlain) {
+				t.Errorf("Plain = %q, want %q", m.Plain, tt.wantPlain)
+			}
+			if tt.wantHTML == "" {
+				if m.HTML != "" {
+					t.Errorf("HTML = %q, want none", m.HTML)
+				}
+			} else if !strings.Contains(m.HTML, tt.wantHTML) {
+				t.Errorf("HTML = %q, want %q", m.HTML, tt.wantHTML)
+			}
+			var got []string
+			for _, att := range m.Attachments {
+				got = append(got, att.Filename)
+			}
+			if !slices.Equal(got, tt.wantAttach) {
+				t.Errorf("attachment filenames = %v, want %v", got, tt.wantAttach)
+			}
+		})
+	}
+}
+
+// multipartMessage builds a message whose body is a multipart container of the
+// given subtype holding the given parts in document order.
+func multipartMessage(subtype string, parts ...string) string {
+	const boundary = "multi-boundary"
+	body := ""
+	for _, p := range parts {
+		body += "--" + boundary + "\r\n" + p
+	}
+	body += "--" + boundary + "--\r\n"
+	return message([]string{
+		"From: Dev Fixture <fixture@webmail.test>",
+		"Subject: multipart " + subtype,
+		"MIME-Version: 1.0",
+		"Content-Type: multipart/" + subtype + "; boundary=\"" + boundary + "\"",
+	}, body)
 }

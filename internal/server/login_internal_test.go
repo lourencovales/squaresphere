@@ -32,6 +32,7 @@ type fakeSessionStore struct {
 	mu      sync.Mutex
 	rows    map[string]session.Session
 	touched []string
+	kept    string
 }
 
 func newFakeSessionStore() *fakeSessionStore {
@@ -49,11 +50,16 @@ func (f *fakeSessionStore) Create(_ context.Context, s session.Session) (session
 	return s, nil
 }
 
+// Get mirrors the seam's contract: both real repositories filter absolute
+// expiry in the query (`AND expires_at > now()`), so an expired row reads as
+// ErrNotFound here too. That keeps requireAuth's removal of its own expiry
+// check honest — the check cannot fire against a real store, and a fake that
+// returned the row would test a store the app never has.
 func (f *fakeSessionStore) Get(_ context.Context, id string) (session.Session, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	s, ok := f.rows[id]
-	if !ok {
+	if !ok || !s.ExpiresAt.After(time.Now()) {
 		return session.Session{}, session.ErrNotFound
 	}
 	return s, nil
@@ -79,9 +85,10 @@ func (f *fakeSessionStore) Touch(_ context.Context, id string) error {
 	return nil
 }
 
-func (f *fakeSessionStore) CapSessionsPerUser(_ context.Context, userID int64, max int) (int64, error) {
+func (f *fakeSessionStore) CapSessionsPerUser(_ context.Context, userID int64, max int, keepID string) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.kept = keepID
 	type row struct {
 		id   string
 		seen time.Time
@@ -92,7 +99,17 @@ func (f *fakeSessionStore) CapSessionsPerUser(_ context.Context, userID int64, m
 			rows = append(rows, row{id, s.LastSeen})
 		}
 	}
-	slices.SortFunc(rows, func(a, b row) int { return b.seen.Compare(a.seen) })
+	// Same rule as the real stores: the named session takes the first slot and
+	// the rest go to the most recently seen others.
+	slices.SortFunc(rows, func(a, b row) int {
+		if (a.id == keepID) != (b.id == keepID) {
+			if a.id == keepID {
+				return -1
+			}
+			return 1
+		}
+		return b.seen.Compare(a.seen)
+	})
 	var deleted int64
 	for _, r := range rows[min(max, len(rows)):] {
 		delete(f.rows, r.id)
@@ -105,6 +122,13 @@ func (f *fakeSessionStore) count() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.rows)
+}
+
+// keptLast returns the keepID the most recent cap call named.
+func (f *fakeSessionStore) keptLast() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.kept
 }
 
 func (f *fakeSessionStore) touchCount() int {
@@ -948,7 +972,8 @@ func TestClientIPIgnoresForwardedForFromUntrustedPeer(t *testing.T) {
 }
 
 // TestMailRejectsExpiredAbsoluteSession proves an absolute-expiry session is
-// refused and dropped.
+// refused. The store reports it as not found because both repositories filter
+// expiry in SQL; deleting the row is PurgeExpired's job, not the request's.
 func TestMailRejectsExpiredAbsoluteSession(t *testing.T) {
 	f := newLoginFixture(t)
 	f.seedSession(t, "sid-expired", time.Now().Add(-time.Minute), time.Now())
@@ -1038,6 +1063,35 @@ func TestLoginEnforcesConcurrentSessionCap(t *testing.T) {
 	newID := cookieNamed(t, rec, "webmail_session").Value
 	if _, err := f.sessions.Get(t.Context(), newID); err != nil {
 		t.Errorf("the new session was evicted by the cap: %v", err)
+	}
+}
+
+// TestLoginCapKeepsTheSessionItJustCreated pins the caller's half of the cap:
+// the cap is told which session it may not evict. Every stored session is more
+// recently seen than the new one, so a cap ranking purely by last_seen would
+// evict the session the login just set a cookie for.
+func TestLoginCapKeepsTheSessionItJustCreated(t *testing.T) {
+	f := newLoginFixture(t, func(c *AuthConfig) { c.MaxSessionsPerUser = 3 })
+	future := time.Now().Add(time.Hour)
+	for i := range 3 {
+		f.seedSession(t, fmt.Sprintf("sid-%d", i), future.Add(time.Hour), future)
+	}
+
+	token, cookie := f.csrfToken(t)
+	rec := f.post(t, "/login", url.Values{
+		"csrf_token": {token},
+		"username":   {"alice@example.org"},
+		"password":   {"s3cret"},
+	}, cookie)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303", rec.Code)
+	}
+	newID := cookieNamed(t, rec, "webmail_session").Value
+	if _, err := f.sessions.Get(t.Context(), newID); err != nil {
+		t.Errorf("the cap evicted the session the login just created: %v", err)
+	}
+	if got := f.sessions.keptLast(); got != newID {
+		t.Errorf("cap keepID = %q, want the new session id %q", got, newID)
 	}
 }
 

@@ -172,9 +172,25 @@ func (m *memIndex) Update(_ context.Context, state webimap.MailboxState) error {
 	return nil
 }
 
-// Invalidate drops the mailbox's index row, the MailboxInvalidator seam the move
-// flow calls so the destination cold-syncs on its next open and learns the UIDs
-// the server assigned. Dropping a row that is not there is not an error.
+// RecordExpunged subtracts n from the mailbox's cached count, the ExpungeRecorder
+// seam a delete and a move call. It mirrors the production column: a missing row
+// is not an error and the count cannot go below zero.
+func (m *memIndex) RecordExpunged(_ context.Context, userID int64, mailbox string, n uint32) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := memEnvelopeKey{userID: userID, mailbox: mailbox}
+	state, ok := m.state[key]
+	if !ok {
+		return nil
+	}
+	state.Exists -= min(n, state.Exists)
+	m.state[key] = state
+	return nil
+}
+
+// Invalidate drops the mailbox's index row, the MailboxIndex seam the move flow
+// calls so the destination cold-syncs on its next open and learns the UIDs the
+// server assigned. Dropping a row that is not there is not an error.
 func (m *memIndex) Invalidate(_ context.Context, userID int64, mailbox string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
