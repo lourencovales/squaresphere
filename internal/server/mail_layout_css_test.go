@@ -88,18 +88,19 @@ func TestAppCSSMailBarPutsTheSessionControlsAtItsEnd(t *testing.T) {
 	}
 }
 
-// TestAppCSSSearchPageStacksTheFormOverTheResults proves the search page is a
-// workspace with one column: the criteria form at the top on the form measure,
-// centred, and the results list beneath it taking the window. The maintainer
-// directed this over the form-beside-results layout the ticket first assumed —
-// it is a mail client's conventional search page, and it gives the results list
-// the whole width instead of sharing it with a form column (ticket 17).
+// TestAppCSSSearchPageStacksTheFormOverTheResults proves the search page is one
+// column: the criteria form at the top on the form measure, centred, and the
+// results list beneath it. The maintainer directed this over the form-beside-
+// results layout the ticket first assumed — it is a mail client's conventional
+// search page, and the results run under the form instead of beside it (ticket
+// 17), though they are bounded rather than full-bleed (see the results column
+// below).
 //
 // The page states no column cap of its own; the shell releases its page measure
-// for the surface (asserted in TestAppCSSShellIsCappedAndCentred), which is what
-// lets the results pane take the window. The form keeps --measure-form as its
-// measure: a form is a form, centred on the workspace rather than stretched.
-// Below 48rem the phone query keeps the same one column on a tighter inset.
+// for the surface (asserted in TestAppCSSShellIsCappedAndCentred). The form keeps
+// --measure-form as its measure: a form is a form, centred on the workspace
+// rather than stretched. Below 48rem the phone query keeps the same one column on
+// a tighter inset.
 func TestAppCSSSearchPageStacksTheFormOverTheResults(t *testing.T) {
 	css := servedStylesheet(t)
 	page := cssRule(t, css, ".search-page")
@@ -145,6 +146,39 @@ func TestAppCSSSearchPageStacksTheFormOverTheResults(t *testing.T) {
 	}
 	if !strings.Contains(phoneRule(t, css, ".search-form"), "max-width: none") {
 		t.Errorf("the phone form is still capped at the form measure, which is wider than the phone:\n%s", phoneRule(t, css, ".search-form"))
+	}
+}
+
+// TestAppCSSSearchResultsAreABoundedColumn proves the results are a measured
+// column rather than a wall across the window. The rows share the mailbox's
+// anatomy, but a time, a sender and a subject spread over a 2560 display are a
+// line the eye cannot return to, so the column takes the page measure the account
+// pages use — two form measures and the pane gap — and is centred in what holds
+// it. Scoped to the page on purpose: the same results fragment swapped into the
+// mailbox's mail pane is that pane's list and keeps the pane.
+//
+// This pins the DECLARATION and only the declaration: the test reads the sheet's
+// text, so it catches the rule being reverted or restated and cannot catch the
+// results running wide while the rule stands. The rendered proof is the geometry
+// baseline in tools/browser-smoke (outside CI by design): search.results-fill is
+// the column's width over the window's, measured at 1440 and 2560. A layout change
+// ships with ./geometry -check green, not this test alone.
+func TestAppCSSSearchResultsAreABoundedColumn(t *testing.T) {
+	css := servedStylesheet(t)
+	results := cssRule(t, css, ".search-page .search-results")
+	for _, want := range []string{
+		"max-width: calc(var(--measure-form) * 2 + var(--pane-gap))",
+		"margin-inline: auto",
+	} {
+		if !strings.Contains(results, want) {
+			t.Errorf("the search results are not a centred page-measure column; missing %q:\n%s", want, results)
+		}
+	}
+	// The shell's workspace exception stays: the form above and the column below
+	// are the two halves of the grammar, and re-capping #main would centre the
+	// page twice.
+	if !strings.Contains(css, "#main:has(> .search-page)") {
+		t.Error("app.css no longer releases the shell's page measure for the search page")
 	}
 }
 

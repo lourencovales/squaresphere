@@ -509,7 +509,7 @@ const (
 	// reasonMeasureLiteral: the field measure, pinned as a literal.
 	reasonMeasureLiteral = "the literal equal to --measure-form, which TestAppCSSMeasureLiteralsMatchTheirTokens pins as a literal on purpose"
 	// reasonCalendarGeometry: the calendar's own drawn geometry.
-	reasonCalendarGeometry = "the calendar's drawn geometry: a month cell's height, the hourgrid's floor and axis, the time column and the event's depth bar are how many days and hours the grid draws, not rhythm"
+	reasonCalendarGeometry = "the calendar's drawn geometry: a month cell's height, the hourgrid's axis and the time column and the event's depth bar are how many days and hours the grid draws, not rhythm; the hour column's height is no longer a literal here, because the pitch it is built from is --hour-row-min"
 	// reasonBodyFloor: the floor a message body scrolls inside.
 	reasonBodyFloor = "the floor a framed message body gets before it scrolls, so a one-line message does not open as a strip"
 	// reasonFlexFloor: the basis a control takes before it wraps.
@@ -708,7 +708,6 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{".calendar-cell", "height", "5rem"}:                                  reasonCalendarGeometry,
 	{".calendar-event .time", "flex", "0 0 7.5rem"}:                       reasonCalendarGeometry,
 	{".calendar-hourgrid .hourgrid-axis-head", "width", "3.5rem"}:         reasonCalendarGeometry,
-	{".calendar-hourgrid .hourgrid-hours td", "height", "24rem"}:          reasonCalendarGeometry,
 	{".grid-event", "border-left", "3px solid var(--dot, var(--accent))"}: reasonCalendarGeometry,
 	{".grid-resize", "height", "6px"}:                                     reasonCalendarGeometry,
 	{".hourgrid-day .cell-date", "right", "0.2rem"}:                       reasonCalendarGeometry,
@@ -1310,6 +1309,8 @@ const (
 	reasonRootRadius = "the one panel corner: every panel and card takes it, so a surface cannot round differently from the panel beside it"
 	// reasonRootMeasure: a reading measure.
 	reasonRootMeasure = "a reading measure — the shell's cap, the line prose reads at, the width a form's fields run to, the cap on a panel that opens over the page — each a decision about how wide a thing may read, which surfaces compose instead of restating"
+	// reasonRootHourRow: the least an hour may be worth in the hour grid.
+	reasonRootHourRow = "the hour grid's floor per hour: a timed event's block is drawn as a share of the day column, so an hour below this pitch fails to carry its title and time; twenty-four of them are what a day or week column may not compress under, and the grid therefore scrolls the page on a short window instead of shrinking into it"
 	// reasonRootSpaceRung: a rung of the spacing ladder.
 	reasonRootSpaceRung = "a rung of the one spacing ladder: every gap, inset and margin in the sheet is a rung, so the ladder is where a step is decided and a surface takes one instead of a number"
 	// reasonRootControl: the control scale.
@@ -1364,6 +1365,9 @@ var rootDeclarationAllowlist = map[rawLengthKey]string{
 	{":root", "--measure-prose", "72ch"}:   reasonRootMeasure,
 	{":root", "--measure-form", "30rem"}:   reasonRootMeasure,
 	{":root", "--measure-dialog", "34rem"}: reasonRootMeasure,
+
+	// reasonRootHourRow: the hour grid's pitch floor.
+	{":root", "--hour-row-min", "2.5rem"}: reasonRootHourRow,
 
 	// reasonRootSpaceRung: the ladder.
 	{":root", "--space-1", "0.25rem"}: reasonRootSpaceRung,

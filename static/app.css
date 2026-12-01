@@ -66,6 +66,10 @@
    *   wider than --pane-sidebar-width) beside one flexible column the list and
    *   an opened message share, floored at --pane-list-min so neither of them
    *   squeezes into a strip.
+   * - The hour grid: --hour-row-min is the least an hour may be worth in a day
+   *   or week column, because a timed event's block is drawn as a share of that
+   *   column. Twenty-four of them set the column's floor, so a short window
+   *   scrolls the page rather than compressing the day to a stack of hairlines.
    */
   --shell-measure: 84rem;
   --measure-prose: 72ch;
@@ -83,6 +87,7 @@
   --pane-sidebar-width: 16rem;
   --pane-list-min: 24rem;
   --pane-gap: var(--space-3);
+  --hour-row-min: 2.5rem;
 
   /* The title step (v1.10): body text is 15px, and a surface heading is this
    * one step larger — the single size the typography scale allows a heading,
@@ -500,6 +505,23 @@ a[aria-current="page"] {
   gap: var(--pane-gap);
   align-items: start;
   padding: var(--space-3);
+}
+
+/* The results are a bounded column, not a workspace's full width: a row of time,
+ * sender and subject running 2000px across a wide display is a line the eye
+ * cannot return to, and the row's own shape does not get better for the width.
+ * The column takes the page measure the account pages use — two form measures
+ * and the pane gap, the widest a measured page column gets — centred in whatever
+ * holds it, so the space beside the results is even on both sides at every
+ * window above the phone. Scoped to the page: the same fragment swapped into the
+ * mailbox's mail pane is that pane's list and keeps the pane.
+ *
+ * The surface around it stays the shell's: #main still releases its page measure
+ * for the search page, so the criteria form above is the other half of the same
+ * grammar — a form on the form measure, a results column on the page measure. */
+.search-page .search-results {
+  max-width: calc(var(--measure-form) * 2 + var(--pane-gap));
+  margin-inline: auto;
 }
 
 /* The page's own heading row is the header of the page, not a pane: it is the
@@ -2903,7 +2925,7 @@ kbd {
  * on a 23- or 25-hour DST day. The all-day band is a separate row.
  *
  * The hour grid takes the page section's height on the same terms as the month grid
- * (ticket 15), so the day column follows the window rather than staying 24rem tall
+ * (ticket 15), so the day column follows the window rather than staying at its floor
  * in a 2560x1440 window. The rows that carry no timed content are pinned out of the
  * surplus below; the table still gives them a share proportional to their own used
  * height, so the all-day band grows with the window (24.4 -> 66.5px at 2560x1440)
@@ -2919,8 +2941,8 @@ kbd {
  * weekday header and the all-day band state a zero height: a cell's height is a
  * minimum, so they keep the height their content needs and the hour row takes the
  * rest. Without this the all-day row — the first auto-height row — took the whole
- * surplus and left the hour column at its 24rem floor (measured: a 691px all-day
- * band in a 1440x1400 window). Scoped to the page, because the in-pane calendar sits
+ * surplus and left the hour column at its floor (measured: a 691px all-day band in
+ * a 1440x1400 window). Scoped to the page, because the in-pane calendar sits
  * in a padded panel with no height chain above it. */
 #main > .calendar > .calendar-hourgrid tr:not(.hourgrid-hours) {
   height: 0;
@@ -2929,9 +2951,14 @@ kbd {
 /* The day view is one column: left at the pane's width a single day would
  * stretch across the whole shell and read as an empty field rather than a day.
  * It takes the reading measure instead; the week grid keeps the width, because
- * seven columns is what that width is for. */
+ * seven columns is what that width is for. The measure is centred in the section
+ * it lands in, on the grammar's rule for a reading-measure column, so the space
+ * beside one day is even on both sides instead of a 750px gutter on the right.
+ * The base rule's `width: 100%` is what lets the auto margins centre it rather
+ * than shrink-wrap the table. */
 .calendar-hourgrid[data-single-day="1"] {
   max-width: var(--measure-prose);
+  margin-inline: auto;
 }
 
 .calendar-hourgrid caption {
@@ -2971,11 +2998,15 @@ kbd {
   margin-right: var(--space-2);
 }
 
-/* The timed row's pitch: 24rem of day is the floor a short window gets, and ticket
- * 15 lets the table's surplus grow it — a cell's height is a minimum, so this stays
- * the shortest a day column may be while the grid fills a tall window. */
+/* The timed row's pitch: the hour column is the height of the day's 24 hours, so
+ * the row states that as a floor — 24 × --hour-row-min, the least an hour may be
+ * worth for an event block to carry its title and time. Ticket 15 lets the
+ * table's surplus grow it (a cell's height is a minimum, so a tall window makes
+ * the hours taller rather than leaving a void under the grid), and the floor is
+ * what a short window gets: the grid keeps its rows at 40px and the page
+ * scrolls, where a 24rem floor let 22px hours compress into the window instead. */
 .calendar-hourgrid .hourgrid-hours td {
-  height: 24rem;
+  height: calc(24 * var(--hour-row-min));
 }
 
 .calendar-hourgrid .hourgrid-axis {
@@ -3119,6 +3150,21 @@ kbd {
   list-style: none;
   margin: 0;
   padding: 0;
+}
+
+/* The agenda's heading and its list are the section's own children, and the
+ * section is a column flex container, so the prose measure alone left them
+ * against the section's left inset with the window's remainder empty beside
+ * them. A flex item's auto inline margins centre it once it has a width to
+ * centre — without one they shrink-wrap it against its own content — so the
+ * width comes first and the cap above still decides the column. Scoped to the
+ * section's children on purpose: the day view's header cell borrows the
+ * day-heading class inside the hour grid's fixed-layout row, where a width
+ * would be a column width and a margin is ignored. */
+.calendar > .calendar-day,
+.calendar > .calendar-events {
+  width: 100%;
+  margin-inline: auto;
 }
 
 .calendar-event {

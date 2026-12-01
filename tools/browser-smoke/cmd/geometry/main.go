@@ -195,9 +195,19 @@ var groups = [][]route{
 		{path: "/calendar?view=week", section: "#main > section.calendar", ready: ".calendar-hourgrid", probe: calendarWeekMetrics},
 		// The search results are the list the search page exists for, and ticket 17
 		// made it a workspace: a page-column cap here read as a 460px results pane on
-		// a 2560 display. The section is the route's own root; the results pane is
+		// a 2560 display. The section is the route's own root; the results column is
 		// the surface the content-fill proportion measures.
 		{path: searchPath, section: "#main > section.search-page", ready: ".search-results .message-row", probe: searchMetrics},
+	},
+	{
+		// The day view and the agenda are the calendar's other two whole pages, and
+		// they were the two nobody measured: both cap their content at a reading
+		// measure, and a cap with no margin leaves the content against the page's
+		// left inset with the window's remainder empty beside it. The day view's
+		// hour row is also where a grid that compressed to fit a short window showed
+		// (22px an hour at 1440x900), so both numbers are pinned here.
+		{path: "/calendar?view=day", section: "#main > section.calendar", ready: ".hourgrid-hours", probe: calendarDayMetrics},
+		{path: "/calendar?view=agenda", section: "#main > section.calendar", ready: ".calendar-day", probe: calendarAgendaMetrics},
 	},
 	{
 		{path: "/contacts", section: "#main > section.contacts", ready: ".contacts", probe: pageMetrics},
@@ -412,11 +422,13 @@ type raw struct {
 	// subject width follows the fixture's flags, attachments and invites; the
 	// metric that must not drift with fixture content reads a bare row.
 	SubjectNoGlyph *box  `json:"subjectNoGlyph"`
-	Results        *box  `json:"results"`
+	SearchResults  *box  `json:"searchResults"`
 	WeekRows       []box `json:"weekRows"`
 	Grid           *box  `json:"grid"`
 	HourGrid       *box  `json:"hourGrid"`
 	HourDay        *box  `json:"hourDay"`
+	HoursRow       *box  `json:"hoursRow"`
+	CalendarDay    *box  `json:"calendarDay"`
 	Fields         []box `json:"fields"`
 }
 
@@ -465,11 +477,13 @@ func metricsJS(section string) string {
 			const subject = row ? row.querySelector('.message-subject') : null;
 			return subject ? rect(subject) : null;
 		})(),
-		results: one('.search-page > .mail-pane'),
+		searchResults: one('.search-page .search-results'),
 		weekRows: all('.calendar-grid tbody tr'),
 		grid: one('.calendar-grid'),
 		hourGrid: one('.calendar-hourgrid'),
 		hourDay: one('.hourgrid-day'),
+		hoursRow: one('.hourgrid-hours'),
+		calendarDay: one('.calendar-day'),
 		fields: all('.compose-grid > .field'),
 	};
 })()`
@@ -617,14 +631,16 @@ func calendarWeekMetrics(vp viewport, r raw) ([]found, error) {
 	return out, nil
 }
 
-// searchMetrics reads the search page's results surface: how much of the window
-// the results pane takes, the subject lane in its first row, the page's content
-// edge and the overflow. Ticket 17 made the results list a workspace (the same
-// rows and reading task as the mailbox), so the proportion is the number that
-// catches a page cap reasserting itself: before it, the results pane was 456px
-// of a 2560 window and the subject lane was 80px at every width above the phone.
-// The form sits above the list on its own measure, so the pane's share of the
-// window is a little under the whole.
+// searchMetrics reads the search page's results column: how much of the window
+// the column takes, the subject lane in its first row, the page's content edge
+// and the overflow. Ticket 17 made the results list a workspace, so the
+// proportion was the number that caught a page cap reasserting itself: before,
+// the results pane was 456px of a 2560 window and the subject lane was 80px at
+// every width above the phone. The column is bounded on purpose now — the page
+// measure, centred, the same whether the window is 1440 or 2560 — so the
+// proportion records that bound (67.5% at 1440, 38% at 2560) instead of the
+// workspace's share, and the subject lane stays the number that catches the
+// rows being squeezed by their own panel.
 func searchMetrics(vp viewport, r raw) ([]found, error) {
 	if len(r.Rows) == 0 {
 		return nil, errors.New("no result rows in the search results (.search-results .message-row)")
@@ -644,7 +660,7 @@ func searchMetrics(vp viewport, r raw) ([]found, error) {
 		{name: "search.content-left", value: *r.ContentLeft, tol: tolEdge, note: "content edge of " + r.Section},
 		overflow,
 	}
-	fill, ok, err := contentFill("search.content-fill", r.Results, "the search results pane (.search-page > .mail-pane)", vp, r)
+	fill, ok, err := contentFill("search.results-fill", r.SearchResults, "the search page's results column (.search-page .search-results)", vp, r)
 	if err != nil {
 		return nil, err
 	}
@@ -652,6 +668,65 @@ func searchMetrics(vp viewport, r raw) ([]found, error) {
 		out = append(out, fill)
 	}
 	return out, nil
+}
+
+// calendarDayMetrics reads the day view: the pitch one hour gets, and the grid's
+// width and placement. The day view is one column capped at the reading measure,
+// so its three numbers are the whole of the rule — a row that compressed to fit
+// a short window reads as a pitch under the floor, a grid with no auto inline
+// margin reads as a left inset of zero, and a grid that lost its cap reads as the
+// window's width. The surplus a tall window gives the hour column is the same
+// floor grown, which is why the pitch is pinned per viewport rather than as one
+// number.
+func calendarDayMetrics(vp viewport, r raw) ([]found, error) {
+	if r.ContentLeft == nil {
+		return nil, fmt.Errorf("missing section %s", r.Section)
+	}
+	if r.HourGrid == nil || r.HoursRow == nil {
+		return nil, errors.New("the day view rendered no hour grid (.calendar-hourgrid, .hourgrid-hours)")
+	}
+	overflow, err := overflowOf(r)
+	if err != nil {
+		return nil, err
+	}
+	return []found{
+		{name: "calendar.hour-row-height", value: r.HoursRow.Height / 24, tol: tolPitch,
+			note: fmt.Sprintf("the %.1fpx row that carries the day's 24 hours ÷ 24: the pitch one hour gets, floored by calc(24 * --hour-row-min) so a short window scrolls the page instead of compressing the grid", r.HoursRow.Height)},
+		{name: "calendar.day-grid-width", value: r.HourGrid.Width, tol: tolEdge,
+			note: "the day view's hour grid: one day reads at --measure-prose, so the grid takes the reading measure and not the window"},
+		{name: "calendar.day-grid-left", value: r.HourGrid.Left - *r.ContentLeft, tol: tolEdge,
+			note: "the day grid's inset from the section's content edge: half the content width less the grid while the reading measure is centred in it, and 0 while it is pinned to the leading edge"},
+		overflow,
+	}, nil
+}
+
+// calendarAgendaMetrics reads the agenda's day heading: the reading measure it
+// keeps and where it sits in the section. The heading and the rows under it are
+// the section's own children, so this one box answers for the column: it is a
+// flex item in a column flex container, which is why a cap alone left it at the
+// leading edge and why centring it needed a width to centre.
+//
+// It requires a day heading, which the agenda renders only for a day that has an
+// event: the fixture calendar needs one event in the next 30 days, the same way
+// the mailbox route needs seeded mail and the search route a corpus that matches.
+func calendarAgendaMetrics(vp viewport, r raw) ([]found, error) {
+	if r.ContentLeft == nil {
+		return nil, fmt.Errorf("missing section %s", r.Section)
+	}
+	if r.CalendarDay == nil {
+		return nil, errors.New("the agenda rendered no day heading (.calendar-day): the fixture calendar needs at least one event in its 30-day window")
+	}
+	overflow, err := overflowOf(r)
+	if err != nil {
+		return nil, err
+	}
+	return []found{
+		{name: "calendar.agenda-width", value: r.CalendarDay.Width, tol: tolEdge,
+			note: "the agenda's day heading: the reading measure a heading and its rows keep in a workspace-wide section"},
+		{name: "calendar.agenda-left", value: r.CalendarDay.Left - *r.ContentLeft, tol: tolEdge,
+			note: "the heading's inset from the section's content edge: half the content width less the column while it is centred, and 0 while it is pinned to the leading edge"},
+		overflow,
+	}, nil
 }
 
 // pageMetrics reads the content edge and the overflow of a section page.
@@ -907,7 +982,7 @@ func provenanceOf(base string) provenance {
 		Captured: time.Now().Format(time.RFC3339),
 		Chrome:   chromeVersion(),
 		Base:     base,
-		Fixture:  "test1 INBOX seeded by scripts/seed-mail.sh test1 (50 fixture messages), app built from this tree",
+		Fixture:  "test1 INBOX seeded by scripts/seed-mail.sh test1 (50 fixture messages) and one event in test1's calendar (the agenda route renders no day heading for an empty day), app built from this tree",
 		Commit:   gitCommit(),
 		Command:  "cd tools/browser-smoke && ./geometry -update",
 	}

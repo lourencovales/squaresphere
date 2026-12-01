@@ -1,14 +1,174 @@
 {
   "provenance": {
-    "captured": "2026-11-27T20:24:05+01:00",
+    "captured": "2026-12-01T16:22:36+01:00",
     "chrome": "Google Chrome for Testing 155.0.8059.39",
-    "base": "http://127.0.0.1:8080",
-    "fixture": "test1 INBOX seeded by scripts/seed-mail.sh test1 (50 fixture messages), app built from this tree",
-    "commit": "96477cb",
+    "base": "http://127.0.0.1:8090",
+    "fixture": "test1 INBOX seeded by scripts/seed-mail.sh test1 (50 fixture messages) and one event in test1's calendar (the agenda route renders no day heading for an empty day), app built from this tree",
+    "commit": "3d15530",
     "command": "cd tools/browser-smoke \u0026\u0026 ./geometry -update"
   },
   "metrics": [
     {
+      "metric": "calendar.agenda-left",
+      "page": "/calendar?view=agenda",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 397.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the heading's inset from the section's content edge: half the content width less the column while it is centred, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.agenda-left",
+      "page": "/calendar?view=agenda",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 397.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the heading's inset from the section's content edge: half the content width less the column while it is centred, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.agenda-left",
+      "page": "/calendar?view=agenda",
+      "viewport": "2560x1440",
+      "theme": "dark",
+      "value": 957.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the heading's inset from the section's content edge: half the content width less the column while it is centred, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.agenda-left",
+      "page": "/calendar?view=agenda",
+      "viewport": "2560x1440",
+      "theme": "light",
+      "value": 957.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the heading's inset from the section's content edge: half the content width less the column while it is centred, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.agenda-left",
+      "page": "/calendar?view=agenda",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the heading's inset from the section's content edge: half the content width less the column while it is centred, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.agenda-left",
+      "page": "/calendar?view=agenda",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the heading's inset from the section's content edge: half the content width less the column while it is centred, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.agenda-left",
+      "page": "/calendar?view=agenda",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 65.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the heading's inset from the section's content edge: half the content width less the column while it is centred, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.agenda-left",
+      "page": "/calendar?view=agenda",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 65.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the heading's inset from the section's content edge: half the content width less the column while it is centred, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.agenda-width",
+      "page": "/calendar?view=agenda",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 621.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the agenda's day heading: the reading measure a heading and its rows keep in a workspace-wide section"
+    },
+    {
+      "metric": "calendar.agenda-width",
+      "page": "/calendar?view=agenda",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 621.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the agenda's day heading: the reading measure a heading and its rows keep in a workspace-wide section"
+    },
+    {
+      "metric": "calendar.agenda-width",
+      "page": "/calendar?view=agenda",
+      "viewport": "2560x1440",
+      "theme": "dark",
+      "value": 621.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the agenda's day heading: the reading measure a heading and its rows keep in a workspace-wide section"
+    },
+    {
+      "metric": "calendar.agenda-width",
+      "page": "/calendar?view=agenda",
+      "viewport": "2560x1440",
+      "theme": "light",
+      "value": 621.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the agenda's day heading: the reading measure a heading and its rows keep in a workspace-wide section"
+    },
+    {
+      "metric": "calendar.agenda-width",
+      "page": "/calendar?view=agenda",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 374,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the agenda's day heading: the reading measure a heading and its rows keep in a workspace-wide section"
+    },
+    {
+      "metric": "calendar.agenda-width",
+      "page": "/calendar?view=agenda",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 374,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the agenda's day heading: the reading measure a heading and its rows keep in a workspace-wide section"
+    },
+    {
+      "metric": "calendar.agenda-width",
+      "page": "/calendar?view=agenda",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 621.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the agenda's day heading: the reading measure a heading and its rows keep in a workspace-wide section"
+    },
+    {
+      "metric": "calendar.agenda-width",
+      "page": "/calendar?view=agenda",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 621.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the agenda's day heading: the reading measure a heading and its rows keep in a workspace-wide section"
+    },
+    {
       "metric": "calendar.content-fill",
       "page": "/calendar",
       "viewport": "1440x900",
@@ -207,6 +367,166 @@
       "tolerance": 2,
       "unit": "px",
       "note": "content edge of #main \u003e section.calendar"
+    },
+    {
+      "metric": "calendar.day-grid-left",
+      "page": "/calendar?view=day",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 367.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the day grid's inset from the section's content edge: half the content width less the grid while the reading measure is centred in it, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.day-grid-left",
+      "page": "/calendar?view=day",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 367.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the day grid's inset from the section's content edge: half the content width less the grid while the reading measure is centred in it, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.day-grid-left",
+      "page": "/calendar?view=day",
+      "viewport": "2560x1440",
+      "theme": "dark",
+      "value": 927.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the day grid's inset from the section's content edge: half the content width less the grid while the reading measure is centred in it, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.day-grid-left",
+      "page": "/calendar?view=day",
+      "viewport": "2560x1440",
+      "theme": "light",
+      "value": 927.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the day grid's inset from the section's content edge: half the content width less the grid while the reading measure is centred in it, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.day-grid-left",
+      "page": "/calendar?view=day",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the day grid's inset from the section's content edge: half the content width less the grid while the reading measure is centred in it, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.day-grid-left",
+      "page": "/calendar?view=day",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the day grid's inset from the section's content edge: half the content width less the grid while the reading measure is centred in it, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.day-grid-left",
+      "page": "/calendar?view=day",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 35.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the day grid's inset from the section's content edge: half the content width less the grid while the reading measure is centred in it, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.day-grid-left",
+      "page": "/calendar?view=day",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 35.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the day grid's inset from the section's content edge: half the content width less the grid while the reading measure is centred in it, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.day-grid-width",
+      "page": "/calendar?view=day",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 681.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the day view's hour grid: one day reads at --measure-prose, so the grid takes the reading measure and not the window"
+    },
+    {
+      "metric": "calendar.day-grid-width",
+      "page": "/calendar?view=day",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 681.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the day view's hour grid: one day reads at --measure-prose, so the grid takes the reading measure and not the window"
+    },
+    {
+      "metric": "calendar.day-grid-width",
+      "page": "/calendar?view=day",
+      "viewport": "2560x1440",
+      "theme": "dark",
+      "value": 681.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the day view's hour grid: one day reads at --measure-prose, so the grid takes the reading measure and not the window"
+    },
+    {
+      "metric": "calendar.day-grid-width",
+      "page": "/calendar?view=day",
+      "viewport": "2560x1440",
+      "theme": "light",
+      "value": 681.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the day view's hour grid: one day reads at --measure-prose, so the grid takes the reading measure and not the window"
+    },
+    {
+      "metric": "calendar.day-grid-width",
+      "page": "/calendar?view=day",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 374,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the day view's hour grid: one day reads at --measure-prose, so the grid takes the reading measure and not the window"
+    },
+    {
+      "metric": "calendar.day-grid-width",
+      "page": "/calendar?view=day",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 374,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the day view's hour grid: one day reads at --measure-prose, so the grid takes the reading measure and not the window"
+    },
+    {
+      "metric": "calendar.day-grid-width",
+      "page": "/calendar?view=day",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 681.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the day view's hour grid: one day reads at --measure-prose, so the grid takes the reading measure and not the window"
+    },
+    {
+      "metric": "calendar.day-grid-width",
+      "page": "/calendar?view=day",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 681.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the day view's hour grid: one day reads at --measure-prose, so the grid takes the reading measure and not the window"
     },
     {
       "metric": "calendar.grid-gap",
@@ -289,11 +609,91 @@
       "note": "the month grid height: how much of the window's height the surface takes"
     },
     {
+      "metric": "calendar.hour-row-height",
+      "page": "/calendar?view=day",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 40,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the 960.0px row that carries the day's 24 hours ÷ 24: the pitch one hour gets, floored by calc(24 * --hour-row-min) so a short window scrolls the page instead of compressing the grid"
+    },
+    {
+      "metric": "calendar.hour-row-height",
+      "page": "/calendar?view=day",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 40,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the 960.0px row that carries the day's 24 hours ÷ 24: the pitch one hour gets, floored by calc(24 * --hour-row-min) so a short window scrolls the page instead of compressing the grid"
+    },
+    {
+      "metric": "calendar.hour-row-height",
+      "page": "/calendar?view=day",
+      "viewport": "2560x1440",
+      "theme": "dark",
+      "value": 45.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the 1087.5px row that carries the day's 24 hours ÷ 24: the pitch one hour gets, floored by calc(24 * --hour-row-min) so a short window scrolls the page instead of compressing the grid"
+    },
+    {
+      "metric": "calendar.hour-row-height",
+      "page": "/calendar?view=day",
+      "viewport": "2560x1440",
+      "theme": "light",
+      "value": 45.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the 1087.5px row that carries the day's 24 hours ÷ 24: the pitch one hour gets, floored by calc(24 * --hour-row-min) so a short window scrolls the page instead of compressing the grid"
+    },
+    {
+      "metric": "calendar.hour-row-height",
+      "page": "/calendar?view=day",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 40,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the 960.0px row that carries the day's 24 hours ÷ 24: the pitch one hour gets, floored by calc(24 * --hour-row-min) so a short window scrolls the page instead of compressing the grid"
+    },
+    {
+      "metric": "calendar.hour-row-height",
+      "page": "/calendar?view=day",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 40,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the 960.0px row that carries the day's 24 hours ÷ 24: the pitch one hour gets, floored by calc(24 * --hour-row-min) so a short window scrolls the page instead of compressing the grid"
+    },
+    {
+      "metric": "calendar.hour-row-height",
+      "page": "/calendar?view=day",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 40,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the 960.0px row that carries the day's 24 hours ÷ 24: the pitch one hour gets, floored by calc(24 * --hour-row-min) so a short window scrolls the page instead of compressing the grid"
+    },
+    {
+      "metric": "calendar.hour-row-height",
+      "page": "/calendar?view=day",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 40,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the 960.0px row that carries the day's 24 hours ÷ 24: the pitch one hour gets, floored by calc(24 * --hour-row-min) so a short window scrolls the page instead of compressing the grid"
+    },
+    {
       "metric": "calendar.week-column-height",
       "page": "/calendar?view=week",
       "viewport": "1440x900",
       "theme": "dark",
-      "value": 540.8,
+      "value": 960,
       "tolerance": 2,
       "unit": "px",
       "note": "the hour grid's day column height: how much of the window's height the surface takes"
@@ -303,7 +703,7 @@
       "page": "/calendar?view=week",
       "viewport": "1440x900",
       "theme": "light",
-      "value": 540.8,
+      "value": 960,
       "tolerance": 2,
       "unit": "px",
       "note": "the hour grid's day column height: how much of the window's height the surface takes"
@@ -313,7 +713,7 @@
       "page": "/calendar?view=week",
       "viewport": "2560x1440",
       "theme": "dark",
-      "value": 1048.5,
+      "value": 1087.5,
       "tolerance": 2,
       "unit": "px",
       "note": "the hour grid's day column height: how much of the window's height the surface takes"
@@ -323,7 +723,7 @@
       "page": "/calendar?view=week",
       "viewport": "2560x1440",
       "theme": "light",
-      "value": 1048.5,
+      "value": 1087.5,
       "tolerance": 2,
       "unit": "px",
       "note": "the hour grid's day column height: how much of the window's height the surface takes"
@@ -333,7 +733,7 @@
       "page": "/calendar?view=week",
       "viewport": "1440x900",
       "theme": "dark",
-      "value": 24,
+      "value": -385.3,
       "tolerance": 2,
       "unit": "px",
       "note": "empty page between the bottom of the hour grid and the footer's top edge: the two page insets when the surface fills the window"
@@ -343,7 +743,7 @@
       "page": "/calendar?view=week",
       "viewport": "1440x900",
       "theme": "light",
-      "value": 24,
+      "value": -385.3,
       "tolerance": 2,
       "unit": "px",
       "note": "empty page between the bottom of the hour grid and the footer's top edge: the two page insets when the surface fills the window"
@@ -1370,6 +1770,166 @@
     },
     {
       "metric": "overflow.horizontal",
+      "page": "/calendar?view=agenda",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar?view=agenda",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar?view=agenda",
+      "viewport": "2560x1440",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar?view=agenda",
+      "viewport": "2560x1440",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar?view=agenda",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar?view=agenda",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar?view=agenda",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar?view=agenda",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar?view=day",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar?view=day",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar?view=day",
+      "viewport": "2560x1440",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar?view=day",
+      "viewport": "2560x1440",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar?view=day",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar?view=day",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar?view=day",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar?view=day",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
       "page": "/calendar?view=week",
       "viewport": "1440x900",
       "theme": "dark",
@@ -2009,46 +2569,6 @@
       "note": "content edge of #main \u003e section.settings"
     },
     {
-      "metric": "search.content-fill",
-      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
-      "viewport": "1440x900",
-      "theme": "dark",
-      "value": 98.3,
-      "tolerance": 2,
-      "unit": "%",
-      "note": "the search results pane (.search-page \u003e .mail-pane) width ÷ window.innerWidth: how much of the window the surface takes"
-    },
-    {
-      "metric": "search.content-fill",
-      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
-      "viewport": "1440x900",
-      "theme": "light",
-      "value": 98.3,
-      "tolerance": 2,
-      "unit": "%",
-      "note": "the search results pane (.search-page \u003e .mail-pane) width ÷ window.innerWidth: how much of the window the surface takes"
-    },
-    {
-      "metric": "search.content-fill",
-      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
-      "viewport": "2560x1440",
-      "theme": "dark",
-      "value": 99.1,
-      "tolerance": 2,
-      "unit": "%",
-      "note": "the search results pane (.search-page \u003e .mail-pane) width ÷ window.innerWidth: how much of the window the surface takes"
-    },
-    {
-      "metric": "search.content-fill",
-      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
-      "viewport": "2560x1440",
-      "theme": "light",
-      "value": 99.1,
-      "tolerance": 2,
-      "unit": "%",
-      "note": "the search results pane (.search-page \u003e .mail-pane) width ÷ window.innerWidth: how much of the window the surface takes"
-    },
-    {
       "metric": "search.content-left",
       "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
       "viewport": "1440x900",
@@ -2127,13 +2647,53 @@
       "tolerance": 2,
       "unit": "px",
       "note": "content edge of #main \u003e section.search-page"
+    },
+    {
+      "metric": "search.results-fill",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 67.5,
+      "tolerance": 2,
+      "unit": "%",
+      "note": "the search page's results column (.search-page .search-results) width ÷ window.innerWidth: how much of the window the surface takes"
+    },
+    {
+      "metric": "search.results-fill",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 67.5,
+      "tolerance": 2,
+      "unit": "%",
+      "note": "the search page's results column (.search-page .search-results) width ÷ window.innerWidth: how much of the window the surface takes"
+    },
+    {
+      "metric": "search.results-fill",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "2560x1440",
+      "theme": "dark",
+      "value": 38,
+      "tolerance": 2,
+      "unit": "%",
+      "note": "the search page's results column (.search-page .search-results) width ÷ window.innerWidth: how much of the window the surface takes"
+    },
+    {
+      "metric": "search.results-fill",
+      "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
+      "viewport": "2560x1440",
+      "theme": "light",
+      "value": 38,
+      "tolerance": 2,
+      "unit": "%",
+      "note": "the search page's results column (.search-page .search-results) width ÷ window.innerWidth: how much of the window the surface takes"
     },
     {
       "metric": "search.subject-lane",
       "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
       "viewport": "1440x900",
       "theme": "dark",
-      "value": 944,
+      "value": 516,
       "tolerance": 2,
       "unit": "px",
       "note": "the subject cell of the first result row: the lane a folder-labelled row leaves for the text"
@@ -2143,7 +2703,7 @@
       "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
       "viewport": "1440x900",
       "theme": "light",
-      "value": 944,
+      "value": 516,
       "tolerance": 2,
       "unit": "px",
       "note": "the subject cell of the first result row: the lane a folder-labelled row leaves for the text"
@@ -2153,7 +2713,7 @@
       "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
       "viewport": "2560x1440",
       "theme": "dark",
-      "value": 2064,
+      "value": 516,
       "tolerance": 2,
       "unit": "px",
       "note": "the subject cell of the first result row: the lane a folder-labelled row leaves for the text"
@@ -2163,7 +2723,7 @@
       "page": "/mail/search?folder=INBOX\u0026subject=Fixture\u0026scope=all",
       "viewport": "2560x1440",
       "theme": "light",
-      "value": 2064,
+      "value": 516,
       "tolerance": 2,
       "unit": "px",
       "note": "the subject cell of the first result row: the lane a folder-labelled row leaves for the text"

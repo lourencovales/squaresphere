@@ -196,8 +196,8 @@ remains an agent-run, on-demand tool.
     `scrollWidth` against the viewport.
   - `cmd/geometry` — the geometry drift guard. It **requires an explicit `-base`**
     (else `WEBMAIL_SMOKE_BASE`); there is no default, because a guard that
-    guesses a server can pass against another tree. It measures 160 metrics
-    across 5 whole-page routes × 4 viewports × 2 colour schemes against the
+    guesses a server can pass against another tree. It measures 276 metrics
+    across 9 whole-page routes × 4 viewports × 2 colour schemes against the
     committed `tools/browser-smoke/geometry-baseline.json`, takes `-check` (fail
     on drift) or `-update` (regenerate the baseline, a deliberate reviewed act),
     and exits 0 green, 1 drift, 2 cannot measure.

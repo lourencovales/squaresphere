@@ -52,6 +52,12 @@ func TestAppCSSCalendarFieldsTakeTheFormMeasure(t *testing.T) {
 // that the day view's single hour column does too: one day left at the pane's
 // width reads as an empty field rather than a day. The week grid keeps the
 // width, because seven columns is what the width is for.
+//
+// The cap is half of the rule: the calendar section is a column flex container,
+// so a cap with no margin left 681px of content against the leading inset and the
+// window's remainder empty beside it. Each of the three is centred in what holds
+// it, and the width is what the auto margins centre — a flex item with neither
+// settles to its content instead of to the measure.
 func TestAppCSSCalendarAgendaKeepsTheProseMeasure(t *testing.T) {
 	css := servedStylesheet(t)
 	for _, sel := range []string{".calendar-events", ".calendar-day"} {
@@ -63,8 +69,47 @@ func TestAppCSSCalendarAgendaKeepsTheProseMeasure(t *testing.T) {
 	if !strings.Contains(day, "max-width: var(--measure-prose)") {
 		t.Errorf("the day view's hour grid is uncapped:\n%s", day)
 	}
+	if !strings.Contains(day, "margin-inline: auto") {
+		t.Errorf("the day view's hour grid is pinned to the leading edge of the section instead of centred in it:\n%s", day)
+	}
 	if week := cssRule(t, css, ".calendar-hourgrid"); strings.Contains(week, "max-width") {
 		t.Errorf("the week hour grid is capped, so seven columns lose their width:\n%s", week)
+	}
+
+	// The agenda's heading and list are the section's own children, so they are
+	// the flex items the auto margins centre, and the width is what makes the
+	// centring the measure rather than the longest event title.
+	agenda := cssRule(t, css, ".calendar > .calendar-day,\n.calendar > .calendar-events")
+	for _, want := range []string{"width: 100%", "margin-inline: auto"} {
+		if !strings.Contains(agenda, want) {
+			t.Errorf("the agenda's heading and rows are not a centred column; missing %q:\n%s", want, agenda)
+		}
+	}
+}
+
+// TestAppCSSCalendarHourRowsKeepTheirPitch proves the hour column's floor is a
+// pitch and not a magic height: a timed event is drawn as a share of the day
+// column, so the least an hour may be worth is the grammar's --hour-row-min, and
+// the day's 24 hours are what the column may not compress under. At 1440x900 the
+// 24rem floor this replaced gave 22px an hour — a stack of hairlines an event could
+// not carry a title in — and the floor now scrolls the page instead.
+//
+// This pins the DECLARATION and only the declaration: a stylesheet test reads the
+// sheet's text, so it catches a plain revert to 24rem and cannot catch the defect
+// it fixes — rows compressed while the rule stood — because whatever compresses
+// them next leaves this CSS intact. The rendered proof lives in the geometry
+// baseline in tools/browser-smoke (outside CI by design): calendar.hour-row-height
+// is the day's 24-hour row ÷ 24, the pitch this rule states, and
+// calendar.day-grid-left and calendar.agenda-left are the centring its sibling
+// asserts. A layout change ships with ./geometry -check green, not this test alone.
+func TestAppCSSCalendarHourRowsKeepTheirPitch(t *testing.T) {
+	css := servedStylesheet(t)
+	if got := rootTokens(t, css)["--hour-row-min"]; got != "2.5rem" {
+		t.Errorf(":root --hour-row-min = %q, want 2.5rem: the pitch one hour of the day is worth", got)
+	}
+	row := cssRule(t, css, ".calendar-hourgrid .hourgrid-hours td")
+	if want := "height: calc(24 * var(--hour-row-min))"; !strings.Contains(row, want) {
+		t.Errorf("the hour row's height is not the day's 24 hours at the grammar's pitch; missing %q:\n%s", want, row)
 	}
 }
 

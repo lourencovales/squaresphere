@@ -14,7 +14,8 @@
 //	go run ./cmd/shots [-out DIR] [-base URL] [-pages login,mail,compose,...]
 //
 // Pages: login mail message compose calendar settings contacts filters, plus
-// calendar-week (the week view), message-row1/message-row2 (the second and
+// calendar-week, calendar-day and calendar-agenda (the calendar's other three
+// views), message-row1/message-row2 (the second and
 // third messages in the reader) and message-toggle (the reader after the
 // per-message dark-mail control is clicked).
 // Each capture is written as DIR/<page>-<width>x<height>-<scheme>.png, plus
@@ -96,6 +97,12 @@ var pages = []page{
 	{name: "compose", path: "/compose"},
 	{name: "calendar", path: "/calendar"},
 	{name: "calendar-week", path: "/calendar?view=week"},
+	// The day and agenda views are the calendar's other two pages: the day view
+	// is one measured column of 24 timed hours, and the agenda is a measured
+	// column of lists, so both were invisible to a harness that photographed the
+	// month grid and the week grid only.
+	{name: "calendar-day", path: "/calendar?view=day"},
+	{name: "calendar-agenda", path: "/calendar?view=agenda"},
 	{name: "settings", path: "/settings"},
 	{name: "contacts", path: "/contacts"},
 	{name: "filters", path: "/filters"},

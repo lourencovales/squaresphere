@@ -150,6 +150,11 @@ go build -o /tmp/geometry ./cmd/geometry          # build ONCE, never `go run` a
 /tmp/geometry -base http://127.0.0.1:8081 -update # regenerate the baseline (see below)
 ```
 
+**`-check` must be green before a layout change merges.** It is the only rendered
+gate on the stylesheet — the CSS tests in `go test` read the sheet's declarations,
+not a page — so a layout ticket is not done until this passes against a server
+built from the tree that changed.
+
 `-base` (or `WEBMAIL_SMOKE_BASE`) is **required**: there is no default target.
 Run bare, the command exits 2 and prints the line to run. The base is not a
 convenience — `static/` is `go:embed`ed, so every process serves the sheet it was
@@ -164,20 +169,25 @@ in this directory).
 
 ### What it measures
 
-220 numbers: 7 whole-page routes × 4 viewports × 2 colour schemes, less the
-metrics a viewport does not have. The calendar is two of those routes — the
-month grid and the week view — because it has two sizing rules and either can
-stop filling the window while the other keeps up. The search page is a route of
-its own because its results are a workspace (ticket 17): the search is fixed to
-the fixture corpus, so the run measures rows rather than an empty page.
+276 numbers: 9 whole-page routes × 4 viewports × 2 colour schemes, less the
+metrics a viewport does not have. The calendar is four of those routes — the
+month grid, the week, day and agenda views — because its views size themselves
+independently: the month and week grids follow the window's height, the day grid
+and the agenda cap themselves at a reading measure, and a guard that measured
+only the first two passed while the day view compressed 24 hours into 541px and
+left 750px of window empty beside it. The search page is a route of its own
+because its results are the list it exists for: the search is fixed to the
+fixture corpus, so the run measures rows rather than an empty page.
 
 | group | metrics | measured on |
 | --- | --- | --- |
 | chrome and row pitch | `mail.chrome-above` (top of the first message row — every pixel of chrome above the list), `mail.toolbar-height`, `mail.modebar-height`, `mail.footer-height`, `mail.row-pitch`, `calendar.week-row-height` | `/mail`, `/calendar` |
 | footer stickiness | `mail.footer-gap` = the gap between the footer's bottom edge and the viewport bottom, with `/mail` scrolled 600px down | `/mail` |
 | lane width and edges | `mail.subject-lane`, `search.subject-lane`, `page.content-left`, `compose.content-left`, `search.content-left`, `compose.field-pitch` | `/mail`, `/mail/search`, `/contacts`, `/settings`, `/compose` |
-| content fill | `mail.content-fill`, `calendar.content-fill`, `search.content-fill`, `compose.content-fill` = the surface's width ÷ `window.innerWidth`, as a percentage | `/mail`, `/calendar`, `/mail/search`, `/compose` |
+| content fill | `mail.content-fill`, `calendar.content-fill`, `search.results-fill`, `compose.content-fill` = the surface's width ÷ `window.innerWidth`, as a percentage | `/mail`, `/calendar`, `/mail/search`, `/compose` |
 | height taken | `calendar.grid-height` (the month table), `calendar.week-column-height` (the hour grid's day column), each in px | `/calendar`, `/calendar?view=week` |
+| hour pitch | `calendar.hour-row-height` = the day's 24-hour row ÷ 24, so one number says what an hour is worth: `--hour-row-min` (`2.5rem`) is its floor and a tall window grows it | `/calendar?view=day` |
+| reading column | `calendar.day-grid-width` and `calendar.day-grid-left` (the day view's hour grid and its inset from the section's content edge), `calendar.agenda-width` and `calendar.agenda-left` (the agenda's day heading and its inset) = the measure one day or one list keeps, and how much of the section sits on each side of it | `/calendar?view=day`, `/calendar?view=agenda` |
 | content gap | `calendar.grid-gap`, `calendar.week-gap` = the empty page between the content's bottom edge and the footer's top edge | `/calendar`, `/calendar?view=week` |
 | horizontal overflow | `overflow.horizontal` = `documentElement.scrollWidth − window.innerWidth` | every route |
 
@@ -188,9 +198,9 @@ this pins come from the v1.10 tickets: the phone chrome above the first row,
 ticket 04's 44px row pitch, ticket 05's 156 / 534 / 590px subject lane at
 390 / 768 / 1440, ticket 02's compose field pitch, ticket 09's 80px calendar
 week-row floor, ticket 15's 95.9px and 185.9px week rows (the same floor grown to
-its share of a 1440×900 and a 2560×1440 window), ticket 17's search subject lane
-(944px at 1440 and 2064px at 2560, from 80px at both before the results list took
-the window), and ticket 01's content edge.
+its share of a 1440×900 and a 2560×1440 window), the bounded search results column
+(516px of subject lane at every width above the phone, against 944px and 2064px
+while the results ran the full window), and ticket 01's content edge.
 
 2560×1440 is the **large-display** width, added because 1440 is exactly where a
 page cap is nearly invisible: the 84rem shell leaves 48px gutters there, so a
@@ -200,13 +210,15 @@ gutter shrinks, so that viewport alone would still not say *how much* of the
 window a surface takes — hence the three `content-fill` proportions, each the
 surface's border-box width over the window's, as a percentage. They are measured
 only above the 48rem width query, and their notes say which element is the
-surface (`.mail-body` for the mailbox, `.mail-pane` for the search results, the
-route's own section for the other two), because "fill" means something different
-for a grid, a results pane, a page section and a form. The mail, calendar and
-search surfaces take the window (99.1%, 100% and 99.1% at 2560 — the mailbox's
-and the search results' remainder is their own inset) and the whole-page composer
-takes the page column (38% at 2560, 67.5% at 1440), which is a number a reviewer
-can now check against `DESIGN.md` instead of inferring.
+surface (`.mail-body` for the mailbox, `.search-page .search-results` for the
+search page's results column, the route's own section for the other two),
+because "fill" means something different for a grid, a results column, a page
+section and a form. The mailbox and the calendar take the window (99.1% and 100%
+at 2560 — the mailbox's remainder is its own inset), and the search page's
+results column and the whole-page composer take the page column (38% at 2560,
+67.5% at 1440), which is a number a reviewer can check against `DESIGN.md`
+instead of inferring: both are measured columns, and the search page releases the
+shell's page measure only so the two of them can sit in it at different widths.
 
 The same argument runs vertically (ticket 15): an edge or a pitch holds still
 while a surface stops short of the window's foot, so `calendar.grid-height` and
@@ -235,6 +247,11 @@ The search route is a fixed query (`/mail/search?folder=INBOX&subject=Fixture&sc
 against the fixture corpus `scripts/seed-mail.sh test1` appends to INBOX. An INBOX
 without the corpus fails the run at the ready selector instead of pinning an empty
 result page, so seed the fixture first (see the gotchas below).
+
+The agenda route needs a calendar with at least one event in its 30-day window:
+the view renders no day heading for a day with nothing on it, so an empty calendar
+fails the run at the ready selector. Create one event on the fixture account
+before capturing (the calendar lives on the dev CalDAV server, not in the repo).
 
 ### Tolerances, and why they are what they are
 

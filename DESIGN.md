@@ -205,26 +205,35 @@ it balances: a 1440- or 3072-pixel-wide window shows settings, contacts and
 filters as a page with even gutters instead of a column pinned to its left edge,
 and a short page ends on the footer rather than in a void. A **workspace** takes
 the window instead, because its content *is* the work area — a mailbox's list and
-panes, a month grid's seven day columns, a search results list (the mailbox
-list's rows and reading task) — so `#main` releases the cap when it holds one
-(`#main:has(> .mail), #main:has(> .calendar:not(.confirm-delete)),
+panes, a month grid's seven day columns — so `#main` releases the cap when it
+holds one (`#main:has(> .mail), #main:has(> .calendar:not(.confirm-delete)),
 #main:has(> .search-page)`): 84rem is reasonable gutters at 1440 and two-thirds
-margin at 2560, and no rule in the sheet measures what share of the window its
-content takes. The search page is the one workspace whose surface is not the
-whole page: the criteria form sits above the list on the form measure, centred
-rather than stretched, because a form is a form. The vertical axis
-follows the same rule. `body` is a viewport-height column and `#main` takes the
-slack above the footer, so a workspace fills the window downwards as well as
+margin at 2560. The mailbox and the month grid take that width whole: no rule
+there measures what share of the window their content takes. The search page is
+the one workspace that does not: its surface is *two* measured columns rather
+than the whole window, so the criteria form sits above the results on the form
+measure, centred rather than stretched, because a form is a
+form, and the **search results are a bounded results column** — the page measure,
+centred — because a result row answers the same reading task as the mailbox's
+rows and a line of time, sender and subject spread across a 2560 display is a
+line the eye cannot return to. So the shell still yields to the search page, and
+the page spends that width on two columns of different measures. The vertical
+axis follows the same rule. `body` is a viewport-height column and `#main` takes
+the slack above the footer, so a workspace fills the window downwards as well as
 across: the calendar page is the one surface whose content is *shorter* than the
 window, and there the shell is itself a column flex container, so the surface
-takes the height and passes it to the grid — the month grid's week rows and the
-hour grid's day column share what is available, and a table spends that height
-by distributing it over its rows, which leaves the 5rem cell a floor rather than
-a fixed pitch. The mailbox needs no such chain: its panes are sized by its
-content and the page scrolls. The offline banner and the status footer sit
-outside the shell and stay full-bleed
+takes the height and passes it to the grid — the month grid's week rows share
+what is available, and a table spends that height by distributing it over its
+rows, which leaves the 5rem cell a floor rather than a fixed pitch. The hour grid
+is the exception that proves the floor is a floor: a day's 24 hours may not
+compress under `--hour-row-min` (`2.5rem`) each, so the timed row is
+`calc(24 * var(--hour-row-min))` — a tall window still grows it, and a short one
+scrolls the page rather than squeezing a whole day into hairlines. The mailbox
+needs no such chain: its panes are sized by its content and the page scrolls. The
+offline banner and the status footer sit outside the shell and stay full-bleed
 (`TestAppCSSShellFillsTheViewportAboveTheFooter`,
-`TestAppCSSShellIsCappedAndCentred`, `TestAppCSSCalendarFillsThePageHeight`).
+`TestAppCSSShellIsCappedAndCentred`, `TestAppCSSCalendarFillsThePageHeight`,
+`TestAppCSSCalendarHourRowsKeepTheirPitch`).
 
 **Panes.** The desktop mailbox is a grid of two columns: a navigation sidebar
 between `--pane-sidebar-min` (`12rem`) and `--pane-sidebar-width` (`16rem`), and
@@ -236,11 +245,16 @@ scroll the page horizontally; the pane that overflows scrolls inside itself.
 
 **Measures.** `--measure-prose` (`72ch`) is the reading measure and
 `--measure-form` (`30rem`) the width a form's fields run to; `--measure-dialog`
-(`34rem`) caps a panel that opens over the page. Login is a centred
+(`34rem`) caps a panel that opens over the page; and `--hour-row-min` (`2.5rem`)
+is the least an hour may be worth in the day and week grids. Login is a centred
 `26rem`-capped panel and the search form takes `--measure-form`. A reading-measure
 column is centred in whatever holds it (the message body, its notices,
 attachments and pager), so a workspace's width becomes even space beside the text
-instead of a one-sided gutter. Compose has no label column: every row is the
+instead of a one-sided gutter — and the calendar's agenda columns and its
+single-day grid are such columns inside a workspace-wide section, so they are
+centred too. A capped thing that holds a flex item needs a width as well as
+`margin-inline: auto`, because auto margins on a flex item without one centre its
+content rather than the measure. Compose has no label column: every row is the
 `.field` primitive — label above control — and the surface is a column rather than
 a field. A whole-page compose takes the page column (`calc(var(--measure-form) *
 2 + var(--pane-gap))`) and a compose swapped into the mailbox pane takes the pane,
@@ -540,18 +554,18 @@ element is never partially rounded.
   decorative `border` edge and `cursor: not-allowed` — no opacity and no new token
   (`TestAppCSSHoverIsTwoIdioms`, `TestAppCSSHoverReachesTheUnderlineLessAnchors`,
   `TestAppCSSDisabledControlsHaveOneIdiom`, `TestAppCSSCalendarGridEventAnswersThePointer`).
-- **Search page** — two columns above `48rem`: a toolbar spanning both with the
+- **Search page** — one column in two measures above `48rem`: a toolbar with the
   way back and the heading, the criteria form as a `surface` panel capped at
-  `--measure-form` (`30rem`) in the leading column, and the results in the
-  trailing one. The form's less-used fields sit behind a native `<details>` and
-  the scope fieldset closes the form; the form column gives way below its
-  measure rather than overflowing the page. The results take the flexible
-  column, floored at `--pane-list-min` (`24rem`), inside the same `.mail-pane`
-  panel the message list uses, so the two surfaces share one row anatomy; a
-  result row only widens the time track, because it names the folder ahead of the
-  time. Below
-  `48rem` the two columns stack into one, the shape the phone shipped with.
-  Active criteria are removable chips: `control-bg` pills with a
+  `--measure-form` (`30rem`) and centred, and the results beneath it as a bounded
+  results column — the page measure, `calc(var(--measure-form) * 2 +
+  var(--pane-gap))`, centred — rather than a workspace's full width. The form's
+  less-used fields sit behind a native `<details>` and the scope fieldset closes
+  the form. The results use the same row anatomy as the message list, because a
+  result is a message row; a result row only widens the time track, because it
+  names the folder ahead of the time. The bound is the page's: the same fragment
+  swapped into the mailbox's `.mail-pane` is that pane's list and keeps the pane.
+  Below `48rem` the page keeps its one column on the phone inset, the shape it
+  always had. Active criteria are removable chips: `control-bg` pills with a
   `border-control` edge, a muted `×` and a visually hidden "(remove)"; a
   cross-mailbox result row names its folder in muted ink ahead of the date.
 - **Meta line** — the message's From value and its date are one line joined by a
