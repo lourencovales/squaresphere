@@ -57,8 +57,10 @@
    * - The shell: content stops growing at --shell-measure and centres in the
    *   space beyond it.
    * - Measures: --measure-prose is the line length prose reads at (a line the
-   *   eye can return to), --measure-form the width a form's fields run to, and
-   *   --measure-dialog the cap on a panel that opens over the page.
+   *   eye can return to), --measure-form the width a form's fields run to,
+   *   --measure-dialog the cap on a panel that opens over the page, and
+   *   --measure-contacts the one page column that is wider than two form
+   *   measures: the address book beside its form.
    * - Controls: one height and one padding for every text field, select,
    *   button and textarea, with the phone's 44px target as the second step.
    * - Rhythm: one ladder of quarter-rem steps; a gap is a rung, not a number.
@@ -75,6 +77,13 @@
   --measure-prose: 72ch;
   --measure-form: 30rem;
   --measure-dialog: 34rem;
+  /* Contacts is the one page whose second column is a list rather than a panel
+   * of fields: the page column (two form measures and the gap) gave that list
+   * 456px against the form's 480px, so a name wrapped while half the page went
+   * to inputs. Its measure is the shell's 84rem less a rung of slack each side,
+   * so the list track nearly doubles (456px -> 796px) and the page still reads
+   * as a page inside the shell. Settings and filters keep the page column. */
+  --measure-contacts: 82rem;
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
@@ -1791,8 +1800,12 @@ kbd {
 }
 
 /* Contacts composes as the address book beside the form that edits it: the form
- * takes the form measure, the list the column that is left. */
+ * takes the form measure, the list the column that is left. It is the one page
+ * wider than the shared column — a list beside a form needs two reads' worth of
+ * room, not a form's — so it takes --measure-contacts and the page column's own
+ * centring, while settings and filters keep `.page`. */
 .contacts.page {
+  max-width: var(--measure-contacts);
   display: grid;
   grid-template-columns: minmax(0, var(--measure-form)) minmax(0, 1fr);
   align-items: start;

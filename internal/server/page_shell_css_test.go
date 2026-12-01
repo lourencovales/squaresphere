@@ -1308,7 +1308,7 @@ const (
 	// reasonRootRadius: the panel corner.
 	reasonRootRadius = "the one panel corner: every panel and card takes it, so a surface cannot round differently from the panel beside it"
 	// reasonRootMeasure: a reading measure.
-	reasonRootMeasure = "a reading measure — the shell's cap, the line prose reads at, the width a form's fields run to, the cap on a panel that opens over the page — each a decision about how wide a thing may read, which surfaces compose instead of restating"
+	reasonRootMeasure = "a reading measure — the shell's cap, the line prose reads at, the width a form's fields run to, the cap on a panel that opens over the page, and the account page whose second column is a list — each a decision about how wide a thing may read, which surfaces compose instead of restating"
 	// reasonRootHourRow: the least an hour may be worth in the hour grid.
 	reasonRootHourRow = "the hour grid's floor per hour: a timed event's block is drawn as a share of the day column, so an hour below this pitch fails to carry its title and time; twenty-four of them are what a day or week column may not compress under, and the grid therefore scrolls the page on a short window instead of shrinking into it"
 	// reasonRootSpaceRung: a rung of the spacing ladder.
@@ -1361,10 +1361,11 @@ var rootDeclarationAllowlist = map[rawLengthKey]string{
 	{":root", "--radius", "6px"}:         reasonRootRadius,
 
 	// reasonRootMeasure: the measures.
-	{":root", "--shell-measure", "84rem"}:  reasonRootMeasure,
-	{":root", "--measure-prose", "72ch"}:   reasonRootMeasure,
-	{":root", "--measure-form", "30rem"}:   reasonRootMeasure,
-	{":root", "--measure-dialog", "34rem"}: reasonRootMeasure,
+	{":root", "--shell-measure", "84rem"}:    reasonRootMeasure,
+	{":root", "--measure-prose", "72ch"}:     reasonRootMeasure,
+	{":root", "--measure-form", "30rem"}:     reasonRootMeasure,
+	{":root", "--measure-dialog", "34rem"}:   reasonRootMeasure,
+	{":root", "--measure-contacts", "82rem"}: reasonRootMeasure,
 
 	// reasonRootHourRow: the hour grid's pitch floor.
 	{":root", "--hour-row-min", "2.5rem"}: reasonRootHourRow,
