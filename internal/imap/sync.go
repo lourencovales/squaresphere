@@ -305,16 +305,15 @@ func (s *Syncer) StartColdSync(ctx context.Context, conn MailboxConn, userID int
 
 // startColdSync is StartColdSync taking SELECT data the caller already fetched,
 // so the synchronous ladder does not issue a second SELECT.
+//
+// The two index writes are ordered so the cache never describes a complete
+// folder over no rows: the folder is marked syncing first, then its rows are
+// wiped. A reader between the two sees "syncing" and, because a failure after
+// the mark leaves it set, the next request re-enters the progressive path
+// instead of trusting an index whose rows are gone.
 func (s *Syncer) startColdSync(ctx context.Context, conn MailboxConn, userID int64, mailbox string, pageSize int, branch SyncBranch, sel *goimap.SelectData) (*ColdSync, error) {
 	if pageSize <= 0 {
 		pageSize = DefaultSyncPageSize
-	}
-	if _, err := s.envelopes.DeleteMailbox(ctx, userID, mailbox); err != nil {
-		return nil, fmt.Errorf("imap: sync %q: wipe cache: %w", mailbox, err)
-	}
-	uids, err := conn.ListUIDs(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("imap: sync %q: list uids: %w", mailbox, err)
 	}
 	cs := &ColdSync{
 		userID:        userID,
@@ -324,14 +323,22 @@ func (s *Syncer) startColdSync(ctx context.Context, conn MailboxConn, userID int
 		uidNext:       uint32(sel.UIDNext),
 		highestModSeq: sel.HighestModSeq,
 		exists:        sel.NumMessages,
-		uids:          uids,
 		pageSize:      pageSize,
 	}
-	// Record the mailbox as syncing before writing rows, so a concurrent reader
-	// sees a partial cache (and a progress signal) rather than no index at all.
+	// Record the mailbox as syncing before the wipe, so a reader in the gap sees
+	// a partial cache (and a progress signal) rather than a complete folder over
+	// no rows. Every failure below returns with the mark still set.
 	if err := s.index.Update(ctx, cs.state(true)); err != nil {
 		return nil, fmt.Errorf("imap: sync %q: mark syncing: %w", mailbox, err)
 	}
+	if _, err := s.envelopes.DeleteMailbox(ctx, userID, mailbox); err != nil {
+		return nil, fmt.Errorf("imap: sync %q: wipe cache: %w", mailbox, err)
+	}
+	uids, err := conn.ListUIDs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("imap: sync %q: list uids: %w", mailbox, err)
+	}
+	cs.uids = uids
 	if _, _, err := s.writeNextPage(ctx, conn, cs); err != nil {
 		return nil, err
 	}
