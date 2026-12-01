@@ -136,17 +136,33 @@ func (c sweepCookies) header() string {
 	return strings.Join(parts, "; ")
 }
 
+// sweepResult is what one sweep did, category by category: how many rows of
+// each kind it removed, how many probe rows it verified left, and what kept it
+// from finishing. sweepProbeRows prints its one line from it; -selftest asserts
+// on it, because a delete path that has never run is indistinguishable from one
+// that throws.
+type sweepResult struct {
+	contacts int // contacts removed
+	events   int // calendar events removed
+	filters  int // Sieve scripts removed
+	left     int // probe rows still listed after the sweep
+	problems []string
+}
+
+// failed reports whether the sweep could not finish its job.
+func (r sweepResult) failed() bool { return len(r.problems) > 0 }
+
 // sweepProbeRows removes the probe rows an interrupted run left behind and
 // prints one line saying what it removed and what it verified. Failures are
 // reported, never swallowed: the line and stderr say FAILED and why.
-func sweepProbeRows(base, user, pass string) {
+func sweepProbeRows(base, user, pass string) sweepResult {
 	ctx, cancel := context.WithTimeout(context.Background(), sweepBudget)
 	defer cancel()
 
 	c := newSweepClient(base)
 	if err := c.signIn(ctx, user, pass); err != nil {
 		reportSweep("FAILED (sign-in: " + err.Error() + ")")
-		return
+		return sweepResult{problems: []string{"sign-in: " + err.Error()}}
 	}
 
 	before, problems := c.scan(ctx)
@@ -159,20 +175,24 @@ func sweepProbeRows(base, user, pass string) {
 	after, afterProblems := c.scan(ctx)
 	problems = append(problems, afterProblems...)
 
-	counts := fmt.Sprintf("removed %d contacts, %d events, %d filter scripts; verified %d probe rows left",
-		len(before.contacts)-len(after.contacts),
-		len(before.events)-len(after.events),
-		len(before.filters)-len(after.filters),
-		len(after.contacts)+len(after.events)+len(after.filters))
-	if len(after.contacts)+len(after.events)+len(after.filters) > 0 {
-		problems = append(problems, fmt.Sprintf("%d probe rows still listed after the sweep",
-			len(after.contacts)+len(after.events)+len(after.filters)))
+	result := sweepResult{
+		contacts: len(before.contacts) - len(after.contacts),
+		events:   len(before.events) - len(after.events),
+		filters:  len(before.filters) - len(after.filters),
+		left:     len(after.contacts) + len(after.events) + len(after.filters),
 	}
-	if len(problems) > 0 {
+	counts := fmt.Sprintf("removed %d contacts, %d events, %d filter scripts; verified %d probe rows left",
+		result.contacts, result.events, result.filters, result.left)
+	if result.left > 0 {
+		problems = append(problems, fmt.Sprintf("%d probe rows still listed after the sweep", result.left))
+	}
+	result.problems = problems
+	if result.failed() {
 		reportSweep("FAILED (" + counts + "): " + strings.Join(problems, "; "))
-		return
+		return result
 	}
 	reportSweep(counts)
+	return result
 }
 
 // reportSweep prints the sweep's one line, and repeats a failure on stderr so a
@@ -597,4 +617,192 @@ func hrefQueryValue(href, key string) string {
 		return ""
 	}
 	return values.Get(key)
+}
+
+// sweepSelfTest proves every delete path the sweep owns, on demand (`-selftest`).
+//
+// The filter-script branch has never run in an ordinary sweep: no probe leaves a
+// `spike-filter-*` script behind for it to find. A deletion path that has never
+// executed is indistinguishable from one that throws immediately, and that is
+// the wrong thing to leave untested in the tool that exists to clean up after
+// failures. So this creates one prefix-namespaced row per category over the same
+// HTTP routes the sweep deletes through, runs the normal sweep, and asserts that
+// the sweep reported each category and that every row it created is gone.
+//
+// The rows it creates are ordinary probe rows: an interrupted selftest leaves
+// debris the next run's sweep removes.
+func sweepSelfTest(base, user, pass string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), sweepBudget)
+	defer cancel()
+
+	c := newSweepClient(base)
+	if err := c.signIn(ctx, user, pass); err != nil {
+		return fmt.Errorf("sign-in: %w", err)
+	}
+
+	// One run tag for all three rows, so a rerun never collides with the last.
+	stamp := fmt.Sprintf("%s-%d", time.Now().Format("20060102-150405"), os.Getpid())
+	contactName := probeContactPrefix + "selftest-" + stamp
+	eventTitle := probeEventPrefix + "selftest-" + stamp
+	filterName := probeFilterPrefix + "selftest-" + stamp
+
+	contactPath, err := c.createSelfTestContact(ctx, contactName)
+	if err != nil {
+		return fmt.Errorf("create contact %q: %w", contactName, err)
+	}
+	fmt.Printf("SELFTEST create contact       %s\n", contactName)
+	if err := c.createSelfTestEvent(ctx, eventTitle); err != nil {
+		return fmt.Errorf("create event %q: %w", eventTitle, err)
+	}
+	fmt.Printf("SELFTEST create event         %s\n", eventTitle)
+	if err := c.createSelfTestFilter(ctx, filterName); err != nil {
+		return fmt.Errorf("create filter script %q: %w", filterName, err)
+	}
+	fmt.Printf("SELFTEST create filter script %s\n", filterName)
+
+	// The sweep under test, unchanged and with its usual line and bounds.
+	swept := sweepProbeRows(base, user, pass)
+	if swept.failed() {
+		return fmt.Errorf("the sweep reported a failure: %s", strings.Join(swept.problems, "; "))
+	}
+	if swept.contacts < 1 || swept.events < 1 || swept.filters < 1 {
+		return fmt.Errorf("the sweep reported removing %d contacts, %d events and %d filter scripts, but the selftest created one of each",
+			swept.contacts, swept.events, swept.filters)
+	}
+
+	// Assert the rows themselves are gone, rather than trusting the counts: the
+	// selftest's own client re-reads the three surfaces.
+	after, problems := c.scan(ctx)
+	if len(problems) > 0 {
+		return errors.New("re-read after the sweep: " + strings.Join(problems, "; "))
+	}
+	if slices.Contains(after.contacts, contactPath) {
+		return fmt.Errorf("contact %q is still in the address book after the sweep", contactName)
+	}
+	if slices.ContainsFunc(after.events, func(event sweepEvent) bool { return event.title == eventTitle }) {
+		return fmt.Errorf("event %q is still on the calendar after the sweep", eventTitle)
+	}
+	if slices.Contains(after.filters, filterName) {
+		return fmt.Errorf("filter script %q is still on the account after the sweep", filterName)
+	}
+	fmt.Printf("SELFTEST verify contact       %s gone\n", contactName)
+	fmt.Printf("SELFTEST verify event         %s gone\n", eventTitle)
+	fmt.Printf("SELFTEST verify filter script %s gone\n", filterName)
+	fmt.Println("SELFTEST PASS: all three delete paths created, swept and verified a probe row")
+	return nil
+}
+
+// createSelfTestContact posts the address book's own save form and returns the
+// path of the contact it created. The save route re-renders its section rather
+// than redirecting, so the created path is read back from a second scan: the
+// form submits no path, and the store assigns one.
+func (c *sweepClient) createSelfTestContact(ctx context.Context, name string) (string, error) {
+	before, err := c.scanContacts(ctx)
+	if err != nil {
+		return "", err
+	}
+	form := url.Values{
+		csrfFormField:  {c.token},
+		"display_name": {name},
+		"emails":       {name + "@example.test"},
+	}
+	body, err := c.post(ctx, "/contacts/save", form)
+	if err != nil {
+		return "", err
+	}
+	if msg := pageError(body); msg != "" {
+		return "", errors.New("the address book refused the create: " + msg)
+	}
+	after, err := c.scanContacts(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, path := range after {
+		if !slices.Contains(before, path) {
+			return path, nil
+		}
+	}
+	return "", errors.New("the contact was not on the address book after its create")
+}
+
+// createSelfTestEvent posts the calendar's new-event form for one timed hour
+// today, which is inside the agenda window the sweep reads.
+func (c *sweepClient) createSelfTestEvent(ctx context.Context, title string) error {
+	calendarPath, err := c.firstCalendarPath(ctx)
+	if err != nil {
+		return err
+	}
+	day := time.Now().UTC().Format("2006-01-02")
+	form := url.Values{
+		csrfFormField: {c.token},
+		"title":       {title},
+		"calendar":    {calendarPath},
+		"timezone":    {"UTC"},
+		"from":        {day + "T09:00"},
+		"to":          {day + "T10:00"},
+	}
+	body, err := c.post(ctx, "/calendar/save", form)
+	if err != nil {
+		return err
+	}
+	if msg := pageError(body); msg != "" {
+		return errors.New("the calendar refused the create: " + msg)
+	}
+	return nil
+}
+
+// createSelfTestFilter posts the filters page's own save form with a script that
+// compiles, so the row exists in the Sieve store the sweep reads.
+func (c *sweepClient) createSelfTestFilter(ctx context.Context, name string) error {
+	form := url.Values{
+		csrfFormField: {c.token},
+		"name":        {name},
+		"content":     {"require \"fileinto\";\nif header :contains \"subject\" \"" + name + "\" { fileinto \"INBOX\"; }\n"},
+	}
+	body, err := c.post(ctx, "/filters/save", form)
+	if err != nil {
+		return err
+	}
+	if msg := pageError(body); msg != "" {
+		return errors.New("the filters page refused the create: " + msg)
+	}
+	return nil
+}
+
+// firstCalendarPath returns the path of the first calendar the calendar page's
+// legend offers, which is what the new-event form's select would submit. The
+// legend is always rendered; the new-event form only while it is open.
+func (c *sweepClient) firstCalendarPath(ctx context.Context) (string, error) {
+	body, err := c.get(ctx, "/calendar")
+	if err != nil {
+		return "", err
+	}
+	doc, err := html.Parse(strings.NewReader(string(body)))
+	if err != nil {
+		return "", err
+	}
+	for _, input := range elements(doc, "input", "") {
+		if attrOf(input, "name") == "calendar_path" {
+			if path := attrOf(input, "value"); path != "" {
+				return path, nil
+			}
+		}
+	}
+	return "", errors.New("/calendar listed no calendar to create an event in")
+}
+
+// pageError returns the text of the error paragraph a refused write renders, or
+// "" when the page carries none. Every write route answers 200 with its own page
+// plus an error notice, so the status alone cannot tell a refusal from a save.
+func pageError(body []byte) string {
+	doc, err := html.Parse(strings.NewReader(string(body)))
+	if err != nil {
+		return ""
+	}
+	for _, class := range []string{"contacts-error", "calendar-error", "filters-error"} {
+		if node := firstElement(doc, "p", class); node != nil {
+			return strings.TrimSpace(textOf(node))
+		}
+	}
+	return ""
 }

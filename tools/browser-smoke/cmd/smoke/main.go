@@ -22,6 +22,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -88,6 +89,11 @@ func addResult(name, status, evidence string) {
 }
 
 func main() {
+	// -selftest proves the sweep's three delete paths and exits; it runs no
+	// checks, and the default run never sets it.
+	selftest := flag.Bool("selftest", false, "create one probe row per sweep category, run the sweep, verify every row is gone, and exit")
+	flag.Parse()
+
 	env, err := loadDevEnv(devEnvPath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cannot load dev credentials:", err)
@@ -100,6 +106,14 @@ func main() {
 	}
 
 	base := probeBase()
+
+	if *selftest {
+		if err := sweepSelfTest(base, user, pass); err != nil {
+			fmt.Fprintln(os.Stderr, "SELFTEST FAILED:", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	// Start-of-run cleanup: delete the probe rows an interrupted earlier run left
 	// behind. The checks' own deferred cleanups only run when a run reaches its

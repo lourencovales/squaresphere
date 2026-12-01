@@ -156,6 +156,15 @@ also touches nothing else: a row without a prefix is never deleted, only
 reported. **Do not introduce a probe that writes a row without a prefix** — the
 next run cannot find it, and the debris accumulates.
 
+The sweep's own delete paths are proved on demand with `go run ./cmd/smoke
+-selftest`: it creates one `spike-contact-selftest-*`, `spike-event-selftest-*`
+and `spike-filter-selftest-*` row over the same HTTP routes the sweep deletes
+through, runs the normal sweep, asserts the `SWEEP` line reported each category
+and that every row it created is gone, and exits non-zero if any of the three
+fails. It is opt-in — the default run never sets it — and it is the only
+exercise the filter-script delete branch gets, since no ordinary probe leaves a
+`spike-filter-*` script for the sweep to find.
+
 ## The geometry baseline
 
 `cmd/geometry` is the answer to "every rendered number in v1.10 was checked by

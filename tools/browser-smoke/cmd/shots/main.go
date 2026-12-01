@@ -52,6 +52,25 @@ const (
 	overallTime = 300 * time.Second
 )
 
+// The probe rows shots creates carry the prefixes cmd/smoke/sweep.go deletes
+// (see ../README.md, "Probe rows are prefix-namespaced"): a shots run leaves a
+// contact and a Sieve script behind, and a row without a prefix is invisible to
+// the sweep that exists to clean up after an interrupted run.
+const (
+	contactRowPrefix = "spike-contact-shots-"
+	filterRowPrefix  = "spike-filter-shots-"
+)
+
+// shotsRun tags the rows one run creates, so two runs never collide while both
+// stay sweepable. The process id keeps two runs in the same second apart.
+var shotsRun = fmt.Sprintf("%s-%d", time.Now().Format("20060102-150405"), os.Getpid())
+
+var (
+	shotsContactName  = contactRowPrefix + shotsRun
+	shotsContactEmail = contactRowPrefix + shotsRun + "@example.test"
+	shotsFilterName   = filterRowPrefix + shotsRun
+)
+
 // page is one captured surface. login is anonymous; the rest assume the
 // session established by signIn.
 type page struct {
@@ -306,7 +325,8 @@ func capture(base, user, pass string, p page, vp viewport, scheme, dst string) e
 
 	if p.addFilter {
 		// The test account has no Sieve script: create a throwaway one so the
-		// delete-confirmation flow can be captured (safe to delete or ignore).
+		// delete-confirmation flow can be captured. It is prefix-namespaced, so
+		// an interrupted run leaves a row the smoke sweep removes.
 		// The page renders its one-state notice instead of the editor when no
 		// Sieve store is configured or the load failed, and then there is no
 		// script to create and no delete link to click: the capture is skipped
@@ -324,8 +344,8 @@ func capture(base, user, pass string, p page, vp viewport, scheme, dst string) e
 				return skipCapture{why: fmt.Sprintf("/filters rendered its one-state notice (editor=%v delete=%v): %q", st.Editor, st.Delete, st.Notice)}
 			}),
 			chromedp.WaitVisible(chromedp.CSS("#filters-content")),
-			chromedp.SendKeys(chromedp.CSS("#filters-name"), "shots-probe"),
-			chromedp.SendKeys(chromedp.CSS("#filters-content"), "require \"fileinto\";\nif header :contains \"subject\" \"shots-probe\" { fileinto \"INBOX\"; }\n"),
+			chromedp.SendKeys(chromedp.CSS("#filters-name"), shotsFilterName),
+			chromedp.SendKeys(chromedp.CSS("#filters-content"), "require \"fileinto\";\nif header :contains \"subject\" \""+shotsFilterName+"\" { fileinto \"INBOX\"; }\n"),
 			chromedp.Click(chromedp.CSS(".filters-save")),
 			chromedp.Sleep(1500*time.Millisecond),
 			chromedp.WaitVisible(chromedp.CSS(".filters-delete")),
@@ -351,13 +371,14 @@ func capture(base, user, pass string, p page, vp viewport, scheme, dst string) e
 	if p.addContact {
 		// The test address book may be empty: add a throwaway contact so the
 		// edit/delete flow can be captured. Tolerates reruns: if a contact row
-		// already exists (a previous probe run), the create is skipped.
+		// already exists (a previous probe run), the create is skipped. The row is
+		// prefix-namespaced, so the smoke sweep can remove it.
 		addContactJS := `(() => {
 			if (document.querySelector('.contact-row')) return 'exists';
 			const f = document.querySelector('#contact-form');
 			if (!f) throw new Error('contact form not found');
-			f.querySelector('#contact-name').value = 'Shots Probe';
-			f.querySelector('#contact-emails').value = 'shots-probe@example.test';
+			f.querySelector('#contact-name').value = '` + shotsContactName + `';
+			f.querySelector('#contact-emails').value = '` + shotsContactEmail + `';
 			f.requestSubmit();
 			return 'submitted';
 		})()`
