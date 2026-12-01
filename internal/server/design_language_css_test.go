@@ -41,7 +41,7 @@ func TestAppCSSDeclaresTheGlyphSlot(t *testing.T) {
 }
 
 // TestAppCSSDeclaresQuoteDepthRampInBothThemes proves each of the three quote
-// depths carries its own bar hue, theme-paired: aqua, green, red — everforest
+// depths carries its own bar hue, theme-paired: blue, green, red — everforest
 // literals in dark, the fitted light accents where a literal would fail — so
 // the reader's nesting depth is told by colour before a word is read. Bars are
 // meaningful graphics (WCAG 1.4.11), so every pair must clear 3:1 on its

@@ -38,11 +38,15 @@ its measured constraints:
    confetti while monochrome pills read as filing (analysis §1.2.5, §6.2).
 4. **Quote-depth ramp.** In message rendering, reply nesting encodes as
    indent + a 4px bar + a faint tint, one hue per level, square corners, at
-   most three levels: `--quote-1-bar` aqua, `--quote-2-bar` green,
+   most three levels: `--quote-1-bar` everforest blue, `--quote-2-bar` green,
    `--quote-3-bar` red. Dark takes everforest literals (5.74, 6.23, 4.55:1 on
    `--surface`); light takes the fitted accents (`#1177a6`, `#668c3a`,
    `#d22e33`; 4.62, 3.62, 4.66:1). The bars are meaningful graphics under
    WCAG 1.4.11, so all six values are held to 3:1 by the contrast gate.
+   **Corrected 2026-12-01:** this paragraph first named `aqua`, a different
+   everforest ink (`#83c092`, 5.89:1); the shipped value has always been blue
+   `#7fbbb3` at the 5.74:1 quoted here, so only the label moved — see
+   [`../research/everforest-palette-audit.md`](../research/everforest-palette-audit.md).
 5. **The mode bar.** A persistent bar in the footer chrome may carry a mode
    badge (solid `--accent`, uppercase, square outer corners) and clickable key
    hints (monospace glyph in `--accent`, label in `--text-muted`, no keycap

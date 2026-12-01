@@ -71,7 +71,7 @@ colour.
 `attention` (ADR-0018) is the second chroma role: the ink of starred/flagged
 state, in a reserved glyph slot, never the colour of an action. It is parcel's
 amber, fitted per theme so the glyph clears 3:1 on its surface. The
-`quote-N-bar` trio is the quote-depth ramp (ADR-0018): aqua, green, red — one
+`quote-N-bar` trio is the quote-depth ramp (ADR-0018): blue, green, red — one
 hue per nesting level in the message reader, bars and faint tints, never fills
 that carry text on their own.
 
