@@ -1,11 +1,11 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/mail"
 	"os"
-	"regexp"
 	"strings"
 	"testing"
 )
@@ -71,28 +71,32 @@ func TestComposeRejectsInvalidRecipientWithoutLeakingTheParseError(t *testing.T)
 	}
 }
 
-// pageErrorAssignment matches an assignment of err.Error() into text the page
-// renders: a page error field, including the two-value form that names the
-// errored input (page.Error, page.ErrorField = err.Error(), "compose-to"), or a
-// form-field message built straight from the error.
-var pageErrorAssignment = regexp.MustCompile(`(\.Error\b[^=\n]*=|Message:)\s*err\.Error\(\)`)
+// errTextAllowance is the gate's only exception, and it is recorded here rather
+// than beside the site because filters.go belongs to another ticket this phase:
+// the Sieve compile message in filters.go shows the compiler's own words
+// verbatim. That text is what tells the user which line of their script did not
+// compile, so it is deliberately rendered instead of a safe sentence.
+const errTextAllowance = `page.Error = "The rules builder could not generate Sieve: "`
 
 // TestServerSourceNeverRendersRawErrorText is the source gate for the typed
-// error taxonomy: no handler may put err.Error() straight into rendered page
-// text. A handler renders uerr.PageMessage instead, which shows only text
-// wrapped by uerr.WithMessage or the generic fallback, so an error nobody
-// vouched for cannot reach a page.
+// error taxonomy: no source file in this package may call err.Error() at all. A
+// handler renders uerr.PageMessage instead, which shows only text wrapped by
+// uerr.WithMessage or the generic fallback, so an error nobody vouched for
+// cannot reach a page.
 //
-// There are no exceptions. Every site this gate once found — compose.go's
-// recipient and attachment paths, calendar.go's save and delete paths,
-// contacts.go's contact form, settings.go's preferences and identity forms —
-// now wraps the cause with a safe sentence where the cause is known.
+// The gate forbids the call rather than the assignment shape it used to match: a
+// helper that returns err.Error() and is rendered by its caller (invitation.go's
+// invitationFailure before ticket 08) assigned nothing and so slipped past the
+// narrower rule. The one exception is errTextAllowance above.
 func TestServerSourceNeverRendersRawErrorText(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatalf("read package directory: %v", err)
 	}
-	var scanned int
+	var (
+		scanned int
+		sites   []string
+	)
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
@@ -104,11 +108,19 @@ func TestServerSourceNeverRendersRawErrorText(t *testing.T) {
 		}
 		scanned++
 		for i, line := range strings.Split(string(src), "\n") {
-			if pageErrorAssignment.MatchString(line) {
-				t.Errorf("%s:%d assigns err.Error() to a page error; wrap it with uerr.WithMessage and render uerr.PageMessage: %s",
-					name, i+1, strings.TrimSpace(line))
+			if !strings.Contains(line, "err.Error()") {
+				continue
 			}
+			// The exception is matched by the whole assignment prefix, so a second
+			// err.Error() beside it, or any err.Error() in another file, still fails.
+			if name == "filters.go" && strings.HasPrefix(strings.TrimSpace(line), errTextAllowance) {
+				continue
+			}
+			sites = append(sites, fmt.Sprintf("%s:%d: %s", name, i+1, strings.TrimSpace(line)))
 		}
+	}
+	for _, site := range sites {
+		t.Errorf("%s calls err.Error(); wrap the cause with uerr.WithMessage and render uerr.PageMessage", site)
 	}
 	// A gate that scanned nothing would pass silently if the working directory
 	// ever stopped being the package's own.
