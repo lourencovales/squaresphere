@@ -94,6 +94,18 @@ func NewEnvelopeRepository(pool *pgxpool.Pool) *EnvelopeRepository {
 // envelopeColumns is the projection every read shares, in scan order.
 const envelopeColumns = `user_id, mailbox, uidvalidity, uid, flags, envelope, modseq, size, internaldate, snippet, decode_state, decode_error, decode_attempts`
 
+// envelopeOrder is the total order every paging read returns: newest internal
+// date first, with the UID breaking ties so the order is stable across pages.
+// Rows with no INTERNALDATE (SQL NULL) sort after every dated row. It is the
+// order ticket 09's index is built against, so it is written once.
+const envelopeOrder = `ORDER BY internaldate DESC NULLS LAST, uid DESC`
+
+// limitOffset is the page-bounds clause closing a paging read: its two
+// placeholders are numbered after the n bind arguments already collected.
+func limitOffset(n int) string {
+	return fmt.Sprintf("LIMIT $%d OFFSET $%d", n+1, n+2)
+}
+
 // upsertEnvelope is the single-row upsert shared by Upsert and UpsertBatch.
 //
 // A write that carries no decode bookkeeping — every plain resync of a readable
@@ -202,7 +214,7 @@ func (r *EnvelopeRepository) List(ctx context.Context, userID int64, mailbox str
 	query := `SELECT ` + envelopeColumns + `
 FROM envelope_cache
 WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3
-ORDER BY internaldate DESC NULLS LAST, uid DESC
+` + envelopeOrder + `
 LIMIT $4 OFFSET $5`
 	rows, err := r.pool.Query(ctx, query, userID, mailbox, uidValidity, limit, offset)
 	if err != nil {
@@ -247,18 +259,14 @@ func (r *EnvelopeRepository) ListFiltered(ctx context.Context, userID int64, mai
 	if offset < 0 {
 		return nil, fmt.Errorf("list filtered envelopes %d/%q: offset must not be negative, got %d", userID, mailbox, offset)
 	}
+	conds, args := listFilterConds(userID, mailbox, uidValidity, f)
 	query := `SELECT ` + envelopeColumns + `
 FROM envelope_cache
-WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3
-  AND ($4 = '' OR strpos(lower(envelope->>'subject'), lower($4)) > 0 OR EXISTS (
-        SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(envelope->'from') = 'array' THEN envelope->'from' ELSE '[]'::jsonb END) AS a
-        WHERE strpos(lower(coalesce(a->>'name', '')), lower($4)) > 0
-           OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($4)) > 0))
-  AND (flags & $5) = $5
-  AND (flags & $6) = 0
-ORDER BY internaldate DESC NULLS LAST, uid DESC
-LIMIT $7 OFFSET $8`
-	rows, err := r.pool.Query(ctx, query, userID, mailbox, uidValidity, f.Text, f.HasFlags, f.NotFlags, limit, offset)
+WHERE ` + conds + `
+` + envelopeOrder + `
+` + limitOffset(len(args))
+	args = append(args, limit, offset)
+	rows, err := r.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list filtered envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
 	}
@@ -281,21 +289,30 @@ LIMIT $7 OFFSET $8`
 // CountFiltered counts the cached envelopes matching f, using the same
 // predicates as ListFiltered so a page and its match count cannot disagree.
 func (r *EnvelopeRepository) CountFiltered(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f ListFilter) (int, error) {
-	const query = `
+	conds, args := listFilterConds(userID, mailbox, uidValidity, f)
+	query := `
 SELECT count(*)
 FROM envelope_cache
-WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3
+WHERE ` + conds
+	var n int
+	if err := r.pool.QueryRow(ctx, query, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count filtered envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	return n, nil
+}
+
+// listFilterConds returns the WHERE body a filtered list and its match count
+// share, and its bind arguments in placeholder order, so the page and the count
+// cannot disagree. A zero field is guarded in SQL rather than omitted, so both
+// callers send one statement.
+func listFilterConds(userID int64, mailbox string, uidValidity uint32, f ListFilter) (string, []any) {
+	return `user_id = $1 AND mailbox = $2 AND uidvalidity = $3
   AND ($4 = '' OR strpos(lower(envelope->>'subject'), lower($4)) > 0 OR EXISTS (
         SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(envelope->'from') = 'array' THEN envelope->'from' ELSE '[]'::jsonb END) AS a
         WHERE strpos(lower(coalesce(a->>'name', '')), lower($4)) > 0
            OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($4)) > 0))
   AND (flags & $5) = $5
-  AND (flags & $6) = 0`
-	var n int
-	if err := r.pool.QueryRow(ctx, query, userID, mailbox, uidValidity, f.Text, f.HasFlags, f.NotFlags).Scan(&n); err != nil {
-		return 0, fmt.Errorf("count filtered envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
-	}
-	return n, nil
+  AND (flags & $6) = 0`, []any{userID, mailbox, uidValidity, f.Text, f.HasFlags, f.NotFlags}
 }
 
 // SetFlag sets or clears the bits in flag on the envelope keyed by

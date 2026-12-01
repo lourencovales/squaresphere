@@ -844,3 +844,74 @@ func TestEnvelopesListAndCountShareOnePredicate(t *testing.T) {
 		})
 	}
 }
+
+// predicateOf returns the WHERE body of a pinned statement: everything between
+// "WHERE " and the ORDER BY that closes it, or to the end for a count, which
+// carries no ordering.
+func predicateOf(t *testing.T, sql string) string {
+	t.Helper()
+	_, body, ok := strings.Cut(sql, "WHERE ")
+	if !ok {
+		t.Fatalf("statement has no WHERE clause:\n%s", sql)
+	}
+	if pred, _, ok := strings.Cut(body, "\nORDER BY "); ok {
+		return pred
+	}
+	return body
+}
+
+// TestEnvelopePredicateHelpersMatchTheCapturedSQL holds the extracted helpers to
+// the statements captured at HEAD: the fragment a helper returns is the WHERE
+// body of the statement the dialect used to send, byte for byte, with the same
+// arguments. Together with the call-site test above it is what makes the
+// extraction a refactor rather than a rewrite.
+func TestEnvelopePredicateHelpersMatchTheCapturedSQL(t *testing.T) {
+	const (
+		userID      int64  = 7
+		mailbox            = "INBOX"
+		uidValidity uint32 = 1000
+	)
+	since := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	before := since.Add(48 * time.Hour)
+
+	listFilter := ListFilter{Text: "invoice", HasFlags: 1, NotFlags: 4}
+	wantListArgs := []any{userID, mailbox, uidValidity, "invoice", int32(1), int32(4)}
+	gotListFilter, gotListArgs := listFilterConds(userID, mailbox, uidValidity, listFilter)
+	if want := predicateOf(t, goldenListFilteredSQL); gotListFilter != want {
+		t.Errorf("listFilterConds mismatch\n--- got ---\n%s\n--- want ---\n%s", gotListFilter, want)
+	}
+	if want := predicateOf(t, goldenCountFilteredSQL); gotListFilter != want {
+		t.Errorf("listFilterConds differs from the count's predicate\n--- got ---\n%s\n--- want ---\n%s", gotListFilter, want)
+	}
+	if !reflect.DeepEqual(gotListArgs, wantListArgs) {
+		t.Errorf("listFilterConds args = %#v, want %#v", gotListArgs, wantListArgs)
+	}
+
+	search := SearchFilter{
+		Subject: "invoice", From: "alice", To: "bob",
+		Since: since, Before: before, HasFlags: 1, NotFlags: 4,
+	}
+	gotSearch, gotSearchArgs := searchConds(userID, mailbox, uidValidity, search)
+	wantSearchArgs := []any{
+		userID, mailbox, uidValidity, "invoice", "alice", "bob",
+		nullableTime(since), nullableTime(before), int32(1), int32(4),
+	}
+	if want := predicateOf(t, goldenSearchSQL); gotSearch != want {
+		t.Errorf("searchConds mismatch\n--- got ---\n%s\n--- want ---\n%s", gotSearch, want)
+	}
+	if !reflect.DeepEqual(gotSearchArgs, wantSearchArgs) {
+		t.Errorf("searchConds args = %#v, want %#v", gotSearchArgs, wantSearchArgs)
+	}
+
+	gotAll, gotAllArgs := searchConds(userID, "", 0, search)
+	wantAllArgs := []any{
+		userID, "invoice", "alice", "bob",
+		nullableTime(since), nullableTime(before), int32(1), int32(4),
+	}
+	if want := predicateOf(t, goldenSearchAllSQL); gotAll != want {
+		t.Errorf("searchConds across mailboxes mismatch\n--- got ---\n%s\n--- want ---\n%s", gotAll, want)
+	}
+	if !reflect.DeepEqual(gotAllArgs, wantAllArgs) {
+		t.Errorf("searchConds across mailboxes args = %#v, want %#v", gotAllArgs, wantAllArgs)
+	}
+}

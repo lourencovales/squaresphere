@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -51,29 +52,14 @@ func (r *EnvelopeRepository) Search(ctx context.Context, userID int64, mailbox s
 	if offset < 0 {
 		return nil, fmt.Errorf("search envelopes %d/%q: offset must not be negative, got %d", userID, mailbox, offset)
 	}
+	conds, args := searchConds(userID, mailbox, uidValidity, f)
 	query := `SELECT ` + envelopeColumns + `
 FROM envelope_cache
-WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3
-  AND ($4 = '' OR strpos(lower(envelope->>'subject'), lower($4)) > 0)
-  AND ($5 = '' OR EXISTS (
-        SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(envelope->'from') = 'array' THEN envelope->'from' ELSE '[]'::jsonb END) AS a
-        WHERE strpos(lower(coalesce(a->>'name', '')), lower($5)) > 0
-           OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($5)) > 0))
-  AND ($6 = '' OR EXISTS (
-        SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(envelope->'to') = 'array' THEN envelope->'to' ELSE '[]'::jsonb END) AS a
-        WHERE strpos(lower(coalesce(a->>'name', '')), lower($6)) > 0
-           OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($6)) > 0))
-  AND ($7::timestamptz IS NULL OR internaldate >= $7)
-  AND ($8::timestamptz IS NULL OR internaldate < $8)
-  AND (flags & $9) = $9
-  AND (flags & $10) = 0
-ORDER BY internaldate DESC NULLS LAST, uid DESC
-LIMIT $11 OFFSET $12`
-	rows, err := r.pool.Query(ctx, query, userID, mailbox, uidValidity,
-		f.Subject, f.From, f.To,
-		nullableTime(f.Since), nullableTime(f.Before),
-		f.HasFlags, f.NotFlags, limit, offset,
-	)
+WHERE ` + conds + `
+` + envelopeOrder + `
+` + limitOffset(len(args))
+	args = append(args, limit, offset)
+	rows, err := r.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("search envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
 	}
@@ -112,29 +98,14 @@ func (r *EnvelopeRepository) SearchAll(ctx context.Context, userID int64, f Sear
 	if offset < 0 {
 		return nil, fmt.Errorf("search all envelopes %d: offset must not be negative, got %d", userID, offset)
 	}
+	conds, args := searchConds(userID, "", 0, f)
 	query := `SELECT ` + envelopeColumns + `
 FROM envelope_cache
-WHERE user_id = $1
-  AND ($2 = '' OR strpos(lower(envelope->>'subject'), lower($2)) > 0)
-  AND ($3 = '' OR EXISTS (
-        SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(envelope->'from') = 'array' THEN envelope->'from' ELSE '[]'::jsonb END) AS a
-        WHERE strpos(lower(coalesce(a->>'name', '')), lower($3)) > 0
-           OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($3)) > 0))
-  AND ($4 = '' OR EXISTS (
-        SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(envelope->'to') = 'array' THEN envelope->'to' ELSE '[]'::jsonb END) AS a
-        WHERE strpos(lower(coalesce(a->>'name', '')), lower($4)) > 0
-           OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($4)) > 0))
-  AND ($5::timestamptz IS NULL OR internaldate >= $5)
-  AND ($6::timestamptz IS NULL OR internaldate < $6)
-  AND (flags & $7) = $7
-  AND (flags & $8) = 0
-ORDER BY internaldate DESC NULLS LAST, uid DESC, mailbox ASC
-LIMIT $9 OFFSET $10`
-	rows, err := r.pool.Query(ctx, query, userID,
-		f.Subject, f.From, f.To,
-		nullableTime(f.Since), nullableTime(f.Before),
-		f.HasFlags, f.NotFlags, limit, offset,
-	)
+WHERE ` + conds + `
+` + envelopeOrder + `, mailbox ASC
+` + limitOffset(len(args))
+	args = append(args, limit, offset)
+	rows, err := r.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("search all envelopes %d: %w", userID, err)
 	}
@@ -152,4 +123,40 @@ LIMIT $9 OFFSET $10`
 		return nil, fmt.Errorf("search all envelopes %d: %w", userID, err)
 	}
 	return out, nil
+}
+
+// searchConds returns the WHERE body the folder search and the cross-mailbox
+// search share, and its bind arguments in placeholder order, so the two cannot
+// drift apart. An empty mailbox scopes the body to every mailbox cached for
+// userID. Each criterion is guarded in SQL rather than omitted, so a zero field
+// sends the same statement a set one does.
+func searchConds(userID int64, mailbox string, uidValidity uint32, f SearchFilter) (string, []any) {
+	conds := []string{"user_id = $1"}
+	args := []any{userID}
+	if mailbox != "" {
+		conds[0] = "user_id = $1 AND mailbox = $2 AND uidvalidity = $3"
+		args = append(args, mailbox, uidValidity)
+	}
+	// add formats one predicate, numbering its placeholder %[1]d at the
+	// argument it is about to reserve.
+	add := func(format string, val any) {
+		conds = append(conds, fmt.Sprintf(format, len(args)+1))
+		args = append(args, val)
+	}
+
+	add("($%[1]d = '' OR strpos(lower(envelope->>'subject'), lower($%[1]d)) > 0)", f.Subject)
+	add(`($%[1]d = '' OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(envelope->'from') = 'array' THEN envelope->'from' ELSE '[]'::jsonb END) AS a
+        WHERE strpos(lower(coalesce(a->>'name', '')), lower($%[1]d)) > 0
+           OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($%[1]d)) > 0))`, f.From)
+	add(`($%[1]d = '' OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(envelope->'to') = 'array' THEN envelope->'to' ELSE '[]'::jsonb END) AS a
+        WHERE strpos(lower(coalesce(a->>'name', '')), lower($%[1]d)) > 0
+           OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($%[1]d)) > 0))`, f.To)
+	add("($%[1]d::timestamptz IS NULL OR internaldate >= $%[1]d)", nullableTime(f.Since))
+	add("($%[1]d::timestamptz IS NULL OR internaldate < $%[1]d)", nullableTime(f.Before))
+	add("(flags & $%[1]d) = $%[1]d", f.HasFlags)
+	add("(flags & $%[1]d) = 0", f.NotFlags)
+
+	return strings.Join(conds, "\n  AND "), args
 }
