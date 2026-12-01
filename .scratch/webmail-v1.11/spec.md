@@ -10,7 +10,9 @@ which are mostly duplication, dead weight and one migration-posture change.
 This phase adds no feature and re-opens no settled design decision except the
 ones named under **Decided rules** below.
 
-**Evidence:** two artefacts in `.scratch/ponytail/`, in decreasing authority:
+**Evidence:** the audit's own report and its four lane files are deliberately
+**not** carried on `main` — they exist only in local history — so every finding
+is restated in its ticket. In decreasing authority they were:
 
 1. `REPORT.md` — the audit's own 20 findings, numbered 1–20, each with what it
    is, the problem, a fix and the cost of skipping. **This numbering is the
@@ -308,8 +310,8 @@ How each class of ticket is verified, since not all of them are one test:
 - **If a reproduction shows no defect**, the rule is that the ticket records the
   captured evidence in `## Comments`, opens that comment with `wontfix`, makes no
   code change, and the phase's close-out note records the finding number as
-  `wontfix` against the report. `.scratch/ponytail/REPORT.md` is a dated audit
-  record and is not rewritten; the marking lives in `## Comments` and in the
+  `wontfix` against the report. The audit report is a dated record, not carried
+  on `main`, and is not rewritten; the marking lives in `## Comments` and in the
   close-out note. No speculative patch is written to justify the ticket.
   **`09` is the named exception, and it is not optional:** its migration file
   carries `18`'s seven `DROP COLUMN` statements, so the file is written and

@@ -2,8 +2,10 @@
 
 **Status:** resolved
 **Type:** task
-**Lane:** D — `../../ponytail/lane2-server-auth.md` finding 8 and
-`../../ponytail/lane4-storage-lean.md` finding 2
+**Lane:** D — audit lane 2 (server-auth) finding 8 and lane 4 (storage-lean)
+finding 2.
+The whole-repo audit's report is not carried on `main`; the finding is restated
+under **Brief**.
 **Report finding:** 15 (should fix)
 **Blocked by:** (none)
 

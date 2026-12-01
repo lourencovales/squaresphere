@@ -2,8 +2,10 @@
 
 **Status:** resolved
 **Type:** task
-**Lane:** D — `../../ponytail/lane4-storage-lean.md` finding 7 and
-`../../ponytail/lane1-imap-sync.md` finding 9
+**Lane:** D — audit lane 4 (storage-lean) finding 7 and lane 1 (imap-sync)
+finding 9.
+The whole-repo audit's report is not carried on `main`; the finding is restated
+under **Brief**.
 **Report finding:** 20 (nice to have)
 **Blocked by:** (none)
 

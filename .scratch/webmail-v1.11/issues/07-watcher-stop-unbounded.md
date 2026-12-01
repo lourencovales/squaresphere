@@ -2,7 +2,9 @@
 
 **Status:** resolved
 **Type:** task
-**Lane:** A — `../../ponytail/lane1-imap-sync.md` finding 4
+**Lane:** A — audit lane 1 (imap-sync) finding 4.
+The whole-repo audit's report is not carried on `main`; the finding is restated
+under **Brief**.
 **Report finding:** 7 (must fix)
 **Blocked by:** (none)
 

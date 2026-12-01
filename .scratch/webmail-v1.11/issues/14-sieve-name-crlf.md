@@ -2,7 +2,9 @@
 
 **Status:** resolved
 **Type:** task
-**Lane:** C — `../../ponytail/lane3-mail-security.md` finding 4
+**Lane:** C — audit lane 3 (mail-security) finding 4.
+The whole-repo audit's report is not carried on `main`; the finding is restated
+under **Brief**.
 **Report finding:** 14 (should fix)
 **Blocked by:** (none)
 

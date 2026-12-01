@@ -3,9 +3,9 @@
 Phase `webmail-v1.11` (ponytail audit) is a quality phase: its `spec.md` says it
 "adds no feature and re-opens no settled design decision" except the ones named
 under **Decided rules**. Nothing below is a v1.11 ticket. There is no issue file
-for it, no lane letter and no number from `.scratch/ponytail/REPORT.md`, because
-it is not one of the audit's findings: it is **future work**, recorded here so a
-lane pass cannot design it in by accident.
+for it, no lane letter and no number from the audit's report, because it is not
+one of the audit's findings: it is **future work**, recorded here so a lane pass
+cannot design it in by accident.
 
 ## FUTURE WORK: multi-account support — **not in v1.11**
 

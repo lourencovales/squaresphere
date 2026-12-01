@@ -2,7 +2,9 @@
 
 **Status:** resolved
 **Type:** task
-**Lane:** D — `../../ponytail/lane4-storage-lean.md` finding 3
+**Lane:** D — audit lane 4 (storage-lean) finding 3.
+The whole-repo audit's report is not carried on `main`; the finding is restated
+under **Brief**.
 **Report finding:** 9 (should fix)
 **Blocked by:** 20
 

@@ -2,7 +2,9 @@
 
 **Status:** resolved
 **Type:** task
-**Lane:** B — `../../ponytail/lane2-server-auth.md` finding 6
+**Lane:** B — audit lane 2 (server-auth) finding 6.
+The whole-repo audit's report is not carried on `main`; the finding is restated
+under **Brief**.
 **Report finding:** 10 (should fix)
 **Blocked by:** (none)
 
