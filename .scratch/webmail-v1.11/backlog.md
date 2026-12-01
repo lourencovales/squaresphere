@@ -7,7 +7,19 @@ for it, no lane letter and no number from the audit's report, because it is not
 one of the audit's findings: it is **future work**, recorded here so a lane pass
 cannot design it in by accident.
 
-## FUTURE WORK: multi-account support — **not in v1.11**
+## FUTURE WORK: multi-account support — **rejected** (it was never in v1.11)
+
+**Outcome (v1.12), read this first.** Multi-account support is **rejected**, not
+queued. The operator's condition was *if Roundcube does it, I'd like to implement
+it as well*, and the verification found that Roundcube core has no such feature:
+its `users` table is one row per `(username, mail_host)` and its identities are
+send-as only. The decision, its evidence, the cost analysis below and the open
+questions a future attempt must answer now live in
+[ADR-0019](../../docs/adr/0019-multi-account.md) (status: rejected); the
+assessment record is
+[`.scratch/multi-account/feasibility.md`](../multi-account/feasibility.md), with
+the [Roundcube verification](../multi-account/roundcube.md) as the decisive
+source. **Everything below is kept as the cost record and is not a plan.**
 
 **What it is.** One signed-in user holding **more than one mail account** —
 more than one mailbox on (possibly) more than one IMAP server, each with its own
@@ -89,7 +101,15 @@ touched it: `migrations/postgres/0006_identities.sql:2-5`, `docs/adr/0017-v1.5-i
   is spent faster). The IMAP side already answers "own pool per user", so the
   two halves would disagree.
 
-**Aerion inspiration — what this repo actually contains.** Aerion's source is
+**Aerion is not prior art for this — corrected in v1.12.** Earlier revisions of
+this entry called aerion an inspiration for the feature. It is not:
+aerion is a **single-user desktop client** (Wails, one process per user, local
+SQLite, the OS keychain, no tenant column anywhere — see
+[`.scratch/multi-account/aerion.md`](../multi-account/aerion.md)), so its
+per-account schema is the whole limit and its design does not transfer to a
+multi-tenant server that needs a global connection and watcher budget. What is
+kept from it is narrower than "account support": the idea of deriving the pool
+size from the account count (`internal/store/store.go:22-30`). Aerion's source is
 **not in this repo**; the repo holds only our notes about it,
 `.scratch/aerion-analysis.md`, `.scratch/aerion-go-verification.md` and
 `.scratch/aerion-lessons/`. Those notes cite paths inside aerion but nothing here
@@ -113,24 +133,13 @@ pool from the account count, not the SQLite numbers —
 keying, or per-account watcher budgets. Do not fill that gap from memory; it is
 unrecorded.
 
-**Open questions for the maintainer.** None of these is decided here.
+**Open questions.** Still none answered — they moved, with the shape they belong
+to (an account picker, exactly one active account per session), into
+[ADR-0019](../../docs/adr/0019-multi-account.md#the-one-shape-considered-viable--recorded-not-endorsed):
+credential model, pool cap, watcher budget, cache key, CardDAV/CalDAV/ManageSieve
+scope, per-switch auth cost, switcher UX, and OAuth2/`auth_type`. The questions
+this entry used to ask about `session.max_per_user`, unified inbox and the
+pool-sizing owner are subsumed by those.
 
-- Is one *user* allowed several accounts at all, or is multi-account one
-  account per browser session (a picker, one active account at a time)?
-- Does an account become a new row (`accounts`, FK to `users`), or do several
-  `users` rows link under one login? The session cap, the vault binding and
-  every composite key read differently under each.
-- Does `session.max_per_user` cap sessions per user or per user-per-account —
-  and what should a second account's login count against?
-- Do the tabs of one user on two accounts share one watcher budget of 2, or does
-  each account get its own INBOX pin? What is the instance-wide ceiling?
-- One IMAP pool per user with per-account credentials inside it, or one pool per
-  `(user, account)`? Who owns the derived pool sizing then?
-- Is a unified inbox part of this, or only an account switcher? The v1.5 notes
-  bundle them (`.scratch/webmail-v1.5/spec.md:179`,
-  `docs/research/06-external-mail-client-ui-patterns.md:444`); they are separable.
-- Does a second account need its own contact/calendar sources, or do CalDAV and
-  CardDAV stay per user?
-
-**No lever and no done-criterion yet.** Those belong to a spec, and writing them
-now would be designing the thing this entry exists to keep undesigned.
+**No lever and no done-criterion** — the entry is closed rather than unspecified.
+A re-open needs a new ADR that answers those questions, not a ticket.
