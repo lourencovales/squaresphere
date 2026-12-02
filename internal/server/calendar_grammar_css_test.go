@@ -302,11 +302,30 @@ func TestAppCSSCalendarFillsThePageHeight(t *testing.T) {
 		}
 	}
 
-	// Both grids are the content, so both take what is left of the section.
-	for _, sel := range []string{".calendar-grid", ".calendar-hourgrid"} {
-		if rule := cssRule(t, css, sel); !strings.Contains(rule, "flex: 1 0 auto") {
-			t.Errorf("%s does not take the height the section passed down:\n%s", sel, rule)
-		}
+	// The hour grid is the content and takes what is left of the section: its hour
+	// column is a time axis, so a tall window belongs in the rows.
+	if rule := cssRule(t, css, ".calendar-hourgrid"); !strings.Contains(rule, "flex: 1 0 auto") {
+		t.Errorf(".calendar-hourgrid does not take the height the section passed down:\n%s", rule)
+	}
+
+	// The month grid does not: a table given a definite height shares the surplus
+	// across its rows, which inflated the weekday header and stretched the week rows
+	// until the last one met the footer. It is content height, and the surplus falls
+	// below it.
+	if rule := cssRule(t, css, ".calendar-grid"); !strings.Contains(rule, "flex: 0 0 auto") {
+		t.Errorf(".calendar-grid still grows into the section's height, which puts the surplus back into its rows:\n%s", rule)
+	}
+
+	// The weekday header row holds labels and must never take a share of the
+	// surplus again, so it states no height: 0 leaves it at the label's own height.
+	if rule := cssRule(t, css, ".calendar-grid thead tr"); !strings.Contains(rule, "height: 0") {
+		t.Errorf("the month grid's header row can absorb surplus height:\n%s", rule)
+	}
+
+	// A month week row follows the window between its 5rem floor and a 10rem cap,
+	// so cells stay readable instead of stretching to a share of a tall window.
+	if rule := cssRule(t, css, ".calendar-grid tbody tr"); !strings.Contains(rule, "height: clamp(5rem, 9vh, 10rem)") {
+		t.Errorf("the month grid's week rows are not bounded by the readability clamp:\n%s", rule)
 	}
 
 	// The hour grid's timed content is the hour column, so the rows that carry none

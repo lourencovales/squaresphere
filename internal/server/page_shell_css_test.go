@@ -721,7 +721,11 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{".settings fieldset", "max-width", "30rem"}: reasonMeasureLiteral,
 
 	// reasonCalendarGeometry: the calendar's drawn geometry.
-	{".calendar-cell", "height", "5rem"}:                                  reasonCalendarGeometry,
+	{".calendar-cell", "height", "5rem"}: reasonCalendarGeometry,
+	// A month week row's own pitch: the window-relative middle term and the 10rem
+	// cap are what stop the row following a tall window to 225px, so the row's
+	// height is drawn geometry on the same terms as the cell's 5rem floor.
+	{".calendar-grid tbody tr", "height", "clamp(5rem, 9vh, 10rem)"}:      reasonCalendarGeometry,
 	{".calendar-event .time", "flex", "0 0 7.5rem"}:                       reasonCalendarGeometry,
 	{".calendar-hourgrid .hourgrid-axis-head", "width", "3.5rem"}:         reasonCalendarGeometry,
 	{".grid-event", "border-left", "3px solid var(--dot, var(--accent))"}: reasonCalendarGeometry,

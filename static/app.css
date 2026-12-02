@@ -2769,16 +2769,40 @@ kbd {
  * its structure for assistive tech; "outside" days from adjacent months are
  * dimmed, but the cell still carries the date for a non-colour cue.
  *
- * The month grid is the surface's content, so it takes whatever height the page
- * section passed down (ticket 15): a table shares extra height across its rows, so
- * a tall window makes the week rows taller instead of leaving empty page under the
- * last one, while the cells' 5rem stays the floor a short window needs — a cell's
- * height is a minimum, and a page that does not fit its content still scrolls. */
+ * The month grid is sized by its content, not by the window (reversing ticket 15).
+ * Filling the section was tried and is wrong here: a table given a definite height
+ * shares the surplus across its rows, so a tall window inflated the weekday header
+ * row (measured 617px of label row in a 1728px window) and stretched six week rows
+ * to 225px each, landing the last one on the footer. The month table is content
+ * height now — `flex: 0 0 auto` — so the surplus falls BELOW the grid, above the
+ * footer, and the week rows take their own height (the clamp below). The day and
+ * week views are the opposite case: their hour column is a time axis, where filling
+ * the window is the point (`.calendar-hourgrid` keeps `flex: 1 0 auto`). */
 .calendar-grid {
-  flex: 1 0 auto;
+  flex: 0 0 auto;
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
+}
+
+/* The weekday header row holds labels, so it states no height of its own: a row's
+ * height is a minimum, so 0 leaves it at exactly the label's own height and it can
+ * never take a share of the surplus again — not even if a rule above grows the
+ * table. The hour grid pins its non-timed rows the same way. */
+.calendar-grid thead tr {
+  height: 0;
+}
+
+/* A month cell holds a date and a couple of event rows, so a week row is worth
+ * more than the cells' own 5rem floor on a tall window and much less than the
+ * 225px rows filling the window produced: `clamp(5rem, 9vh, 10rem)` keeps the 5rem
+ * floor a short window needs, follows the window gently in between (9vh is ~92px at
+ * a 1024x768-class window, ~155px at 1728), and stops at 10rem — a cell twice its
+ * designed pitch — so the dates stay at the top of a readable cell instead of
+ * floating in the middle of a 225px box. A cell whose content needs more still
+ * grows: a row height is a minimum. */
+.calendar-grid tbody tr {
+  height: clamp(5rem, 9vh, 10rem);
 }
 
 .calendar-grid caption {
@@ -2928,6 +2952,12 @@ kbd {
   .calendar-grid tr,
   .calendar-grid th {
     display: block;
+  }
+
+  /* Stacked, a week row is a column of days sized by its own events, so the wide
+   * grid's row clamp has nothing to say about it. */
+  .calendar-grid tbody tr {
+    height: auto;
   }
 
   .calendar-cell {

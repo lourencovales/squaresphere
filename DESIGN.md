@@ -222,13 +222,17 @@ axis follows the same rule. `body` is a viewport-height column and `#main` takes
 the slack above the footer, so a workspace fills the window downwards as well as
 across: the calendar page is the one surface whose content is *shorter* than the
 window, and there the shell is itself a column flex container, so the surface
-takes the height and passes it to the grid — the month grid's week rows share
-what is available, and a table spends that height by distributing it over its
-rows, which leaves the 5rem cell a floor rather than a fixed pitch. The hour grid
-is the exception that proves the floor is a floor: a day's 24 hours may not
+takes the height and passes it down to the grid. Which grid gets it depends on
+what the height is for. The hour grid spends it: a day's 24 hours may not
 compress under `--hour-row-min` (`2.5rem`) each, so the timed row is
-`calc(24 * var(--hour-row-min))` — a tall window still grows it, and a short one
-scrolls the page rather than squeezing a whole day into hairlines. The mailbox
+`calc(24 * var(--hour-row-min))` — a floor a tall window still grows, and a short
+one scrolls the page rather than squeezing a whole day into hairlines. The month
+grid does not: a table given a definite height distributes the surplus across its
+rows, header row included, which inflated the weekday labels and stretched six
+week rows past the point where a cell reads, so the month table is content height
+and its week rows are `clamp(5rem, 9vh, 10rem)` — the 5rem cell floor, a gentle
+window-relative middle, and a cap at twice that pitch. The slack it declines
+falls below the grid, above the footer. The mailbox
 needs no such chain: its panes are sized by its content and the page scrolls. The
 offline banner and the status footer sit outside the shell and stay full-bleed
 (`TestAppCSSShellFillsTheViewportAboveTheFooter`,
