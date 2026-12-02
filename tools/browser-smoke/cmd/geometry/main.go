@@ -425,9 +425,12 @@ type raw struct {
 	SectionBox  *box     `json:"sectionBox"`
 	Body        *box     `json:"body"`
 	Toolbar     *box     `json:"toolbar"`
-	ModeBar     *box     `json:"modeBar"`
-	Footer      *box     `json:"footer"`
-	Subject     *box     `json:"subject"`
+	// CalendarToolbar is the month view's own toolbar, the box the grid sits
+	// under: its bottom edge is where the grid's top must start.
+	CalendarToolbar *box `json:"calendarToolbar"`
+	ModeBar         *box `json:"modeBar"`
+	Footer          *box `json:"footer"`
+	Subject         *box `json:"subject"`
 	// SubjectNoGlyph is the subject cell of the first `.message-row` that holds
 	// no `.message-glyph` child. The glyph cell is content-sized, so a row's
 	// subject width follows the fixture's flags, attachments and invites; the
@@ -479,6 +482,7 @@ func metricsJS(section string) string {
 		body: one('.mail-body'),
 		rows: all('.message-row'),
 		toolbar: one('.mail-toolbar'),
+		calendarToolbar: one('.calendar-toolbar'),
 		modeBar: one('.mode-bar'),
 		footer: one('.app-footer'),
 		subject: one('.message-row .message-subject'),
@@ -597,6 +601,11 @@ func calendarMetrics(vp viewport, r raw) ([]found, error) {
 			return nil, err
 		}
 		out = append(out, gap)
+		above, err := topGap("calendar.grid-above", r.Grid, r.CalendarToolbar)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, above)
 	}
 	fill, ok, err := contentFill("calendar.content-fill", r.SectionBox, "the calendar page section", vp, r)
 	if err != nil {
@@ -848,6 +857,32 @@ func bottomGap(name string, b *box, what string, vp viewport, r raw) (found, err
 		value: r.Footer.Top - (b.Top + b.Height),
 		tol:   tolEdge,
 		note:  fmt.Sprintf("empty page between the bottom of %s and the footer's top edge: the two page insets when the surface fills the window", what),
+	}, nil
+}
+
+// topGap is the empty page between the bottom of the month view's toolbar and the
+// top of the grid it heads: the one part of the grid's vertical placement that
+// nothing measured, because bottomGap only reads the page below the grid.
+//
+// What it detects, recorded so a future reader knows what a pass means: a month
+// grid aligned to the BOTTOM of the window shows here as this gap GROWING, while
+// calendar.grid-gap (below the grid) stays at the two page insets and
+// calendar.week-row-height falls from its share of the window to the 5rem cell
+// floor. A grid that grew upward would therefore fail on this line while the two
+// metrics below it looked plausible. It is 8px when the grid sits directly under
+// its toolbar, which is what the stylesheet's height chain intends.
+func topGap(name string, grid, toolbar *box) (found, error) {
+	if grid == nil {
+		return found{}, fmt.Errorf("the month grid is missing, so %s cannot be read", name)
+	}
+	if toolbar == nil {
+		return found{}, fmt.Errorf("the .calendar-toolbar is missing, so %s cannot be read", name)
+	}
+	return found{
+		name:  name,
+		value: grid.Top - (toolbar.Top + toolbar.Height),
+		tol:   tolEdge,
+		note:  "empty page between the month toolbar's bottom edge and the grid's top edge: the grid hangs directly under the toolbar it belongs to",
 	}, nil
 }
 
