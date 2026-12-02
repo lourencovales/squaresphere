@@ -1378,6 +1378,64 @@ func TestGlyphIconsAreServed(t *testing.T) {
 	}
 }
 
+// TestSessionMenuScriptClosesTheMenuOnEscape proves the app bar's session menu
+// (v2.0 ticket 08b) ships the two things a native <details> does not do itself:
+// an Escape that closes it and returns focus to the control that opened it, and an
+// aria-expanded that follows the disclosure's own `open`. The script is loaded by
+// the layout, served, and claims the key before the mailbox's ladder sees it — an
+// open menu is the topmost thing on screen, so the page under it must not also act
+// on that Escape.
+func TestSessionMenuScriptClosesTheMenuOnEscape(t *testing.T) {
+	if body := get(t, "/login").Body.String(); !strings.Contains(body, `src="/static/session-menu.js"`) {
+		t.Errorf("the layout does not load the session menu's script:\n%s", body)
+	}
+	rec := get(t, "/static/session-menu.js")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /static/session-menu.js status = %d, want 200", rec.Code)
+	}
+	script := rec.Body.String()
+	for _, want := range []string{
+		`".app-bar-menu"`,
+		`event.key !== "Escape"`,
+		`event.stopPropagation()`,
+		`details.open = false`,
+		`summary.focus()`,
+		`setAttribute("aria-expanded", "true")`,
+		`setAttribute("aria-expanded", "false")`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("session-menu.js missing %q", want)
+		}
+	}
+	if strings.Contains(script, "setTimeout") || strings.Contains(script, "fetch(") {
+		t.Error("session-menu.js starts a timer or a request; the menu is a disclosure, not a network path")
+	}
+}
+
+// TestSessionMenuGlyphIsServed proves the menu's session control draws a glyph
+// the embedded tree actually serves: the summary paints an icon only through the
+// sheet's mask, so an SVG the server does not have would leave the control an
+// empty box on every phone.
+func TestSessionMenuGlyphIsServed(t *testing.T) {
+	const target = "/static/icons/icon-account.svg"
+	css := servedStylesheet(t)
+	phone := cssRuleInMedia(t, css, "(max-width: 44rem)", ".app-bar-menu-glyph")
+	if !strings.Contains(phone, `url("`+target+`")`) {
+		t.Errorf("the phone's session control does not mask in %s:\n%s", target, phone)
+	}
+	rec := get(t, target)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET %s status = %d, want 200", target, rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "image/svg+xml") {
+		t.Errorf("%s served as %q, want image/svg+xml", target, ct)
+	}
+	svg := rec.Body.String()
+	if !strings.Contains(svg, "<svg") || !strings.Contains(svg, `stroke="#000"`) || strings.Contains(svg, `fill="#000"`) {
+		t.Errorf("%s is not a stroke icon from the same family as the list's glyphs:\n%s", target, svg)
+	}
+}
+
 // TestActionGlyphIconsAreServed proves the reader's action glyphs (v1.9 ticket
 // 04) are in the embedded static tree at the paths the sheet masks in. The three
 // are stroke icons from the same family as the list's state glyphs: a filled

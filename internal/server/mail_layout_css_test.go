@@ -73,6 +73,12 @@ func TestAppCSSMailSurfacesSpaceOnTheLadder(t *testing.T) {
 // on the trailing one, instead of a run-on line with empty space after the last
 // destination. The session group moved here from the mailbox toolbar, which is
 // why the rule names the header's element and not the toolbar's.
+//
+// Above the phone breakpoint the session is the inline line it has always been,
+// drawn from one disclosure whose details and body flatten (display: contents)
+// and whose summary is hidden: the identity and Sign out sit on the trailing edge
+// with no control between them (v2.0 ticket 08b). That shape is what the two
+// rules below assert; the phone's is TestAppCSSPhoneBarCarriesOneSessionControl.
 func TestAppCSSHeaderHoldsTheSessionOnItsTrailingEdge(t *testing.T) {
 	css := servedStylesheet(t)
 
@@ -90,13 +96,114 @@ func TestAppCSSHeaderHoldsTheSessionOnItsTrailingEdge(t *testing.T) {
 		}
 	}
 
-	// The phone query hides the identity line, the same decision the mailbox
-	// toolbar's own phone block made before the controls moved: a phone cannot
-	// spend the only room left on the bar naming an account it has already signed
-	// in. Sign out stays, because it is the only way out of the session.
-	phone := phoneRule(t, css, ".app-bar-session > .identity")
-	if !strings.Contains(phone, "display: none") {
-		t.Errorf("the phone bar spends its trailing edge naming the account:\n%s", phone)
+	// The disclosure is invisible above the breakpoint: flattened, not merely
+	// hidden, so the two controls it holds become the group's own children and
+	// keep the inline line's gap.
+	for sel, want := range map[string]string{
+		".app-bar-menu":                  "display: contents",
+		".app-bar-menu::details-content": "content-visibility: visible",
+		".app-bar-menu > summary":        "display: none",
+		".app-bar-menu-body":             "display: contents",
+	} {
+		if rule := cssRule(t, css, sel); !strings.Contains(rule, want) {
+			t.Errorf("%s does not flatten the disclosure above the breakpoint; missing %q:\n%s", sel, want, rule)
+		}
+	}
+
+	// Nothing hides the identity any more: on a phone it is inside the menu, not
+	// dropped off the bar (v2.0 ticket 08b).
+	if strings.Contains(css, ".app-bar-session > .identity") {
+		t.Error("the sheet still carries a rule for the identity outside the menu; the phone's identity is the menu's")
+	}
+}
+
+// TestAppCSSPhoneBarCarriesOneSessionControl proves the phone's shape (v2.0
+// ticket 08b): the five destinations and one compact control in one row, the bar
+// on the phone inset, and the session — who you are and Sign out — folded into the
+// disclosure that control opens rather than dropped off the bar.
+//
+// The spacing numbers are the fit, measured in chrome-headless-shell at 390x844
+// and 360x640: the five labels total 259.6px, --space-1 between them is 275.6px,
+// and with the bar's --space-2 column gap and the control's 44px touch box the
+// content is 327.6px of a 374px track at 390 (46.4px spare) and of a 344px track
+// at 360 (16.4px spare). --space-2 between the labels alone would cost 8px more and
+// leave 0.4px at 360, and the control may not go below 44x44: the touch floor is
+// not a fitting trick.
+//
+// The bar's inset and destination gap keep the layout's 48rem width; the session
+// control has a breakpoint of its own at 44rem, where the inline line stops
+// fitting. The last assertion here pins that the two queries stay apart: a tablet
+// at 768x900 has a 752px track and room for the identity line, so folding the
+// session away there spends a 360px phone's compromise on a width that never
+// needed it.
+func TestAppCSSPhoneBarCarriesOneSessionControl(t *testing.T) {
+	css := servedStylesheet(t)
+	const (
+		phone = "(max-width: 48rem)"
+		// The menu's own breakpoint: below it the inline identity and Sign out do
+		// not fit one row, so the bar carries the disclosure instead.
+		menuBreakpoint = "(max-width: 44rem)"
+	)
+
+	bar := cssRuleInMedia(t, css, phone, ".app-bar")
+	if !strings.Contains(bar, "padding: var(--space-2)") {
+		t.Errorf("the phone bar does not take the phone inset:\n%s", bar)
+	}
+	if !strings.Contains(bar, "gap: var(--space-2)") {
+		t.Errorf("the phone bar's column gap is not --space-2:\n%s", bar)
+	}
+
+	modes := cssRuleInMedia(t, css, phone, ".app-bar-modes")
+	if !strings.Contains(modes, "gap: var(--space-1)") {
+		t.Errorf("the phone destinations keep a wider gap than the row can afford:\n%s", modes)
+	}
+
+	// The group dissolves so the disclosure itself takes the row and its trailing
+	// edge; open, it takes a row of its own in flow.
+	if session := cssRuleInMedia(t, css, menuBreakpoint, ".app-bar-session"); !strings.Contains(session, "display: contents") {
+		t.Errorf("the phone session group is still a box, so the menu cannot take the bar's row:\n%s", session)
+	}
+	menu := cssRuleInMedia(t, css, menuBreakpoint, ".app-bar-menu")
+	for _, want := range []string{"display: block", "margin-left: auto"} {
+		if !strings.Contains(menu, want) {
+			t.Errorf("the phone menu is not on the bar's trailing edge; missing %q:\n%s", want, menu)
+		}
+	}
+	if open := cssRuleInMedia(t, css, menuBreakpoint, ".app-bar-menu[open]"); !strings.Contains(open, "flex: 1 0 100%") {
+		t.Errorf("the opened menu does not take a row of its own; it would squeeze the destinations:\n%s", open)
+	}
+
+	// The control is a 44x44 touch box, and it is the touch step of the control
+	// scale rather than a number of its own.
+	summary := cssRuleInMedia(t, css, menuBreakpoint, ".app-bar-menu > summary")
+	for _, want := range []string{
+		"display: flex",
+		"width: var(--control-height-touch)",
+		"height: var(--control-height-touch)",
+		"cursor: pointer",
+	} {
+		if !strings.Contains(summary, want) {
+			t.Errorf("the phone's session control is not a 44x44 touch box; missing %q:\n%s", want, summary)
+		}
+	}
+
+	// Closed means closed: the flattened desktop reveal must not leave the menu
+	// painted, and opening must reveal it again.
+	if body := cssRuleInMedia(t, css, menuBreakpoint, ".app-bar-menu::details-content"); !strings.Contains(body, "content-visibility: hidden") {
+		t.Errorf("the phone menu draws its contents while closed:\n%s", body)
+	}
+	if open := cssRuleInMedia(t, css, menuBreakpoint, ".app-bar-menu[open]::details-content"); !strings.Contains(open, "content-visibility: visible") {
+		t.Errorf("the opened phone menu never reveals its contents:\n%s", open)
+	}
+	if body := cssRuleInMedia(t, css, menuBreakpoint, ".app-bar-menu-body"); !strings.Contains(body, "flex-direction: column") {
+		t.Errorf("the opened menu does not stack the identity over Sign out:\n%s", body)
+	}
+
+	// The breakpoint boundary itself: the menu is narrower than the phone bar, so
+	// a 768px tablet keeps the inline line. Stated as its own query rather than
+	// left on the layout constant by accident.
+	if !strings.Contains(css, "@media "+menuBreakpoint+" {") {
+		t.Errorf("the session menu has no %s query of its own; it is riding the layout's breakpoint", menuBreakpoint)
 	}
 }
 

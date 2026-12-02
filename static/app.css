@@ -2165,31 +2165,8 @@ kbd {
    * controls gone from this toolbar, the only thing the old Menu disclosure hid
    * was Search — one link beside one button, which fits the row the title shares
    * with them. Navigation needs no rule here: modes are the layout's app bar,
-   * which the phone keeps. */
-
-  /* The bar narrows rather than restacking, like the shell it sits on: the
-   * destinations keep one row on the phone inset. A wrapped second row is 60px
-   * of the fold the calendar cannot spare.
-   *
-   * The two phone blocks that used to disagree are one rule here. The mailbox's
-   * block hid the identity and moved the session out of the bar; the bar's own
-   * block narrowed the inset and the gaps. Both values win where they do not
-   * conflict, because each was measured on the surface it governs: the inset and
-   * the --space-2 column gap narrow the bar, and the identity is hidden because
-   * a phone cannot spend the only room left on the bar's trailing edge naming an
-   * account it has already signed in — Sign out stays, since it is the only way
-   * out and the identity line is a statement, not a control. */
-  .app-bar {
-    padding: var(--space-2);
-  }
-
-  .app-bar-modes {
-    gap: var(--space-1) var(--space-2);
-  }
-
-  .app-bar-session > .identity {
-    display: none;
-  }
+   * which the phone keeps, and the bar's own phone shape is stated beside its
+   * rules (v2.0 ticket 08b), not from here. */
 
   /* One column on the same inset as the mailbox. The column itself is not
    * restated: the page is one column at every width since ticket 17, so the
@@ -3293,7 +3270,10 @@ kbd {
  *
  * The links are locations, so they are painted like every other link — the
  * accent ink, and the global `a[aria-current="page"]` rule for the surface on
- * screen — and the row wraps rather than shrinking a label on a phone. */
+ * screen — and a label is never shortened to make the row fit. On a phone the
+ * row holds the five destinations and the session's one control (v2.0 ticket
+ * 08b, measured in the phone block below); above it there is room to spare, so
+ * the row may wrap. */
 .app-bar {
   display: flex;
   flex-wrap: wrap;
@@ -3320,6 +3300,160 @@ kbd {
   align-items: center;
   gap: var(--space-2);
   margin-left: auto;
+}
+
+/* The session is one native disclosure holding both controls, and above the
+ * menu breakpoint it is the inline line it has always been: the details and its
+ * body flatten (display: contents) and the summary is hidden, so the identity and
+ * Sign out sit on the bar's trailing edge with no control between them. Below
+ * 44rem the summary returns and they fold into its menu (the block after these
+ * rules, and the arithmetic for the 44rem is in its comment). One markup, two
+ * shapes, and the identity and the sign-out form are drawn once rather than
+ * copied into a phone variant. */
+.app-bar-menu {
+  display: contents;
+}
+
+/* Chrome wraps a details' children in an ::details-content box and hides that box
+ * with content-visibility: hidden while the details is closed. display: contents
+ * on the details flattens the box for layout only, so a closed desktop
+ * disclosure would keep the identity and the form unpainted even though they
+ * still have layout boxes; the desktop has nothing to open, so reveal that box
+ * and flatten it too. The phone block restores the closed-only hiding the native
+ * disclosure needs. */
+.app-bar-menu::details-content {
+  content-visibility: visible;
+  display: contents;
+}
+
+.app-bar-menu > summary {
+  display: none;
+}
+
+.app-bar-menu-body {
+  display: contents;
+}
+
+/* The phone bar (v2.0 ticket 08b): five destinations and one compact session
+ * control, in one row, on one inset.
+ *
+ * The arithmetic is measured, not estimated (chrome-headless-shell, 390x844 and
+ * 360x640, this build). The five labels total 259.6px; with the ladder's
+ * --space-1 (4px) between them they are 275.6px, and the bar's own column gap
+ * (--space-2, 8px vs the desktop --space-4) plus the control's 44px touch box
+ * make 327.6px of content. At 390 that is 327.6 of a 374px track (the phone
+ * inset --space-2 off both edges), leaving 46.4px; at 360 it is 327.6 of 344px,
+ * leaving 16.4px. Four rungs of column gap between the labels is what a 360px
+ * phone can actually afford beside a 44px control: --space-2 between them is
+ * 8.0px more and leaves 0.4px at 360, and the control is the one number in the
+ * row that may not shrink — 44x44 is the touch floor, not a fitting trick. The
+ * five labels keep every character, wrap only below ~344px (narrower than any
+ * phone the app is specified at), and never scroll.
+ *
+ * The 44px control makes the row 44px, so the bar is 61.0px (44 + the two
+ * --space-2 insets + the hairline): the same height the bar already had at 768,
+ * where an inline Sign out was the tallest thing in it.
+ *
+ * This block keeps the layout's own 48rem width (the shell's one-column phone
+ * rule), because the inset and the destination gap are the phone's. The session
+ * control is the one part of the bar whose breakpoint is its own, in the block
+ * after this one: dropping a 752px tablet's identity line away because a 360px
+ * phone cannot hold it spends the phone's compromise where nothing needed it. */
+@media (max-width: 48rem) {
+  /* The phone's one inset, which the page under the bar also takes. */
+  .app-bar {
+    padding: var(--space-2);
+    gap: var(--space-2);
+  }
+
+  /* Four rungs between five labels: the number the arithmetic above leaves. */
+  .app-bar-modes {
+    gap: var(--space-1);
+  }
+}
+
+/* Where the inline session stops fitting, which is where the menu starts — a
+ * breakpoint of the control's own, not the layout's.
+ *
+ * The measured widths are the ones above and the desktop reading: the five
+ * labels are 259.59px, 4px between them is 275.59px, and the identity line is
+ * 253px. With the phone inset (8px a side), the bar's column gap (8px) and the
+ * session's own gap (8px), the inline line is 544.59px of content plus the Sign
+ * out button's box in a track of the width less 16px, so it holds one row while
+ * the width is at least 560.59px + the button. A 96px button puts that floor at
+ * 656.6px (41.0rem) and a 143px one at 703.6px (43.98rem); 44rem (704px) is the
+ * round step above both, so every width this rule hands to the inline shape has
+ * at least 0.4px and typically 60px of slack. Below 44rem the row would have to
+ * wrap, and a wrapped second row is 60px of the fold the calendar cannot spare.
+ *
+ * The tablet is why the number is not the layout's 48rem: at 768x900 the track
+ * is 752px and the inline line fits there with over 100px to spare, so a menu
+ * at that width hid an identity line the bar could afford. */
+@media (max-width: 44rem) {
+  /* The group stops being a box so the disclosure is what takes the bar's row
+   * and its trailing edge; open, the menu takes a row of its own, in flow, with
+   * no layer and nothing overlapped — the shape the deleted .mail-menu had. */
+  .app-bar-session {
+    display: contents;
+  }
+
+  .app-bar-menu {
+    display: block;
+    align-self: center;
+    margin-left: auto;
+  }
+
+  .app-bar-menu[open] {
+    flex: 1 0 100%;
+  }
+
+  /* The desktop reveal above must not reach the phone, where the identity and
+   * Sign out belong to the native disclosure: hide the content while the details
+   * is closed and show it only once it is open. */
+  .app-bar-menu::details-content {
+    content-visibility: hidden;
+    display: block;
+  }
+
+  .app-bar-menu[open]::details-content {
+    content-visibility: visible;
+  }
+
+  /* The one control on the bar's trailing edge: a square touch box, the
+   * disclosure's own edge, and an account glyph painting in the row's ink. Its
+   * accessible name is the visually hidden "Account menu" beside the glyph —
+   * a glyph alone names nothing. */
+  .app-bar-menu > summary {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--control-height-touch);
+    height: var(--control-height-touch);
+    background: var(--surface-muted);
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius);
+    cursor: pointer;
+  }
+
+  .app-bar-menu-glyph {
+    width: 1rem;
+    height: 1rem;
+    background-color: var(--text-muted);
+    -webkit-mask: var(--glyph) center / 1rem 1rem no-repeat;
+    mask: var(--glyph) center / 1rem 1rem no-repeat;
+    --glyph: url("/static/icons/icon-account.svg");
+  }
+
+  /* Open, the menu is one column under the summary that opened it: who you are,
+   * then the sign-out form: it pushes the page under it rather than covering
+   * it. */
+  .app-bar-menu-body {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+    padding-top: var(--space-2);
+  }
 }
 
 .connectivity {

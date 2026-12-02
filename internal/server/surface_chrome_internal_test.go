@@ -231,12 +231,21 @@ func checkFooter(t *testing.T, surface surfaceChrome, body string) {
 }
 
 // checkSessionChrome proves the session controls are the header's (v2.0 ticket
-// 08): who you are and Sign out live inside the app bar on every authenticated
+// 08), and that the header states them in the two shapes v2.0 ticket 08b gave it.
+//
+// The markup is one session: a native disclosure whose body holds who you are and
+// Sign out as a plain form post — the same two controls on every authenticated
 // surface, so the calendar, the account pages, the search page and a compose all
-// offer the same way out of the session the mailbox does. The mailbox keeps a
-// toolbar of its own for what is mailbox-local, and it carries no second copy of
-// those controls — the duplicate is what made the mailbox the only surface with
-// a session at all.
+// offer the same way out of the session the mailbox does. Above the breakpoint the
+// stylesheet flattens that disclosure and hides its summary, so the two controls
+// sit inline on the bar's trailing edge; below it the summary is the bar's one
+// compact control and they fold into its menu (the shapes themselves are CSS, and
+// TestAppCSSHeaderHoldsTheSessionOnItsTrailingEdge and
+// TestAppCSSPhoneBarCarriesOneSessionControl assert them).
+//
+// The mailbox keeps a toolbar of its own for what is mailbox-local, and it
+// carries no second copy of those controls — the duplicate is what made the
+// mailbox the only surface with a session at all.
 func checkSessionChrome(t *testing.T, surface surfaceChrome, body string) {
 	t.Helper()
 
@@ -244,21 +253,69 @@ func checkSessionChrome(t *testing.T, surface surfaceChrome, body string) {
 	if !ok {
 		t.Fatalf("%s draws no app bar to carry the session controls:\n%s", surface.target, body)
 	}
+	checkSessionMenu(t, surface, bar)
+	checkToolbarCarriesNoSession(t, surface, body)
+}
+
+// checkSessionMenu proves the bar's session is one disclosure holding both
+// controls: the control, the body its aria-controls names, and the identity and
+// sign-out form inside it — once, not once per width.
+func checkSessionMenu(t *testing.T, surface surfaceChrome, bar string) {
+	t.Helper()
+
+	// The control: a summary whose accessible name is a word, not the glyph it
+	// draws, and which names the body it opens. It starts closed on every page
+	// load, and its state is the disclosure's own `open` — the attribute is stated
+	// here and kept in step by static/session-menu.js.
+	for _, want := range []string{
+		`<details class="app-bar-menu">`,
+		`<summary aria-expanded="false" aria-controls="app-bar-menu-body">`,
+		`<span class="app-bar-menu-glyph" aria-hidden="true"></span><span class="visually-hidden">Account menu</span>`,
+	} {
+		if !strings.Contains(bar, want) {
+			t.Errorf("%s does not state the session control %s in the app bar:\n%s", surface.target, want, bar)
+		}
+	}
+
+	// The menu's body is the one place the identity and the sign-out form live:
+	// aria-controls must resolve to its id, and both controls must be inside it
+	// rather than somewhere else in the bar.
+	menuBody, ok := sessionMenuBody(bar)
+	if !ok {
+		t.Fatalf("%s has no element for the control's aria-controls to name:\n%s", surface.target, bar)
+	}
 	for _, want := range []string{
 		`<span class="identity">Signed in as `,
 		`class="signout"`,
 		`method="post" action="/logout"`,
 		`name="csrf_token"`,
 	} {
-		if !strings.Contains(bar, want) {
-			t.Errorf("%s does not carry the session control %s inside the app bar:\n%s", surface.target, want, bar)
+		if !strings.Contains(menuBody, want) {
+			t.Errorf("%s does not carry the session control %s inside the menu the bar's control opens:\n%s",
+				surface.target, want, menuBody)
 		}
 	}
+
+	// One session, not two: the shapes differ by width, never by copy. A second
+	// identity span or a second sign-out form is the duplicate this ticket exists
+	// to keep out of the bar.
+	for _, one := range []string{`<span class="identity">`, `<form class="signout"`} {
+		if got := strings.Count(bar, one); got != 1 {
+			t.Errorf("%s states %s %d times in the app bar, want exactly 1:\n%s", surface.target, one, got, bar)
+		}
+	}
+
 	// The sign-out is a form post the browser follows, not a swap: a swap would
 	// leave this bar and the footer describing the signed-out page underneath.
 	if strings.Contains(bar, "hx-post") {
 		t.Errorf("%s signs out by swapping a region under a bar it is no longer the page for:\n%s", surface.target, bar)
 	}
+}
+
+// checkToolbarCarriesNoSession proves the mailbox's own toolbar keeps what is
+// mailbox-local: no identity, no sign-out form, no second disclosure of them.
+func checkToolbarCarriesNoSession(t *testing.T, surface surfaceChrome, body string) {
+	t.Helper()
 
 	toolbar, hasToolbar := mailToolbar(body)
 	if !hasToolbar {
@@ -285,6 +342,33 @@ func checkSessionChrome(t *testing.T, surface surfaceChrome, body string) {
 	if !strings.Contains(body, `id="mail-pane"`) {
 		t.Errorf("%s lost the pane id:\n%s", surface.target, body)
 	}
+}
+
+// sessionMenuBody returns the element the session control's aria-controls names,
+// so a test can prove the identity and the sign-out form are inside the menu
+// rather than merely somewhere in the bar.
+func sessionMenuBody(bar string) (string, bool) {
+	const controls = `aria-controls="`
+	i := strings.Index(bar, controls)
+	if i < 0 {
+		return "", false
+	}
+	rest := bar[i+len(controls):]
+	j := strings.Index(rest, `"`)
+	if j < 0 {
+		return "", false
+	}
+	id := rest[:j]
+	header := `<div class="app-bar-menu-body" id="` + id + `">`
+	start := strings.Index(bar, header)
+	if start < 0 {
+		return "", false
+	}
+	body := bar[start+len(header):]
+	if end := strings.Index(body, `</details>`); end >= 0 {
+		body = body[:end]
+	}
+	return body, true
 }
 
 // TestLoginPageCarriesNoChrome proves the layout's bars stop where a mailbox

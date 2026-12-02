@@ -676,8 +676,12 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{".search-results .message-row", "grid-template-columns", "1rem minmax(8rem, min(14rem, 25%)) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 8rem"}:                  reasonRowTrack,
 
 	// reasonGlyphSquare: the drawn square of one state glyph.
-	{".calendar .dot", "height", "0.7rem"}: reasonGlyphSquare,
-	{".calendar .dot", "width", "0.7rem"}:  reasonGlyphSquare,
+	{".app-bar-menu-glyph", "-webkit-mask", "var(--glyph) center / 1rem 1rem no-repeat"}:                    reasonGlyphSquare,
+	{".app-bar-menu-glyph", "height", "1rem"}:                                                               reasonGlyphSquare,
+	{".app-bar-menu-glyph", "mask", "var(--glyph) center / 1rem 1rem no-repeat"}:                            reasonGlyphSquare,
+	{".app-bar-menu-glyph", "width", "1rem"}:                                                                reasonGlyphSquare,
+	{".calendar .dot", "height", "0.7rem"}:                                                                  reasonGlyphSquare,
+	{".calendar .dot", "width", "0.7rem"}:                                                                   reasonGlyphSquare,
 	{".message-actions .message-action-glyph", "-webkit-mask", "var(--glyph) center / 1rem 1rem no-repeat"}: reasonGlyphSquare,
 	{".message-actions .message-action-glyph", "height", "1rem"}:                                            reasonGlyphSquare,
 	{".message-actions .message-action-glyph", "mask", "var(--glyph) center / 1rem 1rem no-repeat"}:         reasonGlyphSquare,

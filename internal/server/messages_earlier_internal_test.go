@@ -214,8 +214,11 @@ func TestMessageListDividerIsPlainTextNotDecorative(t *testing.T) {
 		t.Fatalf("the divider is not a plain label:\n%s", body)
 	}
 	// The unread dot is the list's only aria-hidden decoration; the divider adds
-	// none.
-	if got := strings.Count(body, `aria-hidden="true"`); got != 1 {
-		t.Errorf("aria-hidden count = %d, want 1 (the unread dot):\n%s", got, body)
+	// none. Counted inside #message-list rather than across the page: the app bar's
+	// session control is a glyph with a visually hidden name (v2.0 ticket 08b) and
+	// sits outside the list this test is about.
+	list := messageListMarkup(t, body)
+	if got := strings.Count(list, `aria-hidden="true"`); got != 1 {
+		t.Errorf("aria-hidden count in the list = %d, want 1 (the unread dot):\n%s", got, list)
 	}
 }

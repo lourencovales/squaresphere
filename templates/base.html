@@ -17,6 +17,7 @@
 <script src="/static/keyboard.js" defer></script>
 <script src="/static/realtime.js" defer></script>
 <script src="/static/nav.js" defer></script>
+<script src="/static/session-menu.js" defer></script>
 <script src="/static/ui.js" defer></script>
 <script src="/static/toast.js" defer></script>
 <script src="/static/selection.js" defer></script>
@@ -56,13 +57,33 @@
 {{/* The session group: who you are, and Sign out as a plain form post rather
      than an htmx swap — signing out replaces the document, and a swap would drop
      the sign-in card into #main underneath this bar and the footer it is no
-     longer the page for. */}}
+     longer the page for.
+     It is one native disclosure (v2.0 ticket 08b), the pattern the mailbox's
+     quick filter, the reader's lower-frequency actions and the deleted
+     .mail-menu already use, so no JS is needed to open it and JavaScript-off
+     still reaches both controls. The markup is one shape at every width: above
+     the breakpoint the stylesheet flattens the details and its body
+     (display: contents) and hides the summary, so the identity and Sign out sit
+     inline in the bar as they always have; below it the summary is the bar's one
+     compact control and the two controls fold into its menu. The identity and
+     the form are therefore drawn once, not copied into a second phone variant.
+     aria-expanded is stated for the runtime contract: the browser derives the
+     live state from `open` on a summary, so the attribute never disagrees with
+     it, and session-menu.js keeps it in step for anything that reads the
+     attribute rather than the native state. aria-controls names the body it
+     opens, which the accessibility tree exposes as the disclosure's
+     `controls`. */}}
 <div class="app-bar-session">
+<details class="app-bar-menu">
+<summary aria-expanded="false" aria-controls="app-bar-menu-body"><span class="app-bar-menu-glyph" aria-hidden="true"></span><span class="visually-hidden">Account menu</span></summary>
+<div class="app-bar-menu-body" id="app-bar-menu-body">
 <span class="identity">Signed in as {{.Session.User}}</span>
 <form class="signout" method="post" action="/logout">
 <input type="hidden" name="csrf_token" value="{{.Session.CSRFToken}}">
 <button type="submit">Sign out</button>
 </form>
+</div>
+</details>
 </div>
 </header>{{end}}
 <main id="main" tabindex="-1">

@@ -17,6 +17,7 @@
 <script src="/static/keyboard.js" defer></script>
 <script src="/static/realtime.js" defer></script>
 <script src="/static/nav.js" defer></script>
+<script src="/static/session-menu.js" defer></script>
 <script src="/static/ui.js" defer></script>
 <script src="/static/toast.js" defer></script>
 <script src="/static/selection.js" defer></script>
@@ -44,11 +45,16 @@
 </nav>
 
 <div class="app-bar-session">
+<details class="app-bar-menu">
+<summary aria-expanded="false" aria-controls="app-bar-menu-body"><span class="app-bar-menu-glyph" aria-hidden="true"></span><span class="visually-hidden">Account menu</span></summary>
+<div class="app-bar-menu-body" id="app-bar-menu-body">
 <span class="identity">Signed in as test1@example.test</span>
 <form class="signout" method="post" action="/logout">
 <input type="hidden" name="csrf_token" value="">
 <button type="submit">Sign out</button>
 </form>
+</div>
+</details>
 </div>
 </header>
 <main id="main" tabindex="-1">

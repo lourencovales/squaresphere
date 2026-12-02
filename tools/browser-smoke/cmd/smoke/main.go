@@ -219,6 +219,10 @@ func main() {
 		restorePreference := useHTMLBodies(ctx, base)
 		checkMessageActions(ctx, base)
 		restorePreference()
+		// CHECK: the app bar's two session shapes — one compact menu control on a
+		// phone, the inline identity and Sign out above the breakpoint — with the
+		// menu opened by a real tap and closed by Escape.
+		checkSessionMenu(ctx, base, user)
 		// CHECK: an external link in a message body opens the same-origin leave
 		// warning, whose Continue goes on and whose Go back returns (ticket 23).
 		checkLeaveLink(ctx, base, env)
@@ -236,6 +240,7 @@ func main() {
 		addResult("KEYBOARD", "SKIP", "login did not reach /mail")
 		addResult("FILTER-CARET", "SKIP", "login did not reach /mail")
 		addResult("MESSAGE-ACTIONS", "SKIP", "login did not reach /mail")
+		addResult("SESSION-MENU", "SKIP", "login did not reach /mail")
 		addResult("LEAVE-LINK", "SKIP", "login did not reach /mail")
 		addResult("ESCAPE-DELETE-UNDO", "SKIP", "login did not reach /mail")
 		addResult("SW-REGISTERED", "SKIP", "login did not reach /mail")
