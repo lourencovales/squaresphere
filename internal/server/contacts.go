@@ -236,8 +236,12 @@ func (s *Server) handleContacts(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleContactList renders only the list, so an as-you-type search swaps the
-// rows without replacing (and blurring) the search box.
+// handleContactList renders the contacts page with the search results in
+// #contacts-list, the as-you-type search field's target. Every entry path — the
+// typed search, a URL, a reload, a history restore — is answered with the one
+// contacts document the /contacts route renders, and the swap site's hx-select
+// picks that region out of it (v2.0 ticket 02), so a search never replaces the
+// field it was typed into.
 func (s *Server) handleContactList(w http.ResponseWriter, r *http.Request) {
 	user, ok := UserFromContext(r.Context())
 	if !ok {
@@ -247,9 +251,14 @@ func (s *Server) handleContactList(w http.ResponseWriter, r *http.Request) {
 	page := contactsPage{
 		CSRFToken: user.CSRFToken,
 		Query:     strings.TrimSpace(r.URL.Query().Get("q")),
+		Form:      newContactForm(""),
 	}
 	page.Contacts, page.ListError = s.contactRows(r.Context(), user, page.Query)
-	s.renderContacts(w, r, "contacts-list", page)
+	if err := s.render.RenderPage(w, r, "contacts", page); err != nil {
+		s.logger.ErrorContext(r.Context(), "render contacts list page",
+			"request_id", RequestID(r.Context()), "error", err)
+		s.renderError(w, r, http.StatusInternalServerError, "")
+	}
 }
 
 // handleContactEdit loads one contact into the form and renders the page with
@@ -491,7 +500,7 @@ func (s *Server) renderContactsSection(w http.ResponseWriter, r *http.Request, u
 		page.Error = loadErr
 	}
 	page.Contacts = rows
-	s.renderContacts(w, r, "contacts", page)
+	s.renderContacts(w, r, page)
 }
 
 // contactRows fetches and filters the user's contacts, returning a message for
@@ -510,10 +519,10 @@ func (s *Server) contactRows(ctx context.Context, user *AuthUser, query string) 
 	return contactRows(filterContacts(contacts, query), query), ""
 }
 
-// renderContacts renders the named contacts template, logging a render
-// failure rather than emitting a half-written response.
-func (s *Server) renderContacts(w http.ResponseWriter, r *http.Request, name string, page contactsPage) {
-	if err := s.render.Render(w, r, name, page); err != nil {
+// renderContacts renders the contacts page, logging a render failure rather than
+// emitting a half-written response.
+func (s *Server) renderContacts(w http.ResponseWriter, r *http.Request, page contactsPage) {
+	if err := s.render.Render(w, r, "contacts", page); err != nil {
 		s.logger.ErrorContext(r.Context(), "render contacts",
 			"request_id", RequestID(r.Context()), "error", err)
 		s.renderError(w, r, http.StatusInternalServerError, "")

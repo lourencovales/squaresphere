@@ -24,8 +24,9 @@ var updateRenderBaseline = flag.Bool("update-render-baseline", false,
 // plainGETBaselines is the document a page load must render, pinned byte for
 // byte: the mailbox and the calendar, the two surfaces v2.0 ticket 03 promised
 // not to move while it replaced the layout's view model; the mailbox list route,
-// whose page v2.0 ticket 04 converted from a bare list; and the two delete
-// confirmations, which v2.0 ticket 05 converted the same way.
+// whose page v2.0 ticket 04 converted from a bare list; the two delete
+// confirmations, which v2.0 ticket 05 converted the same way; and the contacts
+// search route, whose page v2.0 ticket 04b converted from the bare results.
 //
 // This is a golden, not a substring check, on purpose: ticket 03's whole risk
 // was that restructuring the renderer shifted markup nobody was looking at. A
@@ -73,6 +74,17 @@ func TestPlainGETRendersTheBaseline(t *testing.T) {
 			name:    "calendar",
 			server:  func(t *testing.T) *Server { return calendarTestServer(t, nil, nil) },
 			handler: func(s *Server) http.HandlerFunc { return s.handleCalendar },
+		},
+		{
+			// The search route's page, filtered: the query is in it so the golden
+			// pins the results region and the field that started the search, which
+			// the swap site's hx-select leaves in place (v2.0 ticket 04b).
+			name:   "contacts-list",
+			target: "/contacts/list?q=bob",
+			server: func(t *testing.T) *Server {
+				return contactsTestServer(t, &fakeContactsFactory{store: seededContacts()})
+			},
+			handler: func(s *Server) http.HandlerFunc { return s.handleContactList },
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

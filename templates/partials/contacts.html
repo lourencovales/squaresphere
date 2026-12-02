@@ -4,10 +4,15 @@
 <h1 id="contacts-title">Contacts</h1>
 {{if .Notice}}<p class="contacts-notice" role="status">{{.Notice}}</p>{{end}}
 {{if .Error}}{{if .ErrorField}}<p class="contacts-error" id="contact-error" role="alert">{{.Error}}</p>{{else}}<p class="contacts-error" role="alert">{{.Error}}</p>{{end}}{{end}}
+{{/* The search field's swap: the route answers with the whole contacts page, so
+     hx-select picks #contacts-list out of it and outerHTML puts that region back
+     (v2.0 ticket 02). It must stay this narrow — re-rendering #contacts or #main
+     would replace the field being typed into, and hx-select naming an id the
+     document does not draw would delete the target instead. */}}
 <form class="contacts-search" method="get" action="/contacts" role="search">
 <label for="contacts-query">Search</label>
 <input id="contacts-query" type="search" name="q" value="{{.Query}}"
-       hx-get="/contacts/list" hx-target="#contacts-list" hx-swap="outerHTML"
+       hx-get="/contacts/list" hx-select="#contacts-list" hx-target="#contacts-list" hx-swap="outerHTML"
        hx-trigger="keyup changed delay:300ms, search">
 <button type="submit">Search</button>
 </form>

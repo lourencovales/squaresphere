@@ -316,8 +316,8 @@ func compositionSurfaces(t *testing.T) []compositionSurface {
 
 		// Contacts, settings, calendar and filters: the surfaces that already
 		// conform. Their list and confirm variants render the same root as the
-		// surface itself — except the contacts list, which is the same "the page
-		// is the region's content" defect as the mailbox list.
+		// surface itself; the contacts search is the one route among them that was
+		// the region's content rather than a page, and v2.0 ticket 04b converted it.
 		{
 			surface: "contacts", pattern: "/contacts",
 			server: contactsServer, handler: func(s *Server) http.HandlerFunc { return s.handleContacts },
@@ -337,24 +337,11 @@ func compositionSurfaces(t *testing.T) []compositionSurface {
 		{
 			surface: "contacts", pattern: "/contacts/list",
 			server: contactsServer, handler: func(s *Server) http.HandlerFunc { return s.handleContactList },
-			region: surfaceRegion{selector: "#contacts", mode: "outerHTML"}, chrome: chromeRequired,
-			diverges: []surfaceDivergence{{
-				// The scope doc's §7 table has no ticket for this route: it names the
-				// mailbox's list (04) and search (06) but not the contacts list, which
-				// breaks the invariant in the same way (scope doc §2.2 #7). Recorded as
-				// unassigned rather than quietly folded into another ticket's row.
-				ticket: "unassigned — §7 names no ticket for the contacts list",
-				entry:  entryPlain,
-				today:  "the page is the region's content: main#main holds div#contacts-list and no #contacts surface around it",
-			}, {
-				ticket: "unassigned — §7 names no ticket for the contacts list",
-				entry:  entrySwap,
-				today:  "the swap returns the bare list for #contacts-list, which the page is — not a region inside it",
-			}, {
-				ticket: "unassigned — §7 names no ticket for the contacts list",
-				entry:  entryRestore,
-				today:  "the restore renders the same region-only document: no #contacts surface around it and no app bar",
-			}},
+			// The search field swaps the results alone, out of the page this route
+			// now answers with: re-rendering the section would replace the field
+			// being typed into (v2.0 ticket 04b).
+			region: surfaceRegion{selector: "#contacts-list", mode: "outerHTML"},
+			swap:   swapDocument, chrome: chromeRequired,
 		},
 		{
 			surface: "settings", pattern: "/settings",

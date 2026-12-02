@@ -328,23 +328,36 @@ func TestContactsSearchFiltersTheList(t *testing.T) {
 	}
 }
 
-func TestContactListFragmentFiltersWithoutTheForm(t *testing.T) {
+// TestContactListRendersThePageWithFilteredResults proves the search route is the
+// contacts page carrying one set of results: an as-you-type search is answered
+// with the whole document (v2.0 ticket 04b), and the swap site's hx-select takes
+// #contacts-list out of it. The search field is in the response on purpose — a
+// reader who lands on this URL types in it — and it is the narrow hx-select, not
+// a missing field, that keeps the typed-in one in place.
+func TestContactListRendersThePageWithFilteredResults(t *testing.T) {
 	s := contactsTestServer(t, &fakeContactsFactory{store: seededContacts()})
 
 	rec := getContacts(t, s, contactsUser(), "/contacts/list?q=alice", s.handleContactList)
 	body := rec.Body.String()
 	if !strings.Contains(body, "Alice Gopher") {
-		t.Errorf("list fragment missing the match:\n%s", body)
-	}
-	if strings.Contains(body, `class="contact-form`) {
-		t.Errorf("list fragment should not include the edit form:\n%s", body)
+		t.Errorf("contacts page missing the match:\n%s", body)
 	}
 	if strings.Contains(body, "Bob Builder") {
-		t.Errorf("list fragment kept a non-match:\n%s", body)
+		t.Errorf("contacts page kept a non-match:\n%s", body)
+	}
+	for _, want := range []string{`<section class="contacts page" id="contacts"`, `id="contacts-query"`, `<main id="main"`, `<header class="app-bar"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("contacts page missing %q:\n%s", want, body)
+		}
+	}
+	if got := strings.Count(body, `id="contacts-list"`); got != 1 {
+		t.Errorf("the page drew %d #contacts-list regions, want exactly 1:\n%s", got, body)
 	}
 }
 
-func TestContactListFragmentShowsLoadError(t *testing.T) {
+// TestContactListRendersTheLoadError proves a failed address-book read is
+// reported on the page the search route now answers with.
+func TestContactListRendersTheLoadError(t *testing.T) {
 	store := seededContacts()
 	store.listErr = errors.New("carddav down")
 	s := contactsTestServer(t, &fakeContactsFactory{store: store})
@@ -354,7 +367,7 @@ func TestContactListFragmentShowsLoadError(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	if !strings.Contains(rec.Body.String(), "could not be loaded") {
-		t.Errorf("list fragment missing the load error:\n%s", rec.Body.String())
+		t.Errorf("contacts page missing the load error:\n%s", rec.Body.String())
 	}
 }
 

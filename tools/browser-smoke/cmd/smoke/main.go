@@ -255,6 +255,7 @@ func main() {
 		checkCalendarGrid(ctx, base)
 		checkCalendarAlarms(ctx, base)
 		checkContacts(ctx, base)
+		checkContactsSearchCaret(ctx, base)
 	} else {
 		addResult("SETTINGS-SAVE", "SKIP", "login did not reach /mail")
 		addResult("FILTERS", "SKIP", "login did not reach /mail")
@@ -263,6 +264,7 @@ func main() {
 		addResult("CALENDAR-GRID", "SKIP", "login did not reach /mail")
 		addResult("ALARMS", "SKIP", "login did not reach /mail")
 		addResult("CONTACTS", "SKIP", "login did not reach /mail")
+		addResult("CONTACTS-CARET", "SKIP", "login did not reach /mail")
 	}
 
 	// CHECK 4: compose upload indicator. Runs last because it leaves the
@@ -3997,6 +3999,111 @@ func checkContacts(ctx context.Context, base string) {
 	addResult("CONTACTS", "PASS", fmt.Sprintf(
 		"contacts page rendered: search box and address-book list region present; a real press on Add contact saved %q and the page reported %q with it listed",
 		name, saved.Notice))
+}
+
+// contactSwapState is what the browser can see of the contacts search after a
+// filtered swap: the field's value, what holds focus, where the caret sits, and
+// whether the results node the request started from is still the one on screen.
+// The page's skeleton counts and the address bar are here too, so a swap that
+// lands but nests a second document cannot read as a pass.
+type contactSwapState struct {
+	Value    string `json:"value"`
+	Active   string `json:"active"`
+	Focused  bool   `json:"focused"`
+	Caret    int    `json:"caret"`
+	Replaced bool   `json:"replaced"`
+	Mains    int    `json:"mains"`
+	Lists    int    `json:"lists"`
+	URL      string `json:"url"`
+}
+
+func readContactSwapState(ctx context.Context) contactSwapState {
+	st, _ := evalJSON[contactSwapState](ctx, 5*time.Second, `(() => {
+		const f = document.getElementById('contacts-query');
+		const list = document.getElementById('contacts-list');
+		const active = document.activeElement;
+		return {
+			value: f ? f.value : '',
+			active: active ? (active.id || active.tagName.toLowerCase()) : '',
+			focused: !!f && active === f,
+			caret: f && typeof f.selectionStart === 'number' ? f.selectionStart : -1,
+			replaced: !!list && list.dataset.swapProbe !== 'before',
+			mains: document.querySelectorAll('main#main').length,
+			lists: document.querySelectorAll('#contacts-list').length,
+			url: location.pathname + location.search,
+		};
+	})()`)
+	return st
+}
+
+// checkContactsSearchCaret proves the failure that reads as "search is broken":
+// the search field swaps the results region out of the contacts document (v2.0
+// ticket 04b), and the field that started the request must keep its value, its
+// DOM focus and its caret. It marks the results node before typing, so the final
+// reading cannot be satisfied by a page that never swapped, and it types with
+// real CDP keystrokes because htmx 4 ignores synthetic input events (the
+// dev-environment gotcha).
+func checkContactsSearchCaret(ctx context.Context, base string) {
+	const typed = "Bob"
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Navigate(base+"/contacts"),
+		chromedp.WaitVisible(chromedp.CSS("#contacts-query")),
+		chromedp.WaitVisible(chromedp.CSS("#contacts-list")),
+	); err != nil {
+		addResult("CONTACTS-CARET", "FAIL", fmt.Sprintf("the contacts page did not render its search field and results region: %v", err))
+		return
+	}
+	if _, err := evalJSON[bool](ctx, 5*time.Second, `(() => {
+		document.getElementById('contacts-list').dataset.swapProbe = 'before';
+		return true;
+	})()`); err != nil {
+		addResult("CONTACTS-CARET", "FAIL", fmt.Sprintf("could not mark the results node before typing: %v", err))
+		return
+	}
+
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Click(chromedp.CSS("#contacts-query")),
+		chromedp.SendKeys(chromedp.CSS("#contacts-query"), typed),
+	); err != nil {
+		addResult("CONTACTS-CARET", "FAIL", fmt.Sprintf("typing %q into the contacts search failed: %v", typed, err))
+		return
+	}
+
+	landed := pollState(
+		func() contactSwapState { return readContactSwapState(ctx) },
+		func(st contactSwapState) bool { return st.Replaced },
+		15*time.Second,
+	)
+	if !landed.Replaced {
+		addResult("CONTACTS-CARET", "FAIL", fmt.Sprintf(
+			"typing %q never replaced the results node (url %q)", typed, landed.URL))
+		return
+	}
+	// The search has no history behaviour of its own — that is a product decision,
+	// not part of making the route a page — so the fragment route must not reach
+	// the address bar: the reader stays on the contacts page they are typing in.
+	if strings.Contains(landed.URL, "/contacts/list") {
+		addResult("CONTACTS-CARET", "FAIL", fmt.Sprintf("the fragment route reached the address bar: %q", landed.URL))
+		return
+	}
+	// The swap must leave the one document intact: a whole response inserted into
+	// the target nests a second main and a second results region, the composition
+	// failure a server-side test cannot see in the browser.
+	if landed.Mains != 1 || landed.Lists != 1 {
+		addResult("CONTACTS-CARET", "FAIL", fmt.Sprintf(
+			"the filtered swap left %d main#main and %d #contacts-list (want 1 and 1): the swap is not narrow",
+			landed.Mains, landed.Lists))
+		return
+	}
+	if landed.Value != typed || !landed.Focused || landed.Active != "contacts-query" || landed.Caret != len(typed) {
+		addResult("CONTACTS-CARET", "FAIL", fmt.Sprintf(
+			"the swap moved the caret: value %q (want %q), activeElement %q (want contacts-query), focused %v, caret %d (want %d)",
+			landed.Value, typed, landed.Active, landed.Focused, landed.Caret, len(typed)))
+		return
+	}
+	addResult("CONTACTS-CARET", "PASS", fmt.Sprintf(
+		"typing %q swapped the results out of the contacts document (%q) and left value %q, focus on %q and caret at %d; one main#main and one #contacts-list",
+		typed, landed.URL, landed.Value, landed.Active, landed.Caret))
 }
 
 // contactSaveState is the contacts page's post-save snapshot: the rendered
