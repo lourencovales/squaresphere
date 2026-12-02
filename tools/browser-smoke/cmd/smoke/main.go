@@ -212,6 +212,14 @@ func main() {
 		checkKeyboard(ctx, base)
 		// CHECK: the quick filter's swap keeps the caret in the field that typed it.
 		checkFilterCaret(ctx, base)
+		// CHECK: the band's filter is drawn only while the list it refines is in the pane.
+		checkBandFilter(ctx, base)
+		// CHECK: a message opened from the list and dismissed with Escape leaves
+		// the mailbox whole, and a second Escape changes nothing.
+		checkMessageRoundTrip(ctx, base)
+		// CHECK: every surface composes the same document however it was reached —
+		// a click, the browser's Back button, or a page load.
+		checkComposition(ctx, base)
 		// CHECK: the message actions stay complete at desktop and fold behind a
 		// keyboard-reachable disclosure at phone width. The dark-mail toggle is one
 		// of them and renders only for a frame body, so this check asks for HTML
@@ -239,6 +247,9 @@ func main() {
 		addResult("IMIP", "SKIP", "login did not reach /mail")
 		addResult("KEYBOARD", "SKIP", "login did not reach /mail")
 		addResult("FILTER-CARET", "SKIP", "login did not reach /mail")
+		addResult("BAND-FILTER", "SKIP", "login did not reach /mail")
+		addResult("MESSAGE-ROUNDTRIP", "SKIP", "login did not reach /mail")
+		addResult("COMPOSITION", "SKIP", "login did not reach /mail")
 		addResult("MESSAGE-ACTIONS", "SKIP", "login did not reach /mail")
 		addResult("SESSION-MENU", "SKIP", "login did not reach /mail")
 		addResult("LEAVE-LINK", "SKIP", "login did not reach /mail")
@@ -2185,6 +2196,653 @@ func checkFilterCaret(ctx context.Context, base string) {
 		typed, landed.URL, landed.Value, landed.Active, landed.Caret))
 }
 
+// ---------- CHECK: the band's filter follows the list (v2.0 ticket 08c) ----------
+
+// bandFilterState is what the page reports about the mailbox's one band and the
+// filter that rides it. Display is the filter's computed display, because the
+// whole point of the rule is that the filter is drawn only while #message-list is
+// on the page: 'none' means the rule matched, 'contents' means the wide flattened
+// shape is in force.
+type bandFilterState struct {
+	Filter      string `json:"filter"`
+	FilterValue string `json:"filterValue"`
+	Title       bool   `json:"title"`
+	Compose     bool   `json:"compose"`
+	Search      bool   `json:"search"`
+	List        bool   `json:"list"`
+	Message     bool   `json:"message"`
+	Rows        int    `json:"rows"`
+	Busy        bool   `json:"busy"`
+	Active      string `json:"active"`
+	URL         string `json:"url"`
+	Bands       int    `json:"bands"`
+	H1s         int    `json:"h1s"`
+	BandAbove   bool   `json:"bandAbove"`
+	OldBars     int    `json:"oldBars"`
+}
+
+func readBandFilterState(ctx context.Context) bandFilterState {
+	st, _ := evalJSON[bandFilterState](ctx, 5*time.Second, `(() => {
+		const filters = document.querySelector('.list-filters');
+		const band = document.querySelector('.mail-band');
+		const visible = (el) => !!el && getComputedStyle(el).display !== 'none' &&
+			el.getClientRects().length > 0;
+		const active = document.activeElement;
+		return {
+			filter: filters ? getComputedStyle(filters).display : 'absent',
+			filterValue: (document.getElementById('quick-filter-q') || {}).value || '',
+			title: visible(band ? band.querySelector('h1') : null),
+			compose: visible(band ? band.querySelector('button') : null),
+			search: visible(band ? band.querySelector('.mail-search-link') : null),
+			list: !!document.getElementById('message-list'),
+			message: !!document.querySelector('.message-view'),
+			rows: document.querySelectorAll('#message-list [data-message-row]').length,
+			busy: !!document.querySelector('.htmx-request'),
+			active: active ? (active.id || active.className || active.tagName.toLowerCase()) : '',
+			url: location.pathname + location.search,
+			bands: document.querySelectorAll('.mail-band').length,
+			h1s: document.querySelectorAll('h1').length,
+			bandAbove: (() => {
+				const l = document.getElementById('message-list');
+				return !!(band && l && band.getBoundingClientRect().bottom <= l.getBoundingClientRect().top + 1);
+			})(),
+			oldBars: document.querySelectorAll('.mail-toolbar, .list-header').length,
+		};
+	})()`)
+	return st
+}
+
+// checkBandFilter proves the merge did not widen anything (v2.0 ticket 08c).
+// The band holds the filter, and the band sits outside #mail-pane so that a
+// message action's bare-fragment swap cannot take the folder title, Compose or
+// Search with it. The cost of that placement is that the band survives a pane
+// swap, so the filter must stop being drawn the moment the list it refines is
+// gone — that is app.css's `.mail:not(:has(#message-list))` rule, and this check
+// reads both directions with real input: type in the filter, open a message by a
+// real click, and the filter goes; come back with the message's own Back link and
+// it is on screen again with the value it had.
+func checkBandFilter(ctx context.Context, base string) {
+	const typed = "Fixture"
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Navigate(base+"/mail"),
+		chromedp.WaitVisible(chromedp.CSS("#quick-filter-q")),
+		chromedp.WaitVisible(chromedp.CSS("#message-list")),
+	); err != nil {
+		addResult("BAND-FILTER", "FAIL", fmt.Sprintf("the mailbox page did not render its band and list: %v", err))
+		return
+	}
+
+	onList := readBandFilterState(ctx)
+	if onList.Filter != "contents" || onList.FilterValue != "" {
+		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
+			"the list page's band does not flatten its filter into the row (display %q, value %q)",
+			onList.Filter, onList.FilterValue))
+		return
+	}
+	if !onList.Title || !onList.Compose || !onList.Search {
+		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
+			"the band is missing a control on the list page: title %v, compose %v, search %v",
+			onList.Title, onList.Compose, onList.Search))
+		return
+	}
+	if onList.Bands != 1 || !onList.BandAbove || onList.OldBars != 0 {
+		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
+			"the list page does not carry exactly one band above the list: bands %d, above the list %v, leftover .mail-toolbar/.list-header %d",
+			onList.Bands, onList.BandAbove, onList.OldBars))
+		return
+	}
+	if onList.H1s != 1 {
+		addResult("BAND-FILTER", "FAIL", fmt.Sprintf("the list page draws %d h1 elements, want exactly 1", onList.H1s))
+		return
+	}
+
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Click(chromedp.CSS("#quick-filter-q")),
+		chromedp.SendKeys(chromedp.CSS("#quick-filter-q"), typed),
+	); err != nil {
+		addResult("BAND-FILTER", "FAIL", fmt.Sprintf("typing %q into the quick filter failed: %v", typed, err))
+		return
+	}
+	filtered := pollState(
+		func() bandFilterState { return readBandFilterState(ctx) },
+		func(st bandFilterState) bool { return strings.Contains(st.URL, "q="+typed) && st.Rows > 0 && !st.Busy },
+		20*time.Second,
+	)
+	if !strings.Contains(filtered.URL, "q="+typed) {
+		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
+			"typing %q never settled on a filtered page URL (url %q)", typed, filtered.URL))
+		return
+	}
+	if filtered.Rows == 0 {
+		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
+			"the filtered list (%q) rendered no row to open", filtered.URL))
+		return
+	}
+	if filtered.FilterValue != typed || filtered.Filter != "contents" {
+		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
+			"the refine left the band's filter at %q (display %q), want %q flattened",
+			filtered.FilterValue, filtered.Filter, typed))
+		return
+	}
+
+	// Open the first message by a real, hit-tested press on its link: the pane is
+	// replaced with the message fragment, and nothing else in the page is. The
+	// press is a dispatchMouseEvent at a point that hit-tests back to the anchor,
+	// not chromedp.Click's box centre — the link's own inline box is a text run,
+	// and a few pixels off it lands on the row's wrapper span, which opens nothing.
+	if err := clickElementLikeUser(ctx, ".message-link"); err != nil {
+		addResult("BAND-FILTER", "FAIL", fmt.Sprintf("pressing the first message's link failed: %v", err))
+		return
+	}
+	onMessage := pollState(
+		func() bandFilterState { return readBandFilterState(ctx) },
+		func(st bandFilterState) bool { return st.Message && !st.List },
+		15*time.Second,
+	)
+	if !onMessage.Message || onMessage.List {
+		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
+			"clicking a message did not replace the list with the message (message %v, list %v, url %q)",
+			onMessage.Message, onMessage.List, onMessage.URL))
+		return
+	}
+	if onMessage.Filter != "none" {
+		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
+			"the band still draws the folder's filter over a message (display %q): the rule that follows #message-list is not in force",
+			onMessage.Filter))
+		return
+	}
+	if !onMessage.Title || !onMessage.Compose || !onMessage.Search {
+		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
+			"the message view lost part of the band: title %v, compose %v, search %v",
+			onMessage.Title, onMessage.Compose, onMessage.Search))
+		return
+	}
+	if onMessage.Bands != 1 || onMessage.H1s != 1 {
+		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
+			"the message view does not carry exactly one band and one h1: bands %d, h1s %d",
+			onMessage.Bands, onMessage.H1s))
+		return
+	}
+
+	// Back to the list through the message's own link, whatever its label at
+	// this width, pressed where it is drawn: an in-page .click() would prove the
+	// handler, not that a person's pointer reaches it.
+	visibleBack := `(Array.from(document.querySelectorAll('.message-back, .message-back-top'))` +
+		`.find((el) => el.getClientRects().length > 0))`
+	if err := clickPointLikeUser(ctx, elementHitPointJS(visibleBack), "the message view's Back link"); err != nil {
+		addResult("BAND-FILTER", "FAIL", fmt.Sprintf("pressing the message view's Back link failed: %v", err))
+		return
+	}
+	backOnList := pollState(
+		func() bandFilterState { return readBandFilterState(ctx) },
+		func(st bandFilterState) bool { return st.List && !st.Message },
+		15*time.Second,
+	)
+	if !backOnList.List || backOnList.Message {
+		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
+			"Back did not return the list to the pane (list %v, message %v, url %q)",
+			backOnList.List, backOnList.Message, backOnList.URL))
+		return
+	}
+	if backOnList.Filter != "contents" || backOnList.FilterValue != typed {
+		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
+			"the filter came back %q with value %q (want the wide shape and %q): the pane swap rebuilt the band instead of leaving it alone",
+			backOnList.Filter, backOnList.FilterValue, typed))
+		return
+	}
+	addResult("BAND-FILTER", "PASS", fmt.Sprintf(
+		"one band above the list and one h1 per page; the filter flattened (display %q) with %q in it on the list, went to display %q over a message while the title, Compose and Search stayed visible (focus %q), and came back at display %q with value %q (focus %q)",
+		onList.Filter, typed, onMessage.Filter, onMessage.Active, backOnList.Filter, backOnList.FilterValue, backOnList.Active))
+}
+
+// ---------- CHECK: the message round trip does not duplicate the surface ------ (v2.0 ticket 11) ----------
+
+// messageRoundTripState is the mailbox read around Esc: whether the reader is
+// open, whether the list is painted, how many of each piece of the document's
+// chrome the page holds, and whether any id is drawn twice. Counts, not
+// existence: the defect the operator hit was a second surface — "Esc duplicated
+// the whole page" — which an existence check cannot see.
+type messageRoundTripState struct {
+	Reader  bool   `json:"reader"`
+	Rows    int    `json:"rows"`
+	Shown   bool   `json:"shown"`
+	Mains   int    `json:"mains"`
+	Bars    int    `json:"bars"`
+	Footers int    `json:"footers"`
+	Folders int    `json:"folders"`
+	Panes   int    `json:"panes"`
+	DupIDs  string `json:"dupIds"`
+	URL     string `json:"url"`
+}
+
+// duplicateIDsJS is the duplicate-id reading both ticket 11 checks share: the
+// ids the document draws more than once, sorted, with their counts. A second
+// surface copied into the page repeats every id the layout owns, which is what
+// makes a selector pick one of two elements.
+const duplicateIDsJS = `(() => {
+	const seen = new Map();
+	document.querySelectorAll('[id]').forEach((el) => seen.set(el.id, (seen.get(el.id) || 0) + 1));
+	return Array.from(seen).filter(([, n]) => n > 1).sort((a, b) => a[0] < b[0] ? -1 : 1)
+		.map(([id, n]) => id + ' ×' + n).join(', ');
+})()`
+
+func readMessageRoundTrip(ctx context.Context) messageRoundTripState {
+	st, _ := evalJSON[messageRoundTripState](ctx, 5*time.Second, fmt.Sprintf(`(() => {
+		const list = document.getElementById('message-list');
+		return {
+			reader: !!document.querySelector('#message-view'),
+			rows: document.querySelectorAll('#message-list [data-message-row]').length,
+			shown: !!list && list.getClientRects().length > 0,
+			mains: document.querySelectorAll('main#main').length,
+			bars: document.querySelectorAll('header.app-bar').length,
+			footers: document.querySelectorAll('footer.app-footer').length,
+			folders: document.querySelectorAll('#folder-list').length,
+			panes: document.querySelectorAll('#mail-pane').length,
+			dupIds: %s,
+			url: location.pathname + location.search,
+		};
+	})()`, duplicateIDsJS))
+	return st
+}
+
+// signature is the part of the mailbox a second Esc must not change: which
+// surface is in the pane, how much of each piece the document draws, and the
+// address it is on.
+func (st messageRoundTripState) signature() string {
+	dup := "none"
+	if st.DupIDs != "" {
+		dup = st.DupIDs
+	}
+	return fmt.Sprintf("reader %v, list painted %v with %d rows, main#main %d, header.app-bar %d, footer.app-footer %d, #folder-list %d, #mail-pane %d, duplicate ids %s, at %q",
+		st.Reader, st.Shown, st.Rows, st.Mains, st.Bars, st.Footers, st.Folders, st.Panes, dup, st.URL)
+}
+
+// roundTripProblem names everything in one reading that a whole document inside
+// the pane would break, and returns "" when the surface is whole.
+func roundTripProblem(st messageRoundTripState) string {
+	var problems []string
+	if st.Mains != 1 {
+		problems = append(problems, fmt.Sprintf("%d main#main elements, want exactly 1", st.Mains))
+	}
+	if st.Bars != 1 {
+		problems = append(problems, fmt.Sprintf("%d header.app-bar elements, want exactly 1", st.Bars))
+	}
+	if st.Footers != 1 {
+		problems = append(problems, fmt.Sprintf("%d footer.app-footer elements, want exactly 1", st.Footers))
+	}
+	if st.Folders != 1 {
+		problems = append(problems, fmt.Sprintf("%d #folder-list elements, want exactly 1", st.Folders))
+	}
+	if st.Panes != 1 {
+		problems = append(problems, fmt.Sprintf("%d #mail-pane elements, want exactly 1", st.Panes))
+	}
+	if !st.Shown {
+		problems = append(problems, "the list is not on screen")
+	}
+	if st.DupIDs != "" {
+		problems = append(problems, "the document repeats ids, so a selector picks one of two elements: "+st.DupIDs)
+	}
+	if len(problems) == 0 {
+		return ""
+	}
+	return strings.Join(problems, "; ")
+}
+
+// checkMessageRoundTrip drives the exact bug the operator hit: a message is
+// opened from the list and dismissed with Escape, and the mailbox must come back
+// once. static/keyboard.js closes the reader by activating the message view's
+// Back control, and that control's swap contract (hx-select on #mail-pane, and
+// outerHTML) is what keeps the document whole: without it the whole document the
+// route answers with is inserted into the pane and the page carries two of
+// everything. The key is dispatched as a real key event and the row is opened by
+// a real press, because the script's own .click() is exactly the path that hid
+// this defect — an in-page synthetic activation is the blind spot, not the proof.
+func checkMessageRoundTrip(ctx context.Context, base string) {
+	const name = "MESSAGE-ROUNDTRIP"
+	if err := ensureMailRows(ctx, base); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("could not open /mail with message rows: %v", err))
+		return
+	}
+	if _, err := clickMessageLinkLikeUser(ctx); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("could not open the first row by a real press: %v", err))
+		return
+	}
+	opened := pollState(
+		func() messageRoundTripState { return readMessageRoundTrip(ctx) },
+		func(st messageRoundTripState) bool { return st.Reader && !st.Shown },
+		20*time.Second,
+	)
+	if !opened.Reader {
+		addResult(name, "FAIL", fmt.Sprintf("pressing the first row did not open a message (%s)", opened.signature()))
+		return
+	}
+
+	if err := doSteps(ctx, 5*time.Second, chromedp.KeyEvent(kb.Escape)); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("key Escape with a message open failed: %v", err))
+		return
+	}
+	closed := pollState(
+		func() messageRoundTripState { return readMessageRoundTrip(ctx) },
+		func(st messageRoundTripState) bool { return !st.Reader && st.Rows > 0 && st.Shown },
+		20*time.Second,
+	)
+	if closed.Reader || closed.Rows == 0 {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"Esc on an open message did not return to the list (%s)", closed.signature()))
+		return
+	}
+	if problem := roundTripProblem(closed); problem != "" {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"Esc on an open message duplicated the surface: %s (at %q)", problem, closed.URL))
+		return
+	}
+
+	// A second Esc has nothing to dismiss, so nothing may change. This is the
+	// half that says Esc's ladder stops: a key that re-runs the Back swap would
+	// push a second entry or replace the pane it already returned.
+	before := closed.signature()
+	if err := doSteps(ctx, 5*time.Second, chromedp.KeyEvent(kb.Escape)); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("the second Escape failed: %v", err))
+		return
+	}
+	time.Sleep(1200 * time.Millisecond)
+	after := readMessageRoundTrip(ctx)
+	if after.signature() != before {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"Escape with nothing to dismiss changed the page: before [%s], after [%s]",
+			before, after.signature()))
+		return
+	}
+
+	addResult(name, "PASS", fmt.Sprintf(
+		"a real press on the first row opened the reader; Esc (a real key event) returned the list with one main#main, one header.app-bar, one footer.app-footer, one #folder-list and one #mail-pane, and the list painted (%d rows); a second Esc changed nothing (%s)",
+		closed.Rows, after.signature()))
+}
+
+// ---------- CHECK: three entry paths compose one document (v2.0 ticket 11) ----
+
+// compositionState is one reading of the page's composition: how much of each
+// piece of chrome the layout owes a surface it draws, the bar's destinations in
+// order with the surface marked current, the content bands above the surface's
+// own content, and whether any id is drawn twice. It deliberately says nothing
+// about text or content: this is the composition, not what a page says.
+type compositionState struct {
+	URL     string `json:"url"`
+	Mains   int    `json:"mains"`
+	Bars    int    `json:"bars"`
+	Footers int    `json:"footers"`
+	Links   string `json:"links"`
+	Bands   int    `json:"bands"`
+	DupIDs  string `json:"dupIds"`
+	Mark    bool   `json:"mark"`
+	Busy    bool   `json:"busy"`
+}
+
+// contentBands is what counts as chrome above a surface's content: the rows a
+// surface draws between the layout's bar and the thing the page is about, plus
+// the two classes the mailbox used to draw a second row with. The deleted names
+// are counted on purpose — a swap that still ships `.mail-toolbar` or
+// `.list-header` is a second top bar returning, and it has to change a count
+// rather than render quietly. The list is spelled out rather than matched by
+// substring (`[class*="-band"]` also catches the band's own `.mail-band-actions`).
+const contentBands = `.mail-band, .search-toolbar, .calendar-toolbar, .mail-toolbar, .list-header`
+
+// signature is the line two entry paths have to agree on, field for field.
+func (st compositionState) signature() string {
+	dup := "none"
+	if st.DupIDs != "" {
+		dup = st.DupIDs
+	}
+	return fmt.Sprintf("main#main %d, header.app-bar %d, footer.app-footer %d, content bands %d, bar [%s], duplicate ids %s",
+		st.Mains, st.Bars, st.Footers, st.Bands, st.Links, dup)
+}
+
+// brief is the signature without the bar's destinations, for the PASS evidence:
+// the bar is identical on every surface of a given page, so printing it once per
+// surface would say nothing the first one did not.
+func (st compositionState) brief() string {
+	dup := "none"
+	if st.DupIDs != "" {
+		dup = st.DupIDs
+	}
+	return fmt.Sprintf("main#main %d, header.app-bar %d, footer.app-footer %d, content bands %d, duplicate ids %s",
+		st.Mains, st.Bars, st.Footers, st.Bands, dup)
+}
+
+// readComposition reads one page's composition. mark is the selector that proves
+// the surface is the one on screen: the press that opens /compose from the band
+// is a pane swap that leaves the address bar on /mail, so the URL cannot be the
+// witness on every path.
+func readComposition(ctx context.Context, mark string) compositionState {
+	st, _ := evalJSON[compositionState](ctx, 5*time.Second, fmt.Sprintf(`(() => {
+		const visible = (el) => !!el && el.getClientRects().length > 0 &&
+			getComputedStyle(el).visibility !== 'hidden';
+		return {
+			url: location.pathname + location.search,
+			mains: document.querySelectorAll('main#main').length,
+			bars: document.querySelectorAll('header.app-bar').length,
+			footers: document.querySelectorAll('footer.app-footer').length,
+			links: Array.prototype.map.call(document.querySelectorAll('.app-bar-modes a'), function (a) {
+				return a.getAttribute('href') + (a.getAttribute('aria-current') === 'page' ? '*' : '');
+			}).join('|'),
+			bands: Array.prototype.filter.call(document.querySelectorAll('#main %s'), visible).length,
+			dupIds: %s,
+			mark: visible(document.querySelector(%q)),
+			busy: !!document.querySelector('.htmx-request'),
+		};
+	})()`, contentBands, duplicateIDsJS, mark))
+	return st
+}
+
+// waitComposition waits until the surface the mark names is painted and no
+// request is in flight, returning the last reading either way.
+func waitComposition(ctx context.Context, mark string, d time.Duration) compositionState {
+	return pollState(
+		func() compositionState { return readComposition(ctx, mark) },
+		func(st compositionState) bool { return st.Mark && !st.Busy },
+		d,
+	)
+}
+
+// barLink is the bar's destination for a path, as the selector a press uses. Every
+// surface that is a place is in the bar; search and compose are refinements of the
+// mailbox and are pressed from its band instead.
+func barLink(path string) string { return fmt.Sprintf(`.app-bar-modes a[href=%q]`, path) }
+
+// pressBrowserBack presses the browser's own Back button. It asks the browser to
+// go to the previous history entry over CDP (Page.navigateToHistoryEntry), which
+// is the navigation the Back button performs, rather than evaluating
+// history.back() in the page: a page-issued navigation is the in-page path this
+// check must not pass off as the browser's, and chrome-headless-shell has no
+// browser UI to send an Alt+Left chord to.
+func pressBrowserBack(ctx context.Context) error {
+	return doSteps(ctx, 30*time.Second, chromedp.NavigateBack())
+}
+
+// compositionSurface is one surface and the two entry paths that are not a page
+// load. from/via is the control a reader presses on another page to open it; url
+// is the page it is, which the direct path loads and Back has to restore; kept is
+// the address the press leaves when it is a pane swap rather than a navigation;
+// mark proves the surface is on screen; bands is how many content bands the
+// surface draws above its own content, asserted absolutely so a second band is a
+// failure on one path and not only a disagreement between two.
+//
+// The set is the one the operator's two defects landed on: the mailbox and the
+// three surfaces the bar names, the search page and the compose form — the last
+// two being the surfaces that are refinements of the mailbox rather than places
+// in the bar, which is where a swap path and a page load are easiest to diverge.
+type compositionSurface struct {
+	name  string
+	from  string
+	via   string
+	url   string
+	kept  string
+	mark  string
+	bands int
+}
+
+var compositionSurfaces = []compositionSurface{
+	{name: "/mail", from: "/calendar", via: barLink("/mail"), url: "/mail", mark: "#message-list", bands: 1},
+	{name: "/calendar", from: "/mail", via: barLink("/calendar"), url: "/calendar", mark: "#calendar", bands: 1},
+	{name: "/contacts", from: "/mail", via: barLink("/contacts"), url: "/contacts", mark: "#contacts", bands: 0},
+	{name: "/settings", from: "/mail", via: barLink("/settings"), url: "/settings", mark: ".settings", bands: 0},
+	{name: "/filters", from: "/mail", via: barLink("/filters"), url: "/filters", mark: "#filters", bands: 0},
+	{name: "/mail/search", from: "/mail", via: ".mail-search-link", url: "/mail/search?folder=INBOX", mark: ".search-page", bands: 2},
+	{name: "/compose", from: "/mail", via: ".mail-band-actions button", url: "/compose", kept: "/mail", mark: "#compose", bands: 1},
+}
+
+// compositionProblem names what one reading has that a whole surface does not,
+// and returns "" when the surface is composed as the layout owes it.
+func compositionProblem(s compositionSurface, st compositionState) string {
+	var problems []string
+	if st.Mains != 1 {
+		problems = append(problems, fmt.Sprintf("%d main#main elements, want exactly 1", st.Mains))
+	}
+	if st.Bars != 1 {
+		problems = append(problems, fmt.Sprintf("%d header.app-bar elements, want exactly 1", st.Bars))
+	}
+	if st.Footers != 1 {
+		problems = append(problems, fmt.Sprintf("%d footer.app-footer elements, want exactly 1", st.Footers))
+	}
+	if st.Bands != s.bands {
+		problems = append(problems, fmt.Sprintf("%d content bands above its content, want %d", st.Bands, s.bands))
+	}
+	if st.DupIDs != "" {
+		problems = append(problems, "the document repeats ids, so a selector picks one of two elements: "+st.DupIDs)
+	}
+	if len(problems) == 0 {
+		return ""
+	}
+	return strings.Join(problems, "; ")
+}
+
+// checkComposition asserts the invariant the operator's two defects broke: a
+// surface is one document, and how the reader got to it does not change its
+// composition. Ticket 01 pinned the same invariant in the renderer, on three
+// request shapes through the real handlers; this is the browser-level version, and
+// it exists because both of this release's reports were invisible to a suite that
+// asserted "chrome exists" and never "the composition is the same however you
+// arrived".
+//
+// Each surface is entered three ways with real input: pressed from the bar (or
+// from the mailbox's band, for the two refinements), pressed Back into by the
+// browser's own history button after the bar took the reader elsewhere, and loaded
+// as a page. All three readings must be identical, and each must be one document.
+func checkComposition(ctx context.Context, base string) {
+	const name = "COMPOSITION"
+	var evidence []string
+	for _, s := range compositionSurfaces {
+		// (a) CLICK: the surface opened by pressing the control that offers it.
+		if err := doSteps(ctx, 25*time.Second,
+			chromedp.Navigate(base+s.from),
+			chromedp.WaitVisible(chromedp.CSS(s.via)),
+		); err != nil {
+			addResult(name, "FAIL", fmt.Sprintf(
+				"%s via CLICK: could not open %s to press %q: %v", s.name, s.from, s.via, err))
+			return
+		}
+		if err := clickElementLikeUser(ctx, s.via); err != nil {
+			addResult(name, "FAIL", fmt.Sprintf(
+				"%s via CLICK: could not press %q on %s: %v", s.name, s.via, s.from, err))
+			return
+		}
+		clicked := waitComposition(ctx, s.mark, 25*time.Second)
+		if !clicked.Mark {
+			addResult(name, "FAIL", fmt.Sprintf(
+				"%s via CLICK: pressing %q on %s left no %s on screen (at %q)",
+				s.name, s.via, s.from, s.mark, clicked.URL))
+			return
+		}
+		wantAtClick := s.url
+		if s.kept != "" {
+			wantAtClick = s.kept
+		}
+		if clicked.URL != wantAtClick {
+			addResult(name, "FAIL", fmt.Sprintf(
+				"%s via CLICK: pressing %q on %s landed on %q, want %q",
+				s.name, s.via, s.from, clicked.URL, wantAtClick))
+			return
+		}
+		if problem := compositionProblem(s, clicked); problem != "" {
+			addResult(name, "FAIL", fmt.Sprintf("%s via CLICK at %q: %s", s.name, clicked.URL, problem))
+			return
+		}
+
+		// (c) DIRECT: a full page load of the surface's own address.
+		if err := doSteps(ctx, 25*time.Second, chromedp.Navigate(base+s.url)); err != nil {
+			addResult(name, "FAIL", fmt.Sprintf("%s via DIRECT: could not load %q: %v", s.name, s.url, err))
+			return
+		}
+		direct := waitComposition(ctx, s.mark, 25*time.Second)
+		if !direct.Mark || direct.URL != s.url {
+			addResult(name, "FAIL", fmt.Sprintf(
+				"%s via DIRECT: loading %q left %q with %s on screen=%v", s.name, s.url, direct.URL, s.mark, direct.Mark))
+			return
+		}
+		if problem := compositionProblem(s, direct); problem != "" {
+			addResult(name, "FAIL", fmt.Sprintf("%s via DIRECT at %q: %s", s.name, direct.URL, problem))
+			return
+		}
+
+		// (b) BACK: the bar takes the reader to another place, and the browser's
+		// own Back button returns to the surface. This is the path that used to
+		// restore a bare fragment, so it is pressed rather than navigated.
+		leave := barLink("/mail")
+		if strings.HasPrefix(s.url, "/mail") {
+			leave = barLink("/calendar")
+		}
+		if err := clickElementLikeUser(ctx, leave); err != nil {
+			addResult(name, "FAIL", fmt.Sprintf("%s via BACK: could not press %q to leave the surface: %v", s.name, leave, err))
+			return
+		}
+		left := pollState(
+			func() compositionState { return readComposition(ctx, s.mark) },
+			func(st compositionState) bool { return st.URL != s.url && !st.Busy },
+			25*time.Second,
+		)
+		if left.URL == s.url {
+			addResult(name, "FAIL", fmt.Sprintf(
+				"%s via BACK: pressing %q did not leave %q (still at %q)", s.name, leave, s.url, left.URL))
+			return
+		}
+		if err := pressBrowserBack(ctx); err != nil {
+			addResult(name, "FAIL", fmt.Sprintf("%s via BACK: the browser's Back button failed: %v", s.name, err))
+			return
+		}
+		back := waitComposition(ctx, s.mark, 25*time.Second)
+		if !back.Mark || back.URL != s.url {
+			addResult(name, "FAIL", fmt.Sprintf(
+				"%s via BACK: Back from %q landed on %q with %s on screen=%v, want %q",
+				s.name, left.URL, back.URL, s.mark, back.Mark, s.url))
+			return
+		}
+		if problem := compositionProblem(s, back); problem != "" {
+			addResult(name, "FAIL", fmt.Sprintf("%s via BACK at %q: %s", s.name, back.URL, problem))
+			return
+		}
+		if back.signature() != direct.signature() {
+			addResult(name, "FAIL", fmt.Sprintf(
+				"%s arrived by BACK composes differently from the same page loaded directly: BACK [%s], DIRECT [%s]",
+				s.name, back.signature(), direct.signature()))
+			return
+		}
+		if clicked.signature() != direct.signature() {
+			addResult(name, "FAIL", fmt.Sprintf(
+				"%s arrived by CLICK composes differently from the same page loaded directly: CLICK [%s], DIRECT [%s]",
+				s.name, clicked.signature(), direct.signature()))
+			return
+		}
+
+		fmt.Printf("     composition %-13s click %q / back %q / direct %q: %s\n",
+			s.name, clicked.URL, back.URL, direct.URL, direct.signature())
+		evidence = append(evidence, s.name+" "+direct.brief())
+	}
+
+	addResult(name, "PASS", fmt.Sprintf(
+		"%d surfaces each composed identically whether pressed from the bar (or the mailbox's band), restored by the browser's Back button, or loaded as a page, with one main#main, one header.app-bar, one footer.app-footer and no duplicate ids on every path: %s",
+		len(compositionSurfaces), strings.Join(evidence, "; ")))
+}
+
 // ---------- CHECK: message actions at desktop and phone width (ticket 05) ----------
 
 // messageActionsState is the action-row snapshot both viewports assert on. A
@@ -3080,7 +3738,11 @@ const calendarViewsProbeJS = `(() => {
 	const from = document.querySelector('#calendar .calendar-form input[name=from]');
 	return {
 		url: location.pathname + location.search,
-		shell: !!document.querySelector('.mail-band, .app-bar'),
+		// The bar, and only the bar: the mailbox's band is not drawn on the
+		// calendar, so the disjunction that named it could never fail on a missing
+		// bar while any band was on screen (stale after v2.0 ticket 08c merged the
+		// mailbox's two rows into one).
+		shell: !!document.querySelector('header.app-bar'),
 		grid: !!document.querySelector('#calendar .calendar-grid'),
 		cells: document.querySelectorAll('#calendar .calendar-grid .calendar-cell').length,
 		caption: (document.querySelector('#calendar .calendar-grid caption') || {}).textContent || '',
@@ -4694,7 +5356,6 @@ func describePane(ctx context.Context) string {
 		const err = document.querySelector('.message-error, .error-fragment, [role="alert"]');
 		return {
 			url: location.pathname + location.search,
-		shell: !!document.querySelector('.mail-band, .app-bar'),
 			busy: !!document.querySelector('.htmx-request'),
 			sel: document.querySelectorAll('[data-message-row]').length,
 			error: err ? err.textContent.trim().slice(0, 120) : '',

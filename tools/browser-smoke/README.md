@@ -39,8 +39,15 @@ plumbing they share lives in the `probe` package.
   month/week/day views, a real view switch and day-cell create, and a
   `CALENDAR-GRID` that opens an event by a real press on the block's body and
   again by Tab plus Enter), open-tab alarm reminders, contacts (search plus a
-  real save), the iMIP invitation (RSVP) banner, the compose upload indicator, and
-  the compose send completion.
+  real save), the iMIP invitation (RSVP) banner, the compose upload indicator,
+  the compose send completion, the mailbox's one-band chrome (`BAND-FILTER`: the
+  filter follows the list into and out of the pane), the message round trip
+  (`MESSAGE-ROUNDTRIP`: Esc leaves one `main#main`, one bar, one footer and one
+  folder list, and a second Esc changes nothing), and the one-composition
+  invariant across entry paths (`COMPOSITION`: seven surfaces entered by a click,
+  by the browser's Back button and by a page load must compose the same document —
+  same chrome counts, same bar destinations with the same current surface, same
+  content-band count, no duplicate ids).
   A `SKIP` is expected where a dependency is absent (see gotchas).
 - `cmd/diag` — the **diagnostic counterpart**. Each check prints the raw measured
   evidence (pixels, DOM state, CDP network records). A `FAIL` is a finding, not a
@@ -95,7 +102,7 @@ for the full procedure.
 
 ```sh
 cd tools/browser-smoke
-go run ./cmd/smoke     # expect 27 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
+go run ./cmd/smoke     # expect 33 PASS / 2 SKIP (FRAME-REBIND, FILTERS) against a healthy dev app
 go run ./cmd/diag      # expect all PASS
 go build -o /tmp/geometry ./cmd/geometry && /tmp/geometry -base http://127.0.0.1:8081 -check
 go run ./cmd/shots -out /tmp/shots
