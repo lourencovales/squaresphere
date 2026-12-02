@@ -26,11 +26,24 @@ func calendarCSSSection(t *testing.T, css string) string {
 // pane, and its rows are the shared .field primitive rather than a label column
 // of their own, so every label sits above its control the way it does on every
 // other form.
+//
+// The cap is half of the rule, as it is for .search-form and .page: the calendar
+// section is a column flex container, so a form carrying the measure and no auto
+// margin sat against the leading edge of a full-width surface with the window's
+// remainder empty beside it. It is centred in what holds it, on the width the
+// margin needs to centre — an auto inline margin on a flex item suppresses the
+// stretch, so without the explicit width the form would settle to its content.
 func TestAppCSSCalendarFieldsTakeTheFormMeasure(t *testing.T) {
 	css := servedStylesheet(t)
 	form := cssRule(t, css, ".calendar-form")
-	if want := "max-width: var(--measure-form)"; !strings.Contains(form, want) {
-		t.Errorf(".calendar-form does not state the form measure; missing %q:\n%s", want, form)
+	for _, want := range []string{
+		"max-width: var(--measure-form)",
+		"margin-inline: auto",
+		"width: 100%",
+	} {
+		if !strings.Contains(form, want) {
+			t.Errorf(".calendar-form does not state %q; the form must be centred at the form measure:\n%s", want, form)
+		}
 	}
 
 	// The form's rows are the primitive, so the surface states no row of its own

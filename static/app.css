@@ -3299,9 +3299,20 @@ kbd {
 /* The event form is a form surface, so it states the grammar's form measure
  * instead of running its rows across a wide pane; the rows themselves are the
  * shared .field primitive, so every label sits above its control. The measure
- * also keeps a control from growing past the width its value needs. */
+ * also keeps a control from growing past the width its value needs.
+ *
+ * The measure is half of the rule: it is centred on the surface, not pinned to
+ * the left of the full-width #calendar section a bare cap leaves it against —
+ * the same pair .search-form and .page state, so the fields read as a form
+ * between two window margins. `width: 100%` is load-bearing for the reason the
+ * page column states it: an auto inline margin on a flex item makes it
+ * shrink-wrap, so without it every form here — the retry variants included, a
+ * panel and two buttons and nothing else — would centre as a narrow box instead
+ * of at the measure it shares with the compose and search forms. */
 .calendar-form {
+  width: 100%;
   max-width: var(--measure-form);
+  margin-inline: auto;
 }
 
 /* The form's action row: a gap between the buttons rather than the whitespace
