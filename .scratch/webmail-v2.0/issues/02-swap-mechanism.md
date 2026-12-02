@@ -249,22 +249,52 @@ and the node markers are the proof:
 
 ## Q5 — do the narrow swaps keep the caret under the chosen mechanism?
 
-**Yes for the recommended combination; the swap's *scope* is what decides, not
-the swap style.** With real keystrokes (`hel` typed into `#q`):
+**Yes for the recommended combination (a narrow region plus `hx-select` naming
+it). What a *widened* swap does to the caret is PARTIALLY UNDERSTOOD** — this
+probe saw the field emptied and a later measurement saw it kept, so no universal
+rule about widening can be stated. With real keystrokes (`hel` typed into `#q`):
 
 | case | result |
 |---|---|
 | `caret-select-outerhtml` (`#list`, `outerHTML`) | `active="q" qValue="hel" caret=3`, `dup=[]` — **caret survived** |
 | `caret-select` (`#list`, `innerHTML`) | `active="q" qValue="hel" caret=3`, but `dup=[list×2]` — caret survives, DOM does not |
 | `caret-noselect` (no select, document) | `qValue="" caret=0` — the field was replaced by the inserted document |
-| `caret-select-main` (`#main`, `innerHTML`) | `qValue="" caret=0` — the swap destroyed the field |
-| `caret-select-main-outerhtml` (`#main`, `outerHTML`) | `qValue="" caret=0` — a *clean* swap that still destroys the field |
+| `caret-select-main` (`#main`, `innerHTML`) | `qValue="" caret=0`, `dup=[main×2]`, nested doc — the inserted document's empty field won |
+| `caret-select-main-outerhtml` (`#main`, `outerHTML`) | `qValue="" caret=0`, `dup=[]` — a *clean* swap; the response re-rendered the field empty |
 
-The last row is the important one: a wide swap is lethal to the caret even when
-it is structurally correct. So the quick filter, contacts search and compose
-autosave must keep their narrow target **and** gain `hx-select` naming that
-narrow region — widening them to `#main` loses the caret in a way no invariant
-test would catch.
+**Corrected 2026-12-02: the last row is not a universal mechanism.** It is one
+observation, and a counter-example exists in this repo. During the compose
+conversion (v2.0 ticket 07, `de545d6`) the autosave was widened to `#main` as a
+throwaway experiment and the caret **survived**: the body kept its value,
+`document.activeElement` was `compose-body`, and `selectionStart` read 20 — and
+the defence of the narrow target was re-pointed at duplicate documents instead.
+htmx 4 does restore `activeElement` and `selectionStart/End` itself when the
+swapped-in document carries the same ids, and compose's autosave echoes the body
+back with the value the user typed, which is the case where a restore and a
+fresh field are hard to tell apart.
+
+Read the probe's row the same way: its `#q` sits *inside* `#main`
+(`div#controls`), and the fixture's response re-renders that field **empty**, so
+`value=""` is the response's content, not a demonstrated failure to restore
+focus (`activeElement` still read `q`). Both observations are recorded; neither
+rules the other out, and neither is decisive on its own: the compose read is
+also what a *fresh* field focused by id shows when the value it was focused with
+is 20 characters long, and 20 is the end of what was typed.
+
+**What a widened swap does in every case observed** is put a whole *document*
+into a region: duplicate `main`/`header.app-bar`/`footer.app-footer` elements and
+duplicate ids (`select-main-innerhtml`: `main×2`, all 14 ids, a nested document;
+`caret-noselect`: 14 ids). That is deterministic, and it is what the render
+baseline and the one-composition invariant catch — so the quick filter, contacts
+search and compose autosave keep their narrow target **and** gain `hx-select`
+naming that narrow region on *that* ground, not on caret loss.
+
+**A probe that would settle the caret question:** put the caret somewhere other
+than the end of the text, then let a swap land whose response carries a value of
+a *different* length (a keystroke dispatched while the request is in flight),
+and read `value` + `selectionStart/End` after settle. Restored selection and a
+re-focused fresh field then give different answers; every observation so far is
+consistent with both.
 
 ## Recommendation for ticket 03
 
@@ -280,6 +310,15 @@ the caret outside the region untouched — matched only by `outerMorph` and
 `outerSync`, which add morph machinery and no measured benefit. Applies
 unchanged to `#main` swaps (`select-main-outerhtml`) and to a class target as
 long as `hx-select` names an id the response contains (`class-target`).
+
+**Why the region stays narrow (Q5), restated on the ground that holds in every
+case observed:** a widened swap inserts a whole document into a region, so the
+page gains a second `main`, bar and footer and a second copy of every id in them.
+That happens whatever the response says and whatever the browser does with
+focus, and the render baseline and the one-composition invariant both catch it
+deterministically. The caret is *not* the ground: it was lost in this probe and
+kept in the app's own compose experiment, and Q5 records why that is not yet
+settled.
 
 Rules that follow from the measurement, and that ticket 03 must state:
 
@@ -353,6 +392,11 @@ Rules that follow from the measurement, and that ticket 03 must state:
 - **Any behaviour of the real app's `ui.js` / `dialog-guard.js` / `selection.js`
   after-settle hooks under the new swap**, and `data-focus-after-swap`: those
   run in the app, and this probe deliberately does not load the app.
+- **What a widened swap does to the caret (Q5)**: PARTIALLY UNDERSTOOD. One
+  probe saw `value="" caret=0` with the field re-rendered by the response, one
+  app measurement (`de545d6`) saw the value, focus and caret kept with the field
+  echoed back at the length typed. Restore and a re-focused fresh field are not
+  yet told apart; the settling probe is named in Q5.
 - **`hx-swap-oob` under one composition** (§3.3's long-poll bundle): not
   measured; ticket 04/05's territory.
 - **Whether every region the app swaps today has a unique id** — the probe
