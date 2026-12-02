@@ -28,7 +28,7 @@ func TestAppCSSTitlesShareOneStep(t *testing.T) {
 	// The settings page's two heading-groups are section titles inside one page,
 	// so they consume the same step as the page title above them: left to the
 	// browser's h2 they read two-thirds larger than it.
-	for _, sel := range []string{".page h1", ".mail-band h1", ".search-toolbar h1", ".calendar h1", ".login h1", ".error h1", "#compose-title", ".settings-identities h2,\n.settings-reminders h2"} {
+	for _, sel := range []string{".page h1", ".folder-pane h1", ".search-toolbar h1", ".calendar h1", ".login h1", ".error h1", "#compose-title", ".settings-identities h2,\n.settings-reminders h2"} {
 		rule := cssRule(t, css, sel)
 		if !strings.Contains(rule, "font-size: var(--text-title)") {
 			t.Errorf("%s does not consume the shared title step:\n%s", sel, rule)
@@ -39,16 +39,23 @@ func TestAppCSSTitlesShareOneStep(t *testing.T) {
 // TestAppCSSPhoneKeepsTheTitleStep proves neither title rule restates the step
 // at the breakpoint: the mailbox band's heading takes --text-title once, in the
 // desktop sheet, and the phone query only narrows the row it sits on. A title
-// that changes size at the breakpoint is a second step the grammar does not
+// TestAppCSSPhoneKeepsTheTitleStep proves neither title rule restates the step
+// at the breakpoint: the sidebar's folder heading takes --text-title once, in the
+// desktop sheet, and the phone query only puts it on the chip strip's row. A
+// title that changes size at the breakpoint is a second step the grammar does not
 // have.
 func TestAppCSSPhoneKeepsTheTitleStep(t *testing.T) {
 	css := servedStylesheet(t)
-	phone := phoneRule(t, css, ".mail-band")
+	phone := phoneRule(t, css, ".folder-pane")
 	if strings.Contains(phone, "font-size:") {
-		t.Errorf("the phone band rule states a font size, so the shared title step is restated at the breakpoint:\n%s", phone)
+		t.Errorf("the phone folder rule states a font size, so the shared title step is restated at the breakpoint:\n%s", phone)
 	}
-	if strings.Count(css, "\n.mail-band h1 {\n") != 1 {
-		t.Error("the mailbox band heading is declared more than once, so the title step has two homes")
+	strip := phoneRule(t, css, ".folder-pane h1")
+	if strings.Contains(strip, "font-size:") {
+		t.Errorf("the phone heading rule states a font size, so the shared title step is restated at the breakpoint:\n%s", strip)
+	}
+	if strings.Count(css, "\n.folder-pane h1 {\n") != 1 {
+		t.Error("the mailbox heading is declared more than once, so the title step has two homes")
 	}
 }
 
@@ -95,10 +102,6 @@ func TestAppCSSPanelIsOneRule(t *testing.T) {
 			inset:    "a settings section is a fieldset whose legend sits on the panel's edge, so it keeps the inset the legend needs",
 		},
 		{
-			selector: ".mail-band",
-			inset:    "the band keeps a compact --space-2 block inset so the mailbox's one row above the panes holds its chrome height instead of growing a rung",
-		},
-		{
 			selector: ".folder-pane,\n.mail-pane",
 			inset:    "the two panes keep the compact --space-2 inset so the subject lane keeps its measure inside the flexible column",
 		},
@@ -129,7 +132,7 @@ func TestAppCSSPanelIsOneRule(t *testing.T) {
 // must not double-paint.
 func pageShellPartials() map[string][]string {
 	return map[string][]string{
-		"partials/mail.html":     {`class="mail-band panel"`, `class="folder-pane panel"`, `class="mail-pane panel"`},
+		"partials/mail.html":     {`class="folder-pane panel"`, `class="mail-pane panel"`},
 		"partials/search.html":   {`class="search-form panel"`},
 		"partials/settings.html": {`<fieldset class="panel">`, `class="settings-identity panel"`, `class="settings-reminders panel"`},
 		"partials/contacts.html": {`class="contact-form panel"`, `class="contacts-list panel"`},
@@ -156,15 +159,15 @@ func TestPageShellTemplatesNameThePanel(t *testing.T) {
 	}
 
 	// The search page's heading is a row of the page column, not a child of a
-	// panel: the bar carries .search-toolbar alone. The mailbox band's class there
-	// would put the panel's own inline padding back on top of the page inset, and
-	// the heading would sit two-thirds of an inset right of every other one.
+	// panel: the bar carries .search-toolbar alone. The list column's control row
+	// there would put the mailbox's own controls on a surface that is not the
+	// mailbox, and its panel would inset the heading twice.
 	search, err := fs.ReadFile(webmail.Templates(), "partials/search.html")
 	if err != nil {
 		t.Fatalf("read partials/search.html: %v", err)
 	}
-	if strings.Contains(string(search), "mail-band") {
-		t.Errorf("the search page's bar carries .mail-band, so its heading sits in a panel and is inset twice:\n%s", search)
+	if strings.Contains(string(search), "list-controls") {
+		t.Errorf("the search page's bar carries the mailbox's control row:\n%s", search)
 	}
 
 	login, err := fs.ReadFile(webmail.Templates(), "partials/login.html")
@@ -692,6 +695,10 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{".message-row .message-glyph", "width", "1rem"}:                                                        reasonGlyphSquare,
 	{".message-row .message-unread-dot", "height", "0.5rem"}:                                                reasonGlyphSquare,
 	{".message-row .message-unread-dot", "width", "0.5rem"}:                                                 reasonGlyphSquare,
+	{".mail-action-glyph", "-webkit-mask", "var(--glyph) center / 1rem 1rem no-repeat"}:                     reasonGlyphSquare,
+	{".mail-action-glyph", "height", "1rem"}:                                                                reasonGlyphSquare,
+	{".mail-action-glyph", "mask", "var(--glyph) center / 1rem 1rem no-repeat"}:                             reasonGlyphSquare,
+	{".mail-action-glyph", "width", "1rem"}:                                                                 reasonGlyphSquare,
 
 	// reasonRing: the focus and current-cell ring.
 	{".calendar-cell .cell-date:hover, .hourgrid-day .cell-date:hover, .grid-event:hover", "outline", "2px solid var(--accent)"}: reasonRing,
@@ -821,7 +828,7 @@ func shellRoutes() []shellRoute {
 			exempt:    "the mailbox's wrapper is the shell itself, not a box: its app bar and its two panes compose .panel, and it has no form surface of its own to paint",
 			noFields:  "the mailbox's only forms are the sign-out and compose buttons, and its rows are message rows, not field rows",
 			heading:   `<h1 id="mail-title">`,
-			titleRule: ".mail-band h1",
+			titleRule: ".folder-pane h1",
 		},
 		{
 			name:      "search",

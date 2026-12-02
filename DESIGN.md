@@ -428,17 +428,27 @@ element is never partially rounded.
   (`TestAppCSSPanelIsOneRule`, `TestPageShellTemplatesNameThePanel`,
   `TestEveryRouteRendersTheShellPrimitives`).
 
-  Three surfaces compose the panel and override only its inset, because mailbox
-  density is theirs: `.mail-band`, `.folder-pane` and `.mail-pane` take the
-  surface, edge and radius from `.panel` and state `--space-2` for padding. The
-  compact step is the point — it preserves the mailbox band's height in the
-  shell's chrome budget and the subject lane's measure inside the flexible
-  column, both of which the middle rung would spend on the box instead of the
-  text. The band is the one row above the panes — the folder title, Compose,
-  Search and the list's criteria — and it sits outside `#mail-pane` so that a
-  message action's bare-fragment pane swap cannot take it with it. An
-  override is a decision with an argument, so `TestAppCSSPanelIsOneRule` scans
-  those three and fails a padding override that states no reason.
+  Two surfaces compose the panel and override only its inset, because mailbox
+  density is theirs: `.folder-pane` and `.mail-pane` take the surface, edge and
+  radius from `.panel` and state `--space-2` for padding. The compact step is the
+  point — it preserves the shell's chrome budget and the subject lane's measure
+  inside the flexible column, both of which the middle rung would spend on the
+  box instead of the text. An override is a decision with an argument, so
+  `TestAppCSSPanelIsOneRule` scans those two and fails a padding override that
+  states no reason.
+
+  Nothing spans the page above the two panes (v2.0 ticket 08d: the band that did
+  was rejected — it crossed the sidebar it had nothing to do with, and it
+  duplicated the filter row). The folder on screen is the sidebar's own `h1`
+  above the folder list, which is also where the loaded folder is already marked
+  (`aria-current` and the selected row's ink), so the page has one heading and one
+  indicator. The mailbox's own controls are the list column's first block,
+  `.list-controls`, inside `#mail-pane` and above `#message-list`: Compose,
+  Search, the filter's field and the filter's toggles, in that order,
+  left-aligned with the field taking the spare width. Because the row lives
+  *inside* the pane, a message or a compose form replaces it with the list — which
+  is what the criteria want, and why no stylesheet rule has to hide a filter over
+  a pane that is not the list (`TestAppCSSFlattensTheTogglesIntoTheRowAndRestoresThemAtPhoneWidth`).
 - **Field** — one rule, `.field`: a label above its control, the ladder's
   smallest rung between them, the middle rung below the row, capped at
   `--measure-form`. `.field--wide` releases the cap for a control that *is* the
@@ -450,8 +460,9 @@ element is never partially rounded.
 - **Toolbar** — a panel holding a surface heading and a row of actions that
   wraps at narrow widths. The heading is the surface's only larger-than-body
   text, and it takes the one title step, `--text-title` (`1.1rem`), declared once
-  on `:root`: a page's `h1` and every surface title — the mail toolbar's, the
-  search page's, the calendar's, login's, `/help`'s, compose's — consume the same
+  on `:root`: a page's `h1` and every surface title — the mailbox sidebar's folder
+  heading, the search page's, the calendar's, login's, `/help`'s, compose's —
+  consume the same
   property, so no surface falls back to the browser's default heading size and
   reads two-thirds larger or smaller than the page beside it. The step holds at
   the phone width too (`TestAppCSSTitlesShareOneStep`,
@@ -660,6 +671,12 @@ element is never partially rounded.
   `static/icons` masked into a 1rem box, the same technique as the list's state
   glyphs, painted in the label's own ink. The label text is the accessible name;
   the glyph is `aria-hidden` decoration.
+  The mailbox's list controls use the same technique for the one width that needs
+  it: below `44rem` Compose and Search are 44x44 boxes masked from
+  `icon-compose.svg` and `icon-search.svg` in `currentColor`, with the words they
+  carry above the breakpoint kept as the controls' accessible names
+  (`aria-label`) rather than drawn — one markup, two shapes
+  (`TestAppCSSPhoneTurnsTheMailActionsIntoGlyphButtons`).
 - **Sender links** — `From this sender` and `Add to contacts` sit on the message's
   From line after the From · date pair as a wrapping pair of plain links one step
   below body size, with no border and no fill: they are secondary context, so

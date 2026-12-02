@@ -20,9 +20,13 @@ type surfaceChrome struct {
 	handler func(*Server) http.HandlerFunc
 	// current is the mode the app bar must mark as the surface on screen.
 	current string
-	// shell says the page is the mailbox shell itself: it carries the mailbox's own
-	// toolbar and the pane id, which the bare surfaces must not.
+	// shell says the page is the mailbox shell itself: it carries the pane id,
+	// which the bare surfaces must not.
 	shell bool
+	// list says the mailbox's pane on this page is the message list, and therefore
+	// that the page carries the list column's own control row above it. The search
+	// page is the shell too, but its pane is a search surface, so it has no row.
+	list bool
 }
 
 // surfaceChromes is every authenticated page, each reachable by a plain URL — the
@@ -42,6 +46,7 @@ func surfaceChromes() []surfaceChrome {
 			handler: func(s *Server) http.HandlerFunc { return s.handleMail },
 			current: "mail",
 			shell:   true,
+			list:    true,
 		},
 		{
 			name:    "calendar",
@@ -127,16 +132,16 @@ func appBar(body string) (string, bool) {
 	return bar, ok
 }
 
-// mailBand returns the mailbox band's markup, or false on a page that has none.
-// The band is the one row between the app bar and the panes (v2.0 ticket 08c):
-// the folder title, Compose, Search and the list's criteria.
-func mailBand(body string) (string, bool) {
-	start := strings.Index(body, `<header class="mail-band panel">`)
+// mailControls returns the list column's control row, or false on a page that has
+// none. The row is the mailbox's own (v2.0 ticket 08d): Compose, Search and the
+// list's criteria, above the messages inside #mail-pane.
+func mailControls(body string) (string, bool) {
+	start := strings.Index(body, `<div class="list-controls">`)
 	if start < 0 {
 		return "", false
 	}
-	band, _, ok := strings.Cut(body[start:], "</header>")
-	return band, ok
+	row, _, ok := strings.Cut(body[start:], `id="message-list"`)
+	return row, ok
 }
 
 // TestAuthenticatedSurfacesCarryTheAppBarAndFooter is the rule the app bar exists
@@ -244,9 +249,9 @@ func checkFooter(t *testing.T, surface surfaceChrome, body string) {
 // TestAppCSSHeaderHoldsTheSessionOnItsTrailingEdge and
 // TestAppCSSPhoneBarCarriesOneSessionControl assert them).
 //
-// The mailbox keeps a toolbar of its own for what is mailbox-local, and it
-// carries no second copy of those controls — the duplicate is what made the
-// mailbox the only surface with a session at all.
+// The mailbox keeps a row of its own for what is mailbox-local, and it carries no
+// second copy of those controls — the duplicate is what made the mailbox the only
+// surface with a session at all.
 func checkSessionChrome(t *testing.T, surface surfaceChrome, body string) {
 	t.Helper()
 
@@ -255,7 +260,7 @@ func checkSessionChrome(t *testing.T, surface surfaceChrome, body string) {
 		t.Fatalf("%s draws no app bar to carry the session controls:\n%s", surface.target, body)
 	}
 	checkSessionMenu(t, surface, bar)
-	checkBandCarriesNoSession(t, surface, body)
+	checkMailControlsCarryNoSession(t, surface, body)
 }
 
 // checkSessionMenu proves the bar's session is one disclosure holding both
@@ -313,32 +318,35 @@ func checkSessionMenu(t *testing.T, surface surfaceChrome, bar string) {
 	}
 }
 
-// checkBandCarriesNoSession proves the mailbox's own band keeps what is
-// mailbox-local: no identity, no sign-out form, no second disclosure of them.
-func checkBandCarriesNoSession(t *testing.T, surface surfaceChrome, body string) {
+// checkMailControlsCarryNoSession proves the mailbox's own controls keep what is
+// mailbox-local: no identity, no sign-out form, no second disclosure of them, and
+// no band above the panes — the row that replaced it is the list column's own,
+// stated once, and only on the page whose pane is the list (v2.0 ticket 08d).
+func checkMailControlsCarryNoSession(t *testing.T, surface surfaceChrome, body string) {
 	t.Helper()
 
-	band, hasBand := mailBand(body)
-	if !hasBand {
-		if surface.shell {
-			t.Errorf("%s is the mailbox shell and lost its band:\n%s", surface.target, body)
-		}
-		if strings.Contains(body, `id="mail-pane"`) {
-			t.Errorf("%s carries the mailbox pane's id; the search results pane names a class, not the shell:\n%s", surface.target, body)
-		}
+	if strings.Contains(body, "mail-band") {
+		t.Errorf("%s still draws the deleted mailbox band above the panes:\n%s", surface.target, body)
+	}
+
+	row, hasRow := mailControls(body)
+	switch {
+	case surface.list && !hasRow:
+		t.Errorf("%s is the mailbox's list and lost the list column's control row:\n%s", surface.target, body)
+	case !surface.list && hasRow:
+		t.Errorf("%s is not the mailbox's message list but carries its control row:\n%s", surface.target, body)
+	}
+	if !hasRow {
 		return
 	}
-	if !surface.shell {
-		t.Errorf("%s is not the mailbox shell but carries .mail-band:\n%s", surface.target, band)
-	}
 	for _, gone := range []string{`class="identity"`, `class="signout"`, `action="/logout"`, `class="mail-menu"`} {
-		if strings.Contains(band, gone) {
-			t.Errorf("%s keeps a second session control in the mailbox band (%s): the header draws it now:\n%s",
-				surface.target, gone, band)
+		if strings.Contains(row, gone) {
+			t.Errorf("%s keeps a second session control in the mailbox's control row (%s): the header draws it now:\n%s",
+				surface.target, gone, row)
 		}
 	}
-	if got := strings.Count(body, `class="mail-band panel"`); got != 1 {
-		t.Errorf("the mailbox band appears %d times on %s, want exactly 1:\n%s", got, surface.target, body)
+	if got := strings.Count(body, `class="list-controls"`); got != 1 {
+		t.Errorf("the mailbox's control row appears %d times on %s, want exactly 1:\n%s", got, surface.target, body)
 	}
 	if !strings.Contains(body, `id="mail-pane"`) {
 		t.Errorf("%s lost the pane id:\n%s", surface.target, body)

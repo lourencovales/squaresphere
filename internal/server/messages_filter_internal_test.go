@@ -273,8 +273,10 @@ func TestMailPageHeaderRendersTheQuickFilter(t *testing.T) {
 		// HX-Replace-Url naming the mail page (v1.7.1 ticket 01); the form no
 		// longer lets htmx take the fragment route from the response URL.
 		`type="hidden" name="refine" value="1"`,
-		// The dedicated search page replaces the header form (ticket 09).
-		`<a class="mail-search-link" href="/mail/search?folder=INBOX">Search</a>`,
+		// The dedicated search page replaces the header form (ticket 09). The
+		// glyph and the words inside it are the phone's and the desktop's two
+		// shapes of one control (v2.0 ticket 08d).
+		`<a class="mail-search-link" aria-label="Search" href="/mail/search?folder=INBOX">`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("mail header missing %q:\n%s", want, body)
@@ -318,7 +320,7 @@ func TestMailHeaderHasNoAdvancedSearchForm(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		`<a class="mail-search-link" href="/mail/search?folder=Archive">Search</a>`,
+		`<a class="mail-search-link" aria-label="Search" href="/mail/search?folder=Archive">`,
 		`id="quick-filter-q"`,
 	} {
 		if !strings.Contains(body, want) {

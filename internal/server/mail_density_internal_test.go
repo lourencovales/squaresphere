@@ -6,11 +6,12 @@ import (
 	"testing"
 )
 
-// TestMailHeaderFoldsTheQuickFilterBehindADisclosure proves the quick filter's
-// criteria live behind one native disclosure in the list header (v1.10 ticket
-// 04): a <details>/<summary> pair, so the disclosure is keyboard-operable and
-// announced by the platform with no ARIA, and it renders open, so the desktop —
-// and a phone whose script never runs — shows the criteria exactly as before.
+// TestMailHeaderFoldsTheQuickFilterBehindADisclosure proves the filter's toggles
+// live behind one native disclosure in the list's control row (v1.10 ticket 04;
+// v2.0 ticket 08d narrowed it to the chips and left the field on the row): a
+// <details>/<summary> pair, so the disclosure is keyboard-operable and announced
+// by the platform with no ARIA, and it renders open, so the desktop — and a phone
+// whose script never runs — shows the criteria exactly as before.
 func TestMailHeaderFoldsTheQuickFilterBehindADisclosure(t *testing.T) {
 	s := messageTestServer(t, &fakeMessageStore{rows: []MailMessage{{UID: 1, Subject: "row"}}})
 
@@ -25,12 +26,12 @@ func TestMailHeaderFoldsTheQuickFilterBehindADisclosure(t *testing.T) {
 	if open < 0 {
 		t.Fatalf("the list header does not open with a filter disclosure:\n%s", body)
 	}
-	summary := strings.Index(body, "<summary>Filter</summary>")
 	form := strings.Index(body, `class="quick-filter"`)
-	close := strings.Index(body[form:], "</details>")
-	if summary < open || form < summary || close < 0 {
-		t.Errorf("the disclosure does not wrap the whole criteria form (details %d, summary %d, form %d, close %d)\n%s",
-			open, summary, form, close, body)
+	summary := strings.Index(body, "<summary>Options</summary>")
+	close := strings.Index(body[summary:], "</details>")
+	if form < 0 || summary < form || close < 0 {
+		t.Errorf("the disclosure does not wrap the filter's toggles inside the filter's own form (form %d, summary %d, close %d)\n%s",
+			form, summary, close, body)
 	}
 	if strings.Contains(body, `class="list-filters" open data-filter-active`) {
 		t.Error("an unfiltered list is marked as filtering")

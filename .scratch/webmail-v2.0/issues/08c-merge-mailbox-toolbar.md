@@ -1,6 +1,13 @@
 # 08c: Merge the mailbox's two bands into one
 
-**Status:** done
+**Status:** superseded by [08d](08d-band-removed-control-row.md)
+
+**Superseded:** the operator rejected the one-band design this ticket shipped:
+the band crossed the sidebar it had nothing to do with and duplicated the filter
+row. 08d removes the band, puts the folder heading in the sidebar and the
+controls in the list column. Everything below is the record of what 08c did, not
+the intended design.
+
 **Type:** task
 **Label:** ready-for-agent
 **Lane:** 2.0 thesis — "One composition: every surface is a page." (chrome budget)

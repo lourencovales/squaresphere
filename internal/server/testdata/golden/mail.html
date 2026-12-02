@@ -60,36 +60,10 @@
 <main id="main" tabindex="-1">
 
 <section class="mail" aria-labelledby="mail-title">
-<header class="mail-band panel">
-<h1 id="mail-title">INBOX</h1>
-<nav class="mail-band-actions" aria-label="Mail actions">
-<button type="button" class="btn-primary" hx-get="/compose" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML">Compose</button>
 
-<a class="mail-search-link" href="/mail/search?folder=INBOX">Search</a>
-</nav>
-<details class="list-filters" open>
-<summary>Filter</summary>
-
-<form class="quick-filter" method="get" action="/mail" role="search" aria-label="Filter this folder"
-hx-get="/mail/messages" hx-select="#message-list" hx-target="#message-list" hx-swap="outerHTML"
-hx-trigger="input delay:250ms, search, change" hx-indicator="#message-list-loading">
-<input type="hidden" name="folder" value="INBOX">
-<input type="hidden" name="refine" value="1">
-<label class="quick-filter-label" for="quick-filter-q">Filter
-<input id="quick-filter-q" class="quick-filter-text" type="search" name="q" value="" autocomplete="off" placeholder="Subject or sender">
-</label>
-<div class="quick-filter-chips" role="group" aria-label="Filter by">
-<label class="quick-filter-chip"><input type="checkbox" name="unread" value="1"><span>Unread</span></label>
-<label class="quick-filter-chip"><input type="checkbox" name="flagged" value="1"><span>Flagged</span></label>
-<label class="quick-filter-chip"><input type="checkbox" name="attachments" value="1"><span>Attachments</span></label>
-</div>
-<noscript><button type="submit">Apply filter</button></noscript>
-</form>
-</details>
-</header>
 <div class="mail-body">
 <aside class="folder-pane panel" aria-label="Mail folders">
-<h2 class="folder-heading visually-hidden">Folders</h2>
+<h1 id="mail-title">INBOX</h1>
 
 <p class="panel empty-state" id="folder-list">No folders</p>
 
@@ -100,6 +74,31 @@ hx-trigger="input delay:250ms, search, change" hx-indicator="#message-list-loadi
 
 <section class="mail-pane panel" id="mail-pane" aria-label="Message list">
 
+<div class="list-controls">
+
+<button type="button" class="btn-primary mail-compose" aria-label="Compose" hx-get="/compose" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML"><span class="mail-action-glyph" aria-hidden="true"></span><span class="mail-action-label">Compose</span></button>
+
+<a class="mail-search-link" aria-label="Search" href="/mail/search?folder=INBOX"><span class="mail-action-glyph" aria-hidden="true"></span><span class="mail-action-label">Search</span></a>
+
+<form class="quick-filter" method="get" action="/mail" role="search" aria-label="Filter this folder"
+hx-get="/mail/messages" hx-select="#message-list" hx-target="#message-list" hx-swap="outerHTML"
+hx-trigger="input delay:250ms, search, change" hx-indicator="#message-list-loading">
+<input type="hidden" name="folder" value="INBOX">
+<input type="hidden" name="refine" value="1">
+<label class="quick-filter-label" for="quick-filter-q">Filter</label>
+<input id="quick-filter-q" class="quick-filter-text" type="search" name="q" value="" autocomplete="off" placeholder="Subject or sender" aria-label="Filter">
+
+<details class="list-filters" open>
+<summary>Options</summary>
+<div class="quick-filter-chips" role="group" aria-label="Filter by">
+<label class="quick-filter-chip"><input type="checkbox" name="unread" value="1"><span>Unread</span></label>
+<label class="quick-filter-chip"><input type="checkbox" name="flagged" value="1"><span>Flagged</span></label>
+<label class="quick-filter-chip"><input type="checkbox" name="attachments" value="1"><span>Attachments</span></label>
+</div>
+</details>
+<noscript><button type="submit">Apply filter</button></noscript>
+</form>
+</div>
 
 <div class="message-list" id="message-list" data-folder="INBOX" data-density="auto" hx-indicator="#message-list-loading" data-mode="mail">
 

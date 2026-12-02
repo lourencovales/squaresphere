@@ -51,13 +51,14 @@ func TestAppCSSDensityAdjustsOnlyThePitch(t *testing.T) {
 	}
 }
 
-// TestAppCSSPhoneCollapsesTheFilterCriteria proves the phone spends one row on
-// the quick filter until the user asks for the criteria: the block is a native
-// disclosure whose summary is a touch-target row, so the caption, field and
-// chips it holds stop costing the fold every load — ~107px, measured as 200px
-// closed against 307px open at 390×844 (v1.10 ticket 04).
+// TestAppCSSPhoneCollapsesTheFilterCriteria proves the phone spends one segment of
+// the row on the filter's toggles until the user asks for them: they are a native
+// disclosure whose summary is a touch-target control, so the chips stop costing
+// the fold every load — ~87px, measured as 200px closed against 307px open at
+// 390×844 before the field moved onto the row (v1.10 ticket 04; v2.0 ticket 08d
+// took the field out of the disclosure and left only the toggles in it).
 // Above the breakpoint the summary is not rendered at all — the desktop keeps
-// the whole block on screen with no disclosure chrome and no extra click.
+// the chips on screen with no disclosure chrome and no extra click.
 func TestAppCSSPhoneCollapsesTheFilterCriteria(t *testing.T) {
 	css := servedStylesheet(t)
 
@@ -78,11 +79,8 @@ func TestAppCSSPhoneCollapsesTheFilterCriteria(t *testing.T) {
 			t.Errorf("the phone summary is not a control row; missing %q:\n%s", want, phone)
 		}
 	}
-	// The stranded field and the chips are what the disclosure holds: their own
-	// phone rules stay, so opening it gives back the criteria unchanged.
-	if !strings.Contains(phoneRule(t, css, ".quick-filter-label"), "flex: 1 1 100%") {
-		t.Error("the phone dropped the search field's full-row treatment inside the disclosure")
-	}
+	// The chips are what the disclosure holds: their own phone rule stays, so
+	// opening it gives back the criteria unchanged.
 	if !strings.Contains(phoneRule(t, css, ".quick-filter-chips"), "overflow-x: auto") {
 		t.Error("the phone chip row no longer scrolls inside itself")
 	}
@@ -123,19 +121,19 @@ func TestAppCSSPhoneFoldsTheQuotaIntoTheFolderStrip(t *testing.T) {
 	}
 }
 
-// TestAppCSSPhoneCompressesTheChrome proves the band stops spending the
-// ladder on itself: at phone width it is one control-height row carrying the
-// title, Compose, Search and the filter's summary, on rungs rather than the
-// literals it shipped with.
+// TestAppCSSPhoneCompressesTheChrome proves the list's control row stops
+// spending the ladder on itself: at phone width it is one control-height row
+// carrying Compose, Search, the filter's field and the toggles' summary, on rungs
+// rather than the literals it shipped with.
 func TestAppCSSPhoneCompressesTheChrome(t *testing.T) {
 	css := servedStylesheet(t)
-	band := phoneRule(t, css, ".mail-band")
-	if !strings.Contains(band, "min-height: var(--control-height-touch)") {
-		t.Errorf("the phone band is not a control-height row:\n%s", band)
+	row := phoneRule(t, css, ".list-controls")
+	if !strings.Contains(row, "min-height: var(--control-height-touch)") {
+		t.Errorf("the phone's control row is not a control-height row:\n%s", row)
 	}
 	for _, banned := range []string{"0.4rem", "0.5rem"} {
-		if strings.Contains(band, banned) {
-			t.Errorf("the phone band still states the literal %q instead of a rung:\n%s", banned, band)
+		if strings.Contains(row, banned) {
+			t.Errorf("the phone's control row still states the literal %q instead of a rung:\n%s", banned, row)
 		}
 	}
 }

@@ -413,48 +413,45 @@ a[aria-current="page"] {
 /* The mailbox composes from the grammar rather than inventing geometry: the
  * layout's app bar carries navigation and the session on every page, the panes
  * are the grammar's two tracks, and every block inside them spaces on the
- * ladder. The band above the panes is mailbox-local — the folder on screen, the
- * two actions that refine it (Compose and Search) and the list's own criteria —
- * so it is one row, not the two the old toolbar-plus-filter stack made of it
- * (v2.0 ticket 08c).
+ * ladder. Nothing spans the page above the panes (v2.0 ticket 08d): the folder
+ * on screen is the sidebar's heading, and the mailbox's own controls are the
+ * list column's first block, inside the pane.
  */
 
 .mail {
   padding: var(--space-3);
 }
 
-.mail-band {
+/* The folder on screen, at the top of the sidebar's folder list: the page's one
+ * h1, and the sidebar's current-folder indicator spoken as the outline. The
+ * sidebar already marks the loaded folder on its row (aria-current and the
+ * selected row's ink); this is that same fact, named once. */
+.folder-pane h1 {
+  font-size: var(--text-title);
+  margin: 0 0 var(--space-2);
+}
+
+/* The list column's one control row (v2.0 ticket 08d): Compose, Search, the
+ * filter's field and the filter's toggles, in that order. The row reads from the
+ * column's leading edge and the field takes its spare width, so the controls
+ * never spread across the column with a dead middle the way a page toolbar did.
+ * It sits inside #mail-pane and above #message-list: a message or a compose form
+ * replacing the pane takes the row with it, which is what the list's criteria
+ * want — a pane that is not the list has nothing to refine. */
+.list-controls {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
-  align-items: center;
-  /* The band composes .panel for its surface, edge and corner; only the inset is
-   * its own. A compact --space-2 block inset keeps it the height the shell's
-   * chrome budget gives it — the panel's middle rung would add a step above and
-   * below the title for no reading gain. */
-  padding: var(--space-2) var(--space-3);
-  margin-bottom: var(--space-3);
-}
-
-/* The folder title takes the row's leading edge; Compose, Search and the filter
- * follow it on the trailing one, because the actions are pushed there by the
- * title's own growth: the h1 is the only item that grows, so a long folder name
- * shortens and the controls stay at the end. */
-.mail-band h1 {
-  font-size: var(--text-title);
-  margin: 0;
-  margin-right: auto;
-}
-
-.mail-band-actions {
-  display: flex;
-  /* Compose is a control and Search is the link beside it with no box of its
-   * own, so without this Search stretched to the button's 36px and kept its text
-   * at the top of it: the link's ink sat 7px above the row's centre and 9px
-   * above the Compose label. Centred, not baseline, because the app bar above
-   * this row is centred and so are the sheet's other action rows. */
   align-items: center;
   gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+/* Compose and Search carry a glyph beside their words and one markup at every
+ * width: above the phone breakpoint the words are the control and the glyph is
+ * not drawn; at the phone breakpoint the words fold into the accessible name
+ * and the glyph is the control (the 44rem block below). */
+.mail-action-glyph {
+  display: none;
 }
 
 /* == surface: search page ==
@@ -1130,43 +1127,45 @@ a[aria-current="page"] {
  * rather than overflowing the pane, and its field is a field, not a bar — it
  * stops at the form measure rather than growing with the pane. */
 .quick-filter {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-3);
-  align-items: center;
+  /* The field and the toggles are items of the list's control row, not a box of
+   * their own: a block here would put the form's own gap and wrap inside the
+   * row's, so the row would no longer be one row. */
+  display: contents;
 }
 
+/* The field's caption, on the row beside the field rather than above it: the row
+ * is a control line, and a stacked caption would make it two. */
 .quick-filter-label {
-  display: flex;
-  flex-direction: column;
   font-size: 0.8rem;
   color: var(--text-muted);
+  white-space: nowrap;
 }
 
+/* The field takes the row's spare width up to the form measure, which is what
+ * keeps the controls left-aligned: without a growing field the toggles would
+ * follow the two actions and leave the column's width empty at the end. */
 .quick-filter-text {
+  flex: 1 1 auto;
   min-width: 10rem;
   max-width: var(--measure-form);
 }
 
-/* The criteria are a disclosure (v1.10 ticket 04): on every width above the
- * breakpoint the block is drawn as it always was, with no summary to open and
- * no click to make. The template renders the details open, and the details
+/* The toggles are a disclosure (v1.10 ticket 04): on every width above the
+ * breakpoint they are drawn inline as they always were, with no summary to open
+ * and no click to make. The template renders the details open, and the details
  * flattens (display: contents, the same shape .app-bar-menu takes above its
- * breakpoint) so the quick-filter form is an item of the band's row rather than
- * a block under it. Chrome hides a closed details' contents in the
+ * breakpoint) so the chips are an item of the list's control row rather than a
+ * block under it. Chrome hides a closed details' contents in the
  * ::details-content box, so that box is flattened and revealed too.
- * Below 48rem the summary is the block's one control: opening it adds the
- * criteria to the band instead of replacing a row, which is why it takes a row
- * of its own there.
+ * Below 48rem the summary is the toggles' one control: opening it adds the chips
+ * to the row's next line instead of squeezing the field, which is why it takes a
+ * line of its own there.
  *
- * The rule below is why the band may hold the filter at all: the filter refines
- * the list, so it is drawn only while #message-list is on screen. A message, a
- * compose form or a delete confirmation in the pane replaces the pane's content
- * with a bare fragment, and the band — outside the pane, so that it survives
- * those swaps — would otherwise keep a field aimed at a #message-list that no
- * longer exists. It is CSS rather than a script's class because a selector on
- * the live DOM is re-evaluated by every htmx swap, with no event to miss and no
- * state to forget. */
+ * Nothing hides the filter when the pane is not the list, and nothing needs to:
+ * the row lives inside #mail-pane (v2.0 ticket 08d), so a message, a compose form
+ * or a delete confirmation replacing the pane takes the field with it. The rule
+ * that did this from CSS (`.mail:not(:has(#message-list)) .list-filters`) existed
+ * only because the row outlived the pane, and it went with the row's move. */
 .list-filters {
   display: contents;
 }
@@ -1177,10 +1176,6 @@ a[aria-current="page"] {
 }
 
 .list-filters > summary {
-  display: none;
-}
-
-.mail:not(:has(#message-list)) .list-filters {
   display: none;
 }
 
@@ -2174,26 +2169,27 @@ kbd {
     padding: var(--space-2);
   }
 
-  /* The band compresses to one control-height row carrying the title, Compose,
-   * Search and the filter's summary (v2.0 ticket 08c): the phone cannot spend a
-   * desktop band's padding on it. */
-  .mail-band {
-    gap: var(--space-1) var(--space-2);
-    padding: 0 var(--space-2);
+  /* The list's control row compresses to one control-height row (v2.0 ticket
+   * 08d): the phone cannot spend a desktop row's gap on it. The gap is one rung
+   * because four controls and a 44px pair of actions have to share 320px of
+   * content at 360px. */
+  .list-controls {
+    gap: var(--space-1);
     min-height: var(--control-height-touch);
     margin-bottom: var(--space-2);
   }
 
-  /* Compose and Search both stay visible (v2.0 ticket 08): with the session
-   * controls gone from this band, the only thing the old Menu disclosure hid
-   * was Search — one link beside one button, which fits the row the title shares
-   * with them. Navigation needs no rule here: modes are the layout's app bar,
-   * which the phone keeps, and the bar's own phone shape is stated beside its
-   * rules (v2.0 ticket 08b), not from here. */
+  /* The field's caption folds into the field's own name here: the row has no
+   * width to spend on a caption beside the two actions and the toggles, and the
+   * field carries aria-label="Filter", so the caption is dropped rather than
+   * carried at zero width. */
+  .quick-filter-label {
+    display: none;
+  }
 
-  /* The disclosure is a real disclosure again below the breakpoint: the wide
-   * rules flattened it into the band's row, so here it is a box, closed means
-   * closed, and the summary is the only thing it spends on the row. */
+  /* A real disclosure again below the breakpoint: the wide rules flattened it
+   * into the row, so here it is a box, closed means closed, and the summary is
+   * the only thing it spends on the row. */
   .list-filters {
     display: block;
   }
@@ -2236,7 +2232,7 @@ kbd {
     cursor: pointer;
   }
 
-  /* Open, the criteria take a row of the band rather than squeezing the title,
+  /* Open, the chips take a line of the row rather than squeezing the field,
    * Compose and Search, and the summary heads them instead of running into
    * them. */
   .list-filters[open] {
@@ -2247,14 +2243,11 @@ kbd {
     margin-bottom: var(--space-2);
   }
 
-  /* The label takes the row and the field fills it, so the filter stays one
-   * block above the rows instead of sharing a line with the chips. */
-  .quick-filter-label {
-    flex: 1 1 100%;
-  }
-
+  /* The field keeps the row and takes every pixel the two actions and the
+   * toggles' summary leave it, so the phone still refines the list it is
+   * reading instead of folding the field away behind a tap. */
   .quick-filter-text {
-    width: 100%;
+    flex: 1 1 auto;
     min-width: 0;
   }
 
@@ -2284,6 +2277,15 @@ kbd {
     align-items: center;
     gap: var(--space-2);
     padding: var(--space-1) var(--space-2);
+  }
+
+  /* The heading is the strip's leading label: the loaded folder named once, in
+   * the row of chips it belongs to, rather than a line above them the strip
+   * cannot afford. */
+  .folder-pane h1 {
+    flex: 0 0 auto;
+    margin: 0;
+    white-space: nowrap;
   }
 
   .folder-list {
@@ -2547,6 +2549,71 @@ kbd {
     justify-content: center;
     min-height: 2.75rem;
     padding: 0.4rem var(--space-3);
+  }
+}
+
+/* The list's controls at phone width (v2.0 ticket 08d): Compose and Search become
+ * 44x44 glyph buttons and their words fold into their accessible names, while the
+ * filter keeps the row — the field is the one control a phone that is refining a
+ * list cannot do without.
+ *
+ * The arithmetic comes from this sheet's own numbers rather than from a browser
+ * (the verification run measures it): the row's content is the window less the
+ * page inset (--space-2 a side) and the pane's inset (--space-2 a side), so 328px
+ * at 360x640 and 358px at 390x844. Two 44px boxes, the toggles' summary ("Options"
+ * at the body step plus its --space-2 insets, ~70px) and three --space-1 gaps
+ * (12px) are 170px, which leaves the field 158px at 360 and 188px at 390. One
+ * row, no wrap, and no target under the 44px floor.
+ *
+ * The breakpoint is the session control's own 44rem, not the layout's 48rem: a
+ * 700px window has room for the words beside a field, so the glyph-only shape is
+ * reserved for the widths that do not.
+ */
+@media (max-width: 44rem) {
+  .mail-compose,
+  .mail-search-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--control-height-touch);
+    height: var(--control-height-touch);
+    padding: 0;
+  }
+
+  /* Search is a bare link above this width; here it is the row's second glyph
+   * button, painted as a secondary control. */
+  .mail-search-link {
+    background: var(--surface-muted);
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius);
+    color: var(--text);
+  }
+
+  /* The words are the controls' accessible names (aria-label on each control),
+   * so nothing is unsaid when they stop being drawn. */
+  .mail-action-label {
+    display: none;
+  }
+
+  /* The glyph is a 1rem masked SVG in the control's own ink — the technique the
+   * app bar's session glyph and the list's state glyphs use — so it takes the
+   * colour of the control it sits in and reads in both schemes without a colour
+   * of its own. */
+  .mail-action-glyph {
+    display: block;
+    width: 1rem;
+    height: 1rem;
+    background-color: currentColor;
+    -webkit-mask: var(--glyph) center / 1rem 1rem no-repeat;
+    mask: var(--glyph) center / 1rem 1rem no-repeat;
+  }
+
+  .mail-compose .mail-action-glyph {
+    --glyph: url("/static/icons/icon-compose.svg");
+  }
+
+  .mail-search-link .mail-action-glyph {
+    --glyph: url("/static/icons/icon-search.svg");
   }
 }
 

@@ -33,8 +33,7 @@ func TestAppCSSMailSurfacesSpaceOnTheLadder(t *testing.T) {
 
 	for _, sel := range []string{
 		".mail",
-		".mail-band",
-		".mail-band-actions",
+		".list-controls",
 		".folder-pane,\n.mail-pane",
 		".folder-link",
 		".folder-quota",
@@ -557,7 +556,7 @@ func TestAppCSSMailRegionSitsBesideTheMailRules(t *testing.T) {
 	if start < 0 {
 		t.Fatal("app.css has no /* == surface: mail == */ banner")
 	}
-	for _, sel := range []string{".mail-band", ".mail-body", ".quick-filter", ".search-page"} {
+	for _, sel := range []string{".list-controls", ".mail-body", ".quick-filter", ".search-page"} {
 		if i := strings.Index(css, "\n"+sel+" {\n"); i < start {
 			t.Errorf("%s is declared before the mail banner", sel)
 		}
@@ -569,28 +568,27 @@ func TestAppCSSMailRegionSitsBesideTheMailRules(t *testing.T) {
 	}
 }
 
-// TestAppCSSFlattensTheBandDisclosureAndHidesItWithTheList proves the two rules
-// that let the criteria ride the band's row (v2.0 ticket 08c), both of them on
-// the disclosure itself rather than on a second band.
+// TestAppCSSFlattensTheTogglesIntoTheRowAndRestoresThemAtPhoneWidth proves the
+// two shapes the filter's toggles take (v2.0 ticket 08d), both of them on the
+// disclosure itself rather than on a second row.
 //
 // Above the breakpoint the details flattens (display: contents, the shape
-// .app-bar-menu takes above its own breakpoint) so the quick-filter form is an
-// item of the band's row, and Chrome's ::details-content box is flattened and
+// .app-bar-menu takes above its own breakpoint) so the chips are an item of the
+// list's control row, and Chrome's ::details-content box is flattened and
 // revealed too — a flattened details still hides that box while it is closed.
 //
-// The `.mail:not(:has(#message-list))` rule is what lets the band carry a filter
-// at all: a message, a compose form or a delete confirmation replaces the pane's
-// content with a bare fragment, and the band sits outside the pane so that it
-// survives those swaps. Without the rule the field would outlive the list it
-// refines and aim at a target that is no longer on the page. A selector on the
-// live DOM is re-evaluated by every htmx swap, which is why it is CSS and not a
-// script's class; the visible/hidden reading itself is the browser's
-// BAND-FILTER check, because this test reads declarations and cannot see paint.
-func TestAppCSSFlattensTheBandDisclosureAndHidesItWithTheList(t *testing.T) {
+// Below 48rem the summary is the toggles' one control and the chips take a line
+// of their own when it is opened, which is what keeps them off the field.
+//
+// Nothing here hides the filter when the pane is not the list: the row lives
+// inside #mail-pane now, so a message, a compose form or a confirmation replaces
+// it. The rule that used to do that from CSS — the `:has()` selector — is gone,
+// and this test asserts its absence rather than its shape.
+func TestAppCSSFlattensTheTogglesIntoTheRowAndRestoresThemAtPhoneWidth(t *testing.T) {
 	css := servedStylesheet(t)
 
 	if !strings.Contains(cssRule(t, css, ".list-filters"), "display: contents") {
-		t.Errorf("the wide shape does not flatten the filter disclosure into the band's row:\n%s", cssRule(t, css, ".list-filters"))
+		t.Errorf("the wide shape does not flatten the toggles into the list's control row:\n%s", cssRule(t, css, ".list-filters"))
 	}
 	box := cssRule(t, css, ".list-filters::details-content")
 	for _, want := range []string{"content-visibility: visible", "display: contents"} {
@@ -598,22 +596,94 @@ func TestAppCSSFlattensTheBandDisclosureAndHidesItWithTheList(t *testing.T) {
 			t.Errorf("the flattened disclosure still hides its contents; missing %q:\n%s", want, box)
 		}
 	}
-
-	hidden := cssRule(t, css, ".mail:not(:has(#message-list)) .list-filters")
-	if !strings.Contains(hidden, "display: none") {
-		t.Errorf("the band's filter is drawn over a pane that is not the list, so it aims at a #message-list that is not there:\n%s", hidden)
+	for _, decl := range cssDeclarations(css) {
+		if !strings.Contains(decl.selector, ":has(#message-list)") {
+			continue
+		}
+		t.Errorf("%s hides the filter by the list's presence (%s: %s); the row lives inside the pane, so nothing can outlive the list",
+			decl.selector, decl.property, decl.value)
 	}
 
-	// The phone restores a real disclosure: closed hides the criteria, and an
-	// opened one takes a row of the band instead of squeezing the title, Compose
-	// and Search.
+	// The phone restores a real disclosure: closed hides the chips, and an opened
+	// one takes a line of the row instead of squeezing the field.
 	if phone := phoneRule(t, css, ".list-filters"); !strings.Contains(phone, "display: block") {
 		t.Errorf("the phone keeps the flattened disclosure, so it has no row to open:\n%s", phone)
 	}
 	if closed := phoneRule(t, css, ".list-filters::details-content"); !strings.Contains(closed, "content-visibility: hidden") {
-		t.Errorf("the phone's closed filter still paints its criteria:\n%s", closed)
+		t.Errorf("the phone's closed toggles still paint their chips:\n%s", closed)
 	}
 	if open := phoneRule(t, css, ".list-filters[open]"); !strings.Contains(open, "flex: 1 0 100%") {
-		t.Errorf("the opened criteria do not take a row of their own; they would squeeze the band:\n%s", open)
+		t.Errorf("the opened toggles do not take a line of their own; they would squeeze the field:\n%s", open)
+	}
+}
+
+// TestAppCSSPhoneTurnsTheMailActionsIntoGlyphButtons proves the phone's half of
+// the row (v2.0 ticket 08d): Compose and Search are 44x44 boxes holding a 1rem
+// masked glyph, and the words they carry above the breakpoint fold into the
+// controls' accessible names instead of costing the row's width.
+//
+// The glyph is a mask painted with currentColor, the technique the app bar's
+// session glyph uses, so it needs no colour of its own and reads in both schemes.
+// The box is the control scale's touch step, not a number this rule invents.
+func TestAppCSSPhoneTurnsTheMailActionsIntoGlyphButtons(t *testing.T) {
+	css := servedStylesheet(t)
+	const menuBreakpoint = "(max-width: 44rem)"
+
+	boxes := cssRuleInMedia(t, css, menuBreakpoint, ".mail-compose,\n  .mail-search-link")
+	for _, want := range []string{
+		"width: var(--control-height-touch)",
+		"height: var(--control-height-touch)",
+		"justify-content: center",
+		"padding: 0",
+	} {
+		if !strings.Contains(boxes, want) {
+			t.Errorf("the phone's mail actions are not 44x44 glyph buttons; missing %q:\n%s", want, boxes)
+		}
+	}
+	if labels := cssRuleInMedia(t, css, menuBreakpoint, ".mail-action-label"); !strings.Contains(labels, "display: none") {
+		t.Errorf("the phone still draws the actions' words, so the row pays for both shapes:\n%s", labels)
+	}
+	glyph := cssRuleInMedia(t, css, menuBreakpoint, ".mail-action-glyph")
+	for _, want := range []string{
+		"display: block",
+		"background-color: currentColor",
+		"mask: var(--glyph)",
+	} {
+		if !strings.Contains(glyph, want) {
+			t.Errorf("the phone's action glyph is not a currentColor mask; missing %q:\n%s", want, glyph)
+		}
+	}
+	for _, action := range []struct{ rule, icon string }{
+		{".mail-compose .mail-action-glyph", "icon-compose.svg"},
+		{".mail-search-link .mail-action-glyph", "icon-search.svg"},
+	} {
+		if rule := cssRuleInMedia(t, css, menuBreakpoint, action.rule); !strings.Contains(rule, action.icon) {
+			t.Errorf("%s does not point at %s:\n%s", action.rule, action.icon, rule)
+		}
+	}
+}
+
+// TestAppCSSPhoneKeepsTheFieldInTheRow proves the phone's row is one row: the
+// field takes every pixel the two actions and the toggles' summary leave it, so a
+// phone refines the list it is reading without a tap (v2.0 ticket 08d). The
+// caption folds into the field's own name — the input carries aria-label="Filter"
+// — because a caption beside the field is width the row does not have.
+func TestAppCSSPhoneKeepsTheFieldInTheRow(t *testing.T) {
+	css := servedStylesheet(t)
+
+	field := phoneRule(t, css, ".quick-filter-text")
+	for _, want := range []string{"flex: 1 1 auto", "min-width: 0"} {
+		if !strings.Contains(field, want) {
+			t.Errorf("the phone's field does not take the row's spare width; missing %q:\n%s", want, field)
+		}
+	}
+	if caption := phoneRule(t, css, ".quick-filter-label"); !strings.Contains(caption, "display: none") {
+		t.Errorf("the phone still spends row width on the field's caption:\n%s", caption)
+	}
+	row := phoneRule(t, css, ".list-controls")
+	for _, want := range []string{"gap: var(--space-1)", "min-height: var(--control-height-touch)"} {
+		if !strings.Contains(row, want) {
+			t.Errorf("the phone's control row is not one control-height row; missing %q:\n%s", want, row)
+		}
 	}
 }
