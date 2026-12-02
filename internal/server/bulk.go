@@ -374,10 +374,12 @@ type BulkDeleteConfirmView struct {
 	Attachments bool
 }
 
-// handleMailBulkDeleteConfirm renders the batch delete confirmation into the
-// pane, so Delete asks before it expunges. It names the count and the folder so
-// the user can tell which selection is about to go, and its form carries the UID
-// set through to the POST. The route is a GET like the per-message confirmation,
+// handleMailBulkDeleteConfirm renders the mailbox page with the batch delete
+// confirmation in #mail-pane, so Delete asks before it expunges. It names the
+// count and the folder so the user can tell which selection is about to go, and
+// its form carries the UID set through to the POST. Every entry path is answered
+// with the one mailbox document and the swap site's hx-select picks the pane out
+// of it (v2.0 ticket 02). The route is a GET like the per-message confirmation,
 // and it reads no mail: nothing here writes.
 func (s *Server) handleMailBulkDeleteConfirm(w http.ResponseWriter, r *http.Request) {
 	user, ok := UserFromContext(r.Context())
@@ -403,8 +405,18 @@ func (s *Server) handleMailBulkDeleteConfirm(w http.ResponseWriter, r *http.Requ
 		Flagged:     q.Filter.Flagged,
 		Attachments: q.Filter.Attachments,
 	}
-	if err := s.render.Render(w, r, "bulk-delete-confirm", view); err != nil {
+	shell := s.mailShell(r.Context(), user, q.Mailbox)
+	fragment, err := s.render.Fragment("bulk-delete-confirm", view)
+	if err != nil {
 		s.logger.ErrorContext(r.Context(), "render bulk delete confirmation",
+			"request_id", RequestID(r.Context()), "error", err)
+		s.renderError(w, r, http.StatusInternalServerError, "")
+		return
+	}
+	shell.Pane = fragment
+	shell.PaneLabel = "Delete messages"
+	if err := s.render.RenderPage(w, r, "mail", shell); err != nil {
+		s.logger.ErrorContext(r.Context(), "render bulk delete confirmation page",
 			"request_id", RequestID(r.Context()), "error", err)
 		s.renderError(w, r, http.StatusInternalServerError, "")
 	}

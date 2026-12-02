@@ -91,10 +91,13 @@ type MessageDeleteConfirmView struct {
 	CSRFToken string
 }
 
-// handleMailDeleteConfirm renders the delete confirmation for one message into
-// the pane, so Delete asks before it expunges. The POST handler it submits to is
-// unchanged, and the subject and sender are loaded through the same opener the
-// message view uses so the confirmation can name the message.
+// handleMailDeleteConfirm renders the mailbox page with the delete confirmation
+// for one message in #mail-pane, so Delete asks before it expunges. Every entry
+// path — a click, a typed URL, a reload, a history restore — is answered with the
+// one mailbox document, and the swap site's hx-select picks the pane out of it
+// (v2.0 ticket 02). The POST handler it submits to is unchanged, and the subject
+// and sender are loaded through the same opener the message view uses so the
+// confirmation can name the message.
 func (s *Server) handleMailDeleteConfirm(w http.ResponseWriter, r *http.Request) {
 	user, ok := UserFromContext(r.Context())
 	if !ok {
@@ -119,8 +122,18 @@ func (s *Server) handleMailDeleteConfirm(w http.ResponseWriter, r *http.Request)
 			view.From = addressList(opened.Message.Header.From)
 		}
 	}
-	if err := s.render.Render(w, r, "message-delete-confirm", view); err != nil {
+	shell := s.mailShell(r.Context(), user, folder)
+	fragment, err := s.render.Fragment("message-delete-confirm", view)
+	if err != nil {
 		s.logger.ErrorContext(r.Context(), "render message delete confirmation",
+			"request_id", RequestID(r.Context()), "error", err)
+		s.renderError(w, r, http.StatusInternalServerError, "")
+		return
+	}
+	shell.Pane = fragment
+	shell.PaneLabel = "Delete message"
+	if err := s.render.RenderPage(w, r, "mail", shell); err != nil {
+		s.logger.ErrorContext(r.Context(), "render message delete confirmation page",
 			"request_id", RequestID(r.Context()), "error", err)
 		s.renderError(w, r, http.StatusInternalServerError, "")
 	}

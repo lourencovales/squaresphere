@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
 )
 
 // updateRenderBaseline rewrites the baselines instead of comparing against them.
@@ -21,8 +23,9 @@ var updateRenderBaseline = flag.Bool("update-render-baseline", false,
 
 // plainGETBaselines is the document a page load must render, pinned byte for
 // byte: the mailbox and the calendar, the two surfaces v2.0 ticket 03 promised
-// not to move while it replaced the layout's view model, and the mailbox list
-// route, whose page v2.0 ticket 04 converted from a bare list.
+// not to move while it replaced the layout's view model; the mailbox list route,
+// whose page v2.0 ticket 04 converted from a bare list; and the two delete
+// confirmations, which v2.0 ticket 05 converted the same way.
 //
 // This is a golden, not a substring check, on purpose: ticket 03's whole risk
 // was that restructuring the renderer shifted markup nobody was looking at. A
@@ -45,6 +48,26 @@ func TestPlainGETRendersTheBaseline(t *testing.T) {
 			target:  "/mail/messages?folder=INBOX",
 			server:  func(t *testing.T) *Server { return messageTestServer(t, &fakeMessageStore{}) },
 			handler: func(s *Server) http.HandlerFunc { return s.handleMailMessages },
+		},
+		{
+			name:   "mail-message-delete-confirm",
+			target: "/mail/message/delete/confirm?folder=INBOX&page=1&uid=42",
+			server: func(t *testing.T) *Server {
+				return actionTestServer(t, &fakeMessageStore{}, &fakeMessageSource{opened: &OpenedMessage{
+					UID: 42,
+					Message: &mailparse.Message{Header: mailparse.Header{
+						Subject: "Quarterly report",
+						From:    []mailparse.Address{{Name: "Ada Example", Mailbox: "ada", Host: "example.test"}},
+					}},
+				}}, nil)
+			},
+			handler: func(s *Server) http.HandlerFunc { return s.handleMailDeleteConfirm },
+		},
+		{
+			name:    "mail-bulk-delete-confirm",
+			target:  "/mail/bulk/delete/confirm?folder=INBOX&page=1&uid=42&uid=41",
+			server:  func(t *testing.T) *Server { return bulkTestServer(t, &fakeMessageStore{}, &fakeBulkActions{}) },
+			handler: func(s *Server) http.HandlerFunc { return s.handleMailBulkDeleteConfirm },
 		},
 		{
 			name:    "calendar",

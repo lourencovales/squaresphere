@@ -6,12 +6,18 @@
      data-bulk-count node is the count the script writes and announces. The
      buttons carry the intent (action=flag|unflag) and the form's hidden fields
      carry the view, so the quick filter's `flagged` chip and the action never
-     share a name. */}}
+     share a name.
+
+     Delete's hx-get asks for the confirmation, which is a mailbox page: hx-select
+     picks #mail-pane out of that document and outerHTML puts it back, so the
+     response's whole document never nests inside the page (v2.0 ticket 05). The
+     target stays the pane; widening it to #main buys nothing and tells htmx to
+     discard the shell the reader is in. */}}
 <div class="bulk-actions" data-bulk-actions hidden role="group" aria-label="Selected messages">
 <p class="bulk-count" data-bulk-count>0 selected</p>
 <button type="submit" class="bulk-flag" name="action" value="flag">Flag</button>
 <button type="submit" class="bulk-unflag" name="action" value="unflag">Unflag</button>
-<button type="submit" class="bulk-delete btn-danger" formaction="{{.BulkDeleteConfirmURL}}" formmethod="get" hx-get="{{.BulkDeleteConfirmURL}}" hx-include="#bulk-form [name='uid']" hx-target="#mail-pane" hx-swap="innerHTML">Delete</button>
+<button type="submit" class="bulk-delete btn-danger" formaction="{{.BulkDeleteConfirmURL}}" formmethod="get" hx-get="{{.BulkDeleteConfirmURL}}" hx-include="#bulk-form [name='uid']" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML">Delete</button>
 <button type="button" class="bulk-clear" data-bulk-clear>Clear</button>
 {{/* The move control (ticket 07, D25): a labelled native select of the account's
      folder tree, indented to show nesting, and its button. Both live inside

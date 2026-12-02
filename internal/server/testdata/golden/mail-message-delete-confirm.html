@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#232a2e">
+<meta name="theme-color" content="#f4f0d9" media="(prefers-color-scheme: light)">
+<title>Webmail</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icons/icon-192.png" sizes="192x192">
+<link rel="apple-touch-icon" href="/static/icons/icon-192.png">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/htmx.min.js" defer></script>
+<script src="/static/compose.js" defer></script>
+<script src="/static/dialog-guard.js" defer></script>
+<script src="/static/keyboard.js" defer></script>
+<script src="/static/realtime.js" defer></script>
+<script src="/static/nav.js" defer></script>
+<script src="/static/ui.js" defer></script>
+<script src="/static/toast.js" defer></script>
+<script src="/static/selection.js" defer></script>
+<script src="/static/calendar-alarms.js" defer></script>
+<script src="/static/pwa.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+
+<div id="announce-polite" class="visually-hidden" role="status" aria-atomic="true"></div>
+<div id="announce-assertive" class="visually-hidden" role="alert" aria-atomic="true"></div>
+
+<header class="app-bar">
+<nav class="app-bar-modes" aria-label="Modes">
+
+<a href="/mail" aria-current="page">Mail</a>
+
+<a href="/calendar" >Calendar</a>
+
+<a href="/contacts" >Contacts</a>
+
+<a href="/settings" >Settings</a>
+
+<a href="/filters" >Filters</a>
+</nav>
+</header>
+<main id="main" tabindex="-1">
+
+<section class="mail" aria-labelledby="mail-title">
+<header class="mail-toolbar panel">
+<h1 id="mail-title">INBOX</h1>
+<nav class="mail-toolbar-actions" aria-label="Mail actions">
+<button type="button" class="btn-primary" hx-get="/compose" hx-target="#mail-pane" hx-swap="innerHTML">Compose</button>
+
+<a class="mail-search-link" href="/mail/search?folder=INBOX">Search</a>
+</nav>
+<details class="mail-menu">
+<summary>Menu</summary>
+<nav aria-label="Mail menu">
+<a class="mail-search-link" href="/mail/search?folder=INBOX">Search</a>
+<span class="identity">Signed in as test1@example.test</span>
+<form method="post" action="/logout" hx-post="/logout" hx-target="#main" hx-swap="innerHTML">
+<input type="hidden" name="csrf_token" value="">
+<button type="submit">Sign out</button>
+</form>
+</nav>
+</details>
+<span class="identity">Signed in as test1@example.test</span>
+<form class="signout" method="post" action="/logout" hx-post="/logout" hx-target="#main" hx-swap="innerHTML">
+<input type="hidden" name="csrf_token" value="">
+<button type="submit">Sign out</button>
+</form>
+</header>
+<div class="mail-body">
+<aside class="folder-pane panel" aria-label="Mail folders">
+<h2 class="folder-heading visually-hidden">Folders</h2>
+
+<p class="panel empty-state" id="folder-list">No folders</p>
+
+<div class="folder-quota folder-quota--unavailable" id="folder-quota">
+<span class="quota-unavailable">Quota unavailable</span>
+</div>
+</aside>
+
+<section class="mail-pane panel" id="mail-pane" aria-label="Delete message">
+
+<section class="confirm-delete" id="message-delete-confirm" data-focus-after-swap aria-labelledby="message-delete-title">
+<h2 id="message-delete-title" tabindex="-1">Delete this message?</h2>
+<p>&ldquo;Quarterly report&rdquo;, from Ada Example &lt;ada@example.test&gt;, will be permanently deleted. This cannot be undone.</p>
+
+<form method="post" action="/mail/message/delete?folder=INBOX&amp;page=1&amp;uid=42" hx-post="/mail/message/delete?folder=INBOX&amp;page=1&amp;uid=42" hx-target="#mail-pane" hx-swap="innerHTML">
+<input type="hidden" name="csrf_token" value="">
+<button type="submit" class="btn-danger">Delete message</button>
+<a class="confirm-cancel" href="/mail/message?folder=INBOX&amp;page=1&amp;uid=42" hx-get="/mail/message?folder=INBOX&amp;page=1&amp;uid=42" hx-target="#mail-pane" hx-swap="innerHTML">Cancel</a>
+</form>
+</section>
+
+</section>
+</div>
+
+</section>
+
+</main>
+
+<div id="toast" class="toast-region" role="status" aria-live="polite"></div>
+
+<footer class="app-footer">
+
+
+<nav class="mode-bar" aria-label="Keyboard shortcuts" hidden>
+<div class="mode-group" data-mode-group="mail">
+<span class="mode-badge">MAIL</span>
+<ul class="mode-hints">
+<li><button type="button" class="mode-hint" data-mode-key="j" aria-label="Press j: next message"><span class="mode-hint-key">j</span> <span class="mode-hint-label">next message</span></button></li>
+<li><button type="button" class="mode-hint" data-mode-key="k" aria-label="Press k: previous message"><span class="mode-hint-key">k</span> <span class="mode-hint-label">previous message</span></button></li>
+<li><button type="button" class="mode-hint" data-mode-key="Enter" aria-label="Press Enter: open the message"><span class="mode-hint-key">Enter</span> <span class="mode-hint-label">open</span></button></li>
+<li><button type="button" class="mode-hint" data-mode-key="x" aria-label="Press x: select the message"><span class="mode-hint-key">x</span> <span class="mode-hint-label">select</span></button></li>
+<li><button type="button" class="mode-hint" data-mode-key=";" aria-label="Press ;: focus the action bar"><span class="mode-hint-key">;</span> <span class="mode-hint-label">actions</span></button></li>
+<li><button type="button" class="mode-hint" data-mode-key="/" aria-label="Press /: filter this folder"><span class="mode-hint-key">/</span> <span class="mode-hint-label">filter</span></button></li>
+</ul>
+</div>
+<div class="mode-group" data-mode-group="read">
+<span class="mode-badge">READ</span>
+
+<ul class="mode-hints">
+<li><button type="button" class="mode-hint" data-mode-key="r" aria-label="Press r: reply"><span class="mode-hint-key">r</span> <span class="mode-hint-label">reply</span></button></li>
+<li><button type="button" class="mode-hint" data-mode-key="f" aria-label="Press f: forward"><span class="mode-hint-key">f</span> <span class="mode-hint-label">forward</span></button></li>
+<li><button type="button" class="mode-hint" data-mode-key="s" aria-label="Press s: flag"><span class="mode-hint-key">s</span> <span class="mode-hint-label">flag</span></button></li>
+<li><button type="button" class="mode-hint" data-mode-key="d" aria-label="Press d: delete"><span class="mode-hint-key">d</span> <span class="mode-hint-label">delete</span></button></li>
+</ul>
+</div>
+<div class="mode-group" data-mode-group="search">
+<span class="mode-badge">SEARCH</span>
+<ul class="mode-hints">
+<li><button type="button" class="mode-hint" data-mode-key="j" aria-label="Press j: next result"><span class="mode-hint-key">j</span> <span class="mode-hint-label">next result</span></button></li>
+<li><button type="button" class="mode-hint" data-mode-key="k" aria-label="Press k: previous result"><span class="mode-hint-key">k</span> <span class="mode-hint-label">previous result</span></button></li>
+<li><button type="button" class="mode-hint" data-mode-key="Enter" aria-label="Press Enter: open the result"><span class="mode-hint-key">Enter</span> <span class="mode-hint-label">open</span></button></li>
+</ul>
+</div>
+<div class="mode-group" data-mode-group="compose">
+<span class="mode-badge">COMPOSE</span>
+</div>
+<div class="mode-group" data-mode-group="calendar">
+<span class="mode-badge">CALENDAR</span>
+</div>
+<div class="mode-group" data-mode-group="contacts">
+<span class="mode-badge">CONTACTS</span>
+</div>
+<div class="mode-group" data-mode-group="settings">
+<span class="mode-badge">SETTINGS</span>
+</div>
+<div class="mode-group" data-mode-group="filters">
+<span class="mode-badge">FILTERS</span>
+</div>
+<button type="button" class="mode-hint mode-commands" data-mode-key="?" aria-label="Press ?: keyboard shortcuts"><span class="mode-hint-key">?</span> <span class="mode-hint-label">shortcuts</span></button>
+</nav>
+
+<p id="connectivity" class="connectivity" role="status" aria-live="polite">Online</p>
+</footer>
+
+<dialog id="keyboard-help" class="keyboard-help-dialog" data-dialog-guard aria-labelledby="keyboard-help-title">
+<div class="keyboard-help-panel">
+<h2 id="keyboard-help-title">Keyboard shortcuts</h2>
+
+
+<p>Which message does a key act on? The rows you have checked, and only those — not the row your cursor is on, and not the message you have open. With nothing checked, the opened message's own controls are what a key uses; the list itself acts on a checked set, so a single unchecked row has no action of its own.</p>
+<table class="shortcut-table">
+<caption class="visually-hidden">Keyboard shortcuts</caption>
+<thead><tr><th scope="col">Keys</th><th scope="col">Action</th></tr></thead>
+<tbody>
+
+<tr class="shortcut-group"><th scope="rowgroup" colspan="2">Navigation</th></tr>
+<tr><th scope="row" class="shortcut-keys"><kbd>j</kbd></th><td class="shortcut-action">Select the next message in the list</td></tr>
+
+<tr><th scope="row" class="shortcut-keys"><kbd>k</kbd></th><td class="shortcut-action">Select the previous message in the list</td></tr>
+
+<tr><th scope="row" class="shortcut-keys"><kbd>o / Enter</kbd></th><td class="shortcut-action">Open the selected message</td></tr>
+
+<tr><th scope="row" class="shortcut-keys"><kbd>/</kbd></th><td class="shortcut-action">Focus the quick filter for this folder</td></tr>
+
+<tr><th scope="row" class="shortcut-keys"><kbd>Ctrl&#43;K</kbd></th><td class="shortcut-action">Open the search page</td></tr>
+
+<tr class="shortcut-group"><th scope="rowgroup" colspan="2">Reading</th></tr>
+<tr><th scope="row" class="shortcut-keys"><kbd>r</kbd></th><td class="shortcut-action">Reply to the opened message</td></tr>
+
+<tr><th scope="row" class="shortcut-keys"><kbd>f</kbd></th><td class="shortcut-action">Forward the opened message</td></tr>
+
+<tr><th scope="row" class="shortcut-keys"><kbd>s</kbd></th><td class="shortcut-action">Toggle the flag (star) on the opened message</td></tr>
+
+<tr class="shortcut-group"><th scope="rowgroup" colspan="2">Actions</th></tr>
+<tr><th scope="row" class="shortcut-keys"><kbd>d</kbd></th><td class="shortcut-action">Delete the checked messages, else the opened message</td></tr>
+
+<tr><th scope="row" class="shortcut-keys"><kbd>l</kbd></th><td class="shortcut-action">Move to Reply Later: the checked messages, else the opened message</td></tr>
+
+<tr><th scope="row" class="shortcut-keys"><kbd>a</kbd></th><td class="shortcut-action">Move to Set Aside: the checked messages, else the opened message</td></tr>
+
+<tr><th scope="row" class="shortcut-keys"><kbd>?</kbd></th><td class="shortcut-action">Show or hide this shortcut help</td></tr>
+
+<tr class="shortcut-group"><th scope="rowgroup" colspan="2">Bulk</th></tr>
+<tr><th scope="row" class="shortcut-keys"><kbd>x</kbd></th><td class="shortcut-action">Select or deselect the current message</td></tr>
+
+<tr><th scope="row" class="shortcut-keys"><kbd>;</kbd></th><td class="shortcut-action">Focus the action bar for the selected messages</td></tr>
+
+<tr><th scope="row" class="shortcut-keys"><kbd>Esc</kbd></th><td class="shortcut-action">Escape ladder: close this help, then the open message, then the selection</td></tr>
+
+<tr><th scope="row" class="shortcut-keys"><kbd>d / r / f</kbd></th><td class="shortcut-action">Destructive keys are refused while a dialog or the composer is open</td></tr>
+</tbody>
+</table>
+
+<form method="dialog"><button type="submit" class="keyboard-help-close">Close</button></form>
+</div>
+</dialog>
+
+</body>
+</html>

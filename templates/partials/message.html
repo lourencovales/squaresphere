@@ -74,7 +74,12 @@
      a copied link without any state of its own. It renders only for a body that
      is a frame: plain text has no colours to invert. */}}
 {{if .DarkToggleURL}}<a class="message-dark-toggle" href="{{.DarkToggleURL}}" hx-get="{{.DarkToggleURL}}" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="true">{{.DarkToggleLabel}}</a>{{end}}
-{{if .DeleteURL}}<a class="message-delete btn-danger" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-target="#mail-pane" hx-swap="innerHTML" data-shortcut-action="delete">Delete</a>{{end}}
+{{/* Delete opens the server-rendered confirmation, which is a mailbox page: the
+     swap names the pane with hx-select and puts that element back with
+     outerHTML, so the response's whole document never lands inside the page
+     (v2.0 ticket 05). The target must stay #mail-pane — widening it to #main
+     throws away the shell the reader is in for no gain. */}}
+{{if .DeleteURL}}<a class="message-delete btn-danger" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML" data-shortcut-action="delete">Delete</a>{{end}}
 </div>
 </details>
 </nav>

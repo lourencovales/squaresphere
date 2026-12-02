@@ -142,10 +142,14 @@ func compositionSurfaces(t *testing.T) []compositionSurface {
 	filtersServer := func(t *testing.T) *Server { return filtersTestServer(t, nil) }
 
 	// The mailbox's pane: the message lives in it today, and the compose form and
-	// the confirms are destined to (scope doc §2.3). The list swaps its own
+	// the search results are destined to (scope doc §2.3). The list swaps its own
 	// #message-list instead, because a filter change must not touch the field it
 	// was typed into (v2.0 ticket 04).
 	pane := surfaceRegion{selector: "#mail-pane", mode: "innerHTML"}
+	// The confirms land in the pane and replace it whole: their swap sites name
+	// #mail-pane in hx-select and ask for outerHTML, so the page they are answered
+	// with never nests inside the pane they are inserted into (v2.0 ticket 05).
+	confirmPane := surfaceRegion{selector: "#mail-pane", mode: "outerHTML"}
 
 	return []compositionSurface{
 		// The mailbox shell. Its own swaps target #main, because a folder is not a
@@ -193,40 +197,14 @@ func compositionSurfaces(t *testing.T) []compositionSurface {
 			surface: "mail", pattern: "/mail/message/delete/confirm",
 			query:  "?uid=42",
 			server: mailServer, handler: func(s *Server) http.HandlerFunc { return s.handleMailDeleteConfirm },
-			region: pane, chrome: chromeRequired,
-			diverges: []surfaceDivergence{{
-				ticket: "05 `mail`: the message confirm and the bulk confirm are mailbox pages",
-				entry:  entryPlain,
-				today:  "the page is the confirm alone under main#main — no shell, no #mail-pane, no app bar",
-			}, {
-				ticket: "05 `mail`: the message confirm and the bulk confirm are mailbox pages",
-				entry:  entrySwap,
-				today:  "the swap returns the confirm for #mail-pane, which the page it belongs to does not draw",
-			}, {
-				ticket: "05 `mail`: the message confirm and the bulk confirm are mailbox pages",
-				entry:  entryRestore,
-				today:  "the restore renders the same region-only document: no shell, no #mail-pane, no app bar",
-			}},
+			region: confirmPane, swap: swapDocument, chrome: chromeRequired,
 		},
 		{
 			surface: "mail", pattern: "/mail/bulk/delete/confirm",
 			query:   "?folder=INBOX&uid=42&uid=41",
 			server:  func(t *testing.T) *Server { return bulkTestServer(t, &fakeMessageStore{}, nil) },
 			handler: func(s *Server) http.HandlerFunc { return s.handleMailBulkDeleteConfirm },
-			region:  pane, chrome: chromeRequired,
-			diverges: []surfaceDivergence{{
-				ticket: "05 `mail`: the message confirm and the bulk confirm are mailbox pages",
-				entry:  entryPlain,
-				today:  "the page is the batch confirm alone under main#main — no shell, no #mail-pane, no app bar",
-			}, {
-				ticket: "05 `mail`: the message confirm and the bulk confirm are mailbox pages",
-				entry:  entrySwap,
-				today:  "the swap returns the confirm for #mail-pane, which the page it belongs to does not draw",
-			}, {
-				ticket: "05 `mail`: the message confirm and the bulk confirm are mailbox pages",
-				entry:  entryRestore,
-				today:  "the restore renders the same region-only document: no shell, no #mail-pane, no app bar",
-			}},
+			region:  confirmPane, swap: swapDocument, chrome: chromeRequired,
 		},
 
 		// Compose: one form, four entry paths for opening it, and the saved-draft
@@ -487,6 +465,61 @@ func TestEverySurfaceRendersOneComposition(t *testing.T) {
 					continue
 				}
 				t.Errorf("%s breaks the one-composition invariant on the %s path: %s", surface.pattern, problem.entry, problem.text)
+			}
+		})
+	}
+}
+
+// TestTheDeleteConfirmsAreMailboxPages is ticket 05's own assertion, and it
+// exists because the invariant alone cannot make it: a shell rendered with an
+// empty pane shows the message list in the page and in the swap, which agrees
+// with itself and passes oneComposition while the confirmation is missing. So
+// the confirmation is named here, on the plain GET and on the htmx swap, and the
+// pane is counted to prove the swap replaces it rather than nesting a second one.
+func TestTheDeleteConfirmsAreMailboxPages(t *testing.T) {
+	surfaces := compositionSurfaces(t)
+	for _, tc := range []struct {
+		pattern string
+		confirm string // the confirmation's id, and it has to be inside the pane
+	}{
+		{pattern: "/mail/message/delete/confirm", confirm: "message-delete-confirm"},
+		{pattern: "/mail/bulk/delete/confirm", confirm: "bulk-delete-confirm"},
+	} {
+		t.Run(tc.pattern, func(t *testing.T) {
+			at := slices.IndexFunc(surfaces, func(s compositionSurface) bool { return s.pattern == tc.pattern })
+			if at < 0 {
+				t.Fatalf("compositionSurfaces has no row for %s", tc.pattern)
+			}
+			surface := surfaces[at]
+
+			for _, entry := range []compositionEntryPath{entryPlain, entrySwap} {
+				doc, err := xhtml.Parse(strings.NewReader(renderSurfaceEntryPath(t, surface, entry)))
+				if err != nil {
+					t.Fatalf("%s on the %s path does not parse as HTML: %v", tc.pattern, entry, err)
+				}
+				if problems := documentProblems(entry, doc, chromeRequired); len(problems) > 0 {
+					t.Fatalf("%s on the %s path is not one mailbox document: %s", tc.pattern, entry, formatProblems(problems))
+				}
+				for _, selector := range []string{"header.app-bar", ".mail-body", "footer.app-footer"} {
+					if findElement(doc, selector) == nil {
+						t.Errorf("%s on the %s path has no %s", tc.pattern, entry, selector)
+					}
+				}
+				if got := countElements(doc, func(n *xhtml.Node) bool { return attr(n, "id") == "mail-pane" }); got != 1 {
+					t.Errorf("%s on the %s path has %d #mail-pane elements, want exactly 1", tc.pattern, entry, got)
+				}
+				pane := findElement(doc, "#mail-pane")
+				if pane == nil {
+					t.Fatalf("%s on the %s path has no #mail-pane", tc.pattern, entry)
+				}
+				// Inside the pane, so a confirmation rendered outside it cannot pass:
+				// the swap would then put the pane back without the thing it asked for.
+				if findElement(pane, "#"+tc.confirm) == nil {
+					t.Errorf("%s on the %s path holds no #%s inside #mail-pane", tc.pattern, entry, tc.confirm)
+				}
+				if findElement(pane, ".confirm-delete") == nil {
+					t.Errorf("%s on the %s path holds no .confirm-delete inside #mail-pane", tc.pattern, entry)
+				}
 			}
 		})
 	}
