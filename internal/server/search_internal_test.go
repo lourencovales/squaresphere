@@ -729,7 +729,8 @@ func TestSearchHistoryRestoreRendersTheFullPage(t *testing.T) {
 	s := searchTestServer(t, store)
 
 	req := messageRequest(t, "/mail/search?subject=report")
-	req.Header.Set("HX-Request", "true")
+	// Exactly what htmx sends on a traverse: the restore marker, and no
+	// HX-Request (v2.0 ticket 02 measured a real restore's headers).
 	req.Header.Set("HX-History-Restore-Request", "true")
 	rec := httptest.NewRecorder()
 	s.handleMailSearch(rec, req)

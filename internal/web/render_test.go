@@ -8,15 +8,29 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"git.assilvestrar.club/lourenco/webmail"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
-// fixtureTemplates is a minimal layout plus one fragment, so the render tests
-// pin the fragment-vs-layout behaviour rather than the shipped markup.
+// fixtureTemplates is a minimal layout plus a few page fragments, so the render
+// tests pin the fragment-vs-layout behaviour and the shell's chrome decision
+// rather than the shipped markup. The fragments carry the real page names
+// because which chrome a page gets is keyed by fragment name until tickets 04-08
+// hand the renderer each route's own shell.
 func fixtureTemplates() fs.FS {
 	return fstest.MapFS{
-		"base.html":              {Data: []byte(`{{define "base"}}<!doctype html><html><body>{{.Body}}</body></html>{{end}}`)},
-		"partials/greeting.html": {Data: []byte(`{{define "greeting"}}<p>hello {{.}}</p>{{end}}`)},
+		"base.html": {Data: []byte(`{{define "base"}}<!doctype html><html><body>` +
+			`mode={{.Mode}} bar={{if .Chrome.Bar}}yes{{else}}no{{end}}` +
+			` footer={{if .Chrome.Footer}}yes{{else}}no{{end}} pane={{.Pane}}` +
+			`</body></html>{{end}}`)},
+		"partials/pages.html": {Data: []byte(strings.Join([]string{
+			`{{define "greeting"}}<p>hello {{.}}</p>{{end}}`,
+			`{{define "mail"}}<p>mail</p>{{end}}`,
+			`{{define "calendar"}}<p>calendar</p>{{end}}`,
+			`{{define "login"}}<p>sign in</p>{{end}}`,
+			`{{define "leave"}}<p>leaving</p>{{end}}`,
+			`{{define "error"}}<p>broken</p>{{end}}`,
+		}, ""))},
 	}
 }
 
@@ -29,58 +43,158 @@ func newRenderer(t *testing.T) *web.Renderer {
 	return ren
 }
 
-func TestRenderWrapsFragmentInFullLayout(t *testing.T) {
-	ren := newRenderer(t)
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/login", nil)
+// realTemplates is the layout and the fragments the binary serves.
+func realTemplates(t *testing.T) fs.FS {
+	t.Helper()
+	return webmail.Templates()
+}
 
-	if err := ren.Render(rec, req, "greeting", "world"); err != nil {
+// render drives the renderer for one request and returns the body.
+func render(t *testing.T, ren *web.Renderer, req *http.Request, name string, data any) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	if err := ren.Render(rec, req, name, data); err != nil {
 		t.Fatalf("Render: %v", err)
 	}
+	return rec.Body.String()
+}
 
-	body := rec.Body.String()
+func TestRenderWrapsTheFragmentInTheWholeLayout(t *testing.T) {
+	ren := newRenderer(t)
+
+	body := render(t, ren, httptest.NewRequest(http.MethodGet, "/login", nil), "greeting", "world")
+
 	if !strings.Contains(body, "<!doctype html>") {
 		t.Errorf("full page is missing the layout doctype: %q", body)
 	}
-	if !strings.Contains(body, "<p>hello world</p>") {
-		t.Errorf("full page is missing the fragment: %q", body)
+	if !strings.Contains(body, "pane=<p>hello world</p>") {
+		t.Errorf("full page does not carry the fragment as the shell's pane: %q", body)
+	}
+}
+
+func TestRenderSetsTheContentType(t *testing.T) {
+	ren := newRenderer(t)
+	rec := httptest.NewRecorder()
+	if err := ren.Render(rec, httptest.NewRequest(http.MethodGet, "/login", nil), "greeting", "world"); err != nil {
+		t.Fatalf("Render: %v", err)
 	}
 	if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
 		t.Errorf("Content-Type = %q, want text/html; charset=utf-8", ct)
 	}
 }
 
-func TestRenderReturnsFragmentForHTMXRequest(t *testing.T) {
+// TestTheShellStatesTheChromeEachPageGets is the model ticket 03 put in place of
+// the layout's two per-name tables: a page names a mode and says which chrome
+// the layout owes it, and "no chrome" is one of those statements rather than an
+// empty field the layout reads as an absence.
+func TestTheShellStatesTheChromeEachPageGets(t *testing.T) {
 	ren := newRenderer(t)
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/login", nil)
+	for _, tc := range []struct {
+		name string
+		want string
+	}{
+		// A surface of the app: its mode, the bar that marks it current, the
+		// footer that reports the mailbox behind it.
+		{"mail", "mode=mail bar=yes footer=yes pane=<p>mail</p>"},
+		{"calendar", "mode=calendar bar=yes footer=yes pane=<p>calendar</p>"},
+		// The pages with no mailbox and no mode of their own state ChromeNone,
+		// so the layout draws neither bar nor footer around them.
+		{"login", "mode= bar=no footer=no pane=<p>sign in</p>"},
+		{"leave", "mode= bar=no footer=no pane=<p>leaving</p>"},
+		{"error", "mode= bar=no footer=no pane=<p>broken</p>"},
+		// A surface's own content fragment: a mailbox behind it (the footer) but
+		// no mode of its own to name in the bar, until tickets 04-08 put it in
+		// the shell it belongs to.
+		{"greeting", "mode= bar=no footer=yes pane=<p>hello world</p>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := render(t, ren, httptest.NewRequest(http.MethodGet, "/", nil), tc.name, "world")
+			if !strings.Contains(body, tc.want) {
+				t.Errorf("page %q rendered %q, want it to contain %q", tc.name, body, tc.want)
+			}
+		})
+	}
+}
+
+// TestTheLayoutDrawsTheChromeTheShellStates proves the layout itself, parsed
+// from the templates the binary serves: the bar and the footer exist because the
+// shell asked for them, in the place the composition invariant fixes them.
+func TestTheLayoutDrawsTheChromeTheShellStates(t *testing.T) {
+	templates, err := web.ParseTemplates(realTemplates(t))
+	if err != nil {
+		t.Fatalf("ParseTemplates: %v", err)
+	}
+	for _, tc := range []struct {
+		name       string
+		chrome     web.Chrome
+		mode       web.Mode
+		wantBar    bool
+		wantFooter bool
+	}{
+		{"full", web.ChromeFull, web.ModeMail, true, true},
+		{"footer only", web.ChromeFooter, "", false, true},
+		{"none", web.ChromeNone, "", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out strings.Builder
+			shell := web.Shell{Mode: tc.mode, Chrome: tc.chrome, Pane: "<p>pane</p>"}
+			if err := templates.ExecuteTemplate(&out, "base", shell); err != nil {
+				t.Fatalf("execute the layout: %v", err)
+			}
+			body := out.String()
+			if got := strings.Contains(body, `<header class="app-bar">`); got != tc.wantBar {
+				t.Errorf("app bar drawn = %t, want %t:\n%s", got, tc.wantBar, body)
+			}
+			if got := strings.Contains(body, `<footer class="app-footer">`); got != tc.wantFooter {
+				t.Errorf("status footer drawn = %t, want %t:\n%s", got, tc.wantFooter, body)
+			}
+			// Whatever the chrome, it is the layout's one document.
+			for _, want := range []string{"<!doctype html>", `class="skip-link"`, `id="main"`, "<p>pane</p>"} {
+				if !strings.Contains(body, want) {
+					t.Errorf("the page is not the layout's document (missing %q):\n%s", want, body)
+				}
+			}
+			if tc.wantBar {
+				if want := `<a href="/mail" aria-current="page">Mail</a>`; tc.mode == web.ModeMail && !strings.Contains(body, want) {
+					t.Errorf("the bar does not mark the shell's mode current:\n%s", body)
+				}
+			}
+		})
+	}
+}
+
+// TestAnHTMXRequestStillGetsTheFragmentUntilTheRoutesAreConverted pins the
+// transition seam of one composition: a request carrying HX-Request is answered
+// with the region alone, exactly as before. Tickets 04-08 convert each route to
+// render the one document and add hx-select to the swap sites; deleting this
+// branch first would insert a whole document inside the page.
+func TestAnHTMXRequestStillGetsTheFragmentUntilTheRoutesAreConverted(t *testing.T) {
+	ren := newRenderer(t)
+	req := httptest.NewRequest(http.MethodGet, "/mail", nil)
 	req.Header.Set("HX-Request", "true")
 
-	if err := ren.Render(rec, req, "greeting", "world"); err != nil {
-		t.Fatalf("Render: %v", err)
-	}
+	body := render(t, ren, req, "greeting", "world")
 
-	if got, want := rec.Body.String(), "<p>hello world</p>"; got != want {
-		t.Errorf("body = %q, want %q", got, want)
+	if want := "<p>hello world</p>"; body != want {
+		t.Errorf("an htmx request got %q, want the fragment %q", body, want)
+	}
+	if strings.Contains(body, "<!doctype") {
+		t.Errorf("an htmx request was answered with a whole document: %q", body)
 	}
 }
 
 func TestRenderIgnoresNonTrueHTMXHeader(t *testing.T) {
 	ren := newRenderer(t)
-	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/login", nil)
 	req.Header.Set("HX-Request", "false")
 
-	if err := ren.Render(rec, req, "greeting", "world"); err != nil {
-		t.Fatalf("Render: %v", err)
-	}
+	body := render(t, ren, req, "greeting", "world")
 
-	body := rec.Body.String()
 	if !strings.Contains(body, "<!doctype html>") {
 		t.Errorf("HX-Request: false did not get the full layout: %q", body)
 	}
-	if !strings.Contains(body, "<p>hello world</p>") {
-		t.Errorf("full page is missing the fragment: %q", body)
+	if !strings.Contains(body, "pane=<p>hello world</p>") {
+		t.Errorf("full page does not carry the fragment: %q", body)
 	}
 }
 
@@ -128,39 +242,34 @@ func TestIsHTMXDetectsHeader(t *testing.T) {
 	}
 }
 
-// TestHistoryRestoreGetsTheFullPage proves an htmx history restore is answered
-// with the whole page. htmx sets HX-Request on the restore request too, but it
-// swaps the document body rather than a fragment target, so a fragment answer
-// would replace the body with a bare partial.
-func TestHistoryRestoreGetsTheFullPage(t *testing.T) {
-	ren := newRenderer(t)
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/mail", nil)
-	req.Header.Set("HX-Request", "true")
-	req.Header.Set("HX-History-Restore-Request", "true")
-
-	if err := ren.Render(rec, req, "greeting", "world"); err != nil {
-		t.Fatalf("Render: %v", err)
-	}
-
-	body := rec.Body.String()
-	if !strings.Contains(body, "<!doctype html>") {
-		t.Errorf("history restore did not get the full layout: %q", body)
-	}
-	if !strings.Contains(body, "<p>hello world</p>") {
-		t.Errorf("full page is missing the fragment: %q", body)
+// TestIsHTMXKeysOnTheHTMXHeaderAlone pins the deleted special case: the restore
+// header changes nothing, because a restore is not a fragment request.
+func TestIsHTMXKeysOnTheHTMXHeaderAlone(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/mail", nil)
+	r.Header.Set("HX-Request", "true")
+	r.Header.Set("HX-History-Restore-Request", "true")
+	if !web.IsHTMX(r) {
+		t.Error("IsHTMX(HX-Request: true) = false, want true: the restore header is not consulted")
 	}
 }
 
-// TestHistoryRestoreIsNotAnHTMXSwap pins the predicate the handlers branch on:
-// the restore request is not a fragment request.
-func TestHistoryRestoreIsNotAnHTMXSwap(t *testing.T) {
+// TestAHistoryRestoreIsAnsweredWithTheWholePage pins what a browser's own
+// restore receives. htmx replaces the document body with the response, so the
+// response must be a page; and because a measured restore sends
+// Hx-History-Restore-Request with no HX-Request (v2.0 ticket 02), a plain GET's
+// rule answers it — no special case is needed to keep this true.
+func TestAHistoryRestoreIsAnsweredWithTheWholePage(t *testing.T) {
+	ren := newRenderer(t)
 	req := httptest.NewRequest(http.MethodGet, "/mail", nil)
-	req.Header.Set("HX-Request", "true")
 	req.Header.Set("HX-History-Restore-Request", "true")
 
-	if web.IsHTMX(req) {
-		t.Error("IsHTMX(history restore) = true, want false")
+	body := render(t, ren, req, "greeting", "world")
+
+	if !strings.Contains(body, "<!doctype html>") {
+		t.Errorf("history restore did not get the full layout: %q", body)
+	}
+	if !strings.Contains(body, "pane=<p>hello world</p>") {
+		t.Errorf("full page does not carry the fragment: %q", body)
 	}
 }
 

@@ -41,9 +41,10 @@ const (
 	// the region's content, which is an optimisation over the page.
 	entrySwap compositionEntryPath = "htmx swap"
 
-	// entryRestore is htmx's reconstruction of a history entry it pushed: it
-	// sends HX-Request too, plus HX-History-Restore-Request, and swaps the body,
-	// so it must be answered with the whole document (internal/web/render.go).
+	// entryRestore is htmx's reconstruction of a history entry it pushed. It
+	// replaces the document body wholesale, so it must be answered with the whole
+	// document — and a measured restore sends HX-History-Restore-Request with no
+	// HX-Request at all (v2.0 ticket 02), so it is a plain GET to the renderer.
 	entryRestore compositionEntryPath = "htmx history restore"
 )
 
@@ -697,7 +698,6 @@ func renderSurfaceEntryPath(t *testing.T, surface compositionSurface, entry comp
 	case entrySwap:
 		req.Header.Set("HX-Request", "true")
 	case entryRestore:
-		req.Header.Set("HX-Request", "true")
 		req.Header.Set("HX-History-Restore-Request", "true")
 	}
 	rec := httptest.NewRecorder()

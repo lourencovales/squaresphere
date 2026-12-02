@@ -13,10 +13,12 @@ import (
 )
 
 // layoutFuncs are the template functions the base layout itself calls — data
-// every page needs (the keyboard-help dialog) without a per-handler model.
+// every page needs without a per-handler model: the keyboard-help dialog every
+// page carries, and the app bar's one order.
 func layoutFuncs() template.FuncMap {
 	return template.FuncMap{
 		"keyboardShortcuts": func() []Shortcut { return KeyboardShortcuts },
+		"appBarLinks":       appBarLinks,
 	}
 }
 
@@ -28,42 +30,73 @@ const layoutName = "base"
 // presence marks the request as wanting a fragment instead of a full page.
 const htmxHeader = "HX-Request"
 
-// historyRestoreHeader marks htmx's reconstruction of a history entry pushed by
-// hx-push-url. The restore replaces the document body with the response rather
-// than a fragment target, so it must be answered with a full page even when the
-// request also carries htmxHeader.
-const historyRestoreHeader = "HX-History-Restore-Request"
+// Mode names a surface of the app: the value the surface's content root carries
+// in data-mode, which is what static/keyboard.js reads to pick the footer's
+// keymap, and what the app bar marks current.
+type Mode string
 
-// Page is the base layout's view model. Body holds an already-rendered page
-// fragment; it is trusted because it comes from our own templates, never from
-// user input.
-type Page struct {
-	Body template.HTML
+const (
+	ModeMail     Mode = "mail"
+	ModeCalendar Mode = "calendar"
+	ModeContacts Mode = "contacts"
+	ModeSettings Mode = "settings"
+	ModeFilters  Mode = "filters"
+	// ModeSearch names the search results. It is a mode the bar has no link for:
+	// search is reached from the mailbox or a keyword, not from the bar.
+	ModeSearch Mode = "search"
+)
 
-	// Footer is set on a page with a mailbox behind it: the footer is the
-	// connectivity line, and the keymap the layout draws with it. The bare pages
-	// (see barePages) have nothing to report and ask for neither.
-	Footer bool
+// Chrome is what the layout draws around a page. A page states it, so a page
+// that draws no bar says so, rather than leaving a field empty for the layout to
+// read as an absence.
+type Chrome uint8
 
-	// AppBar holds the app bar's links, with the surface on screen marked current;
-	// it is empty on a page that draws no app bar (see appBarModes).
-	AppBar []AppBarLink
+const (
+	// ChromeNone draws neither the app bar nor the status footer: the page has no
+	// mode to name and no mailbox to report on. The sign-in card, the leave
+	// warning and the error page are the pages that state it.
+	ChromeNone Chrome = iota
+
+	// ChromeFooter draws the status footer alone: a page with a mailbox behind it
+	// but no surface of its own to name in the bar.
+	ChromeFooter
+
+	// ChromeFull draws the app bar above main#main and the status footer under
+	// it: every surface of the app, with its mode marked current in the bar.
+	ChromeFull
+)
+
+// Bar reports whether the layout draws the app bar for this chrome.
+func (c Chrome) Bar() bool { return c == ChromeFull }
+
+// Footer reports whether the layout draws the status footer for this chrome.
+func (c Chrome) Footer() bool { return c != ChromeNone }
+
+// Shell is the base layout's view model: the one document a page is, whichever
+// entry path reached it. It states the mode the page is on and the chrome the
+// layout owes it, and the layout draws both from those two facts — so there is
+// no per-name table for the template to consult, and no field whose emptiness
+// means "draw nothing".
+type Shell struct {
+	// Mode is the surface the page is on. A page that is no surface (an error)
+	// names no mode.
+	Mode Mode
+
+	// Chrome is what the layout draws around the page.
+	Chrome Chrome
+
+	// Pane is the surface's already-rendered content: the one thing under
+	// main#main. It is trusted because it comes from our own templates, never
+	// from user input.
+	Pane template.HTML
 }
 
-// barePages are the page fragments the layout wraps that have neither a mailbox
-// nor a mode: they ask for no footer, because the status line reports on the
-// mailbox and there is none behind these pages. Every other page keeps the
-// footer it has always carried.
-var barePages = map[string]bool{
-	"login": true,
-	"leave": true,
-	"error": true,
-}
-
-// AppBarLink is one mode in the layout's app bar: where it goes, what it is
-// called, and whether it is the surface on screen.
-type AppBarLink struct {
-	Mode    string
+// barLink is one destination in the app bar's one order: the mode it is, where
+// it goes, and the name the layout gives it. It carries no current marking of
+// its own: appBarLinks marks the shell's own mode, so the bar cannot describe
+// another surface than the page.
+type barLink struct {
+	Mode    Mode
 	Label   string
 	Href    string
 	Current bool
@@ -74,63 +107,74 @@ type AppBarLink struct {
 // would have to carry the quotes of aria-current's value as well as the markup.
 // The value is this package's own constant, never input. The layout states the
 // space before it, so an unmarked link renders as `href="/mail" `.
-func (l AppBarLink) Attr() template.HTMLAttr {
+func (l barLink) Attr() template.HTMLAttr {
 	if l.Current {
 		return `aria-current="page"` // #nosec G203 -- a constant of this package.
 	}
 	return ""
 }
 
-// appBarModes names every authenticated page the layout draws the app bar for,
-// and the mode it marks current on it. The bar is the one navigation: a mode is
-// a plain page load, so the same bar arrives whether the page was reached by a
-// click, a typed URL, a reload or a browser Back/Forward restore. A page absent
-// from this table is one with no mode to name — the anonymous sign-in card, the
-// leave warning, the error page — and the mailbox's own toolbar keeps only the
-// session controls (templates/partials/mail.html).
-//
-// The mode is the name the surface's content root carries in data-mode, which is
-// what static/keyboard.js reads to pick the footer's keymap; the app bar marks
-// the link of that mode current with it. Compose and the message list are the
-// mailbox's own sub-pages, so they mark Mail. Search has no link of its own — it
-// is reached from the mailbox or a keyword, not from a bar — so the current mode
-// can name a mode no link carries.
-var appBarModes = map[string]string{
-	"mail":         "mail",
-	"compose":      "mail",
-	"message-list": "mail",
-	"calendar":     "calendar",
-	"settings":     "settings",
-	"filters":      "filters",
-	"contacts":     "contacts",
-	"search-page":  "search",
-}
-
-// appBarLinks is the app bar's one order: the mailbox first, then the surfaces
+// barLinks is the app bar's one order: the mailbox first, then the surfaces
 // beside it, with the names the footer's keymap gives them. The bar lists
 // places, not documentation: the keyboard map is the footer's `?` button and
 // key and the dialog they open, on every page, so it needs no destination here.
-var appBarLinks = []AppBarLink{
-	{Mode: "mail", Label: "Mail", Href: "/mail"},
-	{Mode: "calendar", Label: "Calendar", Href: "/calendar"},
-	{Mode: "contacts", Label: "Contacts", Href: "/contacts"},
-	{Mode: "settings", Label: "Settings", Href: "/settings"},
-	{Mode: "filters", Label: "Filters", Href: "/filters"},
+var barLinks = []barLink{
+	{Mode: ModeMail, Label: "Mail", Href: "/mail"},
+	{Mode: ModeCalendar, Label: "Calendar", Href: "/calendar"},
+	{Mode: ModeContacts, Label: "Contacts", Href: "/contacts"},
+	{Mode: ModeSettings, Label: "Settings", Href: "/settings"},
+	{Mode: ModeFilters, Label: "Filters", Href: "/filters"},
 }
 
-// appBarFor returns the app bar's links for a page of the given fragment name,
-// marking the current surface, or nothing when that page draws no bar.
-func appBarFor(name string) []AppBarLink {
-	mode, ok := appBarModes[name]
-	if !ok {
-		return nil
-	}
-	links := make([]AppBarLink, len(appBarLinks))
-	copy(links, appBarLinks)
-	for i := range links {
-		links[i].Current = links[i].Mode == mode
+// appBarLinks returns the bar's one order with current marked: the mode the
+// shell states is the surface on screen, and it is the only thing that decides
+// the marking.
+func appBarLinks(current Mode) []barLink {
+	links := make([]barLink, len(barLinks))
+	for i, link := range barLinks {
+		link.Current = link.Mode == current
+		links[i] = link
 	}
 	return links
+}
+
+// surfaces is what each page fragment is when the layout wraps it: the mode it
+// names and the chrome the layout owes it. It is the render layer's one
+// statement of both, in place of the two tables that used to answer "does this
+// page get a footer?" and "which link does this page mark current?" separately.
+//
+// It is keyed by fragment name only because Render is handed a name and nothing
+// else. Tickets 04-08 convert each route to render one document and to hand the
+// renderer its own Shell; this table is what goes when they do.
+var surfaces = map[string]Shell{
+	"mail":         {Mode: ModeMail, Chrome: ChromeFull},
+	"compose":      {Mode: ModeMail, Chrome: ChromeFull},
+	"message-list": {Mode: ModeMail, Chrome: ChromeFull},
+	"calendar":     {Mode: ModeCalendar, Chrome: ChromeFull},
+	"contacts":     {Mode: ModeContacts, Chrome: ChromeFull},
+	"settings":     {Mode: ModeSettings, Chrome: ChromeFull},
+	"filters":      {Mode: ModeFilters, Chrome: ChromeFull},
+	"search-page":  {Mode: ModeSearch, Chrome: ChromeFull},
+
+	// The pages with no mailbox behind them: no bar to name a mode in, and no
+	// footer to report a mailbox's connectivity in.
+	"login": {Chrome: ChromeNone},
+	"leave": {Chrome: ChromeNone},
+	"error": {Chrome: ChromeNone},
+}
+
+// contentShell is the shell of a fragment with no row in surfaces: a surface's
+// own content, which has a mailbox behind it (so the footer) but no mode of its
+// own to name in the bar. It is the state the confirm and result fragments are
+// in until tickets 04-08 put them in the shell they belong to.
+var contentShell = Shell{Chrome: ChromeFooter}
+
+// shellFor returns the Shell a page fragment is laid out in.
+func shellFor(name string) Shell {
+	if shell, ok := surfaces[name]; ok {
+		return shell
+	}
+	return contentShell
 }
 
 // Renderer renders page fragments and the full layout from a parsed template
@@ -157,11 +201,13 @@ func ParseTemplates(templatesFS fs.FS) (*template.Template, error) {
 }
 
 // IsHTMX reports whether r is an htmx swap request and so expects a fragment
-// rather than a full page. htmx sends the header with the exact value "true"; a
-// history restore sends it too, but swaps the body, so it is deliberately not
-// treated as a fragment request here.
+// rather than a full page. htmx sends the header with the exact value "true".
+//
+// A history restore is answered with a whole page because it is a plain GET by
+// this rule, not by a special case: a measured restore sends
+// HX-History-Restore-Request and no HX-Request at all (v2.0 ticket 02).
 func IsHTMX(r *http.Request) bool {
-	return r.Header.Get(htmxHeader) == "true" && r.Header.Get(historyRestoreHeader) != "true"
+	return r.Header.Get(htmxHeader) == "true"
 }
 
 // Render writes the template named name with status 200. For an htmx request
@@ -194,14 +240,17 @@ func (ren *Renderer) RenderStatus(w http.ResponseWriter, r *http.Request, status
 	}
 
 	out := fragment.Bytes()
+	// A request carrying HX-Request is answered with the fragment alone. That is
+	// the transition seam of one composition, not the design: tickets 04-08
+	// convert each route to render the one document, and only then does this
+	// branch go. It stays until they do, because a swap whose template still
+	// lacks hx-select would insert a whole document inside the page (the trap
+	// v2.0 ticket 02 measured).
 	if !IsHTMX(r) {
-		view := Page{
-			Body:   template.HTML(fragment.String()),
-			Footer: !barePages[name],
-			AppBar: appBarFor(name),
-		}
+		shell := shellFor(name)
+		shell.Pane = template.HTML(fragment.String())
 		var page bytes.Buffer
-		if err := ren.templates.ExecuteTemplate(&page, layoutName, view); err != nil {
+		if err := ren.templates.ExecuteTemplate(&page, layoutName, shell); err != nil {
 			return fmt.Errorf("render layout %q: %w", layoutName, err)
 		}
 		out = page.Bytes()

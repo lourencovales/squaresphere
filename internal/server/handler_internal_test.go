@@ -18,7 +18,7 @@ import (
 // can register a panicking route on the otherwise closed mux.
 func TestHandlerRecoverLogsRequestID(t *testing.T) {
 	ren, err := web.New(fstest.MapFS{
-		"base.html":           {Data: []byte(`{{define "base"}}<!doctype html>{{.Body}}{{end}}`)},
+		"base.html":           {Data: []byte(`{{define "base"}}<!doctype html>{{.Pane}}{{end}}`)},
 		"partials/error.html": {Data: []byte(`{{define "error"}}<p>error fragment</p>{{end}}`)},
 	})
 	if err != nil {

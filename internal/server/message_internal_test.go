@@ -1030,9 +1030,9 @@ func TestMessageViewHistoryRestoreRendersAFullPage(t *testing.T) {
 	s := messageViewServer(t, &fakeMessageStore{}, src)
 
 	req := viewRequest(t, "/mail/message?folder=INBOX&page=1&uid=2")
-	// Exactly what htmx sends on a traverse: it is still an htmx request, but
-	// the restore marker makes the renderer answer with a page.
-	req.Header.Set("HX-Request", "true")
+	// Exactly what htmx sends on a traverse: the restore marker, and no
+	// HX-Request, which is what makes the renderer answer with a page (v2.0
+	// ticket 02 measured a real restore's headers).
 	req.Header.Set("HX-History-Restore-Request", "true")
 	rec := httptest.NewRecorder()
 	s.handleMailMessage(rec, req)

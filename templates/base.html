@@ -37,18 +37,21 @@
      Back/Forward restore all render the same bar in the same place, above #main.
      The links are locations, not pane swaps: a request that swapped #main would
      leave this bar, drawn outside it, describing the surface the user had left.
-     The current surface is marked the one global way, with aria-current, and the
-     mode is the one the server rendered, so the bar cannot describe another page.
-     The session controls (Compose, who you are, Sign out) stay in the mailbox's
-     own toolbar, which this bar does not replace. */}}
-{{if .AppBar}}<header class="app-bar">
+     The current surface is marked the one global way, with aria-current, from the
+     mode the shell states, so the bar cannot describe another page than the one
+     that rendered it. The session controls (Compose, who you are, Sign out) stay
+     in the mailbox's own toolbar, which this bar does not replace.
+     Whether a page draws this bar at all is its Shell's chrome, stated by the
+     page rather than inferred from an empty field: a page with no mode to name
+     states ChromeNone and gets neither bar nor footer. */}}
+{{if .Chrome.Bar}}<header class="app-bar">
 <nav class="app-bar-modes" aria-label="Modes">
-{{range .AppBar}}
+{{range appBarLinks $.Mode}}
 <a href="{{.Href}}" {{.Attr}}>{{.Label}}</a>
 {{end}}</nav>
 </header>{{end}}
 <main id="main" tabindex="-1">
-{{.Body}}
+{{.Pane}}
 </main>
 <!-- The undo toast's region (ticket 05). Outside #main and every htmx target, so
      an action's out-of-band update finds it already rendered and no pane swap can
@@ -62,8 +65,8 @@
      the footer's other line: the keymap drawn for the surface on screen, which
      static/keyboard.js reveals and wires to the same keys it listens for. Both
      describe a mailbox, so a page with none — sign in, the leave warning, an
-     error — is rendered without either. -->
-{{if .Footer}}<footer class="app-footer">
+     error — states ChromeNone and is rendered without either. -->
+{{if .Chrome.Footer}}<footer class="app-footer">
 {{template "mode-bar"}}
 <p id="connectivity" class="connectivity" role="status" aria-live="polite">Online</p>
 </footer>{{end}}

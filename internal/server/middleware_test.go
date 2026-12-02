@@ -23,7 +23,7 @@ func discardLogger() *slog.Logger {
 func testRenderer(t *testing.T) *web.Renderer {
 	t.Helper()
 	ren, err := web.New(fstest.MapFS{
-		"base.html":           {Data: []byte(`{{define "base"}}<!doctype html>{{.Body}}{{end}}`)},
+		"base.html":           {Data: []byte(`{{define "base"}}<!doctype html>{{.Pane}}{{end}}`)},
 		"partials/error.html": {Data: []byte(`{{define "error"}}<p>error fragment</p>{{end}}`)},
 	})
 	if err != nil {

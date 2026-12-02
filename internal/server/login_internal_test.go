@@ -274,7 +274,7 @@ func newLoginFixtureOpts(t *testing.T, logger *slog.Logger, opts ...func(*AuthCo
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	ren, err := web.New(fstest.MapFS{
-		"base.html": {Data: []byte(`{{define "base"}}<!doctype html><main id="main">{{.Body}}</main>{{end}}`)},
+		"base.html": {Data: []byte(`{{define "base"}}<!doctype html><main id="main">{{.Pane}}</main>{{end}}`)},
 		"partials/login.html": {Data: []byte(
 			`{{define "login"}}<h1>Sign in to Webmail</h1>{{if .Error}}<p id="login-error">{{.Error}}</p>{{end}}` +
 				`<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">` +
