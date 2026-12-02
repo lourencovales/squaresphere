@@ -418,28 +418,3 @@ func TestErrorPageCarriesNoAppBar(t *testing.T) {
 		}
 	}
 }
-
-// TestSwappedSurfaceCarriesNoChrome proves the chrome is the layout's, not the
-// surface's: an htmx swap returns the fragment alone, so it lands inside the
-// mailbox's shell without a second app bar and a second footer following it into
-// the pane.
-func TestSwappedSurfaceCarriesNoChrome(t *testing.T) {
-	s := settingsTestServer(t, nil)
-	req := messageRequest(t, "/settings")
-	req.Header.Set("HX-Request", "true")
-	rec := httptest.NewRecorder()
-	s.handleSettings(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("an htmx GET /settings returned %d, want 200:\n%s", rec.Code, rec.Body.String())
-	}
-	body := rec.Body.String()
-
-	for _, banned := range []string{`class="app-bar"`, `class="app-footer"`, "<main id=\"main\"", "<!doctype html>"} {
-		if strings.Contains(body, banned) {
-			t.Errorf("the swapped settings fragment carries %q, so the shell would gain a second copy of it:\n%s", banned, body)
-		}
-	}
-	if !strings.Contains(body, `data-mode="settings"`) {
-		t.Errorf("the swapped settings fragment lost its own markup:\n%s", body)
-	}
-}

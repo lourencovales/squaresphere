@@ -270,31 +270,28 @@ func modePages(t *testing.T) []modePage {
 	}
 }
 
-// TestModeRoutesRenderTheirOwnFullPageOnADirectGET proves every mode URL is a
-// page of its own: a refresh, a typed URL or an htmx history restore gets the
-// whole document with that surface active and the layout's bar above it — never
-// the mail page again. The same URL under an htmx request is the fragment a pane
-// swap drops into #mail-pane, which is why it must carry neither a second
-// document nor a second bar.
-func TestModeRoutesRenderTheirOwnFullPageOnADirectGET(t *testing.T) {
+// TestModeRoutesNameTheirModeOnBothEntryPaths proves every mode URL tells the
+// footer's mode bar which surface it is on, whichever way it was reached: the
+// page a reader loads and the fragment an htmx swap receives both carry the
+// surface's own data-mode, so the keymap cannot say one thing while the markup
+// says another. The document each path renders is not restated here — the
+// compositionSurfaces rows in composition_internal_test.go own that, for these
+// five routes as for every other, on all three entry paths.
+func TestModeRoutesNameTheirModeOnBothEntryPaths(t *testing.T) {
 	for _, page := range modePages(t) {
 		t.Run(page.mode, func(t *testing.T) {
-			full := getMode(t, page, false)
-			for _, want := range []string{"<!doctype html>", `<main id="main"`, `<header class="app-bar">`, `data-mode="` + page.mode + `"`} {
-				if !strings.Contains(full, want) {
-					t.Errorf("GET %s did not render %s:\n%s", page.url, want, firstSection(full))
+			for _, entry := range []struct {
+				name string
+				htmx bool
+			}{
+				{name: "page", htmx: false},
+				{name: "swap", htmx: true},
+			} {
+				body := getMode(t, page, entry.htmx)
+				if !strings.Contains(body, `data-mode="`+page.mode+`"`) {
+					t.Errorf("GET %s as a %s does not name its mode, so the mode bar cannot follow it:\n%s",
+						page.url, entry.name, firstSection(body))
 				}
-			}
-
-			fragment := getMode(t, page, true)
-			for _, unwanted := range []string{"<!doctype html>", `<main id="main"`, `class="app-bar"`} {
-				if strings.Contains(fragment, unwanted) {
-					t.Errorf("hx GET %s rendered a whole document (%s):\n%s", page.url, unwanted, firstSection(fragment))
-				}
-			}
-			if !strings.Contains(fragment, `data-mode="`+page.mode+`"`) {
-				t.Errorf("hx GET %s does not name its mode, so the mode bar cannot follow it:\n%s",
-					page.url, firstSection(fragment))
 			}
 		})
 	}

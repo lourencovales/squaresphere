@@ -292,29 +292,6 @@ func TestFolderNamesRenderEscaped(t *testing.T) {
 	}
 }
 
-// TestFolderTreePartialVersusFullPage pins the render helper's HX-Request
-// behaviour: a fragment for htmx, the layout otherwise.
-func TestFolderTreePartialVersusFullPage(t *testing.T) {
-	src := &fakeFolderSource{folders: []*FolderNode{{Name: "INBOX"}}}
-	s := folderTestServer(t, src)
-
-	full := renderMail(t, s, "/mail", false)
-	if !strings.Contains(full, "<!doctype html>") {
-		t.Errorf("non-htmx response is not a full page:\n%s", full)
-	}
-	if !strings.Contains(full, `class="folder-list"`) {
-		t.Errorf("full page is missing the folder tree:\n%s", full)
-	}
-
-	fragment := renderMail(t, s, "/mail", true)
-	if strings.Contains(fragment, "<!doctype html>") {
-		t.Errorf("htmx response is a full page, want a fragment:\n%s", fragment)
-	}
-	if !strings.Contains(fragment, `class="folder-list"`) {
-		t.Errorf("htmx fragment is missing the folder tree:\n%s", fragment)
-	}
-}
-
 // TestFolderTreeEmptyState covers an account with no folders.
 func TestFolderTreeEmptyState(t *testing.T) {
 	s := folderTestServer(t, &fakeFolderSource{})

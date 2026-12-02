@@ -37,24 +37,6 @@ func TestLoginRendersFullLayout(t *testing.T) {
 	}
 }
 
-func TestLoginReturnsFragmentForHTMXRequest(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/login", nil)
-	req.Header.Set("HX-Request", "true")
-	rec := httptest.NewRecorder()
-	newHandler(t).ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
-	}
-	body := rec.Body.String()
-	if strings.Contains(body, "<!doctype html>") {
-		t.Errorf("htmx response is a full page, want a fragment:\n%s", body)
-	}
-	if !strings.Contains(body, "Sign in to Webmail") {
-		t.Errorf("htmx fragment missing page content:\n%s", body)
-	}
-}
-
 func TestRootRedirectsToLogin(t *testing.T) {
 	rec := httptest.NewRecorder()
 	newHandler(t).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
