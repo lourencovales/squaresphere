@@ -281,8 +281,16 @@ result page, so seed the fixture first (see the gotchas below).
 
 The agenda route needs a calendar with at least one event in its 30-day window:
 the view renders no day heading for a day with nothing on it, so an empty calendar
-fails the run at the ready selector. Create one event on the fixture account
-before capturing (the calendar lives on the dev CalDAV server, not in the repo).
+never matches the route's ready selector. The run no longer leaves that to a
+hand-made fixture, because that fixture ages out: the events that let the capture
+run on 2026-12-01 were yesterday's by 2026-12-02, so every route's step waited on
+a heading that could not appear and the whole run aborted with exit 2 and no
+metrics. `cmd/geometry` now signs in over HTTP with the dev credentials, puts a
+`spike-event-geometry-agenda` event at tomorrow noon — inside `[today, today+30)`
+whenever the run starts — through the app's own create form, reuses one an
+interrupted run left behind, and deletes it again after the capture. The title
+carries the probe's `spike-event-` prefix, so a killed run's leftover is still
+swept by `cmd/smoke`.
 
 ### Tolerances, and why they are what they are
 

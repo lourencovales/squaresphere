@@ -250,7 +250,16 @@ func main() {
 	})
 	defer watchdog.Stop()
 
+	// The agenda route measures a day heading, and the app renders one only for a
+	// day with an event, so the run puts its own event in the window and removes
+	// it before it answers. A hand-made fixture used to stand in for this and
+	// aged out of the window overnight, which took the whole run down with it.
+	release, err := provisionAgendaFixture(base, user, pass)
+	if err != nil {
+		fail(2, "cannot put the agenda's fixture event in place: "+err.Error())
+	}
 	got, err := capture(base, user, pass)
+	release()
 	if err != nil {
 		fail(2, "measurement failed: "+err.Error())
 	}
@@ -336,7 +345,7 @@ func captureGroup(base, user, pass string, vp viewport, theme string, group []ro
 
 	var out []sample
 	for _, rt := range group {
-		if err := step(ctx, "load "+rt.path,
+		if err := step(ctx, fmt.Sprintf("load %s (waiting for %s)", rt.path, rt.ready),
 			chromedp.Navigate(base+rt.path),
 			chromedp.WaitVisible(chromedp.CSS(rt.ready)),
 			// The sheet declares no @font-face, so this resolves at once — but it is
@@ -982,7 +991,7 @@ func provenanceOf(base string) provenance {
 		Captured: time.Now().Format(time.RFC3339),
 		Chrome:   chromeVersion(),
 		Base:     base,
-		Fixture:  "test1 INBOX seeded by scripts/seed-mail.sh test1 (50 fixture messages) and one event in test1's calendar (the agenda route renders no day heading for an empty day), app built from this tree",
+		Fixture:  "test1 INBOX seeded by scripts/seed-mail.sh test1 (50 fixture messages); the run puts its own " + agendaFixtureTitle + " event in the agenda's window and removes it again (the agenda renders no day heading for an empty day), app built from this tree",
 		Commit:   gitCommit(),
 		Command:  "cd tools/browser-smoke && ./geometry -update",
 	}
