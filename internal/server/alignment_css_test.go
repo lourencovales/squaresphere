@@ -12,7 +12,7 @@ import (
 )
 
 // TestAppCSSActionRowsShareOneCentre proves the two rows that hold a bare link
-// beside a boxed control centre them on one line. `.mail-toolbar-actions` held
+// beside a boxed control centre them on one line. `.mail-band-actions` held
 // the Compose `<button>` (a 36px control box, its label centred) beside seven
 // plain anchors with no box of their own, and `.calendar-form .actions` holds
 // Save changes beside a bare Delete link the same way: with no `align-items` the
@@ -23,7 +23,7 @@ import (
 // `.message-actions`, `.calendar-nav` and `.compose-draft-actions` state too.
 func TestAppCSSActionRowsShareOneCentre(t *testing.T) {
 	css := servedStylesheet(t)
-	for _, row := range []string{".mail-toolbar-actions", ".calendar-form .actions"} {
+	for _, row := range []string{".mail-band-actions", ".calendar-form .actions"} {
 		rule := cssRule(t, css, row)
 		for _, want := range []string{"display: flex", "align-items: center"} {
 			if !strings.Contains(rule, want) {
@@ -291,9 +291,9 @@ func TestAppCSSFlexRowsWithBareAnchorsStateAlignment(t *testing.T) {
 	// The same guard, run against the sheet as it was before ticket 14: the
 	// toolbar's declaration taken out must be reported, or the guard proves
 	// nothing about the tree it passes.
-	toolbar := cssRule(t, css, ".mail-toolbar-actions")
+	toolbar := cssRule(t, css, ".mail-band-actions")
 	if !strings.Contains(toolbar, "align-items: center") {
-		t.Fatalf(".mail-toolbar-actions states no align-items, so the guard has nothing to remove:\n%s", toolbar)
+		t.Fatalf(".mail-band-actions states no align-items, so the guard has nothing to remove:\n%s", toolbar)
 	}
 	stretched := strings.Replace(css, toolbar, strings.Replace(toolbar, "align-items: center;\n", "", 1), 1)
 	rules := topLevelRules(stretched)
@@ -301,7 +301,7 @@ func TestAppCSSFlexRowsWithBareAnchorsStateAlignment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(selfCheck, func(finding string) bool { return strings.Contains(finding, "mail-toolbar-actions") }) {
+	if !slices.ContainsFunc(selfCheck, func(finding string) bool { return strings.Contains(finding, "mail-band-actions") }) {
 		t.Errorf("the guard does not report the toolbar row once its align-items is removed, so it cannot catch the bug it exists for: %v", selfCheck)
 	}
 }

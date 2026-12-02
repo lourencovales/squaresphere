@@ -33,8 +33,8 @@ func TestAppCSSMailSurfacesSpaceOnTheLadder(t *testing.T) {
 
 	for _, sel := range []string{
 		".mail",
-		".mail-toolbar",
-		".mail-toolbar-actions",
+		".mail-band",
+		".mail-band-actions",
 		".folder-pane,\n.mail-pane",
 		".folder-link",
 		".folder-quota",
@@ -44,7 +44,6 @@ func TestAppCSSMailSurfacesSpaceOnTheLadder(t *testing.T) {
 		".mail-count-row",
 		".quick-filter",
 		".quick-filter-chips",
-		".list-header",
 		".message-view",
 		".message-meta-row",
 		".message-actions",
@@ -558,7 +557,7 @@ func TestAppCSSMailRegionSitsBesideTheMailRules(t *testing.T) {
 	if start < 0 {
 		t.Fatal("app.css has no /* == surface: mail == */ banner")
 	}
-	for _, sel := range []string{".mail-toolbar", ".mail-body", ".quick-filter", ".search-page"} {
+	for _, sel := range []string{".mail-band", ".mail-body", ".quick-filter", ".search-page"} {
 		if i := strings.Index(css, "\n"+sel+" {\n"); i < start {
 			t.Errorf("%s is declared before the mail banner", sel)
 		}
@@ -567,5 +566,54 @@ func TestAppCSSMailRegionSitsBesideTheMailRules(t *testing.T) {
 	// reset and palette rules.
 	if start > len(css)/2 {
 		t.Errorf("the mail banner sits past the middle of the sheet (%d of %d)", start, len(css))
+	}
+}
+
+// TestAppCSSFlattensTheBandDisclosureAndHidesItWithTheList proves the two rules
+// that let the criteria ride the band's row (v2.0 ticket 08c), both of them on
+// the disclosure itself rather than on a second band.
+//
+// Above the breakpoint the details flattens (display: contents, the shape
+// .app-bar-menu takes above its own breakpoint) so the quick-filter form is an
+// item of the band's row, and Chrome's ::details-content box is flattened and
+// revealed too — a flattened details still hides that box while it is closed.
+//
+// The `.mail:not(:has(#message-list))` rule is what lets the band carry a filter
+// at all: a message, a compose form or a delete confirmation replaces the pane's
+// content with a bare fragment, and the band sits outside the pane so that it
+// survives those swaps. Without the rule the field would outlive the list it
+// refines and aim at a target that is no longer on the page. A selector on the
+// live DOM is re-evaluated by every htmx swap, which is why it is CSS and not a
+// script's class; the visible/hidden reading itself is the browser's
+// BAND-FILTER check, because this test reads declarations and cannot see paint.
+func TestAppCSSFlattensTheBandDisclosureAndHidesItWithTheList(t *testing.T) {
+	css := servedStylesheet(t)
+
+	if !strings.Contains(cssRule(t, css, ".list-filters"), "display: contents") {
+		t.Errorf("the wide shape does not flatten the filter disclosure into the band's row:\n%s", cssRule(t, css, ".list-filters"))
+	}
+	box := cssRule(t, css, ".list-filters::details-content")
+	for _, want := range []string{"content-visibility: visible", "display: contents"} {
+		if !strings.Contains(box, want) {
+			t.Errorf("the flattened disclosure still hides its contents; missing %q:\n%s", want, box)
+		}
+	}
+
+	hidden := cssRule(t, css, ".mail:not(:has(#message-list)) .list-filters")
+	if !strings.Contains(hidden, "display: none") {
+		t.Errorf("the band's filter is drawn over a pane that is not the list, so it aims at a #message-list that is not there:\n%s", hidden)
+	}
+
+	// The phone restores a real disclosure: closed hides the criteria, and an
+	// opened one takes a row of the band instead of squeezing the title, Compose
+	// and Search.
+	if phone := phoneRule(t, css, ".list-filters"); !strings.Contains(phone, "display: block") {
+		t.Errorf("the phone keeps the flattened disclosure, so it has no row to open:\n%s", phone)
+	}
+	if closed := phoneRule(t, css, ".list-filters::details-content"); !strings.Contains(closed, "content-visibility: hidden") {
+		t.Errorf("the phone's closed filter still paints its criteria:\n%s", closed)
+	}
+	if open := phoneRule(t, css, ".list-filters[open]"); !strings.Contains(open, "flex: 1 0 100%") {
+		t.Errorf("the opened criteria do not take a row of their own; they would squeeze the band:\n%s", open)
 	}
 }

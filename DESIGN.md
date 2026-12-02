@@ -429,11 +429,14 @@ element is never partially rounded.
   `TestEveryRouteRendersTheShellPrimitives`).
 
   Three surfaces compose the panel and override only its inset, because mailbox
-  density is theirs: `.mail-toolbar`, `.folder-pane` and `.mail-pane` take the
+  density is theirs: `.mail-band`, `.folder-pane` and `.mail-pane` take the
   surface, edge and radius from `.panel` and state `--space-2` for padding. The
-  compact step is the point — it preserves the toolbar's height in the shell's
-  chrome budget and the subject lane's measure inside the flexible column, both
-  of which the middle rung would spend on the box instead of the text. An
+  compact step is the point — it preserves the mailbox band's height in the
+  shell's chrome budget and the subject lane's measure inside the flexible
+  column, both of which the middle rung would spend on the box instead of the
+  text. The band is the one row above the panes — the folder title, Compose,
+  Search and the list's criteria — and it sits outside `#mail-pane` so that a
+  message action's bare-fragment pane swap cannot take it with it. An
   override is a decision with an argument, so `TestAppCSSPanelIsOneRule` scans
   those three and fails a padding override that states no reason.
 - **Field** — one rule, `.field`: a label above its control, the ladder's

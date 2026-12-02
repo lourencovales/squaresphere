@@ -413,39 +413,40 @@ a[aria-current="page"] {
 /* The mailbox composes from the grammar rather than inventing geometry: the
  * layout's app bar carries navigation and the session on every page, the panes
  * are the grammar's two tracks, and every block inside them spaces on the
- * ladder. What is left on this toolbar is mailbox-local — the folder on screen
- * and the two actions that refine it, Compose and Search — so the row is one
- * group, not the two the session controls used to make of it.
+ * ladder. The band above the panes is mailbox-local — the folder on screen, the
+ * two actions that refine it (Compose and Search) and the list's own criteria —
+ * so it is one row, not the two the old toolbar-plus-filter stack made of it
+ * (v2.0 ticket 08c).
  */
 
 .mail {
   padding: var(--space-3);
 }
 
-.mail-toolbar {
+.mail-band {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-4);
   align-items: center;
-  /* The bar composes .panel for its surface, edge and corner; only the inset is
-   * its own. A compact --space-2 block inset keeps the mailbox toolbar the
-   * height the shell's chrome budget gives it — the panel's middle rung would
-   * add a step above and below the title for no reading gain. */
+  /* The band composes .panel for its surface, edge and corner; only the inset is
+   * its own. A compact --space-2 block inset keeps it the height the shell's
+   * chrome budget gives it — the panel's middle rung would add a step above and
+   * below the title for no reading gain. */
   padding: var(--space-2) var(--space-3);
   margin-bottom: var(--space-3);
 }
 
-/* The folder title takes the row's leading edge; Compose and Search follow it on
- * the trailing one, because the actions are pushed there by the title's own
- * growth: the h1 is the only flexible item, so a long folder name shortens and
- * the controls stay at the end. */
-.mail-toolbar h1 {
+/* The folder title takes the row's leading edge; Compose, Search and the filter
+ * follow it on the trailing one, because the actions are pushed there by the
+ * title's own growth: the h1 is the only item that grows, so a long folder name
+ * shortens and the controls stay at the end. */
+.mail-band h1 {
   font-size: var(--text-title);
   margin: 0;
   margin-right: auto;
 }
 
-.mail-toolbar-actions {
+.mail-band-actions {
   display: flex;
   /* Compose is a control and Search is the link beside it with no box of its
    * own, so without this Search stretched to the button's 36px and kept its text
@@ -1124,14 +1125,10 @@ a[aria-current="page"] {
   content: "·";
   margin-right: 0.4rem;
 }
-
-.list-header {
-  margin-bottom: var(--space-2);
-}
-
-/* The quick filter is the list's own control, so it sits directly above the
- * rows and wraps instead of overflowing the pane. Its field is a field, not a
- * bar: it stops at the form measure rather than growing with the pane. */
+/* The quick filter is the list's own control, and since the band merge (v2.0
+ * ticket 08c) it rides the band's row instead of a row of its own: it wraps
+ * rather than overflowing the pane, and its field is a field, not a bar — it
+ * stops at the form measure rather than growing with the pane. */
 .quick-filter {
   display: flex;
   flex-wrap: wrap;
@@ -1153,12 +1150,37 @@ a[aria-current="page"] {
 
 /* The criteria are a disclosure (v1.10 ticket 04): on every width above the
  * breakpoint the block is drawn as it always was, with no summary to open and
- * no click to make. The template renders the details open, so the desktop needs
- * nothing from this rule but the one piece of disclosure chrome a phone uses.
- * Below 48rem the summary is the block's single row until the user asks for the
- * criteria: opening it costs the pane's chrome the difference between the
- * measured 200px closed and 307px open at 390×844, i.e. ~107px of the fold. */
+ * no click to make. The template renders the details open, and the details
+ * flattens (display: contents, the same shape .app-bar-menu takes above its
+ * breakpoint) so the quick-filter form is an item of the band's row rather than
+ * a block under it. Chrome hides a closed details' contents in the
+ * ::details-content box, so that box is flattened and revealed too.
+ * Below 48rem the summary is the block's one control: opening it adds the
+ * criteria to the band instead of replacing a row, which is why it takes a row
+ * of its own there.
+ *
+ * The rule below is why the band may hold the filter at all: the filter refines
+ * the list, so it is drawn only while #message-list is on screen. A message, a
+ * compose form or a delete confirmation in the pane replaces the pane's content
+ * with a bare fragment, and the band — outside the pane, so that it survives
+ * those swaps — would otherwise keep a field aimed at a #message-list that no
+ * longer exists. It is CSS rather than a script's class because a selector on
+ * the live DOM is re-evaluated by every htmx swap, with no event to miss and no
+ * state to forget. */
+.list-filters {
+  display: contents;
+}
+
+.list-filters::details-content {
+  content-visibility: visible;
+  display: contents;
+}
+
 .list-filters > summary {
+  display: none;
+}
+
+.mail:not(:has(#message-list)) .list-filters {
   display: none;
 }
 
@@ -2152,9 +2174,10 @@ kbd {
     padding: var(--space-2);
   }
 
-  /* The title card compresses to one control-height row carrying the title,
-   * Compose and Search: the phone cannot spend a desktop bar's padding on it. */
-  .mail-toolbar {
+  /* The band compresses to one control-height row carrying the title, Compose,
+   * Search and the filter's summary (v2.0 ticket 08c): the phone cannot spend a
+   * desktop band's padding on it. */
+  .mail-band {
     gap: var(--space-1) var(--space-2);
     padding: 0 var(--space-2);
     min-height: var(--control-height-touch);
@@ -2162,11 +2185,27 @@ kbd {
   }
 
   /* Compose and Search both stay visible (v2.0 ticket 08): with the session
-   * controls gone from this toolbar, the only thing the old Menu disclosure hid
+   * controls gone from this band, the only thing the old Menu disclosure hid
    * was Search — one link beside one button, which fits the row the title shares
    * with them. Navigation needs no rule here: modes are the layout's app bar,
    * which the phone keeps, and the bar's own phone shape is stated beside its
    * rules (v2.0 ticket 08b), not from here. */
+
+  /* The disclosure is a real disclosure again below the breakpoint: the wide
+   * rules flattened it into the band's row, so here it is a box, closed means
+   * closed, and the summary is the only thing it spends on the row. */
+  .list-filters {
+    display: block;
+  }
+
+  .list-filters::details-content {
+    content-visibility: hidden;
+    display: block;
+  }
+
+  .list-filters[open]::details-content {
+    content-visibility: visible;
+  }
 
   /* One column on the same inset as the mailbox. The column itself is not
    * restated: the page is one column at every width since ticket 17, so the
@@ -2197,7 +2236,13 @@ kbd {
     cursor: pointer;
   }
 
-  /* Open, the summary heads the criteria instead of running into them. */
+  /* Open, the criteria take a row of the band rather than squeezing the title,
+   * Compose and Search, and the summary heads them instead of running into
+   * them. */
+  .list-filters[open] {
+    flex: 1 0 100%;
+  }
+
   .list-filters[open] > summary {
     margin-bottom: var(--space-2);
   }

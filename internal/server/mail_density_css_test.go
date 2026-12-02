@@ -123,18 +123,19 @@ func TestAppCSSPhoneFoldsTheQuotaIntoTheFolderStrip(t *testing.T) {
 	}
 }
 
-// TestAppCSSPhoneCompressesTheChrome proves the title card stops spending the
+// TestAppCSSPhoneCompressesTheChrome proves the band stops spending the
 // ladder on itself: at phone width it is one control-height row carrying the
-// title, Compose and Menu, on rungs rather than the literals it shipped with.
+// title, Compose, Search and the filter's summary, on rungs rather than the
+// literals it shipped with.
 func TestAppCSSPhoneCompressesTheChrome(t *testing.T) {
 	css := servedStylesheet(t)
-	toolbar := phoneRule(t, css, ".mail-toolbar")
-	if !strings.Contains(toolbar, "min-height: var(--control-height-touch)") {
-		t.Errorf("the phone title card is not a control-height row:\n%s", toolbar)
+	band := phoneRule(t, css, ".mail-band")
+	if !strings.Contains(band, "min-height: var(--control-height-touch)") {
+		t.Errorf("the phone band is not a control-height row:\n%s", band)
 	}
 	for _, banned := range []string{"0.4rem", "0.5rem"} {
-		if strings.Contains(toolbar, banned) {
-			t.Errorf("the phone title card still states the literal %q instead of a rung:\n%s", banned, toolbar)
+		if strings.Contains(band, banned) {
+			t.Errorf("the phone band still states the literal %q instead of a rung:\n%s", banned, band)
 		}
 	}
 }

@@ -60,29 +60,13 @@
 <main id="main" tabindex="-1">
 
 <section class="mail" aria-labelledby="mail-title">
-<header class="mail-toolbar panel">
+<header class="mail-band panel">
 <h1 id="mail-title">INBOX</h1>
-<nav class="mail-toolbar-actions" aria-label="Mail actions">
+<nav class="mail-band-actions" aria-label="Mail actions">
 <button type="button" class="btn-primary" hx-get="/compose" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML">Compose</button>
 
 <a class="mail-search-link" href="/mail/search?folder=INBOX">Search</a>
 </nav>
-</header>
-<div class="mail-body">
-<aside class="folder-pane panel" aria-label="Mail folders">
-<h2 class="folder-heading visually-hidden">Folders</h2>
-
-<p class="panel empty-state" id="folder-list">No folders</p>
-
-<div class="folder-quota folder-quota--unavailable" id="folder-quota">
-<span class="quota-unavailable">Quota unavailable</span>
-</div>
-</aside>
-
-<section class="mail-pane panel" id="mail-pane" aria-label="Message list">
-
-<div class="list-header">
-
 <details class="list-filters" open>
 <summary>Filter</summary>
 
@@ -102,7 +86,20 @@ hx-trigger="input delay:250ms, search, change" hx-indicator="#message-list-loadi
 <noscript><button type="submit">Apply filter</button></noscript>
 </form>
 </details>
+</header>
+<div class="mail-body">
+<aside class="folder-pane panel" aria-label="Mail folders">
+<h2 class="folder-heading visually-hidden">Folders</h2>
+
+<p class="panel empty-state" id="folder-list">No folders</p>
+
+<div class="folder-quota folder-quota--unavailable" id="folder-quota">
+<span class="quota-unavailable">Quota unavailable</span>
 </div>
+</aside>
+
+<section class="mail-pane panel" id="mail-pane" aria-label="Message list">
+
 
 <div class="message-list" id="message-list" data-folder="INBOX" data-density="auto" hx-indicator="#message-list-loading" data-mode="mail">
 
