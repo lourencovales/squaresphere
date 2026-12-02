@@ -7,10 +7,12 @@ import (
 	"testing"
 )
 
-// surfaceChrome is one surface that renders bare: it keeps its own layout
-// (a full-bleed calendar, a bounded results column, the account pages' column)
-// and has no mailbox toolbar above it, so the layout owes it the app bar and the
-// status footer.
+// surfaceChrome is one authenticated page the layout owes the app bar and the
+// status footer. The bar is the app's one navigation, so every such page carries
+// it whatever the entry path; the mailbox is the shell the other surfaces sit
+// outside, and it carries one too (it used to be the one page that did not, which
+// is how a mode reached by a toolbar click and the same mode reached by Back came
+// to look different).
 type surfaceChrome struct {
 	name    string
 	target  string
@@ -18,17 +20,29 @@ type surfaceChrome struct {
 	handler func(*Server) http.HandlerFunc
 	// current is the mode the app bar must mark as the surface on screen.
 	current string
+	// shell says the page is the mailbox shell itself: it carries the mailbox's
+	// session toolbar and the pane id, which the bare surfaces must not.
+	shell bool
 }
 
-// surfaceChromes is the list the layout's app bar is drawn for. Every one of
-// these is reachable by a plain URL — the search form posts one, and browser
-// Back/Forward restores one — so each is a page that used to arrive with no top
-// bar and no footer, while the same surface reached through an htmx swap kept
-// the mailbox's chrome and looked correct. Nothing asserted the difference until
-// this test: the chrome was only ever asserted ABSENT, on one page, in the smoke
-// suite's mode-navigation check.
+// surfaceChromes is every authenticated page, each reachable by a plain URL — the
+// search form posts one, and browser Back/Forward restores one — so each is a page
+// that a click, a typed URL and a Back press must all render identically. Nothing
+// asserted the difference until this test: the chrome was only ever asserted
+// ABSENT, on one page, in the smoke suite's mode-navigation check.
 func surfaceChromes() []surfaceChrome {
 	return []surfaceChrome{
+		{
+			// The mailbox is the page the operator reported: it drew the layout's
+			// bar on no path, so a mode opened from its toolbar and the same mode
+			// reopened by Back had different bars above them.
+			name:    "mail",
+			target:  "/mail",
+			server:  func(t *testing.T) *Server { return messageTestServer(t, &fakeMessageStore{}) },
+			handler: func(s *Server) http.HandlerFunc { return s.handleMail },
+			current: "mail",
+			shell:   true,
+		},
 		{
 			name:    "calendar",
 			target:  "/calendar",
@@ -88,57 +102,138 @@ func fullPage(t *testing.T, surface surfaceChrome) string {
 	return rec.Body.String()
 }
 
+// appBarModeHrefs is the bar's one order, as the rendered page must carry it: the
+// mailbox first, then the surfaces beside it.
+var appBarModeHrefs = []string{"/mail", "/calendar", "/contacts", "/settings", "/filters", "/help"}
+
+// appBarAnchors returns the opening tag of every link inside the layout's app bar,
+// and nothing outside it.
+func appBarAnchors(body string) []string {
+	start := strings.Index(body, `<header class="app-bar">`)
+	if start < 0 {
+		return nil
+	}
+	bar, _, ok := strings.Cut(body[start:], "</header>")
+	if !ok {
+		return nil
+	}
+	var anchors []string
+	for _, tag := range strings.Split(bar, "<a ")[1:] {
+		opening, _, _ := strings.Cut(tag, ">")
+		anchors = append(anchors, opening)
+	}
+	return anchors
+}
+
 // TestAuthenticatedSurfacesCarryTheAppBarAndFooter is the rule the app bar exists
-// for: every surface that renders bare arrives by URL with the app bar above it
-// and the status footer under it. It reads the rendered page, so the layout's
-// conditional (internal/web) and this test cannot drift apart: a surface dropped
-// from that table fails here rather than in a screenshot nobody took.
+// for: every authenticated page carries the one bar above it and the status
+// footer under it, whichever way it was reached — a click in the bar, a typed URL,
+// a reload or a Back/Forward restore. It reads the rendered page, so the layout's
+// table (internal/web) and this test cannot drift apart: a page dropped from that
+// table fails here rather than in a screenshot nobody took.
 func TestAuthenticatedSurfacesCarryTheAppBarAndFooter(t *testing.T) {
 	for _, surface := range surfaceChromes() {
 		t.Run(surface.name, func(t *testing.T) {
 			body := fullPage(t, surface)
-
-			if got := strings.Count(body, `<header class="app-bar">`); got != 1 {
-				t.Errorf("the app bar appears %d times on %s, want exactly 1:\n%s", got, surface.target, body)
-			}
-			if !strings.Contains(body, `<nav class="app-bar-modes" aria-label="Modes">`) {
-				t.Errorf("the app bar on %s is not a labelled navigation:\n%s", surface.target, body)
-			}
-			if got := strings.Count(body, `<footer class="app-footer">`); got != 1 {
-				t.Errorf("the status footer appears %d times on %s, want exactly 1:\n%s", got, surface.target, body)
-			}
-			if !strings.Contains(body, `id="connectivity"`) {
-				t.Errorf("the footer on %s lost its connectivity line:\n%s", surface.target, body)
-			}
-
-			// The bar is above the page and the footer below it: the surface
-			// keeps its own layout inside #main, and the chrome never lands in
-			// the middle of it.
-			bar, mainStart := strings.Index(body, `<header class="app-bar">`), strings.Index(body, `<main id="main"`)
-			mainEnd, footer := strings.Index(body, "</main>"), strings.Index(body, `<footer class="app-footer">`)
-			if bar < 0 || mainStart < 0 || bar > mainStart {
-				t.Errorf("the app bar is not above <main> on %s (bar %d, main %d)", surface.target, bar, mainStart)
-			}
-			if mainEnd < 0 || footer < mainEnd {
-				t.Errorf("the footer is not after </main> on %s (main end %d, footer %d)", surface.target, mainEnd, footer)
-			}
-
-			if surface.current != "" {
-				if !strings.Contains(body, `href="/`+surface.current+`" aria-current="page"`) {
-					t.Errorf("the app bar does not mark %q as the surface on screen:\n%s", surface.current, body)
-				}
-				if got := strings.Count(body, `aria-current="page"`); got != 1 {
-					t.Errorf("the app bar marks %d destinations current on %s, want exactly 1:\n%s", got, surface.target, body)
-				}
-			}
-
-			// No bare page is the mailbox, so none may name the mailbox's pane:
-			// a page that carries that id besides a real shell is two elements
-			// with one id.
-			if strings.Contains(body, `id="mail-pane"`) {
-				t.Errorf("%s carries the mailbox pane's id; the search results pane names a class, not the shell:\n%s", surface.target, body)
-			}
+			checkAppBar(t, surface, body)
+			checkFooter(t, surface, body)
+			checkSessionChrome(t, surface, body)
 		})
+	}
+}
+
+// checkAppBar proves the page carries exactly one bar, above #main, that it is a
+// labelled navigation, that its links are the bar's one order rendered as page
+// loads, and that the surface on screen — and only it — is marked current.
+func checkAppBar(t *testing.T, surface surfaceChrome, body string) {
+	t.Helper()
+
+	if got := strings.Count(body, `<header class="app-bar">`); got != 1 {
+		t.Errorf("the app bar appears %d times on %s, want exactly 1:\n%s", got, surface.target, body)
+	}
+	if !strings.Contains(body, `<nav class="app-bar-modes" aria-label="Modes">`) {
+		t.Errorf("the app bar on %s is not a labelled navigation:\n%s", surface.target, body)
+	}
+
+	// The bar is above the page: the surface keeps its own layout inside #main,
+	// and the bar never lands in the middle of it.
+	bar, mainStart := strings.Index(body, `<header class="app-bar">`), strings.Index(body, `<main id="main"`)
+	if bar < 0 || mainStart < 0 || bar > mainStart {
+		t.Errorf("the app bar is not above <main> on %s (bar %d, main %d)", surface.target, bar, mainStart)
+	}
+
+	// A bar link is a location, not a swap: it carries no htmx attribute, because
+	// a swap into a region below the bar leaves the bar describing the surface the
+	// user left. That combination is the bug this bar exists to remove, so it is
+	// asserted gone rather than assumed.
+	anchors := appBarAnchors(body)
+	if len(anchors) != len(appBarModeHrefs) {
+		t.Fatalf("the app bar on %s carries %d links, want %d:\n%s", surface.target, len(anchors), len(appBarModeHrefs), body)
+	}
+	marked := 0
+	for i, anchor := range anchors {
+		if strings.Contains(anchor, "hx-") {
+			t.Errorf("the app bar link on %s swaps something instead of loading a page: %s", surface.target, anchor)
+		}
+		if !strings.Contains(anchor, `href="`+appBarModeHrefs[i]+`"`) {
+			t.Errorf("the app bar on %s does not link %s in the bar's one order: %s", surface.target, appBarModeHrefs[i], anchor)
+		}
+		if strings.Contains(anchor, `aria-current="page"`) {
+			marked++
+		}
+	}
+
+	// The marking is counted inside the bar: a page marks its own content current
+	// too (the selected folder on the mailbox), and that is not the bar's business.
+	if surface.current == "" {
+		// The search page's mode carries no link, so nothing may claim to be it.
+		if marked != 0 {
+			t.Errorf("the app bar marks %d destinations current on %s, whose mode carries no link:\n%s", marked, surface.target, body)
+		}
+		return
+	}
+	if !strings.Contains(body, `href="/`+surface.current+`" aria-current="page"`) {
+		t.Errorf("the app bar does not mark %q as the surface on screen:\n%s", surface.current, body)
+	}
+	if marked != 1 {
+		t.Errorf("the app bar marks %d destinations current on %s, want exactly 1:\n%s", marked, surface.target, body)
+	}
+}
+
+// checkFooter proves the status footer is one, after #main and outside every htmx
+// target, with the connectivity line it reports through.
+func checkFooter(t *testing.T, surface surfaceChrome, body string) {
+	t.Helper()
+
+	if got := strings.Count(body, `<footer class="app-footer">`); got != 1 {
+		t.Errorf("the status footer appears %d times on %s, want exactly 1:\n%s", got, surface.target, body)
+	}
+	if !strings.Contains(body, `id="connectivity"`) {
+		t.Errorf("the footer on %s lost its connectivity line:\n%s", surface.target, body)
+	}
+	mainEnd, footer := strings.Index(body, "</main>"), strings.Index(body, `<footer class="app-footer">`)
+	if mainEnd < 0 || footer < mainEnd {
+		t.Errorf("the footer is not after </main> on %s (main end %d, footer %d)", surface.target, mainEnd, footer)
+	}
+}
+
+// checkSessionChrome proves the mailbox keeps the controls the bar does not
+// replace — Compose, who you are, Sign out — and that a bare surface is not the
+// mailbox: a page carrying the pane's id besides a real shell is two elements with
+// one id.
+func checkSessionChrome(t *testing.T, surface surfaceChrome, body string) {
+	t.Helper()
+
+	if surface.shell {
+		for _, want := range []string{`class="mail-toolbar panel"`, `id="mail-pane"`, `class="signout"`} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s lost the session control %s:\n%s", surface.target, want, body)
+			}
+		}
+		return
+	}
+	if strings.Contains(body, `id="mail-pane"`) {
+		t.Errorf("%s carries the mailbox pane's id; the search results pane names a class, not the shell:\n%s", surface.target, body)
 	}
 }
 
@@ -166,6 +261,25 @@ func TestLoginPageCarriesNoChrome(t *testing.T) {
 	for _, want := range []string{"<!doctype html>", `class="skip-link"`, `id="announce-polite"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the sign-in page is not rendered through the base layout (missing %q):\n%s", want, body)
+		}
+	}
+}
+
+// TestErrorPageCarriesNoAppBar proves the bar stops at a page that has no mode to
+// name: the error page answers a request that did not complete, so there is no
+// surface on screen for a bar to point at or mark current. It reads the page the
+// real error renderer writes, not a hand-built view.
+func TestErrorPageCarriesNoAppBar(t *testing.T) {
+	s := settingsTestServer(t, nil)
+	rec := httptest.NewRecorder()
+	s.renderError(rec, httptest.NewRequest(http.MethodGet, "/mail", nil), http.StatusInternalServerError, "")
+	body := rec.Body.String()
+	if !strings.Contains(body, "Something went wrong") {
+		t.Fatalf("the error renderer did not write the error page:\n%s", body)
+	}
+	for _, banned := range []string{`class="app-bar"`, `class="app-footer"`} {
+		if strings.Contains(body, banned) {
+			t.Errorf("the error page drew %s, which names a surface and a mailbox it has neither of:\n%s", banned, body)
 		}
 	}
 }

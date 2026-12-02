@@ -4564,18 +4564,16 @@ type modeState struct {
 
 // modeProbeJS reads the mode page's own claims, the same way the page's script
 // does: the surface names its data-mode, and the mode bar shows the group that
-// matches. shell means the chrome around the surface, which comes in one of two
-// shapes: the mailbox's own toolbar on /mail, and the layout's app bar on the
-// surfaces that render bare (templates/base.html). Reading only the first is how
-// a calendar reloaded by URL counted as shelled while it had no bar at all.
+// matches. shell means the chrome around the surface, which is the bar every
+// authenticated page now carries (templates/base.html) — one shape, so a mode
+// reached by a click and the same mode reached by Back cannot disagree about it.
 const modeProbeJS = `(() => {
 	const el = document.querySelector('#main [data-mode]');
 	const group = document.querySelector('.mode-bar .mode-group:not([hidden])');
 	return {
 		url: location.pathname + location.search,
-		shell: !!document.querySelector('.mail-toolbar, .app-bar'),
+		shell: !!document.querySelector('.app-bar'),
 		mode: el ? (el.getAttribute('data-mode') || '') : '',
-		shell: !!document.querySelector('.mail-toolbar, .app-bar'),
 		bar: group ? (group.getAttribute('data-mode-group') || '') : '',
 	};
 })()`
@@ -4615,7 +4613,6 @@ func modeSnapshot(ctx context.Context) string {
 			}),
 			pane: pane ? (pane.firstElementChild ? pane.firstElementChild.className || pane.firstElementChild.tagName : '(empty)') : '(no #mail-pane)',
 			url: location.pathname + location.search,
-		shell: !!document.querySelector('.mail-toolbar, .app-bar'),
 		};
 	})()`)
 	if err != nil {
@@ -4624,108 +4621,194 @@ func modeSnapshot(ctx context.Context) string {
 	return fmt.Sprintf("url %q, #mail-pane holds %q, mode-naming elements %v", snap.URL, snap.Pane, snap.Modes)
 }
 
-// checkModeNav drives the mailbox toolbar's mode links, the browser's Back
-// button and a reload, because switching mode used to swap the pane while the
-// address bar stayed on the mail page: a refresh then re-opened the inbox (or
-// the message that was open) instead of the view on screen (v1.11 ticket 16).
-func checkModeNav(ctx context.Context, base string) {
-	modes := []struct{ class, url, mode string }{
-		{"mail-settings", "/settings", "settings"},
-		{"mail-filters", "/filters", "filters"},
-		{"mail-contacts", "/contacts", "contacts"},
-		{"mail-calendar", "/calendar", "calendar"},
-		{"mail-help", "/help", "help"},
-	}
+// appBarState is one reading of the app bar a page carries: how many bars there
+// are, which element they are, and each link's destination with a `*` when that
+// link is marked current. Two readings compare equal exactly when the same bar is
+// on screen — the same element, the same destinations in the same order, and the
+// same surface marked current — which is what "the bar does not depend on how you
+// arrived" means in DOM terms.
+type appBarState struct {
+	Bars  int    `json:"bars"`
+	Bar   string `json:"bar"`
+	Nav   int    `json:"nav"`
+	Links string `json:"links"`
+	URL   string `json:"url"`
+	Mode  string `json:"mode"`
+}
 
-	// A reload is the leg the reported bug was: the URL has to still name the
-	// view, or the browser asks for the mail page again.
-	selectLeg := ".mail-toolbar-actions a."
+// appBarProbeJS reads the bar's identity, not merely its existence: the old check
+// asked whether some chrome was present, which is why it passed while the bar was
+// the wrong one.
+const appBarProbeJS = `(() => {
+	const bars = document.querySelectorAll('.app-bar');
+	const el = document.querySelector('#main [data-mode]');
+	return {
+		bars: bars.length,
+		bar: bars[0] ? bars[0].tagName.toLowerCase() + '.' + bars[0].className : '',
+		nav: document.querySelectorAll('nav.app-bar-modes[aria-label="Modes"]').length,
+		links: Array.prototype.map.call(document.querySelectorAll('.app-bar-modes a'), function (a) {
+			return a.getAttribute('href') + (a.getAttribute('aria-current') === 'page' ? '*' : '');
+		}).join('|'),
+		url: location.pathname + location.search,
+		mode: el ? (el.getAttribute('data-mode') || '') : '',
+	};
+})()`
+
+// waitAppBar polls until pred holds on a reading of the bar, returning the last
+// reading seen.
+func waitAppBar(ctx context.Context, d time.Duration, pred func(appBarState) bool) (appBarState, bool) {
+	deadline := time.Now().Add(d)
+	var last appBarState
+	for {
+		if st, err := evalJSON[appBarState](ctx, 5*time.Second, appBarProbeJS); err == nil {
+			last = st
+			if pred(st) {
+				return st, true
+			}
+		}
+		if time.Now().After(deadline) {
+			return last, false
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// sameBar reports whether two readings describe one bar: exactly one bar, the
+// same element, one labelled navigation, the same destinations in the same order,
+// and the same one of them marked current.
+func sameBar(a, b appBarState) bool {
+	return a.Bars == 1 && a.Bars == b.Bars && a.Bar == b.Bar && a.Nav == b.Nav && a.Links == b.Links
+}
+
+// describeBar renders a reading for a failure message.
+func describeBar(st appBarState) string {
+	return fmt.Sprintf("%d bar(s) %q with %d labelled nav, links [%s], at %q", st.Bars, st.Bar, st.Nav, st.Links, st.URL)
+}
+
+// checkModeNav drives the bar itself through the paths the operator reported:
+// clicking a mode in the bar, changing that mode's view, the browser's Back
+// button, Forward, and a reload. Every one of them has to leave the SAME bar on
+// screen with the same mode marked — not merely "a bar" — because the bug was that
+// /mail drew no bar at all, so a mode clicked from the mailbox and that same mode
+// restored by Back had different bars above them. The old check asserted only that
+// some chrome existed, which is exactly why it passed while the bar was wrong.
+func checkModeNav(ctx context.Context, base string) {
+	const calendarLink = `.app-bar-modes a[href="/calendar"]`
 	if err := doSteps(ctx, 25*time.Second,
 		chromedp.Navigate(base+"/mail"),
-		chromedp.WaitVisible(chromedp.CSS(selectLeg+"mail-calendar")),
+		chromedp.WaitVisible(chromedp.CSS(calendarLink)),
 	); err != nil {
-		addResult("MODE-NAV", "SKIP", fmt.Sprintf("the mail page rendered no mode nav: %v", err))
+		addResult("MODE-NAV", "FAIL", fmt.Sprintf(
+			"the mail page renders no mode navigation in its bar, so a mode reached from the mailbox cannot carry the bar the same mode carries when Back restores it: %v", err))
+		return
+	}
+	mail, ok := waitAppBar(ctx, 15*time.Second, func(st appBarState) bool {
+		return st.URL == "/mail" && st.Mode == "mail" && st.Bars == 1 && strings.Contains(st.Links, "/mail*")
+	})
+	if !ok {
+		addResult("MODE-NAV", "FAIL", fmt.Sprintf("the mailbox page did not settle with Mail marked current: %s", describeBar(mail)))
 		return
 	}
 
-	var seen []string
-	for _, m := range modes {
-		if err := doSteps(ctx, 20*time.Second, chromedp.Click(chromedp.CSS(selectLeg+m.class))); err != nil {
-			addResult("MODE-NAV", "FAIL", fmt.Sprintf("could not click the %s link: %v", m.class, err))
-			return
-		}
-		landed, ok := waitMode(ctx, 15*time.Second, func(st modeState) bool {
-			return st.URL == m.url && st.Mode == m.mode
-		})
-		if !ok {
-			addResult("MODE-NAV", "FAIL", fmt.Sprintf(
-				"clicking %s left the address bar at %q with %q rendered (want %q showing %q); on the page: %s",
-				m.class, landed.URL, landed.Mode, m.url, m.mode, modeSnapshot(ctx)))
-			return
-		}
-		if landed.Bar != m.mode {
-			addResult("MODE-NAV", "FAIL", fmt.Sprintf(
-				"%s pushed %q but the footer mode bar shows %q, want %q", m.class, landed.URL, landed.Bar, m.mode))
-			return
-		}
-
-		// Back has to return to the mail view, which stays a page of its own.
-		// The address bar and the shell are not enough to call it restored: htmx's
-		// traverse handler re-requests the page asynchronously and swaps it in
-		// when it arrives, and the toolbar sits outside the swapped pane, so a
-		// click made between the two would be overwritten by the restore's late
-		// swap (the address bar keeping the newer path). The pane's own data-mode
-		// is the surface, so waiting for it is waiting for the restore to land.
-		if err := navigateBack(ctx); err != nil {
-			addResult("MODE-NAV", "FAIL", fmt.Sprintf("driving the browser Back button failed: %v", err))
-			return
-		}
-		back, ok := waitMode(ctx, 20*time.Second, func(st modeState) bool {
-			return st.URL == "/mail" && st.Shell && st.Mode == "mail"
-		})
-		if !ok {
-			addResult("MODE-NAV", "FAIL", fmt.Sprintf(
-				"Back from %q restored %q showing %q (shell: %t) instead of the mail page", m.url, back.URL, back.Mode, back.Shell))
-			return
-		}
-		seen = append(seen, m.url)
+	// (i) A mode is clicked in the bar: a page load, not a pane swap.
+	if err := doSteps(ctx, 20*time.Second, chromedp.Click(chromedp.CSS(calendarLink))); err != nil {
+		addResult("MODE-NAV", "FAIL", fmt.Sprintf("could not click Calendar in the bar: %v", err))
+		return
+	}
+	clicked, ok := waitAppBar(ctx, 20*time.Second, func(st appBarState) bool {
+		return st.URL == "/calendar" && st.Mode == "calendar" && st.Bars == 1
+	})
+	if !ok {
+		addResult("MODE-NAV", "FAIL", fmt.Sprintf("clicking Calendar in the bar landed on %s", describeBar(clicked)))
+		return
+	}
+	if !strings.Contains(clicked.Links, "/calendar*") {
+		addResult("MODE-NAV", "FAIL", fmt.Sprintf(
+			"the calendar the bar led to does not mark Calendar current: %s", describeBar(clicked)))
+		return
 	}
 
-	// The reload leg, on the reported view: after a refresh the calendar has to
-	// be on screen and the inbox gone. The URL is a whole page load, so the surface
-	// arrives bare — and a bare calendar is still a page of the app, with the app
-	// bar above it and the status footer under it. Asserting the chrome is ABSENT
-	// here was the bug written down as the expectation (v1.11 follow-up): every
-	// other leg of this check arrives through an htmx swap, which keeps the shell
-	// the page already had, so a page that only lost its chrome on a reload went
-	// unnoticed until someone pressed Back or submitted the search form.
-	if err := doSteps(ctx, 20*time.Second, chromedp.Click(chromedp.CSS(selectLeg+"mail-calendar"))); err != nil {
-		addResult("MODE-NAV", "FAIL", fmt.Sprintf("could not open the calendar again: %v", err))
+	// (ii) The calendar view changes inside the surface.
+	if err := doSteps(ctx, 20*time.Second, chromedp.Click(chromedp.CSS("#calendar-view-day"))); err != nil {
+		addResult("MODE-NAV", "FAIL", fmt.Sprintf("could not change the calendar view: %v", err))
 		return
 	}
-	if _, ok := waitMode(ctx, 15*time.Second, func(st modeState) bool { return st.URL == "/calendar" }); !ok {
-		addResult("MODE-NAV", "FAIL", "the calendar link did not push /calendar before the reload leg")
+	viewed, ok := waitAppBar(ctx, 20*time.Second, func(st appBarState) bool {
+		return strings.Contains(st.URL, "view=day") && st.Mode == "calendar"
+	})
+	if !ok {
+		addResult("MODE-NAV", "FAIL", fmt.Sprintf("changing the calendar view landed on %s", describeBar(viewed)))
 		return
 	}
-	if err := doSteps(ctx, 25*time.Second, chromedp.Reload(), chromedp.WaitVisible(chromedp.CSS(".calendar"))); err != nil {
-		addResult("MODE-NAV", "FAIL", fmt.Sprintf("reloading /calendar did not render the calendar: %v", err))
+	if !sameBar(clicked, viewed) {
+		addResult("MODE-NAV", "FAIL", fmt.Sprintf(
+			"changing the calendar view changed the bar it sits under: clicked %s, after the view change %s",
+			describeBar(clicked), describeBar(viewed)))
 		return
 	}
-	reloaded, ok := waitMode(ctx, 15*time.Second, func(st modeState) bool {
-		return st.URL == "/calendar" && st.Mode == "calendar"
+
+	// (iii) The real Back button.
+	if err := navigateBack(ctx); err != nil {
+		addResult("MODE-NAV", "FAIL", fmt.Sprintf("driving the browser Back button failed: %v", err))
+		return
+	}
+	back, ok := waitAppBar(ctx, 25*time.Second, func(st appBarState) bool {
+		return st.URL == "/calendar" && st.Mode == "calendar" && sameBar(clicked, st)
 	})
 	if !ok {
 		addResult("MODE-NAV", "FAIL", fmt.Sprintf(
-			"reloading /calendar landed on %q with %q rendered", reloaded.URL, reloaded.Mode))
+			"Back from %q landed on %s, not the bar the click produced (%s)",
+			viewed.URL, describeBar(back), describeBar(clicked)))
 		return
 	}
-	if !reloaded.Shell {
+
+	// (iv) Forward, and the same assertion the other way.
+	if err := navigateForward(ctx); err != nil {
+		addResult("MODE-NAV", "FAIL", fmt.Sprintf("driving the browser Forward button failed: %v", err))
+		return
+	}
+	forward, ok := waitAppBar(ctx, 25*time.Second, func(st appBarState) bool {
+		return strings.Contains(st.URL, "view=day") && st.Mode == "calendar" && sameBar(clicked, st)
+	})
+	if !ok {
 		addResult("MODE-NAV", "FAIL", fmt.Sprintf(
-			"reloading /calendar rendered the calendar with no app bar and no footer (%q): the page arrived by URL, so nothing else draws its chrome", reloaded.URL))
+			"Forward landed on %s, not the bar the click produced (%s)", describeBar(forward), describeBar(clicked)))
+		return
+	}
+
+	// A reload is the other entry path: the URL names the view, and the bar is the
+	// same one rather than a bar that only exists on a fresh load.
+	if err := doSteps(ctx, 25*time.Second, chromedp.Reload(), chromedp.WaitVisible(chromedp.CSS(".calendar"))); err != nil {
+		addResult("MODE-NAV", "FAIL", fmt.Sprintf("reloading %q did not render the calendar: %v", forward.URL, err))
+		return
+	}
+	reloaded, ok := waitAppBar(ctx, 20*time.Second, func(st appBarState) bool {
+		return strings.Contains(st.URL, "view=day") && st.Mode == "calendar" && sameBar(clicked, st)
+	})
+	if !ok {
+		addResult("MODE-NAV", "FAIL", fmt.Sprintf(
+			"reloading %q rendered %s, not the bar the click produced (%s)",
+			forward.URL, describeBar(reloaded), describeBar(clicked)))
+		return
+	}
+
+	// And the mailbox again, through the same bar: the reading it carried before
+	// any of this, with Mail marked current once more.
+	if err := doSteps(ctx, 20*time.Second, chromedp.Click(chromedp.CSS(`.app-bar-modes a[href="/mail"]`))); err != nil {
+		addResult("MODE-NAV", "FAIL", fmt.Sprintf("could not click Mail in the bar: %v", err))
+		return
+	}
+	home, ok := waitAppBar(ctx, 25*time.Second, func(st appBarState) bool {
+		return st.URL == "/mail" && st.Mode == "mail" && sameBar(mail, st)
+	})
+	if !ok {
+		addResult("MODE-NAV", "FAIL", fmt.Sprintf(
+			"returning to /mail through the bar rendered %s, not the bar the mailbox carried on arrival (%s)",
+			describeBar(home), describeBar(mail)))
 		return
 	}
 
 	addResult("MODE-NAV", "PASS", fmt.Sprintf(
-		"clicking each mode pushed its own URL (%s) with the mode bar following, Back restored /mail each time, and a reload of /calendar rendered the calendar, not the inbox, still inside the app's chrome",
-		strings.Join(seen, ", ")))
+		"clicking Calendar in the bar rendered %s; changing the view kept it identical; Back from %q, Forward back to %q and a reload of it each rendered the same bar with Calendar current; and the bar's Mail link returned to /mail with the bar it arrived with (%s)",
+		describeBar(clicked), viewed.URL, forward.URL, describeBar(mail)))
 }

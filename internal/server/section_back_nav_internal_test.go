@@ -9,12 +9,12 @@ import (
 )
 
 // sectionBackLink is the one way back to the mailbox that every surface outside
-// it carries. The href is a plain navigation to /mail, so the link still works
-// with scripting off or when the surface is a document of its own; the htmx
-// request replaces the whole mailbox shell in #main rather than the pane, since
-// a section swapped into #mail-pane lives inside that shell — swapping a shell
-// into one of its own panes would nest it.
-const sectionBackLink = `<a class="section-back" href="/mail" hx-get="/mail" hx-target="#main" hx-swap="innerHTML" hx-push-url="true">Back to mail</a>`
+// it carries. It is a plain navigation to /mail — no htmx attributes at all —
+// because navigation is the layout's app bar, which is drawn above #main: a
+// request that swapped #main would leave that bar, outside the swapped element,
+// still describing the surface the user had left. The link is kept beside the bar
+// because it is the surface's own exit, and it is the no-JS path either way.
+const sectionBackLink = `<a class="section-back" href="/mail">Back to mail</a>`
 
 // sectionBackSurfaces renders each of the four section pages that sit outside
 // the mailbox, paired with the id of the heading that follows its back link.

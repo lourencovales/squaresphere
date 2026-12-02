@@ -2,10 +2,11 @@
 <section id="compose" class="compose panel" aria-labelledby="compose-title" data-mode="compose">
 <!-- Compose is the one form surface that used to offer no exit but browser-back,
      so it carries the same shared .section-back link every other surface outside
-     the mailbox has (section_back_nav_internal_test.go pins its exact shape). It
-     targets #main rather than #mail-pane: the reply opens this same section
-     inside the pane, and a whole-page compose has no pane at all. -->
-<a class="section-back" href="/mail" hx-get="/mail" hx-target="#main" hx-swap="innerHTML" hx-push-url="true">Back to mail</a>
+     the mailbox has (section_back_nav_internal_test.go pins its exact shape). It is
+     a plain page load: navigation is the layout's app bar, which is drawn above
+     #main, so a swap into #main would leave the bar describing the pane's previous
+     surface. -->
+<a class="section-back" href="/mail">Back to mail</a>
 <h2 id="compose-title">New message</h2>
 {{template "compose-draft" .}}
 <!-- htmx 4's `changed` trigger modifier compares the listening element's own
@@ -128,7 +129,7 @@
      and htmx inserts a response into the requesting element when its target
      matches nothing. This section holds the link, so it is always there. -->
 <a class="btn-primary" href="/compose" hx-get="/compose" hx-target="#compose-sent" hx-swap="outerHTML">Compose another message</a>
-<a class="btn-secondary" href="/mail" hx-get="/mail" hx-target="#main" hx-swap="innerHTML">Back to Inbox</a>
+<a class="btn-secondary" href="/mail">Back to Inbox</a>
 </nav>
 </section>
 {{end}}

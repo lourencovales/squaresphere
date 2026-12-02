@@ -31,15 +31,16 @@
      role="status"/.saved and role="alert" nodes a swap inserts into them. -->
 <div id="announce-polite" class="visually-hidden" role="status" aria-atomic="true"></div>
 <div id="announce-assertive" class="visually-hidden" role="alert" aria-atomic="true"></div>
-{{/* The app bar, owed to the surfaces that render bare: a calendar page, the account
-     pages, the search page have no mailbox toolbar to switch modes with, and the
-     difference used to only show when one of them arrived by URL — a Back/Forward
-     restore or the search form, which always posts a whole page. They keep their
-     own layout and take this row instead of being re-nested in the mailbox. The
-     links are locations, not pane swaps: on these pages there is no pane to swap
-     into, so each is a plain request for the surface's own page. The current
-     surface is marked the one global way, with aria-current, and the mode is the
-     one the server rendered, so the bar cannot describe another page. */}}
+{{/* The one navigation bar, drawn on every authenticated page: the layout owns
+     navigation, so where a mode is on screen does not depend on how the page was
+     reached — a click in this bar, a typed URL, a reload, or a browser
+     Back/Forward restore all render the same bar in the same place, above #main.
+     The links are locations, not pane swaps: a request that swapped #main would
+     leave this bar, drawn outside it, describing the surface the user had left.
+     The current surface is marked the one global way, with aria-current, and the
+     mode is the one the server rendered, so the bar cannot describe another page.
+     The session controls (Compose, who you are, Sign out) stay in the mailbox's
+     own toolbar, which this bar does not replace. */}}
 {{if .AppBar}}<header class="app-bar">
 <nav class="app-bar-modes" aria-label="Modes">
 {{range .AppBar}}

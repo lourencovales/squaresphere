@@ -1042,6 +1042,7 @@ func TestMessageViewHistoryRestoreRendersAFullPage(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		"<!doctype html>",
+		`<header class="app-bar">`,
 		`class="mail-toolbar panel"`,
 		`class="mail-body"`,
 		`id="folder-list"`,

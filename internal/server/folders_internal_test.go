@@ -79,6 +79,21 @@ func renderMail(t *testing.T, s *Server, target string, htmx bool) string {
 // TestFolderTreeRendersNestedTreeWithUnreadAndSelection covers the render from
 // the folder model: nesting, unread badges, the default selection, and the
 // account credentials handed to the seam.
+// folderLinkCurrents returns the opening tag of every folder link in body that
+// states aria-current, so a count of the current folder is a count inside the
+// tree: the layout's app bar marks the mailbox mode current on the same page, and
+// that marking is not a folder's.
+func folderLinkCurrents(body string) []string {
+	var marked []string
+	for _, tag := range strings.Split(body, `<a class="folder-link`)[1:] {
+		opening, _, _ := strings.Cut(tag, ">")
+		if strings.Contains(opening, "aria-current") {
+			marked = append(marked, opening)
+		}
+	}
+	return marked
+}
+
 func TestFolderTreeRendersNestedTreeWithUnreadAndSelection(t *testing.T) {
 	src := &fakeFolderSource{folders: []*FolderNode{
 		{Name: "INBOX", Unread: 3, Children: []*FolderNode{
@@ -117,8 +132,8 @@ func TestFolderTreeRendersNestedTreeWithUnreadAndSelection(t *testing.T) {
 	if !strings.Contains(body, `class="folder-link selected"`) {
 		t.Errorf("default folder is not highlighted:\n%s", body)
 	}
-	if got := strings.Count(body, `aria-current="page"`); got != 1 {
-		t.Errorf("aria-current=page count = %d, want 1", got)
+	if got := len(folderLinkCurrents(body)); got != 1 {
+		t.Errorf("aria-current=page count in the folder tree = %d, want 1", got)
 	}
 
 	// The seam received the authenticated account's credentials.
@@ -152,8 +167,8 @@ func TestFolderSelectionHighlightsNamedFolder(t *testing.T) {
 	if got := strings.Count(body, `class="folder-link selected"`); got != 1 {
 		t.Errorf("selected link count = %d, want 1:\n%s", got, body)
 	}
-	if got := strings.Count(body, `aria-current="page"`); got != 1 {
-		t.Errorf("aria-current=page count = %d, want 1", got)
+	if got := len(folderLinkCurrents(body)); got != 1 {
+		t.Errorf("aria-current=page count in the folder tree = %d, want 1", got)
 	}
 	if idx := strings.Index(body, `class="folder-link selected"`); idx >= 0 {
 		if !strings.Contains(body[idx:], `href="/mail?folder=Sent.Old"`) {
@@ -177,12 +192,16 @@ func TestFolderLinksMarkOnlyTheCurrentFolder(t *testing.T) {
 
 	body := renderMail(t, s, "/mail?folder=Sent.Old", false)
 
-	if got := strings.Count(body, "aria-current"); got != 1 {
-		t.Errorf("aria-current count = %d, want 1 (only the current folder states it):\n%s", got, body)
+	if got := len(folderLinkCurrents(body)); got != 1 {
+		t.Errorf("aria-current count in the folder tree = %d, want 1 (only the current folder states it):\n%s", got, body)
 	}
-	for link := range strings.SplitSeq(body, `<a class="folder-link`) {
+	// The first chunk is everything above the first folder link — the layout's bar
+	// marks the mailbox mode current up there — so the per-link scan starts at the
+	// first anchor.
+	chunks := strings.Split(body, `<a class="folder-link`)
+	for _, link := range chunks[1:] {
 		if !strings.Contains(link, "</a>") {
-			// The chunk before the first anchor, or trailing markup after the last.
+			// Trailing markup after the last folder link.
 			continue
 		}
 		selected := strings.HasPrefix(link, ` selected"`)

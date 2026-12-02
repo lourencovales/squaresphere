@@ -81,28 +81,34 @@ func (l AppBarLink) Attr() template.HTMLAttr {
 	return ""
 }
 
-// appBarModes names the surfaces that render bare: they keep their own layout
-// (a full-bleed calendar, a bounded results column, the account pages' column)
-// and carry no mailbox toolbar to switch modes with, so the layout draws the
-// app bar above them. A surface absent from this table draws its own chrome —
-// the mailbox's toolbar, the composer's panel — or has no mode at all.
+// appBarModes names every authenticated page the layout draws the app bar for,
+// and the mode it marks current on it. The bar is the one navigation: a mode is
+// a plain page load, so the same bar arrives whether the page was reached by a
+// click, a typed URL, a reload or a browser Back/Forward restore. A page absent
+// from this table is one with no mode to name — the anonymous sign-in card, the
+// leave warning, the error page — and the mailbox's own toolbar keeps only the
+// session controls (templates/partials/mail.html).
 //
 // The mode is the name the surface's content root carries in data-mode, which is
 // what static/keyboard.js reads to pick the footer's keymap; the app bar marks
-// the link of that mode current with it.
+// the link of that mode current with it. Compose and the message list are the
+// mailbox's own sub-pages, so they mark Mail. Search has no link of its own — it
+// is reached from the mailbox or a keyword, not from a bar — so the current mode
+// can name a mode no link carries.
 var appBarModes = map[string]string{
-	"calendar":    "calendar",
-	"settings":    "settings",
-	"filters":     "filters",
-	"contacts":    "contacts",
-	"help":        "help",
-	"search-page": "search",
+	"mail":         "mail",
+	"compose":      "mail",
+	"message-list": "mail",
+	"calendar":     "calendar",
+	"settings":     "settings",
+	"filters":      "filters",
+	"contacts":     "contacts",
+	"help":         "help",
+	"search-page":  "search",
 }
 
 // appBarLinks is the app bar's one order: the mailbox first, then the surfaces
-// that take the bar, with the names the footer's keymap gives them. Search has no
-// link of its own — it is reached from the mailbox or a keyword, not from a
-// bar — so the current mode can name a mode no link carries.
+// beside it, with the names the footer's keymap gives them.
 var appBarLinks = []AppBarLink{
 	{Mode: "mail", Label: "Mail", Href: "/mail"},
 	{Mode: "calendar", Label: "Calendar", Href: "/calendar"},

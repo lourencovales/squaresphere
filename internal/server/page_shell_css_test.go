@@ -757,8 +757,10 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 // shellSectionBack is the back link every surface outside the mailbox renders:
 // the same anchor section_back_nav_internal_test.go pins exactly. It is repeated
 // here because the pinned copy lives in package server, where this rendered-markup
-// scan cannot reach it; if the shape ever moves, both move together.
-const shellSectionBack = `class="section-back" href="/mail" hx-get="/mail" hx-target="#main" hx-swap="innerHTML" hx-push-url="true"`
+// scan cannot reach it; if the shape ever moves, both move together. It is a plain
+// page load: navigation is the layout's app bar, drawn above #main, and a swap of
+// #main would leave the bar describing the surface the user had left.
+const shellSectionBack = `class="section-back" href="/mail"`
 
 // shellRoute is one page of the shell, named with the markers the grammar depends
 // on: the class its form surface wears, the rows its form is built from, the
