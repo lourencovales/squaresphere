@@ -2,12 +2,8 @@ package server_test
 
 import (
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
 // servedStylesheet fetches the stylesheet the layout links, so these tests read
@@ -62,20 +58,17 @@ func TestAppCSSGivesLoginAPanel(t *testing.T) {
 	}
 }
 
-// TestAppCSSLimitsProseMeasure proves prose is capped at a readable line length
-// with an inset at phone width, and that the shortcut table keeps the row rules
-// that make it legible inside the measure.
-func TestAppCSSLimitsProseMeasure(t *testing.T) {
+// TestAppCSSKeepsTheShortcutTableLegible proves the shortcut table — which the
+// help dialog renders on every page — keeps the cell rules that separate its
+// rows, so the map is readable inside the dialog panel rather than a run of
+// flush text.
+func TestAppCSSKeepsTheShortcutTableLegible(t *testing.T) {
 	css := servedStylesheet(t)
-	rule := cssRule(t, css, ".help")
-	if !strings.Contains(rule, "max-width: 72ch") {
-		t.Errorf(".help rule does not cap the prose measure at 72ch:\n%s", rule)
-	}
-	if !strings.Contains(rule, "padding:") {
-		t.Errorf(".help rule has no inset, so prose is flush against the window on a phone:\n%s", rule)
-	}
 	if table := cssRule(t, css, ".shortcut-table th,\n.shortcut-table td"); !strings.Contains(table, "padding:") {
 		t.Errorf(".shortcut-table cell rule lost its padding:\n%s", table)
+	}
+	if group := cssRule(t, css, ".shortcut-group th"); !strings.Contains(group, "font-weight:") {
+		t.Errorf(".shortcut-group heading rule lost its weight:\n%s", group)
 	}
 }
 
@@ -103,44 +96,5 @@ func TestAppCSSDocumentsStackingOrder(t *testing.T) {
 	}
 	if got := strings.Count(css, "z-index:"); got != len(levels) {
 		t.Errorf("app.css declares %d z-index values, want the documented %d", got, len(levels))
-	}
-}
-
-// shortcutRow mirrors the fields the help template reads from server.shortcut,
-// so this package can render the shipped help markup without the unexported
-// view model.
-type shortcutRow struct {
-	Keys   string
-	Action string
-	Group  string
-}
-
-// TestHelpPageRendersProseContainer proves the help page wraps its prose in the
-// `.help` section the measure is declared on, with the shortcut table inside
-// it, so the measure has one target and the table stays legible within it.
-func TestHelpPageRendersProseContainer(t *testing.T) {
-	ren, err := web.New(webmail.Templates())
-	if err != nil {
-		t.Fatalf("web.New: %v", err)
-	}
-	req := httptest.NewRequest(http.MethodGet, "/help", nil)
-	req.Header.Set("HX-Request", "true")
-	rec := httptest.NewRecorder()
-	data := struct{ Shortcuts []shortcutRow }{
-		Shortcuts: []shortcutRow{{Keys: "j", Action: "Select the next message in the list", Group: "Navigation"}},
-	}
-	if err := ren.Render(rec, req, "help", data); err != nil {
-		t.Fatalf("render help: %v", err)
-	}
-	body := rec.Body.String()
-	for _, want := range []string{`class="help"`, `aria-labelledby="help-title"`, `<table class="shortcut-table">`, "<kbd>j</kbd>"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("help page missing %q:\n%s", want, body)
-		}
-	}
-	section := strings.Index(body, `class="help"`)
-	table := strings.Index(body, `<table class="shortcut-table">`)
-	if section < 0 || table < 0 || section > table {
-		t.Errorf("the shortcut table sits outside the prose container:\n%s", body)
 	}
 }

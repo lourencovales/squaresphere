@@ -12,13 +12,13 @@ import (
 // page asks for. `hidden` in the markup is the no-JS answer — the buttons do
 // nothing without script, so the bar is not shown.
 func TestLayoutRendersTheModeBarInTheFooter(t *testing.T) {
-	body := layoutPage(t, "help")
+	body := layoutPage(t, "settings")
 
 	if !strings.Contains(body, `<nav class="mode-bar" aria-label="Keyboard shortcuts" hidden>`) {
 		t.Fatalf("the layout has no hidden, labelled mode bar:\n%s", body)
 	}
 
-	for _, mode := range []string{"mail", "read", "search", "compose", "calendar", "contacts", "settings", "filters", "help"} {
+	for _, mode := range []string{"mail", "read", "search", "compose", "calendar", "contacts", "settings", "filters"} {
 		for _, want := range []string{
 			`data-mode-group="` + mode + `"`,
 			`<span class="mode-badge">` + strings.ToUpper(mode) + `</span>`,

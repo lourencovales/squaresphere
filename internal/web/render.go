@@ -103,19 +103,19 @@ var appBarModes = map[string]string{
 	"settings":     "settings",
 	"filters":      "filters",
 	"contacts":     "contacts",
-	"help":         "help",
 	"search-page":  "search",
 }
 
 // appBarLinks is the app bar's one order: the mailbox first, then the surfaces
-// beside it, with the names the footer's keymap gives them.
+// beside it, with the names the footer's keymap gives them. The bar lists
+// places, not documentation: the keyboard map is the footer's `?` button and
+// key and the dialog they open, on every page, so it needs no destination here.
 var appBarLinks = []AppBarLink{
 	{Mode: "mail", Label: "Mail", Href: "/mail"},
 	{Mode: "calendar", Label: "Calendar", Href: "/calendar"},
 	{Mode: "contacts", Label: "Contacts", Href: "/contacts"},
 	{Mode: "settings", Label: "Settings", Href: "/settings"},
 	{Mode: "filters", Label: "Filters", Href: "/filters"},
-	{Mode: "help", Label: "Help", Href: "/help"},
 }
 
 // appBarFor returns the app bar's links for a page of the given fragment name,

@@ -2,7 +2,7 @@
 // action resolves its target in one order — the checked rows win, else the
 // keyboard-focused row, else the opened message's own control — which
 // internal/web/shortcuts.go writes down beside the binding table and the help
-// surface renders. Go cannot run the dispatcher, so the test pins both halves the
+// dialog renders. Go cannot run the dispatcher, so the test pins both halves the
 // way assets_test.go pins the Escape ladder: the order inside keyboard.js's
 // resolver, and the request each resolved control issues, driven through the
 // handlers that act on a UID set.
@@ -15,7 +15,6 @@
 package server
 
 import (
-	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -336,32 +335,20 @@ func bulkDeleteConfirmRequest(t *testing.T, uids ...string) *http.Request {
 	return bulkListRequest(t, bulkDeleteConfirmURL+"?"+q.Encode())
 }
 
-// TestHelpRendersTheActionTargetNote proves the precedence the code enforces is
-// also written on the surface the user reads: /help and the mail page's help
-// dialog render the note above the same table, so the rule cannot live in a
-// comment only. The note is prose, not a row, because it qualifies every action
-// row below it.
-func TestHelpRendersTheActionTargetNote(t *testing.T) {
+// TestHelpDialogRendersTheActionTargetNote proves the precedence the code
+// enforces is also written where the user reads it: the help dialog every page
+// carries renders the note above the table, so the rule cannot live in a comment
+// only. The note is prose, not a row, because it qualifies every action row
+// below it.
+func TestHelpDialogRendersTheActionTargetNote(t *testing.T) {
 	const note = "Which message does a key act on?"
 
-	req := httptest.NewRequest(http.MethodGet, "/help", nil)
-	req = req.WithContext(context.WithValue(t.Context(), authUserKey{}, settingsUser()))
-	rec := httptest.NewRecorder()
-	settingsTestServer(t, nil).handleHelp(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-	page := rec.Body.String()
+	page := renderMail(t, folderTestServer(t, nil), "/mail", false)
 	if !strings.Contains(page, note) {
-		t.Errorf("/help does not render the action-target note:\n%s", page)
+		t.Errorf("the help dialog does not render the action-target note:\n%s", page)
 	}
 	if strings.Index(page, note) > strings.Index(page, `<table class="shortcut-table">`) {
-		t.Error("/help renders the note below the table it governs")
-	}
-
-	dialog := renderMail(t, folderTestServer(t, nil), "/mail", false)
-	if !strings.Contains(dialog, note) {
-		t.Errorf("the help dialog does not render the action-target note:\n%s", dialog)
+		t.Error("the help dialog renders the note below the table it governs")
 	}
 }
 

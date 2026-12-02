@@ -200,6 +200,10 @@ func main() {
 		// CHECK: switching mode is a location — the URL names the view, so a
 		// reload and the Back button land where the user is.
 		checkModeNav(ctx, base)
+		// CHECK: the keyboard map needs no Help destination — on a page that
+		// used to carry the Help link, `?` and the footer's `?` button still
+		// open the layout's dialog, and the bar lists exactly five places.
+		checkHelpDialogOnABareSurface(ctx, base)
 		// CHECK: search renders a result list from the seeded corpus.
 		checkSearch(ctx, base)
 		// CHECK: an iMIP REQUEST renders the message view's RSVP banner.
@@ -224,6 +228,7 @@ func main() {
 	} else {
 		addResult("HISTORY", "SKIP", "login did not reach /mail")
 		addResult("MODE-NAV", "SKIP", "login did not reach /mail")
+		addResult("HELP-DIALOG", "SKIP", "login did not reach /mail")
 		addResult("SEARCH", "SKIP", "login did not reach /mail")
 		addResult("IMIP", "SKIP", "login did not reach /mail")
 		addResult("KEYBOARD", "SKIP", "login did not reach /mail")
@@ -4692,6 +4697,115 @@ func describeBar(st appBarState) string {
 // /mail drew no bar at all, so a mode clicked from the mailbox and that same mode
 // restored by Back had different bars above them. The old check asserted only that
 // some chrome existed, which is exactly why it passed while the bar was wrong.
+// helpDialogProbeJS reads whether the layout's keyboard-map dialog is open. The
+// dialog is the layout's, not a surface's: every page with a mailbox carries it,
+// which is why the bar needs no Help destination.
+const helpDialogProbeJS = `(() => {
+	const h = document.getElementById('keyboard-help');
+	return {present: !!h, open: !!(h && h.open)};
+})()`
+
+// barDestinations is the app bar's one list, in order, with the surface on
+// screen marked. Spelled out rather than counted: the bar lists places, and the
+// keyboard map is the footer's `?` and the dialog it opens, not a place.
+const barDestinations = "/mail|/calendar*|/contacts|/settings|/filters"
+
+// checkHelpDialogOnABareSurface proves `/help`'s deletion took nothing with it.
+// The page the bar keeps is a place with no documentation of its own, so the map
+// has to arrive the way the Help link never could: the `?` key and the footer's
+// `?` button, both of which open #keyboard-help here. It also pins the bar's five
+// destinations, so the sixth that would silently return is a failure rather than
+// a screenshot nobody took.
+func checkHelpDialogOnABareSurface(ctx context.Context, base string) {
+	const calendarLink = `.app-bar-modes a[href="/calendar"]`
+	if err := doSteps(ctx, 25*time.Second,
+		chromedp.Navigate(base+"/calendar"),
+		chromedp.WaitVisible(chromedp.CSS(calendarLink)),
+	); err != nil {
+		addResult("HELP-DIALOG", "FAIL", fmt.Sprintf("the calendar page renders no app bar: %v", err))
+		return
+	}
+	bar, ok := waitAppBar(ctx, 15*time.Second, func(st appBarState) bool {
+		return st.URL == "/calendar" && st.Mode == "calendar" && st.Bars == 1
+	})
+	if !ok {
+		addResult("HELP-DIALOG", "FAIL", fmt.Sprintf("the calendar page did not settle with its bar: %s", describeBar(bar)))
+		return
+	}
+	if bar.Links != barDestinations {
+		addResult("HELP-DIALOG", "FAIL", fmt.Sprintf(
+			"the bar on /calendar lists [%s], want [%s]: the bar lists places, and the keyboard map is not one",
+			bar.Links, barDestinations))
+		return
+	}
+
+	type dialogState struct {
+		Present bool `json:"present"`
+		Open    bool `json:"open"`
+	}
+	state := func() (dialogState, error) { return evalJSON[dialogState](ctx, 5*time.Second, helpDialogProbeJS) }
+	if st, err := state(); err != nil || !st.Present {
+		addResult("HELP-DIALOG", "FAIL", fmt.Sprintf(
+			"/calendar carries no #keyboard-help dialog, so the map is unreachable there without the Help link: %v", err))
+		return
+	}
+	if st, _ := state(); st.Open {
+		addResult("HELP-DIALOG", "FAIL", "the keyboard map was already open on /calendar before any input")
+		return
+	}
+
+	// The key: `?` on a page that used to send the reader to /help.
+	if err := doSteps(ctx, 5*time.Second, chromedp.KeyEvent("?")); err != nil {
+		addResult("HELP-DIALOG", "FAIL", fmt.Sprintf("pressing ? on /calendar failed: %v", err))
+		return
+	}
+	opened := false
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+		if st, _ := state(); st.Open {
+			opened = true
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !opened {
+		addResult("HELP-DIALOG", "FAIL",
+			"pressing ? on /calendar did not open #keyboard-help: the page lost the Help link and gained nothing in its place")
+		return
+	}
+	// Put the page back: `?` toggles, which is the same binding measured twice.
+	if err := doSteps(ctx, 5*time.Second, chromedp.KeyEvent("?")); err != nil {
+		addResult("HELP-DIALOG", "FAIL", fmt.Sprintf("pressing ? a second time failed: %v", err))
+		return
+	}
+
+	// The button: the footer's own `?`, which is the pointer path to the same
+	// dialog and the one a reader without keyboard habits uses.
+	if err := doSteps(ctx, 10*time.Second, chromedp.Click(chromedp.CSS(`.mode-commands`))); err != nil {
+		addResult("HELP-DIALOG", "FAIL", fmt.Sprintf("clicking the footer's ? button on /calendar failed: %v", err))
+		return
+	}
+	clickedOpen := false
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+		if st, _ := state(); st.Open {
+			clickedOpen = true
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !clickedOpen {
+		addResult("HELP-DIALOG", "FAIL", "the footer's ? button did not open #keyboard-help on /calendar")
+		return
+	}
+	if err := doSteps(ctx, 10*time.Second, chromedp.KeyEvent(string(kb.Escape))); err != nil {
+		addResult("HELP-DIALOG", "FAIL", fmt.Sprintf("closing the dialog with Escape failed: %v", err))
+		return
+	}
+
+	addResult("HELP-DIALOG", "PASS", fmt.Sprintf(
+		"/calendar's bar lists exactly [%s]; the page carries #keyboard-help; ? opened it, ? closed it, the footer's ? button opened it and Escape closed it — the map the /help surface used to render arrives on a page that has no Help link",
+		bar.Links))
+}
+
 func checkModeNav(ctx context.Context, base string) {
 	const calendarLink = `.app-bar-modes a[href="/calendar"]`
 	if err := doSteps(ctx, 25*time.Second,

@@ -21,7 +21,7 @@ type modeLink struct {
 	mode  string
 }
 
-// modeLinks are the five modes the app bar carries beside Mail. They are
+// modeLinks are the four modes the app bar carries beside Mail. They are
 // navigation and nothing else: the mailbox toolbar renders no copy of them, and
 // nothing in it swaps a pane to change mode, because the bar is drawn outside
 // #main and a swap would leave it describing the surface the user had left.
@@ -30,7 +30,6 @@ var modeLinks = []struct{ class, url string }{
 	{class: "mail-filters", url: "/filters"},
 	{class: "mail-contacts", url: "/contacts"},
 	{class: "mail-calendar", url: "/calendar"},
-	{class: "mail-help", url: "/help"},
 }
 
 // TestModeNavigationIsTheLayoutBarOnly proves navigation has one home. The
@@ -75,6 +74,88 @@ func TestModeNavigationIsTheLayoutBarOnly(t *testing.T) {
 	}
 }
 
+// appBarDestinations is the app bar's one list, written out by name and in
+// order rather than counted: a sixth destination is a deliberate edit here. The
+// bar lists places, not documentation — the keyboard map is the footer's `?`
+// button and key and the dialog they open on every page, so it has no
+// destination and no link.
+var appBarDestinations = []struct{ label, url string }{
+	{label: "Mail", url: "/mail"},
+	{label: "Calendar", url: "/calendar"},
+	{label: "Contacts", url: "/contacts"},
+	{label: "Settings", url: "/settings"},
+	{label: "Filters", url: "/filters"},
+}
+
+// TestAppBarListsExactlyTheseDestinations proves the bar names those places and
+// nothing else, so a destination cannot appear in the bar without being named
+// here, and cannot be dropped without failing this test.
+func TestAppBarListsExactlyTheseDestinations(t *testing.T) {
+	body := renderMail(t, folderTestServer(t, nil), "/mail", false)
+	bar, _, ok := strings.Cut(body[strings.Index(body, `<header class="app-bar">`):], "</header>")
+	if !ok {
+		t.Fatalf("the mail page renders no app bar:\n%s", body)
+	}
+
+	type link struct{ label, href string }
+	var links []link
+	for _, chunk := range strings.Split(bar, "<a ")[1:] {
+		opening, rest, _ := strings.Cut(chunk, ">")
+		label, _, _ := strings.Cut(rest, "</a>")
+		href, _, _ := strings.Cut(strings.SplitN(opening, `href="`, 2)[1], `"`)
+		links = append(links, link{label: label, href: href})
+	}
+
+	if len(links) != len(appBarDestinations) {
+		t.Fatalf("the app bar lists %d destinations, want the %d named in appBarDestinations:\n%s",
+			len(links), len(appBarDestinations), bar)
+	}
+	for i, want := range appBarDestinations {
+		if got := links[i]; got.label != want.label || got.href != want.url {
+			t.Errorf("app bar destination %d is %q -> %q, want %q -> %q", i, got.label, got.href, want.label, want.url)
+		}
+	}
+	// Named separately from the list so the rule reads as a rule: the keyboard
+	// map is not a place, so no link in the bar may point at it.
+	for _, got := range links {
+		if got.href == "/help" {
+			t.Errorf("the app bar still links /help, which renders nothing the dialog the footer's ? opens does not:\n%s", bar)
+		}
+	}
+}
+
+// TestTheHelpSurfaceIsGone proves the deletion is whole: no embedded template
+// names the help mode or draws a keymap group for it, and the router mounts no
+// route for it.
+func TestTheHelpSurfaceIsGone(t *testing.T) {
+	err := fs.WalkDir(webmail.Templates(), ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		body, readErr := fs.ReadFile(webmail.Templates(), path)
+		if readErr != nil {
+			return readErr
+		}
+		for _, gone := range []string{`data-mode="help"`, `data-mode-group="help"`, `href="/help"`} {
+			if strings.Contains(string(body), gone) {
+				t.Errorf("%s still carries %s", path, gone)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk embedded templates: %v", err)
+	}
+
+	rec := &recordingRegistrar{}
+	settingsTestServer(t, nil).registerRoutes(rec, nil)
+	for _, pattern := range rec.patterns {
+		if strings.HasSuffix(pattern, " /help") {
+			t.Errorf("the router still mounts %q", pattern)
+		}
+	}
+}
+
 // anchorsWithClass returns the opening tag of every <a> in body whose class
 // attribute equals class exactly.
 func anchorsWithClass(body, class string) []string {
@@ -91,7 +172,7 @@ func anchorsWithClass(body, class string) []string {
 // modeURLs are the addresses a mode is reached at. They are page loads; a
 // template that requests one with an htmx attribute is swapping a mode into a
 // region the layout's bar is not part of.
-var modeURLs = []string{"/mail", "/settings", "/filters", "/contacts", "/calendar", "/help"}
+var modeURLs = []string{"/mail", "/settings", "/filters", "/contacts", "/calendar"}
 
 // TestNoTemplateSwapsAModeIntoAPane is the tree-wide half of the same rule: the
 // stale-bar combination — a mode navigation with an htmx target beside a bar
@@ -157,7 +238,6 @@ func modePages(t *testing.T) []modePage {
 		{mode: "filters", url: "/filters", user: filtersUser(), handle: filtersServer.handleFilters},
 		{mode: "contacts", url: "/contacts", user: contactsUser(), handle: contactsServer.handleContacts},
 		{mode: "calendar", url: "/calendar", user: calendarUser(), handle: calendarServer.handleCalendar},
-		{mode: "help", url: "/help", user: settingsUser(), handle: settingsServer.handleHelp},
 		{mode: "mail", url: "/mail", user: settingsUser(), handle: mailServer.handleMail},
 	}
 }

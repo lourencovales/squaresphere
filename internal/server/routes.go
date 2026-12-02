@@ -113,14 +113,13 @@ func (s *Server) registerRoutes(reg routeRegistrar, static fs.FS) {
 	reg.Handle("GET /mail/updates", s.requireAuth(http.HandlerFunc(s.handleMailUpdates)))
 	reg.Handle("POST /compose/send", s.requireAuth(http.HandlerFunc(s.handleComposeSend)))
 
-	// Ticket 37: per-user preferences and the keyboard-shortcut help surface.
+	// Ticket 37: per-user preferences.
 	reg.Handle("GET /settings", s.requireAuth(http.HandlerFunc(s.handleSettings)))
 	reg.Handle("POST /settings", s.requireAuth(http.HandlerFunc(s.handleSettingsPost)))
 	// Tickets 17, 18: send-as identity management from the settings page.
 	reg.Handle("POST /settings/identities", s.requireAuth(http.HandlerFunc(s.handleIdentitySave)))
 	reg.Handle("GET /settings/identities/delete/confirm", s.requireAuth(http.HandlerFunc(s.handleIdentityDeleteConfirm)))
 	reg.Handle("POST /settings/identities/delete", s.requireAuth(http.HandlerFunc(s.handleIdentityDelete)))
-	reg.Handle("GET /help", s.requireAuth(http.HandlerFunc(s.handleHelp)))
 	// Ticket 23: the leave warning every external link in a message body points
 	// at. GET and no CSRF, because it mutates nothing; rendered as a full page,
 	// and it is the sandboxed frame's only way out, so no link skips it.

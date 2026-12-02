@@ -395,20 +395,14 @@ func TestAppCSSSearchResultsRowsKeepTheRowOrigins(t *testing.T) {
 }
 
 // TestAppCSSMeasureLiteralsMatchTheirTokens is the ticket-01 debt paid forward:
-// the two rules that predate the tokens still state a literal (their own tests
-// pin the value), so each literal is held equal to the token it restates. A
+// every rule that predates the tokens is held to the token it restates, so a
 // surface that drifts from the token fails here instead of in a screenshot
-// review, and every surface this ticket owns consumes the token directly.
+// review. The `.help` prose column was the last rule restating a literal; it was
+// deleted with the surface, so every measure this test can reach consumes the
+// token directly.
 func TestAppCSSMeasureLiteralsMatchTheirTokens(t *testing.T) {
 	css := servedStylesheet(t)
 	root := cssRule(t, css, ":root")
-
-	prose := cssValue(t, root, "--measure-prose")
-	// .help still states the literal; the message view consumes the token
-	// directly, so it is checked with the surfaces below.
-	if rule := cssRule(t, css, ".help"); !strings.Contains(rule, "max-width: "+prose) {
-		t.Errorf(".help restates a measure that is not --measure-prose (%s):\n%s", prose, rule)
-	}
 
 	form := cssValue(t, root, "--measure-form")
 	settings := cssRule(t, css, ".settings fieldset")

@@ -72,8 +72,8 @@ type mailPage struct {
 	// Quota is the account's storage quota shown in the folder pane, or the
 	// unavailable state when the server does not report one.
 	Quota QuotaView
-	// Shortcuts documents the keyboard bindings the mail page's help dialog
-	// renders, from the same list /help uses.
+	// Shortcuts documents the keyboard bindings the help dialog renders, from
+	// the one list in internal/web.
 	Shortcuts []shortcut
 	// Pane is the content of #mail-pane when it is not the message list: the
 	// mailbox shell also hosts an opened message, so a whole-page message render

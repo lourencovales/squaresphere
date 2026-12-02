@@ -23,12 +23,12 @@ func TestAppCSSTitlesShareOneStep(t *testing.T) {
 
 	// The search page's heading is a row of the page column, not a child of a
 	// toolbar panel, so it carries its own rule; the surface names the same step.
-	// .help and .error are prose columns rather than page columns, so they name
-	// the step directly too: there is no .page wrapper for them to inherit from.
+	// .error is a bare section rather than a page column, so it names the step
+	// directly too: there is no .page wrapper for it to inherit from.
 	// The settings page's two heading-groups are section titles inside one page,
 	// so they consume the same step as the page title above them: left to the
 	// browser's h2 they read two-thirds larger than it.
-	for _, sel := range []string{".page h1", ".mail-toolbar h1", ".search-toolbar h1", ".calendar h1", ".login h1", ".help h1", ".error h1", "#compose-title", ".settings-identities h2,\n.settings-reminders h2"} {
+	for _, sel := range []string{".page h1", ".mail-toolbar h1", ".search-toolbar h1", ".calendar h1", ".login h1", ".error h1", "#compose-title", ".settings-identities h2,\n.settings-reminders h2"} {
 		rule := cssRule(t, css, sel)
 		if !strings.Contains(rule, "font-size: var(--text-title)") {
 			t.Errorf("%s does not consume the shared title step:\n%s", sel, rule)
@@ -632,7 +632,6 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{".folder-link", "padding", "0.15rem 0.6rem"}:                                                  reasonRung,
 	{".folder-list", "padding-bottom", "0.15rem"}:                                                  reasonRung,
 	{".grid-event", "padding", "0.1rem var(--space-1)"}:                                            reasonRung,
-	{".help", "padding", "0 var(--space-4)"}:                                                       reasonRung,
 	{".keyboard-help-panel", "padding", "var(--space-4) 1.25rem"}:                                  reasonRung,
 	{".mail-count-matches::before", "margin-right", "0.4rem"}:                                      reasonRung,
 	{".message-actions-more > summary", "padding", "0.35rem var(--space-3)"}:                       reasonRung,
@@ -737,7 +736,6 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{".visually-hidden", "margin", "-1px"}: reasonClipTrick,
 
 	// reasonOuterMargin: the page's outer margin.
-	{".help", "margin", "2rem auto"}:             reasonOuterMargin,
 	{".login", "margin", "2rem auto"}:            reasonOuterMargin,
 	{".offline-fallback", "margin", "4rem auto"}: reasonOuterMargin,
 
@@ -789,15 +787,14 @@ type shellRoute struct {
 	backLink string
 }
 
-// shellRoutes is the ten pages of the shell: the eight navigable surfaces plus
-// the two full pages that were registered but unlisted — /help (routes.go, an
-// authenticated page) and the error page (rendered into #main by renderError and
-// Recover, or into a pane for an htmx request). Three of the ten take no panel,
-// and each says why: the mailbox is the shell itself, the calendar's event form
-// is a sub-view of the grid rather than a page column, and login is the anonymous
-// centred card that `.login` already paints — a second class there would
-// double-paint the same box. The two new rows take no panel for the same reason:
-// neither page has a form surface to paint.
+// shellRoutes is the nine pages of the shell: the eight navigable surfaces plus
+// the error page (rendered into #main by renderError and Recover, or into a pane
+// for an htmx request). Three of the nine take no panel, and each says why: the
+// mailbox is the shell itself, the calendar's event form is a sub-view of the
+// grid rather than a page column, and login is the anonymous centred card that
+// `.login` already paints — a second class there would double-paint the same
+// box. The error page takes no panel for the same reason: it has no form
+// surface to paint.
 func shellRoutes() []shellRoute {
 	return []shellRoute{
 		{
@@ -871,26 +868,13 @@ func shellRoutes() []shellRoute {
 			backLink:  shellSectionBack,
 		},
 		{
-			name:     "help",
-			template: "partials/help.html",
-			exempt:   "the help page is a prose column: it has one section, no form surface, and the 72ch measure TestAppCSSLimitsProseMeasure pins is its container, so there is no panel to paint",
-			noFields: "the help page is a shortcut table and a paragraph; it holds no form and so no field row",
-			heading:  `<h1 id="help-title">`,
-			// /help is a prose column, not a page column, so its heading rule names
-			// the shared step directly instead of inheriting it from .page.
-			titleRule: ".help h1",
-			// It renders no .section-back: the shortcut map in the mode bar and the
-			// keyboard-help dialog are how a reader arrives, and neither is a page
-			// column with a mailbox to return to.
-		},
-		{
 			name:     "error",
 			template: "partials/error.html",
 			exempt:   "the error page is one alert section with no form; it is rendered into #main as a page and into a pane as an htmx fragment, so a panel class would paint a box inside a box",
 			noFields: "the error page states a message and one paragraph; it holds no form and so no field row",
 			heading:  `<h1>Something went wrong</h1>`,
-			// The error section is the same shape of exception as /help: a bare
-			// section in #main, so it names the step rather than inheriting it.
+			// The error section is a bare section in #main, so it names the
+			// shared title step rather than inheriting it from .page.
 			titleRule: ".error h1",
 			// A failure has nowhere to go back to: the page is the response to a
 			// request that did not complete, not a surface in the mailbox's flow.
@@ -911,7 +895,7 @@ func TestEveryRouteRendersTheShellPrimitives(t *testing.T) {
 	// emptied table (a botched merge, a deleted block) would otherwise run zero
 	// subtests and pass, and a silently dropped row would remove its page from
 	// every assertion below.
-	const wantRoutes = 10
+	const wantRoutes = 9
 	routes := shellRoutes()
 	if len(routes) == 0 {
 		t.Fatal("the shell route table is empty; the positive gate would pass without asserting a single page")

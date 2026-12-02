@@ -661,7 +661,6 @@ func checkConsoleCrawl(ctx context.Context, base string) {
 	}
 	routes = append(routes,
 		"/settings",
-		"/help",
 		"/contacts",
 		"/contacts/list",
 		"/calendar",

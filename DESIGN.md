@@ -357,7 +357,11 @@ to at phone width; a one-row reserve would let the bar cover the last message.
 
 Two bands of chrome belong to the layout rather than to a surface, because both
 describe the app and not the page: the status footer, and the app bar above
-`#main`. The mailbox draws its own bar and is the surface the destinations lead
+`#main`. The bar lists places and not documentation: Mail, Calendar, Contacts,
+Settings and Filters, in that order. The keyboard map is not a destination —
+it is the footer's `?` button and the `?` key, both of which open the same
+dialog on every page — so no surface in the bar exists to document shortcuts.
+The mailbox draws its own bar and is the surface the destinations lead
 back to, so the layout's bar is owed to the surfaces that render *bare* — the
 calendar, the account pages, the search page — which have no toolbar of their
 own. Those pages keep the layout they were designed around (a full-bleed
@@ -548,7 +552,9 @@ element is never partially rounded.
   `border` edge and `rounded.base` on a backdrop mixed from `text` rather than a
   new colour. The browser owns the focus trap, `Esc`, the backdrop and the return
   of focus to the trigger, so the component adds no layer, no shadow and no
-  focus code of its own. Its table is the same grouped table `/help` renders.
+  focus code of its own. It is the only rendering of the keyboard map: the
+  layout draws it inside every page that has a mailbox, so the map has no
+  surface and no destination of its own.
 - **Status footer** — the last in-flow element on every page, outside `#main`
   and every htmx target so no swap can remove the line it reports on: `border-top`
   on `bg`, muted text at the `0.8rem` step, centred, carrying exactly one

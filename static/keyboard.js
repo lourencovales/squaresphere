@@ -60,8 +60,8 @@
 // still fires a `webmail:shortcut` CustomEvent on <body> with {action}, so the
 // binding is observable and a later control can respond without touching this
 // file. It never falls back to a message the user did not target. The
-// bindings are documented in the keyboard-shortcuts template, rendered on /help
-// and in the mail page's <dialog id="keyboard-help">.
+// bindings are documented in the keyboard-shortcuts template, rendered in the
+// <dialog id="keyboard-help"> every page carries.
 (function () {
   "use strict";
 

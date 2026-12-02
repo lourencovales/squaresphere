@@ -72,13 +72,6 @@ func surfaceChromes() []surfaceChrome {
 			current: "contacts",
 		},
 		{
-			name:    "help",
-			target:  "/help",
-			server:  func(t *testing.T) *Server { return settingsTestServer(t, nil) },
-			handler: func(s *Server) http.HandlerFunc { return s.handleHelp },
-			current: "help",
-		},
-		{
 			// The search page has no link of its own in the bar — it is reached
 			// from the mailbox or a keyword — so it is the one surface whose
 			// current mode no bar link carries.
@@ -104,7 +97,7 @@ func fullPage(t *testing.T, surface surfaceChrome) string {
 
 // appBarModeHrefs is the bar's one order, as the rendered page must carry it: the
 // mailbox first, then the surfaces beside it.
-var appBarModeHrefs = []string{"/mail", "/calendar", "/contacts", "/settings", "/filters", "/help"}
+var appBarModeHrefs = []string{"/mail", "/calendar", "/contacts", "/settings", "/filters"}
 
 // appBarAnchors returns the opening tag of every link inside the layout's app bar,
 // and nothing outside it.
@@ -290,21 +283,21 @@ func TestErrorPageCarriesNoAppBar(t *testing.T) {
 // the pane.
 func TestSwappedSurfaceCarriesNoChrome(t *testing.T) {
 	s := settingsTestServer(t, nil)
-	req := messageRequest(t, "/help")
+	req := messageRequest(t, "/settings")
 	req.Header.Set("HX-Request", "true")
 	rec := httptest.NewRecorder()
-	s.handleHelp(rec, req)
+	s.handleSettings(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("an htmx GET /help returned %d, want 200:\n%s", rec.Code, rec.Body.String())
+		t.Fatalf("an htmx GET /settings returned %d, want 200:\n%s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
 
 	for _, banned := range []string{`class="app-bar"`, `class="app-footer"`, "<main id=\"main\"", "<!doctype html>"} {
 		if strings.Contains(body, banned) {
-			t.Errorf("the swapped help fragment carries %q, so the shell would gain a second copy of it:\n%s", banned, body)
+			t.Errorf("the swapped settings fragment carries %q, so the shell would gain a second copy of it:\n%s", banned, body)
 		}
 	}
-	if !strings.Contains(body, `data-mode="help"`) {
-		t.Errorf("the swapped help fragment lost its own markup:\n%s", body)
+	if !strings.Contains(body, `data-mode="settings"`) {
+		t.Errorf("the swapped settings fragment lost its own markup:\n%s", body)
 	}
 }

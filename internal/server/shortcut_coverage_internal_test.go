@@ -1,6 +1,6 @@
 // This file pins the one comparison nothing made before: the shortcut table in
-// internal/web/shortcuts.go — the single list /help and the base layout's help
-// dialog render — against the dispatcher in static/keyboard.js. The two are
+// internal/web/shortcuts.go — the single list the base layout's help dialog
+// renders — against the dispatcher in static/keyboard.js. The two are
 // maintained apart, so a key can be added to one side only and ship as help that
 // promises a dead key, or as a key nobody can discover.
 //

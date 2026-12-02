@@ -339,9 +339,9 @@ The contract now, applied by ticket 01 and 02 of v1.7.1:
   restore (htmx swaps the whole body) therefore lands on the same composition the
   user left.
 
-Still out of scope, and unchanged: Compose, Settings, Filters, Contacts,
-Calendar and Help render into the pane with no history entry, so Back leaves the
-app rather than returning to the list; their whole-page renders have no shell.
+Still out of scope, and unchanged: Compose, Settings, Filters, Contacts and
+Calendar render into the pane with no history entry, so Back leaves the app
+rather than returning to the list; their whole-page renders have no shell.
 Giving those surfaces URLs needs a shell that can host an arbitrary pane and a
 decision about whether a pane is a location. The full audit, including the
 defects this boundary does not fix, is

@@ -4,6 +4,30 @@ All notable changes to webmail are recorded here. The release workflow extracts
 the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
 body, so each released version needs a heading in exactly that form.
 
+## [v2.0] - unreleased
+
+The 2.0 line's contract is the v1.0 one restated: the 1.x promises carry over,
+with the changes below. Entries land here as they ship, so a 1.x release does not
+carry a 2.0-line break, and `docs/compatibility.md` names this heading as the
+version a change belongs to.
+
+- **Breaking — `GET /help` is gone.** The keyboard-shortcut page was removed at
+  operator direction, and the removal landed in the v1.11 working tree ahead of
+  this tag. It rendered nothing a reader could not already reach: the shortcut
+  map is a `<dialog id="keyboard-help">` that the layout draws on every page with
+  a mailbox, opened by the footer's `?` button and by the `?` key. A bookmark or
+  a script that requests `/help` now gets the app's 404 page; the frozen route
+  table in `docs/compatibility.md` records the change and why, and the dialog is
+  unchanged.
+- **Layout — one navigation bar, and it lists places.** The app bar above
+  `#main` is the app's only navigation and is drawn on every authenticated page,
+  so a surface reached by a click, a typed URL, a reload or a browser
+  Back/Forward restore carries the same bar with the same mode marked. It lists
+  Mail, Calendar, Contacts, Settings and Filters; the keyboard map is not a
+  destination but the footer's `?`, so the Help link is not one of them.
+  Switching mode is a page load, so the mailbox toolbar keeps only its session
+  controls (Compose, Search, who you are, Sign out).
+
 ## [v1.11] - 2026-12-01
 
 Ponytail audit: **twenty findings, one per ticket, and no new feature.** A

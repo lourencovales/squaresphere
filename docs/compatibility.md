@@ -97,8 +97,19 @@ Authenticated:
 | `POST /calendar/save`, `POST /calendar/delete`, `POST /calendar/visibility` | calendar writes |
 | `GET /filters`, `GET /filters/script` | rules and raw Sieve |
 | `POST /filters/save`, `/check`, `/activate`, `/delete`, `/build` | rules writes |
-| `GET /help` | keyboard-shortcut help |
 | `POST /logout` | sign out |
+
+**One row has left this table as part of the 2.0 line.** `GET /help` — the
+keyboard-shortcut page — was removed at operator direction, and the removal
+landed in the v1.11 working tree ahead of the 2.0 tag rather than at it. It is
+recorded as a 2.0 change, not as a 1.x deprecation: the row is gone because the
+2.0 contract will restate this table without it. Nothing a reader could reach was
+lost. The keyboard map is a `<dialog id="keyboard-help">` that
+`templates/base.html` draws on every page with a mailbox, opened by the footer's
+`?` button and by the `?` key (`static/keyboard.js`), so the page removed
+rendered only what that dialog already renders. Until 2.0 is tagged, this
+paragraph is the whole difference between this table and the 1.x one: no other
+route differs.
 
 The health endpoints are part of the v1.0 surface, not a later addition: both are
 frozen alongside the rest of the route table, they are unauthenticated (a probe
@@ -259,6 +270,14 @@ A frozen interface is never removed or changed in place. It is deprecated first:
    minor release, and until the next major version after that where it is
    practical to do so.
 3. **Remove.** Removal happens in a major version (2.0), not a 1.x minor.
+
+This policy governs the 1.x line, and it is intact: no 1.x release removes or
+changes a frozen interface in place. A change that belongs to the upcoming major
+is a different thing — it is listed in the HTTP routes table as a 2.0 change, and
+the 1.x freeze is not amended to allow it. `GET /help` is the first of those: a
+2.0-line removal, landed early in the v1.11 working tree at operator direction
+and recorded beside the table it left. When 2.0 is tagged, this section is
+replaced by the 2.0 contract, which restates the routes table in full.
 
 Per interface:
 

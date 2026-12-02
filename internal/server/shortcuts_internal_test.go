@@ -1,67 +1,13 @@
 package server
 
 import (
-	"context"
 	"html"
-	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
-
-// TestHelpDocumentsKeyboardShortcuts proves the help surface lists every
-// binding static/keyboard.js dispatches, so the two cannot drift silently.
-func TestHelpDocumentsKeyboardShortcuts(t *testing.T) {
-	s := settingsTestServer(t, nil)
-	req := httptest.NewRequest(http.MethodGet, "/help", nil)
-	req = req.WithContext(context.WithValue(t.Context(), authUserKey{}, settingsUser()))
-	rec := httptest.NewRecorder()
-	s.handleHelp(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-	body := rec.Body.String()
-
-	// The shortcut list is the contract the help page must render.
-	if len(keyboardShortcuts) == 0 {
-		t.Fatal("keyboardShortcuts is empty")
-	}
-	// html/template escapes "+" in text as &#43;, so the key glyphs are compared
-	// in the unescaped document.
-	text := html.UnescapeString(body)
-	for _, sc := range keyboardShortcuts {
-		if !strings.Contains(text, sc.Keys) {
-			t.Errorf("help is missing keys %q:\n%s", sc.Keys, body)
-		}
-		if !strings.Contains(body, sc.Action) {
-			t.Errorf("help is missing action %q:\n%s", sc.Action, body)
-		}
-		// Delete and star now ship; the help must not mark them planned.
-		if strings.Contains(sc.Action, "planned") {
-			t.Errorf("shortcut %q is still marked planned: %q", sc.Keys, sc.Action)
-		}
-	}
-	if strings.Contains(body, "planned") {
-		t.Errorf("help still advertises a planned shortcut:\n%s", body)
-	}
-	// The keys named by the ticket, spelled exactly.
-	for _, key := range []string{"j", "k", "o / Enter", "r", "d", "f", "s", "?", "/", "x", ";", "Esc"} {
-		if !strings.Contains(body, "<kbd>"+key+"</kbd>") {
-			t.Errorf("help is missing <kbd>%s</kbd>:\n%s", key, body)
-		}
-	}
-	// Every group heading the list uses is rendered as a table row header.
-	for _, group := range shortcutGroups(keyboardShortcuts) {
-		want := `<tr class="shortcut-group"><th scope="rowgroup" colspan="2">` + group + `</th></tr>`
-		if !strings.Contains(body, want) {
-			t.Errorf("help is missing the %q group heading:\n%s", group, body)
-		}
-	}
-}
 
 // shortcutGroups returns the distinct groups in the order the table renders
 // them.
@@ -78,7 +24,7 @@ func shortcutGroups(list []shortcut) []string {
 	return groups
 }
 
-// TestKeyboardShortcutsAreGrouped proves the help table can render from
+// TestKeyboardShortcutsAreGrouped proves the table can render from
 // keyboardShortcuts alone: every binding names one of the four groups, no key
 // is documented twice, and each group's rows are contiguous so a single heading
 // per group is enough.
@@ -117,10 +63,10 @@ func TestKeyboardShortcutsAreGrouped(t *testing.T) {
 	}
 }
 
-// TestMailPageRendersShortcutHelpDialog proves the mailbox carries the grouped
-// shortcut table in a native modal dialog rather than the inline <details>
-// block v1.2 removed: `?` in static/keyboard.js opens exactly this element, it
-// is labelled by its own heading, and it has a real close control.
+// TestMailPageRendersShortcutHelpDialog proves the keyboard map is a native
+// modal dialog every page carries rather than a surface of its own: `?` in
+// static/keyboard.js opens exactly this element, it is labelled by its own
+// heading, and it has a real close control.
 func TestMailPageRendersShortcutHelpDialog(t *testing.T) {
 	s := folderTestServer(t, nil)
 	body := renderMail(t, s, "/mail", false)
@@ -131,8 +77,6 @@ func TestMailPageRendersShortcutHelpDialog(t *testing.T) {
 		`<table class="shortcut-table">`,
 		`<caption class="visually-hidden">Keyboard shortcuts</caption>`,
 		`<form method="dialog"><button type="submit" class="keyboard-help-close">Close</button></form>`,
-		`href="/help"`,
-		`href="/settings"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("mail page missing %q:\n%s", want, body)
@@ -141,7 +85,7 @@ func TestMailPageRendersShortcutHelpDialog(t *testing.T) {
 	if strings.Contains(body, `<details class="keyboard-help">`) {
 		t.Errorf("mail page still renders the inline keyboard-help details block:\n%s", body)
 	}
-	// The dialog renders the same rows and groups /help does.
+	// The dialog renders every row and group of the one keyboard map.
 	dialog := body[strings.Index(body, `<dialog id="keyboard-help"`):]
 	if end := strings.Index(dialog, "</dialog>"); end >= 0 {
 		dialog = dialog[:end]
