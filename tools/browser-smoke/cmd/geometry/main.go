@@ -193,11 +193,13 @@ var groups = [][]route{
 		// column both follow the window's height, and a guard that measured only one
 		// of them would pass while the other kept its fixed pitch.
 		{path: "/calendar?view=week", section: "#main > section.calendar", ready: ".calendar-hourgrid", probe: calendarWeekMetrics},
-		// The search results are the list the search page exists for, and ticket 17
-		// made it a workspace: a page-column cap here read as a 460px results pane on
-		// a 2560 display. The section is the route's own root; the results column is
-		// the surface the content-fill proportion measures.
-		{path: searchPath, section: "#main > section.search-page", ready: ".search-results .message-row", probe: searchMetrics},
+		// The search results are the list the search route exists for, and ticket 17
+		// made the surface a workspace: a page-column cap here read as a 460px
+		// results pane on a 2560 display. Since v2.0 ticket 06 the route renders the
+		// mailbox page, so the section is the search surface inside the mailbox's
+		// pane (#mail-pane) rather than a child of #main; the results column is the
+		// surface the content-fill proportion measures.
+		{path: searchPath, section: ".mail-pane > section.search-page", ready: ".search-results .message-row", probe: searchMetrics},
 	},
 	{
 		// The day view and the agenda are the calendar's other two whole pages, and

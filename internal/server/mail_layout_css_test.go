@@ -174,11 +174,11 @@ func TestAppCSSSearchResultsAreABoundedColumn(t *testing.T) {
 			t.Errorf("the search results are not a centred page-measure column; missing %q:\n%s", want, results)
 		}
 	}
-	// The shell's workspace exception stays: the form above and the column below
-	// are the two halves of the grammar, and re-capping #main would centre the
-	// page twice.
-	if !strings.Contains(css, "#main:has(> .search-page)") {
-		t.Error("app.css no longer releases the shell's page measure for the search page")
+	// The shell's workspace exception is the mailbox's now: the search surface is
+	// the mail pane's content (v2.0 ticket 06), so re-capping #main would centre
+	// the page twice.
+	if !strings.Contains(css, "#main:has(> .mail)") {
+		t.Error("app.css no longer releases the shell's page measure for the mailbox")
 	}
 }
 

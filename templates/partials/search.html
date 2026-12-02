@@ -1,5 +1,60 @@
 {{define "search"}}
-<div class="search-results" id="search-results" data-source="{{.Source}}" data-focus-after-swap data-focus-target data-mode="search">
+{{/* The search surface (v1.5 ticket 09, D18): the criteria form at the top and the
+     results under it. It is the mailbox page's #mail-pane content (v2.0 ticket
+     06): GET /mail/search renders the mailbox shell with this section in the
+     pane, so a plain load, an htmx swap and a history restore are the same
+     document, and the swap sites select the pane out of it (v2.0 ticket 02).
+     data-mode travels on the section, because the pane's markup is what a swap
+     replaces and the footer's mode bar reads it back out of #main. */}}
+<section class="search-page" aria-labelledby="search-title" data-mode="search">
+<a class="section-back" href="{{.BackURL}}">Back to mail</a>
+<header class="search-toolbar">
+<h1 id="search-title">Search</h1>
+</header>
+<form class="search-form panel" method="get" action="/mail/search" role="search" aria-label="Search messages">
+<input type="hidden" name="folder" value="{{.Folder}}">
+<p class="field">
+<label for="search-subject">Subject</label>
+<input id="search-subject" type="search" name="subject" value="{{.Subject}}" autocomplete="off">
+</p>
+<details class="search-more"{{if .MoreCriteria}} open{{end}}>
+<summary>More fields</summary>
+<div class="search-more-body">
+<p class="field">
+<label for="search-from">From</label>
+<input id="search-from" type="search" name="from" value="{{.From}}" autocomplete="off">
+</p>
+<p class="field">
+<label for="search-to">To</label>
+<input id="search-to" type="search" name="to" value="{{.To}}" autocomplete="off">
+</p>
+<p class="field">
+<label for="search-text">Body</label>
+<input id="search-text" type="search" name="text" value="{{.Text}}" autocomplete="off" aria-describedby="search-text-hint">
+</p>
+<p class="field">
+<label for="search-since">Since</label>
+<input id="search-since" type="date" name="since" value="{{.Since}}">
+</p>
+<p class="field">
+<label for="search-before">Before</label>
+<input id="search-before" type="date" name="before" value="{{.Before}}">
+</p>
+<p class="search-checks">
+<label class="search-check"><input type="checkbox" name="unread" value="1"{{if .Unread}} checked{{end}}> Unread</label>
+<label class="search-check"><input type="checkbox" name="flagged" value="1"{{if .Flagged}} checked{{end}}> Flagged</label>
+</p>
+</div>
+</details>
+<fieldset class="search-scope">
+<legend>Search in</legend>
+<label><input type="radio" name="scope" value="all"{{if .ScopeAll}} checked{{end}}> All folders</label>
+<label><input type="radio" name="scope" value="folder"{{if .ScopeFolder}} checked{{end}}> This folder ({{.Folder}})</label>
+</fieldset>
+<p class="search-hint" id="search-text-hint">A body search runs in one folder, so it needs “This folder”.</p>
+<button type="submit" class="btn-primary">Search</button>
+</form>
+<div class="search-results" id="search-results" data-source="{{.Source}}" data-focus-after-swap data-focus-target>
 {{template "search-chips" .}}
 {{if .Error}}<p class="search-error" id="search-error" role="alert"{{.ErrorFieldAttr}}>{{.Error}}</p>
 {{else if .NoCriteria}}<p class="panel empty-state" role="status">Enter a search term to find messages.</p>
@@ -9,18 +64,19 @@
 </div>
 {{template "search-pager" .}}
 {{end}}</div>
+</section>
 {{end}}
 
 {{define "search-chips"}}
 {{if .Chips}}<ul class="search-chips" aria-label="Search criteria">
-{{range .Chips}}<li><a class="search-chip" href="{{.RemoveURL}}" hx-get="{{.RemoveURL}}" hx-target="closest .mail-pane" hx-swap="innerHTML show:top">{{.Label}}<span class="search-chip-remove" aria-hidden="true"> ×</span><span class="visually-hidden"> (remove)</span></a></li>
+{{range .Chips}}<li><a class="search-chip" href="{{.RemoveURL}}" hx-get="{{.RemoveURL}}" hx-select="#mail-pane" hx-target="closest .mail-pane" hx-swap="outerHTML show:top">{{.Label}}<span class="search-chip-remove" aria-hidden="true"> ×</span><span class="visually-hidden"> (remove)</span></a></li>
 {{end}}</ul>{{end}}
 {{end}}
 
 {{define "search-pager"}}
 {{if or .HasPrev .HasNext}}<nav class="search-pager" aria-label="Search result pages">
-{{if .HasPrev}}<a class="pager-newer" id="search-pager-newer" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="closest .mail-pane" hx-swap="innerHTML">Newer</a>{{end}}
+{{if .HasPrev}}<a class="pager-newer" id="search-pager-newer" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-select="#mail-pane" hx-target="closest .mail-pane" hx-swap="outerHTML">Newer</a>{{end}}
 <span class="pager-page">Page {{.Page}}</span>
-{{if .HasNext}}<a class="pager-older" id="search-pager-older" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="closest .mail-pane" hx-swap="innerHTML">Older</a>{{end}}
+{{if .HasNext}}<a class="pager-older" id="search-pager-older" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-select="#mail-pane" hx-target="closest .mail-pane" hx-swap="outerHTML">Older</a>{{end}}
 </nav>{{end}}
 {{end}}

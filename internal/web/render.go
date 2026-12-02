@@ -41,9 +41,6 @@ const (
 	ModeContacts Mode = "contacts"
 	ModeSettings Mode = "settings"
 	ModeFilters  Mode = "filters"
-	// ModeSearch names the search results. It is a mode the bar has no link for:
-	// search is reached from the mailbox or a keyword, not from the bar.
-	ModeSearch Mode = "search"
 )
 
 // Chrome is what the layout draws around a page. A page states it, so a page
@@ -154,7 +151,6 @@ var surfaces = map[string]Shell{
 	"contacts":     {Mode: ModeContacts, Chrome: ChromeFull},
 	"settings":     {Mode: ModeSettings, Chrome: ChromeFull},
 	"filters":      {Mode: ModeFilters, Chrome: ChromeFull},
-	"search-page":  {Mode: ModeSearch, Chrome: ChromeFull},
 
 	// The pages with no mailbox behind them: no bar to name a mode in, and no
 	// footer to report a mailbox's connectivity in.

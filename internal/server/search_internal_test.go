@@ -49,8 +49,9 @@ func searchTestServer(t *testing.T, store SearchStore) *Server {
 
 // doSearch drives handleMailSearch and asserts a 200, returning the recorder so
 // a test can read the body, the cookies the handler set, and the store's view of
-// the query. An htmx request takes the fragment path; anything else gets the full
-// page.
+// the query. Every entry path renders the mailbox page with the search surface in
+// its pane (v2.0 ticket 06); the htmx flag is what an htmx swap sends, and it
+// must not change the document.
 func doSearch(t *testing.T, s *Server, target string, htmx bool, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	t.Helper()
 	req := messageRequest(t, target)
@@ -69,7 +70,7 @@ func doSearch(t *testing.T, s *Server, target string, htmx bool, cookies ...*htt
 }
 
 // renderSearch drives handleMailSearch as a plain request and returns the body of
-// the full dedicated page.
+// the mailbox page it renders.
 func renderSearch(t *testing.T, s *Server, target string) string {
 	t.Helper()
 	return doSearch(t, s, target, false).Body.String()
@@ -137,7 +138,7 @@ func TestSearchEmptyState(t *testing.T) {
 
 	body := renderSearch(t, s, "/mail/search?folder=INBOX&subject=absent")
 
-	if !strings.Contains(body, `class="panel empty-state"`) {
+	if !strings.Contains(body, `class="panel empty-state" role="status">No messages match your search.`) {
 		t.Errorf("empty search is missing the empty state:\n%s", body)
 	}
 	if strings.Contains(body, `class="message-rows"`) {
@@ -203,8 +204,13 @@ func TestSearchStoreFailureRendersError(t *testing.T) {
 			t.Errorf("store failure is missing %q in the error notice:\n%s", want, body)
 		}
 	}
-	if strings.Contains(body, `class="panel empty-state"`) {
-		t.Errorf("store failure rendered the neutral empty state:\n%s", body)
+	// The mailbox shell around the results names its own empty folder list, so the
+	// neutral state is named by its text: a failed search must not claim that
+	// nothing matched.
+	for _, banned := range []string{"No messages match your search.", "Enter a search term"} {
+		if strings.Contains(body, banned) {
+			t.Errorf("store failure rendered the neutral state %q:\n%s", banned, body)
+		}
 	}
 }
 
@@ -301,14 +307,18 @@ func TestSearchPaginationCarriesCriteria(t *testing.T) {
 
 	body := renderSearch(t, s, "/mail/search?folder=Sent&subject=report&page=2")
 
+	// The pager swaps the pane out of the document the route answers with: the
+	// measured contract is a narrow region plus outerHTML, and #mail-pane is the
+	// pane on both entry paths (v2.0 tickets 02 and 06).
 	for _, want := range []string{
 		`hx-get="/mail/search?`,
 		"subject=report",
 		"folder=Sent",
 		"page=3",
 		"page=1",
-		`hx-target="#mail-pane"`,
-		`hx-swap="innerHTML"`,
+		`hx-select="#mail-pane"`,
+		`hx-target="closest .mail-pane"`,
+		`hx-swap="outerHTML"`,
 		"Page 2",
 	} {
 		if !strings.Contains(body, want) {
@@ -414,73 +424,86 @@ func TestSearchRejectsUnparseableDate(t *testing.T) {
 	}
 }
 
-// TestSearchRendersFullPageForAPlainRequest proves the route is now a dedicated
-// page: the layout's app bar above it, the way back to the mailbox, one primary
-// input, the rest of the criteria behind a disclosure, the scope control, and the
-// results in the pane the pager swaps — wrapped in the base layout.
-func TestSearchRendersFullPageForAPlainRequest(t *testing.T) {
+// TestSearchRendersTheMailboxPage is ticket 06's own assertion: a plain GET of
+// the search route renders the mailbox document with the search surface in
+// #mail-pane — the way back, the criteria form, the scope control and the
+// results — and every query parameter still round-trips into that page. Each of
+// the eleven is named here on purpose: dropping one to make the page pass would
+// be the silent loss this test exists to catch.
+func TestSearchRendersTheMailboxPage(t *testing.T) {
 	store := &fakeSearchStore{result: SearchResults{
-		Messages: []MailMessage{{UID: 4, Subject: "Quarterly report", Folder: "Archive"}},
+		Messages: make([]MailMessage, defaultMessagePageSize+1),
 		Source:   SearchSourceCache,
 	}}
 	s := searchTestServer(t, store)
 
-	body := doSearch(t, s, "/mail/search?folder=Archive&subject=report", false).Body.String()
+	body := doSearch(t, s, "/mail/search?folder=Archive&scope=folder&subject=report"+
+		"&from=alice&to=bob&text=hello&since=2026-01-02&before=2026-02-03"+
+		"&unread=1&flagged=1&page=2", false).Body.String()
 
 	for _, want := range []string{
+		// The mailbox document the search surface is drawn in.
 		"<!doctype html>",
+		`<header class="app-bar">`,
+		`class="mail-body"`,
+		`id="mail-pane"`,
+		`<footer class="app-footer">`,
+		// The search surface, in the pane.
 		`class="search-page"`,
 		`href="/mail?folder=Archive"`,
 		"Back to mail",
 		`<h1 id="search-title">Search</h1>`,
 		`method="get" action="/mail/search"`,
-		`id="search-subject" type="search" name="subject" value="report"`,
-		`type="hidden" name="folder" value="Archive"`,
-		`<details class="search-more">`,
-		`name="from"`,
-		`name="to"`,
-		`name="text"`,
-		`name="since"`,
-		`name="before"`,
-		`name="unread"`,
-		`name="flagged"`,
-		`name="scope" value="all" checked`,
-		`name="scope" value="folder"`,
-		`This folder (Archive)`,
-		`<header class="app-bar">`,
-		`<section class="mail-pane" aria-label="Search results">`,
 		`class="search-results"`,
 		`class="message-rows"`,
+		// The eleven query parameters, each rendered back into the page.
+		`type="hidden" name="folder" value="Archive"`,
+		`name="scope" value="folder" checked`,
+		`This folder (Archive)`,
+		`id="search-subject" type="search" name="subject" value="report"`,
+		`id="search-from" type="search" name="from" value="alice"`,
+		`id="search-to" type="search" name="to" value="bob"`,
+		`id="search-text" type="search" name="text" value="hello"`,
+		`id="search-since" type="date" name="since" value="2026-01-02"`,
+		`id="search-before" type="date" name="before" value="2026-02-03"`,
+		`name="unread" value="1" checked`,
+		`name="flagged" value="1" checked`,
+		// page, through the pager's links, which carry every criterion.
+		`href="/mail/search?`,
+		"Page 2",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("search page missing %q:\n%s", want, body)
 		}
 	}
+	for _, want := range []string{"before=2026-02-03", "flagged=1", "folder=Archive", "from=alice", "page=1", "page=3", "scope=folder", "since=2026-01-02", "subject=report", "text=hello", "to=bob", "unread=1"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the pager dropped the %q parameter:\n%s", want, body)
+		}
+	}
 }
 
-// TestSearchRendersOnlyTheFragmentForAnHTMXRequest proves the compatibility
-// path: an htmx request still gets the results fragment for a #mail-pane swap,
-// with no form and no page shell.
-func TestSearchRendersOnlyTheFragmentForAnHTMXRequest(t *testing.T) {
+// TestSearchAnswersAnHTMXSwapWithTheSameDocument proves the route has one home:
+// an htmx request — what the pager and the chips send — is answered with the
+// mailbox page the plain load gets, because the swap site's hx-select picks
+// #mail-pane out of it (v2.0 tickets 02 and 06).
+func TestSearchAnswersAnHTMXSwapWithTheSameDocument(t *testing.T) {
 	store := &fakeSearchStore{result: SearchResults{
 		Messages: []MailMessage{{UID: 4, Subject: "Quarterly report"}},
 		Source:   SearchSourceCache,
 	}}
 	s := searchTestServer(t, store)
+	target := "/mail/search?subject=report"
 
-	body := doSearch(t, s, "/mail/search?subject=report", true).Body.String()
+	page := doSearch(t, s, target, false).Body.String()
+	swap := doSearch(t, s, target, true).Body.String()
 
-	if strings.Contains(body, "<!doctype html>") {
-		t.Errorf("htmx request got the full layout:\n%s", body)
+	if page != swap {
+		t.Errorf("the search route renders two documents; an htmx swap must get the page the plain load gets:\npage:\n%s\nswap:\n%s", page, swap)
 	}
-	for _, banned := range []string{`class="search-page"`, `class="search-form`, "Back to mail", `id="mail-pane"`} {
-		if strings.Contains(body, banned) {
-			t.Errorf("htmx fragment carries the page shell %q:\n%s", banned, body)
-		}
-	}
-	for _, want := range []string{`class="search-results"`, `class="message-rows"`, `Quarterly <mark class="search-match">report</mark>`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("search fragment missing %q:\n%s", want, body)
+	for _, want := range []string{`<header class="app-bar">`, `id="mail-pane"`, `class="search-page"`, `class="message-rows"`} {
+		if !strings.Contains(swap, want) {
+			t.Errorf("the swapped document is missing %q:\n%s", want, swap)
 		}
 	}
 }

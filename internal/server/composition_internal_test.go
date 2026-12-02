@@ -146,9 +146,10 @@ func compositionSurfaces(t *testing.T) []compositionSurface {
 	// #message-list instead, because a filter change must not touch the field it
 	// was typed into (v2.0 ticket 04).
 	pane := surfaceRegion{selector: "#mail-pane", mode: "innerHTML"}
-	// The confirms land in the pane and replace it whole: their swap sites name
-	// #mail-pane in hx-select and ask for outerHTML, so the page they are answered
-	// with never nests inside the pane they are inserted into (v2.0 ticket 05).
+	// The confirms and the search pager land in the pane and replace it whole:
+	// their swap sites name #mail-pane in hx-select and ask for outerHTML, so the
+	// page they are answered with never nests inside the pane they are inserted
+	// into (v2.0 tickets 05 and 06).
 	confirmPane := surfaceRegion{selector: "#mail-pane", mode: "outerHTML"}
 
 	return []compositionSurface{
@@ -179,19 +180,14 @@ func compositionSurfaces(t *testing.T) []compositionSurface {
 			region: pane, chrome: chromeRequired,
 		},
 		{
+			// The search surface is the mailbox page's pane content: the criteria
+			// form and the results are #mail-pane, which the pager and the chips
+			// select out of the document the route answers with (v2.0 ticket 06).
 			surface: "mail", pattern: "/mail/search",
-			server:  func(t *testing.T) *Server { return searchTestServer(t, nil) },
+			query:   "?folder=INBOX&subject=report",
+			server:  func(t *testing.T) *Server { return searchTestServer(t, &fakeSearchStore{}) },
 			handler: func(s *Server) http.HandlerFunc { return s.handleMailSearch },
-			region:  pane, chrome: chromeRequired,
-			diverges: []surfaceDivergence{{
-				ticket: "06 `search`: the search page is the mailbox page",
-				entry:  entryPlain,
-				today:  "the page is a dedicated search document: main#main holds section.search-page and no #mail-pane",
-			}, {
-				ticket: "06 `search`: the search page is the mailbox page",
-				entry:  entrySwap,
-				today:  "the swap returns the bare results fragment, so nothing in the page holds it",
-			}},
+			region:  confirmPane, swap: swapDocument, chrome: chromeRequired,
 		},
 		{
 			surface: "mail", pattern: "/mail/message/delete/confirm",

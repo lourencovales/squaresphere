@@ -123,12 +123,12 @@ func TestAppCSSPanelIsOneRule(t *testing.T) {
 // must not double-paint.
 func pageShellPartials() map[string][]string {
 	return map[string][]string{
-		"partials/mail.html":        {`class="mail-toolbar panel"`, `class="folder-pane panel"`, `class="mail-pane panel"`},
-		"partials/search-page.html": {`class="search-form panel"`},
-		"partials/settings.html":    {`<fieldset class="panel">`, `class="settings-identity panel"`, `class="settings-reminders panel"`},
-		"partials/contacts.html":    {`class="contact-form panel"`, `class="contacts-list panel"`},
-		"partials/filters.html":     {`class="filters-scripts panel"`, `class="filters-editor panel"`, `class="filters-builder panel"`, `class="filters-problem panel"`},
-		"partials/compose.html":     {`class="compose panel"`, `class="compose compose-sent panel"`},
+		"partials/mail.html":     {`class="mail-toolbar panel"`, `class="folder-pane panel"`, `class="mail-pane panel"`},
+		"partials/search.html":   {`class="search-form panel"`},
+		"partials/settings.html": {`<fieldset class="panel">`, `class="settings-identity panel"`, `class="settings-reminders panel"`},
+		"partials/contacts.html": {`class="contact-form panel"`, `class="contacts-list panel"`},
+		"partials/filters.html":  {`class="filters-scripts panel"`, `class="filters-editor panel"`, `class="filters-builder panel"`, `class="filters-problem panel"`},
+		"partials/compose.html":  {`class="compose panel"`, `class="compose compose-sent panel"`},
 	}
 }
 
@@ -153,7 +153,7 @@ func TestPageShellTemplatesNameThePanel(t *testing.T) {
 	// toolbar panel: the bar carries .search-toolbar alone. A toolbar class there
 	// would put the panel's own inline padding back on top of the page inset, and
 	// the heading would sit two-thirds of an inset right of every other one.
-	search, err := fs.ReadFile(webmail.Templates(), "partials/search-page.html")
+	search, err := fs.ReadFile(webmail.Templates(), "partials/search.html")
 	if err != nil {
 		t.Fatalf("read partials/search-page.html: %v", err)
 	}
@@ -179,7 +179,7 @@ func TestPageShellTemplatesNameThePanel(t *testing.T) {
 // heading pushes aside. Compose's own exit link is ticket 07's criterion.
 func TestPageShellPutsTheBackLinkAboveTheHeading(t *testing.T) {
 	for _, name := range []string{
-		"partials/search-page.html",
+		"partials/search.html",
 		"partials/calendar.html",
 		"partials/settings.html",
 		"partials/contacts.html",
@@ -815,7 +815,7 @@ func shellRoutes() []shellRoute {
 		},
 		{
 			name:      "search",
-			template:  "partials/search-page.html",
+			template:  "partials/search.html",
 			panel:     `class="search-form panel"`,
 			fields:    true,
 			heading:   `<h1 id="search-title">`,

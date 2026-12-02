@@ -21,7 +21,6 @@ var modeSurfaces = map[string]struct{ tmpl, mode string }{
 	"partials/message-list.html": {"message-list", "mail"},
 	"partials/message.html":      {"message", "read"},
 	"partials/search.html":       {"search", "search"},
-	"partials/search-page.html":  {"search-page", "search"},
 	"partials/compose.html":      {"compose", "compose"},
 	"partials/calendar.html":     {"calendar", "calendar"},
 	"partials/contacts.html":     {"contacts", "contacts"},

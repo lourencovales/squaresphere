@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
 )
@@ -25,8 +26,10 @@ var updateRenderBaseline = flag.Bool("update-render-baseline", false,
 // byte: the mailbox and the calendar, the two surfaces v2.0 ticket 03 promised
 // not to move while it replaced the layout's view model; the mailbox list route,
 // whose page v2.0 ticket 04 converted from a bare list; the two delete
-// confirmations, which v2.0 ticket 05 converted the same way; and the contacts
-// search route, whose page v2.0 ticket 04b converted from the bare results.
+// confirmations, which v2.0 ticket 05 converted the same way; the contacts
+// search route, whose page v2.0 ticket 04b converted from the bare results; and
+// the search route, whose page v2.0 ticket 06 converted from the dedicated
+// search document to the mailbox page.
 //
 // This is a golden, not a substring check, on purpose: ticket 03's whole risk
 // was that restructuring the renderer shifted markup nobody was looking at. A
@@ -76,9 +79,26 @@ func TestPlainGETRendersTheBaseline(t *testing.T) {
 			handler: func(s *Server) http.HandlerFunc { return s.handleCalendar },
 		},
 		{
-			// The search route's page, filtered: the query is in it so the golden
-			// pins the results region and the field that started the search, which
-			// the swap site's hx-select leaves in place (v2.0 ticket 04b).
+			// The search route's page: the mailbox document with the criteria form
+			// and one result in #mail-pane. The date is far enough back that its
+			// label carries the year, so the golden does not age.
+			name:   "mail-search",
+			target: "/mail/search?folder=INBOX&subject=report",
+			server: func(t *testing.T) *Server {
+				return searchTestServer(t, &fakeSearchStore{result: SearchResults{
+					Messages: []MailMessage{{
+						UID: 9, From: "Alice Example", Subject: "Quarterly report",
+						Date: time.Date(2001, 1, 2, 3, 4, 5, 0, time.UTC), Size: 1024, Unread: true,
+					}},
+					Source: SearchSourceCache,
+				}})
+			},
+			handler: func(s *Server) http.HandlerFunc { return s.handleMailSearch },
+		},
+		{
+			// The contacts list route's page, filtered: the query is in it so the
+			// golden pins the results region and the field that started the search,
+			// which the swap site's hx-select leaves in place (v2.0 ticket 04b).
 			name:   "contacts-list",
 			target: "/contacts/list?q=bob",
 			server: func(t *testing.T) *Server {

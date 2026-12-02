@@ -72,7 +72,7 @@ func TestAppCSSShellIsCappedAndCentred(t *testing.T) {
 		}
 	}
 
-	const workspace = "#main:has(> .mail),\n#main:has(> .calendar:not(.confirm-delete)),\n#main:has(> .search-page)"
+	const workspace = "#main:has(> .mail),\n#main:has(> .calendar:not(.confirm-delete))"
 	exception := cssRule(t, css, workspace)
 	if !strings.Contains(exception, "max-width: none") {
 		t.Errorf("the shell still caps the workspace surfaces, so a wide display reads as gutters:\n%s", exception)

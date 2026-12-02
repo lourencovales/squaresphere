@@ -72,13 +72,15 @@ func surfaceChromes() []surfaceChrome {
 			current: "contacts",
 		},
 		{
-			// The search page has no link of its own in the bar — it is reached
-			// from the mailbox or a keyword — so it is the one surface whose
-			// current mode no bar link carries.
+			// Search is reached from the mailbox or from a keyword rather than from
+			// the bar, so no destination is marked current: the page is the mailbox
+			// page with the results in its pane (v2.0 ticket 06).
 			name:    "search",
 			target:  "/mail/search",
 			server:  func(t *testing.T) *Server { return searchTestServer(t, nil) },
 			handler: func(s *Server) http.HandlerFunc { return s.handleMailSearch },
+			current: "mail",
+			shell:   true,
 		},
 	}
 }
@@ -179,7 +181,7 @@ func checkAppBar(t *testing.T, surface surfaceChrome, body string) {
 	// The marking is counted inside the bar: a page marks its own content current
 	// too (the selected folder on the mailbox), and that is not the bar's business.
 	if surface.current == "" {
-		// The search page's mode carries no link, so nothing may claim to be it.
+		// A surface whose mode carries no link marks nothing current.
 		if marked != 0 {
 			t.Errorf("the app bar marks %d destinations current on %s, whose mode carries no link:\n%s", marked, surface.target, body)
 		}

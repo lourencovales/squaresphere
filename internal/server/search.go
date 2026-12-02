@@ -9,8 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
 // searchDateLayout is the date format the search form's date inputs submit.
@@ -344,10 +342,11 @@ func (p SearchPage) searchChips() []searchChip {
 	return chips
 }
 
-// handleMailSearch serves the dedicated search page (D18) on the v1.0 route. A
-// plain request gets the whole page — app bar, form, chips, results, pager — and
-// an htmx request gets just the results fragment the pager and any legacy swap
-// replace #mail-pane with.
+// handleMailSearch renders the search surface (D18) as the mailbox page: the
+// one mailbox document with the criteria form and its results in #mail-pane, so
+// a plain load, an htmx swap and a history restore are answered with the same
+// page, and the pager's and the chips' hx-select picks the pane out of it (v2.0
+// tickets 06 and 02). The query parameters and their meaning are unchanged.
 func (s *Server) handleMailSearch(w http.ResponseWriter, r *http.Request) {
 	user, ok := UserFromContext(r.Context())
 	if !ok {
@@ -358,12 +357,18 @@ func (s *Server) handleMailSearch(w http.ResponseWriter, r *http.Request) {
 	q := searchQuery(r, user)
 	q.AllFolders = scope == searchScopeAll
 	page := s.searchPage(r.Context(), user, q, pageNumber(r))
-	name := "search-page"
-	if web.IsHTMX(r) {
-		name = "search"
-	}
-	if err := s.render.Render(w, r, name, page); err != nil {
+	shell := s.mailShell(r.Context(), user, q.Mailbox)
+	results, err := s.render.Fragment("search", page)
+	if err != nil {
 		s.logger.ErrorContext(r.Context(), "render search results",
+			"request_id", RequestID(r.Context()), "error", err)
+		s.renderError(w, r, http.StatusInternalServerError, "")
+		return
+	}
+	shell.Pane = results
+	shell.PaneLabel = "Search results"
+	if err := s.render.RenderPage(w, r, "mail", shell); err != nil {
+		s.logger.ErrorContext(r.Context(), "render search page",
 			"request_id", RequestID(r.Context()), "error", err)
 		s.renderError(w, r, http.StatusInternalServerError, "")
 	}
