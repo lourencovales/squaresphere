@@ -6,7 +6,7 @@
      second URL, no second handler — and the stylesheet hides this copy above the
      breakpoint, so only the foot link is painted above 48rem; below it both the
      leading and the foot link are exposed, by design. */}}
-<a class="message-back-top" href="{{.BackURL}}" hx-get="{{.BackGetURL}}" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="{{.BackURL}}">{{.BackLabel}}</a>
+<a class="message-back-top" href="{{.BackURL}}" hx-get="{{.BackGetURL}}" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML" hx-push-url="{{.BackURL}}">{{.BackLabel}}</a>
 <header class="message-headers">
 <h2 class="message-subject" id="message-subject">{{.Subject}}</h2>
 <dl class="message-meta">
@@ -95,7 +95,7 @@
 <nav class="message-nav" aria-label="Message navigation">
 {{if .HasPrev}}<a class="message-prev" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="true">Previous</a>{{end}}
 {{if .HasNext}}<a class="message-next" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="true">Next</a>{{end}}
-<a class="message-back" href="{{.BackURL}}" hx-get="{{.BackGetURL}}" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="{{.BackURL}}">{{.BackLabel}}</a>
+<a class="message-back" href="{{.BackURL}}" hx-get="{{.BackGetURL}}" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML" hx-push-url="{{.BackURL}}">{{.BackLabel}}</a>
 </nav>
 </article>
 {{end}}

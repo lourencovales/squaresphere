@@ -853,7 +853,7 @@ func TestMessageViewLeadsWithTheSameBackLink(t *testing.T) {
 
 	body := renderMessageView(t, s, "/mail/message?folder=INBOX&page=2&uid=2")
 
-	for _, attr := range []string{"href", "hx-get", "hx-target", "hx-swap", "hx-push-url"} {
+	for _, attr := range []string{"href", "hx-get", "hx-select", "hx-target", "hx-swap", "hx-push-url"} {
 		leading := anchorAttr(t, body, `class="message-back-top"`, attr)
 		closing := anchorAttr(t, body, `class="message-back"`, attr)
 		if leading != closing {
