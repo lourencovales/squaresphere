@@ -67,18 +67,18 @@ func (s *Server) handleComposeSend(w http.ResponseWriter, r *http.Request) {
 	// exhaust memory. The base64-aware transport budget is the hard ceiling.
 	r.Body = http.MaxBytesReader(w, r.Body, s.composeRequestLimit())
 	if err := r.ParseMultipartForm(s.messageSizeLimit()); err != nil {
-		s.renderCompose(w, r, "compose-status", composePage{Error: composeRequestError(err, s.messageSizeLimit())})
+		s.renderCompose(w, r, http.StatusOK, composePage{Error: composeRequestError(err, s.messageSizeLimit())})
 		return
 	}
 
 	if !validCSRF(r, user.CSRFToken) {
-		s.renderComposeStatus(w, r, http.StatusForbidden, "compose-status", composePage{Error: sessionExpiredError})
+		s.renderCompose(w, r, http.StatusForbidden, composePage{Error: sessionExpiredError})
 		return
 	}
 	if s.sender == nil {
 		s.logger.ErrorContext(r.Context(), "compose: sender is not configured",
 			"request_id", RequestID(r.Context()))
-		s.renderCompose(w, r, "compose-status", composePage{Error: "Sending is unavailable."})
+		s.renderCompose(w, r, http.StatusOK, composePage{Error: "Sending is unavailable."})
 		return
 	}
 
@@ -87,7 +87,7 @@ func (s *Server) handleComposeSend(w http.ResponseWriter, r *http.Request) {
 	// transmit the same message again. The gate is released when the handler
 	// returns, so a later send still goes through.
 	if !s.sendGate.begin(user.Username) {
-		s.renderCompose(w, r, "compose-status", composePage{Status: "A send is already in progress."})
+		s.renderCompose(w, r, http.StatusOK, composePage{Status: "A send is already in progress."})
 		return
 	}
 	defer s.sendGate.end(user.Username)
@@ -96,7 +96,7 @@ func (s *Server) handleComposeSend(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.logger.ErrorContext(r.Context(), "compose: load identities",
 			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
-		s.renderCompose(w, r, "compose-status", composePage{
+		s.renderCompose(w, r, http.StatusOK, composePage{
 			Error: "Could not load your sending identities. Please try again.",
 		})
 		return
@@ -104,7 +104,7 @@ func (s *Server) handleComposeSend(w http.ResponseWriter, r *http.Request) {
 
 	msg, page := s.buildMessage(user, identities, r)
 	if page.Error != "" {
-		s.renderCompose(w, r, "compose-status", page)
+		s.renderCompose(w, r, http.StatusOK, page)
 		return
 	}
 
@@ -113,7 +113,7 @@ func (s *Server) handleComposeSend(w http.ResponseWriter, r *http.Request) {
 		s.logger.ErrorContext(r.Context(), "compose: build outgoing message",
 			"request_id", RequestID(r.Context()), "error", err)
 		page.Error = "Could not prepare the message."
-		s.renderCompose(w, r, "compose-status", page)
+		s.renderCompose(w, r, http.StatusOK, page)
 		return
 	}
 
@@ -128,7 +128,7 @@ func (s *Server) handleComposeSend(w http.ResponseWriter, r *http.Request) {
 	}
 	if hookOut := plugins.Dispatch(s.hooks, r.Context(), plugins.HookMessageSend, &sendArgs); hookOut.Abort {
 		page.Error = "Sending was blocked."
-		s.renderCompose(w, r, "compose-status", page)
+		s.renderCompose(w, r, http.StatusOK, page)
 		return
 	}
 	out.From = sendArgs.From
@@ -136,7 +136,7 @@ func (s *Server) handleComposeSend(w http.ResponseWriter, r *http.Request) {
 	if len(out.Recipients) == 0 {
 		// The hook removed every recipient; nothing is left to send.
 		page.Error = "Could not prepare the message."
-		s.renderCompose(w, r, "compose-status", page)
+		s.renderCompose(w, r, http.StatusOK, page)
 		return
 	}
 
@@ -146,7 +146,7 @@ func (s *Server) handleComposeSend(w http.ResponseWriter, r *http.Request) {
 		s.logger.ErrorContext(r.Context(), "compose: send",
 			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
 		page.Error = sendErrorMessage(err, s.messageSizeLimit())
-		s.renderCompose(w, r, "compose-status", page)
+		s.renderCompose(w, r, http.StatusOK, page)
 		return
 	}
 
@@ -163,23 +163,19 @@ func (s *Server) handleComposeSend(w http.ResponseWriter, r *http.Request) {
 	s.renderComposeSent(w, r, page)
 }
 
-// renderComposeSent renders the sent completion view. An htmx request sent the
-// form with a status target, so the completion retargets the compose section the
-// form lives in and swaps that section out; a plain form post gets the completion
-// as the page. Either way the editable form is gone, so nothing can resend it.
-//
-// The retarget names the section rather than the mail pane the section is usually
-// swapped into: the compose view is also served as a whole page (a direct
-// navigation or a reload), which has no #mail-pane, and htmx silently drops a
-// response whose retarget selector matches nothing — leaving the form, and its
-// Send button, standing over a 200. The section is present in every shape the
-// form can be posted from, because the posted form lives inside it.
+// renderComposeSent renders the send completion as the compose page's pane: the
+// mailbox document with #compose-sent where the form was, so the editable form and
+// its Send button cannot survive a send and resend the same message (v2.0 ticket
+// 07). A plain form post gets that page; an htmx request posted the form to the
+// status region, so it is retargeted and reselected onto the pane — the region
+// the completion replaces on either entry path.
 func (s *Server) renderComposeSent(w http.ResponseWriter, r *http.Request, page composePage) {
 	if web.IsHTMX(r) {
-		w.Header().Set("HX-Retarget", "#compose")
+		w.Header().Set("HX-Retarget", "#mail-pane")
 		w.Header().Set("HX-Reswap", "outerHTML")
+		w.Header().Set("HX-Reselect", "#mail-pane")
 	}
-	s.renderCompose(w, r, "compose-sent", page)
+	s.renderComposePane(w, r, http.StatusOK, "compose-sent", "Message sent", page)
 }
 
 // sendGate suppresses a duplicate send for one account while the first is still

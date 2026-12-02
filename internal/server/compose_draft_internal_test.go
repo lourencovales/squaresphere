@@ -200,10 +200,10 @@ func TestComposeResumeWithoutDraft(t *testing.T) {
 	}
 }
 
-// TestComposeResumeFailureKeepsTheForm proves a failed htmx resume retargets
-// the draft region instead of the pane the resume link targets, so the form the
-// user is typing in survives: the fragment carries no form and swaps
-// #compose-draft, never #mail-pane.
+// TestComposeResumeFailureKeepsTheForm proves a failed htmx resume retargets and
+// reselects the draft region instead of the pane the resume link asked for, so
+// the form the user is typing in survives: the response is the compose page, but
+// only its #compose-draft is inserted, never #mail-pane.
 func TestComposeResumeFailureKeepsTheForm(t *testing.T) {
 	store := &fakeDraftSaver{loadErr: errors.New("imap: server unavailable")}
 	s := composeTestServer(t, store)
@@ -216,18 +216,19 @@ func TestComposeResumeFailureKeepsTheForm(t *testing.T) {
 	if got := rec.Header().Get("HX-Retarget"); got != "#compose-draft" {
 		t.Errorf("HX-Retarget = %q, want #compose-draft", got)
 	}
-	if got := rec.Header().Get("HX-Reswap"); got != "outerHTML" {
-		t.Errorf("HX-Reswap = %q, want outerHTML", got)
+	for header, want := range map[string]string{"HX-Reswap": "outerHTML", "HX-Reselect": "#compose-draft"} {
+		if got := rec.Header().Get(header); got != want {
+			t.Errorf("%s = %q, want %q", header, got, want)
+		}
 	}
 	body := rec.Body.String()
 	if !strings.Contains(body, "Could not restore your saved draft") {
 		t.Errorf("resume failure is not reported:\n%s", body)
 	}
-	if !strings.Contains(body, `id="compose-draft"`) {
-		t.Errorf("resume failure did not render the draft region:\n%s", body)
-	}
-	if strings.Contains(body, "<form") || strings.Contains(body, `id="compose"`) {
-		t.Errorf("htmx resume failure returns the form, so htmx would replace the pane:\n%s", body)
+	// The document is the one compose page, and the region the client inserts is
+	// the draft region inside it.
+	if !strings.Contains(body, `id="compose-draft"`) || !strings.Contains(body, `id="mail-pane"`) {
+		t.Errorf("resume failure did not render the compose page's draft region:\n%s", body)
 	}
 	if store.discards != 0 {
 		t.Errorf("resume failure discarded the draft (%d discards)", store.discards)
@@ -247,12 +248,12 @@ func TestComposeResumeWithoutDraftKeepsTheForm(t *testing.T) {
 	if got := rec.Header().Get("HX-Retarget"); got != "#compose-draft" {
 		t.Errorf("HX-Retarget = %q, want #compose-draft", got)
 	}
+	if got := rec.Header().Get("HX-Reselect"); got != "#compose-draft" {
+		t.Errorf("HX-Reselect = %q, want #compose-draft", got)
+	}
 	body := rec.Body.String()
 	if !strings.Contains(body, "There is no saved draft to restore") {
 		t.Errorf("empty resume does not explain itself:\n%s", body)
-	}
-	if strings.Contains(body, "<form") {
-		t.Errorf("htmx empty resume returns the form, so htmx would replace the pane:\n%s", body)
 	}
 }
 

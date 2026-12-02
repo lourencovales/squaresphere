@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"git.assilvestrar.club/lourenco/webmail/internal/compose"
+
 	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
 )
 
@@ -35,6 +37,19 @@ var updateRenderBaseline = flag.Bool("update-render-baseline", false,
 // was that restructuring the renderer shifted markup nobody was looking at. A
 // change here means a rendered page changed, which is a layout change and
 // belongs to its own ticket with its own baseline commit.
+// goldenDraft is a saved draft with a fixed date: the recovery notice names when
+// the draft was saved, so a fixture dated now would age the golden.
+func goldenDraft(t *testing.T) []byte {
+	t.Helper()
+	return storedDraft(t, &compose.Message{
+		From:    mustAddresses(t, "Alice <alice@example.org>"),
+		To:      mustAddresses(t, "Bob <bob@example.com>"),
+		Subject: "Draft subject",
+		Text:    "Draft body",
+		Date:    time.Date(2001, 1, 2, 3, 4, 5, 0, time.UTC),
+	})
+}
+
 func TestPlainGETRendersTheBaseline(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -94,6 +109,41 @@ func TestPlainGETRendersTheBaseline(t *testing.T) {
 				}})
 			},
 			handler: func(s *Server) http.HandlerFunc { return s.handleMailSearch },
+		},
+		{
+			// The compose route's page (v2.0 ticket 07): the mailbox document with
+			// the compose form in #mail-pane, the sent completion, and the two
+			// saved-draft views. Each is a plain GET of its own route, so the four
+			// pins say a compose view is the one page whatever reached it.
+			name:    "compose",
+			server:  func(t *testing.T) *Server { return composeTestServer(t, nil) },
+			handler: func(s *Server) http.HandlerFunc { return s.handleCompose },
+		},
+		{
+			name:   "compose-complete",
+			target: "/compose",
+			server: func(t *testing.T) *Server { return composeTestServer(t, nil) },
+			handler: func(s *Server) http.HandlerFunc {
+				return func(w http.ResponseWriter, r *http.Request) {
+					s.renderComposeSent(w, r, composePage{To: "bob@example.test", Subject: "Hi"})
+				}
+			},
+		},
+		{
+			name:   "compose-draft",
+			target: "/compose/draft",
+			server: func(t *testing.T) *Server {
+				return composeTestServer(t, &fakeDraftSaver{saved: goldenDraft(t)})
+			},
+			handler: func(s *Server) http.HandlerFunc { return s.handleComposeDraftNotice },
+		},
+		{
+			name:   "compose-draft-discard-confirm",
+			target: "/compose/draft/discard/confirm",
+			server: func(t *testing.T) *Server {
+				return composeTestServer(t, &fakeDraftSaver{saved: goldenDraft(t)})
+			},
+			handler: func(s *Server) http.HandlerFunc { return s.handleComposeDraftDiscardConfirm },
 		},
 		{
 			// The contacts list route's page, filtered: the query is in it so the

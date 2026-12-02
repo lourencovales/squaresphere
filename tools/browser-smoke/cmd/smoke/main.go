@@ -271,6 +271,15 @@ func main() {
 	// compose form open (and its draft autosave may fire).
 	checkComposeIndicator(ctx, base)
 
+	// CHECK: the compose autosave's narrow swap keeps the caret in the body field
+	// it was typed into. It saves a real draft, so it runs beside the upload
+	// indicator and leaves one behind like that check does.
+	if loggedIn {
+		checkComposeCaret(ctx, base)
+	} else {
+		addResult("COMPOSE-CARET", "SKIP", "login did not reach /mail")
+	}
+
 	// CHECK: a whole-page compose send replaces the form with the completion
 	// view. Runs a real SMTP transaction into the probe's own mailbox and
 	// expunges it afterwards, so it sits next to the other compose checks.
@@ -876,6 +885,11 @@ type composeSendState struct {
 	Summary   string `json:"summary"`
 	MailPane  bool   `json:"mailPane"`
 	Editables int    `json:"editables"`
+	// Mains and SentInPane are the composition facts of the new shape: the
+	// completion is the compose page's pane content, so there is one main#main and
+	// #compose-sent sits inside #mail-pane rather than replacing the document.
+	Mains      int  `json:"mains"`
+	SentInPane bool `json:"sentInPane"`
 }
 
 const composeSendProbeJS = `(() => {
@@ -887,17 +901,20 @@ const composeSendProbeJS = `(() => {
 		status: (document.querySelector('#compose-status') || {}).textContent || '',
 		summary: sent ? (sent.querySelector('.compose-sent-summary') || {}).textContent || '' : '',
 		mailPane: !!document.querySelector('#mail-pane'),
-		editables: document.querySelectorAll('#compose input, #compose textarea').length
+		editables: document.querySelectorAll('#compose input, #compose textarea').length,
+		mains: document.querySelectorAll('main#main').length,
+		sentInPane: !!(sent && sent.closest('#mail-pane'))
 	};
 })()`
 
-// checkComposeSend drives a real SMTP send from a whole-page compose view and
-// asserts the completion view replaces the form. The view is opened by direct
-// navigation rather than swapped into #mail-pane, because that is the page shape
-// whose htmx send used to vanish: the response retargeted #mail-pane, which a
-// whole-page compose does not contain, so htmx silently dropped the 200 and left
-// the form — and its Send button — standing. The check also counts the POSTs to
-// /compose/send, so a fix that "restores" the completion by resending fails.
+// checkComposeSend drives a real SMTP send and asserts the completion view
+// replaces the form. Since v2.0 ticket 07 /compose is the mailbox page with the
+// form in #mail-pane, so this is the page shape every entry path renders: a
+// direct navigation and a swapped-in form are the same document. The response
+// retargets and reselects the pane, so the completion has to land inside
+// #mail-pane with the document's one main#main still standing. The check also
+// counts the POSTs to /compose/send, so a fix that "restores" the completion by
+// resending fails.
 func checkComposeSend(ctx context.Context, base string, env map[string]string, rec *netRecorder) {
 	user, pass := env["WEBMAIL_TEST1_USER"], env["WEBMAIL_TEST1_PASS"]
 	if env["WEBMAIL_SMTP_HOST"] == "" || user == "" || pass == "" {
@@ -969,6 +986,11 @@ func checkComposeSend(ctx context.Context, base string, env map[string]string, r
 			"#compose-sent rendered but the form survived: form=%v, send button=%v, editables=%d",
 			last.Form, last.SendForm, last.Editables))
 		return
+	case last.Mains != 1 || !last.SentInPane:
+		addResult("COMPOSE-SEND", "FAIL", fmt.Sprintf(
+			"the completion is not the compose page's pane content: %d main#main, #compose-sent inside #mail-pane=%v",
+			last.Mains, last.SentInPane))
+		return
 	case posts != 1:
 		addResult("COMPOSE-SEND", "FAIL", fmt.Sprintf(
 			"completion rendered but POST /compose/send was issued %d times, want 1", posts))
@@ -994,8 +1016,115 @@ func checkComposeSend(ctx context.Context, base string, env map[string]string, r
 	}
 
 	addResult("COMPOSE-SEND", "PASS", fmt.Sprintf(
-		"whole-page compose (no #mail-pane=%v) sent %q: #compose-sent replaced the form, %d POST to /compose/send, summary %q, and \"Compose another message\" returned the form in place",
-		!last.MailPane, subject, posts, strings.TrimSpace(last.Summary)))
+		"compose page (in the mailbox shell=%v) sent %q: #compose-sent replaced the form inside #mail-pane with one main#main, %d POST to /compose/send, summary %q, and \"Compose another message\" returned the form in place",
+		last.MailPane, subject, posts, strings.TrimSpace(last.Summary)))
+}
+
+// composeCaretState is what the browser can see of a compose page after the
+// autosave's swap: the body's value and caret, what holds focus, whether the
+// status node the request started from is still the one on screen, and the
+// document's composition counts. A swap that lands but nests a second document,
+// or replaces the form, cannot read as a pass.
+type composeCaretState struct {
+	Value    string `json:"value"`
+	Active   string `json:"active"`
+	Focused  bool   `json:"focused"`
+	Caret    int    `json:"caret"`
+	Replaced bool   `json:"replaced"`
+	Status   string `json:"status"`
+	Mains    int    `json:"mains"`
+	Panes    int    `json:"panes"`
+	Forms    int    `json:"forms"`
+	URL      string `json:"url"`
+}
+
+func readComposeCaretState(ctx context.Context) composeCaretState {
+	st, _ := evalJSON[composeCaretState](ctx, 5*time.Second, `(() => {
+		const body = document.getElementById('compose-body');
+		const status = document.getElementById('compose-status');
+		const active = document.activeElement;
+		return {
+			value: body ? body.value : '',
+			active: active ? (active.id || active.tagName.toLowerCase()) : '',
+			focused: !!body && active === body,
+			caret: body && typeof body.selectionStart === 'number' ? body.selectionStart : -1,
+			replaced: !!status && status.dataset.swapProbe !== 'before',
+			status: (status || {}).textContent || '',
+			mains: document.querySelectorAll('main#main').length,
+			panes: document.querySelectorAll('#mail-pane').length,
+			forms: document.querySelectorAll('#compose form').length,
+			url: location.pathname + location.search,
+		};
+	})()`)
+	return st
+}
+
+// checkComposeCaret proves the failure that reads as "typing in compose is
+// broken": the draft autosave is a region swap precisely because re-rendering
+// the form would blur the field being typed into (v2.0 ticket 07). It marks the
+// status region before typing, types with real CDP keystrokes — htmx 4 ignores
+// synthetic input events (the dev-environment gotcha) — waits for the autosave's
+// swap to land, and asserts the body kept its value, its DOM focus and its caret
+// while the region it does not touch was replaced. A recipient is filled first
+// because the form is validated before the request, exactly as a real user's
+// autosave is.
+func checkComposeCaret(ctx context.Context, base string) {
+	const typed = "autosave caret probe"
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Navigate(base+"/compose"),
+		chromedp.WaitVisible(chromedp.CSS("#compose-body")),
+		chromedp.WaitVisible(chromedp.CSS("#compose-status")),
+		chromedp.WaitVisible(chromedp.CSS("#mail-pane")),
+	); err != nil {
+		addResult("COMPOSE-CARET", "FAIL", fmt.Sprintf("the compose page did not render its form, its status region and the mail pane: %v", err))
+		return
+	}
+	if _, err := evalJSON[bool](ctx, 5*time.Second, `(() => {
+		document.getElementById('compose-status').dataset.swapProbe = 'before';
+		return true;
+	})()`); err != nil {
+		addResult("COMPOSE-CARET", "FAIL", fmt.Sprintf("could not mark the status node before typing: %v", err))
+		return
+	}
+
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Click(chromedp.CSS("#compose-to")),
+		chromedp.SendKeys(chromedp.CSS("#compose-to"), "spike-caret@example.com"),
+		chromedp.Click(chromedp.CSS("#compose-body")),
+		chromedp.SendKeys(chromedp.CSS("#compose-body"), typed),
+	); err != nil {
+		addResult("COMPOSE-CARET", "FAIL", fmt.Sprintf("typing %q into the compose body failed: %v", typed, err))
+		return
+	}
+
+	// The autosave fires 3s after the last keystroke and then saves a real draft
+	// over IMAP, so the poll budget has to cover the round trip.
+	landed := pollState(
+		func() composeCaretState { return readComposeCaretState(ctx) },
+		func(st composeCaretState) bool { return st.Replaced },
+		30*time.Second,
+	)
+	if !landed.Replaced {
+		addResult("COMPOSE-CARET", "FAIL", fmt.Sprintf(
+			"the autosave never replaced the status region (url %q, value %q, status %q)",
+			landed.URL, landed.Value, strings.TrimSpace(landed.Status)))
+		return
+	}
+	if landed.Mains != 1 || landed.Panes != 1 || landed.Forms != 1 {
+		addResult("COMPOSE-CARET", "FAIL", fmt.Sprintf(
+			"the autosave's swap left %d main#main, %d #mail-pane and %d compose form(s) (want 1, 1, 1): the swap is not narrow",
+			landed.Mains, landed.Panes, landed.Forms))
+		return
+	}
+	if landed.Value != typed || !landed.Focused || landed.Active != "compose-body" || landed.Caret != len(typed) {
+		addResult("COMPOSE-CARET", "FAIL", fmt.Sprintf(
+			"the autosave's swap moved the caret: value %q (want %q), activeElement %q (want compose-body), focused %v, caret %d (want %d)",
+			landed.Value, typed, landed.Active, landed.Focused, landed.Caret, len(typed)))
+		return
+	}
+	addResult("COMPOSE-CARET", "PASS", fmt.Sprintf(
+		"typing %q into the compose body left the autosave's swap landing in #compose-status (%q) with value %q, focus on %q and caret at %d; one main#main, one #mail-pane and one compose form",
+		typed, strings.TrimSpace(landed.Status), landed.Value, landed.Active, landed.Caret))
 }
 
 func formatUploadLog(log []uploadEvent, start int) string {

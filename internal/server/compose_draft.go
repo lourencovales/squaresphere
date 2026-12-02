@@ -105,7 +105,7 @@ func (s *Server) handleComposeDraftNotice(w http.ResponseWriter, r *http.Request
 	}
 	page, _ := s.composeBase(r.Context(), user)
 	page.Draft = s.savedDraft(r.Context(), user)
-	s.renderComposeDraft(w, r, "compose-draft", page)
+	s.renderComposeDraft(w, r, page)
 }
 
 // handleComposeDraftResume fills the compose form from the account's saved
@@ -135,7 +135,7 @@ func (s *Server) handleComposeDraftResume(w http.ResponseWriter, r *http.Request
 	applyDraft(&page, user.Username, identities, draft)
 	page.Draft = draftNotice(draft)
 	page.Draft.Status = "Restored your saved draft."
-	s.renderCompose(w, r, "compose", page)
+	s.renderCompose(w, r, http.StatusOK, page)
 }
 
 // applyDraft fills the compose form from a saved draft. The body format follows
@@ -177,11 +177,11 @@ func (s *Server) handleComposeDraftDiscardConfirm(w http.ResponseWriter, r *http
 	page.Draft = s.savedDraft(r.Context(), user)
 	if page.Draft.Error == "" && !page.Draft.Available {
 		page.Draft = savedDraftView{Error: "There is no saved draft to discard."}
-		s.renderComposeDraft(w, r, "compose-draft", page)
+		s.renderComposeDraft(w, r, page)
 		return
 	}
 	page.Draft.Confirming = true
-	s.renderComposeDraft(w, r, "compose-draft", page)
+	s.renderComposeDraft(w, r, page)
 }
 
 // handleComposeDraftDiscard deletes the account's saved draft after the
@@ -195,7 +195,7 @@ func (s *Server) handleComposeDraftDiscard(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		s.renderComposeDraft(w, r, "compose-draft", composePage{
+		s.renderComposeDraft(w, r, composePage{
 			Draft: savedDraftView{Error: "The form could not be read. Please try again."},
 		})
 		return
@@ -203,12 +203,12 @@ func (s *Server) handleComposeDraftDiscard(w http.ResponseWriter, r *http.Reques
 	page, _ := s.composeBase(r.Context(), user)
 	if !validCSRF(r, user.CSRFToken) {
 		page.Draft = savedDraftView{Error: sessionExpiredError}
-		s.renderComposeDraft(w, r, "compose-draft", page)
+		s.renderComposeDraft(w, r, page)
 		return
 	}
 	if s.drafts == nil {
 		page.Draft = savedDraftView{Error: "Discarding drafts is unavailable."}
-		s.renderComposeDraft(w, r, "compose-draft", page)
+		s.renderComposeDraft(w, r, page)
 		return
 	}
 	if err := s.drafts.DiscardDraft(r.Context(), user.Username, user.Password); err != nil {
@@ -216,11 +216,11 @@ func (s *Server) handleComposeDraftDiscard(w http.ResponseWriter, r *http.Reques
 			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
 		page.Draft = savedDraftView{Error: "Could not discard the draft. Please try again."}
 		page.Draft.Available = true
-		s.renderComposeDraft(w, r, "compose-draft", page)
+		s.renderComposeDraft(w, r, page)
 		return
 	}
 	page.Draft = savedDraftView{Status: "Draft discarded."}
-	s.renderComposeDraft(w, r, "compose-draft", page)
+	s.renderComposeDraft(w, r, page)
 }
 
 // keptAttachments reads the attachments a resumed draft carries through hidden
@@ -264,24 +264,24 @@ func (s *Server) checkAttachments(attachments []compose.Attachment) error {
 	return nil
 }
 
-// renderComposeDraftError renders a failed resume into the draft region for an
-// htmx request — retargeting away from the pane the resume link targets, so the
-// user's typed form survives — and the whole compose page for a no-JS request.
+// renderComposeDraftError answers a failed resume. The document is the same one
+// every compose route renders, with the error in the draft region; an htmx
+// request asked for #mail-pane, so it is retargeted and reselected onto the draft
+// region, and the form the user was typing in survives the failure (v2.0 ticket
+// 07).
 func (s *Server) renderComposeDraftError(w http.ResponseWriter, r *http.Request, page composePage) {
 	if web.IsHTMX(r) {
 		w.Header().Set("HX-Retarget", "#compose-draft")
 		w.Header().Set("HX-Reswap", "outerHTML")
+		w.Header().Set("HX-Reselect", "#compose-draft")
 	}
-	s.renderComposeDraft(w, r, "compose-draft", page)
+	s.renderCompose(w, r, http.StatusOK, page)
 }
 
-// renderComposeDraft renders the compose page's saved-draft region: the
-// recovery notice, the discard confirmation, or a discard result. A no-JS
-// request gets the whole compose page instead, since the region alone is not a
-// page.
-func (s *Server) renderComposeDraft(w http.ResponseWriter, r *http.Request, name string, page composePage) {
-	if !web.IsHTMX(r) {
-		name = "compose"
-	}
-	s.renderCompose(w, r, name, page)
+// renderComposeDraft renders the compose page: the saved-draft region is what the
+// request was about, and it travels inside the form like everything else the page
+// holds. The swap sites select the region out of the same document (v2.0 ticket
+// 07).
+func (s *Server) renderComposeDraft(w http.ResponseWriter, r *http.Request, page composePage) {
+	s.renderCompose(w, r, http.StatusOK, page)
 }

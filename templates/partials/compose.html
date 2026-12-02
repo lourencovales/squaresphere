@@ -11,9 +11,16 @@
 {{template "compose-draft" .}}
 <!-- htmx 4's `changed` trigger modifier compares the listening element's own
      .value; on this form that is undefined, so it would never fire. Debounce
-     input directly instead. -->
+     input directly instead.
+
+     The form is the compose page's #mail-pane content (v2.0 ticket 07), and the
+     route answers every entry path with that page. The autosave and the submit
+     swap only the status region out of it, naming the region in hx-select: the
+     field the user is typing into is outside that region and keeps its value,
+     its focus and its caret. Widening either to #main or to the pane would
+     replace the form under the caret. -->
 <form method="post" action="/compose/draft" enctype="multipart/form-data"
-      hx-post="/compose/draft" hx-target="#compose-status" hx-swap="innerHTML"
+      hx-post="/compose/draft" hx-select="#compose-status" hx-target="#compose-status" hx-swap="outerHTML"
       hx-indicator:inherited="#compose-uploading"
       hx-trigger="submit, input delay:3s" hx-disable="find button">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -80,7 +87,7 @@
 <div class="compose-actions">
 <button type="submit" class="btn-secondary">Save draft</button>
 <button type="submit" class="btn-primary" formaction="/compose/send"
-        hx-post="/compose/send" hx-target="#compose-status" hx-swap="innerHTML"
+        hx-post="/compose/send" hx-select="#compose-status" hx-target="#compose-status" hx-swap="outerHTML"
         hx-disable="this">Send</button>
 </div>
 </form>
@@ -96,14 +103,18 @@
 <div id="compose-draft" class="compose-draft">{{template "compose-draft-body" .}}</div>
 {{end}}
 
+{{/* The saved-draft region's own actions swap it, and only it, out of the page
+     every compose route renders (v2.0 tickets 02 and 07): the confirmation is a
+     region of the form, and re-rendering the form to show it would discard what
+     the user has typed. */}}
 {{define "compose-draft-body"}}
 {{if .Draft.Confirming}}
 <div class="confirm-delete" data-focus-after-swap>
 <p>Discard the saved draft{{if .Draft.Subject}} &ldquo;{{.Draft.Subject}}&rdquo;{{end}}? Its content is deleted permanently, and it cannot be recovered. What you have typed in the form here is kept.</p>
-<form method="post" action="/compose/draft/discard" hx-post="/compose/draft/discard" hx-target="#compose-draft" hx-swap="outerHTML">
+<form method="post" action="/compose/draft/discard" hx-post="/compose/draft/discard" hx-select="#compose-draft" hx-target="#compose-draft" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <button type="submit" class="btn-danger">Discard draft</button>
-<a class="confirm-cancel" href="/compose/draft" hx-get="/compose/draft" hx-target="#compose-draft" hx-swap="outerHTML">Cancel</a>
+<a class="confirm-cancel" href="/compose/draft" hx-get="/compose/draft" hx-select="#compose-draft" hx-target="#compose-draft" hx-swap="outerHTML">Cancel</a>
 </form>
 </div>
 {{else}}
@@ -111,8 +122,8 @@
 {{if .Draft.Available}}
 <p class="compose-draft-summary">You have a saved draft{{if .Draft.Subject}}: &ldquo;{{.Draft.Subject}}&rdquo;{{end}}{{if .Draft.SavedLabel}}, {{.Draft.SavedLabel}}{{end}}.</p>
 <div class="compose-draft-actions">
-<a class="btn-secondary" href="/compose/draft/resume" hx-get="/compose/draft/resume" hx-target="#mail-pane" hx-swap="innerHTML" data-focus-after-swap>Resume draft</a>
-<a class="confirm-cancel" href="/compose/draft/discard/confirm" hx-get="/compose/draft/discard/confirm" hx-target="#compose-draft" hx-swap="outerHTML">Discard draft</a>
+<a class="btn-secondary" href="/compose/draft/resume" hx-get="/compose/draft/resume" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML" data-focus-after-swap>Resume draft</a>
+<a class="confirm-cancel" href="/compose/draft/discard/confirm" hx-get="/compose/draft/discard/confirm" hx-select="#compose-draft" hx-target="#compose-draft" hx-swap="outerHTML">Discard draft</a>
 </div>
 {{end}}
 {{end}}
@@ -124,11 +135,10 @@
 <p class="compose-sent-summary">Your message{{if .Subject}} &ldquo;{{.Subject}}&rdquo;{{end}}{{if .To}} to {{.To}}{{end}} was sent.</p>
 {{if .Warning}}<p class="error" role="alert">{{.Warning}}</p>{{end}}
 <nav class="compose-actions" aria-label="After sending">
-<!-- Compose another targets this completion section, not #mail-pane: the
-     completion is also shown on a whole-page compose, which has no mail pane,
-     and htmx inserts a response into the requesting element when its target
-     matches nothing. This section holds the link, so it is always there. -->
-<a class="btn-primary" href="/compose" hx-get="/compose" hx-target="#compose-sent" hx-swap="outerHTML">Compose another message</a>
+<!-- Compose another fetches /compose, which is the compose page on every entry
+     path (v2.0 ticket 07): the swap names the pane that page and this one share,
+     so the fetched form replaces the completion instead of nesting inside it. -->
+<a class="btn-primary" href="/compose" hx-get="/compose" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML">Compose another message</a>
 <a class="btn-secondary" href="/mail">Back to Inbox</a>
 </nav>
 </section>

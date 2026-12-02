@@ -300,9 +300,11 @@ func TestComposeFormAttachmentHooks(t *testing.T) {
 		t.Error("attachment size hint lost its compose-hint class")
 	}
 	// The layout loads /static/compose.js on every page; an inline block here
-	// would be a second, independent copy of the behaviour.
-	if strings.Contains(body, "<script") {
-		t.Errorf("compose fragment inlines a script:\n%s", body)
+	// would be a second, independent copy of the behaviour. The page the route
+	// renders carries the layout's own <script src=…> tags, so the assertion is
+	// about a block with no source (v2.0 ticket 07).
+	if strings.Contains(body, "<script>") {
+		t.Errorf("compose page inlines a script:\n%s", body)
 	}
 }
 
@@ -455,9 +457,11 @@ func TestComposeDraftNonHTMXReturnsForm(t *testing.T) {
 	}
 }
 
-// TestComposeDraftFailureRendersStatusOnly proves a failed save responds with
-// the status fragment, not the form, so the user's content is never replaced.
-func TestComposeDraftFailureRendersStatusOnly(t *testing.T) {
+// TestComposeDraftFailureRendersTheStatusRegion proves a failed save is answered
+// with the compose page, whose status region carries the error: the swap site
+// names that region in hx-select, so the form around it — and what the user typed
+// — is never replaced (v2.0 ticket 07).
+func TestComposeDraftFailureRendersTheStatusRegion(t *testing.T) {
 	saver := &fakeDraftSaver{err: errors.New("imap: server unavailable")}
 	s := composeTestServer(t, saver)
 
@@ -479,10 +483,15 @@ func TestComposeDraftFailureRendersStatusOnly(t *testing.T) {
 	}
 	got := rec.Body.String()
 	if !strings.Contains(got, "Could not save the draft") {
-		t.Errorf("failure fragment missing the error:\n%s", got)
+		t.Errorf("failure response missing the error:\n%s", got)
 	}
-	if strings.Contains(got, "<form") {
-		t.Errorf("failure fragment contains the form, so htmx would replace it:\n%s", got)
+	// The region the failure is reported in is on the page, and it is a region of
+	// the form rather than the form: htmx-select names it and nothing else.
+	if !strings.Contains(got, `id="compose-status"`) {
+		t.Errorf("failure response carries no #compose-status region:\n%s", got)
+	}
+	if !strings.Contains(got, `id="mail-pane"`) || !strings.Contains(got, `<form`) {
+		t.Errorf("failure response is not the compose page with the form in its pane:\n%s", got)
 	}
 }
 

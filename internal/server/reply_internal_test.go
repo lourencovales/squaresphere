@@ -208,11 +208,16 @@ func TestComposeReplyAllCopiesCcMinusSelf(t *testing.T) {
 		t.Fatalf("handleComposeReplyAll status = %d, want 200", rec.Code)
 	}
 	form := rec.Body.String()
-	if !strings.Contains(form, "carol@example.test") {
+	if !strings.Contains(form, `id="compose-cc"`) || !strings.Contains(form, "carol@example.test") {
 		t.Errorf("reply-all form is missing the original Cc:\n%s", form)
 	}
-	if strings.Contains(form, `value="&#34;Alice&#34;`) || strings.Contains(form, "alice@example.org") {
-		t.Errorf("reply-all form kept the account itself on Cc:\n%s", form)
+	// The Cc field itself, not the page around it: the mailbox chrome the form is
+	// drawn in names the signed-in account, which is not the reply's recipient
+	// list (v2.0 ticket 07).
+	cc := form[strings.Index(form, `id="compose-cc"`):]
+	cc, _, _ = strings.Cut(cc, ">")
+	if strings.Contains(cc, "alice@example.org") || strings.Contains(cc, "&#34;Alice&#34;") {
+		t.Errorf("reply-all form kept the account itself on Cc: %s", cc)
 	}
 }
 

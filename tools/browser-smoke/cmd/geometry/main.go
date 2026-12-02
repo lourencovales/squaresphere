@@ -216,7 +216,7 @@ var groups = [][]route{
 		{path: "/settings", section: "#main > section.settings", ready: ".settings", probe: pageMetrics},
 	},
 	{
-		{path: "/compose", section: "#main > section.compose", ready: "#compose-to", probe: composeMetrics},
+		{path: "/compose", section: "#mail-pane > section.compose", ready: "#compose-to", probe: composeMetrics},
 	},
 }
 

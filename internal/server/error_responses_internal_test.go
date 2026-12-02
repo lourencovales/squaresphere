@@ -168,10 +168,12 @@ func composeCSRFRequest(t *testing.T, target, token string, htmx bool) *http.Req
 	return req.WithContext(ctx)
 }
 
-// TestComposeCSRFErrorSwapsStatusFragmentForHTMX proves the compose status
-// region, not the whole form, receives the CSRF error fragment: replacing the
-// form would discard the user's draft.
-func TestComposeCSRFErrorSwapsStatusFragmentForHTMX(t *testing.T) {
+// TestComposeCSRFErrorSwapsStatusRegionForHTMX proves the compose status region,
+// not the whole form, receives the CSRF error: the compose page carries the error
+// in #compose-status, which is the region the swap site names in hx-select, so
+// replacing the form — and discarding what the user typed — cannot happen (v2.0
+// ticket 07).
+func TestComposeCSRFErrorSwapsStatusRegionForHTMX(t *testing.T) {
 	s := errorTestServer(t)
 
 	req := composeCSRFRequest(t, "/compose/send", "wrong", true)
@@ -183,10 +185,10 @@ func TestComposeCSRFErrorSwapsStatusFragmentForHTMX(t *testing.T) {
 	}
 	body := rec.Body.String()
 	if !strings.Contains(body, `class="error"`) || !strings.Contains(body, sessionExpiredError) {
-		t.Errorf("htmx compose CSRF response is not the status fragment:\n%s", body)
+		t.Errorf("htmx compose CSRF response carries no status region error:\n%s", body)
 	}
-	if strings.Contains(body, "<form") {
-		t.Errorf("htmx compose CSRF response replaced the form:\n%s", body)
+	if !strings.Contains(body, `id="compose-status"`) {
+		t.Errorf("htmx compose CSRF response does not render #compose-status:\n%s", body)
 	}
 	if strings.Contains(body, "invalid CSRF token") {
 		t.Errorf("htmx compose CSRF response still carries the plain-text body:\n%s", body)

@@ -54,7 +54,7 @@ func (s *Server) handleComposePrefill(w http.ResponseWriter, r *http.Request, ac
 
 	if s.opener == nil || uid == 0 {
 		page.Error = "That message could not be opened for a reply."
-		s.renderCompose(w, r, "compose", page)
+		s.renderCompose(w, r, http.StatusOK, page)
 		return
 	}
 	opened, err := s.opener.OpenMessage(r.Context(), MessageOpenQuery{
@@ -69,7 +69,7 @@ func (s *Server) handleComposePrefill(w http.ResponseWriter, r *http.Request, ac
 			"request_id", RequestID(r.Context()), "user", user.Username,
 			"folder", folder, "uid", uid, "error", err)
 		page.Error = "That message could not be opened for a reply."
-		s.renderCompose(w, r, "compose", page)
+		s.renderCompose(w, r, http.StatusOK, page)
 		return
 	}
 	// The identity a reply or reply-all is sent as is the address the original
@@ -82,7 +82,7 @@ func (s *Server) handleComposePrefill(w http.ResponseWriter, r *http.Request, ac
 	page.From = from.Address
 	page.Identities = identityOptions(user.Username, identities, from.Address)
 	applyComposePrefill(&page, from.Address, opened.Message, action)
-	s.renderCompose(w, r, "compose", page)
+	s.renderCompose(w, r, http.StatusOK, page)
 }
 
 // applyComposePrefill fills the form's fields from the built reply or forward.

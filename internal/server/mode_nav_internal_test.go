@@ -62,7 +62,7 @@ func TestModeNavigationIsTheLayoutBarOnly(t *testing.T) {
 	// Search, who you are, and Sign out.
 	for _, want := range []string{
 		`<h1 id="mail-title">`,
-		`hx-get="/compose" hx-target="#mail-pane"`,
+		`hx-get="/compose" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML"`,
 		`class="mail-search-link"`,
 		`class="identity"`,
 		`class="signout"`,

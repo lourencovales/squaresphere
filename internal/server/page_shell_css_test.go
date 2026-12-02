@@ -155,7 +155,7 @@ func TestPageShellTemplatesNameThePanel(t *testing.T) {
 	// the heading would sit two-thirds of an inset right of every other one.
 	search, err := fs.ReadFile(webmail.Templates(), "partials/search.html")
 	if err != nil {
-		t.Fatalf("read partials/search-page.html: %v", err)
+		t.Fatalf("read partials/search.html: %v", err)
 	}
 	if strings.Contains(string(search), "mail-toolbar") {
 		t.Errorf("the search page's bar carries .mail-toolbar, so its heading sits in a panel and is inset twice:\n%s", search)

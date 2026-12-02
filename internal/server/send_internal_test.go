@@ -230,9 +230,11 @@ func TestComposeSendAuthFailureKeepsContent(t *testing.T) {
 	}
 }
 
-// TestComposeSendFailureRendersStatusOnly proves an htmx failure swaps only the
-// status region, so the browser never loses the form.
-func TestComposeSendFailureRendersStatusOnly(t *testing.T) {
+// TestComposeSendFailureRendersTheStatusRegion proves an htmx failure is answered
+// with the compose page whose status region carries the error: the Send button
+// names that region in hx-select, so the form and its chosen attachments stay on
+// the page (v2.0 ticket 07).
+func TestComposeSendFailureRendersTheStatusRegion(t *testing.T) {
 	sender := &fakeSender{err: errors.New("network unreachable")}
 	s := sendTestServer(t, sender)
 
@@ -246,10 +248,13 @@ func TestComposeSendFailureRendersStatusOnly(t *testing.T) {
 
 	got := rec.Body.String()
 	if !strings.Contains(got, "Sending failed. Your message was kept") {
-		t.Errorf("failure fragment missing the retry guidance:\n%s", got)
+		t.Errorf("failure response missing the retry guidance:\n%s", got)
 	}
-	if strings.Contains(got, "<form") {
-		t.Errorf("failure fragment contains the form, so htmx would replace it:\n%s", got)
+	if !strings.Contains(got, `id="compose-status"`) {
+		t.Errorf("failure response carries no #compose-status region:\n%s", got)
+	}
+	if !strings.Contains(got, `id="mail-pane"`) || !strings.Contains(got, `<form`) {
+		t.Errorf("failure response is not the compose page with the form in its pane:\n%s", got)
 	}
 }
 
@@ -453,23 +458,21 @@ func TestComposeSendLeavesNoEditableForm(t *testing.T) {
 				t.Errorf("htmx=%v completion offers no next action %q:\n%s", htmx, want, got)
 			}
 		}
-		// "Compose another message" must target the completion section it sits
-		// in, not #mail-pane: on a whole-page compose there is no mail pane, and
-		// htmx would insert the fetched form inside the link itself.
-		if !strings.Contains(got, `hx-target="#compose-sent" hx-swap="outerHTML"`) {
-			t.Errorf("htmx=%v completion's compose action does not target #compose-sent:\n%s", htmx, got)
+		// "Compose another message" fetches the compose route's document and
+		// swaps the pane it shares with every compose route (v2.0 ticket 07), so
+		// the page's one pane is replaced and no second pane is nested.
+		if !strings.Contains(got, `hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML"`) {
+			t.Errorf("htmx=%v completion's compose action does not swap the mail pane:\n%s", htmx, got)
 		}
 	}
 }
 
-// TestComposeSendReplacesTheFormSection proves an htmx send swaps the completion
-// view over the compose section itself, not just the status region inside it: a
-// status swap would leave the editable form — and its Send button — on the page.
-// The target is the section the form lives in, because the compose view is also
-// served as a whole page (a direct navigation or a reload), where the mail pane
-// the form may have been swapped into does not exist; retargeting a missing
-// element makes htmx drop the 200 response and leave the form standing.
-func TestComposeSendReplacesTheFormSection(t *testing.T) {
+// TestComposeSendReplacesThePane proves an htmx send swaps the completion view
+// over the compose page's pane, not just the status region inside it: a status
+// swap would leave the editable form — and its Send button — on the page. The
+// request asked for the status region, so the response retargets and reselects
+// the pane, the one region every compose route shares (v2.0 ticket 07).
+func TestComposeSendReplacesThePane(t *testing.T) {
 	s := sendTestServer(t, &fakeSender{})
 	rec := postSend(t, s, map[string]string{
 		"csrf_token":  "csrf-1",
@@ -478,18 +481,21 @@ func TestComposeSendReplacesTheFormSection(t *testing.T) {
 		"body_format": "text",
 	}, true)
 
-	if got := rec.Header().Get("HX-Retarget"); got != "#compose" {
-		t.Errorf("HX-Retarget = %q, want #compose", got)
-	}
-	if got := rec.Header().Get("HX-Reswap"); got != "outerHTML" {
-		t.Errorf("HX-Reswap = %q, want outerHTML", got)
+	for header, want := range map[string]string{"HX-Retarget": "#mail-pane", "HX-Reswap": "outerHTML", "HX-Reselect": "#mail-pane"} {
+		if got := rec.Header().Get(header); got != want {
+			t.Errorf("%s = %q, want %q", header, got, want)
+		}
 	}
 
-	// The retarget only works if the compose template really renders that id.
+	// The retarget only works if the page really renders that region, and the
+	// reselect only if the completion is inside it.
 	page := httptest.NewRecorder()
-	s.renderCompose(page, composeRequest(http.MethodGet, "/compose", nil), "compose", composePage{})
-	if !strings.Contains(page.Body.String(), `id="compose"`) {
-		t.Errorf("compose view carries no #compose anchor for the retarget:\n%s", page.Body.String())
+	s.renderCompose(page, composeRequest(http.MethodGet, "/compose", nil), http.StatusOK, composePage{})
+	if !strings.Contains(page.Body.String(), `id="mail-pane"`) {
+		t.Errorf("the compose page carries no #mail-pane for the retarget:\n%s", page.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `id="compose-sent"`) || !strings.Contains(rec.Body.String(), `id="mail-pane"`) {
+		t.Errorf("the completion is not the compose page's pane:\n%s", rec.Body.String())
 	}
 }
 

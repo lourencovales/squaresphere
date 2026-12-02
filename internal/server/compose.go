@@ -16,7 +16,6 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
 	"git.assilvestrar.club/lourenco/webmail/internal/uerr"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
 // defaultMaxMessageSize bounds a composed message when no limit is configured.
@@ -128,7 +127,7 @@ func (s *Server) handleCompose(w http.ResponseWriter, r *http.Request) {
 	}
 	page, _ := s.composeBase(r.Context(), user)
 	page.Draft = s.savedDraft(r.Context(), user)
-	s.renderCompose(w, r, "compose", page)
+	s.renderCompose(w, r, http.StatusOK, page)
 }
 
 // composeBase is the empty compose form's view data — the session account's own
@@ -166,18 +165,18 @@ func (s *Server) handleComposeDraft(w http.ResponseWriter, r *http.Request) {
 	// exhaust memory. The base64-aware transport budget is the hard ceiling.
 	r.Body = http.MaxBytesReader(w, r.Body, s.composeRequestLimit())
 	if err := r.ParseMultipartForm(s.messageSizeLimit()); err != nil {
-		s.renderCompose(w, r, "compose-status", composePage{Error: composeRequestError(err, s.messageSizeLimit())})
+		s.renderCompose(w, r, http.StatusOK, composePage{Error: composeRequestError(err, s.messageSizeLimit())})
 		return
 	}
 
 	if !validCSRF(r, user.CSRFToken) {
-		s.renderComposeStatus(w, r, http.StatusForbidden, "compose-status", composePage{Error: sessionExpiredError})
+		s.renderCompose(w, r, http.StatusForbidden, composePage{Error: sessionExpiredError})
 		return
 	}
 	if s.drafts == nil {
 		s.logger.ErrorContext(r.Context(), "compose: draft store is not configured",
 			"request_id", RequestID(r.Context()))
-		s.renderCompose(w, r, "compose-status", composePage{Error: "Saving drafts is unavailable."})
+		s.renderCompose(w, r, http.StatusOK, composePage{Error: "Saving drafts is unavailable."})
 		return
 	}
 
@@ -185,7 +184,7 @@ func (s *Server) handleComposeDraft(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.logger.ErrorContext(r.Context(), "compose: load identities",
 			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
-		s.renderCompose(w, r, "compose-status", composePage{
+		s.renderCompose(w, r, http.StatusOK, composePage{
 			Error: "Could not load your sending identities. Please try again.",
 		})
 		return
@@ -193,7 +192,7 @@ func (s *Server) handleComposeDraft(w http.ResponseWriter, r *http.Request) {
 
 	msg, page := s.buildMessage(user, identities, r)
 	if page.Error != "" {
-		s.renderCompose(w, r, "compose-status", page)
+		s.renderCompose(w, r, http.StatusOK, page)
 		return
 	}
 
@@ -202,7 +201,7 @@ func (s *Server) handleComposeDraft(w http.ResponseWriter, r *http.Request) {
 		s.logger.ErrorContext(r.Context(), "compose: write message",
 			"request_id", RequestID(r.Context()), "error", err)
 		page.Error = "Could not prepare the message."
-		s.renderCompose(w, r, "compose-status", page)
+		s.renderCompose(w, r, http.StatusOK, page)
 		return
 	}
 
@@ -212,11 +211,11 @@ func (s *Server) handleComposeDraft(w http.ResponseWriter, r *http.Request) {
 		s.logger.ErrorContext(r.Context(), "compose: save draft",
 			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
 		page.Error = "Could not save the draft. Your message was kept — please try again."
-		s.renderCompose(w, r, "compose-status", page)
+		s.renderCompose(w, r, http.StatusOK, page)
 		return
 	}
 	page.Status = "Draft saved."
-	s.renderCompose(w, r, "compose-status", page)
+	s.renderCompose(w, r, http.StatusOK, page)
 }
 
 // buildMessage parses and validates the compose form into a Message. The
@@ -363,32 +362,55 @@ func (s *Server) readAttachments(r *http.Request) ([]compose.Attachment, error) 
 	return attachments, nil
 }
 
-// renderCompose renders the named compose template with a 200, logging a
-// render failure.
-func (s *Server) renderCompose(w http.ResponseWriter, r *http.Request, name string, page composePage) {
-	s.renderComposeStatus(w, r, http.StatusOK, name, page)
+// renderCompose renders the compose route's one document: the mailbox page with
+// the compose form in #mail-pane, on every entry path and for every outcome (v2.0
+// ticket 07). A plain form post and an htmx swap are answered alike, so the form
+// the user typed survives a failed save and the client's hx-select picks the
+// region it asked for out of the same page. The status is carried on the page
+// itself, so a rejected request (an expired CSRF token) returns the form with its
+// 4xx rather than a plain-text body.
+func (s *Server) renderCompose(w http.ResponseWriter, r *http.Request, status int, page composePage) {
+	s.renderComposePane(w, r, status, "compose", "Compose", page)
 }
 
-// renderComposeStatus is renderCompose with an explicit status. A non-htmx
-// request asking for the status fragment gets the full form instead, so a no-JS
-// submit still returns a usable page; the fragment only serves htmx's
-// status-region swap. The status is carried through both, so a rejected request
-// (an expired CSRF token) returns the form or status fragment with its 4xx, not
-// a plain-text body.
-func (s *Server) renderComposeStatus(w http.ResponseWriter, r *http.Request, status int, name string, page composePage) {
-	if name == "compose-status" && !web.IsHTMX(r) {
-		name = "compose"
-	}
-	if name == "compose" && len(page.Suggestions) == 0 {
+// renderComposePane is renderCompose for any one of compose's views: the form,
+// the sent completion. The mailbox chrome and the pane are what every compose
+// route shares; the view is what the pane holds.
+func (s *Server) renderComposePane(w http.ResponseWriter, r *http.Request, status int, name, label string, page composePage) {
+	if len(page.Suggestions) == 0 {
 		if user, ok := UserFromContext(r.Context()); ok {
 			page.Suggestions = s.contactSuggestions(r.Context(), user)
 		}
 	}
-	if err := s.render.RenderStatus(w, r, status, name, page); err != nil {
+	shell := mailPage{}
+	if user, ok := UserFromContext(r.Context()); ok {
+		shell = s.mailShell(r.Context(), user, composeFolder(r))
+	}
+	fragment, err := s.render.Fragment(name, page)
+	if err != nil {
 		s.logger.ErrorContext(r.Context(), "render compose",
 			"request_id", RequestID(r.Context()), "error", err)
 		s.renderError(w, r, http.StatusInternalServerError, "")
+		return
 	}
+	shell.Pane = fragment
+	shell.PaneLabel = label
+	if err := s.render.RenderStatusPage(w, r, status, "mail", shell); err != nil {
+		s.logger.ErrorContext(r.Context(), "render compose page",
+			"request_id", RequestID(r.Context()), "error", err)
+		s.renderError(w, r, http.StatusInternalServerError, "")
+	}
+}
+
+// composeFolder is the folder the compose page's mailbox chrome shows: the folder
+// a reply or forward was opened from when the request names one, else the default
+// folder. Compose itself belongs to no folder, so the sidebar needs an answer
+// rather than a guess per route.
+func composeFolder(r *http.Request) string {
+	if folder := strings.TrimSpace(r.URL.Query().Get("folder")); folder != "" {
+		return folder
+	}
+	return defaultFolder
 }
 
 // composeRequestError turns a body-limit or parse failure into a form message.

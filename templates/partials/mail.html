@@ -3,7 +3,7 @@
 <header class="mail-toolbar panel">
 <h1 id="mail-title">{{.FolderName}}</h1>
 <nav class="mail-toolbar-actions" aria-label="Mail actions">
-<button type="button" class="btn-primary" hx-get="/compose" hx-target="#mail-pane" hx-swap="innerHTML">Compose</button>
+<button type="button" class="btn-primary" hx-get="/compose" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML">Compose</button>
 {{/* Navigation is the layout's app bar (templates/base.html), which sits above
      #main and so describes the page on screen wherever it is drawn: a mode is a
      plain page load from there, never a pane swap made from in here. A swap

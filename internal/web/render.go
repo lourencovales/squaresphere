@@ -223,6 +223,13 @@ func (ren *Renderer) RenderPage(w http.ResponseWriter, r *http.Request, name str
 	return ren.renderStatus(w, r, http.StatusOK, name, data, true)
 }
 
+// RenderStatusPage is RenderPage with an explicit HTTP status, for a converted
+// route whose document reports a rejected request (an expired CSRF token, say)
+// without falling back to a plain-text body.
+func (ren *Renderer) RenderStatusPage(w http.ResponseWriter, r *http.Request, status int, name string, data any) error {
+	return ren.renderStatus(w, r, status, name, data, true)
+}
+
 // Fragment renders one named template as HTML for another template to embed,
 // without wrapping it in the base layout. A page that composes a surface into a
 // pane (for example the mailbox shell holding an opened message) needs the

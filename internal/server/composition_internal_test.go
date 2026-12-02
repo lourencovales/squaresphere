@@ -203,111 +203,57 @@ func compositionSurfaces(t *testing.T) []compositionSurface {
 			region:  confirmPane, swap: swapDocument, chrome: chromeRequired,
 		},
 
-		// Compose: one form, four entry paths for opening it, and the saved-draft
-		// region inside it. All of them render a page of their own today; 2.0 makes
-		// the mailbox the page and the form the pane's content.
+		// Compose: one form, four entry paths for opening it, the sent completion
+		// and the saved-draft region inside it. Since v2.0 ticket 07 every one of
+		// them renders the mailbox page with the form in #mail-pane; the region a
+		// route's own swap sites select out of that page is stated per row.
 		{
 			surface: "compose", pattern: "/compose",
 			server: composeServer, handler: func(s *Server) http.HandlerFunc { return s.handleCompose },
-			region: pane, chrome: chromeRequired,
-			diverges: []surfaceDivergence{{
-				ticket: "07 `compose`: one home",
-				entry:  entryPlain,
-				today:  "main#main holds section#compose: the form is the page, and #mail-pane it is swapped into does not exist",
-			}, {
-				ticket: "07 `compose`: one home",
-				entry:  entrySwap,
-				today:  "the swap returns the whole form section for #mail-pane, which the page it belongs to does not draw",
-			}},
+			region: confirmPane, swap: swapDocument, chrome: chromeRequired,
 		},
 		{
+			// The reply and forward links are plain page loads: no template swaps
+			// this route. It renders the document GET /compose renders, whose
+			// region is #mail-pane.
 			surface: "compose", pattern: "/compose/reply",
 			query:  "?uid=42",
 			server: composeServer, handler: func(s *Server) http.HandlerFunc { return s.handleComposeReply },
-			region: pane, chrome: chromeRequired,
-			diverges: []surfaceDivergence{{
-				ticket: "07 `compose`: one home",
-				entry:  entryPlain,
-				today:  "main#main holds section#compose: the form is the page, and #mail-pane it is swapped into does not exist",
-			}, {
-				ticket: "07 `compose`: one home",
-				entry:  entrySwap,
-				today:  "the swap returns the whole form section for #mail-pane, which the page it belongs to does not draw",
-			}},
+			region: confirmPane, swap: swapDocument, chrome: chromeRequired,
 		},
 		{
 			surface: "compose", pattern: "/compose/reply-all",
 			query:  "?uid=42",
 			server: composeServer, handler: func(s *Server) http.HandlerFunc { return s.handleComposeReplyAll },
-			region: pane, chrome: chromeRequired,
-			diverges: []surfaceDivergence{{
-				ticket: "07 `compose`: one home",
-				entry:  entryPlain,
-				today:  "main#main holds section#compose: the form is the page, and #mail-pane it is swapped into does not exist",
-			}, {
-				ticket: "07 `compose`: one home",
-				entry:  entrySwap,
-				today:  "the swap returns the whole form section for #mail-pane, which the page it belongs to does not draw",
-			}},
+			region: confirmPane, swap: swapDocument, chrome: chromeRequired,
 		},
 		{
 			surface: "compose", pattern: "/compose/forward",
 			query:  "?uid=42",
 			server: composeServer, handler: func(s *Server) http.HandlerFunc { return s.handleComposeForward },
-			region: pane, chrome: chromeRequired,
-			diverges: []surfaceDivergence{{
-				ticket: "07 `compose`: one home",
-				entry:  entryPlain,
-				today:  "main#main holds section#compose: the form is the page, and #mail-pane it is swapped into does not exist",
-			}, {
-				ticket: "07 `compose`: one home",
-				entry:  entrySwap,
-				today:  "the swap returns the whole form section for #mail-pane, which the page it belongs to does not draw",
-			}},
+			region: confirmPane, swap: swapDocument, chrome: chromeRequired,
 		},
 		{
-			// The saved-draft notice: today a no-JS request is handed the whole
-			// compose page, an htmx request only #compose-draft.
+			// The draft region's own actions swap #compose-draft out of the page,
+			// because the form around it holds what the user has typed (v2.0 ticket
+			// 07).
 			surface: "compose", pattern: "/compose/draft",
 			server: composeServer, handler: func(s *Server) http.HandlerFunc { return s.handleComposeDraftNotice },
-			region: pane, chrome: chromeRequired,
-			diverges: []surfaceDivergence{{
-				ticket: "07 `compose`: one home",
-				entry:  entryPlain,
-				today:  "the page is the whole compose form with no #mail-pane to be the pane's content",
-			}, {
-				ticket: "07 `compose`: one home",
-				entry:  entrySwap,
-				today:  "the swap returns only the #compose-draft region, retargeted away from the pane",
-			}},
+			region: surfaceRegion{selector: "#compose-draft", mode: "outerHTML"},
+			swap:   swapDocument, chrome: chromeRequired,
 		},
 		{
 			surface: "compose", pattern: "/compose/draft/resume",
 			server: composeServer, handler: func(s *Server) http.HandlerFunc { return s.handleComposeDraftResume },
-			region: pane, chrome: chromeRequired,
-			diverges: []surfaceDivergence{{
-				ticket: "07 `compose`: one home",
-				entry:  entryPlain,
-				today:  "the page is the whole compose form with no #mail-pane to be the pane's content",
-			}, {
-				ticket: "07 `compose`: one home",
-				entry:  entrySwap,
-				today:  "the swap returns the whole form section for #mail-pane, which the page it belongs to does not draw",
-			}},
+			region: confirmPane, swap: swapDocument, chrome: chromeRequired,
 		},
 		{
+			// The discard confirmation replaces the draft region it is asked from,
+			// so a no-JS page and an htmx swap agree on where it lands.
 			surface: "compose", pattern: "/compose/draft/discard/confirm",
 			server: composeServer, handler: func(s *Server) http.HandlerFunc { return s.handleComposeDraftDiscardConfirm },
-			region: pane, chrome: chromeRequired,
-			diverges: []surfaceDivergence{{
-				ticket: "07 `compose`: one home",
-				entry:  entryPlain,
-				today:  "the page is the whole compose form with the confirmation in its draft region, and no #mail-pane",
-			}, {
-				ticket: "07 `compose`: one home",
-				entry:  entrySwap,
-				today:  "the swap returns only the #compose-draft region",
-			}},
+			region: surfaceRegion{selector: "#compose-draft", mode: "outerHTML"},
+			swap:   swapDocument, chrome: chromeRequired,
 		},
 
 		// Contacts, settings, calendar and filters: the surfaces that already
