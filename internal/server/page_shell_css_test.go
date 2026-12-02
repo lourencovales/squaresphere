@@ -36,13 +36,19 @@ func TestAppCSSTitlesShareOneStep(t *testing.T) {
 	}
 }
 
-// TestAppCSSPhoneKeepsTheTitleStep proves the phone's toolbar rule keeps the
-// shared title size instead of restating a smaller one of its own: a title that
-// changes size at the breakpoint is a second step the grammar does not have.
+// TestAppCSSPhoneKeepsTheTitleStep proves neither title rule restates the step
+// at the breakpoint: the mailbox toolbar's heading takes --text-title once, in
+// the desktop sheet, and the phone query only narrows the row it sits on. A
+// title that changes size at the breakpoint is a second step the grammar does
+// not have.
 func TestAppCSSPhoneKeepsTheTitleStep(t *testing.T) {
 	css := servedStylesheet(t)
-	if phone := phoneRule(t, css, ".mail-toolbar h1"); strings.Contains(phone, "font-size:") {
-		t.Errorf("the phone toolbar heading states its own font size:\n%s", phone)
+	phone := phoneRule(t, css, ".mail-toolbar")
+	if strings.Contains(phone, "font-size:") {
+		t.Errorf("the phone toolbar rule states a font size, so the shared title step is restated at the breakpoint:\n%s", phone)
+	}
+	if strings.Count(css, "\n.mail-toolbar h1 {\n") != 1 {
+		t.Error("the mailbox toolbar heading is declared more than once, so the title step has two homes")
 	}
 }
 

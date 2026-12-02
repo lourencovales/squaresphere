@@ -39,8 +39,12 @@
      leave this bar, drawn outside it, describing the surface the user had left.
      The current surface is marked the one global way, with aria-current, from the
      mode the shell states, so the bar cannot describe another page than the one
-     that rendered it. The session controls (Compose, who you are, Sign out) stay
-     in the mailbox's own toolbar, which this bar does not replace.
+     that rendered it.
+     The session controls are this bar's other group (v2.0 ticket 08): who you are
+     and Sign out are facts of the signed-in document, not of the mailbox, so they
+     belong where every surface draws them. They used to sit in the mailbox's own
+     toolbar, which meant the calendar, the account pages and the search page
+     offered no way out of the session at all.
      Whether a page draws this bar at all is its Shell's chrome, stated by the
      page rather than inferred from an empty field: a page with no mode to name
      states ChromeNone and gets neither bar nor footer. */}}
@@ -49,6 +53,17 @@
 {{range appBarLinks $.Mode}}
 <a href="{{.Href}}" {{.Attr}}>{{.Label}}</a>
 {{end}}</nav>
+{{/* The session group: who you are, and Sign out as a plain form post rather
+     than an htmx swap — signing out replaces the document, and a swap would drop
+     the sign-in card into #main underneath this bar and the footer it is no
+     longer the page for. */}}
+<div class="app-bar-session">
+<span class="identity">Signed in as {{.Session.User}}</span>
+<form class="signout" method="post" action="/logout">
+<input type="hidden" name="csrf_token" value="{{.Session.CSRFToken}}">
+<button type="submit">Sign out</button>
+</form>
+</div>
 </header>{{end}}
 <main id="main" tabindex="-1">
 {{.Pane}}

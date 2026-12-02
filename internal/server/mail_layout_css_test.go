@@ -35,7 +35,6 @@ func TestAppCSSMailSurfacesSpaceOnTheLadder(t *testing.T) {
 		".mail",
 		".mail-toolbar",
 		".mail-toolbar-actions",
-		".mail-menu nav",
 		".folder-pane,\n.mail-pane",
 		".folder-link",
 		".folder-quota",
@@ -69,22 +68,35 @@ func TestAppCSSMailSurfacesSpaceOnTheLadder(t *testing.T) {
 	}
 }
 
-// TestAppCSSMailBarPutsTheSessionControlsAtItsEnd proves the app bar reads as
-// two groups: where you are and what you can do on the leading edge, the
-// session on the trailing one, instead of a run-on line with empty space after
-// it.
-func TestAppCSSMailBarPutsTheSessionControlsAtItsEnd(t *testing.T) {
+// TestAppCSSHeaderHoldsTheSessionOnItsTrailingEdge proves the one bar reads as
+// two groups (v2.0 ticket 08): the destinations on the leading edge, the session
+// on the trailing one, instead of a run-on line with empty space after the last
+// destination. The session group moved here from the mailbox toolbar, which is
+// why the rule names the header's element and not the toolbar's.
+func TestAppCSSHeaderHoldsTheSessionOnItsTrailingEdge(t *testing.T) {
 	css := servedStylesheet(t)
-	rule := cssRule(t, css, ".mail-toolbar > .identity")
-	if !strings.Contains(rule, "margin-left: auto") {
-		t.Errorf("the session controls are not pushed to the trailing edge of the bar:\n%s", rule)
+
+	bar := cssRule(t, css, ".app-bar")
+	for _, want := range []string{"display: flex", "align-items: baseline", "gap: var(--space-2) var(--space-4)"} {
+		if !strings.Contains(bar, want) {
+			t.Errorf("the app bar is not one row holding two groups; missing %q:\n%s", want, bar)
+		}
 	}
 
-	// The phone query hides both, so the placement never reaches the narrow
-	// shell and cannot widen it.
-	phone := phoneRule(t, css, ".mail-toolbar-actions a,\n  .mail-toolbar > .identity,\n  .mail-toolbar > .signout")
+	session := cssRule(t, css, ".app-bar-session")
+	for _, want := range []string{"display: flex", "align-items: center", "margin-left: auto"} {
+		if !strings.Contains(session, want) {
+			t.Errorf("the session group is not held on the bar's trailing edge; missing %q:\n%s", want, session)
+		}
+	}
+
+	// The phone query hides the identity line, the same decision the mailbox
+	// toolbar's own phone block made before the controls moved: a phone cannot
+	// spend the only room left on the bar naming an account it has already signed
+	// in. Sign out stays, because it is the only way out of the session.
+	phone := phoneRule(t, css, ".app-bar-session > .identity")
 	if !strings.Contains(phone, "display: none") {
-		t.Errorf("the phone bar keeps the session controls outside the menu:\n%s", phone)
+		t.Errorf("the phone bar spends its trailing edge naming the account:\n%s", phone)
 	}
 }
 

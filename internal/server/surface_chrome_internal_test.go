@@ -20,8 +20,8 @@ type surfaceChrome struct {
 	handler func(*Server) http.HandlerFunc
 	// current is the mode the app bar must mark as the surface on screen.
 	current string
-	// shell says the page is the mailbox shell itself: it carries the mailbox's
-	// session toolbar and the pane id, which the bare surfaces must not.
+	// shell says the page is the mailbox shell itself: it carries the mailbox's own
+	// toolbar and the pane id, which the bare surfaces must not.
 	shell bool
 }
 
@@ -104,11 +104,7 @@ var appBarModeHrefs = []string{"/mail", "/calendar", "/contacts", "/settings", "
 // appBarAnchors returns the opening tag of every link inside the layout's app bar,
 // and nothing outside it.
 func appBarAnchors(body string) []string {
-	start := strings.Index(body, `<header class="app-bar">`)
-	if start < 0 {
-		return nil
-	}
-	bar, _, ok := strings.Cut(body[start:], "</header>")
+	bar, ok := appBar(body)
 	if !ok {
 		return nil
 	}
@@ -118,6 +114,28 @@ func appBarAnchors(body string) []string {
 		anchors = append(anchors, opening)
 	}
 	return anchors
+}
+
+// appBar returns the app bar's markup, from its opening tag to the one that
+// closes it.
+func appBar(body string) (string, bool) {
+	start := strings.Index(body, `<header class="app-bar">`)
+	if start < 0 {
+		return "", false
+	}
+	bar, _, ok := strings.Cut(body[start:], "</header>")
+	return bar, ok
+}
+
+// mailToolbar returns the mailbox toolbar's markup, or false on a page that has
+// none.
+func mailToolbar(body string) (string, bool) {
+	start := strings.Index(body, `<header class="mail-toolbar panel">`)
+	if start < 0 {
+		return "", false
+	}
+	toolbar, _, ok := strings.Cut(body[start:], "</header>")
+	return toolbar, ok
 }
 
 // TestAuthenticatedSurfacesCarryTheAppBarAndFooter is the rule the app bar exists
@@ -212,23 +230,60 @@ func checkFooter(t *testing.T, surface surfaceChrome, body string) {
 	}
 }
 
-// checkSessionChrome proves the mailbox keeps the controls the bar does not
-// replace — Compose, who you are, Sign out — and that a bare surface is not the
-// mailbox: a page carrying the pane's id besides a real shell is two elements with
-// one id.
+// checkSessionChrome proves the session controls are the header's (v2.0 ticket
+// 08): who you are and Sign out live inside the app bar on every authenticated
+// surface, so the calendar, the account pages, the search page and a compose all
+// offer the same way out of the session the mailbox does. The mailbox keeps a
+// toolbar of its own for what is mailbox-local, and it carries no second copy of
+// those controls — the duplicate is what made the mailbox the only surface with
+// a session at all.
 func checkSessionChrome(t *testing.T, surface surfaceChrome, body string) {
 	t.Helper()
 
-	if surface.shell {
-		for _, want := range []string{`class="mail-toolbar panel"`, `id="mail-pane"`, `class="signout"`} {
-			if !strings.Contains(body, want) {
-				t.Errorf("%s lost the session control %s:\n%s", surface.target, want, body)
-			}
+	bar, ok := appBar(body)
+	if !ok {
+		t.Fatalf("%s draws no app bar to carry the session controls:\n%s", surface.target, body)
+	}
+	for _, want := range []string{
+		`<span class="identity">Signed in as `,
+		`class="signout"`,
+		`method="post" action="/logout"`,
+		`name="csrf_token"`,
+	} {
+		if !strings.Contains(bar, want) {
+			t.Errorf("%s does not carry the session control %s inside the app bar:\n%s", surface.target, want, bar)
+		}
+	}
+	// The sign-out is a form post the browser follows, not a swap: a swap would
+	// leave this bar and the footer describing the signed-out page underneath.
+	if strings.Contains(bar, "hx-post") {
+		t.Errorf("%s signs out by swapping a region under a bar it is no longer the page for:\n%s", surface.target, bar)
+	}
+
+	toolbar, hasToolbar := mailToolbar(body)
+	if !hasToolbar {
+		if surface.shell {
+			t.Errorf("%s is the mailbox shell and lost its toolbar:\n%s", surface.target, body)
+		}
+		if strings.Contains(body, `id="mail-pane"`) {
+			t.Errorf("%s carries the mailbox pane's id; the search results pane names a class, not the shell:\n%s", surface.target, body)
 		}
 		return
 	}
-	if strings.Contains(body, `id="mail-pane"`) {
-		t.Errorf("%s carries the mailbox pane's id; the search results pane names a class, not the shell:\n%s", surface.target, body)
+	if !surface.shell {
+		t.Errorf("%s is not the mailbox shell but carries .mail-toolbar:\n%s", surface.target, toolbar)
+	}
+	for _, gone := range []string{`class="identity"`, `class="signout"`, `action="/logout"`, `class="mail-menu"`} {
+		if strings.Contains(toolbar, gone) {
+			t.Errorf("%s keeps a second session control in the mailbox toolbar (%s): the header draws it now:\n%s",
+				surface.target, gone, toolbar)
+		}
+	}
+	if got := strings.Count(body, `class="mail-toolbar panel"`); got != 1 {
+		t.Errorf("the mailbox toolbar appears %d times on %s, want exactly 1:\n%s", got, surface.target, body)
+	}
+	if !strings.Contains(body, `id="mail-pane"`) {
+		t.Errorf("%s lost the pane id:\n%s", surface.target, body)
 	}
 }
 

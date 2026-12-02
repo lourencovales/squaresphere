@@ -81,7 +81,6 @@ func TestPagerLinksPushThePageURLButRequestTheFragment(t *testing.T) {
 // take from the response URL.
 func TestQuickFilterReplacesTheHistoryEntryWithThePageURL(t *testing.T) {
 	page := mailPage{
-		Username:   "alice@example.test",
 		CSRFToken:  "token",
 		Selected:   "Archive",
 		FolderName: "Archive",

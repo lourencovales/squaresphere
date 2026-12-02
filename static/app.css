@@ -411,11 +411,11 @@ a[aria-current="page"] {
 /* == surface: mail == */
 
 /* The mailbox composes from the grammar rather than inventing geometry: the
- * layout's app bar carries navigation on every page, the panes are the grammar's
- * two tracks, and every block inside them spaces on the ladder. The session
- * controls sit on the toolbar's trailing edge — Compose and Search on its
- * leading one — so the row reads as two deliberate groups instead of one run-on
- * line.
+ * layout's app bar carries navigation and the session on every page, the panes
+ * are the grammar's two tracks, and every block inside them spaces on the
+ * ladder. What is left on this toolbar is mailbox-local — the folder on screen
+ * and the two actions that refine it, Compose and Search — so the row is one
+ * group, not the two the session controls used to make of it.
  */
 
 .mail {
@@ -435,9 +435,14 @@ a[aria-current="page"] {
   margin-bottom: var(--space-3);
 }
 
+/* The folder title takes the row's leading edge; Compose and Search follow it on
+ * the trailing one, because the actions are pushed there by the title's own
+ * growth: the h1 is the only flexible item, so a long folder name shortens and
+ * the controls stay at the end. */
 .mail-toolbar h1 {
   font-size: var(--text-title);
   margin: 0;
+  margin-right: auto;
 }
 
 .mail-toolbar-actions {
@@ -449,13 +454,6 @@ a[aria-current="page"] {
    * this row is centred and so are the sheet's other action rows. */
   align-items: center;
   gap: var(--space-2);
-}
-
-/* Pushed to the trailing edge, so "who you are" is not left floating in the
- * middle of the bar with empty space beside it. The phone query hides both
- * elements, so this placement never reaches the narrow shell. */
-.mail-toolbar > .identity {
-  margin-left: auto;
 }
 
 /* == surface: search page ==
@@ -681,32 +679,6 @@ a[aria-current="page"] {
   color: var(--accent);
   background: none;
   text-decoration: none;
-}
-
-/* The narrow-screen menu carries the session controls the wide toolbar shows
- * beside the title: Search, who you are, and Sign out. It holds no navigation —
- * modes live in the layout's app bar, which the phone shows at every width.
- * These rules describe the wide layout (hidden); the max-width query below
- * reveals it. */
-.mail-menu {
-  display: none;
-}
-
-/* A disclosure control, so its edge is the control boundary: `border-control`,
- * which both palettes declare. */
-.mail-menu > summary {
-  cursor: pointer;
-  padding: var(--space-1) var(--space-2);
-  background: var(--surface-muted);
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius);
-}
-
-.mail-menu nav {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding-top: var(--space-1);
 }
 
 /* Pane grid: a stable navigation sidebar beside one flexible column. An opened
@@ -2181,7 +2153,7 @@ kbd {
   }
 
   /* The title card compresses to one control-height row carrying the title,
-   * Compose and Menu: the phone cannot spend a desktop bar's padding on it. */
+   * Compose and Search: the phone cannot spend a desktop bar's padding on it. */
   .mail-toolbar {
     gap: var(--space-1) var(--space-2);
     padding: 0 var(--space-2);
@@ -2189,38 +2161,34 @@ kbd {
     margin-bottom: var(--space-2);
   }
 
-  .mail-toolbar h1 {
-    margin-right: auto;
-  }
-
-  /* Compose stays visible; Search and the session controls move into the menu
-   * below. Hiding links inside the landmark leaves its accessible name, "Mail
-   * actions", on the one action a phone still shows. Navigation needs no rule
-   * here: modes are the layout's app bar, which the phone keeps. */
-  .mail-toolbar-actions a,
-  .mail-toolbar > .identity,
-  .mail-toolbar > .signout {
-    display: none;
-  }
-
-  .mail-menu {
-    display: block;
-  }
-
-  .mail-menu[open] {
-    flex: 1 0 100%;
-  }
+  /* Compose and Search both stay visible (v2.0 ticket 08): with the session
+   * controls gone from this toolbar, the only thing the old Menu disclosure hid
+   * was Search — one link beside one button, which fits the row the title shares
+   * with them. Navigation needs no rule here: modes are the layout's app bar,
+   * which the phone keeps. */
 
   /* The bar narrows rather than restacking, like the shell it sits on: the
-   * destinations keep one row on the phone inset, which is the same rule the
-   * mailbox's toolbar follows by folding its own destinations into a menu. A
-   * wrapped second row is 60px of the fold the calendar cannot spare. */
+   * destinations keep one row on the phone inset. A wrapped second row is 60px
+   * of the fold the calendar cannot spare.
+   *
+   * The two phone blocks that used to disagree are one rule here. The mailbox's
+   * block hid the identity and moved the session out of the bar; the bar's own
+   * block narrowed the inset and the gaps. Both values win where they do not
+   * conflict, because each was measured on the surface it governs: the inset and
+   * the --space-2 column gap narrow the bar, and the identity is hidden because
+   * a phone cannot spend the only room left on the bar's trailing edge naming an
+   * account it has already signed in — Sign out stays, since it is the only way
+   * out and the identity line is a statement, not a control. */
   .app-bar {
     padding: var(--space-2);
   }
 
   .app-bar-modes {
     gap: var(--space-1) var(--space-2);
+  }
+
+  .app-bar-session > .identity {
+    display: none;
   }
 
   /* One column on the same inset as the mailbox. The column itself is not
@@ -3311,16 +3279,26 @@ kbd {
 
 /* The app bar (templates/base.html). A surface that renders bare — the calendar,
  * the account pages, the search page — has no mailbox toolbar above it to switch
- * modes with, so the layout draws this row of destinations above #main. It is
- * in-flow chrome rather than a second shell: it takes no position, no layer and
- * no fill of its own, stating only the one inset and the hairline that separate
- * it from the surface under it, and it stays full-bleed so the calendar's
- * workspace keeps the whole window.
+ * modes with, so the layout draws this row above #main. It is in-flow chrome
+ * rather than a second shell: it takes no position, no layer and no fill of its
+ * own, stating only the one inset and the hairline that separate it from the
+ * surface under it, and it stays full-bleed so the calendar's workspace keeps the
+ * whole window.
+ *
+ * One bar, two groups (v2.0 ticket 08): the destinations on the leading edge,
+ * the session on the trailing one. The session used to be the mailbox toolbar's
+ * trailing edge, which left the calendar, the account pages, the search page and
+ * a compose with no identity and no way out of the session; drawn here it is a
+ * fact of the signed-in document, like the mode marking beside it.
  *
  * The links are locations, so they are painted like every other link — the
  * accent ink, and the global `a[aria-current="page"]` rule for the surface on
  * screen — and the row wraps rather than shrinking a label on a phone. */
 .app-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
   border-bottom: 1px solid var(--border);
   padding: var(--space-2) var(--space-4);
 }
@@ -3330,6 +3308,18 @@ kbd {
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-4);
   align-items: baseline;
+}
+
+/* The session group holds its place on the trailing edge instead of trailing the
+ * last destination, and it is one flex row so the two controls wrap together or
+ * not at all. `align-items: center` rather than the modes' baseline: a form
+ * control has no text baseline to sit the group on, and its box is what the row
+ * centres. */
+.app-bar-session {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
 }
 
 .connectivity {

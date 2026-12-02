@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"html/template"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 
 	"git.assilvestrar.club/lourenco/webmail"
 	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
+	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
 // modeLink is one surface the mailbox toolbar's mode navigation names: the anchor
@@ -58,18 +60,44 @@ func TestModeNavigationIsTheLayoutBarOnly(t *testing.T) {
 		}
 	}
 
-	// The session controls are not navigation and stay: the folder title, Compose,
-	// Search, who you are, and Sign out.
+	// What is mailbox-local stays: the folder title, Compose and Search. The
+	// session controls used to be here too and are the layout header's now (v2.0
+	// ticket 08), so the toolbar must carry no copy of them.
 	for _, want := range []string{
 		`<h1 id="mail-title">`,
 		`hx-get="/compose" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML"`,
 		`class="mail-search-link"`,
-		`class="identity"`,
-		`class="signout"`,
-		`action="/logout"`,
 	} {
 		if !strings.Contains(body, want) {
-			t.Errorf("the mailbox toolbar lost its session control %s:\n%s", want, body)
+			t.Errorf("the mailbox toolbar lost its mailbox-local control %s:\n%s", want, body)
+		}
+	}
+	for _, gone := range []string{"class=\"identity\"", "class=\"signout\"", "action=\"/logout\"", "class=\"mail-menu\""} {
+		if strings.Contains(body, gone) {
+			t.Errorf("the mailbox toolbar still draws %s; the header's bar carries the session on every surface:\n%s", gone, body)
+		}
+	}
+
+	// The header is where they are, drawn from the shell rather than from the page
+	// fragment: the same bar, with the same two controls, on the mailbox and on
+	// every surface beside it.
+	layout := renderTemplate(t, "base", web.Shell{
+		Mode:    web.ModeMail,
+		Chrome:  web.ChromeFull,
+		Session: web.Session{User: "test1@example.test", CSRFToken: "csrf-token"},
+		Pane:    template.HTML(body), // #nosec G203 -- this test's own render.
+	})
+	bar, ok := appBar(layout)
+	if !ok {
+		t.Fatalf("the layout draws no app bar:\n%s", layout)
+	}
+	for _, want := range []string{
+		`<span class="identity">Signed in as test1@example.test</span>`,
+		`<form class="signout" method="post" action="/logout">`,
+		`<input type="hidden" name="csrf_token" value="csrf-token">`,
+	} {
+		if !strings.Contains(bar, want) {
+			t.Errorf("the layout's bar lost the session control %s:\n%s", want, bar)
 		}
 	}
 }

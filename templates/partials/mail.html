@@ -1,35 +1,20 @@
 {{define "mail"}}
 <section class="mail" aria-labelledby="mail-title">
-<header class="mail-toolbar panel">
+{{/* What is left here is mailbox-local: the folder on screen and the two actions
+     that refine it. Navigation is the layout's app bar (templates/base.html)
+     above #main, and so are the session controls — who you are and Sign out —
+     which used to be this toolbar's trailing edge and are now the bar's, where
+     the calendar, the account pages and the search page get them too. Compose
+     stays here by decision (v2.0 ticket 08): it opens a compose surface from the
+     mailbox's own reading flow, is neither a destination to navigate to nor a
+     session control, and folding it into the bar would make one row carry
+     navigation, an action and a session on a 390px phone. */}}<header class="mail-toolbar panel">
 <h1 id="mail-title">{{.FolderName}}</h1>
 <nav class="mail-toolbar-actions" aria-label="Mail actions">
 <button type="button" class="btn-primary" hx-get="/compose" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML">Compose</button>
-{{/* Navigation is the layout's app bar (templates/base.html), which sits above
-     #main and so describes the page on screen wherever it is drawn: a mode is a
-     plain page load from there, never a pane swap made from in here. A swap
-     would leave the bar — drawn outside the swapped element — describing the
-     surface the user had left, which is the stale bar this toolbar used to
-     cause. What is left in the toolbar is the session: Compose, Search (a
-     refinement of this mailbox, with no mode of its own in the bar), who you
-     are, and Sign out. */}}
+{{/* Search is a refinement of this mailbox, with no mode of its own in the bar. */}}
 <a class="mail-search-link" href="/mail/search?folder={{.Selected}}">Search</a>
 </nav>
-<details class="mail-menu">
-<summary>Menu</summary>
-<nav aria-label="Mail menu">
-<a class="mail-search-link" href="/mail/search?folder={{.Selected}}">Search</a>
-<span class="identity">Signed in as {{.Username}}</span>
-<form method="post" action="/logout" hx-post="/logout" hx-target="#main" hx-swap="innerHTML">
-<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-<button type="submit">Sign out</button>
-</form>
-</nav>
-</details>
-<span class="identity">Signed in as {{.Username}}</span>
-<form class="signout" method="post" action="/logout" hx-post="/logout" hx-target="#main" hx-swap="innerHTML">
-<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-<button type="submit">Sign out</button>
-</form>
 </header>
 <div class="mail-body">
 <aside class="folder-pane panel" aria-label="Mail folders">

@@ -54,11 +54,11 @@ type loginPage struct {
 	Error     string
 }
 
-// mailPage is the mailbox view model: the authenticated identity, the CSRF
-// token the logout form posts, the folder tree the sidebar renders, and the
-// message list for the selected folder.
+// mailPage is the mailbox view model: the CSRF token the mailbox's own forms and
+// the message view it composes post, the folder tree the sidebar renders, and the
+// message list for the selected folder. It carries no identity: who you are is
+// the layout header's, drawn from the Shell on every surface (v2.0 ticket 08).
 type mailPage struct {
-	Username  string
 	CSRFToken string
 	Folders   []*FolderNode
 	Messages  MessagePage
@@ -283,15 +283,14 @@ func (s *Server) handleMail(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// mailShell builds the chrome every mailbox page carries: the identity the
-// toolbar signs out, the folder tree with folder selected, the quota line and
-// the shortcut list. The list, the search results and an opened message differ
-// only in what sits inside #mail-pane, so they share this shell rather than each
-// rendering a page of its own.
+// mailShell builds what every mailbox page carries inside the layout: the CSRF
+// token the mailbox's forms post, the folder tree with folder selected, the quota
+// line and the shortcut list. The list, the search results and an opened message
+// differ only in what sits inside #mail-pane, so they share this shell rather
+// than each rendering a page of its own.
 func (s *Server) mailShell(ctx context.Context, user *AuthUser, folder string) mailPage {
 	folders, selected := s.folderTree(ctx, user, folder)
 	return mailPage{
-		Username:   user.Username,
 		CSRFToken:  user.CSRFToken,
 		Folders:    folders,
 		FolderName: selected,

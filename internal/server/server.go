@@ -214,6 +214,23 @@ func New(logger *slog.Logger, renderer *web.Renderer, static fs.FS, opts ...Opti
 	for _, opt := range opts {
 		opt(s)
 	}
+	// The layout's header draws the session controls from the Shell, so the
+	// renderer is told where a request's session is: the same AuthUser
+	// requireAuth attaches, read here once instead of every surface restating it
+	// in its own view model. A request with no user (the sign-in card, the leave
+	// warning, the error page) states ChromeNone and draws no bar to fill.
+	//
+	// A caller may state no renderer at all (the route-table tests register
+	// routes and render nothing), so the source is wired only when there is one.
+	if renderer != nil {
+		renderer.SetSessionSource(func(ctx context.Context) (web.Session, bool) {
+			user, ok := UserFromContext(ctx)
+			if !ok {
+				return web.Session{}, false
+			}
+			return web.Session{User: user.Username, CSRFToken: user.CSRFToken}, true
+		})
+	}
 	s.routes(static)
 	return s
 }

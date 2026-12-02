@@ -274,13 +274,14 @@ func newLoginFixtureOpts(t *testing.T, logger *slog.Logger, opts ...func(*AuthCo
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	ren, err := web.New(fstest.MapFS{
-		"base.html": {Data: []byte(`{{define "base"}}<!doctype html><main id="main">{{.Pane}}</main>{{end}}`)},
+		"base.html": {Data: []byte(`{{define "base"}}<!doctype html><main id="main">{{.Pane}}</main>` +
+			`<p class="who">{{.Session.User}}</p>{{end}}`)},
 		"partials/login.html": {Data: []byte(
 			`{{define "login"}}<h1>Sign in to Webmail</h1>{{if .Error}}<p id="login-error">{{.Error}}</p>{{end}}` +
 				`<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">` +
 				`<span class="u">{{.Username}}</span>{{end}}`)},
 		"partials/mail.html": {Data: []byte(
-			`{{define "mail"}}<h1>Webmail</h1><span class="identity">{{.Username}}</span>{{end}}`)},
+			`{{define "mail"}}<h1>Webmail</h1>{{end}}`)},
 	})
 	if err != nil {
 		t.Fatalf("web.New: %v", err)

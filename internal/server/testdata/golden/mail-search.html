@@ -42,6 +42,14 @@
 
 <a href="/filters" >Filters</a>
 </nav>
+
+<div class="app-bar-session">
+<span class="identity">Signed in as test1@example.test</span>
+<form class="signout" method="post" action="/logout">
+<input type="hidden" name="csrf_token" value="">
+<button type="submit">Sign out</button>
+</form>
+</div>
 </header>
 <main id="main" tabindex="-1">
 
@@ -53,22 +61,6 @@
 
 <a class="mail-search-link" href="/mail/search?folder=INBOX">Search</a>
 </nav>
-<details class="mail-menu">
-<summary>Menu</summary>
-<nav aria-label="Mail menu">
-<a class="mail-search-link" href="/mail/search?folder=INBOX">Search</a>
-<span class="identity">Signed in as test1@example.test</span>
-<form method="post" action="/logout" hx-post="/logout" hx-target="#main" hx-swap="innerHTML">
-<input type="hidden" name="csrf_token" value="">
-<button type="submit">Sign out</button>
-</form>
-</nav>
-</details>
-<span class="identity">Signed in as test1@example.test</span>
-<form class="signout" method="post" action="/logout" hx-post="/logout" hx-target="#main" hx-swap="innerHTML">
-<input type="hidden" name="csrf_token" value="">
-<button type="submit">Sign out</button>
-</form>
 </header>
 <div class="mail-body">
 <aside class="folder-pane panel" aria-label="Mail folders">

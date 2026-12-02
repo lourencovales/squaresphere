@@ -6,6 +6,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"html/template"
 	"io/fs"
@@ -82,11 +83,33 @@ type Shell struct {
 	// Chrome is what the layout draws around the page.
 	Chrome Chrome
 
+	// Session is who the bar's session controls report on: the address it names
+	// and the token its sign-out form posts. The layout draws them, so every
+	// authenticated surface carries the same controls instead of the mailbox
+	// carrying its own copy beside the pane.
+	Session Session
+
 	// Pane is the surface's already-rendered content: the one thing under
 	// main#main. It is trusted because it comes from our own templates, never
 	// from user input.
 	Pane template.HTML
 }
+
+// Session is the signed-in user as the layout's header states it. It is a fact
+// of the request, not of a page fragment, which is why the renderer fills it
+// from a SessionSource rather than every surface restating it in its own view
+// model: a page that names a mode gets the controls, and a page that states
+// ChromeNone draws no bar to put them in.
+type Session struct {
+	User      string
+	CSRFToken string
+}
+
+// SessionSource returns the session the layout's header states for a request,
+// or false when the request carries none. The zero Session is then drawn as an
+// empty identity line, which is what a page with no bar (the sign-in card, the
+// leave warning, the error page) would get anyway.
+type SessionSource func(context.Context) (Session, bool)
 
 // barLink is one destination in the app bar's one order: the mode it is, where
 // it goes, and the name the layout gives it. It carries no current marking of
@@ -177,7 +200,17 @@ func shellFor(name string) Shell {
 // set.
 type Renderer struct {
 	templates *template.Template
+	// session is where the layout's header reads the session from, set by the
+	// server that owns request authentication. A renderer without one draws an
+	// empty identity line, which is all a fixture layout needs.
+	session SessionSource
 }
+
+// SetSessionSource states where the layout's header reads the request's session
+// from. The server sets it once at construction, because the authenticated user
+// is the server's fact and the layout is the renderer's; nothing in between has
+// to restate it.
+func (ren *Renderer) SetSessionSource(src SessionSource) { ren.session = src }
 
 // New parses the base layout plus every page fragment. The layout lives at the
 // root of templatesFS; fragments live under partials/.
@@ -269,6 +302,12 @@ func (ren *Renderer) renderStatus(w http.ResponseWriter, r *http.Request, status
 	if alwaysPage || !IsHTMX(r) {
 		shell := shellFor(name)
 		shell.Pane = template.HTML(fragment.String())
+		// A request with no session keeps the zero Session: the template draws
+		// its identity line empty, and such a page states ChromeNone, so there
+		// is no bar to draw it in.
+		if ren.session != nil {
+			shell.Session, _ = ren.session(r.Context())
+		}
 		var page bytes.Buffer
 		if err := ren.templates.ExecuteTemplate(&page, layoutName, shell); err != nil {
 			return fmt.Errorf("render layout %q: %w", layoutName, err)
