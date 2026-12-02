@@ -19,6 +19,37 @@ version a change belongs to.
   a script that requests `/help` now gets the app's 404 page; the frozen route
   table in `docs/compatibility.md` records the change and why, and the dialog is
   unchanged.
+- **Structure — one composition: every surface is a page.** The routes that
+  answered a plain GET with something other than the page their own swaps landed
+  in now render one document on every entry path — a click, a typed URL, a
+  reload, Back/Forward, an htmx region swap, a history restore. `GET
+  /mail/messages`, `GET /mail/search`, `GET /compose` (with `/compose/reply`,
+  `/compose/reply-all`, `/compose/forward`, `/compose/draft`,
+  `/compose/draft/resume`, `/compose/draft/discard/confirm`) and `GET
+  /contacts/list` became page renders, and `GET /mail/message/delete/confirm`
+  and `GET /mail/bulk/delete/confirm`, which rendered a fragment as if it were a
+  page, are mailbox pages. A region swap is now an **optimisation over that one
+  composition**: the response is the whole document and the swap site's
+  `hx-select` reduces it to a narrow region, with `outerHTML` — never `#main`.
+  The routes, their parameters and their meaning are unchanged; what changed is
+  that there is one document instead of two. The decision, its rejected
+  alternatives and its one honest cost are
+  [ADR-0020](docs/adr/0020-one-composition.md).
+- **Contract — `docs/compatibility.md` now names the markup it promises.** The
+  one-document promise freezes four selectors (`main#main`, `header.app-bar`,
+  `footer.app-footer`, no duplicate ids), the app bar's five destinations (Mail,
+  Calendar, Contacts, Settings, Filters), and the three regions a swap site may
+  name (`#message-list`, `#mail-pane`, `#contacts-list`). Everything else about
+  the markup — other ids, class names, element order, styling — stays explicitly
+  out of contract. The document also records the htmx behaviour the promise
+  rests on (`hx-select` + `outerHTML` on a narrow region, `HX-Replace-Url` for a
+  `refine=1` quick-filter refinement, and `HX-Request-Type` existing but not
+  branchable). It is no longer prose only: two Go tests in `internal/server`
+  parse the file, assert every frozen route is registered on the router, and
+  read the four selectors off a rendered page per surface.
+- **Timeline.** The 2.0-line changes listed here, this one included, landed in
+  the v1.11/v1.12 working tree ahead of the 2.0 tag rather than at it, so a 1.x
+  release carries none of them.
 - **Layout — one navigation bar, and it lists places.** The app bar above
   `#main` is the app's only navigation and is drawn on every authenticated page,
   so a surface reached by a click, a typed URL, a reload or a browser

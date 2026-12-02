@@ -160,12 +160,14 @@ filter). They are additive: a request without them is the v1.0 route, and they
 are part of the contract from v1.5 onward because the list writes them into
 linkable URLs.
 
-**One route renders differently, with the same path and parameters.**
-`GET /mail/search` now answers a plain request with a full page (dedicated
-search page) and an htmx request with the results fragment; its query parameters
-(`folder`, `subject`, `from`, `to`, `text`, `since`, `before`, `unread`,
-`flagged`, `scope`, `page`) keep their meaning. The seven-field search form left
-the mail header, which is markup and explicitly not a contract.
+**One route carries a parameter set that is part of the contract.**
+`GET /mail/search`'s query parameters (`folder`, `subject`, `from`, `to`,
+`text`, `since`, `before`, `unread`, `flagged`, `scope`, `page`) keep their
+meaning from v1.5 onward. The seven-field search form left the mail header,
+which is markup. (v1.5 recorded here that this route answered a plain request
+with a dedicated search page and an htmx request with the results fragment; that
+split is gone in 2.0 — see
+[One document on every entry path](#one-document-on-every-entry-path-v20) below.)
 
 **Schema.** One additive column, in lockstep on both backends:
 
@@ -205,7 +207,7 @@ additive:
 
 | Route | Purpose |
 | --- | --- |
-| `GET /compose/draft` | the saved-draft recovery notice, returned as a fragment to htmx and a full page to a browser |
+| `GET /compose/draft` | the saved-draft recovery notice; since 2.0 it is the mailbox page like every other surface, not a fragment on one entry path and a page on another |
 | `GET /compose/draft/resume` | resumes the saved draft into the compose form |
 | `GET /compose/draft/discard/confirm` | renders the discard confirmation; a GET that writes nothing |
 | `POST /compose/draft/discard` | deletes the saved draft from `\Drafts` |
@@ -241,6 +243,84 @@ table.
 expunge-with-confirm; the new confirmations wrap the existing
 `POST /filters/delete` and `POST /calendar/delete` without changing what they do.
 
+### One document on every entry path (v2.0)
+
+**Every HTML surface is a page.** For every HTML route in this document, and for
+every entry path — a click, a typed URL, a reload, a no-JS load, Back or
+Forward, an htmx region swap, an htmx history restore — the answer is the same
+one document. A region swap is an **optimisation over that one composition**:
+the same page, fetched again and reduced before it is inserted.
+
+The document holds each of these exactly once:
+
+| Selector | Count on every HTML route |
+| --- | --- |
+| `main#main` | exactly one |
+| `header.app-bar` | exactly one |
+| `footer.app-footer` | exactly one |
+| ids | no id appears twice |
+
+One exemption, and it is one exemption in both places: a surface with no mailbox
+and no mode to name draws no bar and no footer. That is `GET /login` (the
+sign-in card) and `GET /leave` (the leave warning), and both still have exactly
+one `main#main` and no duplicate ids. `GET /mail/updates` is not a surface: its
+long poll answers an `hx-swap-oob` bundle that patches two regions in place and
+cannot be a document.
+
+**The htmx behaviour this promise rests on.** Measured against the bundled htmx
+4.0.0 (v2.0 ticket 02), and no longer incidental:
+
+| Behaviour | What the contract is |
+| --- | --- |
+| `hx-select` + `outerHTML` | A swap site names a **narrow region** — `#message-list`, `#mail-pane`, `#contacts-list`, or the surface's own region (`#compose-draft`, `#compose-status`, `#calendar`, `#filters`, `.settings`) — in `hx-select` and asks for `outerHTML`, so a region is replaced by that region. A swap site **never names `#main`**: the shell is not a region, and selecting it is how a whole document ends up nested inside a page. |
+| `HX-Replace-Url` | A quick-filter refinement (`GET /mail/messages?refine=1`) replaces the current history entry instead of pushing one, and the response names the URL it leaves: the mail page carrying the same folder, page and filter. The `refine` marker itself never reaches the address bar. A pager click pushes its own page URL instead. |
+| `HX-Request-Type` | The runtime sends it and the server **must not branch on it**. Measured: it reports `full` both for a region swap that carries `hx-select` and for a body swap, so it cannot tell the two apart. `HX-Request` — present on an element-triggered swap, absent on a history restore — is the only request header the renderer reads. |
+
+**What 2.0 changed.** The structure is the release; there is no new feature
+surface here.
+
+- **Four pane-swap routes became page renders:** `GET /mail/messages`,
+  `GET /mail/search`, `GET /compose` and `GET /contacts/list`. The compose family
+  followed them (`/compose/reply`, `/compose/reply-all`, `/compose/forward`,
+  `/compose/draft`, `/compose/draft/resume`, `/compose/draft/discard/confirm`),
+  as did the two delete confirmations (`GET /mail/message/delete/confirm`,
+  `GET /mail/bulk/delete/confirm`), which had rendered a fragment as if it were
+  a page. Every one of them now answers every entry path with the page, and the
+  swap site selects its region out of it.
+- **`GET /help` was removed**, as recorded beside the route table above.
+- **The fragment path remains**, as an optimisation over the one composition
+  rather than a second document. It is what a region swap is answered with where
+  a route has not been converted; it renders the same subtree the page embeds.
+  The decision, its alternatives and its cost are
+  [ADR-0020](adr/0020-one-composition.md).
+- **A new HTML route must declare its surface.** It joins the invariant's
+  inventory, or states in code why it renders no document, so it cannot dodge
+  this promise quietly. The inventory, the invariant and the route-declaration
+  check are one test file, `internal/server/composition_internal_test.go`.
+- **This section is guarded, not just written.** A Go test parses this file and
+  asserts that every route in the tables above is registered on the router, so a
+  row naming a route that does not exist — or a frozen route that quietly leaves
+  the router — fails the build rather than the promise. A second assertion reads
+  the four selectors above out of a rendered page for a representative surface
+  each, using the same invariant the surface tests use. The guard is
+  `internal/server/compatibility_contract_internal_test.go`, and it is why the
+  route tables are parsed rather than trusted: see
+  [How this document is maintained](#how-this-document-is-maintained).
+
+**Which markup is contract, and which is not.** Restating *What is deliberately
+not frozen* for the part 2.0 made load-bearing:
+
+| Markup | Status |
+| --- | --- |
+| `main#main`, `header.app-bar`, `footer.app-footer`, unique ids | **Contract** — the one-document promise above |
+| The app bar's five destinations: Mail, Calendar, Contacts, Settings, Filters | **Contract** — one bar above `#main` lists all five, inline on a wide viewport and behind one disclosure control below 44rem |
+| `#message-list`, `#mail-pane`, `#contacts-list` | **Contract** — the regions a swap site names, so a swap of one surface cannot arrive as another |
+| Every other id, class name, attribute name, element order, template name, and all styling | **Not contract** — may change in any release |
+
+A change to a **Contract** row is a decision, not an edit: it needs an ADR and a
+change to this document, like every other frozen interface. Class names and
+styling may move without either.
+
 ### What is deliberately *not* frozen
 
 Saying what is frozen is only useful next to what is not:
@@ -252,9 +332,14 @@ Saying what is frozen is only useful next to what is not:
 - **Internal Go packages are not public API.** `internal/...` may be reorganised
   in any release. The supported interfaces are the binary, its config, its routes
   and its schema.
-- **HTML, CSS and template markup are not a contract.** Fragments, class names
-  and DOM structure may change in any release; only the routes they are fetched
-  from are frozen.
+- **HTML, CSS and template markup are not a contract**, with one exception. The
+  fragments, class names and DOM structure may change in any release. The
+  exception is the handful of selectors and destinations named under *One
+  document on every entry path* above (`main#main`, `header.app-bar`,
+  `footer.app-footer`, unique ids, the bar's five destinations, `#message-list`,
+  `#mail-pane`, `#contacts-list`); those are frozen because 2.0's one-composition
+  promise is stated in them, and their test lives in
+  `internal/server`. Everything outside that list is not contract.
 - **Log message wording is not a contract.** The `slog` records and their fields
   are for humans; do not build parsers on them beyond the level and message
   presence.
@@ -348,8 +433,18 @@ Recorded so that a reader can tell a decision from an oversight:
 
 ## How this document is maintained
 
-This file is the contract the rest of the v1.0 work is measured against. A change
-to what is frozen, to the deprecation policy, or to the support envelope is a
-decision, not an edit: it needs an ADR, and the v1.0 release checklist checks
-this file against the tree before the release is tagged. Every interface named
-above is verified against the source rather than recalled.
+This file is the contract the rest of the work is measured against. A change to
+what is frozen, to the deprecation policy, or to the support envelope is a
+decision, not an edit: it needs an ADR, and the release checklist checks this
+file against the tree before the release is tagged. Every interface named above
+is verified against the source rather than recalled.
+
+Since 2.0 the route tables and the one-document promise are also machine-checked:
+`internal/server/compatibility_contract_internal_test.go` parses this file out of
+the repository, expands the frozen route rows and asserts each is registered on
+the router, then reads the promise's four selectors off a rendered page per
+surface. The parser understands exactly the shape these tables have — a method and
+a path in backticks inside a table row's first cell, with a row's abbreviated
+sibling inheriting the method and directory of the route before it — so a new
+table gets checked by keeping that shape, and nothing here is parsed by guesswork.
+A row that promises a route the router does not serve fails the build.
