@@ -94,20 +94,54 @@ func messageRequest(t *testing.T, target string) *http.Request {
 }
 
 // renderMessages drives handleMailMessages and asserts a 200, returning the
-// fragment body.
+// list region's markup. The route answers every entry path with the mailbox
+// document (v2.0 ticket 04), so these list tests read the element a swap's
+// hx-select picks out of it, not the whole page.
 func renderMessages(t *testing.T, s *Server, target string) string {
 	t.Helper()
-	// The htmx header scopes the response to the list fragment; a full page
-	// also carries the layout's keyboard-help dialog, whose own table is not
-	// the list's markup to test.
-	req := messageRequest(t, target)
-	req.Header.Set("HX-Request", "true")
 	rec := httptest.NewRecorder()
-	s.handleMailMessages(rec, req)
+	s.handleMailMessages(rec, messageRequest(t, target))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("handleMailMessages(%s) status = %d, want 200", target, rec.Code)
 	}
-	return rec.Body.String()
+	return messageListMarkup(t, rec.Body.String())
+}
+
+// messageListMarkup returns the #message-list element's markup from a rendered
+// list page, byte for byte: the route answers every entry path with the mailbox
+// document (v2.0 ticket 04), and a swap's hx-select picks this element out of
+// it. Re-rendering a parsed node would rewrite attributes, so the element is cut
+// from the response instead.
+func messageListMarkup(t *testing.T, body string) string {
+	t.Helper()
+	id := strings.Index(body, `id="message-list"`)
+	if id < 0 {
+		t.Fatalf("the rendered page has no #message-list region:\n%s", body)
+	}
+	start := strings.LastIndex(body[:id], "<div")
+	if start < 0 {
+		t.Fatalf("#message-list is not a div:\n%s", body)
+	}
+	depth := 0
+	for i := start; i < len(body); {
+		open := strings.Index(body[i:], "<div")
+		close := strings.Index(body[i:], "</div>")
+		if close < 0 {
+			break
+		}
+		if open >= 0 && open < close {
+			depth++
+			i += open + len("<div")
+			continue
+		}
+		depth--
+		i += close + len("</div>")
+		if depth == 0 {
+			return body[start:i]
+		}
+	}
+	t.Fatalf("#message-list is not closed:\n%s", body)
+	return ""
 }
 
 // TestMessageListRendersCachedRows pins the rows and the unread and flagged

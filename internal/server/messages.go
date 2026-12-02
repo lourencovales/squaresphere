@@ -436,8 +436,11 @@ func pageNumber(r *http.Request) int {
 	return min(n, maxMessagePage)
 }
 
-// handleMailMessages renders just the message-list fragment: the target of the
-// pagination controls' htmx requests.
+// handleMailMessages renders the mailbox page with one page of the folder's
+// list in #mail-pane: the quick filter's and the pager's target. It is the
+// document /mail renders — the same shell, folder tree and pane — so the route
+// is a page on every entry path, and a swap site's hx-select picks the list out
+// of that document (v2.0 ticket 02).
 func (s *Server) handleMailMessages(w http.ResponseWriter, r *http.Request) {
 	user, ok := UserFromContext(r.Context())
 	if !ok {
@@ -448,19 +451,29 @@ func (s *Server) handleMailMessages(w http.ResponseWriter, r *http.Request) {
 	if folder == "" {
 		folder = defaultFolder
 	}
-	page := s.messagePage(r.Context(), user, folder, pageNumber(r), listFilterFromQuery(r.URL.Query()))
+	shell := s.mailShell(r.Context(), user, folder)
+	page := s.messagePage(r.Context(), user, shell.Selected, pageNumber(r), listFilterFromQuery(r.URL.Query()))
 	page.FocusAfterSwap = r.URL.Query().Get("focus") == "list"
 	// A quick-filter change refines the current surface, so it replaces the
 	// history entry instead of adding one. htmx would take the replacement URL
-	// from the response, which is this fragment route; the header names the mail
-	// page carrying the same folder, page and filter instead. The refine marker
-	// is what distinguishes a refinement from a pager request, which pushes its
-	// own page URL and must not be replaced.
+	// from the response, which is the mail page carrying the same folder, page
+	// and filter; the header names it explicitly. The refine marker is what
+	// distinguishes a refinement from a pager request, which pushes its own page
+	// URL and must not be replaced.
 	if r.URL.Query().Get(refineParam) == "1" {
 		w.Header().Set("HX-Replace-Url", page.FilterURL())
 	}
-	if err := s.render.Render(w, r, "message-list", page); err != nil {
+	list, err := s.render.Fragment("message-list", page)
+	if err != nil {
 		s.logger.ErrorContext(r.Context(), "render message list",
+			"request_id", RequestID(r.Context()), "error", err)
+		s.renderError(w, r, http.StatusInternalServerError, "")
+		return
+	}
+	shell.Pane = list
+	shell.PaneLabel = "Message list"
+	if err := s.render.RenderPage(w, r, "mail", shell); err != nil {
+		s.logger.ErrorContext(r.Context(), "render message list page",
 			"request_id", RequestID(r.Context()), "error", err)
 		s.renderError(w, r, http.StatusInternalServerError, "")
 	}

@@ -65,6 +65,21 @@ type surfaceRegion struct {
 	mode     string // "innerHTML" or "outerHTML", as the templates declare
 }
 
+// swapAnswer is what an htmx region swap of a surface is answered with.
+type swapAnswer uint8
+
+const (
+	// swapFragment is the transition seam: the response is the region's content
+	// alone, and it is inserted where the page says the swap lands.
+	swapFragment swapAnswer = iota
+
+	// swapDocument is a converted surface: the response is the whole document,
+	// and the swap site's hx-select picks the region out of it (v2.0 ticket 02).
+	// The region the browser selects is surface.region.selector, because the
+	// measured contract makes hx-select name the same element as hx-target.
+	swapDocument
+)
+
 // surfaceDivergence records that a surface does NOT obey the invariant today, on
 // one entry path, and which ticket fixes it. It is an assertion, not a skip: the
 // table below claims the divergence is still there, and the test fails the day
@@ -98,6 +113,10 @@ type compositionSurface struct {
 	// region is where this surface's swaps land. A surface with no htmx entry
 	// at all leaves it zero and says why in swapEntry instead.
 	region surfaceRegion
+	// swap is what an htmx swap is answered with: the bare region (the
+	// transition seam) or the whole document (a converted surface). It is
+	// swapFragment when unset.
+	swap swapAnswer
 	// chrome is what the layout owes this surface's document.
 	chrome compositionChrome
 	// swapEntry explains why the surface has no htmx swap entry. Only a surface
@@ -122,9 +141,10 @@ func compositionSurfaces(t *testing.T) []compositionSurface {
 	calendarServer := func(t *testing.T) *Server { return calendarTestServer(t, nil, nil) }
 	filtersServer := func(t *testing.T) *Server { return filtersTestServer(t, nil) }
 
-	// The mailbox's region: the pane the list, the message, the compose form and
-	// the confirms are all destined to live in (scope doc §2.3). The list and the
-	// message already do; the rest are the ticket's divergence records below.
+	// The mailbox's pane: the message lives in it today, and the compose form and
+	// the confirms are destined to (scope doc §2.3). The list swaps its own
+	// #message-list instead, because a filter change must not touch the field it
+	// was typed into (v2.0 ticket 04).
 	pane := surfaceRegion{selector: "#mail-pane", mode: "innerHTML"}
 
 	return []compositionSurface{
@@ -140,16 +160,10 @@ func compositionSurfaces(t *testing.T) []compositionSurface {
 			surface: "mail", pattern: "/mail/messages",
 			query:  "?folder=INBOX",
 			server: mailServer, handler: func(s *Server) http.HandlerFunc { return s.handleMailMessages },
-			region: pane, chrome: chromeRequired,
-			diverges: []surfaceDivergence{{
-				ticket: "04 `mail`: the list route is the mailbox page",
-				entry:  entryPlain,
-				today:  "the page is the region's content: main#main holds div#message-list and no #mail-pane",
-			}, {
-				ticket: "04 `mail`: the list route is the mailbox page",
-				entry:  entrySwap,
-				today:  "the swap returns the bare list, so the region it lands in has no page to land inside",
-			}},
+			// The quick filter and the pager swap the list alone, out of the page
+			// this route now answers with.
+			region: surfaceRegion{selector: "#message-list", mode: "outerHTML"},
+			swap:   swapDocument, chrome: chromeRequired,
 		},
 		{
 			// The model the rest of 2.0 generalises: the message is a fragment
@@ -596,17 +610,40 @@ func oneComposition(t *testing.T, surface compositionSurface) []compositionProbl
 		return problems
 	}
 
-	// The swap path is applied to the page: the fragment is inserted where the
-	// page's own markup says a swap lands. A fragment that carries document
-	// chrome of its own fails here instead of nesting a second bar, main and
-	// footer in the browser.
-	fragmentBody := renderSurfaceEntryPath(t, surface, entrySwap)
-	// The context is a div, so a fragment of any element kind parses at top level;
-	// htmx's own parser takes the fragment's nodes as they come.
-	fragment, err := xhtml.ParseFragment(strings.NewReader(fragmentBody), &xhtml.Node{Type: xhtml.ElementNode, DataAtom: atom.Div, Data: "div"})
-	if err != nil {
-		add(entrySwap, "the swap fragment does not parse as HTML: %v", err)
-		return problems
+	// The swap path is applied to the page: the response — the region's content, or
+	// the whole document a converted route answers with — is inserted where the
+	// page's own markup says a swap lands. A fragment that carries document chrome
+	// of its own fails here instead of nesting a second bar, main and footer in the
+	// browser, and a document is checked for that before its region is selected.
+	response := renderSurfaceEntryPath(t, surface, entrySwap)
+	var fragment []*xhtml.Node
+	if surface.swap == swapDocument {
+		// A converted surface answers with the page; the swap site's hx-select
+		// picks the region out of it, so the browser inserts that element alone.
+		swapped, err := xhtml.Parse(strings.NewReader(response))
+		if err != nil {
+			add(entrySwap, "the swap's document does not parse as HTML: %v", err)
+			return problems
+		}
+		problems = append(problems, documentProblems(entrySwap, swapped, surface.chrome)...)
+		if got, want := documentSkeleton(swapped), pageShape; !slices.Equal(got, want) {
+			add(entrySwap, "the swap is answered with a different document than the page:\nswap: %s\npage: %s", strings.Join(got, " "), strings.Join(want, " "))
+		}
+		selected := findElement(swapped, surface.region.selector)
+		if selected == nil {
+			add(entrySwap, "the swap's document has no %s for the swap site's hx-select to pick, so the swap would delete the target", surface.region.selector)
+			return problems
+		}
+		fragment = []*xhtml.Node{selected}
+	} else {
+		// The context is a div, so a fragment of any element kind parses at top level;
+		// htmx's own parser takes the fragment's nodes as they come.
+		var err error
+		fragment, err = xhtml.ParseFragment(strings.NewReader(response), &xhtml.Node{Type: xhtml.ElementNode, DataAtom: atom.Div, Data: "div"})
+		if err != nil {
+			add(entrySwap, "the swap fragment does not parse as HTML: %v", err)
+			return problems
+		}
 	}
 	if got := len(fragment); got == 0 {
 		add(entrySwap, "the swap returned nothing to insert into %s", surface.region.selector)

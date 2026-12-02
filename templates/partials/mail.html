@@ -59,10 +59,16 @@
 {{/* A refinement of this page, not a new location: it replaces the current
      history entry rather than adding one, and the entry it leaves is the mail
      page (the server answers with HX-Replace-Url), never the /mail/messages
-     fragment route. The refine marker is what tells the list route which kind of
-     request it is; it never reaches the address bar. */}}
+     route. The refine marker is what tells the list route which kind of request
+     it is; it never reaches the address bar.
+
+     The route answers with the mailbox document on every entry path, so the swap
+     names what it wants from that document: hx-select picks #message-list out of
+     it and outerHTML puts that element back in the page (v2.0 ticket 02). The
+     target must stay this narrow: widening it to #main destroys the caret in the
+     field that started the request. */}}
 <form class="quick-filter" method="get" action="/mail" role="search" aria-label="Filter this folder"
-hx-get="/mail/messages" hx-target="#message-list" hx-swap="outerHTML"
+hx-get="/mail/messages" hx-select="#message-list" hx-target="#message-list" hx-swap="outerHTML"
 hx-trigger="input delay:250ms, search, change" hx-indicator="#message-list-loading">
 <input type="hidden" name="folder" value="{{.Selected}}">
 <input type="hidden" name="refine" value="1">

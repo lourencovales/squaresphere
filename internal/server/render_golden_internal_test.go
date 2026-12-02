@@ -21,7 +21,8 @@ var updateRenderBaseline = flag.Bool("update-render-baseline", false,
 
 // plainGETBaselines is the document a page load must render, pinned byte for
 // byte: the mailbox and the calendar, the two surfaces v2.0 ticket 03 promised
-// not to move while it replaced the layout's view model.
+// not to move while it replaced the layout's view model, and the mailbox list
+// route, whose page v2.0 ticket 04 converted from a bare list.
 //
 // This is a golden, not a substring check, on purpose: ticket 03's whole risk
 // was that restructuring the renderer shifted markup nobody was looking at. A
@@ -30,7 +31,8 @@ var updateRenderBaseline = flag.Bool("update-render-baseline", false,
 func TestPlainGETRendersTheBaseline(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		server  func(t *testing.T) *Server
+		target  string
+		server  func(*testing.T) *Server
 		handler func(*Server) http.HandlerFunc
 	}{
 		{
@@ -39,16 +41,26 @@ func TestPlainGETRendersTheBaseline(t *testing.T) {
 			handler: func(s *Server) http.HandlerFunc { return s.handleMail },
 		},
 		{
+			name:    "mail-messages",
+			target:  "/mail/messages?folder=INBOX",
+			server:  func(t *testing.T) *Server { return messageTestServer(t, &fakeMessageStore{}) },
+			handler: func(s *Server) http.HandlerFunc { return s.handleMailMessages },
+		},
+		{
 			name:    "calendar",
 			server:  func(t *testing.T) *Server { return calendarTestServer(t, nil, nil) },
 			handler: func(s *Server) http.HandlerFunc { return s.handleCalendar },
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			target := tc.target
+			if target == "" {
+				target = "/" + tc.name
+			}
 			rec := httptest.NewRecorder()
-			tc.handler(tc.server(t))(rec, messageRequest(t, "/"+tc.name))
+			tc.handler(tc.server(t))(rec, messageRequest(t, target))
 			if rec.Code != http.StatusOK {
-				t.Fatalf("a plain GET /%s returned %d, want 200:\n%s", tc.name, rec.Code, rec.Body.String())
+				t.Fatalf("a plain GET %s returned %d, want 200:\n%s", target, rec.Code, rec.Body.String())
 			}
 			got := rec.Body.Bytes()
 			path := filepath.Join("testdata", "golden", tc.name+".html")
@@ -68,11 +80,11 @@ func TestPlainGETRendersTheBaseline(t *testing.T) {
 			if bytes.Equal(got, want) {
 				return
 			}
-			t.Errorf("a plain GET /%s no longer renders the baseline %s: %s\n"+
+			t.Errorf("a plain GET %s no longer renders the baseline %s: %s\n"+
 				"If the change is intended, that is a layout change and belongs in its own "+
 				"ticket: re-capture the baseline there with -update-render-baseline, and record "+
 				"the diff in that ticket.",
-				tc.name, path, firstDifference(want, got))
+				target, path, firstDifference(want, got))
 		})
 	}
 }

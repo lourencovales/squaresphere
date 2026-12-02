@@ -217,6 +217,16 @@ func (ren *Renderer) Render(w http.ResponseWriter, r *http.Request, name string,
 	return ren.RenderStatus(w, r, http.StatusOK, name, data)
 }
 
+// RenderPage writes the template named name wrapped in the base layout whichever
+// entry path reached it. A route converted to one composition answers an htmx
+// swap with the same document a reader loads, and the swap site's hx-select
+// picks the region out of it; that is why the HX-Request branch in RenderStatus
+// is not taken here. Unconverted routes keep calling Render, whose fragment path
+// is the transition seam.
+func (ren *Renderer) RenderPage(w http.ResponseWriter, r *http.Request, name string, data any) error {
+	return ren.renderStatus(w, r, http.StatusOK, name, data, true)
+}
+
 // Fragment renders one named template as HTML for another template to embed,
 // without wrapping it in the base layout. A page that composes a surface into a
 // pane (for example the mailbox shell holding an opened message) needs the
@@ -234,6 +244,13 @@ func (ren *Renderer) Fragment(name string, data any) (template.HTML, error) {
 // Output is rendered into memory first so a template error cannot emit a
 // half-written response.
 func (ren *Renderer) RenderStatus(w http.ResponseWriter, r *http.Request, status int, name string, data any) error {
+	return ren.renderStatus(w, r, status, name, data, false)
+}
+
+// renderStatus is RenderStatus with the entry-path decision made explicit:
+// alwaysPage bypasses the htmx fragment branch, so a converted route answers
+// every path with the one document.
+func (ren *Renderer) renderStatus(w http.ResponseWriter, r *http.Request, status int, name string, data any, alwaysPage bool) error {
 	var fragment bytes.Buffer
 	if err := ren.templates.ExecuteTemplate(&fragment, name, data); err != nil {
 		return fmt.Errorf("render %q: %w", name, err)
@@ -246,7 +263,7 @@ func (ren *Renderer) RenderStatus(w http.ResponseWriter, r *http.Request, status
 	// branch go. It stays until they do, because a swap whose template still
 	// lacks hx-select would insert a whole document inside the page (the trap
 	// v2.0 ticket 02 measured).
-	if !IsHTMX(r) {
+	if alwaysPage || !IsHTMX(r) {
 		shell := shellFor(name)
 		shell.Pane = template.HTML(fragment.String())
 		var page bytes.Buffer

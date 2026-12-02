@@ -89,7 +89,7 @@
 <summary>Filter</summary>
 
 <form class="quick-filter" method="get" action="/mail" role="search" aria-label="Filter this folder"
-hx-get="/mail/messages" hx-target="#message-list" hx-swap="outerHTML"
+hx-get="/mail/messages" hx-select="#message-list" hx-target="#message-list" hx-swap="outerHTML"
 hx-trigger="input delay:250ms, search, change" hx-indicator="#message-list-loading">
 <input type="hidden" name="folder" value="INBOX">
 <input type="hidden" name="refine" value="1">

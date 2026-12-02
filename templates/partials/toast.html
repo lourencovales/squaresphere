@@ -12,7 +12,7 @@
      completed undo dismisses the toast it came from. */}}
 {{if .}}<div class="toast">
 <p class="toast-message">{{.Message}}</p>
-<form class="toast-form" method="post" action="{{.UndoURL}}" hx-post="{{.UndoURL}}" hx-target="#message-list" hx-swap="outerHTML">
+<form class="toast-form" method="post" action="{{.UndoURL}}" hx-post="{{.UndoURL}}" hx-select="#message-list" hx-target="#message-list" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <input type="hidden" name="folder" value="{{.Folder}}">
 <input type="hidden" name="page" value="{{.Page}}">

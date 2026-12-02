@@ -23,7 +23,7 @@
 {{if .Filtering}}<a class="quick-filter-clear" href="{{.ClearFilterURL}}" hx-get="{{.ClearFilterURL}}" hx-target="#main" hx-swap="innerHTML">Clear filter</a>{{end}}
 </div>
 {{if .Syncing}}<p class="message-syncing" role="status">{{.SyncingLabel}}</p>{{end}}
-{{if .Messages}}{{if .Bulk}}<form id="bulk-form" class="bulk-form" method="post" action="{{.BulkFlagURL}}" hx-post="{{.BulkFlagURL}}" hx-target="#message-list" hx-swap="outerHTML" hx-indicator="#message-list-loading">
+{{if .Messages}}{{if .Bulk}}<form id="bulk-form" class="bulk-form" method="post" action="{{.BulkFlagURL}}" hx-post="{{.BulkFlagURL}}" hx-select="#message-list" hx-target="#message-list" hx-swap="outerHTML" hx-indicator="#message-list-loading">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <input type="hidden" name="folder" value="{{.Folder}}">
 <input type="hidden" name="page" value="{{.Page}}">
@@ -51,8 +51,8 @@
 {{if or .HasPrev .HasNext}}<nav class="message-pager" aria-label="Pagination">
 {{/* href and hx-push-url are the mail page (what a browser without htmx follows,
      and what a traversal restores); hx-get is the list fragment htmx swaps. */}}
-{{if .HasPrev}}<a class="pager-newer" id="message-pager-newer" href="{{.PrevPageURL}}" hx-get="{{.PrevURL}}" hx-push-url="{{.PrevPageURL}}" hx-target="#message-list" hx-swap="outerHTML">Newer</a>{{end}}
+{{if .HasPrev}}<a class="pager-newer" id="message-pager-newer" href="{{.PrevPageURL}}" hx-get="{{.PrevURL}}" hx-push-url="{{.PrevPageURL}}" hx-select="#message-list" hx-target="#message-list" hx-swap="outerHTML">Newer</a>{{end}}
 <span class="pager-page">Page {{.Page}}</span>
-{{if .HasNext}}<a class="pager-older" id="message-pager-older" href="{{.NextPageURL}}" hx-get="{{.NextURL}}" hx-push-url="{{.NextPageURL}}" hx-target="#message-list" hx-swap="outerHTML">Older</a>{{end}}
+{{if .HasNext}}<a class="pager-older" id="message-pager-older" href="{{.NextPageURL}}" hx-get="{{.NextURL}}" hx-push-url="{{.NextPageURL}}" hx-select="#message-list" hx-target="#message-list" hx-swap="outerHTML">Older</a>{{end}}
 </nav>{{end}}
 {{end}}

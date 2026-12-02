@@ -408,8 +408,10 @@ func TestMessageListOmitsTheMoveControlWithoutMOVE(t *testing.T) {
 	s := bulkMoveTestServer(t, store, &fakeBulkActions{}, folders, &fakeMoveProbe{available: false})
 
 	body := renderBulkList(t, s, "/mail/messages?folder=INBOX")
-	if folders.calls != 0 {
-		t.Errorf("folder LIST calls = %d without MOVE, want 0 (the destination tree is not built)", folders.calls)
+	// The shell lists the folder tree once for every mailbox page; without MOVE
+	// there is no second listing to build a destination tree from.
+	if folders.calls != 1 {
+		t.Errorf("folder LIST calls = %d without MOVE, want 1 (the shell's own tree, and no destination tree)", folders.calls)
 	}
 
 	for _, unwanted := range []string{`id="bulk-move-dest"`, "bulk-move", `class="bulk-move-label"`} {

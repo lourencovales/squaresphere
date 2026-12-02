@@ -210,6 +210,8 @@ func main() {
 		checkInvitation(ctx, base, env)
 		// CHECK: j/k move the row selection and ? toggles the shortcut help.
 		checkKeyboard(ctx, base)
+		// CHECK: the quick filter's swap keeps the caret in the field that typed it.
+		checkFilterCaret(ctx, base)
 		// CHECK: the message actions stay complete at desktop and fold behind a
 		// keyboard-reachable disclosure at phone width. The dark-mail toggle is one
 		// of them and renders only for a frame body, so this check asks for HTML
@@ -232,6 +234,7 @@ func main() {
 		addResult("SEARCH", "SKIP", "login did not reach /mail")
 		addResult("IMIP", "SKIP", "login did not reach /mail")
 		addResult("KEYBOARD", "SKIP", "login did not reach /mail")
+		addResult("FILTER-CARET", "SKIP", "login did not reach /mail")
 		addResult("MESSAGE-ACTIONS", "SKIP", "login did not reach /mail")
 		addResult("LEAVE-LINK", "SKIP", "login did not reach /mail")
 		addResult("ESCAPE-DELETE-UNDO", "SKIP", "login did not reach /mail")
@@ -1934,6 +1937,116 @@ func checkKeyboard(ctx context.Context, base string) {
 			"j typed into the focused quick filter stayed in the field; Enter on the focused row opened it (%q, %d cache-stale row(s) skipped)",
 		strings.Join(cursorTrail, ", "), checked.Count, unchecked.Count, checked.Bar, unchecked.Bar,
 		h0, h1, h2, gateBefore.Current, gateAfter.Current, gateBar, opened, staleRows))
+}
+
+// ---------- CHECK: the quick filter keeps its caret across a swap ----------
+
+// filterSwapState is what the browser can see of the quick filter after a
+// filtered list swap: the field's value, what holds focus, and whether the list
+// node the request started from is still the one on screen. It also carries the
+// page's skeleton counts and the address bar, so a swap that lands but nests a
+// second document cannot read as a pass.
+type filterSwapState struct {
+	Value    string `json:"value"`
+	Active   string `json:"active"`
+	Focused  bool   `json:"focused"`
+	Caret    int    `json:"caret"`
+	Replaced bool   `json:"replaced"`
+	Mains    int    `json:"mains"`
+	Lists    int    `json:"lists"`
+	URL      string `json:"url"`
+}
+
+func readFilterSwapState(ctx context.Context) filterSwapState {
+	st, _ := evalJSON[filterSwapState](ctx, 5*time.Second, `(() => {
+		const f = document.getElementById('quick-filter-q');
+		const list = document.getElementById('message-list');
+		const active = document.activeElement;
+		return {
+			value: f ? f.value : '',
+			active: active ? (active.id || active.tagName.toLowerCase()) : '',
+			focused: !!f && active === f,
+			caret: f && typeof f.selectionStart === 'number' ? f.selectionStart : -1,
+			replaced: !!list && list.dataset.swapProbe !== 'before',
+			mains: document.querySelectorAll('main#main').length,
+			lists: document.querySelectorAll('#message-list').length,
+			url: location.pathname + location.search,
+		};
+	})()`)
+	return st
+}
+
+// checkFilterCaret proves the failure that reads as "the filter is broken": the
+// quick filter swaps the list out of the mailbox document, and the field that
+// started the request must keep its value and its DOM focus. It marks the list
+// node before typing, so the final reading cannot be satisfied by a page that
+// never swapped, and it types with real CDP keystrokes because htmx 4 ignores
+// synthetic input events (the dev-environment gotcha).
+func checkFilterCaret(ctx context.Context, base string) {
+	const typed = "Fixture"
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Navigate(base+"/mail"),
+		chromedp.WaitVisible(chromedp.CSS("#quick-filter-q")),
+		chromedp.WaitVisible(chromedp.CSS("#message-list")),
+	); err != nil {
+		addResult("FILTER-CARET", "FAIL", fmt.Sprintf("the mailbox page did not render its quick filter and list: %v", err))
+		return
+	}
+	if _, err := evalJSON[bool](ctx, 5*time.Second, `(() => {
+		document.getElementById('message-list').dataset.swapProbe = 'before';
+		return true;
+	})()`); err != nil {
+		addResult("FILTER-CARET", "FAIL", fmt.Sprintf("could not mark the list node before typing: %v", err))
+		return
+	}
+
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.Click(chromedp.CSS("#quick-filter-q")),
+		chromedp.SendKeys(chromedp.CSS("#quick-filter-q"), typed),
+	); err != nil {
+		addResult("FILTER-CARET", "FAIL", fmt.Sprintf("typing %q into the quick filter failed: %v", typed, err))
+		return
+	}
+
+	landed := pollState(
+		func() filterSwapState { return readFilterSwapState(ctx) },
+		func(st filterSwapState) bool {
+			return st.Replaced && strings.Contains(st.URL, "q="+typed)
+		},
+		15*time.Second,
+	)
+	if !landed.Replaced {
+		addResult("FILTER-CARET", "FAIL", fmt.Sprintf(
+			"typing %q never replaced the list node (url %q)", typed, landed.URL))
+		return
+	}
+	if !strings.Contains(landed.URL, "q="+typed) {
+		addResult("FILTER-CARET", "FAIL", fmt.Sprintf(
+			"the filtered swap did not settle on a /mail?…&q=%s page URL (url %q)", typed, landed.URL))
+		return
+	}
+	if strings.Contains(landed.URL, "refine") {
+		addResult("FILTER-CARET", "FAIL", fmt.Sprintf("the refine marker reached the address bar: %q", landed.URL))
+		return
+	}
+	// The swap must leave the one document intact: a whole response inserted into
+	// the target nests a second main and a second list, the composition failure a
+	// server-side test cannot see in the browser.
+	if landed.Mains != 1 || landed.Lists != 1 {
+		addResult("FILTER-CARET", "FAIL", fmt.Sprintf(
+			"the filtered swap left %d main#main and %d #message-list (want 1 and 1): the swap is not narrow",
+			landed.Mains, landed.Lists))
+		return
+	}
+	if landed.Value != typed || !landed.Focused || landed.Active != "quick-filter-q" || landed.Caret != len(typed) {
+		addResult("FILTER-CARET", "FAIL", fmt.Sprintf(
+			"the swap moved the caret: value %q (want %q), activeElement %q (want quick-filter-q), focused %v, caret %d (want %d)",
+			landed.Value, typed, landed.Active, landed.Focused, landed.Caret, len(typed)))
+		return
+	}
+	addResult("FILTER-CARET", "PASS", fmt.Sprintf(
+		"typing %q swapped the list out of the mailbox document (%q) and left value %q, focus on %q and caret at %d; one main#main and one #message-list",
+		typed, landed.URL, landed.Value, landed.Active, landed.Caret))
 }
 
 // ---------- CHECK: message actions at desktop and phone width (ticket 05) ----------

@@ -138,7 +138,7 @@ func bulkListRequest(t *testing.T, target string) *http.Request {
 }
 
 // renderBulkList drives handleMailMessages and asserts a 200, returning the
-// fragment body.
+// list region's markup out of the mailbox document it now answers with.
 func renderBulkList(t *testing.T, s *Server, target string) string {
 	t.Helper()
 	rec := httptest.NewRecorder()
@@ -146,7 +146,7 @@ func renderBulkList(t *testing.T, s *Server, target string) string {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("handleMailMessages(%s) status = %d, want 200", target, rec.Code)
 	}
-	return rec.Body.String()
+	return messageListMarkup(t, rec.Body.String())
 }
 
 // bulkBody renders one bulk request through the given handler and returns the
