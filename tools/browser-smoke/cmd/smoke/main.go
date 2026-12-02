@@ -3080,7 +3080,7 @@ const calendarViewsProbeJS = `(() => {
 	const from = document.querySelector('#calendar .calendar-form input[name=from]');
 	return {
 		url: location.pathname + location.search,
-		shell: !!document.querySelector('.mail-toolbar, .app-bar'),
+		shell: !!document.querySelector('.mail-band, .app-bar'),
 		grid: !!document.querySelector('#calendar .calendar-grid'),
 		cells: document.querySelectorAll('#calendar .calendar-grid .calendar-cell').length,
 		caption: (document.querySelector('#calendar .calendar-grid caption') || {}).textContent || '',
@@ -4625,7 +4625,7 @@ const historyProbeJS = `(() => ({
 	url: location.pathname + location.search,
 	current: (document.querySelector('.folder-list a[aria-current="page"]') || {}).id || '',
 	rows: document.querySelectorAll('.message-link').length,
-	shell: !!document.querySelector('.mail-body') && !!document.querySelector('.mail-toolbar') && !!document.querySelector('#folder-list'),
+	shell: !!document.querySelector('.mail-body') && !!document.querySelector('.mail-band') && !!document.querySelector('#folder-list'),
 	message: !!document.querySelector('.message-view'),
 }))()`
 
@@ -4694,7 +4694,7 @@ func describePane(ctx context.Context) string {
 		const err = document.querySelector('.message-error, .error-fragment, [role="alert"]');
 		return {
 			url: location.pathname + location.search,
-		shell: !!document.querySelector('.mail-toolbar, .app-bar'),
+		shell: !!document.querySelector('.mail-band, .app-bar'),
 			busy: !!document.querySelector('.htmx-request'),
 			sel: document.querySelectorAll('[data-message-row]').length,
 			error: err ? err.textContent.trim().slice(0, 120) : '',

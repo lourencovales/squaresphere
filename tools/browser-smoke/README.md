@@ -212,7 +212,7 @@ fixture corpus, so the run measures rows rather than an empty page.
 
 | group | metrics | measured on |
 | --- | --- | --- |
-| chrome and row pitch | `mail.chrome-above` (top of the first message row — every pixel of chrome above the list), `mail.toolbar-height`, `mail.modebar-height`, `mail.footer-height`, `mail.row-pitch`, `calendar.week-row-height` | `/mail`, `/calendar` |
+| chrome and row pitch | `mail.chrome-above` (top of the first message row — every pixel of chrome above the list), `mail.band-height`, `mail.modebar-height`, `mail.footer-height`, `mail.row-pitch`, `calendar.week-row-height` | `/mail`, `/calendar` |
 | footer stickiness | `mail.footer-gap` = the gap between the footer's bottom edge and the viewport bottom, with `/mail` scrolled 600px down | `/mail` |
 | lane width and edges | `mail.subject-lane`, `search.subject-lane`, `page.content-left`, `compose.content-left`, `search.content-left`, `compose.field-pitch` | `/mail`, `/mail/search`, `/contacts`, `/settings`, `/compose` |
 | content fill | `mail.content-fill`, `calendar.content-fill`, `search.results-fill`, `compose.content-fill` = the surface's width ÷ `window.innerWidth`, as a percentage | `/mail`, `/calendar`, `/mail/search`, `/compose` |
