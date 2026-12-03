@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 	"time"
@@ -275,5 +276,57 @@ func TestPingReportsAHealthyDatabase(t *testing.T) {
 	db := newTestDB(t)
 	if err := db.Ping(t.Context()); err != nil {
 		t.Errorf("Ping = %v, want nil", err)
+	}
+}
+
+// TestListFilteredMatchesAttachmentVerdict is the SQLite half of the Attachments
+// chip's regression guard: the verdict is the envelope document's
+// has_attachment, so the criterion matches a row that carries it and skips one
+// that does not, and the count agrees with the page.
+func TestListFilteredMatchesAttachmentVerdict(t *testing.T) {
+	db := newTestDB(t)
+	st := NewStore(db)
+	repo := NewEnvelopeRepository(db)
+	ctx := t.Context()
+	userID := newUser(t, st, "filtered-attachments@example.org")
+	base := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+
+	withAttachment := bytes.Replace(
+		searchEnvelope("Invoice with a PDF", "Alice Example", "alice", "Bob", "bob"),
+		[]byte("{"), []byte(`{"has_attachment":true,`), 1)
+	rows := []cache.Envelope{
+		{
+			UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UID: 20,
+			Flags:        cacheFlagSeen,
+			Envelope:     withAttachment,
+			InternalDate: base.Add(time.Hour), Size: 100,
+		},
+		{
+			UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UID: 21,
+			Flags:        cacheFlagSeen,
+			Envelope:     searchEnvelope("Plain note", "Carol Example", "carol", "Bob", "bob"),
+			InternalDate: base.Add(2 * time.Hour), Size: 200,
+		},
+	}
+	for _, e := range rows {
+		if err := repo.Upsert(ctx, e); err != nil {
+			t.Fatalf("upsert uid %d: %v", e.UID, err)
+		}
+	}
+
+	got, err := repo.ListFiltered(ctx, userID, "INBOX", 1000, cache.ListFilter{Attachments: true}, 10, 0)
+	if err != nil {
+		t.Fatalf("ListFiltered(attachments): %v", err)
+	}
+	if uids := sqliteFilteredUIDs(got); len(uids) != 1 || uids[0] != 20 {
+		t.Errorf("attachment filter uids = %v, want [20]", uids)
+	}
+
+	n, err := repo.CountFiltered(ctx, userID, "INBOX", 1000, cache.ListFilter{Attachments: true})
+	if err != nil {
+		t.Fatalf("CountFiltered(attachments): %v", err)
+	}
+	if n != 1 {
+		t.Errorf("attachment count = %d, want 1", n)
 	}
 }

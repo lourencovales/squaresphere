@@ -242,6 +242,15 @@ func listFilterConds(userID int64, mailbox string, uidValidity uint32, f cache.L
 	}
 	conds = append(conds, "(flags & ?) = ?", "(flags & ?) = 0")
 	args = append(args, f.HasFlags, f.HasFlags, f.NotFlags)
+	// has_attachment is the app's own BODYSTRUCTURE verdict stored in the
+	// envelope document, not an IMAP flag, so it is read from the JSON: a row
+	// without the key extracts NULL and fails the comparison.
+	attachment := 0
+	if f.Attachments {
+		attachment = 1
+	}
+	conds = append(conds, "(? = 0 OR json_extract(envelope, '$.has_attachment') = 1)")
+	args = append(args, attachment)
 	return conds, args
 }
 

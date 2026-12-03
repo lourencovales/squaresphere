@@ -19,12 +19,11 @@ import (
 // Flag bit positions in envelope_cache.flags. A message's flags are stored as a
 // bitmask so a flag change is a single UPDATE.
 const (
-	FlagSeen          int32 = 1 << 0
-	FlagDeleted       int32 = 1 << 1
-	FlagAnswered      int32 = 1 << 2
-	FlagFlagged       int32 = 1 << 3
-	FlagDraft         int32 = 1 << 4
-	FlagHasAttachment int32 = 1 << 16
+	FlagSeen     int32 = 1 << 0
+	FlagDeleted  int32 = 1 << 1
+	FlagAnswered int32 = 1 << 2
+	FlagFlagged  int32 = 1 << 3
+	FlagDraft    int32 = 1 << 4
 )
 
 // listHeaderFields are the headers fetched for a message list. Fetching only
@@ -45,15 +44,18 @@ type Address struct {
 // envelope_cache.envelope JSONB column. It holds only what a message list
 // renders and never body content.
 type Envelope struct {
-	Subject       string    `json:"subject,omitempty"`
-	From          []Address `json:"from,omitempty"`
-	To            []Address `json:"to,omitempty"`
-	Cc            []Address `json:"cc,omitempty"`
-	Date          time.Time `json:"date,omitzero"`
-	MessageID     string    `json:"message_id,omitempty"`
-	InReplyTo     []string  `json:"in_reply_to,omitempty"`
-	References    []string  `json:"references,omitempty"`
-	HasAttachment bool      `json:"has_attachment,omitempty"`
+	Subject    string    `json:"subject,omitempty"`
+	From       []Address `json:"from,omitempty"`
+	To         []Address `json:"to,omitempty"`
+	Cc         []Address `json:"cc,omitempty"`
+	Date       time.Time `json:"date,omitzero"`
+	MessageID  string    `json:"message_id,omitempty"`
+	InReplyTo  []string  `json:"in_reply_to,omitempty"`
+	References []string  `json:"references,omitempty"`
+	// HasAttachment is the BODYSTRUCTURE attachment verdict. It is the only
+	// store the app keeps for the paperclip and for the quick filter's
+	// Attachments chip, which reads it back as envelope->>'has_attachment'.
+	HasAttachment bool `json:"has_attachment,omitempty"`
 }
 
 // flagsBitmask folds the IMAP flags into the envelope_cache bitmask. Unknown
@@ -173,7 +175,10 @@ func messageIDs(s string) []string {
 // decided for itself — a message whose only attachment is a named text/plain
 // part was listed by the reader and showed no paperclip. No part bytes are read
 // here: every input Classify reads (media type, disposition, name, Content-ID)
-// is in the BODYSTRUCTURE the list already fetched.
+// is in the BODYSTRUCTURE the list already fetched. The verdict is written to
+// the envelope document and not to a flags bit: it is derived here, not an IMAP
+// flag the server reports, and the quick filter reads it as
+// envelope->>'has_attachment'.
 func hasAttachment(bs goimap.BodyStructure) bool {
 	if bs == nil {
 		return false

@@ -37,9 +37,11 @@ func TestListFilterFromQueryParsesTextAndChips(t *testing.T) {
 	}
 }
 
-// TestListFilterStoreFilterMapsChipsToFlagBits pins the bitmask each chip sets,
-// including Unread's negation: it selects messages whose \Seen bit is clear.
-func TestListFilterStoreFilterMapsChipsToFlagBits(t *testing.T) {
+// TestListFilterStoreFilterMapsChipsToCriteria pins what each chip asks the
+// store for, including Unread's negation: it selects messages whose \Seen bit is
+// clear. Attachments is its own criterion, not a flag bit, because the verdict
+// lives in the envelope document.
+func TestListFilterStoreFilterMapsChipsToCriteria(t *testing.T) {
 	cases := []struct {
 		name string
 		in   listFilter
@@ -48,12 +50,13 @@ func TestListFilterStoreFilterMapsChipsToFlagBits(t *testing.T) {
 		{name: "text only", in: listFilter{Text: "ann"}, want: cache.ListFilter{Text: "ann"}},
 		{name: "unread", in: listFilter{Unread: true}, want: cache.ListFilter{NotFlags: imap.FlagSeen}},
 		{name: "flagged", in: listFilter{Flagged: true}, want: cache.ListFilter{HasFlags: imap.FlagFlagged}},
-		{name: "attachments", in: listFilter{Attachments: true}, want: cache.ListFilter{HasFlags: imap.FlagHasAttachment}},
+		{name: "attachments", in: listFilter{Attachments: true}, want: cache.ListFilter{Attachments: true}},
 		{name: "all", in: listFilter{Text: "ann", Unread: true, Flagged: true, Attachments: true},
 			want: cache.ListFilter{
-				Text:     "ann",
-				HasFlags: imap.FlagFlagged | imap.FlagHasAttachment,
-				NotFlags: imap.FlagSeen,
+				Text:        "ann",
+				HasFlags:    imap.FlagFlagged,
+				NotFlags:    imap.FlagSeen,
+				Attachments: true,
 			}},
 	}
 	for _, c := range cases {
@@ -78,9 +81,9 @@ func TestMessageListPassesFilterToStore(t *testing.T) {
 		t.Error("filtered request reached the store with Filtering = false")
 	}
 	want := cache.ListFilter{
-		Text:     "invoice",
-		HasFlags: imap.FlagHasAttachment,
-		NotFlags: imap.FlagSeen,
+		Text:        "invoice",
+		NotFlags:    imap.FlagSeen,
+		Attachments: true,
 	}
 	if store.lastQuery.Filter != want {
 		t.Errorf("store filter = %+v, want %+v", store.lastQuery.Filter, want)

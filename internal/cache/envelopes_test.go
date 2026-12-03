@@ -597,8 +597,9 @@ WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3
            OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($4)) > 0))
   AND (flags & $5) = $5
   AND (flags & $6) = 0
+  AND (NOT $7 OR envelope->>'has_attachment' = 'true')
 ORDER BY internaldate DESC NULLS LAST, uid DESC
-LIMIT $7 OFFSET $8`
+LIMIT $8 OFFSET $9`
 
 	goldenCountFilteredSQL = `
 SELECT count(*)
@@ -609,7 +610,8 @@ WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3
         WHERE strpos(lower(coalesce(a->>'name', '')), lower($4)) > 0
            OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($4)) > 0))
   AND (flags & $5) = $5
-  AND (flags & $6) = 0`
+  AND (flags & $6) = 0
+  AND (NOT $7 OR envelope->>'has_attachment' = 'true')`
 
 	goldenSearchSQL = `SELECT ` + envelopeColumns + `
 FROM envelope_cache
@@ -740,7 +742,7 @@ func TestEnvelopesListAndCountShareOnePredicate(t *testing.T) {
 				return err
 			},
 			wantSQL:  goldenListFilteredSQL,
-			wantArgs: append(append([]any{}, base...), "", int32(0), int32(0), limit, offset),
+			wantArgs: append(append([]any{}, base...), "", int32(0), int32(0), false, limit, offset),
 		},
 		{
 			name: "ListFiltered/text and flags",
@@ -749,7 +751,7 @@ func TestEnvelopesListAndCountShareOnePredicate(t *testing.T) {
 				return err
 			},
 			wantSQL:  goldenListFilteredSQL,
-			wantArgs: append(append([]any{}, base...), "invoice", int32(1), int32(4), limit, offset),
+			wantArgs: append(append([]any{}, base...), "invoice", int32(1), int32(4), false, limit, offset),
 		},
 		{
 			name: "CountFiltered/zero filter",
@@ -758,7 +760,7 @@ func TestEnvelopesListAndCountShareOnePredicate(t *testing.T) {
 				return err
 			},
 			wantSQL:  goldenCountFilteredSQL,
-			wantArgs: append(append([]any{}, base...), "", int32(0), int32(0)),
+			wantArgs: append(append([]any{}, base...), "", int32(0), int32(0), false),
 		},
 		{
 			name: "CountFiltered/text and flags",
@@ -767,7 +769,7 @@ func TestEnvelopesListAndCountShareOnePredicate(t *testing.T) {
 				return err
 			},
 			wantSQL:  goldenCountFilteredSQL,
-			wantArgs: append(append([]any{}, base...), "invoice", int32(1), int32(4)),
+			wantArgs: append(append([]any{}, base...), "invoice", int32(1), int32(4), false),
 		},
 		{
 			name: "Search/zero filter",
@@ -875,7 +877,7 @@ func TestEnvelopePredicateHelpersMatchTheCapturedSQL(t *testing.T) {
 	before := since.Add(48 * time.Hour)
 
 	listFilter := ListFilter{Text: "invoice", HasFlags: 1, NotFlags: 4}
-	wantListArgs := []any{userID, mailbox, uidValidity, "invoice", int32(1), int32(4)}
+	wantListArgs := []any{userID, mailbox, uidValidity, "invoice", int32(1), int32(4), false}
 	gotListFilter, gotListArgs := listFilterConds(userID, mailbox, uidValidity, listFilter)
 	if want := predicateOf(t, goldenListFilteredSQL); gotListFilter != want {
 		t.Errorf("listFilterConds mismatch\n--- got ---\n%s\n--- want ---\n%s", gotListFilter, want)

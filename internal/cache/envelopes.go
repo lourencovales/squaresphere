@@ -35,13 +35,18 @@ type Envelope struct {
 // ListFilter narrows a cached message list without leaving the envelope
 // cache. Text matches the decoded Subject or any From display name or
 // mailbox@host, case-insensitively — the quick filter's one field. HasFlags
-// requires every bit in the mask; NotFlags requires every bit clear. The
-// attachment chip is HasFlags with the cached attachment bit, so this type does
-// not duplicate the protocol's flag constants.
+// requires every bit in the mask; NotFlags requires every bit clear.
+//
+// Attachments is its own criterion rather than a flag bit: has_attachment is a
+// verdict this app derives from BODYSTRUCTURE, not an IMAP flag, so it lives in
+// the envelope document (read back as envelope->>'has_attachment') and the
+// flags column stays a faithful decode of the server's flag set. Folded into
+// HasFlags the chip could never match, because nothing writes that bit.
 type ListFilter struct {
-	Text     string
-	HasFlags int32
-	NotFlags int32
+	Text        string
+	HasFlags    int32
+	NotFlags    int32
+	Attachments bool
 }
 
 // EnvelopeStore is the envelope_cache surface the server's message list,
@@ -297,7 +302,9 @@ func listFilterConds(userID int64, mailbox string, uidValidity uint32, f ListFil
         WHERE strpos(lower(coalesce(a->>'name', '')), lower($4)) > 0
            OR strpos(lower(coalesce(a->>'mailbox', '') || '@' || coalesce(a->>'host', '')), lower($4)) > 0))
   AND (flags & $5) = $5
-  AND (flags & $6) = 0`, []any{userID, mailbox, uidValidity, f.Text, f.HasFlags, f.NotFlags}
+  AND (flags & $6) = 0
+  AND (NOT $7 OR envelope->>'has_attachment' = 'true')`,
+		[]any{userID, mailbox, uidValidity, f.Text, f.HasFlags, f.NotFlags, f.Attachments}
 }
 
 // SetFlag sets or clears the bits in flag on the envelope keyed by

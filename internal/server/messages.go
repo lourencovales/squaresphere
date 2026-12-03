@@ -164,7 +164,7 @@ func (f listFilter) storeFilter() cache.ListFilter {
 		out.HasFlags |= imap.FlagFlagged
 	}
 	if f.Attachments {
-		out.HasFlags |= imap.FlagHasAttachment
+		out.Attachments = true
 	}
 	return out
 }

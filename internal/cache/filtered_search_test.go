@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 	"time"
@@ -270,5 +271,57 @@ func TestEnvelopeSearchAllSpansMailboxesAndPages(t *testing.T) {
 	}
 	if _, err := repo.SearchAll(ctx, userID, SearchFilter{}, 10, -1); err == nil {
 		t.Error("SearchAll(offset -1) returned no error")
+	}
+}
+
+// TestEnvelopeListFilteredMatchesAttachmentVerdict is the regression guard for
+// the Attachments chip returning nothing: the verdict is the envelope document's
+// has_attachment, which sync writes, and the filter reads it there rather than
+// from a flag bit no writer ever set. A message the classifier called an
+// attachment must come back, and one it did not must not — the criterion is in
+// the join between the filter and the stored row, so this test spans it.
+func TestEnvelopeListFilteredMatchesAttachmentVerdict(t *testing.T) {
+	pool := testPool(t)
+	repo := NewEnvelopeRepository(pool)
+	ctx := t.Context()
+	userID := createUser(t, pool, "filtered-attachments")
+	base := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+
+	withAttachment := searchEnvelope("Invoice with a PDF", "Alice Example", "alice", "Bob", "bob")
+	withAttachment = bytes.Replace(withAttachment, []byte("{"), []byte(`{"has_attachment":true,`), 1)
+	rows := []Envelope{
+		{
+			UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UID: 20,
+			Flags:        testFlagSeen,
+			Envelope:     withAttachment,
+			InternalDate: base.Add(time.Hour), Size: 100,
+		},
+		{
+			UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UID: 21,
+			Flags:        testFlagSeen,
+			Envelope:     searchEnvelope("Plain note", "Carol Example", "carol", "Bob", "bob"),
+			InternalDate: base.Add(2 * time.Hour), Size: 200,
+		},
+	}
+	for _, e := range rows {
+		if err := repo.Upsert(ctx, e); err != nil {
+			t.Fatalf("upsert uid %d: %v", e.UID, err)
+		}
+	}
+
+	got, err := repo.ListFiltered(ctx, userID, "INBOX", 1000, ListFilter{Attachments: true}, 10, 0)
+	if err != nil {
+		t.Fatalf("ListFiltered(attachments): %v", err)
+	}
+	if uids := filteredUIDs(got); len(uids) != 1 || uids[0] != 20 {
+		t.Errorf("attachment filter uids = %v, want [20] (the row whose verdict is true)", uids)
+	}
+
+	n, err := repo.CountFiltered(ctx, userID, "INBOX", 1000, ListFilter{Attachments: true})
+	if err != nil {
+		t.Fatalf("CountFiltered(attachments): %v", err)
+	}
+	if n != 1 {
+		t.Errorf("attachment count = %d, want 1", n)
 	}
 }

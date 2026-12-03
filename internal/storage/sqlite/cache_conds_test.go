@@ -25,7 +25,8 @@ const (
   AND mailbox = ?
   AND uidvalidity = ?
   AND (flags & ?) = ?
-  AND (flags & ?) = 0`
+  AND (flags & ?) = 0
+  AND (? = 0 OR json_extract(envelope, '$.has_attachment') = 1)`
 
 	// A term of three or more characters is answered by the trigram index, and
 	// the from criterion shares the same one field with the subject.
@@ -34,7 +35,8 @@ const (
   AND uidvalidity = ?
   AND envelope_cache.rowid IN (SELECT rowid FROM envelope_fts WHERE envelope_fts MATCH ?)
   AND (flags & ?) = ?
-  AND (flags & ?) = 0`
+  AND (flags & ?) = 0
+  AND (? = 0 OR json_extract(envelope, '$.has_attachment') = 1)`
 
 	// A term shorter than three characters has no trigram and falls back to the
 	// JSON scan: one argument per criterion for the subject, two for the address
@@ -47,7 +49,17 @@ const (
         WHERE instr(lower(coalesce(json_extract(a.value, '$.name'), '')), lower(?)) > 0
            OR instr(lower(coalesce(json_extract(a.value, '$.mailbox'), '') || '@' || coalesce(json_extract(a.value, '$.host'), '')), lower(?)) > 0))
   AND (flags & ?) = ?
-  AND (flags & ?) = 0`
+  AND (flags & ?) = 0
+  AND (? = 0 OR json_extract(envelope, '$.has_attachment') = 1)`
+
+	// The attachment criterion is its own guarded predicate, not a flag bit: the
+	// verdict lives in the envelope JSON.
+	goldenSQLiteListFilterAttachments = `user_id = ?
+  AND mailbox = ?
+  AND uidvalidity = ?
+  AND (flags & ?) = ?
+  AND (flags & ?) = 0
+  AND (? = 0 OR json_extract(envelope, '$.has_attachment') = 1)`
 
 	// No filter: the folder criterion is two columns, and the flags close it.
 	goldenSQLiteSearchZero = `user_id = ?
@@ -126,7 +138,7 @@ func TestSQLitePredicateHelpersMatchTheCapturedSQL(t *testing.T) {
 			name:     "ListFiltered/zero filter",
 			run:      func() ([]string, []any) { return listFilterConds(userID, mailbox, uidValidity, cache.ListFilter{}) },
 			wantSQL:  goldenSQLiteListFilterZero,
-			wantArgs: []any{userID, mailbox, uidValidity, int32(0), int32(0), int32(0)},
+			wantArgs: []any{userID, mailbox, uidValidity, int32(0), int32(0), int32(0), 0},
 		},
 		{
 			name: "ListFiltered/text and flags",
@@ -134,7 +146,7 @@ func TestSQLitePredicateHelpersMatchTheCapturedSQL(t *testing.T) {
 				return listFilterConds(userID, mailbox, uidValidity, cache.ListFilter{Text: "invoice", HasFlags: 1, NotFlags: 4})
 			},
 			wantSQL:  goldenSQLiteListFilterText,
-			wantArgs: []any{userID, mailbox, uidValidity, `(subject : "invoice" OR {from_names from_addrs} : "invoice")`, int32(1), int32(1), int32(4)},
+			wantArgs: []any{userID, mailbox, uidValidity, `(subject : "invoice" OR {from_names from_addrs} : "invoice")`, int32(1), int32(1), int32(4), 0},
 		},
 		{
 			name: "ListFiltered/short term",
@@ -142,7 +154,15 @@ func TestSQLitePredicateHelpersMatchTheCapturedSQL(t *testing.T) {
 				return listFilterConds(userID, mailbox, uidValidity, cache.ListFilter{Text: "in"})
 			},
 			wantSQL:  goldenSQLiteListFilterShortTerm,
-			wantArgs: []any{userID, mailbox, uidValidity, "in", "in", "in", int32(0), int32(0), int32(0)},
+			wantArgs: []any{userID, mailbox, uidValidity, "in", "in", "in", int32(0), int32(0), int32(0), 0},
+		},
+		{
+			name: "ListFiltered/attachments",
+			run: func() ([]string, []any) {
+				return listFilterConds(userID, mailbox, uidValidity, cache.ListFilter{Attachments: true})
+			},
+			wantSQL:  goldenSQLiteListFilterAttachments,
+			wantArgs: []any{userID, mailbox, uidValidity, int32(0), int32(0), int32(0), 1},
 		},
 		{
 			name:     "Search/zero filter",
