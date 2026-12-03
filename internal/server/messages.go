@@ -404,6 +404,11 @@ type MessageStore interface {
 	// realtime poll arming can push an immediate swap; a cold or still-filling
 	// folder always reports false so the poll cannot hot-loop on its progress.
 	SyncFolder(ctx context.Context, q MessageQuery) (changed bool, err error)
+	// ForgetMessage drops the cached row of one message the IMAP server no
+	// longer holds, so the folder's next render stops listing it. A warm folder
+	// never re-validates its cache, so without this a ghost row created by
+	// another client's expunge stays listed until the folder goes cold.
+	ForgetMessage(ctx context.Context, userID int64, mailbox string, uid uint32) error
 }
 
 // WithMessages supplies the message store. A server built without it renders an

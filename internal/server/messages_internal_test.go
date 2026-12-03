@@ -46,6 +46,13 @@ type fakeMessageStore struct {
 	// syncHadDeadline records whether the handler gave the sync a bounded
 	// context, so a test can prove a huge first folder cannot hang the request.
 	syncHadDeadline bool
+
+	// forgetCalls and lastForgotten record the ghost rows the handler asked the
+	// store to drop after an open answered "message not found"; forgetErr makes
+	// the drop itself fail.
+	forgetCalls   int
+	lastForgotten MessageOpenQuery
+	forgetErr     error
 }
 
 func (f *fakeMessageStore) ListMessages(_ context.Context, q MessageQuery, limit, offset int) (CachedPage, error) {
@@ -55,6 +62,14 @@ func (f *fakeMessageStore) ListMessages(_ context.Context, q MessageQuery, limit
 		return CachedPage{}, ErrFolderNotSynced
 	}
 	return CachedPage{Messages: f.rows, Syncing: f.syncing, Cached: f.cached, Exists: f.exists, Matches: f.matches}, f.listErr
+}
+
+// ForgetMessage records the row the handler dropped for a message the server no
+// longer holds.
+func (f *fakeMessageStore) ForgetMessage(_ context.Context, userID int64, mailbox string, uid uint32) error {
+	f.forgetCalls++
+	f.lastForgotten = MessageOpenQuery{UserID: userID, Mailbox: mailbox, UID: uid}
+	return f.forgetErr
 }
 
 func (f *fakeMessageStore) SyncFolder(ctx context.Context, q MessageQuery) (bool, error) {

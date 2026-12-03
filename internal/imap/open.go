@@ -7,6 +7,7 @@ package imap
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -17,6 +18,13 @@ import (
 
 	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
 )
+
+// ErrMessageNotFound reports that a UID FETCH for one message came back with no
+// message: the mailbox no longer holds that UID. It exists so a caller can tell
+// a stale envelope row from a broken connection with errors.Is — the open path
+// used to format the same words into a fresh error, so every caller had to treat
+// it as a generic failure and a ghost row surfaced as a hard error forever.
+var ErrMessageNotFound = errors.New("imap: message not found")
 
 // DefaultOpenPartBytes is the per-part cap the open fetch applies when the
 // caller does not choose one: large enough for a normal message body, small
@@ -113,7 +121,7 @@ func (c *Conn) fetchBodyStructure(ctx context.Context, uid goimap.UID) (goimap.B
 		return nil, fmt.Errorf("imap: open uid %d: fetch body structure: %w", uid, err)
 	}
 	if len(bufs) == 0 {
-		return nil, fmt.Errorf("imap: open uid %d: message not found", uid)
+		return nil, fmt.Errorf("imap: open uid %d: %w", uid, ErrMessageNotFound)
 	}
 	return bufs[0].BodyStructure, nil
 }
@@ -141,7 +149,7 @@ func (c *Conn) fetchOpenSections(ctx context.Context, uid goimap.UID, parts []te
 		return nil, fmt.Errorf("imap: open uid %d: fetch message: %w", uid, err)
 	}
 	if len(bufs) == 0 {
-		return nil, fmt.Errorf("imap: open uid %d: message not found", uid)
+		return nil, fmt.Errorf("imap: open uid %d: %w", uid, ErrMessageNotFound)
 	}
 	return bufs[0], nil
 }

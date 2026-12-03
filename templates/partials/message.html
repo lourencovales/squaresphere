@@ -92,7 +92,8 @@
      reader is in for no gain. */}}
 {{if .DeleteURL}}<a class="message-delete btn-danger" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML" data-shortcut-action="delete">Delete</a>{{end}}
 </nav>
-{{if .Error}}<p class="message-error status status-error" role="alert">{{.Error}}</p>
+{{if .Gone}}<p class="message-notice message-gone" role="status">This message is no longer in the mailbox.</p>
+{{else if .Error}}<p class="message-error status status-error" role="alert">{{.Error}}</p>
 {{else}}
 {{if .Truncated}}<p class="message-notice message-truncated" role="status">Only part of this message could be downloaded; the body below is truncated.</p>{{end}}
 {{range .ParseErrors}}<p class="message-notice message-parse-error" role="alert">A part of this message could not be decoded: {{.}}</p>{{end}}

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -30,6 +31,11 @@ type fakeOpenServer struct {
 	header    []byte
 	sections  map[string][]byte
 	structure string
+
+	// absent makes every UID FETCH answer with a tagged OK and no untagged FETCH
+	// line, which is what a server does for a UID it no longer holds: the open
+	// path then collects zero buffers.
+	absent bool
 }
 
 func newFakeOpenServer(t *testing.T) *fakeOpenServer {
@@ -121,12 +127,17 @@ func (f *fakeOpenServer) serve(conn net.Conn) {
 func (f *fakeOpenServer) serveFetch(conn net.Conn, tag, line string) {
 	f.mu.Lock()
 	f.fetches = append(f.fetches, line)
-	structure, header := f.structure, f.header
+	structure, header, absent := f.structure, f.header, f.absent
 	sections := make(map[string][]byte, len(f.sections))
 	for k, v := range f.sections {
 		sections[k] = v
 	}
 	f.mu.Unlock()
+
+	if absent {
+		fmt.Fprintf(conn, "%s OK FETCH completed\r\n", tag)
+		return
+	}
 
 	if strings.Contains(line, "BODYSTRUCTURE") && !strings.Contains(line, "BODY.PEEK") {
 		fmt.Fprintf(conn, "* 1 FETCH (UID 7 FLAGS (\\Seen) BODYSTRUCTURE %s)\r\n%s OK FETCH completed\r\n", structure, tag)
@@ -199,6 +210,22 @@ func plainPart(size uint32) *goimap.BodyStructureSinglePart {
 	return &goimap.BodyStructureSinglePart{
 		Type: "text", Subtype: "plain",
 		Params: map[string]string{"charset": "utf-8"}, Encoding: "7bit", Size: size,
+	}
+}
+
+// TestOpenMessageReportsAMissingUIDAsErrMessageNotFound proves the open path
+// names the "the server does not hold this message" case with a sentinel a
+// caller can compare, rather than only formatting the words into a fresh error.
+// Without it the message view cannot tell a ghost envelope row from a broken
+// connection, so every ghost surfaced as a hard failure forever.
+func TestOpenMessageReportsAMissingUIDAsErrMessageNotFound(t *testing.T) {
+	srv := newFakeOpenServer(t)
+	srv.absent = true
+	c := openTestConn(t, srv)
+
+	_, err := c.OpenMessage(t.Context(), 7, imap.OpenOptions{BodyStructure: plainPart(10)})
+	if !errors.Is(err, imap.ErrMessageNotFound) {
+		t.Fatalf("OpenMessage on an absent uid = %v, want imap.ErrMessageNotFound", err)
 	}
 }
 

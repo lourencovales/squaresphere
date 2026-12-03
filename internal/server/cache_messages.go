@@ -430,6 +430,25 @@ func (s *CachedMessageStore) DeleteMessage(ctx context.Context, q MessageOpenQue
 	return err
 }
 
+// ForgetMessage drops the cached row of one message the server no longer holds,
+// through the same DropExpunged machinery a delete, a move and the draft path
+// use rather than a second deletion route. The list reads the envelope cache, so
+// dropping the row is what stops the folder listing a message that cannot be
+// opened; a warm folder never re-validates, so a ghost created by another
+// client's expunge would otherwise stay listed until the folder went cold. The
+// row is keyed by the folder's cached UIDVALIDITY, read here because the open
+// that found the ghost failed before it could report one.
+func (s *CachedMessageStore) ForgetMessage(ctx context.Context, userID int64, mailbox string, uid uint32) error {
+	state, err := s.index.Get(ctx, userID, mailbox)
+	if errors.Is(err, cache.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("forget message %q uid %d: read mailbox state: %w", mailbox, uid, err)
+	}
+	return imap.DropExpunged(ctx, s.envelopes, s.index, userID, mailbox, state.UIDValidity, []goimap.UID{goimap.UID(uid)})
+}
+
 // ForgetDrafts drops the cached rows of the drafts a compose save or a send
 // expunged on the server, and subtracts them from the folder's cached count. The
 // draft path expunges by UID EXPUNGE outside the Deleter, so it has to say what

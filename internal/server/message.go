@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"mime"
 	"net/http"
 	"net/url"
@@ -89,6 +90,10 @@ type MessageView struct {
 
 	// Error is set when the message could not be loaded at all.
 	Error string
+	// Gone is set when the server no longer holds the message the envelope row
+	// describes: the view says so plainly in place of the body and the stale row
+	// is dropped, which is not the same as a failed open.
+	Gone bool
 
 	HasPrev bool
 	HasNext bool
@@ -457,6 +462,15 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 		UID:      uid,
 	})
 	if err != nil {
+		if errors.Is(err, imap.ErrMessageNotFound) {
+			// The envelope row describes a message the server no longer has — a
+			// draft another client expunged, which a warm folder never
+			// re-validates. Drop the row so the list stops listing it and say so
+			// instead of failing every open of it.
+			s.forgetGoneMessage(ctx, user, folder, uid, err)
+			view.Gone = true
+			return view
+		}
 		s.logger.ErrorContext(ctx, "message view: open message",
 			"request_id", RequestID(ctx), "user", user.Username, "folder", folder, "uid", uid, "error", err)
 		view.Error = "This message could not be loaded."
@@ -474,6 +488,23 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 	s.applySenderContext(ctx, user, &view, opened.Message.Header.From)
 	s.applyInvitation(ctx, user, &view, opened.Message, folder, uid)
 	return view
+}
+
+// forgetGoneMessage drops the cached row of a message the server no longer
+// holds, so the folder's next render — a Back, the realtime poll, any list
+// request — stops listing a message that cannot be opened. A drop that fails is
+// logged and swallowed: the reader is already being told the truth about the
+// message, and a row left behind costs one more ghost, not a broken page.
+func (s *Server) forgetGoneMessage(ctx context.Context, user *AuthUser, folder string, uid uint32, openErr error) {
+	s.logger.InfoContext(ctx, "message view: message no longer in the mailbox",
+		"request_id", RequestID(ctx), "user", user.Username, "folder", folder, "uid", uid, "error", openErr)
+	if s.messages == nil {
+		return
+	}
+	if err := s.messages.ForgetMessage(ctx, user.ID, folder, uid); err != nil {
+		s.logger.WarnContext(ctx, "message view: drop the row of a message the server no longer has",
+			"request_id", RequestID(ctx), "user", user.Username, "folder", folder, "uid", uid, "error", err)
+	}
 }
 
 // applySenderContext fills the header's two sender actions (D24): the search
