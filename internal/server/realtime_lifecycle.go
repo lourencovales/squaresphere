@@ -350,6 +350,27 @@ func (m *WatcherManager) expire(username string) {
 	m.stopWatchers(username, victims)
 }
 
+// Publish hands a change the server itself made — not one an IDLE watcher saw —
+// to the user's subscribers, so an open mail page's long poll answers it the way
+// it answers an IMAP event. A row this server dropped from the cache has no IMAP
+// event behind it (the mailbox changed on the server earlier, unnoticed), so
+// without this the poll would wait out its timeout and the page would keep its
+// stale count and its dead row. It reports whether the user had a bus to deliver
+// on: false means no page of theirs is subscribed, so there is nothing to tell.
+func (m *WatcherManager) Publish(username string, ev updates.Event) bool {
+	m.mu.Lock()
+	bus := (*updates.Bus)(nil)
+	if u := m.users[username]; u != nil {
+		bus = u.bus
+	}
+	m.mu.Unlock()
+	if bus == nil {
+		return false
+	}
+	bus.Publish(ev)
+	return true
+}
+
 // StopUser stops a user's watchers and closes their bus, ending every open
 // browser session's subscription. It is called on logout, and is a no-op for a
 // user with no watcher.

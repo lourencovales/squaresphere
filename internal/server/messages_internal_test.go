@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -65,11 +66,16 @@ func (f *fakeMessageStore) ListMessages(_ context.Context, q MessageQuery, limit
 }
 
 // ForgetMessage records the row the handler dropped for a message the server no
-// longer holds.
+// longer holds, and removes it from what a later list read serves, as the real
+// store's cache delete does.
 func (f *fakeMessageStore) ForgetMessage(_ context.Context, userID int64, mailbox string, uid uint32) error {
 	f.forgetCalls++
 	f.lastForgotten = MessageOpenQuery{UserID: userID, Mailbox: mailbox, UID: uid}
-	return f.forgetErr
+	if f.forgetErr != nil {
+		return f.forgetErr
+	}
+	f.rows = slices.DeleteFunc(f.rows, func(m MailMessage) bool { return m.UID == uid })
+	return nil
 }
 
 func (f *fakeMessageStore) SyncFolder(ctx context.Context, q MessageQuery) (bool, error) {

@@ -17,6 +17,7 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
 	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
 	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
+	"git.assilvestrar.club/lourenco/webmail/internal/updates"
 )
 
 // MessageOpenQuery identifies one message to open for one account. Password is
@@ -492,9 +493,11 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 
 // forgetGoneMessage drops the cached row of a message the server no longer
 // holds, so the folder's next render — a Back, the realtime poll, any list
-// request — stops listing a message that cannot be opened. A drop that fails is
-// logged and swallowed: the reader is already being told the truth about the
-// message, and a row left behind costs one more ghost, not a broken page.
+// request — stops listing a message that cannot be opened, and tells the open
+// pages about it so the list they are holding re-renders now rather than at the
+// next hand-made render. A drop that fails is logged and swallowed: the reader
+// is already being told the truth about the message, and a row left behind costs
+// one more ghost, not a broken page.
 func (s *Server) forgetGoneMessage(ctx context.Context, user *AuthUser, folder string, uid uint32, openErr error) {
 	s.logger.InfoContext(ctx, "message view: message no longer in the mailbox",
 		"request_id", RequestID(ctx), "user", user.Username, "folder", folder, "uid", uid, "error", openErr)
@@ -504,7 +507,24 @@ func (s *Server) forgetGoneMessage(ctx context.Context, user *AuthUser, folder s
 	if err := s.messages.ForgetMessage(ctx, user.ID, folder, uid); err != nil {
 		s.logger.WarnContext(ctx, "message view: drop the row of a message the server no longer has",
 			"request_id", RequestID(ctx), "user", user.Username, "folder", folder, "uid", uid, "error", err)
+		return
 	}
+	s.notifyMailboxChanged(ctx, user, folder, "ghost row dropped")
+}
+
+// notifyMailboxChanged publishes a change this server made to a folder on the
+// user's update bus, so every long poll watching that folder — this tab's list,
+// another tab's — answers it with the same OOB swaps an IDLE event produces. The
+// bus is the existing path for a list change; no IMAP event exists for a row the
+// server dropped itself. Published at debug because it is per-change machinery,
+// while the decision that produced it is already logged at info by its caller.
+func (s *Server) notifyMailboxChanged(ctx context.Context, user *AuthUser, folder, cause string) {
+	if s.realtime == nil {
+		return
+	}
+	delivered := s.realtime.Publish(user.Username, updates.Event{Mailbox: folder, Kind: updates.KindExpunge})
+	s.logger.DebugContext(ctx, "realtime: published a local mailbox change",
+		"request_id", RequestID(ctx), "user", user.Username, "folder", folder, "cause", cause, "delivered", delivered)
 }
 
 // applySenderContext fills the header's two sender actions (D24): the search
