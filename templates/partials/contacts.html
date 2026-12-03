@@ -3,17 +3,10 @@
 <h1 id="contacts-title">Contacts</h1>
 {{if .Notice}}<p class="contacts-notice status status-success" role="status">{{.Notice}}</p>{{end}}
 {{if .Error}}{{if .ErrorField}}<p class="contacts-error status status-error" id="contact-error" role="alert">{{.Error}}</p>{{else}}<p class="contacts-error status status-error" role="alert">{{.Error}}</p>{{end}}{{end}}
-{{/* The search field's swap: the route answers with the whole contacts page, so
-     hx-select picks #contacts-list out of it and outerHTML puts that region back
-     (v2.0 ticket 02). It must stay this narrow — re-rendering #contacts or #main
-     would replace the field being typed into, and hx-select naming an id the
-     document does not draw would delete the target instead. */}}
-<form class="contacts-search" method="get" action="/contacts" role="search">
-<input id="contacts-query" type="search" name="q" value="{{.Query}}" aria-label="Search contacts" placeholder="Search contacts"
-       hx-get="/contacts/list" hx-select="#contacts-list" hx-target="#contacts-list" hx-swap="outerHTML"
-       hx-trigger="keyup changed delay:300ms, search">
-<button type="submit">Search</button>
-</form>
+{{/* The form is drawn before the strip because the wide layout puts it in the
+     left column and the strip above the list in the right one: the source order
+     is the visual order is the tab order (WCAG 1.3.2). The columns themselves
+     are placed in app.css, so this is a source-order rule, not a layout one. */}}
 <form class="contact-form panel" id="contact-form" method="post" action="/contacts/save"
       hx-post="/contacts/save" hx-target="#contacts" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -72,6 +65,17 @@
 </p>
 <button type="submit">{{if .Form.Path}}Save contact{{else}}Add contact{{end}}</button>
 {{if .Form.Path}}<a class="contact-delete" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-target="#contacts" hx-swap="outerHTML">Delete contact</a>{{end}}
+</form>
+{{/* The search field's swap: the route answers with the whole contacts page, so
+     hx-select picks #contacts-list out of it and outerHTML puts that region back
+     (v2.0 ticket 02). It must stay this narrow — re-rendering #contacts or #main
+     would replace the field being typed into, and hx-select naming an id the
+     document does not draw would delete the target instead. */}}
+<form class="contacts-search" method="get" action="/contacts" role="search">
+<input id="contacts-query" type="search" name="q" value="{{.Query}}" aria-label="Search contacts" placeholder="Search contacts"
+       hx-get="/contacts/list" hx-select="#contacts-list" hx-target="#contacts-list" hx-swap="outerHTML"
+       hx-trigger="keyup changed delay:300ms, search">
+<button type="submit">Search</button>
 </form>
 {{template "contacts-list" .}}
 </section>

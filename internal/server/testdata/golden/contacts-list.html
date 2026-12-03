@@ -64,12 +64,6 @@
 
 
 
-<form class="contacts-search" method="get" action="/contacts" role="search">
-<input id="contacts-query" type="search" name="q" value="bob" aria-label="Search contacts" placeholder="Search contacts"
-       hx-get="/contacts/list" hx-select="#contacts-list" hx-target="#contacts-list" hx-swap="outerHTML"
-       hx-trigger="keyup changed delay:300ms, search">
-<button type="submit">Search</button>
-</form>
 <form class="contact-form panel" id="contact-form" method="post" action="/contacts/save"
       hx-post="/contacts/save" hx-target="#contacts" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="">
@@ -128,6 +122,13 @@
 </p>
 <button type="submit">Add contact</button>
 
+</form>
+
+<form class="contacts-search" method="get" action="/contacts" role="search">
+<input id="contacts-query" type="search" name="q" value="bob" aria-label="Search contacts" placeholder="Search contacts"
+       hx-get="/contacts/list" hx-select="#contacts-list" hx-target="#contacts-list" hx-swap="outerHTML"
+       hx-trigger="keyup changed delay:300ms, search">
+<button type="submit">Search</button>
 </form>
 
 <div id="contacts-list" class="contacts-list panel">

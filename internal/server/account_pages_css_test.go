@@ -178,6 +178,50 @@ func TestAppCSSContactsSplitsAtTheDerivedBreakpoint(t *testing.T) {
 	}
 }
 
+// TestAppCSSTemplateOrderMatchesTheWideContactsLayout holds the template's
+// source order to the wide layout's visual order. The contacts page is a
+// two-column grid above its breakpoint: the form is the left column and the
+// search strip sits above the list in the right one. A grid placement can put
+// the strip visually first while the markup still draws it first too, and then
+// a keyboard or screen-reader user meets the columns in the opposite order to a
+// sighted one (WCAG 1.3.2). Neither half can drift alone: this reads the partial
+// and the stylesheet and requires them to state the same order — form, then
+// search, then list — with the form in column 1 and the strip and list in
+// column 2.
+func TestAppCSSTemplateOrderMatchesTheWideContactsLayout(t *testing.T) {
+	partial, err := fs.ReadFile(webmail.Templates(), "partials/contacts.html")
+	if err != nil {
+		t.Fatalf("read partials/contacts.html: %v", err)
+	}
+	markup := string(partial)
+
+	form := strings.Index(markup, `<form class="contact-form panel"`)
+	search := strings.Index(markup, `<form class="contacts-search"`)
+	list := strings.Index(markup, `{{template "contacts-list" .}}`)
+	if form < 0 || search < 0 || list < 0 {
+		t.Fatalf("the contacts partial no longer draws its form (%d), search strip (%d) and list (%d)", form, search, list)
+	}
+	if !(form < search && search < list) {
+		t.Errorf("the contacts markup draws form %d, search strip %d, list %d: the wide layout reads form, strip, list left-to-right and top-to-bottom, so the source order must match it (WCAG 1.3.2)", form, search, list)
+	}
+
+	css := servedStylesheet(t)
+	root := cssRule(t, css, ":root")
+	breakpoint := cssRemResolved(t, root, "--measure-form") + cssRemResolved(t, root, "--pane-gap") +
+		cssRemResolved(t, root, "--measure-contact-list-min") + 2*cssRemResolved(t, root, "--space-3")
+	query := "min-width: " + strconv.FormatFloat(breakpoint, 'f', -1, 64) + "rem"
+	block := widthQueryContaining(t, css, "@media ("+query+") {", ".contacts.page {")
+
+	// Both column placements are read as the block's text: the rules are indented
+	// inside the width query, so cssRule's unindented `\n}` never terminates them.
+	if !strings.Contains(block, ".contacts.page > #contact-form {\n    grid-column: 1;") {
+		t.Errorf("the form is not the wide layout's first column, so the template's order no longer matches the visual one:\n%s", block)
+	}
+	if !strings.Contains(block, ".contacts.page > .contacts-search,\n  .contacts.page > .contacts-list {\n    grid-column: 2;") {
+		t.Errorf("the strip and the list are not the wide layout's second column, so the template's order no longer matches the visual one:\n%s", block)
+	}
+}
+
 // TestAppCSSContactsStacksBelowTheBreakpoint proves the other half of the shape:
 // below the derived breakpoint the page is the shared column and no part of it
 // caps itself, so the form, the strip and the list each take the column's whole
