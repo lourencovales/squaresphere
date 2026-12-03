@@ -10,6 +10,9 @@ with the two earlier fixes from the same review already in: `62158cd`
 (`/tmp/tri-full-1440-mail.png`, `/tmp/tri-full-1440-calendar-month.png`). The
 app under evaluation also runs on `127.0.0.1:8080`.
 
+**Second pass:** at `8c91f02`, after reading the three captures this document
+first listed as unread — see the section of that name below.
+
 **Why this file exists:** the findings below were made while looking at the
 screenshots, not while reading code. A triage that lives only in a chat
 transcript dies with the session, so it is written down here instead.
@@ -124,17 +127,128 @@ acted on except where a line says otherwise.
 The "All day" checkbox inside the event form is centred inside its `.field` row
 because `.field` is a column flex with no `align-items`, so the default `stretch`
 centres a replaced element. The fix belongs in `.field`, not in a calendar rule;
-it is tracked on its own and is not part of this triage.
+it is tracked on its own and is not part of this triage. **This paragraph's
+mechanism is incomplete — see the second pass below**, which also records that
+the box is now fixed.
 
-## Not yet reviewed
+## Second pass — phone, message view, and two corrections
 
-Screenshots exist for these, but nobody has looked at them:
+**Read in this pass:** the three captures the first pass listed as unread — the
+mailbox and the month view at 390×844, and the message view at 1440×900. The
+code was re-read at `8c91f02` (`fix: align a checkbox to its field's leading
+edge`), which landed between the first pass and this one.
 
-- message view at 1440 — `/tmp/tri-1440-message.png`
-- mailbox at 390 — `/tmp/tri-390-mail.png`
-- month view at 390 — `/tmp/tri-390-calendar-month.png`
+**Why a second section rather than edits above:** four of the statements the
+first pass made about these surfaces turned out to be wrong or incomplete, and a
+triage that quietly rewrites its own record teaches the next reader nothing. The
+corrections are written here, next to the finding each one changes.
+
+### Mailbox at 390×844 (`/tmp/tri-390-mail.png`)
+
+1. **The app bar's five destinations are the smallest targets on the screen.**
+   Mail / Calendar / Contacts / Settings / the account are inline text roughly
+   20px tall. The only 44px target on the bar is the account glyph, so the
+   primary navigation — the one control a phone user reaches for on every
+   screen — is the hardest thing on the bar to hit.
+2. **The folder list becomes a horizontal chip strip that clips "Drafts"
+   mid-word.** There is no fade, no scroll cue, and nothing to suggest the strip
+   scrolls: the cut word reads as a rendering fault rather than as an
+   affordance.
+3. **"Options" — the filter disclosure — sits alone on its own row**, a bordered
+   box with nothing beside it, reading as a stray control rather than as the
+   head of a section.
+4. **The filter input is squeezed to roughly 250px** between two 44px glyph
+   buttons, and truncates its placeholder. At 390 the row spends its width on
+   two icon buttons and gives what is left to the field that needs it most.
+5. **"INBOX" is printed twice again** — the `h1` plus the selected chip — so
+   the duplication recorded in §1.1 survives the phone layout in its new form.
+
+### Month at 390×844 (`/tmp/tri-390-calendar-month.png`)
+
+1. **It collapses to one day per row, which is the right call** — and then six
+   rows of chrome stand above it. The list does not begin until about y=285, a
+   third of the viewport, before a single date is visible.
+2. **Every day row carries a "+" add affordance**, so roughly 35 plus signs run
+   down the page as noise at equal weight to the dates themselves.
+3. **The "Today" row is outlined in a way that reads as a permanent focus
+   ring** rather than as a date highlight — it looks like the row the keyboard
+   happens to be on, not like today.
+
+### Message view at 1440×900 (`/tmp/tri-1440-message.png`)
+
+**Correction — the assistant first suspected a composition divergence here, and
+there is none.** Three statements, so the next reader does not repeat the
+suspicion:
+
+- **There is no `/mail/messages/{id}` route.** The detail route is
+  `GET /mail/message?uid=N` (`internal/server/routes.go:71-72`).
+- **The route is covered by the 2.0 invariant.**
+  `composition_internal_test.go:176-180` registers it with `chromeRequired` and
+  no `diverges` entry, and it renders through `messageShell` → `mailShell` →
+  `ChromeFull` (`internal/server/actions.go:234-249`, `internal/web/render.go:170`).
+- **The apparently missing app bar is a scroll artefact, not a defect.** At
+  capture time `scrollY=65`; `.app-bar` is `position: static` and 53px tall, so
+  it sat entirely above the viewport and the `h1` rendered at y=9 (74−65). Both
+  entry paths — a real hit-tested click, and a direct URL load at `scrollY=0` —
+  put exactly one `header.app-bar` in the DOM at `top: 0`. Verified; it is not
+  listed as a defect.
+
+**The real finding underneath it, which is a defect:**
+
+1. **Opening a message does not reset or reposition scroll.** The document stays
+   at its previous offset — `scrollY=65` after the click — so the app bar and the
+   message's own header can be above the fold the moment the pane swaps. The
+   artefact above is how this surfaced.
+
+**Open design question for the operator, not decided:** whether the app bar
+should be sticky at all, given that it scrolls away on every surface.
+
+**Ordinary observations that stand:**
+
+2. **The body frame is a large empty bordered box** for an empty message — the
+   frame is drawn whether or not there is anything to put in it.
+3. **Eight actions sit in one row**, and only Reply / Reply all / Forward carry
+   glyphs; the other five are text-only at the same size.
+
+### Checkbox — fixed at `8c91f02`, with the mechanism corrected
+
+**Fixed at `8c91f02`** (`fix: align a checkbox to its field's leading edge`).
+The first pass's note under "Known and registered separately" implies the box
+was centred inside the field row; the mechanism was different and is worth
+restating, because it is the part that generalises:
+
+- **The checkbox does stretch with the column flex.** Its element box filled the
+  480px row at 473px wide (x 503–976) while still 13px tall.
+- **Chromium paints the native indicator in the CENTRE of that oversized control
+  box** — indicator ink at x 733–745 against a field centre of 739. A 400px-wide
+  box put the indicator at centre 702.5 against a box centre of 703. What was
+  off the edge was the ink, not the element.
+- **`align-self: start` on the control stops the stretch**, giving a 13px box at
+  x 503.
+
+**Residual, as an open design question:** the box still sits 4px in from the
+field's leading edge because of the platform's default checkbox margin. It
+aligns to the field edge, not to the label's ink.
+
+### Harness correction
+
+The first pass's backlog note that "smoke selectors still query `.mail-band`"
+was **wrong**, so no harness work is owed for it:
+
+- `tools/browser-smoke/cmd/smoke/main.go:2274` counts `.mail-band`
+  **deliberately, as a deleted-name canary**, and `:2417` fails if that count is
+  non-zero — the count is the assertion, not a stale selector.
+- The row itself is targeted through `.list-controls` (`:2243`), including the
+  `inPane`, `aboveList` and paint checks.
+
+---
+
+## Still not reviewed
+
+The three captures above have now been read. These two have not:
+
 - the two full-page captures — `/tmp/tri-full-1440-mail.png`,
   `/tmp/tri-full-1440-calendar-month.png`
 
-These are **unread**. The sweep above is therefore not complete, and a reader
-should not assume it is.
+These remain **unread**. The sweep is less incomplete than the first pass said,
+but a reader should still not assume it is finished.
