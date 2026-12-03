@@ -81,6 +81,9 @@ var contrastPairs = []colourPair{
 	{"--accent-contrast", "--accent", 4.5},
 	{"--text", "--selected", 4.5},
 	{"--danger", "--surface", 4.5},
+	// The advisory severity ink: a `warning` line is normal-size body text on a
+	// panel, so it carries text contrast like the other severity roles.
+	{"--warning", "--surface", 4.5},
 	{"--border-control", "--surface", 3.0},
 	{"--border-control", "--bg", 3.0},
 	// ADR-0018: the attention role is glyph ink (non-text, paired with an

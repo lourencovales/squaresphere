@@ -1,7 +1,9 @@
 package server_test
 
 import (
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -31,8 +33,9 @@ var statusSurfaces = []string{
 // primitives state the ink and weight each surface used to restate — the pairs
 // are asserted, not assumed: an error takes the danger ink at the emphasis
 // weight, a success the accent the four surfaces already shared, and a warning
-// the advisory tone, which is `--text-muted` because the palette has no warning
-// token and `--focus` belongs to the ring alone.
+// its own `--warning` token, because an advisory painted in `--text-muted` reads
+// as secondary prose and stops being a warning at all (see
+// TestAppCSSWarningsAreAdvisories for the measurement that keeps it honest).
 func TestAppCSSStatusPrimitivesHoldTheFamiliesInkAndWeight(t *testing.T) {
 	css := servedStylesheet(t)
 
@@ -52,7 +55,7 @@ func TestAppCSSStatusPrimitivesHoldTheFamiliesInkAndWeight(t *testing.T) {
 	}{
 		{selector: ".status-error", ink: "--danger", weight: "600"},
 		{selector: ".status-success", ink: "--accent", weight: "normal"},
-		{selector: ".status-warning", ink: "--text-muted", weight: "normal"},
+		{selector: ".status-warning", ink: "--warning", weight: "normal"},
 	} {
 		rule := cssRule(t, css, want.selector)
 		if ink := tokenIn(t, rule, "color"); ink != want.ink {
@@ -89,30 +92,89 @@ func TestAppCSSStatusSurfacesDoNotRestateTheFamilysInk(t *testing.T) {
 	}
 }
 
-// TestAppCSSWarningsAreAdvisories checks the calendar's warning message the way
-// a reader meets it: not the ring's ink, and legible against the surface it is
-// drawn on. The palette has no warning token, so the advisory takes the metadata
-// tone the sheet's other advisories use, and the measurement is asserted rather
-// than trusted. The ink is asserted on the primitive because that is now where
-// the warning states it; the surface rules are checked for saying so themselves
-// by the test above.
+// TestAppCSSWarningsAreAdvisories checks the warning the way a reader meets it:
+// the ink is a token of its own, it is not the ring's yellow and not the error
+// red, it is legible against the surface it is drawn on in both themes, and it is
+// far enough from the muted metadata tone that a warning cannot be mistaken for
+// prose. Every number is computed from the sheet's own token values, so a palette
+// edit that spoils the argument fails here rather than on screen.
+//
+// The previous shape of this test pinned the ink to `--text-muted` and required
+// the sheet's unavailable notices to share it. That pin recorded a deferral — the
+// palette had no warning token — not a design decision, and it is replaced rather
+// than loosened: the muted-notice pairing it asserted is exactly the defect, so
+// the assertion now demands the two tones be told apart instead.
 func TestAppCSSWarningsAreAdvisories(t *testing.T) {
 	css := servedStylesheet(t)
 	warning := cssRule(t, css, ".status-warning")
+	ink := tokenIn(t, warning, "color")
+
 	if strings.Contains(warning, "--focus") {
 		t.Errorf(".status-warning paints itself with the focus ring's yellow:\n%s", warning)
 	}
-	ink := tokenIn(t, warning, "color")
+	if ink == "--danger" || ink == "--focus" || ink == "--text-muted" {
+		t.Errorf(".status-warning takes %s, which is another role's ink; a warning needs its own", ink)
+	}
 	assertContrast(t, css, ink, "--surface", 4.5)
 
-	// The advisories the sheet already had use the same tone, so the warning is
-	// not a second language for the same kind of message.
-	for _, advisory := range []string{".filters-unavailable", ".calendar-unavailable"} {
-		inked := slices.ContainsFunc(cssDeclarations(css), func(decl cssDeclaration) bool {
-			return strings.Contains(decl.selector, advisory) && decl.property == "color" && decl.value == "var("+ink+")"
-		})
-		if !inked {
-			t.Errorf("%s and .status-warning do not share one advisory ink", advisory)
+	// Distinguishable from the two inks it must not read as. Luminance alone is
+	// not the axis — three mid-tone inks measure within 1.07:1 of each other — so
+	// the delta is chromatic: CIE76 over the token values in each palette.
+	for _, other := range []string{"--danger", "--text-muted"} {
+		for _, dark := range []bool{false, true} {
+			got := deltaE76(t, tokenValue(t, css, ink, dark), tokenValue(t, css, other, dark))
+			if got < warningDistinctness {
+				t.Errorf("%s palette: %s is %0.1f ΔE76 from %s, under %.0f: a warning must not read as that role", map[bool]string{false: "light", true: "dark"}[dark], ink, got, other, warningDistinctness)
+			}
 		}
 	}
+}
+
+// warningDistinctness is the least CIE76 ΔE the warning ink may share with a
+// neighbouring role and still be told apart at body size. 25 is comfortably
+// inside "clearly different" while leaving the palette room to be re-fitted; the
+// value the sheet actually achieves is measured, not assumed.
+const warningDistinctness = 25.0
+
+// deltaE76 is the CIE76 colour difference between two hex colours: the plain
+// Euclidean distance in Lab, which is enough to say two inks at body size are not
+// the same colour, and does not pretend to perceptual uniformity the way a
+// CIEDE2000 would.
+func deltaE76(t *testing.T, a, b string) float64 {
+	t.Helper()
+	la, lb := labOf(t, a), labOf(t, b)
+	return math.Sqrt((la[0]-lb[0])*(la[0]-lb[0]) + (la[1]-lb[1])*(la[1]-lb[1]) + (la[2]-lb[2])*(la[2]-lb[2]))
+}
+
+// labOf converts a #rrggbb colour to CIE Lab under the D65 white point.
+func labOf(t *testing.T, hex string) [3]float64 {
+	t.Helper()
+	hex = strings.TrimPrefix(hex, "#")
+	if len(hex) != 6 {
+		t.Fatalf("%q is not a #rrggbb colour", hex)
+	}
+	var rgb [3]float64
+	for i := range rgb {
+		v, err := strconv.ParseUint(hex[i*2:i*2+2], 16, 8)
+		if err != nil {
+			t.Fatalf("%q is not a #rrggbb colour: %v", hex, err)
+		}
+		c := float64(v) / 255
+		if c <= 0.04045 {
+			rgb[i] = c / 12.92
+			continue
+		}
+		rgb[i] = math.Pow((c+0.055)/1.055, 2.4)
+	}
+	x := (rgb[0]*0.4124 + rgb[1]*0.3576 + rgb[2]*0.1805) / 0.95047
+	y := rgb[0]*0.2126 + rgb[1]*0.7152 + rgb[2]*0.0722
+	z := (rgb[0]*0.0193 + rgb[1]*0.1192 + rgb[2]*0.9505) / 1.08883
+	f := func(v float64) float64 {
+		if v > 0.008856 {
+			return math.Cbrt(v)
+		}
+		return 7.787*v + 16.0/116.0
+	}
+	fx, fy, fz := f(x), f(y), f(z)
+	return [3]float64{116*fy - 16, 500 * (fx - fy), 200 * (fy - fz)}
 }

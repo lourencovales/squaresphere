@@ -15,6 +15,7 @@ colors:
   accent-contrast: "#232a2e"
   selected: "#3a515d"
   danger: "#f48a8c"
+  warning: "#d9a400"
   focus: "#dbbc7f"
   attention: "#d9a400"
   quote-1-bar: "#7fbbb3"
@@ -68,6 +69,14 @@ is reserved for destructive intent and error text. `focus` belongs to the focus
 ring alone — yellow in everforest — and must not be borrowed as a decorative
 colour.
 
+The three severity inks are separate roles and must not be borrowed for one
+another: `danger` is error text and destructive intent, `warning` is advisory
+prose — something the user should know that is not a failure — and `attention`
+is only the starred/flagged glyph's ink (ADR-0018). `warning` clears 4.5:1 on
+`surface` in both themes (4.80 light, 5.50 dark) and sits far enough from both
+`danger` and `text-muted` in hue to be told apart from them, so an advisory never
+reads as an error or as secondary metadata.
+
 `attention` (ADR-0018) is the second chroma role: the ink of starred/flagged
 state, in a reserved glyph slot, never the colour of an action. It is parcel's
 amber, fitted per theme so the glyph clears 3:1 on its surface. The
@@ -100,6 +109,7 @@ daylight counterpart, not a second identity.
 | `accent-contrast` | `#fdf6e3` | `#232a2e` |
 | `selected` | `#e9f0e9` | `#3a515d` |
 | `danger` | `#d22e33` | `#f48a8c` |
+| `warning` | `#a35b00` | `#d9a400` |
 | `focus` | `#c07800` | `#dbbc7f` |
 | `attention` | `#a35b00` | `#d9a400` |
 | `quote-1-bar` | `#1177a6` | `#7fbbb3` |
