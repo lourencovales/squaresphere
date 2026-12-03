@@ -169,7 +169,7 @@ func (f *Factory) ForUser(username, password string) Store {
 	// CRUD keeps the shared client's redirect handling; discovery uses its own
 	// method-preserving client. Both carry the same basic-auth credentials.
 	c.dav, c.initErr = gocarddav.NewClient(
-		gowebdav.HTTPClientWithBasicAuth(f.client, username, password),
+		dav.NewStatusRecorder(gowebdav.HTTPClientWithBasicAuth(f.client, username, password)),
 		f.endpoint,
 	)
 	c.auth = gowebdav.HTTPClientWithBasicAuth(f.discovery, username, password)
@@ -285,7 +285,10 @@ func (c *client) Update(ctx context.Context, contact Contact) (Contact, error) {
 	return c.mergeWrite(contact, uid, contact.Path, object), nil
 }
 
-// Delete removes the contact at path.
+// Delete removes the contact at path. A resource the server no longer has is
+// already in the state the user asked for, so a 404 settles as success (see
+// dav.DeleteResource); every other failure still surfaces, because there the
+// contact may well still exist.
 func (c *client) Delete(ctx context.Context, path string) error {
 	if c.initErr != nil {
 		return c.initErr
@@ -293,7 +296,7 @@ func (c *client) Delete(ctx context.Context, path string) error {
 	if path == "" {
 		return errors.New("carddav: delete needs a resource path")
 	}
-	if err := c.dav.RemoveAll(ctx, path); err != nil {
+	if err := dav.DeleteResource(ctx, c.dav, path); err != nil {
 		return fmt.Errorf("carddav: delete contact: %w", err)
 	}
 	c.factory.cache.invalidate(c.username)

@@ -29,6 +29,9 @@ type fakeBackend struct {
 	// queryPaths records the address book path of every REPORT so a test can
 	// prove which book a List resolved.
 	queryPaths []string
+	// deleteErr, when set, is returned by every DeleteAddressObject, so a test
+	// can prove a genuine delete failure still surfaces.
+	deleteErr error
 }
 
 func newFakeBackend() *fakeBackend {
@@ -125,8 +128,23 @@ func (b *fakeBackend) PutAddressObject(_ context.Context, path string, card vcar
 func (b *fakeBackend) DeleteAddressObject(_ context.Context, path string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.deleteErr != nil {
+		return b.deleteErr
+	}
+	if _, ok := b.objects[path]; !ok {
+		// Radicale answers 404 for a DELETE of a resource it does not have.
+		return gowebdav.NewHTTPError(http.StatusNotFound, errors.New("no such contact"))
+	}
 	delete(b.objects, path)
 	return nil
+}
+
+// setDeleteErr arms or clears a forced delete failure. Guarded because a
+// request in flight may be reading it.
+func (b *fakeBackend) setDeleteErr(err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.deleteErr = err
 }
 
 // etag derives a stable, content-dependent ETag for the fake server.
@@ -416,6 +434,66 @@ func TestUpdateRejectsMissingPath(t *testing.T) {
 	store := NewFactory(fs.URL).ForUser("alice", "s3cret")
 	if _, err := store.Update(t.Context(), Contact{DisplayName: "No path"}); err == nil {
 		t.Fatal("Update: want error for a missing path, got nil")
+	}
+}
+
+// TestDeleteOfAlreadyGoneContactSucceeds covers the phantom row: the app lists
+// a contact whose DAV object a 404 says is gone, so the user's Delete reaches
+// the server for a resource that is not there. The intent — the record should
+// not exist — is already satisfied, so Delete succeeds, the read cache that
+// served the row is dropped, and the next List no longer shows it.
+func TestDeleteOfAlreadyGoneContactSucceeds(t *testing.T) {
+	backend := newFakeBackend()
+	fs := startFakeServer(t, backend)
+	store := NewFactory(fs.URL).ForUser("alice", "s3cret")
+	ctx := t.Context()
+
+	const path = "/test/contacts/book/uid-ghost.vcf"
+	backend.seed(t, path, roundTripCard())
+	// Warm the read cache: the stale row the user sees comes from here.
+	contacts, err := store.List(ctx)
+	if err != nil {
+		t.Fatalf("List before delete: %v", err)
+	}
+	if len(contacts) != 1 {
+		t.Fatalf("List before delete = %+v, want one contact", contacts)
+	}
+
+	// The object vanishes behind the app's back, as the 404 wGET/DELETE showed.
+	backend.mu.Lock()
+	delete(backend.objects, path)
+	backend.mu.Unlock()
+
+	if err := store.Delete(ctx, path); err != nil {
+		t.Fatalf("Delete of an already-gone contact = %v, want nil", err)
+	}
+	contacts, err = store.List(ctx)
+	if err != nil {
+		t.Fatalf("List after delete: %v", err)
+	}
+	if len(contacts) != 0 {
+		t.Errorf("List after delete = %+v, want the row gone", contacts)
+	}
+}
+
+// TestDeleteOfForbiddenContactIsStillAnError draws the line the fix must not
+// cross: only a not-found means "already gone". A permission failure leaves the
+// record in place, so it stays an error.
+func TestDeleteOfForbiddenContactIsStillAnError(t *testing.T) {
+	backend := newFakeBackend()
+	fs := startFakeServer(t, backend)
+	store := NewFactory(fs.URL).ForUser("alice", "s3cret")
+	ctx := t.Context()
+
+	const path = "/test/contacts/book/uid-1.vcf"
+	backend.seed(t, path, roundTripCard())
+	backend.setDeleteErr(gowebdav.NewHTTPError(http.StatusForbidden, errors.New("read only")))
+
+	if err := store.Delete(ctx, path); err == nil {
+		t.Fatal("Delete of a forbidden contact = nil, want an error")
+	}
+	if backend.count() != 1 {
+		t.Errorf("backend holds %d objects, want the contact still there", backend.count())
 	}
 }
 

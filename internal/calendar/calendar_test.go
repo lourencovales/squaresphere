@@ -121,6 +121,10 @@ func (b *fakeBackend) PutCalendarObject(_ context.Context, path string, calendar
 func (b *fakeBackend) DeleteCalendarObject(_ context.Context, path string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if _, ok := b.objects[path]; !ok {
+		// Radicale answers 404 for a DELETE of an object it does not have.
+		return gowebdav.NewHTTPError(http.StatusNotFound, errors.New("no such object"))
+	}
 	delete(b.objects, path)
 	return nil
 }
@@ -463,6 +467,26 @@ func TestPutObjectRejectsMissingArguments(t *testing.T) {
 	}
 	if _, err := store.PutObject(t.Context(), calendarPath+"x.ics", nil); err == nil {
 		t.Fatal("PutObject: want error for nil data, got nil")
+	}
+}
+
+// TestDeleteObjectAlreadyGoneSucceeds covers the phantom-event row: the object
+// calendar.go deletes is no longer on the server (404), so the caller's intent —
+// the event should not exist — is already satisfied and the delete settles.
+func TestDeleteObjectAlreadyGoneSucceeds(t *testing.T) {
+	backend := newFakeBackend()
+	fs := startFakeServer(t, backend, nil)
+	store := NewFactory(fs.URL).ForUser("alice", "s3cret")
+	ctx := t.Context()
+
+	path := calendarPath + "/uid-gone.ics"
+	backend.seed(t, path, newEventCalendar("uid-gone", "Gone", time.Now()))
+	backend.mu.Lock()
+	delete(backend.objects, path)
+	backend.mu.Unlock()
+
+	if err := store.DeleteObject(ctx, path); err != nil {
+		t.Fatalf("DeleteObject of an already-gone object = %v, want nil", err)
 	}
 }
 

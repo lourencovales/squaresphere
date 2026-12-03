@@ -131,7 +131,7 @@ func (f *Factory) ForUser(username, password string) Store {
 	// CRUD keeps the shared client's redirect handling; discovery uses its own
 	// method-preserving client. Both carry the same basic-auth credentials.
 	c.dav, c.initErr = gocaldav.NewClient(
-		gowebdav.HTTPClientWithBasicAuth(f.client, username, password),
+		dav.NewStatusRecorder(gowebdav.HTTPClientWithBasicAuth(f.client, username, password)),
 		f.endpoint,
 	)
 	c.auth = gowebdav.HTTPClientWithBasicAuth(f.discovery, username, password)
@@ -275,7 +275,10 @@ func (c *client) PutObject(ctx context.Context, path string, cal *ical.Calendar)
 	return object, nil
 }
 
-// DeleteObject removes the object at path.
+// DeleteObject removes the object at path. As for contacts, an object the
+// server no longer has is already in the state the caller asked for, so a 404
+// settles as success (see dav.DeleteResource) while every other failure still
+// surfaces.
 func (c *client) DeleteObject(ctx context.Context, path string) error {
 	if c.initErr != nil {
 		return c.initErr
@@ -283,7 +286,7 @@ func (c *client) DeleteObject(ctx context.Context, path string) error {
 	if path == "" {
 		return errors.New("caldav: object path must not be empty")
 	}
-	if err := c.dav.RemoveAll(ctx, path); err != nil {
+	if err := dav.DeleteResource(ctx, c.dav, path); err != nil {
 		return fmt.Errorf("caldav: delete object: %w", err)
 	}
 	return nil
