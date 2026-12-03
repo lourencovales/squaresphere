@@ -2262,14 +2262,30 @@ kbd {
     padding: var(--space-2);
   }
 
-  /* The list's control row compresses to one control-height row (v2.0 ticket
-   * 08d): the phone cannot spend a desktop row's gap on it. The gap is one rung
-   * because four controls and a 44px pair of actions have to share 320px of
-   * content at 360px. */
+  /* The list's control row is two rows of a grid below the breakpoint (v2.0
+   * design triage, Phone mailbox): the two 44px glyph buttons lead, and the
+   * filter's field takes the row under them with the toggles' summary at its
+   * trailing end. One wrapped flex line could not say that — the field would
+   * shrink to whatever the four controls left it — so the row states the
+   * columns and each item its area. The gap is one rung because the row is four
+   * controls and a 44px pair of actions over 320px of content at 360px. */
   .list-controls {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
     gap: var(--space-1);
+    align-items: center;
     min-height: var(--control-height-touch);
     margin-bottom: var(--space-2);
+  }
+
+  /* Row one is the two glyph buttons, each sized by its own 44px box: they lead
+   * the row and the field below it starts under them. */
+  .mail-compose {
+    grid-area: 1 / 1 / 2 / 2;
+  }
+
+  .mail-search-link {
+    grid-area: 1 / 2 / 2 / 3;
   }
 
   /* A real disclosure again below the breakpoint: the wide rules flattened it
@@ -2277,6 +2293,9 @@ kbd {
    * the only thing it spends on the row. */
   .list-filters {
     display: block;
+    /* The field's row, at its trailing end: the summary is the row's last item
+     * and the field runs up to it. */
+    grid-area: 2 / 4 / 3 / 5;
   }
 
   .list-filters::details-content {
@@ -2317,22 +2336,23 @@ kbd {
     cursor: pointer;
   }
 
-  /* Open, the chips take a line of the row rather than squeezing the field,
-   * Compose and Search, and the summary heads them instead of running into
-   * them. */
+  /* Open, the chips take a row of their own rather than squeezing the field,
+   * the two glyph buttons above it or the summary beside it, and the summary
+   * heads them instead of running into them. */
   .list-filters[open] {
-    flex: 1 0 100%;
+    grid-area: 3 / 1 / 4 / 5;
   }
 
   .list-filters[open] > summary {
     margin-bottom: var(--space-2);
   }
 
-  /* The field keeps the row and takes every pixel the two actions and the
-   * toggles' summary leave it, so the phone still refines the list it is
-   * reading instead of folding the field away behind a tap. */
+  /* The field has the phone's second row to itself, from the column the glyph
+   * buttons start in to the one before the summary's, so it is a full-width
+   * field without a row of its own being spent on it: the phone still refines
+   * the list it is reading instead of folding the field away behind a tap. */
   .quick-filter-text {
-    flex: 1 1 auto;
+    grid-area: 2 / 1 / 3 / 4;
     min-width: 0;
   }
 
@@ -2373,12 +2393,25 @@ kbd {
     white-space: nowrap;
   }
 
+  /* The strip scrolls and snaps (v2.0 design triage, Phone mailbox): a chip that
+   * runs under the pane's trailing edge is snapped to the strip's leading edge
+   * rather than left half-shown, and the edge itself fades so a clipped chip
+   * reads as "more this way" instead of as a truncated word.
+   *
+   * The fade is a mask and not a painted overlay: a gradient painted in a colour
+   * would be the sheet naming one theme's surface, and it would sit over the chip
+   * rather than take its ink away. The mask fades the strip's own ink out into the
+   * pane behind it, so the edge composites against the surface token the pane
+   * already carries and both palettes read correctly from one rule. */
   .folder-list {
     display: flex;
     flex: 1 1 auto;
     min-width: 0;
     gap: var(--space-1);
     overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    -webkit-mask-image: linear-gradient(to right, var(--surface) 0 calc(100% - var(--space-4)), transparent 100%);
+    mask-image: linear-gradient(to right, var(--surface) 0 calc(100% - var(--space-4)), transparent 100%);
     padding-bottom: 0.15rem;
   }
 
@@ -2421,6 +2454,9 @@ kbd {
   .folder-link {
     flex: 0 0 auto;
     white-space: nowrap;
+    /* The chips are what the strip snaps: each one takes the strip's leading
+     * edge, so a scroll comes to rest on a whole chip. */
+    scroll-snap-align: start;
     padding: 0.15rem 0.6rem;
     border: 1px solid var(--border-control);
     border-radius: 999px;
@@ -2979,12 +3015,6 @@ kbd {
   text-overflow: ellipsis;
 }
 
-/* The stacked list's create affordance. The wide grid shows the day number in
- * that corner, so the plus sign is the narrow-width cell's alone. */
-.cell-add {
-  display: none;
-}
-
 /* Below the one breakpoint the month grid cannot be seven columns: a phone
  * column is about three rems wide, so an event row's time and its title were
  * both clipped away. The same table becomes one column of days instead — every
@@ -3040,18 +3070,37 @@ kbd {
     font-weight: 600;
   }
 
+  /* The per-day add affordance goes below the breakpoint (v2.0 design triage,
+   * Phone month): a month of equal rows with one extra control in every row reads
+   * as an inconsistency, and the header's "+ New event" is the phone's way into
+   * the create form. The cell's create link goes with the glyph, because its one
+   * painted child is hidden here — an anchor around hidden children would still
+   * be a tab stop announcing a create form from a row that shows no control. */
   .calendar-cell .cell-date {
-    margin-left: var(--space-1);
+    display: none;
   }
 
-  /* The number would repeat the label beside it; the plus sign is what the row
-   * needs, because it is how the day opens the create form. */
+  /* The number would repeat the label beside it, which is the row's heading. */
   .calendar-cell .cell-number {
     display: none;
   }
 
-  .calendar-cell .cell-add {
-    display: inline;
+  /* Today is marked on its own label instead of by an inset ring around the row:
+   * stacked, a cell is a full-width row, and a ring around one of them read as a
+   * focus ring stuck on the row. The label takes the accent fill the chips use,
+   * in the pair both palettes declare, so the mark is not colour alone — it is the
+   * list's one filled label. The wide grid keeps its ring: there a cell is one of
+   * seven columns and the ring is what it has always been. */
+  .calendar-cell.today {
+    outline: none;
+  }
+
+  .calendar-cell.today .cell-label {
+    display: inline-block;
+    padding: 0 var(--space-2);
+    background: var(--accent);
+    color: var(--accent-contrast);
+    border-radius: var(--radius);
   }
 
   .calendar-cell .calendar-events {

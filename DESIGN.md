@@ -484,7 +484,13 @@ element is never partially rounded.
   `accent` pill aligned to the trailing edge. Below `48rem` the folder pane is
   one horizontally scrolling strip of chips instead: every folder, at any
   depth, is a pill-shaped chip in that row, and the current chip carries
-  `selected` and `aria-current`. The current item is one state for the whole app:
+  `selected` and `aria-current`. The strip is a snap container and each chip a
+  snap target at its leading edge, so a scroll comes to rest on a whole chip
+  rather than leaving one half-shown; its trailing edge is a mask that fades the
+  strip's own ink out into the surface the pane already carries, so a clipped
+  chip reads as "more this way" instead of as a truncated word, and one rule
+  serves both palettes because a mask states no colour
+  (`TestAppCSSPhoneFolderStripSnapsAndFadesItsEdge`). The current item is one state for the whole app:
   folder links and the calendar's view links emit `aria-current="page"` and a
   single global `a[aria-current="page"]` rule marks it with two non-colour
   signals — a heavier stem and an underline — so the current folder does not
@@ -545,7 +551,12 @@ element is never partially rounded.
   nothing, the header still stands and only the rows are replaced by the empty
   state.
 - **Quick filter and chip** — one labelled search field plus the three state
-  chips (Unread, Flagged, Attachments). A chip is the platform checkbox behind a
+  chips (Unread, Flagged, Attachments). The chips sit behind one native
+  disclosure that renders open, flattened into the list's control row above
+  `48rem`; below it the disclosure is a real `<details>` again, labelled
+  `Filters` — what it holds, not "Options" — and it closes the field's own row at
+  that row's trailing end, under the two glyph buttons Compose and Search
+  (`TestAppCSSPhoneFilterFieldSharesItsRowWithTheDisclosure`). A chip is the platform checkbox behind a
   `control-bg` pill with a `border-control` edge, so the box stays visible and a
   checked chip also takes a heavier label: the state is never colour alone, and
   the chip's edge remains the control boundary. Chips are a group inside the
@@ -741,8 +752,15 @@ element is never partially rounded.
   is the month read as a list — the choice the narrow width needs, because a
   phone's seven columns are about three rems each and clipped both the time
   and the title. Every cell becomes a full-width row headed by its own date (the
-  label the wide grid gives assistive tech alone) with a `+` that opens that
-  day's create form, and its events listed under it across the full width; the
+  label the wide grid gives assistive tech alone), with its events listed under
+  it across the full width; the cell's create link is not painted below the
+  breakpoint and the stacked list's `+` no longer exists at any width — the
+  phone's one way into the create form is the header's `+ New event`, because a
+  per-day control in every equal row read as an inconsistency — and today is
+  marked by that date label taking the accent fill as a chip instead of the row
+  taking an accent outline, which stacked read as a focus ring stuck on the row
+  (`TestAppCSSCalendarStackedCellShowsItsDayAndDropsThePerDayAdd`,
+  `TestAppCSSCalendarPhoneMarksTodayWithAFilledChip`); the
   fixed cell height and the overflow clip hold only above the breakpoint, so a
   populated day never cuts an event off, every row comes back and the count goes.
   The weekday header row gives way to those per-cell labels, and because a

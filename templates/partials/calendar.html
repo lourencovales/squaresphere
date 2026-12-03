@@ -91,7 +91,11 @@
 {{range .}}
 <td class="calendar-cell{{if .Outside}} outside{{end}}{{if .Today}} today{{end}}" role="cell" data-date="{{.Date}}">
 <span class="cell-label visually-hidden">{{.Label}}</span>
-<a class="cell-date" href="{{.CreateURL}}" hx-get="{{.CreateURL}}" hx-target="#calendar" hx-swap="outerHTML" aria-label="New event on {{.Label}}"><span class="cell-number">{{.Number}}</span><span class="cell-add" aria-hidden="true">+</span></a>
+{{/* The cell's one affordance is the day number, which opens that day's create
+     form; the stacked list's plus sign is gone (v2.0 design triage, Phone
+     month) — a per-day control in every equal row read as an inconsistency, and
+     the header's "+ New event" is the phone's way into the form. */}}
+<a class="cell-date" href="{{.CreateURL}}" hx-get="{{.CreateURL}}" hx-target="#calendar" hx-swap="outerHTML" aria-label="New event on {{.Label}}"><span class="cell-number">{{.Number}}</span></a>
 {{if .Events}}
 <ul class="calendar-events">
 {{range .Events}}

@@ -79,9 +79,15 @@ hx-trigger="input delay:250ms, search, change" hx-indicator="#message-list-loadi
      phone whose script never runs keeps them too; on a phone the script narrows
      it to its summary row, which is where the row's trailing segment goes.
      data-filter-active is what keeps it open while a filter is in force, so the
-     chips being edited cannot vanish under them. */}}
+     chips being edited cannot vanish under them.
+
+     The summary names what it holds (v2.0 design triage, Phone mailbox): a
+     disclosure labelled "Options" said nothing about the three criteria behind
+     it, and it now shares the filter field's row at that row's trailing end, so
+     the label is the row's last word — "Filters" — rather than a heading over a
+     block of its own. */}}
 <details class="list-filters" open{{if .Messages.Filtering}} data-filter-active{{end}}>
-<summary>Options</summary>
+<summary>Filters</summary>
 <div class="quick-filter-chips" role="group" aria-label="Filter by">
 <label class="quick-filter-chip"><input class="visually-hidden" type="checkbox" name="unread" value="1"{{if .Messages.Unread}} checked{{end}}><span>Unread</span></label>
 <label class="quick-filter-chip"><input class="visually-hidden" type="checkbox" name="flagged" value="1"{{if .Messages.Flagged}} checked{{end}}><span>Flagged</span></label>

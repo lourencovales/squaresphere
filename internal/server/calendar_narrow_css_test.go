@@ -53,12 +53,19 @@ func TestAppCSSCalendarStacksTheMonthGridOnAPhone(t *testing.T) {
 	}
 }
 
-// TestAppCSSCalendarStackedCellShowsItsDayAndKeepsCreate proves the stacked cell
-// names its day. The date the wide grid gets from the weekday header column now
-// comes from the cell's own label, which the wide grid clips to assistive tech
-// only; the day number the wide grid shows would repeat it, so the create link
-// takes the hour grid's plus sign instead and the create path survives.
-func TestAppCSSCalendarStackedCellShowsItsDayAndKeepsCreate(t *testing.T) {
+// TestAppCSSCalendarStackedCellShowsItsDayAndDropsThePerDayAdd proves the stacked
+// cell names its day and carries no add affordance of its own. The date the wide
+// grid gets from the weekday header column comes from the cell's own label, which
+// the wide grid clips to assistive tech only, and the header's "+ New event" is
+// the phone's one way to reach the create form (v2.0 design triage, Phone month):
+// a per-day plus made a month of equal rows into a month of equal rows plus one
+// exception, so it and the link that carried it go below the breakpoint.
+//
+// This is the sheet's assertion, not a measurement: the server renders one DOM at
+// every width, so "no per-day add control is painted at 390" is exactly what the
+// phone query says about `.cell-date` and its two children — there is no browser
+// in go test to count painted boxes (tools/browser-smoke is a separate module).
+func TestAppCSSCalendarStackedCellShowsItsDayAndDropsThePerDayAdd(t *testing.T) {
 	css := servedStylesheet(t)
 	label := phoneRule(t, css, ".calendar-cell .cell-label")
 	for _, want := range []string{
@@ -76,14 +83,52 @@ func TestAppCSSCalendarStackedCellShowsItsDayAndKeepsCreate(t *testing.T) {
 	if number := phoneRule(t, css, ".calendar-cell .cell-number"); !strings.Contains(number, "display: none") {
 		t.Errorf("the stacked cell repeats its day number beside its label:\n%s", number)
 	}
-	if add := phoneRule(t, css, ".calendar-cell .cell-add"); !strings.Contains(add, "display: inline") {
-		t.Errorf("the stacked cell hides the create affordance:\n%s", add)
+	// The create link goes entirely: below the breakpoint its one painted child
+	// is hidden, so leaving the anchor would be a tab stop announcing a create
+	// form from a row that shows no control.
+	if link := phoneRule(t, css, ".calendar-cell .cell-date"); !strings.Contains(link, "display: none") {
+		t.Errorf("the stacked cell keeps the per-day create link in the tab order:\n%s", link)
 	}
 
-	// The plus sign belongs to the stacked list alone: the wide grid shows the
-	// day number in the cell's leading corner and never both.
-	if wide := cssRule(t, css, ".cell-add"); !strings.Contains(wide, "display: none") {
-		t.Errorf("the wide month cell shows the stacked list's plus sign:\n%s", wide)
+	// The wide grid keeps the day number in the cell's leading corner and its
+	// create link: the decision the triage made was about the phone's list.
+	if wide := cssRule(t, css, ".calendar-cell .cell-date"); strings.Contains(wide, "display: none") {
+		t.Errorf("the wide month cell lost its per-day create link:\n%s", wide)
+	}
+
+	// The plus sign's element is gone with its rules: it was the stacked list's
+	// alone, so a sheet that still carried a rule for it would be styling a span
+	// no template renders.
+	if strings.Contains(css, ".cell-add") {
+		t.Error("app.css still states a rule for the stacked list's plus sign, which no template renders now")
+	}
+}
+
+// TestAppCSSCalendarPhoneMarksTodayWithAFilledChip proves today is marked by the
+// day's own label taking the accent fill instead of the cell taking an accent
+// outline. Below the breakpoint a stacked cell is a full-width row, so an inset
+// outline around it read as a focus ring stuck on the row rather than as today;
+// the marker moves onto the label, where the wide grid's ring also sits. Both
+// themes are served by the palette pair the chips already use, so the mark is not
+// colour alone: the row's label is the one thing in the list that carries a fill.
+func TestAppCSSCalendarPhoneMarksTodayWithAFilledChip(t *testing.T) {
+	css := servedStylesheet(t)
+
+	if cell := phoneRule(t, css, ".calendar-cell.today"); !strings.Contains(cell, "outline: none") {
+		t.Errorf("the stacked today row still draws the accent ring that reads as a stuck focus ring:\n%s", cell)
+	}
+
+	chip := phoneRule(t, css, ".calendar-cell.today .cell-label")
+	for _, want := range []string{"background: var(--accent)", "color: var(--accent-contrast)", "display: inline-block"} {
+		if !strings.Contains(chip, want) {
+			t.Errorf("today's date chip is not a filled chip; missing %q:\n%s", want, chip)
+		}
+	}
+
+	// The wide grid's ring stays: the cell there is one of seven columns, not a
+	// full-width row, and the ring is what it has always been.
+	if wide := cssRule(t, css, ".calendar-cell.today"); !strings.Contains(wide, "outline") {
+		t.Errorf("the wide month grid lost today's marker:\n%s", wide)
 	}
 }
 

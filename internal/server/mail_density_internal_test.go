@@ -12,6 +12,10 @@ import (
 // <details>/<summary> pair, so the disclosure is keyboard-operable and announced
 // by the platform with no ARIA, and it renders open, so the desktop — and a phone
 // whose script never runs — shows the criteria exactly as before.
+//
+// The summary is named for what it holds (v2.0 design triage, Phone mailbox): the
+// label was "Options", which named nothing, and it now closes the filter field's
+// row at that row's trailing end, so it reads as the row's last word.
 func TestMailHeaderFoldsTheQuickFilterBehindADisclosure(t *testing.T) {
 	s := messageTestServer(t, &fakeMessageStore{rows: []MailMessage{{UID: 1, Subject: "row"}}})
 
@@ -27,7 +31,7 @@ func TestMailHeaderFoldsTheQuickFilterBehindADisclosure(t *testing.T) {
 		t.Fatalf("the list header does not open with a filter disclosure:\n%s", body)
 	}
 	form := strings.Index(body, `class="quick-filter"`)
-	summary := strings.Index(body, "<summary>Options</summary>")
+	summary := strings.Index(body, "<summary>Filters</summary>")
 	close := strings.Index(body[summary:], "</details>")
 	if form < 0 || summary < form || close < 0 {
 		t.Errorf("the disclosure does not wrap the filter's toggles inside the filter's own form (form %d, summary %d, close %d)\n%s",

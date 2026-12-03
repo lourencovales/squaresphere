@@ -612,8 +612,11 @@ func TestAppCSSFlattensTheTogglesIntoTheRowAndRestoresThemAtPhoneWidth(t *testin
 	if closed := phoneRule(t, css, ".list-filters::details-content"); !strings.Contains(closed, "content-visibility: hidden") {
 		t.Errorf("the phone's closed toggles still paint their chips:\n%s", closed)
 	}
-	if open := phoneRule(t, css, ".list-filters[open]"); !strings.Contains(open, "flex: 1 0 100%") {
-		t.Errorf("the opened toggles do not take a line of their own; they would squeeze the field:\n%s", open)
+	// Opened, the disclosure spans the row's columns on a line under the field:
+	// the chips would otherwise squeeze the field and the two glyph buttons.
+	open := gridAreaOf(t, css, ".list-filters[open]")
+	if open[0] <= gridRowOf(t, css, ".list-filters") {
+		t.Errorf("the opened toggles stay on the summary's own row at line %d; the chips would squeeze the field and the two actions:\n%s", open[0], phoneRule(t, css, ".list-filters[open]"))
 	}
 }
 
@@ -692,19 +695,27 @@ func TestAppCSSPhoneTurnsTheMailActionsIntoGlyphButtons(t *testing.T) {
 	}
 }
 
-// TestAppCSSPhoneKeepsTheFieldInTheRow proves the phone's row is one row: the
-// field takes every pixel the two actions and the toggles' summary leave it, so a
-// phone refines the list it is reading without a tap (v2.0 ticket 08d). The
-// caption is visually hidden rather than drawn at any width, so the field's own
-// box is the whole of what it costs the row.
-func TestAppCSSPhoneKeepsTheFieldInTheRow(t *testing.T) {
+// TestAppCSSPhoneSpendsOneRowOnTheField proves the phone's row is two rows: the
+// field takes one to itself, so a phone refines the list it is reading without a
+// tap (v2.0 design triage, Phone mailbox) and the field is the width of the pane
+// rather than the width three controls left it. The caption is visually hidden
+// rather than drawn at any width, so the field's own box is the whole of what it
+// costs the row.
+func TestAppCSSPhoneSpendsOneRowOnTheField(t *testing.T) {
 	css := servedStylesheet(t)
 
+	// Zero minimum width and no floor of its own: the field is placed on the
+	// row's second line and takes the columns the glyph buttons above it start,
+	// up to the summary's column.
 	field := phoneRule(t, css, ".quick-filter-text")
-	for _, want := range []string{"flex: 1 1 auto", "min-width: 0"} {
+	for _, want := range []string{"min-width: 0"} {
 		if !strings.Contains(field, want) {
-			t.Errorf("the phone's field does not take the row's spare width; missing %q:\n%s", want, field)
+			t.Errorf("the phone's field states no zero minimum width, so it can overflow its row; missing %q:\n%s", want, field)
 		}
+	}
+	area := gridAreaOf(t, css, ".quick-filter-text")
+	if area[0] == gridRowOf(t, css, ".mail-compose") {
+		t.Errorf("the field is on row %d with Compose; it takes a row of its own under the two glyph buttons:\n%s", area[0], field)
 	}
 	row := phoneRule(t, css, ".list-controls")
 	for _, want := range []string{"gap: var(--space-1)", "min-height: var(--control-height-touch)"} {
