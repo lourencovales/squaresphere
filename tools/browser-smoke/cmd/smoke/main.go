@@ -3123,19 +3123,21 @@ func checkComposition(ctx context.Context, base string) {
 		len(compositionSurfaces), strings.Join(evidence, "; ")))
 }
 
-// ---------- CHECK: message actions at desktop and phone width (ticket 05) ----------
+// ---------- CHECK: the tiered message action row (v2.0) ----------
 
-// messageActionsState is the action-row snapshot both viewports assert on. A
-// control counts as visible only when it is laid out AND hit-testable: Chrome
-// keeps layout boxes for a closed details' content (content-visibility: hidden)
-// while painting none of it, so getClientRects alone would report a folded
-// action as visible.
+// messageActionsState is the action-row snapshot the viewports assert on. A
+// control counts as painted only when it is laid out AND hit-testable: Chrome
+// keeps layout boxes for a closed details' content while painting none of it, so
+// getClientRects alone would report a folded action as painted.
 type messageActionsState struct {
 	Found            bool     `json:"found"`
 	Controls         int      `json:"controls"`
-	Visible          int      `json:"visible"`
-	Labels           []string `json:"labels"`
+	Painted          []string `json:"painted"`
+	PrimaryGlyphs    int      `json:"primaryGlyphs"`
 	SummaryShown     bool     `json:"summaryShown"`
+	SummaryLabel     string   `json:"summaryLabel"`
+	DeleteOutside    bool     `json:"deleteOutside"`
+	DeletePainted    bool     `json:"deletePainted"`
 	Open             bool     `json:"open"`
 	SummaryFocusable bool     `json:"summaryFocusable"`
 	Overflow         bool     `json:"overflow"`
@@ -3143,9 +3145,10 @@ type messageActionsState struct {
 	ClientWidth      int      `json:"clientWidth"`
 }
 
-// messageActionsProbeJS reports the action row's controls, the disclosure's
-// state, whether its summary takes focus, and whether the document overflows
-// horizontally. It is the whole measurement both viewport assertions read.
+// messageActionsProbeJS reports the action row's three tiers: the three reply
+// actions with their glyphs, the More summary and the actions it reveals, and
+// Delete's place outside the disclosure. It also reports whether the summary
+// takes focus and whether the document overflows horizontally.
 const messageActionsProbeJS = `(() => {
 	const row = document.querySelector('#message-view .message-actions');
 	if (!row) return {found: false};
@@ -3158,6 +3161,7 @@ const messageActionsProbeJS = `(() => {
 	};
 	const details = row.querySelector('details.message-actions-more');
 	const summary = details && details.querySelector('summary');
+	const del = row.querySelector('a.message-delete');
 	let focusable = false;
 	if (summary) {
 		summary.focus();
@@ -3167,9 +3171,13 @@ const messageActionsProbeJS = `(() => {
 	return {
 		found: true,
 		controls: controls.length,
-		visible: controls.filter(painted).length,
-		labels: controls.filter(painted).map(el => el.textContent.trim()),
+		painted: controls.filter(painted).map(el => el.textContent.trim()),
+		primaryGlyphs: ['a.message-reply', 'a.message-reply-all', 'a.message-forward']
+			.filter(sel => { const el = row.querySelector(sel); return !!el && painted(el) && !!el.querySelector('.message-action-glyph'); }).length,
 		summaryShown: !!summary && painted(summary),
+		summaryLabel: summary ? summary.textContent.trim() : '',
+		deleteOutside: !!del && !del.closest('details'),
+		deletePainted: !!del && painted(del),
 		open: !!details && details.open,
 		summaryFocusable: focusable,
 		overflow: doc.scrollWidth > doc.clientWidth,
@@ -3178,24 +3186,27 @@ const messageActionsProbeJS = `(() => {
 	};
 })()`
 
-// checkMessageActions opens a message and proves the v1.6 ticket 05 action
-// layout: at desktop width all eight actions are painted in one flat row, and
-// at 390x844 they fold behind a native disclosure that starts closed, takes
-// focus, reveals every action when toggled, and never widens the document past
-// the viewport. The eighth is ticket 18's per-message dark-mail toggle, which
-// renders only for a frame body — the caller asks for HTML bodies so the row it
-// measures is the full one. Painting is asserted by hit-testing each control,
-// not by getClientRects: a closed details keeps layout boxes for content it does
-// not paint, so rects alone cannot tell a folded action from a visible one. Both
-// metrics are emulated, so the browser's own viewport is restored when the
-// check is done.
+// checkMessageActions opens a message and proves the tiered action row (design
+// triage 2026-12-02, Message view): Reply, Reply all and Forward are painted at
+// rest with their glyphs, the four lower-frequency actions (Flag, Reply Later,
+// Set Aside, the dark-mail toggle) are not painted until the More summary beside
+// them is opened, and Delete is painted outside that summary at the far right.
+// At 390x844 the row does not overflow horizontally either before or after the
+// summary is toggled. Painting is asserted by hit-testing each control, not by
+// getClientRects: a closed details keeps layout boxes for content it does not
+// paint. Both metrics are emulated, so the browser's own viewport is restored
+// when the check is done.
 func checkMessageActions(ctx context.Context, base string) {
 	const name = "MESSAGE-ACTIONS"
 	const desktopWidth, desktopHeight = 1280, 900
 	const phoneWidth, phoneHeight = 390, 844
-	// The full row, in the order the template renders it: Reply, Reply all,
-	// Forward, Flag, Reply Later, Set Aside, the dark-mail toggle, Delete.
+	// The row the template renders: three reply actions, the More summary, the
+	// four lower-frequency actions behind it, and Delete outside it. The four
+	// secondary actions need MOVE and a frame body, so the check asks for HTML
+	// bodies and tries a few rows to find the full row.
 	const actions = 8
+	const secondary = 4
+	primaries := []string{"Reply", "Reply all", "Forward"}
 
 	restore := chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
 		if _, err := cdp.Call(ctx, t, emulation.ClearDeviceMetricsOverride, cdp.Empty{}); err != nil {
@@ -3224,9 +3235,6 @@ func checkMessageActions(ctx context.Context, base string) {
 		return
 	}
 
-	// The attention actions render only when the server advertises MOVE, and the
-	// dark toggle only for a frame body, so try a few rows: the check wants the
-	// full action row the template describes, not a partial one.
 	limit := min(rows, 5)
 	var desktop messageActionsState
 	openedRow := -1
@@ -3266,15 +3274,32 @@ func checkMessageActions(ctx context.Context, base string) {
 			limit, actions, desktopWidth, desktopHeight, desktop))
 		return
 	}
-	if desktop.Visible != desktop.Controls {
+
+	// At rest the row paints the three reply actions and Delete, and nothing of
+	// the disclosure's own body.
+	wantRest := []string{"Reply", "Reply all", "Forward", "Delete"}
+	if strings.Join(desktop.Painted, "|") != strings.Join(wantRest, "|") {
 		addResult(name, "FAIL", fmt.Sprintf(
-			"desktop row painted %d of %d actions (painted: %v)",
-			desktop.Visible, desktop.Controls, desktop.Labels))
+			"at %dx%d the row painted %v, want the three reply actions plus Delete and none of the folded ones",
+			desktopWidth, desktopHeight, desktop.Painted))
 		return
 	}
-	if desktop.SummaryShown {
+	if desktop.PrimaryGlyphs != len(primaries) {
 		addResult(name, "FAIL", fmt.Sprintf(
-			"desktop row showed the More actions summary instead of a flat row (%v)", desktop.Labels))
+			"at %dx%d only %d of %d reply actions carried their glyph (painted: %v)",
+			desktopWidth, desktopHeight, desktop.PrimaryGlyphs, len(primaries), desktop.Painted))
+		return
+	}
+	if !desktop.SummaryShown {
+		addResult(name, "FAIL", fmt.Sprintf("at %dx%d the More summary is not painted (%v)", desktopWidth, desktopHeight, desktop.Painted))
+		return
+	}
+	if !desktop.DeleteOutside {
+		addResult(name, "FAIL", fmt.Sprintf("at %dx%d Delete sits inside the More disclosure, not outside it", desktopWidth, desktopHeight))
+		return
+	}
+	if desktop.Open {
+		addResult(name, "FAIL", fmt.Sprintf("at %dx%d the More disclosure starts open", desktopWidth, desktopHeight))
 		return
 	}
 
@@ -3288,26 +3313,16 @@ func checkMessageActions(ctx context.Context, base string) {
 		return
 	}
 	switch {
-	case !rest.SummaryShown:
+	case rest.Overflow:
 		addResult(name, "FAIL", fmt.Sprintf(
-			"at %dx%d the More actions summary is not shown (%d/%d actions visible)",
-			phoneWidth, phoneHeight, rest.Visible, rest.Controls))
-		return
-	case rest.Open:
-		addResult(name, "FAIL", fmt.Sprintf("at %dx%d the disclosure starts open", phoneWidth, phoneHeight))
+			"at %dx%d the row overflows the document horizontally (scrollWidth=%d clientWidth=%d)",
+			phoneWidth, phoneHeight, rest.ScrollWidth, rest.ClientWidth))
 		return
 	case !rest.SummaryFocusable:
 		addResult(name, "FAIL", fmt.Sprintf("at %dx%d the summary did not take focus", phoneWidth, phoneHeight))
 		return
-	case rest.Visible >= rest.Controls:
-		addResult(name, "FAIL", fmt.Sprintf(
-			"at %dx%d every action is visible without opening the disclosure (%d/%d)",
-			phoneWidth, phoneHeight, rest.Visible, rest.Controls))
-		return
-	case rest.Overflow:
-		addResult(name, "FAIL", fmt.Sprintf(
-			"at %dx%d the document overflows horizontally (scrollWidth=%d clientWidth=%d)",
-			phoneWidth, phoneHeight, rest.ScrollWidth, rest.ClientWidth))
+	case !rest.DeletePainted:
+		addResult(name, "FAIL", fmt.Sprintf("at %dx%d Delete is not painted outside the disclosure (%v)", phoneWidth, phoneHeight, rest.Painted))
 		return
 	}
 
@@ -3334,11 +3349,18 @@ func checkMessageActions(ctx context.Context, base string) {
 			phoneWidth, phoneHeight, clickErr, revealed))
 		return
 	}
-	if revealed.Visible != revealed.Controls {
+	if len(revealed.Painted) != len(wantRest)+secondary {
 		addResult(name, "FAIL", fmt.Sprintf(
-			"opening the disclosure revealed %d of %d actions (%v)",
-			revealed.Visible, revealed.Controls, revealed.Labels))
+			"opening the disclosure painted %v, want the %d reply actions, Delete and exactly %d folded actions",
+			revealed.Painted, len(primaries), secondary))
 		return
+	}
+	for _, label := range []string{"Flag", "Reply Later", "Set Aside", "Lighten this message"} {
+		if !slices.Contains(revealed.Painted, label) {
+			addResult(name, "FAIL", fmt.Sprintf(
+				"opening the disclosure did not paint %q (painted: %v)", label, revealed.Painted))
+			return
+		}
 	}
 	if revealed.Overflow {
 		addResult(name, "FAIL", fmt.Sprintf(
@@ -3348,10 +3370,10 @@ func checkMessageActions(ctx context.Context, base string) {
 	}
 
 	addResult(name, "PASS", fmt.Sprintf(
-		"message row %d: at %dx%d %d actions painted in one flat row %v with no summary; at %dx%d the disclosure starts closed (%d action painted at rest), its summary takes focus, and toggling it reveals all %d actions; scrollWidth %d <= clientWidth %d both before and after the toggle",
-		openedRow, desktopWidth, desktopHeight, desktop.Controls, desktop.Labels,
-		phoneWidth, phoneHeight, rest.Visible, revealed.Controls,
-		rest.ScrollWidth, rest.ClientWidth))
+		"message row %d: at %dx%d %v are painted, the three reply actions each carry their glyph, the %q summary is painted beside them and Delete is painted outside it; at %dx%d the summary takes focus and the row does not overflow (scrollWidth %d <= clientWidth %d); opening the summary reveals exactly the %d folded actions %v without overflowing",
+		openedRow, desktopWidth, desktopHeight, desktop.Painted, desktop.SummaryLabel,
+		phoneWidth, phoneHeight, rest.ScrollWidth, rest.ClientWidth,
+		secondary, revealed.Painted))
 }
 
 // ---------- CHECK: Esc, `d`, and the trash toast with undo ----------

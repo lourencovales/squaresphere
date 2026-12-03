@@ -363,9 +363,11 @@ func messageViewMarkup(t *testing.T, body string) string {
 	return body[start:]
 }
 
-// TestMessageViewGroupsLowerFrequencyActionsInADisclosure pins the mobile
-// action grouping: Reply stays outside and primary, while Reply all, Forward,
-// Flag and Delete fold into a native details/summary that works without JS.
+// TestMessageViewGroupsLowerFrequencyActionsInADisclosure pins the tiered
+// action row (design triage 2026-12-02, Message view): Reply, Reply all and
+// Forward are painted at rest with their glyphs, Flag, Reply Later, Set Aside and
+// the dark-mail toggle fold into a native details/summary that works without JS,
+// and Delete stays outside the disclosure.
 func TestMessageViewGroupsLowerFrequencyActionsInADisclosure(t *testing.T) {
 	src := &fakeMessageSource{opened: &OpenedMessage{UID: 5, Message: &mailparse.Message{
 		Header: mailparse.Header{Subject: "Actions"},
@@ -384,46 +386,63 @@ func TestMessageViewGroupsLowerFrequencyActionsInADisclosure(t *testing.T) {
 	}
 	nav := body[navStart : navStart+navEndRel+len("</nav>")]
 
-	reply := strings.Index(nav, `class="message-reply btn-primary"`)
-	more := strings.Index(nav, `<details class="message-actions-more">`)
-	if reply < 0 || more < 0 || reply > more {
-		t.Fatalf("Reply must stay outside and before the disclosure (reply=%d more=%d):\n%s", reply, more, nav)
-	}
-
 	open := strings.Index(nav, `<details class="message-actions-more">`)
 	close := strings.Index(nav, "</details>")
 	if open < 0 || close < open {
-		t.Fatalf("disclosure is not a closed details element:\n%s", nav)
+		t.Fatalf("disclosure is not a details element:\n%s", nav)
 	}
+	primary, _, secondary := strings.Cut(nav, `<details class="message-actions-more">`)
 	inside := nav[open : close+len("</details>")]
+	after := nav[close+len("</details>"):]
 
+	// The three reply actions lead the row, outside the disclosure, each with the
+	// glyph that makes the row read as buttons of one kind.
 	for _, want := range []string{
-		`<summary>More actions</summary>`,
+		`class="message-reply btn-primary"`,
+		`class="message-action-glyph message-action-glyph-reply"`,
 		`class="message-reply-all"`,
+		`class="message-action-glyph message-action-glyph-reply-all"`,
 		`class="message-forward"`,
+		`class="message-action-glyph message-action-glyph-forward"`,
+		`data-shortcut-action="reply"`,
 		`data-shortcut-action="forward"`,
+	} {
+		if !strings.Contains(primary, want) {
+			t.Errorf("the three reply actions missing %q outside the disclosure:\n%s", want, primary)
+		}
+	}
+
+	// The summary names itself and the four lower-frequency actions sit in its body.
+	if !strings.Contains(inside, `<summary>More</summary>`) {
+		t.Errorf("disclosure missing its More summary:\n%s", inside)
+	}
+	// Flag is the one folded action this fixture renders: Reply Later and Set
+	// Aside need the server to advertise MOVE, and the dark-mail toggle needs a
+	// frame body. The batch browser check opens a message that has both, so the
+	// full four-item body is asserted there rather than here.
+	for _, want := range []string{
 		`class="message-flag"`,
 		`data-shortcut-action="flag"`,
-		`class="message-delete btn-danger"`,
-		`data-shortcut-action="delete"`,
 	} {
 		if !strings.Contains(inside, want) {
 			t.Errorf("disclosure missing %q:\n%s", want, inside)
 		}
 	}
+	if strings.Contains(inside, `class="message-reply-all"`) || strings.Contains(inside, `class="message-forward"`) {
+		t.Errorf("a reply action is still folded into the disclosure:\n%s", inside)
+	}
 
-	// Every existing action and shortcut marker survives the grouping.
+	// Delete is outside, after the disclosure, and still opens the confirmation.
 	for _, want := range []string{
-		`data-shortcut-action="reply"`,
-		`data-shortcut-action="forward"`,
-		`data-shortcut-action="flag"`,
+		`class="message-delete btn-danger"`,
 		`data-shortcut-action="delete"`,
-		`aria-label="Message actions"`,
+		`hx-select="#mail-pane"`,
 	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("message view missing %q:\n%s", want, body)
+		if !strings.Contains(after, want) {
+			t.Errorf("Delete outside the disclosure missing %q:\n%s", want, after)
 		}
 	}
+	_ = secondary
 }
 
 // renderedPlainText returns the text inside the rendered

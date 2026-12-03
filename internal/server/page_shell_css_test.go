@@ -675,6 +675,7 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{".keyboard-help-panel", "padding", "var(--space-4) 1.25rem"}:                                  reasonRung,
 	{".mail-count-matches::before", "margin-right", "0.4rem"}:                                      reasonRung,
 	{".message-actions-more > summary", "padding", "0.35rem var(--space-3)"}:                       reasonRung,
+	{".message-actions-more > summary", "padding", "0.2rem 0.65rem"}:                               reasonRung,
 	{".message-divider", "padding", "0.6rem var(--space-1) var(--space-1)"}:                        reasonRung,
 	{".message-invite-title", "margin", "0 0 var(--space-1)"}:                                      reasonRung,
 	{".message-reply, .message-reply-all, .message-forward, .message-flag, .message-attention, .message-dark-toggle, .message-delete", "padding", "0.2rem 0.65rem"}:        reasonRung,
@@ -1368,10 +1369,10 @@ var rootDeclarationAllowlist = map[rawLengthKey]string{
 	{":root", "--radius", "6px"}:         reasonRootRadius,
 
 	// reasonRootMeasure: the measures.
-	{":root", "--shell-measure", "84rem"}:    reasonRootMeasure,
-	{":root", "--measure-prose", "72ch"}:     reasonRootMeasure,
-	{":root", "--measure-form", "30rem"}:     reasonRootMeasure,
-	{":root", "--measure-dialog", "34rem"}:   reasonRootMeasure,
+	{":root", "--shell-measure", "84rem"}:  reasonRootMeasure,
+	{":root", "--measure-prose", "72ch"}:   reasonRootMeasure,
+	{":root", "--measure-form", "30rem"}:   reasonRootMeasure,
+	{":root", "--measure-dialog", "34rem"}: reasonRootMeasure,
 
 	// reasonRootHourRow: the hour grid's pitch floor.
 	{":root", "--hour-row-min", "2.5rem"}: reasonRootHourRow,

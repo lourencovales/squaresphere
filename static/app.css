@@ -1478,33 +1478,38 @@ a[aria-current="page"] {
   gap: var(--space-1);
 }
 
-/* Above the phone breakpoint the lower-frequency actions stay one flat row:
- * the details and its body flatten (display: contents) and the summary is
- * hidden, so the desktop layout is byte-for-byte the row it was. Below 48rem
- * the summary returns and the actions fold into a native disclosure. */
+/* The four lower-frequency actions fold behind one native disclosure at every
+ * width (design triage 2026-12-02, Message view): the row read as three glyph
+ * buttons followed by five things of a different kind. The summary is styled as
+ * a control of its own and is the disclosure's keyboard and assistive-technology
+ * affordance; the body wraps inside the pane when it opens. Nothing here is a
+ * CSS-only menu: it works with JavaScript off, like the filter row's. */
 .message-actions-more {
-  display: contents;
-}
-
-/* Chrome 131+ wraps a details' children in an ::details-content box and hides
- * that box with content-visibility: hidden while the details is closed.
- * display: contents on the details flattens the box for layout only, so a
- * closed desktop disclosure would keep the six folded actions unpainted even
- * though they still have layout boxes and getClientRects reports them. The
- * desktop row has nothing to open, so reveal that box and flatten it too; the
- * phone block below restores the closed-only hiding the native disclosure
- * needs. */
-.message-actions-more::details-content {
-  content-visibility: visible;
-  display: contents;
+  display: block;
 }
 
 .message-actions-more > summary {
-  display: none;
+  padding: 0.2rem 0.65rem;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
 }
 
 .message-actions-more-body {
-  display: contents;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+}
+
+/* Delete keeps its own place at the far end of the row rather than moving into
+ * the disclosure: hiding a destructive action is worse than showing it slightly
+ * prominently (design triage 2026-12-02, Message view). */
+.message-actions .message-delete {
+  margin-left: auto;
 }
 
 /* A plain-text body gets a readable measure instead of a full-pane line; a long
@@ -2578,18 +2583,6 @@ kbd {
     align-self: flex-start;
     align-items: center;
     min-height: var(--control-height-touch);
-  }
-
-  /* The desktop reveal above must not reach the phone, where the folded
-   * actions belong to the native disclosure: hide the content while the
-   * details is closed and show it only once it is open. */
-  .message-actions-more::details-content {
-    content-visibility: hidden;
-    display: block;
-  }
-
-  .message-actions-more[open]::details-content {
-    content-visibility: visible;
   }
 
   .message-actions-more > summary {

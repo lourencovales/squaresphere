@@ -39,11 +39,17 @@
 </header>
 <nav class="message-actions" aria-label="Message actions">
 <a class="message-reply btn-primary" href="{{.ReplyURL}}" data-shortcut-action="reply"><span class="message-action-glyph message-action-glyph-reply" aria-hidden="true"></span>Reply</a>
-<details class="message-actions-more">
-<summary>More actions</summary>
-<div class="message-actions-more-body">
 <a class="message-reply-all" href="{{.ReplyAllURL}}"><span class="message-action-glyph message-action-glyph-reply-all" aria-hidden="true"></span>Reply all</a>
 <a class="message-forward" href="{{.ForwardURL}}" data-shortcut-action="forward"><span class="message-action-glyph message-action-glyph-forward" aria-hidden="true"></span>Forward</a>
+{{/* The lower-frequency actions at every width (design triage 2026-12-02,
+     Message view): Flag, Reply Later, Set Aside and the dark-mail toggle fold
+     behind one native disclosure beside the three reply actions, so the row
+     reads as three buttons instead of three buttons and five other things. The
+     summary is the disclosure's own button and stays keyboard operable; the
+     items keep their URLs, names and hx-* contract unchanged. */}}
+<details class="message-actions-more">
+<summary>More</summary>
+<div class="message-actions-more-body">
 {{if .FlagURL}}<form class="message-action-form" method="post" action="{{.FlagURL}}" hx-post="{{.FlagURL}}" hx-target="#mail-pane" hx-swap="innerHTML">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <input type="hidden" name="flagged" value="{{if .Flagged}}0{{else}}1{{end}}">
@@ -74,14 +80,17 @@
      a copied link without any state of its own. It renders only for a body that
      is a frame: plain text has no colours to invert. */}}
 {{if .DarkToggleURL}}<a class="message-dark-toggle" href="{{.DarkToggleURL}}" hx-get="{{.DarkToggleURL}}" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="true">{{.DarkToggleLabel}}</a>{{end}}
-{{/* Delete opens the server-rendered confirmation, which is a mailbox page: the
-     swap names the pane with hx-select and puts that element back with
-     outerHTML, so the response's whole document never lands inside the page
-     (v2.0 ticket 05). The target must stay #mail-pane — widening it to #main
-     throws away the shell the reader is in for no gain. */}}
-{{if .DeleteURL}}<a class="message-delete btn-danger" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML" data-shortcut-action="delete">Delete</a>{{end}}
 </div>
 </details>
+{{/* Delete stays outside the disclosure, at the far right of the row: a
+     destructive action that must be hunted for is the one an impatient reader
+     mis-clicks (design triage 2026-12-02, Message view). It opens the
+     server-rendered confirmation, which is a mailbox page: the swap names the
+     pane with hx-select and puts that element back with outerHTML, so the
+     response's whole document never lands inside the page (v2.0 ticket 05). The
+     target must stay #mail-pane — widening it to #main throws away the shell the
+     reader is in for no gain. */}}
+{{if .DeleteURL}}<a class="message-delete btn-danger" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML" data-shortcut-action="delete">Delete</a>{{end}}
 </nav>
 {{if .Error}}<p class="message-error" role="alert">{{.Error}}</p>
 {{else}}
