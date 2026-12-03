@@ -315,9 +315,14 @@ the smallest width at which form, gap and the list's
 `--measure-contact-list-min` floor fit inside the page column — 50.25rem, so a
 laptop splits and a tablet stacks (`TestAppCSSContactsSplitsAtTheDerivedBreakpoint`).
 The row is the contact's name and its Edit control, because a name is what the
-list is for; while a query is active the fields that can match one — the emails
-and the organization — are drawn muted beneath it, so a result never matches on
-something the person cannot see (`TestAppCSSContactsRowsShowTheMatchedFieldsOnlyWhileFiltered`). Its list reads in name order
+list is for; while a query is active the emails and the organization are drawn
+muted beneath it, because the search reads both and a result matched on text
+the row cannot show would look arbitrary
+(`TestAppCSSContactsRowsShowTheMatchedFieldsOnlyWhileFiltered`). The search also
+reads the job title, the note, the postal addresses and the phones, which
+`contactRow` does not carry, so a match on one of those still shows a row whose
+reason is not on it; closing that gap needs a field on the row model, not a rule
+here. Its list reads in name order
 as English collation defines it (`golang.org/x/text/collate`), not byte order, so
 `Åse` sits among the A's and `émile` among the E's; the order is stable across
 requests — a resource-path tiebreak settles two rows with one name — and the
