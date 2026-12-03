@@ -649,7 +649,6 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{".pager-page", "font-size", "0.85rem"}:                                                                 reasonTypeStep,
 	{".quick-filter-chip", "font-size", "0.85rem"}:                                                          reasonTypeStep,
 	{".quick-filter-clear", "font-size", "0.8rem"}:                                                          reasonTypeStep,
-	{".quick-filter-label", "font-size", "0.8rem"}:                                                          reasonTypeStep,
 	{".search-chip", "font-size", "0.85rem"}:                                                                reasonTypeStep,
 	{".search-form legend, .search-checks label, .search-scope label, .search-hint", "font-size", "0.8rem"}: reasonTypeStep,
 	{".search-more > summary", "font-size", "0.8rem"}:                                                       reasonTypeStep,

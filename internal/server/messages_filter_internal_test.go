@@ -260,7 +260,7 @@ func TestMailPageHeaderRendersTheQuickFilter(t *testing.T) {
 		`hx-swap="outerHTML"`,
 		`hx-trigger="input delay:250ms, search, change"`,
 		`hx-indicator="#message-list-loading"`,
-		`<label class="quick-filter-label" for="quick-filter-q">`,
+		`<label class="visually-hidden" for="quick-filter-q">`,
 		`class="quick-filter-text" type="search" name="q" value="ann"`,
 		`<input type="checkbox" name="unread" value="1" checked>`,
 		`<input type="checkbox" name="flagged" value="1">`,

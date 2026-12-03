@@ -472,6 +472,30 @@ a[aria-current="page"] {
   margin-bottom: var(--space-2);
 }
 
+/* The row speaks one control language (v2.0): Compose is the filled primary and
+ * Search is the secondary box beside it, the same block size, so the row reads as
+ * two buttons rather than a button and a bare link. Search stays an anchor — it
+ * navigates — and carries the shared control's box from the same tokens, which is
+ * what an anchor needs because the control scale matches elements and not classes
+ * (the same reason `.filters a.btn-secondary` exists). */
+.mail-search-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height);
+  padding: var(--control-pad-block) var(--control-pad-inline);
+  background: var(--surface-muted);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius);
+  color: var(--text);
+  text-decoration: none;
+}
+
+/* One hover for every boxed control, stated where the other controls' edge step
+ * is; this rule only puts the anchor in that group's reach. */
+.mail-search-link:hover {
+  border-color: var(--accent);
+}
+
 /* Compose and Search carry a glyph beside their words and one markup at every
  * width: above the phone breakpoint the words are the control and the glyph is
  * not drawn; at the phone breakpoint the words fold into the accessible name
@@ -1183,13 +1207,11 @@ a[aria-current="page"] {
   display: contents;
 }
 
-/* The field's caption, on the row beside the field rather than above it: the row
- * is a control line, and a stacked caption would make it two. */
-.quick-filter-label {
-  font-size: 0.8rem;
-  color: var(--text-muted);
-  white-space: nowrap;
-}
+/* The field has no visible caption (v2.0): the label is visually hidden and the
+ * placeholder carries the hint, so the row holds one button, one field and one
+ * group of pills. The label element stays so the field keeps a real accessible
+ * name — a placeholder is not one — and `visually-hidden` is the primitive that
+ * says so. */
 
 /* The field takes the row's spare width up to the form measure, which is what
  * keeps the controls left-aligned: without a growing field the toggles would
@@ -2205,14 +2227,6 @@ kbd {
     margin-bottom: var(--space-2);
   }
 
-  /* The field's caption folds into the field's own name here: the row has no
-   * width to spend on a caption beside the two actions and the toggles, and the
-   * field carries aria-label="Filter", so the caption is dropped rather than
-   * carried at zero width. */
-  .quick-filter-label {
-    display: none;
-  }
-
   /* A real disclosure again below the breakpoint: the wide rules flattened it
    * into the row, so here it is a box, closed means closed, and the summary is
    * the only thing it spends on the row. */
@@ -2606,14 +2620,8 @@ kbd {
     padding: 0;
   }
 
-  /* Search is a bare link above this width; here it is the row's second glyph
-   * button, painted as a secondary control. */
-  .mail-search-link {
-    background: var(--surface-muted);
-    border: 1px solid var(--border-control);
-    border-radius: var(--radius);
-    color: var(--text);
-  }
+  /* Search's box already comes from the row's own rule; here it only takes the
+   * square the pair of actions agrees on. */
 
   /* The words are the controls' accessible names (aria-label on each control),
    * so nothing is unsaid when they stop being drawn. */

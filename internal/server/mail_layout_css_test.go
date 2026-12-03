@@ -617,6 +617,35 @@ func TestAppCSSFlattensTheTogglesIntoTheRowAndRestoresThemAtPhoneWidth(t *testin
 	}
 }
 
+// TestAppCSSListRowSpeaksOneControlLanguage proves the row's two actions are the
+// same shape (v2.0): Compose is the primary the button rule already paints, and
+// Search is an anchor wearing the control scale's box from the same tokens, so the
+// row reads as two buttons instead of a button and a bare link. The anchor is not
+// turned into a button: it navigates.
+func TestAppCSSListRowSpeaksOneControlLanguage(t *testing.T) {
+	css := servedStylesheet(t)
+
+	search := cssRule(t, css, ".mail-search-link")
+	for _, want := range []string{
+		"min-height: var(--control-height)",
+		"padding: var(--control-pad-block) var(--control-pad-inline)",
+		"background: var(--surface-muted)",
+		"border: 1px solid var(--border-control)",
+		"border-radius: var(--radius)",
+		"text-decoration: none",
+	} {
+		if !strings.Contains(search, want) {
+			t.Errorf(".mail-search-link is not the row's secondary control; missing %q:\n%s", want, search)
+		}
+	}
+	if strings.Contains(search, "box-shadow") {
+		t.Errorf(".mail-search-link raises itself with a shadow; separation is a border:\n%s", search)
+	}
+	if hover := cssRule(t, css, ".mail-search-link:hover"); !strings.Contains(hover, "border-color: var(--accent)") {
+		t.Errorf("the boxed link does not answer the pointer like every other boxed control:\n%s", hover)
+	}
+}
+
 // TestAppCSSPhoneTurnsTheMailActionsIntoGlyphButtons proves the phone's half of
 // the row (v2.0 ticket 08d): Compose and Search are 44x44 boxes holding a 1rem
 // masked glyph, and the words they carry above the breakpoint fold into the
@@ -666,8 +695,8 @@ func TestAppCSSPhoneTurnsTheMailActionsIntoGlyphButtons(t *testing.T) {
 // TestAppCSSPhoneKeepsTheFieldInTheRow proves the phone's row is one row: the
 // field takes every pixel the two actions and the toggles' summary leave it, so a
 // phone refines the list it is reading without a tap (v2.0 ticket 08d). The
-// caption folds into the field's own name — the input carries aria-label="Filter"
-// — because a caption beside the field is width the row does not have.
+// caption is visually hidden rather than drawn at any width, so the field's own
+// box is the whole of what it costs the row.
 func TestAppCSSPhoneKeepsTheFieldInTheRow(t *testing.T) {
 	css := servedStylesheet(t)
 
@@ -676,9 +705,6 @@ func TestAppCSSPhoneKeepsTheFieldInTheRow(t *testing.T) {
 		if !strings.Contains(field, want) {
 			t.Errorf("the phone's field does not take the row's spare width; missing %q:\n%s", want, field)
 		}
-	}
-	if caption := phoneRule(t, css, ".quick-filter-label"); !strings.Contains(caption, "display: none") {
-		t.Errorf("the phone still spends row width on the field's caption:\n%s", caption)
 	}
 	row := phoneRule(t, css, ".list-controls")
 	for _, want := range []string{"gap: var(--space-1)", "min-height: var(--control-height-touch)"} {
