@@ -171,10 +171,11 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A successful login clears the client's earlier failures and rotates the
-	// session id: any cookie presented at login is destroyed before the new
-	// session is minted, so the id that guarded the anonymous form never guards
-	// the authenticated session.
+	// A successful login pays back the coarse slot it reserved, clears the client's
+	// earlier failures and rotates the session id: any cookie presented at login
+	// is destroyed before the new session is minted, so the id that guarded the
+	// anonymous form never guards the authenticated session.
+	s.refundCoarseAttempt(r.Context(), reservation)
 	s.clearFailures(r, username)
 	s.rotateSession(r)
 
@@ -480,6 +481,26 @@ func (s *Server) retryAfter(windowStart time.Time) int {
 		return 1
 	}
 	return remaining
+}
+
+// refundCoarseAttempt gives back the coarse slot a successful login reserved.
+// The reservation is spent before the credentials are checked, so without the
+// refund every success draws down the budget its whole address shares: the
+// fifty-first correct sign-in from one address in a window was refused with 429
+// before the password was read, which a shared egress or an automated client
+// reaches in minutes. One slot is paid back per success rather than the whole
+// budget, so an attacker who owns one valid account still pays an authenticated
+// request for every guess the refund frees, and the keyed limiter still caps
+// attempts per (address, username). The keyed counter needs no refund: the
+// success clears it. A refund that cannot be written is logged and not surfaced —
+// the client is signed in either way.
+func (s *Server) refundCoarseAttempt(ctx context.Context, res failureReservation) {
+	if !res.coarseReserved {
+		return
+	}
+	if err := s.auth.Failures.ReleaseFailure(ctx, res.coarseKey, res.windowStart); err != nil {
+		s.logger.ErrorContext(ctx, "login: refund coarse failure slot", "error", err)
+	}
 }
 
 // failureKey names the fixed-window counter a client's failures accumulate in.

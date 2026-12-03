@@ -810,6 +810,77 @@ func TestLoginCoarseLockoutSpansUsernames(t *testing.T) {
 	}
 }
 
+// TestLoginCoarseLockoutNotSpentBySuccessfulLogins is the falsifier for the
+// defect that answered a correct password with 429: the coarse slot is reserved
+// before the credentials are checked, so a successful login has to give it back.
+// Without the refund, the fifty-first correct sign-in from one address in one
+// window is refused before the password is read — a lockout an attacker caused
+// and the account holder cannot tell from a wrong password. A shared egress or a
+// browser harness spends that budget in minutes.
+func TestLoginCoarseLockoutNotSpentBySuccessfulLogins(t *testing.T) {
+	f := newLoginFixture(t)
+	const attempts = defaultCoarseLockoutThreshold + 10
+	for i := range attempts {
+		if code := f.postFrom(t, "192.0.2.1:1234", "alice@example.org", "s3cret"); code != http.StatusSeeOther {
+			t.Fatalf("correct login %d from one address = %d, want 303: a successful sign-in must not spend the address's coarse budget", i+1, code)
+		}
+	}
+	if got := f.failures.countFor("login:coarse:ip:192.0.2.1", time.Now().Truncate(f.srv.rateWindow())); got != 0 {
+		t.Errorf("coarse count after %d successful logins = %d, want 0", attempts, got)
+	}
+}
+
+// TestLoginCoarseLockoutStillCountsFailedAttempts proves the refund did not
+// defuse the cap it exists to enforce: failures are still what spends the
+// address's budget, so a spray across usernames still hits the ceiling.
+func TestLoginCoarseLockoutStillCountsFailedAttempts(t *testing.T) {
+	f := newLoginFixture(t)
+	f.auth.err = auth.ErrInvalidCredentials
+
+	for i := range defaultCoarseLockoutThreshold {
+		if code := f.postFrom(t, "192.0.2.1:1234", fmt.Sprintf("spray%d@example.org", i), "wrong"); code != http.StatusUnauthorized {
+			t.Fatalf("spray attempt %d status = %d, want 401", i+1, code)
+		}
+	}
+	if code := f.postFrom(t, "192.0.2.1:1234", "spray-late@example.org", "wrong"); code != http.StatusTooManyRequests {
+		t.Errorf("failed attempt %d from one address = %d, want 429", defaultCoarseLockoutThreshold+1, code)
+	}
+}
+
+// TestLoginCoarseRefundPaysBackOneSlot proves the refund is one slot per
+// success rather than a reset: an attacker holding one valid account buys a
+// single guess back per authenticated request, so the cap still bounds the
+// spray and each reset costs them a real login.
+func TestLoginCoarseRefundPaysBackOneSlot(t *testing.T) {
+	const coarse = 3
+	f := newLoginFixture(t, func(c *AuthConfig) { c.CoarseLockoutThreshold = coarse })
+	f.auth.err = auth.ErrInvalidCredentials
+	for i := range coarse - 1 {
+		if code := f.postFrom(t, "192.0.2.1:1234", fmt.Sprintf("spray%d@example.org", i), "wrong"); code != http.StatusUnauthorized {
+			t.Fatalf("spray attempt %d status = %d, want 401", i+1, code)
+		}
+	}
+
+	// The success is the attempt that fills the budget, so it is allowed and then
+	// pays its own slot back.
+	f.auth.err = nil
+	if code := f.postFrom(t, "192.0.2.1:1234", "alice@example.org", "s3cret"); code != http.StatusSeeOther {
+		t.Fatalf("login after the spray = %d, want 303", code)
+	}
+	window := time.Now().Truncate(f.srv.rateWindow())
+	if got := f.failures.countFor("login:coarse:ip:192.0.2.1", window); got != coarse-1 {
+		t.Errorf("coarse count after %d failures and one success = %d, want %d", coarse-1, got, coarse-1)
+	}
+
+	f.auth.err = auth.ErrInvalidCredentials
+	if code := f.postFrom(t, "192.0.2.1:1234", "spray-late@example.org", "wrong"); code != http.StatusUnauthorized {
+		t.Fatalf("post-refund attempt status = %d, want 401: the paid-back slot is spendable again", code)
+	}
+	if code := f.postFrom(t, "192.0.2.1:1234", "spray-later@example.org", "wrong"); code != http.StatusTooManyRequests {
+		t.Errorf("attempt past the cap after one refund = %d, want 429", code)
+	}
+}
+
 // TestLoginCoarseLockoutNotSpentByOneAccountsFailures proves the two limiters do
 // not double-charge a single account: once the keyed limiter has locked an
 // address out for one username, its refusals are refused before the address's
