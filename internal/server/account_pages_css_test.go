@@ -377,3 +377,42 @@ func phoneQueryContaining(t *testing.T, css, marker string) string {
 	}
 	return block
 }
+
+// TestAppCSSSettingsBothColumnsArePanels proves the two settings columns read as
+// the same kind of surface (design triage 2026-12-02, decision on Settings): the
+// left column is a bordered panel with its legend on the border, while the right
+// column's "Send-as identities" heading sat on the page's own fill and its panel
+// only began below it. The identities column is given the panel box from the same
+// tokens, and its heading is lifted onto that box's top border so it stands where
+// the legend beside it stands. The identity fieldsets inside stay panels: they
+// group one form each, and the left column's single form has no such child.
+func TestAppCSSSettingsBothColumnsArePanels(t *testing.T) {
+	css := servedStylesheet(t)
+
+	column := cssRule(t, css, ".settings-identities")
+	for _, want := range []string{
+		"background: var(--surface)",
+		"border: 1px solid var(--border)",
+		"border-radius: var(--radius)",
+		"padding: var(--space-3)",
+	} {
+		if !strings.Contains(column, want) {
+			t.Errorf("the identities column is not the panel surface the preferences panel is; missing %q:\n%s", want, column)
+		}
+	}
+
+	// The heading is a legend on that border, so it leaves the column's flex flow
+	// at its start, breaks the rule with the panel's own fill behind it, and is
+	// pulled up by the column's inset plus half its own line box.
+	title := cssRule(t, css, ".settings-identities h2")
+	for _, want := range []string{
+		"align-self: flex-start",
+		"background: var(--surface)",
+		"padding: 0 var(--space-1)",
+		"margin: calc(-1 * var(--space-3) - 0.5lh) 0 var(--space-1)",
+	} {
+		if !strings.Contains(title, want) {
+			t.Errorf("the identities heading does not sit on the column's border like the legend beside it; missing %q:\n%s", want, title)
+		}
+	}
+}

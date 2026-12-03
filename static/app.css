@@ -1847,6 +1847,33 @@ kbd {
   font-size: var(--text-title);
 }
 
+/* The identities column is a panel like the preferences panel beside it: the two
+ * columns read as the same kind of surface, instead of a bordered panel on the
+ * left and a bare heading whose panel only starts at the first identity (design
+ * triage 2026-12-02, Settings). Its box comes from the same tokens .panel states,
+ * so the two columns cannot drift apart. The identity fieldsets below stay
+ * panels of their own: each groups one form, and the left column's single form
+ * has no such child. */
+.settings-identities {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--space-3);
+}
+
+/* The column's heading is its legend: it sits on the column's top border, where
+ * the preferences panel's <legend> sits on its own. A `<section>` cannot carry a
+ * legend, so the title takes the legend's placement instead — content width at
+ * the box's start, the panel's fill behind it to break the rule, and the
+ * column's inset plus half the title's line box (`lh` of its own line-height)
+ * lifted so the rule crosses the text's middle rather than its top edge. */
+.settings-identities h2 {
+  align-self: flex-start;
+  margin: calc(-1 * var(--space-3) - 0.5lh) 0 var(--space-1);
+  padding: 0 var(--space-1);
+  background: var(--surface);
+}
+
 .settings-hint {
   color: var(--text-muted);
 }
