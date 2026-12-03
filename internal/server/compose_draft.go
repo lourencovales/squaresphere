@@ -256,7 +256,7 @@ func (s *Server) checkAttachments(attachments []compose.Attachment) error {
 	limit := s.messageSizeLimit()
 	var total int64
 	for _, att := range attachments {
-		total += int64(len(att.Data))
+		total += att.Len()
 		if total > limit {
 			return &uerr.Message{Text: fmt.Sprintf("The attachments are too large (limit %d MB).", limit>>20)}
 		}

@@ -43,6 +43,11 @@ type Message struct {
 	// marker the draft store searches for. Keys and values are sanitized the
 	// same way as the standard fields.
 	Headers []HeaderField
+	// Cleanup, when set, is called once Write has finished with the message,
+	// on success and on failure. It releases what the attachments' Open
+	// functions read from, so a caller can stream a spooled upload without
+	// holding its bytes for the message's lifetime.
+	Cleanup func()
 }
 
 // CalendarPart is an inline text/calendar body carrying an iCalendar object.
@@ -62,7 +67,15 @@ type HeaderField struct {
 	Value string
 }
 
-// Attachment is a file attached to a message.
+// AttachmentChunk is the size of the buffer an attachment is written through.
+// It bounds the attachment bytes held in memory at once, however large the
+// attachment is.
+const AttachmentChunk = 64 << 10
+
+// Attachment is a file attached to a message. The content comes either from
+// Data, which the caller already holds, or from Open, which a caller that
+// spooled the content elsewhere (an upload, for example) supplies so the
+// writer streams it instead of the bytes sitting in a slice.
 type Attachment struct {
 	// Filename is the name shown to the recipient. CR and LF are stripped.
 	Filename string
@@ -70,14 +83,33 @@ type Attachment struct {
 	// inferred from Filename's extension, falling back to
 	// application/octet-stream.
 	ContentType string
-	// Data is the raw attachment content; the writer base64-encodes it.
+	// Data is the raw attachment content; the writer base64-encodes it. It is
+	// unused when Open is set.
 	Data []byte
+	// Open, when set, supplies the content as a stream. It is called once by
+	// Write, and the reader it returns is closed there.
+	Open func() (io.ReadCloser, error)
+	// Size is the content length in bytes when Open is set. Len reports it
+	// without reading the content.
+	Size int64
+}
+
+// Len reports the attachment's content length, whether it is held as bytes or
+// streamed.
+func (a Attachment) Len() int64 {
+	if a.Open != nil {
+		return a.Size
+	}
+	return int64(len(a.Data))
 }
 
 // Write renders msg as an RFC 5322 / MIME message to w. A message with both a
 // Text and an HTML body carries a multipart/alternative body; one with
 // attachments wraps the body in multipart/mixed.
 func Write(w io.Writer, msg *Message) error {
+	if msg.Cleanup != nil {
+		defer msg.Cleanup()
+	}
 	if msg.Calendar != nil {
 		return writeCalendarMessage(w, msg)
 	}
@@ -277,8 +309,8 @@ func writeCalendarAttachment(mw *message.Writer, att Attachment) error {
 	if err != nil {
 		return fmt.Errorf("create attachment part %q: %w", att.Filename, err)
 	}
-	if _, err := pw.Write(att.Data); err != nil {
-		return fmt.Errorf("write attachment %q: %w", att.Filename, err)
+	if err := writeAttachmentBody(pw, att); err != nil {
+		return err
 	}
 	if err := pw.Close(); err != nil {
 		return fmt.Errorf("close attachment %q: %w", att.Filename, err)
@@ -374,11 +406,36 @@ func writeAttachment(mw *gomail.Writer, att Attachment) error {
 	if err != nil {
 		return fmt.Errorf("create attachment part %q: %w", att.Filename, err)
 	}
-	if _, err := wc.Write(att.Data); err != nil {
-		return fmt.Errorf("write attachment %q: %w", att.Filename, err)
+	if err := writeAttachmentBody(wc, att); err != nil {
+		return err
 	}
 	if err := wc.Close(); err != nil {
 		return fmt.Errorf("close attachment %q: %w", att.Filename, err)
+	}
+	return nil
+}
+
+// writeAttachmentBody writes one attachment's content. A streamed attachment is
+// copied through an AttachmentChunk buffer, so the bytes in flight are bounded
+// by that buffer rather than by the attachment; a read failure is returned so
+// the caller aborts instead of sending a truncated part.
+func writeAttachmentBody(w io.Writer, att Attachment) error {
+	if att.Open == nil {
+		if _, err := w.Write(att.Data); err != nil {
+			return fmt.Errorf("write attachment %q: %w", att.Filename, err)
+		}
+		return nil
+	}
+	r, err := att.Open()
+	if err != nil {
+		return fmt.Errorf("open attachment %q: %w", att.Filename, err)
+	}
+	defer r.Close()
+	// The reader is wrapped so io.CopyBuffer uses buf instead of a
+	// destination ReadFrom or a source WriterTo: the copy must go through our
+	// chunk, which is what bounds the memory.
+	if _, err := io.CopyBuffer(w, struct{ io.Reader }{r}, make([]byte, AttachmentChunk)); err != nil {
+		return fmt.Errorf("write attachment %q: %w", att.Filename, err)
 	}
 	return nil
 }

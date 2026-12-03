@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/mail"
+	"os"
 	"strings"
 	"time"
 
@@ -256,18 +258,20 @@ func (s *Server) buildMessage(user *AuthUser, identities []store.Identity, r *ht
 		page.Error, page.ErrorField = uerr.PageMessage(err), "compose-bcc"
 		return nil, page
 	}
-	attachments, err := s.readAttachments(r)
+	attachments, cleanup, err := s.readAttachments(r)
 	if err != nil {
 		page.Error = uerr.PageMessage(err)
 		return nil, page
 	}
 	kept, err := keptAttachments(r.MultipartForm)
 	if err != nil {
+		cleanup()
 		page.Error = "The attachments carried from your saved draft could not be read. Reload the page to restore the draft, then try again."
 		return nil, page
 	}
 	attachments = append(kept, attachments...)
 	if err := s.checkAttachments(attachments); err != nil {
+		cleanup()
 		page.Error = uerr.PageMessage(err)
 		return nil, page
 	}
@@ -280,6 +284,9 @@ func (s *Server) buildMessage(user *AuthUser, identities []store.Identity, r *ht
 		Subject:     page.Subject,
 		Date:        time.Now(),
 		Attachments: attachments,
+		// The spool files an upload streams from are removed once the message
+		// has been written, on success and on failure alike.
+		Cleanup: cleanup,
 		// The marker lets the draft store find and replace this draft on the
 		// next save instead of accumulating copies.
 		Headers: []compose.HeaderField{{Key: imap.DraftMarkerHeader, Value: user.Username}},
@@ -320,46 +327,87 @@ func parseRecipients(field, value string) ([]*mail.Address, error) {
 	return addrs, nil
 }
 
-// readAttachments reads the uploaded files, capping them as it goes so an
-// oversized upload cannot exhaust memory. The complete attachment list —
-// uploads plus any carried from a resumed draft — is capped again once they are
-// merged.
-func (s *Server) readAttachments(r *http.Request) ([]compose.Attachment, error) {
+// readAttachments spools the uploaded files, capping them as it goes so an
+// oversized upload cannot exhaust memory. Each upload is copied to a temp file
+// and streamed from there when the message is written, so a request holds one
+// chunk of an attachment at a time rather than all of it. The returned cleanup
+// removes the spool files; the caller must run it, and it is safe to call more
+// than once. The complete attachment list — uploads plus any carried from a
+// resumed draft — is capped again once they are merged.
+func (s *Server) readAttachments(r *http.Request) ([]compose.Attachment, func(), error) {
+	noCleanup := func() {}
 	if r.MultipartForm == nil {
-		return nil, nil
+		return nil, noCleanup, nil
 	}
 	files := r.MultipartForm.File["attachments"]
 	if len(files) == 0 {
-		return nil, nil
+		return nil, noCleanup, nil
 	}
 
 	limit := s.messageSizeLimit()
 	var total int64
+	var spooled []string
+	cleanup := func() {
+		for _, path := range spooled {
+			_ = os.Remove(path)
+		}
+	}
 	attachments := make([]compose.Attachment, 0, len(files))
 	for _, fh := range files {
-		if fh.Size > limit-total {
-			return nil, &uerr.Message{Text: fmt.Sprintf("The attachments are too large (limit %d MB).", limit>>20)}
-		}
-		f, err := fh.Open()
+		att, err := spoolAttachment(fh, limit, &total, &spooled)
 		if err != nil {
-			return nil, uerr.WithMessage(err, fmt.Sprintf("Could not read attachment %q.", fh.Filename))
+			cleanup()
+			return nil, noCleanup, err
 		}
-		data, err := io.ReadAll(io.LimitReader(f, limit-total+1))
-		_ = f.Close()
-		if err != nil {
-			return nil, uerr.WithMessage(err, fmt.Sprintf("Could not read attachment %q.", fh.Filename))
-		}
-		total += int64(len(data))
-		if total > limit {
-			return nil, &uerr.Message{Text: fmt.Sprintf("The attachments are too large (limit %d MB).", limit>>20)}
-		}
-		attachments = append(attachments, compose.Attachment{
-			Filename:    fh.Filename,
-			ContentType: fh.Header.Get("Content-Type"),
-			Data:        data,
-		})
+		attachments = append(attachments, att)
 	}
-	return attachments, nil
+	return attachments, cleanup, nil
+}
+
+// spoolAttachment copies one upload into a temp file, holding at most one read
+// chunk of it at a time, and charges its size to total. The size cap is applied
+// here exactly as it was against the in-memory slice: the upload's declared size
+// is checked before it is read, and the bytes actually copied are checked after.
+func spoolAttachment(fh *multipart.FileHeader, limit int64, total *int64, spooled *[]string) (compose.Attachment, error) {
+	remaining := limit - *total
+	tooLarge := &uerr.Message{Text: fmt.Sprintf("The attachments are too large (limit %d MB).", limit>>20)}
+	if fh.Size > remaining {
+		return compose.Attachment{}, tooLarge
+	}
+	f, err := fh.Open()
+	if err != nil {
+		return compose.Attachment{}, uerr.WithMessage(err, fmt.Sprintf("Could not read attachment %q.", fh.Filename))
+	}
+	defer f.Close()
+	tmp, err := os.CreateTemp("", "webmail-attachment-*")
+	if err != nil {
+		return compose.Attachment{}, uerr.WithMessage(err, fmt.Sprintf("Could not read attachment %q.", fh.Filename))
+	}
+	*spooled = append(*spooled, tmp.Name())
+	// The limit reader runs one byte past the remaining budget, so an upload
+	// that grew past its declared size is caught by the size check below
+	// instead of being silently truncated.
+	n, copyErr := io.Copy(tmp, io.LimitReader(f, remaining+1))
+	closeErr := tmp.Close()
+	if copyErr != nil {
+		return compose.Attachment{}, uerr.WithMessage(copyErr, fmt.Sprintf("Could not read attachment %q.", fh.Filename))
+	}
+	if closeErr != nil {
+		return compose.Attachment{}, uerr.WithMessage(closeErr, fmt.Sprintf("Could not read attachment %q.", fh.Filename))
+	}
+	*total += n
+	if n > remaining {
+		return compose.Attachment{}, tooLarge
+	}
+	name := tmp.Name()
+	return compose.Attachment{
+		Filename:    fh.Filename,
+		ContentType: fh.Header.Get("Content-Type"),
+		Size:        n,
+		Open: func() (io.ReadCloser, error) {
+			return os.Open(name)
+		},
+	}, nil
 }
 
 // renderCompose renders the compose route's one document: the mailbox page with
