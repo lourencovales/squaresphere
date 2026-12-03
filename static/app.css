@@ -82,7 +82,7 @@
    * book, still reads as a page. Stated once so the three surfaces that compose
    * it — the page column, the search results and the compose surface — cannot
    * drift from one another. */
-   --measure-page: calc(var(--measure-form) * 2 + var(--pane-gap));
+  --measure-page: calc(var(--measure-form) * 2 + var(--pane-gap));
   /* The least a contact's row reads at: the name and its Edit control on one
    * line. The widest name in the address book runs about 13rem at the 600
    * weight, the action is a control's padding around four letters (~3.5rem),
@@ -1556,7 +1556,6 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   position: relative;
 }
 
-
 .message-action-form {
   display: flex;
   margin: 0;
@@ -1674,7 +1673,6 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
 .message-actions-more[open] .message-action-form > button {
   width: 100%;
 }
-
 
 /* Delete keeps its own place at the far end of the row rather than moving into
  * the disclosure: hiding a destructive action is worse than showing it slightly
