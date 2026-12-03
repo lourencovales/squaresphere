@@ -424,9 +424,6 @@ type raw struct {
 	Rows        []box    `json:"rows"`
 	SectionBox  *box     `json:"sectionBox"`
 	Body        *box     `json:"body"`
-	// Band is the mailbox band, the one row between the app bar and the panes
-	// (v2.0 ticket 08c): the folder title, Compose, Search and the filter.
-	Band *box `json:"band"`
 	// CalendarToolbar is the month view's own toolbar, the box the grid sits
 	// under: its bottom edge is where the grid's top must start.
 	CalendarToolbar *box `json:"calendarToolbar"`
@@ -483,7 +480,6 @@ func metricsJS(section string) string {
 		sectionBox: section ? rect(section) : null,
 		body: one('.mail-body'),
 		rows: all('.message-row'),
-		band: one('.mail-band'),
 		calendarToolbar: one('.calendar-toolbar'),
 		modeBar: one('.mode-bar'),
 		footer: one('.app-footer'),
@@ -519,8 +515,8 @@ func mailMetrics(vp viewport, r raw) ([]found, error) {
 	if len(r.Rows) < 2 {
 		return nil, fmt.Errorf("want at least 2 message rows, got %d", len(r.Rows))
 	}
-	if r.Band == nil || r.ModeBar == nil || r.Footer == nil || r.ContentLeft == nil {
-		return nil, fmt.Errorf("a mail shell element is missing (.mail-band, .mode-bar, .app-footer, %s)", r.Section)
+	if r.ModeBar == nil || r.Footer == nil || r.ContentLeft == nil {
+		return nil, fmt.Errorf("a mail shell element is missing (.mode-bar, .app-footer, %s)", r.Section)
 	}
 	if r.SubjectNoGlyph == nil {
 		return nil, errors.New("no message row without a .message-glyph to measure the subject lane on, so mail.subject-lane would follow the fixture's flags instead of the stylesheet")
@@ -538,8 +534,7 @@ func mailMetrics(vp viewport, r raw) ([]found, error) {
 	// the document and reads far below the fold.
 	footerGap := r.InnerHeight - (r.Footer.Top + r.Footer.Height - r.ScrollY)
 	out := []found{
-		{name: "mail.chrome-above", value: r.Rows[0].Top, tol: tolPitch, note: "top of the first message row: all the chrome above the list (toolbar, folder pane, filter, list header)"},
-		{name: "mail.band-height", value: r.Band.Height, tol: tolEdge, note: "the mailbox band: the one row above the panes carrying the folder title, Compose, Search and the filter"},
+		{name: "mail.chrome-above", value: r.Rows[0].Top, tol: tolPitch, note: "top of the first message row: all the chrome above the list (app bar, folder pane, the list's control row, list header)"},
 		{name: "mail.modebar-height", value: r.ModeBar.Height, tol: tolEdge, note: "the keymap line in the footer, revealed by keyboard.js"},
 		{name: "mail.footer-height", value: r.Footer.Height, tol: tolEdge, note: "the sticky footer (mode bar plus connectivity line)"},
 		{name: "mail.footer-gap", value: footerGap, tol: tolEdge, note: fmt.Sprintf("gap from the footer's bottom edge to the viewport bottom, scrolled %dpx down: 0 while .app-footer sticks, strongly negative once it scrolls away", mailScroll)},

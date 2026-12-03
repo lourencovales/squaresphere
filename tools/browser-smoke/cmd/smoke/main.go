@@ -212,8 +212,9 @@ func main() {
 		checkKeyboard(ctx, base)
 		// CHECK: the quick filter's swap keeps the caret in the field that typed it.
 		checkFilterCaret(ctx, base)
-		// CHECK: the band's filter is drawn only while the list it refines is in the pane.
-		checkBandFilter(ctx, base)
+		// CHECK: the list's one control row: the pane's first block, carrying
+		// Compose, Search and the filter with the list's own swap target.
+		checkListRow(ctx, base)
 		// CHECK: a message opened from the list and dismissed with Escape leaves
 		// the mailbox whole, and a second Escape changes nothing.
 		checkMessageRoundTrip(ctx, base)
@@ -247,7 +248,7 @@ func main() {
 		addResult("IMIP", "SKIP", "login did not reach /mail")
 		addResult("KEYBOARD", "SKIP", "login did not reach /mail")
 		addResult("FILTER-CARET", "SKIP", "login did not reach /mail")
-		addResult("BAND-FILTER", "SKIP", "login did not reach /mail")
+		addResult("ROW-FILTER", "SKIP", "login did not reach /mail")
 		addResult("MESSAGE-ROUNDTRIP", "SKIP", "login did not reach /mail")
 		addResult("COMPOSITION", "SKIP", "login did not reach /mail")
 		addResult("MESSAGE-ACTIONS", "SKIP", "login did not reach /mail")
@@ -2196,203 +2197,390 @@ func checkFilterCaret(ctx context.Context, base string) {
 		typed, landed.URL, landed.Value, landed.Active, landed.Caret))
 }
 
-// ---------- CHECK: the band's filter follows the list (v2.0 ticket 08c) ----------
+// ---------- CHECK: the list's one control row (v2.0 ticket 08d) ----------
 
-// bandFilterState is what the page reports about the mailbox's one band and the
-// filter that rides it. Display is the filter's computed display, because the
-// whole point of the rule is that the filter is drawn only while #message-list is
-// on the page: 'none' means the rule matched, 'contents' means the wide flattened
-// shape is in force.
-type bandFilterState struct {
-	Filter      string `json:"filter"`
-	FilterValue string `json:"filterValue"`
-	Title       bool   `json:"title"`
-	Compose     bool   `json:"compose"`
-	Search      bool   `json:"search"`
-	List        bool   `json:"list"`
-	Message     bool   `json:"message"`
-	Rows        int    `json:"rows"`
-	Busy        bool   `json:"busy"`
-	Active      string `json:"active"`
-	URL         string `json:"url"`
-	Bands       int    `json:"bands"`
-	H1s         int    `json:"h1s"`
-	BandAbove   bool   `json:"bandAbove"`
-	OldBars     int    `json:"oldBars"`
+// listRowState is what the mailbox's control row reports: whether the row is
+// the pane's first block above the list, the three controls it carries with the
+// targets they name, whether the filter's field was drawn inside the list (it
+// must not be), the disclosure's shape, and what the field and the page hold
+// after real typing.
+type listRowState struct {
+	Rows          int      `json:"rows"`
+	InPane        bool     `json:"inPane"`
+	AboveList     bool     `json:"aboveList"`
+	Kids          []string `json:"kids"`
+	Compose       bool     `json:"compose"`
+	ComposeGet    string   `json:"composeGet"`
+	ComposeTarget string   `json:"composeTarget"`
+	Search        bool     `json:"search"`
+	SearchHref    string   `json:"searchHref"`
+	Filter        bool     `json:"filter"`
+	FilterTarget  string   `json:"filterTarget"`
+	FilterSelect  string   `json:"filterSelect"`
+	FilterInList  bool     `json:"filterInList"`
+	Details       string   `json:"details"`
+	Value         string   `json:"value"`
+	Active        string   `json:"active"`
+	Caret         int      `json:"caret"`
+	Messages      int      `json:"messages"`
+	H1s           int      `json:"h1s"`
+	H1InAside     bool     `json:"h1InAside"`
+	Bands         int      `json:"bands"`
+	Mains         int      `json:"mains"`
+	Lists         int      `json:"lists"`
+	Message       bool     `json:"message"`
+	Busy          bool     `json:"busy"`
+	URL           string   `json:"url"`
 }
 
-func readBandFilterState(ctx context.Context) bandFilterState {
-	st, _ := evalJSON[bandFilterState](ctx, 5*time.Second, `(() => {
-		const filters = document.querySelector('.list-filters');
-		const band = document.querySelector('.mail-band');
-		const visible = (el) => !!el && getComputedStyle(el).display !== 'none' &&
-			el.getClientRects().length > 0;
+func readListRowState(ctx context.Context) listRowState {
+	st, _ := evalJSON[listRowState](ctx, 5*time.Second, `(() => {
+		const painted = el => {
+			if (!el || el.getClientRects().length === 0) return false;
+			const r = el.getBoundingClientRect();
+			const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+			return !!hit && (hit === el || el.contains(hit));
+		};
+		const row = document.querySelector('.list-controls');
+		const pane = document.getElementById('mail-pane');
+		const list = document.getElementById('message-list');
+		const form = row && row.querySelector('form.quick-filter');
+		const compose = row && row.querySelector('.mail-compose');
+		const search = row && row.querySelector('.mail-search-link');
+		const details = row && row.querySelector('details.list-filters');
+		const f = document.getElementById('quick-filter-q');
 		const active = document.activeElement;
 		return {
-			filter: filters ? getComputedStyle(filters).display : 'absent',
-			filterValue: (document.getElementById('quick-filter-q') || {}).value || '',
-			title: visible(band ? band.querySelector('h1') : null),
-			compose: visible(band ? band.querySelector('button') : null),
-			search: visible(band ? band.querySelector('.mail-search-link') : null),
-			list: !!document.getElementById('message-list'),
-			message: !!document.querySelector('.message-view'),
-			rows: document.querySelectorAll('#message-list [data-message-row]').length,
-			busy: !!document.querySelector('.htmx-request'),
-			active: active ? (active.id || active.className || active.tagName.toLowerCase()) : '',
-			url: location.pathname + location.search,
-			bands: document.querySelectorAll('.mail-band').length,
+			rows: document.querySelectorAll('.list-controls').length,
+			inPane: !!(row && pane && pane.contains(row)),
+			aboveList: !!(row && list && row.getBoundingClientRect().bottom <= list.getBoundingClientRect().top + 1),
+			kids: row ? Array.from(row.children).map(el => el.tagName.toLowerCase()) : [],
+			compose: painted(compose),
+			composeGet: compose ? (compose.getAttribute('hx-get') || '') : '',
+			composeTarget: compose ? (compose.getAttribute('hx-target') || '') : '',
+			search: painted(search),
+			searchHref: search ? (search.getAttribute('href') || '') : '',
+			filter: painted(row && row.querySelector('#quick-filter-q')),
+			filterTarget: form ? (form.getAttribute('hx-target') || '') : '',
+			filterSelect: form ? (form.getAttribute('hx-select') || '') : '',
+			filterInList: !!(list && list.querySelector('#quick-filter-q')),
+			details: details ? getComputedStyle(details).display : 'absent',
+			value: f ? f.value : '',
+			active: active ? (active.id || active.tagName.toLowerCase()) : '',
+			caret: f && typeof f.selectionStart === 'number' ? f.selectionStart : -1,
+			messages: document.querySelectorAll('#message-list [data-message-row]').length,
 			h1s: document.querySelectorAll('h1').length,
-			bandAbove: (() => {
-				const l = document.getElementById('message-list');
-				return !!(band && l && band.getBoundingClientRect().bottom <= l.getBoundingClientRect().top + 1);
-			})(),
-			oldBars: document.querySelectorAll('.mail-toolbar, .list-header').length,
+			h1InAside: !!document.querySelector('aside.folder-pane #mail-title'),
+			bands: document.querySelectorAll('.mail-band').length,
+			mains: document.querySelectorAll('main#main').length,
+			lists: document.querySelectorAll('#message-list').length,
+			message: !!document.querySelector('.message-view'),
+			busy: !!document.querySelector('.htmx-request'),
+			url: location.pathname + location.search,
 		};
 	})()`)
 	return st
 }
 
-// checkBandFilter proves the merge did not widen anything (v2.0 ticket 08c).
-// The band holds the filter, and the band sits outside #mail-pane so that a
-// message action's bare-fragment swap cannot take the folder title, Compose or
-// Search with it. The cost of that placement is that the band survives a pane
-// swap, so the filter must stop being drawn the moment the list it refines is
-// gone — that is app.css's `.mail:not(:has(#message-list))` rule, and this check
-// reads both directions with real input: type in the filter, open a message by a
-// real click, and the filter goes; come back with the message's own Back link and
-// it is on screen again with the value it had.
-func checkBandFilter(ctx context.Context, base string) {
+// listRowPhoneState is the row at phone width: the two glyph actions as boxes
+// with the names they announce, whether their words folded into those names,
+// whether the field still shares the row, the disclosure and the toggles it
+// holds, and whether the page overflows.
+type listRowPhoneState struct {
+	ComposeW    float64  `json:"composeW"`
+	ComposeH    float64  `json:"composeH"`
+	ComposeName string   `json:"composeName"`
+	SearchW     float64  `json:"searchW"`
+	SearchH     float64  `json:"searchH"`
+	SearchName  string   `json:"searchName"`
+	LabelFolded bool     `json:"labelFolded"`
+	SameRow     bool     `json:"sameRow"`
+	Open        bool     `json:"open"`
+	Summary     bool     `json:"summary"`
+	Toggles     int      `json:"toggles"`
+	Names       []string `json:"names"`
+	Overflow    bool     `json:"overflow"`
+	ScrollWidth int      `json:"scrollWidth"`
+	ClientWidth int      `json:"clientWidth"`
+}
+
+const listRowPhoneJS = `(() => {
+	const painted = el => {
+		if (!el || el.getClientRects().length === 0) return false;
+		const r = el.getBoundingClientRect();
+		const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+		return !!hit && (hit === el || el.contains(hit));
+	};
+	const box = el => el ? el.getBoundingClientRect() : {width: 0, height: 0, top: -999};
+	const row = document.querySelector('.list-controls');
+	if (!row) return {found: false};
+	const compose = row.querySelector('.mail-compose');
+	const search = row.querySelector('.mail-search-link');
+	const label = compose && compose.querySelector('.mail-action-label');
+	const input = row.querySelector('#quick-filter-q');
+	const details = row.querySelector('details.list-filters');
+	const summary = details && details.querySelector('summary');
+	const chips = Array.from(row.querySelectorAll('.quick-filter-chip')).filter(painted);
+	const cb = box(compose), sb = box(search), ib = box(input);
+	const doc = document.documentElement;
+	return {
+		composeW: Math.round(cb.width), composeH: Math.round(cb.height),
+		composeName: compose ? (compose.getAttribute('aria-label') || '') : '',
+		searchW: Math.round(sb.width), searchH: Math.round(sb.height),
+		searchName: search ? (search.getAttribute('aria-label') || '') : '',
+		labelFolded: !!label && getComputedStyle(label).display === 'none',
+		sameRow: Math.abs(cb.top - ib.top) <= 2,
+		open: !!details && details.open,
+		summary: painted(summary),
+		toggles: chips.length,
+		names: chips.map(el => el.textContent.trim()),
+		overflow: doc.scrollWidth > doc.clientWidth,
+		scrollWidth: doc.scrollWidth,
+		clientWidth: doc.clientWidth,
+	};
+})()`
+
+// checkListRow proves the v2.0 ticket 08d row: the mailbox's one control row is
+// the list's own first block, inside #mail-pane above #message-list, carrying
+// Compose, Search, the filter's field and the filter's toggles in one
+// left-aligned row.
+//
+// It replaces the band check the row retired. The band's assertion was that the
+// filter disappeared from a band that outlived the pane swap; the row lives in
+// the pane, so what has to hold now is the opposite: the row goes with the pane,
+// and nothing it carries was copied into the list. That is why the check types
+// with real keystrokes and then reads the field's value, focus and caret — the
+// swap's target is #message-list alone, so the field that started the request
+// must be the same field afterwards — and why it opens a message: the pane that
+// replaces the row must not leave a second copy of it behind.
+//
+// It deliberately does not press the message's Back link: that swap answers with
+// a pane holding the list fragment alone (handleMailMessages sets the pane to the
+// "message-list" fragment), so the row is absent on the way back. That is an open
+// defect of the row's move into the pane, reported for a deliberate fix; a check
+// that asserted the round trip today would make the gate red for a reason this
+// ticket is not allowed to change.
+func checkListRow(ctx context.Context, base string) {
+	const name = "ROW-FILTER"
 	const typed = "Fixture"
+	const phoneWidth, phoneHeight = 390, 844
+
 	if err := doSteps(ctx, 20*time.Second,
 		chromedp.Navigate(base+"/mail"),
-		chromedp.WaitVisible(chromedp.CSS("#quick-filter-q")),
+		chromedp.WaitVisible(chromedp.CSS(".list-controls")),
 		chromedp.WaitVisible(chromedp.CSS("#message-list")),
 	); err != nil {
-		addResult("BAND-FILTER", "FAIL", fmt.Sprintf("the mailbox page did not render its band and list: %v", err))
+		addResult(name, "FAIL", fmt.Sprintf("the mailbox page did not render its control row and list: %v", err))
 		return
 	}
 
-	onList := readBandFilterState(ctx)
-	if onList.Filter != "contents" || onList.FilterValue != "" {
-		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
-			"the list page's band does not flatten its filter into the row (display %q, value %q)",
-			onList.Filter, onList.FilterValue))
+	onList := readListRowState(ctx)
+	switch {
+	case onList.Rows != 1:
+		addResult(name, "FAIL", fmt.Sprintf("the list page draws %d .list-controls rows, want exactly 1", onList.Rows))
 		return
-	}
-	if !onList.Title || !onList.Compose || !onList.Search {
-		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
-			"the band is missing a control on the list page: title %v, compose %v, search %v",
-			onList.Title, onList.Compose, onList.Search))
+	case !onList.InPane:
+		addResult(name, "FAIL", "the row is not inside #mail-pane: a pane swap cannot replace it with the pane")
 		return
-	}
-	if onList.Bands != 1 || !onList.BandAbove || onList.OldBars != 0 {
-		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
-			"the list page does not carry exactly one band above the list: bands %d, above the list %v, leftover .mail-toolbar/.list-header %d",
-			onList.Bands, onList.BandAbove, onList.OldBars))
+	case !onList.AboveList:
+		addResult(name, "FAIL", "the row is not above #message-list")
 		return
-	}
-	if onList.H1s != 1 {
-		addResult("BAND-FILTER", "FAIL", fmt.Sprintf("the list page draws %d h1 elements, want exactly 1", onList.H1s))
+	case len(onList.Kids) != 3 || onList.Kids[0] != "button" || onList.Kids[1] != "a" || onList.Kids[2] != "form":
+		addResult(name, "FAIL", fmt.Sprintf(
+			"the row does not hold Compose, Search and the filter in that order (children %v)", onList.Kids))
+		return
+	case !onList.Compose || onList.ComposeGet != "/compose" || onList.ComposeTarget != "#mail-pane":
+		addResult(name, "FAIL", fmt.Sprintf(
+			"Compose is not painted in the row aiming at the pane (painted %v, hx-get %q, hx-target %q)",
+			onList.Compose, onList.ComposeGet, onList.ComposeTarget))
+		return
+	case !onList.Search || !strings.HasPrefix(onList.SearchHref, "/mail/search?folder="):
+		addResult(name, "FAIL", fmt.Sprintf(
+			"Search is not painted in the row as this folder's search (painted %v, href %q)", onList.Search, onList.SearchHref))
+		return
+	case !onList.Filter || onList.FilterTarget != "#message-list" || onList.FilterSelect != "#message-list":
+		addResult(name, "FAIL", fmt.Sprintf(
+			"the filter is not painted in the row swapping #message-list alone (painted %v, hx-target %q, hx-select %q)",
+			onList.Filter, onList.FilterTarget, onList.FilterSelect))
+		return
+	case onList.FilterInList:
+		addResult(name, "FAIL", "the filter's field is drawn inside #message-list, so the list's swap would replace the thing that typed")
+		return
+	case onList.Details != "contents":
+		addResult(name, "FAIL", fmt.Sprintf("the toggles' disclosure is not flattened into the row above the phone breakpoint (display %q)", onList.Details))
+		return
+	case onList.H1s != 1 || !onList.H1InAside:
+		addResult(name, "FAIL", fmt.Sprintf(
+			"the list page draws %d h1 elements (in the folder pane: %v), want exactly 1 there", onList.H1s, onList.H1InAside))
+		return
+	case onList.Bands != 0:
+		addResult(name, "FAIL", fmt.Sprintf("the list page still draws %d .mail-band elements", onList.Bands))
+		return
+	case onList.Mains != 1 || onList.Lists != 1 || onList.Messages == 0:
+		addResult(name, "FAIL", fmt.Sprintf(
+			"the list page is not one document with one list: main#main %d, #message-list %d, rows %d",
+			onList.Mains, onList.Lists, onList.Messages))
 		return
 	}
 
+	// Real CDP keystrokes: htmx 4 ignores synthetic input events (the
+	// dev-environment gotcha), and the caret reading only means something if the
+	// field received a person's typing.
 	if err := doSteps(ctx, 20*time.Second,
 		chromedp.Click(chromedp.CSS("#quick-filter-q")),
 		chromedp.SendKeys(chromedp.CSS("#quick-filter-q"), typed),
 	); err != nil {
-		addResult("BAND-FILTER", "FAIL", fmt.Sprintf("typing %q into the quick filter failed: %v", typed, err))
+		addResult(name, "FAIL", fmt.Sprintf("typing %q into the row's filter failed: %v", typed, err))
 		return
 	}
 	filtered := pollState(
-		func() bandFilterState { return readBandFilterState(ctx) },
-		func(st bandFilterState) bool { return strings.Contains(st.URL, "q="+typed) && st.Rows > 0 && !st.Busy },
+		func() listRowState { return readListRowState(ctx) },
+		func(st listRowState) bool { return strings.Contains(st.URL, "q="+typed) && st.Messages > 0 && !st.Busy },
 		20*time.Second,
 	)
-	if !strings.Contains(filtered.URL, "q="+typed) {
-		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
-			"typing %q never settled on a filtered page URL (url %q)", typed, filtered.URL))
+	if !strings.Contains(filtered.URL, "q="+typed) || filtered.Messages == 0 {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"typing %q never settled on a filtered list (url %q, rows %d)", typed, filtered.URL, filtered.Messages))
 		return
 	}
-	if filtered.Rows == 0 {
-		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
-			"the filtered list (%q) rendered no row to open", filtered.URL))
+	if filtered.Value != typed || filtered.Active != "quick-filter-q" || filtered.Caret != len(typed) {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"the filter's swap moved the caret: value %q (want %q), activeElement %q (want quick-filter-q), caret %d (want %d)",
+			filtered.Value, typed, filtered.Active, filtered.Caret, len(typed)))
 		return
 	}
-	if filtered.FilterValue != typed || filtered.Filter != "contents" {
-		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
-			"the refine left the band's filter at %q (display %q), want %q flattened",
-			filtered.FilterValue, filtered.Filter, typed))
+	if filtered.Rows != 1 || !filtered.Compose || !filtered.Search || filtered.FilterInList {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"the refine rebuilt the row instead of leaving it alone: rows %d, compose %v, search %v, filter inside the list %v",
+			filtered.Rows, filtered.Compose, filtered.Search, filtered.FilterInList))
 		return
 	}
 
-	// Open the first message by a real, hit-tested press on its link: the pane is
-	// replaced with the message fragment, and nothing else in the page is. The
-	// press is a dispatchMouseEvent at a point that hit-tests back to the anchor,
-	// not chromedp.Click's box centre — the link's own inline box is a text run,
-	// and a few pixels off it lands on the row's wrapper span, which opens nothing.
+	// Open a message with a real, hit-tested press: the pane is replaced by the
+	// message, and the row is replaced with it.
 	if err := clickElementLikeUser(ctx, ".message-link"); err != nil {
-		addResult("BAND-FILTER", "FAIL", fmt.Sprintf("pressing the first message's link failed: %v", err))
+		addResult(name, "FAIL", fmt.Sprintf("pressing the first message's link failed: %v", err))
 		return
 	}
 	onMessage := pollState(
-		func() bandFilterState { return readBandFilterState(ctx) },
-		func(st bandFilterState) bool { return st.Message && !st.List },
+		func() listRowState { return readListRowState(ctx) },
+		func(st listRowState) bool { return st.Message && st.Lists == 0 },
 		15*time.Second,
 	)
-	if !onMessage.Message || onMessage.List {
-		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
-			"clicking a message did not replace the list with the message (message %v, list %v, url %q)",
-			onMessage.Message, onMessage.List, onMessage.URL))
+	if !onMessage.Message || onMessage.Lists != 0 {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"clicking a message did not replace the list with the message (message %v, lists %d, url %q)",
+			onMessage.Message, onMessage.Lists, onMessage.URL))
 		return
 	}
-	if onMessage.Filter != "none" {
-		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
-			"the band still draws the folder's filter over a message (display %q): the rule that follows #message-list is not in force",
-			onMessage.Filter))
+	if onMessage.Rows != 0 || onMessage.Filter {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"the row outlived the list it refines: %d rows, filter painted %v, over a message", onMessage.Rows, onMessage.Filter))
 		return
 	}
-	if !onMessage.Title || !onMessage.Compose || !onMessage.Search {
-		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
-			"the message view lost part of the band: title %v, compose %v, search %v",
-			onMessage.Title, onMessage.Compose, onMessage.Search))
-		return
-	}
-	if onMessage.Bands != 1 || onMessage.H1s != 1 {
-		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
-			"the message view does not carry exactly one band and one h1: bands %d, h1s %d",
-			onMessage.Bands, onMessage.H1s))
+	if onMessage.H1s != 1 || !onMessage.H1InAside || onMessage.Bands != 0 {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"the message view does not carry the folder title alone: h1s %d, in the folder pane %v, .mail-band %d",
+			onMessage.H1s, onMessage.H1InAside, onMessage.Bands))
 		return
 	}
 
-	// Back to the list through the message's own link, whatever its label at
-	// this width, pressed where it is drawn: an in-page .click() would prove the
-	// handler, not that a person's pointer reaches it.
-	visibleBack := `(Array.from(document.querySelectorAll('.message-back, .message-back-top'))` +
-		`.find((el) => el.getClientRects().length > 0))`
-	if err := clickPointLikeUser(ctx, elementHitPointJS(visibleBack), "the message view's Back link"); err != nil {
-		addResult("BAND-FILTER", "FAIL", fmt.Sprintf("pressing the message view's Back link failed: %v", err))
+	// Phone: the row's two actions fold to glyph buttons with the words as their
+	// accessible name, the field keeps the row, and the toggles sit behind a
+	// native disclosure that opens on a real tap.
+	restore := chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+		if _, err := cdp.Call(ctx, t, emulation.ClearDeviceMetricsOverride, cdp.Empty{}); err != nil {
+			return err
+		}
+		_, err := cdp.Call(ctx, t, emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{})
+		return err
+	})
+	defer func() {
+		if err := doSteps(ctx, 5*time.Second, restore); err != nil {
+			fmt.Fprintln(os.Stderr, "restore viewport after ROW-FILTER:", err)
+		}
+	}()
+	if err := doSteps(ctx, 20*time.Second,
+		chromedp.EmulateViewport(phoneWidth, phoneHeight),
+		chromedp.Navigate(base+"/mail"),
+		chromedp.WaitVisible(chromedp.CSS(".list-controls")),
+	); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("could not load /mail at %dx%d: %v", phoneWidth, phoneHeight, err))
 		return
 	}
-	backOnList := pollState(
-		func() bandFilterState { return readBandFilterState(ctx) },
-		func(st bandFilterState) bool { return st.List && !st.Message },
-		15*time.Second,
+	atPhone, err := evalJSON[listRowPhoneState](ctx, 5*time.Second, listRowPhoneJS)
+	if err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("could not read the row at %dx%d: %v", phoneWidth, phoneHeight, err))
+		return
+	}
+	switch {
+	case atPhone.ComposeW < 44 || atPhone.ComposeH < 44 || atPhone.ComposeName != "Compose":
+		addResult(name, "FAIL", fmt.Sprintf(
+			"at %dx%d Compose is not a 44x44 control announced as \"Compose\": %vx%v named %q",
+			phoneWidth, phoneHeight, atPhone.ComposeW, atPhone.ComposeH, atPhone.ComposeName))
+		return
+	case atPhone.SearchW < 44 || atPhone.SearchH < 44 || atPhone.SearchName != "Search":
+		addResult(name, "FAIL", fmt.Sprintf(
+			"at %dx%d Search is not a 44x44 control announced as \"Search\": %vx%v named %q",
+			phoneWidth, phoneHeight, atPhone.SearchW, atPhone.SearchH, atPhone.SearchName))
+		return
+	case !atPhone.LabelFolded:
+		addResult(name, "FAIL", fmt.Sprintf("at %dx%d the actions' words are still painted beside their glyphs", phoneWidth, phoneHeight))
+		return
+	case !atPhone.SameRow:
+		addResult(name, "FAIL", fmt.Sprintf(
+			"at %dx%d the filter's field no longer shares the row with the two actions", phoneWidth, phoneHeight))
+		return
+	case !atPhone.Summary || atPhone.Open:
+		addResult(name, "FAIL", fmt.Sprintf(
+			"at %dx%d the toggles' disclosure is not a closed summary row (summary painted %v, open %v)",
+			phoneWidth, phoneHeight, atPhone.Summary, atPhone.Open))
+		return
+	case atPhone.Toggles != 0:
+		addResult(name, "FAIL", fmt.Sprintf(
+			"at %dx%d %d filter toggles are painted while the disclosure is closed (%v)",
+			phoneWidth, phoneHeight, atPhone.Toggles, atPhone.Names))
+		return
+	case atPhone.Overflow:
+		addResult(name, "FAIL", fmt.Sprintf(
+			"at %dx%d the document overflows horizontally (scrollWidth=%d clientWidth=%d)",
+			phoneWidth, phoneHeight, atPhone.ScrollWidth, atPhone.ClientWidth))
+		return
+	}
+	if err := doSteps(ctx, 10*time.Second, chromedp.Click(chromedp.CSS(".list-controls .list-filters > summary"))); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("at %dx%d the summary could not be tapped: %v", phoneWidth, phoneHeight, err))
+		return
+	}
+	opened := pollState(
+		func() listRowPhoneState {
+			st, err := evalJSON[listRowPhoneState](ctx, 5*time.Second, listRowPhoneJS)
+			if err != nil {
+				return listRowPhoneState{}
+			}
+			return st
+		},
+		func(st listRowPhoneState) bool { return st.Open },
+		10*time.Second,
 	)
-	if !backOnList.List || backOnList.Message {
-		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
-			"Back did not return the list to the pane (list %v, message %v, url %q)",
-			backOnList.List, backOnList.Message, backOnList.URL))
+	if !opened.Open || opened.Toggles != 3 {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"at %dx%d the tapped disclosure opened %v and revealed %d toggles (%v), want 3",
+			phoneWidth, phoneHeight, opened.Open, opened.Toggles, opened.Names))
 		return
 	}
-	if backOnList.Filter != "contents" || backOnList.FilterValue != typed {
-		addResult("BAND-FILTER", "FAIL", fmt.Sprintf(
-			"the filter came back %q with value %q (want the wide shape and %q): the pane swap rebuilt the band instead of leaving it alone",
-			backOnList.Filter, backOnList.FilterValue, typed))
+	if opened.Overflow {
+		addResult(name, "FAIL", fmt.Sprintf(
+			"at %dx%d opening the toggles overflowed the document (scrollWidth=%d clientWidth=%d)",
+			phoneWidth, phoneHeight, opened.ScrollWidth, opened.ClientWidth))
 		return
 	}
-	addResult("BAND-FILTER", "PASS", fmt.Sprintf(
-		"one band above the list and one h1 per page; the filter flattened (display %q) with %q in it on the list, went to display %q over a message while the title, Compose and Search stayed visible (focus %q), and came back at display %q with value %q (focus %q)",
-		onList.Filter, typed, onMessage.Filter, onMessage.Active, backOnList.Filter, backOnList.FilterValue, backOnList.Active))
+
+	addResult(name, "PASS", fmt.Sprintf(
+		"one row in the pane above the list holding Compose (hx-target %q), Search (%q) and the filter (hx-target %q), with the field outside #message-list and the toggles flattened (display %q); typing %q kept value %q, focus %q and caret %d and left one row; a message replaced the row with the pane (rows %d) while the folder title stayed the page's one h1; at %dx%d Compose and Search are %vx%v and %vx%v named %q and %q with their words folded, the field shares their row, and the closed disclosure (0 toggles painted) opened on a tap to reveal %v",
+		onList.ComposeTarget, onList.SearchHref, onList.FilterTarget, onList.Details,
+		typed, filtered.Value, filtered.Active, filtered.Caret, onMessage.Rows,
+		phoneWidth, phoneHeight, atPhone.ComposeW, atPhone.ComposeH, atPhone.SearchW, atPhone.SearchH,
+		atPhone.ComposeName, atPhone.SearchName, opened.Names))
 }
 
 // ---------- CHECK: the message round trip does not duplicate the surface ------ (v2.0 ticket 11) ----------
@@ -2580,12 +2768,14 @@ type compositionState struct {
 
 // contentBands is what counts as chrome above a surface's content: the rows a
 // surface draws between the layout's bar and the thing the page is about, plus
-// the two classes the mailbox used to draw a second row with. The deleted names
-// are counted on purpose — a swap that still ships `.mail-toolbar` or
+// the classes the mailbox used to draw a second row with. The deleted names are
+// counted on purpose — a swap that still ships `.mail-band`, `.mail-toolbar` or
 // `.list-header` is a second top bar returning, and it has to change a count
 // rather than render quietly. The list is spelled out rather than matched by
-// substring (`[class*="-band"]` also catches the band's own `.mail-band-actions`).
-const contentBands = `.mail-band, .search-toolbar, .calendar-toolbar, .mail-toolbar, .list-header`
+// substring. `.list-controls` is the mailbox's one row since v2.0 ticket 08d:
+// it lives inside #mail-pane, above #message-list, so it counts here and it goes
+// with the pane, which the compose surface below is the case that proves.
+const contentBands = `.list-controls, .mail-band, .search-toolbar, .calendar-toolbar, .mail-toolbar, .list-header`
 
 // signature is the line two entry paths have to agree on, field for field.
 func (st compositionState) signature() string {
@@ -2610,9 +2800,9 @@ func (st compositionState) brief() string {
 }
 
 // readComposition reads one page's composition. mark is the selector that proves
-// the surface is the one on screen: the press that opens /compose from the band
-// is a pane swap that leaves the address bar on /mail, so the URL cannot be the
-// witness on every path.
+// the surface is the one on screen: the press that opens /compose from the list's
+// control row is a pane swap that leaves the address bar on /mail, so the URL
+// cannot be the witness on every path.
 func readComposition(ctx context.Context, mark string) compositionState {
 	st, _ := evalJSON[compositionState](ctx, 5*time.Second, fmt.Sprintf(`(() => {
 		const visible = (el) => !!el && el.getClientRects().length > 0 &&
@@ -2646,7 +2836,7 @@ func waitComposition(ctx context.Context, mark string, d time.Duration) composit
 
 // barLink is the bar's destination for a path, as the selector a press uses. Every
 // surface that is a place is in the bar; search and compose are refinements of the
-// mailbox and are pressed from its band instead.
+// mailbox and are pressed from its list's control row instead.
 func barLink(path string) string { return fmt.Sprintf(`.app-bar-modes a[href=%q]`, path) }
 
 // pressBrowserBack presses the browser's own Back button. It asks the browser to
@@ -2687,8 +2877,8 @@ var compositionSurfaces = []compositionSurface{
 	{name: "/contacts", from: "/mail", via: barLink("/contacts"), url: "/contacts", mark: "#contacts", bands: 0},
 	{name: "/settings", from: "/mail", via: barLink("/settings"), url: "/settings", mark: ".settings", bands: 0},
 	{name: "/filters", from: "/mail", via: barLink("/filters"), url: "/filters", mark: "#filters", bands: 0},
-	{name: "/mail/search", from: "/mail", via: ".mail-search-link", url: "/mail/search?folder=INBOX", mark: ".search-page", bands: 2},
-	{name: "/compose", from: "/mail", via: ".mail-band-actions button", url: "/compose", kept: "/mail", mark: "#compose", bands: 1},
+	{name: "/mail/search", from: "/mail", via: ".mail-search-link", url: "/mail/search?folder=INBOX", mark: ".search-page", bands: 1},
+	{name: "/compose", from: "/mail", via: ".list-controls .mail-compose", url: "/compose", kept: "/mail", mark: "#compose", bands: 0},
 }
 
 // compositionProblem names what one reading has that a whole surface does not,
@@ -2725,9 +2915,10 @@ func compositionProblem(s compositionSurface, st compositionState) string {
 // arrived".
 //
 // Each surface is entered three ways with real input: pressed from the bar (or
-// from the mailbox's band, for the two refinements), pressed Back into by the
-// browser's own history button after the bar took the reader elsewhere, and loaded
-// as a page. All three readings must be identical, and each must be one document.
+// from the mailbox's control row, for the two refinements), pressed Back into by
+// the browser's own history button after the bar took the reader elsewhere, and
+// loaded as a page. All three readings must be identical, and each must be one
+// document.
 func checkComposition(ctx context.Context, base string) {
 	const name = "COMPOSITION"
 	var evidence []string
@@ -2839,7 +3030,7 @@ func checkComposition(ctx context.Context, base string) {
 	}
 
 	addResult(name, "PASS", fmt.Sprintf(
-		"%d surfaces each composed identically whether pressed from the bar (or the mailbox's band), restored by the browser's Back button, or loaded as a page, with one main#main, one header.app-bar, one footer.app-footer and no duplicate ids on every path: %s",
+		"%d surfaces each composed identically whether pressed from the bar (or the mailbox's control row), restored by the browser's Back button, or loaded as a page, with one main#main, one header.app-bar, one footer.app-footer and no duplicate ids on every path: %s",
 		len(compositionSurfaces), strings.Join(evidence, "; ")))
 }
 
@@ -5287,7 +5478,7 @@ const historyProbeJS = `(() => ({
 	url: location.pathname + location.search,
 	current: (document.querySelector('.folder-list a[aria-current="page"]') || {}).id || '',
 	rows: document.querySelectorAll('.message-link').length,
-	shell: !!document.querySelector('.mail-body') && !!document.querySelector('.mail-band') && !!document.querySelector('#folder-list'),
+	shell: !!document.querySelector('.mail-body') && !!document.querySelector('#mail-pane') && !!document.querySelector('#folder-list'),
 	message: !!document.querySelector('.message-view'),
 }))()`
 

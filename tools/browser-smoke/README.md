@@ -40,8 +40,12 @@ plumbing they share lives in the `probe` package.
   `CALENDAR-GRID` that opens an event by a real press on the block's body and
   again by Tab plus Enter), open-tab alarm reminders, contacts (search plus a
   real save), the iMIP invitation (RSVP) banner, the compose upload indicator,
-  the compose send completion, the mailbox's one-band chrome (`BAND-FILTER`: the
-  filter follows the list into and out of the pane), the message round trip
+  the compose send completion, the mailbox's one control row (`ROW-FILTER`: the
+  row is the pane's first block above the list, holding Compose, Search and the
+  filter with the list's own swap target; typing keeps the field's value, focus
+  and caret; the row goes with the pane a message replaces; and at phone width
+  Compose and Search are 44×44 glyph buttons with those accessible names while
+  the disclosure reveals the toggles), the message round trip
   (`MESSAGE-ROUNDTRIP`: Esc leaves one `main#main`, one bar, one footer and one
   folder list, and a second Esc changes nothing), and the one-composition
   invariant across entry paths (`COMPOSITION`: seven surfaces entered by a click,
@@ -207,7 +211,7 @@ in this directory).
 
 ### What it measures
 
-276 numbers: 9 whole-page routes × 4 viewports × 2 colour schemes, less the
+272 numbers: 9 whole-page routes × 4 viewports × 2 colour schemes, less the
 metrics a viewport does not have. The calendar is four of those routes — the
 month grid, the week, day and agenda views — because its views size themselves
 independently: the month and week grids follow the window's height, the day grid
@@ -219,7 +223,7 @@ fixture corpus, so the run measures rows rather than an empty page.
 
 | group | metrics | measured on |
 | --- | --- | --- |
-| chrome and row pitch | `mail.chrome-above` (top of the first message row — every pixel of chrome above the list), `mail.band-height`, `mail.modebar-height`, `mail.footer-height`, `mail.row-pitch`, `calendar.week-row-height` | `/mail`, `/calendar` |
+| chrome and row pitch | `mail.chrome-above` (top of the first message row — every pixel of chrome above the list), `mail.modebar-height`, `mail.footer-height`, `mail.row-pitch`, `calendar.week-row-height` | `/mail`, `/calendar` |
 | footer stickiness | `mail.footer-gap` = the gap between the footer's bottom edge and the viewport bottom, with `/mail` scrolled 600px down | `/mail` |
 | lane width and edges | `mail.subject-lane`, `search.subject-lane`, `page.content-left`, `compose.content-left`, `search.content-left`, `compose.field-pitch` | `/mail`, `/mail/search`, `/contacts`, `/settings`, `/compose` |
 | content fill | `mail.content-fill`, `calendar.content-fill`, `search.results-fill`, `compose.content-fill` = the surface's width ÷ `window.innerWidth`, as a percentage | `/mail`, `/calendar`, `/mail/search`, `/compose` |
