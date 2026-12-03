@@ -64,7 +64,7 @@ func TestModeNavigationIsTheLayoutBarOnly(t *testing.T) {
 	// session controls used to be here too and are the layout header's now (v2.0
 	// ticket 08), so the toolbar must carry no copy of them.
 	for _, want := range []string{
-		`<h1 id="mail-title">`,
+		`<h1 id="mail-title" class="visually-hidden">`,
 		`hx-get="/compose" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML"`,
 		`class="mail-search-link"`,
 	} {

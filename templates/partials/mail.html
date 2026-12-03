@@ -5,10 +5,14 @@
      this h1 is that indicator spoken as the page's outline — the loaded folder
      named once, where the folders are, and not repeated as a second row above
      the panes (v2.0 ticket 08d: the operator read the band that carried it as a
-     bar spanning the sidebar it had nothing to do with). */}}
+     bar spanning the sidebar it had nothing to do with).
+     It is the document's heading, not a second label: the selected folder row
+     below already says which folder is on screen, so the h1 is not painted —
+     .visually-hidden keeps the outline and the accessible name without a second
+     "INBOX" above the row that carries it. */}}
 <div class="mail-body">
 <aside class="folder-pane panel" aria-label="Mail folders">
-<h1 id="mail-title">{{.FolderName}}</h1>
+<h1 id="mail-title" class="visually-hidden">{{.FolderName}}</h1>
 {{template "folder-list" .Folders}}
 <div class="folder-quota{{if not .Quota.Available}} folder-quota--unavailable{{end}}" id="folder-quota">
 {{if .Quota.Available}}<span class="quota-usage">{{.Quota.UsedLabel}} of {{.Quota.LimitLabel}} used</span>

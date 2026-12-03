@@ -224,7 +224,7 @@ func TestMailPageHeaderNamesTheFolderAndCounts(t *testing.T) {
 	}
 	body := rec.Body.String()
 
-	if !strings.Contains(body, `<h1 id="mail-title">INBOX</h1>`) {
+	if !strings.Contains(body, `<h1 id="mail-title" class="visually-hidden">INBOX</h1>`) {
 		t.Errorf("header does not name the folder:\n%s", body)
 	}
 	if strings.Contains(body, `<h1 id="mail-title">Webmail</h1>`) {

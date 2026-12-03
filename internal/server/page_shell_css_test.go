@@ -873,7 +873,7 @@ func shellRoutes() []shellRoute {
 			template:  "partials/mail.html",
 			exempt:    "the mailbox's wrapper is the shell itself, not a box: its app bar and its two panes compose .panel, and it has no form surface of its own to paint",
 			noFields:  "the mailbox's only forms are the sign-out and compose buttons, and its rows are message rows, not field rows",
-			heading:   `<h1 id="mail-title">`,
+			heading:   `<h1 id="mail-title" class="visually-hidden">`,
 			titleRule: ".folder-pane h1",
 		},
 		{
