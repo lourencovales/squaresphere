@@ -252,3 +252,145 @@ The three captures above have now been read. These two have not:
 
 These remain **unread**. The sweep is less incomplete than the first pass said,
 but a reader should still not assume it is finished.
+
+---
+
+## Decisions
+
+The operator reviewed the findings above one at a time and ruled on eleven of
+them. Each subsection below is one surface: the decision first, then the
+rejection where an alternative was seriously considered and turned down. These
+rulings — not the findings — are the specification for the next round of work.
+Where a ruling supersedes a finding, the finding stays as written; the decision
+is what the code follows.
+
+### 1. Mailbox control row — one control language (§1.2–§1.4)
+
+The row speaks a single idiom per kind of thing. Compose stays a filled primary
+button. Search becomes a secondary outline button instead of a bare text link.
+The filter keeps its field but drops the inline "Filter" label in favour of a
+placeholder. The three toggles become pills carrying `aria-pressed` with no
+native checkbox inside, so each reads as one control rather than a box inside a
+border.
+
+**Rejected:** fixing only the pills — that leaves four idioms in the row and
+settles only the least visible one. Also **rejected:** splitting actions from
+filters into two rows — it buys uniformity at the cost of losing Compose from
+the list view, which is where it is most useful.
+
+### 2. Mailbox list top edge (§1.5–§1.6)
+
+The list gets a visible top edge: a hairline rule under the control row, a quiet
+"N messages" caption on its own line, and a second rule below the caption. The
+quota line disappears entirely when the server reports no quota, rather than
+saying "Quota unavailable".
+
+**Rejected:** rewording the quota into a sentence about storage — it keeps
+developer phrasing on the page and still shows a line that says nothing.
+
+### 3. Calendar chrome — five rows to two (§2.1–§2.3)
+
+The calendar chrome collapses to two rows. Row one: the Calendar title on the
+left, `+ New event` on the right. Row two: `Prev / Today / Next`, then the
+period ("December 2026"), then the four view links pushed right. The
+`Show calendar` checkbox leaves the page and becomes a display preference in
+Settings, where the other display options already live.
+
+**Rejected:** keeping `Show calendar` on the calendar as a small toggle in row
+two — it is a preference, not a per-visit control, and it keeps a third
+idiom in the chrome. Also **rejected:** moving only the `+ New event` button —
+row one would still hold a lone title and the row count would not change.
+
+### 4. Search — align heading and form (§3.2–§3.3)
+
+The heading becomes centred with the form panel so heading and form agree on
+alignment, while the results panel keeps the full pane width.
+
+**Rejected:** one left-aligned column at the form measure (the shape Settings
+and Contacts use) — a results list wants the pane's width, and constraining it
+to the form measure would narrow every hit. Also **rejected:** dropping the
+heading entirely — the page then has no name, and the form alone is a weaker
+landmark than a heading above it.
+
+### 5. Contacts — one column (§4.1)
+
+The page becomes one stacked column at full width: the search row, then the
+form, then the list beneath it. No second column, so no empty column to
+balance.
+
+**Rejected:** keeping two columns with an improved empty state — it keeps the
+unbalanced shape and only dresses it. Also **rejected:** keeping the current
+order — the list is what the page is about, and it cannot lead from a column
+that does not exist.
+
+### 6. Compose — one measure, actions at the top (§7.1–§7.2)
+
+Every field takes the form's measure, so the form has one left edge down the
+page. Send, Save draft and Discard move up beside the "New message" title, top
+right, so they stay reachable whatever the length of the body.
+
+**Rejected:** one measure with the actions left at the bottom — Send still falls
+below the fold at 1440×900, which is the defect being fixed. Also **rejected:**
+keeping the current three widths — the uneven measures are the reason the form
+reads as unfinished.
+
+### 7. Message view — actions tiered, body frame sized (§"Message view at 1440×900" 2–3)
+
+Reply, Reply all and Forward stay visible with their glyphs. Flag, Reply later,
+Set aside and Lighten this message move behind a `More` disclosure beside them.
+Delete stays outside the disclosure at the far right, because hiding a
+destructive action is worse than showing it slightly prominently. Separately,
+the body frame sizes to its content up to a maximum instead of filling a fixed
+height, so an empty message is not a large empty box.
+
+**Ruling 11 is the body-frame half of this ruling**, recorded here rather than
+as a twelfth surface.
+
+**Rejected:** hiding Delete in the disclosure with the secondary actions — a
+destructive action that must be hunted for is the one an impatient reader
+mis-clicks.
+
+### 8. Phone mailbox (§"Mailbox at 390×844" 2–4)
+
+The folder strip scrolls horizontally with a mask that fades at the edge, so a
+clipped label reads as "more this way", and snaps so a chip is never left
+half-shown. The filter field takes its own full-width row under the two glyph
+buttons, and the toggle disclosure is renamed and sits at the right end of that
+row instead of alone on the next one.
+
+**Rejected:** a native folder select below 48rem — it introduces a second
+folder-navigation pattern that exists at one breakpoint only, so the phone and
+the desktop stop teaching the same model. Also **rejected:** wrapping the chips
+onto a second row — it pushes the list, already below a third of the viewport,
+further down.
+
+### 9. Phone month (§"Month at 390×844" 2–3)
+
+The per-day `+` affordance disappears below 48rem; the header's `+ New event` is
+the affordance. Today is marked with a filled accent date chip rather than an
+outline, which currently reads as a stuck focus ring.
+
+**Rejected:** keeping `+` only on the Today row — a single exception in a list
+of equal rows reads as an inconsistency, not as a pattern.
+
+### 10. Settings (§5.2)
+
+The right column's heading gains the same panel border treatment as the left
+column's legend panel, so the two columns are drawn by the same rule.
+
+### State at the time of the decisions
+
+Two fixes from the earlier small-item list had already landed when these
+rulings were made:
+
+- `8cac10a` — the mailbox `h1` is now visually hidden rather than painted. It
+  is still the page's only `h1` and still the source for `aria-labelledby`.
+- `acc6726` — `.section-back` is removed from search, calendar, settings,
+  contacts, filters and compose, having verified that none of them was a
+  sibling-list link the app bar cannot reach.
+
+One item from that same list is still outstanding: the app bar's five
+destination links are about 20px tall at 390 while only the account glyph is
+44px. Bringing them to 44px must not wrap the bar to two rows or change its
+61px height — the target size and the bar's geometry are both constraints, and
+neither may be traded for the other.
