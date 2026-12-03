@@ -75,7 +75,7 @@ prose — something the user should know that is not a failure — and `attentio
 is only the starred/flagged glyph's ink (ADR-0018). `warning` clears 4.5:1 on
 `surface` in both themes (4.80 light, 5.50 dark) and sits far enough from both
 `danger` and `text-muted` in hue to be told apart from them, so an advisory never
-reads as an error or as secondary metadata.
+reads as an error or as secondary metadata (ADR-0021).
 
 `attention` (ADR-0018) is the second chroma role: the ink of starred/flagged
 state, in a reserved glyph slot, never the colour of an action. It is parcel's
