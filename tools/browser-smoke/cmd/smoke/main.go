@@ -4469,8 +4469,11 @@ func createGridProbeEvent(ctx context.Context, base, title, from, to string) err
 	if err != nil || !filled {
 		return fmt.Errorf("fill event form: %v", err)
 	}
+	// The submit carries the shared control primitive's variant class (batch 1
+	// replaced the calendar's own .primary with .btn-primary), so the press finds
+	// the same button a native and an anchor control both resolve to.
 	if err := doSteps(ctx, 15*time.Second,
-		chromedp.Click(chromedp.CSS("#calendar .calendar-form button.primary")),
+		chromedp.Click(chromedp.CSS("#calendar .calendar-form button.btn-primary")),
 	); err != nil {
 		return fmt.Errorf("submit event form: %w", err)
 	}
@@ -4570,8 +4573,8 @@ func deleteGridProbeEvent(ctx context.Context, base, title string) {
 // this presses the button rather than submitting the form.
 func confirmDeleteLikeUser(ctx context.Context) bool {
 	if err := doSteps(ctx, 10*time.Second,
-		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-form a.danger")),
-		chromedp.Click(chromedp.CSS("#calendar .calendar-form a.danger")),
+		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-form a.btn-danger")),
+		chromedp.Click(chromedp.CSS("#calendar .calendar-form a.btn-danger")),
 		chromedp.WaitVisible(chromedp.CSS("#calendar.confirm-delete button[type=submit]")),
 	); err != nil {
 		return false
@@ -4966,7 +4969,7 @@ func calendarCRUD(ctx context.Context) error {
 	}
 
 	if err := doSteps(ctx, 10*time.Second,
-		chromedp.Click(chromedp.CSS("#calendar .calendar-form button.primary")),
+		chromedp.Click(chromedp.CSS("#calendar .calendar-form button.btn-primary")),
 	); err != nil {
 		return fmt.Errorf("submit event form: %w", err)
 	}
@@ -5002,8 +5005,8 @@ func calendarCRUD(ctx context.Context) error {
 	// the delete. Wait for each swap before driving the next control, and assert
 	// the confirmation names this event so a stale form cannot delete another.
 	if err := doSteps(ctx, 10*time.Second,
-		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-form a.danger")),
-		chromedp.Click(chromedp.CSS("#calendar .calendar-form a.danger")),
+		chromedp.WaitVisible(chromedp.CSS("#calendar .calendar-form a.btn-danger")),
+		chromedp.Click(chromedp.CSS("#calendar .calendar-form a.btn-danger")),
 		chromedp.WaitVisible(chromedp.CSS("#calendar.confirm-delete button.btn-danger")),
 	); err != nil {
 		return fmt.Errorf("open delete confirmation: %w", err)
