@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -40,6 +41,32 @@ func liveBusFactory() *fakeWatcherFactory {
 	return &fakeWatcherFactory{started: make(chan *updates.Bus, 1)}
 }
 
+// awaitReceive returns the next value on ch, or fails the test at the test
+// binary's own deadline. A long poll's whole job is to wait, so every wait here
+// is bounded by the suite's -timeout rather than by a number chosen on an idle
+// machine: a busy machine cannot fail the wait, and a handler that never
+// answers is reported when the whole package gives up, with a stack. A wait
+// sized for an unloaded machine is the flake this replaced: these tests failed
+// in a full `go test ./...` run while other packages loaded the machine and
+// passed in isolation, which is no evidence either way.
+func awaitReceive[T any](t *testing.T, ch <-chan T, failure string) T {
+	t.Helper()
+	deadline, ok := t.Deadline()
+	if !ok {
+		deadline = time.Now().Add(10 * time.Minute)
+	}
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	select {
+	case v := <-ch:
+		return v
+	case <-timer.C:
+		t.Fatal(failure)
+		var zero T
+		return zero
+	}
+}
+
 // awaitEvent runs handleMailUpdates in the background, waits for the watcher to
 // subscribe, publishes one event, and returns once the handler has answered.
 func awaitEvent(t *testing.T, s *Server, req *http.Request, factory *fakeWatcherFactory, evs ...updates.Event) *httptest.ResponseRecorder {
@@ -51,20 +78,14 @@ func awaitEvent(t *testing.T, s *Server, req *http.Request, factory *fakeWatcher
 		close(done)
 	}()
 
-	var bus *updates.Bus
-	select {
-	case bus = <-factory.started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("handler never subscribed to the update bus")
-	}
+	// The manager subscribes the session to the user's bus before it builds the
+	// watcher, so the bus this channel yields is already subscribed: publishing
+	// on it cannot be lost.
+	bus := awaitReceive(t, factory.started, "handler never subscribed to the update bus")
 	for _, ev := range evs {
 		bus.Publish(ev)
 	}
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("handler did not answer the event")
-	}
+	awaitReceive(t, done, "handler did not answer the event")
 	return rec
 }
 
@@ -127,11 +148,7 @@ func TestRealtimeReconcilesOnArm(t *testing.T) {
 	rec := httptest.NewRecorder()
 	done := make(chan struct{})
 	go func() { s.handleMailUpdates(rec, req); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("poll did not answer the arm-time reconcile with a swap")
-	}
+	awaitReceive(t, done, "poll did not answer the arm-time reconcile with a swap")
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
@@ -258,11 +275,7 @@ func TestRealtimeSecondPollDoesNotReconcile(t *testing.T) {
 		s.handleMailUpdates(rec1, messageRequest(t, "/mail/updates?folder=INBOX&page=1"))
 		close(done1)
 	}()
-	select {
-	case <-done1:
-	case <-time.After(5 * time.Second):
-		t.Fatal("first poll did not answer the arm-time reconcile")
-	}
+	awaitReceive(t, done1, "first poll did not answer the arm-time reconcile")
 	if store.syncCalls != 1 {
 		t.Fatalf("after poll #1 syncCalls = %d, want 1", store.syncCalls)
 	}
@@ -277,17 +290,16 @@ func TestRealtimeSecondPollDoesNotReconcile(t *testing.T) {
 		s.handleMailUpdates(rec2, httptest.NewRequest(http.MethodGet, "/mail/updates?folder=INBOX&page=1", nil).WithContext(ctx))
 		close(done2)
 	}()
+	// The window is the assertion, not a schedule: a poll against a live watcher
+	// can only return inside it by reconciling, which no amount of load can
+	// cause, so the busy machine this suite runs on cannot make it fail.
 	select {
 	case <-done2:
 		t.Fatal("second poll returned immediately; it reconciled instead of waiting for a live watcher")
 	case <-time.After(500 * time.Millisecond):
 	}
 	cancel()
-	select {
-	case <-done2:
-	case <-time.After(5 * time.Second):
-		t.Fatal("second poll did not return after the request context was cancelled")
-	}
+	awaitReceive(t, done2, "second poll did not return after the request context was cancelled")
 	if store.syncCalls != 1 {
 		t.Errorf("after poll #2 syncCalls = %d, want 1 (no reconcile on a live watcher)", store.syncCalls)
 	}
@@ -398,11 +410,7 @@ func TestRealtimeReconcilesAFolderTheWatcherCapLeftUnwatched(t *testing.T) {
 		rec := httptest.NewRecorder()
 		done := make(chan struct{})
 		go func() { s.handleMailUpdates(rec, req); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Fatalf("poll %d blocked: an unwatched folder must reconcile at arm time, not wait for an event that cannot arrive", poll)
-		}
+		awaitReceive(t, done, fmt.Sprintf("poll %d blocked: an unwatched folder must reconcile at arm time, not wait for an event that cannot arrive", poll))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("poll %d: status = %d, want 200", poll, rec.Code)
 		}
