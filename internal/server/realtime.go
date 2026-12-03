@@ -172,6 +172,10 @@ func (s *Server) reconcile(ctx context.Context, user *AuthUser, folder string) b
 		s.logger.WarnContext(ctx, "realtime: sync folder",
 			"request_id", RequestID(ctx), "user", user.Username, "folder", folder, "error", err)
 	}
+	// This poll has just asked the server about the folder, so stamp the warm
+	// revalidate backoff with it: the swap render right after reads the same
+	// folder, and one poll must not pay for two round trips.
+	s.warmRevalidateDue(user.ID, folder)
 	return changed
 }
 

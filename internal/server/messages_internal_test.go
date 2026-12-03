@@ -203,10 +203,12 @@ func TestMessageListRendersCachedRows(t *testing.T) {
 	}
 }
 
-// TestMessageListWarmCacheNeverSyncs is the ticket's zero-IMAP assertion: a
-// folder whose cache is warm is served from the store with the syncer left
-// untouched.
-func TestMessageListWarmCacheNeverSyncs(t *testing.T) {
+// TestMessageListWarmCacheRevalidatesOnceAndRenders is the warm-folder
+// assertion, rewritten: a folder whose cache is warm is served from the store
+// and revalidated once on select — never left unasked, and never synced per
+// row — so a change another client made does not stay invisible forever, and a
+// revalidation that changed nothing does not pay for a second read.
+func TestMessageListWarmCacheRevalidatesOnceAndRenders(t *testing.T) {
 	store := &fakeMessageStore{rows: []MailMessage{{UID: 1, Subject: "from cache"}}}
 	s := messageTestServer(t, store)
 
@@ -215,11 +217,11 @@ func TestMessageListWarmCacheNeverSyncs(t *testing.T) {
 	if !strings.Contains(body, "from cache") {
 		t.Errorf("warm list did not render the cached row:\n%s", body)
 	}
-	if store.syncCalls != 0 {
-		t.Errorf("warm cache triggered %d cold sync(s), want 0", store.syncCalls)
+	if store.syncCalls != 1 {
+		t.Errorf("warm cache triggered %d sync(s), want 1 revalidation", store.syncCalls)
 	}
 	if store.listCalls != 1 {
-		t.Errorf("warm cache read the store %d time(s), want 1", store.listCalls)
+		t.Errorf("warm cache read the store %d time(s), want 1 (the revalidation changed nothing, so no re-read)", store.listCalls)
 	}
 }
 

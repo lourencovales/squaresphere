@@ -545,7 +545,8 @@ func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string,
 		Location:  user.Location,
 	}
 	cached, err := s.messages.ListMessages(ctx, q, q.Limit(), q.Offset())
-	if errors.Is(err, ErrFolderNotSynced) || (err == nil && cached.Syncing) {
+	switch {
+	case errors.Is(err, ErrFolderNotSynced) || (err == nil && cached.Syncing):
 		// Cold folder, or one whose background fill is still running (possibly
 		// after a crash). SyncFolder writes page 1 and returns; the older pages
 		// continue on a detached worker, so this request is not held for the
@@ -559,7 +560,17 @@ func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string,
 			out.Error = "This folder could not be loaded."
 			return out
 		}
+		s.warmRevalidateDue(user.ID, folder)
 		cached, err = s.messages.ListMessages(ctx, q, q.Limit(), q.Offset())
+	case err == nil && s.warmRevalidateDue(user.ID, folder):
+		// A warm folder is served from cache, but its cache can drift from the
+		// server: a message another client expunged keeps its row until something
+		// asks. Revalidate on select at most once per warmRevalidateInterval, so a
+		// folder viewed repeatedly pays one round trip per interval rather than one
+		// per view.
+		if s.revalidateWarmFolder(ctx, user, folder, q) {
+			cached, err = s.messages.ListMessages(ctx, q, q.Limit(), q.Offset())
+		}
 	}
 	if err != nil {
 		s.logger.ErrorContext(ctx, "message list: read cache",

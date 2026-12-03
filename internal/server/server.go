@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"sync"
+	"time"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/cache"
 	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
@@ -136,6 +138,14 @@ type Server struct {
 	// (ADR-0004). It is always non-nil: New builds one so a seam never has to
 	// nil-check.
 	hooks *plugins.Bus
+
+	// revalidateMu guards revalidated, the per-user-folder stamps the warm-cache
+	// backoff reads. See messages_revalidate.go.
+	revalidateMu sync.Mutex
+	revalidated  map[revalidateKey]time.Time
+	// nowFunc is the clock that backoff reads. Nil uses the wall clock; a test
+	// substitutes one to walk past the interval without sleeping.
+	nowFunc func() time.Time
 }
 
 // Option configures optional Server dependencies.
