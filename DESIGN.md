@@ -397,6 +397,27 @@ carries it, and neither band is drawn on a page with no mailbox and no mode
 position, no layer, no fill of its own — one inset, one hairline, and the
 accent ink and `aria-current` every other link already uses.
 
+### Swap targets
+
+A swap updates the smallest region that remains correct, and the region is named
+one way per surface. A request answered with a **whole page** is carved down to
+the region it replaces: its site names that region in `hx-select` and asks for
+`outerHTML`, so the page's own element goes back in the element it came out of.
+A request answered with a **fragment** is swapped as it comes and never names
+`hx-select`; a target that has an id is named by that id (`#mail-pane`,
+`#calendar`, `#filters`), and `closest .x` is reserved for the one case where
+the fragment that opens the swap is itself the region's replacement and so no
+longer carries the page's id — the contacts confirmation. Navigation between
+pages is a plain link or a whole-page swap, never a fragment pretending to be a
+page. Where a swap replaces the control that opened it, the fragment's root
+carries `data-focus-after-swap` and `static/ui.js` moves focus to its heading,
+so a swap never drops focus to `body`; a swap that only re-renders the region
+under the control leaves focus on the control, which htmx restores by id.
+
+`internal/server/swap_census_internal_test.go` is the guard: it lists every htmx
+site with its target, swap and answer shape (`testdata/swap-census.txt`), and
+fails on a new or retargeted site until it is declared and obeys the rule.
+
 ## Elevation & Depth
 
 There is no elevation: no shadows, no blurs, no gradients. Separation is a

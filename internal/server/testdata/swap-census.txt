@@ -1,0 +1,93 @@
+bulk-actions.html GET target=#mail-pane swap=outerHTML select=#mail-pane
+bulk-actions.html POST target=#message-list swap=outerHTML select=#message-list
+bulk-actions.html POST target=#message-list swap=outerHTML select=#message-list
+bulk-actions.html POST target=#message-list swap=outerHTML select=#message-list
+bulk-actions.html POST target=#mail-pane swap=innerHTML select=-
+bulk-actions.html GET target=#main swap=innerHTML select=-
+calendar.html GET target=#calendar swap=outerHTML select=- answer=fragment
+calendar.html GET target=#calendar swap=outerHTML select=-
+calendar.html GET target=#calendar swap=outerHTML select=-
+calendar.html GET target=#calendar swap=outerHTML select=-
+calendar.html GET target=#calendar swap=outerHTML select=-
+calendar.html GET target=#calendar swap=outerHTML select=-
+calendar.html GET target=#calendar swap=outerHTML select=-
+calendar.html GET target=#calendar swap=outerHTML select=-
+calendar.html GET target=#calendar swap=outerHTML select=-
+calendar.html GET target=#calendar swap=outerHTML select=-
+calendar.html GET target=#calendar swap=outerHTML select=-
+calendar.html GET target=#calendar swap=outerHTML select=-
+calendar.html GET target=#calendar swap=outerHTML select=-
+calendar.html GET target=#calendar swap=outerHTML select=-
+calendar.html POST target=#calendar swap=outerHTML select=- answer=fragment
+calendar.html POST target=#calendar swap=outerHTML select=- answer=fragment
+calendar.html GET target=#calendar swap=outerHTML select=-
+calendar.html GET target=#calendar swap=outerHTML select=- answer=fragment
+calendar.html POST target=#calendar swap=outerHTML select=- answer=fragment
+calendar.html GET target=#calendar swap=outerHTML select=- answer=fragment
+calendar.html POST target=#calendar swap=outerHTML select=- answer=fragment
+calendar.html GET target=#calendar swap=outerHTML select=- answer=fragment
+calendar.html POST target=#calendar swap=outerHTML select=- answer=fragment
+calendar.html GET target=#calendar swap=outerHTML select=-
+compose.html POST target=#compose-status swap=outerHTML select=#compose-status answer=page: handleComposeDraftNotice
+compose.html POST target=#compose-status swap=outerHTML select=#compose-status answer=page: handleComposeSend
+compose.html POST target=#compose-draft swap=outerHTML select=#compose-draft answer=page: handleComposeDraftDiscard
+compose.html GET target=#compose-draft swap=outerHTML select=#compose-draft answer=page: handleComposeDraftNotice
+compose.html GET target=#mail-pane swap=outerHTML select=#mail-pane answer=page: handleComposeDraftResume
+compose.html GET target=#compose-draft swap=outerHTML select=#compose-draft answer=page: handleComposeDraftDiscardConfirm
+compose.html GET target=#mail-pane swap=outerHTML select=#mail-pane answer=page: handleCompose
+contacts.html GET target=#contacts-list swap=outerHTML select=#contacts-list answer=page: handleContactList
+contacts.html POST target=#contacts swap=outerHTML select=- answer=fragment
+contacts.html GET target=#contacts swap=outerHTML select=-
+contacts.html GET target=#contacts swap=outerHTML select=-
+contacts.html POST target=closest .contacts swap=outerHTML select=- answer=fragment
+contacts.html GET target=closest .contacts swap=outerHTML select=-
+filters.html GET target=#filters swap=outerHTML select=- answer=fragment
+filters.html GET target=#filters swap=outerHTML select=- answer=fragment
+filters.html POST target=#filters swap=outerHTML select=- answer=fragment
+filters.html GET target=#filters swap=outerHTML select=-
+filters.html POST target=#filters swap=outerHTML select=- answer=fragment
+filters.html POST target=- swap=- select=- answer=fragment
+filters.html POST target=- swap=- select=- answer=fragment
+filters.html POST target=- swap=- select=- answer=fragment
+filters.html GET target=#filters swap=outerHTML select=- answer=fragment
+filters.html POST target=#filters swap=outerHTML select=- answer=fragment
+filters.html GET target=#filters swap=outerHTML select=-
+folder-list.html GET target=#main swap=innerHTML select=-
+login.html POST target=#login swap=outerHTML select=- answer=fragment
+mail.html GET target=#mail-pane swap=outerHTML select=#mail-pane answer=page: handleCompose
+mail.html GET target=#message-list swap=outerHTML select=#message-list answer=page: handleMailMessages
+message-invite.html POST target=#mail-pane swap=innerHTML select=-
+message-invite.html POST target=#mail-pane swap=innerHTML select=-
+message-invite.html POST target=#mail-pane swap=innerHTML select=-
+message-invite.html POST target=#mail-pane swap=innerHTML select=-
+message-invite.html POST target=#mail-pane swap=innerHTML select=-
+message-list.html GET target=#main swap=innerHTML select=-
+message-list.html POST target=#message-list swap=outerHTML select=#message-list
+message-list.html GET target=#mail-pane swap=innerHTML show:top select=-
+message-list.html GET target=#message-list swap=outerHTML select=#message-list
+message-list.html GET target=#message-list swap=outerHTML select=#message-list
+message.html GET target=#mail-pane swap=outerHTML select=#mail-pane
+message.html GET target=#mail-pane swap=innerHTML select=-
+message.html POST target=#mail-pane swap=innerHTML select=-
+message.html POST target=#mail-pane swap=innerHTML select=-
+message.html POST target=#mail-pane swap=innerHTML select=-
+message.html GET target=#mail-pane swap=innerHTML select=-
+message.html GET target=#mail-pane swap=outerHTML select=#mail-pane
+message.html GET target=#mail-pane swap=innerHTML select=-
+message.html GET target=#mail-pane swap=innerHTML select=-
+message.html GET target=#mail-pane swap=outerHTML select=#mail-pane
+message.html POST target=#mail-pane swap=innerHTML select=-
+message.html GET target=#mail-pane swap=innerHTML select=-
+realtime.html GET target=- swap=outerHTML select=-
+remote-content-banner.html POST target=#mail-pane swap=innerHTML select=-
+search.html GET target=closest .mail-pane swap=outerHTML show:top select=#mail-pane
+search.html GET target=closest .mail-pane swap=outerHTML select=#mail-pane
+search.html GET target=closest .mail-pane swap=outerHTML select=#mail-pane
+settings.html POST target=closest .settings swap=outerHTML select=- answer=fragment
+settings.html POST target=- swap=none select=- answer=fragment
+settings.html POST target=closest .settings swap=outerHTML select=- answer=fragment
+settings.html GET target=closest .settings swap=outerHTML select=- answer=fragment
+settings.html POST target=closest .settings swap=outerHTML select=- answer=fragment
+settings.html POST target=closest .settings swap=outerHTML select=- answer=fragment
+settings.html GET target=closest .settings swap=outerHTML select=-
+toast.html POST target=#message-list swap=outerHTML select=#message-list
