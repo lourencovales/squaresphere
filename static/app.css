@@ -3947,6 +3947,17 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   font: inherit;
 }
 
+/* The box's other half: a control's padding and edge are inside the width the
+ * layout gives it, and a control is allowed to be narrower than the width its
+ * own `size`/`cols` hint asks for. Neither is a surface's decision to restate. */
+input:not([type="file"], [type="checkbox"], [type="radio"]),
+select,
+textarea {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+
 /* An anchor that acts as a button is a box, so it lines its label up the way a
  * button does instead of riding the baseline of the text beside it, and it
  * carries no underline. This is the one base both halves of the control scale
