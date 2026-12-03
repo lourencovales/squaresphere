@@ -186,27 +186,22 @@ func TestPageShellTemplatesNameThePanel(t *testing.T) {
 // mailbox is the first row of every page it appears on, above that surface's
 // heading, so it is the first stop in the tab order rather than a link the
 // heading pushes aside. Compose's own exit link is ticket 07's criterion.
-func TestPageShellPutsTheBackLinkAboveTheHeading(t *testing.T) {
+func TestNoSurfaceCarriesASectionBackLink(t *testing.T) {
 	for _, name := range []string{
 		"partials/search.html",
 		"partials/calendar.html",
 		"partials/settings.html",
 		"partials/contacts.html",
 		"partials/filters.html",
+		"partials/compose.html",
 	} {
 		partial, err := fs.ReadFile(webmail.Templates(), name)
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
 		}
 		body := string(partial)
-		back := strings.Index(body, `class="section-back"`)
-		heading := strings.Index(body, "<h1")
-		if back < 0 {
-			t.Errorf("%s carries no .section-back link", name)
-			continue
-		}
-		if heading < 0 || back > heading {
-			t.Errorf("%s places the back link after its heading", name)
+		if strings.Contains(body, "section-back") {
+			t.Errorf("%s still carries a .section-back link, so the surface offers a second way to /mail beside the app bar's own Mail link", name)
 		}
 		if strings.Contains(body, "search-back") {
 			t.Errorf("%s still uses the retired .search-back class", name)
@@ -821,8 +816,6 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 // scan cannot reach it; if the shape ever moves, both move together. It is a plain
 // page load: navigation is the layout's app bar, drawn above #main, and a swap of
 // #main would leave the bar describing the surface the user had left.
-const shellSectionBack = `class="section-back" href="/mail"`
-
 // shellRoute is one page of the shell, named with the markers the grammar depends
 // on: the class its form surface wears, the rows its form is built from, the
 // heading it renders and the rule that sizes it, and its way back to the mailbox.
@@ -845,9 +838,6 @@ type shellRoute struct {
 	heading string
 	// titleRule is the sheet selector whose rule must consume the title step.
 	titleRule string
-	// backLink is what the route's .section-back anchor must contain; empty when
-	// the route renders none.
-	backLink string
 }
 
 // shellRoutes is the nine pages of the shell: the eight navigable surfaces plus
@@ -883,7 +873,6 @@ func shellRoutes() []shellRoute {
 			fields:    true,
 			heading:   `<h1 id="search-title">`,
 			titleRule: ".search-toolbar h1",
-			backLink:  `class="section-back" href="{{.BackURL}}"`,
 		},
 		{
 			name:      "compose",
@@ -892,7 +881,6 @@ func shellRoutes() []shellRoute {
 			fields:    true,
 			heading:   `<h2 id="compose-title">`,
 			titleRule: "#compose-title",
-			backLink:  shellSectionBack,
 		},
 		{
 			name:      "calendar",
@@ -901,7 +889,6 @@ func shellRoutes() []shellRoute {
 			fields:    true,
 			heading:   `<h1 id="calendar-title">`,
 			titleRule: ".calendar h1",
-			backLink:  shellSectionBack,
 		},
 		{
 			name:      "settings",
@@ -910,7 +897,6 @@ func shellRoutes() []shellRoute {
 			fields:    true,
 			heading:   `<h1 id="settings-title">`,
 			titleRule: ".page h1",
-			backLink:  shellSectionBack,
 		},
 		{
 			name:      "contacts",
@@ -919,7 +905,6 @@ func shellRoutes() []shellRoute {
 			fields:    true,
 			heading:   `<h1 id="contacts-title">`,
 			titleRule: ".page h1",
-			backLink:  shellSectionBack,
 		},
 		{
 			name:      "filters",
@@ -928,7 +913,6 @@ func shellRoutes() []shellRoute {
 			fields:    true,
 			heading:   `<h1 id="filters-title">`,
 			titleRule: ".page h1",
-			backLink:  shellSectionBack,
 		},
 		{
 			name:     "error",
@@ -975,7 +959,6 @@ func TestEveryRouteRendersTheShellPrimitives(t *testing.T) {
 			route.checkPanel(t, body)
 			route.checkFieldRows(t, body)
 			route.checkHeading(t, body, css)
-			route.checkBackLink(t, body)
 		})
 	}
 }
@@ -1096,29 +1079,6 @@ func (r shellRoute) checkHeading(t *testing.T, body, css string) {
 	}
 	if rule := cssRule(t, css, r.titleRule); !strings.Contains(rule, "font-size: var(--text-title)") {
 		t.Errorf("%s's heading is not sized by the shared title step: %s does not consume --text-title, so the page reads at a size of its own:\n%s", r.name, r.titleRule, rule)
-	}
-}
-
-// checkBackLink proves the route's way back to the mailbox is the declared one,
-// renders exactly once and comes before the heading, so it is the first stop in
-// the tab order rather than a link the heading pushes aside.
-func (r shellRoute) checkBackLink(t *testing.T, body string) {
-	t.Helper()
-	back := strings.Index(body, `class="section-back"`)
-	switch links := strings.Count(body, `class="section-back"`); {
-	case r.backLink == "" && back >= 0:
-		t.Errorf("%s renders a .section-back link although the table gives it none, so a page outside the mailbox has a way back the table does not describe", r.name)
-	case r.backLink == "":
-		// The mailbox and login sit outside the section surfaces: the first is
-		// where the link would point, the second has no session to go back to.
-	case back < 0:
-		t.Errorf("%s renders no .section-back link, so the page offers no way back to the mailbox", r.name)
-	case links != 1:
-		t.Errorf("%s renders %d .section-back links, want exactly one", r.name, links)
-	case !strings.Contains(body, r.backLink):
-		t.Errorf("%s's back link is not the declared shape %q, so the pin section_back_nav_internal_test.go holds does not describe this page", r.name, r.backLink)
-	case strings.Index(body, r.heading) >= 0 && back > strings.Index(body, r.heading):
-		t.Errorf("%s places its back link after its heading, so the headings push the way back out of first position in the tab order", r.name)
 	}
 }
 

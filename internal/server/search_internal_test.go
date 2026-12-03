@@ -450,8 +450,6 @@ func TestSearchRendersTheMailboxPage(t *testing.T) {
 		`<footer class="app-footer">`,
 		// The search surface, in the pane.
 		`class="search-page"`,
-		`href="/mail?folder=Archive"`,
-		"Back to mail",
 		`<h1 id="search-title">Search</h1>`,
 		`method="get" action="/mail/search"`,
 		`class="search-results"`,
@@ -745,8 +743,8 @@ func TestSearchResultLinksReturnToTheSearch(t *testing.T) {
 }
 
 // TestSearchHistoryRestoreRendersTheFullPage proves htmx's body-level history
-// restore of a search URL gets the whole page, including the form and the way
-// back to mail.
+// restore of a search URL gets the whole page, including the form and the shell
+// it is drawn in.
 func TestSearchHistoryRestoreRendersTheFullPage(t *testing.T) {
 	store := &fakeSearchStore{result: SearchResults{Source: SearchSourceCache}}
 	s := searchTestServer(t, store)
@@ -761,7 +759,7 @@ func TestSearchHistoryRestoreRendersTheFullPage(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"<!doctype html>", `class="search-page"`, `class="search-form panel"`, "Back to mail"} {
+	for _, want := range []string{"<!doctype html>", `class="search-page"`, `class="search-form panel"`, `<header class="app-bar">`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("history restore missing %q:\n%s", want, body)
 		}

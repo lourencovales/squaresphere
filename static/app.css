@@ -1723,30 +1723,6 @@ kbd {
   bottom: var(--space-2);
 }
 
-/* == shared: the way back to the mailbox ==
- *
- * Every surface outside the mailbox opens with the same labelled link back to
- * /mail — the search page's own way back included, which is what this class
- * replaced: the first row, above the surface's own heading. One class for
- * search, calendar, settings, contacts and filters, so the five read as one
- * affordance rather than five. The rule is placement only — the link keeps the
- * anchor colour and the global focus ring every other link has — and it spans
- * the page column, because the account pages are grids whose heading takes the
- * full row. */
-.section-back {
-  grid-column: 1 / -1;
-  align-self: start;
-}
-
-/* The calendar lays its first row out in normal flow rather than on a page
- * column with a row gap, so the link brings its own space under it; the
- * heading's bottom margin is then the only space between it and the toolbar.
- * The link is inline in that flow, so the margin only lands once it is a box. */
-.calendar > .section-back {
-  display: inline-block;
-  margin-bottom: var(--space-2);
-}
-
 /* == surfaces: account pages (settings, contacts, filters) ==
  *
  * These three pages are pages, not panes of the mailbox: one measured column of
@@ -3934,15 +3910,6 @@ textarea {
  * is the pane's content, so it takes the pane. */
 .mail-pane > .compose {
   max-width: none;
-}
-
-/* Compose's exit link is the shared .section-back, and the section lays its
- * children out in normal flow rather than on a page column's grid, so the base
- * rule's grid placement does nothing here and the link brings its own space
- * under it — the same treatment the calendar's flow-laid first row takes. */
-.compose > .section-back {
-  display: inline-block;
-  margin-bottom: var(--space-2);
 }
 
 /* Compose's heading is the surface's title, so it takes the one shared step the

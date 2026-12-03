@@ -1,12 +1,5 @@
 {{define "compose"}}
 <section id="compose" class="compose panel" aria-labelledby="compose-title" data-mode="compose">
-<!-- Compose is the one form surface that used to offer no exit but browser-back,
-     so it carries the same shared .section-back link every other surface outside
-     the mailbox has (section_back_nav_internal_test.go pins its exact shape). It is
-     a plain page load: navigation is the layout's app bar, which is drawn above
-     #main, so a swap into #main would leave the bar describing the pane's previous
-     surface. -->
-<a class="section-back" href="/mail">Back to mail</a>
 <h2 id="compose-title">New message</h2>
 {{template "compose-draft" .}}
 <!-- htmx 4's `changed` trigger modifier compares the listening element's own
