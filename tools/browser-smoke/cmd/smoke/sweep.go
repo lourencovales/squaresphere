@@ -102,6 +102,31 @@ type sweepFound struct {
 	identities []sweepIdentity
 }
 
+// count is how many probe rows the pass found.
+func (f sweepFound) count() int {
+	return len(f.contacts) + len(f.events) + len(f.filters) + len(f.identities)
+}
+
+// leftovers names every probe row the pass found, surface by surface, so a
+// sweep that could not remove one says which row and where instead of only how
+// many survived.
+func (f sweepFound) leftovers() []string {
+	named := make([]string, 0, f.count())
+	for _, path := range f.contacts {
+		named = append(named, fmt.Sprintf("contact %q", path))
+	}
+	for _, event := range f.events {
+		named = append(named, fmt.Sprintf("event %q", event.title))
+	}
+	for _, name := range f.filters {
+		named = append(named, fmt.Sprintf("filter script %q", name))
+	}
+	for _, identity := range f.identities {
+		named = append(named, fmt.Sprintf("identity %q", identity.name))
+	}
+	return named
+}
+
 // sweepClient is one signed-in HTTP session against the app, used only for
 // cleanup. It never logs the session cookie or the CSRF token.
 type sweepClient struct {
@@ -156,11 +181,35 @@ type sweepResult struct {
 	filters    int // Sieve scripts removed
 	identities int // settings identities removed
 	left       int // probe rows still listed after the sweep
-	problems   []string
+	// leftovers names the rows counted by left, surface by surface.
+	leftovers []string
+	problems  []string
 }
 
 // failed reports whether the sweep could not finish its job.
 func (r sweepResult) failed() bool { return len(r.problems) > 0 }
+
+// checkVerdict is the sweep as a check: the status the run's summary carries
+// and the evidence line beside it. A sweep that left a probe row behind, or
+// whose deletes the app refused, fails the run that follows it — the state it
+// could not remove is exactly what makes a later check's row count or its
+// "nothing left behind" assertion lie.
+func (r sweepResult) checkVerdict() (status, evidence string) {
+	evidence = r.countsLine()
+	if r.failed() {
+		return "FAIL", evidence + ": " + strings.Join(r.problems, "; ")
+	}
+	return "PASS", evidence
+}
+
+// countsLine is the sweep's one-line summary of what it removed and what it
+// verified left. The two are kept apart on purpose: what this sweep removed is
+// debris an earlier run left, and what is left is debris it could not — a sweep
+// reports the second, it never deletes past it to make the line read zero.
+func (r sweepResult) countsLine() string {
+	return fmt.Sprintf("removed %d contacts, %d events, %d filter scripts, %d identities; verified %d probe rows left",
+		r.contacts, r.events, r.filters, r.identities, r.left)
+}
 
 // sweepProbeRows removes the probe rows an interrupted run left behind and
 // prints one line saying what it removed and what it verified. Failures are
@@ -176,7 +225,7 @@ func sweepProbeRows(base, user, pass string) sweepResult {
 	}
 
 	before, problems := c.scan(ctx)
-	if len(before.contacts)+len(before.events)+len(before.filters)+len(before.identities) > 0 {
+	if before.count() > 0 {
 		problems = append(problems, c.remove(ctx, before)...)
 	}
 	// Re-read the account so the line reports what is gone rather than what was
@@ -190,19 +239,23 @@ func sweepProbeRows(base, user, pass string) sweepResult {
 		events:     len(before.events) - len(after.events),
 		filters:    len(before.filters) - len(after.filters),
 		identities: len(before.identities) - len(after.identities),
-		left:       len(after.contacts) + len(after.events) + len(after.filters) + len(after.identities),
+		left:       after.count(),
+		leftovers:  after.leftovers(),
 	}
-	counts := fmt.Sprintf("removed %d contacts, %d events, %d filter scripts, %d identities; verified %d probe rows left",
-		result.contacts, result.events, result.filters, result.identities, result.left)
 	if result.left > 0 {
-		problems = append(problems, fmt.Sprintf("%d probe rows still listed after the sweep", result.left))
+		// Name the survivors: a row that is still listed is diagnosable, a count
+		// of one row is not.
+		problems = append(problems, fmt.Sprintf("%d probe rows still listed after the sweep: %s",
+			result.left, strings.Join(result.leftovers, ", ")))
 	}
 	result.problems = problems
 	if result.failed() {
-		reportSweep("FAILED (" + counts + "): " + strings.Join(problems, "; "))
+		// The counts alone once read as "removed nothing" with the reason
+		// unstated: name every problem, including the deletes the app refused.
+		reportSweep("FAILED (" + result.countsLine() + "): " + strings.Join(problems, "; "))
 		return result
 	}
-	reportSweep(counts)
+	reportSweep(result.countsLine())
 	return result
 }
 
@@ -488,7 +541,12 @@ func formInputValue(form *html.Node, name string) string {
 }
 
 // remove deletes the rows a scan found, up to the per-run cap, and returns what
-// it could not finish.
+// it could not finish. Every write answers 200 with its own page plus either a
+// notice or an error, so a delete is only reported as attempted: the refusal is
+// read out of the re-rendered page, and the re-scan after remove is what says it
+// landed. A delete that answered 200 with "The contact could not be deleted."
+// and was read as success is exactly how a sweep came to print "removed 0 ...
+// verified 1 probe rows left" with no reason attached.
 func (c *sweepClient) remove(ctx context.Context, found sweepFound) []string {
 	var problems []string
 	for _, path := range found.contacts {
@@ -497,9 +555,13 @@ func (c *sweepClient) remove(ctx context.Context, found sweepFound) []string {
 			return problems
 		}
 		form := url.Values{csrfFormField: {c.token}, "path": {path}}
-		if _, err := c.post(ctx, "/contacts/delete", form); err != nil {
+		body, err := c.post(ctx, "/contacts/delete", form)
+		if err != nil {
 			problems = append(problems, "delete contact: "+err.Error())
 			continue
+		}
+		if msg := pageError(body); msg != "" {
+			problems = append(problems, fmt.Sprintf("delete contact %q: %s", path, msg))
 		}
 	}
 	for _, event := range found.events {
@@ -515,9 +577,13 @@ func (c *sweepClient) remove(ctx context.Context, found sweepFound) []string {
 			// take if one ever did.
 			form.Set("scope", "series")
 		}
-		if _, err := c.post(ctx, "/calendar/delete", form); err != nil {
+		body, err := c.post(ctx, "/calendar/delete", form)
+		if err != nil {
 			problems = append(problems, "delete event: "+err.Error())
 			continue
+		}
+		if msg := pageError(body); msg != "" {
+			problems = append(problems, fmt.Sprintf("delete event %q: %s", event.title, msg))
 		}
 	}
 	for _, name := range found.filters {
@@ -526,9 +592,13 @@ func (c *sweepClient) remove(ctx context.Context, found sweepFound) []string {
 			return problems
 		}
 		form := url.Values{csrfFormField: {c.token}, "name": {name}}
-		if _, err := c.post(ctx, "/filters/delete", form); err != nil {
+		body, err := c.post(ctx, "/filters/delete", form)
+		if err != nil {
 			problems = append(problems, "delete filter script: "+err.Error())
 			continue
+		}
+		if msg := pageError(body); msg != "" {
+			problems = append(problems, fmt.Sprintf("delete filter script %q: %s", name, msg))
 		}
 	}
 	for _, identity := range found.identities {
@@ -537,9 +607,13 @@ func (c *sweepClient) remove(ctx context.Context, found sweepFound) []string {
 			return problems
 		}
 		form := url.Values{csrfFormField: {c.token}, "identity_id": {identity.id}}
-		if _, err := c.post(ctx, "/settings/identities/delete", form); err != nil {
+		body, err := c.post(ctx, "/settings/identities/delete", form)
+		if err != nil {
 			problems = append(problems, "delete identity: "+err.Error())
 			continue
+		}
+		if msg := pageError(body); msg != "" {
+			problems = append(problems, fmt.Sprintf("delete identity %q: %s", identity.name, msg))
 		}
 	}
 	return problems
