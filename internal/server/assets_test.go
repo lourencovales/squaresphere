@@ -905,7 +905,7 @@ func TestAppCSSCalendarToolbarIsOneRow(t *testing.T) {
 	}
 
 	toolbar := cssRule(t, css, ".calendar-toolbar")
-	for _, want := range []string{"display: grid", "grid-template-columns: auto auto 1fr auto", "align-items: center"} {
+	for _, want := range []string{"display: grid", "grid-template-columns: auto auto 1fr", "align-items: center"} {
 		if !strings.Contains(toolbar, want) {
 			t.Errorf(".calendar-toolbar is missing %q:\n%s", want, toolbar)
 		}
@@ -951,7 +951,7 @@ func TestAppCSSCalendarMicroLabelsDropLetterSpacing(t *testing.T) {
 // palette: both event-colour rules take the inline --dot property.
 func TestAppCSSCalendarEventColoursStayThirdParty(t *testing.T) {
 	css := servedStylesheet(t)
-	if dot := cssRule(t, css, ".calendar .dot"); !strings.Contains(dot, "background: var(--dot") {
+	if dot := cssRule(t, css, ".calendar .dot,\n.settings-calendars .dot"); !strings.Contains(dot, "background: var(--dot") {
 		t.Errorf(".calendar .dot no longer paints the colour it is given:\n%s", dot)
 	}
 	if event := cssRule(t, css, ".grid-event"); !strings.Contains(event, "var(--dot") {

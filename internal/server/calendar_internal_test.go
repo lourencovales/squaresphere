@@ -358,16 +358,37 @@ func TestCalendarAgendaEmptyState(t *testing.T) {
 	}
 }
 
-func TestCalendarAgendaLegendShowsCalendars(t *testing.T) {
+// TestCalendarVisibilityIsASettingsPreferenceNotCalendarChrome proves the
+// per-calendar Show toggle is a display preference: the calendar page carries no
+// visibility control at all, and the settings page carries one form per calendar
+// with the same post target, trigger and values the calendar page used to have.
+func TestCalendarVisibilityIsASettingsPreferenceNotCalendarChrome(t *testing.T) {
 	fc := newFakeCalendar()
 	fc.calendars = []calendar.Calendar{workCalendar(), personalCalendar()}
 	s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+	user := calendarUser()
 
-	rec := calendarRequest(t, http.MethodGet, "/calendar", nil, calendarUser(), s.handleCalendar)
-	body := rec.Body.String()
-	for _, want := range []string{"Work", "Personal", `<fieldset class="calendar-legend">`, `<legend>Calendars</legend>`, `class="calendar-legend"`, `style="--dot: #3b82f6"`} {
+	calendarPage := calendarRequest(t, http.MethodGet, "/calendar", nil, user, s.handleCalendar)
+	for _, gone := range []string{"/calendar/visibility", "calendar-legend", "Show Work", "Show Personal"} {
+		if strings.Contains(calendarPage.Body.String(), gone) {
+			t.Errorf("the calendar page still carries the visibility control (%q):\n%s", gone, calendarPage.Body.String())
+		}
+	}
+
+	settingsPage := calendarRequest(t, http.MethodGet, "/settings", nil, user, s.handleSettings)
+	body := settingsPage.Body.String()
+	for _, want := range []string{
+		`hx-post="/calendar/visibility"`,
+		`hx-trigger="change"`,
+		`name="calendar_path" value="/cal/work"`,
+		`name="calendar_path" value="/cal/home"`,
+		`name="visible" value="1"`,
+		`style="--dot: #3b82f6"`,
+		"Show Work",
+		"Show Personal",
+	} {
 		if !strings.Contains(body, want) {
-			t.Errorf("legend missing %q:\n%s", want, body)
+			t.Errorf("settings missing %q:\n%s", want, body)
 		}
 	}
 }

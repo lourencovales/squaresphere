@@ -96,7 +96,6 @@ func swapSiteCensus() []swapSite {
 		{template: "templates/partials/bulk-actions.html", element: "form", method: "POST", routes: []string{"/mail/bulk/delete"}},
 		{template: "templates/partials/bulk-actions.html", element: "a.confirm-cancel", method: "GET", routes: []string{"/mail"}},
 		// calendar.html
-		{template: "templates/partials/calendar.html", element: "form.calendar-legend-item", method: "POST", routes: []string{"/calendar/visibility"}},
 		{template: "templates/partials/calendar.html", element: "a#calendar-prev.prev", method: "GET", routes: []string{"/calendar"}},
 		{template: "templates/partials/calendar.html", element: "a#calendar-today.today", method: "GET", routes: []string{"/calendar"}},
 		{template: "templates/partials/calendar.html", element: "a#calendar-next.next", method: "GET", routes: []string{"/calendar"}},
@@ -194,6 +193,8 @@ func swapSiteCensus() []swapSite {
 		{template: "templates/partials/settings.html", element: "a.identity-delete", method: "GET", routes: []string{"/settings/identities/delete/confirm"}},
 		{template: "templates/partials/settings.html", element: "form.identity-form (2)", method: "POST", routes: []string{"/settings/identities"}},
 		{template: "templates/partials/settings.html", element: "form", method: "POST", routes: []string{"/settings/identities/delete"}},
+		// The calendar's Show toggles moved here from calendar.html in v2.0.
+		{template: "templates/partials/settings.html", element: "form.calendar-legend-item", method: "POST", routes: []string{"/calendar/visibility"}},
 		{template: "templates/partials/settings.html", element: "a.confirm-cancel", method: "GET", routes: []string{"/settings"}},
 		// toast.html
 		{template: "templates/partials/toast.html", element: "form.toast-form", method: "POST", routes: []string{"/undo/{id}"}},

@@ -65,6 +65,26 @@
 <button type="submit" class="settings-save btn-primary">Save preferences</button>
 </fieldset>
 </form>
+{{/* The calendar's Show toggles are a display preference since v2.0, so they
+     live here rather than on the calendar's chrome. Each calendar saves itself
+     on change to the calendar's own visibility endpoint: the response is the
+     calendar region, which this page does not show, so the swap is discarded and
+     the checkbox the reader just set is the answer. */}}
+{{if .Calendars}}
+<fieldset class="settings-calendars panel">
+<legend>Calendars</legend>
+{{range .Calendars}}
+<form class="calendar-legend-item" method="post" action="/calendar/visibility"
+      hx-post="/calendar/visibility" hx-swap="none" hx-trigger="change">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<input type="hidden" name="calendar_path" value="{{.Path}}">
+<input type="hidden" name="color" value="{{.Color}}">
+<p class="field"><label><input type="checkbox" name="visible" value="1" {{if .Visible}}checked{{end}}>
+<span class="dot" aria-hidden="true" style="--dot: {{.Color}}"></span> Show {{.Name}}</label></p>
+</form>
+{{end}}
+</fieldset>
+{{end}}
 <section class="settings-identities" aria-labelledby="identities-title">
 <h2 id="identities-title">Send-as identities</h2>
 <p class="settings-hint">Send from another address on this account. Your password still signs in to the mail server; an identity only changes the From address.</p>

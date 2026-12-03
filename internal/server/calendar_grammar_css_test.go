@@ -367,10 +367,10 @@ func TestAppCSSCalendarFillsThePageHeight(t *testing.T) {
 func TestAppCSSCalendarPanesAndRhythmComeFromTheGrammar(t *testing.T) {
 	css := servedStylesheet(t)
 	for sel, wants := range map[string][]string{
-		".calendar-toolbar":               {"gap: var(--space-2) var(--space-4)", "margin-bottom: var(--space-2)"},
-		".calendar-legend":                {"gap: var(--space-2) var(--space-4)", "margin: 0 0 var(--space-2)"},
-		".calendar-nav,\n.calendar-views": {"gap: var(--space-2)"},
-		".calendar-form .actions":         {"gap: var(--space-2)", "margin-top: var(--space-3)"},
+		".calendar-toolbar": {"gap: var(--space-2) var(--space-4)", "margin-bottom: var(--space-2)"},
+		".settings-calendars .calendar-legend-item label": {"gap: var(--space-1)"},
+		".calendar-nav,\n.calendar-views":                 {"gap: var(--space-2)"},
+		".calendar-form .actions":                         {"gap: var(--space-2)", "margin-top: var(--space-3)"},
 	} {
 		rule := cssRule(t, css, sel)
 		for _, want := range wants {

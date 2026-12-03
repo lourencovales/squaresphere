@@ -92,7 +92,7 @@ func TestCalendarEventDotsAreDecorative(t *testing.T) {
 			t.Errorf("dot span is not marked decorative: %s", tag)
 		}
 	}
-	if dots != 4 {
-		t.Errorf("calendar.html draws %d dot spans, want 4 (legend, all-day row, month cell, day view)", dots)
+	if dots != 3 {
+		t.Errorf("calendar.html draws %d dot spans, want 3 (all-day row, month cell, day view); the legend dot moved to settings", dots)
 	}
 }

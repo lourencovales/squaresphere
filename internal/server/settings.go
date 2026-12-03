@@ -106,6 +106,10 @@ type settingsPage struct {
 
 	Timezones []string
 
+	// Calendars are the user's calendars with their saved colour and visibility,
+	// rendered as the Show toggles the display preferences own since v2.0.
+	Calendars []calendarLegend
+
 	// Identities are the user's stored send-as identities, each rendered as an
 	// editable row.
 	Identities []identityRow
@@ -294,7 +298,29 @@ func (s *Server) identityStoreRows(ctx context.Context, user *AuthUser) []store.
 // completeSettingsView fills the view's identity list from the store.
 func (s *Server) completeSettingsView(ctx context.Context, user *AuthUser, view settingsPage) settingsPage {
 	applyIdentityDraft(&view, s.identityStoreRows(ctx, user), identitySubmission{})
+	view.Calendars = s.settingsCalendars(ctx, user)
 	return view
+}
+
+// settingsCalendars loads the per-calendar visibility toggles the display
+// preferences render. No calendar seam, or a load failure, leaves the section out
+// rather than blocking the page's other preferences.
+func (s *Server) settingsCalendars(ctx context.Context, user *AuthUser) []calendarLegend {
+	calStore, ok := s.calendarStore(user)
+	if !ok {
+		return nil
+	}
+	calendars, err := calStore.ListCalendars(ctx)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "settings: list calendars",
+			"request_id", RequestID(ctx), "user", user.Username, "error", err)
+		return nil
+	}
+	legend, colours := legendFor(calendars, s.calendarPrefsByPath(ctx, user.ID))
+	// The agenda paints each event with its calendar's colour; this page renders
+	// only the toggles and their dots, so the per-event list goes unused.
+	_ = colours
+	return legend
 }
 
 // handleSettings renders the preferences form.

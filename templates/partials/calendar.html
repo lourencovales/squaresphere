@@ -27,22 +27,6 @@
 <a id="calendar-view-week" href="{{.WeekURL}}" hx-get="{{.WeekURL}}" hx-target="#calendar" hx-swap="outerHTML"{{if .WeekCurrent}} aria-current="page"{{end}} hx-push-url="true">Week</a>
 <a id="calendar-view-month" href="{{.MonthURL}}" hx-get="{{.MonthURL}}" hx-target="#calendar" hx-swap="outerHTML"{{if .MonthCurrent}} aria-current="page"{{end}} hx-push-url="true">Month</a>
 </nav>
-
-{{if .Calendars}}
-<fieldset class="calendar-legend">
-<legend>Calendars</legend>
-{{range .Calendars}}
-<form class="calendar-legend-item" method="post" action="/calendar/visibility"
-      hx-post="/calendar/visibility" hx-target="#calendar" hx-swap="outerHTML" hx-trigger="change">
-<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-<input type="hidden" name="calendar_path" value="{{.Path}}">
-<input type="hidden" name="color" value="{{.Color}}">
-<label><input type="checkbox" name="visible" value="1" {{if .Visible}}checked{{end}}>
-<span class="dot" aria-hidden="true" style="--dot: {{.Color}}"></span> Show {{.Name}}</label>
-</form>
-{{end}}
-</fieldset>
-{{end}}
 </div>
 <div class="calendar-reminders" data-reminders hidden>
 <ul class="reminders" data-reminders-list hidden>

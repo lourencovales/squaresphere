@@ -2736,22 +2736,10 @@ kbd {
 /* Agenda view (ticket 09). The colour dot flows from the --dot custom
  * property each row sets inline, so the palette and any per-user colour share
  * one rule. */
-.calendar-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
-  margin: 0 0 var(--space-2);
-  padding: 0;
-  border: 0;
-  font-size: 0.85rem;
-}
-
-.calendar-legend legend {
-  padding: 0;
-  color: var(--text-muted);
-}
-
-.calendar-legend-item label {
+/* The per-calendar Show toggles are settings display preferences (v2.0), one
+ * form per calendar so each saves on change; the row is the settings page's own
+ * field row, and the dot beside the label is the calendar's colour. */
+.settings-calendars .calendar-legend-item label {
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -2763,8 +2751,10 @@ kbd {
  * This sheet does not map either onto a token — the value is data, not a
  * palette role — and every rule that paints an event colour takes --dot and
  * leaves it alone. The server only paints a saved preference that is a #rrggbb
- * triple, so --dot never carries a value html/template would rewrite. */
-.calendar .dot {
+ * triple, so --dot never carries a value html/template would rewrite. The
+ * settings page's Show toggles carry the same dot, so they share the rule. */
+.calendar .dot,
+.settings-calendars .dot {
   display: inline-block;
   width: 0.7rem;
   height: 0.7rem;
@@ -2773,11 +2763,11 @@ kbd {
 }
 
 /* The calendar's second and last chrome row (v2.0): the period nav, then the
- * period it names, then the view switcher pushed to the right edge, with the
- * colour legend's fieldset after it while a legend is still rendered here. */
+ * period it names, then the view switcher pushed to the right edge — three
+ * columns, since the colour legend's fieldset moved to the settings page. */
 .calendar-toolbar {
   display: grid;
-  grid-template-columns: auto auto 1fr auto;
+  grid-template-columns: auto auto 1fr;
   align-items: center;
   gap: var(--space-2) var(--space-4);
   margin-bottom: var(--space-2);
@@ -2798,8 +2788,7 @@ kbd {
 }
 
 /* Below 48rem the same two rows stay two rows: the title row keeps its action,
- * and the period nav, the period and the view switcher share the second row,
- * the legend taking a third row of its own only while it is still here. */
+ * and the period nav, the period and the view switcher share the second row. */
 @media (max-width: 48rem) {
   .calendar-toolbar {
     grid-template-columns: auto auto 1fr;
@@ -2808,10 +2797,6 @@ kbd {
 
   .calendar-views {
     justify-content: flex-end;
-  }
-
-  .calendar-toolbar .calendar-legend {
-    grid-area: 2 / 1 / 3 / 4;
   }
 }
 
