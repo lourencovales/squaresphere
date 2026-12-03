@@ -155,7 +155,6 @@ func TestAppCSSControlsComeFromTheScale(t *testing.T) {
 // that could drift from it.
 func TestAppCSSMeasureTokensMatchTheSurfaces(t *testing.T) {
 	css := servedStylesheet(t)
-	root := cssRule(t, css, ":root")
 
 	for _, sel := range []string{".message-body", ".message-body.message-html"} {
 		if rule := cssRule(t, css, sel); !strings.Contains(rule, "max-width: var(--measure-prose)") {
@@ -163,10 +162,9 @@ func TestAppCSSMeasureTokensMatchTheSurfaces(t *testing.T) {
 		}
 	}
 
-	form := cssValue(t, root, "--measure-form")
 	settings := cssRule(t, css, ".settings fieldset")
-	if !strings.Contains(settings, "max-width: "+form) {
-		t.Errorf(".settings fieldset states a measure other than --measure-form (%s):\n%s", form, settings)
+	if !strings.Contains(settings, "max-width: var(--measure-form)") {
+		t.Errorf(".settings fieldset does not consume --measure-form:\n%s", settings)
 	}
 
 	for _, sel := range []string{"dialog.keyboard-help-dialog", ".confirm-delete"} {

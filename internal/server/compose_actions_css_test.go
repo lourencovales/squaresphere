@@ -96,7 +96,7 @@ func TestAppCSSComposeFieldsShareTheSurfaceMeasure(t *testing.T) {
 		}
 		switch {
 		case decl == "max-width: none":
-		case strings.Contains(decl, "calc(var(--measure-form) * 2 + var(--pane-gap))"):
+		case decl == "max-width: var(--measure-page)":
 		default:
 			t.Errorf("the compose section states a measure of its own: %q", decl)
 		}

@@ -285,7 +285,7 @@ func TestAppCSSSearchResultsAreABoundedColumn(t *testing.T) {
 	css := servedStylesheet(t)
 	results := cssRule(t, css, ".search-page .search-results")
 	for _, want := range []string{
-		"max-width: calc(var(--measure-form) * 2 + var(--pane-gap))",
+		"max-width: var(--measure-page)",
 		"margin-inline: auto",
 	} {
 		if !strings.Contains(results, want) {
@@ -523,12 +523,10 @@ func TestAppCSSSearchResultsRowsKeepTheRowOrigins(t *testing.T) {
 // token directly.
 func TestAppCSSMeasureLiteralsMatchTheirTokens(t *testing.T) {
 	css := servedStylesheet(t)
-	root := cssRule(t, css, ":root")
 
-	form := cssValue(t, root, "--measure-form")
 	settings := cssRule(t, css, ".settings fieldset")
-	if !strings.Contains(settings, "max-width: "+form) {
-		t.Errorf(".settings fieldset restates a measure that is not --measure-form (%s):\n%s", form, settings)
+	if !strings.Contains(settings, "max-width: var(--measure-form)") {
+		t.Errorf(".settings fieldset does not consume --measure-form:\n%s", settings)
 	}
 
 	// The surfaces this ticket owns consume the tokens directly, so no literal

@@ -27,11 +27,14 @@ func TestAppCSSSettingsSectionPanels(t *testing.T) {
 	}
 
 	// The fieldset names the shared .panel class for its paint; what is left on
-	// the surface rule is the one measure and the inset its legend needs, a
-	// literal held equal to --measure-form by
-	// TestAppCSSMeasureLiteralsMatchTheirTokens.
+	// the surface rule is the one measure and the inset its legend needs. The
+	// measure is asserted as the token's name, not its value: the value is pinned
+	// once on :root by TestAppCSSRootDeclarationsAreInventoried, so restating
+	// `30rem` here would test the spelling rather than the coupling: what must
+	// hold is that the section's width is the form measure its fields use, so the
+	// two cannot drift apart when the measure moves.
 	fieldset := cssRule(t, css, ".settings fieldset")
-	for _, want := range []string{"max-width: 30rem", "padding:"} {
+	for _, want := range []string{"max-width: var(--measure-form)", "padding:"} {
 		if !strings.Contains(fieldset, want) {
 			t.Errorf(".settings fieldset is missing %q:\n%s", want, fieldset)
 		}

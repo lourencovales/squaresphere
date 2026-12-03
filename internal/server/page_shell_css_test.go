@@ -746,13 +746,8 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{".quick-filter-chip:focus-within", "outline-offset", "2px"}:                                                                 reasonRing,
 
 	// reasonTouch: the 44px phone target.
-	{".message-actions-more > summary", "min-height", "2.75rem"}: reasonTouch,
-	{".message-reply, .message-reply-all, .message-forward, .message-flag, .message-attention, .message-dark-toggle, .message-delete", "min-height", "2.75rem"}: reasonTouch,
 	{".message-row", "min-height", "2.75rem"}: reasonTouch,
 	{".mode-bar", "min-height", "2.75rem"}:    reasonTouch,
-
-	// reasonMeasureLiteral: the field measure, pinned as a literal.
-	{".settings fieldset", "max-width", "30rem"}: reasonMeasureLiteral,
 
 	// reasonCalendarGeometry: the calendar's drawn geometry.
 	{".calendar-cell", "height", "5rem"}: reasonCalendarGeometry,
@@ -1315,6 +1310,8 @@ const (
 	reasonRootGlyphSlot = "the reserved width of a state glyph's slot (ADR-0018): one fixed track, so text never shifts when a glyph appears or disappears"
 	// reasonRootRadius: the panel corner.
 	reasonRootRadius = "the one panel corner: every panel and card takes it, so a surface cannot round differently from the panel beside it"
+	// reasonRootPageMeasure: the composition of two measures, stated once.
+	reasonRootPageMeasure = "the account page's column: two form measures plus the pane gap between them, composed on :root so the three surfaces that take it — the page column, the search results and the compose surface — cannot state three widths that drift apart"
 	// reasonRootMeasure: a reading measure.
 	reasonRootMeasure = "a reading measure — the shell's cap, the line prose reads at, the width a form's fields run to, the cap on a panel that opens over the page, and the account page whose second column is a list — each a decision about how wide a thing may read, which surfaces compose instead of restating"
 	// reasonRootHourRow: the least an hour may be worth in the hour grid.
@@ -1368,6 +1365,9 @@ var rootDeclarationAllowlist = map[rawLengthKey]string{
 	// reasonRootGlyphSlot, reasonRootRadius: the two single-value decisions.
 	{":root", "--glyph-slot", "1.25rem"}: reasonRootGlyphSlot,
 	{":root", "--radius", "6px"}:         reasonRootRadius,
+
+	// reasonRootPageMeasure: the account page's column.
+	{":root", "--measure-page", "calc(var(--measure-form) * 2 + var(--pane-gap))"}: reasonRootPageMeasure,
 
 	// reasonRootMeasure: the measures.
 	{":root", "--shell-measure", "84rem"}:  reasonRootMeasure,

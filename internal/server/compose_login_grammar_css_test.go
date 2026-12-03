@@ -25,7 +25,7 @@ func TestAppCSSComposeTakesTheSurfaceColumn(t *testing.T) {
 	section := composeCSSSection(t, css)
 
 	page := cssRule(t, css, ".compose")
-	if want := "max-width: calc(var(--measure-form) * 2 + var(--pane-gap))"; !strings.Contains(page, want) {
+	if want := "max-width: var(--measure-page)"; !strings.Contains(page, want) {
 		t.Errorf(".compose does not take the page column: missing %q:\n%s", want, page)
 	}
 	if pane := cssRule(t, css, ".mail-pane > .compose"); !strings.Contains(pane, "max-width: none") {

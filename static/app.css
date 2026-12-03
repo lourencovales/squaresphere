@@ -75,6 +75,12 @@
   --measure-prose: 72ch;
   --measure-form: 30rem;
   --measure-dialog: 34rem;
+  /* The account page's column: two form measures and the gap between them, the
+   * width at which a rule row of four controls, or a form beside the address
+   * book, still reads as a page. Stated once so the three surfaces that compose
+   * it — the page column, the search results and the compose surface — cannot
+   * drift from one another. */
+  --measure-page: calc(var(--measure-form) * 2 + var(--pane-gap));
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
@@ -666,7 +672,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
  * other half of the same grammar — a form on the form measure, a results column
  * on the page measure. */
 .search-page .search-results {
-  max-width: calc(var(--measure-form) * 2 + var(--pane-gap));
+  max-width: var(--measure-page);
   margin-inline: auto;
 }
 
@@ -1888,9 +1894,10 @@ kbd {
 
 /* The fieldset is the section's panel, so it names the shared class for its
  * paint; what is left here is the section's own measure and the inset its
- * legend needs — a literal, held equal to --measure-form by the pinned test. */
+ * legend needs. The measure is the form token, so the section's width and the
+ * fields inside it cannot drift apart. */
 .settings fieldset {
-  max-width: 30rem;
+  max-width: var(--measure-form);
   margin: 0;
   padding: var(--space-3) var(--space-4) var(--space-4);
 }
@@ -1930,7 +1937,7 @@ kbd {
  * address book fits at the form's own scale, and nothing grows to fill a 4K
  * window. */
 .page {
-  max-width: calc(var(--measure-form) * 2 + var(--pane-gap));
+  max-width: var(--measure-page);
   margin-inline: auto;
   padding: var(--space-3);
   display: flex;
@@ -2737,7 +2744,7 @@ kbd {
   .message-actions-more > summary {
     display: list-item;
     list-style-position: inside;
-    min-height: 2.75rem;
+    min-height: var(--control-height-touch);
     padding: 0.35rem var(--space-3);
     background: var(--surface-muted);
     border: 1px solid var(--border-control);
@@ -2764,7 +2771,7 @@ kbd {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 2.75rem;
+    min-height: var(--control-height-touch);
     padding: 0.4rem var(--space-3);
   }
 }
@@ -4053,7 +4060,7 @@ kbd {
  * all children of this section, so they land on one column instead of each
  * finding its own width. */
 .compose {
-  max-width: calc(var(--measure-form) * 2 + var(--pane-gap));
+  max-width: var(--measure-page);
 }
 
 /* A compose swapped into the mailbox pane (#mail-pane: Compose, reply, forward)

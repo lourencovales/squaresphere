@@ -207,7 +207,10 @@ func TestAppCSSMessageActionsDisclosureFoldsOnPhone(t *testing.T) {
 	if !closed {
 		t.Fatalf("phone-width summary rule is not terminated:\n%s", rest)
 	}
-	for _, want := range []string{"display: list-item", "min-height: 2.75rem", "padding: 0.35rem var(--space-3)"} {
+	// The touch step is the token, not the number: --control-height-touch is
+	// what the phone's 44px target is declared as, and .message-back-top in the
+	// same query already consumes it.
+	for _, want := range []string{"display: list-item", "min-height: var(--control-height-touch)", "padding: 0.35rem var(--space-3)"} {
 		if !strings.Contains(summary, want) {
 			t.Errorf("phone-width summary missing %q:\n%s", want, summary)
 		}
@@ -237,7 +240,7 @@ func TestAppCSSMessageActionsDisclosureFoldsOnPhone(t *testing.T) {
 	if !closed {
 		t.Fatalf("phone-width message action rule is not terminated:\n%s", rest)
 	}
-	for _, want := range []string{"min-height: 2.75rem", "padding: 0.4rem var(--space-3)", "align-items: center"} {
+	for _, want := range []string{"min-height: var(--control-height-touch)", "padding: 0.4rem var(--space-3)", "align-items: center"} {
 		if !strings.Contains(actions, want) {
 			t.Errorf("phone-width message actions missing %q:\n%s", want, actions)
 		}

@@ -21,7 +21,7 @@ func TestAppCSSAccountPagesAreOneMeasuredColumn(t *testing.T) {
 	css := servedStylesheet(t)
 	page := cssRule(t, css, ".page")
 	for _, want := range []string{
-		"max-width: calc(var(--measure-form) * 2 + var(--pane-gap))",
+		"max-width: var(--measure-page)",
 		"margin-inline: auto",
 		"padding: var(--space-3)",
 		"gap: var(--pane-gap)",
@@ -77,11 +77,11 @@ func TestAppCSSSettingsComposesTwoColumns(t *testing.T) {
 		t.Errorf("the settings heading, notices and reminders do not span both columns:\n%s", full)
 	}
 
-	// The form measure the columns and the panels both state is the token's
-	// value, so the two cannot drift apart.
-	form := cssValue(t, cssRule(t, css, ":root"), "--measure-form")
-	if fieldset := cssRule(t, css, ".settings fieldset"); !strings.Contains(fieldset, "max-width: "+form) {
-		t.Errorf(".settings fieldset no longer caps a panel at --measure-form (%s):\n%s", form, fieldset)
+	// The panels cap at the form measure, and they say so by naming the token:
+	// the token's value is pinned once on :root (TestAppCSSRootDeclarationsAre
+	// Inventoried), so repeating the number here would be a spelling test.
+	if fieldset := cssRule(t, css, ".settings fieldset"); !strings.Contains(fieldset, "max-width: var(--measure-form)") {
+		t.Errorf(".settings fieldset no longer caps a panel at --measure-form:\n%s", fieldset)
 	}
 }
 
@@ -111,7 +111,7 @@ func TestAppCSSContactsStacksUnderThePageColumn(t *testing.T) {
 		"display: flex",
 		"flex-direction: column",
 		"gap: var(--pane-gap)",
-		"max-width: calc(var(--measure-form) * 2 + var(--pane-gap))",
+		"max-width: var(--measure-page)",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page column is not the one stacked column contacts should compose from; missing %q:\n%s", want, page)
