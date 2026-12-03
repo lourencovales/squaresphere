@@ -211,7 +211,7 @@ func (s *Server) handleComposeDraftDiscard(w http.ResponseWriter, r *http.Reques
 		s.renderComposeDraft(w, r, page)
 		return
 	}
-	if err := s.drafts.DiscardDraft(r.Context(), user.Username, user.Password); err != nil {
+	if err := s.drafts.DiscardDraft(r.Context(), user.ID, user.Username, user.Password); err != nil {
 		s.logger.ErrorContext(r.Context(), "compose: discard draft",
 			"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
 		page.Draft = savedDraftView{Error: "Could not discard the draft. Please try again."}

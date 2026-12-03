@@ -35,12 +35,12 @@ func TestReplaceDraftReplacesAndDeletes(t *testing.T) {
 	}
 	for i := range 2 {
 		raw := draftMessage(marker, i)
-		if err := lease.ReplaceDraft(ctx, raw, marker); err != nil {
+		if _, err := lease.ReplaceDraft(ctx, raw, marker); err != nil {
 			lease.Release()
 			t.Fatalf("ReplaceDraft %d: %v", i, err)
 		}
 	}
-	if err := lease.DeleteDraft(ctx, marker); err != nil {
+	if _, err := lease.DeleteDraft(ctx, marker); err != nil {
 		lease.Release()
 		t.Fatalf("DeleteDraft: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestReplaceDraftAppendsOne(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Acquire: %v", err)
 	}
-	if err := lease.ReplaceDraft(ctx, draftMessage("acct", 0), "acct"); err != nil {
+	if _, err := lease.ReplaceDraft(ctx, draftMessage("acct", 0), "acct"); err != nil {
 		lease.Release()
 		t.Fatalf("ReplaceDraft: %v", err)
 	}
@@ -180,7 +180,7 @@ func TestLoadDraftReturnsNewestSave(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Acquire: %v", err)
 	}
-	if err := lease.ReplaceDraft(ctx, draftMessage(marker, 1), marker); err != nil {
+	if _, err := lease.ReplaceDraft(ctx, draftMessage(marker, 1), marker); err != nil {
 		lease.Release()
 		t.Fatalf("ReplaceDraft: %v", err)
 	}
@@ -189,7 +189,7 @@ func TestLoadDraftReturnsNewestSave(t *testing.T) {
 		lease.Release()
 		t.Fatalf("LoadDraft: %v", err)
 	}
-	if err := lease.DeleteDraft(ctx, marker); err != nil {
+	if _, err := lease.DeleteDraft(ctx, marker); err != nil {
 		lease.Release()
 		t.Fatalf("DeleteDraft: %v", err)
 	}

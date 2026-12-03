@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sync"
 	"testing"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 )
 
 // recordingDraftConn is a minimal draft connection that records which operation
@@ -23,12 +25,12 @@ type recordingDraftConn struct {
 	released int
 }
 
-func (c *recordingDraftConn) ReplaceDraft(_ context.Context, raw []byte, marker string) error {
+func (c *recordingDraftConn) ReplaceDraft(_ context.Context, raw []byte, marker string) (imap.DraftExpunge, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.replaced = append(c.replaced, raw)
 	c.markers = append(c.markers, marker)
-	return c.replaceErr
+	return imap.DraftExpunge{}, c.replaceErr
 }
 
 func (c *recordingDraftConn) LoadDraft(_ context.Context, marker string, _ int64) ([]byte, error) {
@@ -41,11 +43,11 @@ func (c *recordingDraftConn) LoadDraft(_ context.Context, marker string, _ int64
 	return c.loaded, nil
 }
 
-func (c *recordingDraftConn) DeleteDraft(_ context.Context, marker string) error {
+func (c *recordingDraftConn) DeleteDraft(_ context.Context, marker string) (imap.DraftExpunge, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.markers = append(c.markers, marker)
-	return c.deleteErr
+	return imap.DraftExpunge{}, c.deleteErr
 }
 
 func (c *recordingDraftConn) Release() {
@@ -72,7 +74,7 @@ func TestDraftOperationsUseTheAccountAsTheMarker(t *testing.T) {
 	conn := &recordingDraftConn{loaded: []byte("saved")}
 	saver := &PoolDraftSaver{borrower: recordingDraftBorrower{conn: conn}}
 
-	if err := saver.SaveDraft(t.Context(), "alice", "s3cret", []byte("Subject: draft")); err != nil {
+	if err := saver.SaveDraft(t.Context(), 1, "alice", "s3cret", []byte("Subject: draft")); err != nil {
 		t.Fatalf("SaveDraft: %v", err)
 	}
 	if len(conn.replaced) != 1 || string(conn.replaced[0]) != "Subject: draft" {
@@ -89,7 +91,7 @@ func TestDraftOperationsUseTheAccountAsTheMarker(t *testing.T) {
 	if string(loaded) != "saved" {
 		t.Errorf("loaded = %q, want the stored draft", loaded)
 	}
-	if err := saver.DiscardDraft(t.Context(), "alice", "s3cret"); err != nil {
+	if err := saver.DiscardDraft(t.Context(), 1, "alice", "s3cret"); err != nil {
 		t.Fatalf("DiscardDraft: %v", err)
 	}
 	if len(conn.markers) != 3 || conn.markers[1] != "alice" || conn.markers[2] != "alice" {
@@ -116,19 +118,19 @@ func TestDraftOperationsReturnFailures(t *testing.T) {
 	deleteErr := errors.New("delete refused")
 	conn = &recordingDraftConn{deleteErr: deleteErr}
 	saver = &PoolDraftSaver{borrower: recordingDraftBorrower{conn: conn}}
-	if err := saver.DiscardDraft(t.Context(), "alice", "s3cret"); !errors.Is(err, deleteErr) {
+	if err := saver.DiscardDraft(t.Context(), 1, "alice", "s3cret"); !errors.Is(err, deleteErr) {
 		t.Errorf("DiscardDraft = %v, want %v", err, deleteErr)
 	}
 
 	borrowErr := errors.New("no connection")
 	saver = &PoolDraftSaver{borrower: recordingDraftBorrower{err: borrowErr}}
-	if err := saver.SaveDraft(t.Context(), "alice", "s3cret", nil); !errors.Is(err, borrowErr) {
+	if err := saver.SaveDraft(t.Context(), 1, "alice", "s3cret", nil); !errors.Is(err, borrowErr) {
 		t.Errorf("SaveDraft = %v, want %v", err, borrowErr)
 	}
 	if _, err := saver.LoadDraft(t.Context(), "alice", "s3cret"); !errors.Is(err, borrowErr) {
 		t.Errorf("LoadDraft = %v, want %v", err, borrowErr)
 	}
-	if err := saver.DiscardDraft(t.Context(), "alice", "s3cret"); !errors.Is(err, borrowErr) {
+	if err := saver.DiscardDraft(t.Context(), 1, "alice", "s3cret"); !errors.Is(err, borrowErr) {
 		t.Errorf("DiscardDraft = %v, want %v", err, borrowErr)
 	}
 }

@@ -430,6 +430,19 @@ func (s *CachedMessageStore) DeleteMessage(ctx context.Context, q MessageOpenQue
 	return err
 }
 
+// ForgetDrafts drops the cached rows of the drafts a compose save or a send
+// expunged on the server, and subtracts them from the folder's cached count. The
+// draft path expunges by UID EXPUNGE outside the Deleter, so it has to say what
+// it removed; without this the \Drafts list keeps showing the saved-then-sent
+// draft, and opening that ghost answers "message not found" (Drafts uid 67 on the
+// reference instance, still listed against a server-side EXISTS of 0).
+func (s *CachedMessageStore) ForgetDrafts(ctx context.Context, userID int64, expunge imap.DraftExpunge) error {
+	if expunge.Empty() {
+		return nil
+	}
+	return imap.DropExpunged(ctx, s.envelopes, s.index, userID, expunge.Folder, expunge.UIDValidity, expunge.UIDs)
+}
+
 // SetFlagged sets or clears \Flagged on one message through the internal/imap
 // Flagger, which issues UID STORE and updates the cached flag bit so the list
 // reflects the star without a resync.

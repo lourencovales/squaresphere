@@ -332,8 +332,21 @@ func TestDeleteDraftExpungesMarkedDraft(t *testing.T) {
 	}, []goimap.UID{1})
 	conn := srv.acquire(t, srv.pool(t))
 
-	if err := conn.DeleteDraft(t.Context(), "alice"); err != nil {
+	expunged, err := conn.DeleteDraft(t.Context(), "alice")
+	if err != nil {
 		t.Fatalf("DeleteDraft: %v", err)
+	}
+	// The expunge names what it removed, so the caller can drop the cache rows:
+	// a draft left in the envelope cache is a list row whose open fails.
+	if expunged.Folder != "Drafts" {
+		t.Errorf("DeleteDraft folder = %q, want Drafts", expunged.Folder)
+	}
+	// The fake server reports UIDVALIDITY 9 on every SELECT.
+	if expunged.UIDValidity != 9 {
+		t.Errorf("DeleteDraft UIDVALIDITY = %d, want 9", expunged.UIDValidity)
+	}
+	if len(expunged.UIDs) != 1 || expunged.UIDs[0] != 1 {
+		t.Errorf("DeleteDraft expunged = %v, want [1]", expunged.UIDs)
 	}
 
 	if got := srv.remainingDrafts(); len(got) != 0 {

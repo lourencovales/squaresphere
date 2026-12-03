@@ -38,7 +38,7 @@ type fakeDraftSaver struct {
 	discards int
 }
 
-func (f *fakeDraftSaver) SaveDraft(_ context.Context, username, password string, raw []byte) error {
+func (f *fakeDraftSaver) SaveDraft(_ context.Context, _ int64, username, password string, raw []byte) error {
 	f.calls++
 	f.user, f.pass = username, password
 	f.raw = append([]byte(nil), raw...)
@@ -54,7 +54,7 @@ func (f *fakeDraftSaver) LoadDraft(_ context.Context, username, password string)
 	return f.saved, f.loadErr
 }
 
-func (f *fakeDraftSaver) DiscardDraft(_ context.Context, username, password string) error {
+func (f *fakeDraftSaver) DiscardDraft(_ context.Context, _ int64, username, password string) error {
 	f.discards++
 	f.user, f.pass = username, password
 	if f.discardErr == nil {

@@ -205,7 +205,7 @@ func (s *Server) handleComposeDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.drafts.SaveDraft(r.Context(), user.Username, user.Password, buf.Bytes()); err != nil {
+	if err := s.drafts.SaveDraft(r.Context(), user.ID, user.Username, user.Password, buf.Bytes()); err != nil {
 		// The error may echo the mail server's status text, which never carries
 		// the password; the password itself is not logged.
 		s.logger.ErrorContext(r.Context(), "compose: save draft",

@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 )
 
 // draftMessage is one message in the fake \Drafts mailbox. The id lets the
@@ -79,8 +81,8 @@ type fakeDraftConn struct {
 	user  string
 }
 
-func (c *fakeDraftConn) ReplaceDraft(_ context.Context, raw []byte, marker string) error {
-	return c.store.replace(c.user, raw, marker)
+func (c *fakeDraftConn) ReplaceDraft(_ context.Context, raw []byte, marker string) (imap.DraftExpunge, error) {
+	return imap.DraftExpunge{}, c.store.replace(c.user, raw, marker)
 }
 
 // LoadDraft returns the account's newest marked draft, mirroring Conn.LoadDraft.
@@ -96,11 +98,11 @@ func (c *fakeDraftConn) LoadDraft(_ context.Context, _ string, _ int64) ([]byte,
 
 // DeleteDraft drops every marked draft for the account, mirroring
 // Conn.DeleteDraft.
-func (c *fakeDraftConn) DeleteDraft(_ context.Context, _ string) error {
+func (c *fakeDraftConn) DeleteDraft(_ context.Context, _ string) (imap.DraftExpunge, error) {
 	c.store.mu.Lock()
 	defer c.store.mu.Unlock()
 	c.store.drafts[c.user] = nil
-	return nil
+	return imap.DraftExpunge{}, nil
 }
 
 func (c *fakeDraftConn) Release() {}
@@ -117,7 +119,7 @@ func TestPoolDraftSaverSerializesPerUser(t *testing.T) {
 	errs := make(chan error, saves)
 	for i := range saves {
 		wg.Go(func() {
-			if err := saver.SaveDraft(t.Context(), "alice@example.org", "s3cret", fmt.Appendf(nil, "draft %d", i)); err != nil {
+			if err := saver.SaveDraft(t.Context(), 1, "alice@example.org", "s3cret", fmt.Appendf(nil, "draft %d", i)); err != nil {
 				errs <- err
 			}
 		})

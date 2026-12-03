@@ -158,7 +158,7 @@ func main() {
 		server.WithHealthProbe(backend),
 		server.WithFolders(folders),
 		server.WithAttentionFolders(folders),
-		server.WithDraftStore(server.NewPoolDraftSaver(registry)),
+		server.WithDraftStore(server.NewPoolDraftSaver(registry, messages)),
 		server.WithMessages(messages),
 		server.WithMessageActions(messages),
 		server.WithBulkActions(messages),
@@ -189,7 +189,7 @@ func main() {
 		server.WithPartSource(server.NewPoolPartSource(registry)),
 		server.WithRealtime(realtimeWatchers),
 		server.WithSender(smtpTransport),
-		server.WithSentFiler(server.NewPoolSentFiler(registry)),
+		server.WithSentFiler(server.NewPoolSentFiler(registry, messages)),
 		// Per-user UI preferences (ticket 37): the storage-backed store read
 		// and written by the /settings handlers.
 		server.WithSettings(backend.Settings),

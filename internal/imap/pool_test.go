@@ -251,7 +251,7 @@ func TestReplaceDraftBoundedWhenListStalls(t *testing.T) {
 	srv.setStallList(true)
 
 	start := time.Now()
-	if err := c.ReplaceDraft(t.Context(), []byte("From: a@b\r\n\r\nhi"), "marker"); err == nil {
+	if _, err := c.ReplaceDraft(t.Context(), []byte("From: a@b\r\n\r\nhi"), "marker"); err == nil {
 		t.Fatal("ReplaceDraft against a stalled LIST error = nil, want a timeout error")
 	}
 	if elapsed := time.Since(start); elapsed > 2*time.Second {

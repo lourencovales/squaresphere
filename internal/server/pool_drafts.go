@@ -11,10 +11,18 @@ import (
 // reading back, or deleting the marked draft, plus releasing the lease.
 // imap.Lease satisfies it.
 type draftConn interface {
-	ReplaceDraft(ctx context.Context, raw []byte, marker string) error
+	ReplaceDraft(ctx context.Context, raw []byte, marker string) (imap.DraftExpunge, error)
 	LoadDraft(ctx context.Context, marker string, maxBytes int64) ([]byte, error)
-	DeleteDraft(ctx context.Context, marker string) error
+	DeleteDraft(ctx context.Context, marker string) (imap.DraftExpunge, error)
 	Release()
+}
+
+// DraftForgetter drops the envelope-cache rows of drafts the app itself
+// expunged. A saved or sent draft leaves the server, so its cached row would
+// name a message that no longer exists: the list keeps showing it, and opening
+// it answers "message not found". *CachedMessageStore is the production store.
+type DraftForgetter interface {
+	ForgetDrafts(ctx context.Context, userID int64, expunge imap.DraftExpunge) error
 }
 
 // draftBorrower checks out a user's pooled connection for a draft operation. It
@@ -46,21 +54,32 @@ func (b poolDraftBorrower) Borrow(ctx context.Context, username, password string
 // already deleting. Each user gets their own mutex held across the whole
 // borrow-operate-release sequence.
 type PoolDraftSaver struct {
-	borrower draftBorrower
+	borrower  draftBorrower
+	forgetter DraftForgetter
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
 }
 
 // NewPoolDraftSaver adapts the connection registry to the DraftStore seam.
-func NewPoolDraftSaver(registry *imap.Registry) *PoolDraftSaver {
-	return &PoolDraftSaver{borrower: poolDraftBorrower{registry: registry}}
+// forgetter receives the drafts a save or a discard expunged, so their cached
+// rows leave with them.
+func NewPoolDraftSaver(registry *imap.Registry, forgetter DraftForgetter) *PoolDraftSaver {
+	return &PoolDraftSaver{borrower: poolDraftBorrower{registry: registry}, forgetter: forgetter}
 }
 
 // SaveDraft replaces the user's marked draft with raw.
-func (s *PoolDraftSaver) SaveDraft(ctx context.Context, username, password string, raw []byte) error {
+func (s *PoolDraftSaver) SaveDraft(ctx context.Context, userID int64, username, password string, raw []byte) error {
 	return s.withConn(ctx, username, password, func(conn draftConn) error {
-		return conn.ReplaceDraft(ctx, raw, username)
+		expunged, err := conn.ReplaceDraft(ctx, raw, username)
+		if err != nil {
+			return err
+		}
+		// The replaced draft is gone from the server, so its cached row goes too.
+		// The save itself succeeded; a cache write that fails is reported rather
+		// than swallowed, because the row it should have dropped is a list row
+		// whose open fails.
+		return s.forget(ctx, userID, expunged)
 	})
 }
 
@@ -76,10 +95,23 @@ func (s *PoolDraftSaver) LoadDraft(ctx context.Context, username, password strin
 }
 
 // DiscardDraft deletes the user's marker-tagged draft.
-func (s *PoolDraftSaver) DiscardDraft(ctx context.Context, username, password string) error {
+func (s *PoolDraftSaver) DiscardDraft(ctx context.Context, userID int64, username, password string) error {
 	return s.withConn(ctx, username, password, func(conn draftConn) error {
-		return conn.DeleteDraft(ctx, username)
+		expunged, err := conn.DeleteDraft(ctx, username)
+		if err != nil {
+			return err
+		}
+		return s.forget(ctx, userID, expunged)
 	})
+}
+
+// forget drops the cached rows of a draft operation's expunge. A store built
+// without a forgetter (the read-path tests) has no cache to keep.
+func (s *PoolDraftSaver) forget(ctx context.Context, userID int64, expunged imap.DraftExpunge) error {
+	if s.forgetter == nil || expunged.Empty() {
+		return nil
+	}
+	return s.forgetter.ForgetDrafts(ctx, userID, expunged)
 }
 
 // withConn runs one draft operation on the user's pooled connection under the

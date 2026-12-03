@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/emersion/go-imap/v2"
+	goimap "github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 )
 
@@ -29,19 +29,40 @@ const DraftMarkerHeader = "X-Webmail-Draft"
 // user moving it into \Drafts first. A per-save nonce would remove the
 // ambiguity but must be persisted between saves; the app stores no such state,
 // so it is deliberately deferred.
-func (c *Conn) ReplaceDraft(ctx context.Context, raw []byte, marker string) error {
+func (c *Conn) ReplaceDraft(ctx context.Context, raw []byte, marker string) (DraftExpunge, error) {
 	folder, ok := c.specialUseFolder(ctx, SpecialUseDrafts)
 	if !ok {
-		return fmt.Errorf("imap: no \\Drafts folder discovered")
+		return DraftExpunge{}, fmt.Errorf("imap: no \\Drafts folder discovered")
 	}
-	if _, err := c.Select(ctx, folder); err != nil {
-		return fmt.Errorf("imap: select drafts %q: %w", folder, err)
+	sel, err := c.Select(ctx, folder)
+	if err != nil {
+		return DraftExpunge{}, fmt.Errorf("imap: select drafts %q: %w", folder, err)
 	}
-	if err := c.deleteMarkedDrafts(marker); err != nil {
-		return err
+	uids, err := c.deleteMarkedDrafts(marker)
+	if err != nil {
+		return DraftExpunge{}, err
 	}
-	return c.appendDraft(folder, raw)
+	if err := c.appendDraft(folder, raw); err != nil {
+		return DraftExpunge{}, err
+	}
+	return DraftExpunge{Folder: folder, UIDValidity: sel.UIDValidity, UIDs: uids}, nil
 }
+
+// DraftExpunge reports the drafts one draft operation expunged: the \Drafts
+// folder they left, that folder's UIDVALIDITY and their UIDs. The caller drops
+// the matching envelope-cache rows through DropExpunged, so a draft the app
+// saved and then sent leaves no row for a later open to fetch — the row would
+// name a message the server no longer has, and the open would answer "message
+// not found" for a message the list still shows.
+type DraftExpunge struct {
+	Folder      string
+	UIDValidity uint32
+	UIDs        []goimap.UID
+}
+
+// Empty reports whether the operation expunged nothing, the case a caller can
+// skip the cache write for.
+func (e DraftExpunge) Empty() bool { return len(e.UIDs) == 0 }
 
 // DefaultDraftBytes caps how much of a saved draft LoadDraft buffers when the
 // caller does not choose a limit. It matches the compose message cap's order of
@@ -86,15 +107,15 @@ func (c *Conn) LoadDraft(ctx context.Context, marker string, maxBytes int64) ([]
 
 // fetchWholeMessage fetches one message's complete RFC 822 bytes, capped at
 // maxBytes.
-func (c *Conn) fetchWholeMessage(ctx context.Context, uid imap.UID, maxBytes int64) ([]byte, error) {
-	section := &imap.FetchItemBodySection{
+func (c *Conn) fetchWholeMessage(ctx context.Context, uid goimap.UID, maxBytes int64) ([]byte, error) {
+	section := &goimap.FetchItemBodySection{
 		Peek:    true,
-		Partial: &imap.SectionPartial{Offset: 0, Size: maxBytes},
+		Partial: &goimap.SectionPartial{Offset: 0, Size: maxBytes},
 	}
 	bufs, err := boundedValue(ctx, c.pool.commandTimeout, c.client, func() ([]*imapclient.FetchMessageBuffer, error) {
-		return c.client.c.Fetch(imap.UIDSetNum(uid), &imap.FetchOptions{
+		return c.client.c.Fetch(goimap.UIDSetNum(uid), &goimap.FetchOptions{
 			UID:         true,
-			BodySection: []*imap.FetchItemBodySection{section},
+			BodySection: []*goimap.FetchItemBodySection{section},
 		}).Collect()
 	})
 	if err != nil {
@@ -102,7 +123,7 @@ func (c *Conn) fetchWholeMessage(ctx context.Context, uid imap.UID, maxBytes int
 	}
 	for _, buf := range bufs {
 		for _, s := range buf.BodySection {
-			if s.Section.Specifier == imap.PartSpecifierNone && len(s.Section.Part) == 0 {
+			if s.Section.Specifier == goimap.PartSpecifierNone && len(s.Section.Part) == 0 {
 				return s.Bytes, nil
 			}
 		}
@@ -115,15 +136,20 @@ func (c *Conn) fetchWholeMessage(ctx context.Context, uid imap.UID, maxBytes int
 // replacement. It is the send path's counterpart to ReplaceDraft: once the
 // message has been sent, the saved draft must go. An account with no \Drafts
 // folder has no draft to clear, so it is not an error.
-func (c *Conn) DeleteDraft(ctx context.Context, marker string) error {
+func (c *Conn) DeleteDraft(ctx context.Context, marker string) (DraftExpunge, error) {
 	folder, ok := c.specialUseFolder(ctx, SpecialUseDrafts)
 	if !ok {
-		return nil
+		return DraftExpunge{}, nil
 	}
-	if _, err := c.Select(ctx, folder); err != nil {
-		return fmt.Errorf("imap: select drafts %q: %w", folder, err)
+	sel, err := c.Select(ctx, folder)
+	if err != nil {
+		return DraftExpunge{}, fmt.Errorf("imap: select drafts %q: %w", folder, err)
 	}
-	return c.deleteMarkedDrafts(marker)
+	uids, err := c.deleteMarkedDrafts(marker)
+	if err != nil {
+		return DraftExpunge{}, err
+	}
+	return DraftExpunge{Folder: folder, UIDValidity: sel.UIDValidity, UIDs: uids}, nil
 }
 
 // specialUseFolder lists the account's mailboxes and returns the name of the
@@ -158,11 +184,11 @@ func findSpecialUseFolder(folders []*Folder, use SpecialUse) (string, bool) {
 
 // markedDraftUIDs searches the selected mailbox for messages carrying
 // DraftMarkerHeader == marker and returns their UIDs, oldest first.
-func (c *Conn) markedDraftUIDs(marker string) ([]imap.UID, error) {
-	criteria := &imap.SearchCriteria{
-		Header: []imap.SearchCriteriaHeaderField{{Key: DraftMarkerHeader, Value: marker}},
+func (c *Conn) markedDraftUIDs(marker string) ([]goimap.UID, error) {
+	criteria := &goimap.SearchCriteria{
+		Header: []goimap.SearchCriteriaHeaderField{{Key: DraftMarkerHeader, Value: marker}},
 	}
-	var uids []imap.UID
+	var uids []goimap.UID
 	if err := c.runCommand(func() error {
 		data, err := c.client.c.UIDSearch(criteria, nil).Wait()
 		if err != nil {
@@ -179,33 +205,33 @@ func (c *Conn) markedDraftUIDs(marker string) ([]imap.UID, error) {
 // deleteMarkedDrafts expunges every message in the selected mailbox whose
 // DraftMarkerHeader equals marker. UID EXPUNGE (UIDPLUS) limits the expunge to
 // exactly the marked messages, so an unrelated \Deleted flag is left alone.
-func (c *Conn) deleteMarkedDrafts(marker string) error {
+func (c *Conn) deleteMarkedDrafts(marker string) ([]goimap.UID, error) {
 	uids, err := c.markedDraftUIDs(marker)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(uids) == 0 {
-		return nil
+		return nil, nil
 	}
-	set := imap.UIDSetNum(uids...)
+	set := goimap.UIDSetNum(uids...)
 	if err := c.runCommand(func() error {
-		return c.client.c.Store(set, &imap.StoreFlags{
-			Op:     imap.StoreFlagsAdd,
-			Flags:  []imap.Flag{imap.FlagDeleted},
+		return c.client.c.Store(set, &goimap.StoreFlags{
+			Op:     goimap.StoreFlagsAdd,
+			Flags:  []goimap.Flag{goimap.FlagDeleted},
 			Silent: true,
 		}, nil).Close()
 	}); err != nil {
-		return fmt.Errorf("imap: mark previous drafts deleted: %w", err)
+		return nil, fmt.Errorf("imap: mark previous drafts deleted: %w", err)
 	}
 	if err := c.runCommand(func() error { return c.client.c.UIDExpunge(set).Close() }); err != nil {
-		return fmt.Errorf("imap: expunge previous drafts: %w", err)
+		return nil, fmt.Errorf("imap: expunge previous drafts: %w", err)
 	}
-	return nil
+	return uids, nil
 }
 
 // appendDraft APPENDs raw to folder with the \Draft flag.
 func (c *Conn) appendDraft(folder string, raw []byte) error {
-	if err := c.appendTo(folder, raw, imap.FlagDraft); err != nil {
+	if err := c.appendTo(folder, raw, goimap.FlagDraft); err != nil {
 		return fmt.Errorf("imap: append draft to %q: %w", folder, err)
 	}
 	return nil
@@ -213,9 +239,9 @@ func (c *Conn) appendDraft(folder string, raw []byte) error {
 
 // appendTo APPENDs raw to folder with flags. The exchange runs under the pool's
 // command timeout so a stalled server cannot hang the caller.
-func (c *Conn) appendTo(folder string, raw []byte, flags ...imap.Flag) error {
+func (c *Conn) appendTo(folder string, raw []byte, flags ...goimap.Flag) error {
 	return c.runCommand(func() error {
-		cmd := c.client.c.Append(folder, int64(len(raw)), &imap.AppendOptions{Flags: flags})
+		cmd := c.client.c.Append(folder, int64(len(raw)), &goimap.AppendOptions{Flags: flags})
 		if _, err := cmd.Write(raw); err != nil {
 			_ = cmd.Close()
 			return err

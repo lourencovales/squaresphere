@@ -64,7 +64,7 @@ type fakeSentFiler struct {
 	err   error
 }
 
-func (f *fakeSentFiler) FileSent(_ context.Context, username, password string, raw []byte) error {
+func (f *fakeSentFiler) FileSent(_ context.Context, _ int64, username, password string, raw []byte) error {
 	f.calls++
 	f.user, f.pass = username, password
 	f.raw = raw

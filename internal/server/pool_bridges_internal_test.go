@@ -66,10 +66,10 @@ func TestPoolSourceConstructorsWireTheirRegistry(t *testing.T) {
 	if got := NewPoolFolderSource(reg); got == nil || got.borrower == nil {
 		t.Error("NewPoolFolderSource did not wire its borrower")
 	}
-	if got := NewPoolDraftSaver(reg); got == nil || got.borrower == nil {
+	if got := NewPoolDraftSaver(reg, nil); got == nil || got.borrower == nil {
 		t.Error("NewPoolDraftSaver did not wire its borrower")
 	}
-	if got := NewPoolSentFiler(reg); got == nil || got.borrower == nil {
+	if got := NewPoolSentFiler(reg, nil); got == nil || got.borrower == nil {
 		t.Error("NewPoolSentFiler did not wire its borrower")
 	}
 }

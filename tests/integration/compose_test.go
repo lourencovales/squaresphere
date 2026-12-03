@@ -122,7 +122,7 @@ func newComposeTestServer(t *testing.T, host string, port int) *composeTestServe
 
 	srv := server.New(slog.New(slog.NewTextHandler(io.Discard, nil)), renderer, webmail.Static(),
 		server.WithFolders(server.NewPoolFolderSource(registry)),
-		server.WithDraftStore(server.NewPoolDraftSaver(registry)),
+		server.WithDraftStore(server.NewPoolDraftSaver(registry, nil)),
 		server.WithMessageSource(server.NewPoolMessageSource(registry)),
 		server.WithAuth(server.AuthConfig{
 			Sessions:   session.New(pool),

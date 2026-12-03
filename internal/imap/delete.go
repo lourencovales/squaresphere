@@ -145,22 +145,34 @@ func (d *Deleter) DeleteMany(ctx context.Context, conn DeleteConn, userID int64,
 		result.Expunged = vanishedUIDs(before, after)
 	}
 
-	uidValidity := conn.UIDValidity()
-	for _, uid := range result.Expunged {
-		if err := d.envelopes.Delete(ctx, userID, mailbox, uidValidity, uint32(uid)); err != nil {
-			return DeleteResult{}, fmt.Errorf("imap: delete %q: drop cached uid %d: %w", mailbox, uid, err)
-		}
-	}
-	// The messages have left the mailbox, so the cached count follows them: the
-	// next sync's append-only rung compares the server's EXISTS against this
-	// count, and one still claiming the expunged messages would rebuild the
-	// whole folder for a delete it already served.
-	if expunged := len(result.Expunged); expunged > 0 {
-		if err := d.index.RecordExpunged(ctx, userID, mailbox, uint32(expunged)); err != nil {
-			return DeleteResult{}, fmt.Errorf("imap: delete %q: record expunge: %w", mailbox, err)
-		}
+	if err := DropExpunged(ctx, d.envelopes, d.index, userID, mailbox, conn.UIDValidity(), result.Expunged); err != nil {
+		return DeleteResult{}, fmt.Errorf("imap: delete %q: %w", mailbox, err)
 	}
 	return result, nil
+}
+
+// DropExpunged removes the envelope-cache rows of uids and subtracts them from
+// mailbox's cached count. It is the cache half of every expunge the app itself
+// performs: a delete, a move, and the draft save and send, which expunge the
+// previous marked draft. Dropping the rows is what keeps the list from showing a
+// message the server no longer has — a ghost row whose open answers "message not
+// found"; subtracting the count is what keeps the next sync's append-only rung
+// from rebuilding the whole folder for an expunge it already served.
+//
+// The caller passes the UIDVALIDITY the rows were cached under, because a
+// mailbox recreated since holds the same UIDs under a different one.
+func DropExpunged(ctx context.Context, envelopes EnvelopeDeleter, index ExpungeRecorder, userID int64, mailbox string, uidValidity uint32, uids []goimap.UID) error {
+	for _, uid := range uids {
+		if err := envelopes.Delete(ctx, userID, mailbox, uidValidity, uint32(uid)); err != nil {
+			return fmt.Errorf("drop cached uid %d: %w", uid, err)
+		}
+	}
+	if len(uids) > 0 {
+		if err := index.RecordExpunged(ctx, userID, mailbox, uint32(len(uids))); err != nil {
+			return fmt.Errorf("record expunge: %w", err)
+		}
+	}
+	return nil
 }
 
 // vanishedUIDs returns the UIDs of before that are absent from after, in before

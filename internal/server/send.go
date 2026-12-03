@@ -31,7 +31,7 @@ type Sender interface {
 // clears the saved draft. It is a seam: handler tests substitute a fake, and the
 // production PoolSentFiler files through the per-user connection registry.
 type SentFiler interface {
-	FileSent(ctx context.Context, username, password string, raw []byte) error
+	FileSent(ctx context.Context, userID int64, username, password string, raw []byte) error
 }
 
 // Compile-time proof the SMTP transport satisfies the seam.
@@ -154,7 +154,7 @@ func (s *Server) handleComposeSend(w http.ResponseWriter, r *http.Request) {
 	// button would transmit the same message a second time. The completion view
 	// replaces the pane the form was rendered into and offers the next actions.
 	if s.sent != nil {
-		if err := s.sent.FileSent(r.Context(), user.Username, user.Password, out.Data); err != nil {
+		if err := s.sent.FileSent(r.Context(), user.ID, user.Username, user.Password, out.Data); err != nil {
 			s.logger.ErrorContext(r.Context(), "compose: file sent copy",
 				"request_id", RequestID(r.Context()), "user", user.Username, "error", err)
 			page.Warning = "The message was sent, but it could not be filed in Sent."

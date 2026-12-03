@@ -121,8 +121,8 @@ func newSentCopyServer(t *testing.T, host string, port int, smtpHost string, smt
 	t.Cleanup(func() { _ = registry.Close() })
 
 	srv := server.New(slog.New(slog.NewTextHandler(io.Discard, nil)), renderer, webmail.Static(),
-		server.WithDraftStore(server.NewPoolDraftSaver(registry)),
-		server.WithSentFiler(server.NewPoolSentFiler(registry)),
+		server.WithDraftStore(server.NewPoolDraftSaver(registry, nil)),
+		server.WithSentFiler(server.NewPoolSentFiler(registry, nil)),
 		server.WithSender(smtp.NewClient(smtp.Config{
 			Host:        smtpHost,
 			Port:        smtpPort,

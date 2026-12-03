@@ -22,12 +22,13 @@ import (
 // deletes. It is a seam: handler tests substitute a fake, and the production
 // PoolDraftSaver goes through the per-user connection registry.
 type DraftStore interface {
-	// SaveDraft replaces the account's saved draft with raw.
-	SaveDraft(ctx context.Context, username, password string, raw []byte) error
+	// SaveDraft replaces the account's saved draft with raw. userID keys the
+	// envelope-cache rows the replaced draft leaves behind.
+	SaveDraft(ctx context.Context, userID int64, username, password string, raw []byte) error
 	// LoadDraft returns the raw saved draft, nil when the account has none.
 	LoadDraft(ctx context.Context, username, password string) ([]byte, error)
 	// DiscardDraft deletes the account's saved draft.
-	DiscardDraft(ctx context.Context, username, password string) error
+	DiscardDraft(ctx context.Context, userID int64, username, password string) error
 }
 
 // Server owns the route table and the dependencies handlers render with.

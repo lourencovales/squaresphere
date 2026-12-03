@@ -33,8 +33,11 @@ type fakeEnvelopes struct {
 	upserts        []cache.Envelope
 	batches        [][]cache.Envelope
 	deleted        []string
-	snippets       []fakeSnippet
-	snippetErr     error
+	// deletedRows records each per-UID Delete's key, so a test can prove the
+	// draft path drops exactly the rows the expunge named.
+	deletedRows []deletedEnvelopeRow
+	snippets    []fakeSnippet
+	snippetErr  error
 }
 
 // fakeSnippet is one recorded SetSnippet write.
@@ -101,7 +104,18 @@ func (f *fakeEnvelopes) SetSnippet(_ context.Context, _ int64, mailbox string, u
 	return f.snippetErr
 }
 
-func (f *fakeEnvelopes) Delete(context.Context, int64, string, uint32, uint32) error { return nil }
+func (f *fakeEnvelopes) Delete(_ context.Context, userID int64, mailbox string, uidValidity, uid uint32) error {
+	f.deletedRows = append(f.deletedRows, deletedEnvelopeRow{userID: userID, mailbox: mailbox, uidValidity: uidValidity, uid: uid})
+	return nil
+}
+
+// deletedEnvelopeRow is one recorded Delete key.
+type deletedEnvelopeRow struct {
+	userID      int64
+	mailbox     string
+	uidValidity uint32
+	uid         uint32
+}
 
 func (f *fakeEnvelopes) DeleteMailbox(_ context.Context, _ int64, mailbox string) (int64, error) {
 	f.deleted = append(f.deleted, mailbox)
@@ -112,10 +126,17 @@ func (f *fakeEnvelopes) DeleteMailbox(_ context.Context, _ int64, mailbox string
 // fakeIndex, because the adapter tests need to change the stored state between
 // calls.
 type fakeIndexRepo struct {
-	state   cache.MailboxState
-	err     error
-	updated cache.MailboxState
-	updates int
+	state    cache.MailboxState
+	err      error
+	updated  cache.MailboxState
+	updates  int
+	expunged []expungedCount
+}
+
+// expungedCount is one recorded RecordExpunged call.
+type expungedCount struct {
+	mailbox string
+	n       uint32
 }
 
 func (f *fakeIndexRepo) Get(context.Context, int64, string) (cache.MailboxState, error) {
@@ -131,9 +152,11 @@ func (f *fakeIndexRepo) Update(_ context.Context, s cache.MailboxState) error {
 // Invalidate is the move flow's write; these read-path tests do not move.
 func (f *fakeIndexRepo) Invalidate(context.Context, int64, string) error { return nil }
 
-// RecordExpunged is the delete and move flow's count adjustment; the read-path
-// tests do not expunge.
-func (f *fakeIndexRepo) RecordExpunged(context.Context, int64, string, uint32) error { return nil }
+// RecordExpunged is the delete and move flow's count adjustment.
+func (f *fakeIndexRepo) RecordExpunged(_ context.Context, _ int64, mailbox string, n uint32) error {
+	f.expunged = append(f.expunged, expungedCount{mailbox: mailbox, n: n})
+	return nil
+}
 
 // oneEnvelope builds a cached row carrying a decodable envelope document.
 func oneEnvelope(t *testing.T, uid uint32, subject string) cache.Envelope {

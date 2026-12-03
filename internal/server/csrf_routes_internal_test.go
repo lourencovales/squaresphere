@@ -166,7 +166,7 @@ func (f *csrfFilters) Delete(context.Context, string, string, string) error {
 // to delete the draft with a wrong token.
 type csrfDrafts struct{ csrfProbe }
 
-func (f *csrfDrafts) SaveDraft(context.Context, string, string, []byte) error {
+func (f *csrfDrafts) SaveDraft(context.Context, int64, string, string, []byte) error {
 	f.record()
 	return nil
 }
@@ -176,7 +176,7 @@ func (f *csrfDrafts) LoadDraft(context.Context, string, string) ([]byte, error) 
 	return nil, nil
 }
 
-func (f *csrfDrafts) DiscardDraft(context.Context, string, string) error {
+func (f *csrfDrafts) DiscardDraft(context.Context, int64, string, string) error {
 	f.record()
 	return nil
 }

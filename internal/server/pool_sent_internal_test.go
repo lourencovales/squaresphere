@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sync"
 	"testing"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 )
 
 // fakeSentConn is the borrowed connection stand-in: it records the write it was
@@ -27,11 +29,11 @@ func (c *fakeSentConn) AppendSent(_ context.Context, raw []byte) error {
 	return c.appendErr
 }
 
-func (c *fakeSentConn) DeleteDraft(_ context.Context, marker string) error {
+func (c *fakeSentConn) DeleteDraft(_ context.Context, marker string) (imap.DraftExpunge, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.deleted = append(c.deleted, marker)
-	return c.deleteErr
+	return imap.DraftExpunge{}, c.deleteErr
 }
 
 func (c *fakeSentConn) Release() {
@@ -91,7 +93,7 @@ func TestFileSentAppendsAndClearsTheDraft(t *testing.T) {
 	borrower := &fakeSentBorrower{}
 	f := newPoolSentFiler(borrower)
 
-	if err := f.FileSent(t.Context(), "alice", "s3cret", []byte("Subject: hi")); err != nil {
+	if err := f.FileSent(t.Context(), 1, "alice", "s3cret", []byte("Subject: hi")); err != nil {
 		t.Fatalf("FileSent: %v", err)
 	}
 	conn := borrower.conn("alice")
@@ -116,7 +118,7 @@ func TestFileSentStillClearsTheDraftWhenFilingFails(t *testing.T) {
 	conn.deleteErr = errors.New("delete refused")
 	f := newPoolSentFiler(borrower)
 
-	err := f.FileSent(t.Context(), "alice", "s3cret", []byte("raw"))
+	err := f.FileSent(t.Context(), 1, "alice", "s3cret", []byte("raw"))
 	if err == nil {
 		t.Fatal("FileSent reported success after both halves failed")
 	}
@@ -134,7 +136,7 @@ func TestFileSentReportsABorrowFailure(t *testing.T) {
 	borrower := &fakeSentBorrower{borrowErr: errors.New("no connection")}
 	f := newPoolSentFiler(borrower)
 
-	if err := f.FileSent(t.Context(), "alice", "s3cret", nil); err == nil {
+	if err := f.FileSent(t.Context(), 1, "alice", "s3cret", nil); err == nil {
 		t.Fatal("FileSent reported success without a connection")
 	}
 }
@@ -150,7 +152,7 @@ func TestFileSentHandlesConcurrentCopiesForOneAccount(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
-			if err := f.FileSent(t.Context(), "alice", "s3cret", []byte("raw")); err != nil {
+			if err := f.FileSent(t.Context(), 1, "alice", "s3cret", []byte("raw")); err != nil {
 				t.Errorf("FileSent: %v", err)
 			}
 		})

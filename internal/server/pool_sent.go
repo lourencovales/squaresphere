@@ -13,7 +13,7 @@ import (
 // satisfies it.
 type sentConn interface {
 	AppendSent(ctx context.Context, raw []byte) error
-	DeleteDraft(ctx context.Context, marker string) error
+	DeleteDraft(ctx context.Context, marker string) (imap.DraftExpunge, error)
 	Release()
 }
 
@@ -50,20 +50,23 @@ func (b poolSentBorrower) Borrow(ctx context.Context, username, password string)
 // are attempted independently: a failure to file the copy must not leave the
 // draft behind. Both errors are reported, joined.
 type PoolSentFiler struct {
-	borrower sentBorrower
+	borrower  sentBorrower
+	forgetter DraftForgetter
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
 }
 
 // NewPoolSentFiler adapts the connection registry to the SentFiler seam.
-func NewPoolSentFiler(registry *imap.Registry) *PoolSentFiler {
-	return &PoolSentFiler{borrower: poolSentBorrower{registry: registry}}
+// forgetter receives the draft the send expunged, so its cached row leaves with
+// it.
+func NewPoolSentFiler(registry *imap.Registry, forgetter DraftForgetter) *PoolSentFiler {
+	return &PoolSentFiler{borrower: poolSentBorrower{registry: registry}, forgetter: forgetter}
 }
 
 // FileSent files raw in the account's \Sent folder and clears the account's
 // marker-tagged draft.
-func (f *PoolSentFiler) FileSent(ctx context.Context, username, password string, raw []byte) error {
+func (f *PoolSentFiler) FileSent(ctx context.Context, userID int64, username, password string, raw []byte) error {
 	lock := f.lockFor(username)
 	lock.Lock()
 	defer lock.Unlock()
@@ -75,7 +78,10 @@ func (f *PoolSentFiler) FileSent(ctx context.Context, username, password string,
 	defer conn.Release()
 
 	appendErr := conn.AppendSent(ctx, raw)
-	deleteErr := conn.DeleteDraft(ctx, username)
+	expunged, deleteErr := conn.DeleteDraft(ctx, username)
+	if deleteErr == nil && f.forgetter != nil && !expunged.Empty() {
+		deleteErr = f.forgetter.ForgetDrafts(ctx, userID, expunged)
+	}
 	return errors.Join(appendErr, deleteErr)
 }
 
