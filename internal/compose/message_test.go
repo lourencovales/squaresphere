@@ -3,7 +3,9 @@ package compose_test
 import (
 	"bytes"
 	"io"
+	"mime"
 	"net/mail"
+	"strings"
 	"testing"
 	"time"
 
@@ -411,5 +413,107 @@ func TestWriteAttachmentOnlyOmitsBodyPart(t *testing.T) {
 	}
 	if _, err := mr.NextPart(); err != io.EOF {
 		t.Errorf("expected exactly one part, got err %v", err)
+	}
+}
+
+// singleAttachmentDisposition writes a message with one attachment and returns
+// the attachment part's raw Content-Disposition, so a test can assert the wire
+// form rather than only what a parser recovers from it.
+func singleAttachmentDisposition(t *testing.T, filename string) string {
+	t.Helper()
+	e := build(t, &compose.Message{
+		From:    []*mail.Address{mustAddress(t, "alice@example.com")},
+		To:      []*mail.Address{mustAddress(t, "bob@example.com")},
+		Subject: "hi",
+		Date:    fixedDate,
+		Text:    "body",
+		Attachments: []compose.Attachment{{
+			Filename: filename,
+			Data:     []byte("data"),
+		}},
+	})
+	mr := e.MultipartReader()
+	_ = nextPart(t, mr) // the multipart/alternative body
+	att := nextPart(t, mr)
+	return att.Header.Get("Content-Disposition")
+}
+
+// TestWriteAttachmentFilenameEncoding pins the Content-Disposition parameter
+// form. A non-ASCII filename travels as an RFC 2231 extended parameter
+// (`filename*=` with the `utf-8` charset prefix) with an ASCII-only
+// `filename="…"` fallback ahead of it; an
+// RFC 2047 encoded word inside the parameter is what the writer used to emit and
+// what some clients show verbatim or refuse (finding L2-F).
+func TestWriteAttachmentFilenameEncoding(t *testing.T) {
+	tests := []struct {
+		name     string
+		filename string
+		// wantRaw is a substring the raw header must carry.
+		wantRaw []string
+		// wantExtended reports whether filename*= must be present.
+		wantExtended bool
+		// wantFilename is what a parser recovers, which is the name the
+		// recipient's client shows.
+		wantFilename string
+	}{
+		{
+			name:         "ascii token needs no quotes and no extended form",
+			filename:     "notes.txt",
+			wantRaw:      []string{"attachment; filename=notes.txt"},
+			wantExtended: false,
+			wantFilename: "notes.txt",
+		},
+		{
+			name:         "ascii with a space is quoted and stays plain",
+			filename:     "report final.pdf",
+			wantRaw:      []string{`filename="report final.pdf"`},
+			wantExtended: false,
+			wantFilename: "report final.pdf",
+		},
+		{
+			name:         "non-ascii is extended with an ascii fallback",
+			filename:     "résumé_final.pdf",
+			wantRaw:      []string{"filename=r_sum__final.pdf", "filename*=utf-8''r%C3%A9sum%C3%A9_final.pdf"},
+			wantExtended: true,
+			wantFilename: "résumé_final.pdf",
+		},
+		{
+			name:         "space quote and non-ascii survive intact",
+			filename:     `ré"sumé's report.pdf`,
+			wantRaw:      []string{"filename*=utf-8''r%C3%A9%22sum%C3%A9%27s%20report.pdf"},
+			wantExtended: true,
+			wantFilename: `ré"sumé's report.pdf`,
+		},
+		{
+			name:         "crlf is stripped before encoding",
+			filename:     "rés\r\numé.pdf",
+			wantRaw:      []string{"filename*=utf-8''r%C3%A9sum%C3%A9.pdf"},
+			wantExtended: true,
+			wantFilename: "résumé.pdf",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw := singleAttachmentDisposition(t, tt.filename)
+			if strings.Contains(raw, "=?") {
+				t.Errorf("Content-Disposition = %q, want no RFC 2047 encoded word in a parameter", raw)
+			}
+			for _, want := range tt.wantRaw {
+				if !strings.Contains(raw, want) {
+					t.Errorf("Content-Disposition = %q, want it to contain %q", raw, want)
+				}
+			}
+			if got := strings.Contains(raw, "filename*="); got != tt.wantExtended {
+				t.Errorf("Content-Disposition = %q, filename*= present = %v, want %v", raw, got, tt.wantExtended)
+			}
+			_, params, err := mime.ParseMediaType(raw)
+			if err != nil {
+				t.Fatalf("ParseMediaType(%q): %v", raw, err)
+			}
+			if params["filename"] != tt.wantFilename {
+				t.Errorf("filename = %q, want %q (raw %q)", params["filename"], tt.wantFilename, raw)
+			}
+		})
 	}
 }

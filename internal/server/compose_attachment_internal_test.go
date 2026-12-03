@@ -19,9 +19,8 @@ import (
 // Content-Type the browser sent for it, and the bytes.
 type formFile struct {
 	filename string
-	// expectedFilename is the filename parameter the message carries. It differs
-	// from filename for a non-ASCII name, which the writer emits as an RFC 2047
-	// encoded-word inside the quoted parameter (a known defect, finding L2-F).
+	// expectedFilename is the filename a parser recovers from the part's
+	// Content-Disposition, i.e. the name the recipient sees.
 	expectedFilename string
 	contentType      string
 	data             []byte
@@ -114,11 +113,8 @@ func TestComposeSendAttachmentMIME(t *testing.T) {
 			data:             plain,
 		},
 		{
-			filename: "résumé final.pdf",
-			// Pinned as-is: the writer hands an encoded-word to
-			// mime.FormatMediaType, so the parameter carries the encoded-word
-			// rather than RFC 2231's filename*. Recipients render it literally.
-			expectedFilename: "=?utf-8?q?r=C3=A9sum=C3=A9_final.pdf?=",
+			filename:         "résumé final.pdf",
+			expectedFilename: "résumé final.pdf",
 			contentType:      "application/pdf",
 			data:             pdf,
 		},
@@ -225,11 +221,18 @@ func TestComposeSendAttachmentMIME(t *testing.T) {
 			pdfDisposition = p.disposition
 		}
 	}
-	// Pinned defect (finding L2-F): a non-ASCII filename is not RFC 2231
-	// encoded. It travels as a quoted encoded-word, which RFC 6266 forbids in a
-	// parameter, so a recipient shows the encoded-word instead of the name.
-	if !strings.Contains(pdfDisposition, `filename="=?utf-8?q?r=C3=A9sum=C3=A9_final.pdf?="`) {
-		t.Errorf("non-ASCII filename encoding changed: %q", pdfDisposition)
+	// The non-ASCII filename travels RFC 2231-encoded with an ASCII-only
+	// fallback (finding L2-F): a quoted RFC 2047 encoded-word is not a legal
+	// parameter value, and a client that does not decode it shows the raw
+	// =?...?=.
+	if !strings.Contains(pdfDisposition, "filename*=utf-8''r%C3%A9sum%C3%A9%20final.pdf") {
+		t.Errorf("non-ASCII filename is not RFC 2231 encoded: %q", pdfDisposition)
+	}
+	if !strings.Contains(pdfDisposition, `filename="r_sum_ final.pdf"`) {
+		t.Errorf("non-ASCII filename carries no ASCII fallback: %q", pdfDisposition)
+	}
+	if strings.Contains(pdfDisposition, "=?") {
+		t.Errorf("Content-Disposition carries an RFC 2047 encoded-word: %q", pdfDisposition)
 	}
 	if !strings.Contains(parts[1].disposition, `filename="notes with space.txt"`) {
 		t.Errorf("space-bearing filename is not quoted: %q", parts[1].disposition)

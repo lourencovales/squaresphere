@@ -17,6 +17,7 @@ import (
 	"mime"
 	"net/mail"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -465,12 +466,104 @@ func attachmentHeader(att Attachment) gomail.AttachmentHeader {
 			params[k] = sanitizeHeaderValue(v)
 		}
 	}
-	h.SetContentType(mediaType, params)
+	h.Set("Content-Type", formatParams(mediaType, params))
 
 	if name != "" {
-		h.SetFilename(name)
+		// SetFilename is not used here: it routes every parameter value through
+		// an RFC 2047 encoded word first, which is not legal in a parameter.
+		h.Set("Content-Disposition", formatParams("attachment", map[string]string{"filename": name}))
 	}
 	return h
+}
+
+// formatParams renders base (a media type or disposition) with its parameters.
+// A value that is printable US-ASCII is left to mime.FormatMediaType, which
+// decides between a bare token and a quoted string. A value that needs encoding
+// is emitted as an RFC 2231 extended parameter, the `filename*=` pair carrying
+// the `utf-8` charset prefix, preceded by an ASCII-only `filename="…"` fallback
+// (RFC 6266 section 4.3). An RFC 2047 encoded word in that position is not what
+// the parameter grammar allows: some clients decode it, some show the raw
+// =?…?=, and some drop the part.
+func formatParams(base string, params map[string]string) string {
+	plain := make(map[string]string, len(params))
+	var extended []string
+	for k, v := range params {
+		if needsRFC2231(v) {
+			plain[k] = asciiFallback(v)
+			extended = append(extended, k)
+			continue
+		}
+		plain[k] = v
+	}
+
+	formatted := mime.FormatMediaType(base, plain)
+	if formatted == "" {
+		// A parameter name that is not a token makes the whole list
+		// unformattable; a bare media type still parses.
+		return base
+	}
+	var b strings.Builder
+	b.WriteString(formatted)
+	for _, k := range slices.Sorted(slices.Values(extended)) {
+		param := extendedParam(k, params[k])
+		if param == "" {
+			continue
+		}
+		b.WriteString("; ")
+		b.WriteString(param)
+	}
+	return b.String()
+}
+
+// extendedParam renders one parameter in RFC 2231's extended form: `key*=`,
+// then the `utf-8` charset prefix, then the percent-encoded value.
+// mime.FormatMediaType already knows which bytes that form must escape
+// (RFC 2231 section 7 attr-char), so the rule is not restated here; only the
+// `key*=` prefix is glued back on.
+func extendedParam(key, value string) string {
+	_, param, ok := strings.Cut(mime.FormatMediaType("x/x", map[string]string{key: value}), "; ")
+	if !ok {
+		return ""
+	}
+	return param
+}
+
+// needsRFC2231 reports whether a parameter value cannot travel as a plain
+// ASCII parameter, matching mime.FormatMediaType's own rule: printable
+// US-ASCII only.
+func needsRFC2231(value string) bool {
+	for i := 0; i < len(value); i++ {
+		if c := value[i]; c < 0x20 || c > 0x7e {
+			return true
+		}
+	}
+	return false
+}
+
+// asciiFallback strips a filename to US-ASCII for the legacy filename=
+// parameter. Policy: transliterate nothing; every run of bytes outside
+// printable US-ASCII collapses to a single "_", so an ASCII prefix and the
+// extension survive and a client that ignores filename* still gets a usable,
+// if mangled, name. A name with no ASCII at all falls back to "_".
+func asciiFallback(name string) string {
+	var b strings.Builder
+	inRun := false
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c < 0x20 || c > 0x7e {
+			if !inRun {
+				b.WriteByte('_')
+				inRun = true
+			}
+			continue
+		}
+		inRun = false
+		b.WriteByte(c)
+	}
+	if b.Len() == 0 {
+		return "_"
+	}
+	return b.String()
 }
 
 // sanitizeAddresses copies addrs, stripping CR/LF from every display name and
