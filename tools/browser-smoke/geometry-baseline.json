@@ -1,10 +1,10 @@
 {
   "provenance": {
-    "captured": "2026-12-03T09:14:04+01:00",
+    "captured": "2026-12-03T10:15:14+01:00",
     "chrome": "Google Chrome for Testing 155.0.8059.39",
     "base": "http://127.0.0.1:8089",
     "fixture": "test1 INBOX seeded by scripts/seed-mail.sh test1 (50 fixture messages); the run puts its own spike-event-geometry-agenda event in the agenda's window and removes it again (the agenda renders no day heading for an empty day), app built from this tree",
-    "commit": "45f373d",
+    "commit": "1c5e36e",
     "command": "cd tools/browser-smoke \u0026\u0026 ./geometry -update"
   },
   "metrics": [
@@ -529,6 +529,246 @@
       "note": "the day view's hour grid: one day reads at --measure-prose, so the grid takes the reading measure and not the window"
     },
     {
+      "metric": "calendar.form-inset-delta",
+      "page": "/calendar/new",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the form's left inset minus its right inset: 0 while the form is centred in the section, and minus the leftover while `margin-inline: auto` is gone"
+    },
+    {
+      "metric": "calendar.form-inset-delta",
+      "page": "/calendar/new",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the form's left inset minus its right inset: 0 while the form is centred in the section, and minus the leftover while `margin-inline: auto` is gone"
+    },
+    {
+      "metric": "calendar.form-inset-delta",
+      "page": "/calendar/new",
+      "viewport": "2560x1440",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the form's left inset minus its right inset: 0 while the form is centred in the section, and minus the leftover while `margin-inline: auto` is gone"
+    },
+    {
+      "metric": "calendar.form-inset-delta",
+      "page": "/calendar/new",
+      "viewport": "2560x1440",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the form's left inset minus its right inset: 0 while the form is centred in the section, and minus the leftover while `margin-inline: auto` is gone"
+    },
+    {
+      "metric": "calendar.form-inset-delta",
+      "page": "/calendar/new",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the form's left inset minus its right inset: 0 while the form is centred in the section, and minus the leftover while `margin-inline: auto` is gone"
+    },
+    {
+      "metric": "calendar.form-inset-delta",
+      "page": "/calendar/new",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the form's left inset minus its right inset: 0 while the form is centred in the section, and minus the leftover while `margin-inline: auto` is gone"
+    },
+    {
+      "metric": "calendar.form-inset-delta",
+      "page": "/calendar/new",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the form's left inset minus its right inset: 0 while the form is centred in the section, and minus the leftover while `margin-inline: auto` is gone"
+    },
+    {
+      "metric": "calendar.form-inset-delta",
+      "page": "/calendar/new",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the form's left inset minus its right inset: 0 while the form is centred in the section, and minus the leftover while `margin-inline: auto` is gone"
+    },
+    {
+      "metric": "calendar.form-left",
+      "page": "/calendar/new",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 468,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the form's inset from the section's content edge: half the leftover while it is centred, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.form-left",
+      "page": "/calendar/new",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 468,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the form's inset from the section's content edge: half the leftover while it is centred, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.form-left",
+      "page": "/calendar/new",
+      "viewport": "2560x1440",
+      "theme": "dark",
+      "value": 1028,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the form's inset from the section's content edge: half the leftover while it is centred, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.form-left",
+      "page": "/calendar/new",
+      "viewport": "2560x1440",
+      "theme": "light",
+      "value": 1028,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the form's inset from the section's content edge: half the leftover while it is centred, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.form-left",
+      "page": "/calendar/new",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the form's inset from the section's content edge: half the leftover while it is centred, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.form-left",
+      "page": "/calendar/new",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the form's inset from the section's content edge: half the leftover while it is centred, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.form-left",
+      "page": "/calendar/new",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 136,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the form's inset from the section's content edge: half the leftover while it is centred, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.form-left",
+      "page": "/calendar/new",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 136,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the form's inset from the section's content edge: half the leftover while it is centred, and 0 while it is pinned to the leading edge"
+    },
+    {
+      "metric": "calendar.form-width",
+      "page": "/calendar/new",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 480,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the event form's width: --measure-form on a window wide enough to hold it, and the section's whole content width below that — a form that shrink-wrapped to its fields reads far narrower"
+    },
+    {
+      "metric": "calendar.form-width",
+      "page": "/calendar/new",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 480,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the event form's width: --measure-form on a window wide enough to hold it, and the section's whole content width below that — a form that shrink-wrapped to its fields reads far narrower"
+    },
+    {
+      "metric": "calendar.form-width",
+      "page": "/calendar/new",
+      "viewport": "2560x1440",
+      "theme": "dark",
+      "value": 480,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the event form's width: --measure-form on a window wide enough to hold it, and the section's whole content width below that — a form that shrink-wrapped to its fields reads far narrower"
+    },
+    {
+      "metric": "calendar.form-width",
+      "page": "/calendar/new",
+      "viewport": "2560x1440",
+      "theme": "light",
+      "value": 480,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the event form's width: --measure-form on a window wide enough to hold it, and the section's whole content width below that — a form that shrink-wrapped to its fields reads far narrower"
+    },
+    {
+      "metric": "calendar.form-width",
+      "page": "/calendar/new",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 374,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the event form's width: --measure-form on a window wide enough to hold it, and the section's whole content width below that — a form that shrink-wrapped to its fields reads far narrower"
+    },
+    {
+      "metric": "calendar.form-width",
+      "page": "/calendar/new",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 374,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the event form's width: --measure-form on a window wide enough to hold it, and the section's whole content width below that — a form that shrink-wrapped to its fields reads far narrower"
+    },
+    {
+      "metric": "calendar.form-width",
+      "page": "/calendar/new",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 480,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the event form's width: --measure-form on a window wide enough to hold it, and the section's whole content width below that — a form that shrink-wrapped to its fields reads far narrower"
+    },
+    {
+      "metric": "calendar.form-width",
+      "page": "/calendar/new",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 480,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the event form's width: --measure-form on a window wide enough to hold it, and the section's whole content width below that — a form that shrink-wrapped to its fields reads far narrower"
+    },
+    {
       "metric": "calendar.grid-above",
       "page": "/calendar",
       "viewport": "1440x900",
@@ -1721,6 +1961,86 @@
     {
       "metric": "overflow.horizontal",
       "page": "/calendar",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar/new",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar/new",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar/new",
+      "viewport": "2560x1440",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar/new",
+      "viewport": "2560x1440",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar/new",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 175,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar/new",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 175,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar/new",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 0,
+      "unit": "px",
+      "note": "scrollWidth - innerWidth: must be exactly 0, a page here never scrolls sideways"
+    },
+    {
+      "metric": "overflow.horizontal",
+      "page": "/calendar/new",
       "viewport": "768x900",
       "theme": "light",
       "value": 0,

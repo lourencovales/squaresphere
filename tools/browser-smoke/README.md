@@ -211,13 +211,16 @@ in this directory).
 
 ### What it measures
 
-272 numbers: 9 whole-page routes × 4 viewports × 2 colour schemes, less the
-metrics a viewport does not have. The calendar is four of those routes — the
-month grid, the week, day and agenda views — because its views size themselves
-independently: the month and week grids follow the window's height, the day grid
-and the agenda cap themselves at a reading measure, and a guard that measured
-only the first two passed while the day view compressed 24 hours into 541px and
-left 750px of window empty beside it. The search page is a route of its own
+304 numbers: 10 whole-page routes × 4 viewports × 2 colour schemes, less the
+metrics a viewport does not have. The calendar is five of those routes — the
+month grid, the week, day and agenda views, and the event form — because its
+views size themselves independently: the month and week grids follow the window's
+height, the day grid and the agenda cap themselves at a reading measure, and a
+guard that measured only the first two passed while the day view compressed 24
+hours into 541px and left 750px of window empty beside it. The form is a route
+because it is the surface's one measured column that is not a grid: until it was
+one, a stylesheet change could un-centre every form in the app with the guard
+green. The search page is a route of its own
 because its results are the list it exists for: the search is fixed to the
 fixture corpus, so the run measures rows rather than an empty page.
 
@@ -230,6 +233,7 @@ fixture corpus, so the run measures rows rather than an empty page.
 | height taken | `calendar.grid-height` (the month table), `calendar.week-column-height` (the hour grid's day column), each in px | `/calendar`, `/calendar?view=week` |
 | hour pitch | `calendar.hour-row-height` = the day's 24-hour row ÷ 24, so one number says what an hour is worth: `--hour-row-min` (`2.5rem`) is its floor and a tall window grows it | `/calendar?view=day` |
 | reading column | `calendar.day-grid-width` and `calendar.day-grid-left` (the day view's hour grid and its inset from the section's content edge), `calendar.agenda-width` and `calendar.agenda-left` (the agenda's day heading and its inset) = the measure one day or one list keeps, and how much of the section sits on each side of it | `/calendar?view=day`, `/calendar?view=agenda` |
+| form measure and centring | `calendar.form-width` (the event form's width: `--measure-form` on a window wide enough for it, the section's whole content width below that), `calendar.form-left` (its inset from the section's content edge) and `calendar.form-inset-delta` (that inset minus the one on the right) = 0 while the form is centred and −(the leftover) while `margin-inline: auto` is gone; the width is what catches a form centred as a shrink-wrapped box | `/calendar/new` |
 | content gap | `calendar.grid-gap`, `calendar.week-gap` = the empty page between the content's bottom edge and the footer's top edge | `/calendar`, `/calendar?view=week` |
 | horizontal overflow | `overflow.horizontal` = `documentElement.scrollWidth − window.innerWidth` | every route |
 

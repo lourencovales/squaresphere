@@ -186,6 +186,12 @@ var groups = [][]route{
 	{
 		{path: "/mail", section: "#main > section.mail", ready: ".message-row", scroll: mailScroll, probe: mailMetrics},
 		{path: "/calendar", section: "#main > section.calendar", ready: ".calendar-grid", probe: calendarMetrics},
+		// The event form is the calendar's other whole page, and the one nothing
+		// measured: /calendar/new needs no fixture of its own (the fixture calendar
+		// the agenda route already requires supplies the selects), and until it was
+		// a route here a stylesheet change could un-centre every form in the app
+		// with the guard green — the grid metrics describe grids, not the form.
+		{path: "/calendar/new", section: "#main > section.calendar", ready: ".calendar-form", probe: calendarFormMetrics},
 	},
 	{
 		// The week view is its own route because it is the other sizing rule on the
@@ -443,6 +449,12 @@ type raw struct {
 	HoursRow       *box  `json:"hoursRow"`
 	CalendarDay    *box  `json:"calendarDay"`
 	Fields         []box `json:"fields"`
+	// ContentRight is the section's content-box right edge, the sibling of
+	// ContentLeft: a form's two insets are what "centred" is made of, and
+	// neither edge on its own can say whether they are equal.
+	ContentRight *float64 `json:"contentRight"`
+	// Form is the calendar's event form (.calendar-form).
+	Form *box `json:"form"`
 }
 
 // metricsJS reads the page's boxes once. section is the route's own root section
@@ -465,10 +477,12 @@ func metricsJS(section string) string {
 	const all = (sel) => Array.from(document.querySelectorAll(sel)).map(rect);
 	const section = document.querySelector(sectionSel);
 	let contentLeft = null;
+	let contentRight = null;
 	if (section) {
 		const cs = getComputedStyle(section);
-		contentLeft = section.getBoundingClientRect().left +
-			parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft);
+		const sr = section.getBoundingClientRect();
+		contentLeft = sr.left + parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft);
+		contentRight = sr.right - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingRight);
 	}
 	return {
 		section: sectionSel,
@@ -477,6 +491,7 @@ func metricsJS(section string) string {
 		innerWidth: window.innerWidth,
 		innerHeight: window.innerHeight,
 		contentLeft: contentLeft,
+		contentRight: contentRight,
 		sectionBox: section ? rect(section) : null,
 		body: one('.mail-body'),
 		rows: all('.message-row'),
@@ -498,6 +513,7 @@ func metricsJS(section string) string {
 		hoursRow: one('.hourgrid-hours'),
 		calendarDay: one('.calendar-day'),
 		fields: all('.compose-grid > .field'),
+		form: one('.calendar-form'),
 	};
 })()`
 }
@@ -742,6 +758,41 @@ func calendarAgendaMetrics(vp viewport, r raw) ([]found, error) {
 			note: "the agenda's day heading: the reading measure a heading and its rows keep in a workspace-wide section"},
 		{name: "calendar.agenda-left", value: r.CalendarDay.Left - *r.ContentLeft, tol: tolEdge,
 			note: "the heading's inset from the section's content edge: half the content width less the column while it is centred, and 0 while it is pinned to the leading edge"},
+		overflow,
+	}, nil
+}
+
+// calendarFormMetrics reads the calendar's event form: the measure it takes, the
+// inset it leaves on the left, and the difference between that inset and the one
+// on the right. The three are one rule seen three ways, because no single number
+// holds it: a form at the measure but pinned to the leading edge has the right
+// width and a left inset of 0, and a form centred as a narrow box has both insets
+// equal and the wrong width. The symmetry is the number "centred" means, and it
+// is the one that reads −(the leftover) when `margin-inline: auto` goes away.
+//
+// It needs no fixture beyond the calendar the other routes already require:
+// /calendar/new renders the form with the fixture calendar's single option in
+// each select.
+func calendarFormMetrics(vp viewport, r raw) ([]found, error) {
+	if r.ContentLeft == nil || r.ContentRight == nil {
+		return nil, fmt.Errorf("missing section %s", r.Section)
+	}
+	if r.Form == nil {
+		return nil, errors.New("the calendar rendered no event form (.calendar-form): /calendar/new must open it")
+	}
+	overflow, err := overflowOf(r)
+	if err != nil {
+		return nil, err
+	}
+	left := r.Form.Left - *r.ContentLeft
+	right := *r.ContentRight - (r.Form.Left + r.Form.Width)
+	return []found{
+		{name: "calendar.form-width", value: r.Form.Width, tol: tolEdge,
+			note: "the event form's width: --measure-form on a window wide enough to hold it, and the section's whole content width below that — a form that shrink-wrapped to its fields reads far narrower"},
+		{name: "calendar.form-left", value: left, tol: tolEdge,
+			note: "the form's inset from the section's content edge: half the leftover while it is centred, and 0 while it is pinned to the leading edge"},
+		{name: "calendar.form-inset-delta", value: left - right, tol: tolEdge,
+			note: "the form's left inset minus its right inset: 0 while the form is centred in the section, and minus the leftover while `margin-inline: auto` is gone"},
 		overflow,
 	}, nil
 }
