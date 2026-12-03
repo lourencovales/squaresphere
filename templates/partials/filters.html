@@ -7,7 +7,7 @@
 <p class="filters-unavailable" role="status">Filter editing is unavailable: no ManageSieve server is configured.</p>
 {{else if not .Loaded}}
 <div class="filters-problem panel">
-<p class="filters-error" role="alert">{{.Error}}</p>
+<p class="filters-error status status-error" role="alert">{{.Error}}</p>
 <p class="filters-retry"><a class="btn-secondary" href="/filters" hx-get="/filters/script" hx-target="#filters" hx-swap="outerHTML">Retry</a></p>
 </div>
 {{if .Submitted}}
@@ -23,9 +23,9 @@
 </form>
 {{end}}
 {{else}}
-{{if .Error}}<p class="filters-error" role="alert">{{.Error}}</p>{{end}}
-{{if .Notice}}<p class="filters-notice" role="status">{{.Notice}}</p>{{end}}
-{{if .Warnings}}<p class="filters-warning" role="status">Server warnings: {{.Warnings}}</p>{{end}}
+{{if .Error}}<p class="filters-error status status-error" role="alert">{{.Error}}</p>{{end}}
+{{if .Notice}}<p class="filters-notice status status-success" role="status">{{.Notice}}</p>{{end}}
+{{if .Warnings}}<p class="filters-warning status status-warning" role="status">Server warnings: {{.Warnings}}</p>{{end}}
 
 <fieldset class="filters-scripts panel">
 <legend>Scripts</legend>
@@ -33,7 +33,7 @@
 <form class="filters-picker" method="get" action="/filters">
 <label for="filters-script-select">Open script</label>
 <select id="filters-script-select" name="script" hx-get="/filters/script" hx-target="#filters" hx-swap="outerHTML" hx-trigger="change">
-{{range .Scripts}}{{if .Selected}}<option value="{{.Name}}" selected>{{.Name}}{{if .Active}} (active){{end}}</option>{{else}}<option value="{{.Name}}">{{.Name}}{{if .Active}} (active){{end}}</option>{{end}}{{end}}
+{{range .Scripts}}<option value="{{.Name}}"{{if .Selected}} selected{{end}}>{{.Name}}{{if .Active}} (active){{end}}</option>{{end}}
 {{if not .Scripts}}<option value="">(no scripts yet)</option>{{end}}
 </select>
 <noscript><button type="submit">Open</button></noscript>
@@ -72,19 +72,19 @@
 <span class="filters-when">If</span>
 <span class="filters-row-controls">
 <select name="field_{{$i}}" aria-label="Match field">
-{{if eq $r.Field "all"}}<option value="all" selected>all messages</option>{{else}}<option value="all">all messages</option>{{end}}
-{{if eq $r.Field "header"}}<option value="header" selected>header</option>{{else}}<option value="header">header</option>{{end}}
-{{if eq $r.Field "from"}}<option value="from" selected>from</option>{{else}}<option value="from">from</option>{{end}}
-{{if eq $r.Field "to"}}<option value="to" selected>to</option>{{else}}<option value="to">to</option>{{end}}
-{{if eq $r.Field "subject"}}<option value="subject" selected>subject</option>{{else}}<option value="subject">subject</option>{{end}}
-{{if eq $r.Field "size"}}<option value="size" selected>size</option>{{else}}<option value="size">size</option>{{end}}
+<option value="all"{{if eq $r.Field "all"}} selected{{end}}>all messages</option>
+<option value="header"{{if eq $r.Field "header"}} selected{{end}}>header</option>
+<option value="from"{{if eq $r.Field "from"}} selected{{end}}>from</option>
+<option value="to"{{if eq $r.Field "to"}} selected{{end}}>to</option>
+<option value="subject"{{if eq $r.Field "subject"}} selected{{end}}>subject</option>
+<option value="size"{{if eq $r.Field "size"}} selected{{end}}>size</option>
 </select>
 <select name="op_{{$i}}" aria-label="Match operator">
-{{if eq $r.Op "contains"}}<option value="contains" selected>contains</option>{{else}}<option value="contains">contains</option>{{end}}
-{{if eq $r.Op "is"}}<option value="is" selected>is</option>{{else}}<option value="is">is</option>{{end}}
-{{if eq $r.Op "matches"}}<option value="matches" selected>matches</option>{{else}}<option value="matches">matches</option>{{end}}
-{{if eq $r.Op "over"}}<option value="over" selected>is over</option>{{else}}<option value="over">is over</option>{{end}}
-{{if eq $r.Op "under"}}<option value="under" selected>is under</option>{{else}}<option value="under">is under</option>{{end}}
+<option value="contains"{{if eq $r.Op "contains"}} selected{{end}}>contains</option>
+<option value="is"{{if eq $r.Op "is"}} selected{{end}}>is</option>
+<option value="matches"{{if eq $r.Op "matches"}} selected{{end}}>matches</option>
+<option value="over"{{if eq $r.Op "over"}} selected{{end}}>is over</option>
+<option value="under"{{if eq $r.Op "under"}} selected{{end}}>is under</option>
 </select>
 <input name="key_{{$i}}" value="{{$r.Key}}" placeholder="header name" aria-label="Header name">
 <input name="value_{{$i}}" value="{{$r.Value}}" placeholder="value" aria-label="Match value">
@@ -94,12 +94,12 @@
 <span class="filters-then">Then</span>
 <span class="filters-row-controls">
 <select name="action_{{$i}}" aria-label="Action">
-{{if eq $r.Action "move"}}<option value="move" selected>move to folder</option>{{else}}<option value="move">move to folder</option>{{end}}
-{{if eq $r.Action "markread"}}<option value="markread" selected>mark as read</option>{{else}}<option value="markread">mark as read</option>{{end}}
-{{if eq $r.Action "redirect"}}<option value="redirect" selected>redirect to</option>{{else}}<option value="redirect">redirect to</option>{{end}}
-{{if eq $r.Action "discard"}}<option value="discard" selected>discard</option>{{else}}<option value="discard">discard</option>{{end}}
-{{if eq $r.Action "keep"}}<option value="keep" selected>keep in inbox</option>{{else}}<option value="keep">keep in inbox</option>{{end}}
-{{if eq $r.Action "vacation"}}<option value="vacation" selected>vacation reply</option>{{else}}<option value="vacation">vacation reply</option>{{end}}
+<option value="move"{{if eq $r.Action "move"}} selected{{end}}>move to folder</option>
+<option value="markread"{{if eq $r.Action "markread"}} selected{{end}}>mark as read</option>
+<option value="redirect"{{if eq $r.Action "redirect"}} selected{{end}}>redirect to</option>
+<option value="discard"{{if eq $r.Action "discard"}} selected{{end}}>discard</option>
+<option value="keep"{{if eq $r.Action "keep"}} selected{{end}}>keep in inbox</option>
+<option value="vacation"{{if eq $r.Action "vacation"}} selected{{end}}>vacation reply</option>
 </select>
 <input name="target_{{$i}}" value="{{$r.Target}}" placeholder="folder or address" aria-label="Action target">
 <input name="message_{{$i}}" value="{{$r.Message}}" placeholder="vacation message" aria-label="Vacation message">

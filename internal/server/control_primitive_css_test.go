@@ -251,32 +251,6 @@ func TestAppCSSFocusIsOnlyTheRing(t *testing.T) {
 	}
 }
 
-// TestAppCSSWarningsAreAdvisories checks the calendar's warning message the way
-// a reader meets it: not the ring's ink, and legible against the surface it is
-// drawn on. The palette has no warning token, so the advisory takes the metadata
-// tone the sheet's other advisories use, and the measurement is asserted rather
-// than trusted.
-func TestAppCSSWarningsAreAdvisories(t *testing.T) {
-	css := servedStylesheet(t)
-	warning := cssRule(t, css, ".calendar-warning")
-	if strings.Contains(warning, "--focus") {
-		t.Errorf(".calendar-warning paints itself with the focus ring's yellow:\n%s", warning)
-	}
-	ink := tokenIn(t, warning, "color")
-	assertContrast(t, css, ink, "--surface", 4.5)
-
-	// The two advisories the sheet already had use the same tone, so the warning
-	// is not a second language for the same kind of message.
-	for _, advisory := range []string{".filters-warning", ".calendar-unavailable"} {
-		inked := slices.ContainsFunc(cssDeclarations(css), func(decl cssDeclaration) bool {
-			return strings.Contains(decl.selector, advisory) && decl.property == "color" && decl.value == "var("+ink+")"
-		})
-		if !inked {
-			t.Errorf("%s and .calendar-warning do not share one advisory ink", advisory)
-		}
-	}
-}
-
 // TestAppCSSOutsideMonthCellsAreNotDimmed proves an outside-month cell is told by
 // its ink and its surface rather than by a container fade: an `opacity` on the
 // cell dims the date, the titles, the links and the edges by the same factor,

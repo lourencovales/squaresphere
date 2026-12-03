@@ -290,7 +290,7 @@ func TestBulkMoveReportsTheDestinationRefreshFailure(t *testing.T) {
 			t.Errorf("partial move render missing %q:\n%s", want, body)
 		}
 	}
-	if strings.Contains(body, `class="message-error"`) {
+	if strings.Contains(body, `class="message-error status status-error"`) {
 		t.Errorf("a move that happened rendered the list as an error:\n%s", body)
 	}
 }

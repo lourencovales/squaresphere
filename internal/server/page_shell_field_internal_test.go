@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -134,7 +135,11 @@ func TestNoFormSurfaceRendersARetiredFieldClass(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read partials/settings.html: %v", err)
 	}
-	if got := strings.Count(string(partial), `class="settings-field-error"`); got != 2 {
+	// Matched as a class token, not as the whole attribute: the node now also
+	// carries the status primitive and may carry another shared class later, and
+	// the gate is about the node existing, not about how its class list is spelled.
+	fieldErrorNode := regexp.MustCompile(`class="[^"]*\bsettings-field-error\b`)
+	if got := len(fieldErrorNode.FindAllString(string(partial), -1)); got != 2 {
 		t.Errorf("partials/settings.html carries %d .settings-field-error nodes, want the 2 the settings form renders", got)
 	}
 }

@@ -55,7 +55,7 @@
 </form>
 <div class="search-results" id="search-results" data-source="{{.Source}}" data-focus-after-swap data-focus-target>
 {{template "search-chips" .}}
-{{if .Error}}<p class="search-error" id="search-error" role="alert"{{.ErrorFieldAttr}}>{{.Error}}</p>
+{{if .Error}}<p class="search-error status status-error" id="search-error" role="alert"{{.ErrorFieldAttr}}>{{.Error}}</p>
 {{else if .NoCriteria}}<p class="panel empty-state" role="status">Enter a search term to find messages.</p>
 {{else if .Empty}}<p class="panel empty-state" role="status">No messages match your search.</p>
 {{else}}<div class="message-rows">

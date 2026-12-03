@@ -760,7 +760,7 @@ func TestMessageViewOpenFailureRendersError(t *testing.T) {
 
 	body := renderMessageView(t, s, "/mail/message?folder=INBOX&uid=1")
 
-	if !strings.Contains(body, `class="message-error" role="alert"`) {
+	if !strings.Contains(body, `class="message-error status status-error" role="alert"`) {
 		t.Errorf("open failure notice missing:\n%s", body)
 	}
 	if strings.Contains(body, `class="message-body"`) {
@@ -779,7 +779,7 @@ func TestMessageViewMissingUIDDoesNotOpen(t *testing.T) {
 	if src.calls != 0 {
 		t.Errorf("source calls = %d, want 0 for a missing uid", src.calls)
 	}
-	if !strings.Contains(body, `class="message-error"`) {
+	if !strings.Contains(body, `class="message-error status status-error"`) {
 		t.Errorf("missing-uid notice missing:\n%s", body)
 	}
 }
@@ -791,7 +791,7 @@ func TestMessageViewNoSourceConfigured(t *testing.T) {
 
 	body := renderMessageView(t, s, "/mail/message?folder=INBOX&uid=1")
 
-	if !strings.Contains(body, `class="message-error"`) {
+	if !strings.Contains(body, `class="message-error status status-error"`) {
 		t.Errorf("unconfigured-source notice missing:\n%s", body)
 	}
 }

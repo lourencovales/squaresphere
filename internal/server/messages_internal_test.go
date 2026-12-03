@@ -248,7 +248,7 @@ func TestMessageListColdSyncFailureRendersError(t *testing.T) {
 	if store.syncCalls != 1 {
 		t.Errorf("sync attempts = %d, want 1", store.syncCalls)
 	}
-	if !strings.Contains(body, `class="message-error"`) {
+	if !strings.Contains(body, `class="message-error status status-error"`) {
 		t.Errorf("failed sync is missing the error notice:\n%s", body)
 	}
 }

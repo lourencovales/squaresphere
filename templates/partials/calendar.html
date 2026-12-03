@@ -4,9 +4,9 @@
 <h1 id="calendar-title">Calendar</h1>
 {{if not .Unavailable}}<button type="button" class="new" hx-get="/calendar/new" hx-target="#calendar" hx-swap="outerHTML">+ New event</button>{{end}}
 </div>
-{{if .Error}}<p class="calendar-error" role="alert">{{.Error}}</p>{{end}}
-{{if .Warning}}<p class="calendar-warning" role="status">{{.Warning}}</p>{{end}}
-{{if .Notice}}<p class="calendar-notice" role="status">{{.Notice}}</p>{{end}}
+{{if .Error}}<p class="calendar-error status status-error" role="alert">{{.Error}}</p>{{end}}
+{{if .Warning}}<p class="calendar-warning status status-warning" role="status">{{.Warning}}</p>{{end}}
+{{if .Notice}}<p class="calendar-notice status status-success" role="status">{{.Notice}}</p>{{end}}
 {{if .Unavailable}}
 <p class="calendar-unavailable">The calendar is unavailable.</p>
 {{else}}

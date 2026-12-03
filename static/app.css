@@ -1589,16 +1589,38 @@ a[aria-current="page"] {
   color: var(--text-muted);
 }
 
-.message-error,
-.search-error,
-.settings-error,
-.settings-field-error {
-  color: var(--danger);
+/* == shared: the status line == */
+
+/* A status line is feedback about what just happened — an error, a notice, a
+ * warning — and each surface used to restate the same ink and weight for it
+ * (message, search, settings, contacts, filters, calendar), so one pair was
+ * written down four times and could drift between them. The three polarities
+ * are declared once here. A surface keeps its own class, which lays the line out
+ * and is what `role="alert"` / `role="status"` lights up — that is the
+ * behaviour; the primitive is only the paint.
+ *
+ * The warning polarity takes `--text-muted` because the palette has no warning
+ * token of its own. That is a forced choice, not a preferred one, and it is the
+ * tone the sheet's two unavailable notices already use (`.filters-unavailable`,
+ * `.calendar-unavailable`): 5.01:1 on the panel's surface in light, 5.12:1 in
+ * dark. `--focus` is reserved for the focus ring and measured 3.28:1 as body
+ * ink, so a warning must not borrow it. */
+.status {
   font-weight: 600;
 }
 
-.settings-saved {
+.status-error {
+  color: var(--danger);
+}
+
+.status-success {
   color: var(--accent);
+  font-weight: normal;
+}
+
+.status-warning {
+  color: var(--text-muted);
+  font-weight: normal;
 }
 
 /* iMIP invitation banner in the message view (ticket 08). */
@@ -1985,15 +2007,6 @@ kbd {
   font-size: 0.9rem;
 }
 
-.contacts-notice {
-  color: var(--accent);
-}
-
-.contacts-error {
-  color: var(--danger);
-  font-weight: 600;
-}
-
 /* Filters composes as one column of panels: the script picker, the raw editor
  * and the rules builder under it in the order the builder's own instructions
  * describe (Generate Sieve fills the editor above). Each panel is the page's
@@ -2168,18 +2181,8 @@ kbd {
 /* Revert, Retry and Delete are links sitting in rows of boxed controls, so they
  * take the secondary variant's box — 45.7×22.5 next to Activate's 90×36 was the
  * measurement that first said so — from the variant itself, not from a rule here. */
-.filters-notice {
-  color: var(--accent);
-}
-
-.filters-warning,
 .filters-unavailable {
   color: var(--text-muted);
-}
-
-.filters-error {
-  color: var(--danger);
-  font-weight: 600;
 }
 
 /* The one-state failure view — the store is wired but the load failed — is a
@@ -3414,25 +3417,6 @@ kbd {
   color: var(--text-muted);
 }
 
-.calendar-error {
-  color: var(--danger);
-  font-weight: 600;
-}
-
-/* A warning is not an error, so it does not take `--danger`, and it is not the
- * focus ring either: `--focus` is reserved for the ring alone, and it measured
- * 3.28:1 as body ink in the light palette. The palette has no warning token of
- * its own — that is a palette decision, not a detail — so the advisory takes
- * `--text-muted` like the sheet's other two (`.filters-warning`,
- * `.calendar-unavailable`): 5.01:1 on the panel's surface in light, 5.12:1 in
- * dark. */
-.calendar-warning {
-  color: var(--text-muted);
-}
-
-.calendar-notice {
-  color: var(--accent);
-}
 
 /* The event form is a form surface, so it states the grammar's form measure
  * instead of running its rows across a wide pane; the rows themselves are the

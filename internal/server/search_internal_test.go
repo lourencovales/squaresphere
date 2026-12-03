@@ -196,7 +196,7 @@ func TestSearchStoreFailureRendersError(t *testing.T) {
 	body := renderSearch(t, s, "/mail/search?folder=INBOX&subject=x")
 
 	for _, want := range []string{
-		`class="search-error"`,
+		`class="search-error status status-error"`,
 		`role="alert"`,
 		"Search failed. Please try again.",
 	} {

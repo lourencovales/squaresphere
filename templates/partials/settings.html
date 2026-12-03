@@ -1,8 +1,8 @@
 {{define "settings"}}
 <section class="settings page" data-focus-after-swap aria-labelledby="settings-title" data-mode="settings">
 <h1 id="settings-title">Settings</h1>
-{{if .Saved}}<p class="settings-saved" role="status">Settings saved.</p>{{end}}
-{{if .Error}}<p class="settings-error" role="alert">{{.Error}}</p>{{end}}
+{{if .Saved}}<p class="settings-saved status status-success" role="status">Settings saved.</p>{{end}}
+{{if .Error}}<p class="settings-error status status-error" role="alert">{{.Error}}</p>{{end}}
 <form class="settings-form" method="post" action="/settings" hx-post="/settings" hx-target="closest .settings" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <fieldset class="panel">
@@ -14,47 +14,32 @@
 <p class="field">
 <label for="settings-body">Message body</label>
 <select id="settings-body" name="body_preference">
-{{if eq .BodyPreference "html"}}<option value="plain">Plain text first</option>
-<option value="html" selected>HTML when available</option>{{else}}<option value="plain" selected>Plain text first</option>
-<option value="html">HTML when available</option>{{end}}
+<option value="plain"{{if eq .BodyPreference "plain"}} selected{{end}}>Plain text first</option>
+<option value="html"{{if eq .BodyPreference "html"}} selected{{end}}>HTML when available</option>
 </select>
 </p>
 <p class="field">
 <label for="settings-density">List density</label>
 <select id="settings-density" name="list_density">
-{{if eq .ListDensity "compact"}}<option value="auto">Auto</option>
-<option value="compact" selected>Compact</option>
-<option value="comfortable">Comfortable</option>{{else if eq .ListDensity "comfortable"}}<option value="auto">Auto</option>
-<option value="compact">Compact</option>
-<option value="comfortable" selected>Comfortable</option>{{else}}<option value="auto" selected>Auto</option>
-<option value="compact">Compact</option>
-<option value="comfortable">Comfortable</option>{{end}}
+<option value="auto"{{if eq .ListDensity "auto"}} selected{{end}}>Auto</option>
+<option value="compact"{{if eq .ListDensity "compact"}} selected{{end}}>Compact</option>
+<option value="comfortable"{{if eq .ListDensity "comfortable"}} selected{{end}}>Comfortable</option>
 </select>
 </p>
 <p class="field">
 <label for="settings-dark-mail">Dark message content</label>
 <select id="settings-dark-mail" name="dark_mail">
-{{if .DarkMail}}<option value="on" selected>Invert light emails in dark mode</option>
-<option value="off">Leave emails as sent</option>{{else}}<option value="on">Invert light emails in dark mode</option>
-<option value="off" selected>Leave emails as sent</option>{{end}}
+<option value="on"{{if .DarkMail}} selected{{end}}>Invert light emails in dark mode</option>
+<option value="off"{{if not .DarkMail}} selected{{end}}>Leave emails as sent</option>
 </select>
 </p>
 <p class="field">
 <label for="settings-remote">Remote images</label>
 <select id="settings-remote" name="remote_policy">
-{{if eq .RemotePolicy "ask"}}<option value="">Use server default</option>
-<option value="ask" selected>Ask before loading</option>
-<option value="allow">Always load</option>
-<option value="never">Never load</option>{{else if eq .RemotePolicy "allow"}}<option value="">Use server default</option>
-<option value="ask">Ask before loading</option>
-<option value="allow" selected>Always load</option>
-<option value="never">Never load</option>{{else if eq .RemotePolicy "never"}}<option value="">Use server default</option>
-<option value="ask">Ask before loading</option>
-<option value="allow">Always load</option>
-<option value="never" selected>Never load</option>{{else}}<option value="" selected>Use server default</option>
-<option value="ask">Ask before loading</option>
-<option value="allow">Always load</option>
-<option value="never">Never load</option>{{end}}
+<option value=""{{if eq .RemotePolicy ""}} selected{{end}}>Use server default</option>
+<option value="ask"{{if eq .RemotePolicy "ask"}} selected{{end}}>Ask before loading</option>
+<option value="allow"{{if eq .RemotePolicy "allow"}} selected{{end}}>Always load</option>
+<option value="never"{{if eq .RemotePolicy "never"}} selected{{end}}>Never load</option>
 </select>
 </p>
 <p class="field">
@@ -88,8 +73,8 @@
 <section class="settings-identities" aria-labelledby="identities-title">
 <h2 id="identities-title">Send-as identities</h2>
 <p class="settings-hint">Send from another address on this account. Your password still signs in to the mail server; an identity only changes the From address.</p>
-{{if .IdentitySaved}}<p class="settings-saved" role="status">Identity saved.</p>{{end}}
-{{if .IdentityError}}<p class="settings-error" role="alert">{{.IdentityError}}</p>{{end}}
+{{if .IdentitySaved}}<p class="settings-saved status status-success" role="status">Identity saved.</p>{{end}}
+{{if .IdentityError}}<p class="settings-error status status-error" role="alert">{{.IdentityError}}</p>{{end}}
 {{range .Identities}}
 <fieldset class="settings-identity panel">
 <legend>{{if .Address}}{{.Address}}{{else}}Send-as identity{{end}}</legend>
@@ -108,7 +93,7 @@
 <label for="identity-{{.ID}}-reply-to">Reply-To</label>
 <input id="identity-{{.ID}}-reply-to" name="reply_to" type="email" value="{{.ReplyTo}}" placeholder="optional"{{.ErrorAttr "reply_to"}}>
 </p>
-{{if .Error}}<p class="settings-field-error" id="identity-{{.ID}}-error" role="alert">{{.Error}}</p>{{end}}
+{{if .Error}}<p class="settings-field-error status status-error" id="identity-{{.ID}}-error" role="alert">{{.Error}}</p>{{end}}
 <button type="submit">Save identity</button>
 <a class="identity-delete" href="/settings/identities/delete/confirm?identity_id={{.ID}}" hx-get="/settings/identities/delete/confirm?identity_id={{.ID}}" hx-target="closest .settings" hx-swap="outerHTML">Delete identity</a>
 </form>
@@ -131,7 +116,7 @@
 <label for="identity-new-reply-to">Reply-To</label>
 <input id="identity-new-reply-to" name="reply_to" type="email" value="{{.NewIdentity.ReplyTo}}" placeholder="optional"{{.NewIdentity.ErrorAttr "reply_to"}}>
 </p>
-{{if .NewIdentity.Error}}<p class="settings-field-error" id="identity-new-error" role="alert">{{.NewIdentity.Error}}</p>{{end}}
+{{if .NewIdentity.Error}}<p class="settings-field-error status status-error" id="identity-new-error" role="alert">{{.NewIdentity.Error}}</p>{{end}}
 <button type="submit">Add identity</button>
 </form>
 </fieldset>

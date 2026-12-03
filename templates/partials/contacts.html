@@ -1,8 +1,8 @@
 {{define "contacts"}}
 <section class="contacts page" id="contacts" aria-labelledby="contacts-title" data-mode="contacts">
 <h1 id="contacts-title">Contacts</h1>
-{{if .Notice}}<p class="contacts-notice" role="status">{{.Notice}}</p>{{end}}
-{{if .Error}}{{if .ErrorField}}<p class="contacts-error" id="contact-error" role="alert">{{.Error}}</p>{{else}}<p class="contacts-error" role="alert">{{.Error}}</p>{{end}}{{end}}
+{{if .Notice}}<p class="contacts-notice status status-success" role="status">{{.Notice}}</p>{{end}}
+{{if .Error}}{{if .ErrorField}}<p class="contacts-error status status-error" id="contact-error" role="alert">{{.Error}}</p>{{else}}<p class="contacts-error status status-error" role="alert">{{.Error}}</p>{{end}}{{end}}
 {{/* The search field's swap: the route answers with the whole contacts page, so
      hx-select picks #contacts-list out of it and outerHTML puts that region back
      (v2.0 ticket 02). It must stay this narrow — re-rendering #contacts or #main
@@ -79,7 +79,7 @@
 
 {{define "contacts-list"}}
 <div id="contacts-list" class="contacts-list panel">
-{{if .ListError}}<p class="contacts-error" role="alert">{{.ListError}}</p>{{end}}
+{{if .ListError}}<p class="contacts-error status status-error" role="alert">{{.ListError}}</p>{{end}}
 {{if .Contacts}}<ul class="contact-rows">
 {{range .Contacts}}<li class="contact-row">
 <span class="contact-name">{{.DisplayName}}</span>
