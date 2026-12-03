@@ -76,6 +76,11 @@ type AuthConfig struct {
 	// rate-limit window that locks that client out for the rest of the window.
 	// Zero uses defaultLockoutThreshold.
 	LockoutThreshold int
+	// CoarseLockoutThreshold is the number of failed logins from one client
+	// address across all usernames in a rate-limit window that locks that
+	// address out, so a spray spread over many usernames still hits a ceiling.
+	// Zero uses defaultCoarseLockoutThreshold.
+	CoarseLockoutThreshold int
 	// IdleTTL expires a session that has gone unused for this long, in addition
 	// to the absolute TTL. Zero uses defaultIdleTTL.
 	IdleTTL time.Duration
@@ -96,6 +101,16 @@ const defaultRateWindow = 15 * time.Minute
 // triggers a temporary lockout. Because the window is fixed, the lockout is
 // bounded: the counter resets when the window rolls over.
 const defaultLockoutThreshold = 5
+
+// defaultCoarseLockoutThreshold is the failed-login count from one client
+// address, all usernames together, within one rate window that locks the
+// address out. It is deliberately an order of magnitude above the keyed
+// threshold: a NAT, a carrier gateway or an office egress shares one address
+// between legitimate users, each of whom may mistype a password a few times, so
+// a dozen users behind one address can plausibly spend a few dozen failures in
+// fifteen minutes. Fifty leaves that headroom while still capping a spray, which
+// the keyed limiter never sees because it gives each username one or two guesses.
+const defaultCoarseLockoutThreshold = 50
 
 // defaultIdleTTL is the inactivity span after which a session expires even
 // before its absolute TTL.

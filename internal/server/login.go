@@ -369,45 +369,82 @@ func (s *Server) loginError(w http.ResponseWriter, r *http.Request, status int, 
 	}
 }
 
-// failureReservation is one authentication attempt's reserved slot in the
-// failure counter, and the window it was reserved in. The zero value is
-// "nothing reserved": it is what a server with no failure counter yields, and
-// releaseAttempt is a no-op for it.
+// failureReservation is one authentication attempt's reserved slots in the
+// failure counters, and the window they were reserved in. An attempt holds up to
+// two: the keyed slot (address and username) and the coarse slot (address
+// alone). The zero value is "nothing reserved": it is what a server with no
+// failure counter yields, and releaseAttempt is a no-op for it.
 type failureReservation struct {
-	key         string
-	windowStart time.Time
-	reserved    bool
+	key            string
+	coarseKey      string
+	windowStart    time.Time
+	reserved       bool
+	coarseReserved bool
 }
 
 // reserveAttempt atomically reserves one failure slot for the client's address
 // and username before the mail server is touched, and reports whether the
-// client is now past the lockout threshold. Reserving before authenticating is
+// client is now past a lockout threshold. Reserving before authenticating is
 // what closes the check-then-act race: IncrementFailure advances the counter and
 // returns the count in one statement, so of a concurrent burst only the
 // threshold's worth of requests get a count at or below it, and every later one
 // is refused without authenticating. The previous window is added in too, so a
 // burst straddling the fixed-window boundary cannot spend the threshold twice.
-// A reservation for a client that is over the threshold is deliberately left in
+// A reservation for a client that is over a threshold is deliberately left in
 // place: it keeps the lock engaged while the client keeps knocking.
+//
+// Two counters guard the attempt. The keyed one (failureKey) bounds the guesses
+// at one address for one username, and is what turns a victim's username into a
+// lockout only for the address that is guessing it. The coarse one is keyed on
+// the address alone, and is what a spray cannot walk around: guessing one
+// password at a time across a hundred usernames never reaches the keyed
+// threshold for any of them, so without it the only ceiling on an address's
+// guesses would be the spray's patience. An attempt the keyed counter has
+// already refused does not spend the coarse budget, so one account's hammering
+// cannot exhaust the budget a shared egress needs.
+//
+// A counter that cannot be written cannot enforce its lockout, so each fails
+// open on its own: a store outage does not take the login page down with it, and
+// a coarse-counter failure leaves the keyed verdict standing.
 func (s *Server) reserveAttempt(r *http.Request, username string) (res failureReservation, locked bool) {
 	if s.auth.Failures == nil {
 		return failureReservation{}, false
 	}
-	window := s.rateWindow()
-	start := time.Now().Truncate(window)
+	start := time.Now().Truncate(s.rateWindow())
 	key := s.failureKey(r, username)
-	count, err := s.auth.Failures.IncrementFailure(r.Context(), key, start)
+	count, err := s.reserveFailureSlot(r, key, start)
 	if err != nil {
-		// A counter that cannot be written cannot enforce a lockout; the same
-		// fail-open the counters have always had, so a store outage does not
-		// take the login page down with it.
 		s.logger.ErrorContext(r.Context(), "login: reserve failure slot",
 			"request_id", RequestID(r.Context()), "error", err)
 		return failureReservation{}, false
 	}
-	res = failureReservation{key: key, windowStart: start, reserved: true}
+	res.key, res.windowStart, res.reserved = key, start, true
+	if count > s.lockoutThreshold() {
+		return res, true
+	}
+
+	coarseKey := s.coarseFailureKey(r)
+	coarse, err := s.reserveFailureSlot(r, coarseKey, start)
+	if err != nil {
+		s.logger.ErrorContext(r.Context(), "login: reserve coarse failure slot",
+			"request_id", RequestID(r.Context()), "error", err)
+		return res, false
+	}
+	res.coarseKey, res.coarseReserved = coarseKey, true
+	return res, coarse > s.coarseLockoutThreshold()
+}
+
+// reserveFailureSlot advances key's counter for the window beginning at start
+// and returns the count including the previous window, so a burst across the
+// window boundary cannot spend a threshold twice. An unreadable previous window
+// is logged and left out: the current window alone still bounds the client.
+func (s *Server) reserveFailureSlot(r *http.Request, key string, start time.Time) (int, error) {
+	count, err := s.auth.Failures.IncrementFailure(r.Context(), key, start)
+	if err != nil {
+		return 0, err
+	}
 	if reader, ok := s.auth.Failures.(FailureReader); ok {
-		prev, err := reader.FailureCount(r.Context(), key, start.Add(-window))
+		prev, err := reader.FailureCount(r.Context(), key, start.Add(-s.rateWindow()))
 		if err != nil {
 			s.logger.ErrorContext(r.Context(), "login: read previous-window failures",
 				"request_id", RequestID(r.Context()), "error", err)
@@ -415,19 +452,23 @@ func (s *Server) reserveAttempt(r *http.Request, username string) (res failureRe
 			count += prev
 		}
 	}
-	return res, count > s.lockoutThreshold()
+	return count, nil
 }
 
-// releaseAttempt undoes the reservation for an attempt that never reached the
+// releaseAttempt undoes the reservations for an attempt that never reached the
 // mail server, so an outage neither counts toward a lockout nor locks a client
 // out. A release failure is logged and not surfaced: the request has already
 // failed for its own reason.
 func (s *Server) releaseAttempt(ctx context.Context, res failureReservation) {
-	if !res.reserved {
-		return
+	if res.reserved {
+		if err := s.auth.Failures.ReleaseFailure(ctx, res.key, res.windowStart); err != nil {
+			s.logger.ErrorContext(ctx, "login: release failure slot", "error", err)
+		}
 	}
-	if err := s.auth.Failures.ReleaseFailure(ctx, res.key, res.windowStart); err != nil {
-		s.logger.ErrorContext(ctx, "login: release failure slot", "error", err)
+	if res.coarseReserved {
+		if err := s.auth.Failures.ReleaseFailure(ctx, res.coarseKey, res.windowStart); err != nil {
+			s.logger.ErrorContext(ctx, "login: release coarse failure slot", "error", err)
+		}
 	}
 }
 
@@ -449,6 +490,15 @@ func (s *Server) retryAfter(windowStart time.Time) int {
 // trimmed so case or whitespace cannot split one client's windows.
 func (s *Server) failureKey(r *http.Request, username string) string {
 	return "login:ip:" + s.clientIP(r) + "|user:" + strings.ToLower(strings.TrimSpace(username))
+}
+
+// coarseFailureKey names the counter an address's failures accumulate in across
+// every username it tries. The prefix keeps it out of clearFailures' reach: a
+// successful login clears the client's own keyed history but not its address's
+// coarse budget, or an attacker holding one valid account could reset the budget
+// after every threshold's worth of guesses at other accounts.
+func (s *Server) coarseFailureKey(r *http.Request) string {
+	return "login:coarse:ip:" + s.clientIP(r)
 }
 
 // clearFailures drops the client's failure history after a successful login, so
@@ -499,6 +549,14 @@ func (s *Server) rateWindow() time.Duration {
 		return s.auth.RateWindow
 	}
 	return defaultRateWindow
+}
+
+// coarseLockoutThreshold returns the configured per-address lockout threshold.
+func (s *Server) coarseLockoutThreshold() int {
+	if s.auth.CoarseLockoutThreshold > 0 {
+		return s.auth.CoarseLockoutThreshold
+	}
+	return defaultCoarseLockoutThreshold
 }
 
 // lockoutThreshold returns the configured failed-login lockout threshold.

@@ -186,18 +186,25 @@ func (f *fakeUserStore) GetUser(_ context.Context, id int64) (store.User, error)
 }
 
 type fakeFailureCounter struct {
-	mu     sync.Mutex
-	total  int
-	counts map[string]int
+	mu sync.Mutex
+	// errPrefix makes IncrementFailure fail for every key with this prefix, so a
+	// test can break one counter (say the coarse one) and leave the other whole.
+	errPrefix string
+	counts    map[string]int
 }
+
+// errFailureStore is the failure a fake counter reports when errPrefix matches.
+var errFailureStore = errors.New("failure store unavailable")
 
 func (f *fakeFailureCounter) IncrementFailure(_ context.Context, key string, windowStart time.Time) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.errPrefix != "" && strings.HasPrefix(key, f.errPrefix) {
+		return 0, errFailureStore
+	}
 	if f.counts == nil {
 		f.counts = map[string]int{}
 	}
-	f.total++
 	wk := failureWindowKey(key, windowStart)
 	f.counts[wk]++
 	return f.counts[wk], nil
@@ -236,12 +243,6 @@ func (f *fakeFailureCounter) ClearFailures(_ context.Context, key string) error 
 // plus the window start.
 func failureWindowKey(key string, windowStart time.Time) string {
 	return key + "|" + windowStart.UTC().Format(time.RFC3339Nano)
-}
-
-func (f *fakeFailureCounter) value() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.total
 }
 
 func (f *fakeFailureCounter) countFor(key string, windowStart time.Time) int {
@@ -423,8 +424,14 @@ func TestLoginPostBadCredentialsIsGenericAndCountsFailure(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", rec.Code)
 	}
-	if got := f.failures.value(); got != 1 {
-		t.Errorf("failure counter = %d, want 1", got)
+	// One attempt spends two slots: the keyed counter and the address's coarse
+	// counter, so a spray across usernames is bounded by the second.
+	window := time.Now().Truncate(f.srv.rateWindow())
+	if got := f.failures.countFor("login:ip:192.0.2.1|user:alice@example.org", window); got != 1 {
+		t.Errorf("keyed failure counter = %d, want 1", got)
+	}
+	if got := f.failures.countFor("login:coarse:ip:192.0.2.1", window); got != 1 {
+		t.Errorf("coarse failure counter = %d, want 1", got)
 	}
 	if f.sessions.count() != 0 {
 		t.Errorf("session was created despite rejected credentials")
@@ -758,6 +765,116 @@ func TestLoginConcurrentBurstRespectsLockoutThreshold(t *testing.T) {
 	}
 	if unexpected != 0 {
 		t.Errorf("unexpected status codes = %d, want 0", unexpected)
+	}
+}
+
+// postFrom submits one login attempt as the client at remoteAddr, so a test can
+// act from more than one address.
+func (f *loginFixture) postFrom(t *testing.T, remoteAddr, username, password string) int {
+	t.Helper()
+	token, cookie := f.csrfToken(t)
+	req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(url.Values{
+		"csrf_token": {token},
+		"username":   {username},
+		"password":   {password},
+	}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.RemoteAddr = remoteAddr
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	f.srv.Handler().ServeHTTP(rec, req)
+	return rec.Code
+}
+
+// TestLoginCoarseLockoutSpansUsernames is the falsifier for the audit finding
+// that the limiter had no ceiling over a spray: the keyed limiter is per
+// (client address, username), so guesses spread across many usernames never
+// trip any single counter. The coarse counter is keyed on the address alone, so
+// a spray from one address is refused after coarseLockoutThreshold attempts even
+// though no single username ever reaches the keyed threshold.
+func TestLoginCoarseLockoutSpansUsernames(t *testing.T) {
+	const coarse = 3
+	f := newLoginFixture(t, func(c *AuthConfig) { c.CoarseLockoutThreshold = coarse })
+	f.auth.err = auth.ErrInvalidCredentials
+
+	for i := range coarse {
+		if code := f.postFrom(t, "192.0.2.1:1234", fmt.Sprintf("spray%d@example.org", i), "wrong"); code != http.StatusUnauthorized {
+			t.Fatalf("spray attempt %d status = %d, want 401: no single username is over the keyed threshold yet", i+1, code)
+		}
+	}
+	if got := f.failures.countFor("login:ip:192.0.2.1|user:spray0@example.org", time.Now().Truncate(f.srv.rateWindow())); got != 1 {
+		t.Fatalf("keyed count for one sprayed username = %d, want 1", got)
+	}
+	if code := f.postFrom(t, "192.0.2.1:1234", "spray-late@example.org", "wrong"); code != http.StatusTooManyRequests {
+		t.Fatalf("spray attempt after the coarse cap = %d, want 429: the address's spread of guesses has no ceiling", code)
+	}
+}
+
+// TestLoginCoarseLockoutNotSpentByOneAccountsFailures proves the two limiters do
+// not double-charge a single account: once the keyed limiter has locked an
+// address out for one username, its refusals are refused before the address's
+// coarse budget is touched, so one account's hammering cannot spend the budget
+// a whole NAT shares.
+func TestLoginCoarseLockoutNotSpentByOneAccountsFailures(t *testing.T) {
+	f := newLoginFixture(t)
+	f.auth.err = auth.ErrInvalidCredentials
+
+	for range 20 {
+		if code := f.postFrom(t, "192.0.2.1:1234", "alice@example.org", "wrong"); code != http.StatusUnauthorized && code != http.StatusTooManyRequests {
+			t.Fatalf("status = %d, want 401 or the keyed 429", code)
+		}
+	}
+	window := time.Now().Truncate(f.srv.rateWindow())
+	coarseCount := f.failures.countFor("login:coarse:ip:192.0.2.1", window)
+	if coarseCount > f.srv.lockoutThreshold() {
+		t.Errorf("coarse count after 20 failures for one username = %d, want at most the keyed threshold %d", coarseCount, f.srv.lockoutThreshold())
+	}
+
+	// A different account from the same address is untouched by that hammering.
+	f.auth.err = nil
+	if code := f.postFrom(t, "192.0.2.1:1234", "bob@example.org", "s3cret"); code != http.StatusSeeOther {
+		t.Errorf("a second account from the same address after one account's hammering = %d, want 303", code)
+	}
+}
+
+// TestLoginCoarseLockoutScopedToAddress proves the coarse cap is per address: an
+// address that has spent its budget does not lock out a client somewhere else.
+func TestLoginCoarseLockoutScopedToAddress(t *testing.T) {
+	f := newLoginFixture(t, func(c *AuthConfig) { c.CoarseLockoutThreshold = 2 })
+	f.auth.err = auth.ErrInvalidCredentials
+
+	for i := range 2 {
+		if code := f.postFrom(t, "192.0.2.1:1234", fmt.Sprintf("spray%d@example.org", i), "wrong"); code != http.StatusUnauthorized {
+			t.Fatalf("spray attempt %d status = %d, want 401", i+1, code)
+		}
+	}
+	if code := f.postFrom(t, "192.0.2.1:1234", "spray-late@example.org", "wrong"); code != http.StatusTooManyRequests {
+		t.Fatalf("sprayed address status = %d, want 429", code)
+	}
+	if code := f.postFrom(t, "198.51.100.7:4321", "elsewhere@example.org", "wrong"); code != http.StatusUnauthorized {
+		t.Errorf("an unrelated address status = %d, want 401: the coarse cap leaked across addresses", code)
+	}
+}
+
+// TestLoginCoarseLockoutFailsOpen proves a coarse counter that cannot be written
+// neither refuses the login nor disables the keyed limiter: the same fail-open
+// the keyed counter has always had.
+func TestLoginCoarseLockoutFailsOpen(t *testing.T) {
+	f := newLoginFixture(t, func(c *AuthConfig) { c.CoarseLockoutThreshold = 1 })
+	f.failures.errPrefix = "login:coarse:"
+	f.auth.err = auth.ErrInvalidCredentials
+
+	for i := range 4 {
+		if code := f.postFrom(t, "192.0.2.1:1234", fmt.Sprintf("spray%d@example.org", i), "wrong"); code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d status = %d, want 401: a coarse counter outage must not refuse the login", i+1, code)
+		}
+	}
+	// The keyed limiter is unaffected by the coarse counter's outage.
+	for range f.srv.lockoutThreshold() {
+		f.postFrom(t, "192.0.2.1:1234", "alice@example.org", "wrong")
+	}
+	if code := f.postFrom(t, "192.0.2.1:1234", "alice@example.org", "wrong"); code != http.StatusTooManyRequests {
+		t.Errorf("keyed lockout status during a coarse counter outage = %d, want 429", code)
 	}
 }
 
