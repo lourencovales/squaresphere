@@ -80,10 +80,12 @@ func TestListFoldersReadsSpecialUseAttributes(t *testing.T) {
 			{name: "Entwürfe", attrs: []string{`\Drafts`}},
 			{name: "Papierkorb", attrs: []string{`\Trash`}},
 			{name: "Spamverdacht", attrs: []string{`\Junk`}},
+			{name: "Altes", attrs: []string{`\Archive`}},
 		},
 	})
 
 	roots := listFolders(t, srv)
+	assertSpecialUse(t, roots, "Altes", imap.SpecialUseArchive)
 	assertSpecialUse(t, roots, "Gesendet", imap.SpecialUseSent)
 	assertSpecialUse(t, roots, "Entwürfe", imap.SpecialUseDrafts)
 	assertSpecialUse(t, roots, "Papierkorb", imap.SpecialUseTrash)

@@ -146,10 +146,10 @@ func (s *Server) folderTree(ctx context.Context, user *AuthUser, current string)
 		return nil, current
 	}
 	nodes = listArgs.Folders
-	// The attention folders sit after INBOX, which the tree order has to show: an
-	// account that created them in an earlier session gets them from LIST in
-	// whatever order the server reports.
-	pinAttentionFolders(nodes)
+	// LIST order is the server's business — one account's is Trash, Drafts,
+	// Junk, Sent — so the tree is ranked by role here, once, for every surface
+	// that renders it (the sidebar, the OOB swap, the move destinations).
+	orderFolders(nodes)
 	if markSelected(nodes, current) {
 		return nodes, current
 	}
@@ -204,27 +204,55 @@ const (
 	AttentionSetAside = "Set Aside"
 )
 
-// attentionFolderRank orders the folder tree's top level: INBOX first, then the
-// two attention folders, then every other folder in the server's own order
-// (D17's sidebar entries, kept to two pins by D20).
-func attentionFolderRank(name string) int {
-	switch name {
-	case defaultFolder:
+// folderRoleRank orders the folder list by what a folder is for, which is the
+// only property that makes an order legible: a reader's inbox, then the folders
+// they write into, then the ones things arrive in, then their own folders, and
+// the one they hope never to need last.
+//
+// The role is the server's RFC 6154 attribute, not the display name. Names are
+// localised and user-editable — an account can hold a "Sent" that is really its
+// junk folder — so ranking on them would sort by coincidence. The inbox is the
+// exception and not a name match either: IMAP reserves INBOX, case-insensitively,
+// as the one mailbox name a server may not rename, and it is the fact this order
+// is built around.
+func folderRoleRank(n *FolderNode) int {
+	if strings.EqualFold(n.Name, defaultFolder) {
 		return 0
-	case AttentionReplyLater:
+	}
+	switch n.SpecialUse {
+	case imap.SpecialUseDrafts:
 		return 1
-	case AttentionSetAside:
+	case imap.SpecialUseSent:
 		return 2
-	default:
+	case imap.SpecialUseArchive:
 		return 3
+	case imap.SpecialUseJunk:
+		return 4
+	case imap.SpecialUseNone:
+		return 5
+	case imap.SpecialUseTrash:
+		return 6
+	default:
+		return 5
 	}
 }
 
-// pinAttentionFolders puts the two attention folders after INBOX without
-// touching anything else: the sort is stable and ranks only those three names,
-// so the rest of the tree keeps the order the server reported.
-func pinAttentionFolders(nodes []*FolderNode) {
+// orderFolders ranks the folder tree by role at every level and, within a rank,
+// alphabetically by case-folded name. LIST returns the mailboxes in whatever
+// order the server keeps them — an account whose LIST order is Trash, Drafts,
+// Junk, Sent rendered exactly that — so the order is imposed here rather than
+// inherited. Folders that carry no special-use attribute keep a place of their
+// own, after the roles and before trash: they are the user's own folders, so
+// they sort alphabetically among themselves, and trash stays last because it is
+// where a reader goes on purpose, not on the way anywhere.
+func orderFolders(nodes []*FolderNode) {
 	slices.SortStableFunc(nodes, func(a, b *FolderNode) int {
-		return cmp.Compare(attentionFolderRank(a.Name), attentionFolderRank(b.Name))
+		if r := cmp.Compare(folderRoleRank(a), folderRoleRank(b)); r != 0 {
+			return r
+		}
+		return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 	})
+	for _, n := range nodes {
+		orderFolders(n.Children)
+	}
 }

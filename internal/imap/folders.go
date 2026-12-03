@@ -26,6 +26,10 @@ const (
 	SpecialUseTrash
 	// SpecialUseJunk is the folder holding spam.
 	SpecialUseJunk
+	// SpecialUseArchive is the folder holding archived messages. It is last
+	// because the values above are shipped: the folder list renders the role as
+	// data-special-use, so inserting one would renumber the others.
+	SpecialUseArchive
 )
 
 // Folder is one mailbox discovered by Client.ListFolders. The hierarchy is
@@ -192,6 +196,8 @@ func specialUseFromAttrs(attrs []imap.MailboxAttr) (SpecialUse, bool) {
 			return SpecialUseTrash, true
 		case imap.MailboxAttrJunk:
 			return SpecialUseJunk, true
+		case imap.MailboxAttrArchive:
+			return SpecialUseArchive, true
 		}
 	}
 	return SpecialUseNone, false
@@ -215,6 +221,8 @@ var specialUseNames = map[string]SpecialUse{
 	"junk e-mail":      SpecialUseJunk,
 	"junk email":       SpecialUseJunk,
 	"bulk mail":        SpecialUseJunk,
+	"archive":          SpecialUseArchive,
+	"archives":         SpecialUseArchive,
 }
 
 // specialUseFromName infers a role from a mailbox's leaf name.
