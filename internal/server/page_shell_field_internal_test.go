@@ -49,8 +49,10 @@ func formSurfaceRows(t *testing.T) []formSurfaceRow {
 		{
 			name: "compose",
 			body: composeFragment(t),
+			// Compose states no wide row: every field takes the form's one measure
+			// (design triage 2026-12-02, decision 6), so the variant this list used
+			// to carry on the subject, message and attachment rows is gone.
 			rows: []string{`id="compose-to"`, `id="compose-cc"`, `id="compose-bcc"`, `id="compose-subject"`, `id="compose-body"`, `id="compose-attachments"`},
-			wide: []string{`id="compose-subject"`, `id="compose-body"`, `id="compose-attachments"`},
 		},
 		{
 			name: "settings",

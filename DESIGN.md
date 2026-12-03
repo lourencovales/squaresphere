@@ -262,12 +262,24 @@ content rather than the measure. Compose has no label column: every row is the
 `.field` primitive — label above control — and the surface is a column rather than
 a field. A whole-page compose takes the page column (`calc(var(--measure-form) *
 2 + var(--pane-gap))`) and a compose swapped into the mailbox pane takes the pane,
-because what is written there is open-ended content. The address rows keep
-`--measure-form` — an address is a short token input, and the form's least-read
-control must not take its widest lane — while the rows that *are* the form's own
-content (subject, message, attachments) take the surface's column through
-`.field--wide`, so the subject and the message box share both ink edges
-(`TestAppCSSComposeHasNoLabelColumn`, `TestAppCSSComposeTakesTheSurfaceColumn`).
+because what is written there is open-ended content. Every row then takes that one
+measure: the field primitive's `--measure-form` cap is released inside the
+surface, so the address rows, the subject and the message box share both ink
+edges and one left edge runs down the page. The form has a single measure, not
+three (`TestAppCSSComposeHasNoLabelColumn`, `TestAppCSSComposeTakesTheSurfaceColumn`,
+`TestAppCSSComposeFieldsShareTheSurfaceMeasure`).
+
+Compose's actions — Save draft and Send — are the first row of the form, beside
+the surface's title at its right end, in the document as well as on the screen:
+the row is in the markup above the fields rather than left last and lifted by
+CSS, so keyboard focus and screen-reader order follow what is drawn (WCAG 2.4.3)
+at the cost of reaching Send before the fields. Save draft stays the first submit
+button in document order, so implicit submission saves a draft.
+Compose is also the second surface the shell hands its height to: the section, its
+form and the row holding the message box are one column that takes the slack above
+the footer, and the box grows into what is left instead of carrying a
+viewport-height floor of its own
+(`TestComposeActionsPrecedeTheFields`, `TestAppCSSComposeMessageBoxFitsThePage`).
 The calendar page states its own placement and no cap: the shell already yields to
 a workspace, and a second page measure there made the month grid the narrowest
 surface in the app (`TestAppCSSCalendarIsInsetWithoutDoublePadding`).

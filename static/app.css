@@ -217,7 +217,11 @@ a[aria-current="page"] {
  * calendar page is one flex item that grows into it and passes it down (see
  * `#main > .calendar`). Declared here, with the shell, because it is the shell's
  * stretched height that is being spent; the mailbox is not included, because its
- * panes are sized by its content and the page scrolls. */
+ * panes are sized by its content and the page scrolls. A whole-page compose takes
+ * the same height for the same reason: the form inside it fits the window instead
+ * of running past the footer, and its message box takes what is left (see
+ * `#main > .compose > form`). */
+#main:has(> .compose),
 #main:has(> .calendar:not(.confirm-delete)) {
   display: flex;
   flex-direction: column;
@@ -3935,32 +3939,95 @@ textarea {
 }
 
 /* Compose's heading is the surface's title, so it takes the one shared step the
- * page titles take; it is the h2 the section names itself with. */
+ * page titles take; it is the h2 the section names itself with. The actions sit
+ * beside it in the same row, so the heading carries no margin of its own. */
 #compose-title {
+  margin: 0;
   font-size: var(--text-title);
+}
+
+/* The title and the action row are the form's first row: the actions stay at the
+ * top right, beside the name of the surface, however long the body runs. The row
+ * is the first thing in the form in the document too (design triage 2026-12-02,
+ * decision 6) — the move is in the markup, not a CSS `order`, so focus and
+ * screen-reader order follow it (WCAG 2.4.3). */
+.compose-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
 }
 
 /* A whole-page compose has no pane to sit in, so it centres its capped column in
  * the shell and stands a rung clear of the viewport edge and of the status
  * footer, the way the help page and the login panel do, rather than hugging the
  * left edge of a wide window. Inside a pane the section is already a child of
- * `.mail-pane`, whose padding is the inset, so this rule does not reach it. */
+ * `.mail-pane`, whose padding is the inset, so this rule does not reach it.
+ *
+ * It is also the column the form is fitted into: the shell hands a whole-page
+ * compose the height above the footer (see the `#main:has(> .compose)` rule with
+ * the shell), and the section passes it down to its form, so the fields fit the
+ * window instead of running past the footer. */
 #main > .compose {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   margin: var(--space-4) auto;
+}
+
+/* The form is the page's content, so it is the column that takes the height:
+ * the header row and the fields above the message keep their own size and the
+ * message row takes what is left. */
+#main > .compose > form {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 /* One column for the whole form: every row is a .field, so the rows share one
  * rhythm instead of a label column — and the rhythm is the primitive's own
- * bottom margin. A grid gap here would stack on that margin and space the rows
- * a rung apart from the fieldset between them. */
+ * bottom margin. A gap here would stack on that margin and space the rows a rung
+ * apart from the fieldset between them. The column spends the height it is given
+ * on the message row (below), so it stacks rather than rows on a grid. */
 .compose-grid {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Every row of the form takes the surface's measure, so one left edge runs down
+ * the page (design triage 2026-12-02, decision 6). The rows are the shared .field
+ * primitive, which caps itself at --measure-form for a form's shorter values;
+ * here the whole form is the surface and the cap is released, so Subject and the
+ * message box no longer sit in a wider lane than the address rows. */
+.compose .field {
+  max-width: none;
+}
+
+/* The row holding the message box is the row that grows: the paragraph the reader
+ * writes is the surface's content, so it takes the slack the field rows above it
+ * leave rather than a fixed height of its own. Selected by the control it holds
+ * rather than by a second class on the row — the row is the shared .field
+ * primitive, and a class of its own would be a field-layout class beside it. */
+.compose .field:has(> textarea) {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 /* rows="12" stays as the no-CSS fallback; with the stylesheet on, the message
- * box is the form's dominant control and never shorter than 40vh. */
+ * box fills the row it is given, down to the phone's control height — inside the
+ * mailbox pane, where there is no height to inherit, the row is content height
+ * and the box is its twelve rows. It was `min-height: 40vh`, which at 1440x900
+ * pushed the box's bottom edge under the sticky footer: a floor on a box inside a
+ * column that already knows its height cuts the box instead of fitting it. */
 .compose textarea {
-  min-height: 40vh;
+  flex: 1 1 auto;
+  min-height: var(--control-height-touch);
   resize: vertical;
 }
 
@@ -4027,10 +4094,11 @@ textarea {
 }
 
 /* The request indicator owns a track on this surface, not just a line: the
- * uploading line sits between the message box and the actions row, so a line
- * inserted when a request starts would push "Save draft"/"Send" down the page
- * and back again when it finishes. It reserves the same height as the status
- * block below the form, so both states occupy one slot and nothing moves. */
+ * uploading line closes the form, under the message box, so a line inserted when
+ * a request starts would push the page's last row and grow the page by a line
+ * and shrink it back when the request finishes. It reserves the same height as
+ * the status block after the form, so both states occupy one slot and nothing
+ * moves. */
 #compose-uploading {
   min-height: var(--control-height);
 }
@@ -4059,13 +4127,21 @@ textarea {
 /* Save draft comes first in the markup so a stray Enter saves a draft instead
  * of sending. No `order` override: the visual order follows the document
  * order, so keyboard focus and reading order agree — Save draft on the left,
- * the primary Send on the right. The row wraps rather than overflowing when the
- * sent completion puts two long labels in it on a phone. */
+ * the primary Send on the right. The row is the form's header row's at the top
+ * of the page (`.compose-header`), and the sent completion's row is the nav this
+ * margin was written for, so the row wraps rather than overflowing when the sent
+ * completion puts two long labels in it on a phone. */
 .compose-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
   margin: var(--space-3) 0 0;
+}
+
+/* In the header row the actions are the row's second half, so the row's own
+ * margin spaces them from the fields; the action row takes none of its own. */
+.compose-header .compose-actions {
+  margin: 0;
 }
 
 /* Send is the compose view's primary action, so the surface's other actions —

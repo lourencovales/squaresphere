@@ -22,10 +22,11 @@ func composeCSSSection(t *testing.T, css string) string {
 	return section
 }
 
-// TestAppCSSStylesComposeSurface proves the stylesheet carries the v1.3 compose
-// section: the row grid, the 40vh message box,
-// the attachment control with its file-selector button, and the compact file
-// list the script fills.
+// TestAppCSSStylesComposeSurface proves the stylesheet carries the compose
+// section: the one-column row grid, the message box that grows into the height
+// the page gives it, the attachment control with its file-selector button, and
+// the compact file list the script fills. The `min-height: 40vh` this test used to
+// pin is gone with the floor it asserted (TestAppCSSComposeMessageBoxFitsThePage).
 func TestAppCSSStylesComposeSurface(t *testing.T) {
 	rec := get(t, "/static/app.css")
 	if rec.Code != http.StatusOK {
@@ -42,7 +43,7 @@ func TestAppCSSStylesComposeSurface(t *testing.T) {
 
 	for _, want := range []string{
 		".compose-grid",
-		"min-height: 40vh",
+		".compose-header",
 		".compose-file-control",
 		"::file-selector-button",
 		".compose-file-list",

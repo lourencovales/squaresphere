@@ -12,11 +12,13 @@ import (
 // surface, not a field: it takes the page column's two form measures and the pane
 // gap on the whole-page route and the whole work area inside the mailbox pane
 // (ticket 13), instead of the single field measure that made a 2560-wide screen
-// show a 480px strip. The address rows keep --measure-form — a mailbox address is
-// a short token input — while the editor rows release it to the surface's column,
-// so `.field--wide` finally means what it says and the subject and the message box
-// still share both ink edges. The measure is stated twice, once per home, and a
-// row that grew a width of its own would show up as a third.
+// show a 480px strip. The measure is stated once per home — the page column on
+// the page route, the pane inside the mailbox — and every row of the form takes
+// that one measure, so a second left edge cannot appear. This replaces the
+// three-width shape it used to pin, where the address rows kept --measure-form
+// and only the subject and message rows took the surface's column (design triage
+// 2026-12-02, decision 6; the rows' own measure is asserted by
+// TestAppCSSComposeFieldsShareTheSurfaceMeasure).
 func TestAppCSSComposeTakesTheSurfaceColumn(t *testing.T) {
 	css := servedStylesheet(t)
 	section := composeCSSSection(t, css)
@@ -28,8 +30,10 @@ func TestAppCSSComposeTakesTheSurfaceColumn(t *testing.T) {
 	if pane := cssRule(t, css, ".mail-pane > .compose"); !strings.Contains(pane, "max-width: none") {
 		t.Errorf("a compose inside the mailbox pane is still a strip, not the pane's content:\n%s", pane)
 	}
-	if got := composeMeasureDecls(section); got != 2 {
-		t.Errorf("the compose section states %d measures, want the surface's two homes and no row of its own", got)
+	// The surface's two homes and the rows' release of the primitive's cap: any
+	// other max-width in the section is a measure of a row's own.
+	if got := composeMeasureDecls(section); got != 3 {
+		t.Errorf("the compose section states %d max-widths, want the surface's two homes and the rows' single `none`", got)
 	}
 	if rule := cssRule(t, css, ".compose-grid"); strings.Contains(rule, "max-width") || strings.Contains(rule, "\n  width:") {
 		t.Errorf(".compose-grid states a width of its own; the surface's measure already caps it:\n%s", rule)

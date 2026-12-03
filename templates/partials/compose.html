@@ -1,6 +1,5 @@
 {{define "compose"}}
 <section id="compose" class="compose panel" aria-labelledby="compose-title" data-mode="compose">
-<h2 id="compose-title">New message</h2>
 {{template "compose-draft" .}}
 <!-- htmx 4's `changed` trigger modifier compares the listening element's own
      .value; on this form that is undefined, so it would never fire. Debounce
@@ -17,6 +16,25 @@
       hx-indicator:inherited="#compose-uploading"
       hx-trigger="submit, input delay:3s" hx-disable="find button">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<!-- The title and the action row are one row at the top of the form (design
+     triage 2026-12-02, decision 6): Send, Save draft and the draft actions stay
+     reachable however long the body runs, instead of falling below the fold.
+     The row is inside the form so the buttons submit it and hx-disable="find
+     button" still finds them, and it is above the fields in the document as
+     well as on the screen — a row left last and lifted by a CSS `order` would
+     put keyboard focus and screen-reader order out of step with what is drawn
+     (WCAG 2.4.3). The price: the user reaches Send before the fields. Save draft
+     is the first submit button in document order, so HTML implicit submission
+     (Enter in To or Subject) still saves a draft rather than sending. -->
+<div class="compose-header">
+<h2 id="compose-title">New message</h2>
+<div class="compose-actions">
+<button type="submit" class="btn-secondary">Save draft</button>
+<button type="submit" class="btn-primary" formaction="/compose/send"
+        hx-post="/compose/send" hx-select="#compose-status" hx-target="#compose-status" hx-swap="outerHTML"
+        hx-disable="this">Send</button>
+</div>
+</div>
 {{if .InReplyTo}}<input type="hidden" name="in_reply_to" value="{{.InReplyTo}}">{{end}}
 {{if .References}}<input type="hidden" name="references" value="{{.References}}">{{end}}
 <!-- The rows are <div>s, not <p>s: the attachment row carries a <ul> of chosen
@@ -43,7 +61,7 @@
 <input id="compose-bcc" name="bcc" type="text" autocomplete="off" value="{{.Bcc}}" list="contact-suggestions">
 </div>
 {{if .Suggestions}}<datalist id="contact-suggestions">{{range .Suggestions}}<option value="{{.Email}}">{{.Name}}</option>{{end}}</datalist>{{end}}
-<div class="field field--wide">
+<div class="field">
 <label for="compose-subject">Subject</label>
 <input id="compose-subject" name="subject" type="text" value="{{.Subject}}">
 </div>
@@ -54,11 +72,11 @@
 {{else}}<label><input type="radio" name="body_format" value="text" checked> Plain text</label>
 <label><input type="radio" name="body_format" value="html"> HTML</label>{{end}}
 </fieldset>
-<div class="field field--wide">
+<div class="field">
 <label for="compose-body">Message</label>
 <textarea id="compose-body" name="body" rows="12">{{.Body}}</textarea>
 </div>
-<div class="field field--wide">
+<div class="field">
 <label for="compose-attachments">Attachments</label>
 <input class="compose-file-control" id="compose-attachments" name="attachments" type="file" multiple data-compose-files>
 <span class="compose-hint">up to {{.MaxSizeLabel}} per message</span>
@@ -73,16 +91,6 @@
 </div>
 </div>
 <p id="compose-uploading" class="compose-uploading htmx-indicator" role="status">Sending…</p>
-<!-- Save draft is the first submit button in document order: HTML implicit
-     submission (Enter in To or Subject) activates the first submit button, and
-     a stray Enter must save a draft rather than send the message. The row keeps
-     that order visually too, so focus order and reading order agree. -->
-<div class="compose-actions">
-<button type="submit" class="btn-secondary">Save draft</button>
-<button type="submit" class="btn-primary" formaction="/compose/send"
-        hx-post="/compose/send" hx-select="#compose-status" hx-target="#compose-status" hx-swap="outerHTML"
-        hx-disable="this">Send</button>
-</div>
 </form>
 <div id="compose-status" class="compose-status" role="status">{{template "compose-status" .}}</div>
 </section>

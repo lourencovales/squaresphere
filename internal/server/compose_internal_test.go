@@ -308,9 +308,13 @@ func TestComposeFormAttachmentHooks(t *testing.T) {
 	}
 }
 
-// TestComposeFormGridHooks pins the markup the compose grid styles: the shared
-// .field rows, the full-width variant on the subject and message rows, and the
-// rows=12 fallback that keeps the message box usable with CSS off.
+// TestComposeFormGridHooks pins the markup the compose grid styles: every row is
+// the shared .field row, no row carries the .field--wide variant, and the rows=12
+// fallback keeps the message box usable with CSS off. The old assertion pinned the
+// three-width shape — .field--wide on the subject and message rows and a plain
+// .field on the addresses — which design triage 2026-12-02 decision 6 replaced:
+// every field now shares the form's one measure, so a variant class on any row
+// would be the second left edge the decision removed.
 func TestComposeFormGridHooks(t *testing.T) {
 	body := composeFragment(t)
 
@@ -328,10 +332,13 @@ func TestComposeFormGridHooks(t *testing.T) {
 			t.Errorf("%s takes the full width; it is a plain .field row: %s", field, row)
 		}
 	}
-	for _, wide := range []string{`id="compose-subject"`, `id="compose-body"`} {
-		row := fieldRowTag(t, body, wide)
-		if !slices.Contains(classTokens(row), "field--wide") {
-			t.Errorf("%s is not in a .field--wide row: %s", wide, row)
+	for _, row := range []string{`id="compose-subject"`, `id="compose-body"`, `id="compose-attachments"`} {
+		tag := fieldRowTag(t, body, row)
+		if !slices.Contains(classTokens(tag), "field") {
+			t.Errorf("%s is not in a .field row: %s", row, tag)
+		}
+		if slices.Contains(classTokens(tag), "field--wide") {
+			t.Errorf("%s still carries the .field--wide variant; every compose row shares the form's measure: %s", row, tag)
 		}
 	}
 	if !strings.Contains(body, `rows="12"`) {

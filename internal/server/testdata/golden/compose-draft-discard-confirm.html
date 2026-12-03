@@ -74,7 +74,6 @@
 <section class="mail-pane panel" id="mail-pane" aria-label="Compose">
 
 <section id="compose" class="compose panel" aria-labelledby="compose-title" data-mode="compose">
-<h2 id="compose-title">New message</h2>
 
 <div id="compose-draft" class="compose-draft">
 
@@ -96,6 +95,16 @@
       hx-trigger="submit, input delay:3s" hx-disable="find button">
 <input type="hidden" name="csrf_token" value="">
 
+<div class="compose-header">
+<h2 id="compose-title">New message</h2>
+<div class="compose-actions">
+<button type="submit" class="btn-secondary">Save draft</button>
+<button type="submit" class="btn-primary" formaction="/compose/send"
+        hx-post="/compose/send" hx-select="#compose-status" hx-target="#compose-status" hx-swap="outerHTML"
+        hx-disable="this">Send</button>
+</div>
+</div>
+
 
 
 <div class="compose-grid">
@@ -113,7 +122,7 @@
 <input id="compose-bcc" name="bcc" type="text" autocomplete="off" value="" list="contact-suggestions">
 </div>
 
-<div class="field field--wide">
+<div class="field">
 <label for="compose-subject">Subject</label>
 <input id="compose-subject" name="subject" type="text" value="">
 </div>
@@ -122,11 +131,11 @@
 <label><input type="radio" name="body_format" value="text" checked> Plain text</label>
 <label><input type="radio" name="body_format" value="html"> HTML</label>
 </fieldset>
-<div class="field field--wide">
+<div class="field">
 <label for="compose-body">Message</label>
 <textarea id="compose-body" name="body" rows="12"></textarea>
 </div>
-<div class="field field--wide">
+<div class="field">
 <label for="compose-attachments">Attachments</label>
 <input class="compose-file-control" id="compose-attachments" name="attachments" type="file" multiple data-compose-files>
 <span class="compose-hint">up to 1 MB per message</span>
@@ -136,13 +145,6 @@
 </div>
 </div>
 <p id="compose-uploading" class="compose-uploading htmx-indicator" role="status">Sending…</p>
-
-<div class="compose-actions">
-<button type="submit" class="btn-secondary">Save draft</button>
-<button type="submit" class="btn-primary" formaction="/compose/send"
-        hx-post="/compose/send" hx-select="#compose-status" hx-target="#compose-status" hx-swap="outerHTML"
-        hx-disable="this">Send</button>
-</div>
 </form>
 <div id="compose-status" class="compose-status" role="status">
 
