@@ -257,6 +257,129 @@ a[aria-current="page"] {
   border-radius: var(--radius);
 }
 
+/* == shared: controls == */
+
+/* Form controls carry no component styling of their own, so they would fall
+ * back to the browser's chrome, which is a grey from outside either palette.
+ * Paint them from the tokens instead; both palettes declare every token here,
+ * so one shared block serves both themes.
+ * `input[type="file"]` is left alone on purpose: its inner button is not
+ * styleable, so recolouring the outer box would half-paint it. */
+input:not([type="file"]),
+select,
+textarea {
+  background: var(--control-bg);
+  border: 1px solid var(--border-control);
+  color: var(--text);
+  border-radius: var(--radius);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-muted);
+}
+
+/* A plain button's paint, and the paint a boxed anchor-buttons takes: the
+ * secondary variant is the same fill and edge stated as a class, and the mail
+ * toolbar's Search link wears it too (`.mail-search-link`), because the control
+ * scale below matches elements and classes together and an anchor has no
+ * element rule of its own to fall back to. */
+button,
+.mail-search-link {
+  background: var(--surface-muted);
+  border: 1px solid var(--border-control);
+  color: var(--text);
+  border-radius: var(--radius);
+}
+
+/* A disabled control says so three ways, and only one of them is a colour: the
+ * ink drops to the metadata tone, the edge to the decorative boundary, and the
+ * cursor refuses the click. Filters renders disabled Activate and Delete
+ * branches and htmx disables compose's Send mid-request, so without this rule a
+ * control that cannot act looks exactly like one that can. It is stated once, as
+ * a group, and takes no new colour token: every declaration is a role the
+ * contrast table already measures. */
+button:disabled,
+input:disabled,
+select:disabled,
+textarea:disabled {
+  color: var(--text-muted);
+  border-color: var(--border);
+  cursor: not-allowed;
+}
+
+input[type="checkbox"],
+input[type="radio"],
+progress {
+  accent-color: var(--accent);
+}
+
+/* The control scale (v1.7): one height and one padding for every text field,
+ * select, button and textarea, so a form's rows line up and no surface invents
+ * its own box size. The platform's checkbox and radio keep their indicator size
+ * — a tick is not a control-height box — and a file input keeps its own box,
+ * whose inner button is not styleable here. A surface that needs a different
+ * height states it in its own rule (the docked action bar does, below in the
+ * 48rem query). */
+input:not([type="file"], [type="checkbox"], [type="radio"]),
+select,
+button,
+textarea,
+a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
+  min-height: var(--control-height);
+  padding: var(--control-pad-block) var(--control-pad-inline);
+  font: inherit;
+}
+
+/* The box's other half: a control's padding and edge are inside the width the
+ * layout gives it, and a control is allowed to be narrower than the width its
+ * own `size`/`cols` hint asks for. Neither is a surface's decision to restate. */
+input:not([type="file"], [type="checkbox"], [type="radio"]),
+select,
+textarea {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* An anchor that acts as a button is a box, so it lines its label up the way a
+ * button does instead of riding the baseline of the text beside it, and it
+ * carries no underline. This is the one base both halves of the control scale
+ * share; the variants above and below supply the paint.
+ *
+ * The anchor branch is written as `a:where(...)` on purpose: the element plus a
+ * zero-specificity class list keeps the base at the element's own weight, so a
+ * surface that has deliberately compacted a link-button — the reader's action
+ * row (`.message-reply`, `.message-delete`) — still wins with its own class and
+ * keeps its smaller box. */
+a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+/* The scale's second step. On a phone a control is a thumb target, so every
+ * one of them takes the 44px height the message actions established in v1.6 —
+ * the target is a property of the scale, not of the surfaces that remembered
+ * to restate it. The docked action bar is the one exception: it is a fixed
+ * 5rem budget that already holds two rows, so its own controls keep the
+ * compact step and can never push the bar past the height the list and the
+ * footer reserve for it. */
+@media (max-width: 48rem) {
+  input:not([type="file"], [type="checkbox"], [type="radio"]),
+  select,
+  button,
+  textarea,
+  a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
+    min-height: var(--control-height-touch);
+  }
+
+  .bulk-actions select,
+  .bulk-actions button {
+    min-height: 0;
+  }
+}
+
 /* == shared: the panel == */
 
 /* DESIGN.md's panel component, declared once: a surface fill, a border edge, the
@@ -3909,127 +4032,6 @@ kbd {
 @media (max-width: 48rem) {
   .mode-bar {
     display: none;
-  }
-}
-
-/* Form controls carry no component styling of their own, so they would fall
- * back to the browser's chrome, which is a grey from outside either palette.
- * Paint them from the tokens instead; both palettes declare every token here,
- * so one shared block serves both themes.
- * `input[type="file"]` is left alone on purpose: its inner button is not
- * styleable, so recolouring the outer box would half-paint it. */
-input:not([type="file"]),
-select,
-textarea {
-  background: var(--control-bg);
-  border: 1px solid var(--border-control);
-  color: var(--text);
-  border-radius: var(--radius);
-}
-
-input::placeholder,
-textarea::placeholder {
-  color: var(--text-muted);
-}
-
-/* A plain button's paint, and the paint a boxed anchor-buttons takes: the
- * secondary variant is the same fill and edge stated as a class, and the mail
- * toolbar's Search link wears it too (`.mail-search-link`), because the control
- * scale below matches elements and classes together and an anchor has no
- * element rule of its own to fall back to. */
-button,
-.mail-search-link {
-  background: var(--surface-muted);
-  border: 1px solid var(--border-control);
-  color: var(--text);
-  border-radius: var(--radius);
-}
-
-/* A disabled control says so three ways, and only one of them is a colour: the
- * ink drops to the metadata tone, the edge to the decorative boundary, and the
- * cursor refuses the click. Filters renders disabled Activate and Delete
- * branches and htmx disables compose's Send mid-request, so without this rule a
- * control that cannot act looks exactly like one that can. It is stated once, as
- * a group, and takes no new colour token: every declaration is a role the
- * contrast table already measures. */
-button:disabled,
-input:disabled,
-select:disabled,
-textarea:disabled {
-  color: var(--text-muted);
-  border-color: var(--border);
-  cursor: not-allowed;
-}
-
-input[type="checkbox"],
-input[type="radio"],
-progress {
-  accent-color: var(--accent);
-}
-
-/* The control scale (v1.7): one height and one padding for every text field,
- * select, button and textarea, so a form's rows line up and no surface invents
- * its own box size. The platform's checkbox and radio keep their indicator size
- * — a tick is not a control-height box — and a file input keeps its own box,
- * whose inner button is not styleable here. A surface that needs a different
- * height states it in its own rule (the docked action bar does, below in the
- * 48rem query). */
-input:not([type="file"], [type="checkbox"], [type="radio"]),
-select,
-button,
-textarea,
-a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
-  min-height: var(--control-height);
-  padding: var(--control-pad-block) var(--control-pad-inline);
-  font: inherit;
-}
-
-/* The box's other half: a control's padding and edge are inside the width the
- * layout gives it, and a control is allowed to be narrower than the width its
- * own `size`/`cols` hint asks for. Neither is a surface's decision to restate. */
-input:not([type="file"], [type="checkbox"], [type="radio"]),
-select,
-textarea {
-  box-sizing: border-box;
-  min-width: 0;
-  max-width: 100%;
-}
-
-/* An anchor that acts as a button is a box, so it lines its label up the way a
- * button does instead of riding the baseline of the text beside it, and it
- * carries no underline. This is the one base both halves of the control scale
- * share; the variants above and below supply the paint.
- *
- * The anchor branch is written as `a:where(...)` on purpose: the element plus a
- * zero-specificity class list keeps the base at the element's own weight, so a
- * surface that has deliberately compacted a link-button — the reader's action
- * row (`.message-reply`, `.message-delete`) — still wins with its own class and
- * keeps its smaller box. */
-a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
-  display: inline-flex;
-  align-items: center;
-  text-decoration: none;
-}
-
-/* The scale's second step. On a phone a control is a thumb target, so every
- * one of them takes the 44px height the message actions established in v1.6 —
- * the target is a property of the scale, not of the surfaces that remembered
- * to restate it. The docked action bar is the one exception: it is a fixed
- * 5rem budget that already holds two rows, so its own controls keep the
- * compact step and can never push the bar past the height the list and the
- * footer reserve for it. */
-@media (max-width: 48rem) {
-  input:not([type="file"], [type="checkbox"], [type="radio"]),
-  select,
-  button,
-  textarea,
-  a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
-    min-height: var(--control-height-touch);
-  }
-
-  .bulk-actions select,
-  .bulk-actions button {
-    min-height: 0;
   }
 }
 

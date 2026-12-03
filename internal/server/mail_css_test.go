@@ -85,23 +85,14 @@ func TestAppCSSQuickFilterChipsAreControls(t *testing.T) {
 // TestAppCSSQuickFilterChipsScrollAtPhoneWidth proves the chip row stays one row
 // below 48rem and scrolls inside itself, so three chips cannot push the count
 // and the first messages off the screen.
+//
+// The lookup names the selector instead of reading from the sheet's first 48rem
+// block: the sheet owns several such blocks (the control scale's touch step comes
+// before the surfaces), and "first" was never the invariant — the chip row being
+// scoped to a width query is.
 func TestAppCSSQuickFilterChipsScrollAtPhoneWidth(t *testing.T) {
 	css := servedStylesheet(t)
-	start := strings.Index(css, "@media (max-width: 48rem)")
-	if start < 0 {
-		t.Fatal("app.css has no 48rem width query")
-	}
-	// The rules inside the query are indented, so the exact-selector lookup the
-	// other stylesheet tests use cannot find them.
-	phone := css[start:]
-	at := strings.Index(phone, ".quick-filter-chips {")
-	if at < 0 {
-		t.Fatalf("the 48rem query has no .quick-filter-chips rule:\n%s", phone)
-	}
-	rule := phone[at:]
-	if end := strings.Index(rule, "\n  }"); end >= 0 {
-		rule = rule[:end]
-	}
+	rule := cssRuleInMedia(t, css, "(max-width: 48rem)", ".quick-filter-chips")
 	for _, want := range []string{
 		"flex-wrap: nowrap",
 		"overflow-x: auto",
