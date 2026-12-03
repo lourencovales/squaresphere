@@ -564,8 +564,15 @@ a[aria-current="page"] {
  * the page. Left alone it sat on the pane's leading inset while the form sat in
  * the middle, which read as two alignments stacked (design triage 2026-12-02,
  * decision 4). The results below keep the pane's width; only the heading moved. */
+/* The heading is a flex item of the row, so its box shrink-wraps its text and
+ * sits at the row's leading edge: `text-align: center` centres the glyphs
+ * inside a box already at the left, and the heading's centre stayed ~535px
+ * from the form's centre at 1440 (v2.0 UI review, item 3). Auto inline margins
+ * absorb the row's free space on both sides, which is what puts the box on the
+ * form's axis. */
 .search-toolbar h1 {
 	margin: 0;
+	margin-inline: auto;
 	font-size: var(--text-title);
 	text-align: center;
 }
@@ -1545,12 +1552,17 @@ a[aria-current="page"] {
 }
 
 /* The view opens with the same return link (aerion ticket 12): the closing link
- * is at the foot (below), a page-length scroll away below 48rem. Above the
- * breakpoint this leading copy is rendered but not painted (display: none), so
- * only the foot link is painted there and the wide view keeps the order it had;
- * below it both the leading and the foot link are exposed, by design. */
+ * is at the foot (below), a page-length scroll away below 48rem. It is painted
+ * at every width and leads the article in reading order, above the headers and
+ * the body, so leaving the message never depends on scrolling to its foot
+ * (v2.0 UI review, item 1). It is the closing link's own destination and
+ * handler, not a second one, and the message action row carries no return link
+ * for it to duplicate. */
 .message-back-top {
-  display: none;
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  margin-bottom: var(--space-2);
 }
 
 /* Everything below the action row is the message's content column: it holds the
@@ -1897,6 +1909,17 @@ kbd {
 .contact-form,
 .contacts-list {
   min-width: 0;
+}
+
+/* The contact form is a form, so the panel is the form measure rather than the
+ * page column: its fields already cap at `--measure-form`, and a panel 948px
+ * wide holding fields 480px wide read as a box with a form somewhere inside it
+ * (v2.0 UI review, item 4). The panel takes the fields' measure and keeps the
+ * page's leading edge, the edge the search strip above it and the list below it
+ * start on; the measure is capped, not centred, so the surface stays one
+ * alignment. */
+.contact-form {
+  max-width: var(--measure-form);
 }
 
 /* Every row of the contact form — name, emails, organization, job title, the
@@ -3275,6 +3298,33 @@ kbd {
   display: block;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+/* A 15- or 20-minute occurrence is shorter than the two lines the title and the
+ * time occupy, so the block's fixed `--height` plus `overflow: hidden` cut the
+ * time off in the middle of a glyph (v2.0 UI review, item 5). The template
+ * marks a block shorter than those two lines with `short` — the class is the
+ * server's, not a measurement in script — and the block then shows one line:
+ * the time and the title share it, the title taking the ellipsis. Its floor is
+ * that one line, a couple of pixels more than the shortest quarter-hour block,
+ * so the line is drawn whole instead of clipped; the event's own label still
+ * carries the title and the full time. */
+.grid-event.short {
+  padding-block: 0;
+  min-height: var(--space-4);
+  line-height: 1.15;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.grid-event.short .title,
+.grid-event.short .time {
+  display: inline;
+  white-space: nowrap;
+}
+
+.grid-event.short .title {
+  padding-left: var(--space-1);
 }
 
 .grid-event:focus-visible {

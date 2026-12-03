@@ -29,10 +29,21 @@
 <div class="compose-header">
 <h2 id="compose-title">New message</h2>
 <div class="compose-actions">
+<!-- The sending state is mirrored here, beside the control that started it: the
+     #compose-uploading line closes the form, under a 12-row body, so on a long
+     draft it is below the fold and Send gave no feedback at all (v2.0 UI review,
+     item 2). This cell is the Send button's own indicator (`hx-indicator`), so
+     only a send paints it — an autosave still reports into #compose-uploading —
+     and it keeps the .htmx-indicator rule's hidden-but-reserved box, so the row
+     does not move when the request starts. The button disables itself for the
+     request's lifetime (hx-disable), which htmx undoes when the request ends,
+     success or failure: a failed send returns the button to enabled with the
+     error in #compose-status, so the form is never stranded. -->
+<span id="compose-sending" class="compose-sending htmx-indicator" role="status">Sending…</span>
 <button type="submit" class="btn-secondary">Save draft</button>
 <button type="submit" class="btn-primary" formaction="/compose/send"
         hx-post="/compose/send" hx-select="#compose-status" hx-target="#compose-status" hx-swap="outerHTML"
-        hx-disable="this">Send</button>
+        hx-indicator="#compose-sending" hx-disable="this">Send</button>
 </div>
 </div>
 {{if .InReplyTo}}<input type="hidden" name="in_reply_to" value="{{.InReplyTo}}">{{end}}

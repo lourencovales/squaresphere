@@ -92,10 +92,12 @@
 <div class="compose-header">
 <h2 id="compose-title">New message</h2>
 <div class="compose-actions">
+
+<span id="compose-sending" class="compose-sending htmx-indicator" role="status">Sending…</span>
 <button type="submit" class="btn-secondary">Save draft</button>
 <button type="submit" class="btn-primary" formaction="/compose/send"
         hx-post="/compose/send" hx-select="#compose-status" hx-target="#compose-status" hx-swap="outerHTML"
-        hx-disable="this">Send</button>
+        hx-indicator="#compose-sending" hx-disable="this">Send</button>
 </div>
 </div>
 

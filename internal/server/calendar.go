@@ -352,6 +352,21 @@ func (b gridBlock) Height() string { return gridPercent(b.HeightPct) }
 func (b gridBlock) Left() string   { return gridPercent(b.LeftPct) }
 func (b gridBlock) Width() string  { return gridPercent(b.WidthPct) }
 
+// shortEventMinutes is the duration under which a block is too short for the
+// two lines its title and time occupy. Measured in the week grid, one line of
+// the block's type is 14.4px with 3.2px of vertical padding: 45 minutes is the
+// first duration whose box clears both lines, so anything shorter is marked
+// for the one-line variant.
+const shortEventMinutes = 45
+
+// Short reports whether the occurrence is too brief to draw its title and time
+// as two lines. The template sets the block's class from it rather than
+// measuring the rendered box in script, so the variant is decided where the
+// geometry is, and the block's accessible label still names the full time.
+func (b gridBlock) Short() bool {
+	return b.End.Sub(b.Start) < shortEventMinutes*time.Minute
+}
+
 // The scope of an edit or delete on a recurring event: one instance or the
 // whole series. "This and future" is out (ticket 04: Radicale has no
 // THISANDFUTURE).

@@ -447,12 +447,15 @@ func TestAppCSSMessageContentHoldsTheProseMeasure(t *testing.T) {
 // by design. Inside the query the leading one is shown as a touch-sized link on
 // the leading edge. It is a show/hide at either width, not a raise and not a
 // motion.
-func TestAppCSSMessageLeadsWithTheBackLinkOnlyBelowTheBreakpoint(t *testing.T) {
+func TestAppCSSMessageLeadsWithTheBackLinkAtEveryWidth(t *testing.T) {
 	css := servedStylesheet(t)
 
 	wide := cssRule(t, css, ".message-back-top")
-	if !strings.Contains(wide, "display: none") {
-		t.Errorf("the leading Back link is painted above the breakpoint, so the wide view exposes two:\n%s", wide)
+	if strings.Contains(wide, "display: none") {
+		t.Errorf("the leading Back link is hidden above the breakpoint, so the wide view has no return affordance above the body (v2.0 UI review, item 1):\n%s", wide)
+	}
+	if !strings.Contains(wide, "display: inline-flex") {
+		t.Errorf("the leading Back link is not painted above the breakpoint:\n%s", wide)
 	}
 
 	narrow := phoneRule(t, css, ".message-back-top")
@@ -787,6 +790,9 @@ func TestAppCSSSearchHeadingSharesTheFormAxis(t *testing.T) {
 	}
 
 	heading := cssRule(t, css, ".search-toolbar h1")
+	if got := cssOptional(heading, "margin-inline"); got != "auto" {
+		t.Errorf("the heading is a flex item of the row, so it shrink-wraps at the row's leading edge and text-align cannot move it onto the form's axis (margin-inline: %q):\n%s", got, heading)
+	}
 	if got := cssOptional(heading, "text-align"); got != "center" {
 		t.Errorf("the search heading is not centred on the form's axis (text-align: %q):\n%s", got, heading)
 	}
