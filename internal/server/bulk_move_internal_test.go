@@ -123,8 +123,8 @@ func TestBulkMoveMovesTheSetToTheDestination(t *testing.T) {
 	if !strings.Contains(body, "Moved 2 messages to Sent.") {
 		t.Errorf("the list does not name the count and destination:\n%s", body)
 	}
-	if store.lastQuery.Page != 2 {
-		t.Errorf("list re-rendered page = %d, want 2", store.lastQuery.Page)
+	if store.lastQuery().Page != 2 {
+		t.Errorf("list re-rendered page = %d, want 2", store.lastQuery().Page)
 	}
 }
 
@@ -250,10 +250,10 @@ func TestBulkMoveRendersTheFilteredList(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	want := listFilter{Text: "invoice", Unread: true}
-	if store.lastQuery.Filter != want.storeFilter() {
-		t.Errorf("re-rendered list filter = %+v, want %+v", store.lastQuery.Filter, want.storeFilter())
+	if store.lastQuery().Filter != want.storeFilter() {
+		t.Errorf("re-rendered list filter = %+v, want %+v", store.lastQuery().Filter, want.storeFilter())
 	}
-	if !store.lastQuery.Filtering {
+	if !store.lastQuery().Filtering {
 		t.Error("re-rendered list is not marked as filtered")
 	}
 	body := rec.Body.String()

@@ -108,8 +108,8 @@ func TestDeleteActionDeletesAndRendersList(t *testing.T) {
 	if q.Mailbox != "INBOX" || q.UID != 2 {
 		t.Errorf("delete query mailbox/uid = %q/%d, want INBOX/2", q.Mailbox, q.UID)
 	}
-	if store.lastQuery.Page != 2 {
-		t.Errorf("list page = %d, want 2 (the page the control was on)", store.lastQuery.Page)
+	if store.lastQuery().Page != 2 {
+		t.Errorf("list page = %d, want 2 (the page the control was on)", store.lastQuery().Page)
 	}
 	if body := rec.Body.String(); !strings.Contains(body, `class="message-list"`) {
 		t.Errorf("delete response is not the list fragment:\n%s", body)

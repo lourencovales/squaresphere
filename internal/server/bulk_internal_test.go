@@ -209,8 +209,8 @@ func TestBulkFlagSetsFlaggedOnTheSet(t *testing.T) {
 	if !strings.Contains(body, "Flagged 2 messages") {
 		t.Errorf("list does not report what the flag did:\n%s", body)
 	}
-	if store.lastQuery.Page != 2 {
-		t.Errorf("list re-rendered page = %d, want 2", store.lastQuery.Page)
+	if store.lastQuery().Page != 2 {
+		t.Errorf("list re-rendered page = %d, want 2", store.lastQuery().Page)
 	}
 }
 
@@ -558,10 +558,10 @@ func TestBulkFlagRendersTheFilteredList(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	want := listFilter{Text: "invoice", Unread: true}
-	if store.lastQuery.Filter != want.storeFilter() {
-		t.Errorf("re-rendered list filter = %+v, want %+v", store.lastQuery.Filter, want.storeFilter())
+	if store.lastQuery().Filter != want.storeFilter() {
+		t.Errorf("re-rendered list filter = %+v, want %+v", store.lastQuery().Filter, want.storeFilter())
 	}
-	if store.lastQuery.Filtering != true {
+	if store.lastQuery().Filtering != true {
 		t.Error("re-rendered list is not marked as filtered")
 	}
 	if body := rec.Body.String(); !strings.Contains(body, `<input type="hidden" name="q" value="invoice">`) {
@@ -586,8 +586,8 @@ func TestBulkDeleteRendersTheFilteredList(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	want := listFilter{Text: "invoice", Attachments: true}
-	if store.lastQuery.Filter != want.storeFilter() {
-		t.Errorf("re-rendered list filter = %+v, want %+v", store.lastQuery.Filter, want.storeFilter())
+	if store.lastQuery().Filter != want.storeFilter() {
+		t.Errorf("re-rendered list filter = %+v, want %+v", store.lastQuery().Filter, want.storeFilter())
 	}
 	if body := rec.Body.String(); !strings.Contains(body, `<input type="hidden" name="attachments" value="1">`) {
 		t.Errorf("the re-rendered list lost the filter:\n%s", body)

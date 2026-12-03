@@ -77,7 +77,7 @@ func TestMessageListPassesFilterToStore(t *testing.T) {
 
 	renderMessages(t, s, "/mail/messages?folder=INBOX&q=invoice&unread=1&attachments=1")
 
-	if !store.lastQuery.Filtering {
+	if !store.lastQuery().Filtering {
 		t.Error("filtered request reached the store with Filtering = false")
 	}
 	want := cache.ListFilter{
@@ -85,17 +85,17 @@ func TestMessageListPassesFilterToStore(t *testing.T) {
 		NotFlags:    imap.FlagSeen,
 		Attachments: true,
 	}
-	if store.lastQuery.Filter != want {
-		t.Errorf("store filter = %+v, want %+v", store.lastQuery.Filter, want)
+	if store.lastQuery().Filter != want {
+		t.Errorf("store filter = %+v, want %+v", store.lastQuery().Filter, want)
 	}
 
 	unfiltered := &fakeMessageStore{}
 	renderMessages(t, messageTestServer(t, unfiltered), "/mail/messages?folder=INBOX")
-	if unfiltered.lastQuery.Filtering {
+	if unfiltered.lastQuery().Filtering {
 		t.Error("plain folder request reached the store with Filtering = true")
 	}
-	if unfiltered.lastQuery.Filter != (cache.ListFilter{}) {
-		t.Errorf("plain folder request carried filter %+v, want the zero value", unfiltered.lastQuery.Filter)
+	if unfiltered.lastQuery().Filter != (cache.ListFilter{}) {
+		t.Errorf("plain folder request carried filter %+v, want the zero value", unfiltered.lastQuery().Filter)
 	}
 }
 
@@ -107,11 +107,11 @@ func TestMessageListResetsPageWhenFiltering(t *testing.T) {
 
 	body := renderMessages(t, s, "/mail/messages?folder=INBOX&page=3&q=invoice")
 
-	if store.lastQuery.Page != 1 {
-		t.Errorf("store page = %d, want 1 while filtering", store.lastQuery.Page)
+	if store.lastQuery().Page != 1 {
+		t.Errorf("store page = %d, want 1 while filtering", store.lastQuery().Page)
 	}
-	if store.lastOffset != 0 {
-		t.Errorf("store offset = %d, want 0 while filtering", store.lastOffset)
+	if store.lastListOffset() != 0 {
+		t.Errorf("store offset = %d, want 0 while filtering", store.lastListOffset())
 	}
 	if strings.Contains(body, "pager-newer") {
 		t.Errorf("filtered page offered a newer link, but it is the first page:\n%s", body)

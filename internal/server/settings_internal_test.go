@@ -310,8 +310,8 @@ func TestMessagePageHonorsUserPageSize(t *testing.T) {
 	user.PageSize = 2
 	page := s.messagePage(t.Context(), user, "INBOX", 1, listFilter{})
 
-	if fake.lastQuery.PageSize != 2 {
-		t.Errorf("store PageSize = %d, want 2", fake.lastQuery.PageSize)
+	if fake.lastQuery().PageSize != 2 {
+		t.Errorf("store PageSize = %d, want 2", fake.lastQuery().PageSize)
 	}
 	if len(page.Messages) != 2 {
 		t.Fatalf("messages = %d, want 2", len(page.Messages))

@@ -194,8 +194,8 @@ func TestAttentionReportsACreateFailureAndLeavesTheMessage(t *testing.T) {
 	}
 	// The source list is re-read, so the rows the user was looking at come back;
 	// the notice replaces them, as it does for every failed batch action.
-	if store.listCalls != 1 {
-		t.Errorf("list reads = %d, want the source list re-rendered once", store.listCalls)
+	if store.listCount() != 1 {
+		t.Errorf("list reads = %d, want the source list re-rendered once", store.listCount())
 	}
 }
 
@@ -286,11 +286,11 @@ func TestAttentionKeepsTheQuickFilter(t *testing.T) {
 	if q := bulk.moveCalls[0].query; q.Page != 2 || q.Filter.Text != "quarterly" || !q.Filter.Unread {
 		t.Errorf("move query = page %d filter %+v, want page 2 with the quarterly unread filter", q.Page, q.Filter)
 	}
-	if got := store.lastQuery.Filter; got.Text != "quarterly" || got.NotFlags&imap.FlagSeen == 0 {
+	if got := store.lastQuery().Filter; got.Text != "quarterly" || got.NotFlags&imap.FlagSeen == 0 {
 		t.Errorf("list re-rendered filter = %+v, want the posted quick filter", got)
 	}
-	if store.lastQuery.Page != 1 {
-		t.Errorf("filtered list re-rendered page = %d, want 1: a filtered list always starts at page 1", store.lastQuery.Page)
+	if store.lastQuery().Page != 1 {
+		t.Errorf("filtered list re-rendered page = %d, want 1: a filtered list always starts at page 1", store.lastQuery().Page)
 	}
 	body := rec.Body.String()
 	if !strings.Contains(body, `name="q" value="quarterly"`) || !strings.Contains(body, `name="unread" value="1"`) {
@@ -309,8 +309,8 @@ func TestAttentionKeepsThePage(t *testing.T) {
 
 	bulkBody(t, s, s.handleMailAttention, actionRequest(t, attentionURL, form))
 
-	if store.lastQuery.Page != 3 {
-		t.Errorf("list re-rendered page = %d, want 3", store.lastQuery.Page)
+	if store.lastQuery().Page != 3 {
+		t.Errorf("list re-rendered page = %d, want 3", store.lastQuery().Page)
 	}
 }
 

@@ -140,8 +140,8 @@ func TestUndoMovesTheMessagesBack(t *testing.T) {
 	if !strings.Contains(body, `id="toast"`) || strings.Contains(body, `class="toast"`) {
 		t.Errorf("the undo response does not empty the toast region:\n%s", body)
 	}
-	if store.lastQuery.Mailbox != "INBOX" || store.lastQuery.Page != 2 {
-		t.Errorf("re-rendered list = %q page %d, want INBOX page 2", store.lastQuery.Mailbox, store.lastQuery.Page)
+	if store.lastQuery().Mailbox != "INBOX" || store.lastQuery().Page != 2 {
+		t.Errorf("re-rendered list = %q page %d, want INBOX page 2", store.lastQuery().Mailbox, store.lastQuery().Page)
 	}
 }
 

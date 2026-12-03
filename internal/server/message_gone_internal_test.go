@@ -33,10 +33,10 @@ func TestMessageViewSaysWhenTheMessageIsGoneAndDropsTheRow(t *testing.T) {
 	if strings.Contains(body, "This message could not be loaded.") {
 		t.Errorf("a message the server no longer has is still a hard failure:\n%s", body)
 	}
-	if store.forgetCalls != 1 {
-		t.Fatalf("forget calls = %d, want 1", store.forgetCalls)
+	if store.forgetCount() != 1 {
+		t.Fatalf("forget calls = %d, want 1", store.forgetCount())
 	}
-	if got := store.lastForgotten; got.UserID != 7 || got.Mailbox != "Drafts" || got.UID != 67 {
+	if got := store.lastForgottenQuery(); got.UserID != 7 || got.Mailbox != "Drafts" || got.UID != 67 {
 		t.Errorf("dropped row = %+v, want user 7, Drafts, uid 67", got)
 	}
 }
@@ -62,8 +62,8 @@ func TestMessageViewStillFailsWhenTheOpenFailsOtherwise(t *testing.T) {
 		if strings.Contains(body, goneNotice) {
 			t.Errorf("%v was reported as a gone message:\n%s", openErr, body)
 		}
-		if store.forgetCalls != 0 {
-			t.Errorf("%v dropped %d cached rows, want none", openErr, store.forgetCalls)
+		if store.forgetCount() != 0 {
+			t.Errorf("%v dropped %d cached rows, want none", openErr, store.forgetCount())
 		}
 	}
 }

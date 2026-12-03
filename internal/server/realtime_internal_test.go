@@ -123,8 +123,8 @@ func TestRealtimeRendersOOBRefreshForMatchingEvent(t *testing.T) {
 			t.Errorf("realtime swap missing %q:\n%s", want, body)
 		}
 	}
-	if store.syncCalls != 2 {
-		t.Errorf("sync calls = %d, want 2 (one arm-time reconcile plus the event sync)", store.syncCalls)
+	if store.syncCount() != 2 {
+		t.Errorf("sync calls = %d, want 2 (one arm-time reconcile plus the event sync)", store.syncCount())
 	}
 }
 
@@ -159,8 +159,8 @@ func TestRealtimeReconcilesOnArm(t *testing.T) {
 			t.Errorf("arm-time swap missing %q:\n%s", want, body)
 		}
 	}
-	if store.syncCalls != 1 {
-		t.Errorf("sync calls = %d, want 1 (the arm-time reconcile)", store.syncCalls)
+	if store.syncCount() != 1 {
+		t.Errorf("sync calls = %d, want 1 (the arm-time reconcile)", store.syncCount())
 	}
 }
 
@@ -217,8 +217,8 @@ func TestRealtimeComposeInProgressIsNotClobbered(t *testing.T) {
 	if strings.Contains(body, "live update") || strings.Contains(body, "unread-badge") {
 		t.Errorf("compose poll included refreshed pane content:\n%s", body)
 	}
-	if store.syncCalls != 0 {
-		t.Errorf("sync calls = %d while composing, want 0", store.syncCalls)
+	if store.syncCount() != 0 {
+		t.Errorf("sync calls = %d while composing, want 0", store.syncCount())
 	}
 }
 
@@ -276,8 +276,8 @@ func TestRealtimeSecondPollDoesNotReconcile(t *testing.T) {
 		close(done1)
 	}()
 	awaitReceive(t, done1, "first poll did not answer the arm-time reconcile")
-	if store.syncCalls != 1 {
-		t.Fatalf("after poll #1 syncCalls = %d, want 1", store.syncCalls)
+	if store.syncCount() != 1 {
+		t.Fatalf("after poll #1 syncCalls = %d, want 1", store.syncCount())
 	}
 
 	// Poll #2 reuses the live watcher: it must block, not reconcile-and-swap.
@@ -300,8 +300,8 @@ func TestRealtimeSecondPollDoesNotReconcile(t *testing.T) {
 	}
 	cancel()
 	awaitReceive(t, done2, "second poll did not return after the request context was cancelled")
-	if store.syncCalls != 1 {
-		t.Errorf("after poll #2 syncCalls = %d, want 1 (no reconcile on a live watcher)", store.syncCalls)
+	if store.syncCount() != 1 {
+		t.Errorf("after poll #2 syncCalls = %d, want 1 (no reconcile on a live watcher)", store.syncCount())
 	}
 }
 
@@ -344,11 +344,11 @@ func TestRealtimeSwapKeepsTheQuickFilter(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
-	if !store.lastQuery.Filtering {
+	if !store.lastQuery().Filtering {
 		t.Fatal("realtime swap rebuilt the list without the filter")
 	}
-	if store.lastQuery.Filter.Text != "invoice" {
-		t.Errorf("realtime swap filter text = %q, want %q", store.lastQuery.Filter.Text, "invoice")
+	if store.lastQuery().Filter.Text != "invoice" {
+		t.Errorf("realtime swap filter text = %q, want %q", store.lastQuery().Filter.Text, "invoice")
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
@@ -417,7 +417,7 @@ func TestRealtimeReconcilesAFolderTheWatcherCapLeftUnwatched(t *testing.T) {
 		if body := rec.Body.String(); !strings.Contains(body, "unwatched but current") {
 			t.Fatalf("poll %d: response does not carry the reconciled list:\n%s", poll, body)
 		}
-		if got := store.syncCalls; got != poll {
+		if got := store.syncCount(); got != poll {
 			t.Fatalf("poll %d: sync calls = %d, want %d (every poll reconciles an unwatched folder)", poll, got, poll)
 		}
 	}

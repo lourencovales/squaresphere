@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,7 +21,14 @@ import (
 // handler reads the cache and syncs, so a test can prove a warm cache is served
 // without ever touching the syncer, and it can report a partial cache that is
 // still syncing.
+// The realtime poll calls the store from the server's own goroutine while the
+// test goroutine reads the same fake, so every field is behind mu and is reached
+// through a method: a direct field read could slip past the lock. The fields
+// below the mutex may be set in the composite literal, before any goroutine
+// starts; after that, only the methods touch them.
 type fakeMessageStore struct {
+	mu sync.Mutex
+
 	unsynced bool
 	rows     []MailMessage
 	listErr  error
@@ -33,44 +41,65 @@ type fakeMessageStore struct {
 	exists  int
 	matches int
 
+	// syncChanged makes the fake report that a sync changed the cache, so a
+	// test can drive the realtime poll's arm-time reconcile into pushing an
+	// immediate OOB swap.
+	syncChanged bool
+
+	// forgetErr makes the ghost-row drop itself fail.
+	forgetErr error
+
+	// observed is what the fake recorded about the calls it served. It lives in
+	// its own struct so that a test cannot read a counter or a last query
+	// without the lock: the accessors below are the only way in.
+	observed fakeMessageStoreObserved
+}
+
+// fakeMessageStoreObserved is the call log fakeMessageStore keeps.
+type fakeMessageStoreObserved struct {
 	listCalls  int
 	syncCalls  int
 	lastQuery  MessageQuery
 	lastLimit  int
 	lastOffset int
 
-	// syncChanged makes the fake report that a sync changed the cache, so a
-	// test can drive the realtime poll's arm-time reconcile into pushing an
-	// immediate OOB swap.
-	syncChanged bool
-
 	// syncHadDeadline records whether the handler gave the sync a bounded
 	// context, so a test can prove a huge first folder cannot hang the request.
 	syncHadDeadline bool
 
 	// forgetCalls and lastForgotten record the ghost rows the handler asked the
-	// store to drop after an open answered "message not found"; forgetErr makes
-	// the drop itself fail.
+	// store to drop after an open answered "message not found".
 	forgetCalls   int
 	lastForgotten MessageOpenQuery
-	forgetErr     error
 }
 
 func (f *fakeMessageStore) ListMessages(_ context.Context, q MessageQuery, limit, offset int) (CachedPage, error) {
-	f.listCalls++
-	f.lastQuery, f.lastLimit, f.lastOffset = q, limit, offset
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.observed.listCalls++
+	f.observed.lastQuery, f.observed.lastLimit, f.observed.lastOffset = q, limit, offset
 	if f.unsynced {
 		return CachedPage{}, ErrFolderNotSynced
 	}
-	return CachedPage{Messages: f.rows, Syncing: f.syncing, Cached: f.cached, Exists: f.exists, Matches: f.matches}, f.listErr
+	// The page carries a copy: ForgetMessage deletes in place, and a reader of
+	// the returned slice is not holding this lock.
+	return CachedPage{
+		Messages: slices.Clone(f.rows),
+		Syncing:  f.syncing,
+		Cached:   f.cached,
+		Exists:   f.exists,
+		Matches:  f.matches,
+	}, f.listErr
 }
 
 // ForgetMessage records the row the handler dropped for a message the server no
 // longer holds, and removes it from what a later list read serves, as the real
 // store's cache delete does.
 func (f *fakeMessageStore) ForgetMessage(_ context.Context, userID int64, mailbox string, uid uint32) error {
-	f.forgetCalls++
-	f.lastForgotten = MessageOpenQuery{UserID: userID, Mailbox: mailbox, UID: uid}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.observed.forgetCalls++
+	f.observed.lastForgotten = MessageOpenQuery{UserID: userID, Mailbox: mailbox, UID: uid}
 	if f.forgetErr != nil {
 		return f.forgetErr
 	}
@@ -79,16 +108,69 @@ func (f *fakeMessageStore) ForgetMessage(_ context.Context, userID int64, mailbo
 }
 
 func (f *fakeMessageStore) SyncFolder(ctx context.Context, q MessageQuery) (bool, error) {
-	f.syncCalls++
-	f.lastQuery = q
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.observed.syncCalls++
+	f.observed.lastQuery = q
 	if _, ok := ctx.Deadline(); ok {
-		f.syncHadDeadline = true
+		f.observed.syncHadDeadline = true
 	}
 	if f.syncErr != nil {
 		return false, f.syncErr
 	}
 	f.unsynced = false
 	return f.syncChanged, nil
+}
+
+// The accessors below are how a test reads what the fake observed, so no read
+// of the record happens outside mu.
+
+func (f *fakeMessageStore) syncCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.observed.syncCalls
+}
+
+func (f *fakeMessageStore) listCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.observed.listCalls
+}
+
+func (f *fakeMessageStore) forgetCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.observed.forgetCalls
+}
+
+func (f *fakeMessageStore) lastQuery() MessageQuery {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.observed.lastQuery
+}
+
+func (f *fakeMessageStore) lastListLimit() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.observed.lastLimit
+}
+
+func (f *fakeMessageStore) lastListOffset() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.observed.lastOffset
+}
+
+func (f *fakeMessageStore) lastForgottenQuery() MessageOpenQuery {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.observed.lastForgotten
+}
+
+func (f *fakeMessageStore) sawSyncDeadline() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.observed.syncHadDeadline
 }
 
 // messageTestServer builds the real templates over a fake message store.
@@ -217,11 +299,11 @@ func TestMessageListWarmCacheRevalidatesOnceAndRenders(t *testing.T) {
 	if !strings.Contains(body, "from cache") {
 		t.Errorf("warm list did not render the cached row:\n%s", body)
 	}
-	if store.syncCalls != 1 {
-		t.Errorf("warm cache triggered %d sync(s), want 1 revalidation", store.syncCalls)
+	if store.syncCount() != 1 {
+		t.Errorf("warm cache triggered %d sync(s), want 1 revalidation", store.syncCount())
 	}
-	if store.listCalls != 1 {
-		t.Errorf("warm cache read the store %d time(s), want 1 (the revalidation changed nothing, so no re-read)", store.listCalls)
+	if store.listCount() != 1 {
+		t.Errorf("warm cache read the store %d time(s), want 1 (the revalidation changed nothing, so no re-read)", store.listCount())
 	}
 }
 
@@ -233,11 +315,11 @@ func TestMessageListColdCacheSyncsThenRenders(t *testing.T) {
 
 	body := renderMessages(t, s, "/mail/messages?folder=INBOX")
 
-	if store.syncCalls != 1 {
-		t.Errorf("cold cache triggered %d sync(s), want 1", store.syncCalls)
+	if store.syncCount() != 1 {
+		t.Errorf("cold cache triggered %d sync(s), want 1", store.syncCount())
 	}
-	if store.listCalls != 2 {
-		t.Errorf("cold cache read the store %d time(s), want 2 (before and after sync)", store.listCalls)
+	if store.listCount() != 2 {
+		t.Errorf("cold cache read the store %d time(s), want 2 (before and after sync)", store.listCount())
 	}
 	if !strings.Contains(body, "synced row") {
 		t.Errorf("list after cold sync is missing the synced row:\n%s", body)
@@ -252,10 +334,10 @@ func TestMessageListColdSyncUsesBoundedContext(t *testing.T) {
 
 	renderMessages(t, s, "/mail/messages?folder=INBOX")
 
-	if store.syncCalls != 1 {
-		t.Fatalf("cold cache triggered %d sync(s), want 1", store.syncCalls)
+	if store.syncCount() != 1 {
+		t.Fatalf("cold cache triggered %d sync(s), want 1", store.syncCount())
 	}
-	if !store.syncHadDeadline {
+	if !store.sawSyncDeadline() {
 		t.Error("cold sync context has no deadline; a huge first folder could hang the request")
 	}
 }
@@ -268,8 +350,8 @@ func TestMessageListColdSyncFailureRendersError(t *testing.T) {
 
 	body := renderMessages(t, s, "/mail/messages?folder=INBOX")
 
-	if store.syncCalls != 1 {
-		t.Errorf("sync attempts = %d, want 1", store.syncCalls)
+	if store.syncCount() != 1 {
+		t.Errorf("sync attempts = %d, want 1", store.syncCount())
 	}
 	if !strings.Contains(body, `class="message-error status status-error"`) {
 		t.Errorf("failed sync is missing the error notice:\n%s", body)
@@ -357,17 +439,17 @@ func TestMessageListQueryPassedToStore(t *testing.T) {
 
 	renderMessages(t, s, "/mail/messages?folder=Sent&page=3")
 
-	if store.lastQuery.UserID != 7 {
-		t.Errorf("store user id = %d, want 7", store.lastQuery.UserID)
+	if store.lastQuery().UserID != 7 {
+		t.Errorf("store user id = %d, want 7", store.lastQuery().UserID)
 	}
-	if store.lastQuery.Mailbox != "Sent" {
-		t.Errorf("store mailbox = %q, want Sent", store.lastQuery.Mailbox)
+	if store.lastQuery().Mailbox != "Sent" {
+		t.Errorf("store mailbox = %q, want Sent", store.lastQuery().Mailbox)
 	}
-	if store.lastLimit != defaultMessagePageSize+1 {
-		t.Errorf("store limit = %d, want page size + lookahead (%d)", store.lastLimit, defaultMessagePageSize+1)
+	if store.lastListLimit() != defaultMessagePageSize+1 {
+		t.Errorf("store limit = %d, want page size + lookahead (%d)", store.lastListLimit(), defaultMessagePageSize+1)
 	}
-	if want := 2 * defaultMessagePageSize; store.lastOffset != want {
-		t.Errorf("store offset = %d, want %d", store.lastOffset, want)
+	if want := 2 * defaultMessagePageSize; store.lastListOffset() != want {
+		t.Errorf("store offset = %d, want %d", store.lastListOffset(), want)
 	}
 }
 
@@ -380,11 +462,11 @@ func TestMessageListClampsOverflowingPage(t *testing.T) {
 
 	renderMessages(t, s, "/mail/messages?folder=INBOX&page=9000000000000000000")
 
-	if store.lastQuery.Page != maxMessagePage {
-		t.Errorf("page = %d, want clamped to %d", store.lastQuery.Page, maxMessagePage)
+	if store.lastQuery().Page != maxMessagePage {
+		t.Errorf("page = %d, want clamped to %d", store.lastQuery().Page, maxMessagePage)
 	}
-	if store.lastOffset < 0 {
-		t.Errorf("offset = %d, want a non-negative row the store accepts", store.lastOffset)
+	if store.lastListOffset() < 0 {
+		t.Errorf("offset = %d, want a non-negative row the store accepts", store.lastListOffset())
 	}
 }
 
@@ -404,8 +486,8 @@ func TestMailPageRendersMessageListForSelectedFolder(t *testing.T) {
 	if !strings.Contains(body, `id="mail-pane"`) || !strings.Contains(body, "in page") {
 		t.Errorf("full mail page is missing the message list:\n%s", body)
 	}
-	if store.lastQuery.Mailbox != "INBOX" {
-		t.Errorf("mail page listed %q, want INBOX", store.lastQuery.Mailbox)
+	if store.lastQuery().Mailbox != "INBOX" {
+		t.Errorf("mail page listed %q, want INBOX", store.lastQuery().Mailbox)
 	}
 }
 
@@ -471,11 +553,11 @@ func TestMessageListSyncingResumesFill(t *testing.T) {
 
 	renderMessages(t, s, "/mail/messages?folder=INBOX")
 
-	if store.syncCalls != 1 {
-		t.Errorf("syncing folder triggered %d sync(s), want 1", store.syncCalls)
+	if store.syncCount() != 1 {
+		t.Errorf("syncing folder triggered %d sync(s), want 1", store.syncCount())
 	}
-	if store.listCalls != 2 {
-		t.Errorf("syncing folder read the store %d time(s), want 2 (before and after sync)", store.listCalls)
+	if store.listCount() != 2 {
+		t.Errorf("syncing folder read the store %d time(s), want 2 (before and after sync)", store.listCount())
 	}
 }
 

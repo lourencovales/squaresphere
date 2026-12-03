@@ -17,8 +17,8 @@ func TestMessageListRevalidatesAWarmFolderOnSelect(t *testing.T) {
 
 	renderMessages(t, s, "/mail?folder=Archive&page=1")
 
-	if store.syncCalls != 1 {
-		t.Errorf("sync calls = %d, want 1: a warm folder was served without ever asking the server whether its cache still matches", store.syncCalls)
+	if store.syncCount() != 1 {
+		t.Errorf("sync calls = %d, want 1: a warm folder was served without ever asking the server whether its cache still matches", store.syncCount())
 	}
 }
 
@@ -34,8 +34,8 @@ func TestMessageListHoldsAWarmFolderInsideTheBackoff(t *testing.T) {
 	now = now.Add(warmRevalidateInterval - time.Second)
 	renderMessages(t, s, "/mail?folder=Archive&page=1")
 
-	if store.syncCalls != 1 {
-		t.Errorf("sync calls = %d after two views one second inside the %s backoff, want 1: viewing a folder again must not be an IMAP round trip", store.syncCalls, warmRevalidateInterval)
+	if store.syncCount() != 1 {
+		t.Errorf("sync calls = %d after two views one second inside the %s backoff, want 1: viewing a folder again must not be an IMAP round trip", store.syncCount(), warmRevalidateInterval)
 	}
 }
 
@@ -51,8 +51,8 @@ func TestMessageListRevalidatesAWarmFolderPastTheBackoff(t *testing.T) {
 	now = now.Add(warmRevalidateInterval)
 	renderMessages(t, s, "/mail?folder=Archive&page=1")
 
-	if store.syncCalls != 2 {
-		t.Errorf("sync calls = %d after a view %s later, want 2: a folder past the backoff must revalidate again", store.syncCalls, warmRevalidateInterval)
+	if store.syncCount() != 2 {
+		t.Errorf("sync calls = %d after a view %s later, want 2: a folder past the backoff must revalidate again", store.syncCount(), warmRevalidateInterval)
 	}
 }
 
@@ -67,8 +67,8 @@ func TestMessageListBackoffIsPerUserAndFolder(t *testing.T) {
 
 	renderMessages(t, s, "/mail?folder=Archive&page=1")
 	renderMessages(t, s, "/mail?folder=Sent&page=1")
-	if store.syncCalls != 2 {
-		t.Errorf("sync calls = %d after viewing two folders once each, want 2: one folder's stamp suppressed another folder's revalidation", store.syncCalls)
+	if store.syncCount() != 2 {
+		t.Errorf("sync calls = %d after viewing two folders once each, want 2: one folder's stamp suppressed another folder's revalidation", store.syncCount())
 	}
 	if !s.warmRevalidateDue(8, "Archive") {
 		t.Error("another user's view of Archive is inside this user's backoff: the stamp is not per user")
