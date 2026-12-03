@@ -86,8 +86,8 @@
 {{if eq $r.Op "over"}}<option value="over" selected>is over</option>{{else}}<option value="over">is over</option>{{end}}
 {{if eq $r.Op "under"}}<option value="under" selected>is under</option>{{else}}<option value="under">is under</option>{{end}}
 </select>
-<input name="key_{{$i}}" value="{{$r.Key}}" size="12" placeholder="header name" aria-label="Header name">
-<input name="value_{{$i}}" value="{{$r.Value}}" size="14" placeholder="value" aria-label="Match value">
+<input name="key_{{$i}}" value="{{$r.Key}}" placeholder="header name" aria-label="Header name">
+<input name="value_{{$i}}" value="{{$r.Value}}" placeholder="value" aria-label="Match value">
 </span>
 </p>
 <p class="filters-row">
@@ -101,8 +101,8 @@
 {{if eq $r.Action "keep"}}<option value="keep" selected>keep in inbox</option>{{else}}<option value="keep">keep in inbox</option>{{end}}
 {{if eq $r.Action "vacation"}}<option value="vacation" selected>vacation reply</option>{{else}}<option value="vacation">vacation reply</option>{{end}}
 </select>
-<input name="target_{{$i}}" value="{{$r.Target}}" size="16" placeholder="folder or address" aria-label="Action target">
-<input name="message_{{$i}}" value="{{$r.Message}}" size="20" placeholder="vacation message" aria-label="Vacation message">
+<input name="target_{{$i}}" value="{{$r.Target}}" placeholder="folder or address" aria-label="Action target">
+<input name="message_{{$i}}" value="{{$r.Message}}" placeholder="vacation message" aria-label="Vacation message">
 <label class="filters-stop">{{if $r.Stop}}<input type="checkbox" name="stop_{{$i}}" value="1" checked>{{else}}<input type="checkbox" name="stop_{{$i}}" value="1">{{end}} stop processing</label>
 </span>
 </p>
