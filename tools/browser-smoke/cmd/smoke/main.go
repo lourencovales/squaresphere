@@ -2298,7 +2298,10 @@ type listRowPhoneState struct {
 	SearchH     float64  `json:"searchH"`
 	SearchName  string   `json:"searchName"`
 	LabelFolded bool     `json:"labelFolded"`
-	SameRow     bool     `json:"sameRow"`
+	ActionsRow  bool     `json:"actionsRow"`
+	FieldRow    bool     `json:"fieldRow"`
+	FieldWidth  float64  `json:"fieldWidth"`
+	SummaryEnd  bool     `json:"summaryEnd"`
 	Open        bool     `json:"open"`
 	Summary     bool     `json:"summary"`
 	Toggles     int      `json:"toggles"`
@@ -2325,7 +2328,7 @@ const listRowPhoneJS = `(() => {
 	const details = row.querySelector('details.list-filters');
 	const summary = details && details.querySelector('summary');
 	const chips = Array.from(row.querySelectorAll('.quick-filter-chip')).filter(painted);
-	const cb = box(compose), sb = box(search), ib = box(input);
+	const cb = box(compose), sb = box(search), ib = box(input), mb = box(summary), rb = box(row);
 	const doc = document.documentElement;
 	return {
 		composeW: Math.round(cb.width), composeH: Math.round(cb.height),
@@ -2333,7 +2336,14 @@ const listRowPhoneJS = `(() => {
 		searchW: Math.round(sb.width), searchH: Math.round(sb.height),
 		searchName: search ? (search.getAttribute('aria-label') || '') : '',
 		labelFolded: !!label && getComputedStyle(label).display === 'none',
-		sameRow: Math.abs(cb.top - ib.top) <= 2,
+		// The row is two rows of a grid: the two glyph buttons lead, the field
+		// takes the row under them, the disclosure's summary closes that row at
+		// its trailing end.
+		actionsRow: Math.abs(cb.top - sb.top) <= 2 && sb.left >= cb.right - 1,
+		fieldRow: ib.top >= cb.top + cb.height - 1 && Math.abs(ib.left - cb.left) <= 2
+			&& ib.right <= rb.right + 1,
+		fieldWidth: Math.round(ib.width),
+		summaryEnd: Math.abs(mb.top - ib.top) <= 2 && mb.left >= ib.right - 1 && Math.abs(mb.right - rb.right) <= 2,
 		open: !!details && details.open,
 		summary: painted(summary),
 		toggles: chips.length,
@@ -2531,9 +2541,17 @@ func checkListRow(ctx context.Context, base string) {
 	case !atPhone.LabelFolded:
 		addResult(name, "FAIL", fmt.Sprintf("at %dx%d the actions' words are still painted beside their glyphs", phoneWidth, phoneHeight))
 		return
-	case !atPhone.SameRow:
+	case !atPhone.ActionsRow:
 		addResult(name, "FAIL", fmt.Sprintf(
-			"at %dx%d the filter's field no longer shares the row with the two actions", phoneWidth, phoneHeight))
+			"at %dx%d Compose and Search do not lead one row side by side", phoneWidth, phoneHeight))
+		return
+	case !atPhone.FieldRow:
+		addResult(name, "FAIL", fmt.Sprintf(
+			"at %dx%d the filter's field is not the full-width row under the two actions", phoneWidth, phoneHeight))
+		return
+	case !atPhone.SummaryEnd:
+		addResult(name, "FAIL", fmt.Sprintf(
+			"at %dx%d the Filters summary does not close the field's row at its trailing end", phoneWidth, phoneHeight))
 		return
 	case !atPhone.Summary || atPhone.Open:
 		addResult(name, "FAIL", fmt.Sprintf(
@@ -2580,11 +2598,11 @@ func checkListRow(ctx context.Context, base string) {
 	}
 
 	addResult(name, "PASS", fmt.Sprintf(
-		"one row in the pane above the list holding Compose (hx-target %q), Search (%q) and the filter (hx-target %q), with the field outside #message-list and the toggles flattened (display %q); typing %q kept value %q, focus %q and caret %d and left one row; a message replaced the row with the pane (rows %d) while the folder title stayed the page's one h1; at %dx%d Compose and Search are %vx%v and %vx%v named %q and %q with their words folded, the field shares their row, and the closed disclosure (0 toggles painted) opened on a tap to reveal %v",
+		"one row in the pane above the list holding Compose (hx-target %q), Search (%q) and the filter (hx-target %q), with the field outside #message-list and the toggles flattened (display %q); typing %q kept value %q, focus %q and caret %d and left one row; a message replaced the row with the pane (rows %d) while the folder title stayed the page's one h1; at %dx%d the row is two rows of a grid: Compose and Search are %vx%v and %vx%v named %q and %q with their words folded and lead one row, the field is the %vpx-wide row under them, the Filters summary closes that row at its trailing end, and the closed disclosure (0 toggles painted) opened on a tap to reveal %v",
 		onList.ComposeTarget, onList.SearchHref, onList.FilterTarget, onList.Details,
 		typed, filtered.Value, filtered.Active, filtered.Caret, onMessage.Rows,
 		phoneWidth, phoneHeight, atPhone.ComposeW, atPhone.ComposeH, atPhone.SearchW, atPhone.SearchH,
-		atPhone.ComposeName, atPhone.SearchName, opened.Names))
+		atPhone.ComposeName, atPhone.SearchName, atPhone.FieldWidth, opened.Names))
 }
 
 // ---------- CHECK: the message round trip does not duplicate the surface ------ (v2.0 ticket 11) ----------
