@@ -887,3 +887,54 @@ func TestEqualNumbersKeepTheirOwnPhoneTypes(t *testing.T) {
 		t.Errorf("TEL[1] types = %v, want [work]", got)
 	}
 }
+
+// TestResourcePathsOutsideTheAddressBookAreRejected covers M1 for CardDAV: a
+// resource path a handler took from the request must not reach the DAV client
+// unless it lives under the user's own address book, because go-webdav resolves
+// a leading-slash path against the configured DAV host and would otherwise let
+// an authenticated user read, overwrite or delete another principal's cards
+// with their own credentials.
+func TestResourcePathsOutsideTheAddressBookAreRejected(t *testing.T) {
+	backend := newFakeBackend()
+	fs := startFakeServer(t, backend)
+	store := NewFactory(fs.URL).ForUser("alice", "s3cret")
+	ctx := t.Context()
+
+	const inside = "/test/contacts/book/uid-1.vcf"
+	const outside = "/test/other/book/uid-2.vcf"
+	backend.seed(t, inside, roundTripCard())
+	backend.seed(t, outside, roundTripCard())
+
+	outsidePaths := map[string]string{
+		"sibling principal":         outside,
+		"parent of the book":        "/test/contacts/uid-2.vcf",
+		"traversal out":             "/test/contacts/book/../other/book/uid-2.vcf",
+		"percent-encoded traversal": "/test/contacts/book/%2e%2e%2fother%2fbook%2fuid-2.vcf",
+	}
+	for name, path := range outsidePaths {
+		if _, err := store.Get(ctx, path); err == nil {
+			t.Errorf("%s: Get(%q) = nil error, want a rejection", name, path)
+		}
+		if _, err := store.Update(ctx, Contact{Path: path, DisplayName: "x"}); err == nil {
+			t.Errorf("%s: Update(%q) = nil error, want a rejection", name, path)
+		}
+		if err := store.Delete(ctx, path); err == nil {
+			t.Errorf("%s: Delete(%q) = nil error, want a rejection", name, path)
+		}
+	}
+	if got := backend.count(); got != 2 {
+		t.Errorf("backend holds %d cards, want both still there", got)
+	}
+
+	// The check must not cost the legitimate case: an in-book path still reads,
+	// writes and deletes.
+	if _, err := store.Get(ctx, inside); err != nil {
+		t.Fatalf("Get of an in-book contact = %v, want nil", err)
+	}
+	if _, err := store.Update(ctx, Contact{Path: inside, DisplayName: "Alice"}); err != nil {
+		t.Fatalf("Update of an in-book contact = %v, want nil", err)
+	}
+	if err := store.Delete(ctx, inside); err != nil {
+		t.Fatalf("Delete of an in-book contact = %v, want nil", err)
+	}
+}

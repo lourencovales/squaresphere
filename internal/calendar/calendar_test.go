@@ -497,3 +497,56 @@ func TestDeleteObjectRejectsMissingPath(t *testing.T) {
 		t.Fatal("DeleteObject: want error for an empty path, got nil")
 	}
 }
+
+// TestResourcePathsOutsideTheCalendarsAreRejected covers M1 for CalDAV: a
+// resource path taken from the request must not reach the DAV client unless it
+// lives inside one of the user's own calendars, because go-webdav resolves a
+// leading-slash path against the configured DAV host and would otherwise let an
+// authenticated user read, overwrite or delete another principal's events with
+// their own credentials.
+func TestResourcePathsOutsideTheCalendarsAreRejected(t *testing.T) {
+	backend := newFakeBackend()
+	backend.calendars = []gocaldav.Calendar{{Path: calendarPath, Name: "Default"}}
+	fs := startFakeServer(t, backend, nil)
+	store := NewFactory(fs.URL).ForUser("alice", "s3cret")
+	ctx := t.Context()
+
+	start := time.Date(2026, 10, 10, 9, 0, 0, 0, time.UTC)
+	const inside = calendarPath + "uid-1.ics"
+	const outside = "/cal/users/other/uid-2.ics"
+	backend.seed(t, inside, newEventCalendar("uid-1", "Standup", start))
+	backend.seed(t, outside, newEventCalendar("uid-2", "Theirs", start))
+
+	outsidePaths := map[string]string{
+		"sibling principal":         outside,
+		"parent of the calendar":    "/cal/users/uid-2.ics",
+		"traversal out":             calendarPath + "../other/uid-2.ics",
+		"percent-encoded traversal": calendarPath + "%2e%2e%2fother%2fuid-2.ics",
+	}
+	for name, path := range outsidePaths {
+		if _, err := store.GetObject(ctx, path); err == nil {
+			t.Errorf("%s: GetObject(%q) = nil error, want a rejection", name, path)
+		}
+		if _, err := store.PutObject(ctx, path, newEventCalendar("uid-2", "Overwritten", start)); err == nil {
+			t.Errorf("%s: PutObject(%q) = nil error, want a rejection", name, path)
+		}
+		if err := store.DeleteObject(ctx, path); err == nil {
+			t.Errorf("%s: DeleteObject(%q) = nil error, want a rejection", name, path)
+		}
+	}
+	if got := backend.count(); got != 2 {
+		t.Errorf("backend holds %d objects, want both still there", got)
+	}
+
+	// The check must not cost the legitimate case: an in-calendar path still
+	// reads, writes and deletes.
+	if _, err := store.GetObject(ctx, inside); err != nil {
+		t.Fatalf("GetObject of an in-calendar event = %v, want nil", err)
+	}
+	if _, err := store.PutObject(ctx, calendarPath+"uid-3.ics", newEventCalendar("uid-3", "Mine", start)); err != nil {
+		t.Fatalf("PutObject of an in-calendar event = %v, want nil", err)
+	}
+	if err := store.DeleteObject(ctx, inside); err != nil {
+		t.Fatalf("DeleteObject of an in-calendar event = %v, want nil", err)
+	}
+}

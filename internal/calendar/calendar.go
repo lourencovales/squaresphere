@@ -244,6 +244,9 @@ func (c *client) GetObject(ctx context.Context, path string) (Object, error) {
 	if path == "" {
 		return Object{}, errors.New("caldav: object path must not be empty")
 	}
+	if err := c.checkResourcePath(ctx, path); err != nil {
+		return Object{}, err
+	}
 	object, err := c.dav.GetCalendarObject(ctx, path)
 	if err != nil {
 		return Object{}, fmt.Errorf("caldav: get object: %w", err)
@@ -261,6 +264,9 @@ func (c *client) PutObject(ctx context.Context, path string, cal *ical.Calendar)
 	}
 	if cal == nil {
 		return Object{}, errors.New("caldav: object data must not be nil")
+	}
+	if err := c.checkResourcePath(ctx, path); err != nil {
+		return Object{}, err
 	}
 	written, err := c.dav.PutCalendarObject(ctx, path, cal)
 	if err != nil {
@@ -286,8 +292,38 @@ func (c *client) DeleteObject(ctx context.Context, path string) error {
 	if path == "" {
 		return errors.New("caldav: object path must not be empty")
 	}
+	if err := c.checkResourcePath(ctx, path); err != nil {
+		return err
+	}
 	if err := dav.DeleteResource(ctx, c.dav, path); err != nil {
 		return fmt.Errorf("caldav: delete object: %w", err)
+	}
+	return nil
+}
+
+// checkResourcePath rejects an object path that does not live inside one of the
+// user's own calendars. go-webdav resolves a leading-slash path against the
+// configured DAV host, so without this check a path taken from a request could
+// address any object on the shared server (see dav.ValidateResourcePath). The
+// calendars are the ones ListCalendars reports, so the check and the rendered
+// agenda agree on what the user owns.
+func (c *client) checkResourcePath(ctx context.Context, path string) error {
+	if path == "" {
+		return errors.New("caldav: object path must not be empty")
+	}
+	if c.initErr != nil {
+		return c.initErr
+	}
+	calendars, err := c.ListCalendars(ctx)
+	if err != nil {
+		return fmt.Errorf("caldav: %w", err)
+	}
+	paths := make([]string, 0, len(calendars))
+	for _, calendar := range calendars {
+		paths = append(paths, calendar.Path)
+	}
+	if err := dav.ValidateResourcePath(paths, path); err != nil {
+		return fmt.Errorf("caldav: %w", err)
 	}
 	return nil
 }

@@ -225,8 +225,8 @@ func (c *client) Get(ctx context.Context, path string) (Contact, error) {
 	if c.initErr != nil {
 		return Contact{}, c.initErr
 	}
-	if path == "" {
-		return Contact{}, errors.New("carddav: contact path must not be empty")
+	if err := c.checkResourcePath(ctx, path); err != nil {
+		return Contact{}, err
 	}
 	object, err := c.dav.GetAddressObject(ctx, path)
 	if err != nil {
@@ -257,8 +257,8 @@ func (c *client) Create(ctx context.Context, contact Contact) (Contact, error) {
 
 // Update overwrites the contact named by contact.Path, preserving its UID.
 func (c *client) Update(ctx context.Context, contact Contact) (Contact, error) {
-	if contact.Path == "" {
-		return Contact{}, errors.New("carddav: update needs a resource path")
+	if err := c.checkResourcePath(ctx, contact.Path); err != nil {
+		return Contact{}, err
 	}
 	uid, base := contact.UID, contact.raw
 	if uid == "" || base == nil {
@@ -293,13 +293,31 @@ func (c *client) Delete(ctx context.Context, path string) error {
 	if c.initErr != nil {
 		return c.initErr
 	}
-	if path == "" {
-		return errors.New("carddav: delete needs a resource path")
+	if err := c.checkResourcePath(ctx, path); err != nil {
+		return err
 	}
 	if err := dav.DeleteResource(ctx, c.dav, path); err != nil {
 		return fmt.Errorf("carddav: delete contact: %w", err)
 	}
 	c.factory.cache.invalidate(c.username)
+	return nil
+}
+
+// checkResourcePath rejects a resource path that does not live inside the
+// user's own address book. go-webdav resolves a leading-slash path against the
+// configured DAV host, so without this check a path taken from a request could
+// address any card on the shared server (see dav.ValidateResourcePath).
+func (c *client) checkResourcePath(ctx context.Context, path string) error {
+	if path == "" {
+		return errors.New("carddav: contact path must not be empty")
+	}
+	book, err := c.addressBook(ctx)
+	if err != nil {
+		return err
+	}
+	if err := dav.ValidateResourcePath([]string{book}, path); err != nil {
+		return fmt.Errorf("carddav: %w", err)
+	}
 	return nil
 }
 
