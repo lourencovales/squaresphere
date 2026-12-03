@@ -1,9 +1,33 @@
 {{define "calendar"}}
 <section class="calendar" id="calendar" aria-labelledby="calendar-title" data-focus-after-swap data-mode="calendar">
+<div class="calendar-head">
 <h1 id="calendar-title">Calendar</h1>
+{{if not .Unavailable}}<button type="button" class="new" hx-get="/calendar/new" hx-target="#calendar" hx-swap="outerHTML">+ New event</button>{{end}}
+</div>
 {{if .Error}}<p class="calendar-error" role="alert">{{.Error}}</p>{{end}}
 {{if .Warning}}<p class="calendar-warning" role="status">{{.Warning}}</p>{{end}}
 {{if .Notice}}<p class="calendar-notice" role="status">{{.Notice}}</p>{{end}}
+{{if .Unavailable}}
+<p class="calendar-unavailable">The calendar is unavailable.</p>
+{{else}}
+<div class="calendar-toolbar">
+{{/* Every control below pushes the page it requests: its href is that page (the
+     no-JS path), so hx-push-url names the view and date in history instead of
+     leaving the address bar on the page the user arrived from, which is what
+     made Back leave the calendar for mail. */}}
+<nav class="calendar-nav" aria-label="Calendar period">
+<a class="prev" id="calendar-prev" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#calendar" hx-swap="outerHTML" hx-push-url="true" aria-label="Previous period">&#8249; Prev</a>
+<a class="today" id="calendar-today" href="{{.TodayURL}}" hx-get="{{.TodayURL}}" hx-target="#calendar" hx-swap="outerHTML" hx-push-url="true">Today</a>
+<a class="next" id="calendar-next" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#calendar" hx-swap="outerHTML" hx-push-url="true" aria-label="Next period">Next &#8250;</a>
+</nav>
+<strong class="calendar-window">{{.WindowLabel}}</strong>
+<nav class="calendar-views" aria-label="Calendar view">
+<a id="calendar-view-agenda" href="{{.AgendaURL}}" hx-get="{{.AgendaURL}}" hx-target="#calendar" hx-swap="outerHTML"{{if .AgendaCurrent}} aria-current="page"{{end}} hx-push-url="true">Agenda</a>
+<a id="calendar-view-day" href="{{.DayURL}}" hx-get="{{.DayURL}}" hx-target="#calendar" hx-swap="outerHTML"{{if .DayCurrent}} aria-current="page"{{end}} hx-push-url="true">Day</a>
+<a id="calendar-view-week" href="{{.WeekURL}}" hx-get="{{.WeekURL}}" hx-target="#calendar" hx-swap="outerHTML"{{if .WeekCurrent}} aria-current="page"{{end}} hx-push-url="true">Week</a>
+<a id="calendar-view-month" href="{{.MonthURL}}" hx-get="{{.MonthURL}}" hx-target="#calendar" hx-swap="outerHTML"{{if .MonthCurrent}} aria-current="page"{{end}} hx-push-url="true">Month</a>
+</nav>
+
 {{if .Calendars}}
 <fieldset class="calendar-legend">
 <legend>Calendars</legend>
@@ -19,28 +43,7 @@
 {{end}}
 </fieldset>
 {{end}}
-{{if .Unavailable}}
-<p class="calendar-unavailable">The calendar is unavailable.</p>
-{{else}}
-<div class="calendar-toolbar">
-{{/* Every control below pushes the page it requests: its href is that page (the
-     no-JS path), so hx-push-url names the view and date in history instead of
-     leaving the address bar on the page the user arrived from, which is what
-     made Back leave the calendar for mail. */}}
-<nav class="calendar-nav" aria-label="Calendar period">
-<a class="prev" id="calendar-prev" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#calendar" hx-swap="outerHTML" hx-push-url="true" aria-label="Previous period">&#8249; Prev</a>
-<a class="today" id="calendar-today" href="{{.TodayURL}}" hx-get="{{.TodayURL}}" hx-target="#calendar" hx-swap="outerHTML" hx-push-url="true">Today</a>
-<a class="next" id="calendar-next" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#calendar" hx-swap="outerHTML" hx-push-url="true" aria-label="Next period">Next &#8250;</a>
-</nav>
-<nav class="calendar-views" aria-label="Calendar view">
-<a id="calendar-view-agenda" href="{{.AgendaURL}}" hx-get="{{.AgendaURL}}" hx-target="#calendar" hx-swap="outerHTML"{{if .AgendaCurrent}} aria-current="page"{{end}} hx-push-url="true">Agenda</a>
-<a id="calendar-view-day" href="{{.DayURL}}" hx-get="{{.DayURL}}" hx-target="#calendar" hx-swap="outerHTML"{{if .DayCurrent}} aria-current="page"{{end}} hx-push-url="true">Day</a>
-<a id="calendar-view-week" href="{{.WeekURL}}" hx-get="{{.WeekURL}}" hx-target="#calendar" hx-swap="outerHTML"{{if .WeekCurrent}} aria-current="page"{{end}} hx-push-url="true">Week</a>
-<a id="calendar-view-month" href="{{.MonthURL}}" hx-get="{{.MonthURL}}" hx-target="#calendar" hx-swap="outerHTML"{{if .MonthCurrent}} aria-current="page"{{end}} hx-push-url="true">Month</a>
-</nav>
-<button type="button" class="new" hx-get="/calendar/new" hx-target="#calendar" hx-swap="outerHTML">+ New event</button>
 </div>
-{{if not (or .Grid .Weeks)}}<strong class="calendar-window">{{.WindowLabel}}</strong>{{end}}
 <div class="calendar-reminders" data-reminders hidden>
 <ul class="reminders" data-reminders-list hidden>
 {{range .Reminders}}
@@ -51,7 +54,7 @@
 {{if .FormOpen}}{{template "calendar-form" .}}{{end}}
 {{if .Grid}}
 <table class="calendar-hourgrid"{{if .GridSingleDay}} data-single-day="1"{{end}}>
-<caption>{{.WindowLabel}}</caption>
+<caption class="visually-hidden">{{.WindowLabel}}</caption>
 <thead>
 <tr>
 <th scope="col" class="hourgrid-axis-head"><span class="visually-hidden">Time</span></th>
@@ -91,7 +94,7 @@
 </table>
 {{else if .Weeks}}
 <table class="calendar-grid" role="table">
-<caption>{{.WindowLabel}}</caption>
+<caption class="visually-hidden">{{.WindowLabel}}</caption>
 <thead role="rowgroup">
 <tr role="row">
 <th scope="col" role="columnheader">Mon</th><th scope="col" role="columnheader">Tue</th><th scope="col" role="columnheader">Wed</th><th scope="col" role="columnheader">Thu</th>

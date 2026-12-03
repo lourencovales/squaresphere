@@ -905,7 +905,7 @@ func TestAppCSSCalendarToolbarIsOneRow(t *testing.T) {
 	}
 
 	toolbar := cssRule(t, css, ".calendar-toolbar")
-	for _, want := range []string{"display: grid", "grid-template-columns: auto 1fr auto", "align-items: center"} {
+	for _, want := range []string{"display: grid", "grid-template-columns: auto auto 1fr auto", "align-items: center"} {
 		if !strings.Contains(toolbar, want) {
 			t.Errorf(".calendar-toolbar is missing %q:\n%s", want, toolbar)
 		}
@@ -916,8 +916,8 @@ func TestAppCSSCalendarToolbarIsOneRow(t *testing.T) {
 		}
 	}
 
-	// Below 48rem the same grid becomes two rows: period nav beside New event,
-	// then the view switcher underneath.
+	// Below 48rem the same grid keeps its two rows and only the legend, while it
+	// is still rendered on this page, takes one of its own.
 	const phoneHead = "\n  .calendar-toolbar {\n"
 	_, rest, found := strings.Cut(css, phoneHead)
 	if !found {

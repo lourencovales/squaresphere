@@ -240,7 +240,7 @@ func TestCalendarMonthViewRendersGridAndPlacesEvent(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		`class="calendar-grid" role="table"`,
-		`<caption>March 2026</caption>`,
+		`<caption class="visually-hidden">March 2026</caption>`,
 		`class="calendar-views"`,
 		`view=month&amp;date=2026-02-01`,
 		`view=month&amp;date=2026-04-01`,
@@ -276,7 +276,7 @@ func TestCalendarWeekViewRendersSevenCellsAndNavigation(t *testing.T) {
 
 	rec := calendarRequest(t, http.MethodGet, "/calendar?view=week&date=2026-03-11", nil, calendarUser(), s.handleCalendar)
 	body := rec.Body.String()
-	if !strings.Contains(body, "<caption>9–15 March 2026</caption>") {
+	if !strings.Contains(body, `<caption class="visually-hidden">9–15 March 2026</caption>`) {
 		t.Errorf("week caption missing:\n%s", body)
 	}
 	if got := strings.Count(body, "data-date="); got != 7 {
@@ -336,7 +336,7 @@ func TestCalendarNewFromDayCellPrefillsDateAndKeepsView(t *testing.T) {
 		t.Errorf("new-event form did not open:\n%s", body)
 	}
 	// The month grid is still behind the form, preserving the view.
-	if !strings.Contains(body, `<caption>March 2026</caption>`) {
+	if !strings.Contains(body, `<caption class="visually-hidden">March 2026</caption>`) {
 		t.Errorf("create form did not preserve the month view:\n%s", body)
 	}
 }
@@ -395,10 +395,10 @@ func TestCalendarMonthViewIsDefault(t *testing.T) {
 	}
 }
 
-// TestCalendarPeriodAppearsOnceVisually pins the ticket-05 polish: the period
-// label is not shown twice. Grid views (month/week/day) keep only the table's
-// accessible caption, and the agenda — which has no grid to caption — keeps one
-// visible label.
+// TestCalendarPeriodAppearsOnceVisually pins the ticket-05 polish as v2.0
+// moved it: the period is shown once. Every view carries it visibly in the
+// chrome row, and the grids keep it as a caption that is hidden from sight
+// rather than repeated above the table.
 func TestCalendarPeriodAppearsOnceVisually(t *testing.T) {
 	s := calendarViewServer(t, "")
 
@@ -412,17 +412,22 @@ func TestCalendarPeriodAppearsOnceVisually(t *testing.T) {
 			t.Fatalf("%s status = %d, want 200", target, rec.Code)
 		}
 		body := rec.Body.String()
-		if strings.Contains(body, `class="calendar-window"`) {
-			t.Errorf("%s still renders the duplicate visible period label:\n%s", target, body)
+		window := visiblePeriod(t, body)
+		if strings.Contains(window, "visually-hidden") {
+			t.Errorf("%s hides the period label in the chrome row:\n%s", target, window)
 		}
-		if !strings.Contains(body, "<caption>") {
-			t.Errorf("%s lost its accessible period caption:\n%s", target, body)
+		if !strings.Contains(window, "2026") {
+			t.Errorf("%s: the period label in the chrome row is %q, want the viewed period:\n%s", target, window, body)
+		}
+		caption := captionHTML(t, body)
+		if !strings.Contains(caption, `class="visually-hidden"`) {
+			t.Errorf("%s repeats the period above the table instead of hiding its caption:\n%s", target, caption)
 		}
 	}
 
 	agenda := calendarRequest(t, http.MethodGet, "/calendar?view=agenda", nil, calendarUser(), s.handleCalendar)
 	agendaBody := agenda.Body.String()
-	if !strings.Contains(agendaBody, `class="calendar-window"`) || !strings.Contains(agendaBody, "Next 30 days") {
+	if window := visiblePeriod(t, agendaBody); !strings.Contains(window, "Next 30 days") {
 		t.Errorf("agenda lost its visible period label:\n%s", agendaBody)
 	}
 	if strings.Contains(agendaBody, "<caption>") {
@@ -446,38 +451,92 @@ func toolbarHTML(t *testing.T, body string) string {
 	return toolbar
 }
 
-// TestCalendarToolbarIsOneRowOfThreeParts proves the toolbar holds exactly the
-// three parts the stylesheet lays out in one grid row, in source order: the
-// period nav, then the view switcher, then New event. The CSS that gives them
-// one row is asserted against the served stylesheet in assets_test.go.
-func TestCalendarToolbarIsOneRowOfThreeParts(t *testing.T) {
+// visiblePeriod returns the chrome row's period label markup.
+func visiblePeriod(t *testing.T, body string) string {
+	t.Helper()
+	_, after, ok := strings.Cut(body, `<strong class="calendar-window">`)
+	if !ok {
+		t.Fatalf("page has no visible period label:\n%s", body)
+	}
+	label, _, ok := strings.Cut(after, "</strong>")
+	if !ok {
+		t.Fatalf("the visible period label is not closed:\n%s", body)
+	}
+	return label
+}
+
+// captionHTML returns the period caption of whichever grid the page rendered.
+func captionHTML(t *testing.T, body string) string {
+	t.Helper()
+	_, after, ok := strings.Cut(body, "<caption")
+	if !ok {
+		t.Fatalf("page has no grid caption:\n%s", body)
+	}
+	caption, _, ok := strings.Cut(after, "</caption>")
+	if !ok {
+		t.Fatalf("the grid caption is not closed:\n%s", body)
+	}
+	return caption
+}
+
+// TestCalendarChromeIsTwoRows proves the v2.0 shape: one row pairs the page
+// title with the new-event action, and exactly one other chrome row stands
+// between it and the grid, carrying the period nav, the period and the view
+// switcher in that order. The CSS that lays the two rows out is asserted
+// against the served stylesheet in assets_test.go.
+func TestCalendarChromeIsTwoRows(t *testing.T) {
 	s := calendarViewServer(t, "")
 	body := calendarRequest(t, http.MethodGet, "/calendar", nil, calendarUser(), s.handleCalendar).Body.String()
-	toolbar := toolbarHTML(t, body)
 
+	const headOpen = `<div class="calendar-head">`
+	_, afterHead, ok := strings.Cut(body, headOpen)
+	if !ok {
+		t.Fatalf("calendar page has no title row:\n%s", body)
+	}
+	head, _, ok := strings.Cut(afterHead, "</div>")
+	if !ok {
+		t.Fatalf("calendar title row is not closed:\n%s", body)
+	}
+	if !strings.Contains(head, `<h1 id="calendar-title">Calendar</h1>`) {
+		t.Errorf("the title row does not hold the page title:\n%s", head)
+	}
+	if !strings.Contains(head, `class="new" hx-get="/calendar/new" hx-target="#calendar" hx-swap="outerHTML"`) {
+		t.Errorf("the title row does not hold the new-event action:\n%s", head)
+	}
+	if got := strings.Count(head, "<button"); got != 1 {
+		t.Errorf("the title row has %d buttons, want 1 (New event):\n%s", got, head)
+	}
+
+	toolbar := toolbarHTML(t, body)
 	for _, want := range []string{
 		`<nav class="calendar-nav" aria-label="Calendar period">`,
+		`<strong class="calendar-window">`,
 		`<nav class="calendar-views" aria-label="Calendar view">`,
-		`<button type="button" class="new" hx-get="/calendar/new"`,
 		`aria-label="Previous period"`,
 		`aria-label="Next period"`,
 	} {
 		if !strings.Contains(toolbar, want) {
-			t.Errorf("toolbar missing %q:\n%s", want, toolbar)
+			t.Errorf("second row missing %q:\n%s", want, toolbar)
 		}
 	}
 
 	nav := strings.Index(toolbar, `<nav class="calendar-nav"`)
+	window := strings.Index(toolbar, `<strong class="calendar-window"`)
 	views := strings.Index(toolbar, `<nav class="calendar-views"`)
-	newEvent := strings.Index(toolbar, `class="new"`)
-	if nav < 0 || views < 0 || newEvent < 0 || !(nav < views && views < newEvent) {
-		t.Errorf("toolbar parts out of order (period %d, views %d, new event %d):\n%s", nav, views, newEvent, toolbar)
+	if nav < 0 || window < 0 || views < 0 || !(nav < window && window < views) {
+		t.Errorf("second row out of order (period %d, label %d, views %d):\n%s", nav, window, views, toolbar)
 	}
 	if got := strings.Count(toolbar, "<nav "); got != 2 {
-		t.Errorf("toolbar has %d navs, want 2 (period and views):\n%s", got, toolbar)
+		t.Errorf("second row has %d navs, want 2 (period and views):\n%s", got, toolbar)
 	}
-	if got := strings.Count(toolbar, "<button"); got != 1 {
-		t.Errorf("toolbar has %d buttons, want 1 (New event):\n%s", got, toolbar)
+
+	// The title row, then the second row, then the grid: no third chrome row
+	// between them, which is what five stacked rows used to be.
+	headAt := strings.Index(body, headOpen)
+	toolbarAt := strings.Index(body, `<div class="calendar-toolbar">`)
+	gridAt := strings.Index(body, `<table class="calendar-grid"`)
+	if headAt < 0 || toolbarAt < 0 || gridAt < 0 || !(headAt < toolbarAt && toolbarAt < gridAt) {
+		t.Fatalf("chrome rows are not one title row and one toolbar row above the grid (head %d, toolbar %d, grid %d)", headAt, toolbarAt, gridAt)
 	}
 }
 
