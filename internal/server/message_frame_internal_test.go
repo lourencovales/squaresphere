@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
 )
 
 // frameOpenTag is the exact opening tag the message-body template must emit.
@@ -63,6 +65,55 @@ func TestMessageViewRendersSandboxedFrame(t *testing.T) {
 	}
 	if strings.Contains(body, `<div class="message-body message-html">`) {
 		t.Errorf("HTML body rendered outside the sandboxed iframe:\n%s", body)
+	}
+}
+
+// TestMessageViewBodyPaths pins where each body renders: a text/plain message
+// gets an ordinary block element that sizes to its content — no iframe, because
+// there is no HTML to sanitise and no sandbox to keep — with its text escaped
+// and its whitespace preserved; an HTML message keeps the sandboxed frame with
+// its sandbox token unchanged.
+func TestMessageViewBodyPaths(t *testing.T) {
+	const plainText = "<b>not markup</b>\nsecond line & an ampersand"
+	plainReader := remoteUser("")
+	plainReader.BodyPreference = bodyPlain
+
+	s := remoteServer(t, &fakeMessageSource{opened: &OpenedMessage{UID: 1, Message: &mailparse.Message{Plain: plainText}}}, nil)
+	body := renderMessage(t, s, "/mail/message?folder=INBOX&uid=1", remoteUser(""))
+
+	if strings.Contains(body, "<iframe") || strings.Contains(body, "data-message-frame") {
+		t.Fatalf("a text/plain message rendered a frame instead of a block:\n%s", body)
+	}
+	if !strings.Contains(body, `<pre class="message-body">`) {
+		t.Errorf("a text/plain message has no block body element:\n%s", body)
+	}
+	// The text is escaped — never parsed as markup — and keeps its line break.
+	if want := html.EscapeString(plainText); !strings.Contains(body, want) {
+		t.Errorf("the plain body is not the escaped plain text %q:\n%s", want, body)
+	}
+
+	// A message carrying both parts keeps the existing preference order: the
+	// plain part for a reader on the plain preference, the frame for one who
+	// forced HTML (ADR-0008).
+	both := &fakeMessageSource{opened: &OpenedMessage{UID: 1, Message: &mailparse.Message{
+		Plain: plainText, HTML: `<p>html body</p>`,
+	}}}
+	bothServer := remoteServer(t, both, nil)
+	if got := renderMessage(t, bothServer, "/mail/message?folder=INBOX&uid=1", plainReader); strings.Contains(got, "<iframe") {
+		t.Errorf("a both-parts message on the plain preference rendered the frame:\n%s", got)
+	}
+	if got := renderMessage(t, bothServer, "/mail/message?folder=INBOX&uid=1", remoteUser("")); !strings.Contains(got, frameOpenTag) {
+		t.Errorf("a both-parts message on the HTML preference lost its frame:\n%s", got)
+	}
+
+	// The HTML path is unchanged by the split: the same frame, the same sandbox.
+	htmlServer := remoteServer(t, htmlOnlySource(`<p>Hello</p>`), nil)
+	htmlBody := renderMessage(t, htmlServer, "/mail/message?folder=INBOX&uid=1", remoteUser(""))
+	if !strings.Contains(htmlBody, frameOpenTag) {
+		t.Errorf("an HTML message lost its sandboxed frame:\n%s", htmlBody)
+	}
+	if !strings.Contains(htmlBody, `sandbox="`+frameSandbox+`"`) {
+		t.Errorf("an HTML message's sandbox is no longer %q:\n%s", frameSandbox, htmlBody)
 	}
 }
 
