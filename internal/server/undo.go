@@ -20,6 +20,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -38,6 +39,10 @@ const undoURL = "/undo/"
 // another account are one answer: the toast offered an undo that is no longer
 // there, and naming which case it is would tell a stranger whether the id exists.
 const undoExpiredError = "That action can no longer be undone."
+
+// errUndoSessionGone reports that an undo ran without a live session behind it,
+// so nothing could authenticate the inverse move.
+var errUndoSessionGone = errors.New("undo: the session that offered the undo is gone")
 
 // undoFailedError is what a claimed undo renders when its inverse move fails.
 const undoFailedError = "These messages could not be moved back."
@@ -64,7 +69,9 @@ func WithUndoMover(m UndoMover) Option {
 type UndoMove struct {
 	UserID   int64
 	Username string
-	// Password is held in memory only and must never be logged.
+	// Password authenticates the inverse move. It is filled in when the undo
+	// runs, from the password the session's own request re-derived from the
+	// vault; the stack never holds it, and it must never be logged.
 	Password string
 	// Mailbox is where the moved messages are now: the move's destination.
 	Mailbox string
@@ -120,13 +127,21 @@ func (s *Server) pushUndoMove(user *AuthUser, q BulkQuery, dest string, result i
 	move := UndoMove{
 		UserID:     user.ID,
 		Username:   user.Username,
-		Password:   user.Password,
 		Mailbox:    dest,
 		Origin:     q.Mailbox,
 		UIDs:       moveBackUIDs(result.DestUIDs),
 		MessageIDs: result.MessageIDs,
 	}
 	entry := s.undo.Push(user.ID, movedStatus(len(result.Moved), dest), func(ctx context.Context) error {
+		// The entry holds no credential (L1): the password is read from the
+		// session that pressed the undo, which the auth middleware re-derived
+		// from the vault for this request. An entry whose session is gone moves
+		// nothing rather than acting on a stale password held for 30s.
+		current, ok := UserFromContext(ctx)
+		if !ok || current.ID != move.UserID || current.Password == "" {
+			return errUndoSessionGone
+		}
+		move.Password = current.Password
 		return s.undoMove.MoveBack(ctx, move)
 	})
 	return &ToastView{
@@ -198,6 +213,10 @@ func (s *Server) handleMailUndo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := entry.Undo(r.Context()); err != nil {
+		if errors.Is(err, errUndoSessionGone) {
+			s.renderError(w, r, http.StatusNotFound, undoExpiredError)
+			return
+		}
 		s.logger.ErrorContext(r.Context(), "undo",
 			"request_id", RequestID(r.Context()), "user", user.Username,
 			"description", entry.Description, "error", err)

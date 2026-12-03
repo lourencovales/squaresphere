@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	goimap "github.com/emersion/go-imap/v2"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/imap"
 	"git.assilvestrar.club/lourenco/webmail/internal/undo"
 )
 
@@ -360,4 +363,55 @@ func TestUndoRouteIsPostOnlyAndAuthGuarded(t *testing.T) {
 		t.Errorf("anonymous POST Location = %q, want /login", got)
 	}
 
+}
+
+// TestUndoDoesNotStoreThePassword proves L1: the undo stack must not hold the
+// plaintext IMAP password for the life of its entries. The push-time credential
+// is not what the undo uses — the inverse move is authenticated with the
+// password the session's own request re-derived from the vault — and an entry
+// whose session is gone moves nothing instead of reaching into a stale
+// credential.
+func TestUndoDoesNotStoreThePassword(t *testing.T) {
+	mover := new(fakeUndoMover)
+	s := undoTestServer(t, &fakeMessageStore{}, &fakeBulkActions{}, mover)
+	user := &AuthUser{ID: 7, Username: "alice", Password: "push-time-secret", CSRFToken: "tok"}
+
+	push := func() string {
+		t.Helper()
+		toast := s.pushUndoMove(user, BulkQuery{Mailbox: "INBOX"}, "Archive", imap.MoveResult{DestUIDs: []goimap.UID{4}})
+		if toast == nil {
+			t.Fatal("pushUndoMove = nil, want a toast")
+		}
+		return strings.TrimPrefix(toast.UndoURL, undoURL)
+	}
+
+	gone := push()
+	entry, err := s.undo.Take(gone, user.ID)
+	if err != nil {
+		t.Fatalf("Take: %v", err)
+	}
+	// A context with no session user is what an expired session leaves behind.
+	if err := entry.Undo(t.Context()); !errors.Is(err, errUndoSessionGone) {
+		t.Errorf("Undo without a live session = %v, want errUndoSessionGone", err)
+	}
+	if len(mover.calls) != 0 {
+		t.Errorf("moved %d times without a live session, want 0", len(mover.calls))
+	}
+
+	id := push()
+	entry, err = s.undo.Take(id, user.ID)
+	if err != nil {
+		t.Fatalf("Take: %v", err)
+	}
+	live := context.WithValue(t.Context(), authUserKey{},
+		&AuthUser{ID: user.ID, Username: user.Username, Password: "session-secret"})
+	if err := entry.Undo(live); err != nil {
+		t.Fatalf("Undo with a live session = %v, want nil", err)
+	}
+	if len(mover.calls) != 1 {
+		t.Fatalf("moved %d times, want 1", len(mover.calls))
+	}
+	if got := mover.calls[0].Password; got != "session-secret" {
+		t.Errorf("MoveBack password = %q, want the session's re-derived password", got)
+	}
 }
