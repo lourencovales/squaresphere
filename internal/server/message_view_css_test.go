@@ -176,20 +176,14 @@ func TestAppCSSMessageActionsMoreIsADisclosure(t *testing.T) {
 	}
 }
 
-// TestAppCSSMessageActionsPanelIsOutOfFlow pins the shape of the open panel: the
-// action row is the containing block and the open body is absolutely positioned
-// against it, so opening More overlays what is under it instead of pushing the
-// message body down (operator report: the revealed buttons shoved the body of
-// the message down the page). Asserted as a relationship — the row positions
-// itself, the open panel does not stay in flow, and its inline end is pinned to
-// the row's — because the numbers that matter are the anchor's and the row's,
-// not a pixel the panel happens to land on.
+// TestAppCSSMessageActionsPanelIsOutOfFlow pins the shape of the open panel: it
+// is absolutely positioned, so opening More overlays what is under it instead of
+// pushing the message body down (operator report: the revealed buttons shoved the
+// body of the message down the page). Which box it anchors to is
+// TestAppCSSMessageMorePanelAnchorsToItsDisclosure's business; this test only
+// holds that the open state leaves flow and keeps its inline-end pin.
 func TestAppCSSMessageActionsPanelIsOutOfFlow(t *testing.T) {
 	css := messageCSS(t)
-
-	if row := cssRuleBody(t, css, ".message-actions"); !strings.Contains(row, "position: relative") {
-		t.Errorf(".message-actions does not position itself, so it is not the open panel's containing block:\n%s", row)
-	}
 
 	panel := cssRuleBody(t, css, ".message-actions-more[open] > .message-actions-more-body")
 	for _, want := range []string{"position: absolute", "inset-inline-end: 0"} {

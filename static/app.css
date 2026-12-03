@@ -1548,12 +1548,6 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   align-items: center;
   gap: var(--space-2);
   margin: var(--space-2) 0;
-  /* The open disclosure below is taken out of flow, and this row is what it is
-   * taken out of: the row is the panel's containing block, so the panel anchors
-   * to the action row instead of to the article or the pane. Positioning the row
-   * creates no stacking context (no z-index here), so the panel keeps the sheet's
-   * own scale. */
-  position: relative;
 }
 
 .message-action-form {
@@ -1617,9 +1611,19 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
  * buttons followed by five things of a different kind. The summary is styled as
  * a control of its own and is the disclosure's keyboard and assistive-technology
  * affordance; the body wraps inside the pane when it opens. Nothing here is a
- * CSS-only menu: it works with JavaScript off, like the filter row's. */
+ * CSS-only menu: it works with JavaScript off, like the filter row's.
+ *
+ * The disclosure is the open panel's containing block, not the row around it.
+ * The row wraps (Delete drops to its own line beneath More at phone width), so a
+ * panel anchored to the row's block-end opened a whole row's height below the
+ * trigger the operator pressed — measured as a 56px gap at 390 and 6.6px at
+ * 1440, and at the row's far end rather than the trigger's. The details is the
+ * same box as its summary, so anchoring here leaves the few pixels of
+ * margin-block-start at every width. Positioning the details creates no stacking
+ * context (no z-index here), so the panel keeps the sheet's own scale. */
 .message-actions-more {
   display: block;
+  position: relative;
 }
 
 .message-actions-more > summary {
@@ -1643,11 +1647,10 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
  *
  * In flow, opening More pushed the message body down by the panel's height (an
  * operator-reported defect: the reader lost their place every time they opened
- * it). So the open state leaves flow: absolutely positioned against the row,
- * which it therefore no longer sizes. The panel's inline end is pinned to the
- * row's end — the summary's own end, since the summary is the row's last item at
- * phone width and the disclosure keeps its place in the row above it — so it
- * opens inward, toward the pane's spine, and cannot run off the pane. The cap is
+ * it). So the open state leaves flow: absolutely positioned against the
+ * disclosure, which it therefore no longer sizes. The panel's inline end is
+ * pinned to the trigger's own end, so it opens inward, toward the pane's spine,
+ * and cannot run off the pane. The cap is
  * the form measure — the widest a stack of controls reads — with a 100% ceiling,
  * so a narrow pane cannot make it wider than the row it hangs from. It is painted as the sheet paints every raised surface,
  * a `surface` fill inside a one-pixel border on the `surface-muted` controls it
