@@ -579,6 +579,9 @@ const (
 	reasonCardWidth = "the anonymous login card's width: a 26rem cap composed with a phone inset, which no page-column measure describes"
 	// reasonDensity: the list's density steps.
 	reasonDensity = "a density step of the message list: the row height the density attribute selects, which no rung describes"
+	// reasonPaneScrollOffset: how far short of the viewport's top the pane's own
+	// swap scrolls it.
+	reasonPaneScrollOffset = "the pane's scroll offset when a message opens: it is the pane's measured offsetTop in the stacked layout (bar 61px + 8px padding + the folder chip strip 41.67px + 8px), not a rung of the spacing ladder, because it states where the pane sits rather than an inset the pane applies. A token would hide that it is coupled to the chrome above the pane"
 )
 
 // rawLengthAllowlist is the frozen inventory of the raw px and rem lengths the
@@ -798,6 +801,9 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 
 	// reasonClearance: the sticky save bar's clearance.
 	{".settings .field", "scroll-margin-bottom", "4rem"}: reasonClearance,
+
+	// reasonPaneScrollOffset: the pane's own offset when a message opens.
+	{"#mail-pane", "scroll-margin-block-start", "119px"}: reasonPaneScrollOffset,
 
 	// reasonKeycap: the keycap's radius.
 	{"kbd", "border-radius", "4px"}: reasonKeycap,

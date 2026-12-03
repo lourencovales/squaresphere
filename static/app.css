@@ -730,6 +730,30 @@ a[aria-current="page"] {
   min-width: 0;
 }
 
+/* A message opens at its own top: the row's link swaps #mail-pane with
+ * `innerHTML show:top`, and htmx answers show: by calling scrollIntoView on the
+ * pane, which aligns the pane's top with the viewport's and carries the in-flow
+ * app bar above it off the screen. This offset is how far short of that the
+ * scroll stops, so the bar stays fully visible.
+ *
+ * 119px is the pane's offsetTop in the narrowest (stacked) layout: bar 61px +
+ * 8px padding + the folder chip strip 41.67px + 8px. It is therefore larger
+ * than the bar, deliberately. Anyone who "corrects" it toward the bar's own
+ * height - 73px, the bar plus its gap - puts the bar 46px off screen at phone
+ * width, and that failure is visible only below 48rem: at >=48rem the pane's
+ * offsetTop is 65px, so 119px clamps the target scroll to 0 and desktop is
+ * unchanged (pane top 65px, 12px gap under the bar).
+ *
+ * This is not the same as removing show:top: a message opened from a scrolled
+ * list still scrolls up to the page's top; only the already-at-top case has
+ * nowhere to go.
+ *
+ * It is coupled to the chrome above the pane: a bar that gains a row, a changed
+ * inset, or a chip strip whose height moves must move this with it. */
+#mail-pane {
+  scroll-margin-block-start: 119px;
+}
+
 .folder-list,
 .folder-children {
   list-style: none;

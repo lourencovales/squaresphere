@@ -2676,6 +2676,81 @@ func roundTripProblem(st messageRoundTripState) string {
 	return strings.Join(problems, "; ")
 }
 
+// openedLayout is where opening a message leaves the app bar and the pane. The
+// link's hx-swap is `innerHTML show:top`, so htmx calls scrollIntoView on
+// #mail-pane after the swap settles; aligning the pane's top with the viewport's
+// carries the in-flow bar above the pane off the top of the screen with it.
+type openedLayout struct {
+	InnerHeight float64 `json:"innerHeight"`
+	BarTop      float64 `json:"barTop"`
+	BarHeight   float64 `json:"barHeight"`
+	PaneTop     float64 `json:"paneTop"`
+	ScrollY     float64 `json:"scrollY"`
+	Scrollable  float64 `json:"scrollable"`
+}
+
+func (st openedLayout) signature() string {
+	return fmt.Sprintf("header.app-bar top %v of height %v in a %v viewport, #mail-pane top %v, scrollY %v of %v scrollable",
+		st.BarTop, st.BarHeight, st.InnerHeight, st.PaneTop, st.ScrollY, st.Scrollable)
+}
+
+// armOpenedSwap marks the pane's next settled swap, so the reading waits for the
+// swap's own end rather than for the paint: htmx runs a swap's `show:` step after
+// the content settles, and a check that read on a timer could look at the pane
+// before it was scrolled and report a clean page.
+func armOpenedSwap(ctx context.Context) error {
+	_, err := evalJSON[bool](ctx, 5*time.Second, `(() => {
+		window.__openedSettled = false;
+		const pane = document.getElementById('mail-pane');
+		const mark = () => { window.__openedSettled = true; };
+		pane.addEventListener('htmx:after:settle', mark, {once: true});
+		pane.addEventListener('htmx:afterSettle', mark, {once: true});
+		return true;
+	})()`)
+	return err
+}
+
+// awaitOpenedLayout waits for the pane's swap to settle and returns where it
+// left the bar and the pane, or why the reading could not be taken.
+func awaitOpenedLayout(ctx context.Context) (openedLayout, string) {
+	settled := pollState(
+		func() bool {
+			b, _ := evalJSON[bool](ctx, 5*time.Second, `!!window.__openedSettled`)
+			return b
+		},
+		func(b bool) bool { return b },
+		15*time.Second,
+	)
+	if !settled {
+		return openedLayout{}, "the pane's swap never settled, so there is nothing to measure"
+	}
+	at := readOpenedLayout(ctx)
+	return at, openedLayoutProblem(at)
+}
+
+func readOpenedLayout(ctx context.Context) openedLayout {
+	st, _ := evalJSON[openedLayout](ctx, 5*time.Second, `(() => {
+		const b = document.querySelector('header.app-bar').getBoundingClientRect();
+		const p = document.querySelector('#mail-pane').getBoundingClientRect();
+		return {innerHeight: window.innerHeight, barTop: b.top, barHeight: b.height, paneTop: p.top,
+			scrollY: window.scrollY, scrollable: document.documentElement.scrollHeight - window.innerHeight};
+	})()`)
+	return st
+}
+
+// openedLayoutProblem names what opening a message broke, or "" when the bar is
+// fully on screen and the message starts at or below its bottom edge: a message
+// opens at its own top, and the chrome it was opened from stays visible.
+func openedLayoutProblem(st openedLayout) string {
+	if st.BarTop < -0.5 || st.BarTop+st.BarHeight > st.InnerHeight+0.5 {
+		return fmt.Sprintf("opening a message carried the app bar off screen: %s", st.signature())
+	}
+	if st.PaneTop < st.BarTop+st.BarHeight-0.5 {
+		return fmt.Sprintf("opening a message put #mail-pane's top under the app bar: %s", st.signature())
+	}
+	return ""
+}
+
 // checkMessageRoundTrip drives the exact bug the operator hit: a message is
 // opened from the list and dismissed with Escape, and the mailbox must come back
 // once. static/keyboard.js closes the reader by activating the message view's
@@ -2691,6 +2766,10 @@ func checkMessageRoundTrip(ctx context.Context, base string) {
 		addResult(name, "FAIL", fmt.Sprintf("could not open /mail with message rows: %v", err))
 		return
 	}
+	if err := armOpenedSwap(ctx); err != nil {
+		addResult(name, "FAIL", fmt.Sprintf("could not watch the pane's swap: %v", err))
+		return
+	}
 	if _, err := clickMessageLinkLikeUser(ctx); err != nil {
 		addResult(name, "FAIL", fmt.Sprintf("could not open the first row by a real press: %v", err))
 		return
@@ -2702,6 +2781,12 @@ func checkMessageRoundTrip(ctx context.Context, base string) {
 	)
 	if !opened.Reader {
 		addResult(name, "FAIL", fmt.Sprintf("pressing the first row did not open a message (%s)", opened.signature()))
+		return
+	}
+
+	openedAt, problem := awaitOpenedLayout(ctx)
+	if problem != "" {
+		addResult(name, "FAIL", problem)
 		return
 	}
 
@@ -2743,8 +2828,8 @@ func checkMessageRoundTrip(ctx context.Context, base string) {
 	}
 
 	addResult(name, "PASS", fmt.Sprintf(
-		"a real press on the first row opened the reader; Esc (a real key event) returned the list with one main#main, one header.app-bar, one footer.app-footer, one #folder-list and one #mail-pane, and the list painted (%d rows); a second Esc changed nothing (%s)",
-		closed.Rows, after.signature()))
+		"a real press on the first row opened the reader with the app bar on screen and the pane below it (%s); Esc (a real key event) returned the list with one main#main, one header.app-bar, one footer.app-footer, one #folder-list and one #mail-pane, and the list painted (%d rows); a second Esc changed nothing (%s)",
+		openedAt.signature(), closed.Rows, after.signature()))
 }
 
 // ---------- CHECK: three entry paths compose one document (v2.0 ticket 11) ----
