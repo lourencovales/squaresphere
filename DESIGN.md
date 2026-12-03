@@ -249,10 +249,8 @@ scroll the page horizontally; the pane that overflows scrolls inside itself.
 
 **Measures.** `--measure-prose` (`72ch`) is the reading measure and
 `--measure-form` (`30rem`) the width a form's fields run to; `--measure-dialog`
-(`34rem`) caps a panel that opens over the page; `--measure-contacts` (`82rem`)
-is the one page column wider than the page column, because its second column is
-a list rather than a panel of fields; and `--hour-row-min` (`2.5rem`) is the
-least an hour may be worth in the day and week grids. Login is a centred
+(`34rem`) caps a panel that opens over the page; and `--hour-row-min` (`2.5rem`)
+is the least an hour may be worth in the day and week grids. Login is a centred
 `26rem`-capped panel and the search form takes `--measure-form`. A reading-measure
 column is centred in whatever holds it (the message body, its notices,
 attachments and pager), so a workspace's width becomes even space beside the text
@@ -284,14 +282,12 @@ and takes the title step with no margin of its own, so a surface cannot fall bac
 to the browser's default heading size. Within it settings sets its preferences beside the send-as
 identities and closes with the reminders across the foot — one `.panel` band, so
 the closing section is a box like the two beside it rather than bare lines on
-the page's fill — contacts sets the address book beside the form that edits it,
-and filters stacks its panels in the order its own instructions describe. Contacts
-is the one of the three that takes its own measure: the page column gave its list
-track 456px against the form's 480px, so a name wrapped while half the page went
-to inputs, and it therefore caps at `--measure-contacts` (`82rem`, the shell less
-a rung of slack each side) instead of `.page`'s two form measures — the list track
-reads 796px and settings and filters keep the page column
-(`TestAppCSSContactsComposesFormBesideTheBook`). Its list reads in name order
+the page's fill — contacts stacks the search row, the form and the address book
+in that order, and filters stacks its panels in the order its own instructions
+describe. Contacts is the one of the three that states no composition of its own:
+it is the page column, stacked, because a form beside the list left the right
+column holding only "No contacts." and the page read as a long form balanced
+against one line (`TestAppCSSContactsStacksUnderThePageColumn`). Its list reads in name order
 as English collation defines it (`golang.org/x/text/collate`), not byte order, so
 `Åse` sits among the A's and `émile` among the E's; the order is stable across
 requests — a resource-path tiebreak settles two rows with one name — and the

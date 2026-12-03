@@ -57,9 +57,7 @@
    *   space beyond it.
    * - Measures: --measure-prose is the line length prose reads at (a line the
    *   eye can return to), --measure-form the width a form's fields run to,
-   *   --measure-dialog the cap on a panel that opens over the page, and
-   *   --measure-contacts the one page column that is wider than two form
-   *   measures: the address book beside its form.
+   *   --measure-dialog the cap on a panel that opens over the page.
    * - Controls: one height and one padding for every text field, select,
    *   button and textarea, with the phone's 44px target as the second step.
    * - Rhythm: one ladder of quarter-rem steps; a gap is a rung, not a number.
@@ -76,13 +74,6 @@
   --measure-prose: 72ch;
   --measure-form: 30rem;
   --measure-dialog: 34rem;
-  /* Contacts is the one page whose second column is a list rather than a panel
-   * of fields: the page column (two form measures and the gap) gave that list
-   * 456px against the form's 480px, so a name wrapped while half the page went
-   * to inputs. Its measure is the shell's 84rem less a rung of slack each side,
-   * so the list track nearly doubles (456px -> 796px) and the page still reads
-   * as a page inside the shell. Settings and filters keep the page column. */
-  --measure-contacts: 82rem;
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
@@ -1860,28 +1851,19 @@ kbd {
   margin: 0;
 }
 
-/* Contacts composes as the address book beside the form that edits it: the form
- * takes the form measure, the list the column that is left. It is the one page
- * wider than the shared column — a list beside a form needs two reads' worth of
- * room, not a form's — so it takes --measure-contacts and the page column's own
- * centring, while settings and filters keep `.page`. */
-.contacts.page {
-  max-width: var(--measure-contacts);
-  display: grid;
-  grid-template-columns: minmax(0, var(--measure-form)) minmax(0, 1fr);
-  align-items: start;
-}
-
-.contacts.page > h1,
-.contacts.page > .contacts-notice,
-.contacts.page > .contacts-error,
-.contacts.page > .contacts-search {
-  grid-column: 1 / -1;
-}
-
-/* The search is the page's one control strip: the field takes the room it needs
+/* Contacts states no composition of its own: it is the page column, stacked —
+ * the search strip, then the form, then the address book beneath it (design
+ * triage 2026-12-02, decision 5). It was a form beside the list, so with no
+ * contacts the list column held only "No contacts." and the page read as a long
+ * form balanced against one line. That shape needed a grid of two tracks and a
+ * measure wider than the page column to give the list room; both went with the
+ * second column, and the surface now takes `.page` as it stands.
+ *
+ * The search is the page's one control strip: the field takes the room it needs
  * and the button follows it, both inside the form measure so the strip does not
- * run the width of the page. */
+ * run the width of the column. It has no visible label — the row read
+ * "Search [field] [Search]" — so the field is named by its aria-label instead.
+ */
 .contacts-search {
   display: flex;
   flex-wrap: wrap;
@@ -1893,11 +1875,6 @@ kbd {
 .contacts-search input {
   flex: 1 1 10rem;
   min-width: 0;
-}
-
-.contacts-search label {
-  color: var(--text-muted);
-  font-size: 0.9rem;
 }
 
 .contact-form,
@@ -2205,8 +2182,9 @@ kbd {
   margin: var(--space-3) auto;
 }
 
-/* Below the one breakpoint each page is one column: the two-column compositions
- * are a desktop courtesy, and stacking them loses nothing but the parallel. */
+/* Below the one breakpoint each page is one column: the one two-column
+ * composition (settings) is a desktop courtesy, and stacking it loses nothing
+ * but the parallel. */
 @media (max-width: 48rem) {
   .page {
     padding: var(--space-2);
@@ -2219,8 +2197,7 @@ kbd {
     padding: var(--space-2);
   }
 
-  .settings.page,
-  .contacts.page {
+  .settings.page {
     grid-template-columns: minmax(0, 1fr);
   }
 

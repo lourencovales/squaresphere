@@ -627,7 +627,6 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{".compose-file-list", "font-size", "0.85rem"}:                                                          reasonTypeStep,
 	{".compose-hint", "font-size", "0.85rem"}:                                                               reasonTypeStep,
 	{".contact-emails, .contact-org", "font-size", "0.9rem"}:                                                reasonTypeStep,
-	{".contacts-search label", "font-size", "0.9rem"}:                                                       reasonTypeStep,
 	{".field label", "font-size", "0.9rem"}:                                                                 reasonTypeStep,
 	{".filters-cap", "font-size", "0.85rem"}:                                                                reasonTypeStep,
 	{".filters-picker label", "font-size", "0.9rem"}:                                                        reasonTypeStep,
@@ -1373,7 +1372,6 @@ var rootDeclarationAllowlist = map[rawLengthKey]string{
 	{":root", "--measure-prose", "72ch"}:     reasonRootMeasure,
 	{":root", "--measure-form", "30rem"}:     reasonRootMeasure,
 	{":root", "--measure-dialog", "34rem"}:   reasonRootMeasure,
-	{":root", "--measure-contacts", "82rem"}: reasonRootMeasure,
 
 	// reasonRootHourRow: the hour grid's pitch floor.
 	{":root", "--hour-row-min", "2.5rem"}: reasonRootHourRow,

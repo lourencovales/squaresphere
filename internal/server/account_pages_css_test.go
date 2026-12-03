@@ -13,9 +13,10 @@ import (
 // filters compose from the grammar's page shape: one column, two form measures
 // wide, centred in the shell and spaced by the rhythm ladder. Before it, these
 // three surfaces had no page rule at all, so a fieldset stretched across the
-// whole shell. The column is asserted on `.page` itself because contacts — the
-// one surface whose second column is a list — widens it to its own measure
-// instead (pinned in TestAppCSSContactsComposesFormBesideTheBook).
+// whole shell. The column is asserted on `.page` itself because the one surface
+// that composes its own way inside it — settings, two columns of form measure —
+// and the one that takes it whole — contacts, one stack — both start here
+// (TestAppCSSSettingsComposesTwoColumns, TestAppCSSContactsStacksUnderThePageColumn).
 func TestAppCSSAccountPagesAreOneMeasuredColumn(t *testing.T) {
 	css := servedStylesheet(t)
 	page := cssRule(t, css, ".page")
@@ -30,8 +31,10 @@ func TestAppCSSAccountPagesAreOneMeasuredColumn(t *testing.T) {
 		}
 	}
 
-	// Each of the three surfaces states how its own panels sit inside the column.
-	for _, sel := range []string{".settings.page", ".contacts.page", ".filters.page"} {
+	// Each surface that composes inside the column says how its own panels sit in
+	// it. Contacts states nothing and takes the column whole, one stack
+	// (TestAppCSSContactsStacksUnderThePageColumn).
+	for _, sel := range []string{".settings.page", ".filters.page"} {
 		if !strings.Contains(css, "\n"+sel+" {\n") {
 			t.Errorf("app.css has no %q rule, so the surface never joins the page column", sel)
 		}
@@ -82,68 +85,108 @@ func TestAppCSSSettingsComposesTwoColumns(t *testing.T) {
 	}
 }
 
-// TestAppCSSContactsComposesFormBesideTheBook proves the contacts page is a form
-// beside the address book rather than two stacked full-width blocks: the form
-// takes the form measure, the list the column that is left, and both are
-// panels with the shared field row. The paint comes from the shared .panel rule
-// (asserted in page_shell_css_test.go), so the templates name the class and the
-// surface rules keep only their own layout.
-func TestAppCSSContactsComposesFormBesideTheBook(t *testing.T) {
+// TestAppCSSContactsStacksUnderThePageColumn proves the contacts page is one
+// stacked column — search row, then the form, then the list — instead of a form
+// beside an address book whose right column held only "No contacts." (design
+// triage 2026-12-02 §4.1; decision 5 rules the page becomes one stacked column
+// at full width, no second column to balance).
+//
+// The guard is the relationship the ruling is about: contacts composes from the
+// shared page column (`.page`) instead of a composition of its own, and the
+// template draws its three parts in that order. A `.contacts.page` rule is what
+// a second column needs — its tracks would have to be declared there, since
+// `.page` is a flex column — so its absence is the one-region property this
+// test can hold, and the sheet's own `.page` column is asserted beside it so the
+// absence cannot be satisfied by both rules going missing. It is a sheet-text
+// test because nothing in `go test` lays out CSS; the rendered proof is the
+// geometry baseline in tools/browser-smoke, outside CI by design.
+func TestAppCSSContactsStacksUnderThePageColumn(t *testing.T) {
 	css := servedStylesheet(t)
-	contacts := cssRule(t, css, ".contacts.page")
-	if !strings.Contains(contacts, "grid-template-columns: minmax(0, var(--measure-form)) minmax(0, 1fr)") {
-		t.Errorf(".contacts.page is not a form measure beside a flexible list:\n%s", contacts)
+
+	// The column it stacks in is the grammar's page column, not a bespoke one: a
+	// flex column spaces its children by the ladder's gap, which is how the three
+	// parts read as one stack.
+	page := cssRule(t, css, ".page")
+	for _, want := range []string{
+		"display: flex",
+		"flex-direction: column",
+		"gap: var(--pane-gap)",
+		"max-width: calc(var(--measure-form) * 2 + var(--pane-gap))",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page column is not the one stacked column contacts should compose from; missing %q:\n%s", want, page)
+		}
 	}
 
-	// The list track is why the page is wider than the shared column: at two form
-	// measures it read 456px against the form's 480px. Contacts takes
-	// --measure-contacts and the page column's own centring, and the token sits
-	// between the page column and the shell, so the wider page still fits inside
-	// the shell it is centred in.
-	if !strings.Contains(contacts, "max-width: var(--measure-contacts)") {
-		t.Errorf(".contacts.page does not take the contacts measure:\n%s", contacts)
+	// Contacts states no composition of its own. This is what removed the second
+	// column: with a `.contacts.page` rule gone, nothing can declare the two
+	// tracks that split the page, and the page's own measure stands.
+	if strings.Contains(css, "\n.contacts.page {") {
+		t.Errorf("app.css still gives the contacts page a composition of its own, which is where the second column lived:\n%s", cssRule(t, css, ".contacts.page"))
 	}
-	root := cssRule(t, css, ":root")
-	contactsMeasure := cssRem(t, root, "--measure-contacts")
-	form := cssRem(t, root, "--measure-form")
-	shell := cssRem(t, root, "--shell-measure")
-	// The page column is two form measures plus a pane gap, so beating the two
-	// measures is what widens the list track.
-	if contactsMeasure <= 2*form {
-		t.Errorf("--measure-contacts (%grem) is no wider than the page column's two form measures (%grem), so the list track does not grow", contactsMeasure, 2*form)
-	}
-	if contactsMeasure > shell {
-		t.Errorf("--measure-contacts (%grem) is wider than --shell-measure (%grem), so the shell clips it and the extra width never renders", contactsMeasure, shell)
+	// The token that let the page outgrow the shared column existed only for that
+	// second track; it is gone with it.
+	if strings.Contains(css, "--measure-contacts") {
+		t.Error("app.css still carries --measure-contacts, the measure the two-column composition needed")
 	}
 
-	panels := strings.Join([]string{".contact-form", ".contacts-list"}, ",\n")
-	if !strings.Contains(css, "\n"+panels+" {\n") {
-		t.Fatalf("the contacts panels have no shared rule:\n%s", panels)
-	}
-	if rule := cssRule(t, css, panels); !strings.Contains(rule, "min-width: 0") {
-		t.Errorf("the contacts panels no longer shrink inside their track:\n%s", rule)
-	}
 	partial, err := fs.ReadFile(webmail.Templates(), "partials/contacts.html")
 	if err != nil {
 		t.Fatalf("read partials/contacts.html: %v", err)
 	}
+	markup := string(partial)
+	// The stack's order is the ruling's: the search row leads, the form follows,
+	// and the list — what the page is about — sits beneath both.
+	search := strings.Index(markup, `class="contacts-search"`)
+	form := strings.Index(markup, `class="contact-form panel"`)
+	list := strings.Index(markup, `id="contacts-list"`)
+	if search < 0 || form < 0 || list < 0 || !(search < form && form < list) {
+		t.Errorf("the contacts page is not drawn search row, then form, then list (search %d, form %d, list %d)", search, form, list)
+	}
+	// The field keeps the region boundary and the as-you-type swap exactly as they
+	// were: this ticket is layout, not behaviour.
+	for _, want := range []string{
+		`hx-get="/contacts/list"`,
+		`hx-select="#contacts-list"`,
+		`hx-target="#contacts-list"`,
+		`hx-swap="outerHTML"`,
+	} {
+		if !strings.Contains(markup, want) {
+			t.Errorf("the search field's swap lost %q", want)
+		}
+	}
+	// The duplicated label is gone — the row read "Search [field] [Search]" — and
+	// the field keeps its name from an aria-label instead, so the strip is one
+	// label's worth of words above one input and one button.
+	if strings.Contains(markup, `for="contacts-query"`) {
+		t.Error("the contacts search field still carries a visible label beside its Search button")
+	}
+	if !strings.Contains(markup, `aria-label="Search contacts"`) {
+		t.Error("the contacts search field has no accessible name of its own since the label went")
+	}
+
+	// The paint comes from the shared .panel rule (asserted in
+	// page_shell_css_test.go), so the templates keep naming it.
 	for _, want := range []string{`class="contact-form panel"`, `class="contacts-list panel"`} {
-		if !strings.Contains(string(partial), want) {
+		if !strings.Contains(markup, want) {
 			t.Errorf("the contacts panels do not name the shared panel class; missing %q", want)
 		}
 	}
-
-	search := cssRule(t, css, ".contacts-search")
-	if !strings.Contains(search, "max-width: var(--measure-form)") {
-		t.Errorf("the search strip is uncapped:\n%s", search)
+	panels := strings.Join([]string{".contact-form", ".contacts-list"}, ",\n")
+	if rule := cssRule(t, css, panels); !strings.Contains(rule, "min-width: 0") {
+		t.Errorf("the contacts panels no longer shrink inside the column:\n%s", rule)
 	}
 
-	// A contact field is a row of the shared .field primitive, the same
-	// label-over-control row the settings and login panels use; the primitive
-	// itself is pinned by TestAppCSSFieldIsOnePrimitive.
-	searchLabel := cssRule(t, css, ".contacts-search label")
-	if !strings.Contains(searchLabel, "font-size: 0.9rem") {
-		t.Errorf("the search strip's label is not the field label step:\n%s", searchLabel)
+	// The search strip keeps its cap: the strip is the page's one control row, not
+	// a banner running the column's width.
+	searchRule := cssRule(t, css, ".contacts-search")
+	if !strings.Contains(searchRule, "max-width: var(--measure-form)") {
+		t.Errorf("the search strip is uncapped:\n%s", searchRule)
+	}
+	// Its label rule went with the label; a rule for a control the template no
+	// longer draws is what a stale selector looks like.
+	if strings.Contains(css, "\n.contacts-search label {") {
+		t.Errorf("app.css still styles a .contacts-search label the template no longer draws:\n%s", cssRule(t, css, ".contacts-search label"))
 	}
 
 	row := cssRule(t, css, ".contact-row")
@@ -297,13 +340,18 @@ func TestAppCSSAccountConfirmationsAreDialogPanels(t *testing.T) {
 }
 
 // TestAppCSSAccountPagesStackBelowTheOneBreakpoint proves the two-column
-// compositions collapse to one column below the sheet's single breakpoint, so a
-// phone keeps reading one panel at a time.
+// composition collapses to one column below the sheet's single breakpoint, so a
+// phone keeps reading one panel at a time. Settings is the only account page left
+// with two columns: contacts stacks at every width now (design triage 2026-12-02,
+// decision 5), so the page column it takes needs no collapse.
 func TestAppCSSAccountPagesStackBelowTheOneBreakpoint(t *testing.T) {
 	css := servedStylesheet(t)
-	phone := phoneQueryContaining(t, css, ".settings.page,")
+	// The marker carries the phone's own declaration: the desktop settings rule
+	// states the two-track form-measure columns, so the selector alone is not
+	// unique to the query.
+	phone := phoneQueryContaining(t, css, ".settings.page {\n    grid-template-columns: minmax(0, 1fr)")
 	if !strings.Contains(phone, "grid-template-columns: minmax(0, 1fr)") {
-		t.Errorf("the settings and contacts pages stay two columns below 48rem:\n%s", phone)
+		t.Errorf("the settings page stays two columns below 48rem:\n%s", phone)
 	}
 	if !strings.Contains(phone, "\n  .page {\n") || !strings.Contains(phone, "padding: var(--space-2)") {
 		t.Errorf("the account pages keep their desktop inset on a phone:\n%s", phone)
