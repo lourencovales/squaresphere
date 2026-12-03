@@ -1259,9 +1259,15 @@ a[aria-current="page"] {
   display: none;
 }
 
-/* A chip is a checkbox behind a pill: the platform box stays visible and a
- * checked chip also takes a heavier label, so the state is never colour alone
- * and the chip's edge stays the control boundary. */
+/* A chip is a checkbox *inside* a pill whose visible box is the pill itself
+ * (v2.0): the input keeps the form honest and keeps keyboard and assistive
+ * technology on a real checkbox, but it is visually hidden, so the platform box
+ * no longer paints one box inside another. The label is the whole hit area.
+ *
+ * Hiding a control may not hide its state or its focus: the ring moves to the
+ * pill (:focus-within), and a checked chip takes a heavier label *and* the accent
+ * edge and fill, so the state is never colour alone and the chip's edge stays the
+ * control boundary. */
 .quick-filter-chips {
   display: flex;
   flex-wrap: wrap;
@@ -1279,6 +1285,17 @@ a[aria-current="page"] {
   border-radius: 999px;
   font-size: 0.85rem;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.quick-filter-chip:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.quick-filter-chip:has(input:checked) {
+  background: var(--accent-contrast);
+  border-color: var(--accent);
 }
 
 .quick-filter-chip input:checked + span {
