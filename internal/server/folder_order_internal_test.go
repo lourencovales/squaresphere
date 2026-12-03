@@ -126,3 +126,97 @@ func TestFolderTreeKeepsInboxFirstAndTrashLast(t *testing.T) {
 		})
 	}
 }
+
+// TestFolderTreePinsTheAttentionFoldersAfterTheInbox proves D20's two pins
+// survive the role ordering: the app's own attention folders rank directly after
+// the inbox and before drafts, in the order D20 names them — Reply Later, then
+// Set Aside — whatever order the server reports. An operator triaging from those
+// two folders should not have to hunt for them among the account's own folders,
+// which is what sorting them alphabetically with the role-less folders did.
+//
+// Matching these two names is not the defect the role order fixed. A "Sent" that
+// is really the account's junk folder is an arbitrary server folder a name must
+// not classify; `Reply Later` and `Set Aside` are this app's own: ensureAttention
+// CREATEs each one under exactly this name on first use (attention.go, through
+// AttentionReplyLater/AttentionSetAside) and moves into that same name, so a
+// top-level mailbox carrying it is the app's destination rather than a guess at
+// someone else's. The last case holds the boundary: names that merely resemble
+// the pair — a lower-case one, one with a suffix — stay ordinary role-less
+// folders, and a nested "INBOX.Reply Later" is not the top-level name.
+func TestFolderTreePinsTheAttentionFoldersAfterTheInbox(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		nodes []*FolderNode
+		want  []string
+	}{
+		{
+			name: "the pair hides among the role-less folders",
+			nodes: []*FolderNode{
+				{Name: "Trash", SpecialUse: imap.SpecialUseTrash},
+				{Name: "zebra"},
+				{Name: AttentionReplyLater},
+				{Name: "apple"},
+				{Name: "Drafts", SpecialUse: imap.SpecialUseDrafts},
+				{Name: AttentionSetAside},
+				{Name: "Sent", SpecialUse: imap.SpecialUseSent},
+				{Name: "Archive", SpecialUse: imap.SpecialUseArchive},
+				{Name: "INBOX"},
+			},
+			want: []string{
+				"INBOX",
+				AttentionReplyLater,
+				AttentionSetAside,
+				"Drafts",
+				"Sent",
+				"Archive",
+				"apple",
+				"zebra",
+				"Trash",
+			},
+		},
+		{
+			name: "the server reports the pair in the other order",
+			nodes: []*FolderNode{
+				{Name: AttentionSetAside},
+				{Name: "Sent", SpecialUse: imap.SpecialUseSent},
+				{Name: AttentionReplyLater},
+				{Name: "INBOX"},
+			},
+			want: []string{
+				"INBOX",
+				AttentionReplyLater,
+				AttentionSetAside,
+				"Sent",
+			},
+		},
+		{
+			name: "names that only resemble the pair are not pinned",
+			nodes: []*FolderNode{
+				{Name: "Trash", SpecialUse: imap.SpecialUseTrash},
+				{Name: "Reply Later (old)"},
+				{Name: "Drafts", SpecialUse: imap.SpecialUseDrafts},
+				{Name: "reply later"},
+				{Name: "INBOX"},
+			},
+			want: []string{
+				"INBOX",
+				"Drafts",
+				"reply later",
+				"Reply Later (old)",
+				"Trash",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := folderOrder(t, tc.nodes)
+			if len(got) != len(tc.want) {
+				t.Fatalf("sidebar renders %d folders, want %d: %v", len(got), len(tc.want), got)
+			}
+			for i := range tc.want {
+				if got[i] != tc.want[i] {
+					t.Fatalf("sidebar order = %v; want %v (position %d is %q, want %q)", got, tc.want, i, got[i], tc.want[i])
+				}
+			}
+		})
+	}
+}

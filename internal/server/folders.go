@@ -204,50 +204,75 @@ const (
 	AttentionSetAside = "Set Aside"
 )
 
+// attentionRank is the two attention folders' place among themselves: the order
+// D20 names them in, Reply Later then Set Aside, so the pair reads the same way
+// round whichever order the server's LIST reports. -1 is every other folder.
+func attentionRank(name string) int {
+	switch name {
+	case AttentionReplyLater:
+		return 0
+	case AttentionSetAside:
+		return 1
+	default:
+		return -1
+	}
+}
+
 // folderRoleRank orders the folder list by what a folder is for, which is the
-// only property that makes an order legible: a reader's inbox, then the folders
-// they write into, then the ones things arrive in, then their own folders, and
-// the one they hope never to need last.
+// only property that makes an order legible: a reader's inbox, then the two
+// folders they triage from, then the folders they write into, then the ones
+// things arrive in, then their own folders, and the one they hope never to need
+// last.
 //
 // The role is the server's RFC 6154 attribute, not the display name. Names are
 // localised and user-editable — an account can hold a "Sent" that is really its
-// junk folder — so ranking on them would sort by coincidence. The inbox is the
-// exception and not a name match either: IMAP reserves INBOX, case-insensitively,
-// as the one mailbox name a server may not rename, and it is the fact this order
-// is built around.
+// junk folder — so ranking on them would sort by coincidence. The three name
+// matches here are the exceptions, and each is a name the app owns rather than a
+// guess at someone else's mailbox: IMAP reserves INBOX, case-insensitively, as
+// the one mailbox name a server may not rename, and `Reply Later`/`Set Aside`
+// are the folders this app CREATEs on first use and moves into (attention.go),
+// so the top-level mailbox carrying one of those names is its own destination.
 func folderRoleRank(n *FolderNode) int {
 	if strings.EqualFold(n.Name, defaultFolder) {
 		return 0
 	}
+	if attentionRank(n.Name) >= 0 {
+		return 1
+	}
 	switch n.SpecialUse {
 	case imap.SpecialUseDrafts:
-		return 1
-	case imap.SpecialUseSent:
 		return 2
-	case imap.SpecialUseArchive:
+	case imap.SpecialUseSent:
 		return 3
-	case imap.SpecialUseJunk:
+	case imap.SpecialUseArchive:
 		return 4
+	case imap.SpecialUseJunk:
+		return 5
 	case imap.SpecialUseNone:
-		return 5
-	case imap.SpecialUseTrash:
 		return 6
+	case imap.SpecialUseTrash:
+		return 7
 	default:
-		return 5
+		return 6
 	}
 }
 
 // orderFolders ranks the folder tree by role at every level and, within a rank,
-// alphabetically by case-folded name. LIST returns the mailboxes in whatever
-// order the server keeps them — an account whose LIST order is Trash, Drafts,
-// Junk, Sent rendered exactly that — so the order is imposed here rather than
-// inherited. Folders that carry no special-use attribute keep a place of their
-// own, after the roles and before trash: they are the user's own folders, so
-// they sort alphabetically among themselves, and trash stays last because it is
-// where a reader goes on purpose, not on the way anywhere.
+// alphabetically by case-folded name — except the attention rank, which keeps
+// D20's own order because its two folders are the two halves of one affordance.
+// LIST returns the mailboxes in whatever order the server keeps them — an
+// account whose LIST order is Trash, Drafts, Junk, Sent rendered exactly that —
+// so the order is imposed here rather than inherited. Folders that carry no
+// special-use attribute keep a place of their own, after the roles and before
+// trash: they are the user's own folders, so they sort alphabetically among
+// themselves, and trash stays last because it is where a reader goes on purpose,
+// not on the way anywhere.
 func orderFolders(nodes []*FolderNode) {
 	slices.SortStableFunc(nodes, func(a, b *FolderNode) int {
 		if r := cmp.Compare(folderRoleRank(a), folderRoleRank(b)); r != 0 {
+			return r
+		}
+		if r := cmp.Compare(attentionRank(a.Name), attentionRank(b.Name)); r != 0 {
 			return r
 		}
 		return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))

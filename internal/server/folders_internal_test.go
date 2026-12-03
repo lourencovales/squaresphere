@@ -331,10 +331,9 @@ func TestFolderSourceErrorRendersEmptyTree(t *testing.T) {
 }
 
 // TestFolderTreeRanksRolesBeforeOrdinaryFolders proves the sidebar's order (D17
-// with D20's two pins, made role-based): the inbox, then the folders the account
-// writes into and files to, then the user's own folders alphabetically, with the
-// attention folders among them in their own alphabetical place rather than pinned
-// after the inbox. The roles come from the special-use attributes.
+// with D20): the inbox, then the app's two attention folders, then the folders
+// the account writes into and files to, then the user's own folders
+// alphabetically, then trash. The roles come from the special-use attributes.
 func TestFolderTreeRanksRolesBeforeOrdinaryFolders(t *testing.T) {
 	src := &fakeFolderSource{folders: []*FolderNode{
 		{Name: "Trash", SpecialUse: imap.SpecialUseTrash},
@@ -348,7 +347,7 @@ func TestFolderTreeRanksRolesBeforeOrdinaryFolders(t *testing.T) {
 
 	body := renderMail(t, s, "/mail", false)
 
-	want := []string{"INBOX", "Sent", "Archive", AttentionReplyLater, AttentionSetAside, "Trash"}
+	want := []string{"INBOX", AttentionReplyLater, AttentionSetAside, "Sent", "Archive", "Trash"}
 	at := -1
 	for _, name := range want {
 		idx := strings.Index(body, `class="folder-name">`+name+"<")
