@@ -27,8 +27,9 @@ func TestAppCSSListHeaderCountUsesTabularFigures(t *testing.T) {
 }
 
 // TestAppCSSMailCountRowPairsTheCountsWithTheClearLink proves the count row lays
-// the counts and the clear link on one baseline and wraps at phone width, and
-// that the clear link stays plain type — no colour of its own, no shadow.
+// the counts and the clear link on one baseline and wraps at phone width, that it
+// is the list's top edge — a hairline each side of the caption's own line (v2.0) —
+// and that the clear link stays plain type: no colour of its own, no shadow.
 func TestAppCSSMailCountRowPairsTheCountsWithTheClearLink(t *testing.T) {
 	css := servedStylesheet(t)
 	row := cssRule(t, css, ".mail-count-row")
@@ -37,6 +38,9 @@ func TestAppCSSMailCountRowPairsTheCountsWithTheClearLink(t *testing.T) {
 		"flex-wrap: wrap",
 		"align-items: baseline",
 		"gap:",
+		"padding-block: var(--space-1)",
+		"border-top: 1px solid var(--border)",
+		"border-bottom: 1px solid var(--border)",
 	} {
 		if !strings.Contains(row, want) {
 			t.Errorf(".mail-count-row rule missing %q:\n%s", want, row)

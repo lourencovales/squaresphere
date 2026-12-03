@@ -1293,7 +1293,7 @@
       "page": "/mail",
       "viewport": "1440x900",
       "theme": "dark",
-      "value": 168.9,
+      "value": 174.9,
       "tolerance": 2,
       "unit": "px",
       "note": "top of the first message row: all the chrome above the list (app bar, folder pane, the list's control row, list header)"
@@ -1303,7 +1303,7 @@
       "page": "/mail",
       "viewport": "1440x900",
       "theme": "light",
-      "value": 168.9,
+      "value": 174.9,
       "tolerance": 2,
       "unit": "px",
       "note": "top of the first message row: all the chrome above the list (app bar, folder pane, the list's control row, list header)"
@@ -1313,7 +1313,7 @@
       "page": "/mail",
       "viewport": "2560x1440",
       "theme": "dark",
-      "value": 168.9,
+      "value": 174.9,
       "tolerance": 2,
       "unit": "px",
       "note": "top of the first message row: all the chrome above the list (app bar, folder pane, the list's control row, list header)"
@@ -1323,7 +1323,7 @@
       "page": "/mail",
       "viewport": "2560x1440",
       "theme": "light",
-      "value": 168.9,
+      "value": 174.9,
       "tolerance": 2,
       "unit": "px",
       "note": "top of the first message row: all the chrome above the list (app bar, folder pane, the list's control row, list header)"
@@ -1333,7 +1333,7 @@
       "page": "/mail",
       "viewport": "390x844",
       "theme": "dark",
-      "value": 278.6,
+      "value": 284.6,
       "tolerance": 2,
       "unit": "px",
       "note": "top of the first message row: all the chrome above the list (app bar, folder pane, the list's control row, list header)"
@@ -1343,7 +1343,7 @@
       "page": "/mail",
       "viewport": "390x844",
       "theme": "light",
-      "value": 278.6,
+      "value": 284.6,
       "tolerance": 2,
       "unit": "px",
       "note": "top of the first message row: all the chrome above the list (app bar, folder pane, the list's control row, list header)"
@@ -1353,7 +1353,7 @@
       "page": "/mail",
       "viewport": "768x900",
       "theme": "dark",
-      "value": 230.6,
+      "value": 236.6,
       "tolerance": 2,
       "unit": "px",
       "note": "top of the first message row: all the chrome above the list (app bar, folder pane, the list's control row, list header)"
@@ -1363,7 +1363,7 @@
       "page": "/mail",
       "viewport": "768x900",
       "theme": "light",
-      "value": 230.6,
+      "value": 236.6,
       "tolerance": 2,
       "unit": "px",
       "note": "top of the first message row: all the chrome above the list (app bar, folder pane, the list's control row, list header)"

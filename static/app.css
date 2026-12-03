@@ -1164,17 +1164,25 @@ a[aria-current="page"] {
   font-size: 0.85rem;
 }
 
-/* The count row sits between the toolbar and the rows and pairs the counts with
- * the way out of the filter: the link lives in the fragment htmx swaps, so it
- * appears and disappears with the filter instead of going stale in the header's
- * own form. It wraps, so at phone width the link drops under the counts rather
- * than squeezing them. */
+/* The count row is the list's top edge (v2.0): a hairline rules it off from the
+ * control row above, the caption takes a line of its own on a rung of padding,
+ * and a second hairline closes it, so the list starts at a line instead of at the
+ * first row. It also stops the count floating on the same 8px rhythm as the rows:
+ * the caption now has its own band, and the rows begin under the rule.
+ *
+ * It pairs the counts with the way out of the filter: the link lives in the
+ * fragment htmx swaps, so it appears and disappears with the filter instead of
+ * going stale in the header's own form. It wraps, so at phone width the link
+ * drops under the counts rather than squeezing them. */
 .mail-count-row {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0 var(--space-3);
-  margin: 0 0 var(--space-2);
+  margin: 0 0 var(--space-1);
+  padding-block: var(--space-1);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
 }
 
 /* The count is metadata, so it takes the muted ink and tabular figures: the
@@ -2361,15 +2369,10 @@ kbd {
     min-width: 0;
   }
 
-  /* A phone has no room for a segment that reports nothing: measured at 390px,
-   * "Quota unavailable" took 109px of the strip's row and left the chips 239px
-   * of the 318px they need, so the fourth chip was clipped mid-pill and the
-   * fifth sat off-screen. With no quota to report the segment yields the row to
-   * the chips; a real usage/limit keeps it, and every viewport above the
-   * breakpoint still shows the unavailable notice in the sidebar. */
-  .folder-quota--unavailable {
-    display: none;
-  }
+  /* A phone has no room for a segment that reports nothing, and since v2.0 it
+   * is never drawn at any width: the template renders the quota only when the
+   * server reports one, so the strip's row belongs to the chips whenever there
+   * is no usage/limit to show. */
 
   .folder-item,
   .folder-children {

@@ -45,17 +45,14 @@ func TestFolderQuotaRendersUsageAndLimit(t *testing.T) {
 	if strings.Contains(body, "Quota unavailable") {
 		t.Errorf("mail page shows the unavailable state for an available quota:\n%s", body)
 	}
-	// The phone hides an unavailable quota's segment, so the state is only
-	// marked on the element when there is nothing to show; an available quota
-	// must not carry the modifier or the phone would drop the meter too.
 	if strings.Contains(body, "folder-quota--unavailable") {
 		t.Errorf("mail page marks an available quota unavailable:\n%s", body)
 	}
 }
 
 // TestFolderQuotaUnavailableWithoutStorage covers a server that advertises
-// QUOTA but reports no STORAGE resource: the pane degrades to the unavailable
-// notice rather than showing a zero quota.
+// QUOTA but reports no STORAGE resource: the pane draws no quota at all rather
+// than a zero meter or a notice that says nothing (v2.0).
 func TestFolderQuotaUnavailableWithoutStorage(t *testing.T) {
 	src := &fakeQuotaSource{
 		fakeFolderSource: fakeFolderSource{folders: []*FolderNode{{Name: "INBOX"}}},
@@ -65,14 +62,11 @@ func TestFolderQuotaUnavailableWithoutStorage(t *testing.T) {
 
 	body := renderMail(t, s, "/mail", false)
 
-	if !strings.Contains(body, `class="folder-quota folder-quota--unavailable"`) {
-		t.Errorf("mail page is missing the unavailable quota's modifier, which is what the phone hides:\n%s", body)
+	if strings.Contains(body, "folder-quota") {
+		t.Errorf("mail page draws a quota segment for a server with no STORAGE resource:\n%s", body)
 	}
-	if !strings.Contains(body, "Quota unavailable") {
-		t.Errorf("mail page missing the unavailable quota notice:\n%s", body)
-	}
-	if strings.Contains(body, `class="quota-usage"`) {
-		t.Errorf("mail page shows a usage label for an unavailable quota:\n%s", body)
+	if strings.Contains(body, "Quota unavailable") {
+		t.Errorf("mail page keeps the unavailable notice, which says nothing:\n%s", body)
 	}
 }
 
@@ -88,8 +82,8 @@ func TestFolderQuotaErrorDoesNotFailFolderLoad(t *testing.T) {
 
 	body := renderMail(t, s, "/mail", false)
 
-	if !strings.Contains(body, "Quota unavailable") {
-		t.Errorf("mail page missing the unavailable quota notice after a quota error:\n%s", body)
+	if strings.Contains(body, "folder-quota") {
+		t.Errorf("mail page draws a quota segment after a quota error:\n%s", body)
 	}
 	if !strings.Contains(body, `>INBOX<`) {
 		t.Errorf("folder tree did not render despite the quota error:\n%s", body)
@@ -97,15 +91,15 @@ func TestFolderQuotaErrorDoesNotFailFolderLoad(t *testing.T) {
 }
 
 // TestFolderQuotaUnavailableWithoutQuotaSource covers a source that only lists
-// folders: the pane still renders the unavailable state, so the page works
-// before (or without) a quota-capable source.
+// folders: the pane draws no quota and still renders the folders, so the page
+// works before (or without) a quota-capable source.
 func TestFolderQuotaUnavailableWithoutQuotaSource(t *testing.T) {
 	s := folderTestServer(t, &fakeFolderSource{folders: []*FolderNode{{Name: "INBOX"}}})
 
 	body := renderMail(t, s, "/mail", false)
 
-	if !strings.Contains(body, "Quota unavailable") {
-		t.Errorf("mail page missing the unavailable quota notice without a QuotaSource:\n%s", body)
+	if strings.Contains(body, "folder-quota") {
+		t.Errorf("mail page draws a quota segment without a QuotaSource:\n%s", body)
 	}
 }
 

@@ -111,13 +111,11 @@ func TestAppCSSPhoneFoldsTheQuotaIntoTheFolderStrip(t *testing.T) {
 		}
 	}
 
-	// A quota with nothing to report gives the row back to the chips: measured
-	// at 390px, the "Quota unavailable" segment took 109px of the strip's row,
-	// which clipped the fourth chip and hid the fifth. The segment still keeps
-	// a real usage/limit, and the notice still shows above the breakpoint.
-	empty := phoneRule(t, css, ".folder-quota--unavailable")
-	if !strings.Contains(empty, "display: none") {
-		t.Errorf("the phone still spends the chip strip's row on an unavailable quota:\n%s", empty)
+	// A quota with nothing to report is not drawn at any width since v2.0: the
+	// template leaves the element out, so the phone has no rule to spend and no
+	// modifier class to look for.
+	if strings.Contains(css, ".folder-quota--unavailable") {
+		t.Error("the sheet still carries a rule for the unavailable quota the template no longer renders")
 	}
 }
 
@@ -217,7 +215,7 @@ func TestNavScriptManagesOnlyTheQuickFilter(t *testing.T) {
 // intrinsic width in the row, lets it shrink instead of overflowing, and bounds
 // the segment by the pane (v1.10 ticket 04 follow-up). A quota-present layout is
 // not measurable here — the reference server advertises no QUOTA, so the pane
-// renders "Quota unavailable" and no meter — hence the structural pin.
+// renders no quota at all — hence the structural pin.
 func TestAppCSSPhoneSizesTheQuotaBarFromTheRow(t *testing.T) {
 	css := servedStylesheet(t)
 
