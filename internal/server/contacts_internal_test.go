@@ -305,13 +305,34 @@ func TestContactsPageListsAndCarriesCredentials(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"Alice Gopher", "alice@example.org", "Bob Builder", "bob@example.org"} {
+	// Unfiltered, a row is the contact's name and its action: the emails are
+	// drawn only while a query is active, where they are what explains a match
+	// (TestContactsSearchShowsTheFieldsAMatchCanHideIn).
+	for _, want := range []string{"Alice Gopher", "Bob Builder"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("contacts page missing %q:\n%s", want, body)
 		}
 	}
+	if strings.Contains(body, `class="contact-emails"`) {
+		t.Errorf("the unfiltered list draws a contact's emails, which is not what the row is for:\n%s", body)
+	}
 	if factory.username != "alice@example.org" || factory.password != "s3cret" {
 		t.Errorf("factory got (%q, %q), want the session credentials", factory.username, factory.password)
+	}
+}
+
+// TestContactsSearchShowsTheFieldsAMatchCanHideIn proves a filtered row draws the
+// fields a query can match on: the search reads the organization, job title,
+// note, addresses, emails and phones, so a name-only row would answer with a
+// result whose reason is invisible.
+func TestContactsSearchShowsTheFieldsAMatchCanHideIn(t *testing.T) {
+	s := contactsTestServer(t, &fakeContactsFactory{store: seededContacts()})
+
+	body := getContacts(t, s, contactsUser(), "/contacts?q=example.org", s.handleContacts).Body.String()
+	for _, want := range []string{"Bob Builder", "bob@example.org"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("a filtered row does not show the field the query matched; missing %q:\n%s", want, body)
+		}
 	}
 }
 
