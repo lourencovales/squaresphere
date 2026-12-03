@@ -49,7 +49,7 @@
      items keep their URLs, names and hx-* contract unchanged. */}}
 <details class="message-actions-more">
 <summary>More</summary>
-<div class="message-actions-more-body">
+<div class="message-actions-more-body" role="group" aria-label="More message actions">
 {{if .FlagURL}}<form class="message-action-form" method="post" action="{{.FlagURL}}" hx-post="{{.FlagURL}}" hx-target="#mail-pane" hx-swap="innerHTML">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <input type="hidden" name="flagged" value="{{if .Flagged}}0{{else}}1{{end}}">

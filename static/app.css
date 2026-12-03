@@ -14,10 +14,12 @@
  * narrow screens. The grammar's other values (measures, the control scale, the
  * spacing ladder, the pane proportions) are declared on :root below.
  *
- * Stacking: three levels, each the lowest that carries its job. The offline
+ * Stacking: four levels, each the lowest that carries its job. The offline
  * banner paints at 100 above everything; the skip link takes 10 so it clears
- * page content when it takes focus; the calendar grid keeps 2 inside itself,
- * where a cell's date link sits above the absolutely positioned events. */
+ * page content when it takes focus; the message view's open action panel takes 3
+ * so the menu it hangs over the message body is readable above it; the calendar
+ * grid keeps 2 inside itself, where a cell's date link sits above the absolutely
+ * positioned events. */
 
 :root {
   color-scheme: light dark;
@@ -1546,7 +1548,14 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   align-items: center;
   gap: var(--space-2);
   margin: var(--space-2) 0;
+  /* The open disclosure below is taken out of flow, and this row is what it is
+   * taken out of: the row is the panel's containing block, so the panel anchors
+   * to the action row instead of to the article or the pane. Positioning the row
+   * creates no stacking context (no z-index here), so the panel keeps the sheet's
+   * own scale. */
+  position: relative;
 }
+
 
 .message-action-form {
   display: flex;
@@ -1630,6 +1639,42 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   gap: var(--space-2);
   padding-top: var(--space-2);
 }
+
+/* The open panel is a menu, not a second row of the action row.
+ *
+ * In flow, opening More pushed the message body down by the panel's height (an
+ * operator-reported defect: the reader lost their place every time they opened
+ * it). So the open state leaves flow: absolutely positioned against the row,
+ * which it therefore no longer sizes. The panel's inline end is pinned to the
+ * row's end — the summary's own end, since the summary is the row's last item at
+ * phone width and the disclosure keeps its place in the row above it — so it
+ * opens inward, toward the pane's spine, and cannot run off the pane. The cap is
+ * the form measure — the widest a stack of controls reads — with a 100% ceiling,
+ * so a narrow pane cannot make it wider than the row it hangs from. It is painted as the sheet paints every raised surface,
+ * a `surface` fill inside a one-pixel border on the `surface-muted` controls it
+ * holds, and takes the third stacking rung: above the message body it covers,
+ * below the skip link and the offline banner. */
+.message-actions-more[open] > .message-actions-more-body {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-end: 0;
+  z-index: 3;
+  max-inline-size: min(var(--measure-form), 100%);
+  margin-block-start: var(--space-1);
+  flex-direction: column;
+  align-items: stretch;
+  padding: var(--space-2);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+/* One control per line: the revealed actions are menu rows, so each takes the
+ * panel's width rather than wrapping into a ragged blob inside it. */
+.message-actions-more[open] .message-action-form > button {
+  width: 100%;
+}
+
 
 /* Delete keeps its own place at the far end of the row rather than moving into
  * the disclosure: hiding a destructive action is worse than showing it slightly

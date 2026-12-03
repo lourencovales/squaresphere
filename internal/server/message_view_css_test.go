@@ -176,6 +176,38 @@ func TestAppCSSMessageActionsMoreIsADisclosure(t *testing.T) {
 	}
 }
 
+// TestAppCSSMessageActionsPanelIsOutOfFlow pins the shape of the open panel: the
+// action row is the containing block and the open body is absolutely positioned
+// against it, so opening More overlays what is under it instead of pushing the
+// message body down (operator report: the revealed buttons shoved the body of
+// the message down the page). Asserted as a relationship — the row positions
+// itself, the open panel does not stay in flow, and its inline end is pinned to
+// the row's — because the numbers that matter are the anchor's and the row's,
+// not a pixel the panel happens to land on.
+func TestAppCSSMessageActionsPanelIsOutOfFlow(t *testing.T) {
+	css := messageCSS(t)
+
+	if row := cssRuleBody(t, css, ".message-actions"); !strings.Contains(row, "position: relative") {
+		t.Errorf(".message-actions does not position itself, so it is not the open panel's containing block:\n%s", row)
+	}
+
+	panel := cssRuleBody(t, css, ".message-actions-more[open] > .message-actions-more-body")
+	for _, want := range []string{"position: absolute", "inset-inline-end: 0"} {
+		if !strings.Contains(panel, want) {
+			t.Errorf("the open panel missing %q, so it still takes part in layout or opens away from the trigger's edge:\n%s", want, panel)
+		}
+	}
+	if strings.Contains(panel, "position: static") {
+		t.Errorf("the open panel is static, so it stays in flow and shifts the message body:\n%s", panel)
+	}
+
+	// The unqualified body rule must not position the panel: a closed disclosure
+	// draws no box, and the override above is the only open state.
+	if body := cssRuleBody(t, css, ".message-actions-more-body"); strings.Contains(body, "position: absolute") {
+		t.Errorf(".message-actions-more-body is positioned in its base rule, so the disclosure leaves flow even while closed:\n%s", body)
+	}
+}
+
 // TestAppCSSMessageActionsDisclosureFoldsOnPhone pins the phone-width override:
 // the disclosure returns as a full-row native summary and the actions inside it
 // wrap; every action grows to a 44px touch target without leaving the existing

@@ -161,6 +161,68 @@
   window.addEventListener("offline", showConnectivity);
   showConnectivity();
 
+  // The message view's More disclosure (`.message-actions-more` in app.css) is
+  // a native <details> whose open panel is taken out of flow, so opening it
+  // overlays the message body instead of pushing it down. Out of flow is what
+  // makes these two additions load-bearing rather than decoration: a bare
+  // <details> has no light dismiss, and content the panel covers can still take
+  // focus, which is a WCAG 2.4.11 (focus not obscured) failure — the operator's
+  // report was the layout shift, and the overlay alone would trade it for a
+  // worse one.
+  //
+  //   - Escape closes the open panel and returns focus to its summary, the way
+  //     the app bar's menu does (static/session-menu.js). The key is swallowed
+  //     once an open panel has handled it for the same reason there: the page's
+  //     own Escape closes the message, and an open panel is the topmost thing on
+  //     screen.
+  //   - Focus leaving the disclosure closes it, so tabbing past the last revealed
+  //     action never leaves an overlay over the content focus moves to. Focus
+  //     moving between the revealed actions stays inside the details, so only a
+  //     focusout whose new target is outside closes.
+  //
+  // The summary keeps its own click, Enter and Space behaviour and its own
+  // expanded state: nothing here opens or toggles the panel, so the two cannot
+  // fight over `open`. With JavaScript off the panel stays open until it is
+  // toggled again — today's in-flow disclosure, which is the acceptable fallback.
+  var MORE = ".message-actions-more";
+
+  // closeMore shuts a panel, and returns focus to its control when refocus is
+  // asked for, so a keyboard user lands on the button that opened it.
+  function closeMore(details, refocus) {
+    details.open = false;
+    if (!refocus) return;
+    var summary = details.querySelector("summary");
+    if (summary) summary.focus();
+  }
+
+  // Escape is read in the capture phase: while the panel is open it is the
+  // topmost thing on screen, so it claims the key before the page's own ladder
+  // (static/keyboard.js, on the same target) closes the message behind it.
+  document.addEventListener(
+    "keydown",
+    function (event) {
+      if (event.key !== "Escape") return;
+      var panels = document.querySelectorAll(MORE + "[open]");
+      if (!panels.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeMore(panels[panels.length - 1], true);
+    },
+    true,
+  );
+
+  // focusout bubbles, so one listener covers a panel swapped in at any time. A
+  // relatedTarget of null means focus left the document's focusables entirely,
+  // which is also outside the disclosure.
+  document.addEventListener("focusout", function (event) {
+    var target = event.target;
+    var details = target && target.closest ? target.closest(MORE) : null;
+    if (!details || !details.open) return;
+    var next = event.relatedTarget;
+    if (next && details.contains(next)) return;
+    closeMore(details, false);
+  });
+
   // busyTargets is the set of swap targets whose request is still in flight. An
   // array rather than a Set because a target can only be busy once, and the
   // bookkeeping is two operations.

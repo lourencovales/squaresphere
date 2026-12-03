@@ -88,6 +88,10 @@ func TestAppCSSDocumentsStackingOrder(t *testing.T) {
 		".skip-link:focus":         "z-index: 10",
 		".hourgrid-day .cell-date": "z-index: 2",
 		".offline-banner":          "z-index: 100",
+		// The message view's open action panel hangs over the body it covers,
+		// so it takes the rung between the calendar grid's own 2 and the skip
+		// link's 10: no dialog or the offline banner sits under it.
+		".message-actions-more[open] > .message-actions-more-body": "z-index: 3",
 	}
 	for sel, decl := range levels {
 		if rule := cssRule(t, css, sel); !strings.Contains(rule, decl) {
