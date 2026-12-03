@@ -743,6 +743,8 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{".grid-event:focus-visible", "outline", "2px solid var(--accent)"}:                                                          reasonRing,
 	{":focus-visible", "outline", "2px solid var(--focus)"}:                                                                      reasonRing,
 	{":focus-visible", "outline-offset", "2px"}:                                                                                  reasonRing,
+	{".quick-filter-chip:focus-within", "outline", "2px solid var(--focus)"}:                                                     reasonRing,
+	{".quick-filter-chip:focus-within", "outline-offset", "2px"}:                                                                 reasonRing,
 
 	// reasonTouch: the 44px phone target.
 	{".message-actions-more > summary", "min-height", "2.75rem"}: reasonTouch,

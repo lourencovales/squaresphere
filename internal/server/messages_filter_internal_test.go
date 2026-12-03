@@ -262,9 +262,9 @@ func TestMailPageHeaderRendersTheQuickFilter(t *testing.T) {
 		`hx-indicator="#message-list-loading"`,
 		`<label class="visually-hidden" for="quick-filter-q">`,
 		`class="quick-filter-text" type="search" name="q" value="ann"`,
-		`<input type="checkbox" name="unread" value="1" checked>`,
-		`<input type="checkbox" name="flagged" value="1">`,
-		`<input type="checkbox" name="attachments" value="1">`,
+		`<input class="visually-hidden" type="checkbox" name="unread" value="1" checked>`,
+		`<input class="visually-hidden" type="checkbox" name="flagged" value="1">`,
+		`<input class="visually-hidden" type="checkbox" name="attachments" value="1">`,
 		`<span>Unread</span>`,
 		`<span>Flagged</span>`,
 		`<span>Attachments</span>`,
@@ -339,9 +339,9 @@ func TestQuickFilterChipsKeepTheirState(t *testing.T) {
 	body := rec.Body.String()
 
 	for _, want := range []string{
-		`<input type="checkbox" name="flagged" value="1" checked>`,
-		`<input type="checkbox" name="attachments" value="1" checked>`,
-		`<input type="checkbox" name="unread" value="1">`,
+		`<input class="visually-hidden" type="checkbox" name="flagged" value="1" checked>`,
+		`<input class="visually-hidden" type="checkbox" name="attachments" value="1" checked>`,
+		`<input class="visually-hidden" type="checkbox" name="unread" value="1">`,
 		`name="q" value=""`,
 	} {
 		if !strings.Contains(body, want) {
