@@ -60,7 +60,7 @@ migrations/ with embedded migrations: users, sessions (encrypted_password bytea,
 
 **Depends on:** 1.2, 1.3
 
-internal/server: stdlib mux method+path routing; middleware chain (recover htmx-aware, slog logging + request-id, security headers, CSRF on non-GET, auth guard loading user + decrypted password into context). internal/web: render helper detecting HX-Request (fragment vs full layout); base.html with vendored htmx asset (no CDN), CSRF meta token, HX-Trigger wiring. Login/logout pages wired to placeholder auth.
+internal/server: stdlib mux method+path routing; middleware chain (recover htmx-aware, slog logging + request-id, security headers, CSRF on non-GET, auth guard loading user + decrypted password into context). internal/web: render helper detecting HX-Request (fragment vs full layout); base.html with vendored htmx asset (no CDN), CSRF meta token, HX-Trigger wiring. Corrected at v2.0: the renderer now builds one shell model for every route and every entry path, so an htmx swap is answered with the same document the page is and takes its region out of it with `hx-select`; the HX-Request branch this ticket's third acceptance criterion asserts survives only as the transition seam (`internal/web/render.go`, pinned by `internal/server/composition_internal_test.go`). Login/logout pages wired to placeholder auth.
 
 **Acceptance criteria:**
 
@@ -1315,7 +1315,7 @@ Inherent, not deferred. RFC 6047 requires S/MIME authentication for iMIP, and ce
 
 **Depends on:** none
 
-Inherent, not deferred. The reference CalDAV server (Radicale) advertises no DAV access-control, no schedule-inbox/outbox, and no calendarserver-sharing (docs/research/v0.5/radicale-calendar-capabilities.md), so per-calendar sharing and ACLs are not buildable against it. The old bundle also listed open-tab alarms and the missing hour grid: alarms are now background/best-effort (v0.6) and the hour grid with drag/resize and keyboard moves shipped in v0.8 (task v0.8-1.5).
+Inherent, not deferred. The reference CalDAV server (Radicale) advertises no DAV access-control, no schedule-inbox/outbox, and no calendarserver-sharing (docs/research/v0.5/radicale-calendar-capabilities.md), so per-calendar sharing and ACLs are not buildable against it. The old bundle also listed open-tab alarms and the missing hour grid: alarms are now background/best-effort (v0.6) and the hour grid with drag/resize and keyboard moves shipped in v0.8 (task v0.8-1.5), and its drag and resize controls were then removed at v2.0 (commit `1524c82`).
 
 **Acceptance criteria:**
 
@@ -1564,7 +1564,7 @@ Inherent, not deferred. SQLite is one writer per database file by design and its
 
 ## Phase v0.8-1: FTS5 search, store migration, OFD locking, re-derivable CANCEL, and the calendar hour grid
 
-Close the v0.7 debt and the last substantial v0.5 calendar item: enable SQLite OFD locking in code rather than by an operator variable, add a SQLite-to-Postgres data-migration tool so a small install can graduate, back SQLite search with an FTS5 trigram index, make a failed removed-attendee CANCEL re-derivable, and give the day/week calendar a real hour grid with drag-move, drag-resize, and keyboard moves. Postgres remains the default; for a Postgres deployment there is no schema or configuration change.
+Close the v0.7 debt and the last substantial v0.5 calendar item: enable SQLite OFD locking in code rather than by an operator variable, add a SQLite-to-Postgres data-migration tool so a small install can graduate, back SQLite search with an FTS5 trigram index, make a failed removed-attendee CANCEL re-derivable, and give the day/week calendar a real hour grid with drag-move, drag-resize, and keyboard moves. Corrected at v2.0: the drag-move, drag-resize and keyboard-move controls were removed by commit `1524c82` (`calendar: drop pointer drag and resize; the whole event box opens the editor`), because the pointer-capture handler was what swallowed a press on the event title; the hour grid, its real time axis and its DST-exact placement remain, and the event block is one anchor that opens the editor. Postgres remains the default; for a Postgres deployment there is no schema or configuration change.
 
 ### Tasks
 
@@ -1632,7 +1632,7 @@ The outstanding removed-attendee CANCELs are stored on the resource as X-WEBMAIL
 
 **Depends on:** none
 
-Day and week views render a real hour grid: the time axis steps one real hour (spring-forward skips 02:00, fall-back repeats 01:00) and an event is placed by the elapsed fraction of its column's local-midnight window, exact across a 23- or 25-hour DST day. Events drag to move and drag a bottom handle to resize, snapping to 15 minutes, with the same moves from the keyboard and focus restored across the htmx swap. The grid is an enhancement: the form and cell-click paths still work and it degrades without JavaScript (no inline script under script-src 'self'). The browser harness CALENDAR-GRID check exercises drag, resize, and two keyboard moves against the live stack.
+Day and week views render a real hour grid: the time axis steps one real hour (spring-forward skips 02:00, fall-back repeats 01:00) and an event is placed by the elapsed fraction of its column's local-midnight window, exact across a 23- or 25-hour DST day. Events drag to move and drag a bottom handle to resize, snapping to 15 minutes, with the same moves from the keyboard and focus restored across the htmx swap. The grid is an enhancement: the form and cell-click paths still work and it degrades without JavaScript (no inline script under script-src 'self'). The browser harness CALENDAR-GRID check exercised drag, resize, and two keyboard moves against the live stack. Corrected at v2.0: commit `1524c82` deleted `static/calendar-grid.js` and with it the document pointer listeners, the move threshold, the capture, the resize handle, the arrow-key handlers, the post-swap focus restoration and the hidden save form they submitted through; the block is now one anchor over its whole box, so a press anywhere opens the editor and Tab and Enter/Space reach it natively. The CALENDAR-GRID smoke check now presses the box body and then Tabs to the block and presses Enter. The dragging acceptance criterion above is superseded by that commit; the grid's placement and DST criteria stand.
 
 **Acceptance criteria:**
 
@@ -2248,7 +2248,7 @@ Add a leading checkbox to the shared row partial and a contextual action bar tha
 
 **Depends on:** v1.5-1.1, v1.5-1.3
 
-Extend keyboard.js with / (quick filter), x (selection), ; (action bar), and Esc (close the help dialog when it is open, otherwise clear the selection), and add a native dialog grouped Navigation/Reading/Actions/Bulk to the mail page. keyboardShortcuts gains a Group field and the new rows; /help and the dialog share the same table. The existing activate-a-real-control pattern and the observable webmail:shortcut event stay intact. Ctrl+K, l, and a are added by the tickets that own their features. Shipped: static/keyboard.js gains `/` (quick filter), `x` (selection), `;` (action bar), `Esc`, `l` (Reply Later), `a` (Set Aside) and `Ctrl+K` (search), and `?` opens a native `<dialog>` whose map is grouped Navigation/Reading/Actions/Bulk from the same `keyboardShortcuts` rows /help renders. An open dialog owns the keyboard — only `?` and `Esc` pass through — and `Esc` closes the dialog before it touches the selection, which supersedes the modal case of this ticket's acceptance wording.
+Extend keyboard.js with / (quick filter), x (selection), ; (action bar), and Esc (close the help dialog when it is open, otherwise clear the selection), and add a native dialog grouped Navigation/Reading/Actions/Bulk to the mail page. keyboardShortcuts gains a Group field and the new rows; /help and the dialog share the same table. The existing activate-a-real-control pattern and the observable webmail:shortcut event stay intact. Ctrl+K, l, and a are added by the tickets that own their features. Shipped: static/keyboard.js gains `/` (quick filter), `x` (selection), `;` (action bar), `Esc`, `l` (Reply Later), `a` (Set Aside) and `Ctrl+K` (search), and `?` opens a native `<dialog>` whose map is grouped Navigation/Reading/Actions/Bulk from the same `keyboardShortcuts` rows /help renders. An open dialog owns the keyboard — only `?` and `Esc` pass through — and `Esc` closes the dialog before it touches the selection, which supersedes the modal case of this ticket's acceptance wording. Corrected at v2.0: the `/help` surface and the app bar's Help destination were deleted by commit `cedfafc` (`layout: drop the Help destination and delete the /help surface`), so the native dialog is now the only rendering of `keyboardShortcuts` and the last acceptance criterion below has one side only; the rows and groups it shows are unchanged.
 
 **Acceptance criteria:**
 
@@ -2329,7 +2329,7 @@ Add IMAP CREATE and an EnsureAttentionFolder helper. Reply Later and Set Aside a
 
 **Depends on:** v1.5-1.1
 
-Turn /mail/search into a dedicated page (full page on a normal request, fragment on htmx) and remove the seven-field form from the mail header. Add SearchAll to the envelope cache for cross-mailbox subject/from/to/date/flag queries, with results carrying their folder. A body term requires This folder and renders a clear scope error otherwise; there is no IMAP fan-out. Active criteria render as removable chips, paging preserves them, the last scope is remembered in a SameSite cookie, and Ctrl+K opens the page while / remains the quick filter. Shipped: GET /mail/search renders a full page for a plain request and the results fragment for htmx from one shared result partial. SearchAll answers subject/from/to/date/flag queries across mailboxes from the envelope cache and carries each row's folder, a body term is refused unless `This folder` is chosen, active criteria render as removable chips that re-run from page 1, and the last scope is remembered in a SameSite cookie. The advanced form left the mail header, which keeps the quick filter; `/` and Ctrl+K split as decided.
+Turn /mail/search into a dedicated page (full page on a normal request, fragment on htmx) and remove the seven-field form from the mail header. Add SearchAll to the envelope cache for cross-mailbox subject/from/to/date/flag queries, with results carrying their folder. A body term requires This folder and renders a clear scope error otherwise; there is no IMAP fan-out. Active criteria render as removable chips, paging preserves them, the last scope is remembered in a SameSite cookie, and Ctrl+K opens the page while / remains the quick filter. Shipped: GET /mail/search rendered a full page for a plain request and the results fragment for htmx from one shared result partial. Corrected at v2.0: that entry-path split is gone — commit `ed4dedf` (`search: the results page is the mailbox page`) answers a plain GET, an htmx region swap and a history restore with the mailbox document alike, and the swap names `#mail-pane` in `hx-select` so the region is taken out of the one document rather than served as a second kind of page (`internal/server/composition_internal_test.go`). SearchAll answers subject/from/to/date/flag queries across mailboxes from the envelope cache and carries each row's folder, a body term is refused unless `This folder` is chosen, active criteria render as removable chips that re-run from page 1, and the last scope is remembered in a SameSite cookie. The advanced form left the mail header, which keeps the quick filter; `/` and Ctrl+K split as decided.
 
 **Acceptance criteria:**
 
@@ -3363,5 +3363,163 @@ The same JSON text predicate, flag masks and ordering appeared inline four times
   go test ./internal/server/ -run TestBlueprintMDMatchesJSON -count=1
   ```
 - Independent reviewer pass per lane, a different model with fresh context
+
+---
+
+## Phase v2.0-1: v2.0: one composition — every surface is a page
+
+The one-composition invariant: every surface renders as one full document — exactly one `main#main`, one `header.app-bar` and one `footer.app-footer` (and one app bar on authenticated pages), no duplicated ids — on a plain GET, on an htmx region swap and on an htmx history restore alike. A swap is an optimisation over that one composition, never a different document. The twelve routes that broke it at `16c40fc` — `/mail/messages`, `/contacts/list`, `/mail/search`, the two mail delete confirms and the seven compose routes — are at zero: `internal/server/composition_internal_test.go` states the definition once (`oneComposition`, `documentProblems`), walks the 29 GET routes that render HTML across 8 document skeletons, and fails in both directions — a surface that breaks the invariant, and a divergence record whose fix has landed and is still recorded. The browser half is the smoke suite's `COMPOSITION` check. The design pass followed the composition work: eleven operator rulings on eleven surfaces, recorded in `.scratch/webmail-v2.0/design-triage-2026-12-02.md` under `## Decisions` (committed at `cb7f5b3`), all eleven landed, plus the app bar's 44px phone hit box the triage listed as still outstanding (`20299d9`); geometry was re-baselined once for the batch (`392fb5a`) and the phone's control row pinned in the smoke suite (`5a97c0e`). Nothing here is tagged: the newest tag is still `v1.11`, and this phase records work merged into `main` at `5a97c0e`, not a release.
+
+### Tasks
+
+### v2.0-1.1 State the one-composition invariant once, in Go
+
+**Depends on:** none
+
+`internal/server/composition_internal_test.go` (new) holds the invariant in one place: `oneComposition` and its single-document clause `documentProblems`, which later work calls rather than restates. `compositionSurfaces` inventories the 29 GET routes that render HTML across 8 document skeletons, recording per route the region its own swaps land in, the chrome the layout owes it and what an htmx swap is answered with; `TestEverySurfaceRendersOneComposition` renders each route on three entry paths (plain GET, `HX-Request`, `HX-Request` + `HX-History-Restore-Request`) through the real handler and templates; `TestEveryHTMLRouteDeclaresItsSurface` drives `registerRoutes` so a GET route added without a surface row, or a declared non-surface with no reason, fails the build; `TestTheInvariantRejectsAWholeDocumentInARegion` is the trap proof — a page's own `<body>` children inserted into its `#main` must report two mains, two bars, two footers and the repeated ids — and `TestTheHTMLParserStaysInItsDeclaredPackages` guards the dependency. Commit `16c40fc`; ticket .scratch/webmail-v2.0/issues/01-composition-invariant.md.
+
+**Acceptance criteria:**
+
+- The invariant is defined once (`oneComposition`, `documentProblems`) and no later test restates it
+- The twelve divergences are asserted, not skipped: the test fails when a recorded divergence is fixed and the record is left behind, and when an unrecorded surface breaks the invariant
+- A GET route registered without a surface row, or a non-surface declared without a reason, fails TestEveryHTMLRouteDeclaresItsSurface
+
+**File targets:** `internal/server/composition_internal_test.go`
+
+### v2.0-1.2 What the bundled htmx does with a whole-document swap, measured
+
+**Depends on:** none
+
+A spike, because the plan rested on `static/htmx.min.js` read as minified source and two earlier incidents came from a test passing while the browser did something else. `tools/browser-smoke/cmd/composition-diag` drove 24 attribute combinations and a keystroke table in a real headless Chrome against a fixture server. Measured: `hx-select` inserts the selected node itself, not its children, so the only clean shapes name the same element in `hx-select` and `hx-target` with `outerHTML`; without `hx-select` every swap style leaves two `main#main`, two bars, two footers, 13–14 duplicated ids and a nested document; a selector that matches nothing deletes the target, so the server must always render the region, error paths included; and `HX-Request-Type` is computed at request-build time, before `HX-Retarget` can act, so `full` cannot distinguish a region swap from a body swap. Commit `f9ea8c3`; ticket .scratch/webmail-v2.0/issues/02-swap-mechanism.md.
+
+**Acceptance criteria:**
+
+- The swap contract every converted route follows is a measured result, not a reading of minified source
+- The `outerHTML` + self-naming `hx-select` shape is the one the routes adopt; `innerHTML` is measured to duplicate the region
+- The failure modes the tests must catch (duplicate chrome, duplicated ids, a nested document, a missing target) are recorded with the case that produced each
+
+**File targets:** `tools/browser-smoke/cmd/composition-diag/main.go`
+
+### v2.0-1.3 The twelve divergent routes become one document each
+
+**Depends on:** none
+
+`internal/web/render.go` gains one shell model, with the fragment path kept only as the transition seam the swap mechanism needs (`d52430a`). The mailbox list route becomes the mailbox page (`c8bf5ab`), the two delete confirms become mailbox pages (`7d7dc63`), the contacts list route becomes the contacts page (`1b4c803`), search stops rendering a page of its own and answers with the mailbox document on every entry path (`ed4dedf`), and the seven compose routes get one home (`de545d6`). The regression that made the gap visible — the message Back link lacked `hx-select`, so Esc inserted a whole document into `#mail-pane` — is fixed and pinned at `0df7bd6`, with `internal/server/swap_select_internal_test.go` asserting that every swap site's `hx-select` names the element its `hx-target` does.
+
+**Acceptance criteria:**
+
+- Zero divergence records remain in `compositionSurfaces`: every route renders the same one composition on a plain GET, an htmx swap and a history restore
+- Every swap site names its own target element in `hx-select` with `outerHTML`, so a document response lands only at the region
+- The replacement page for a converted route is the page the route is, never a second rendering of it
+
+**File targets:** `internal/web/render.go`, `internal/server/swap_select_internal_test.go`, `templates/base.html`, `templates/partials/mail.html`, `templates/partials/search.html`, `templates/partials/compose.html`, `templates/partials/contacts.html`
+
+### v2.0-1.4 One navigation bar, and the surface it replaces
+
+**Depends on:** none
+
+Authenticated surfaces keep their chrome when they are loaded by URL rather than by a press inside the app (`b875a0d`); the layout draws one navigation bar, with the mailbox keeping the session controls (`1cc524d`, `c4d2d40`), and the phone gets a compact session menu so the bar stays one row at 390px (`671ef36`). The Help destination and the `/help` surface it pointed at are deleted (`cedfafc`), the keyboard map it duplicated living in the footer's `?` button and the dialog it opens. The bar keeps five destinations — Mail, Calendar, Contacts, Settings, Filters — because it lists places and not documentation (`internal/web/render.go`, `barLinks`).
+
+**Acceptance criteria:**
+
+- Every authenticated surface carries exactly one `header.app-bar`, on all three entry paths
+- The bar is one row at 390×844 and at 1440×900, and its phone controls meet the 44px target
+- `/help` is gone from the router and the bar, and the `?` dialog is the only rendering of the keyboard map
+
+**File targets:** `templates/base.html`, `templates/partials/mail.html`, `static/session-menu.js`, `static/app.css`
+
+### v2.0-1.5 The browser proof: three entry paths and the message round trip
+
+**Depends on:** none
+
+The Go tests pin composition in the renderer; the smoke suite pins it with real input and real history. `COMPOSITION` drives seven surfaces (`/mail`, `/calendar`, `/contacts`, `/settings`, `/filters`, `/mail/search`, `/compose`) by a hit-tested click, by the browser's own Back (`chromedp.NavigateBack`) and by a full page load, and requires one identical signature across all three: the counts of `main#main`, `header.app-bar` and `footer.app-footer`, the bar's ordered `href`s with `aria-current` marked, the content bands above the surface's own content, and every repeated id with its count — each reading independently one document, not merely equal to the others. `MESSAGE-ROUNDTRIP` covers the open-and-return cycle that the duplicated-surface defect came from. Commit `53efe29`; ticket .scratch/webmail-v2.0/issues/11-three-entry-path-check.md.
+
+**Acceptance criteria:**
+
+- All three entry paths produce an identical composition signature on every one of the seven surfaces
+- Each reading is asserted to be one document on its own, so three copies of a broken page cannot pass on equality
+- The band count above a surface's own content is asserted absolutely as well as for equality
+- Each check is shown red against the defect it covers before it is accepted
+
+**File targets:** `tools/browser-smoke/cmd/smoke/main.go`, `tools/browser-smoke/README.md`
+
+### v2.0-1.6 Retire the assertions the composition change made obsolete
+
+**Depends on:** none
+
+The dual-path assertions that pinned page-vs-fragment duality as a contract were retired rather than left to pass for the wrong reason, and every behaviour the composition table does not cover kept its test. Commit `3d0a79d`; the enumeration and what replaced each retired assertion is in ticket .scratch/webmail-v2.0/issues/10-retire-dual-path-tests.md, which records the scoping pass's "23 dual-path tests" as a stale hypothesis rather than a target.
+
+**Acceptance criteria:**
+
+- No test asserts that a route renders differently by entry path
+- Every retired assertion names the behaviour that replaced it, and no behaviour outside composition lost its guard
+
+**File targets:** `internal/server/message_internal_test.go`, `internal/server/folders_internal_test.go`, `internal/server/surface_chrome_internal_test.go`
+
+### v2.0-1.7 The mailbox band: merged, then removed
+
+**Depends on:** none
+
+The mailbox drew two top bars — the layout's and a row of its own. The first answer merged them into one band above `.mail-body` (`7eef172`); the operator rejected that, because the band spanned a sidebar it had nothing to do with and duplicated the filter row. The correction deleted the band outright: the sidebar carries the folder `h1`, the list column carries one control row inside `#mail-pane`, and Compose and Search join the filter row as 44px glyph buttons (`24cd524`), with the band's geometry metric dropped (`45f373d`). Tickets .scratch/webmail-v2.0/issues/08c-merge-mailbox-toolbar.md (superseded) and 08d-band-removed-control-row.md.
+
+**Acceptance criteria:**
+
+- No band of any kind is drawn above `.mail-body`
+- The loaded folder's name is the page's only `h1`, and it is where the folder is already marked
+- The list column's one control row stays inside `#mail-pane`, so a filter swap does not touch the field it was typed into
+
+**File targets:** `templates/partials/mail.html`, `static/app.css`, `internal/server/testdata/golden/mail.html`
+
+### v2.0-1.8 The design pass: eleven operator rulings, all landed
+
+**Depends on:** none
+
+The operator read a screenshot triage of every surface and ruled on eleven of its findings; the rulings, each with the alternative rejected, are the specification and are recorded in `.scratch/webmail-v2.0/design-triage-2026-12-02.md` under `## Decisions` (`cb7f5b3`). Landed: the mailbox's one control language, where the pills become one control each (`85a3333`); the list's top edge and the disappearing quota line (`3a47ab3`); the calendar's chrome cut from five rows to two, with `Show calendar` moved into Settings (`1eef0b8`, `b4fcb8c`); search's heading centred on the form's axis (`f209416`); contacts stacked as one column (`b399666`); compose on one measure with Send, Save draft and Discard at the top (`7ed434d`); the message action row tiered with Delete outside the disclosure, and the body frame sized to its content (rulings 7 and 11, `279110a`, with the two body rendering paths pinned at `db31475`); the phone's masked, snapping folder strip with its filter row (rulings 8 and 9, `b748079`); and the settings column's panel border (`4d2d593`). The three fixes the triage listed as already landed or outstanding also shipped: the mailbox heading visually hidden rather than painted (`8cac10a`), the duplicate `.section-back` link removed from six surfaces (`acc6726`), and every app-bar destination given a 44px hit box on a phone without wrapping the bar (`20299d9`).
+
+**Acceptance criteria:**
+
+- Each of the eleven rulings is visible on its surface, and the rejection recorded beside it was not the shape that shipped
+- The `Show calendar` preference lives in Settings and the calendar chrome is two rows, with the grid's measured top edge re-baselined
+- The app-bar destinations are 44px at 390px wide while the bar stays one row at its stated height
+- `ROW-FILTER` pins the phone's two-row control row
+
+**File targets:** `.scratch/webmail-v2.0/design-triage-2026-12-02.md`, `templates/partials/mail.html`, `templates/partials/calendar.html`, `templates/partials/search.html`, `templates/partials/contacts.html`, `templates/partials/compose.html`, `templates/partials/message.html`, `templates/partials/settings.html`, `static/app.css`, `tools/browser-smoke/geometry-baseline.json`
+
+### v2.0-1.9 The calendar event block is one anchor: pointer drag and resize removed
+
+**Depends on:** none
+
+The hour grid's event block was a `div` whose title alone was the link, with a pointer-capture drag handler owning the rest of the box; that handler is what swallowed a press on the title and caused the `fdbcb6f` click regression, and it had been patched by deferring the capture past a move threshold — managing a bug class instead of removing it. Commit `1524c82` makes the block one anchor over its whole box, so a press anywhere opens the editor and Tab, Enter and Space reach it natively, and deletes the drag and resize machinery with it: the document pointer listeners, the move threshold, the capture, the suppress-click flag, the resize handle, the arrow-key delta handlers, the post-swap focus restoration they needed, and the hidden save form they submitted through. `static/calendar-grid.js` is gone and the grid loads no script at all. This supersedes the drag, resize and keyboard-move half of task v0.8-1.5.
+
+**Acceptance criteria:**
+
+- A press anywhere on an event block opens the editor, and Tab plus Enter/Space reach the same block (the CALENDAR-GRID smoke check)
+- `static/calendar-grid.js`, the pointer capture, the resize handle and the keyboard move/resize handlers are gone, and the grid loads no script
+- The hour grid's time axis and DST-exact placement are unchanged, and the form and cell-click paths still work without JavaScript
+
+**File targets:** `templates/partials/calendar.html`, `static/app.css`, `internal/server/calendar_grid_internal_test.go`, `tools/browser-smoke/cmd/smoke/main.go`
+
+### Verification Gates
+
+- Formatting, build and vet
+  ```sh
+  gofmt -l . && CGO_ENABLED=0 go build ./... && go vet ./...
+  ```
+- The one-composition invariant across every surface and all three entry paths, plus the swap contract at every swap site
+  ```sh
+  go test ./internal/server/ -run 'TestEverySurfaceRendersOneComposition|TestEveryHTMLRouteDeclaresItsSurface|TestTheInvariantRejectsAWholeDocumentInARegion|TestTheDeleteConfirmsAreMailboxPages|TestSwap|TestHTMLParserStaysInItsDeclaredPackages' -count=1
+  ```
+- Browser proof in the nested smoke module (not wired into go test or CI): COMPOSITION, MESSAGE-ROUNDTRIP, ROW-FILTER, CALENDAR-GRID
+  ```sh
+  cd tools/browser-smoke && go run ./cmd/smoke
+  ```
+- Rendered-geometry drift guard on the design batch's re-baselined metrics
+  ```sh
+  cd tools/browser-smoke && go build -o /tmp/geometry ./cmd/geometry && /tmp/geometry -check
+  ```
+- Blueprint render guard: docs/BLUEPRINT.md must match a fresh render of docs/blueprint.json
+  ```sh
+  go test ./internal/server/ -run TestBlueprintMDMatchesJSON -count=1
+  ```
 
 ---
