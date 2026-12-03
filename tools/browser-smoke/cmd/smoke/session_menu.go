@@ -30,7 +30,10 @@ type sessionMenuState struct {
 	Rows              int     `json:"rows"`
 	Destinations      int     `json:"destinations"`
 	DestinationsShown int     `json:"destinationsShown"`
-	Overflow          int     `json:"overflow"`
+	// MinDestination is the shortest destination link's block size: the touch
+	// target the bar owes every place it leads to.
+	MinDestination float64 `json:"minDestination"`
+	Overflow       int     `json:"overflow"`
 
 	// The phone's control, and the menu it opens.
 	SummaryShown     bool    `json:"summaryShown"`
@@ -97,6 +100,7 @@ const sessionMenuJS = `(() => {
 		rows: tops.size,
 		destinations: links.length,
 		destinationsShown: links.filter(painted).length,
+		minDestination: links.length ? +Math.min(...links.map((a) => a.getBoundingClientRect().height)).toFixed(2) : -1,
 		overflow: document.documentElement.scrollWidth - window.innerWidth,
 		summaryShown: painted(summary),
 		summaryWidth: +r.width.toFixed(2),
@@ -187,6 +191,14 @@ func checkSessionMenu(ctx context.Context, base, user string) {
 		return
 	case closed.Overflow > 0:
 		addResult(name, "FAIL", fmt.Sprintf("at %dx%d the bar overflows the window by %dpx", phoneWidth, phoneHeight, closed.Overflow))
+		return
+	case closed.MinDestination < 44:
+		addResult(name, "FAIL", fmt.Sprintf("at %dx%d the shortest destination link is %.1fpx tall, under the 44px touch floor; only the account control is 44x44",
+			phoneWidth, phoneHeight, closed.MinDestination))
+		return
+	case closed.BarHeight < 60.5 || closed.BarHeight > 61.5:
+		addResult(name, "FAIL", fmt.Sprintf("at %dx%d the bar measured %.1fpx, want 61.0 (the 44px account control plus the bar's padding define it, and taller links may not grow it)",
+			phoneWidth, phoneHeight, closed.BarHeight))
 		return
 	}
 
@@ -282,6 +294,13 @@ func checkSessionMenu(ctx context.Context, base, user string) {
 		return
 	case narrow.Overflow > 0:
 		addResult(name, "FAIL", fmt.Sprintf("at %dx%d the bar overflows the window by %dpx", narrowWidth, narrowHeight, narrow.Overflow))
+		return
+	case narrow.MinDestination < 44:
+		addResult(name, "FAIL", fmt.Sprintf("at %dx%d the shortest destination link is %.1fpx tall, under the 44px touch floor",
+			narrowWidth, narrowHeight, narrow.MinDestination))
+		return
+	case narrow.BarHeight < 60.5 || narrow.BarHeight > 61.5:
+		addResult(name, "FAIL", fmt.Sprintf("at %dx%d the bar measured %.1fpx, want 61.0", narrowWidth, narrowHeight, narrow.BarHeight))
 		return
 	}
 

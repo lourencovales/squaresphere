@@ -3577,6 +3577,19 @@ kbd {
   .app-bar-modes {
     gap: var(--space-1);
   }
+
+  /* Every destination is a 44px tap target on a phone (v2.0): the labels were
+   * inline text about 22.5px tall beside a 44px account control, so two of the six
+   * things on the bar were the size of a thumb and five were not. The link takes
+   * the control scale's touch step as its block size and centres its own label,
+   * and it takes *no* inline padding: the row's fit is inline (259.6px of labels
+   * plus the gaps in a 374px track at 390), so block size is the only axis with
+   * room, and the bar's 61px height is already the control plus the inset. */
+  .app-bar-modes a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-height-touch);
+  }
 }
 
 /* Where the inline session stops fitting, which is where the menu starts — a
