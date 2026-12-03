@@ -610,8 +610,9 @@ element is never partially rounded.
   (`TestAppCSSHoverIsTwoIdioms`, `TestAppCSSHoverReachesTheUnderlineLessAnchors`,
   `TestAppCSSDisabledControlsHaveOneIdiom`, `TestAppCSSCalendarGridEventAnswersThePointer`).
 - **Search page** — one column in two measures above `48rem`: a toolbar with the
-  way back and the heading, the criteria form as a `surface` panel capped at
-  `--measure-form` (`30rem`) and centred, and the results beneath it as a bounded
+  heading, centred on the form's own axis rather than left on the pane inset, the
+  criteria form as a `surface` panel capped at `--measure-form` (`30rem`) and
+  centred, and the results beneath it as a bounded
   results column — the page measure, `calc(var(--measure-form) * 2 +
   var(--pane-gap))`, centred — rather than a workspace's full width. The form's
   less-used fields sit behind a native `<details>` and the scope fieldset closes

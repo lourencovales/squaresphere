@@ -713,3 +713,60 @@ func TestAppCSSPhoneKeepsTheFieldInTheRow(t *testing.T) {
 		}
 	}
 }
+
+// cssOptional returns the value a rule states for prop with its terminating
+// semicolon dropped, or "" when the rule says nothing about it — for the
+// assertions that a rule must state *none*.
+func cssOptional(rule, prop string) string {
+	i := strings.Index(rule, prop+": ")
+	if i < 0 {
+		return ""
+	}
+	value := rule[i+len(prop)+2:]
+	if end := strings.Index(value, "\n"); end >= 0 {
+		value = value[:end]
+	}
+	return strings.TrimSuffix(strings.TrimSpace(value), ";")
+}
+
+// TestAppCSSSearchHeadingSharesTheFormAxis proves the search page's heading and
+// its criteria form agree on one axis. Before this the heading sat at the pane's
+// leading inset while the form was a centred column, so the page read as two
+// alignments stacked (design triage 2026-12-02 §3.2; decision 4 rules the heading
+// becomes centred with the form panel while the results keep the pane's width).
+//
+// The assertion is the relationship, not a declaration restated: the form's axis
+// is a column at the grammar's form measure centred in its row, the toolbar is a
+// plain row of that same column with no measure or centring of its own, and the
+// heading is centred inside it — so the heading's centre is the form's centre, and
+// no rule can move it onto a second axis without this failing. It is a
+// sheet-text test because nothing in `go test` lays out CSS; the rendered proof of
+// the shared axis is the geometry baseline in tools/browser-smoke, which is
+// outside CI by design.
+func TestAppCSSSearchHeadingSharesTheFormAxis(t *testing.T) {
+	css := servedStylesheet(t)
+
+	// The form's axis, read from the sheet rather than restated: a column capped
+	// at the form measure and centred. This ticket leaves the form as it is.
+	form := cssRule(t, css, ".search-form")
+	if got := cssOptional(form, "max-width"); got != "var(--measure-form)" {
+		t.Errorf(".search-form is no longer capped at the form measure (max-width: %s), so the heading has no axis to share:\n%s", got, form)
+	}
+	if got := cssOptional(form, "margin-inline"); got != "auto" {
+		t.Errorf(".search-form is no longer centred (margin-inline: %s):\n%s", got, form)
+	}
+
+	// The toolbar is a row of the page's one column: a measure or a centring of its
+	// own would put the heading on a second axis beside the form's.
+	bar := cssRule(t, css, ".search-toolbar")
+	for _, prop := range []string{"max-width", "margin-inline", "margin-left", "margin-right", "justify-self"} {
+		if got := cssOptional(bar, prop); got != "" {
+			t.Errorf(".search-toolbar states %s: %s, so its heading sits on an axis of its own:\n%s", prop, got, bar)
+		}
+	}
+
+	heading := cssRule(t, css, ".search-toolbar h1")
+	if got := cssOptional(heading, "text-align"); got != "center" {
+		t.Errorf("the search heading is not centred on the form's axis (text-align: %q):\n%s", got, heading)
+	}
+}

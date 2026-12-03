@@ -571,9 +571,10 @@ a[aria-current="page"] {
 
 /* The page's own heading row is the header of the page, not a pane: it is the
  * page's first row and takes the grid's gap instead of a margin of its own. It
- * is a row, not a toolbar panel — the heading sits on the page inset like every
- * other surface's title, so the page owes it one inset, not its own plus a
- * box's. */
+ * is a row, not a toolbar panel, so the page owes it no inset of its own. It
+ * states no measure and no centring either: it spans the page's one column, the
+ * same column the criteria form below is centred in, so the heading centred
+ * inside it lands on the form's own axis rather than beside it. */
 .search-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -582,9 +583,15 @@ a[aria-current="page"] {
   margin-bottom: 0;
 }
 
+/* The heading is centred on the form's axis: the form is a centred column at the
+ * form measure, so the heading's centre and the panel's centre are one line down
+ * the page. Left alone it sat on the pane's leading inset while the form sat in
+ * the middle, which read as two alignments stacked (design triage 2026-12-02,
+ * decision 4). The results below keep the pane's width; only the heading moved. */
 .search-toolbar h1 {
-  margin: 0;
-  font-size: var(--text-title);
+	margin: 0;
+	font-size: var(--text-title);
+	text-align: center;
 }
 
 /* The criteria form is a form, so it takes the grammar's form measure rather
