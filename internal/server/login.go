@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"html/template"
 	"net"
 	"net/http"
@@ -39,8 +40,21 @@ const (
 const genericLoginError = "Incorrect email address or password."
 
 // lockoutError is shown once a client has failed too many times in the current
-// window. It names no account, so it cannot be used to enumerate users.
-const lockoutError = "Too many failed sign-in attempts. Please wait and try again."
+// window. It names no account, so it cannot be used to enumerate users. The
+// wait it quotes is the same number the Retry-After header carries: without it
+// the refusal read exactly like a wrong password, so the person kept retrying a
+// frozen form instead of waiting out the window.
+func lockoutError(retryAfter int) string {
+	wait := fmt.Sprintf("%d seconds", retryAfter)
+	if retryAfter >= 60 {
+		minutes := (retryAfter + 59) / 60
+		wait = fmt.Sprintf("%d minutes", minutes)
+		if minutes == 1 {
+			wait = "1 minute"
+		}
+	}
+	return "Too many failed sign-in attempts. Please wait " + wait + " and try again."
+}
 
 // maxLoginBody caps the login form body. A login form is a few hundred bytes;
 // the cap stops a hostile client from streaming an unbounded body at the
@@ -150,8 +164,9 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	// victim's address alone.
 	reservation, locked := s.reserveAttempt(r, username)
 	if locked {
-		w.Header().Set("Retry-After", strconv.Itoa(s.retryAfter(reservation.windowStart)))
-		s.loginError(w, r, http.StatusTooManyRequests, lockoutError, "")
+		wait := s.retryAfter(reservation.windowStart)
+		w.Header().Set("Retry-After", strconv.Itoa(wait))
+		s.loginError(w, r, http.StatusTooManyRequests, lockoutError(wait), "")
 		return
 	}
 

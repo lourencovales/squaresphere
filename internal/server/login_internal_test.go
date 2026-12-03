@@ -701,6 +701,17 @@ func TestLoginLockoutAfterThreshold(t *testing.T) {
 	if strings.Contains(rec.Body.String(), genericLoginError) {
 		t.Error("locked-out response shows the credentials error instead of the lockout error")
 	}
+	// The refusal must tell the person how long the wait is: without it the 429
+	// read exactly like a wrong password and the form looked broken.
+	body := rec.Body.String()
+	if strings.Contains(body, "Please wait and try again") {
+		t.Error("the lockout message does not name the wait")
+	}
+	for _, want := range []string{"Too many failed sign-in attempts", "Please wait", "minutes", "try again"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the lockout message does not say how long to wait; missing %q", want)
+		}
+	}
 }
 
 // TestLoginConcurrentBurstRespectsLockoutThreshold proves the lockout is no
