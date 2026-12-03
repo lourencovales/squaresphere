@@ -133,7 +133,7 @@
   box-sizing: border-box;
 }
 
-/* The page shell (v1.10 ticket 03): a viewport-height column whose content row
+/* The page shell: a viewport-height column whose content row
  * stretches, so the footer's last row comes to rest on the viewport bottom on a
  * short page instead of under a 388-552px void, and a tall page simply grows past
  * the viewport and scrolls. */
@@ -206,8 +206,8 @@ a[aria-current="page"] {
  * page measure, and 84rem is reasonable at 1440 (48px gutters) and two-thirds
  * margin at 2560. So the shell releases it when it holds one of them — the
  * account pages keep the balanced, capped column the shell was designed around.
- * The search results no longer need an exception of their own: since v2.0 ticket
- * 06 GET /mail/search renders the mailbox, whose results are the mailbox's list
+ * The search results no longer need an exception of their own: GET /mail/search
+ * renders the mailbox, whose results are the mailbox's list
  * inside the mail pane, so the .mail exception above already releases the cap.
  * Declared straight after the cap it excepts, and it outranks it (#main plus a
  * :has() argument is more specific than the bare id), so no ordering accident
@@ -217,7 +217,7 @@ a[aria-current="page"] {
   max-width: none;
 }
 
-/* A workspace takes the window on both axes (ticket 15). The shell is already a
+/* A workspace takes the window on both axes. The shell is already a
  * viewport-height column — body is 100dvh and #main takes the slack above the
  * footer — but the calendar page was a content-height block inside it, so at
  * 2560x1440 the month grid ended 659px above the footer inside a void. The shell
@@ -496,7 +496,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   font-size: var(--text-title);
 }
 
-/* == surface: leave warning (ticket 23) == */
+/* == surface: leave warning == */
 
 /* The destination URL a message link carried is arbitrary in length and has no
  * break opportunities, so without a wrap it pushes the page column sideways on
@@ -565,7 +565,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
 /* The mailbox composes from the grammar rather than inventing geometry: the
  * layout's app bar carries navigation and the session on every page, the panes
  * are the grammar's two tracks, and every block inside them spaces on the
- * ladder. Nothing spans the page above the panes (v2.0 ticket 08d): the folder
+ * ladder. Nothing spans the page above the panes: the folder
  * on screen is the sidebar's heading, and the mailbox's own controls are the
  * list column's first block, inside the pane.
  */
@@ -583,7 +583,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   margin: 0 0 var(--space-2);
 }
 
-/* The list column's one control row (v2.0 ticket 08d): Compose, Search, the
+/* The list column's one control row: Compose, Search, the
  * filter's field and the filter's toggles, in that order. The row reads from the
  * column's leading edge and the field takes its spare width, so the controls
  * never spread across the column with a dead middle the way a page toolbar did.
@@ -613,7 +613,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
 
 /* == surface: search page ==
  *
- * The dedicated search page (ticket v1.5/09) is one column: the way back, one
+ * The dedicated search page is one column: the way back, one
  * primary input, a disclosure for the rest of the criteria, the scope choice,
  * and the results in the same .mail-pane panel the message list uses. Nothing
  * here introduces a colour or an elevation: the chips are control-bg pills with
@@ -622,8 +622,8 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
 
 /* The search surface is a workspace with one column: the criteria form at the
  * top on the form measure, the results list under it taking the window the way
- * the mailbox's list does (ticket 17). The maintainer directed the stacked
- * composition over the form-beside-results layout the ticket first assumed: it
+ * the mailbox's list does. The maintainer directed the stacked
+ * composition over the form-beside-results layout the first cut assumed: it
  * is the shape a mail client's search page has, and it gives the list the whole
  * width instead of sharing it with a form column.
  *
@@ -645,8 +645,8 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   padding: var(--space-3);
 }
 
-/* Inside the mailbox the search surface is #mail-pane's content (v2.0 ticket
- * 06), and the pane's own inset is what separates it from the pane's edge: the
+/* Inside the mailbox the search surface is #mail-pane's content, and the
+ * pane's own inset is what separates it from the pane's edge: the
  * surface keeps its grid without a second inset, and its results take the pane
  * rather than the page measure they take on a display of their own. */
 .mail-pane > .search-page {
@@ -837,8 +837,8 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
 }
 
 /*
- * A matched stretch is coloured, not highlighted (v1.9 ticket 06, parcel
- * §4.2): the term takes the accent ink inside the sender, the subject or the
+ * A matched stretch is coloured, not highlighted (parcel §4.2): the term takes
+ * the accent ink inside the sender, the subject or the
  * snippet, in the weight the surrounding text already has, and the row keeps
  * its surface. <mark> stays because it is the semantic element — a screen
  * reader announces the match — so everything the UA paints on it (the yellow
@@ -953,7 +953,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   margin: 0;
 }
 
-/* The message rows (v1.9, ticket 02). A row is a grid with fixed-origin tracks
+/* The message rows. A row is a grid with fixed-origin tracks
  * rather than a table: the unread dot's slot, a pinned sender lane, the two glyph
  * slots, then subject and snippet flowing inline in the width that is left, and
  * the time flush right. Fixed origins are the point — every sender starts at the
@@ -1060,7 +1060,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   --glyph: url("/static/icons/icon-attachment.svg");
 }
 
-/* The two glyphs share one cell in the markup (v1.10 ticket 05) so the phone row
+/* The two glyphs share one cell in the markup so the phone row
  * can spend one track on them instead of two reserved slots. On the wide grid
  * the cell is not a box at all: display: contents dissolves it, and the glyphs
  * keep the fixed slots ADR-0018 gave them, in the order the row has always
@@ -1082,7 +1082,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   text-overflow: ellipsis;
 }
 
-/* The preview is the second half of the subject line (v1.9 ticket 03): the
+/* The preview is the second half of the subject line: the
  * subject stays in the row's ink and weight, the snippet runs on after it in
  * muted ink, and the pair ellipsises as the one line the cell already clamps.
  * The gap is a margin rather than a space character, so it is the same width in
@@ -1107,7 +1107,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
 /* A result row names the folder the message was found in, in front of the time,
  * so its time track is wide enough for the label rather than the 5rem the mail
  * list needs for "3h". The rest of the row is the mail row's grid unchanged, and
- * ticket 17's re-derivation is why: the 8rem time track holds the folder label
+ * the 8rem time track holds the folder label
  * in front of the time, and the sender lane's ceiling takes over as soon as the
  * pane is a workspace — the 2512px row at 2560 gives the lane its 14rem cap and
  * the subject 2064px, and the 1392px row at 1440 gives the subject 944px. The
@@ -1136,7 +1136,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   text-decoration: none;
 }
 
-/* Density (v1.5, ticket 02; retuned in v1.9 ticket 02). The list root carries
+/* Density. The list root carries
  * the user's choice as data-density. With one grid row at every width, the two
  * explicit values now adjust the row pitch and nothing else: the row's shape is
  * the anatomy above, and a density that rearranged it would be a second design.
@@ -1185,7 +1185,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   margin-left: auto;
 }
 
-/* Selection and the action bar (v1.5, ticket 03).
+/* Selection and the action bar.
  *
  * A row's checkbox is always visible — touch and keyboard need it, so it is
  * never a hover-only affordance — and its column stays narrow enough that the
@@ -1241,7 +1241,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   font-size: 0.85rem;
 }
 
-/* The move control (v1.5, ticket 07): a labelled native select of the folder
+/* The move control: a labelled native select of the folder
  * tree and its button, kept as one group so the label travels with its select
  * and the bar wraps the pair together. The select is the platform control —
  * keyboard-operable, no listbox of our own (D25) — coloured by the shared
@@ -1325,8 +1325,8 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   content: "·";
   margin-right: 0.4rem;
 }
-/* The quick filter is the list's own control, and since the band merge (v2.0
- * ticket 08c) it rides the band's row instead of a row of its own: it wraps
+/* The quick filter is the list's own control, and since the band merge it rides
+ * the band's row instead of a row of its own: it wraps
  * rather than overflowing the pane, and its field is a field, not a bar — it
  * stops at the form measure rather than growing with the pane. */
 .quick-filter {
@@ -1351,7 +1351,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   max-width: var(--measure-form);
 }
 
-/* The toggles are a disclosure (v1.10 ticket 04): on every width above the
+/* The toggles are a disclosure: on every width above the
  * breakpoint they are drawn inline as they always were, with no summary to open
  * and no click to make. The template renders the details open, and the details
  * flattens (display: contents, the same shape .app-bar-menu takes above its
@@ -1363,7 +1363,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
  * line of its own there.
  *
  * Nothing hides the filter when the pane is not the list, and nothing needs to:
- * the row lives inside #mail-pane (v2.0 ticket 08d), so a message, a compose form
+ * the row lives inside #mail-pane, so a message, a compose form
  * or a delete confirmation replacing the pane takes the field with it. The rule
  * that did this from CSS (`.mail:not(:has(#message-list)) .list-filters`) existed
  * only because the row outlived the pane, and it went with the row's move. */
@@ -1467,8 +1467,8 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   overflow-wrap: anywhere;
 }
 
-/* The meta line reads as one sentence, not a stack of labelled cells (v1.9
- * ticket 04): the From value is followed by an interpunct and the date on the
+/* The meta line reads as one sentence, not a stack of labelled cells: the From
+ * value is followed by an interpunct and the date on the
  * same line. The separator is decorative — it carries an aria-hidden span in the
  * template and no text of its own — so it is drawn in the muted tone the
  * metadata it separates already uses. */
@@ -1491,7 +1491,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  /* The pair joins the meta line's interpunct rhythm (v1.9 ticket 07, F7): the
+  /* The pair joins the meta line's interpunct rhythm: the
    * template draws a separator before the group and between its two links, so the
    * gap only has to keep the interpuncts off the ink. It was var(--space-3), which
    * read as an unseparated run of words after the date. */
@@ -1562,7 +1562,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   text-decoration: none;
 }
 
-/* The three reader actions lead with a stroke glyph (v1.9 ticket 04): one 1rem
+/* The three reader actions lead with a stroke glyph: one 1rem
  * box before the label, the same mask technique the list's state glyphs use, so
  * the icon never loads as an image and the sheet owns its colour. The glyph is
  * painted in the label's own ink — accent-contrast on Reply, text elsewhere — so
@@ -1682,7 +1682,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   margin-left: auto;
 }
 
-/* The view opens with the same return link (aerion ticket 12): the closing link
+/* The view opens with the same return link: the closing link
  * is at the foot (below), a page-length scroll away below 48rem. It is painted
  * at every width and leads the article in reading order, above the headers and
  * the body, so leaving the message never depends on scrolling to its foot
@@ -1755,7 +1755,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   font-weight: normal;
 }
 
-/* iMIP invitation banner in the message view (ticket 08). */
+/* iMIP invitation banner in the message view. */
 .message-invite {
   margin: var(--space-3) 0;
   padding: var(--space-3);
@@ -1797,7 +1797,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   visibility: visible;
 }
 
-/* Keyboard shortcut help: the layout's help dialog (ticket v1.5/04), which every
+/* Keyboard shortcut help: the layout's help dialog, which every
  * page carries. The dialog is the native `<dialog>`, so the browser owns the
  * focus trap, the Esc key and the backdrop; these rules only give it the same
  * surface-and-border panel as the rest of the app. The scrim is mixed from the
@@ -1862,7 +1862,7 @@ kbd {
   max-width: var(--measure-form);
 }
 
-/* Delete confirmation fragment (ticket v1.2/04): the destroy control links
+/* Delete confirmation fragment: the destroy control links
  * here first, so the action asks in the pane it will change. */
 .confirm-delete {
   max-width: var(--measure-dialog);
@@ -2428,7 +2428,7 @@ kbd {
   }
 
   /* One column on the same inset as the mailbox. The column itself is not
-   * restated: the page is one column at every width since ticket 17, so the
+   * restated: the page is one column at every width, so the
    * phone query only tightens the inset. */
   .search-page {
     padding: var(--space-2);
@@ -2494,7 +2494,7 @@ kbd {
    * wrapper levels are flattened so every folder, at any depth, is a chip in the
    * same row, and the pane keeps its panel but drops its padding.
    *
-   * The strip and the quota are one row (v1.10 ticket 04): the quota is a
+   * The strip and the quota are one row: the quota is a
    * trailing muted segment rather than a third line under the chips, so the
    * card is the height of the chips alone. */
   .folder-pane {
@@ -2586,11 +2586,11 @@ kbd {
     border-color: var(--accent);
   }
 
-  /* The row anatomy holds at every width (v1.9 ticket 02): on a phone the sender
+  /* The row anatomy holds at every width: on a phone the sender
    * lane sheds its ceiling instead of the subject losing all of its, and the fixed
    * origins stay put.
    *
-   * The sender's track is minmax(0, 4.5rem), not minmax(5rem, 8rem) (ticket 07, F1).
+   * The sender's track is minmax(0, 4.5rem), not minmax(5rem, 8rem).
    * A grid grows every track that has a definite growth limit *before* it expands
    * the flexible one, so an 8rem ceiling on the sender was paid for out of the
    * subject's lane: at 390px the tracks came out
@@ -2730,7 +2730,7 @@ kbd {
     min-width: 0;
   }
 
-  /* The message view leads with its own Back link (aerion ticket 12): the foot
+  /* The message view leads with its own Back link: the foot
    * link closes the article, so on a phone the reader would scroll a whole
    * message to reach it. The link keeps its shrink-to-fit box on the leading
    * edge and takes the control scale's touch step. */
@@ -2776,7 +2776,7 @@ kbd {
   }
 }
 
-/* The list's controls at phone width (v2.0 ticket 08d): Compose and Search become
+/* The list's controls at phone width: Compose and Search become
  * 44x44 glyph buttons and their words fold into their accessible names, while the
  * filter keeps the row — the field is the one control a phone that is refining a
  * list cannot do without.
@@ -2853,7 +2853,7 @@ kbd {
  * day columns are the one thing in the app that wants the width.
  *
  * As the shell's one flex item it also takes the height the shell stretched to and,
- * being a column itself, hands it down to the grid inside it (ticket 15). `width:
+ * being a column itself, hands it down to the grid inside it. `width:
  * 100%` is load-bearing: an auto inline margin on a flex item makes it shrink-wrap,
  * so the centring above would otherwise stop the page column filling the shell. */
 #main > .calendar:not(.confirm-delete) {
@@ -2897,7 +2897,7 @@ kbd {
   font-size: var(--text-title);
 }
 
-/* Agenda view (ticket 09). The colour dot flows from the --dot custom
+/* Agenda view. The colour dot flows from the --dot custom
  * property each row sets inline, so the palette and any per-user colour share
  * one rule. */
 /* The per-calendar Show toggles are settings display preferences (v2.0), one
@@ -2972,7 +2972,7 @@ kbd {
   font-weight: 700;
 }
 
-/* Pending alarms (ticket 04). The container is hidden until the client script
+/* Pending alarms. The container is hidden until the client script
  * finds it and the list holds at least one alarm; the consent control that asks
  * for notification permission is a settings row since v1.3, so nothing here
  * has to be visible for the scheduler to read the list. */
@@ -2980,11 +2980,11 @@ kbd {
   margin-bottom: var(--space-2);
 }
 
-/* Month/week grid (ticket 03). Cells are real table cells so the grid keeps
+/* Month/week grid. Cells are real table cells so the grid keeps
  * its structure for assistive tech; "outside" days from adjacent months are
  * dimmed, but the cell still carries the date for a non-colour cue.
  *
- * The month grid is sized by its content, not by the window (reversing ticket 15).
+ * The month grid is sized by its content, not by the window.
  * Filling the section was tried and is wrong here: a table given a definite height
  * shares the surplus across its rows, so a tall window inflated the weekday header
  * row (measured 617px of label row in a 1728px window) and stretched six week rows
@@ -3264,13 +3264,13 @@ kbd {
   }
 }
 
-/* Hour grid (v0.8 ticket 05). The day and week views position each timed event
+/* Hour grid. The day and week views position each timed event
  * absolutely inside a fixed-height day column; the server renders a block's
  * top/height/left/width as percentages of the column, so placement stays true
  * on a 23- or 25-hour DST day. The all-day band is a separate row.
  *
  * The hour grid takes the page section's height on the same terms as the month grid
- * (ticket 15), so the day column follows the window rather than staying at its floor
+ *, so the day column follows the window rather than staying at its floor
  * in a 2560x1440 window. The rows that carry no timed content are pinned out of the
  * surplus below; the table still gives them a share proportional to their own used
  * height, so the all-day band grows with the window (24.4 -> 66.5px at 2560x1440)
@@ -3645,8 +3645,8 @@ kbd {
 
 /* Status footer (templates/base.html, static/ui.js). It is the last in-flow
  * element, outside #main and every htmx target, so a swap cannot remove the
- * line it reports on. It is sticky to the viewport bottom (v1.10 ticket 03, the
- * spec's recorded decision) so a short page never ends in a void; sticky keeps
+ * line it reports on. It is sticky to the viewport bottom (the spec's recorded
+ * decision) so a short page never ends in a void; sticky keeps
  * it in flow and in paint order, so it needs no layer — the mobile action bar is
  * the only fixed bottom layer, and the phone query's bulk-action clearance rule
  * (which reserves that bar's height in this footer's padding) keeps the two
@@ -3670,7 +3670,7 @@ kbd {
  * surface under it, and it stays full-bleed so the calendar's workspace keeps the
  * whole window.
  *
- * One bar, two groups (v2.0 ticket 08): the destinations on the leading edge,
+ * One bar, two groups: the destinations on the leading edge,
  * the session on the trailing one. The session used to be the mailbox toolbar's
  * trailing edge, which left the calendar, the account pages, the search page and
  * a compose with no identity and no way out of the session; drawn here it is a
@@ -3679,8 +3679,8 @@ kbd {
  * The links are locations, so they are painted like every other link — the
  * accent ink, and the global `a[aria-current="page"]` rule for the surface on
  * screen — and a label is never shortened to make the row fit. On a phone the
- * row holds the five destinations and the session's one control (v2.0 ticket
- * 08b, measured in the phone block below); above it there is room to spare, so
+ * row holds the five destinations and the session's one control (measured in
+ * the phone block below); above it there is room to spare, so
  * the row may wrap. */
 .app-bar {
   display: flex;
@@ -3742,7 +3742,7 @@ kbd {
   display: contents;
 }
 
-/* The phone bar (v2.0 ticket 08b): five destinations and one compact session
+/* The phone bar: five destinations and one compact session
  * control, in one row, on one inset.
  *
  * The arithmetic is measured, not estimated (chrome-headless-shell, 390x844 and
@@ -3884,7 +3884,7 @@ kbd {
 
 /* == surface: toast == */
 
-/* The undo toast (ticket 05). A reversible mail action — move, trash, spam —
+/* The undo toast. A reversible mail action — move, trash, spam —
  * announces itself here and offers its own undo as a form post. The region lives
  * in base.html outside every htmx target, so the out-of-band swap that fills it
  * finds it already rendered; empty it takes no space and draws nothing.
@@ -3926,7 +3926,7 @@ kbd {
 
 /* == surface: mode bar == */
 
-/* The mode bar (v1.9 ticket 05, ADR-0018 decision 5): the keyboard, drawn. It
+/* The mode bar (ADR-0018 decision 5): the keyboard, drawn. It
  * is parcel's prompt bar (parcel-analysis §0, §7.7) — a mode badge, the keys of
  * that mode as coloured monospace glyphs with muted labels, and the way to the
  * shortcut help on the right. It sits in the footer, above the connectivity

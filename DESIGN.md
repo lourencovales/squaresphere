@@ -296,8 +296,10 @@ surface in the app (`TestAppCSSCalendarIsInsetWithoutDoublePadding`).
 
 The account pages — settings, contacts and filters — are pages rather than panes:
 one column of panels at most two form measures and a `--pane-gap` wide (`.page`),
-centred in the shell. `.page` is that column declared once —
-`calc(var(--measure-form) * 2 + var(--pane-gap))`, centred, its children a
+centred in the shell. That width is `--measure-page`, declared once on `:root` as
+`calc(var(--measure-form) * 2 + var(--pane-gap))`; `.page` consumes it, and so do
+the search results column and a whole-page compose, which take the same column.
+`.page` is centred, its children a
 `--pane-gap` apart — and a page then says only how its own panels sit inside it
 (`TestAppCSSAccountPagesAreOneMeasuredColumn`). The page's `h1` is its first row
 and takes the title step with no margin of its own, so a surface cannot fall back
@@ -864,6 +866,38 @@ selected, which chips are on — is carried by the platform checkbox and by
 weight, never by colour alone; `selected` keeps its existing meaning as the
 filled background of the current folder or row and is not borrowed as a
 selection tint.
+
+## Sheet order
+
+`static/app.css` is one file in a stated order, because a stylesheet has no
+scoping: a rule's effect depends on what else could have matched. The order is
+
+1. tokens and reset,
+2. base elements and the shared controls (the control paint, the control scale,
+   the anchor-button repair and the phone's touch step),
+3. primitives and their variants (`.panel`, `.field`, `.empty-state`),
+4. shared states (the status line, the mode bar),
+5. surfaces, in the order a reader meets them,
+6. the responsive overrides.
+
+The half of this that is not tidiness: a rule that appears twice is decided by
+which copy comes later, so a surface that restates the shared control's paint
+wins only by accident of position. That is why the control scale sits above the
+surfaces rather than below them — it is the sheet's floor, not its last word.
+
+The rule that follows from it: a surface consumes the shared rule instead of
+restating it. The four surfaces that take the control scale — mail, search,
+settings, calendar — state their own layout and no paint the scale already
+decides.
+
+Known load-bearing exception: the reader's action row (`.message-reply`,
+`.message-reply-all`, `.message-forward`, `.message-flag`, `.message-attention`,
+`.message-dark-toggle`, `.message-delete`) is one single-class group that states
+its own border and fill, and `.btn-primary`/`.btn-danger` beat it only by coming
+later in the sheet. Hoisting the variants above the surfaces — as the order above
+otherwise wants — un-paints Reply and Delete; the computed-style capture catches
+it. The fix is to stop the group restating paint the variants own, which is a
+rule-content change to make deliberately, not a move.
 
 ## Do's and Don'ts
 
