@@ -211,7 +211,7 @@ in this directory).
 
 ### What it measures
 
-304 numbers: 10 whole-page routes × 4 viewports × 2 colour schemes, less the
+352 numbers: 10 whole-page routes × 4 viewports × 2 colour schemes, less the
 metrics a viewport does not have. The calendar is five of those routes — the
 month grid, the week, day and agenda views, and the event form — because its
 views size themselves independently: the month and week grids follow the window's
@@ -236,6 +236,7 @@ fixture corpus, so the run measures rows rather than an empty page.
 | form measure and centring | `calendar.form-width` (the event form's width: `--measure-form` on a window wide enough for it, the section's whole content width below that), `calendar.form-left` (its inset from the section's content edge) and `calendar.form-inset-delta` (that inset minus the one on the right) = 0 while the form is centred and −(the leftover) while `margin-inline: auto` is gone; the width is what catches a form centred as a shrink-wrapped box | `/calendar/new` |
 | content gap | `calendar.grid-gap`, `calendar.week-gap` = the empty page between the content's bottom edge and the footer's top edge | `/calendar`, `/calendar?view=week` |
 | horizontal overflow | `overflow.horizontal` = `documentElement.scrollWidth − window.innerWidth` | every route |
+| contacts columns | `contacts.form-x`, `contacts.form-width`, `contacts.list-x`, `contacts.list-width` (the two boxes' left edges and widths), `contacts.list-form-x` (the list's x minus the form's = the form's width plus the gap while they share a row, 0 once stacked) and `contacts.list-form-top` (the list's top minus the form's) | `/contacts` |
 
 Viewports 390×844, 768×900, 1440×900 and 2560×1440; colour schemes emulated
 per pass through `prefers-color-scheme`, so `meta name="color-scheme"` and the

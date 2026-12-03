@@ -1,10 +1,10 @@
 {
   "provenance": {
-    "captured": "2026-12-03T15:40:47+01:00",
+    "captured": "2026-12-03T20:28:05+01:00",
     "chrome": "Google Chrome for Testing 155.0.8059.39",
-    "base": "http://127.0.0.1:8089",
+    "base": "http://127.0.0.1:8092",
     "fixture": "test1 INBOX seeded by scripts/seed-mail.sh test1 (50 fixture messages); the run puts its own spike-event-geometry-agenda event in the agenda's window and removes it again (the agenda renders no day heading for an empty day), app built from this tree",
-    "commit": "befc5b2",
+    "commit": "27eaa54",
     "command": "cd tools/browser-smoke \u0026\u0026 ./geometry -update"
   },
   "metrics": [
@@ -1287,6 +1287,486 @@
       "tolerance": 2,
       "unit": "px",
       "note": "first compose field top to second field top"
+    },
+    {
+      "metric": "contacts.form-width",
+      "page": "/contacts",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 480,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the contact form's border-box width: --measure-form above the breakpoint, the whole column below it"
+    },
+    {
+      "metric": "contacts.form-width",
+      "page": "/contacts",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 480,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the contact form's border-box width: --measure-form above the breakpoint, the whole column below it"
+    },
+    {
+      "metric": "contacts.form-width",
+      "page": "/contacts",
+      "viewport": "2560x1440",
+      "theme": "dark",
+      "value": 480,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the contact form's border-box width: --measure-form above the breakpoint, the whole column below it"
+    },
+    {
+      "metric": "contacts.form-width",
+      "page": "/contacts",
+      "viewport": "2560x1440",
+      "theme": "light",
+      "value": 480,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the contact form's border-box width: --measure-form above the breakpoint, the whole column below it"
+    },
+    {
+      "metric": "contacts.form-width",
+      "page": "/contacts",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 374,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the contact form's border-box width: --measure-form above the breakpoint, the whole column below it"
+    },
+    {
+      "metric": "contacts.form-width",
+      "page": "/contacts",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 374,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the contact form's border-box width: --measure-form above the breakpoint, the whole column below it"
+    },
+    {
+      "metric": "contacts.form-width",
+      "page": "/contacts",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 752,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the contact form's border-box width: --measure-form above the breakpoint, the whole column below it"
+    },
+    {
+      "metric": "contacts.form-width",
+      "page": "/contacts",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 752,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the contact form's border-box width: --measure-form above the breakpoint, the whole column below it"
+    },
+    {
+      "metric": "contacts.form-x",
+      "page": "/contacts",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 246,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the contact form's left edge in document coordinates (its x)"
+    },
+    {
+      "metric": "contacts.form-x",
+      "page": "/contacts",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 246,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the contact form's left edge in document coordinates (its x)"
+    },
+    {
+      "metric": "contacts.form-x",
+      "page": "/contacts",
+      "viewport": "2560x1440",
+      "theme": "dark",
+      "value": 806,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the contact form's left edge in document coordinates (its x)"
+    },
+    {
+      "metric": "contacts.form-x",
+      "page": "/contacts",
+      "viewport": "2560x1440",
+      "theme": "light",
+      "value": 806,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the contact form's left edge in document coordinates (its x)"
+    },
+    {
+      "metric": "contacts.form-x",
+      "page": "/contacts",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the contact form's left edge in document coordinates (its x)"
+    },
+    {
+      "metric": "contacts.form-x",
+      "page": "/contacts",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the contact form's left edge in document coordinates (its x)"
+    },
+    {
+      "metric": "contacts.form-x",
+      "page": "/contacts",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the contact form's left edge in document coordinates (its x)"
+    },
+    {
+      "metric": "contacts.form-x",
+      "page": "/contacts",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the contact form's left edge in document coordinates (its x)"
+    },
+    {
+      "metric": "contacts.list-form-top",
+      "page": "/contacts",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 523.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the list's top minus the form's top: the search strip's row plus its gap above the breakpoint, the form's whole height below it (negative would draw the list above the form)"
+    },
+    {
+      "metric": "contacts.list-form-top",
+      "page": "/contacts",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 523.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the list's top minus the form's top: the search strip's row plus its gap above the breakpoint, the form's whole height below it (negative would draw the list above the form)"
+    },
+    {
+      "metric": "contacts.list-form-top",
+      "page": "/contacts",
+      "viewport": "2560x1440",
+      "theme": "dark",
+      "value": 523.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the list's top minus the form's top: the search strip's row plus its gap above the breakpoint, the form's whole height below it (negative would draw the list above the form)"
+    },
+    {
+      "metric": "contacts.list-form-top",
+      "page": "/contacts",
+      "viewport": "2560x1440",
+      "theme": "light",
+      "value": 523.3,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the list's top minus the form's top: the search strip's row plus its gap above the breakpoint, the form's whole height below it (negative would draw the list above the form)"
+    },
+    {
+      "metric": "contacts.list-form-top",
+      "page": "/contacts",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 1240.7,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the list's top minus the form's top: the search strip's row plus its gap above the breakpoint, the form's whole height below it (negative would draw the list above the form)"
+    },
+    {
+      "metric": "contacts.list-form-top",
+      "page": "/contacts",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 1240.7,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the list's top minus the form's top: the search strip's row plus its gap above the breakpoint, the form's whole height below it (negative would draw the list above the form)"
+    },
+    {
+      "metric": "contacts.list-form-top",
+      "page": "/contacts",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 1240.7,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the list's top minus the form's top: the search strip's row plus its gap above the breakpoint, the form's whole height below it (negative would draw the list above the form)"
+    },
+    {
+      "metric": "contacts.list-form-top",
+      "page": "/contacts",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 1240.7,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the list's top minus the form's top: the search strip's row plus its gap above the breakpoint, the form's whole height below it (negative would draw the list above the form)"
+    },
+    {
+      "metric": "contacts.list-form-x",
+      "page": "/contacts",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 492,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the list's x minus the form's x: the form's width plus the column gap while the two share a row, 0 when the page has stacked"
+    },
+    {
+      "metric": "contacts.list-form-x",
+      "page": "/contacts",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 492,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the list's x minus the form's x: the form's width plus the column gap while the two share a row, 0 when the page has stacked"
+    },
+    {
+      "metric": "contacts.list-form-x",
+      "page": "/contacts",
+      "viewport": "2560x1440",
+      "theme": "dark",
+      "value": 492,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the list's x minus the form's x: the form's width plus the column gap while the two share a row, 0 when the page has stacked"
+    },
+    {
+      "metric": "contacts.list-form-x",
+      "page": "/contacts",
+      "viewport": "2560x1440",
+      "theme": "light",
+      "value": 492,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the list's x minus the form's x: the form's width plus the column gap while the two share a row, 0 when the page has stacked"
+    },
+    {
+      "metric": "contacts.list-form-x",
+      "page": "/contacts",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the list's x minus the form's x: the form's width plus the column gap while the two share a row, 0 when the page has stacked"
+    },
+    {
+      "metric": "contacts.list-form-x",
+      "page": "/contacts",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the list's x minus the form's x: the form's width plus the column gap while the two share a row, 0 when the page has stacked"
+    },
+    {
+      "metric": "contacts.list-form-x",
+      "page": "/contacts",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 0,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the list's x minus the form's x: the form's width plus the column gap while the two share a row, 0 when the page has stacked"
+    },
+    {
+      "metric": "contacts.list-form-x",
+      "page": "/contacts",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 0,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the list's x minus the form's x: the form's width plus the column gap while the two share a row, 0 when the page has stacked"
+    },
+    {
+      "metric": "contacts.list-width",
+      "page": "/contacts",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 456,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the address-book list's border-box width: the right column's share above the breakpoint, the whole column below it"
+    },
+    {
+      "metric": "contacts.list-width",
+      "page": "/contacts",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 456,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the address-book list's border-box width: the right column's share above the breakpoint, the whole column below it"
+    },
+    {
+      "metric": "contacts.list-width",
+      "page": "/contacts",
+      "viewport": "2560x1440",
+      "theme": "dark",
+      "value": 456,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the address-book list's border-box width: the right column's share above the breakpoint, the whole column below it"
+    },
+    {
+      "metric": "contacts.list-width",
+      "page": "/contacts",
+      "viewport": "2560x1440",
+      "theme": "light",
+      "value": 456,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the address-book list's border-box width: the right column's share above the breakpoint, the whole column below it"
+    },
+    {
+      "metric": "contacts.list-width",
+      "page": "/contacts",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 374,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the address-book list's border-box width: the right column's share above the breakpoint, the whole column below it"
+    },
+    {
+      "metric": "contacts.list-width",
+      "page": "/contacts",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 374,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the address-book list's border-box width: the right column's share above the breakpoint, the whole column below it"
+    },
+    {
+      "metric": "contacts.list-width",
+      "page": "/contacts",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 752,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the address-book list's border-box width: the right column's share above the breakpoint, the whole column below it"
+    },
+    {
+      "metric": "contacts.list-width",
+      "page": "/contacts",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 752,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the address-book list's border-box width: the right column's share above the breakpoint, the whole column below it"
+    },
+    {
+      "metric": "contacts.list-x",
+      "page": "/contacts",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "value": 738,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the address-book list's left edge in document coordinates (its x)"
+    },
+    {
+      "metric": "contacts.list-x",
+      "page": "/contacts",
+      "viewport": "1440x900",
+      "theme": "light",
+      "value": 738,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the address-book list's left edge in document coordinates (its x)"
+    },
+    {
+      "metric": "contacts.list-x",
+      "page": "/contacts",
+      "viewport": "2560x1440",
+      "theme": "dark",
+      "value": 1298,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the address-book list's left edge in document coordinates (its x)"
+    },
+    {
+      "metric": "contacts.list-x",
+      "page": "/contacts",
+      "viewport": "2560x1440",
+      "theme": "light",
+      "value": 1298,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the address-book list's left edge in document coordinates (its x)"
+    },
+    {
+      "metric": "contacts.list-x",
+      "page": "/contacts",
+      "viewport": "390x844",
+      "theme": "dark",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the address-book list's left edge in document coordinates (its x)"
+    },
+    {
+      "metric": "contacts.list-x",
+      "page": "/contacts",
+      "viewport": "390x844",
+      "theme": "light",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the address-book list's left edge in document coordinates (its x)"
+    },
+    {
+      "metric": "contacts.list-x",
+      "page": "/contacts",
+      "viewport": "768x900",
+      "theme": "dark",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the address-book list's left edge in document coordinates (its x)"
+    },
+    {
+      "metric": "contacts.list-x",
+      "page": "/contacts",
+      "viewport": "768x900",
+      "theme": "light",
+      "value": 8,
+      "tolerance": 2,
+      "unit": "px",
+      "note": "the address-book list's left edge in document coordinates (its x)"
     },
     {
       "metric": "mail.chrome-above",

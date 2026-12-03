@@ -218,7 +218,7 @@ var groups = [][]route{
 		{path: "/calendar?view=agenda", section: "#main > section.calendar", ready: ".calendar-day", probe: calendarAgendaMetrics},
 	},
 	{
-		{path: "/contacts", section: "#main > section.contacts", ready: ".contacts", probe: pageMetrics},
+		{path: "/contacts", section: "#main > section.contacts", ready: ".contacts", probe: contactsMetrics},
 		{path: "/settings", section: "#main > section.settings", ready: ".settings", probe: pageMetrics},
 	},
 	{
@@ -455,6 +455,10 @@ type raw struct {
 	ContentRight *float64 `json:"contentRight"`
 	// Form is the calendar's event form (.calendar-form).
 	Form *box `json:"form"`
+	// ContactForm and ContactList are the contacts page's two columns: the
+	// form and the address-book list beside it (stacked below the breakpoint).
+	ContactForm *box `json:"contactForm"`
+	ContactList *box `json:"contactList"`
 }
 
 // metricsJS reads the page's boxes once. section is the route's own root section
@@ -514,6 +518,8 @@ func metricsJS(section string) string {
 		calendarDay: one('.calendar-day'),
 		fields: all('.compose-grid > .field'),
 		form: one('.calendar-form'),
+		contactForm: one('#contact-form'),
+		contactList: one('#contacts-list'),
 	};
 })()`
 }
@@ -793,6 +799,39 @@ func calendarFormMetrics(vp viewport, r raw) ([]found, error) {
 			note: "the form's inset from the section's content edge: half the leftover while it is centred, and 0 while it is pinned to the leading edge"},
 		{name: "calendar.form-inset-delta", value: left - right, tol: tolEdge,
 			note: "the form's left inset minus its right inset: 0 while the form is centred in the section, and minus the leftover while `margin-inline: auto` is gone"},
+		overflow,
+	}, nil
+}
+
+// contactsMetrics reads the contacts page's two columns: the form's left edge
+// and width, the list's left edge and width, and the two deltas that say whether
+// they sit side by side. The route contributed only a content edge and the
+// overflow before, so the whole two-column layout could land with the guard green
+// — which it did: a 304/304 pass reported the surface as unchanged while its shape
+// had become a grid. The deltas are what a stacking rule cannot fake:
+// contacts.list-form-x is the form's own width plus the column gap while the two
+// share a row and exactly 0 when the page has stacked, and
+// contacts.list-form-top is the strip's row plus its gap (< 0 would mean the list
+// is drawn above the form it belongs to).
+func contactsMetrics(vp viewport, r raw) ([]found, error) {
+	if r.ContentLeft == nil {
+		return nil, fmt.Errorf("missing section %s", r.Section)
+	}
+	if r.ContactForm == nil || r.ContactList == nil {
+		return nil, errors.New("the contacts page is missing its form (#contact-form) or its list (#contacts-list), so the two-column shape cannot be measured")
+	}
+	overflow, err := overflowOf(r)
+	if err != nil {
+		return nil, err
+	}
+	return []found{
+		{name: "contacts.form-x", value: r.ContactForm.Left, tol: tolEdge, note: "the contact form's left edge in document coordinates (its x)"},
+		{name: "contacts.form-width", value: r.ContactForm.Width, tol: tolEdge, note: "the contact form's border-box width: --measure-form above the breakpoint, the whole column below it"},
+		{name: "contacts.list-x", value: r.ContactList.Left, tol: tolEdge, note: "the address-book list's left edge in document coordinates (its x)"},
+		{name: "contacts.list-width", value: r.ContactList.Width, tol: tolEdge, note: "the address-book list's border-box width: the right column's share above the breakpoint, the whole column below it"},
+		{name: "contacts.list-form-x", value: r.ContactList.Left - r.ContactForm.Left, tol: tolEdge, note: "the list's x minus the form's x: the form's width plus the column gap while the two share a row, 0 when the page has stacked"},
+		{name: "contacts.list-form-top", value: r.ContactList.Top - r.ContactForm.Top, tol: tolEdge, note: "the list's top minus the form's top: the search strip's row plus its gap above the breakpoint, the form's whole height below it (negative would draw the list above the form)"},
+		{name: "page.content-left", value: *r.ContentLeft, tol: tolEdge, note: "content edge of " + r.Section},
 		overflow,
 	}, nil
 }
