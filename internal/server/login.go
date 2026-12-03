@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -164,7 +165,7 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	// victim's address alone.
 	reservation, locked := s.reserveAttempt(r, username)
 	if locked {
-		wait := s.retryAfter(reservation.windowStart)
+		wait := s.lockoutWait(reservation)
 		w.Header().Set("Retry-After", strconv.Itoa(wait))
 		s.loginError(w, r, http.StatusTooManyRequests, lockoutError(wait), "")
 		return
@@ -396,7 +397,22 @@ type failureReservation struct {
 	windowStart    time.Time
 	reserved       bool
 	coarseReserved bool
+	// refused is the counter whose verdict locked the client, and the threshold
+	// it was measured against, so the refusal can quote the wait that clears it.
+	refused          failureCounts
+	refusedThreshold int
 }
+
+// failureCounts is one failure counter's state when an attempt was reserved: the
+// failures recorded in the window the reservation landed in, and the failures
+// still recorded in the window before it, which the lockout counts too.
+type failureCounts struct {
+	current  int
+	previous int
+}
+
+// total is the count the lockout threshold is compared against.
+func (c failureCounts) total() int { return c.current + c.previous }
 
 // reserveAttempt atomically reserves one failure slot for the client's address
 // and username before the mail server is touched, and reports whether the
@@ -426,20 +442,23 @@ func (s *Server) reserveAttempt(r *http.Request, username string) (res failureRe
 	if s.auth.Failures == nil {
 		return failureReservation{}, false
 	}
-	start := time.Now().Truncate(s.rateWindow())
+	start := s.now().Truncate(s.rateWindow())
 	key := s.failureKey(r, username)
-	count, err := s.reserveFailureSlot(r, key, start)
+	threshold := s.lockoutThreshold()
+	counts, err := s.reserveFailureSlot(r, key, start)
 	if err != nil {
 		s.logger.ErrorContext(r.Context(), "login: reserve failure slot",
 			"request_id", RequestID(r.Context()), "error", err)
 		return failureReservation{}, false
 	}
 	res.key, res.windowStart, res.reserved = key, start, true
-	if count > s.lockoutThreshold() {
+	if counts.total() > threshold {
+		res.refused, res.refusedThreshold = counts, threshold
 		return res, true
 	}
 
 	coarseKey := s.coarseFailureKey(r)
+	coarseThreshold := s.coarseLockoutThreshold()
 	coarse, err := s.reserveFailureSlot(r, coarseKey, start)
 	if err != nil {
 		s.logger.ErrorContext(r.Context(), "login: reserve coarse failure slot",
@@ -447,28 +466,35 @@ func (s *Server) reserveAttempt(r *http.Request, username string) (res failureRe
 		return res, false
 	}
 	res.coarseKey, res.coarseReserved = coarseKey, true
-	return res, coarse > s.coarseLockoutThreshold()
+	if coarse.total() > coarseThreshold {
+		res.refused, res.refusedThreshold = coarse, coarseThreshold
+		return res, true
+	}
+	return res, false
 }
 
 // reserveFailureSlot advances key's counter for the window beginning at start
-// and returns the count including the previous window, so a burst across the
-// window boundary cannot spend a threshold twice. An unreadable previous window
-// is logged and left out: the current window alone still bounds the client.
-func (s *Server) reserveFailureSlot(r *http.Request, key string, start time.Time) (int, error) {
-	count, err := s.auth.Failures.IncrementFailure(r.Context(), key, start)
+// and reads the previous window, so a burst across the window boundary cannot
+// spend a threshold twice. Both counts are returned separately because the
+// lockout's remaining wait depends on which window holds them. An unreadable
+// previous window is logged and left out: the current window alone still bounds
+// the client.
+func (s *Server) reserveFailureSlot(r *http.Request, key string, start time.Time) (failureCounts, error) {
+	current, err := s.auth.Failures.IncrementFailure(r.Context(), key, start)
 	if err != nil {
-		return 0, err
+		return failureCounts{}, err
 	}
+	counts := failureCounts{current: current}
 	if reader, ok := s.auth.Failures.(FailureReader); ok {
 		prev, err := reader.FailureCount(r.Context(), key, start.Add(-s.rateWindow()))
 		if err != nil {
 			s.logger.ErrorContext(r.Context(), "login: read previous-window failures",
 				"request_id", RequestID(r.Context()), "error", err)
 		} else {
-			count += prev
+			counts.previous = prev
 		}
 	}
-	return count, nil
+	return counts, nil
 }
 
 // releaseAttempt undoes the reservations for an attempt that never reached the
@@ -488,14 +514,22 @@ func (s *Server) releaseAttempt(ctx context.Context, res failureReservation) {
 	}
 }
 
-// retryAfter returns how many seconds remain in the fixed window that began at
-// windowStart, at least one, for the lockout response's Retry-After header.
-func (s *Server) retryAfter(windowStart time.Time) int {
-	remaining := int(time.Until(windowStart.Add(s.rateWindow())).Seconds())
-	if remaining < 1 {
-		return 1
+// lockoutWait returns the whole seconds after which a retry of the refused key
+// can be accepted, at least one, for the lockout response's message and its
+// Retry-After header. It is deliberately not the remaining window: the lockout
+// adds the previous window's failures to the current one's, so a rollover does
+// not always clear it. A retry landing in the next window pays its own slot and
+// carries this window's count as the previous one, so it is accepted only while
+// that carried count stays below the threshold. Above it the next window refuses
+// too and the wait covers one more window; below it the end of the current window
+// is the moment the retry succeeds. The count that refused is what decides it, so
+// a client whose current window is light is not quoted a wait it does not owe.
+func (s *Server) lockoutWait(res failureReservation) int {
+	remaining := int(math.Ceil(res.windowStart.Add(s.rateWindow()).Sub(s.now()).Seconds()))
+	if res.refused.current >= res.refusedThreshold {
+		remaining += int(s.rateWindow() / time.Second)
 	}
-	return remaining
+	return max(remaining, 1)
 }
 
 // refundCoarseAttempt gives back the coarse slot a successful login reserved.

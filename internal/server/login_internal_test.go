@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1036,6 +1037,139 @@ func TestLoginCountsPreviousWindowAcrossBoundary(t *testing.T) {
 	}
 	if got := f.auth.callCount(); got != 1 {
 		t.Errorf("IMAP authentication was reached %d times, want 1: the previous window must count", got)
+	}
+}
+
+// lockoutClockFixture builds a login fixture whose rate-limit clock is the given
+// instant, so a test can drive the fixed window forward instead of sleeping
+// through it, and returns a function that moves the clock.
+func lockoutClockFixture(t *testing.T, at time.Time, opts ...func(*AuthConfig)) (*loginFixture, func(time.Time)) {
+	t.Helper()
+	f := newLoginFixture(t, opts...)
+	now := at
+	f.srv.nowFunc = func() time.Time { return now }
+	return f, func(to time.Time) { now = to }
+}
+
+// lockoutPost submits one sign-in for the fixture's client key and returns the
+// response.
+func lockoutPost(t *testing.T, f *loginFixture, password string) *httptest.ResponseRecorder {
+	t.Helper()
+	token, cookie := f.csrfToken(t)
+	return f.post(t, "/login", url.Values{
+		"csrf_token": {token},
+		"username":   {"alice@example.org"},
+		"password":   {password},
+	}, cookie)
+}
+
+// TestLockoutWaitLastsUntilARetrySucceeds proves the refusal quotes the moment a
+// correct password is actually accepted rather than the length of the window.
+// The lockout counts the previous window's failures as well as the current
+// one's, so the count this window holds is carried into the next window: a retry
+// at the window's end is refused again, and only after that second window does
+// the correct password go through. The clock is driven, never slept on.
+func TestLockoutWaitLastsUntilARetrySucceeds(t *testing.T) {
+	window := time.Hour
+	start := time.Date(2025, time.January, 2, 3, 40, 0, 0, time.UTC)
+	f, setNow := lockoutClockFixture(t, start, func(c *AuthConfig) {
+		c.LockoutThreshold = 5
+		c.RateWindow = window
+	})
+	key := "login:ip:192.0.2.1|user:alice@example.org"
+	// One failure in the previous window: the five this window accumulates put the
+	// carried count over the threshold, so the next window refuses a retry too.
+	if _, err := f.failures.IncrementFailure(t.Context(), key, start.Truncate(window).Add(-window)); err != nil {
+		t.Fatalf("seed the previous window: %v", err)
+	}
+
+	f.auth.err = auth.ErrInvalidCredentials
+	for i := range 4 {
+		if rec := lockoutPost(t, f, "wrong"); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("failure %d status = %d, want 401", i+1, rec.Code)
+		}
+	}
+
+	// The fifth attempt is the one that tips the count over, so even the correct
+	// password is refused, without reaching the mail server.
+	f.auth.err = nil
+	callsBefore := f.auth.callCount()
+	rec := lockoutPost(t, f, "right-password")
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("locked-out status = %d, want 429", rec.Code)
+	}
+	if got := f.auth.callCount(); got != callsBefore {
+		t.Errorf("authenticator was called %d extra times while locked out", got-callsBefore)
+	}
+
+	// 20 minutes remain in the window, and the count carries a further window:
+	// the advertised wait is the window's end plus one window, not the 20 minutes
+	// the old message quoted.
+	const wantWait = 80 * 60
+	if got := rec.Header().Get("Retry-After"); got != strconv.Itoa(wantWait) {
+		t.Errorf("Retry-After = %q, want %d", got, wantWait)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "Please wait 80 minutes") {
+		t.Errorf("the lockout message does not quote the advertised %d seconds: %s", wantWait, body)
+	}
+
+	// The wait the old message quoted — the end of the current window — is still
+	// refused, which is the form looking broken.
+	setNow(start.Add(window - 20*time.Minute))
+	if rec := lockoutPost(t, f, "right-password"); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("retry at the end of the current window = %d, want 429 (the count it carries still refuses)", rec.Code)
+	}
+
+	// At the advertised moment the correct password is accepted.
+	setNow(start.Add(wantWait * time.Second))
+	if rec := lockoutPost(t, f, "right-password"); rec.Code != http.StatusSeeOther {
+		t.Fatalf("retry after the advertised wait = %d, want 303 (the advertised wait must be the moment a correct password is accepted)", rec.Code)
+	}
+}
+
+// TestLockoutWaitStopsAtTheWindowWhenTheCarriedCountClears proves the wait is
+// not padded: when the current window's own count stays below the threshold,
+// the carried count plus the retry's own slot still fits, so the end of the
+// current window really is the moment a correct password is accepted.
+func TestLockoutWaitStopsAtTheWindowWhenTheCarriedCountClears(t *testing.T) {
+	window := time.Hour
+	start := time.Date(2025, time.January, 2, 3, 40, 0, 0, time.UTC)
+	f, setNow := lockoutClockFixture(t, start, func(c *AuthConfig) {
+		c.LockoutThreshold = 5
+		c.RateWindow = window
+	})
+	key := "login:ip:192.0.2.1|user:alice@example.org"
+	for range 2 {
+		if _, err := f.failures.IncrementFailure(t.Context(), key, start.Truncate(window).Add(-window)); err != nil {
+			t.Fatalf("seed the previous window: %v", err)
+		}
+	}
+
+	f.auth.err = auth.ErrInvalidCredentials
+	for i := range 3 {
+		if rec := lockoutPost(t, f, "wrong"); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("failure %d status = %d, want 401", i+1, rec.Code)
+		}
+	}
+	f.auth.err = nil
+	rec := lockoutPost(t, f, "right-password")
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("locked-out status = %d, want 429", rec.Code)
+	}
+
+	// Four in this window stay under the threshold, so the carried count clears at
+	// the window's end: the honest wait is those 20 minutes, not 20 more minutes.
+	const wantWait = 20 * 60
+	if got := rec.Header().Get("Retry-After"); got != strconv.Itoa(wantWait) {
+		t.Errorf("Retry-After = %q, want %d", got, wantWait)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "Please wait 20 minutes") {
+		t.Errorf("the lockout message does not quote the advertised %d seconds: %s", wantWait, body)
+	}
+
+	setNow(start.Add(wantWait * time.Second))
+	if rec := lockoutPost(t, f, "right-password"); rec.Code != http.StatusSeeOther {
+		t.Fatalf("retry after the advertised wait = %d, want 303", rec.Code)
 	}
 }
 
