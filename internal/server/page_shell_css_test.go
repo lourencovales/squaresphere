@@ -321,6 +321,42 @@ func TestAppCSSFieldIsOnePrimitive(t *testing.T) {
 	}
 }
 
+// TestAppCSSFieldAlignsItsCheckboxToTheLeadingEdge proves a bare checkbox in a
+// field row starts under its label instead of floating across the row. .field is
+// a column flex container and states no align-items, so its cross axis defaults
+// to stretch: every other control in a field is a text input or a select, which
+// fills the measure anyway, so the stretch is invisible there — but a checkbox is
+// a replaced element with an intrinsic size, so nothing stretched it and it
+// centred between the row's two edges. The calendar event form's "All day" is the
+// only field holding a bare box, which is where it surfaced.
+//
+// The declaration belongs on the control, not as align-items on .field: stretch
+// is what makes a text input and a select fill the measure, so starting the
+// primitive's items would shrink every control in the application to its content
+// width. The guard states that half too, since it is the wrong fix.
+func TestAppCSSFieldAlignsItsCheckboxToTheLeadingEdge(t *testing.T) {
+	css := servedStylesheet(t)
+
+	// The rule is one selector group of the two replaced controls, so the whole
+	// selector plus the brace is what bounds its declarations.
+	selector := ".field > input[type=\"checkbox\"],\n.field > input[type=\"radio\"] {"
+	at := strings.Index(css, selector)
+	if at < 0 {
+		t.Fatalf("app.css states no rule placing a field row's checkbox and radio at the leading edge")
+	}
+	body := css[at+len(selector):]
+	if end := strings.Index(body, "}"); end >= 0 {
+		body = body[:end]
+	}
+	if !strings.Contains(body, "align-self: start") {
+		t.Errorf("a checkbox in a field row is not placed at the row's leading edge:\n%s", body)
+	}
+
+	if field := cssRule(t, css, ".field"); strings.Contains(field, "align-items") {
+		t.Errorf(".field states an align-items, which shrinks every text field and select to its content width; the leading edge belongs to the replaced control:\n%s", field)
+	}
+}
+
 // TestAppCSSComposeHasNoLabelColumn proves compose's two label placements are
 // gone: no 7rem label column, no per-surface field row, and the primitive the
 // rows now use is stated on the form's column axis at every width, so the phone

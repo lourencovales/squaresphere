@@ -333,6 +333,32 @@ a[aria-current="page"] {
   max-width: none;
 }
 
+/* A checkbox or radio a field holds directly starts at the row's leading edge,
+ * under its label. The primitive is a column flex container that states no
+ * align-items, so its cross axis defaults to stretch — and a checkbox stretches
+ * with everything else: in the event form's 480px-wide "All day" row the input's
+ * element box filled the row at 473px (x 503-976) and stayed 13px tall, so the
+ * box was never the thing off the edge. Chromium paints a checkbox's indicator in
+ * the centre of its control box, so an element box spanning the row put the 13px
+ * ink at x 733-745, centre 739 against a field centre of 739: the "All day" box
+ * floated across the middle of its field, under no part of its label (measured at
+ * 1440x900 with align-self forced back to auto; with start the ink follows the box
+ * to the edge). The box itself still starts 4px in from that edge — the platform's
+ * default checkbox margin — so the rule places the box leading-edge-relative, not
+ * label-ink-relative, and closing that 4px is the field primitive's decision, not
+ * this rule's. Every other control in a field is a text input or a select, which
+ * fills the measure and so never showed the default.
+ *
+ * The declaration is on the control rather than as align-items on .field:
+ * stretch is what makes a text input and a select fill the measure, so turning
+ * the primitive's items to start would shrink every control in the application to
+ * its content width. The direct-child selector keeps a box nested inside a
+ * field's own block — a chip, a row's selection box — out of it. */
+.field > input[type="checkbox"],
+.field > input[type="radio"] {
+  align-self: start;
+}
+
 /* == surface: error == */
 
 /* The error page is a section rendered into #main (and, for an htmx request,
