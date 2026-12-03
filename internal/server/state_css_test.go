@@ -89,7 +89,9 @@ func TestAppCSSHoverIsTwoIdioms(t *testing.T) {
 		t.Errorf("a:hover is not the sheet's one anchor idiom:\n%s", anchors)
 	}
 
-	boxed := cssRule(t, css, "button:hover,\n.btn-secondary:hover,\n.btn-danger:hover,\n.message-reply-all:hover,\n.message-forward:hover,\n.message-dark-toggle:hover")
+	// The group is named by the controls it covers, not by one line-wrapping of
+	// its selector: an anchor on the scale answers the pointer with them.
+	boxed := ruleBody(t, css, "button:hover, .btn-secondary:hover, .btn-danger:hover, .mail-search-link:hover, .message-reply-all:hover, .message-forward:hover, .message-dark-toggle:hover")
 	if !strings.Contains(boxed, "border-color: var(--accent)") {
 		t.Errorf("the boxed-control hover does not take the accent edge:\n%s", boxed)
 	}

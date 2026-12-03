@@ -278,19 +278,15 @@ func TestAppCSSFiltersFieldsFillTheirPanels(t *testing.T) {
 		t.Errorf("the script select does not fill the picker:\n%s", selectRule)
 	}
 
-	// Revert and Retry are links to a GET sitting beside boxed controls, and the
-	// shared control rule matches elements, so the class carries the box.
-	action := cssRule(t, css, ".filters a.btn-secondary")
-	for _, want := range []string{
-		"display: inline-flex",
-		"min-height: var(--control-height)",
-		"padding: var(--control-pad-block) var(--control-pad-inline)",
-		"border: 1px solid var(--border-control)",
-		"border-radius: var(--radius)",
-	} {
-		if !strings.Contains(action, want) {
-			t.Errorf("a filters link control is not the button's box; missing %q:\n%s", want, action)
-		}
+	// Revert and Retry are links to a GET sitting beside boxed controls, so they
+	// take the secondary variant's box. This used to be a rule of the surface's
+	// own (`.filters a.btn-secondary`); what the surface is owed is that the
+	// class carries the box, not that the sheet restates one anchor at a time.
+	if got := cssRuleBody(t, css, ".btn-secondary"); !strings.Contains(got, "border: 1px solid var(--border-control)") {
+		t.Errorf("the secondary variant does not paint a filters link control; the class is what carries the box:\n%s", got)
+	}
+	if !strings.Contains(css, "a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link)") {
+		t.Errorf("the shared control scale has no anchor branch, so a filters link resolves to its text height")
 	}
 }
 

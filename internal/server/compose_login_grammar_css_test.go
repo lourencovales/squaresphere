@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 
@@ -86,22 +87,22 @@ func TestAppCSSComposeRhythmFromTheLadder(t *testing.T) {
 // TestAppCSSComposeActionsTakeTheControlScale proves the surface's link actions
 // are the same target as its buttons. "Resume draft" and the two after-sending
 // destinations are anchors, which the shared element rule does not match, so
-// without a rule of their own they would paint at their text height beside a
-// button of the scale's — and on a phone they would fall below the 44px target.
+// without the scale's anchor branch they would paint at their text height beside
+// a button of the scale's — and on a phone they would fall below the 44px target.
 // The saved-draft notice's row is one wrapping row on a ladder gap, and the
 // secondary treatment reaches it so Resume reads as the surface's secondary
 // action rather than a bare link.
 func TestAppCSSComposeActionsTakeTheControlScale(t *testing.T) {
 	css := servedStylesheet(t)
 
-	links := cssRule(t, css, ".compose a.btn-primary,\n.compose a.btn-secondary")
-	for _, want := range []string{
-		"display: inline-flex",
-		"min-height: var(--control-height)",
-		"padding: var(--control-pad-block) var(--control-pad-inline)",
-	} {
-		if !strings.Contains(links, want) {
-			t.Errorf("the compose link actions are not on the control scale; missing %q:\n%s", want, links)
+	// The box is the shared scale's now, which composes every anchor-button; the
+	// assertion is that this surface's links are covered by it, not that compose
+	// restates a box for them.
+	for _, class := range []string{".btn-primary", ".btn-secondary"} {
+		if !slices.ContainsFunc(selectorBranches(controlScaleSelector(t, css)), func(branch string) bool {
+			return strings.HasPrefix(branch, "a:") && strings.Contains(branch, class)
+		}) {
+			t.Errorf("the control scale does not reach an anchor carrying %s, so a compose link action is not on the scale", class)
 		}
 	}
 
@@ -116,8 +117,9 @@ func TestAppCSSComposeActionsTakeTheControlScale(t *testing.T) {
 		t.Errorf("the saved-draft actions are not spaced from the ladder:\n%s", rule)
 	}
 
-	touch := phoneRule(t, css, ".compose a.btn-primary,\n  .compose a.btn-secondary")
-	if !strings.Contains(touch, "min-height: var(--control-height-touch)") {
+	// The phone's touch step is the scale's too, so a link action and a button
+	// action are the same target at every width.
+	if touch := phoneRuleBody(t, css, controlScaleSelector(t, css)); !strings.Contains(touch, "min-height: var(--control-height-touch)") {
 		t.Errorf("a phone keeps the compact step for a link action:\n%s", touch)
 	}
 }

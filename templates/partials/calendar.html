@@ -214,9 +214,9 @@
 </div>
 </fieldset>
 <div class="actions">
-{{if not .Form.DeleteRetry}}<button type="submit" class="primary">{{if .Form.Path}}Save changes{{else}}Create event{{end}}</button>{{end}}
-{{if .Form.Path}}{{if .Form.DeleteRetry}}<button type="submit" class="danger" formaction="/calendar/delete"
-        hx-post="/calendar/delete" hx-target="#calendar" hx-swap="outerHTML">Delete</button>{{else}}<a class="danger" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-target="#calendar" hx-swap="outerHTML">Delete</a>{{end}}{{end}}
+{{if not .Form.DeleteRetry}}<button type="submit" class="btn-primary">{{if .Form.Path}}Save changes{{else}}Create event{{end}}</button>{{end}}
+{{if .Form.Path}}{{if .Form.DeleteRetry}}<button type="submit" class="btn-danger" formaction="/calendar/delete"
+        hx-post="/calendar/delete" hx-target="#calendar" hx-swap="outerHTML">Delete</button>{{else}}<a class="btn-danger" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-target="#calendar" hx-swap="outerHTML">Delete</a>{{end}}{{end}}
 <button type="button" hx-get="/calendar" hx-target="#calendar" hx-swap="outerHTML">Cancel</button>
 </div>
 </form>
@@ -237,7 +237,7 @@
 <p>The event <strong>{{.Form.Title}}</strong> was saved. Retrying sends the message that could not be delivered.</p>
 </section>
 <div class="actions">
-<button type="submit" class="primary">Retry sending</button>
+<button type="submit" class="btn-primary">Retry sending</button>
 <button type="button" hx-get="/calendar" hx-target="#calendar" hx-swap="outerHTML">Cancel</button>
 </div>
 </form>
@@ -256,7 +256,7 @@
 <p>The occurrence was deleted, but a cancellation email could not be sent. Retrying sends that message; it does not delete the series.</p>
 </section>
 <div class="actions">
-<button type="submit" class="primary">Retry cancellation</button>
+<button type="submit" class="btn-primary">Retry cancellation</button>
 <button type="button" hx-get="/calendar" hx-target="#calendar" hx-swap="outerHTML">Cancel</button>
 </div>
 </form>

@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -116,10 +117,17 @@ func TestAppCSSPaneGridConsumesTheProportions(t *testing.T) {
 // height is a fixed budget, as the one stated exception.
 func TestAppCSSControlsComeFromTheScale(t *testing.T) {
 	css := servedStylesheet(t)
-	scale := cssRule(t, css, `input:not([type="file"], [type="checkbox"], [type="radio"]),
-select,
-button,
-textarea`)
+	// One rule, named by the elements it sizes rather than by its exact
+	// spelling: an anchor-button is on the scale too, and asserting the literal
+	// selector would make adding a control to the primitive look like a
+	// regression.
+	selector := controlScaleSelector(t, css)
+	for _, element := range []string{"select", "button", "textarea", "input:not("} {
+		if !slices.Contains(selectorBranches(selector), element) && !strings.Contains(selector, element) {
+			t.Errorf("the shared control rule no longer sizes %s:\n%s", element, selector)
+		}
+	}
+	scale := ruleBody(t, css, selector)
 	for _, want := range []string{
 		"min-height: var(--control-height)",
 		"padding: var(--control-pad-block) var(--control-pad-inline)",

@@ -470,27 +470,8 @@ a[aria-current="page"] {
 /* The row speaks one control language (v2.0): Compose is the filled primary and
  * Search is the secondary box beside it, the same block size, so the row reads as
  * two buttons rather than a button and a bare link. Search stays an anchor — it
- * navigates — and carries the shared control's box from the same tokens, which is
- * what an anchor needs because the control scale matches elements and not classes
- * (the same reason `.filters a.btn-secondary` exists). */
-.mail-search-link {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--control-height);
-  padding: var(--control-pad-block) var(--control-pad-inline);
-  background: var(--surface-muted);
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius);
-  color: var(--text);
-  text-decoration: none;
-}
-
-/* One hover for every boxed control, stated where the other controls' edge step
- * is; this rule only puts the anchor in that group's reach. */
-.mail-search-link:hover {
-  border-color: var(--accent);
-}
-
+ * navigates — and takes that box from the shared control scale, which matches
+ * anchor-buttons as well as elements. */
 /* Compose and Search carry a glyph beside their words and one markup at every
  * width: above the phone breakpoint the words are the control and the glyph is
  * not drawn; at the phone breakpoint the words fold into the accessible name
@@ -2161,23 +2142,9 @@ kbd {
   margin: 0;
 }
 
-/* Revert, Retry and Delete are links sitting in rows of boxed controls, and the
- * shared control rule matches elements, not classes, so the class carries the
- * button's box from the same tokens. Revert was the action row's only bare link
- * beside Check & save and Check; Delete was a bare link beside Activate until it
- * was measured at 45.7×22.5 next to Activate's 90×36. */
-.filters a.btn-secondary {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--control-height);
-  padding: var(--control-pad-block) var(--control-pad-inline);
-  background: var(--surface-muted);
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius);
-  color: var(--text);
-  text-decoration: none;
-}
-
+/* Revert, Retry and Delete are links sitting in rows of boxed controls, so they
+ * take the secondary variant's box — 45.7×22.5 next to Activate's 90×36 was the
+ * measurement that first said so — from the variant itself, not from a rule here. */
 .filters-notice {
   color: var(--accent);
 }
@@ -2235,12 +2202,6 @@ kbd {
 
   .settings.page {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  /* A link control takes the control scale's phone step, the same target every
-   * button beside it gets from the scale query. */
-  .filters a.btn-secondary {
-    min-height: var(--control-height-touch);
   }
 
   /* The If/Then caption follows the controls to the phone's 44px target step. */
@@ -2922,9 +2883,21 @@ kbd {
   overflow: hidden;
 }
 
+/* A cell outside the month shown is dimmed in its ink, not in its paint: a
+ * container `opacity` faded the date, the event titles, the links and the cell's
+ * own edges together, which dropped the text under AA and left nothing readable
+ * enough to say *why* it was faint. The ink is the metadata tone on the panel's
+ * own surface instead — 5.01:1 in light, 5.12:1 in dark, the pair DESIGN.md
+ * measures for `text-muted` — and the links in the cell take that same ink, so
+ * the cell reads as last month without any of its content being dimmed. */
 .calendar-cell.outside {
-  background: var(--surface-muted);
-  opacity: 0.6;
+  color: var(--text-muted);
+}
+
+.calendar-cell.outside .cell-date,
+.calendar-cell.outside .cell-more,
+.calendar-cell.outside .calendar-event .title {
+  color: inherit;
 }
 
 .calendar-cell.today {
@@ -3396,8 +3369,15 @@ kbd {
   font-weight: 600;
 }
 
+/* A warning is not an error, so it does not take `--danger`, and it is not the
+ * focus ring either: `--focus` is reserved for the ring alone, and it measured
+ * 3.28:1 as body ink in the light palette. The palette has no warning token of
+ * its own — that is a palette decision, not a detail — so the advisory takes
+ * `--text-muted` like the sheet's other two (`.filters-warning`,
+ * `.calendar-unavailable`): 5.01:1 on the panel's surface in light, 5.12:1 in
+ * dark. */
 .calendar-warning {
-  color: var(--focus);
+  color: var(--text-muted);
 }
 
 .calendar-notice {
@@ -3915,7 +3895,13 @@ textarea::placeholder {
   color: var(--text-muted);
 }
 
-button {
+/* A plain button's paint, and the paint a boxed anchor-buttons takes: the
+ * secondary variant is the same fill and edge stated as a class, and the mail
+ * toolbar's Search link wears it too (`.mail-search-link`), because the control
+ * scale below matches elements and classes together and an anchor has no
+ * element rule of its own to fall back to. */
+button,
+.mail-search-link {
   background: var(--surface-muted);
   border: 1px solid var(--border-control);
   color: var(--text);
@@ -3954,9 +3940,27 @@ progress {
 input:not([type="file"], [type="checkbox"], [type="radio"]),
 select,
 button,
-textarea {
+textarea,
+a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   min-height: var(--control-height);
   padding: var(--control-pad-block) var(--control-pad-inline);
+  font: inherit;
+}
+
+/* An anchor that acts as a button is a box, so it lines its label up the way a
+ * button does instead of riding the baseline of the text beside it, and it
+ * carries no underline. This is the one base both halves of the control scale
+ * share; the variants above and below supply the paint.
+ *
+ * The anchor branch is written as `a:where(...)` on purpose: the element plus a
+ * zero-specificity class list keeps the base at the element's own weight, so a
+ * surface that has deliberately compacted a link-button — the reader's action
+ * row (`.message-reply`, `.message-delete`) — still wins with its own class and
+ * keeps its smaller box. */
+a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
 }
 
 /* The scale's second step. On a phone a control is a thumb target, so every
@@ -3970,7 +3974,8 @@ textarea {
   input:not([type="file"], [type="checkbox"], [type="radio"]),
   select,
   button,
-  textarea {
+  textarea,
+  a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
     min-height: var(--control-height-touch);
   }
 
@@ -4223,21 +4228,6 @@ textarea {
   color: var(--text);
 }
 
-/* The surface's own actions are links — "Resume draft" from the saved-draft
- * notice, and the two after-sending destinations — and the shared control rule
- * matches elements, not classes, so an anchor would paint at its text height
- * beside a button of the scale's. The class carries the same box from the same
- * tokens, and the phone query below carries the scale's second step, so a link
- * action and a button action are the same target at every width. */
-.compose a.btn-primary,
-.compose a.btn-secondary {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--control-height);
-  padding: var(--control-pad-block) var(--control-pad-inline);
-  text-decoration: none;
-}
-
 /* The saved-draft notice is a heading line and two actions: the actions are one
  * wrapping row on a ladder gap rather than two links running together. */
 .compose-draft-actions {
@@ -4248,11 +4238,6 @@ textarea {
 }
 
 @media (max-width: 48rem) {
-  .compose a.btn-primary,
-  .compose a.btn-secondary {
-    min-height: var(--control-height-touch);
-  }
-
   /* The attachment row is a control like the text fields above it, so it takes
    * the phone's touch height; the inner button fills that height's interior
    * rather than adding its own padding back to it. The row resolves to 46px, not
@@ -4282,6 +4267,18 @@ textarea {
  * ink; a destructive action carries danger ink on the surface instead of a
  * fill, so the two variants never compete for the same emphasis. The class
  * beats the shared `button` element rule on specificity in both themes. */
+
+/* The secondary is the plain button's box named as a class, so the three
+ * variants are complete on their own: an anchor carrying `.btn-secondary` —
+ * leave's "Go back", filters' Revert — paints from the variant rather than from
+ * a surface rule that remembered to repair it. */
+.btn-secondary {
+  background: var(--surface-muted);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius);
+  color: var(--text);
+}
+
 .btn-primary {
   background: var(--accent);
   border: 1px solid var(--accent);
@@ -4312,6 +4309,7 @@ textarea {
 button:hover,
 .btn-secondary:hover,
 .btn-danger:hover,
+.mail-search-link:hover,
 .message-reply-all:hover,
 .message-forward:hover,
 .message-dark-toggle:hover {

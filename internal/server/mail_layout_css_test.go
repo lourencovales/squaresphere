@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -622,29 +623,38 @@ func TestAppCSSFlattensTheTogglesIntoTheRowAndRestoresThemAtPhoneWidth(t *testin
 
 // TestAppCSSListRowSpeaksOneControlLanguage proves the row's two actions are the
 // same shape (v2.0): Compose is the primary the button rule already paints, and
-// Search is an anchor wearing the control scale's box from the same tokens, so the
-// row reads as two buttons instead of a button and a bare link. The anchor is not
-// turned into a button: it navigates.
+// Search is an anchor on the shared control scale, so the row reads as two buttons
+// instead of a button and a bare link. The anchor is not turned into a button: it
+// navigates.
+//
+// The assertions are about where the box comes from, not about a rule of the
+// surface's own: Search used to carry a `.mail-search-link` block that repeated the
+// scale, which is the repair this primitive replaced.
 func TestAppCSSListRowSpeaksOneControlLanguage(t *testing.T) {
 	css := servedStylesheet(t)
 
-	search := cssRule(t, css, ".mail-search-link")
+	onScale := slices.ContainsFunc(selectorBranches(controlScaleSelector(t, css)), func(branch string) bool {
+		return strings.HasPrefix(branch, "a:") && strings.Contains(branch, ".mail-search-link")
+	})
+	if !onScale {
+		t.Errorf("the Search link is not on the shared control scale, so it resolves to its text height beside Compose")
+	}
+
+	paint := ruleBody(t, css, "button, .mail-search-link")
 	for _, want := range []string{
-		"min-height: var(--control-height)",
-		"padding: var(--control-pad-block) var(--control-pad-inline)",
 		"background: var(--surface-muted)",
 		"border: 1px solid var(--border-control)",
 		"border-radius: var(--radius)",
-		"text-decoration: none",
 	} {
-		if !strings.Contains(search, want) {
-			t.Errorf(".mail-search-link is not the row's secondary control; missing %q:\n%s", want, search)
+		if !strings.Contains(paint, want) {
+			t.Errorf("the Search link does not paint as the row's secondary control; missing %q:\n%s", want, paint)
 		}
 	}
-	if strings.Contains(search, "box-shadow") {
-		t.Errorf(".mail-search-link raises itself with a shadow; separation is a border:\n%s", search)
-	}
-	if hover := cssRule(t, css, ".mail-search-link:hover"); !strings.Contains(hover, "border-color: var(--accent)") {
+
+	// The pointer answer is the sheet's one boxed-control hover, so the link does
+	// not state a hover of its own either.
+	hover := ruleBody(t, css, "button:hover, .btn-secondary:hover, .btn-danger:hover, .mail-search-link:hover, .message-reply-all:hover, .message-forward:hover, .message-dark-toggle:hover")
+	if !strings.Contains(hover, "border-color: var(--accent)") {
 		t.Errorf("the boxed link does not answer the pointer like every other boxed control:\n%s", hover)
 	}
 }
