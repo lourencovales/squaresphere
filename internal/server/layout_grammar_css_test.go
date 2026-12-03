@@ -20,6 +20,7 @@ func TestAppCSSDeclaresTheLayoutGrammar(t *testing.T) {
 		"--measure-prose: 72ch",
 		"--measure-form: 30rem",
 		"--measure-dialog: 34rem",
+		"--measure-contact-list-min: 18rem",
 		"--space-1: 0.25rem",
 		"--space-2: 0.5rem",
 		"--space-3: 0.75rem",

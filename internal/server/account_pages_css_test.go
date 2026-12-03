@@ -85,113 +85,204 @@ func TestAppCSSSettingsComposesTwoColumns(t *testing.T) {
 	}
 }
 
-// TestAppCSSContactsStacksUnderThePageColumn proves the contacts page is one
-// stacked column — search row, then the form, then the list — instead of a form
-// beside an address book whose right column held only "No contacts." (design
-// triage 2026-12-02 §4.1; decision 5 rules the page becomes one stacked column
-// at full width, no second column to balance).
-//
-// The guard is the relationship the ruling is about: contacts composes from the
-// shared page column (`.page`) instead of a composition of its own, and the
-// template draws its three parts in that order. A `.contacts.page` rule is what
-// a second column needs — its tracks would have to be declared there, since
-// `.page` is a flex column — so its absence is the one-region property this
-// test can hold, and the sheet's own `.page` column is asserted beside it so the
-// absence cannot be satisfied by both rules going missing. It is a sheet-text
-// test because nothing in `go test` lays out CSS; the rendered proof is the
-// geometry baseline in tools/browser-smoke, outside CI by design.
-func TestAppCSSContactsStacksUnderThePageColumn(t *testing.T) {
-	css := servedStylesheet(t)
+// cssRemResolved is cssRem for a token that names another token: --pane-gap is
+// var(--space-3), so a sum of tokens has to read the rung it points at rather
+// than fail on the spelling.
+func cssRemResolved(t *testing.T, root, name string) float64 {
+	t.Helper()
+	value := strings.TrimSuffix(cssValue(t, root, name), ";")
+	for inner, ok := strings.CutPrefix(value, "var("); ok; inner, ok = strings.CutPrefix(value, "var(") {
+		ref, _, found := strings.Cut(inner, ")")
+		if !found {
+			t.Fatalf("%s is an unterminated var(): %q", name, value)
+		}
+		name = strings.TrimSpace(ref)
+		value = strings.TrimSuffix(cssValue(t, root, name), ";")
+	}
+	rem, ok := strings.CutSuffix(value, "rem")
+	if !ok {
+		t.Fatalf("%s resolves to %q, which is not a rem value", name, value)
+	}
+	parsed, err := strconv.ParseFloat(rem, 64)
+	if err != nil {
+		t.Fatalf("parse %s: %v", name, err)
+	}
+	return parsed
+}
 
-	// The column it stacks in is the grammar's page column, not a bespoke one: a
-	// flex column spaces its children by the ladder's gap, which is how the three
-	// parts read as one stack.
-	page := cssRule(t, css, ".page")
+// TestAppCSSContactsSplitsAtTheDerivedBreakpoint proves the contacts page is
+// the form beside the address book above a breakpoint the sheet derives, not one
+// it picked: the smallest section width at which the form's measure, the gap and
+// the list's floor fit inside the page column's content box. The assertions are
+// that sum, read off :root, so a change to any of its four terms moves the query
+// with it instead of leaving a stale round number behind (the sheet reversed a
+// single-column decision here: a form beside a list whose column held only "No
+// contacts." was a long form balanced against one line, and a list column floored
+// at the contact list's own measure is not that shape).
+func TestAppCSSContactsSplitsAtTheDerivedBreakpoint(t *testing.T) {
+	css := servedStylesheet(t)
+	root := cssRule(t, css, ":root")
+
+	form := cssRemResolved(t, root, "--measure-form")
+	gap := cssRemResolved(t, root, "--pane-gap")
+	listFloor := cssRemResolved(t, root, "--measure-contact-list-min")
+	inset := cssRemResolved(t, root, "--space-3") // .page's padding, both sides
+
+	// The section's content box is its width less that inset, and its width is
+	// the viewport up to --measure-page, so the first viewport at which
+	// form + gap + list floor fit is exactly this sum.
+	breakpoint := form + gap + listFloor + 2*inset
+	query := "min-width: " + strconv.FormatFloat(breakpoint, 'f', -1, 64) + "rem"
+
+	block := widthQueryContaining(t, css, "@media ("+query+") {", ".contacts.page {")
+
 	for _, want := range []string{
-		"display: flex",
-		"flex-direction: column",
+		"grid-template-columns: var(--measure-form) minmax(0, 1fr)",
 		"gap: var(--pane-gap)",
-		"max-width: var(--measure-page)",
+		"align-items: start",
 	} {
-		if !strings.Contains(page, want) {
-			t.Errorf("the page column is not the one stacked column contacts should compose from; missing %q:\n%s", want, page)
+		if !strings.Contains(block, want) {
+			t.Errorf("the wide contacts shape is not %q:\n%s", want, block)
 		}
 	}
 
-	// Contacts states no composition of its own. This is what removed the second
-	// column: with a `.contacts.page` rule gone, nothing can declare the two
-	// tracks that split the page, and the page's own measure stands.
-	if strings.Contains(css, "\n.contacts.page {") {
-		t.Errorf("app.css still gives the contacts page a composition of its own, which is where the second column lived:\n%s", cssRule(t, css, ".contacts.page"))
-	}
-	// The token that let the page outgrow the shared column existed only for that
-	// second track; it is gone with it.
-	if strings.Contains(css, "--measure-contacts") {
-		t.Error("app.css still carries --measure-contacts, the measure the two-column composition needed")
+	// The form is the left column and spans the two rows the right column needs;
+	// the strip and the list are the right column, so the strip — which filters
+	// the list — sits directly above it. The form is left because the template
+	// draws it first: moving the list left would put visual order against the
+	// focus order (WCAG 1.3.2).
+	for _, want := range []string{
+		".contacts.page > #contact-form {",
+		"grid-column: 1;",
+		"grid-row: span 2;",
+		".contacts.page > .contacts-search,",
+		".contacts.page > .contacts-list {",
+		"grid-column: 2;",
+	} {
+		if !strings.Contains(block, want) {
+			t.Errorf("the wide contacts columns are not placed as the focus order puts them; missing %q:\n%s", want, block)
+		}
 	}
 
+	// The list track is minmax(0, 1fr), never a bare 1fr: a long email or a long
+	// organization would otherwise force the track wider than its share and the
+	// section would scroll sideways.
+	if strings.Contains(block, "1fr) minmax") && !strings.Contains(block, "minmax(0, 1fr)") {
+		t.Errorf("the list track has no zero minimum, so a long value can force overflow:\n%s", block)
+	}
+
+	// The breakpoint is a desktop courtesy, not a phone's: it clears the 48rem
+	// phone query, so a tablet at 768 stays one column.
+	if breakpoint <= 48 {
+		t.Errorf("the two columns appear at %grem, at or below the phone breakpoint", breakpoint)
+	}
+}
+
+// TestAppCSSContactsStacksBelowTheBreakpoint proves the other half of the shape:
+// below the derived breakpoint the page is the shared column and no part of it
+// caps itself, so the form, the strip and the list each take the column's whole
+// width. A 480px panel inside a 712px column was the void the surface was
+// reported for, so the caps and the fields' own cap are what this holds.
+func TestAppCSSContactsStacksBelowTheBreakpoint(t *testing.T) {
+	css := servedStylesheet(t)
+
+	page := cssRule(t, css, ".page")
+	for _, want := range []string{"display: flex", "flex-direction: column", "max-width: var(--measure-page)"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the stacked contacts shape is not the page column; missing %q:\n%s", want, page)
+		}
+	}
+
+	// The section is a grid inside the query and nowhere else: a base rule would
+	// split the column at every width.
+	if strings.Contains(css, "\n.contacts.page {\n") {
+		t.Errorf("app.css gives the contacts page a composition outside its width query:\n%s", css)
+	}
+
+	for _, capped := range []string{"\n.contacts-search {\n  max-width", "\n.contact-form {\n  max-width"} {
+		if strings.Contains(css, capped) {
+			t.Errorf("a contacts part caps itself at the form measure, which leaves the void beside it below the breakpoint: %q", capped)
+		}
+	}
+
+	// The rows fill the panel at every width: above the breakpoint the panel *is*
+	// the form measure, below it the panel is the column.
+	if fields := cssRule(t, css, ".contact-form .field"); !strings.Contains(fields, "max-width: none") {
+		t.Errorf("the contact form's rows keep the field primitive's cap, so they sit in a wider panel:\n%s", fields)
+	}
+}
+
+// TestAppCSSContactsRowsShowTheMatchedFieldsOnlyWhileFiltered proves a contact's
+// row is its name and its action, and that the strip's query brings back the
+// fields a match can hide in. The list is searched over the organization, job
+// title, note, every address, every email and every phone (filterContacts), so a
+// row that always showed only the name would answer a search with a result whose
+// reason is invisible. The muted fields are therefore inside the template's query
+// guard, not beside it.
+func TestAppCSSContactsRowsShowTheMatchedFieldsOnlyWhileFiltered(t *testing.T) {
 	partial, err := fs.ReadFile(webmail.Templates(), "partials/contacts.html")
 	if err != nil {
 		t.Fatalf("read partials/contacts.html: %v", err)
 	}
 	markup := string(partial)
-	// The stack's order is the ruling's: the search row leads, the form follows,
-	// and the list — what the page is about — sits beneath both.
-	search := strings.Index(markup, `class="contacts-search"`)
-	form := strings.Index(markup, `class="contact-form panel"`)
-	list := strings.Index(markup, `id="contacts-list"`)
-	if search < 0 || form < 0 || list < 0 || !(search < form && form < list) {
-		t.Errorf("the contacts page is not drawn search row, then form, then list (search %d, form %d, list %d)", search, form, list)
+
+	start := strings.Index(markup, `<li class="contact-row">`)
+	if start < 0 {
+		t.Fatal("the contacts list draws no row")
 	}
-	// The field keeps the region boundary and the as-you-type swap exactly as they
-	// were: this ticket is layout, not behaviour.
-	for _, want := range []string{
-		`hx-get="/contacts/list"`,
-		`hx-select="#contacts-list"`,
-		`hx-target="#contacts-list"`,
-		`hx-swap="outerHTML"`,
-	} {
-		if !strings.Contains(markup, want) {
-			t.Errorf("the search field's swap lost %q", want)
+	end := strings.Index(markup[start:], "</li>")
+	if end < 0 {
+		t.Fatal("a contact row is not closed")
+	}
+	row := markup[start : start+end]
+
+	guard := strings.Index(row, "{{if $.Query}}")
+	emails := strings.Index(row, `class="contact-emails"`)
+	org := strings.Index(row, `class="contact-org"`)
+	action := strings.Index(row, "<button")
+	if guard < 0 {
+		t.Error("a contact row shows its fields at every width; the list is searched on more than the name, so an unfiltered row should be the name and its action")
+	} else if !(guard < emails && emails < org && org < action) {
+		t.Errorf("the row's muted fields are not the ones the query brings back (guard %d, emails %d, org %d, action %d):\n%s", guard, emails, org, action, row)
+	}
+	if strings.Count(row, "{{end}}") < 2 {
+		t.Errorf("the query guard does not close before the action:\n%s", row)
+	}
+
+	// The name leads every row, unfiltered, because a name is what the list is for.
+	if name := strings.Index(row, `class="contact-name"`); name < 0 || (guard >= 0 && name > guard) {
+		t.Errorf("the name is not the row's unguarded content:\n%s", row)
+	}
+
+	// The action names the contact it acts on: the visible text is one word.
+	if !strings.Contains(row, `aria-label="Edit {{.DisplayName}}"`) {
+		t.Errorf("the row's Edit control does not name the contact it edits:\n%s", row)
+	}
+
+	// The muted treat is what marks the fields as metadata rather than the row.
+	if css := servedStylesheet(t); !strings.Contains(css, "\n.contact-emails,\n.contact-org {\n") {
+		t.Error("app.css no longer paints the filtered row's fields as muted metadata")
+	}
+}
+
+// widthQueryContaining returns the body of the width query whose prelude is
+// `open` when that query states a rule for marker, so an assertion stays on the
+// query that owns the rule rather than on the first width query in the sheet.
+func widthQueryContaining(t *testing.T, css, open, marker string) string {
+	t.Helper()
+	for rest := css; ; {
+		at := strings.Index(rest, open)
+		if at < 0 {
+			t.Fatalf("app.css has no %q query stating %q", open, marker)
 		}
-	}
-	// The duplicated label is gone — the row read "Search [field] [Search]" — and
-	// the field keeps its name from an aria-label instead, so the strip is one
-	// label's worth of words above one input and one button.
-	if strings.Contains(markup, `for="contacts-query"`) {
-		t.Error("the contacts search field still carries a visible label beside its Search button")
-	}
-	if !strings.Contains(markup, `aria-label="Search contacts"`) {
-		t.Error("the contacts search field has no accessible name of its own since the label went")
-	}
-
-	// The paint comes from the shared .panel rule (asserted in
-	// page_shell_css_test.go), so the templates keep naming it.
-	for _, want := range []string{`class="contact-form panel"`, `class="contacts-list panel"`} {
-		if !strings.Contains(markup, want) {
-			t.Errorf("the contacts panels do not name the shared panel class; missing %q", want)
+		block, tail, ok := bracedBlock(rest[at+len(open):])
+		if !ok {
+			t.Fatalf("%q block is not terminated", open)
 		}
-	}
-	panels := strings.Join([]string{".contact-form", ".contacts-list"}, ",\n")
-	if rule := cssRule(t, css, panels); !strings.Contains(rule, "min-width: 0") {
-		t.Errorf("the contacts panels no longer shrink inside the column:\n%s", rule)
-	}
-
-	// The search strip keeps its cap: the strip is the page's one control row, not
-	// a banner running the column's width.
-	searchRule := cssRule(t, css, ".contacts-search")
-	if !strings.Contains(searchRule, "max-width: var(--measure-form)") {
-		t.Errorf("the search strip is uncapped:\n%s", searchRule)
-	}
-	// Its label rule went with the label; a rule for a control the template no
-	// longer draws is what a stale selector looks like.
-	if strings.Contains(css, "\n.contacts-search label {") {
-		t.Errorf("app.css still styles a .contacts-search label the template no longer draws:\n%s", cssRule(t, css, ".contacts-search label"))
-	}
-
-	row := cssRule(t, css, ".contact-row")
-	if !strings.Contains(row, "flex-wrap: wrap") {
-		t.Errorf("a contact row cannot wrap, so it overflows the pane on a phone:\n%s", row)
+		if strings.Contains(block, marker) {
+			return block
+		}
+		rest = tail
 	}
 }
 

@@ -43,15 +43,3 @@ func TestAppCSSCalendarShortEventIsOneLine(t *testing.T) {
 		t.Errorf("the short block still stacks its title and time on two lines:\n%s", line)
 	}
 }
-
-// TestAppCSSContactPanelTakesTheFormMeasure proves the contact panel and the
-// fields inside it share one measure, so the surface is one column and not a
-// wide box holding a narrow form (v2.0 UI review, item 4).
-func TestAppCSSContactPanelTakesTheFormMeasure(t *testing.T) {
-	css := servedStylesheet(t)
-
-	panel := cssRule(t, css, ".contact-form")
-	if !strings.Contains(panel, "max-width: var(--measure-form)") {
-		t.Errorf("the contact panel states no form measure, so it is wider than its own fields:\n%s", panel)
-	}
-}

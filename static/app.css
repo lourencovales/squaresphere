@@ -80,7 +80,14 @@
    * book, still reads as a page. Stated once so the three surfaces that compose
    * it — the page column, the search results and the compose surface — cannot
    * drift from one another. */
-  --measure-page: calc(var(--measure-form) * 2 + var(--pane-gap));
+   --measure-page: calc(var(--measure-form) * 2 + var(--pane-gap));
+  /* The least a contact's row reads at: the name and its Edit control on one
+   * line. The widest name in the address book runs about 13rem at the 600
+   * weight, the action is a control's padding around four letters (~3.5rem),
+   * and the row's inset and the gap between them are ~1rem — so 18rem holds a
+   * long name and its action without wrapping. The contacts page derives its
+   * breakpoint from this floor (see the query beside its rules). */
+  --measure-contact-list-min: 18rem;
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
@@ -2035,25 +2042,24 @@ kbd {
   margin: 0;
 }
 
-/* Contacts states no composition of its own: it is the page column, stacked —
- * the search strip, then the form, then the address book beneath it (design
- * triage 2026-12-02, decision 5). It was a form beside the list, so with no
- * contacts the list column held only "No contacts." and the page read as a long
- * form balanced against one line. That shape needed a grid of two tracks and a
- * measure wider than the page column to give the list room; both went with the
- * second column, and the surface now takes `.page` as it stands.
+/* Contacts is two shapes and states both: the form beside the address book
+ * where the column is wide enough for the two floors, one stack where it is
+ * not (the query below). Below the breakpoint there is no cap of its own on
+ * either panel — the form, the strip and the list each take the column's whole
+ * width, because a 480px panel inside a 712px column is the void the surface
+ * was reported for.
  *
- * The search is the page's one control strip: the field takes the room it needs
- * and the button follows it, both inside the form measure so the strip does not
- * run the width of the column. It has no visible label — the row read
- * "Search [field] [Search]" — so the field is named by its aria-label instead.
+ * The search is the page's one control strip, and it belongs to the list it
+ * filters: above the breakpoint it sits above the list in the right-hand
+ * column, so the form is not pushed down by a row that acts on the other
+ * column. It has no visible label — the row read "Search [field] [Search]" —
+ * so the field is named by its aria-label instead.
  */
 .contacts-search {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  max-width: var(--measure-form);
 }
 
 .contacts-search input {
@@ -2066,15 +2072,60 @@ kbd {
   min-width: 0;
 }
 
-/* The contact form is a form, so the panel is the form measure rather than the
- * page column: its fields already cap at `--measure-form`, and a panel 948px
- * wide holding fields 480px wide read as a box with a form somewhere inside it
- * (v2.0 UI review, item 4). The panel takes the fields' measure and keeps the
- * page's leading edge, the edge the search strip above it and the list below it
- * start on; the measure is capped, not centred, so the surface stays one
- * alignment. */
-.contact-form {
-  max-width: var(--measure-form);
+/* Inside the contact form the field primitive's `--measure-form` cap is
+ * released, as it is in compose: a row wider than its fields is a box with a
+ * form somewhere inside it. Above the breakpoint the form's track *is* the
+ * form measure, so the rows fill it and nothing moves; below it the panel is
+ * the column and the rows fill that, which is what the stacked shape asks for. */
+.contact-form .field {
+  max-width: none;
+}
+
+/* The breakpoint is derived, not chosen: 50.25rem (804px) of section width is
+ * the first width at which the two floors and the gap between them fit.
+ *
+ * - The section's content box is its width less the page inset, 2 x
+ *   `--space-3` (itself 24px), and its width is the viewport up to the
+ *   `--measure-page` cap, so below 60.75rem the two are the same number.
+ * - The left floor is `--measure-form` (30rem): the form is a form.
+ * - The right floor is `--measure-contact-list-min` (18rem): a contact's row is
+ *   its name and its Edit control on one line.
+ * - The gap is `--pane-gap` (0.75rem).
+ *
+ * 30 + 0.75 + 18 = 48.75rem of content, plus 1.5rem of inset = 50.25rem. A
+ * viewport narrower than that is one stack, which is why 768px stacks and 1024px
+ * splits. The query states the number because a media query cannot read a
+ * custom property; the four tokens above are the terms it is the sum of. */
+@media (min-width: 50.25rem) {
+  .contacts.page {
+    display: grid;
+    grid-template-columns: var(--measure-form) minmax(0, 1fr);
+    gap: var(--pane-gap);
+    align-items: start;
+  }
+
+  /* The page's own heading and its status lines are the page's, not either
+   * column's, so they run the width of both. */
+  .contacts.page > h1,
+  .contacts.page > .status {
+    grid-column: 1 / -1;
+  }
+
+  /* The form is the left column, and it spans the two rows the right column
+   * needs: without that the row holding the strip is as tall as the form and
+   * the list starts below a gap the height of a form. It stays first in the
+   * markup, so the left column is where the focus order puts it (WCAG 1.3.2). */
+  .contacts.page > #contact-form {
+    grid-column: 1;
+    grid-row: span 2;
+  }
+
+  /* The strip and the list are the right column: the strip filters the list, so
+   * it sits directly above it and the two read as one region. */
+  .contacts.page > .contacts-search,
+  .contacts.page > .contacts-list {
+    grid-column: 2;
+  }
 }
 
 /* Every row of the contact form — name, emails, organization, job title, the

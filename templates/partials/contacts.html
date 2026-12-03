@@ -83,9 +83,15 @@
 {{if .Contacts}}<ul class="contact-rows">
 {{range .Contacts}}<li class="contact-row">
 <span class="contact-name">{{.DisplayName}}</span>
-<span class="contact-emails">{{.EmailsLabel}}</span>
-{{if .Organization}}<span class="contact-org">{{.Organization}}</span>{{end}}
-<button type="button" hx-get="{{.EditURL}}" hx-target="#contacts" hx-swap="outerHTML">Edit</button>
+{{/* While the list is filtered, the fields that can match a query are drawn
+     muted beneath the name, because the search reads the organization, the job
+     title, the note, every address, every email and every phone — a row that
+     showed only the name could match on something the person cannot see, and
+     the result would look arbitrary (WCAG 3.3.2 asks for the reason). Unfiltered
+     the row is the name and its action: that is all the list is for. */}}
+{{if $.Query}}<span class="contact-emails">{{.EmailsLabel}}</span>
+{{if .Organization}}<span class="contact-org">{{.Organization}}</span>{{end}}{{end}}
+<button type="button" hx-get="{{.EditURL}}" hx-target="#contacts" hx-swap="outerHTML" aria-label="Edit {{.DisplayName}}">Edit</button>
 </li>
 {{end}}</ul>
 {{else}}<p class="panel empty-state">No contacts.</p>{{end}}

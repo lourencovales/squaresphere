@@ -306,12 +306,18 @@ and takes the title step with no margin of its own, so a surface cannot fall bac
 to the browser's default heading size. Within it settings sets its preferences beside the send-as
 identities and closes with the reminders across the foot — one `.panel` band, so
 the closing section is a box like the two beside it rather than bare lines on
-the page's fill — contacts stacks the search row, the form and the address book
-in that order, and filters stacks its panels in the order its own instructions
-describe. Contacts is the one of the three that states no composition of its own:
-it is the page column, stacked, because a form beside the list left the right
-column holding only "No contacts." and the page read as a long form balanced
-against one line (`TestAppCSSContactsStacksUnderThePageColumn`). Its list reads in name order
+the page's fill — contacts is the form beside the address book above a derived
+breakpoint and one stack below it, and filters stacks its panels in the order
+its own instructions describe. Contacts is the one of the three whose shape
+follows the column's width: the form takes `--measure-form`, the search strip and
+the address book share the remaining track (`minmax(0, 1fr)`), and the query is
+the smallest width at which form, gap and the list's
+`--measure-contact-list-min` floor fit inside the page column — 50.25rem, so a
+laptop splits and a tablet stacks (`TestAppCSSContactsSplitsAtTheDerivedBreakpoint`).
+The row is the contact's name and its Edit control, because a name is what the
+list is for; while a query is active the fields that can match one — the emails
+and the organization — are drawn muted beneath it, so a result never matches on
+something the person cannot see (`TestAppCSSContactsRowsShowTheMatchedFieldsOnlyWhileFiltered`). Its list reads in name order
 as English collation defines it (`golang.org/x/text/collate`), not byte order, so
 `Åse` sits among the A's and `émile` among the E's; the order is stable across
 requests — a resource-path tiebreak settles two rows with one name — and the

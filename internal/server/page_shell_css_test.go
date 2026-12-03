@@ -1315,6 +1315,9 @@ const (
 	// reasonRootMeasure: a reading measure.
 	reasonRootMeasure = "a reading measure — the shell's cap, the line prose reads at, the width a form's fields run to, the cap on a panel that opens over the page, and the account page whose second column is a list — each a decision about how wide a thing may read, which surfaces compose instead of restating"
 	// reasonRootHourRow: the least an hour may be worth in the hour grid.
+	// reasonRootContactListMin: the contacts list's floor.
+	reasonRootContactListMin = "the floor of a contact row's column: the name and its Edit control on one line, which the contacts page's derived breakpoint is summed from, so the floor and the query cannot state two numbers"
+	// reasonRootHourRow: the hour grid's pitch floor.
 	reasonRootHourRow = "the hour grid's floor per hour: a timed event's block is drawn as a share of the day column, so an hour below this pitch fails to carry its title and time; twenty-four of them are what a day or week column may not compress under, and the grid therefore scrolls the page on a short window instead of shrinking into it"
 	// reasonRootSpaceRung: a rung of the spacing ladder.
 	reasonRootSpaceRung = "a rung of the one spacing ladder: every gap, inset and margin in the sheet is a rung, so the ladder is where a step is decided and a surface takes one instead of a number"
@@ -1368,6 +1371,7 @@ var rootDeclarationAllowlist = map[rawLengthKey]string{
 
 	// reasonRootPageMeasure: the account page's column.
 	{":root", "--measure-page", "calc(var(--measure-form) * 2 + var(--pane-gap))"}: reasonRootPageMeasure,
+	{":root", "--measure-contact-list-min", "18rem"}:                               reasonRootContactListMin,
 
 	// reasonRootMeasure: the measures.
 	{":root", "--shell-measure", "84rem"}:  reasonRootMeasure,
