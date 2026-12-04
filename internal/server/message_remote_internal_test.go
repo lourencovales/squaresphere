@@ -132,7 +132,7 @@ func TestMessageViewServesSecondRenderFromCache(t *testing.T) {
 	const origin = "http://example.com"
 
 	user := remoteUser("")
-	cache := sanitize.NewRenderCache(4)
+	cache := sanitize.NewRenderCache(4, 0)
 	// Seed the entry a first render of this message would have stored.
 	cache.Put(renderCacheKey(user.ID, folder, uid, 0, sanitize.RemoteAsk, origin), sanitize.RenderEntry{Body: sentinel})
 
@@ -172,7 +172,7 @@ func TestMessageViewUIDValidityChangeMissesCache(t *testing.T) {
 	const origin = "http://example.com"
 
 	user := remoteUser("")
-	cache := sanitize.NewRenderCache(4)
+	cache := sanitize.NewRenderCache(4, 0)
 	// A render cached under the folder's old UIDVALIDITY.
 	cache.Put(renderCacheKey(user.ID, folder, uid, 1000, sanitize.RemoteAsk, origin), sanitize.RenderEntry{Body: sentinel})
 

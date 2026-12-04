@@ -11,7 +11,7 @@ import (
 // caches, a hit returns the cached body and blocked flag unchanged, and a
 // second Render under the same key never re-sanitizes.
 func TestRenderCacheMissThenHit(t *testing.T) {
-	c := NewRenderCache(4)
+	c := NewRenderCache(4, 0)
 	const hostile = `<img src="https://evil.example/pixel.png">`
 
 	if _, ok := c.Get("m1"); ok {
@@ -48,7 +48,7 @@ func TestRenderCacheMissThenHit(t *testing.T) {
 // TestRenderCacheHitAvoidsReSanitize stores a sentinel entry and proves Render
 // returns it rather than sanitizing the hostile document it is handed.
 func TestRenderCacheHitAvoidsReSanitize(t *testing.T) {
-	c := NewRenderCache(2)
+	c := NewRenderCache(2, 0)
 	c.Put("k", RenderEntry{Body: "<p>cached</p>", Blocked: true})
 
 	entry := c.Render("k", `<script>alert(1)</script>`, nil, RemoteAsk, nil)
@@ -61,7 +61,7 @@ func TestRenderCacheHitAvoidsReSanitize(t *testing.T) {
 // TestRenderCacheEvictsLeastRecentlyUsed pins the eviction rule: once the bound
 // is reached the least-recently-used entry leaves, and a Get counts as use.
 func TestRenderCacheEvictsLeastRecentlyUsed(t *testing.T) {
-	c := NewRenderCache(2)
+	c := NewRenderCache(2, 0)
 	c.Put("a", RenderEntry{Body: "A"})
 	c.Put("b", RenderEntry{Body: "B"})
 
@@ -88,7 +88,7 @@ func TestRenderCacheEvictsLeastRecentlyUsed(t *testing.T) {
 // TestRenderCacheBoundHoldsManyKeys proves the cache never grows past its bound.
 func TestRenderCacheBoundHoldsManyKeys(t *testing.T) {
 	const bound = 8
-	c := NewRenderCache(bound)
+	c := NewRenderCache(bound, 0)
 	for i := range 100 {
 		c.Put(fmt.Sprintf("k%d", i), RenderEntry{Body: fmt.Sprintf("v%d", i)})
 	}
@@ -103,7 +103,7 @@ func TestRenderCacheBoundHoldsManyKeys(t *testing.T) {
 // path, and only when a particular interleaving happened, which made the
 // package's coverage vary between otherwise identical runs.
 func TestRenderCachePutReplacesAnExistingEntry(t *testing.T) {
-	c := NewRenderCache(4)
+	c := NewRenderCache(4, 0)
 	c.Put("m", RenderEntry{Body: "first"})
 	c.Put("m", RenderEntry{Body: "second", Blocked: true})
 
@@ -122,7 +122,7 @@ func TestRenderCachePutReplacesAnExistingEntry(t *testing.T) {
 // TestRenderCacheVersionBumpInvalidates pins policy-version invalidation: an
 // entry stored under one SanitizeVersion is a miss once the version changes.
 func TestRenderCacheVersionBumpInvalidates(t *testing.T) {
-	c := NewRenderCache(4)
+	c := NewRenderCache(4, 0)
 	c.Put("m", RenderEntry{Body: "old"})
 	if _, ok := c.Get("m"); !ok {
 		t.Fatal("entry missing before the policy bump")
@@ -174,7 +174,7 @@ func TestRenderCacheKeyWithOriginSeparatesOrigin(t *testing.T) {
 // race detector can flag an unsynchronized map or list.
 func TestRenderCacheConcurrent(t *testing.T) {
 	const bound = 16
-	c := NewRenderCache(bound)
+	c := NewRenderCache(bound, 0)
 	var wg sync.WaitGroup
 	for i := range 64 {
 		wg.Go(func() {
@@ -186,5 +186,69 @@ func TestRenderCacheConcurrent(t *testing.T) {
 	wg.Wait()
 	if got := c.Len(); got > bound {
 		t.Errorf("Len = %d, exceeds bound %d", got, bound)
+	}
+}
+
+// TestRenderCacheByteBoundHolds pins the memory bound the entry count cannot
+// give. A sanitized body is capped only by the MIME part cap, so a cache bounded
+// by entries alone could hold hundreds of megabytes; this fills it with entries
+// whose total exceeds the byte budget and asserts both bounds hold, and that it
+// did not simply keep everything.
+func TestRenderCacheByteBoundHolds(t *testing.T) {
+	const (
+		maxEntries = 1000 // deliberately far above what the bytes allow
+		maxBytes   = 1024
+		bodyLen    = 400
+	)
+	c := NewRenderCache(maxEntries, maxBytes)
+	for i := range 10 {
+		c.Put(fmt.Sprintf("k%d", i), RenderEntry{Body: strings.Repeat("x", bodyLen)})
+	}
+	if got := c.Bytes(); got > maxBytes {
+		t.Errorf("Bytes = %d, want at most %d", got, maxBytes)
+	}
+	if got := c.Len(); got > maxBytes/bodyLen {
+		t.Errorf("Len = %d, want at most %d: the byte bound had to evict", got, maxBytes/bodyLen)
+	}
+	// Least-recently-used eviction: the newest key survives, the oldest is gone.
+	if _, ok := c.Get("k9"); !ok {
+		t.Error("the most recent entry was evicted")
+	}
+	if _, ok := c.Get("k0"); ok {
+		t.Error("the oldest entry survived the byte bound")
+	}
+}
+
+// TestRenderCacheKeepsOneEntryOverTheByteBound pins the floor: an entry larger
+// than the whole budget is still cached, because evicting the entry just
+// inserted would make every open of a long message a miss. The MIME part cap
+// bounds that single entry.
+func TestRenderCacheKeepsOneEntryOverTheByteBound(t *testing.T) {
+	c := NewRenderCache(4, 16)
+	c.Put("huge", RenderEntry{Body: strings.Repeat("x", 1024)})
+	if got := c.Len(); got != 1 {
+		t.Errorf("Len = %d, want 1: the oversize entry must be kept", got)
+	}
+	if _, ok := c.Get("huge"); !ok {
+		t.Error("the oversize entry is missing")
+	}
+}
+
+// TestRenderCacheBytesTracksReplacementAndEviction pins the accounting: a
+// replaced entry counts once, and an evicted entry's bytes leave the total.
+func TestRenderCacheBytesTracksReplacementAndEviction(t *testing.T) {
+	c := NewRenderCache(2, 1<<20)
+	c.Put("m", RenderEntry{Body: strings.Repeat("x", 100)})
+	c.Put("m", RenderEntry{Body: strings.Repeat("x", 10)})
+	if got := c.Bytes(); got != 10 {
+		t.Errorf("Bytes after replacement = %d, want 10", got)
+	}
+	c.Put("a", RenderEntry{Body: strings.Repeat("x", 5)})
+	c.Put("b", RenderEntry{Body: strings.Repeat("x", 5)})
+	if got, want := c.Len(), 2; got != want {
+		t.Fatalf("Len = %d, want %d", got, want)
+	}
+	if got := c.Bytes(); got != 10 {
+		t.Errorf("Bytes after eviction = %d, want 10", got)
 	}
 }

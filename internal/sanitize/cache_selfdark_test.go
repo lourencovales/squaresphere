@@ -10,7 +10,7 @@ func TestRenderCacheScansForDarkStylingOnce(t *testing.T) {
 	restore := selfDarkScan
 	t.Cleanup(func() { selfDarkScan = restore })
 
-	c := NewRenderCache(4)
+	c := NewRenderCache(4, 0)
 	const dark = `<style>@media (prefers-color-scheme: dark){body{background:#111}}</style><p>hi</p>`
 	const light = `<p>hi</p>`
 

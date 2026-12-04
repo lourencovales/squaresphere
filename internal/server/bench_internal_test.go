@@ -346,7 +346,7 @@ func TestFrameDocumentComesFromTheRenderCache(t *testing.T) {
 		t.Fatal("the probe view already carries the sentinel frame")
 	}
 
-	cache := sanitize.NewRenderCache(8)
+	cache := sanitize.NewRenderCache(8, 0)
 	cache.Put(sanitize.FrameKey(renderCacheKey(user.ID, folder, 1, 0, sanitize.RemoteAsk, origin), warm.DarkFilter, warm.BackURL),
 		sanitize.RenderEntry{Body: sentinel})
 	s := remoteServer(t, htmlOnlySource(body), nil, WithRenderCache(cache))

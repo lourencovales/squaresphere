@@ -61,7 +61,7 @@ func BenchmarkRenderBody(b *testing.B) {
 // present under the key, so RenderBody is not run. The gap against
 // BenchmarkRenderBody is the cache's payoff.
 func BenchmarkRenderCacheHit(b *testing.B) {
-	c := NewRenderCache(0)
+	c := NewRenderCache(0, 0)
 	// Warm the entry outside the loop so the measured path is the hit only.
 	c.Render("bench", marketingEmail, benchmarkInlineCID, RemoteAsk, benchmarkPart)
 	for b.Loop() {

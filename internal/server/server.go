@@ -218,7 +218,7 @@ func New(logger *slog.Logger, renderer *web.Renderer, static fs.FS, opts ...Opti
 		logger:  logger,
 		render:  renderer,
 		mux:     http.NewServeMux(),
-		renders: sanitize.NewRenderCache(0),
+		renders: sanitize.NewRenderCache(0, 0),
 		hooks:   plugins.NewBus(),
 		undo:    undo.NewStack(undo.DefaultMaxSize, undo.DefaultTimeout),
 	}
