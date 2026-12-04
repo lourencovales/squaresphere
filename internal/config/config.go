@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"net/url"
 	"os"
@@ -298,6 +299,7 @@ func Load(path string) (*Config, error) {
 			}
 			return nil, fmt.Errorf("parse config file %s: %w", path, err)
 		}
+		warnInsecureConfigPermissions(path)
 	}
 
 	if err := applyEnv(&cfg); err != nil {
@@ -308,6 +310,30 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("invalid config: %w", err)
 	}
 	return &cfg, nil
+}
+
+// warnInsecureConfigPermissions warns when the config file is readable or
+// writable by anyone but its owner. The file may carry session.encryption_key
+// (and retired keys), which decrypt every stored mail password, so a 0644 mode
+// hands the vault to any local account that can read it. It warns and does not
+// refuse to start: an operator whose umask creates the file world-readable
+// would otherwise be locked out of a service that is otherwise healthy, and the
+// file is not the only way the key can arrive (WEBMAIL_SESSION_ENCRYPTION_KEY
+// keeps it out of a file entirely).
+func warnInsecureConfigPermissions(path string) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return
+	}
+	if mode := info.Mode().Perm(); mode&0o077 == 0 {
+		return
+	}
+	slog.Warn("config: file is readable by more than its owner",
+		"path", path,
+		"mode", fmt.Sprintf("%04o", info.Mode().Perm()),
+		"fix", fmt.Sprintf("chmod 600 %s", path),
+		"detail", "this file may hold session.encryption_key; keep it owner-only or move the key to WEBMAIL_SESSION_ENCRYPTION_KEY",
+	)
 }
 
 // envBool parses a boolean environment override.

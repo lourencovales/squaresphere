@@ -31,6 +31,9 @@ go.work.sum
 .pi-subagents/
 .env
 *.local.toml
+# A real config.toml may hold session.encryption_key; only the example is tracked.
+# Anchored to the repo root so a nested config.toml elsewhere in tests is not hit.
+/config.toml
 
 # --- webmail: browser-smoke build output and local shot dumps ---
 # Binary built from tools/browser-smoke/cmd/shots (not source)

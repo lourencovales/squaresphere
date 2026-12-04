@@ -1,6 +1,8 @@
 package config_test
 
 import (
+	"bytes"
+	"log/slog"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -663,5 +665,59 @@ func TestLoadRetiredKeysFromEnv(t *testing.T) {
 	}
 	if !slices.Equal(cfg.Session.RetiredKeys, want) {
 		t.Errorf("session.retired_keys = %+v, want %+v", cfg.Session.RetiredKeys, want)
+	}
+}
+
+// captureSlog redirects the default logger into a buffer for the test's
+// duration. Load has no logger parameter, so this is the seam that observes
+// what a startup warning actually says.
+func captureSlog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return &buf
+}
+
+// TestLoadWarnsWhenTheConfigFileIsReadableByOthers proves the permission check
+// that finding 18 asks for: the file may carry session.encryption_key, so a
+// group- or world-readable mode leaks the vault key to local accounts. It
+// warns and still loads — refusing to start would lock an operator out of a
+// service whose file mode they may not control.
+func TestLoadWarnsWhenTheConfigFileIsReadableByOthers(t *testing.T) {
+	clearWebmailEnv(t)
+	setRequiredKey(t)
+
+	path := writeConfig(t, "[server]\nlisten_addr = \"127.0.0.1:9000\"\n")
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	logs := captureSlog(t)
+
+	if _, err := config.Load(path); err != nil {
+		t.Fatalf("Load must not fail on a readable config file: %v", err)
+	}
+	out := logs.String()
+	for _, want := range []string{"readable by more than its owner", path, "0644", "chmod 600 " + path} {
+		if !strings.Contains(out, want) {
+			t.Errorf("warning does not mention %q:\n%s", want, out)
+		}
+	}
+
+	// The key itself must never be echoed into the log line.
+	if strings.Contains(out, devKey) {
+		t.Errorf("warning leaks the encryption key:\n%s", out)
+	}
+
+	logs.Reset()
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	if _, err := config.Load(path); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := logs.String(); got != "" {
+		t.Errorf("owner-only config logged a warning:\n%s", got)
 	}
 }

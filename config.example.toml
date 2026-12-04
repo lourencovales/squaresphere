@@ -64,6 +64,9 @@ max_per_user = 5
 key_id = "dev"
 # Required, and best supplied via WEBMAIL_SESSION_ENCRYPTION_KEY rather than
 # this file. Generate one with: openssl rand -base64 32
+# If the key does live in this file, keep the file owner-only: webmail warns at
+# startup when it is group- or world-readable. A root-level config.toml is
+# gitignored for exactly this reason, so it cannot be committed by accident.
 encryption_key = ""
 # Decryption-only keys kept after a rotation, so rows sealed under a previous
 # key stay readable until webmail-rotate-key has re-encrypted every row.
