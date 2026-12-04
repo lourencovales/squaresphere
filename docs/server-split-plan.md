@@ -377,7 +377,79 @@ a minority for the first time** — with **no package move and no source change*
 That is the honest next step for finding 21, and it is deliberately not part of
 this run.
 
-### 8.5 What the current shape still costs
+> **Disproven.** Measured with a per-file copy-in probe at `HEAD = 500a0e5`:
+> **0 of the 10 convert**, and the "~10 already-convertible" estimate was wrong
+> by an order of magnitude. The measurement, the blockers, and why a shared
+> helper package cannot fix them are §8.5.
+
+### 8.5 Why §8.4's candidates cannot be unblocked by a helper package
+
+Measured at `HEAD = 500a0e5`, after #48 flipped `swap_census_internal_test.go`.
+Test packages then: **102 white-box, 43 black-box, 1,124 `^func Test`**
+(`grep -l '^package server$' internal/server/*_test.go | wc -l`, `grep -l
+'^package server_test$' … `, `grep -h '^func Test' … | wc -l`).
+
+**1. The cycle is structural, not incidental.** A package's own tests cannot
+import a package that imports it: `go test` on a module where `p/p_test.go` is
+`package p` and imports `cyc/p/h`, which imports `cyc/p`, fails with `imports
+cyc/p from p_test.go: import cycle not allowed in test`. So **no** helper
+package — `internal/server/servertest`, `internal/server/internal/testenv`, or
+any future spelling — can serve both test packages at once. That single fact
+kills the whole family of options before any of the trade-offs below matter.
+
+**2. The helpers are not merely shared, they reach unexported state.**
+`message_remote_internal_test.go:42` (`s.parts = parts`), `:47`
+(`authUserKey{}`), `:92` (`s.handleMailMessage`); `messageViewServer`/
+`messageTestServer` (`messages_internal_test.go:177`) build with `New(...)`.
+`renderMessage` and `remoteServer` cannot move to any other package without
+exporting a parts setter and the auth context key — a production change, and
+the seam §8.3 already refused to buy.
+
+**3. The fakes cannot be the movable half.** Their method signatures name
+server types — `MessageQuery` (`messages.go:40`), `CachedPage`
+(`messages.go:379`), `MessageOpenQuery` (`message.go:25`), `PartQuery`/
+`PartData` (`part.go:40`, `:50`) — so the package holding them imports
+`internal/server`, and point 1 applies to every white-box consumer.
+`fakeMessageStore` alone has 24 white-box consumers.
+
+**4. The copy-in probe: 0 of the 10 §8.4 candidates convert.** Method — copy one
+candidate into the package directory as `package server_test`, `go vet`
+`./internal/server/`, read that file's error, delete, repeat. One file at a time
+deliberately: a real flip hides the per-file error behind the white-box
+package's own breakage, which is how §8.4's "needs no extraction" (and #48's
+"~10 convertible") was produced. First blocker per candidate:
+
+| candidate | blocker |
+|---|---|
+| `message_frame_internal_test.go` | `htmlOnlySource` |
+| `message_origin_internal_test.go` | `requestOrigin` (and `Server`) |
+| `handler_internal_test.go` | `New` |
+| `attachment_internal_test.go` | `fakePartSource` |
+| `part_internal_test.go` | `fakePartSource` |
+| `realtime_drop_internal_test.go` | `fakeMessageStore` |
+| `compose_identities_internal_test.go` | `fakeIdentityStore` |
+| `compose_attachment_internal_test.go` | `fakeSender` |
+| `middleware_internal_test.go` | `responseWriter` (unexported type) |
+| `pool_folders_internal_test.go` | `newFakeSessionStore` |
+
+`swap_census_test.go` is black-box today because it reads `templates/` and
+`static/` from disk and imports nothing from `internal/server` — unrelated to
+this list. **The ten-file estimate has no path left that does not involve a
+production change: none.**
+
+**5. Exporting a seam to fix this was considered and rejected.** Adding
+production API so tests can change package inverts the dependency: the seam
+outlives the reason for it, and the next attempt cites it as evidence the seam
+is needed. The gain is at most ten of 103 white-box files; the cost is
+permanent.
+
+**6. What would actually move the number — stated, not recommended.** Either a
+production test seam (§8.3's refused export, one level up) or accepting a
+duplicate of the fakes in both test packages (several hundred lines, drifting).
+Both are worse than the status quo for a ten-file gain. If the white-box count
+matters later, the honest lever is **fewer, better tests**, not relocation.
+
+### 8.6 What the current shape still costs
 
 Honestly: **file size, and the constructor.** `internal/server` is 43 non-test
 files; `calendar.go` alone is 2,534 lines of four unrelated concerns. The
