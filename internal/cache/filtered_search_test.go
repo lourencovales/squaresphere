@@ -3,6 +3,7 @@ package cache
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -323,5 +324,88 @@ func TestEnvelopeListFilteredMatchesAttachmentVerdict(t *testing.T) {
 	}
 	if n != 1 {
 		t.Errorf("attachment count = %d, want 1", n)
+	}
+}
+
+// TestEnvelopeListFilteredTextIsLiteral pins what the quick filter's one field
+// matches, because the Postgres predicate that answers it (strpos on a lowered
+// subject and sender, internal/cache/envelopes.go listFilterConds) is the part
+// of the search path a performance rewrite is most likely to touch. A
+// LIKE/ILIKE form reads % and _ as wildcards and \ as an escape, so a search
+// for "50%" would start matching "5075" — a wider result set is a regression
+// whether or not it is faster. Case is folded today and diacritics are not;
+// both are pinned here so a rewrite that changes either fails a test.
+func TestEnvelopeListFilteredTextIsLiteral(t *testing.T) {
+	pool := testPool(t)
+	repo := NewEnvelopeRepository(pool)
+	ctx := t.Context()
+	userID := createUser(t, pool, "filtered-literal")
+	base := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+
+	rows := []Envelope{
+		{
+			UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UID: 30,
+			Flags:        testFlagSeen,
+			Envelope:     searchEnvelope("Budget 50% off", "Ana Example", "ana", "Bob", "bob"),
+			InternalDate: base.Add(1 * time.Hour), Size: 100,
+		},
+		{
+			UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UID: 31,
+			Flags:        testFlagSeen,
+			Envelope:     searchEnvelope("Budget 5075", "Bruno Example", "bruno", "Bob", "bob"),
+			InternalDate: base.Add(2 * time.Hour), Size: 200,
+		},
+		{
+			UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UID: 32,
+			Flags:        testFlagSeen,
+			Envelope:     searchEnvelope("file_name.txt", "Carla Example", "carla", "Bob", "bob"),
+			InternalDate: base.Add(3 * time.Hour), Size: 300,
+		},
+		{
+			UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UID: 33,
+			Flags:        testFlagSeen,
+			Envelope:     searchEnvelope(`path x\y on disk`, "Diogo Example", "diogo", "Bob", "bob"),
+			InternalDate: base.Add(4 * time.Hour), Size: 400,
+		},
+		{
+			UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UID: 34,
+			Flags:        testFlagSeen,
+			Envelope:     searchEnvelope("AÇÃO necessária", "Eva Example", "eva", "Bob", "bob"),
+			InternalDate: base.Add(5 * time.Hour), Size: 500,
+		},
+	}
+	for _, e := range rows {
+		if err := repo.Upsert(ctx, e); err != nil {
+			t.Fatalf("upsert uid %d: %v", e.UID, err)
+		}
+	}
+
+	cases := []struct {
+		name string
+		text string
+		want []uint32
+	}{
+		{"newest first", "budget", []uint32{31, 30}},
+		{"percent is literal", "50%", []uint32{30}},
+		{"underscore is literal", "file_name", []uint32{32}},
+		{"backslash is literal", `x\y`, []uint32{33}},
+		{"case is folded", "aÇÃo", []uint32{34}},
+		{"diacritics are not folded", "acao", nil},
+	}
+	for _, tc := range cases {
+		got, err := repo.ListFiltered(ctx, userID, "INBOX", 1000, ListFilter{Text: tc.text}, 10, 0)
+		if err != nil {
+			t.Fatalf("%s: ListFiltered: %v", tc.name, err)
+		}
+		if uids := filteredUIDs(got); !slices.Equal(uids, tc.want) {
+			t.Errorf("%s: text %q matched %v, want %v", tc.name, tc.text, uids, tc.want)
+		}
+		n, err := repo.CountFiltered(ctx, userID, "INBOX", 1000, ListFilter{Text: tc.text})
+		if err != nil {
+			t.Fatalf("%s: CountFiltered: %v", tc.name, err)
+		}
+		if n != len(tc.want) {
+			t.Errorf("%s: text %q counted %d, want %d", tc.name, tc.text, n, len(tc.want))
+		}
 	}
 }
