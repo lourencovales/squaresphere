@@ -103,30 +103,50 @@ not control it — the operator does):
    capability it carries — a message's links are rewritten to the same-origin
    leave warning, so the popup can only ever open that page (or, on the reader's
    own click there, the host it validated).
-6. **The service worker.** `static/sw.js` caches **rendered mail pages** in its
-   page cache and serves them on same-origin navigation. That cache holds
-   message content on the client, so it is a boundary with its own rule: it is
-   **purged when the session ends**, so a second user on the same browser
-   profile cannot be served the first user's pages. Mutations are never cached
-   or replayed.
-   **Unstated assumption, corrected after the v1.0 adversarial pass:** the purge
-   is driven client-side, by the logout message and by navigations returning a
-   redirect or the login page, so a session that ends *server-side* (idle TTL,
-   default 12h in `internal/server/auth.go`) with no such navigation leaves the
-   previous user's pages in the cache until one of those signals fires. The
-   worker cannot read the HttpOnly session cookie and cannot verify a session
-   offline, so it cannot close this from the client; instead each stored page is
-   stamped with when it was cached (`X-Webmail-Cached-At`) and the **offline
-   fallback refuses a page older than `PAGE_CACHE_MAX_AGE_MS`** — 12h, aligned
-   to the default idle TTL and deliberately independent of server configuration
-   — dropping the stale entry and serving `static/offline.html` instead. The
-   window in which a second user of the same profile could be served the first
-   user's pages *offline* is therefore **bounded, not eliminated**, and the
-   residual is exactly that window with no client contact; the online paths (a
-   redirected navigation or a `/login` response) still purge on contact, so the
-   purge signals already cover every path where the worker reaches the server.
-   It is a privacy-of-cache issue rather than a credential one (mutations still
-   fail CSRF). Pinned by `TestServiceWorkerBoundsPageCacheAge`; see ticket 10.
+6. **The service worker.** `static/sw.js` caches **public static assets only** —
+   the CSS, the scripts, the icons and `static/offline.html`. It does not store a
+   navigation response at all, so no rendered page, no message text and no CSRF
+   token ever reaches Cache Storage. A navigation prefers the network and falls
+   back to `static/offline.html`, which says the user is offline; offline reading
+   of mail is deliberately not offered. Mutations are never cached or replayed.
+   **Corrected after finding 15** of the v2.0 review: the worker used to cache
+   rendered pages network-first, stamped each one with when it was stored, and
+   aged them out at `PAGE_CACHE_MAX_AGE_MS` (12h). That bound only *limited* the
+   window in which a second user of the same browser profile could be served the
+   first user's mail offline, because a session ending server-side (idle TTL,
+   default 12h in `internal/server/auth.go`) fires no event the worker can see;
+   and a cached login page carried a CSRF token minted for a session that no
+   longer existed, which is both useless and a leak. Caching nothing
+   authenticated removes the window instead of bounding it: the residual is now
+   only the public shell, which is identical for every user.
+   Caches an older version filled (`webmail-pages-*`) are deleted on activate and
+   on every session-end signal, so an upgrading browser drops what the previous
+   contract stored. The signal is sent by `static/pwa.js` on a sign-out submit
+   **and whenever a sign-in form appears** — the moment a previous session
+   demonstrably ended, including an htmx swap with no navigation. Pinned by
+   `TestServiceWorkerCachesNoAuthenticatedPages` and
+   `TestServiceWorkerPurgesLegacyPageCaches`.
+   **Not covered by automation:** whether Cache Storage is actually empty in a
+   real browser. `go test` reads the shipped `sw.js` and can only assert its
+   structure — there is no JavaScript engine in the suite and the browser smoke
+   harness (`tools/browser-smoke/`, a separate module) is not wired into CI. The
+   manual check is: sign in, open a message, sign out, then inspect
+   Application → Cache Storage and confirm no `webmail-pages-*` entry and no
+   cached document remains; then reload `/login` and confirm the same.
+
+   **Asset caching contract.** `internal/server/routes.go` serves the embedded
+   static tree with a content-addressed validator: a file's `ETag` is the SHA-256
+   of its bytes, computed in `assetCache.load` and nowhere else, so there is no
+   version string in the templates to forget to bump. Static responses are
+   `Cache-Control: no-cache` — stored, then revalidated on every use, which makes
+   a repeat visit a `304` rather than another ~280 KB. Text assets are gzipped by
+   the same handler for a client that sends `Accept-Encoding: gzip`, with a
+   distinct ETag per representation and `Vary: Accept-Encoding`; no compression
+   middleware exists in this server and none is assumed from the reverse proxy,
+   so the bytes are compressed exactly once. Content-hashed URLs
+   (`/static/<hash>/app.css`, which would allow `immutable`) are the follow-up:
+   the URLs are emitted by `templates/base.html` and making them hashed needs a
+   template function in `internal/web`, a change outside this fix's scope.
 
 ## Adversaries
 

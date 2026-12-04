@@ -1,49 +1,42 @@
 // Service worker for the webmail PWA.
 //
-// Strategy (see .scratch/webmail-v0.6/spec.md decision 3):
+// Strategy:
 //   * precached shell/static assets -> cache-first
-//   * same-origin navigations      -> network-first, cache fallback
+//   * same-origin navigations      -> network only, with the offline document as
+//                                     the fallback when the network is gone
 //   * everything else, every non-GET, and every htmx fragment -> network only
+//
+// What the cache may hold: **public static assets only**. A rendered page is an
+// authenticated response — it carries message text and a CSRF token minted for
+// one session — so no navigation response is ever stored, not even briefly.
+// Storing one left the previous user's mail in Cache Storage after a server-side
+// session end, and a token from a dead session is both useless and a leak.
+//
+// The one cache, then, is the shell: app.css, the scripts, the icons and
+// offline.html, every entry public and precachable before sign-in. Offline mail
+// reading is deliberately not offered; a navigation that cannot reach the
+// network gets offline.html, which says so.
 //
 // htmx fragment requests are deliberately NOT intercepted. A fragment is an
 // interactive response — a search, a calendar "Next", a validation error — and
-// serving one from a cache would show the previous result for every click. The
-// browser smoke harness caught exactly that, so only whole pages are cached.
-// Offline data is therefore the rendered *pages* the user has visited.
+// serving one from a cache would show the previous result for every click.
 // Mutations are never cached or replayed.
 //
-// Two caches, because one of them is sensitive. The shell holds only public
-// static assets and is shared safely; the page cache holds rendered mail, is
-// purged whenever the session ends the worker can see, and is aged out after
-// PAGE_CACHE_MAX_AGE_MS, so a server-side expiry with no visible navigation
-// cannot leave the previous user's pages servable indefinitely (see purgePages
-// and isPageExpired).
+// Caches left by earlier versions (webmail-pages-*) held rendered mail. They are
+// deleted on activate, so an upgrading browser drops what the old contract
+// stored, and again on every session-end signal.
 "use strict";
 
 // Bump a version to drop the matching previous cache on activate.
-const SHELL_CACHE = "webmail-shell-v1";
-const PAGES_CACHE = "webmail-pages-v1";
+const SHELL_CACHE = "webmail-shell-v2";
 const CACHE_PREFIX = "webmail-";
+// PAGE_CACHE_PREFIX names the caches previous versions filled with rendered
+// pages. Nothing fills one now; every worker deletes any it finds.
+const PAGE_CACHE_PREFIX = "webmail-pages-";
 const OFFLINE_URL = "/static/offline.html";
 const LOGIN_PATH = "/login";
 
-// PAGE_CACHE_MAX_AGE_MS bounds how long a rendered page may be served from the
-// page cache after it was stored. A service worker cannot read the HttpOnly
-// session cookie and cannot verify a session offline, so a session that ends
-// server-side — the idle TTL, default 12h (defaultIdleTTL in
-// internal/server/auth.go) — with no navigation the worker can observe would
-// otherwise leave the previous user's pages servable to the next user of the
-// same browser profile. This is a conservative client-side bound aligned to that
-// 12h default and deliberately independent of server configuration: past it, a
-// cached page is dropped and the offline document is served instead.
-const PAGE_CACHE_MAX_AGE_MS = 12 * 60 * 60 * 1000;
-
-// CACHED_AT_HEADER stamps a cached page with the time it was stored. The header
-// lives on the cached response only; the live response the page sees is
-// untouched.
-const CACHED_AT_HEADER = "X-Webmail-Cached-At";
-
-// The shell: everything needed to render a cached page offline. Every entry is
+// The shell: everything needed to render the offline document. Every entry is
 // public, so precaching works before the user signs in.
 const SHELL_ASSETS = [
   "/static/app.css",
@@ -97,7 +90,10 @@ self.addEventListener("activate", function (event) {
       .then(function (names) {
         return Promise.all(
           names.map(function (name) {
-            if (name.startsWith(CACHE_PREFIX) && name !== SHELL_CACHE && name !== PAGES_CACHE) {
+            if (name.startsWith(PAGE_CACHE_PREFIX)) {
+              return caches.delete(name);
+            }
+            if (name.startsWith(CACHE_PREFIX) && name !== SHELL_CACHE) {
               return caches.delete(name);
             }
             return undefined;
@@ -114,14 +110,15 @@ self.addEventListener("activate", function (event) {
   );
 });
 
-// the page may tell the worker the session has ended (logout), which must drop
-// the previous session's rendered pages and its reminders.
+// The page tells the worker the session has ended (logout, or the sign-in form
+// being shown), which must drop anything a previous session could have left —
+// including the rendered-page caches older versions filled — and its reminders.
 self.addEventListener("message", function (event) {
   const data = event.data || {};
   switch (data.type) {
     case "session-ended":
       clearAlarms();
-      event.waitUntil(purgePages());
+      event.waitUntil(purgeSessionCaches());
       break;
     case "schedule-alarms":
       scheduleAlarms(data.alarms);
@@ -206,9 +203,19 @@ self.addEventListener("notificationclick", function (event) {
   );
 });
 
-// purgePages drops the rendered-page cache. The shell is public and stays.
-function purgePages() {
-  return caches.delete(PAGES_CACHE);
+// purgeSessionCaches deletes every cache holding — or that used to hold —
+// authenticated content. The shell is public and stays, so offline still works.
+function purgeSessionCaches() {
+  return caches.keys().then(function (names) {
+    return Promise.all(
+      names.map(function (name) {
+        if (name.startsWith(PAGE_CACHE_PREFIX)) {
+          return caches.delete(name);
+        }
+        return undefined;
+      })
+    );
+  });
 }
 
 self.addEventListener("fetch", function (event) {
@@ -233,7 +240,7 @@ self.addEventListener("fetch", function (event) {
       event.respondWith(cacheFirst(request));
       break;
     case "network-first":
-      event.respondWith(networkFirst(request));
+      event.respondWith(offlineFallbackFetch(request));
       break;
     default:
       // network-only: let the browser handle it.
@@ -248,38 +255,24 @@ async function cacheFirst(request) {
     return cached;
   }
   const response = await fetch(request);
-  await putIfCacheable(request, response, SHELL_CACHE);
+  if (isCacheableAsset(response)) {
+    const cache = await caches.open(SHELL_CACHE);
+    await cache.put(request, response.clone());
+  }
   return response;
 }
 
-// networkFirst prefers a fresh page (a webmail must not show stale mail while
-// online) and falls back to the cached copy, then to the offline document.
-async function networkFirst(request) {
+// offlineFallbackFetch prefers the live page and never stores it: a rendered
+// page is authenticated content. A redirect to the sign-in page means the
+// session ended, so any cache an older version left is dropped on the way.
+async function offlineFallbackFetch(request) {
   try {
     const response = await fetch(request);
-    // A redirected navigation was bounced to the sign-in page: the session has
-    // ended, so the previous session's cached pages must not survive.
-    if (response.redirected) {
-      await purgePages();
-      return response;
+    if (response.redirected || isLoginResponse(response)) {
+      await purgeSessionCaches();
     }
-    if (isLoginResponse(response)) {
-      await purgePages();
-      return response;
-    }
-    await putIfCacheable(request, response, PAGES_CACHE);
     return response;
   } catch {
-    const cached = await caches.match(request);
-    if (cached) {
-      if (!isPageExpired(cached)) {
-        return cached;
-      }
-      // Too old to trust: drop it so it cannot be served to the next user of
-      // this browser profile, then fall through to the offline document.
-      const pages = await caches.open(PAGES_CACHE);
-      await pages.delete(request);
-    }
     const offline = await caches.match(OFFLINE_URL);
     if (offline) {
       return offline;
@@ -288,49 +281,10 @@ async function networkFirst(request) {
   }
 }
 
-// putIfCacheable stores a response unless it is an error, a redirect (an expired
-// session bouncing to /login), or explicitly uncacheable. The sign-in page is
-// never stored, so a logged-out navigation cannot feed the page cache.
-async function putIfCacheable(request, response, cacheName) {
-  if (!response || !response.ok || response.redirected) {
-    return;
-  }
-  if (isLoginResponse(response)) {
-    return;
-  }
-  const control = response.headers.get("Cache-Control") || "";
-  if (control.includes("no-store")) {
-    return;
-  }
-  const cache = await caches.open(cacheName);
-  // Only the page cache is stamped: the shell is public and never aged out.
-  const stored =
-    cacheName === PAGES_CACHE ? stampCachedAt(response.clone()) : response.clone();
-  await cache.put(request, stored);
-}
-
-// stampCachedAt returns a copy of a page response carrying when it was stored,
-// so the offline fallback can age it out.
-function stampCachedAt(response) {
-  const headers = new Headers(response.headers);
-  headers.set(CACHED_AT_HEADER, String(Date.now()));
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers: headers,
-  });
-}
-
-// isPageExpired reports whether a cached page has outlived
-// PAGE_CACHE_MAX_AGE_MS. A page stored with no stamp — one cached before this
-// bound existed — cannot be aged, so it is treated as expired rather than served
-// forever.
-function isPageExpired(response) {
-  const at = Number(response.headers.get(CACHED_AT_HEADER));
-  if (!Number.isFinite(at) || at <= 0) {
-    return true;
-  }
-  return Date.now() - at > PAGE_CACHE_MAX_AGE_MS;
+// isCacheableAsset reports whether a fetched static asset may be stored: only a
+// plain 200 is stored, never an error or a redirect.
+function isCacheableAsset(response) {
+  return Boolean(response) && response.ok && !response.redirected;
 }
 
 function isLoginResponse(response) {

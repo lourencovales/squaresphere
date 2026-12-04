@@ -15,11 +15,11 @@
     });
   }
 
-  // The worker keeps rendered mail in a cache; that cache must not outlive the
-  // session, or the next user on this browser profile could be served the
-  // previous user's pages. Both logout and sign-in are htmx POSTs, so the
-  // browser never navigates anywhere the worker could notice — signal it
-  // directly, on either boundary.
+  // The worker caches public assets only, never a rendered page, so there is no
+  // page cache to age out. The signal still matters: it drops caches an older
+  // version filled with rendered mail, and it clears the reminder schedule.
+  // Logout and sign-in are htmx POSTs the worker never sees as a navigation, so
+  // the page says so directly, at every session boundary.
   function signalSessionEnd() {
     if (navigator.serviceWorker && navigator.serviceWorker.controller) {
       navigator.serviceWorker.controller.postMessage({ type: "session-ended" });
@@ -36,6 +36,16 @@
 
   function onSessionBoundarySubmit(event) {
     if (isSessionBoundary(event.target)) {
+      signalSessionEnd();
+    }
+  }
+
+  // A sign-in form on screen is proof a session ended: the server bounced the
+  // request to /login, or the user signed out. Nothing authenticated may stay in
+  // Cache Storage past that point, so tell the worker as soon as the form
+  // appears — including when htmx swaps it in without a navigation.
+  function signalIfLoginFormShown() {
+    if (document.querySelector('form[action="/login"]')) {
       signalSessionEnd();
     }
   }
@@ -61,6 +71,8 @@
     window.addEventListener("offline", updateBanner);
     // Capture phase, so the purge is queued before htmx sends the request.
     document.addEventListener("submit", onSessionBoundarySubmit, true);
+    signalIfLoginFormShown();
+    document.addEventListener("htmx:afterSwap", signalIfLoginFormShown);
   }
 
   if (document.readyState === "loading") {

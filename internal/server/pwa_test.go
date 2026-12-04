@@ -235,86 +235,84 @@ func TestPwaScriptRendersOfflineBanner(t *testing.T) {
 	}
 }
 
-// TestServiceWorkerPurgesPageCacheOnSessionEnd proves the rendered-mail cache is
-// separate from the public shell and is dropped when the session ends, so a
-// second user on the same browser profile cannot be served the first user's
-// mail (ticket-02 review P1).
-func TestServiceWorkerPurgesPageCacheOnSessionEnd(t *testing.T) {
+// TestServiceWorkerCachesNoAuthenticatedPages proves the worker stores no
+// navigation response. A rendered page carries message text and a CSRF token
+// minted for one session, so caching one leaves the previous user's mail in
+// Cache Storage after a server-side session end (finding 15).
+//
+// The assertion is structural — it reads the shipped sw.js — because there is no
+// JavaScript engine in `go test`. What it cannot prove is which caches exist at
+// runtime in a real browser; see docs/security/threat-model.md for the manual
+// check that covers it.
+func TestServiceWorkerCachesNoAuthenticatedPages(t *testing.T) {
 	rec := get(t, "/sw.js")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{
-		`const PAGES_CACHE = "webmail-pages-`, // a cache distinct from the shell
-		`"session-ended"`,                     // the purge trigger
-		"caches.delete(PAGES_CACHE)",          // the purge itself
-		"purgePages",                          // used on a bounced navigation too
+
+	for _, unwanted := range []string{
+		`const PAGES_CACHE`, // no cache for rendered pages
+		"putIfCacheable",    // the old store-any-response helper
+		"stampCachedAt",     // and its age stamp
+		"PAGE_CACHE_MAX_AGE_MS",
 	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("sw.js missing %q:\n%s", want, body)
+		if strings.Contains(body, unwanted) {
+			t.Errorf("sw.js still contains %q, so a navigation response can be stored:\n%s", unwanted, body)
 		}
 	}
-	// The shell must not be the same cache the pages live in.
-	if strings.Contains(body, `const PAGES_CACHE = "webmail-shell-`) {
-		t.Error("the page cache reuses the shell cache name")
+
+	// The one cache.put must sit on the static-asset path, guarded by
+	// isCacheableAsset; a put reachable from the navigation path would store an
+	// authenticated page.
+	puts := strings.Count(body, "cache.put(")
+	if puts != 1 {
+		t.Errorf("sw.js calls cache.put %d times, want exactly the one on the static-asset path", puts)
 	}
-	// Both the navigation path and the htmx-fragment path must notice an expired
-	// session, or a fragment fetch can leave the previous session's pages cached.
-	if got := strings.Count(body, "isLoginResponse(response)"); got < 2 {
-		t.Errorf("isLoginResponse(response) appears %d times, want it on both the navigation and the fragment path", got)
+	if !strings.Contains(body, "if (isCacheableAsset(response))") {
+		t.Error("the asset cache.put is not guarded by isCacheableAsset")
 	}
-	if got := strings.Count(body, "purgePages("); got < 2 {
-		t.Errorf("purgePages( appears %d times, want the session-end signal and the bounced-request paths", got)
+
+	// Navigations still fall back to the public offline document, and only to it.
+	offlineDoc := strings.Index(body, "caches.match(OFFLINE_URL)")
+	plain503 := strings.Index(body, `plainResponse(503, "Offline")`)
+	if offlineDoc < 0 || plain503 < 0 || offlineDoc > plain503 {
+		t.Fatalf("offline fallback missing or out of order (offline=%d 503=%d):\n%s", offlineDoc, plain503, body)
+	}
+	if !strings.Contains(body, `const OFFLINE_URL = "/static/offline.html"`) {
+		t.Error("the offline fallback is not the public offline document")
 	}
 }
 
-// TestServiceWorkerBoundsPageCacheAge proves a cached page cannot be served
-// offline forever: it is stamped with when it was stored, the offline fallback
-// refuses one older than the cap, and refusal drops the stale entry and falls
-// through to the offline document. This bounds the boundary-6 residual — a
-// session that ends server-side (idle TTL) with no navigation the worker can
-// observe — which the worker cannot close from the client because it cannot
-// read the HttpOnly cookie or verify a session offline.
-func TestServiceWorkerBoundsPageCacheAge(t *testing.T) {
+// TestServiceWorkerPurgesLegacyPageCaches proves a browser that stored pages
+// under the previous contract drops them: the worker deletes any
+// webmail-pages-* cache on activate (so an upgrade cleans up without a
+// navigation) and on every session-end signal.
+func TestServiceWorkerPurgesLegacyPageCaches(t *testing.T) {
 	rec := get(t, "/sw.js")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		"const PAGE_CACHE_MAX_AGE_MS = 12 * 60 * 60 * 1000", // aligned to the default 12h idle TTL
-		`"X-Webmail-Cached-At"`,                             // the time a page was stored
-		"CACHED_AT_HEADER",                                  // one spelling for the stamp and the check
-		"stampCachedAt(",                                    // the page is stamped when stored
-		"if (!isPageExpired(cached))",                       // an expired page is not served
-		"Date.now() -",                                      // the age comparison
-		"await pages.delete(request)",                       // the stale entry is dropped
+		`const PAGE_CACHE_PREFIX = "webmail-pages-`,
+		`"session-ended"`,
+		"purgeSessionCaches()",
+		`if (name.startsWith(PAGE_CACHE_PREFIX))`,
+		"caches.delete(name)",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("sw.js missing %q:\n%s", want, body)
 		}
 	}
-
-	// The age check must sit inside the offline fallback, ordered before the drop
-	// and the offline document, so expiry falls through to offline.html and then
-	// the plain 503 rather than serving the stale page.
-	ageCheck := strings.Index(body, "if (!isPageExpired(cached))")
-	dropStale := strings.Index(body, "await pages.delete(request)")
-	offlineDoc := strings.Index(body, "caches.match(OFFLINE_URL)")
-	plain503 := strings.Index(body, `plainResponse(503, "Offline")`)
-	if ageCheck < 0 || dropStale < 0 || offlineDoc < 0 || plain503 < 0 {
-		t.Fatalf("sw.js is missing part of the aged offline fallback (check=%d drop=%d offline=%d 503=%d):\n%s",
-			ageCheck, dropStale, offlineDoc, plain503, body)
+	// Activate and the message handler must both purge; one of them alone leaves
+	// an upgrading browser holding the old pages until the other fires.
+	if got := strings.Count(body, "purgeSessionCaches()"); got < 3 {
+		t.Errorf("purgeSessionCaches() appears %d times, want its definition plus the activate and session-end call sites", got)
 	}
-	if !(ageCheck < dropStale && dropStale < offlineDoc && offlineDoc < plain503) {
-		t.Errorf("offline fallback order wrong: ageCheck=%d dropStale=%d offlineDoc=%d plain503=%d; want age check, then drop, then offline.html, then 503",
-			ageCheck, dropStale, offlineDoc, plain503)
-	}
-
-	// Only the page cache is aged; the public shell path must not be stamped.
-	if !strings.Contains(body, "cacheName === PAGES_CACHE ? stampCachedAt(response.clone()) : response.clone()") {
-		t.Errorf("sw.js must stamp the page cache only, leaving the shell cache-first path untouched:\n%s", body)
+	// A bounced navigation still drops the legacy cache on contact.
+	if !strings.Contains(body, "if (response.redirected || isLoginResponse(response))") {
+		t.Errorf("the navigation path no longer notices an ended session:\n%s", body)
 	}
 }
 
@@ -327,7 +325,15 @@ func TestPwaScriptSignalsSessionBoundaries(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"session-ended", "/logout", "/login", "postMessage", `"submit"`} {
+	for _, want := range []string{
+		"session-ended", "/logout", "/login", "postMessage", `"submit"`,
+		// The sign-in form on screen is the other demonstrable session end: it is
+		// what a bounced request or a sign-out leaves behind, and it can arrive as
+		// an htmx swap with no navigation for the worker to see.
+		`form[action="/login"]`,
+		`"htmx:afterSwap"`,
+		"signalIfLoginFormShown",
+	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("pwa.js missing %q:\n%s", want, body)
 		}
