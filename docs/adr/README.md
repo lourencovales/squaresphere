@@ -48,6 +48,7 @@ change of status is recorded.
 | [0023](0023-beta-dependency-upgrades.md) | Treat a beta dependency bump as a reviewed commit with its own procedure, not a `go mod tidy`. | accepted |
 | [0024](0024-server-package-split.md) | Stop the `internal/server` split at step 0: keep `internal/mailbox` as the handler vocabulary, extract neither `internal/mailstore` nor `internal/calendarview`, and export no production type for a test. | accepted |
 | [0025](0025-geometry-baseline-tolerances.md) | Pin the geometry baseline's tolerances at 2px, 2 percentage points and 0px, each for a stated failure it prevents. | accepted (v1.10) |
+| [0026](0026-envelope-cache-date-index.md) | Carry the envelope list order in one composite date index (`internaldate DESC` nulls-last plus a `uid` tiebreak) and drop the seven columns nothing read, rather than add a sort-date column or a functional index. | accepted (v1.11) |
 
 ## Superseded decisions
 

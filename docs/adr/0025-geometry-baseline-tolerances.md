@@ -1,6 +1,6 @@
 # Geometry baseline tolerances: 2px, 2 points, and zero
 
-**Status:** accepted (v1.10, recorded v2.1). The mechanism it governs is
+**Status:** accepted (v1.10). Recorded here in v2.1; the mechanism it governs is
 `tools/browser-smoke/cmd/geometry`; the values live in
 `tools/browser-smoke/geometry-baseline.json`, per metric.
 
