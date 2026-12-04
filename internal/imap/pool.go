@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
@@ -40,6 +41,83 @@ const (
 
 // ErrPoolClosed reports that Acquire was called on a closed Pool.
 var ErrPoolClosed = errors.New("imap: pool is closed")
+
+// TrafficCounter tallies the IMAP work one request causes: every command sent
+// on a pooled connection, and every pool acquire. It exists so the fan-out a
+// render costs is measurable against a real server rather than inferred from the
+// source, because the cached-socket benchmarks cannot show it.
+//
+// The counter is carried in the request context (see WithTrafficCounter), so the
+// pool and the command helpers attribute their work to whoever attached one and
+// keep working unchanged when nobody did.
+type TrafficCounter struct {
+	commands atomic.Int64
+	acquires atomic.Int64
+}
+
+// NewTrafficCounter returns a zeroed counter.
+func NewTrafficCounter() *TrafficCounter { return &TrafficCounter{} }
+
+// Commands reports how many IMAP commands were issued under the counter.
+func (t *TrafficCounter) Commands() int64 {
+	if t == nil {
+		return 0
+	}
+	return t.commands.Load()
+}
+
+// Acquires reports how many pool connections were checked out under the counter.
+func (t *TrafficCounter) Acquires() int64 {
+	if t == nil {
+		return 0
+	}
+	return t.acquires.Load()
+}
+
+// LogValue renders the tally as a group, so one debug record carries both counts.
+func (t *TrafficCounter) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Int64("commands", t.Commands()),
+		slog.Int64("acquires", t.Acquires()),
+	)
+}
+
+// trafficCounterKey is unexported so nothing outside this package can attach or
+// read a counter under a different type.
+type trafficCounterKey struct{}
+
+// WithTrafficCounter returns ctx carrying counter. Commands and acquires issued
+// on connections checked out or used with the returned context are added to it.
+func WithTrafficCounter(ctx context.Context, counter *TrafficCounter) context.Context {
+	return context.WithValue(ctx, trafficCounterKey{}, counter)
+}
+
+// StartTraffic returns ctx with a counter and that counter. A context that
+// already carries one is left alone and its counter returned, so one request is
+// tallied exactly once however many layers start counting it.
+func StartTraffic(ctx context.Context) (context.Context, *TrafficCounter) {
+	if c := trafficFrom(ctx); c != nil {
+		return ctx, c
+	}
+	counter := NewTrafficCounter()
+	return WithTrafficCounter(ctx, counter), counter
+}
+
+// trafficFrom returns the counter ctx carries, or nil when it carries none.
+func trafficFrom(ctx context.Context) *TrafficCounter {
+	if ctx == nil {
+		return nil
+	}
+	counter, _ := ctx.Value(trafficCounterKey{}).(*TrafficCounter)
+	return counter
+}
+
+// countCommand records one IMAP command sent under ctx.
+func countCommand(ctx context.Context) {
+	if counter := trafficFrom(ctx); counter != nil {
+		counter.commands.Add(1)
+	}
+}
 
 // PoolOptions tune a Pool. The zero value is usable.
 type PoolOptions struct {
@@ -240,6 +318,9 @@ func (p *Pool) Acquire(ctx context.Context) (*Conn, error) {
 		return nil, ErrPoolClosed
 	case p.sem <- struct{}{}:
 	}
+	if counter := trafficFrom(ctx); counter != nil {
+		counter.acquires.Add(1)
+	}
 
 	c, err := p.checkout(ctx)
 	if err != nil {
@@ -398,6 +479,10 @@ func (p *Pool) probeConn(ctx context.Context, c *Client) error {
 // caller gets an error instead of waiting out the timeout for a reply that will
 // never come.
 func boundedWait(ctx context.Context, timeout time.Duration, client *Client, fn func() error) error {
+	// Every command exchange, including the liveness probe, the LOGIN and the
+	// revive re-SELECT, goes through here, so this is the one place that sees
+	// the whole command count for a request.
+	countCommand(ctx)
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 

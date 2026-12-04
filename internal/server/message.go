@@ -424,6 +424,14 @@ func (s *Server) messageView(ctx context.Context, user *AuthUser, folder string,
 // explicit dark-mail override from the message URL. origin is the request's
 // scheme+host, used to build the message-frame CSP.
 func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder string, page int, uid uint32, back string, dark darkMailOverride, policy sanitize.RemotePolicy, origin string) MessageView {
+	ctx, traffic := imap.StartTraffic(ctx)
+	defer func() {
+		// The open's fan-out at debug, by the same policy as the list's: one
+		// record per open carrying the command and acquire counts, visible from
+		// the log level rather than a flag.
+		s.logger.DebugContext(ctx, "message view: imap traffic",
+			"request_id", RequestID(ctx), "route", "open", "folder", folder, "uid", uid, "imap", traffic)
+	}()
 	backLink := resolveBackTarget(back, folder, page)
 	view := MessageView{Folder: folder, Page: page, UID: uid, BackURL: backLink.Href, BackGetURL: backLink.Get, BackLabel: backLink.Label, CSRFToken: user.CSRFToken,
 		MoveAvailable: s.moveAvailable(ctx, user), darkMail: user.DarkMail, darkOverride: dark}
