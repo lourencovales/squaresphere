@@ -434,7 +434,7 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 	}()
 	backLink := resolveBackTarget(back, folder, page)
 	view := MessageView{Folder: folder, Page: page, UID: uid, BackURL: backLink.Href, BackGetURL: backLink.Get, BackLabel: backLink.Label, CSRFToken: user.CSRFToken,
-		MoveAvailable: s.moveAvailable(ctx, user), darkMail: user.DarkMail, darkOverride: dark}
+		darkMail: user.DarkMail, darkOverride: dark}
 	if uid != 0 {
 		view.ReplyURL = composePrefillURL("reply", folder, uid)
 		view.ReplyAllURL = composePrefillURL("reply-all", folder, uid)
@@ -456,6 +456,13 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 		// first folder cannot hang the request.
 		pageData := s.messagePage(ctx, user, folder, page, listFilter{})
 		view.HasPrev, view.HasNext, view.PrevURL, view.NextURL = neighborLinks(pageData.Messages, folder, page, uid, back)
+		// MOVE is an account-wide capability, so the page the neighbours came from
+		// has already asked for it in this same invocation: asking again would cost
+		// another pooled connection, a liveness NOOP and a CAPABILITY for a value
+		// that cannot differ.
+		view.MoveAvailable = pageData.MoveAvailable
+	} else {
+		view.MoveAvailable = s.moveAvailable(ctx, user)
 	}
 	if s.opener == nil {
 		s.logger.ErrorContext(ctx, "message view: no message source is configured",
