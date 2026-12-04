@@ -65,7 +65,7 @@ A single VEVENT: title, time window, all-day flag, timezone, location, notes, an
 _Avoid_: appointment, entry, item.
 
 **Agenda**:
-The upcoming-events view: events over a fixed window, grouped by day with per-calendar colour dots. A list, not a grid; the day/week/month views (v0.5) and the day/week hour grid (v0.8) are separate views.
+The upcoming-events view: events over a fixed window, grouped by day with per-calendar colour dots. A list, not a grid; the day/week/month views and the day/week hour grid are separate views.
 _Avoid_: calendar view, schedule, month view. _See also_: hour grid.
 
 **Hour grid**:
@@ -101,7 +101,7 @@ _Avoid_: rule editor, form, GUI.
 ### Realtime
 
 **IDLE watcher**:
-A dedicated IMAP connection per watched mailbox that issues IMAP IDLE and reports mailbox changes onto the update bus. v0.2 keys watchers per user + mailbox — INBOX pinned plus the viewed folder, capped at two per user.
+A dedicated IMAP connection per watched mailbox that issues IMAP IDLE and reports mailbox changes onto the update bus. Watchers are keyed per user + mailbox — INBOX pinned plus the viewed folder, capped at two per user.
 _Avoid_: listener, poller, notifier.
 
 **Update bus**:
@@ -147,7 +147,7 @@ The one notice for "there is nothing here", `.panel.empty-state`: a muted line o
 _Avoid_: blank slate, zero state, placeholder.
 
 **Mode bar**:
-The keyboard, drawn (v1.9): a band inside the status footer, above the connectivity line, holding a mode badge and that mode's clickable key/label pairs. Hidden below `48rem`, where there is no keyboard to describe.
+The keyboard: a band inside the status footer, above the connectivity line, holding a mode badge and that mode's clickable key/label pairs. Hidden below `48rem`, where there is no keyboard to describe.
 _Avoid_: shortcut bar, hotkey bar, status bar.
 
 **Pinned footer**:

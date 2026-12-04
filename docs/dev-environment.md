@@ -5,8 +5,8 @@ provided IMAP/SMTP server and a local Postgres cluster. No Docker is involved
 anywhere in the build or the tests.
 
 **Read [Gotchas for the next agent](#gotchas-for-the-next-agent) before you
-trust a measurement.** That section is why this file exists: every entry in it
-once looked like a broken page and was actually a broken environment.
+trust a measurement.** That section is why this file exists: most entries in it
+look like a broken page and are a broken environment.
 
 ## What runs where
 
@@ -265,8 +265,7 @@ findings, `cmd/shots` captures the surface set, `cmd/geometry` is the drift guar
   creates and removes — **not** in INBOX. `fixtures_test.go` passes that folder
   to `scripts/seed-mail.sh` and `scripts/reset-mail.sh`; their optional second
   argument defaults to `INBOX`, so `scripts/seed-mail.sh test1` still loads the
-  capture fixture. The isolation landed in `2c24e57`, and
-  `TestFixtureCorpusResetLeavesInboxCorpus` plus
+  capture fixture. `TestFixtureCorpusResetLeavesInboxCorpus` plus
   `TestFixtureResetDefaultInboxKeepsNonCorpusMail` guard it, so a screenshot,
   smoke run or measurement taken after a full suite run sees the capture corpus
   the fixture left in INBOX. Seed once (`scripts/seed-mail.sh test1`) after a
@@ -278,22 +277,13 @@ findings, `cmd/shots` captures the surface set, `cmd/geometry` is the drift guar
   report zero rows against a perfectly healthy mailbox (and, worse, against a
   populated one during a render you then trust). Check the mailbox over IMAP, the
   render through the app.
-  **Corrected 2026-11-19.** Until this bullet was rewritten it recorded the
-  opposite and prescribed a protocol — "the root suite empties `test1`'s INBOX,
-  so re-seed `scripts/seed-mail.sh test1` after every full suite run". That was
-  true while the fixture test reset INBOX, and it made the mandated gate one
-  forgotten step away from a screenshot of an empty mailbox; folder isolation
-  removed the trap, so the protocol is deleted rather than left to be obeyed.
-  Background and the ranked options:
-  [`../.scratch/webmail-v1.10/backlog.md`](../.scratch/webmail-v1.10/backlog.md),
-  [`recon-fixture-isolation.md`](../.scratch/webmail-v1.10/recon-fixture-isolation.md).
 - **Ad-hoc `chromedp` probes hang an agent's shell; use the harness.**
   `tools/browser-smoke/cmd/{smoke,shots,diag,geometry}` already own browser
-  lifetime, timeouts and output. Two hand-written probes in v1.10 deadlocked an agent's
-  shell for over four minutes: the probe printed an error and exited without
-  closing stdout, so the reading side never saw EOF — and killing the wrapper
-  with `timeout` does not kill the child, so the hang outlives the command that
-  looked like it ended. If a probe is genuinely unavoidable: redirect its output
+  lifetime, timeouts and output. A hand-written probe can deadlock an agent's
+  shell for minutes: one that exits without closing stdout leaves the reading
+  side with no EOF, and killing the wrapper with `timeout` does not kill the
+  child, so the hang outlives the command that looked like it ended. If a probe
+  is genuinely unavoidable: redirect its output
   to a file (never to the shell's stdout), close stdin, and kill anything
   running longer than about three minutes — including its
   `chrome-headless-shell` children, which are not reparented to the wrapper.

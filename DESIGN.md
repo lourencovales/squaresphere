@@ -331,8 +331,8 @@ one block at the end rather than scattered through the alphabet
 (`TestContactsListSortsByNameCaseInsensitively`,
 `TestContactRowsSortsByPathOnATiedName`). A delete confirmation is not a page: it
 replaces one, so it is a panel at `--measure-dialog`, centred inside the shell —
-except the calendar's, which keeps the placement v1.6 gave it: the page inset as a
-margin, not a centred column.
+except the calendar's, which is inset as a margin on the page, not a centred
+column.
 
 **Controls.** Every text field, select, button and textarea takes
 `--control-height` (`2.25rem`) and one padding, `--control-pad-block` ×
@@ -438,8 +438,7 @@ one-pixel `border` plus `rounded.base` on a `surface` panel against `bg`;
 a control's separation is its `border-control` edge and `control-bg` fill.
 Anything that needs to read as raised uses `surface` on top of `surface-muted`,
 not a shadow. An element that needs to read as transient (the offline banner)
-positions itself, it does not float. The everforest dark palette added no
-shadow, blur or gradient: its panels separate by surface tone alone.
+positions itself, it does not float.
 
 No rule declares a `box-shadow`, a `filter: blur()`, a gradient or a
 `backdrop-filter`, and each component's test holds the ban inside the rule it
@@ -493,9 +492,7 @@ element is never partially rounded.
   `TestAppCSSPanelIsOneRule` scans those two and fails a padding override that
   states no reason.
 
-  Nothing spans the page above the two panes (v2.0 ticket 08d: the band that did
-  was rejected — it crossed the sidebar it had nothing to do with, and it
-  duplicated the filter row). The folder on screen is named by the sidebar's own
+  Nothing spans the page above the two panes. The folder on screen is named by the sidebar's own
   folder list — the loaded row's `aria-current` and selected ink, and below
   `48rem` the current chip of the strip — with no separate visible title: the
   `h1` above that list keeps the page's one heading and the document's
@@ -655,7 +652,7 @@ element is never partially rounded.
   (`TestAppCSSPinsTheFooterToTheViewportBottom`). The word carries the state, so
   the ink stays the metadata tone and the footer never becomes a second banner;
   while a selection is on screen it reserves the docked bar's height.
-- **Mode bar** — the keyboard, drawn (v1.9). A band inside the footer, above the
+- **Mode bar** — the keyboard, drawn. A band inside the footer, above the
   connectivity line, holding a mode badge — a solid `accent` tile with square
   corners and a tracked uppercase word in `accent-contrast` — then that mode's
   key/label pairs, and the command hint at the right end. Each pair is a real
@@ -876,14 +873,13 @@ element is never partially rounded.
 - **Error state** — `danger` text placed at the point of failure, with the
   control that caused it still visible and correctable.
 
-### v1.5 adds no token
+### The triage components add no token
 
 The triage components above change no part of the colour contract. Every value
 they use — `bg`, `surface`, `surface-muted`, `text`, `text-muted`, `border`,
 `border-control`, `control-bg`, `accent`, `danger`, `focus` — is a token already
-declared in both palettes in `## Themes`; v1.5 adds no name to either palette and
-changes no value, so the table and its contrast measurements are exactly as
-v1.2–v1.4 left them. The new surfaces introduce no shadow, blur or gradient
+declared in both palettes in `## Themes`, and no value changes. The new surfaces
+introduce no shadow, blur or gradient
 (separation stays a one-pixel `border` plus surface tone), no second accent (the
 quick filter, action bar and search page lead with the same single primary a
 surface already had), and no layer. The one state they add — which rows are

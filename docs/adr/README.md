@@ -47,6 +47,7 @@ change of status is recorded.
 | [0022](0022-login-lockout-policy.md) | Lock out logins with two counters (keyed 5, coarse 50) in one carried 15-minute window, not configurable. | accepted (v2.1) |
 | [0023](0023-beta-dependency-upgrades.md) | Treat a beta dependency bump as a reviewed commit with its own procedure, not a `go mod tidy`. | accepted |
 | [0024](0024-server-package-split.md) | Stop the `internal/server` split at step 0: keep `internal/mailbox` as the handler vocabulary, extract neither `internal/mailstore` nor `internal/calendarview`, and export no production type for a test. | accepted |
+| [0025](0025-geometry-baseline-tolerances.md) | Pin the geometry baseline's tolerances at 2px, 2 percentage points and 0px, each for a stated failure it prevents. | accepted (v1.10) |
 
 ## Superseded decisions
 

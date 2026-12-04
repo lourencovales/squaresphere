@@ -130,7 +130,7 @@ and creates/deletes a CalDAV event, so reruns are idempotent. Its `COMPOSE-SEND`
 check runs one real SMTP transaction to the probe's own mailbox under a unique
 subject, then expunges the delivered INBOX copy and the \Sent copy the app filed,
 so it is idempotent too. It drives that send from a whole-page `/compose` (no
-`#mail-pane`), which is the shape whose completion used to vanish: a retarget to
+`#mail-pane`), which is the shape whose completion vanishes: a retarget to
 `#mail-pane` matches nothing there, and htmx drops a response whose retarget
 matches nothing. Its
 `CALENDAR-VIEWS` check switches the calendar between month, week, and day,
@@ -187,8 +187,7 @@ exercise the filter-script delete branch gets, since no ordinary probe leaves a
 
 ## The geometry baseline
 
-`cmd/geometry` is the answer to "every rendered number in v1.10 was checked by
-an agent squinting at a PNG". It renders the app in the real engine, reads the
+`cmd/geometry` renders the app in the real engine, reads the
 boxes with `getBoundingClientRect`, and compares each number with a committed
 baseline. A stylesheet edit that moves a chrome height, a row pitch, a lane
 width or an alignment edge fails the command instead of being found by eye.
@@ -248,14 +247,13 @@ fixture corpus, so the run measures rows rather than an empty page.
 
 Viewports 390×844, 768×900, 1440×900 and 2560×1440; colour schemes emulated
 per pass through `prefers-color-scheme`, so `meta name="color-scheme"` and the
-dark `@media` block both resolve before the first paint. The reference figures
-this pins come from the v1.10 tickets: the phone chrome above the first row,
-ticket 04's 44px row pitch, ticket 05's 156 / 534 / 590px subject lane at
-390 / 768 / 1440, ticket 02's compose field pitch, ticket 09's 80px calendar
-week-row floor, ticket 15's 95.9px and 185.9px week rows (the same floor grown to
-its share of a 1440×900 and a 2560×1440 window), the bounded search results column
-(516px of subject lane at every width above the phone, against 944px and 2064px
-while the results ran the full window), and ticket 01's content edge.
+dark `@media` block both resolve before the first paint. The metrics pin: the
+phone chrome above the first row, a 44px row pitch, a 156 / 534 / 590px subject
+lane at 390 / 768 / 1440, the compose field pitch, an 80px calendar week-row
+floor, 95.9px and 185.9px week rows (the same floor grown to its share of a
+1440×900 and a 2560×1440 window), the bounded search results column (516px of
+subject lane at every width above the phone, against 944px and 2064px while the
+results ran the full window), and the content edge.
 
 2560×1440 is the **large-display** width, added because 1440 is exactly where a
 page cap is nearly invisible: the 84rem shell leaves 48px gutters there, so a
@@ -305,34 +303,17 @@ result page, so seed the fixture first (see the gotchas below).
 
 The agenda route needs a calendar with at least one event in its 30-day window:
 the view renders no day heading for a day with nothing on it, so an empty calendar
-never matches the route's ready selector. The run no longer leaves that to a
-hand-made fixture, because that fixture ages out: the events that let the capture
-run on 2026-12-01 were yesterday's by 2026-12-02, so every route's step waited on
-a heading that could not appear and the whole run aborted with exit 2 and no
-metrics. `cmd/geometry` now signs in over HTTP with the dev credentials, puts a
-`spike-event-geometry-agenda` event at tomorrow noon — inside `[today, today+30)`
+never matches the route's ready selector. `cmd/geometry` creates
+`spike-event-geometry-agenda` at tomorrow noon — inside `[today, today+30)`
 whenever the run starts — through the app's own create form, reuses one an
 interrupted run left behind, and deletes it again after the capture. The title
 carries the probe's `spike-event-` prefix, so a killed run's leftover is still
 swept by `cmd/smoke`.
 
-### Tolerances, and why they are what they are
+### Tolerances
 
-- **2px for every edge, pitch and height.** Subpixel layout puts a few tenths
-  between two runs of the same stylesheet (fractional rems, baseline centring,
-  font metrics), and 2px is still finer than any deliberate spacing change: the
-  smallest rung above zero on the spacing ladder is 4px. A tolerance wide enough
-  to hide a 4px move would be hiding the step the design system actually has.
-- **2 percentage points for a content-fill proportion**, which is 51px of a
-  2560 window: the same argument in the metric's own unit — finer than any
-  deliberate change to a cap, wide enough to absorb subpixel layout.
-- **0px for horizontal overflow.** The grammar forbids a page that scrolls
-  sideways, so the only correct value is exactly zero. `scrollWidth` is an
-  integer count of layout overflow, so the browser rounds it: overflow below
-  half a pixel can read as 0 and pass. The tolerance is zero because the correct
-  value is zero — no rounding is allowed for in the metric — not because the
-  number is exact; a half-pixel of overflow is a page that scrolls that simply
-  can't be seen from this reading.
+Each metric's tolerance is in `geometry-baseline.json` and is checked against it.
+The ruling behind the three values (2px, 2 percentage points, 0px) is ADR-0025.
 
 A metric the baseline has no entry for is a failure, not a new pass: adding a
 metric obliges a deliberate `-update` with the new number reviewed in the diff.
@@ -401,8 +382,7 @@ Limits, not plans:
 - **Rows carrying both a flag and an attachment are not measured.** The fixture
   mail has no real attachment, so `mail.subject-lane` pins the no-glyph lane
   only; the 0/16/36px subject-origin drift is a recorded open debt
-  (`.scratch/webmail-v1.10/backlog.md` item 5) that a fixture without an
-  attachment cannot exercise.
+  that a fixture without an attachment cannot exercise.
 - **The reader and an in-pane compose are not measured.** The harness never
   opens a message or clicks Compose, so `.message-view` inside a wide
   `.mail-pane` and a reply's compose section have no metric: their centring and
@@ -445,9 +425,9 @@ Limits, not plans:
 - **Warm cache:** the message-list checks read the app's envelope cache. After a
   re-seed (`scripts/seed-mail.sh test1`), restart the app
   so its first long poll reconciles the cache before you run the probes (it does
-  so in well under a second). The integration suite no longer empties `test1`'s
-  INBOX — it seeds and resets its own `FixtureCorpus` folder — so a re-seed is
-  only needed after an experiment that changed INBOX, not after `go test ./...`.
+  so in well under a second). `go test ./...` leaves `test1`'s INBOX untouched —
+  the integration fixture seeds and resets its own `FixtureCorpus` folder — so a
+  re-seed is only needed after an experiment that changed INBOX.
 - **`CALENDAR-GRID` presses and types for real.** The box-body press goes over CDP
   mouse input and the keyboard rung goes over CDP key events (`pressKey`, which
   dispatches keydown/keyup rather than typing runes), so the check depends on
