@@ -2,21 +2,140 @@ package server
 
 import (
 	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"io/fs"
 	"net/http"
+	"path"
+	"strings"
+	"sync"
 	"time"
 )
 
-// serveAsset serves one file from the embedded static tree, for files that must
-// be reachable at the origin root (/sw.js, the manifest). The caller sets the
-// content type and any cache headers.
-func serveAsset(w http.ResponseWriter, r *http.Request, static fs.FS, name string) {
-	data, err := fs.ReadFile(static, name)
+// assetCache serves files from the embedded static tree with a content-addressed
+// validator. A file's ETag is the SHA-256 of its bytes, computed here and
+// nowhere else: there is no version string to bump by hand, so the validator
+// cannot drift from the file it names. URLs are therefore cacheable but mutable
+// (`Cache-Control: no-cache`), and a repeat visit revalidates to a 304 instead
+// of re-downloading ~280 KB of CSS and JS.
+//
+// Content-hashed URLs (/static/<hash>/app.css) would let the assets be immutable
+// instead, but the URLs are emitted by templates/base.html, and turning them
+// into a template function means teaching internal/web a second function table;
+// that is a separate change, so the validator carries the versioning for now.
+//
+// Text assets are also gzipped on demand. There is no compression middleware in
+// this server and no reverse proxy compression is documented (docs/deployment.md
+// shows a bare `reverse_proxy`/`proxy_pass`), so compressing here is not a second
+// pass over already-compressed bytes.
+type assetCache struct {
+	static fs.FS
+	// files holds one *cachedAsset per name, read once: the embedded tree cannot
+	// change under a running process.
+	files sync.Map
+}
+
+// cachedAsset is one static file with the validators and bodies it is served
+// with: the identity ETag, plus the gzipped body and its own ETag (a strong
+// validator must differ between representations). Both bodies are held for the
+// process lifetime, so a conditional request costs a hash comparison and no
+// recompression.
+type cachedAsset struct {
+	body   []byte
+	etag   string
+	gzBody []byte
+	gzETag string
+}
+
+// gzipMinSize is where compressing a static file starts to pay for itself; below
+// it the gzip envelope costs more than the saving.
+const gzipMinSize = 1024
+
+func newAssetCache(static fs.FS) *assetCache { return &assetCache{static: static} }
+
+// load reads one static file and remembers its hash, gzipped body and ETags.
+func (c *assetCache) load(name string) (*cachedAsset, error) {
+	if v, ok := c.files.Load(name); ok {
+		return v.(*cachedAsset), nil
+	}
+	body, err := fs.ReadFile(c.static, name)
+	if err != nil {
+		return nil, err
+	}
+	a := &cachedAsset{body: body, etag: etagOf(body)}
+	if compressible(name) && len(body) >= gzipMinSize {
+		var buf bytes.Buffer
+		zw, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+		if err == nil {
+			_, err = zw.Write(body)
+		}
+		if cerr := zw.Close(); err == nil {
+			err = cerr
+		}
+		if err == nil {
+			a.gzBody = buf.Bytes()
+			a.gzETag = etagOf(a.gzBody)
+		}
+	}
+	c.files.Store(name, a)
+	return a, nil
+}
+
+// etagOf returns a strong validator for one representation.
+func etagOf(body []byte) string {
+	sum := sha256.Sum256(body)
+	return `"` + hex.EncodeToString(sum[:16]) + `"`
+}
+
+// compressible reports whether a name's content type is worth gzipping.
+func compressible(name string) bool {
+	switch path.Ext(name) {
+	case ".css", ".js", ".html", ".json", ".svg", ".webmanifest", ".txt":
+		return true
+	}
+	return false
+}
+
+func acceptsGzip(r *http.Request) bool {
+	return strings.Contains(r.Header.Get("Accept-Encoding"), "gzip")
+}
+
+// serve writes one static file. Headers the caller already set (the worker's
+// Service-Worker-Allowed, a narrower Cache-Control) are left alone.
+func (c *assetCache) serve(w http.ResponseWriter, r *http.Request, name string) {
+	a, err := c.load(name)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(data))
+	body, etag := a.body, a.etag
+	if a.gzBody != nil && acceptsGzip(r) {
+		body, etag = a.gzBody, a.gzETag
+		w.Header().Set("Content-Encoding", "gzip")
+	}
+	h := w.Header()
+	// The Vary is unconditional: a cache keyed on the URL alone must not hand a
+	// gzip body to a client that asked for none.
+	h.Add("Vary", "Accept-Encoding")
+	if h.Get("Cache-Control") == "" {
+		h.Set("Cache-Control", "no-cache")
+	}
+	h.Set("ETag", etag)
+	h.Set("X-Content-Type-Options", "nosniff")
+	// ServeContent honours If-None-Match against the ETag set above and answers
+	// 304; the mod time is zero because the embedded tree has none.
+	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(body))
+}
+
+// serveStatic is the /static/ handler: the path under the prefix names the file.
+func (c *assetCache) serveStatic(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+	if name == "" || name == "." || strings.HasPrefix(name, "..") {
+		http.NotFound(w, r)
+		return
+	}
+	c.serve(w, r, name)
 }
 
 // routeRegistrar is the one method pair registering a route needs. *http.ServeMux
@@ -39,7 +158,8 @@ func (s *Server) routes(static fs.FS) {
 // method+path patterns so a handler only fires for its method.
 func (s *Server) registerRoutes(reg routeRegistrar, static fs.FS) {
 	if static != nil {
-		reg.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+		assets := newAssetCache(static)
+		reg.Handle("GET /static/", http.StripPrefix("/static/", http.HandlerFunc(assets.serveStatic)))
 		// The service worker must live at the origin root so its scope is the whole
 		// app, and the browser fetches the manifest before the user is signed in, so
 		// neither route is behind requireAuth (ticket v0.6/01).
@@ -48,13 +168,13 @@ func (s *Server) registerRoutes(reg routeRegistrar, static fs.FS) {
 			h.Set("Content-Type", "text/javascript; charset=utf-8")
 			h.Set("Service-Worker-Allowed", "/")
 			h.Set("Cache-Control", "no-cache")
-			serveAsset(w, r, static, "sw.js")
+			assets.serve(w, r, "sw.js")
 		})
 		reg.HandleFunc("GET /manifest.webmanifest", func(w http.ResponseWriter, r *http.Request) {
 			h := w.Header()
 			h.Set("Content-Type", "application/manifest+json")
 			h.Set("Cache-Control", "no-cache")
-			serveAsset(w, r, static, "manifest.webmanifest")
+			assets.serve(w, r, "manifest.webmanifest")
 		})
 	}
 
