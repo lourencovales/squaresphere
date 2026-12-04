@@ -24,8 +24,11 @@ import (
 	"sync/atomic"
 )
 
-// Hook names for the seams ADR-0004 reserves. They are the bus keys: a seam
-// dispatches exactly one name and registers hooks under the same constant.
+// Hook names for the seams that dispatch through the bus today. They are the bus
+// keys: a seam dispatches exactly one name and registers hooks under the same
+// constant. A seam ADR-0004 reserves but nothing dispatches gets no constant
+// here — a declared hook nobody calls advertises an extension point that cannot
+// fire; add the name with the call site that dispatches it.
 const (
 	// HookMessageRender runs before the message HTML body is sanitized, so a
 	// hook can rewrite it. Abort suppresses the HTML render.
@@ -36,12 +39,6 @@ const (
 	// HookFolderList runs after a folder source lists the tree and before it is
 	// marked selected. Abort suppresses the tree.
 	HookFolderList = "folder.list"
-	// HookMessageLoad runs when a message is opened for rendering.
-	HookMessageLoad = "message.load"
-	// HookLoginAfter runs after a successful login.
-	HookLoginAfter = "login_after"
-	// HookSettingsRender runs when the settings page is rendered.
-	HookSettingsRender = "settings.render"
 )
 
 // Outcome is the flow-control value a hook returns.

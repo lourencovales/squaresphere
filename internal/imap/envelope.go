@@ -45,13 +45,13 @@ type Address struct {
 // renders and never body content.
 type Envelope struct {
 	Subject    string    `json:"subject,omitempty"`
-	From       []Address `json:"from,omitempty"`
-	To         []Address `json:"to,omitempty"`
-	Cc         []Address `json:"cc,omitempty"`
+	From       []Address `json:"from,omitzero"`
+	To         []Address `json:"to,omitzero"`
+	Cc         []Address `json:"cc,omitzero"`
 	Date       time.Time `json:"date,omitzero"`
 	MessageID  string    `json:"message_id,omitempty"`
-	InReplyTo  []string  `json:"in_reply_to,omitempty"`
-	References []string  `json:"references,omitempty"`
+	InReplyTo  []string  `json:"in_reply_to,omitzero"`
+	References []string  `json:"references,omitzero"`
 	// HasAttachment is the BODYSTRUCTURE attachment verdict. It is the only
 	// store the app keeps for the paperclip and for the quick filter's
 	// Attachments chip, which reads it back as envelope->>'has_attachment'.
