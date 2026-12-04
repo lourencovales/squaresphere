@@ -463,7 +463,7 @@ func TestLoginPostSuccessCreatesSessionAndRedirects(t *testing.T) {
 		t.Errorf("Location = %q, want /mail", loc)
 	}
 
-	sess := cookieNamed(t, rec, "webmail_session")
+	sess := cookieNamed(t, rec, "__Host-webmail_session")
 	if !sess.HttpOnly || !sess.Secure || sess.SameSite != http.SameSiteLaxMode {
 		t.Errorf("session cookie flags = httponly:%v secure:%v samesite:%v, want true/true/Lax",
 			sess.HttpOnly, sess.Secure, sess.SameSite)
@@ -503,7 +503,7 @@ func TestLoginSessionCSRFTokenDiffersFromCookie(t *testing.T) {
 		t.Fatalf("status = %d, want 303", rec.Code)
 	}
 
-	sess := cookieNamed(t, rec, "webmail_session")
+	sess := cookieNamed(t, rec, "__Host-webmail_session")
 	stored, err := f.sessions.Get(t.Context(), sess.Value)
 	if err != nil {
 		t.Fatalf("stored session: %v", err)
@@ -542,7 +542,7 @@ func TestMailRendersForAuthenticatedSession(t *testing.T) {
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/mail", nil)
-	req.AddCookie(&http.Cookie{Name: "webmail_session", Value: "sid-1"})
+	req.AddCookie(&http.Cookie{Name: "__Host-webmail_session", Value: "sid-1"})
 	rec := httptest.NewRecorder()
 	f.srv.Handler().ServeHTTP(rec, req)
 
@@ -569,7 +569,7 @@ func TestLogoutDestroysSessionAndClearsCookie(t *testing.T) {
 
 	rec := f.post(t, "/logout",
 		url.Values{"csrf_token": {"csrf-2"}},
-		&http.Cookie{Name: "webmail_session", Value: "sid-2"},
+		&http.Cookie{Name: "__Host-webmail_session", Value: "sid-2"},
 	)
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want 303", rec.Code)
@@ -580,7 +580,7 @@ func TestLogoutDestroysSessionAndClearsCookie(t *testing.T) {
 	if f.sessions.count() != 0 {
 		t.Errorf("session row survived logout")
 	}
-	if c := cookieNamed(t, rec, "webmail_session"); c.Value != "" || c.MaxAge >= 0 {
+	if c := cookieNamed(t, rec, "__Host-webmail_session"); c.Value != "" || c.MaxAge >= 0 {
 		t.Errorf("cleared cookie = value %q max-age %d, want empty and expired", c.Value, c.MaxAge)
 	}
 }
@@ -599,7 +599,7 @@ func TestLogoutRejectsMissingCSRF(t *testing.T) {
 	}
 
 	rec := f.post(t, "/logout", url.Values{},
-		&http.Cookie{Name: "webmail_session", Value: "sid-3"},
+		&http.Cookie{Name: "__Host-webmail_session", Value: "sid-3"},
 	)
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want 303", rec.Code)
@@ -653,7 +653,7 @@ func (f *loginFixture) getMail(t *testing.T, id string) *httptest.ResponseRecord
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/mail", nil)
 	if id != "" {
-		req.AddCookie(&http.Cookie{Name: "webmail_session", Value: id})
+		req.AddCookie(&http.Cookie{Name: "__Host-webmail_session", Value: id})
 	}
 	rec := httptest.NewRecorder()
 	f.srv.Handler().ServeHTTP(rec, req)
@@ -1361,14 +1361,14 @@ func TestLoginRotatesPresentedSession(t *testing.T) {
 		"csrf_token": {token},
 		"username":   {"alice@example.org"},
 		"password":   {"s3cret"},
-	}, csrfCookie, &http.Cookie{Name: "webmail_session", Value: "sid-old"})
+	}, csrfCookie, &http.Cookie{Name: "__Host-webmail_session", Value: "sid-old"})
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want 303", rec.Code)
 	}
 	if _, err := f.sessions.Get(t.Context(), "sid-old"); !errors.Is(err, session.ErrNotFound) {
 		t.Error("the pre-login session survived login")
 	}
-	if got := cookieNamed(t, rec, "webmail_session").Value; got == "sid-old" || got == "" {
+	if got := cookieNamed(t, rec, "__Host-webmail_session").Value; got == "sid-old" || got == "" {
 		t.Errorf("session id after rotation = %q, want a fresh id", got)
 	}
 }
@@ -1394,7 +1394,7 @@ func TestLoginEnforcesConcurrentSessionCap(t *testing.T) {
 	if got := f.sessions.count(); got != 3 {
 		t.Errorf("session count = %d, want the cap of 3", got)
 	}
-	newID := cookieNamed(t, rec, "webmail_session").Value
+	newID := cookieNamed(t, rec, "__Host-webmail_session").Value
 	if _, err := f.sessions.Get(t.Context(), newID); err != nil {
 		t.Errorf("the new session was evicted by the cap: %v", err)
 	}
@@ -1420,7 +1420,7 @@ func TestLoginCapKeepsTheSessionItJustCreated(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want 303", rec.Code)
 	}
-	newID := cookieNamed(t, rec, "webmail_session").Value
+	newID := cookieNamed(t, rec, "__Host-webmail_session").Value
 	if _, err := f.sessions.Get(t.Context(), newID); err != nil {
 		t.Errorf("the cap evicted the session the login just created: %v", err)
 	}
@@ -1592,5 +1592,83 @@ func TestMailRejectsUnknownSessionCookie(t *testing.T) {
 	}
 	if f.sessions.count() != 0 {
 		t.Error("a forged cookie created a session")
+	}
+}
+
+// TestSessionCookieIsHostBound pins the __Host- prefix on the session cookie
+// together with the three attributes that make the prefix legal: Secure,
+// Path=/ and no Domain. Without it a sibling subdomain can plant a session
+// cookie of its own (session donation, which writes the reader's drafts and
+// settings into the attacker's account) or shadow the real one and leave the
+// reader in a login loop they cannot clear.
+func TestSessionCookieIsHostBound(t *testing.T) {
+	f := newLoginFixture(t)
+	token, csrfCookie := f.csrfToken(t)
+	rec := f.post(t, "/login", url.Values{
+		"csrf_token": {token},
+		"username":   {"alice@example.org"},
+		"password":   {"s3cret"},
+	}, csrfCookie)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303", rec.Code)
+	}
+
+	sess := cookieNamed(t, rec, "__Host-webmail_session")
+	if !strings.HasPrefix(sess.Name, hostCookiePrefix) || sess.Name == hostCookiePrefix {
+		t.Errorf("session cookie name = %q, want a __Host- prefixed name", sess.Name)
+	}
+	if !sess.Secure {
+		t.Error("session cookie is not Secure; a __Host- cookie without Secure is rejected by the browser")
+	}
+	if sess.Path != "/" {
+		t.Errorf("session cookie Path = %q, want /", sess.Path)
+	}
+	if sess.Domain != "" {
+		t.Errorf("session cookie Domain = %q, want none", sess.Domain)
+	}
+	if !sess.HttpOnly {
+		t.Error("session cookie is not HttpOnly")
+	}
+}
+
+// TestSessionCookieNameCannotLoseTheHostPrefix proves session.cookie_name names
+// the cookie but cannot strip the origin binding: an operator-configured bare
+// name is prefixed rather than honoured as written.
+func TestSessionCookieNameCannotLoseTheHostPrefix(t *testing.T) {
+	f := newLoginFixture(t, func(c *AuthConfig) { c.CookieName = "custom_session" })
+	token, csrfCookie := f.csrfToken(t)
+	rec := f.post(t, "/login", url.Values{
+		"csrf_token": {token},
+		"username":   {"alice@example.org"},
+		"password":   {"s3cret"},
+	}, csrfCookie)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303", rec.Code)
+	}
+
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == "custom_session" {
+			t.Fatalf("an unprefixed session cookie %q was set", c.Name)
+		}
+	}
+	cookieNamed(t, rec, "__Host-custom_session")
+}
+
+// TestLoginIgnoresUnprefixedSessionCookie proves the shadowing attack fails:
+// a session id planted under the old, unprefixed name (the only name a sibling
+// subdomain can set with Domain=) does not authenticate.
+func TestLoginIgnoresUnprefixedSessionCookie(t *testing.T) {
+	f := newLoginFixture(t)
+	f.seedSession(t, "sid-planted", time.Now().Add(time.Hour), time.Now())
+
+	req := httptest.NewRequest(http.MethodGet, "/mail", nil)
+	req.AddCookie(&http.Cookie{Name: "webmail_session", Value: "sid-planted"})
+	rec := httptest.NewRecorder()
+	f.srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d with only an unprefixed cookie, want a 303 to the login page", rec.Code)
+	}
+	if loc := rec.Header().Get("Location"); !strings.HasPrefix(loc, "/login") {
+		t.Errorf("Location = %q, want the login page", loc)
 	}
 }

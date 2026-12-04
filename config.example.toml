@@ -55,6 +55,13 @@ min_conns = 1
 path = ""
 
 [session]
+# Session cookie name. The app always serves it as __Host-<name> (here
+# __Host-webmail_session): the prefix binds the cookie to this exact origin, so
+# a sibling subdomain cannot plant or shadow it. It is legal only for a Secure,
+# Path=/, Domain-less cookie, which is what webmail writes, and a browser only
+# accepts it over HTTPS - reach webmail through TLS directly or via a
+# terminating proxy. (The login form's CSRF cookie carries the same prefix, so
+# plain HTTP could not complete a login either way.)
 cookie_name = "webmail_session"
 ttl = "24h"
 # A session unused for this long is dropped.

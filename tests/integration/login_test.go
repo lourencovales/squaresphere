@@ -327,7 +327,7 @@ func TestLoginWrongPasswordIsGenericAndCountsFailure(t *testing.T) {
 func sessionCookie(t *testing.T, resp *http.Response) *http.Cookie {
 	t.Helper()
 	for _, c := range resp.Cookies() {
-		if c.Name == "webmail_session" {
+		if c.Name == "__Host-webmail_session" {
 			return c
 		}
 	}

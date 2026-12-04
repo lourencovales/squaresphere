@@ -36,8 +36,10 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
-// trafficCookieName is the session cookie the traffic stack's client presents.
-const trafficCookieName = "webmail_session"
+// trafficCookieName is the session cookie the traffic stack's client presents,
+// including the __Host- prefix the server always applies (the configured name
+// is the suffix).
+const trafficCookieName = "__Host-webmail_session"
 
 // trafficCSRF is the CSRF token the stack's session carries, posted by the
 // writes it drives.

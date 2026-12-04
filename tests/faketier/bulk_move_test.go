@@ -36,7 +36,7 @@ import (
 
 // The session cookie the move test's client presents; the name is set on the
 // server's AuthConfig rather than left to its default.
-const bulkMoveCookieName = "webmail_session"
+const bulkMoveCookieName = "__Host-webmail_session"
 
 // bulkMoveStack is the running webmail the endpoint test drives: the HTTP server,
 // the production store over the SQLite cache, and the user the session belongs to.

@@ -35,6 +35,16 @@ const (
 	csrfCookieTTL  = time.Hour
 )
 
+// hostCookiePrefix binds a cookie to the exact origin. A browser accepts a
+// cookie carrying it only when the cookie is Secure, has Path=/ and names no
+// Domain, so a sibling subdomain cannot plant or shadow it: cookie tossing
+// needs a Domain attribute the prefixed cookie can never carry.
+const hostCookiePrefix = "__Host-"
+
+// defaultSessionCookieName is the session cookie's name, before the __Host-
+// prefix is added.
+const defaultSessionCookieName = "webmail_session"
+
 // genericLoginError is the only message shown for a rejected LOGIN. It is
 // deliberately identical for an unknown account and a wrong password so the
 // form cannot be used to enumerate users.
@@ -658,17 +668,29 @@ func (s *Server) maxSessionsPerUser() int {
 	return defaultMaxSessionsPerUser
 }
 
-// cookieName returns the session cookie's configured name.
+// cookieName returns the session cookie's name, always origin-bound. The
+// __Host- prefix is applied here rather than left to the operator: a configured
+// session.cookie_name names the cookie but cannot strip the binding that stops
+// a sibling subdomain planting (session donation) or shadowing it.
+//
+// The prefix is legal only for a Secure, Path=/, Domain-less cookie, which is
+// exactly what setSessionCookie writes. It therefore also requires the browser
+// to see HTTPS — which the login form already requires, since the CSRF cookie
+// carries the same prefix: on plain HTTP the browser drops either cookie and no
+// POST /login can pass validCSRF. A deployment behind a terminating proxy is
+// unaffected (HTTPS to the browser, plain HTTP to the app).
 func (s *Server) cookieName() string {
-	if s.auth.CookieName != "" {
-		return s.auth.CookieName
+	name := s.auth.CookieName
+	if name == "" {
+		name = defaultSessionCookieName
 	}
-	return "webmail_session"
+	return hostCookiePrefix + strings.TrimPrefix(name, hostCookiePrefix)
 }
 
 // setSessionCookie stores the session id. The cookie is HttpOnly (no script
-// access), Secure (TLS only), and SameSite=Lax (top-level navigation only), so
-// it is not sent on cross-site subrequests.
+// access), Secure (TLS only), SameSite=Lax (top-level navigation only), and
+// carries the __Host- prefix from cookieName, so it is neither readable by
+// script nor settable by another origin.
 func (s *Server) setSessionCookie(w http.ResponseWriter, id string, expires time.Time) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     s.cookieName(),

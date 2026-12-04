@@ -655,7 +655,7 @@ func csrfPost(t *testing.T, s *Server, row csrfRoute, path, token string) int {
 	}
 	req := httptest.NewRequest(http.MethodPost, path, body)
 	req.Header.Set("Content-Type", contentType)
-	req.AddCookie(&http.Cookie{Name: "webmail_session", Value: csrfTestSessionID})
+	req.AddCookie(&http.Cookie{Name: "__Host-webmail_session", Value: csrfTestSessionID})
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
 	return rec.Code

@@ -63,7 +63,7 @@ func TestLogoutClosesUserPool(t *testing.T) {
 	body := strings.NewReader(url.Values{"csrf_token": {"csrf-1"}}.Encode())
 	req := httptest.NewRequest(http.MethodPost, "/logout", body)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.AddCookie(&http.Cookie{Name: "webmail_session", Value: "sid-1"})
+	req.AddCookie(&http.Cookie{Name: "__Host-webmail_session", Value: "sid-1"})
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 
