@@ -1629,6 +1629,26 @@ func TestSessionCookieIsHostBound(t *testing.T) {
 	if !sess.HttpOnly {
 		t.Error("session cookie is not HttpOnly")
 	}
+
+	// The header text a browser parses: the prefix is honoured only if the
+	// attribute list carries Secure and Path=/ and no Domain=.
+	var header string
+	for _, h := range rec.Result().Header.Values("Set-Cookie") {
+		if strings.HasPrefix(h, "__Host-webmail_session=") {
+			header = h
+		}
+	}
+	if header == "" {
+		t.Fatalf("no __Host- session cookie in %q", rec.Result().Header.Values("Set-Cookie"))
+	}
+	for _, want := range []string{"Secure", "Path=/", "HttpOnly", "SameSite=Lax"} {
+		if !strings.Contains(header, want) {
+			t.Errorf("Set-Cookie %q lacks %q", header, want)
+		}
+	}
+	if strings.Contains(header, "Domain=") {
+		t.Errorf("Set-Cookie %q carries a Domain attribute, which voids the __Host- prefix", header)
+	}
 }
 
 // TestSessionCookieNameCannotLoseTheHostPrefix proves session.cookie_name names
@@ -1670,5 +1690,118 @@ func TestLoginIgnoresUnprefixedSessionCookie(t *testing.T) {
 	}
 	if loc := rec.Header().Get("Location"); !strings.HasPrefix(loc, "/login") {
 		t.Errorf("Location = %q, want the login page", loc)
+	}
+}
+
+// auditFixture builds a login fixture whose logger writes into a buffer, so a
+// test can assert what an operator would actually see.
+func auditFixture(t *testing.T, opts ...func(*AuthConfig)) (*loginFixture, *bytes.Buffer) {
+	t.Helper()
+	var buf bytes.Buffer
+	f := newLoginFixtureOpts(t, slog.New(slog.NewTextHandler(&buf, nil)), opts...)
+	return f, &buf
+}
+
+// TestLoginAuditsEveryOutcome proves the three login decisions are
+// distinguishable in the log — the brute-force signal the review found missing.
+func TestLoginAuditsEveryOutcome(t *testing.T) {
+	f, logs := auditFixture(t, func(c *AuthConfig) { c.LockoutThreshold = 1 })
+
+	token, csrfCookie := f.csrfToken(t)
+	if rec := f.post(t, "/login", url.Values{
+		"csrf_token": {token},
+		"username":   {"alice@example.org"},
+		"password":   {"s3cret"},
+	}, csrfCookie); rec.Code != http.StatusSeeOther {
+		t.Fatalf("successful login status = %d, want 303", rec.Code)
+	}
+	if out := logs.String(); !strings.Contains(out, "outcome=success") || !strings.Contains(out, "username=alice@example.org") {
+		t.Errorf("success was not audited:\n%s", out)
+	}
+
+	f.auth.err = auth.ErrInvalidCredentials
+	logs.Reset()
+	token, csrfCookie = f.csrfToken(t)
+	if rec := f.post(t, "/login", url.Values{
+		"csrf_token": {token},
+		"username":   {"bob@example.org"},
+		"password":   {"wrong"},
+	}, csrfCookie); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("rejected login status = %d, want 401", rec.Code)
+	}
+	if out := logs.String(); !strings.Contains(out, "outcome=invalid_credentials") || !strings.Contains(out, "username=bob@example.org") {
+		t.Errorf("rejected login was not audited:\n%s", out)
+	}
+
+	logs.Reset()
+	token, csrfCookie = f.csrfToken(t)
+	if rec := f.post(t, "/login", url.Values{
+		"csrf_token": {token},
+		"username":   {"bob@example.org"},
+		"password":   {"wrong"},
+	}, csrfCookie); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("locked-out status = %d, want 429", rec.Code)
+	}
+	if out := logs.String(); !strings.Contains(out, "outcome=locked_out") || !strings.Contains(out, "retry_after_seconds=") {
+		t.Errorf("lockout was not audited:\n%s", out)
+	}
+}
+
+// TestLoginAuditNeverCarriesACredential proves the audit line cannot be replayed
+// or used to guess offline: no password, no session id, no password-derived
+// value.
+func TestLoginAuditNeverCarriesACredential(t *testing.T) {
+	f, logs := auditFixture(t)
+	token, csrfCookie := f.csrfToken(t)
+	rec := f.post(t, "/login", url.Values{
+		"csrf_token": {token},
+		"username":   {"alice@example.org"},
+		"password":   {"s3cret-password"},
+	}, csrfCookie)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303", rec.Code)
+	}
+	sessionID := cookieNamed(t, rec, "__Host-webmail_session").Value
+
+	out := logs.String()
+	for _, secret := range []string{"s3cret-password", sessionID, "enc:s3cret", token} {
+		if strings.Contains(out, secret) {
+			t.Errorf("audit log carries %q:\n%s", secret, out)
+		}
+	}
+}
+
+// TestLoginAuditDoesNotEnumerateUsers proves a failed login for an account that
+// does not exist is logged exactly like a wrong password: an observable
+// difference would turn the log into a user-enumeration oracle.
+func TestLoginAuditDoesNotEnumerateUsers(t *testing.T) {
+	f, logs := auditFixture(t)
+	f.auth.err = auth.ErrInvalidCredentials
+
+	outcomes := make([]string, 0, 2)
+	for _, username := range []string{"nobody@example.org", "alice@example.org"} {
+		logs.Reset()
+		token, csrfCookie := f.csrfToken(t)
+		if rec := f.post(t, "/login", url.Values{
+			"csrf_token": {token},
+			"username":   {username},
+			"password":   {"wrong"},
+		}, csrfCookie); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status for %s = %d, want 401", username, rec.Code)
+		}
+		// Drop the two attributes that legitimately differ (the typed username
+		// and the per-request id and duration) before comparing the rest of the line.
+		var kept []string
+		for field := range strings.FieldsSeq(logs.String()) {
+			if strings.HasPrefix(field, "username=") || strings.HasPrefix(field, "request_id=") ||
+				strings.HasPrefix(field, "time=") || strings.HasPrefix(field, "duration=") {
+				continue
+			}
+			kept = append(kept, field)
+		}
+		outcomes = append(outcomes, strings.Join(kept, " "))
+	}
+	if outcomes[0] != outcomes[1] {
+		t.Errorf("an unknown account and a wrong password log differently:\nunknown: %s\nwrong:   %s", outcomes[0], outcomes[1])
 	}
 }

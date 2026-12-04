@@ -176,6 +176,7 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	reservation, locked := s.reserveAttempt(r, username)
 	if locked {
 		wait := s.lockoutWait(reservation)
+		s.loginAudit(r, username, "locked_out", "retry_after_seconds", wait)
 		w.Header().Set("Retry-After", strconv.Itoa(wait))
 		s.loginError(w, r, http.StatusTooManyRequests, lockoutError(wait), "")
 		return
@@ -184,6 +185,7 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	if err := s.auth.Auth.Authenticate(r.Context(), username, password); err != nil {
 		if errors.Is(err, auth.ErrInvalidCredentials) {
 			// The attempt was reserved above, so this failure is already counted.
+			s.loginAudit(r, username, "invalid_credentials")
 			s.loginError(w, r, http.StatusUnauthorized, genericLoginError, username)
 			return
 		}
@@ -213,6 +215,7 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setSessionCookie(w, sess.ID, sess.ExpiresAt)
+	s.loginAudit(r, username, "success")
 
 	if web.IsHTMX(r) {
 		w.Header().Set("HX-Redirect", "/mail")
@@ -380,6 +383,28 @@ func (s *Server) stopUserWatcher(username string) {
 	if s.realtime != nil {
 		s.realtime.StopUser(username)
 	}
+}
+
+// loginAudit writes one line per login decision at info, the level this repo
+// reserves for a decision or an outcome. It names the submitted username and
+// the client address resolved through the trusted-proxy middleware, and nothing
+// else about the attempt: no password, no password-derived value, and no
+// session id — an audit line that carried a credential or a live token would be
+// worse than the silence it replaced.
+//
+// A rejected login for an account that does not exist logs exactly what a wrong
+// password logs ("invalid_credentials"): the mail server rejects both the same
+// way, and a distinguishable line would make this log a user-enumeration oracle
+// for anyone who can read it. Only the submitted username differs, because it
+// is what the client typed.
+func (s *Server) loginAudit(r *http.Request, username, outcome string, extra ...any) {
+	attrs := []any{
+		"outcome", outcome,
+		"username", username,
+		"client_ip", s.clientIP(r),
+		"request_id", RequestID(r.Context()),
+	}
+	s.logger.InfoContext(r.Context(), "login outcome", append(attrs, extra...)...)
 }
 
 // loginError re-renders the login form with an error message and status. It
