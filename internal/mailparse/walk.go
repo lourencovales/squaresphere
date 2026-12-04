@@ -17,13 +17,29 @@ const maxPartDepth = 20
 // errMaxPartDepth reports a multipart tree that nests past maxPartDepth.
 var errMaxPartDepth = errors.New("multipart nesting exceeds the depth limit")
 
+// maxPartCount bounds how many MIME parts one message may carry, counted across
+// the whole tree and not counting the root body itself. Depth and per-part size
+// are bounded separately; without a count a message of thousands of tiny parts
+// costs thousands of classifications, attachment entries and part paths for a
+// reader who cannot use any of them. A message past the cap is reported as a
+// part error, the same way the depth and no-boundary breaches are, so the rest
+// of the message still renders and the reader is warned.
+const maxPartCount = 1000
+
+// errMaxPartCount reports a message carrying more parts than maxPartCount.
+var errMaxPartCount = errors.New("MIME part count exceeds the limit")
+
 // errNoBoundary reports a multipart part whose Content-Type carried no usable
 // boundary, so its body cannot be split.
 var errNoBoundary = errors.New("multipart part has no boundary parameter")
 
-// walker carries the per-part size cap through the recursive walk.
+// walker carries the per-part size cap and the part count through the recursive
+// walk.
 type walker struct {
 	limit int64
+	// parts counts the parts walked so far, root body excluded, so the cap is a
+	// whole-message budget rather than a per-container one.
+	parts int
 }
 
 // walkResult is the accumulated result of walking one part and its descendants.
@@ -97,6 +113,13 @@ func (w *walker) walk(header headerGetter, body io.Reader, path []int, depth int
 		drain(body)
 		return walkResult{errs: []PartError{{Section: slices.Clone(path), Err: errMaxPartDepth}}}
 	}
+	if depth > 0 {
+		w.parts++
+		if w.parts > maxPartCount {
+			drain(body)
+			return walkResult{errs: []PartError{{Section: slices.Clone(path), Err: errMaxPartCount}}}
+		}
+	}
 
 	mediaType, params := contentTypeOf(header)
 	if strings.HasPrefix(mediaType, "multipart/") {
@@ -124,6 +147,14 @@ func (w *walker) walkMultipart(mediaType string, params map[string]string, body 
 		}
 		if err != nil {
 			res.errs = append(res.errs, PartError{Section: slices.Clone(path), Err: err})
+			break
+		}
+		if w.parts >= maxPartCount {
+			// The budget is spent and another sibling is present: report the cap
+			// once for this container and stop reading it, instead of recursing
+			// into every remaining part.
+			res.errs = append(res.errs, PartError{Section: slices.Clone(path), Err: errMaxPartCount})
+			drain(body)
 			break
 		}
 		child := append(slices.Clone(path), index)
