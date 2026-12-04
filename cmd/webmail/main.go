@@ -9,9 +9,11 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"sync"
@@ -38,6 +40,10 @@ const configEnv = "WEBMAIL_CONFIG"
 
 // startupTimeout bounds the database connection check performed at startup.
 const startupTimeout = 10 * time.Second
+
+// readHeaderTimeout bounds the request line and headers, so a slowloris
+// connection cannot hold a slot by sending one header byte per second.
+const readHeaderTimeout = 10 * time.Second
 
 // maintenanceInterval is how often the background sweeper removes expired
 // sessions and long-stale failed-login windows. It is far longer than the
@@ -225,23 +231,59 @@ func main() {
 	stopMaintenance := startMaintenance(backend, slog.Default())
 	defer stopMaintenance()
 
-	httpSrv := &http.Server{
-		Addr:              cfg.Server.ListenAddr,
-		Handler:           srv.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-
 	slog.Info("webmail listening",
 		"version", version,
 		"listen_addr", cfg.Server.ListenAddr,
 		"base_url", cfg.Server.BaseURL,
+		"tls", cfg.Server.TLS.Enabled,
 		"imap_host", cfg.IMAP.Host,
 		"smtp_host", cfg.SMTP.Host,
 	)
-	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := serveHTTP(newHTTPServer(cfg, srv.Handler()), cfg.Server.TLS); err != nil {
 		slog.Error("http server stopped", "error", err)
 		os.Exit(1)
 	}
+}
+
+// newHTTPServer builds the listener's server: the configured address, the app
+// handler, and the header bound that stops a slow client holding a connection.
+// TLS termination is configured here too, so server.tls is honoured by the same
+// object the tests can inspect.
+func newHTTPServer(cfg *config.Config, handler http.Handler) *http.Server {
+	srv := &http.Server{
+		Addr:              cfg.Server.ListenAddr,
+		Handler:           handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+	}
+	if cfg.Server.TLS.Enabled {
+		// TLS 1.2 is the floor: 1.0 and 1.1 are deprecated and every client that
+		// reaches a modern webmail speaks 1.2 or 1.3.
+		srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	}
+	return srv
+}
+
+// serveHTTP listens on the configured address and serves until it fails.
+func serveHTTP(srv *http.Server, tlsCfg config.TLS) error {
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", srv.Addr, err)
+	}
+	return serve(srv, tlsCfg, ln)
+}
+
+// serve serves srv on ln and returns the listener's error.
+//
+// When tlsCfg is enabled the listener speaks TLS or nothing: ServeTLS fails if
+// the certificate or key cannot be loaded, and that error is returned instead of
+// falling back to plaintext. An operator who enables server.tls and gets a
+// cleartext port would also get a Secure session cookie the browser discards, so
+// the failure has to be loud.
+func serve(srv *http.Server, tlsCfg config.TLS, ln net.Listener) error {
+	if tlsCfg.Enabled {
+		return srv.ServeTLS(ln, tlsCfg.CertFile, tlsCfg.KeyFile)
+	}
+	return srv.Serve(ln)
 }
 
 // logSchemaTooNew logs err as a schema-too-new refusal, with the database's and
