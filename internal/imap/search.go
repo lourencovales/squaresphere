@@ -123,19 +123,21 @@ func appendFlagCriteria(dst *[]goimap.Flag, mask int32) {
 // order is newest first either way. The UID list is windowed to
 // [Offset, Offset+Limit) before the FETCH when Limit is positive, so only one
 // page's metadata is transferred. No message body is fetched beyond the header
-// fields a list renders.
-func (c *Conn) SearchMessages(criteria SearchCriteria) ([]FetchedMessage, error) {
+// fields a list renders. The whole exchange is bounded by ctx as well as the
+// pool's command timeout, so a search whose page the browser abandoned stops
+// costing a pooled connection (see Conn.runBounded).
+func (c *Conn) SearchMessages(ctx context.Context, criteria SearchCriteria) ([]FetchedMessage, error) {
 	want := criteria.searchCriteria()
-	sortable, err := c.supportsSort(context.Background())
+	sortable, err := c.supportsSort(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("imap: search messages: %w", err)
 	}
 
 	var uids []goimap.UID
 	if sortable {
-		uids, err = c.searchSortedUIDs(want)
+		uids, err = c.searchSortedUIDs(ctx, want)
 	} else {
-		uids, err = c.searchUIDs(want)
+		uids, err = c.searchUIDs(ctx, want)
 		if err == nil {
 			// A server without SORT reports matches in ascending UID order, so
 			// the newest match is the highest UID: reverse into a newest-first
@@ -162,7 +164,7 @@ func (c *Conn) SearchMessages(criteria SearchCriteria) ([]FetchedMessage, error)
 		return nil, nil
 	}
 
-	msgs, err := c.FetchListMetadata(uids)
+	msgs, err := c.FetchListMetadata(ctx, uids)
 	if err != nil {
 		return nil, fmt.Errorf("imap: search messages: %w", err)
 	}
@@ -195,9 +197,9 @@ func windowSearchUIDs(uids []goimap.UID, limit, offset int) []goimap.UID {
 
 // searchSortedUIDs issues UID SORT by ARRIVAL, reversed, so the server returns
 // matching UIDs newest first. It requires the SORT extension.
-func (c *Conn) searchSortedUIDs(criteria *goimap.SearchCriteria) ([]goimap.UID, error) {
+func (c *Conn) searchSortedUIDs(ctx context.Context, criteria *goimap.SearchCriteria) ([]goimap.UID, error) {
 	var nums []uint32
-	err := c.runBounded(func() error {
+	err := c.runBounded(ctx, func() error {
 		var serr error
 		nums, serr = c.client.c.UIDSort(&imapclient.SortOptions{
 			SearchCriteria: criteria,
@@ -219,15 +221,14 @@ func (c *Conn) searchSortedUIDs(criteria *goimap.SearchCriteria) ([]goimap.UID, 
 // server reports them (ascending arrival). It requests all UIDs via ESEARCH
 // when the server advertises it, and falls back to a plain SEARCH otherwise.
 // The ESEARCH probe is bounded by the pool's command timeout like the SEARCH
-// below it: SearchMessages carries no caller context, so the timeout is the
-// only bound on this path (see Conn.capability).
-func (c *Conn) searchUIDs(criteria *goimap.SearchCriteria) ([]goimap.UID, error) {
+// below it, by ctx and the pool's command timeout (see Conn.capability).
+func (c *Conn) searchUIDs(ctx context.Context, criteria *goimap.SearchCriteria) ([]goimap.UID, error) {
 	opts := &goimap.SearchOptions{}
-	if caps, err := c.capability(context.Background()); err == nil && caps.Has(goimap.CapESearch) {
+	if caps, err := c.capability(ctx); err == nil && caps.Has(goimap.CapESearch) {
 		opts.ReturnAll = true
 	}
 	var uids []goimap.UID
-	err := c.runBounded(func() error {
+	err := c.runBounded(ctx, func() error {
 		data, serr := c.client.c.UIDSearch(criteria, opts).Wait()
 		if serr != nil {
 			return serr

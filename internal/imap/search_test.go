@@ -315,7 +315,7 @@ func TestSearchMessagesUsesServerSort(t *testing.T) {
 	srv.messages[10] = searchMessage{subject: "oldest", from: "Omar", date: base.Add(1 * time.Hour), size: 100}
 	c := searchTestConn(t, srv)
 
-	msgs, err := c.SearchMessages(imap.SearchCriteria{Subject: "report"})
+	msgs, err := c.SearchMessages(t.Context(), imap.SearchCriteria{Subject: "report"})
 	if err != nil {
 		t.Fatalf("SearchMessages: %v", err)
 	}
@@ -352,7 +352,7 @@ func TestSearchMessagesClientSortsWithoutSort(t *testing.T) {
 	srv.messages[12] = searchMessage{subject: "newest", from: "Nina", date: base.Add(3 * time.Hour), size: 300}
 	c := searchTestConn(t, srv)
 
-	msgs, err := c.SearchMessages(imap.SearchCriteria{Subject: "report"})
+	msgs, err := c.SearchMessages(t.Context(), imap.SearchCriteria{Subject: "report"})
 	if err != nil {
 		t.Fatalf("SearchMessages: %v", err)
 	}
@@ -389,7 +389,7 @@ func TestSearchMessagesWindowsBeforeFetch(t *testing.T) {
 	}
 	c := searchTestConn(t, srv)
 
-	msgs, err := c.SearchMessages(imap.SearchCriteria{Subject: "report", Limit: 5, Offset: 10})
+	msgs, err := c.SearchMessages(t.Context(), imap.SearchCriteria{Subject: "report", Limit: 5, Offset: 10})
 	if err != nil {
 		t.Fatalf("SearchMessages: %v", err)
 	}
@@ -423,7 +423,7 @@ func TestSearchMessagesWithoutSortWindowsNewestUIDs(t *testing.T) {
 	}
 	c := searchTestConn(t, srv)
 
-	msgs, err := c.SearchMessages(imap.SearchCriteria{Subject: "report", Limit: 3, Offset: 2})
+	msgs, err := c.SearchMessages(t.Context(), imap.SearchCriteria{Subject: "report", Limit: 3, Offset: 2})
 	if err != nil {
 		t.Fatalf("SearchMessages: %v", err)
 	}
@@ -445,7 +445,7 @@ func TestSearchMessagesWithoutSortRefusesHugeResult(t *testing.T) {
 	}
 	c := searchTestConn(t, srv)
 
-	_, err := c.SearchMessages(imap.SearchCriteria{Subject: "report"})
+	_, err := c.SearchMessages(t.Context(), imap.SearchCriteria{Subject: "report"})
 	if !errors.Is(err, imap.ErrSearchResultTooLarge) {
 		t.Fatalf("SearchMessages error = %v, want ErrSearchResultTooLarge", err)
 	}
@@ -470,7 +470,7 @@ func TestSearchMessagesSendsCriteria(t *testing.T) {
 	srv.result = nil // no matches; the command line is what matters
 	c := searchTestConn(t, srv)
 
-	_, err := c.SearchMessages(imap.SearchCriteria{
+	_, err := c.SearchMessages(t.Context(), imap.SearchCriteria{
 		Subject:  "needle",
 		From:     "alice",
 		To:       "bob",
@@ -504,7 +504,7 @@ func TestSearchMessagesEmptyResult(t *testing.T) {
 	srv := newFakeSearchServer(t)
 	c := searchTestConn(t, srv)
 
-	msgs, err := c.SearchMessages(imap.SearchCriteria{Subject: "absent"})
+	msgs, err := c.SearchMessages(t.Context(), imap.SearchCriteria{Subject: "absent"})
 	if err != nil {
 		t.Fatalf("SearchMessages: %v", err)
 	}

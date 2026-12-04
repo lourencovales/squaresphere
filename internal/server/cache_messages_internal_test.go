@@ -223,7 +223,7 @@ func (l *rebuildLease) ListUIDs(context.Context) ([]goimap.UID, error) {
 }
 
 // FetchListMetadata answers one page of list metadata and runs the page hook.
-func (l *rebuildLease) FetchListMetadata(uids []goimap.UID) ([]imap.FetchedMessage, error) {
+func (l *rebuildLease) FetchListMetadata(_ context.Context, uids []goimap.UID) ([]imap.FetchedMessage, error) {
 	l.conn.pageFetched()
 	if l.conn.fetchErr != nil {
 		return nil, l.conn.fetchErr
@@ -237,7 +237,7 @@ func (l *rebuildLease) FetchListMetadata(uids []goimap.UID) ([]imap.FetchedMessa
 
 // FetchChangedListMetadata reports nothing changed; the ladder never reaches the
 // patch rung in these tests.
-func (l *rebuildLease) FetchChangedListMetadata(uint64) ([]imap.FetchedMessage, error) {
+func (l *rebuildLease) FetchChangedListMetadata(context.Context, uint64) ([]imap.FetchedMessage, error) {
 	return nil, nil
 }
 

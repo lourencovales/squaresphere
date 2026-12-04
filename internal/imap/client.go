@@ -6,12 +6,15 @@
 package imap
 
 import (
+	"cmp"
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"log/slog"
 	"mime"
 	"net"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
@@ -61,7 +64,27 @@ type Config struct {
 type Client struct {
 	c    *imapclient.Client
 	addr string
+	// broken records that a bounded wait gave up on a command while its reply
+	// was still owed. IMAP replies cannot be cancelled: the abandoned reply (or
+	// the rest of a half-read literal) is still in the reader, so the next
+	// command on this connection would read it as its own answer. The pool
+	// discards a connection marked broken instead of pooling it.
+	broken atomic.Bool
+	// log receives the record for a command that panicked or was abandoned. The
+	// pool sets it from its own logger; nil falls back to slog.Default.
+	log *slog.Logger
 }
+
+// markBroken records that a command was abandoned mid-flight, leaving the
+// connection in an unknown protocol state.
+func (c *Client) markBroken() { c.broken.Store(true) }
+
+// isBroken reports whether a command was abandoned mid-flight on this
+// connection, so it must not be reused.
+func (c *Client) isBroken() bool { return c.broken.Load() }
+
+// logger returns the logger for this connection's failure records.
+func (c *Client) logger() *slog.Logger { return cmp.Or(c.log, slog.Default()) }
 
 // Dial opens an implicit-TLS connection to cfg.Host:cfg.Port and reads the
 // server greeting. It does not authenticate; call Login next.

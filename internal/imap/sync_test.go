@@ -43,7 +43,7 @@ func (f *fakeMailboxConn) ListUIDs(context.Context) ([]goimap.UID, error) {
 	return f.uids, f.listUIDsErr
 }
 
-func (f *fakeMailboxConn) FetchListMetadata(uids []goimap.UID) ([]imap.FetchedMessage, error) {
+func (f *fakeMailboxConn) FetchListMetadata(_ context.Context, uids []goimap.UID) ([]imap.FetchedMessage, error) {
 	f.fetched = append(f.fetched, slices.Clone(uids))
 	out := make([]imap.FetchedMessage, 0, len(uids))
 	for _, uid := range uids {
@@ -56,7 +56,7 @@ func (f *fakeMailboxConn) FetchListMetadata(uids []goimap.UID) ([]imap.FetchedMe
 	return out, nil
 }
 
-func (f *fakeMailboxConn) FetchChangedListMetadata(since uint64) ([]imap.FetchedMessage, error) {
+func (f *fakeMailboxConn) FetchChangedListMetadata(_ context.Context, since uint64) ([]imap.FetchedMessage, error) {
 	f.changedSince = append(f.changedSince, since)
 	return f.changed, nil
 }

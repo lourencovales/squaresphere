@@ -98,7 +98,7 @@ func (s *CachedSearchStore) searchServer(ctx context.Context, q SearchQuery, lim
 	// before fetching: only one page's metadata crosses the wire.
 	criteria.Limit = limit
 	criteria.Offset = offset
-	found, err := lease.SearchMessages(criteria)
+	found, err := lease.SearchMessages(ctx, criteria)
 	if err != nil {
 		return SearchResults{}, err
 	}

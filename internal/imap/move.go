@@ -68,9 +68,9 @@ type MoveConn interface {
 	UIDValidity() uint32
 	SupportsMove(ctx context.Context) (bool, error)
 	SupportsUIDPlus(ctx context.Context) (bool, error)
-	MessageIDs(set goimap.UIDSet) ([]string, error)
-	SearchMessageIDs(ids []string) ([]goimap.UID, error)
-	Move(set goimap.UIDSet, dest string) (destUIDs []goimap.UID, err error)
+	MessageIDs(ctx context.Context, set goimap.UIDSet) ([]string, error)
+	SearchMessageIDs(ctx context.Context, ids []string) ([]goimap.UID, error)
+	Move(ctx context.Context, set goimap.UIDSet, dest string) (destUIDs []goimap.UID, err error)
 }
 
 // MoveResult reports a completed move: the source UIDs that were moved, whose
@@ -141,14 +141,14 @@ func (m *Mover) Move(ctx context.Context, conn MoveConn, userID int64, mailbox s
 	// there costs the undo, not the move.
 	var messageIDs []string
 	if !uidPlus {
-		messageIDs, err = conn.MessageIDs(set)
+		messageIDs, err = conn.MessageIDs(ctx, set)
 		if err != nil {
 			m.logger.WarnContext(ctx, "imap: move: no Message-IDs, the move will not be undoable",
 				"user_id", userID, "mailbox", mailbox, "destination", dest, "error", err)
 		}
 	}
 
-	destUIDs, err := conn.Move(set, dest)
+	destUIDs, err := conn.Move(ctx, set, dest)
 	if err != nil {
 		return MoveResult{}, fmt.Errorf("imap: move %q to %q: %w", mailbox, dest, err)
 	}
@@ -216,7 +216,7 @@ func (m *Mover) MoveBack(ctx context.Context, conn MoveConn, userID int64, mailb
 		if _, err := conn.Select(ctx, mailbox); err != nil {
 			return MoveResult{}, fmt.Errorf("imap: move back %q to %q: select: %w", mailbox, dest, err)
 		}
-		resolved, err := conn.SearchMessageIDs(messageIDs)
+		resolved, err := conn.SearchMessageIDs(ctx, messageIDs)
 		if err != nil {
 			return MoveResult{}, fmt.Errorf("imap: move back %q to %q: search message-ids: %w", mailbox, dest, err)
 		}
@@ -272,12 +272,12 @@ func (c *Conn) SupportsMove(ctx context.Context) (bool, error) {
 // The returned slice is empty when the server reported no COPYUID — a server
 // without UIDPLUS answers the MOVE with a bare OK, and the undo then has to
 // resolve by Message-ID instead.
-func (c *Conn) Move(set goimap.UIDSet, dest string) ([]goimap.UID, error) {
+func (c *Conn) Move(ctx context.Context, set goimap.UIDSet, dest string) ([]goimap.UID, error) {
 	if c.moveSupport == nil || !*c.moveSupport {
 		return nil, ErrMoveUnsupported
 	}
 	var destUIDs []goimap.UID
-	err := boundedWait(context.Background(), c.pool.commandTimeout, c.client, func() error {
+	err := boundedWait(ctx, c.pool.commandTimeout, c.client, func() error {
 		data, err := c.client.c.Move(set, dest).Wait()
 		if err != nil {
 			return err
@@ -304,8 +304,8 @@ func (c *Conn) Move(set goimap.UIDSet, dest string) ([]goimap.UID, error) {
 // the server answers. It is how a move on a server without UIDPLUS keeps the
 // identity of the messages it is about to move: one UID FETCH of one header
 // field, with PEEK so the move does not mark the messages \Seen.
-func (c *Conn) MessageIDs(set goimap.UIDSet) ([]string, error) {
-	bufs, err := boundedValue(context.Background(), c.pool.commandTimeout, c.client, func() ([]*imapclient.FetchMessageBuffer, error) {
+func (c *Conn) MessageIDs(ctx context.Context, set goimap.UIDSet) ([]string, error) {
+	bufs, err := boundedValue(ctx, c.pool.commandTimeout, c.client, func() ([]*imapclient.FetchMessageBuffer, error) {
 		return c.client.c.Fetch(set, &goimap.FetchOptions{
 			UID: true,
 			BodySection: []*goimap.FetchItemBodySection{{
@@ -350,13 +350,13 @@ func headerMessageID(buf *imapclient.FetchMessageBuffer) (string, error) {
 // SearchMessageIDs returns the UIDs of the selected mailbox's messages whose
 // Message-ID header contains one of ids, ascending. It is the resolution an undo
 // takes when the move could not record COPYUID.
-func (c *Conn) SearchMessageIDs(ids []string) ([]goimap.UID, error) {
+func (c *Conn) SearchMessageIDs(ctx context.Context, ids []string) ([]goimap.UID, error) {
 	criteria := messageIDCriteria(ids)
 	if criteria == nil {
 		return nil, nil
 	}
 	var uids []goimap.UID
-	err := c.runBounded(func() error {
+	err := c.runBounded(ctx, func() error {
 		data, serr := c.client.c.UIDSearch(criteria, &goimap.SearchOptions{}).Wait()
 		if serr != nil {
 			return serr

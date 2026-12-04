@@ -296,7 +296,7 @@ func TestConnCapabilityProbesBoundedWhenCapabilityStalls(t *testing.T) {
 			return err
 		}, 1, 1},
 		{"search (ESEARCH)", func(ctx context.Context, c *imap.Conn) error {
-			_, err := c.SearchMessages(imap.SearchCriteria{Subject: "report"})
+			_, err := c.SearchMessages(t.Context(), imap.SearchCriteria{Subject: "report"})
 			return err
 		}, 2, 2},
 	}
@@ -875,5 +875,66 @@ func (f *fakeServer) serve(conn net.Conn) {
 		default:
 			fmt.Fprintf(conn, "%s OK completed\r\n", tag)
 		}
+	}
+}
+
+// TestPoolDiscardsConnectionAfterCancelledCommand proves both halves of the
+// cancellation contract. A user who closes the tab cancels the request context,
+// and the command in flight must (a) return its cancellation to the caller
+// promptly instead of waiting out the command timeout, and (b) cost the
+// connection, not poison the pool: IMAP replies cannot be cancelled, so the
+// abandoned reply is still in the socket's reader and the next command on that
+// connection would read it as its own answer. The next Acquire must therefore
+// dial a fresh connection, and the server must see that second dial.
+func TestPoolDiscardsConnectionAfterCancelledCommand(t *testing.T) {
+	srv := newFakeServer(t)
+	p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 1, CommandTimeout: 5 * time.Second})
+	c := acquire(t, p)
+	firstClient := c.Client()
+	srv.setStallSelect(true)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.Select(ctx, "INBOX")
+		done <- err
+	}()
+	// Cancel only once the SELECT is on the wire, so the cancellation reaches a
+	// command that is genuinely in flight rather than one that never started.
+	for {
+		if _, _, selects := srv.stats(); selects > 0 {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("Select returned before it stalled: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	start := time.Now()
+	cancel()
+	err := <-done
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("cancelled Select took %v, want a prompt return bounded by the context", elapsed)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Select after cancellation = %v, want context.Canceled", err)
+	}
+	c.Release()
+
+	srv.setStallSelect(false)
+	second := acquire(t, p)
+	defer second.Release()
+	if second.Client() == firstClient {
+		t.Error("Acquire after a cancelled command returned the same connection; a connection whose reply was abandoned must be discarded")
+	}
+	if _, err := second.Select(t.Context(), "INBOX"); err != nil {
+		t.Errorf("next command on the replacement connection: %v", err)
+	}
+	if dials, _, _ := srv.stats(); dials != 2 {
+		t.Errorf("server dials = %d, want 2 (the abandoned connection discarded, a fresh one dialled)", dials)
 	}
 }

@@ -33,7 +33,7 @@ type EnvelopeFlagger interface {
 type FlagConn interface {
 	Select(ctx context.Context, mailbox string) (*goimap.SelectData, error)
 	UIDValidity() uint32
-	StoreFlagged(set goimap.UIDSet, flagged bool) error
+	StoreFlagged(ctx context.Context, set goimap.UIDSet, flagged bool) error
 }
 
 // Flagger toggles message flags through the injected cache seam.
@@ -56,7 +56,7 @@ func (f *Flagger) SetFlagged(ctx context.Context, conn FlagConn, userID int64, m
 		return fmt.Errorf("imap: flag %q: select: %w", mailbox, err)
 	}
 	set := goimap.UIDSetNum(goimap.UID(uid))
-	if err := conn.StoreFlagged(set, flagged); err != nil {
+	if err := conn.StoreFlagged(ctx, set, flagged); err != nil {
 		return fmt.Errorf("imap: flag %q: store: %w", mailbox, err)
 	}
 	if err := f.envelopes.SetFlag(ctx, userID, mailbox, conn.UIDValidity(), uid, FlagFlagged, flagged); err != nil {
@@ -82,7 +82,7 @@ func (f *Flagger) SetFlaggedMany(ctx context.Context, conn FlagConn, userID int6
 		return 0, fmt.Errorf("imap: flag %q: select: %w", mailbox, err)
 	}
 	set := goimap.UIDSetNum(uidsToIMAP(uids)...)
-	if err := conn.StoreFlagged(set, flagged); err != nil {
+	if err := conn.StoreFlagged(ctx, set, flagged); err != nil {
 		return 0, fmt.Errorf("imap: flag %q: store: %w", mailbox, err)
 	}
 	n, err := f.envelopes.SetFlags(ctx, userID, mailbox, conn.UIDValidity(), uids, FlagFlagged, flagged)
@@ -114,12 +114,12 @@ func uidsToUint32(uids []goimap.UID) []uint32 {
 
 // StoreFlagged adds or removes \Flagged on the messages in set, a UID set. It
 // is the STORE half of the star toggle and never touches a sequence number.
-func (c *Conn) StoreFlagged(set goimap.UIDSet, flagged bool) error {
+func (c *Conn) StoreFlagged(ctx context.Context, set goimap.UIDSet, flagged bool) error {
 	op := goimap.StoreFlagsAdd
 	if !flagged {
 		op = goimap.StoreFlagsDel
 	}
-	return boundedWait(context.Background(), c.pool.commandTimeout, c.client, func() error {
+	return boundedWait(ctx, c.pool.commandTimeout, c.client, func() error {
 		return c.client.c.Store(set, &goimap.StoreFlags{
 			Op:     op,
 			Flags:  []goimap.Flag{goimap.FlagFlagged},

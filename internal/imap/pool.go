@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -200,6 +201,11 @@ func (c *Conn) capability(ctx context.Context) (imap.CapSet, error) {
 	return caps, nil
 }
 
+// markBroken marks this connection unusable, so Release discards it instead of
+// returning it to the pool. A panic that unwound through a command leaves the
+// protocol state unknown just as an abandoned reply does.
+func (c *Conn) markBroken() { c.client.markBroken() }
+
 // Mailbox returns the mailbox this connection last selected, or "" when none.
 func (c *Conn) Mailbox() string { return c.mailbox }
 
@@ -380,25 +386,48 @@ func (p *Pool) probeConn(ctx context.Context, c *Client) error {
 }
 
 // boundedWait runs fn, which blocks on a server reply, and returns as soon as fn
-// finishes or ctx is done. The wait is capped by timeout, so a server that
-// accepts the connection but never answers cannot hang the caller. IMAP replies
-// cannot be cancelled in flight, so on timeout the client is closed to unblock
-// the pending read; fn's goroutine then finishes and sends on the buffered
-// channel, which never blocks.
+// finishes, ctx is done, or timeout expires. IMAP replies cannot be cancelled in
+// flight, so a wait that gives up for either reason marks the connection broken
+// and closes it: the reply fn was waiting for is still in the reader, and the
+// next command would read it as its own answer. A broken connection is discarded
+// by Release rather than pooled. fn's goroutine then finishes and sends on the
+// buffered channel, which never blocks.
+//
+// A panicking fn is recovered rather than left to take the process down: it is
+// logged with its stack at error, the connection is marked broken, and the
+// caller gets an error instead of waiting out the timeout for a reply that will
+// never come.
 func boundedWait(ctx context.Context, timeout time.Duration, client *Client, fn func() error) error {
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	done := make(chan error, 1)
-	go func() { done <- fn() }()
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logCommandPanic(client, r)
+				client.markBroken()
+				done <- fmt.Errorf("imap: command panicked: %v", r)
+			}
+		}()
+		done <- fn()
+	}()
 
 	select {
 	case err := <-done:
 		return err
 	case <-waitCtx.Done():
+		client.markBroken()
 		_ = client.Close()
 		return waitCtx.Err()
 	}
+}
+
+// logCommandPanic records a panic recovered from a command goroutine, with the
+// stack, so the site that panicked is identifiable from the log alone.
+func logCommandPanic(client *Client, recovered any) {
+	client.logger().ErrorContext(context.Background(), "imap: command panicked; connection discarded",
+		"panic", recovered, "addr", client.addr, "stack", string(debug.Stack()))
 }
 
 // boundedValue is boundedWait for a command that produces a value, and it exists
@@ -442,6 +471,7 @@ func (p *Pool) dial(ctx context.Context) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	client.log = p.logger
 	if err := boundedWait(ctx, p.commandTimeout, client, func() error {
 		return client.Login(p.username, p.password)
 	}); err != nil {
@@ -451,10 +481,22 @@ func (p *Pool) dial(ctx context.Context) (*Client, error) {
 }
 
 // release returns a connection to the idle list, or closes it when the pool is
-// closed.
+// closed or the connection was left broken. A broken connection is closed and
+// its semaphore slot freed without being pooled, so the next Acquire dials a
+// fresh one: a command abandoned mid-flight leaves the protocol state unknown,
+// and reusing the socket would hand the next caller a desynchronised stream.
 func (p *Pool) release(c *Conn) {
 	c.changed = false
 	c.idleSince = time.Now()
+
+	if c.client.isBroken() {
+		_ = c.client.Close()
+		<-p.sem
+		// Losing a connection this way is an outcome — the pool carried on without
+		// it — and at the default level an operator should see it happen.
+		p.logger.Info("imap: pool discarded a broken connection", "reason", "command abandoned")
+		return
+	}
 
 	p.mu.Lock()
 	if p.closed {

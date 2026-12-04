@@ -110,11 +110,11 @@ type IndexStore interface {
 type MailboxConn interface {
 	Select(ctx context.Context, mailbox string) (*goimap.SelectData, error)
 	ListUIDs(ctx context.Context) ([]goimap.UID, error)
-	FetchListMetadata(uids []goimap.UID) ([]FetchedMessage, error)
+	FetchListMetadata(ctx context.Context, uids []goimap.UID) ([]FetchedMessage, error)
 	// FetchChangedListMetadata fetches list metadata for every message whose
 	// mod-sequence is greater than since, via CONDSTORE's CHANGEDSINCE. It is
 	// the patch path's only fetch, so only changed messages cross the wire.
-	FetchChangedListMetadata(since uint64) ([]FetchedMessage, error)
+	FetchChangedListMetadata(ctx context.Context, since uint64) ([]FetchedMessage, error)
 }
 
 // SyncBranch is the rung of the validation ladder a sync took, so a caller and
@@ -418,7 +418,7 @@ func (s *Syncer) writeNextPage(ctx context.Context, conn MailboxConn, cs *ColdSy
 	if hasNext {
 		window = cs.uids[cs.nextStart : end+1]
 	}
-	fetched, err := conn.FetchListMetadata(window)
+	fetched, err := conn.FetchListMetadata(ctx, window)
 	if err != nil {
 		return 0, false, fmt.Errorf("imap: sync %q: fetch uids %d..%d: %w", cs.mailbox, window[0], window[len(window)-1], err)
 	}
@@ -522,9 +522,9 @@ func (c *Conn) ListUIDs(ctx context.Context) ([]goimap.UID, error) {
 	if sortable, err := c.supportsSort(ctx); err != nil {
 		return nil, err
 	} else if sortable {
-		return c.uidSortByArrival()
+		return c.uidSortByArrival(ctx)
 	}
-	return c.uidSearchAll()
+	return c.uidSearchAll(ctx)
 }
 
 // supportsSort reports whether the server advertises the SORT extension. The
@@ -538,9 +538,9 @@ func (c *Conn) supportsSort(ctx context.Context) (bool, error) {
 }
 
 // uidSortByArrival asks the server to sort by arrival, newest first.
-func (c *Conn) uidSortByArrival() ([]goimap.UID, error) {
+func (c *Conn) uidSortByArrival(ctx context.Context) ([]goimap.UID, error) {
 	var nums []uint32
-	err := c.runBounded(func() error {
+	err := c.runBounded(ctx, func() error {
 		var serr error
 		nums, serr = c.client.c.UIDSort(&imapclient.SortOptions{
 			SearchCriteria: new(goimap.SearchCriteria),
@@ -560,9 +560,9 @@ func (c *Conn) uidSortByArrival() ([]goimap.UID, error) {
 
 // uidSearchAll lists every UID and reverses it into newest-first order, since
 // UID SEARCH reports ascending arrival.
-func (c *Conn) uidSearchAll() ([]goimap.UID, error) {
+func (c *Conn) uidSearchAll(ctx context.Context) ([]goimap.UID, error) {
 	var uids []goimap.UID
-	err := c.runBounded(func() error {
+	err := c.runBounded(ctx, func() error {
 		data, serr := c.client.c.UIDSearch(new(goimap.SearchCriteria), &goimap.SearchOptions{ReturnAll: true}).Wait()
 		if serr != nil {
 			return serr
@@ -585,22 +585,22 @@ func (c *Conn) uidSearchAll() ([]goimap.UID, error) {
 // incremental ladder; without CONDSTORE the option is left off (the server
 // would reject it) and the row keeps a zero modseq, which the ladder treats as
 // untrackable and rebuilds from.
-func (c *Conn) FetchListMetadata(uids []goimap.UID) ([]FetchedMessage, error) {
+func (c *Conn) FetchListMetadata(ctx context.Context, uids []goimap.UID) ([]FetchedMessage, error) {
 	if len(uids) == 0 {
 		return nil, nil
 	}
 
 	opts := listMetadataOptions()
-	// No caller context on this path: the probe is bounded by the pool's command
-	// timeout alone, exactly like the FETCH below it (see Conn.runBounded).
-	condStore, err := c.supportsCondStore(context.Background())
+	// The CAPABILITY probe and the FETCH below it are both bounded by ctx and the
+	// pool's command timeout (see Conn.runBounded).
+	condStore, err := c.supportsCondStore(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("imap: fetch list metadata: %w", err)
 	}
 	opts.ModSeq = condStore
 
 	var bufs []*imapclient.FetchMessageBuffer
-	err = c.runBounded(func() error {
+	err = c.runBounded(ctx, func() error {
 		var serr error
 		bufs, serr = c.client.c.Fetch(goimap.UIDSetNum(uids...), opts).Collect()
 		return serr
@@ -662,9 +662,11 @@ func headerBytes(buf *imapclient.FetchMessageBuffer) []byte {
 	return nil
 }
 
-// runBounded runs fn, which blocks on a server reply, under the pool's command
-// timeout so a stalled server cannot hang sync. On timeout the connection is
-// closed; the pool reconnects on the next Acquire.
-func (c *Conn) runBounded(fn func() error) error {
-	return boundedWait(context.Background(), c.pool.commandTimeout, c.client, fn)
+// runBounded runs fn, which blocks on a server reply, under ctx and the pool's
+// command timeout, whichever ends first, so a stalled server cannot hang sync and
+// a caller that gave up stops paying for the command. Either way the connection
+// is closed and discarded rather than pooled, because the abandoned reply is
+// still in its reader.
+func (c *Conn) runBounded(ctx context.Context, fn func() error) error {
+	return boundedWait(ctx, c.pool.commandTimeout, c.client, fn)
 }

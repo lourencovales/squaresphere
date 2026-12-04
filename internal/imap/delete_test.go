@@ -571,7 +571,7 @@ func (f *fakeDeleteConn) UIDValidity() uint32 { return f.uidValidity }
 func (f *fakeDeleteConn) SupportsUIDPlus(context.Context) (bool, error) { return f.uidPlus, nil }
 
 // MarkDeleted records the \Deleted flag the Deleter set.
-func (f *fakeDeleteConn) MarkDeleted(set goimap.UIDSet) error {
+func (f *fakeDeleteConn) MarkDeleted(_ context.Context, set goimap.UIDSet) error {
 	for _, uid := range f.uids {
 		if set.Contains(uid) {
 			f.marked = append(f.marked, uid)
@@ -581,21 +581,21 @@ func (f *fakeDeleteConn) MarkDeleted(set goimap.UIDSet) error {
 }
 
 // ExpungeUIDs removes exactly the flagged UIDs in set, as UID EXPUNGE does.
-func (f *fakeDeleteConn) ExpungeUIDs(set goimap.UIDSet) error {
+func (f *fakeDeleteConn) ExpungeUIDs(_ context.Context, set goimap.UIDSet) error {
 	f.uidExpunges = append(f.uidExpunges, set.String())
 	f.remove(func(uid goimap.UID) bool { return set.Contains(uid) })
 	return nil
 }
 
 // ExpungeAll removes every flagged UID, as plain EXPUNGE does.
-func (f *fakeDeleteConn) ExpungeAll() error {
+func (f *fakeDeleteConn) ExpungeAll(_ context.Context) error {
 	f.plainExpunges++
 	f.remove(func(uid goimap.UID) bool { return slices.Contains(f.marked, uid) })
 	return nil
 }
 
 // SearchUIDs reports the surviving UIDs, as UID SEARCH 1:* does.
-func (f *fakeDeleteConn) SearchUIDs() ([]goimap.UID, error) {
+func (f *fakeDeleteConn) SearchUIDs(_ context.Context) ([]goimap.UID, error) {
 	return slices.Clone(f.uids), nil
 }
 

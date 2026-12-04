@@ -76,7 +76,7 @@ func TestSearchMessages(t *testing.T) {
 			if _, err := lease.Select(ctx, "SearchTest"); err != nil {
 				t.Fatalf("Select: %v", err)
 			}
-			got, err := lease.SearchMessages(tc.criteria)
+			got, err := lease.SearchMessages(t.Context(), tc.criteria)
 			if err != nil {
 				t.Fatalf("SearchMessages: %v", err)
 			}

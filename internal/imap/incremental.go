@@ -113,7 +113,7 @@ func appendOnly(prev MailboxState, sel *goimap.SelectData) bool {
 // land in the cache without re-fetching the mailbox. The caller guarantees
 // through the ladder that no message was expunged, so the cache stays complete.
 func (s *Syncer) patch(ctx context.Context, conn MailboxConn, userID int64, mailbox string, sel *goimap.SelectData, prev MailboxState) (SyncResult, error) {
-	changed, err := conn.FetchChangedListMetadata(prev.HighestModSeq)
+	changed, err := conn.FetchChangedListMetadata(ctx, prev.HighestModSeq)
 	if err != nil {
 		return SyncResult{}, fmt.Errorf("imap: sync %q: fetch changed since %d: %w", mailbox, prev.HighestModSeq, err)
 	}
@@ -144,7 +144,7 @@ func (s *Syncer) patch(ctx context.Context, conn MailboxConn, userID int64, mail
 // The mailbox must have been selected with CONDSTORE (Conn.Select does when the
 // server advertises it). Unlike a UID list it is a single bounded fetch, so the
 // patch path transfers only the changed messages.
-func (c *Conn) FetchChangedListMetadata(since uint64) ([]FetchedMessage, error) {
+func (c *Conn) FetchChangedListMetadata(ctx context.Context, since uint64) ([]FetchedMessage, error) {
 	opts := listMetadataOptions()
 	opts.ModSeq = true        // record the new mod-sequence so the next patch is bounded
 	opts.ChangedSince = since // CONDSTORE: only messages changed after the last sync
@@ -152,7 +152,7 @@ func (c *Conn) FetchChangedListMetadata(since uint64) ([]FetchedMessage, error) 
 	set.AddRange(1, 0) // 1:* — every UID, narrowed by CHANGEDSINCE
 
 	var bufs []*imapclient.FetchMessageBuffer
-	err := c.runBounded(func() error {
+	err := c.runBounded(ctx, func() error {
 		var serr error
 		bufs, serr = c.client.c.Fetch(set, opts).Collect()
 		return serr

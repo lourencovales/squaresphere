@@ -75,10 +75,10 @@ type DeleteConn interface {
 	Select(ctx context.Context, mailbox string) (*goimap.SelectData, error)
 	UIDValidity() uint32
 	SupportsUIDPlus(ctx context.Context) (bool, error)
-	MarkDeleted(set goimap.UIDSet) error
-	ExpungeUIDs(set goimap.UIDSet) error
-	ExpungeAll() error
-	SearchUIDs() ([]goimap.UID, error)
+	MarkDeleted(ctx context.Context, set goimap.UIDSet) error
+	ExpungeUIDs(ctx context.Context, set goimap.UIDSet) error
+	ExpungeAll(ctx context.Context) error
+	SearchUIDs(ctx context.Context) ([]goimap.UID, error)
 }
 
 // Deleter deletes messages through the injected cache seams.
@@ -117,27 +117,27 @@ func (d *Deleter) DeleteMany(ctx context.Context, conn DeleteConn, userID int64,
 	// names them directly, so it needs no snapshot.
 	var before []goimap.UID
 	if !uidPlus {
-		if before, err = conn.SearchUIDs(); err != nil {
+		if before, err = conn.SearchUIDs(ctx); err != nil {
 			return DeleteResult{}, fmt.Errorf("imap: delete %q: search uids: %w", mailbox, err)
 		}
 	}
 
 	set := goimap.UIDSetNum(uids...)
-	if err := conn.MarkDeleted(set); err != nil {
+	if err := conn.MarkDeleted(ctx, set); err != nil {
 		return DeleteResult{}, fmt.Errorf("imap: delete %q: mark deleted: %w", mailbox, err)
 	}
 
 	result := DeleteResult{Path: ExpungeUIDPlus}
 	if uidPlus {
-		if err := conn.ExpungeUIDs(set); err != nil {
+		if err := conn.ExpungeUIDs(ctx, set); err != nil {
 			return DeleteResult{}, fmt.Errorf("imap: delete %q: uid expunge: %w", mailbox, err)
 		}
 		result.Expunged = uids
 	} else {
-		if err := conn.ExpungeAll(); err != nil {
+		if err := conn.ExpungeAll(ctx); err != nil {
 			return DeleteResult{}, fmt.Errorf("imap: delete %q: expunge: %w", mailbox, err)
 		}
-		after, err := conn.SearchUIDs()
+		after, err := conn.SearchUIDs(ctx)
 		if err != nil {
 			return DeleteResult{}, fmt.Errorf("imap: delete %q: search surviving uids: %w", mailbox, err)
 		}
@@ -205,8 +205,8 @@ func (c *Conn) SupportsUIDPlus(ctx context.Context) (bool, error) {
 
 // MarkDeleted adds \Deleted to the messages in set, a UID set. It is the STORE
 // half of every delete and never touches a sequence number.
-func (c *Conn) MarkDeleted(set goimap.UIDSet) error {
-	return boundedWait(context.Background(), c.pool.commandTimeout, c.client, func() error {
+func (c *Conn) MarkDeleted(ctx context.Context, set goimap.UIDSet) error {
+	return boundedWait(ctx, c.pool.commandTimeout, c.client, func() error {
 		return c.client.c.Store(set, &goimap.StoreFlags{
 			Op:     goimap.StoreFlagsAdd,
 			Flags:  []goimap.Flag{goimap.FlagDeleted},
@@ -217,16 +217,16 @@ func (c *Conn) MarkDeleted(set goimap.UIDSet) error {
 
 // ExpungeUIDs issues UID EXPUNGE for set, removing only the messages in set that
 // are \Deleted. It requires UIDPLUS (or IMAP4rev2).
-func (c *Conn) ExpungeUIDs(set goimap.UIDSet) error {
-	return boundedWait(context.Background(), c.pool.commandTimeout, c.client, func() error {
+func (c *Conn) ExpungeUIDs(ctx context.Context, set goimap.UIDSet) error {
+	return boundedWait(ctx, c.pool.commandTimeout, c.client, func() error {
 		return c.client.c.UIDExpunge(set).Close()
 	})
 }
 
 // ExpungeAll issues plain EXPUNGE, removing every \Deleted message in the
 // selected mailbox. It is the fallback when UIDPLUS is unavailable.
-func (c *Conn) ExpungeAll() error {
-	return boundedWait(context.Background(), c.pool.commandTimeout, c.client, func() error {
+func (c *Conn) ExpungeAll(ctx context.Context) error {
+	return boundedWait(ctx, c.pool.commandTimeout, c.client, func() error {
 		return c.client.c.Expunge().Close()
 	})
 }
@@ -234,10 +234,10 @@ func (c *Conn) ExpungeAll() error {
 // SearchUIDs returns every message's UID in the selected mailbox, ascending, as
 // UID SEARCH 1:* reports them. The fallback delete diffs two calls to recover
 // the UIDs an expunge removed.
-func (c *Conn) SearchUIDs() ([]goimap.UID, error) {
+func (c *Conn) SearchUIDs(ctx context.Context) ([]goimap.UID, error) {
 	// boundedValue, not a captured variable: on timeout the closure's goroutine is
 	// still running, so writing a variable the caller then reads races it.
-	uids, err := boundedValue(context.Background(), c.pool.commandTimeout, c.client, func() ([]goimap.UID, error) {
+	uids, err := boundedValue(ctx, c.pool.commandTimeout, c.client, func() ([]goimap.UID, error) {
 		var set goimap.SeqSet
 		set.AddRange(1, 0) // 1:* — every message
 		data, err := c.client.c.UIDSearch(&goimap.SearchCriteria{SeqNum: []goimap.SeqSet{set}}, nil).Wait()

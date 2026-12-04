@@ -81,7 +81,7 @@ func (f *fakeMoveConn) SupportsUIDPlus(context.Context) (bool, error) {
 	return f.uidPlus, nil
 }
 
-func (f *fakeMoveConn) MessageIDs(set goimap.UIDSet) ([]string, error) {
+func (f *fakeMoveConn) MessageIDs(_ context.Context, set goimap.UIDSet) ([]string, error) {
 	f.fetched = append(f.fetched, set.String())
 	if f.messageIDErr != nil {
 		return nil, f.messageIDErr
@@ -89,7 +89,7 @@ func (f *fakeMoveConn) MessageIDs(set goimap.UIDSet) ([]string, error) {
 	return f.messageIDs, nil
 }
 
-func (f *fakeMoveConn) SearchMessageIDs(ids []string) ([]goimap.UID, error) {
+func (f *fakeMoveConn) SearchMessageIDs(_ context.Context, ids []string) ([]goimap.UID, error) {
 	f.searched = append(f.searched, ids)
 	if f.searchErr != nil {
 		return nil, f.searchErr
@@ -97,7 +97,7 @@ func (f *fakeMoveConn) SearchMessageIDs(ids []string) ([]goimap.UID, error) {
 	return f.searchUIDs, nil
 }
 
-func (f *fakeMoveConn) Move(set goimap.UIDSet, dest string) ([]goimap.UID, error) {
+func (f *fakeMoveConn) Move(_ context.Context, set goimap.UIDSet, dest string) ([]goimap.UID, error) {
 	f.moves = append(f.moves, moveCall{set: set.String(), dest: dest})
 	if f.moveErr != nil {
 		return nil, f.moveErr
@@ -507,7 +507,7 @@ func TestConnMoveSendsOneUIDMove(t *testing.T) {
 	if ok, err := conn.SupportsMove(ctx); err != nil || !ok {
 		t.Fatalf("SupportsMove = (%v, %v), want (true, nil)", ok, err)
 	}
-	if _, err := conn.Move(goimap.UIDSetNum(3), "Archive"); err != nil {
+	if _, err := conn.Move(t.Context(), goimap.UIDSetNum(3), "Archive"); err != nil {
 		t.Fatalf("Move: %v", err)
 	}
 
@@ -554,7 +554,7 @@ func TestConnMoveRefusesWithoutAProbe(t *testing.T) {
 	conn := acquireMove(t, newMovePool(t, srv))
 	defer conn.Release()
 
-	if _, err := conn.Move(goimap.UIDSetNum(3), "Archive"); !errors.Is(err, imap.ErrMoveUnsupported) {
+	if _, err := conn.Move(t.Context(), goimap.UIDSetNum(3), "Archive"); !errors.Is(err, imap.ErrMoveUnsupported) {
 		t.Fatalf("Move without a probe error = %v, want ErrMoveUnsupported", err)
 	}
 	commands := srv.commands()
@@ -795,7 +795,7 @@ func TestConnMoveReturnsTheCopyUIDs(t *testing.T) {
 	if ok, err := conn.SupportsMove(ctx); err != nil || !ok {
 		t.Fatalf("SupportsMove = (%v, %v), want (true, nil)", ok, err)
 	}
-	destUIDs, err := conn.Move(goimap.UIDSetNum(3), "Archive")
+	destUIDs, err := conn.Move(t.Context(), goimap.UIDSetNum(3), "Archive")
 	if err != nil {
 		t.Fatalf("Move: %v", err)
 	}
@@ -813,7 +813,7 @@ func TestConnMessageIDsFetchesOneHeaderField(t *testing.T) {
 	conn := acquireMove(t, newMovePool(t, srv))
 	defer conn.Release()
 
-	ids, err := conn.MessageIDs(goimap.UIDSetNum(3))
+	ids, err := conn.MessageIDs(t.Context(), goimap.UIDSetNum(3))
 	if err != nil {
 		t.Fatalf("MessageIDs: %v", err)
 	}
@@ -838,7 +838,7 @@ func TestConnSearchMessageIDsSendsAnOrTree(t *testing.T) {
 	if _, err := conn.Select(t.Context(), "Trash"); err != nil {
 		t.Fatalf("Select: %v", err)
 	}
-	uids, err := conn.SearchMessageIDs([]string{"a@example.test", "b@example.test"})
+	uids, err := conn.SearchMessageIDs(t.Context(), []string{"a@example.test", "b@example.test"})
 	if err != nil {
 		t.Fatalf("SearchMessageIDs: %v", err)
 	}

@@ -38,11 +38,11 @@ func (c *Conn) ReplaceDraft(ctx context.Context, raw []byte, marker string) (Dra
 	if err != nil {
 		return DraftExpunge{}, fmt.Errorf("imap: select drafts %q: %w", folder, err)
 	}
-	uids, err := c.deleteMarkedDrafts(marker)
+	uids, err := c.deleteMarkedDrafts(ctx, marker)
 	if err != nil {
 		return DraftExpunge{}, err
 	}
-	if err := c.appendDraft(folder, raw); err != nil {
+	if err := c.appendDraft(ctx, folder, raw); err != nil {
 		return DraftExpunge{}, err
 	}
 	return DraftExpunge{Folder: folder, UIDValidity: sel.UIDValidity, UIDs: uids}, nil
@@ -86,7 +86,7 @@ func (c *Conn) LoadDraft(ctx context.Context, marker string, maxBytes int64) ([]
 	if _, err := c.Select(ctx, folder); err != nil {
 		return nil, fmt.Errorf("imap: select drafts %q: %w", folder, err)
 	}
-	uids, err := c.markedDraftUIDs(marker)
+	uids, err := c.markedDraftUIDs(ctx, marker)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +145,7 @@ func (c *Conn) DeleteDraft(ctx context.Context, marker string) (DraftExpunge, er
 	if err != nil {
 		return DraftExpunge{}, fmt.Errorf("imap: select drafts %q: %w", folder, err)
 	}
-	uids, err := c.deleteMarkedDrafts(marker)
+	uids, err := c.deleteMarkedDrafts(ctx, marker)
 	if err != nil {
 		return DraftExpunge{}, err
 	}
@@ -183,13 +183,15 @@ func findSpecialUseFolder(folders []*Folder, use SpecialUse) (string, bool) {
 }
 
 // markedDraftUIDs searches the selected mailbox for messages carrying
-// DraftMarkerHeader == marker and returns their UIDs, oldest first.
-func (c *Conn) markedDraftUIDs(marker string) ([]goimap.UID, error) {
+// DraftMarkerHeader == marker and returns their UIDs, oldest first. The search
+// is bounded by ctx as well as the pool's command timeout, so a compose save the
+// browser abandoned stops holding a pooled connection.
+func (c *Conn) markedDraftUIDs(ctx context.Context, marker string) ([]goimap.UID, error) {
 	criteria := &goimap.SearchCriteria{
 		Header: []goimap.SearchCriteriaHeaderField{{Key: DraftMarkerHeader, Value: marker}},
 	}
 	var uids []goimap.UID
-	if err := c.runCommand(func() error {
+	if err := c.runCommand(ctx, func() error {
 		data, err := c.client.c.UIDSearch(criteria, nil).Wait()
 		if err != nil {
 			return err
@@ -205,8 +207,8 @@ func (c *Conn) markedDraftUIDs(marker string) ([]goimap.UID, error) {
 // deleteMarkedDrafts expunges every message in the selected mailbox whose
 // DraftMarkerHeader equals marker. UID EXPUNGE (UIDPLUS) limits the expunge to
 // exactly the marked messages, so an unrelated \Deleted flag is left alone.
-func (c *Conn) deleteMarkedDrafts(marker string) ([]goimap.UID, error) {
-	uids, err := c.markedDraftUIDs(marker)
+func (c *Conn) deleteMarkedDrafts(ctx context.Context, marker string) ([]goimap.UID, error) {
+	uids, err := c.markedDraftUIDs(ctx, marker)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +216,7 @@ func (c *Conn) deleteMarkedDrafts(marker string) ([]goimap.UID, error) {
 		return nil, nil
 	}
 	set := goimap.UIDSetNum(uids...)
-	if err := c.runCommand(func() error {
+	if err := c.runCommand(ctx, func() error {
 		return c.client.c.Store(set, &goimap.StoreFlags{
 			Op:     goimap.StoreFlagsAdd,
 			Flags:  []goimap.Flag{goimap.FlagDeleted},
@@ -223,24 +225,25 @@ func (c *Conn) deleteMarkedDrafts(marker string) ([]goimap.UID, error) {
 	}); err != nil {
 		return nil, fmt.Errorf("imap: mark previous drafts deleted: %w", err)
 	}
-	if err := c.runCommand(func() error { return c.client.c.UIDExpunge(set).Close() }); err != nil {
+	if err := c.runCommand(ctx, func() error { return c.client.c.UIDExpunge(set).Close() }); err != nil {
 		return nil, fmt.Errorf("imap: expunge previous drafts: %w", err)
 	}
 	return uids, nil
 }
 
 // appendDraft APPENDs raw to folder with the \Draft flag.
-func (c *Conn) appendDraft(folder string, raw []byte) error {
-	if err := c.appendTo(folder, raw, goimap.FlagDraft); err != nil {
+func (c *Conn) appendDraft(ctx context.Context, folder string, raw []byte) error {
+	if err := c.appendTo(ctx, folder, raw, goimap.FlagDraft); err != nil {
 		return fmt.Errorf("imap: append draft to %q: %w", folder, err)
 	}
 	return nil
 }
 
-// appendTo APPENDs raw to folder with flags. The exchange runs under the pool's
-// command timeout so a stalled server cannot hang the caller.
-func (c *Conn) appendTo(folder string, raw []byte, flags ...goimap.Flag) error {
-	return c.runCommand(func() error {
+// appendTo APPENDs raw to folder with flags. The exchange runs under ctx and the
+// pool's command timeout, so neither a stalled server nor a caller that gave up
+// can hold the connection.
+func (c *Conn) appendTo(ctx context.Context, folder string, raw []byte, flags ...goimap.Flag) error {
+	return c.runCommand(ctx, func() error {
 		cmd := c.client.c.Append(folder, int64(len(raw)), &goimap.AppendOptions{Flags: flags})
 		if _, err := cmd.Write(raw); err != nil {
 			_ = cmd.Close()
@@ -254,8 +257,9 @@ func (c *Conn) appendTo(folder string, raw []byte, flags ...goimap.Flag) error {
 	})
 }
 
-// runCommand runs fn, a blocking IMAP exchange, under the pool's command
-// timeout so a stalled server cannot hang the caller.
-func (c *Conn) runCommand(fn func() error) error {
-	return boundedWait(context.Background(), c.pool.commandTimeout, c.client, fn)
+// runCommand runs fn, a blocking IMAP exchange, under ctx and the pool's command
+// timeout, whichever ends first. A caller that gave up abandons the command, and
+// the connection is discarded rather than pooled (see boundedWait).
+func (c *Conn) runCommand(ctx context.Context, fn func() error) error {
+	return boundedWait(ctx, c.pool.commandTimeout, c.client, fn)
 }

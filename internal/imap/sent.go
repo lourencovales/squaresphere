@@ -18,7 +18,7 @@ func (c *Conn) AppendSent(ctx context.Context, raw []byte) error {
 	if !ok {
 		return fmt.Errorf("imap: no \\Sent folder discovered")
 	}
-	if err := c.appendTo(folder, raw, imap.FlagSeen); err != nil {
+	if err := c.appendTo(ctx, folder, raw, imap.FlagSeen); err != nil {
 		return fmt.Errorf("imap: append sent to %q: %w", folder, err)
 	}
 	return nil
