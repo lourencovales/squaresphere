@@ -10,10 +10,15 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
 )
 
-// frameOpenTag is the exact opening tag the message-body template must emit.
-// Pinning it makes a silent change to the sandbox or the srcdoc source fail
-// here rather than only in a browser.
-const frameOpenTag = `<iframe class="message-body message-html" title="Message body" sandbox="allow-popups allow-popups-to-escape-sandbox" srcdoc="`
+// frameOpenTag is the exact opening of the message-body template's frame, and
+// frameAttrs the sandbox and srcdoc source that must follow its title. Pinning
+// them makes a silent change to the sandbox or the srcdoc source fail here
+// rather than only in a browser. The title is not pinned: it names the message
+// (see TestMessageFrameTitleNamesTheMessage), so it varies per render.
+const (
+	frameOpenTag = `<iframe class="message-body message-html" title="`
+	frameAttrs   = `" sandbox="` + frameSandbox + `" srcdoc="`
+)
 
 // frameSandbox is the frame's whole sandbox token list (ticket 23). A message
 // link could not open at all under sandbox="", so the frame gains exactly the
@@ -37,7 +42,7 @@ func TestMessageViewRendersSandboxedFrame(t *testing.T) {
 	if !strings.Contains(body, frameOpenTag) {
 		t.Fatalf("message frame opening tag changed or is missing:\n%s", body)
 	}
-	if !strings.Contains(body, `<iframe class="message-body message-html" title="Message body" sandbox="`+frameSandbox+`"`) {
+	if !strings.Contains(body, frameAttrs) {
 		t.Errorf("message iframe sandbox is not exactly %q:\n%s", frameSandbox, body)
 	}
 	for _, forbidden := range []string{"allow-scripts", "allow-same-origin", "allow-forms", "allow-top-navigation", "allow-modals"} {
@@ -220,5 +225,30 @@ func TestMessageFrameRemovesJavascriptLinks(t *testing.T) {
 	}
 	if strings.Contains(body, "javascript:") {
 		t.Errorf("javascript: appears anywhere in the rendered message:\n%s", body)
+	}
+}
+
+// TestMessageFrameTitleNamesTheMessage proves the frame's accessible name names
+// the message it holds rather than restating its role: a screen reader
+// announces the frame out of the surrounding article, where "Message body" says
+// nothing about which message is inside. The sender and subject come from the
+// same view model the article's heading draws from, so they cannot disagree.
+func TestMessageFrameTitleNamesTheMessage(t *testing.T) {
+	src := &fakeMessageSource{opened: &OpenedMessage{UID: 1, Message: &mailparse.Message{
+		Header: mailparse.Header{
+			Subject: "Quarterly report",
+			From:    []mailparse.Address{{Name: "Alice", Mailbox: "alice", Host: "example.test"}},
+		},
+		HTML: "<p>Hello</p>",
+	}}}
+	s := messageViewServer(t, &fakeMessageStore{}, src)
+
+	body := renderMessage(t, s, "/mail/message?folder=INBOX&uid=1", htmlReader())
+
+	want := "title=\"Message from Alice &lt;alice@example.test&gt;: Quarterly report\""
+	if !strings.Contains(body, want) {
+		i := strings.Index(body, "Message from")
+		j := min(i+120, len(body))
+		t.Fatalf("message frame accessible name is not %s; found %q", want, body[max(i, 0):j])
 	}
 }

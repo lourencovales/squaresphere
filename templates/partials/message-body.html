@@ -5,6 +5,11 @@
      same-origin /leave warning, so the popup can only open that page — and
      allow-popups-to-escape-sandbox keeps the warning a normal page of this app
      instead of an opaque-origin one that could not render. */}}
-{{if .SRCDoc}}<iframe class="message-body message-html" title="Message body" sandbox="allow-popups allow-popups-to-escape-sandbox" srcdoc="{{.SRCDoc}}" data-message-frame></iframe>
+{{/* The frame's accessible name names the message it holds, not the role it
+     plays: a screen reader announces the frame out of the surrounding article,
+     where "Message body" says nothing about which message. The article's own
+     heading (#message-subject) cannot name a frame, so the sender and subject
+     are repeated here. */}}
+{{if .SRCDoc}}<iframe class="message-body message-html" title="{{if and .From .Subject}}Message from {{.From}}: {{.Subject}}{{else}}Message body{{end}}" sandbox="allow-popups allow-popups-to-escape-sandbox" srcdoc="{{.SRCDoc}}" data-message-frame></iframe>
 {{else}}<pre class="message-body">{{.Body}}</pre>{{end}}
 {{end}}
