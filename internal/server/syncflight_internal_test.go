@@ -1,10 +1,14 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // TestSingleFlightSharesBeginAndFillsOnce proves concurrent requests for one
@@ -129,4 +133,67 @@ func TestSingleFlightDifferentKeysRunIndependently(t *testing.T) {
 	if began.Load() != 3 || filled.Load() != 3 {
 		t.Errorf("began/filled = %d/%d, want 3/3", began.Load(), filled.Load())
 	}
+}
+
+// TestSingleFlightFillPanicIsContained proves a panicking cold-sync fill does not
+// take the process down with it. Only the HTTP Recover middleware covered panics
+// before this, so a panic in this detached goroutine would kill every user's
+// session. The fill is contained: the panic is logged at error with its stack,
+// the flight entry is removed, and the next request for the same mailbox plans
+// the sync again — the folder stays partially cached and degrades honestly.
+func TestSingleFlightFillPanicIsContained(t *testing.T) {
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	f := newSingleFlight()
+	key := syncKey{userID: 9, mailbox: "INBOX"}
+	fillStarted := make(chan struct{})
+
+	err := f.do(t.Context(), key, func(context.Context) error { return nil }, func() {
+		defer close(fillStarted)
+		panic("fill boom")
+	})
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	select {
+	case <-fillStarted:
+	case <-time.After(time.Second):
+		t.Fatal("the background fill never ran")
+	}
+
+	// The recover and the key deletion are deferred, so wait for the run to be
+	// fully unwound before judging what the next request sees.
+	deadline := time.Now().Add(time.Second)
+	for f.inFlight(key) {
+		if time.Now().After(deadline) {
+			t.Fatal("the panicked run is still registered; a later request would wait on a flight that will never fill")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	out := logged.String()
+	if !strings.Contains(out, "level=ERROR") || !strings.Contains(out, "stack=") || !strings.Contains(out, "fill boom") {
+		t.Errorf("fill panic log = %q, want an ERROR record with its stack and the panic value", out)
+	}
+
+	// A later request starts a fresh sync: the panic costs this folder's fill,
+	// not the folder's ability to ever be filled.
+	var began atomic.Int32
+	if err := f.do(t.Context(), key, func(context.Context) error { began.Add(1); return nil }, func() {}); err != nil {
+		t.Fatalf("follow-up do: %v", err)
+	}
+	if got := began.Load(); got != 1 {
+		t.Errorf("begin calls after the panic = %d, want 1 (the next request plans the sync again)", got)
+	}
+}
+
+// inFlight reports whether key still has a registered run.
+func (f *singleFlight) inFlight(key syncKey) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.runs[key]
+	return ok
 }

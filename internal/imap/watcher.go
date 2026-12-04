@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -174,6 +175,12 @@ func (w *Watcher) Stop() error {
 // pool is closed. A closed pool cannot recover, so it exits rather than
 // retrying forever; a watch that survived an IDLE re-issue resets the backoff,
 // so a drop after a long healthy session retries at the minimum.
+//
+// A panic inside one watch iteration is recovered inside watch rather than
+// escaping the goroutine: it would take down the whole process, and with it
+// every other user's session. The iteration's connection is marked broken, so
+// the reconnect below dials a fresh one instead of reusing a socket whose
+// protocol state the panic left unknown.
 func (w *Watcher) run(ctx context.Context) {
 	backoff := w.backoffMin
 	for {
@@ -202,7 +209,7 @@ func (w *Watcher) run(ctx context.Context) {
 // watch holds the connection and loops IDLE until it drops or the watcher is
 // stopped. It reports whether any IDLE run survived its re-issue interval, and
 // otherwise the connection error, so run can reset its backoff and retry.
-func (w *Watcher) watch(ctx context.Context) (bool, error) {
+func (w *Watcher) watch(ctx context.Context) (reissued bool, err error) {
 	conn, err := w.pool.Acquire(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -211,11 +218,19 @@ func (w *Watcher) watch(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	defer conn.Release()
+	defer func() {
+		if r := recover(); r != nil {
+			w.logPanic(r)
+			// Unwound through an IMAP exchange: the reply in the reader is
+			// unknown, so the connection cannot be reused.
+			conn.markBroken()
+			reissued, err = false, fmt.Errorf("imap: idle watcher panicked: %v", r)
+		}
+	}()
 
 	if err := w.ensureSelected(ctx, conn); err != nil {
 		return false, err
 	}
-	reissued := false
 	for {
 		ok, err := w.idle(ctx, conn)
 		if err != nil {
@@ -256,7 +271,18 @@ func (w *Watcher) idle(ctx context.Context, conn *Conn) (bool, error) {
 		return false, fmt.Errorf("imap: watcher idle %q: %w", w.mailbox, err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				// A panic in the IDLE wait would kill the process, and the reply
+				// it was reading is unknown, so the connection goes with it.
+				w.logPanic(r)
+				conn.markBroken()
+				done <- fmt.Errorf("imap: idle watcher command panicked: %v", r)
+			}
+		}()
+		done <- cmd.Wait()
+	}()
 
 	timer := time.NewTimer(w.idleReissue)
 	defer timer.Stop()
@@ -292,6 +318,13 @@ func (w *Watcher) idle(ctx context.Context, conn *Conn) (bool, error) {
 		}
 		return false, fmt.Errorf("imap: watcher idle %q: %w", w.mailbox, err)
 	}
+}
+
+// logPanic records a panic recovered from the watcher goroutine, with the stack,
+// so the site that panicked is identifiable from the log alone.
+func (w *Watcher) logPanic(recovered any) {
+	w.logger.ErrorContext(context.Background(), "imap: idle watcher panicked; restarting",
+		"mailbox", w.mailbox, "panic", recovered, "stack", string(debug.Stack()))
 }
 
 // handler builds the unsolicited-data hook the watcher's connection reports

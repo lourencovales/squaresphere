@@ -2,6 +2,9 @@ package server
 
 import (
 	"context"
+
+	"log/slog"
+	"runtime/debug"
 	"sync"
 )
 
@@ -79,6 +82,19 @@ func (f *singleFlight) do(ctx context.Context, key syncKey, begin func(context.C
 			f.mu.Lock()
 			delete(f.runs, key)
 			f.mu.Unlock()
+		}()
+		defer func() {
+			if r := recover(); r != nil {
+				// A panicking fill would take down every session, not just this
+				// mailbox's cold sync. It is reported at error with its stack and
+				// then exits: the flight entry is already gone, so the folder stays
+				// partially cached and the next request plans the sync again — the
+				// honest degradation, with no upstream left to report to because
+				// every caller waiting on begin was answered before fill started.
+				slog.Default().ErrorContext(context.Background(),
+					"server: cold-sync fill panicked; folder stays partially cached",
+					"panic", r, "stack", string(debug.Stack()))
+			}
 		}()
 		fill()
 	}()
