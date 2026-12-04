@@ -206,3 +206,17 @@ time-range REPORT per render: there is no local mirror and no reconciliation.
 | --- | --- | --- | --- |
 | `url` | `WEBMAIL_CALDAV_URL` | `https://dav.assilvestrar.club/radicale/` | Absolute URL of the CalDAV endpoint, either a host/base URL or a collection URL. The user's calendar is discovered from it via `/.well-known/caldav` and the DAV principal; if discovery is unsupported, the path is treated as the collection directly. |
 | `calendar_name` | `WEBMAIL_CALDAV_CALENDAR_NAME` | `calendar` | Name of the calendar collection created (Extended MKCOL) when the user has none. It has no effect once a collection is discovered, and must be a single path segment without slashes or dot segments. |
+
+## `[log]`
+
+The process logger. The level is a written policy, not a preference (`info` is
+one line per decision or outcome — a sync branch that rebuilt, a connection
+replaced, a pool sized; `debug` is the per-message, per-IMAP-command,
+per-batch, per-timer and per-folder work that costs nothing to skip; `warn` and
+`error` mean a degraded path was carried on or a request broke). The default is
+the quietest level the app ships at, so a local run shows the app working while
+per-message work stays invisible.
+
+| Key | Env | Default | Notes |
+| --- | --- | --- | --- |
+| `level` | `WEBMAIL_LOG_LEVEL` | `info` | One of `debug`, `info`, `warn`, `error` (case- and whitespace-insensitive). Anything else fails startup, so a typo cannot silently leave the logger at the default. |

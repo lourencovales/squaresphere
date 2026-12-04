@@ -108,3 +108,13 @@ url = "https://dav.assilvestrar.club/radicale/"
 # Collection name created when the user has no calendar. No effect once a
 # collection is discovered. Must be a single path segment.
 calendar_name = "calendar"
+
+[log]
+# Minimum severity the logger records: "debug", "info", "warn" or "error"; any
+# other value fails startup. The default is "info", and the levels are a policy
+# rather than a preference: info is one line per decision or outcome (a sync
+# branch that rebuilt, a connection replaced, a pool sized), debug adds the
+# per-message, per-IMAP-command and per-folder records that cost nothing to
+# skip, and warn/error mean a degraded path was carried on or a request broke.
+# See docs/configuration.md.
+level = "info"
