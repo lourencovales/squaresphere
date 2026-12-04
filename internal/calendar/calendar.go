@@ -268,7 +268,7 @@ func (c *client) PutObject(ctx context.Context, path string, cal *ical.Calendar)
 	if err := c.checkResourcePath(ctx, path); err != nil {
 		return Object{}, err
 	}
-	written, err := c.dav.PutCalendarObject(ctx, path, cal)
+	written, err := c.dav.PutCalendarObject(ctx, path, cal, nil)
 	if err != nil {
 		return Object{}, fmt.Errorf("caldav: put object: %w", err)
 	}

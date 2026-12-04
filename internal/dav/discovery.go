@@ -7,7 +7,7 @@
 // Discovery runs over raw HTTP because it needs (a) a redirect handler that
 // keeps PROPFIND (net/http downgrades non-GET/HEAD methods to GET on
 // 301/302/303) and (b) tolerance for a 404 home set (Radicale), neither of
-// which the go-webdav v0.7 clients offer.
+// which the go-webdav v0.8 clients offer.
 package dav
 
 import (

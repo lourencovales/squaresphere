@@ -48,9 +48,10 @@ func (r *StatusRecorder) Do(req *http.Request) (*http.Response, error) {
 }
 
 // Remover is the part of a WebDAV client that DeleteResource needs. Both the
-// CardDAV and the CalDAV client satisfy it.
+// CardDAV and the CalDAV client satisfy it. The options carry conditional
+// headers (go-webdav v0.8 RemoveAllOptions); nil is an unconditional delete.
 type Remover interface {
-	RemoveAll(ctx context.Context, name string) error
+	RemoveAll(ctx context.Context, name string, opts *gowebdav.RemoveAllOptions) error
 }
 
 // DeleteResource deletes name, and treats a 404 as success: the resource the
@@ -63,7 +64,7 @@ type Remover interface {
 // not-found proves the caller's intent is already satisfied.
 func DeleteResource(ctx context.Context, client Remover, name string) error {
 	ctx, status := WithStatus(ctx)
-	err := client.RemoveAll(ctx, name)
+	err := client.RemoveAll(ctx, name, nil)
 	if err == nil {
 		return nil
 	}

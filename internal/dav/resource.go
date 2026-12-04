@@ -18,7 +18,7 @@ const maxPathDecodePasses = 3
 // ValidateResourcePath checks that path names a resource inside one of
 // collections before it reaches the go-webdav client. go-webdav resolves a
 // leading-slash path as-is against the *configured* DAV host
-// (go-webdav v0.7 internal/client.go, ResolveHref), so a path taken from a
+// (go-webdav v0.8 internal/client.go, ResolveHref), so a path taken from a
 // request would otherwise address any resource on the shared DAV server with
 // the user's own credentials. The check belongs here rather than in a handler
 // so every caller inherits it.

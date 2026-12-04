@@ -247,7 +247,7 @@ func (c *client) Create(ctx context.Context, contact Contact) (Contact, error) {
 		uid = newUID()
 	}
 	resource := strings.TrimSuffix(book, "/") + "/" + url.PathEscape(uid) + ".vcf"
-	object, err := c.dav.PutAddressObject(ctx, resource, cardFromContact(contact, contact.raw, uid))
+	object, err := c.dav.PutAddressObject(ctx, resource, cardFromContact(contact, contact.raw, uid), nil)
 	if err != nil {
 		return Contact{}, fmt.Errorf("carddav: create contact: %w", err)
 	}
@@ -277,7 +277,7 @@ func (c *client) Update(ctx context.Context, contact Contact) (Contact, error) {
 			base = existing.raw
 		}
 	}
-	object, err := c.dav.PutAddressObject(ctx, contact.Path, cardFromContact(contact, base, uid))
+	object, err := c.dav.PutAddressObject(ctx, contact.Path, cardFromContact(contact, base, uid), nil)
 	if err != nil {
 		return Contact{}, fmt.Errorf("carddav: update contact: %w", err)
 	}
