@@ -18,6 +18,8 @@ import (
 	ical "github.com/emersion/go-ical"
 	gowebdav "github.com/emersion/go-webdav"
 	gocaldav "github.com/emersion/go-webdav/caldav"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/dav"
 )
 
 // Fake server paths, shaped so the library's segment-counting handler classifies
@@ -548,5 +550,76 @@ func TestResourcePathsOutsideTheCalendarsAreRejected(t *testing.T) {
 	}
 	if err := store.DeleteObject(ctx, inside); err != nil {
 		t.Fatalf("DeleteObject of an in-calendar event = %v, want nil", err)
+	}
+}
+
+// TestHostileResourceNamesAreRejected names the exact hostile inputs the M1
+// guard exists for, one row per shape, and requires the specific
+// dav.ErrResourcePathOutsideCollection for every one of GetObject, PutObject and
+// DeleteObject. It is written against go-webdav v0.8's ResolveHref: a
+// leading-slash path is still taken as absolute against the configured host and
+// never re-escaped or normalised, so the guard — not the library — is what keeps
+// a request-supplied name inside the user's own calendars.
+func TestHostileResourceNamesAreRejected(t *testing.T) {
+	backend := newFakeBackend()
+	backend.calendars = []gocaldav.Calendar{{Path: calendarPath, Name: "Default"}}
+	fs := startFakeServer(t, backend, nil)
+	store := NewFactory(fs.URL).ForUser("alice", "s3cret")
+	ctx := t.Context()
+	start := time.Date(2026, 10, 10, 9, 0, 0, 0, time.UTC)
+
+	const inside = calendarPath + "uid-1.ics"
+	backend.seed(t, inside, newEventCalendar("uid-1", "Standup", start))
+	backend.seed(t, "/cal/users/other/uid-2.ics", newEventCalendar("uid-2", "Theirs", start))
+	before := backend.count()
+
+	hostile := map[string]string{
+		"relative traversal":               "../other/uid-2.ics",
+		"relative encoded slash":           "..%2f",
+		"percent-encoded traversal":        "%2e%2e%2f",
+		"double-encoded traversal":         "%252e%252e%252f",
+		"absolute URL":                     "https://evil.example/x",
+		"absolute path outside a calendar": "/cal/users/other/uid-2.ics",
+		"scheme-relative":                  "//evil.example/x",
+		"trailing dot-dot":                 inside + "/..",
+		"traversal out of the calendar":    "/cal/users/calendar/../other/uid-2.ics",
+		"sibling principal, plain path":    "/cal/users/uid-2.ics",
+		"home set itself, not a resource":  homeSetPath,
+	}
+	for name, path := range hostile {
+		_, err := store.GetObject(ctx, path)
+		if !errors.Is(err, dav.ErrResourcePathOutsideCollection) {
+			t.Errorf("%s: GetObject(%q) = %v, want dav.ErrResourcePathOutsideCollection", name, path, err)
+		}
+		_, err = store.PutObject(ctx, path, newEventCalendar("uid-2", "Overwritten", start))
+		if !errors.Is(err, dav.ErrResourcePathOutsideCollection) {
+			t.Errorf("%s: PutObject(%q) = %v, want dav.ErrResourcePathOutsideCollection", name, path, err)
+		}
+		err = store.DeleteObject(ctx, path)
+		if !errors.Is(err, dav.ErrResourcePathOutsideCollection) {
+			t.Errorf("%s: DeleteObject(%q) = %v, want dav.ErrResourcePathOutsideCollection", name, path, err)
+		}
+	}
+
+	// The empty name is refused before discovery even runs; it has its own error.
+	if _, err := store.GetObject(ctx, ""); err == nil || !strings.Contains(err.Error(), "must not be empty") {
+		t.Errorf(`GetObject("") = %v, want a "must not be empty" rejection`, err)
+	}
+	if got := backend.count(); got != before {
+		t.Errorf("backend holds %d objects after the hostile pass, want %d", got, before)
+	}
+
+	// The guard must not become a blanket refusal: a legitimate name and a
+	// legitimate object inside a nested collection under the calendar both work.
+	for _, path := range []string{inside, calendarPath + "nested/uid-9.ics"} {
+		if _, err := store.PutObject(ctx, path, newEventCalendar("uid-9", "Mine", start)); err != nil {
+			t.Fatalf("PutObject(%q) = %v, want nil", path, err)
+		}
+		if _, err := store.GetObject(ctx, path); err != nil {
+			t.Fatalf("GetObject(%q) = %v, want nil", path, err)
+		}
+		if err := store.DeleteObject(ctx, path); err != nil {
+			t.Fatalf("DeleteObject(%q) = %v, want nil", path, err)
+		}
 	}
 }

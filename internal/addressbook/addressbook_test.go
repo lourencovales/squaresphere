@@ -15,6 +15,8 @@ import (
 	vcard "github.com/emersion/go-vcard"
 	gowebdav "github.com/emersion/go-webdav"
 	gocarddav "github.com/emersion/go-webdav/carddav"
+
+	"git.assilvestrar.club/lourenco/webmail/internal/dav"
 )
 
 // fakeBackend is an in-memory CardDAV backend served through the library's own
@@ -936,5 +938,85 @@ func TestResourcePathsOutsideTheAddressBookAreRejected(t *testing.T) {
 	}
 	if err := store.Delete(ctx, inside); err != nil {
 		t.Fatalf("Delete of an in-book contact = %v, want nil", err)
+	}
+}
+
+// TestHostileResourceNamesAreRejected names the exact hostile inputs the M1
+// guard exists for, one row per shape, and requires the specific
+// dav.ErrResourcePathOutsideCollection for every one of Get, Update and Delete.
+// It is written against go-webdav v0.8's ResolveHref: a leading-slash path is
+// still taken as absolute against the configured host and never re-escaped or
+// normalised, so the guard — not the library — is what keeps a request-supplied
+// name inside the user's own book.
+func TestHostileResourceNamesAreRejected(t *testing.T) {
+	backend := newFakeBackend()
+	fs := startFakeServer(t, backend)
+	store := NewFactory(fs.URL).ForUser("alice", "s3cret")
+	ctx := t.Context()
+
+	const inside = "/test/contacts/book/uid-1.vcf"
+	backend.seed(t, inside, roundTripCard())
+	backend.seed(t, "/test/other/book/uid-2.vcf", roundTripCard())
+	backend.seed(t, "/test/contacts/book/nested/uid-9.vcf", roundTripCard())
+	before := backend.count()
+
+	hostile := map[string]string{
+		"relative traversal":              "../other/uid-2.vcf",
+		"relative encoded slash":          "..%2f",
+		"percent-encoded traversal":       "%2e%2e%2f",
+		"double-encoded traversal":        "%252e%252e%252f",
+		"absolute URL":                    "https://evil.example/x",
+		"absolute path outside the book":  "/test/other/book/uid-2.vcf",
+		"scheme-relative":                 "//evil.example/x",
+		"trailing dot-dot":                inside + "/..",
+		"traversal out of the book":       "/test/contacts/book/../other/book/uid-2.vcf",
+		"sibling principal, plain path":   "/test/contacts/uid-2.vcf",
+		"home set itself, not a resource": "/test/contacts/book",
+	}
+	for name, path := range hostile {
+		_, err := store.Get(ctx, path)
+		if !errors.Is(err, dav.ErrResourcePathOutsideCollection) {
+			t.Errorf("%s: Get(%q) = %v, want dav.ErrResourcePathOutsideCollection", name, path, err)
+		}
+		_, err = store.Update(ctx, Contact{Path: path, DisplayName: "x"})
+		if !errors.Is(err, dav.ErrResourcePathOutsideCollection) {
+			t.Errorf("%s: Update(%q) = %v, want dav.ErrResourcePathOutsideCollection", name, path, err)
+		}
+		err = store.Delete(ctx, path)
+		if !errors.Is(err, dav.ErrResourcePathOutsideCollection) {
+			t.Errorf("%s: Delete(%q) = %v, want dav.ErrResourcePathOutsideCollection", name, path, err)
+		}
+	}
+
+	// The empty name is refused before discovery even runs; it has its own error.
+	if _, err := store.Get(ctx, ""); err == nil || !strings.Contains(err.Error(), "must not be empty") {
+		t.Errorf(`Get("") = %v, want a "must not be empty" rejection`, err)
+	}
+	if got := backend.count(); got != before {
+		t.Errorf("backend holds %d cards after the hostile pass, want %d", got, before)
+	}
+
+	// A resource inside a nested collection under the book is still inside the
+	// user's own book, so the guard must accept it. It is asserted against
+	// ValidateResourcePath rather than through the store because the library's
+	// own CardDAV handler routes a depth-2 path under a book as a non-resource
+	// (403), which would test that handler rather than the guard.
+	if err := dav.ValidateResourcePath([]string{"/test/contacts/book"}, "/test/contacts/book/nested/uid-9.vcf"); err != nil {
+		t.Errorf("ValidateResourcePath of a nested in-book resource = %v, want nil", err)
+	}
+
+	// The guard must not become a blanket refusal: a legitimate name still
+	// reads, writes and deletes through the store.
+	for _, path := range []string{inside} {
+		written, err := store.Update(ctx, Contact{Path: path, DisplayName: "Alice"})
+		if err != nil {
+			t.Fatalf("Update(%q) = %v, want nil", path, err)
+		}
+		if _, err := store.Get(ctx, written.Path); err != nil {
+			t.Fatalf("Get(%q) = %v, want nil", written.Path, err)
+		}
+		if err := store.Delete(ctx, path); err != nil {
+			t.Fatalf("Delete(%q) = %v, want nil", path, err)
+		}
 	}
 }
