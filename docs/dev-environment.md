@@ -4,6 +4,21 @@ How the webmail is exercised against real services during development: the
 provided IMAP/SMTP server and a local Postgres cluster. No Docker is involved
 anywhere in the build or the tests.
 
+**Read [Gotchas for the next agent](#gotchas-for-the-next-agent) before you
+trust a measurement.** That section is why this file exists: every entry in it
+once looked like a broken page and was actually a broken environment.
+
+## What runs where
+
+| Piece | What it is | Where |
+| --- | --- | --- |
+| Mail server | the operator's postfix + dovecot, live | `mail.assilvestrar.club` — IMAP 993 (implicit TLS), submission 587 (STARTTLS) |
+| Postgres | a local cluster, no root, backing the app DB | `/home/claude/webmail-pg/data`, listening `127.0.0.1:55432`, database `webmail` |
+| Credentials | dev secrets, outside the repo, `chmod 600` | `/home/claude/webmail-dev/dev.env` — see [Shared credentials file](#shared-credentials-file) |
+| Repo credentials | Gitea push token, outside the repo | `/home/claude/webmail-dev/gitea.token` — see [Repository credentials](#repository-credentials-outside-the-repo) |
+| Browser | Chrome for Testing `chrome-headless-shell` in its own module | `tools/browser-smoke/` — see [Browser smoke](#browser-smoke-a-separate-module) |
+| Seed mail | `scripts/seed-mail.sh` / `scripts/reset-mail.sh` | see [Seed and reset mail](#seed-and-reset-mail) |
+
 ## Shared credentials file
 
 Secrets live **outside the repository** in `/home/claude/webmail-dev/dev.env`
@@ -64,6 +79,35 @@ rm -f /tmp/git-askpass.sh
 `v0.4` is both a branch and a tag, so use explicit refspecs. Pushing a `v*` tag
 triggers the tag-only Release workflow, which extracts the `## [vX.Y.Z]`
 CHANGELOG section and publishes the cross-built binary.
+
+## Start the stack
+
+This is the sequence `AGENTS.md` means by "the real local run": migrate, then
+the server, then seed a test account.
+
+```sh
+# 1. Postgres
+pg_ctl -D /home/claude/webmail-pg/data -l /home/claude/webmail-pg/postgres.log -o "-p 55432 -k /tmp" start
+
+# 2. Credentials (secrets only via env; never in a committed file)
+set -a; . /home/claude/webmail-dev/dev.env; set +a
+export WEBMAIL_SESSION_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+
+# 3. Schema, then the server
+go run ./cmd/migrate
+go run ./cmd/webmail          # serves :8080
+
+# 4. A populated INBOX
+scripts/seed-mail.sh test1
+```
+
+Test commands (the gate is described in [`AGENTS.md`](../AGENTS.md)):
+
+```sh
+go build ./... && go vet ./... && go test ./...   # also runs tests/integration, which skips without the dev services
+./scripts/ci.sh                                  # the full gate CI runs
+go test ./tests/integration/ -run TestDevEnvironment -v   # the capability probe
+```
 
 ## Mail server
 
@@ -143,7 +187,7 @@ pg_ctl -D /home/claude/webmail-pg/data -o "-p 55432 -k /tmp" status
 pg_ctl -D /home/claude/webmail-pg/data -o "-p 55432 -k /tmp" stop
 ```
 
-## Running the capability probe
+## Run the capability probe
 
 `tests/integration/dev_env_test.go` connects over IMAP 993 and SMTP 587,
 authenticates **each of the three test accounts**, prints the IMAP `CAPABILITY`
@@ -159,96 +203,43 @@ Expected output includes `IMAP capabilities (post-login): ...`, the `SMTP EHLO
 features ...` lines, `SMTP authenticated as test1@assilvestrar.club: 235 ...`,
 and `Postgres reachable at 127.0.0.1:55432, database "webmail"`.
 
-## Browser smoke testing (agent toolchain — NOT integrated)
+## Seed and reset mail
 
-The UI smoke checks live in the nested Go module [`tools/browser-smoke/`](../tools/browser-smoke/README.md)
-(module `git.assilvestrar.club/lourenco/webmail/tools/browser-smoke`). A nested
-module is excluded from the parent's build, so `chromedp` never enters the root
-`go.mod` and the main module stays free of browser tooling. This is deliberately
-**not** wired into `go test` or CI — the CI runners have no Chrome — so it
-remains an agent-run, on-demand tool.
+`scripts/seed-mail.sh <account>` loads the capture fixture; `scripts/reset-mail.sh
+<account>` removes it. Both take an optional second argument naming the folder,
+defaulting to `INBOX`, and the integration fixture passes its own folder so a
+suite run never disturbs INBOX — the rule and its history are the
+fixture-isolation gotcha in [Gotchas for the next agent](#gotchas-for-the-next-agent),
+which you should read before concluding a mailbox is empty.
 
-### Toolchain
+## Browser smoke: a separate module
 
-- **Engine:** Chrome for Testing `chrome-headless-shell` (the real Blink engine
-  without the UI/X11 layer), unpacked at
-  `/home/claude/.cache/chrome-headless-shell/chrome-headless-shell-linux64/chrome-headless-shell`.
-  Provision without npm: read the Chrome for Testing
-  `last-known-good-versions-with-downloads.json`, take the `chrome-headless-shell`
-  `linux64` zip, and unzip it.
-- **Driver:** `chromedp` (Go, MIT) over CDP (`--remote-debugging-pipe`), so there
-  is **no Node dependency**. Set `chromedp.ExecPath` to the binary and use
-  `NoSandbox` + `DisableGPU`; `chromedp.Flag("headless", false)` avoids the
-  shell rejecting the default `--headless`.
-- **System libs (Arch):** `nss nspr at-spi2-core libxcomposite libxdamage`.
-  Confirm with `ldd <binary> | grep 'not found'` (must be empty). A stale
-  no-root workaround lives at `~/.cache/chrome-libs` — redundant once those
-  packages are installed; safe to delete.
-- **Module:** the probes live under `tools/browser-smoke/` and read dev
-  credentials from `/home/claude/webmail-dev/dev.env` at runtime. All four
-  commands are agent-run and on demand; none is in `go test` or CI.
-  - `cmd/smoke` — the pass/fail gate: every check `PASS`/`SKIP`, non-zero exit on
-    any `FAIL`.
-  - `cmd/diag` — the diagnostic counterpart: reports findings instead of failing,
-    and a non-zero exit means an unexpected CDP/browser/driver error.
-  - `cmd/shots` — the screenshot harness: captures the surfaces at 1440×900,
-    390×844, 3072×1728, 820×1180 and 2560×1440 in both schemes and reports
-    `scrollWidth` against the viewport.
-  - `cmd/geometry` — the geometry drift guard. It **requires an explicit `-base`**
-    (else `WEBMAIL_SMOKE_BASE`); there is no default, because a guard that
-    guesses a server can pass against another tree. It measures 352 metrics
-    across 10 whole-page routes × 4 viewports × 2 colour schemes against the
-    committed `tools/browser-smoke/geometry-baseline.json`, takes `-check` (fail
-    on drift) or `-update` (regenerate the baseline, a deliberate reviewed act),
-    and exits 0 green, 1 drift, 2 cannot measure.
+The UI smoke checks live in the nested Go module
+[`tools/browser-smoke/`](../tools/browser-smoke/README.md) (module
+`git.assilvestrar.club/lourenco/webmail/tools/browser-smoke`). A nested module is
+excluded from the parent's build, so `chromedp` never enters the root `go.mod`
+and the main module stays free of browser tooling. This is deliberately **not**
+wired into `go test` or CI — the CI runners have no Chrome. Keep it that way: the
+main module must not depend on browser tooling.
 
-### Run
+**The tool's own README is the single source** for the toolchain, the system
+libraries, the chromedp flags, the four commands and the results to expect, and
+for the geometry baseline. This document keeps only the three facts the tool
+README cannot know:
 
-```sh
-# 1. Postgres
-pg_ctl -D /home/claude/webmail-pg/data -l /home/claude/webmail-pg/postgres.log -o "-p 55432 -k /tmp" start
+1. **Which engine binary.** `chrome-headless-shell`, unpacked at
+   `~/.cache/chrome-headless-shell/chrome-headless-shell-linux64/chrome-headless-shell`.
+2. **Which credentials.** `/home/claude/webmail-dev/dev.env`, read at runtime —
+   never copied into the module or into a config file.
+3. **Which base URL.** The app you started above, on `:8080` (the geometry
+   guard takes `-base` explicitly; there is no default, because a guard that
+   guesses a server can pass against another tree).
 
-# 2. App (config outside the repo; secrets only via env from dev.env)
-cp config.example.toml /tmp/webmail-smoke.toml
-set -a; . /home/claude/webmail-dev/dev.env; set +a
-export WEBMAIL_CONFIG=/tmp/webmail-smoke.toml
-export WEBMAIL_SESSION_ENCRYPTION_KEY="$(openssl rand -base64 32)"
-go run ./cmd/migrate          # apply migrations
-go run ./cmd/webmail          # serves :8080
+Run the probes from inside the nested module (`cd tools/browser-smoke`) after the
+stack above is up and seeded; `cmd/smoke` is the pass/fail gate, `cmd/diag` reports
+findings, `cmd/shots` captures the surface set, `cmd/geometry` is the drift guard.
 
-# 3. Seed a test account
-scripts/seed-mail.sh test1
-
-# 4. Run the probes (from the nested module)
-cd tools/browser-smoke
-go run ./cmd/smoke   # the pass/fail gate; the README says what to expect
-go run ./cmd/diag    # all PASS
-# the guard needs its target spelled out, and should be built once:
-go build -o /tmp/geometry ./cmd/geometry && /tmp/geometry -base http://127.0.0.1:8081 -check
-```
-
-### What it checks
-
-[`tools/browser-smoke/README.md`](../tools/browser-smoke/README.md#commands) is
-the single source for what `cmd/smoke` and `cmd/diag` check and for the results
-to expect; neither the list nor a total is mirrored here, because a copy of the
-list rots the moment a check is added. How many rows `PASS` depends on the
-environment — a `SKIP` is expected wherever a dependency is absent (the
-gotchas below and in that README name them) — so treat the README's figure as
-the reference run's count, not a constant to copy.
-`cmd/smoke` is the gate: non-zero exit on any `FAIL`. `cmd/diag` reports
-findings instead of failing the run; a non-zero exit from it means an
-unexpected CDP/browser/driver error. `cmd/geometry` is the geometry guard: its
-baseline and exit codes are in the README's
-[geometry section](../tools/browser-smoke/README.md#the-geometry-baseline), and
-like the others it stays outside CI.
-
-(2026-11-19: this section used to mirror the check list and quote a fixed
-`PASS`/`SKIP` total. Both rotted — the tool gained the calendar views and grid,
-alarm, iMIP and compose-send checks while the note here kept the old list and
-count — so the list and the count now live only in the tool's README.)
-
-### Gotchas for the next agent
+## Gotchas for the next agent
 
 - **htmx 4 ignores synthetic `input` events** (`dispatchEvent` and
   `htmx.trigger` are no-ops); raise real input via CDP `SendKeys`.

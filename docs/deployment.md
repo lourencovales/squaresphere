@@ -1,13 +1,19 @@
 # Deployment
 
 This is the operator runbook for running the webmail against an existing
-postfix + dovecot + postgres stack. The webmail is a pure protocol client: it
-reads mail over IMAP and submits mail over SMTP, and it keeps its own
-sessions/cache schema in a Postgres database that is **separate from** the mail
-server's auth database. Nothing here requires changing your mail storage or
-Dovecot/Postfix auth setup beyond the connection budget described below. A
-small single-instance install can instead use the optional embedded **SQLite**
-backend in place of the Postgres service; that runbook is [section 11](#11-sqlite-backend-optional).
+postfix + dovecot + postgres stack. For a first install read it top to bottom:
+[what you need](#0-what-you-need), [install](#1-install), [put it behind
+TLS](#2-put-it-behind-tls), [verify it works](#3-verify-it-works). The Dovecot
+and Postfix sections come after those, because the app starts without them and
+then misbehaves in ways that look like app bugs.
+
+The webmail is a pure protocol client: it reads mail over IMAP and submits mail
+over SMTP, and it keeps its own sessions/cache schema in a Postgres database
+that is **separate from** the mail server's auth database. Nothing here requires
+changing your mail storage or Dovecot/Postfix auth setup beyond the connection
+budget in [Configure Dovecot](#4-configure-dovecot). A small single-instance
+install can instead use the optional embedded **SQLite** backend in place of the
+Postgres service; that runbook is [SQLite deployments](#8-sqlite-deployments).
 
 Everything below is exercised by the same gate CI runs:
 
@@ -15,7 +21,21 @@ Everything below is exercised by the same gate CI runs:
 ./scripts/ci.sh   # gofmt, build, vet, govulncheck, race tests, integration suite
 ```
 
-## 1. Build
+## 0. What you need
+
+| You need | Why | Runbook |
+| --- | --- | --- |
+| Go 1.27 and a checkout | to build the three binaries | [Install](#1-install) |
+| A Postgres database, or local disk for SQLite | sessions, settings and the envelope/render caches; the mail itself stays in Dovecot | [Install](#1-install) |
+| An IMAP account over TLS (993, or STARTTLS) | every page reads through it | [Configure Dovecot](#4-configure-dovecot) |
+| An SMTP submission account (587, STARTTLS) | sending, save-to-Sent, invitations | [Verify Postfix submission](#5-verify-postfix-submission) |
+| TLS to the browser (a certificate, or a reverse proxy with one) | the session cookies are `__Host-`-prefixed and only an HTTPS origin can set them | [Put it behind TLS](#2-put-it-behind-tls) |
+
+Per-key configuration reference is [`docs/configuration.md`](configuration.md),
+which is the complete list; this runbook carries only the values a production
+run has to choose.
+
+## 1. Install
 
 The module targets Go 1.27. From a clean checkout:
 
@@ -27,7 +47,7 @@ go build -o /usr/local/bin/webmail-migrate-store ./cmd/webmail-migrate-store
 
 `cmd/webmail` is the server; `cmd/migrate` applies pending Postgres migrations
 and exits; `cmd/webmail-migrate-store` copies a SQLite deployment's data into
-Postgres (§12) and is only needed for that one-time move. The frontend assets (htmx, CSS, JS, templates) are embedded in the
+Postgres ([Migrating SQLite to Postgres](#9-migrating-sqlite-to-postgres)) and is only needed for that one-time move. The frontend assets (htmx, CSS, JS, templates) are embedded in the
 server binary, so there is no asset-copy step and no npm build.
 
 To verify a checkout before installing, the one-command gate is:
@@ -42,7 +62,7 @@ suite. Without the dev mail stack and dev Postgres it still passes (those tests
 skip); the vulnerability scan is the one step that needs network, because it
 resolves the advisory database through the module proxy.
 
-## 2. Postgres setup
+### Create the database and schema
 
 Create a dedicated role and database; the webmail owns its own schema and needs
 no access to the mail server's auth tables.
@@ -84,7 +104,7 @@ server does **not** run migrations itself,
 so always run `webmail-migrate` before starting a new binary (the provided
 systemd unit does this in `ExecStartPre`).
 
-## 3. Configuration
+### Configure the process
 
 Configuration is one TOML file (path in `WEBMAIL_CONFIG`) plus `WEBMAIL_*`
 environment overrides, which always win. Loading is strict: an unknown key, an
@@ -113,98 +133,33 @@ Secrets (`session.encryption_key`, and the Postgres password inside
 | `server.tls.enabled` / `cert_file` / `key_file` | Set all three for direct TLS; leave off behind nginx/caddy. |
 | `server.trusted_proxies` | The proxy network(s) whose `X-Forwarded-For` is trusted for per-IP login rate limiting, e.g. `["127.0.0.1/32", "::1/128"]`. Empty means the transport peer is always used. |
 | `imap.*` / `smtp.*` | Your Dovecot IMAP (993) and Postfix submission (587) endpoints. |
-| `postgres.dsn` | The DSN from step 2. |
+| `postgres.dsn` | The DSN for the database created in [Create the database and schema](#create-the-database-and-schema). |
 | `session.encryption_key` | Required; see above. |
-| `session.key_id` | A label recorded with each vault ciphertext (e.g. `prod-2026-01`). Rotation is now supported: see the keyring + `webmail-rotate-key` procedure in `docs/configuration.md`. |
+| `session.key_id` | A label recorded with each vault ciphertext (e.g. `prod-2026-01`). Rotation is supported: see the keyring + `webmail-rotate-key` procedure in [`docs/configuration.md`](configuration.md#rotating-the-session-encryption-key). |
+| `log.level` | `info` (the default) — one line per decision or outcome. `debug` adds the per-message, per-IMAP-command and per-folder records; set it while diagnosing, not permanently. `WEBMAIL_LOG_LEVEL`. |
 
-### Reference
+### The full key reference
 
-Every key below exists in `internal/config/config.go`; the environment override
-is `WEBMAIL_` + section + field in `SCREAMING_SNAKE_CASE`, applied after the
-file. These are the sections a production run turns; `[storage]`, `[sqlite]`,
-`[carddav]` and `[caldav]` are tabled in
-[`docs/configuration.md`](configuration.md), which is the complete reference.
+Every key, its environment override and its default is tabled in
+[`docs/configuration.md`](configuration.md) — `[server]`, `[imap]`,
+`[managesieve]`, `[smtp]`, `[storage]`, `[postgres]`, `[sqlite]`, `[session]`,
+`[limits]`, `[carddav]`, `[caldav]` and `[log]`. That document owns the
+reference: it is updated when a key is added, and this runbook links to it
+rather than restating it. The values above are the ones a production run has to
+make a decision about; everything else can stay at its default.
 
-v0.2 adds `[carddav]` (`url`, default `https://dav.assilvestrar.club/radicale/`,
-env `WEBMAIL_CARDDAV_URL`) and `[managesieve]` (`host`, `port` default 4190,
-`tls_mode`, mirroring `[imap]`), plus `[[session.retired_keys]]` (decrypt-only
-keys kept during a rotation).
+Path and secret conventions for the file itself:
 
-v0.3 adds `[caldav]` (`url`, default `https://dav.assilvestrar.club/radicale/`,
-env `WEBMAIL_CALDAV_URL`; `calendar_name`, default `calendar`, env
-`WEBMAIL_CALDAV_CALENDAR_NAME`). Calendars and events live on the CalDAV server
-as the source of truth; the agenda reads them with a live `calendar-query`, so
-there is no local event table and no mirror to reconcile. See
-`docs/configuration.md` for the full tables and the rotation procedure.
+- `WEBMAIL_CONFIG` names the TOML file; without it the server runs on the
+  built-in development defaults plus environment overrides.
+- Secrets (`session.encryption_key`, and the password inside `postgres.dsn`)
+  belong in the environment file, never in the TOML file and never in git.
+- `[[session.retired_keys]]` is the rotation state — a decrypt-only key kept
+  beside the active one. The rotation procedure is in
+  [`docs/configuration.md`](configuration.md#rotating-the-session-encryption-key) and
+  [ADR-0010](adr/0010-session-key-rotation-keyring.md).
 
-`[server]`
-
-| Key | Env | Default | Notes |
-| --- | --- | --- | --- |
-| `listen_addr` | `WEBMAIL_SERVER_LISTEN_ADDR` | `:8080` | HTTP listen address. |
-| `base_url` | `WEBMAIL_SERVER_BASE_URL` | `http://localhost:8080` | Absolute public URL. |
-| `trusted_proxies` | `WEBMAIL_SERVER_TRUSTED_PROXIES` | `[]` | Comma-separated CIDR/IP list trusted for `X-Forwarded-For`. |
-| `tls.enabled` | `WEBMAIL_SERVER_TLS_ENABLED` | `false` | Enable listener TLS. |
-| `tls.cert_file` | `WEBMAIL_SERVER_TLS_CERT_FILE` | — | Required when TLS is enabled. |
-| `tls.key_file` | `WEBMAIL_SERVER_TLS_KEY_FILE` | — | Required when TLS is enabled. |
-
-`[imap]`
-
-| Key | Env | Default | Notes |
-| --- | --- | --- | --- |
-| `host` | `WEBMAIL_IMAP_HOST` | `localhost` | IMAP host. |
-| `port` | `WEBMAIL_IMAP_PORT` | `993` | 1–65535. |
-| `tls_mode` | `WEBMAIL_IMAP_TLS_MODE` | `implicit` | `implicit`, `starttls`, or `none`. |
-| `pool_size` | `WEBMAIL_IMAP_POOL_SIZE` | `3` | Connections per user; must stay under Dovecot's `mail_max_userip_connections`. |
-
-`[smtp]`
-
-| Key | Env | Default | Notes |
-| --- | --- | --- | --- |
-| `host` | `WEBMAIL_SMTP_HOST` | `localhost` | Submission host. |
-| `port` | `WEBMAIL_SMTP_PORT` | `587` | 1–65535. |
-| `starttls` | `WEBMAIL_SMTP_STARTTLS` | `true` | Require STARTTLS. |
-| `timeout` | `WEBMAIL_SMTP_TIMEOUT` | `30s` | Overall command timeout. |
-| `dial_timeout` | `WEBMAIL_SMTP_DIAL_TIMEOUT` | `10s` | Connection timeout. |
-
-`[postgres]`
-
-| Key | Env | Default | Notes |
-| --- | --- | --- | --- |
-| `dsn` | `WEBMAIL_POSTGRES_DSN` | local dev DSN | libpq/pgx connection string. |
-| `max_conns` | `WEBMAIL_POSTGRES_MAX_CONNS` | `10` | Pool maximum, ≥ 1. |
-| `min_conns` | `WEBMAIL_POSTGRES_MIN_CONNS` | `1` | Pool minimum, ≥ 0 and ≤ `max_conns`. |
-
-`[session]`
-
-| Key | Env | Default | Notes |
-| --- | --- | --- | --- |
-| `cookie_name` | `WEBMAIL_SESSION_COOKIE_NAME` | `webmail_session` | Session cookie name. |
-| `ttl` | `WEBMAIL_SESSION_TTL` | `24h` | Absolute session lifetime. |
-| `idle_ttl` | `WEBMAIL_SESSION_IDLE_TTL` | `12h` | Idle expiry; a session unused for this long is dropped. |
-| `max_per_user` | `WEBMAIL_SESSION_MAX_PER_USER` | `5` | Concurrent sessions allowed per user; ≥ 1. |
-| `key_id` | `WEBMAIL_SESSION_KEY_ID` | `dev` | Vault key label; must not be empty. |
-| `encryption_key` | `WEBMAIL_SESSION_ENCRYPTION_KEY` | — (required) | base64 of exactly 32 bytes (AES-256). |
-
-`[limits]`
-
-| Key | Env | Default | Notes |
-| --- | --- | --- | --- |
-| `max_message_size` | `WEBMAIL_LIMITS_MAX_MESSAGE_SIZE` | `26214400` (25 MiB) | Largest message fetched or sent, in bytes. |
-| `max_attachments` | `WEBMAIL_LIMITS_MAX_ATTACHMENTS` | `50` | Maximum attachments per message. |
-| `max_recipients` | `WEBMAIL_LIMITS_MAX_RECIPIENTS` | `100` | Maximum envelope recipients per send; ≥ 1. |
-| `page_size` | `WEBMAIL_LIMITS_PAGE_SIZE` | `50` | Messages per list page (fetched as `page_size + 1`). |
-
-`[log]`
-
-| Key | Env | Default | Notes |
-| --- | --- | --- | --- |
-| `level` | `WEBMAIL_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`; anything else fails startup. `info` is one line per decision or outcome, `debug` adds the per-message and per-folder records. |
-
-[`docs/configuration.md`](configuration.md) is the same reference with per-key
-validation notes.
-
-## 4. systemd
+### Install the systemd unit
 
 `systemd/webmail.service` is a ready unit (also shown here so this doc is
 self-contained):
@@ -275,9 +230,13 @@ WEBMAIL_SESSION_ENCRYPTION_KEY=<openssl rand -base64 32>
 WEBMAIL_POSTGRES_DSN=postgres://webmail:***@127.0.0.1:5432/webmail?sslmode=disable
 ```
 
-### TLS termination
+## 2. Put it behind TLS
 
-Two supported shapes:
+Two supported shapes. Both end with the browser talking HTTPS; the `__Host-`
+cookie prefix makes that a requirement rather than a preference — a browser
+accepts a `__Host-` cookie only from a `Secure` HTTPS origin, so a page served
+over plain HTTP cannot set the session and a "successful" login lands back on
+the sign-in page.
 
 - **Behind nginx/caddy (recommended).** Leave `server.tls` off, bind to
   `127.0.0.1:8080`, set `server.base_url` to the public HTTPS URL, and set
@@ -292,24 +251,16 @@ Two supported shapes:
   aborts the start with an error instead of serving cleartext, because a
   cleartext port would also make the browser drop the `Secure` session cookie.
 
-### Stopping and restarting
+Listener TLS is applied by the server itself (`srv.ServeTLS`), so
+`server.tls.enabled` is not a hint for a proxy to act on: either this process
+terminates TLS or your proxy does, and a config that sets both is a config with
+two certificates, one of them unused.
 
-`systemctl stop` (or any SIGTERM/SIGINT) is graceful: the server stops accepting,
-gives in-flight requests up to **15 s** to finish — a send, an attachment
-download, a page render — and then tears the storage backend, the IMAP pool and
-the IDLE watchers down in dependency order and exits 0. Only then do Postgres
-connections and IMAP connections close, so a restart does not leave the IMAP
-server holding IDLE sockets until it times them out.
+## 3. Verify it works
 
-A `/mail/updates` long poll in flight is the one exception: it holds its response
-for up to 25 s, longer than the 15 s drain, so it is closed when the grace window
-expires and the browser re-arms against the restarted process. Waiting out a whole
-poll cycle on every restart is not worth it. systemd's default `TimeoutStopSec`
-(90 s) comfortably covers the drain.
-
-### Health checks
-
-Two unauthenticated endpoints, so a probe never needs a session:
+Installation is done when both endpoints answer. These are the only two HTTP
+surfaces meant for a machine rather than a browser, so a probe never needs a
+session:
 
 | Endpoint | Meaning | Behaviour |
 | --- | --- | --- |
@@ -333,7 +284,22 @@ What to wire them to:
 fine and its database is not: check Postgres (or, on SQLite, disk space and file
 permissions) rather than the webmail.
 
-## 5. Dovecot notes
+### Stopping and restarting: the graceful drain
+
+`systemctl stop` (or any SIGTERM/SIGINT) is graceful: the server stops accepting,
+gives in-flight requests up to **15 s** to finish — a send, an attachment
+download, a page render — and then tears the storage backend, the IMAP pool and
+the IDLE watchers down in dependency order and exits 0. Only then do Postgres
+connections and IMAP connections close, so a restart does not leave the IMAP
+server holding IDLE sockets until it times them out.
+
+A `/mail/updates` long poll in flight is the one exception: it holds its response
+for up to 25 s, longer than the 15 s drain, so it is closed when the grace window
+expires and the browser re-arms against the restarted process. Waiting out a whole
+poll cycle on every restart is not worth it. systemd's default `TimeoutStopSec`
+(90 s) comfortably covers the drain.
+
+## 4. Configure Dovecot
 
 The webmail connects as a normal IMAP user with the credentials the user typed
 at login; no master user or extra Dovecot auth configuration is required. The
@@ -437,7 +403,7 @@ both are bounded by a timeout.
 and the plan of record marks both `unsupported` rather than `deferred`, because
 nothing is planned to close them.
 
-## 6. Postfix submission verification
+## 5. Verify Postfix submission
 
 The webmail submits through the same account it reads with, over STARTTLS on
 587, and authenticates with `AUTH PLAIN`/`LOGIN`. Verify the submission service
@@ -491,10 +457,10 @@ Two failure modes worth knowing:
 - A webmail send that hangs at dial is usually the network path to 587 being
   blocked or STARTTLS not offered; check `250-STARTTLS` above.
 
-## 7. Backup
+## 6. Back up and restore
 
 This section covers a Postgres-backed deployment. A SQLite deployment backs up
-with `VACUUM INTO`, not `pg_dump`; see [section 11](#11-sqlite-backend-optional).
+with `VACUUM INTO`, not `pg_dump`; see [SQLite deployments](#8-sqlite-deployments).
 
 The only stateful component on the webmail side is the Postgres database
 (sessions, settings, and the envelope/render caches — the mail itself lives in
@@ -510,7 +476,8 @@ pg_dump --format=custom --no-owner \
 pg_dump 'postgres://...' > webmail-$(date +%F).sql
 ```
 
-Restore into a fresh database (create it and the role first, as in step 2):
+Restore into a fresh database (create it and the role first, as in
+[Create the database and schema](#create-the-database-and-schema)):
 
 ```sh
 pg_restore --clean --if-exists --no-owner -d 'postgres://webmail:***@.../webmail' webmail-2026-01-01.dump
@@ -523,7 +490,25 @@ dump. The caches are rebuildable: if you only care about sessions/settings, a
 dump is complete, but a lost cache is re-populated from IMAP on the next visit,
 so a pure cache backup is not necessary.
 
-## 8. Upgrade path
+## 7. Upgrade and downgrade
+
+Add a row here for every release that ships migrations, and take the backup
+column literally.
+
+| Release | Migration pair (Postgres / SQLite) | Adds or drops | Reversible in place? |
+| --- | --- | --- | --- |
+| v1.0 | none (the v0.9 set) | nothing — the schema is unchanged | yes: binary swap |
+| v1.5 | `0008_user_density` / `0009_user_density` | adds `user_settings.list_density` | no: restore the dump |
+| v1.9 | `0009_snippet` / `0010_snippet` | adds `envelope_cache.snippet` | no: restore the dump |
+| v1.11 | `0010_envelope_decode_state` / `0011_envelope_decode_state` | adds four `envelope_cache` decode columns | no: restore the dump |
+| v1.11 quality phase | `0012_date_index` / `0013_date_index` | replaces `envelope_cache_date_idx`, drops seven unread columns | **no**: the dropped data is gone |
+| v1.12 | `0011_user_dark_mail` / `0012_user_dark_mail` | adds `user_settings.dark_mail` | no: restore the dump |
+| v2.0 | `0013_render_cache_lifecycle` / `0014_render_cache_lifecycle` | adds two `message_render` indexes | yes: binary swap |
+
+The SQLite set is offset by one throughout, because it carries a `0008` FTS
+index the Postgres set does not. The per-release sections below say what each
+pair does and why; the rationale for a particular column lives in that
+release's notes.
 
 **Supported sources: v0.9 only.** An installation older than v0.9 upgrades
 through v0.9 first, then to v1.0. Anything further back is not a tested source
@@ -532,9 +517,9 @@ is where data loss happens.
 
 To upgrade from v0.9:
 
-1. Take a backup (`pg_dump`, or `VACUUM INTO` on SQLite) — step 7.
+1. Take a backup (`pg_dump`, or `VACUUM INTO` on SQLite) — [Back up and restore](#6-back-up-and-restore).
 2. Stop the service.
-3. Build the new binaries (step 1) or drop the release binaries in place.
+3. Build the new binaries ([Build the binaries](#build-the-binaries)) or drop the release binaries in place.
 4. Run migrations: `/usr/local/bin/webmail-migrate` (or let the unit's
    `ExecStartPre` do it). On SQLite the schema is applied at startup instead.
 5. `sudo systemctl restart webmail`.
@@ -664,7 +649,7 @@ The downgrade rule stands unchanged: take a `pg_dump` (`VACUUM INTO` on SQLite)
 before `webmail-migrate`, and roll back by restoring it rather than by swapping
 binaries.
 
-### The v1.11 migration pair is the first one that drops anything
+### The v1.11 quality-phase pair (0012/0013) is the first one that drops anything
 
 **The v1.11 quality phase adds one migration pair** —
 `migrations/postgres/0012_date_index.sql` and
@@ -723,52 +708,10 @@ ever opened left a row that nothing removed.
 
 Additive with no backfill — an existing cache keeps every row it has and the
 previous binary still reads and writes the table, so the binary swap is
-reversible and the §8 rule of taking a `pg_dump` (`VACUUM INTO` on SQLite)
+reversible and the backup rule of taking a `pg_dump` (`VACUUM INTO` on SQLite)
 before `webmail-migrate` is the whole backup story.
 
-## 9. Optional: migrating from Roundcube
-
-There is no import tool in v0.1 — the data models differ (Roundcube's unified
-`users`/`cache_*` tables versus this app's per-user cache keyed on
-`(user_id, mailbox, uidvalidity, uid)`). In practice a migration only needs the
-mail itself, which already lives in Dovecot, so the simplest path is to point
-the webmail at the same Dovecot and Postfix and let users log in; the envelope
-cache rebuilds itself on first visit (see the cold-sync caveat in
-`docs/benchmarks.md`). Roundcube contacts/identities do not carry over:
-contacts live on the CardDAV server and identities in this app's own tables, and
-nothing imports Roundcube's cache tables.
-
-## 10. Release dry run
-
-Releases publish from the separate `Release` workflow
-(`.gitea/workflows/release.yaml`), triggered only by `v*` tags and with no
-path filters, so a tag can never be skipped by `paths-ignore` (gitea#34223, a
-Gitea bug where path filters are evaluated on tag pushes too).
-
-A release is cut only after `./scripts/ci.sh` passes, and that gate includes
-`govulncheck ./...`, so a tag is never published while an advisory is reachable
-from this module's call graph. The `Release` workflow itself does not run
-`govulncheck`: a tag build has no advisory-database availability guarantee, and
-the workflow keeps to the job-scoped `GITEA_TOKEN` with no repository secret.
-
-To exercise the path before cutting a real release:
-
-1. Pick a code commit (a release tag sits on code, not a docs-only change) and
-   add a throwaway `## [v0.0.0-dryrun]` section to `CHANGELOG.md`. **Commit that
-   edit** before tagging — the tag points at the commit tree, so tagging HEAD
-   without committing leaves the section out and the run fails at the release
-   notes check. Then push the tag:
-   `git tag v0.0.0-dryrun && git push origin v0.0.0-dryrun`.
-2. In Gitea, confirm the `Release` workflow actually starts — this proves path
-   filters do not skip tag runs.
-3. Check the release body matches the `## [v0.0.0-dryrun]` CHANGELOG section,
-   and that the built binary reports the tag:
-   `./webmail-linux-amd64 -version`.
-4. Delete the throwaway tag and release:
-   `git push --delete origin v0.0.0-dryrun` and remove the release in the Gitea
-   UI, then revert the temporary `CHANGELOG.md` section.
-
-## 11. SQLite backend (optional)
+## 8. SQLite deployments
 
 The v0.7 release adds an embedded SQLite backend for small single-instance
 installs. **Postgres remains the default**, so an existing deployment is
@@ -894,7 +837,7 @@ sqlite3 /var/lib/webmail/webmail.sqlite3 "PRAGMA integrity_check;"
   documented backup path (`VACUUM INTO`) does not rewrite the source, so a
   normal backup never needs this.
 
-## 12. Migrating SQLite to Postgres
+## 9. Migrating SQLite to Postgres
 
 An instance that started on the embedded SQLite backend can graduate to
 Postgres when it grows — more users, write concurrency, or a hosted database.
@@ -986,3 +929,46 @@ rows directly with raw SQL because the repositories cannot enumerate a table.
 To roll back before anyone logs in on Postgres, stop the server, set
 `storage.driver = "sqlite"` again, and start it — the original file and backup
 are untouched by the migration.
+
+## 10. Optional: coming from Roundcube
+
+There is no import tool in v0.1 — the data models differ (Roundcube's unified
+`users`/`cache_*` tables versus this app's per-user cache keyed on
+`(user_id, mailbox, uidvalidity, uid)`). In practice a migration only needs the
+mail itself, which already lives in Dovecot, so the simplest path is to point
+the webmail at the same Dovecot and Postfix and let users log in; the envelope
+cache rebuilds itself on first visit (see the cold-sync caveat in
+`docs/benchmarks.md`). Roundcube contacts/identities do not carry over:
+contacts live on the CardDAV server and identities in this app's own tables, and
+nothing imports Roundcube's cache tables.
+
+## 11. Release dry run
+
+Releases publish from the separate `Release` workflow
+(`.gitea/workflows/release.yaml`), triggered only by `v*` tags and with no
+path filters, so a tag can never be skipped by `paths-ignore` (gitea#34223, a
+Gitea bug where path filters are evaluated on tag pushes too).
+
+A release is cut only after `./scripts/ci.sh` passes, and that gate includes
+`govulncheck ./...`, so a tag is never published while an advisory is reachable
+from this module's call graph. The `Release` workflow itself does not run
+`govulncheck`: a tag build has no advisory-database availability guarantee, and
+the workflow keeps to the job-scoped `GITEA_TOKEN` with no repository secret.
+
+To exercise the path before cutting a real release:
+
+1. Pick a code commit (a release tag sits on code, not a docs-only change) and
+   add a throwaway `## [v0.0.0-dryrun]` section to `CHANGELOG.md`. **Commit that
+   edit** before tagging — the tag points at the commit tree, so tagging HEAD
+   without committing leaves the section out and the run fails at the release
+   notes check. Then push the tag:
+   `git tag v0.0.0-dryrun && git push origin v0.0.0-dryrun`.
+2. In Gitea, confirm the `Release` workflow actually starts — this proves path
+   filters do not skip tag runs.
+3. Check the release body matches the `## [v0.0.0-dryrun]` CHANGELOG section,
+   and that the built binary reports the tag:
+   `./webmail-linux-amd64 -version`.
+4. Delete the throwaway tag and release:
+   `git push --delete origin v0.0.0-dryrun` and remove the release in the Gitea
+   UI, then revert the temporary `CHANGELOG.md` section.
+
