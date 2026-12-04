@@ -274,7 +274,25 @@ Two supported shapes:
   `X-Forwarded-For`, and `X-Forwarded-Proto https` (the message iframe CSP
   derives its origin from `X-Forwarded-Proto`, so this must be correct).
 - **Direct TLS.** Set `server.tls.enabled = true` with `tls.cert_file` and
-  `tls.key_file`, and `listen_addr` on the public interface.
+  `tls.key_file`, and `listen_addr` on the public interface. The listener then
+  speaks TLS 1.2+ and nothing else: a certificate or key that cannot be loaded
+  aborts the start with an error instead of serving cleartext, because a
+  cleartext port would also make the browser drop the `Secure` session cookie.
+
+### Stopping and restarting
+
+`systemctl stop` (or any SIGTERM/SIGINT) is graceful: the server stops accepting,
+gives in-flight requests up to **15 s** to finish — a send, an attachment
+download, a page render — and then tears the storage backend, the IMAP pool and
+the IDLE watchers down in dependency order and exits 0. Only then do Postgres
+connections and IMAP connections close, so a restart does not leave the IMAP
+server holding IDLE sockets until it times them out.
+
+A `/mail/updates` long poll in flight is the one exception: it holds its response
+for up to 25 s, longer than the 15 s drain, so it is closed when the grace window
+expires and the browser re-arms against the restarted process. Waiting out a whole
+poll cycle on every restart is not worth it. systemd's default `TimeoutStopSec`
+(90 s) comfortably covers the drain.
 
 ### Health checks
 
