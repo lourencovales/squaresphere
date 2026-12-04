@@ -104,6 +104,14 @@ seed a test account; see
 [`docs/dev-environment.md`](../../docs/dev-environment.md#browser-smoke-testing-agent-toolchain--not-integrated)
 for the full procedure.
 
+**There is no committed binary.** `smoke`, `diag`, `shots` and `geometry` are all
+built from the sources in this module — `go run` as below builds and runs in one
+step, and a `go build -o <path> ./cmd/<name>` (`go build ./cmd/smoke` for the
+in-tree `./smoke`) is the only way to get a runnable file. Nothing under
+`tools/browser-smoke/` named `smoke` or `minprobe` is tracked: those two were
+checked in by accident and are now `.gitignore`d build output, so a fresh
+checkout has no binary until you build one.
+
 ```sh
 cd tools/browser-smoke
 go run ./cmd/smoke     # expect 33 PASS / 2 SKIP (FRAME-REBIND, FILTERS) against a healthy dev app

@@ -38,6 +38,12 @@ go.work.sum
 # --- webmail: browser-smoke build output and local shot dumps ---
 # Binary built from tools/browser-smoke/cmd/shots (not source)
 tools/browser-smoke/shots
+# Compiled probe binaries: `smoke` is built from cmd/smoke and `minprobe` was a
+# throwaway measurement driver. Both were committed by accident (18 MB of ELF)
+# and are build output, not source - build them with `go build` per
+# tools/browser-smoke/README.md instead of checking them in.
+tools/browser-smoke/smoke
+tools/browser-smoke/minprobe
 # Root-level screenshot dump from ad-hoc smoke runs; anchored to the repo root
 /shots/
 
