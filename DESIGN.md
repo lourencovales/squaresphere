@@ -495,13 +495,18 @@ element is never partially rounded.
 
   Nothing spans the page above the two panes (v2.0 ticket 08d: the band that did
   was rejected — it crossed the sidebar it had nothing to do with, and it
-  duplicated the filter row). The folder on screen is the sidebar's own `h1`
-  above the folder list, which is also where the loaded folder is already marked
-  (`aria-current` and the selected row's ink), so the page has one heading and one
-  indicator. The mailbox's own controls are the list column's first block,
-  `.list-controls`, inside `#mail-pane` and above `#message-list`: Compose,
-  Search, the filter's field and the filter's toggles, in that order,
-  left-aligned with the field taking the spare width. Because the row lives
+  duplicated the filter row). The folder on screen is named by the sidebar's own
+  folder list — the loaded row's `aria-current` and selected ink, and below
+  `48rem` the current chip of the strip — with no separate visible title: the
+  `h1` above that list keeps the page's one heading and the document's
+  accessible name but is rendered `visually-hidden`, so it is that same fact
+  spoken once instead of a second "INBOX" drawn above the row that already
+  carries it. Accepted as shipped: `/mail` conveys the folder through the strip,
+  including on a phone, and the `h1` stays visually hidden. The mailbox's own
+  controls are the list column's first block, `.list-controls`, inside
+  `#mail-pane` and above `#message-list`: Compose, Search, the filter's field and
+  the filter's toggles, in that order, left-aligned with the field taking the
+  spare width. Because the row lives
   *inside* the pane, a message or a compose form replaces it with the list — which
   is what the criteria want, and why no stylesheet rule has to hide a filter over
   a pane that is not the list (`TestAppCSSFlattensTheTogglesIntoTheRowAndRestoresThemAtPhoneWidth`).
@@ -512,7 +517,11 @@ element is never partially rounded.
   (login, settings, contacts, filters, search, compose, the calendar's event
   form), so no surface can restate a row or drift into a second label placement;
   a label is muted ink at `0.9rem` on every surface (`TestAppCSSFieldIsOnePrimitive`,
-  `TestTemplateFieldClassesAreThePrimitive`).
+  `TestTemplateFieldClassesAreThePrimitive`). A bare checkbox a field holds is
+  placed at the row's leading edge and keeps the platform's own ~4px inset —
+  accepted, not a defect: the inset is the browser's default checkbox margin,
+  and closing it is the field primitive's decision rather than a fix to this
+  rule (the calendar event form's "All day" is the box that shows it).
 - **Toolbar** — a panel holding a surface heading and a row of actions that
   wraps at narrow widths. The heading is the surface's only larger-than-body
   text, and it takes the one title step, `--text-title` (`1.1rem`), declared once
@@ -585,11 +594,11 @@ element is never partially rounded.
   the longest bucket. The subject link keeps the row's ink — weight, not the
   accent, marks unread — so the unread dot stays the list's only accent-bearing
   element. Size and flags have no column of their own.
-- **List header** — the mail pane's control strip, and the only place the folder
-  names itself: the folder name as the surface heading, then one muted line of
-  tabular figures with the folder total and, while filtering, `N matches`
-  separated by a rule rather than a second colour; the quick filter sits under
-  it, directly above the rows. The count line and the filter's Clear link live
+- **List header** — the mail pane's count line inside the list fragment, and
+  the only figures the folder states: one muted line of tabular text with the
+  folder total and, while filtering, `N matches` separated by a rule rather than
+  a second colour; the quick filter sits above it, in the list's control row. The
+  count line and the filter's Clear link live
   in the fragment the filter swaps, so the numbers and the way out of the filter
   appear and disappear together. When a folder is empty or the filter matches
   nothing, the header still stands and only the rows are replaced by the empty
@@ -699,6 +708,11 @@ element is never partially rounded.
   document whose CSP allows inline styles and nothing else, so the sanitizer
   injects that sheet as an inline `<style>`. The chrome declarations win over a
   sender's inline styles; the ink step is best-effort and may lose to them.
+  The frame's height is viewport-relative (`70vh`, floored at `24rem`), because
+  an opaque-origin, script-free frame cannot be measured to auto-fit: a long
+  body nests a second scroll inside the page's, which is measured and accepted —
+  there is no permanent trap, since a wheel past the frame's end continues the
+  page.
 - **Dark mail content** — a light email is inverted inside the message frame, so a
   sender's hard-coded white background does not paint a bright rectangle in the
   dark reader. The transform is one CSS filter on the frame document's root
