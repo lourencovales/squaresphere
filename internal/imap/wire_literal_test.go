@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -49,21 +50,34 @@ func TestSearchValueWithCRLFOrNULIsSentAsLiteral(t *testing.T) {
 			}
 
 			wire := srv.wire()
-			// The proof: the argument is framed as a literal marker followed by
-			// exactly the N payload bytes, so the CRLF inside it is data, not a
-			// command terminator. Either marker proves length framing; `+` is the
-			// non-synchronising form the client uses when the server advertises
-			// LITERAL+, and the choice between them is not what this guards.
+			// The proof: the server framed the argument by the announced length
+			// and read exactly N bytes, so the CRLF inside it is data, not a
+			// command terminator. Assert on the payload the server consumed rather
+			// than on the command line: a non-synchronising literal lets the
+			// client write the payload after the command line, so the command line
+			// can be on the wire while the payload has not been read yet.
+			// Either marker proves length framing; `+` is the non-synchronising
+			// form the client uses when the server advertises LITERAL+, and the
+			// choice between them is not what this guards.
 			n := len(tt.value)
+			literals := srv.literals()
+			if len(literals) != 1 {
+				t.Fatalf("server framed %d length-delimited literals, want 1\ngot: %q", len(literals), wire)
+			}
+			if got := literals[0]; got != tt.value {
+				t.Fatalf("literal payload = %q, want %q (a %d-byte literal)\ngot: %q", got, tt.value, n, wire)
+			}
+			// The literal followed the TEXT search key, so the length framing is
+			// the one that carried the value, not some unrelated argument.
 			framed := false
 			for _, marker := range []string{fmt.Sprintf("{%d}", n), fmt.Sprintf("{%d+}", n)} {
-				if strings.Contains(wire, "TEXT "+marker+"\r\n"+tt.value) {
+				if strings.Contains(wire, "TEXT "+marker) {
 					framed = true
 					break
 				}
 			}
 			if !framed {
-				t.Fatalf("wire does not carry the search value as a %d-byte literal\ngot: %q", n, wire)
+				t.Fatalf("wire does not announce the search value as a %d-byte literal\ngot: %q", n, wire)
 			}
 			// And it was not also sent quoted, which is the shape that would let
 			// the payload's CRLF start a new command line.
@@ -113,11 +127,14 @@ func TestMailboxNameWithCRLFOrNULIsNeutralisedByUTF7(t *testing.T) {
 
 // rawRecordingServer is a plain-TCP IMAP server that records every byte it
 // reads and completes each command with OK. It understands literal framing, so
-// it consumes a `{N}` block as N raw bytes instead of reading to the next CRLF —
-// without that a literal carrying CRLF would desynchronise the recording.
+// it consumes a `{N}` or `{N+}` block as N raw bytes instead of reading to the
+// next CRLF — without that a literal carrying CRLF would desynchronise the
+// recording, and a non-synchronising literal (whose payload the client may send
+// in the same write as the command line) would be recorded as a command line.
 type rawRecordingServer struct {
-	mu  sync.Mutex
-	buf []byte
+	mu   sync.Mutex
+	buf  []byte
+	lits []string
 }
 
 func (s *rawRecordingServer) record(p []byte) {
@@ -126,10 +143,25 @@ func (s *rawRecordingServer) record(p []byte) {
 	s.buf = append(s.buf, p...)
 }
 
+// recordLiteral records a literal payload the server took by length, so a test
+// can assert on the payload itself without depending on where it happens to sit
+// in the byte stream.
+func (s *rawRecordingServer) recordLiteral(p []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lits = append(s.lits, string(p))
+}
+
 func (s *rawRecordingServer) wire() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return string(s.buf)
+}
+
+func (s *rawRecordingServer) literals() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.lits)
 }
 
 func startRawRecordingServer(t *testing.T) (addr string, srv *rawRecordingServer) {
@@ -182,6 +214,7 @@ func (s *rawRecordingServer) serve(conn net.Conn) {
 				return
 			}
 			s.record(lit)
+			s.recordLiteral(lit)
 		}
 
 		tag, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
@@ -208,18 +241,21 @@ func (s *rawRecordingServer) serve(conn net.Conn) {
 // literal marker, and whether the literal is synchronising (plain `{N}`).
 func literalSize(line string) (n int, sync bool, ok bool) {
 	trimmed := strings.TrimSpace(line)
-	nonSync := strings.HasSuffix(trimmed, "+}")
-	if nonSync {
-		trimmed = strings.TrimSuffix(trimmed, "+")
-	}
+	// Strip the closing brace before the `+`: the `+` sits inside the braces,
+	// so trimming it first would leave `{8` with nothing for the brace check.
 	if !strings.HasSuffix(trimmed, "}") {
 		return 0, false, false
+	}
+	trimmed = strings.TrimSuffix(trimmed, "}")
+	nonSync := strings.HasSuffix(trimmed, "+")
+	if nonSync {
+		trimmed = strings.TrimSuffix(trimmed, "+")
 	}
 	open := strings.LastIndexByte(trimmed, '{')
 	if open < 0 {
 		return 0, false, false
 	}
-	n, err := strconv.Atoi(trimmed[open+1 : len(trimmed)-1])
+	n, err := strconv.Atoi(trimmed[open+1:])
 	if err != nil {
 		return 0, false, false
 	}
