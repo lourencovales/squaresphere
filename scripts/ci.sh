@@ -44,10 +44,29 @@ CGO_ENABLED=0 go vet ./...
 
 # govulncheck is a tool, not a module dependency: run it through the module
 # proxy so it never enters go.mod. It resolves the advisory database over the
-# network, so this is the one step here that needs connectivity; it exits
-# non-zero on a vulnerability reachable from this module's call graph.
-echo "==> govulncheck ./..."
-go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+# network, so this is the one step here that needs connectivity.
+#
+# The version is PINNED, matching .gitea/workflows/ci.yaml. `@latest` let a
+# scanner upgrade or a new advisory flip the verdict on a commit that had not
+# changed, which makes a green history meaningless as evidence.
+GOVULNCHECK_VERSION=v1.10.0
+
+echo "==> govulncheck $GOVULNCHECK_VERSION -version"
+go run "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION" -version
+
+# The gate is the default `-scan=symbol`: a vulnerability *reachable* from this
+# module's call graph, i.e. one that can actually be triggered. This exits
+# non-zero on a finding.
+echo "==> govulncheck $GOVULNCHECK_VERSION ./... (gate: reachable, symbol level)"
+go run "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION" ./...
+
+# Advisory only: every known advisory touching a dependency, reachable or not
+# (normally a transitive module this code never calls). It must not fail CI -
+# a dependency's unrelated bug would red-line an unchanged tree - but it is
+# printed so the picture is visible. `-scan=module` takes no package patterns.
+echo "==> govulncheck $GOVULNCHECK_VERSION -scan=module (advisory)"
+go run "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION" -scan=module \
+  || echo "advisory module scan reported findings (not a gate failure)"
 
 # The coverage profile is written outside the repo by default so a CI run does
 # not dirty the working tree; set COVERAGE_OUT to keep the report.

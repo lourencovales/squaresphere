@@ -54,7 +54,13 @@ jobs:
   test:
     runs-on: linux-amd64
     steps:
-      - uses: lourenco/actions/checkout@v1
+      # SHA-pinned, not tag-pinned: a moving `@v1` lets the checkout action
+      # change under a job that is meant to test this tree and nothing else.
+      # The pin is tag `v1` ("feat: add checkout action"), commit
+      # 32f940a6027eaaca49f1cec8d9fdc097ff55d6cf. The line is 81 columns: a
+      # 40-char SHA after `- uses: lourenco/actions/checkout@` cannot be shorter,
+      # so it exceeds the 80 used elsewhere in this file by one.
+      - uses: lourenco/actions/checkout@32f940a6027eaaca49f1cec8d9fdc097ff55d6cf
         with:
           token: ${{ secrets.GITEA_TOKEN }}
       - name: gofmt
@@ -72,6 +78,40 @@ jobs:
         run: go build ./...
       - name: vet
         run: go vet ./...
+      # govulncheck is the vulnerability gate, and it is PINNED. An unpinned
+      # scanner (`@latest`) can flip a verdict on an unchanged commit — a new
+      # advisory, a new default scan level, a DB format change — after which a
+      # green history is no evidence about the tree.
+      #
+      # Threshold, in two tiers:
+      #   * the gate is govulncheck's default, `-scan=symbol`: a vulnerability
+      #     *reachable* from this module's call graph. That is the set that can
+      #     actually be triggered, so it fails the job. Clean on first run.
+      #   * `-scan=module` is advisory only (`continue-on-error`): it reports
+      #     any known advisory touching a dependency, reachable or not —
+      #     normally a transitive module this code never calls. Failing CI on
+      #     it would let a dependency's unrelated bug red-line an unchanged
+      #     tree.
+      #
+      # Caching: the advisory DB is NOT cached between runs, and cannot be here.
+      # govulncheck v1.10.0 reads `-db` over HTTP per run and keeps it in memory
+      # (internal/client.NewClient takes no cache dir), and this Gitea instance
+      # has no `actions/cache` or `setup-go` — only `lourenco/actions` resolves.
+      # The only state reused across runs is the runner's own GOCACHE and
+      # GOMODCACHE, which do hold the compiled pinned scanner and its module
+      # download. A self-hosted `-db file://` mirror is the real fix and is not
+      # invented here, because it would fail silently the day it is missing.
+      - name: govulncheck (install pinned scanner)
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+      # Prints the scanner version and the advisory DB date, so a verdict in the
+      # log can be traced to the exact scanner and database that produced it.
+      - name: govulncheck (scanner and DB version)
+        run: "$(go env GOPATH)/bin/govulncheck -version"
+      - name: govulncheck (gate, reachable at symbol level)
+        run: "$(go env GOPATH)/bin/govulncheck ./..."
+      - name: govulncheck (advisory, module level)
+        continue-on-error: true
+        run: "$(go env GOPATH)/bin/govulncheck -scan=module"
       - name: unit tests (race + coverage)
         run: |
           go test ./... -race -count=1 -covermode=atomic \
@@ -91,7 +131,9 @@ jobs:
     needs: test
     if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     steps:
-      - uses: lourenco/actions/checkout@v1
+      # SHA-pinned to tag `v1` (32f940a6027eaaca49f1cec8d9fdc097ff55d6cf); see
+      # the pin rationale on the `test` job's checkout above.
+      - uses: lourenco/actions/checkout@32f940a6027eaaca49f1cec8d9fdc097ff55d6cf
         with:
           token: ${{ secrets.GITEA_TOKEN }}
       - name: build (cgo-free)
