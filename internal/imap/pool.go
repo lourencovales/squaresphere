@@ -462,6 +462,25 @@ func (p *Pool) revive(ctx context.Context, c *Conn) error {
 // probeConn sends NOOP to confirm a connection is healthy, bounding the wait
 // with the pool's probe timeout. On timeout it closes the connection, because
 // the in-flight read cannot be cancelled any other way.
+//
+// The probe runs on every Acquire rather than inside a "recently verified"
+// window, because the server's own handling of an idle connection gives no
+// interval a client can name. Dovecot — the target deployment — destroys a
+// client that has stopped sending input (src/imap/imap-client.c,
+// client_idle_timeout(): "Inactivity - no input for %d secs", preceded by
+// "* BYE Inactivity" when the client is idle), and that constant is compiled
+// into the running server, not negotiated with it: a pooled connection can be
+// closed by the server at any point between two webmail requests, and a
+// half-closed socket only reports the loss when something is written to it. The
+// pool's own idle reaping (DefaultPoolIdleTimeout) does not see that loss
+// either. The one setting that looks like a lifetime knob does not bound one:
+// imap_idle_notify_interval (default 120 s, src/imap/imap-settings.c) paces how
+// often an IDLEing connection is told about changes. So the first command sent
+// after an acquire is the only reliable liveness signal, and paying it as a NOOP
+// costs less than letting a caller's real command be the probe: a NOOP is not
+// free server-side (cmd_noop runs cmd_sync with IMAP_SYNC_FLAG_SAFE,
+// src/imap/cmd-noop.c), but it cannot half-apply, and a failed probe discards
+// the connection and dials a fresh one, which is already the behaviour on error.
 func (p *Pool) probeConn(ctx context.Context, c *Client) error {
 	return boundedWait(ctx, p.probeTimeout, c, func() error { return c.c.Noop().Wait() })
 }
