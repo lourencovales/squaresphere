@@ -71,8 +71,10 @@ two forms are equivalent:
 /usr/local/bin/webmail-migrate -dsn 'postgres://...'
 ```
 
-The schema created by `migrations/postgres/0001_init.sql` … `0008_user_density.sql`
-covers `users`, `sessions` (the encrypted password vault), `mailbox_index`
+The schema created by `migrations/postgres/0001_init.sql` …
+`0013_render_cache_lifecycle.sql` (the SQLite set runs to
+`0014_render_cache_lifecycle.sql`, offset by one because of its `0008` FTS
+index) covers `users`, `sessions` (the encrypted password vault), `mailbox_index`
 (with the v0.2 `syncing` marker), the `envelope_cache`, login rate-limit
 counters, per-user settings, the persisted `message_render` cache, the v0.2
 `identities` table, the v0.3 `calendar_prefs` table (per-calendar colour
@@ -115,11 +117,13 @@ Secrets (`session.encryption_key`, and the Postgres password inside
 | `session.encryption_key` | Required; see above. |
 | `session.key_id` | A label recorded with each vault ciphertext (e.g. `prod-2026-01`). Rotation is now supported: see the keyring + `webmail-rotate-key` procedure in `docs/configuration.md`. |
 
-### Full reference
+### Reference
 
 Every key below exists in `internal/config/config.go`; the environment override
 is `WEBMAIL_` + section + field in `SCREAMING_SNAKE_CASE`, applied after the
-file.
+file. These are the sections a production run turns; `[storage]`, `[sqlite]`,
+`[carddav]` and `[caldav]` are tabled in
+[`docs/configuration.md`](configuration.md), which is the complete reference.
 
 v0.2 adds `[carddav]` (`url`, default `https://dav.assilvestrar.club/radicale/`,
 env `WEBMAIL_CARDDAV_URL`) and `[managesieve]` (`host`, `port` default 4190,
@@ -191,7 +195,14 @@ there is no local event table and no mirror to reconcile. See
 | `max_recipients` | `WEBMAIL_LIMITS_MAX_RECIPIENTS` | `100` | Maximum envelope recipients per send; ≥ 1. |
 | `page_size` | `WEBMAIL_LIMITS_PAGE_SIZE` | `50` | Messages per list page (fetched as `page_size + 1`). |
 
-`docs/configuration.md` is the same reference with per-key validation notes.
+`[log]`
+
+| Key | Env | Default | Notes |
+| --- | --- | --- | --- |
+| `level` | `WEBMAIL_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`; anything else fails startup. `info` is one line per decision or outcome, `debug` adds the per-message and per-folder records. |
+
+[`docs/configuration.md`](configuration.md) is the same reference with per-key
+validation notes.
 
 ## 4. systemd
 
@@ -228,6 +239,8 @@ ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 RestrictNamespaces=true
 RestrictRealtime=true
@@ -402,8 +415,8 @@ this, it is a Dovecot-side choice.
 
 ### Quota and ManageSieve are unsupported
 
-Two features ship but are **not supported in 1.0**, because neither live path has
-ever been exercised against a server that provides it:
+Two features ship but are **unsupported from 1.0 onward**, because neither live
+path has ever been exercised against a server that provides it:
 
 | Feature | What ships | Why unsupported |
 | --- | --- | --- |
@@ -620,12 +633,12 @@ lost instead of looking like a message with no subject and no sender.
 Additive with defaults and no backfill: an existing row reads as a message that
 decoded cleanly, which is what every row written before this release did (an
 undecodable one used to fail its whole batch and never be cached). The columns
-are gone again in this phase's migration — no page, handler or query ever read
+are gone again in the v1.11 migration — no page, handler or query ever read
 them, and the mark they recorded was wrong twice over (an empty header section
 counted as a clean decode, and a failure mark outlived every later resync while
 the attempt count could only ever be 1). Salvage itself did not change: an
 unparseable message is still cached from the headers that did parse, and the
-sync log still names what was dropped. See "This phase's migration pair is the
+sync log still names what was dropped. See "The v1.11 migration pair is the
 first one that drops anything" above for the upgrade consequence.
 
 The downgrade rule stands unchanged: take a `pg_dump` (`VACUUM INTO` on SQLite)
@@ -651,7 +664,7 @@ The downgrade rule stands unchanged: take a `pg_dump` (`VACUUM INTO` on SQLite)
 before `webmail-migrate`, and roll back by restoring it rather than by swapping
 binaries.
 
-### This phase's migration pair is the first one that drops anything
+### The v1.11 migration pair is the first one that drops anything
 
 **The v1.11 quality phase adds one migration pair** —
 `migrations/postgres/0012_date_index.sql` and
@@ -693,6 +706,25 @@ The migration is a drop-and-recreate of one index plus metadata-only column
 drops. It rewrites no table, so the downtime is the migration transaction, not a
 `VACUUM FULL`; on SQLite, `ALTER TABLE … DROP COLUMN` rewrites the table, which
 is why the file says `VACUUM INTO` for the backup.
+
+### v2.0 adds the render-cache lifecycle indexes
+
+**v2.0 adds one migration pair** —
+`migrations/postgres/0013_render_cache_lifecycle.sql` and
+`migrations/sqlite/0014_render_cache_lifecycle.sql` (the SQLite set is offset by
+one because of its `0008` FTS index). It adds two indexes to `message_render`
+and changes no column and no row: `message_render_mailbox_uid_idx` on
+`(user_id, mailbox, uid)`, which is the lookup that deletes a render alongside
+its envelope (the composite primary key also carries the sanitize version, the
+images-allowed answer and the UIDVALIDITY, so it cannot answer that), and
+`message_render_updated_at_idx` on `(updated_at)`, which is the maintenance
+sweep's age bound. Before this pair the cache had no lifecycle: every message
+ever opened left a row that nothing removed.
+
+Additive with no backfill — an existing cache keeps every row it has and the
+previous binary still reads and writes the table, so the binary swap is
+reversible and the §8 rule of taking a `pg_dump` (`VACUUM INTO` on SQLite)
+before `webmail-migrate` is the whole backup story.
 
 ## 9. Optional: migrating from Roundcube
 
