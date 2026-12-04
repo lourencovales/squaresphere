@@ -218,9 +218,24 @@ the authority:
 
 The outer document is additionally covered by the app-global CSP
 (`default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline';
-script-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'`,
+script-src 'self'; worker-src 'self'; manifest-src 'self'; form-action 'self';
+base-uri 'none'; object-src 'none'; frame-ancestors 'none'`,
 `internal/server/middleware.go`), so even a sanitizer bypass cannot load a script
 from elsewhere.
+
+`form-action`, `base-uri` and `object-src` are named even though `default-src`
+is set, because those three directives do not inherit from it: without
+`form-action 'self'` a bypass could repoint a form and post what the reader typed
+to another origin, and without `base-uri 'none'` an injected `<base href>` would
+retarget every relative URL on the page. The login form, the compose form and
+htmx's same-origin requests all post to `'self'`, so the policy costs the app
+nothing. One consequence is deliberate and worth stating: **htmx's
+evaluating forms are blocked by design** — `hx-on:`, `js:` values (in `hx-vals`,
+`hx-headers`, hx-trigger filters) and any `eval` path need `'unsafe-eval'`,
+which `script-src 'self'` does not carry. A feature written that way fails at
+runtime with a CSP violation and no error page; use server-rendered attributes
+and the event listeners in `static/` instead. Pinned by
+`TestCSPNamesTheDirectivesThatDoNotInherit`.
 
 **Residual:** see *Known gaps* — an SVG-wrapper stripping gap is accepted because
 the render boundary blocks what survives it.

@@ -141,7 +141,7 @@ func TestSecurityHeadersSetBaseline(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 
 	want := map[string]string{
-		"Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'",
+		"Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'",
 		"X-Content-Type-Options":  "nosniff",
 		"Referrer-Policy":         "no-referrer",
 	}
@@ -149,6 +149,33 @@ func TestSecurityHeadersSetBaseline(t *testing.T) {
 		if got := rec.Header().Get(header); got != value {
 			t.Errorf("%s = %q, want %q", header, got, value)
 		}
+	}
+}
+
+// TestCSPNamesTheDirectivesThatDoNotInherit pins form-action, base-uri and
+// object-src: none of the three falls back to default-src, so a policy that
+// names only default-src leaves the browser default (forms post anywhere, a
+// <base> retargets relative URLs) while looking locked down.
+func TestCSPNamesTheDirectivesThatDoNotInherit(t *testing.T) {
+	rec := httptest.NewRecorder()
+	server.SecurityHeaders(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).
+		ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	directives := make(map[string]string)
+	for part := range strings.SplitSeq(rec.Header().Get("Content-Security-Policy"), ";") {
+		name, value, ok := strings.Cut(strings.TrimSpace(part), " ")
+		if ok {
+			directives[name] = value
+		}
+	}
+	want := map[string]string{"form-action": "'self'", "base-uri": "'none'", "object-src": "'none'"}
+	for name, value := range want {
+		if got := directives[name]; got != value {
+			t.Errorf("CSP %s = %q, want %q", name, got, value)
+		}
+	}
+	if _, ok := directives["script-src"]; !ok {
+		t.Fatal("CSP names no script-src; script-evaluating htmx attributes would fall back to default-src")
 	}
 }
 

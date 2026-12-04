@@ -175,7 +175,19 @@ func Logging(logger *slog.Logger) Middleware {
 // csp is the app-global Content-Security-Policy for the outer document. The
 // sandboxed message iframe has its own stricter policy; per ADR-0005 the two
 // scopes stay distinct.
-const csp = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'"
+//
+// form-action, base-uri and object-src do not inherit from default-src, so each
+// is named explicitly: without form-action a sanitizer bypass could repoint a
+// form and post what the reader typed off-origin, and without base-uri an
+// injected <base href> would retarget every relative URL on the page. The app
+// loads no plugin content, so object-src is 'none' rather than left to the
+// fallback.
+//
+// htmx's script-evaluating forms (`hx-on:`, `js:` expressions, `hx-vals='js:…'`)
+// are blocked by design: script-src 'self' carries no 'unsafe-eval', so no
+// markup can reach eval. Use server-rendered data attributes and the ordinary
+// event listeners in static/ instead.
+const csp = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'"
 
 // hstsMaxAge is the Strict-Transport-Security max-age, one year. The header is
 // sent on every response; browsers apply it only over TLS, and a
