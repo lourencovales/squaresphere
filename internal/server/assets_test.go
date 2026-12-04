@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,6 +26,14 @@ func get(t *testing.T, target string) *httptest.ResponseRecorder {
 	return rec
 }
 
+// assetRef is the markup the layout emits for one static asset, whatever content
+// hash versions its URL: templates/base.html writes the URL through the assetURL
+// function (/static/<hash>/<name>), so a literal path assertion would pin a hash
+// that changes with every edit to the file it names.
+func assetRef(attr, name string) *regexp.Regexp {
+	return regexp.MustCompile(regexp.QuoteMeta(attr) + `="/static/[0-9a-f]{32}/` + regexp.QuoteMeta(name) + `"`)
+}
+
 // TestBaseIncludesThemeAndKeyboardAssets proves the layout loads the CSS theme
 // and the keyboard script, and marks up the skip link and main landmark.
 func TestBaseIncludesThemeAndKeyboardAssets(t *testing.T) {
@@ -34,8 +43,6 @@ func TestBaseIncludesThemeAndKeyboardAssets(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		`href="/static/app.css"`,
-		`src="/static/keyboard.js"`,
 		`name="color-scheme"`,
 		`class="skip-link"`,
 		`id="main"`,
@@ -43,6 +50,11 @@ func TestBaseIncludesThemeAndKeyboardAssets(t *testing.T) {
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("layout missing %q:\n%s", want, body)
+		}
+	}
+	for _, ref := range []*regexp.Regexp{assetRef("href", "app.css"), assetRef("src", "keyboard.js")} {
+		if !ref.MatchString(body) {
+			t.Errorf("layout missing %v:\n%s", ref, body)
 		}
 	}
 }
@@ -991,7 +1003,7 @@ func TestBaseIncludesCalendarAlarmsAsset(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
-	if body := rec.Body.String(); !strings.Contains(body, `src="/static/calendar-alarms.js"`) {
+	if body := rec.Body.String(); !assetRef("src", "calendar-alarms.js").MatchString(body) {
 		t.Errorf("layout missing the calendar-alarms.js script:\n%s", body)
 	}
 }
@@ -1055,11 +1067,14 @@ func TestBaseIncludesLiveRegions(t *testing.T) {
 	for _, want := range []string{
 		`<div id="announce-polite" class="visually-hidden" role="status" aria-atomic="true"></div>`,
 		`<div id="announce-assertive" class="visually-hidden" role="alert" aria-atomic="true"></div>`,
-		`src="/static/ui.js"`,
-		`src="/static/selection.js"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("layout missing %q:\n%s", want, body)
+		}
+	}
+	for _, ref := range []*regexp.Regexp{assetRef("src", "ui.js"), assetRef("src", "selection.js")} {
+		if !ref.MatchString(body) {
+			t.Errorf("layout missing %v:\n%s", ref, body)
 		}
 	}
 	polite := strings.Index(body, `id="announce-polite"`)
@@ -1389,7 +1404,7 @@ func TestGlyphIconsAreServed(t *testing.T) {
 // open menu is the topmost thing on screen, so the page under it must not also act
 // on that Escape.
 func TestSessionMenuScriptClosesTheMenuOnEscape(t *testing.T) {
-	if body := get(t, "/login").Body.String(); !strings.Contains(body, `src="/static/session-menu.js"`) {
+	if body := get(t, "/login").Body.String(); !assetRef("src", "session-menu.js").MatchString(body) {
 		t.Errorf("the layout does not load the session menu's script:\n%s", body)
 	}
 	rec := get(t, "/static/session-menu.js")

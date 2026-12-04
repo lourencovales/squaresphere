@@ -1,11 +1,30 @@
 package server
 
 import (
+	"regexp"
 	"testing"
 	"time"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
 )
+
+// assetRef is the markup the layout emits for one static asset, whatever content
+// hash versions its URL: templates/base.html writes the URL through the assetURL
+// function (/static/<hash>/<name>), so a literal path assertion would pin a hash
+// that changes with every edit to the file it names. assets_test.go carries the
+// same helper for the external test package.
+func assetRef(attr, name string) *regexp.Regexp {
+	return regexp.MustCompile(regexp.QuoteMeta(attr) + `="/static/[0-9a-f]{32}/` + regexp.QuoteMeta(name) + `"`)
+}
+
+// assetRefIndex is where markup first references one static asset, or -1 when it
+// does not: a test that pins load order compares these positions.
+func assetRefIndex(markup, attr, name string) int {
+	if loc := assetRef(attr, name).FindStringIndex(markup); loc != nil {
+		return loc[0]
+	}
+	return -1
+}
 
 // TestMailMessageSizeLabel pins the list's size column: binary units, one
 // decimal above a kilobyte, and a plain byte count below it.

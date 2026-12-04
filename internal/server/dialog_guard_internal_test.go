@@ -25,11 +25,11 @@ import (
 // <body>, and the attribute binding that runs at load and after every swap.
 func TestDialogGuardScriptServesTheCounter(t *testing.T) {
 	layout := servedScript(t, "/login")
-	guard := strings.Index(layout, `src="/static/dialog-guard.js"`)
+	guard := assetRefIndex(layout, "src", "dialog-guard.js")
 	if guard < 0 {
 		t.Fatalf("the layout does not load /static/dialog-guard.js:\n%s", layout)
 	}
-	if keyboard := strings.Index(layout, `src="/static/keyboard.js"`); keyboard < 0 || keyboard < guard {
+	if keyboard := assetRefIndex(layout, "src", "keyboard.js"); keyboard < 0 || keyboard < guard {
 		t.Error("static/dialog-guard.js must load before static/keyboard.js, which asks it on every key")
 	}
 
@@ -203,7 +203,7 @@ func unterminatedDialog(text string) bool {
 // an open modal: it listens for the count, cancels the poller's own swap rather
 // than applying it, and re-requests the answer once the count is back to zero.
 func TestRealtimePollerHoldsSwapsWhileADialogIsOpen(t *testing.T) {
-	if layout := servedScript(t, "/login"); !strings.Contains(layout, `src="/static/realtime.js"`) {
+	if layout := servedScript(t, "/login"); assetRefIndex(layout, "src", "realtime.js") < 0 {
 		t.Fatal("the layout does not load /static/realtime.js")
 	}
 

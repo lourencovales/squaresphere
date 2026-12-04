@@ -140,11 +140,13 @@ func TestBaseIncludesPWAAssets(t *testing.T) {
 		`rel="manifest"`,
 		`href="/manifest.webmanifest"`,
 		`name="theme-color"`,
-		`src="/static/pwa.js"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("layout missing %q:\n%s", want, body)
 		}
+	}
+	if ref := assetRef("src", "pwa.js"); !ref.MatchString(body) {
+		t.Errorf("layout missing %v:\n%s", ref, body)
 	}
 }
 

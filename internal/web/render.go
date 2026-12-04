@@ -15,13 +15,43 @@ import (
 
 // layoutFuncs are the template functions the base layout itself calls — data
 // every page needs without a per-handler model: the keyboard-help dialog every
-// page carries, and the app bar's one order.
-func layoutFuncs() template.FuncMap {
+// page carries, the app bar's one order, and the URL of a static asset.
+//
+// resolveAsset states where assetURL's version comes from. The server passes the
+// asset cache's own content hash, so the URL a template emits and the ETag the
+// handler answers with are one value and cannot drift. A renderer with no
+// resolver (a test fixture) emits the versionless URL, which still serves.
+func layoutFuncs(resolveAsset AssetResolver) template.FuncMap {
+	if resolveAsset == nil {
+		resolveAsset = versionlessAssetURL
+	}
 	return template.FuncMap{
 		"keyboardShortcuts": func() []Shortcut { return KeyboardShortcuts },
 		"appBarLinks":       appBarLinks,
+		"assetURL":          resolveAsset,
 	}
 }
+
+// AssetResolver maps a static file's name under static/ to the URL the layout
+// should emit for it. The server supplies one backed by the asset cache's
+// content hash; a nil resolver leaves the versionless URL, which still serves.
+type AssetResolver func(name string) string
+
+// assetURL is the layout's assetURL function: a request-time read of the
+// renderer's resolver, so a resolver set after parsing (the server sets it once,
+// when it registers the static routes) still reaches the parsed template.
+func (ren *Renderer) assetURL(name string) string {
+	if ren.assets != nil {
+		if u := ren.assets(name); u != "" {
+			return u
+		}
+	}
+	return versionlessAssetURL(name)
+}
+
+// versionlessAssetURL is the /static/ URL of a file with no version segment: the
+// path the service worker precaches, and the fallback every renderer has.
+func versionlessAssetURL(name string) string { return "/static/" + name }
 
 // layoutName is the template that wraps a page fragment in the full HTML
 // document. It is defined by templates/base.html.
@@ -204,6 +234,10 @@ type Renderer struct {
 	// server that owns request authentication. A renderer without one draws an
 	// empty identity line, which is all a fixture layout needs.
 	session SessionSource
+	// assets is where the layout's assetURL function reads a static file's
+	// content-addressed URL from. Nil until a server that serves static files
+	// states one, so a fixture renderer emits the versionless path.
+	assets AssetResolver
 }
 
 // SetSessionSource states where the layout's header reads the request's session
@@ -212,21 +246,33 @@ type Renderer struct {
 // to restate it.
 func (ren *Renderer) SetSessionSource(src SessionSource) { ren.session = src }
 
+// SetAssetURL states where the layout's assetURL function reads a static file's
+// URL from. The server that serves static files sets it once at construction, so
+// the URL the layout emits carries the same content hash the asset handler
+// answers with; a renderer left without one emits the versionless path.
+func (ren *Renderer) SetAssetURL(resolve AssetResolver) { ren.assets = resolve }
+
 // New parses the base layout plus every page fragment. The layout lives at the
 // root of templatesFS; fragments live under partials/.
 func New(templatesFS fs.FS) (*Renderer, error) {
-	t, err := ParseTemplates(templatesFS)
+	ren := &Renderer{}
+	t, err := parseTemplates(templatesFS, ren.assetURL)
 	if err != nil {
 		return nil, err
 	}
-	return &Renderer{templates: t}, nil
+	ren.templates = t
+	return ren, nil
 }
 
 // ParseTemplates parses the layout and every fragment with the layout's own
 // template functions registered, so a caller that wants to execute a template
 // directly (a test asserting markup) sees exactly what the renderer parses.
 func ParseTemplates(templatesFS fs.FS) (*template.Template, error) {
-	return template.New(layoutName).Funcs(layoutFuncs()).ParseFS(templatesFS, "*.html", "partials/*.html")
+	return parseTemplates(templatesFS, nil)
+}
+
+func parseTemplates(templatesFS fs.FS, assets AssetResolver) (*template.Template, error) {
+	return template.New(layoutName).Funcs(layoutFuncs(assets)).ParseFS(templatesFS, "*.html", "partials/*.html")
 }
 
 // IsHTMX reports whether r is an htmx swap request and so expects a fragment

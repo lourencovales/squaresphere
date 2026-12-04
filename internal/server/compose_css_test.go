@@ -489,7 +489,7 @@ func TestComposeScriptIsServedNotInlined(t *testing.T) {
 	if page.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", page.Code)
 	}
-	if !strings.Contains(page.Body.String(), `src="/static/compose.js"`) {
+	if !assetRef("src", "compose.js").MatchString(page.Body.String()) {
 		t.Error("the layout does not load /static/compose.js")
 	}
 }

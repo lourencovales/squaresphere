@@ -30,10 +30,13 @@ func TestLoginRendersFullLayout(t *testing.T) {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"<!doctype html>", "Sign in to Webmail", "/static/htmx.min.js"} {
+	for _, want := range []string{"<!doctype html>", "Sign in to Webmail"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("login page missing %q:\n%s", want, body)
 		}
+	}
+	if ref := assetRef("src", "htmx.min.js"); !ref.MatchString(body) {
+		t.Errorf("login page missing %v:\n%s", ref, body)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -14,6 +15,9 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/server"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
+
+// immutable is the Cache-Control a content-addressed URL answers with.
+const immutable = "public, max-age=31536000, immutable"
 
 // request runs one request through the real handler over static.
 func request(t *testing.T, static fs.FS, method, target string, header map[string]string) *httptest.ResponseRecorder {
@@ -140,5 +144,108 @@ func TestRootAssetsCarryValidators(t *testing.T) {
 		if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
 			t.Errorf("%s Cache-Control = %q, want no-cache", target, got)
 		}
+	}
+}
+
+// assetURLIn returns the URL the layout emitted for one asset name. The URL is
+// read out of the rendered page rather than rebuilt here: the point of the
+// change is that the template and the handler share one hash, which a test
+// computing its own would not observe.
+func assetURLIn(t *testing.T, page, name string) string {
+	t.Helper()
+	m := regexp.MustCompile(`(?:href|src)="(/static/[0-9a-f]{32}/` + regexp.QuoteMeta(name) + `)"`).FindStringSubmatch(page)
+	if m == nil {
+		t.Fatalf("the layout does not reference %s through a content-hashed URL:\n%s", name, page)
+	}
+	return m[1]
+}
+
+// TestHashedAssetURLIsImmutable proves the content-addressed URL exists, answers
+// the immutable Cache-Control a versioned URL is allowed to claim, and keeps the
+// gzip negotiation and Vary the versionless path has. The URL is the one the
+// layout emitted, so a template that built its own version could not pass.
+func TestHashedAssetURLIsImmutable(t *testing.T) {
+	static := webmail.Static()
+	url := assetURLIn(t, request(t, static, http.MethodGet, "/login", nil).Body.String(), "app.css")
+
+	rec := request(t, static, http.MethodGet, url, map[string]string{"Accept-Encoding": "gzip"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET %s status = %d, want 200", url, rec.Code)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
+		t.Errorf("Cache-Control = %q, want public, max-age=31536000, immutable", got)
+	}
+	if got := rec.Header().Get("Vary"); !strings.Contains(got, "Accept-Encoding") {
+		t.Errorf("Vary = %q, want Accept-Encoding", got)
+	}
+	if got := rec.Header().Get("ETag"); got == "" {
+		t.Error("the hashed URL carries no ETag")
+	}
+	if got := rec.Header().Get("Content-Encoding"); got != "gzip" {
+		t.Errorf("Content-Encoding = %q, want gzip: a hashed URL must still negotiate encoding", got)
+	}
+	if !strings.HasSuffix(url, "/app.css") {
+		t.Errorf("URL %q does not end in the file it names", url)
+	}
+}
+
+// TestAssetURLChangesWithContent proves the version segment is the file's own
+// hash, not a constant: the same page rendered over a changed copy of the
+// stylesheet emits a different URL. The real file is never touched.
+func TestAssetURLChangesWithContent(t *testing.T) {
+	red := fstest.MapFS{"app.css": {Data: []byte("body{color:red}")}}
+	blue := fstest.MapFS{"app.css": {Data: []byte("body{color:blue}")}}
+	one := assetURLIn(t, request(t, red, http.MethodGet, "/login", nil).Body.String(), "app.css")
+	two := assetURLIn(t, request(t, blue, http.MethodGet, "/login", nil).Body.String(), "app.css")
+	if one == two {
+		t.Fatalf("both stylesheets render as %q, so an immutable URL would pin the old bytes", one)
+	}
+}
+
+// TestStaleHashedAssetURLRedirects proves a URL left over from an earlier build
+// is not a 404: it is sent to the URL that names the current bytes, so a page
+// rendered before a restart still styles after one round trip.
+func TestStaleHashedAssetURLRedirects(t *testing.T) {
+	static := fstest.MapFS{"app.css": {Data: []byte("body{color:red}")}}
+	current := assetURLIn(t, request(t, static, http.MethodGet, "/login", nil).Body.String(), "app.css")
+	stale := strings.Replace(current, current[len("/static/"):strings.LastIndex(current, "/")], strings.Repeat("0", 32), 1)
+
+	rec := request(t, static, http.MethodGet, stale, nil)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("GET %s status = %d, want 302 to the current URL", stale, rec.Code)
+	}
+	if got := rec.Header().Get("Location"); got != current {
+		t.Errorf("Location = %q, want %q", got, current)
+	}
+}
+
+// TestVersionedRouteIgnoresADirectoryName proves the version segment is only
+// read when it is a hash: a real asset directory (static/icons/) still serves.
+func TestVersionedRouteIgnoresADirectoryName(t *testing.T) {
+	static := fstest.MapFS{
+		"icons/icon-192.png": {Data: []byte("png")},
+		"app.css":            {Data: []byte("body{color:red}")},
+	}
+	rec := request(t, static, http.MethodGet, "/static/icons/icon-192.png", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 for a directory path", rec.Code)
+	}
+	url := assetURLIn(t, request(t, static, http.MethodGet, "/login", nil).Body.String(), "icons/icon-192.png")
+	hashed := request(t, static, http.MethodGet, url, nil)
+	if hashed.Code != http.StatusOK {
+		t.Fatalf("GET %s status = %d, want 200", url, hashed.Code)
+	}
+	if got := hashed.Header().Get("Cache-Control"); got != immutable {
+		t.Errorf("Cache-Control = %q, want immutable", got)
+	}
+}
+
+// TestHashedURLOfAMissingFileIs404 proves a hashed URL does not launder a
+// missing file into a redirect chain: an unreadable name answers 404 at once.
+func TestHashedURLOfAMissingFileIs404(t *testing.T) {
+	static := fstest.MapFS{"app.css": {Data: []byte("body{color:red}")}}
+	rec := request(t, static, http.MethodGet, "/static/"+strings.Repeat("a", 32)+"/missing.js", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", rec.Code)
 	}
 }
