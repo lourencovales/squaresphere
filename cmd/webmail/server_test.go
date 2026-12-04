@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -71,8 +72,9 @@ func TestServeServesTLSOverHTTPS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
+	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { done <- serve(srv, cfg.Server.TLS, ln) }()
+	go func() { done <- serve(ctx, srv, cfg.Server.TLS, ln) }()
 
 	client := &http.Client{
 		Timeout: 5 * time.Second,
@@ -90,7 +92,7 @@ func TestServeServesTLSOverHTTPS(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if err != nil {
-		ln.Close()
+		cancel()
 		<-done
 		t.Fatalf("GET %s over TLS: %v (a TLS-enabled listener must not fall back to cleartext)", url, err)
 	}
@@ -98,8 +100,10 @@ func TestServeServesTLSOverHTTPS(t *testing.T) {
 	if resp.TLS == nil {
 		t.Error("response has no TLS state: the listener answered plaintext")
 	}
-	ln.Close()
-	<-done
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("serve over TLS returned %v, want nil", err)
+	}
 }
 
 // TestServeWithoutCertificatesIsAnError proves the one outcome that must never
@@ -120,9 +124,70 @@ func TestServeWithoutCertificatesIsAnError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	if err := serve(srv, cfg.Server.TLS, ln); err == nil {
+	if err := serve(t.Context(), srv, cfg.Server.TLS, ln); err == nil {
 		t.Fatal("serve returned nil with unusable TLS files, want an error: cleartext on a " +
 			"TLS-enabled port is a silent downgrade")
+	}
+}
+
+// TestServeDrainsInFlightRequest proves graceful shutdown: on cancellation the
+// server stops accepting, lets the in-flight response finish, and returns nil
+// rather than cutting the connection. That is the difference between a SIGTERM
+// that completes a send and one that leaves the SMTP transaction half-written.
+func TestServeDrainsInFlightRequest(t *testing.T) {
+	t.Parallel()
+
+	started := make(chan struct{})
+	srv := newHTTPServer(testConfig(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		time.Sleep(300 * time.Millisecond)
+		_, _ = w.Write([]byte("finished"))
+	}))
+
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, srv, config.TLS{}, ln) }()
+
+	type result struct {
+		status int
+		body   string
+		err    error
+	}
+	results := make(chan result, 1)
+	go func() {
+		resp, err := (&http.Client{Timeout: 10 * time.Second}).Get("http://" + ln.Addr().String() + "/")
+		if err != nil {
+			results <- result{err: err}
+			return
+		}
+		defer resp.Body.Close()
+		buf := make([]byte, 32)
+		n, _ := resp.Body.Read(buf)
+		results <- result{status: resp.StatusCode, body: string(buf[:n])}
+	}()
+
+	<-started
+	cancel()
+
+	got := <-results
+	if got.err != nil {
+		t.Fatalf("in-flight request failed during drain: %v", got.err)
+	}
+	if got.status != http.StatusOK || got.body != "finished" {
+		t.Errorf("in-flight request got status %d body %q, want 200 %q: a drain that cuts the "+
+			"response is not graceful", got.status, got.body, "finished")
+	}
+	if err := <-done; err != nil {
+		t.Errorf("serve returned %v, want nil after a clean drain", err)
+	}
+
+	// Once drained, the listener is closed: a new request is refused.
+	if _, err := (&http.Client{Timeout: time.Second}).Get("http://" + ln.Addr().String() + "/"); err == nil {
+		t.Error("server still answers after shutdown, want the listener closed")
 	}
 }
 

@@ -16,7 +16,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"sync"
+	"syscall"
 	"time"
 
 	"git.assilvestrar.club/lourenco/webmail"
@@ -41,9 +43,22 @@ const configEnv = "WEBMAIL_CONFIG"
 // startupTimeout bounds the database connection check performed at startup.
 const startupTimeout = 10 * time.Second
 
-// readHeaderTimeout bounds the request line and headers, so a slowloris
-// connection cannot hold a slot by sending one header byte per second.
-const readHeaderTimeout = 10 * time.Second
+// Listener bounds. net/http's ReadHeaderTimeout defaults to zero, which means
+// "wait forever": a client that opens a connection and dribbles a header pins a
+// goroutine and a file descriptor until the peer goes away.
+const (
+	// readHeaderTimeout bounds the request line and headers, so a slowloris
+	// connection cannot hold a slot by sending one header byte per second.
+	readHeaderTimeout = 10 * time.Second
+
+	// shutdownGrace bounds the drain on SIGTERM/SIGINT. It is shorter than one
+	// long poll: an in-flight send, an attachment stream or a page render gets up
+	// to 15 s to finish, and a long poll still holding its response is closed
+	// when the grace window expires rather than delaying every restart by 25 s.
+	// internal/server's defaultRealtimeTimeout is 25 s, so waiting it out on
+	// every restart would cost a restart a whole poll cycle for no benefit.
+	shutdownGrace = 15 * time.Second
+)
 
 // maintenanceInterval is how often the background sweeper removes expired
 // sessions and long-stale failed-login windows. It is far longer than the
@@ -66,27 +81,43 @@ func main() {
 		return
 	}
 
+	// SIGTERM (systemd stop, container stop) and SIGINT (Ctrl-C) cancel ctx,
+	// which stops the listener accepting and drains what is in flight before the
+	// defers below tear the dependencies down in reverse order.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := run(ctx); err != nil {
+		if !logSchemaTooNew(slog.Default(), err) {
+			slog.Error("webmail failed", "error", err)
+		}
+		os.Exit(1)
+	}
+}
+
+// run wires the process and serves it until ctx is cancelled. Startup failures
+// are returned rather than exits, so every deferred Close runs: the registry, the
+// watcher manager, the ManageSieve manager, the maintenance loop and the storage
+// backend are released in dependency order instead of being cut by os.Exit.
+func run(ctx context.Context) error {
 	cfg, err := config.Load(os.Getenv(configEnv))
 	if err != nil {
-		slog.Error("failed to load configuration", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("load configuration: %w", err)
 	}
 
 	renderer, err := web.New(webmail.Templates())
 	if err != nil {
-		slog.Error("failed to parse templates", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("parse templates: %w", err)
 	}
 
 	vault, err := session.NewVault(cfg.Session)
 	if err != nil {
-		slog.Error("failed to build session password vault", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("build session password vault: %w", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), startupTimeout)
-	defer cancel()
-	backend, err := storage.Open(ctx, storage.Config{
+	startupCtx, cancelStartup := context.WithTimeout(ctx, startupTimeout)
+	defer cancelStartup()
+	backend, err := storage.Open(startupCtx, storage.Config{
 		Driver: cfg.Storage.Driver,
 		Postgres: storage.PostgresConfig{
 			DSN:      cfg.Postgres.DSN,
@@ -96,10 +127,7 @@ func main() {
 		SQLite: storage.SQLite{Path: cfg.SQLite.Path},
 	})
 	if err != nil {
-		if !logSchemaTooNew(slog.Default(), err) {
-			slog.Error("failed to open storage", "error", err)
-		}
-		os.Exit(1)
+		return fmt.Errorf("open storage: %w", err)
 	}
 	defer backend.Close()
 
@@ -108,8 +136,7 @@ func main() {
 		imap.RegistryOptions{Pool: imap.PoolOptions{MaxConns: cfg.IMAP.PoolSize}},
 	)
 	if err != nil {
-		slog.Error("failed to build connection registry", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("build connection registry: %w", err)
 	}
 	defer registry.Close()
 
@@ -239,16 +266,13 @@ func main() {
 		"imap_host", cfg.IMAP.Host,
 		"smtp_host", cfg.SMTP.Host,
 	)
-	if err := serveHTTP(newHTTPServer(cfg, srv.Handler()), cfg.Server.TLS); err != nil {
-		slog.Error("http server stopped", "error", err)
-		os.Exit(1)
-	}
+	return serveHTTP(ctx, newHTTPServer(cfg, srv.Handler()), cfg.Server.TLS)
 }
 
 // newHTTPServer builds the listener's server: the configured address, the app
-// handler, and the header bound that stops a slow client holding a connection.
-// TLS termination is configured here too, so server.tls is honoured by the same
-// object the tests can inspect.
+// handler, and the bounds that stop a slow or idle client from holding a
+// connection forever. TLS termination is configured here too, so server.tls is
+// honoured by the same object the tests can inspect.
 func newHTTPServer(cfg *config.Config, handler http.Handler) *http.Server {
 	srv := &http.Server{
 		Addr:              cfg.Server.ListenAddr,
@@ -263,27 +287,61 @@ func newHTTPServer(cfg *config.Config, handler http.Handler) *http.Server {
 	return srv
 }
 
-// serveHTTP listens on the configured address and serves until it fails.
-func serveHTTP(srv *http.Server, tlsCfg config.TLS) error {
+// serveHTTP listens on the configured address and serves until ctx is
+// cancelled, then drains. It is the whole of the process's listener lifetime, so
+// a serve error is returned rather than exiting: the caller's defers tear the
+// dependencies down.
+func serveHTTP(ctx context.Context, srv *http.Server, tlsCfg config.TLS) error {
 	ln, err := net.Listen("tcp", srv.Addr)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", srv.Addr, err)
 	}
-	return serve(srv, tlsCfg, ln)
+	return serve(ctx, srv, tlsCfg, ln)
 }
 
-// serve serves srv on ln and returns the listener's error.
+// serve serves srv on ln until ctx is cancelled, then stops accepting, drains
+// in-flight requests for up to shutdownGrace and closes the listener. It returns
+// nil for an orderly stop and the listener's error if serving failed.
 //
 // When tlsCfg is enabled the listener speaks TLS or nothing: ServeTLS fails if
 // the certificate or key cannot be loaded, and that error is returned instead of
 // falling back to plaintext. An operator who enables server.tls and gets a
 // cleartext port would also get a Secure session cookie the browser discards, so
 // the failure has to be loud.
-func serve(srv *http.Server, tlsCfg config.TLS, ln net.Listener) error {
-	if tlsCfg.Enabled {
-		return srv.ServeTLS(ln, tlsCfg.CertFile, tlsCfg.KeyFile)
+func serve(ctx context.Context, srv *http.Server, tlsCfg config.TLS, ln net.Listener) error {
+	serveErr := make(chan error, 1)
+	go func() {
+		if tlsCfg.Enabled {
+			serveErr <- srv.ServeTLS(ln, tlsCfg.CertFile, tlsCfg.KeyFile)
+			return
+		}
+		serveErr <- srv.Serve(ln)
+	}()
+
+	select {
+	case err := <-serveErr:
+		return err
+	case <-ctx.Done():
 	}
-	return srv.Serve(ln)
+
+	slog.Info("webmail stopping: draining in-flight requests", "grace", shutdownGrace)
+	// Keep-alive goes first so a drained connection is not handed a new request
+	// that would arrive after the drain completes and be cut by Close.
+	srv.SetKeepAlivesEnabled(false)
+	drainCtx, cancelDrain := context.WithTimeout(context.WithoutCancel(ctx), shutdownGrace)
+	defer cancelDrain()
+	if err := srv.Shutdown(drainCtx); err != nil {
+		// A long poll or a stalled stream outlived the grace window. Close ends the
+		// connections rather than holding the process open; the browser re-arms
+		// its poll against the restarted listener.
+		slog.Warn("webmail stopping: drain incomplete, closing connections", "error", err)
+		_ = srv.Close()
+	}
+	if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	slog.Info("webmail stopped")
+	return nil
 }
 
 // logSchemaTooNew logs err as a schema-too-new refusal, with the database's and
