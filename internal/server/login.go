@@ -289,10 +289,15 @@ func (s *Server) handleMail(w http.ResponseWriter, r *http.Request) {
 	if current == "" {
 		current = defaultFolder
 	}
+	// The tree, the quota line and the MOVE capability are each asked for more
+	// than once in this render — the shell asks, and the list asks again for the
+	// move destinations — so one memo covers the invocation. It is created here
+	// and dropped when the handler returns; it is never stored on Server.
+	ctx := withRequestMemo(r.Context(), newRequestMemo(user))
 	// folderTree returns the folder actually selected (it falls back to INBOX
 	// for an unknown name), so the list and the highlighted tree agree.
-	shell := s.mailShell(r.Context(), user, current)
-	shell.Messages = s.messagePage(r.Context(), user, shell.Selected, pageNumber(r), listFilterFromQuery(r.URL.Query()))
+	shell := s.mailShell(ctx, user, current)
+	shell.Messages = s.messagePage(ctx, user, shell.Selected, pageNumber(r), listFilterFromQuery(r.URL.Query()))
 	if err := s.render.Render(w, r, "mail", shell); err != nil {
 		s.logger.ErrorContext(r.Context(), "render mail page",
 			"request_id", RequestID(r.Context()), "error", err)
@@ -306,13 +311,13 @@ func (s *Server) handleMail(w http.ResponseWriter, r *http.Request) {
 // differ only in what sits inside #mail-pane, so they share this shell rather
 // than each rendering a page of its own.
 func (s *Server) mailShell(ctx context.Context, user *AuthUser, folder string) mailPage {
-	folders, selected := s.folderTree(ctx, user, folder)
+	folders, selected := s.memoFolderTree(ctx, user, folder)
 	return mailPage{
 		CSRFToken:  user.CSRFToken,
 		Folders:    folders,
 		FolderName: selected,
 		Selected:   selected,
-		Quota:      s.quotaView(ctx, user),
+		Quota:      s.memoQuotaView(ctx, user),
 		Shortcuts:  keyboardShortcuts,
 	}
 }

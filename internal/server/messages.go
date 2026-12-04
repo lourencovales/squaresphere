@@ -528,7 +528,7 @@ func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string,
 		Density:       listDensity(user.ListDensity),
 		Bulk:          s.bulk != nil,
 		CSRFToken:     user.CSRFToken,
-		MoveAvailable: s.moveAvailable(ctx, user),
+		MoveAvailable: s.memoMoveAvailable(ctx, user),
 	}
 	if out.MoveAvailable {
 		// One LIST joins the render, and only when the server can move at all:

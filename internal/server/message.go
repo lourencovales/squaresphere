@@ -425,6 +425,13 @@ func (s *Server) messageView(ctx context.Context, user *AuthUser, folder string,
 // scheme+host, used to build the message-frame CSP.
 func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder string, page int, uid uint32, back string, dark darkMailOverride, policy sanitize.RemotePolicy, origin string) MessageView {
 	ctx, traffic := imap.StartTraffic(ctx)
+	if requestMemoFor(ctx, user) == nil {
+		// The view asks the list for its neighbours, which asks for the MOVE
+		// capability and the move destinations, so this invocation needs a memo
+		// too — and one per invocation only: a caller that already started one
+		// (the list's own handler) keeps it.
+		ctx = withRequestMemo(ctx, newRequestMemo(user))
+	}
 	defer func() {
 		// The open's fan-out at debug, by the same policy as the list's: one
 		// record per open carrying the command and acquire counts, visible from

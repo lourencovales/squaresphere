@@ -342,7 +342,7 @@ func (s *Server) validateMoveDestination(ctx context.Context, user *AuthUser, ma
 // moveDestinations is the destination select's options for a selection in
 // mailbox: the account's folder tree, flattened and indented, without mailbox.
 func (s *Server) moveDestinations(ctx context.Context, user *AuthUser, mailbox string) []MoveDestination {
-	folders, _ := s.folderTree(ctx, user, mailbox)
+	folders, _ := s.memoFolderTree(ctx, user, mailbox)
 	return moveDestinations(folders, mailbox)
 }
 
