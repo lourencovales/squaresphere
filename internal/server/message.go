@@ -457,20 +457,12 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 		return view
 	}
 	if s.messages != nil {
-		// The neighbour rows come from the same cached page the user came from,
-		// so this can cold-sync the folder on the first hit. That is accepted
-		// behaviour: messagePage bounds the sync with coldSyncTimeout, so a huge
-		// first folder cannot hang the request.
-		pageData := s.messagePage(ctx, user, folder, page, listFilter{})
-		view.HasPrev, view.HasNext, view.PrevURL, view.NextURL = neighborLinks(pageData.Messages, folder, page, uid, back)
-		// MOVE is an account-wide capability, so the page the neighbours came from
-		// has already asked for it in this same invocation: asking again would cost
-		// another pooled connection, a liveness NOOP and a CAPABILITY for a value
-		// that cannot differ.
-		view.MoveAvailable = pageData.MoveAvailable
-	} else {
-		view.MoveAvailable = s.moveAvailable(ctx, user)
+		rows := s.neighborRows(ctx, user, folder, page)
+		view.HasPrev, view.HasNext, view.PrevURL, view.NextURL = neighborLinks(rows, folder, page, uid, back)
 	}
+	// MOVE is an account-wide capability, so the list and the open share one
+	// answer per invocation through the request memo rather than probing twice.
+	view.MoveAvailable = s.memoMoveAvailable(ctx, user)
 	if s.opener == nil {
 		s.logger.ErrorContext(ctx, "message view: no message source is configured",
 			"request_id", RequestID(ctx))
@@ -616,6 +608,45 @@ func neighborLinks(rows []MailMessage, folder string, page int, uid uint32, back
 		return
 	}
 	return
+}
+
+// neighborRows reads the cached rows of the folder page a message is being
+// opened from, which is where its prev/next links come from. The open renders
+// the message fragment alone — the list row's hx-get targets #mail-pane with
+// hx-swap="innerHTML", the handler answers it with the "message" template, and
+// that fragment carries no list — so only the rows and the MOVE capability are
+// read here, not the page model: building the page would ask the account's
+// server for the folder tree the destination select needs, which nothing in an
+// opened message renders.
+//
+// A folder the cache holds no index for at all, or one still filling, goes
+// through messagePage instead: that cold-syncs it (bounded by coldSyncTimeout,
+// so a huge first folder cannot hang the request) and the neighbours a direct
+// link to a never-opened folder renders are the ones it always rendered.
+func (s *Server) neighborRows(ctx context.Context, user *AuthUser, folder string, page int) []MailMessage {
+	q := MessageQuery{
+		UserID:   user.ID,
+		Username: user.Username,
+		Password: user.Password,
+		Mailbox:  folder,
+		Page:     page,
+		PageSize: messagePageSize(user),
+		Location: user.Location,
+	}
+	cached, err := s.messages.ListMessages(ctx, q, q.Limit(), q.Offset())
+	if errors.Is(err, ErrFolderNotSynced) || (err == nil && cached.Syncing) {
+		return s.messagePage(ctx, user, folder, page, listFilter{}).Messages
+	}
+	if err != nil {
+		s.logger.ErrorContext(ctx, "message view: read neighbour rows",
+			"request_id", RequestID(ctx), "user", user.Username, "folder", folder, "error", err)
+		return nil
+	}
+	rows := cached.Messages
+	if len(rows) > q.PageSize {
+		rows = rows[:q.PageSize]
+	}
+	return rows
 }
 
 // applyMessage copies the parsed model into the view, surfacing truncation and

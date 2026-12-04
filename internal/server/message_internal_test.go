@@ -734,6 +734,43 @@ func TestMessageViewPrevNextEdges(t *testing.T) {
 	}
 }
 
+// TestMessageViewOpensWithoutListingFolders proves the open reads the cached
+// page's rows for its prev/next links and nothing else from the list: the
+// fragment it swaps into #mail-pane carries no destination select, so the folder
+// listing that builds that select must not happen inside an open. The MOVE
+// capability still gates the attention actions, because it is what they need.
+func TestMessageViewOpensWithoutListingFolders(t *testing.T) {
+	folders := &fakeFolderSource{folders: []*FolderNode{{Name: "INBOX"}, {Name: "Archive"}}}
+	probe := &fakeMoveProbe{available: true}
+	store := &fakeMessageStore{rows: []MailMessage{{UID: 3}, {UID: 2}, {UID: 1}}}
+	src := &fakeMessageSource{opened: &OpenedMessage{UID: 2, Message: &mailparse.Message{Plain: "body"}}}
+	s := messageViewServer(t, store, src, WithFolders(folders), WithMoveProbe(probe))
+
+	// The row's hx-get carries HX-Request, so the open is answered with the
+	// fragment alone — the swap shape the browser sees.
+	req := viewRequest(t, "/mail/message?folder=INBOX&page=1&uid=2")
+	req.Header.Set("HX-Request", "true")
+	rec := httptest.NewRecorder()
+	s.handleMailMessage(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("handleMailMessage status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+
+	if folders.calls != 0 {
+		t.Errorf("opening a message listed the folders %d time(s), want 0", folders.calls)
+	}
+	if !strings.Contains(body, `class="message-prev"`) || !strings.Contains(body, `class="message-next"`) {
+		t.Errorf("opened message lost its neighbour links:\n%s", body)
+	}
+	if probe.calls != 1 {
+		t.Errorf("MOVE probed %d time(s) in one open, want 1", probe.calls)
+	}
+	if !strings.Contains(body, `action="/mail/attention?`) {
+		t.Errorf("a MOVE-capable server did not offer the attention actions:\n%s", body)
+	}
+}
+
 // TestMessageViewUIDNotFoundHasNoNeighbours: a UID absent from the cached page
 // still opens, but the nav controls stay off rather than linking somewhere
 // wrong.
