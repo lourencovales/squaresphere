@@ -200,8 +200,10 @@ func WithRenderStore(store RenderStore) Option {
 // cache.EnvelopeStore satisfies it.
 type SnippetStore interface {
 	// SetSnippet stores snippet for the envelope keyed by
-	// (userID, mailbox, uidValidity, uid).
-	SetSnippet(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, snippet string) error
+	// (userID, mailbox, uidValidity, uid) and reports how many rows it changed.
+	// A write of the value the row already holds changes none, which is what
+	// keeps a repeat open from taking the write lock.
+	SetSnippet(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, snippet string) (int64, error)
 }
 
 // WithSnippetStore supplies the envelope cache the message view backfills its

@@ -195,7 +195,7 @@ type fakeSnippetStore struct {
 	err    error
 }
 
-func (f *fakeSnippetStore) SetSnippet(_ context.Context, _ int64, mailbox string, uidValidity, uid uint32, snippet string) error {
+func (f *fakeSnippetStore) SetSnippet(_ context.Context, _ int64, mailbox string, uidValidity, uid uint32, snippet string) (int64, error) {
 	f.writes = append(f.writes, fakeSnippet{Mailbox: mailbox, UIDValidity: uidValidity, UID: uid, Text: snippet})
-	return f.err
+	return 1, f.err
 }

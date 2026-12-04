@@ -99,9 +99,9 @@ func (f *fakeEnvelopes) SetFlags(context.Context, int64, string, uint32, []uint3
 
 // SetSnippet records the preview write-back so a test can assert what the
 // message-open path stored for a body it had already decoded.
-func (f *fakeEnvelopes) SetSnippet(_ context.Context, _ int64, mailbox string, uidValidity, uid uint32, snippet string) error {
+func (f *fakeEnvelopes) SetSnippet(_ context.Context, _ int64, mailbox string, uidValidity, uid uint32, snippet string) (int64, error) {
 	f.snippets = append(f.snippets, fakeSnippet{Mailbox: mailbox, UIDValidity: uidValidity, UID: uid, Text: snippet})
-	return f.snippetErr
+	return 1, f.snippetErr
 }
 
 func (f *fakeEnvelopes) Delete(_ context.Context, userID int64, mailbox string, uidValidity, uid uint32) error {

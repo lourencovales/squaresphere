@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -97,3 +98,35 @@ ON CONFLICT (user_id, mailbox, uidvalidity, uid, sanitize_version, images_allowe
 	}
 	return nil
 }
+
+// PurgeOlderThan removes at most batch rows whose updated_at is before cutoff
+// and reports how many it removed, so the maintenance sweep can drain the table
+// in bounded statements rather than one lock-heavy DELETE. It is the backstop
+// behind the delete seams: a render is normally removed with its envelope, but a
+// row whose envelope vanished some other way must still not live forever.
+//
+// The ctid subquery is what makes the batch bound portable: Postgres has no
+// DELETE ... LIMIT, so the statement names the rows first and deletes them by
+// physical id. The partial index on updated_at keeps that lookup a range scan.
+func (r *RenderRepository) PurgeOlderThan(ctx context.Context, cutoff time.Time, batch int) (int64, error) {
+	if batch < 1 {
+		return 0, nil
+	}
+	const query = `
+DELETE FROM message_render
+WHERE ctid IN (
+	SELECT ctid FROM message_render WHERE updated_at < $1 LIMIT $2
+)`
+	tag, err := r.pool.Exec(ctx, query, cutoff, batch)
+	if err != nil {
+		return 0, fmt.Errorf("purge renders older than %s: %w", cutoff.Format(time.RFC3339), err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// Compile-time proof the Postgres repository satisfies the sweep's seam.
+var _ interface {
+	Get(context.Context, RenderKey) (RenderEntry, bool, error)
+	Put(context.Context, RenderKey, RenderEntry) error
+	PurgeOlderThan(context.Context, time.Time, int) (int64, error)
+} = (*RenderRepository)(nil)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/cache"
@@ -438,15 +439,21 @@ WHERE user_id = ? AND mailbox = ? AND uidvalidity = ? AND uid IN (` + strings.Jo
 // SetSnippet writes the row's plain-text preview from a body the caller has
 // already decoded; a row that has never been opened keeps NULL. A missing row is
 // not an error, for the same reason SetFlag tolerates one.
-func (r *EnvelopeRepository) SetSnippet(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, snippet string) error {
+func (r *EnvelopeRepository) SetSnippet(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, snippet string) (int64, error) {
 	const query = `
 UPDATE envelope_cache
 SET snippet = ?
-WHERE user_id = ? AND mailbox = ? AND uidvalidity = ? AND uid = ?`
-	if _, err := r.db.ExecContext(ctx, query, snippet, userID, mailbox, uidValidity, uid); err != nil {
-		return fmt.Errorf("set envelope snippet %d/%q/%d/%d: %w", userID, mailbox, uidValidity, uid, err)
+WHERE user_id = ? AND mailbox = ? AND uidvalidity = ? AND uid = ?
+  AND snippet IS NOT ?`
+	res, err := r.db.ExecContext(ctx, query, snippet, userID, mailbox, uidValidity, uid, snippet)
+	if err != nil {
+		return 0, fmt.Errorf("set envelope snippet %d/%q/%d/%d: %w", userID, mailbox, uidValidity, uid, err)
 	}
-	return nil
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("set envelope snippet %d/%q/%d/%d: %w", userID, mailbox, uidValidity, uid, err)
+	}
+	return n, nil
 }
 
 // Delete removes the envelope keyed by (userID, mailbox, uidValidity, uid). It
@@ -455,6 +462,10 @@ func (r *EnvelopeRepository) Delete(ctx context.Context, userID int64, mailbox s
 	const query = `DELETE FROM envelope_cache WHERE user_id = ? AND mailbox = ? AND uidvalidity = ? AND uid = ?`
 	if _, err := r.db.ExecContext(ctx, query, userID, mailbox, uidValidity, uid); err != nil {
 		return fmt.Errorf("delete envelope %d/%q/%d/%d: %w", userID, mailbox, uidValidity, uid, err)
+	}
+	const renders = `DELETE FROM message_render WHERE user_id = ? AND mailbox = ? AND uidvalidity = ? AND uid = ?`
+	if _, err := r.db.ExecContext(ctx, renders, userID, mailbox, uidValidity, uid); err != nil {
+		return fmt.Errorf("delete renders %d/%q/%d/%d: %w", userID, mailbox, uidValidity, uid, err)
 	}
 	return nil
 }
@@ -471,6 +482,10 @@ func (r *EnvelopeRepository) DeleteMailbox(ctx context.Context, userID int64, ma
 	n, err := res.RowsAffected()
 	if err != nil {
 		return 0, fmt.Errorf("delete mailbox envelopes %d/%q: %w", userID, mailbox, err)
+	}
+	const renders = `DELETE FROM message_render WHERE user_id = ? AND mailbox = ?`
+	if _, err := r.db.ExecContext(ctx, renders, userID, mailbox); err != nil {
+		return 0, fmt.Errorf("delete mailbox renders %d/%q: %w", userID, mailbox, err)
 	}
 	return n, nil
 }
@@ -534,6 +549,30 @@ ON CONFLICT (user_id, mailbox, uidvalidity, uid, sanitize_version, images_allowe
 		return fmt.Errorf("put render %d/%q/%d: %w", key.UserID, key.Mailbox, key.UID, err)
 	}
 	return nil
+}
+
+// PurgeOlderThan removes at most batch rows whose updated_at is before cutoff
+// and reports how many it removed, mirroring the Postgres sweep in bounded
+// statements. updated_at is the unix-seconds column the table already carries,
+// so the cutoff binds as a Unix second.
+func (r *RenderRepository) PurgeOlderThan(ctx context.Context, cutoff time.Time, batch int) (int64, error) {
+	if batch < 1 {
+		return 0, nil
+	}
+	const query = `
+DELETE FROM message_render
+WHERE rowid IN (
+	SELECT rowid FROM message_render WHERE updated_at < ? LIMIT ?
+)`
+	res, err := r.db.ExecContext(ctx, query, unixSeconds(cutoff), batch)
+	if err != nil {
+		return 0, fmt.Errorf("purge renders older than %s: %w", cutoff.Format(time.RFC3339), err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("purge renders older than %s: %w", cutoff.Format(time.RFC3339), err)
+	}
+	return n, nil
 }
 
 // scanEnvelopes reads every row into a cache.Envelope. internaldate and snippet

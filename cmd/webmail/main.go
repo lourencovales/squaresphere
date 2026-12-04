@@ -99,6 +99,19 @@ const (
 // rate-limit window, so it never contends with an in-force lockout.
 const maintenanceInterval = time.Hour
 
+// renderCacheRetention is how long a persisted render may sit unused before the
+// sweep removes it. It is a backstop, not the primary lifecycle: a render is
+// deleted with the envelope it describes, so only a row whose envelope vanished
+// by a path the delete seams do not see can reach this bound. A month is long
+// enough that a message opened repeatedly across a holiday keeps its body and
+// short enough that an orphan cannot accumulate; the table it bounds holds up to
+// a mebibyte per row.
+const renderCacheRetention = 30 * 24 * time.Hour
+
+// renderCachePurgeBatch bounds one render DELETE, so the sweep stays the small,
+// indexed statement the other maintenance steps are.
+const renderCachePurgeBatch = 500
+
 // version is the build version, injected at release time with
 // -ldflags "-X main.version=<tag>". It stays "dev" for local builds.
 var version = "dev"
@@ -432,5 +445,30 @@ func startMaintenance(backend *storage.Backend, logger *slog.Logger) (stop func(
 func sweep(ctx context.Context, backend *storage.Backend, logger *slog.Logger) {
 	if err := backend.Maintain(ctx); err != nil {
 		logger.Error("maintenance: sweep", "error", err)
+	}
+	purgeStaleRenders(ctx, backend, logger)
+}
+
+// purgeStaleRenders removes the persisted renders last written before the
+// retention bound, in bounded batches, so a row whose envelope was deleted by a
+// path the delete seams do not see cannot keep up to a mebibyte alive forever.
+// It is the age bound behind the lifecycle, not a replacement for it: deleting a
+// render with its envelope is what keeps the table proportional to the mailbox.
+func purgeStaleRenders(ctx context.Context, backend *storage.Backend, logger *slog.Logger) {
+	cutoff := time.Now().Add(-renderCacheRetention)
+	var total int64
+	for {
+		n, err := backend.Render.PurgeOlderThan(ctx, cutoff, renderCachePurgeBatch)
+		if err != nil {
+			logger.Error("maintenance: purge stale renders", "error", err)
+			return
+		}
+		total += n
+		if n < renderCachePurgeBatch {
+			break
+		}
+	}
+	if total > 0 {
+		logger.Info("maintenance: purged stale renders", "rows", total, "cutoff", cutoff)
 	}
 }

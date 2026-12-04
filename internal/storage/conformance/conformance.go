@@ -89,6 +89,8 @@ func Cases() []Case {
 		{"calendar_pref_upsert_is_a_single_row", caseCalendarPrefUpsertIsASingleRow},
 		{"identities_round_trip_and_unique_violation", caseIdentitiesRoundTripAndUniqueViolation},
 		{"render_cache_round_trip_and_invalidation", caseRenderCacheRoundTripAndInvalidation},
+		{"render_cache_follows_envelope_deletion", caseRenderCacheFollowsEnvelopeDeletion},
+		{"render_cache_age_bound", caseRenderCacheAgeBound},
 		{"mailbox_index_upsert_is_idempotent", caseMailboxIndexUpsertIsIdempotent},
 		{"mailbox_index_invalidate_drops_the_row", caseMailboxIndexInvalidateDropsTheRow},
 		{"envelope_upsert_is_idempotent", caseEnvelopeUpsertIsIdempotent},
@@ -97,6 +99,7 @@ func Cases() []Case {
 		{"envelope_list_filtered_text_flags_and_count", caseEnvelopeListFilteredTextFlagsAndCount},
 		{"envelope_set_flag_delete_and_mailbox_wipe", caseEnvelopeSetFlagDeleteAndMailboxWipe},
 		{"envelope_set_snippet_survives_upsert", caseEnvelopeSetSnippetSurvivesUpsert},
+		{"envelope_set_snippet_writes_only_on_change", caseEnvelopeSetSnippetWritesOnlyOnChange},
 		{"envelope_set_flags_batch", caseEnvelopeSetFlagsBatch},
 		{"list_and_search_reject_invalid_paging", caseListAndSearchRejectInvalidPaging},
 		{"search_matches_subject_from_to", caseSearchMatchesSubjectFromTo},
@@ -997,7 +1000,7 @@ func caseEnvelopeSetSnippetSurvivesUpsert(ctx context.Context, s Store) error {
 	}
 
 	const preview = "a preview line"
-	if err := s.Envelopes.SetSnippet(ctx, userID, "INBOX", 1000, 10, preview); err != nil {
+	if _, err := s.Envelopes.SetSnippet(ctx, userID, "INBOX", 1000, 10, preview); err != nil {
 		return fmt.Errorf("SetSnippet: %w", err)
 	}
 	got, err = s.Envelopes.List(ctx, userID, "INBOX", 1000, 10, 0)
@@ -1030,7 +1033,7 @@ func caseEnvelopeSetSnippetSurvivesUpsert(ctx context.Context, s Store) error {
 
 	// Writing a preview for a row that is not cached is not an error: the
 	// message may have been expunged between the fetch and the write.
-	if err := s.Envelopes.SetSnippet(ctx, userID, "INBOX", 1000, 999, preview); err != nil {
+	if _, err := s.Envelopes.SetSnippet(ctx, userID, "INBOX", 1000, 999, preview); err != nil {
 		return fmt.Errorf("SetSnippet for a missing row: %w", err)
 	}
 	return nil
@@ -1728,6 +1731,194 @@ func caseSearchAddressSpanMatchesSingleAddress(ctx context.Context, s Store) err
 		if len(got) != tc.want {
 			return fmt.Errorf("%s: Search(%+v) returned %d rows, want %d", tc.name, tc.filter, len(got), tc.want)
 		}
+	}
+	return nil
+}
+
+// caseRenderCacheFollowsEnvelopeDeletion pins the lifecycle rule the persisted
+// render cache shares with the envelope cache: a render may never outlive the
+// message it describes. Both envelope deletion seams — the per-message Delete an
+// expunge and a move use, and the DeleteMailbox a UIDVALIDITY wipe uses — carry
+// the render row with them, so a folder cannot accumulate the up-to-1 MiB body
+// of every message it ever served.
+func caseRenderCacheFollowsEnvelopeDeletion(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-render-lifecycle@example.org")
+	if err != nil {
+		return err
+	}
+	when := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	if err := s.Index.Update(ctx, cache.MailboxState{
+		UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UIDNext: 11, Exists: 1,
+	}); err != nil {
+		return fmt.Errorf("mailbox index Update: %w", err)
+	}
+	key := cache.RenderKey{UserID: userID, Mailbox: "INBOX", UID: 10, SanitizeVersion: 1}
+	if err := s.Envelopes.Upsert(ctx, envelope(userID, "INBOX", 1000, 10, when)); err != nil {
+		return fmt.Errorf("Upsert envelope: %w", err)
+	}
+	if err := s.Render.Put(ctx, key, cache.RenderEntry{Body: "<p>expunged</p>", Blocked: true}); err != nil {
+		return fmt.Errorf("Put render: %w", err)
+	}
+	// The render row is only served under the mailbox's current UIDVALIDITY, so
+	// this is the same key a later open would look up.
+	if _, ok, err := s.Render.Get(ctx, key); err != nil || !ok {
+		return fmt.Errorf("Get render before the expunge = (ok=%v, err=%v), want a hit", ok, err)
+	}
+	if err := s.Envelopes.Delete(ctx, userID, "INBOX", 1000, 10); err != nil {
+		return fmt.Errorf("Delete envelope: %w", err)
+	}
+	if _, ok, err := s.Render.Get(ctx, key); err != nil || ok {
+		return fmt.Errorf("a render survived the expunge that deleted its envelope: Get = (ok=%v, err=%v), want a miss", ok, err)
+	}
+
+	// The mailbox wipe (a UIDVALIDITY reset) drops every render in the folder,
+	// under every UIDVALIDITY: rows cached under the old value describe UIDs the
+	// server may have reassigned.
+	for _, uidValidity := range []uint32{1000, 2000} {
+		if err := s.Index.Update(ctx, cache.MailboxState{
+			UserID: userID, Mailbox: "INBOX", UIDValidity: uidValidity, UIDNext: 21, Exists: 2,
+		}); err != nil {
+			return fmt.Errorf("mailbox index Update (uidvalidity %d): %w", uidValidity, err)
+		}
+		for _, uid := range []uint32{20, 21} {
+			k := key
+			k.UID = uid
+			if err := s.Render.Put(ctx, k, cache.RenderEntry{Body: "<p>wiped</p>"}); err != nil {
+				return fmt.Errorf("Put render %d/%d: %w", uidValidity, uid, err)
+			}
+		}
+	}
+	if _, err := s.Envelopes.DeleteMailbox(ctx, userID, "INBOX"); err != nil {
+		return fmt.Errorf("DeleteMailbox: %w", err)
+	}
+	for _, uidValidity := range []uint32{1000, 2000} {
+		if err := s.Index.Update(ctx, cache.MailboxState{
+			UserID: userID, Mailbox: "INBOX", UIDValidity: uidValidity, UIDNext: 21, Exists: 0,
+		}); err != nil {
+			return fmt.Errorf("mailbox index Update after wipe (uidvalidity %d): %w", uidValidity, err)
+		}
+		for _, uid := range []uint32{20, 21} {
+			k := key
+			k.UID = uid
+			if _, ok, err := s.Render.Get(ctx, k); err != nil || ok {
+				return fmt.Errorf("render %d/%d survived the mailbox wipe: Get = (ok=%v, err=%v), want a miss", uidValidity, uid, ok, err)
+			}
+		}
+	}
+	return nil
+}
+
+// caseRenderCacheAgeBound pins the sweep's backstop: PurgeOlderThan removes the
+// rows last written before its cutoff, in the batches it is asked for, and
+// leaves a row written after the cutoff alone. It is the bound that catches a
+// render whose envelope vanished by a path the delete seams do not see.
+func caseRenderCacheAgeBound(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-render-age@example.org")
+	if err != nil {
+		return err
+	}
+	if err := s.Index.Update(ctx, cache.MailboxState{
+		UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UIDNext: 13, Exists: 3,
+	}); err != nil {
+		return fmt.Errorf("mailbox index Update: %w", err)
+	}
+	for _, uid := range []uint32{10, 11} {
+		key := cache.RenderKey{UserID: userID, Mailbox: "INBOX", UID: uid, SanitizeVersion: 1}
+		if err := s.Render.Put(ctx, key, cache.RenderEntry{Body: "<p>stale</p>"}); err != nil {
+			return fmt.Errorf("Put render %d: %w", uid, err)
+		}
+	}
+	// One batch of one, so the loop the sweep runs has to be driven twice to
+	// drain two rows.
+	n, err := s.Render.PurgeOlderThan(ctx, time.Now().Add(time.Hour), 1)
+	if err != nil {
+		return fmt.Errorf("PurgeOlderThan: %w", err)
+	}
+	if n != 1 {
+		return fmt.Errorf("first PurgeOlderThan removed %d rows, want the 1 the batch allowed", n)
+	}
+	if n, err = s.Render.PurgeOlderThan(ctx, time.Now().Add(time.Hour), 1); err != nil || n != 1 {
+		return fmt.Errorf("second PurgeOlderThan = (%d, %v), want (1, nil)", n, err)
+	}
+	// The sweep is global — every row older than the cutoff goes, whichever
+	// account it belongs to — so this drains to zero rather than asserting a
+	// per-user total. It also pins that the loop terminates.
+	for range 100 {
+		if n, err = s.Render.PurgeOlderThan(ctx, time.Now().Add(time.Hour), 1); err != nil {
+			return fmt.Errorf("draining PurgeOlderThan: %w", err)
+		}
+		if n == 0 {
+			break
+		}
+	}
+	if n != 0 {
+		return fmt.Errorf("PurgeOlderThan still removed rows after 100 batches: the drain does not terminate")
+	}
+	for _, uid := range []uint32{10, 11} {
+		key := cache.RenderKey{UserID: userID, Mailbox: "INBOX", UID: uid, SanitizeVersion: 1}
+		if _, ok, err := s.Render.Get(ctx, key); err != nil || ok {
+			return fmt.Errorf("render %d survived the age bound: Get = (ok=%v, err=%v), want a miss", uid, ok, err)
+		}
+	}
+
+	// A row written inside the retention window is not touched by a cutoff in
+	// the past.
+	fresh := cache.RenderKey{UserID: userID, Mailbox: "INBOX", UID: 12, SanitizeVersion: 1}
+	if err := s.Render.Put(ctx, fresh, cache.RenderEntry{Body: "<p>fresh</p>"}); err != nil {
+		return fmt.Errorf("Put fresh render: %w", err)
+	}
+	if n, err = s.Render.PurgeOlderThan(ctx, time.Now().Add(-time.Hour), 10); err != nil {
+		return fmt.Errorf("PurgeOlderThan with a past cutoff: %w", err)
+	} else if n != 0 {
+		return fmt.Errorf("PurgeOlderThan with a past cutoff removed %d rows, want 0", n)
+	}
+	if _, ok, err := s.Render.Get(ctx, fresh); err != nil || !ok {
+		return fmt.Errorf("Get fresh render after the sweep = (ok=%v, err=%v), want a hit", ok, err)
+	}
+	return nil
+}
+
+// caseEnvelopeSetSnippetWritesOnlyOnChange pins the guard on the snippet
+// write-back. Every message open carries a decoded body, so a catalogue that
+// wrote unconditionally took the SQLite write lock once per open for a value
+// that was already on the row. SetSnippet reports the rows it changed, so this
+// case can assert the second identical write touched none of them.
+func caseEnvelopeSetSnippetWritesOnlyOnChange(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-snippet-guard@example.org")
+	if err != nil {
+		return err
+	}
+	when := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	if err := s.Envelopes.Upsert(ctx, envelope(userID, "INBOX", 1000, 10, when)); err != nil {
+		return fmt.Errorf("Upsert: %w", err)
+	}
+	const preview = "a preview line"
+	n, err := s.Envelopes.SetSnippet(ctx, userID, "INBOX", 1000, 10, preview)
+	if err != nil {
+		return fmt.Errorf("SetSnippet: %w", err)
+	}
+	if n != 1 {
+		return fmt.Errorf("first SetSnippet changed %d rows, want 1: the row had no snippet", n)
+	}
+	n, err = s.Envelopes.SetSnippet(ctx, userID, "INBOX", 1000, 10, preview)
+	if err != nil {
+		return fmt.Errorf("second SetSnippet: %w", err)
+	}
+	if n != 0 {
+		return fmt.Errorf("a repeat SetSnippet of the same preview changed %d rows, want 0: the write must be skipped", n)
+	}
+	n, err = s.Envelopes.SetSnippet(ctx, userID, "INBOX", 1000, 10, "a different preview")
+	if err != nil {
+		return fmt.Errorf("SetSnippet with a new value: %w", err)
+	}
+	if n != 1 {
+		return fmt.Errorf("SetSnippet with a new value changed %d rows, want 1", n)
+	}
+	// A row that is not there is still not an error, and nothing was written.
+	if n, err = s.Envelopes.SetSnippet(ctx, userID, "INBOX", 1000, 999, preview); err != nil {
+		return fmt.Errorf("SetSnippet for a missing row: %w", err)
+	} else if n != 0 {
+		return fmt.Errorf("SetSnippet for a missing row changed %d rows, want 0", n)
 	}
 	return nil
 }

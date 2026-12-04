@@ -102,6 +102,11 @@ type IdentityStore interface {
 type RenderStore interface {
 	Get(ctx context.Context, key cache.RenderKey) (cache.RenderEntry, bool, error)
 	Put(ctx context.Context, key cache.RenderKey, e cache.RenderEntry) error
+	// PurgeOlderThan removes at most batch rows last written before cutoff and
+	// reports how many it removed. It is the maintenance sweep's backstop for a
+	// render whose envelope vanished by a path the delete seams do not see, so
+	// the table cannot grow without bound.
+	PurgeOlderThan(ctx context.Context, cutoff time.Time, batch int) (int64, error)
 }
 
 // Backend is the selected storage backend's repositories plus its lifecycle. A

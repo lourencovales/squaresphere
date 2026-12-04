@@ -125,7 +125,9 @@ func (s *Server) storeSnippet(ctx context.Context, userID int64, mailbox string,
 	if s.snippets == nil || snippet == "" {
 		return
 	}
-	if err := s.snippets.SetSnippet(ctx, userID, mailbox, uidValidity, uid, snippet); err != nil {
+	// The count is not used here: an unchanged preview is the common case and a
+	// successful no-op needs no log line.
+	if _, err := s.snippets.SetSnippet(ctx, userID, mailbox, uidValidity, uid, snippet); err != nil {
 		s.logger.WarnContext(ctx, "snippet: store",
 			"request_id", RequestID(ctx), "error", err)
 	}

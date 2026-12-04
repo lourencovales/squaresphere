@@ -65,9 +65,11 @@ type EnvelopeStore interface {
 	SearchAll(ctx context.Context, userID int64, f SearchFilter, limit, offset int) ([]Envelope, error)
 	SetFlag(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, flag int32, on bool) error
 	// SetSnippet backfills the row's preview line from a body the caller has
-	// already decoded. A UID with no row is not an error, for the same reason
-	// SetFlag tolerates one.
-	SetSnippet(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, snippet string) error
+	// already decoded, and reports how many rows it changed: a write whose value
+	// the row already holds changes none, which is what keeps a repeat open from
+	// taking the write lock. A UID with no row is not an error, for the same
+	// reason SetFlag tolerates one.
+	SetSnippet(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, snippet string) (int64, error)
 	// SetFlags applies the same change to a whole UID set in one write and
 	// reports how many cached rows it matched, so a batch action's status line
 	// counts the messages the cache actually holds rather than the UIDs asked
@@ -353,24 +355,44 @@ WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3 AND uid = ANY($4)`
 // cache cannot fill itself; a row that has never been opened keeps SQL NULL. A
 // missing row is not an error: the message may have been expunged between the
 // fetch and the write.
-func (r *EnvelopeRepository) SetSnippet(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, snippet string) error {
+//
+// The write is skipped when the row already holds the value, and the returned
+// count is the rows the statement actually changed. Every open carries a decoded
+// body, so an unconditional UPDATE took the SQLite write lock once per open for
+// a preview that had not changed. IS DISTINCT FROM is the null-safe comparison
+// Postgres needs here: a row that has never been opened holds NULL, and a bare
+// <> against NULL is never true, so the guard would write on every open of an
+// empty preview.
+func (r *EnvelopeRepository) SetSnippet(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32, snippet string) (int64, error) {
 	const query = `
 UPDATE envelope_cache
 SET snippet = $5
-WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3 AND uid = $4`
-	if _, err := r.pool.Exec(ctx, query, userID, mailbox, uidValidity, uid, snippet); err != nil {
-		return fmt.Errorf("set envelope snippet %d/%q/%d/%d: %w", userID, mailbox, uidValidity, uid, err)
+WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3 AND uid = $4
+  AND snippet IS DISTINCT FROM $5`
+	tag, err := r.pool.Exec(ctx, query, userID, mailbox, uidValidity, uid, snippet)
+	if err != nil {
+		return 0, fmt.Errorf("set envelope snippet %d/%q/%d/%d: %w", userID, mailbox, uidValidity, uid, err)
 	}
-	return nil
+	return tag.RowsAffected(), nil
 }
 
-// Delete removes the envelope keyed by (userID, mailbox, uidValidity, uid). It
-// is idempotent: a row that is already gone is not an error, so an expunge and
-// a wipe may race safely.
+// Delete removes the envelope keyed by (userID, mailbox, uidValidity, uid) and
+// the persisted renders of that message with it. It is idempotent: a row that is
+// already gone is not an error, so an expunge and a wipe may race safely.
+//
+// The render delete belongs here rather than at the call sites because the cache
+// must never outlive the message it describes, and this is the one seam every
+// expunge and move reaches. A second delete path in the IMAP layer would drift.
+// The two statements are not one transaction: if the render delete fails the
+// message is still gone, and the sweep's age bound removes the leftover row.
 func (r *EnvelopeRepository) Delete(ctx context.Context, userID int64, mailbox string, uidValidity, uid uint32) error {
 	const query = `DELETE FROM envelope_cache WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3 AND uid = $4`
 	if _, err := r.pool.Exec(ctx, query, userID, mailbox, uidValidity, uid); err != nil {
 		return fmt.Errorf("delete envelope %d/%q/%d/%d: %w", userID, mailbox, uidValidity, uid, err)
+	}
+	const renders = `DELETE FROM message_render WHERE user_id = $1 AND mailbox = $2 AND uidvalidity = $3 AND uid = $4`
+	if _, err := r.pool.Exec(ctx, renders, userID, mailbox, uidValidity, uid); err != nil {
+		return fmt.Errorf("delete renders %d/%q/%d/%d: %w", userID, mailbox, uidValidity, uid, err)
 	}
 	return nil
 }
@@ -379,11 +401,19 @@ func (r *EnvelopeRepository) Delete(ctx context.Context, userID int64, mailbox s
 // returns the number deleted. It ignores UIDVALIDITY on purpose: a UIDVALIDITY
 // change invalidates the whole mailbox, so rows cached under the old value —
 // and any written under a new one before the wipe ran — must all go.
+//
+// The folder's persisted renders go with it, by the same rule and with the same
+// UIDVALIDITY blindness: once the server has rebuilt a mailbox, a body cached
+// for an old UID describes a message that UID may no longer mean.
 func (r *EnvelopeRepository) DeleteMailbox(ctx context.Context, userID int64, mailbox string) (int64, error) {
 	const query = `DELETE FROM envelope_cache WHERE user_id = $1 AND mailbox = $2`
 	tag, err := r.pool.Exec(ctx, query, userID, mailbox)
 	if err != nil {
 		return 0, fmt.Errorf("delete mailbox envelopes %d/%q: %w", userID, mailbox, err)
+	}
+	const renders = `DELETE FROM message_render WHERE user_id = $1 AND mailbox = $2`
+	if _, err := r.pool.Exec(ctx, renders, userID, mailbox); err != nil {
+		return 0, fmt.Errorf("delete mailbox renders %d/%q: %w", userID, mailbox, err)
 	}
 	return tag.RowsAffected(), nil
 }

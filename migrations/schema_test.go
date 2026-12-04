@@ -401,11 +401,12 @@ var sqliteOnlyMigrations = []string{"0008_envelope_fts.sql"}
 // renamed pair still has to describe the same schema (TestMigrationSetsMatchSchema)
 // and both files still have to exist, so it cannot hide a one-sided migration.
 var sqliteMigrationRenames = map[string]string{
-	"0008_user_density.sql":          "0009_user_density.sql",
-	"0009_snippet.sql":               "0010_snippet.sql",
-	"0010_envelope_decode_state.sql": "0011_envelope_decode_state.sql",
-	"0011_user_dark_mail.sql":        "0012_user_dark_mail.sql",
-	"0012_date_index.sql":            "0013_date_index.sql",
+	"0008_user_density.sql":           "0009_user_density.sql",
+	"0009_snippet.sql":                "0010_snippet.sql",
+	"0010_envelope_decode_state.sql":  "0011_envelope_decode_state.sql",
+	"0011_user_dark_mail.sql":         "0012_user_dark_mail.sql",
+	"0012_date_index.sql":             "0013_date_index.sql",
+	"0013_render_cache_lifecycle.sql": "0014_render_cache_lifecycle.sql",
 }
 
 // sqliteName returns the SQLite file that carries the Postgres migration name,
@@ -498,6 +499,7 @@ func TestMigrationSetIsTheV1GoldenSet(t *testing.T) {
 		"0010_envelope_decode_state.sql",
 		"0011_user_dark_mail.sql",
 		"0012_date_index.sql",
+		"0013_render_cache_lifecycle.sql",
 	}
 
 	got := migrationNames(t, migrations.Postgres())
