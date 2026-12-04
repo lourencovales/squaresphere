@@ -150,6 +150,13 @@ A 43-file → 43-package plan is not on the table. Target shape: **4 packages** 
 
 ## 5. The stop line
 
+> **Revised at `HEAD = 1f943eb` (see §8).** The stop line is now **after step 0,
+> which has landed** (`fe5d63d` for the vocabulary, `1f943eb` for the SQL-claim
+> correction). Steps 1 and 2 were both checked against the code and both failed
+> their premise: step 1 needs a designed seam, and step 2 converts no test file.
+> The text below is the *original* stop line, kept because its accounting is what
+> §8 measures — read it as the case that was not made.
+
 **Stop after Step 2 (with Step 0 mandatory before it).** State at the stop line:
 
 - `internal/server`: 43 → **27 non-test files**, 16,220 → **~13.8k lines**.
@@ -292,3 +299,93 @@ cluster (`cache_messages`, `cache_search`, `pool_drafts`, `pool_folders`,
 `pool_message`, `pool_part`, `pool_sent`) move, leaving **9 → 2** — `message.go`
 and `realtime_lifecycle.go`. Under the mention definition the same move reads
 13 → 6, which is why the two counts must not be mixed.
+
+---
+
+## 8. Premise check: steps 1 and 2, measured (`HEAD = 1f943eb`)
+
+Step 1 was attempted and abandoned (§7). Step 2 was checked before any file was
+moved, and it also does not do what §3 claims. **Three estimates in this plan
+were wrong in the same direction — each counted a file or a seam as movable
+without checking what its neighbours hold.**
+
+### 8.1 The three falsified estimates
+
+| claim | plan said | measured | why it was wrong |
+|---|---|---|---|
+| how many `imap.*` seams exist | **4** (the review) / 11 (§2's sweep) | **11** in §2, and **7 more** found only by the compiler in §7.2 | §2 swept handler-facing signatures; the compiler also found result/DTO types and the `listFilter` family |
+| what step 1 costs | **11 files moved, mechanical** | **34 undefined identifiers** after a package-clause rename | the seam interfaces and 21 DTOs are *declared in the files that stay*; the move needs an alias layer, which converts 0 tests |
+| what step 2 converts | **5 test files → black-box, +5** | **0 of 5** | the files are server integration tests that happen to touch view types, not unit tests of them |
+
+### 8.2 Step 2, measured — 0 of 5 test files convert
+
+The view models themselves pass the receiver check: `calendar.go:94-509` and
+`:731-800` contain **no `*Server` method**, and the only stayed type they reach
+is `agendaPage.OrganizerOptions []identityOption` (plus the `calendarView`
+constants, `calendarHref` and `timeLabel`). So the *move* is mechanically
+possible in the narrow sense §3 claims.
+
+The tests are the problem. Counted per file, `Test*` funcs that call a server
+test helper (`calendarRequest`, `calendarViewServer`, `calendarTestServer`,
+`renderTemplate`, `mustObject`, `newFakeCalendar`) — i.e. funcs that render a
+page and therefore cannot exist in another package:
+
+| test file | lines | `Test*` funcs | need server helpers |
+|---|---|---|---|
+| `calendar_views_internal_test.go` | 562 | 17 | **8** |
+| `calendar_grid_internal_test.go` | 617 | 16 | **10** |
+| `calendar_grammar_internal_test.go` | 66 | 2 | **2** |
+| `calendar_cell_count_internal_test.go` | 111 | 3 | **1** |
+| `calendar_narrow_internal_test.go` | 103 | 3 | **2** |
+| **total** | **1,459** | **41** | **23** |
+
+No file converts as a file. The pure subset that survives (18 of 41 funcs) could
+only become `package calendarview_test` by exporting the helpers it calls —
+`materializeDays`, `viewWindow`, `shiftAnchor`, `weekStart`, `windowLabel`,
+`assignLanes`, `gridMarks`. Exporting an internal so a test can reach it is not
+the improvement being sought: it widens the API and makes the coupling permanent,
+and the next split would cite those exports as evidence the types are "used".
+As white-box `package calendarview` tests they need no export — and then the
+step's entire payoff (+5 black-box) is **0**.
+
+### 8.3 The revised stop line
+
+**The work that buys testability ends at step 0, which has landed.** What that
+buys, concretely: the handler layer no longer names `internal/imap` types
+(9 non-test importers, §7.4), `FolderNode` no longer drags the mail stack into
+a render model, and the result/error/flag vocabulary is one package. What it
+does not buy is file count: `internal/server` is still 43 non-test files.
+
+The remaining white-box tests are white-box because they exercise **handler
+behaviour through server helpers** — an `httptest` request against
+`server.New(...)` that then reads a rendered body. A package move cannot change
+that; only a seam at the point of consumption can. Moving `agendaPage` into
+`internal/calendarview` would leave those 23 render funcs in `internal/server`
+anyway, still white-box, still reaching for the same helpers.
+
+### 8.4 The cheaper lever, named (not done here)
+
+§3 already lists **10 white-box test files that need no extraction at all**:
+they assert HTTP behaviour and reference ≤3 unexported symbols
+(`message_frame_internal_test.go`, `message_origin_internal_test.go`,
+`handler_internal_test.go`, `attachment_internal_test.go`,
+`part_internal_test.go`, `realtime_drop_internal_test.go`,
+`compose_identities_internal_test.go`, `compose_attachment_internal_test.go`,
+`middleware_internal_test.go`, `pool_folders_internal_test.go`). Flipping them
+to `package server_test` takes the in-package count from ~100 of 139 to **~74 —
+a minority for the first time** — with **no package move and no source change**.
+That is the honest next step for finding 21, and it is deliberately not part of
+this run.
+
+### 8.5 What the current shape still costs
+
+Honestly: **file size, and the constructor.** `internal/server` is 43 non-test
+files; `calendar.go` alone is 2,534 lines of four unrelated concerns. The
+dependency *set* per route family is already narrow (§5). So what is left is
+that twenty handlers cannot be found without scrolling, the `Server` struct still
+has 37 fields and 27 `With*` options (option grouping is the cheapest fix, and
+it is independent of every step in §3), and per-request/per-account state still
+hangs off a per-server struct (finding 19 — a request-scoped object, not a
+package boundary, is its fix). **Nothing measurable beyond file size and the
+constructor** is blocked by `internal/server` being one package once the IMAP
+vocabulary is out of its handler layer.
