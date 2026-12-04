@@ -192,3 +192,26 @@ func setNow(t *testing.T, s *Stack, now func() time.Time) {
 	defer s.mu.Unlock()
 	s.now = now
 }
+
+// TestStackIsPerAccount proves the capacity is one account's, keyed by user id:
+// account B pushing past the cap evicts B's oldest entry and leaves A's entry
+// claimable, and A's Take cannot reach the entry B created. Both halves matter
+// for the same reason — an undo carries the message id and target folder, so a
+// cross-account claim or eviction would act on the wrong mailbox.
+func TestStackIsPerAccount(t *testing.T) {
+	const userA, userB int64 = 41, 42
+	s := NewStack(1, time.Minute)
+
+	entryA := s.Push(userA, "Moved 1 message to Trash.", (&recorder{}).undo)
+	entryB := s.Push(userB, "Moved 1 message to Trash.", (&recorder{}).undo)
+
+	if _, err := s.Take(entryA.ID, userA); err != nil {
+		t.Errorf("A's entry did not survive B's push: Take error = %v", err)
+	}
+	if _, err := s.Take(entryB.ID, userA); !errors.Is(err, ErrNotFound) {
+		t.Errorf("A claimed B's entry: Take error = %v, want ErrNotFound", err)
+	}
+	if _, err := s.Take(entryB.ID, userB); err != nil {
+		t.Errorf("B's own entry is not claimable: Take error = %v", err)
+	}
+}

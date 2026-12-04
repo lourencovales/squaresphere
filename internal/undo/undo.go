@@ -2,6 +2,9 @@
 // per destructive action the app can take back, alive for a short window and
 // claimed by exactly one undo.
 //
+// The stack is per account, keyed by the user id the caller pushes under, so
+// one account's activity neither evicts another's entries nor can claim them.
+//
 // The parameters are the ones Aerion shipped (50 entries, 30 seconds), and the
 // stack is timer-free: every access prunes the entries that have outlived the
 // timeout, so a stack nobody touches holds nothing that can still be undone and
@@ -52,15 +55,18 @@ type Entry struct {
 	Undo func(ctx context.Context) error
 }
 
-// Stack is a bounded, self-expiring stack of entries, oldest first. It is safe
-// for concurrent use: the handlers that push and claim entries run on separate
-// requests.
+// Stack is a bounded, self-expiring set of per-account stacks of entries,
+// oldest first within an account. The key is the account's user id: Push files
+// an entry under its owner and Take looks only in that owner's stack, so the
+// capacity, the eviction order and the claim all stay inside one account. It is
+// safe for concurrent use: the handlers that push and claim entries run on
+// separate requests.
 type Stack struct {
 	mu      sync.Mutex
 	maxSize int
 	timeout time.Duration
 	now     func() time.Time
-	entries []Entry
+	byOwner map[int64][]Entry
 }
 
 // NewStack returns a stack holding at most maxSize entries, each undoable for
@@ -73,16 +79,17 @@ func NewStack(maxSize int, timeout time.Duration) *Stack {
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
-	return &Stack{maxSize: maxSize, timeout: timeout, now: time.Now}
+	return &Stack{maxSize: maxSize, timeout: timeout, now: time.Now, byOwner: map[int64][]Entry{}}
 }
 
 // Push records undo as one undoable action owned by owner and returns the entry
-// with the id and creation time this stack assigned. The oldest entry is
-// evicted once the stack is full, so the stack never grows past maxSize.
+// with the id and creation time this stack assigned. The entry is filed in the
+// owner's own stack, whose oldest entry is evicted once it holds maxSize, so no
+// account can grow the stack past maxSize or push another account's entry out.
 func (s *Stack) Push(owner int64, description string, undo func(context.Context) error) Entry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.prune()
+	entries := s.prune(owner)
 	entry := Entry{
 		ID:          rand.Text(),
 		Owner:       owner,
@@ -90,43 +97,61 @@ func (s *Stack) Push(owner int64, description string, undo func(context.Context)
 		Created:     s.now(),
 		Undo:        undo,
 	}
-	if len(s.entries) >= s.maxSize {
-		s.entries = append(s.entries[:0], s.entries[1:]...)
+	if len(entries) >= s.maxSize {
+		entries = append(entries[:0], entries[1:]...)
 	}
-	s.entries = append(s.entries, entry)
+	entries = append(entries, entry)
+	s.byOwner[owner] = entries
 	return entry
 }
 
-// Take claims the live entry id for owner and returns it, removing it from the
-// stack so a second Take cannot run the command twice. An expired, unknown,
+// Take claims the live entry id for owner and returns it, removing it from that
+// owner's stack so a second Take cannot run the command twice. Only the owner's
+// stack is searched, so an entry another account created is unreachable even
+// with its id: the undo carries the message id and target folder, and running it
+// against the wrong account would act on the wrong mailbox. An expired, unknown,
 // already-claimed or foreign entry answers ErrNotFound and is not returned, so
 // the caller never reaches a command it must not run.
 func (s *Stack) Take(id string, owner int64) (Entry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.prune()
-	for i, entry := range s.entries {
-		if entry.ID != id || entry.Owner != owner {
+	entries := s.prune(owner)
+	for i, entry := range entries {
+		if entry.ID != id {
 			continue
 		}
-		s.entries = append(s.entries[:i], s.entries[i+1:]...)
+		entries = append(entries[:i], entries[i+1:]...)
+		s.store(owner, entries)
 		return entry, nil
 	}
 	return Entry{}, ErrNotFound
 }
 
-// prune drops the entries that have reached the timeout, oldest first. It runs
-// on every access instead of on a timer, which is why the stack needs no
-// background goroutine: an entry's whole life is decided by the clock its next
-// reader brings.
-func (s *Stack) prune() {
+// prune drops the owner's entries that have reached the timeout, oldest first,
+// and returns what is left. It runs on every access instead of on a timer, which
+// is why the stack needs no background goroutine: an entry's whole life is
+// decided by the clock its next reader brings. An owner with nothing left is
+// removed from the map, so expired accounts do not accumulate.
+func (s *Stack) prune(owner int64) []Entry {
 	now := s.now()
-	live := s.entries[:0]
-	for _, entry := range s.entries {
+	entries := s.byOwner[owner]
+	live := entries[:0]
+	for _, entry := range entries {
 		if now.Sub(entry.Created) < s.timeout {
 			live = append(live, entry)
 		}
 	}
-	clear(s.entries[len(live):])
-	s.entries = live
+	clear(entries[len(live):])
+	s.store(owner, live)
+	return live
+}
+
+// store files entries as the owner's stack, deleting the owner entirely once the
+// stack is empty.
+func (s *Stack) store(owner int64, entries []Entry) {
+	if len(entries) == 0 {
+		delete(s.byOwner, owner)
+		return
+	}
+	s.byOwner[owner] = entries
 }
