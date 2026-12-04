@@ -2,9 +2,7 @@
 
 What this document is: the assets the webmail holds, the boundaries it crosses,
 the abuse cases against it, and — for each mitigation claimed — where it lives in
-the code and which test covers it. It exists because the v1.0 release blocker was
-settled as *credential or mail-data compromise*, so the v1.0 release is gated on
-these mitigations being attacked rather than asserted.
+the code and which test covers it.
 
 ## Scope
 
@@ -71,8 +69,7 @@ not control it — the operator does):
    `TestPoolAcquireBoundsStalledLogin`, `TestConnSelectBounded`,
    `TestConnListFoldersBounded`, `TestConnQuotaRootBounded`, and
    `TestReplaceDraftBoundedWhenListStalls`.
-   **The four CAPABILITY probes that gate those commands are bounded too**, as
-   of the v1.0 follow-up pass. `supportsCondStore` (`internal/imap/pool.go`,
+   **The four CAPABILITY probes that gate those commands are bounded too.** `supportsCondStore` (`internal/imap/pool.go`,
    issued before SELECT's own wait), `SupportsUIDPlus` (`internal/imap/delete.go`),
    `supportsSort` (`internal/imap/sync.go`, reached through `ListUIDs`) and the
    ESEARCH probe inside `searchUIDs` (`internal/imap/search.go`) each run through
@@ -109,16 +106,9 @@ not control it — the operator does):
    token ever reaches Cache Storage. A navigation prefers the network and falls
    back to `static/offline.html`, which says the user is offline; offline reading
    of mail is deliberately not offered. Mutations are never cached or replayed.
-   **Corrected after finding 15** of the v2.0 review: the worker used to cache
-   rendered pages network-first, stamped each one with when it was stored, and
-   aged them out at `PAGE_CACHE_MAX_AGE_MS` (12h). That bound only *limited* the
-   window in which a second user of the same browser profile could be served the
-   first user's mail offline, because a session ending server-side (idle TTL,
-   default 12h in `internal/server/auth.go`) fires no event the worker can see;
-   and a cached login page carried a CSRF token minted for a session that no
-   longer existed, which is both useless and a leak. Caching nothing
-   authenticated removes the window instead of bounding it: the residual is now
-   only the public shell, which is identical for every user.
+   The worker cannot verify a session offline, so not caching authenticated
+   responses removes the window rather than bounding it: the residual is only
+   the public shell, which is identical for every user.
    Caches an older version filled (`webmail-pages-*`) are deleted on activate and
    on every session-end signal, so an upgrading browser drops what the previous
    contract stored. The signal is sent by `static/pwa.js` on a sign-out submit
@@ -274,20 +264,13 @@ and a part URL is refused unless it is same-origin.
 Covered by `TestRenderBodyBlocksRemoteImagesByDefault`,
 `TestRenderBodyRefusesOffOriginPartURL`, `TestRenderBodyStripsSrcset`,
 `TestRenderBodyUnknownCIDIsBlocked`, and the integration test
-
-**A defect the v1.0 adversarial pass found here, now fixed.** The frame's CSP was
-built without knowing the policy, so it named only the request origin even under
-`RemoteAllow` — the body kept the remote `src` while the policy forbade fetching
-it, making click-to-load a no-op. Security *held* (it failed closed), but the
-feature was dead and this paragraph described behaviour that did not happen.
-`MessageScopeCSP` now takes the policy and widens `img-src` to `http:`/`https:`
-only when the user has allowed remote content, pinned by
-`TestMessageScopeCSPWidensOnlyWhenRemoteIsAllowed`. That policy also carried a
-`data:` `img-src` source, which the sanitizer strips from every URL: an
-unreachable allowance that would have pre-approved a later loosening of the
-policy. The token is gone, so the CSP names no source the policy cannot emit and
-falls back to `img-src 'none'`, pinned by `TestMessageScopeCSPEmptyFailsClosed`.
 `TestSanitizeRemoteImageBlocked` (`tests/integration/sanitize_test.go`).
+
+`MessageScopeCSP` takes the policy and widens `img-src` to `http:`/`https:` only
+when the user has allowed remote content, pinned by
+`TestMessageScopeCSPWidensOnlyWhenRemoteIsAllowed`. It names no source the
+policy cannot emit: with an empty origin the fallback is `img-src 'none'`,
+pinned by `TestMessageScopeCSPEmptyFailsClosed`.
 
 ### T3 — Cross-site request forgery
 
@@ -300,7 +283,7 @@ compared in **constant time** — never a cookie, so it cannot be fixed by the
 client. Only the anonymous login form uses a double-submit cookie, because no
 session exists yet to hold one; that cookie is named `__Host-webmail_csrf`, and
 the `__Host-` prefix binds it to the exact origin (Secure, `Path=/`, no Domain),
-so a sibling subdomain can no longer plant or overwrite it. Every mutation route
+so a sibling subdomain cannot plant or overwrite it. Every mutation route
 is `requireAuth` **and**
 CSRF-checked. Both cookies are `HttpOnly; Secure; SameSite=Lax`, so `SameSite` is
 an additional, independent layer under the token.
@@ -427,21 +410,14 @@ Covered by the invitation tests including
 `TestCalendarEditKeepsReplyLedgerRejectsSupersededReply` and the stale-revision
 tests.
 
-**Limit, closed after the v1.0 adversarial pass.** The earlier claim that "a
-replayed old REQUEST cannot overwrite a newer reply state" was only true when
-the re-delivery carries a proof-bearing DTSTAMP: `staleRevision` treated an
-equal SEQUENCE as **not stale** when *either* side had no DTSTAMP, so a sender
-could strip DTSTAMP from a re-delivered REQUEST and, once the user confirmed
-again, overwrite newer reply state. The same helper gates CANCEL, so the change
-applies there too: an equal-SEQUENCE CANCEL with no DTSTAMP no longer removes a
-stamped stored copy, it is reported as an older revision.
-
-**Fixed.** `staleRevision` now refuses an equal-SEQUENCE incoming revision that
+**Limit.** `staleRevision` refuses an equal-SEQUENCE incoming revision that
 carries no DTSTAMP while the stored copy has one: with no stamp there is no
 revision evidence that the re-delivery is newer, so the stamped stored copy
-wins. The other two cases are unchanged — a missing *stored* DTSTAMP still
-proves nothing and so cannot make the incoming copy stale, and everything else
-still goes through `calendar.Event.Newer` (a higher SEQUENCE wins; at equal
+wins. The same helper gates CANCEL, so an equal-SEQUENCE CANCEL with no DTSTAMP
+is reported as an older revision rather than removing a stamped stored copy.
+The other two cases are unchanged — a missing *stored* DTSTAMP still proves
+nothing and so cannot make the incoming copy stale, and everything else still
+goes through `calendar.Event.Newer` (a higher SEQUENCE wins; at equal
 SEQUENCE the later DTSTAMP wins), so a stamped re-delivery that is genuinely
 newer is still applied. Refusing an unstamped replay costs a server that omits
 DTSTAMP from an otherwise current re-delivery a repeat confirmation; RFC 5546
@@ -539,7 +515,7 @@ so a direct client cannot spoof either. The counter key then folds in the
 **submitted username** as well as the address, so an attacker cannot detonate the
 limiter against a victim's address alone.
 
-**One thing this does NOT defend, corrected after the v1.0 adversarial pass.** An
+**One thing this does NOT defend.** An
 attacker *inside* a trusted-proxy prefix can rotate `X-Forwarded-For` and get a
 fresh counter per value, brute-forcing one fixed username at full speed. The
 username folding defends lockout-detonation against a victim, not this; the
@@ -574,7 +550,7 @@ Stated as accepted rather than omitted, each with its reason:
 | Risk | Why accepted | Recorded in |
 | --- | --- | --- |
 | Unsigned invitations can be forged (T8) | No S/MIME in 1.0; the flow confirms rather than auto-applies | ADR-0013 |
-| A stolen session cookie is valid until expiry (T4) | Short TTLs and a per-user cap bound it; no device binding in 1.0 | this document (the v1.0 threat model) |
+| A stolen session cookie is valid until expiry (T4) | Short TTLs and a per-user cap bound it; no device binding in 1.0 | this document |
 | Distributed password guessing is not stopped (T6) | The key is address + username, so it is not per-IP alone; the operator's perimeter is the real control | this document |
 | The v1.0 scale envelope is unstated | Better measured under real users than guessed | [`docs/compatibility.md`](../compatibility.md) |
 | Live `QUOTA`/ManageSieve are untested | No server in this environment exposes them; declared unsupported with the degradation tested | [`docs/compatibility.md`](../compatibility.md) |
@@ -653,9 +629,8 @@ gap:
 
 ## How this model is attacked
 
-This document is the input to the v1.0 security work, not its conclusion: a
-decision-consistency pass checks it against the ADRs and the code, a separate
-adversarial pass attacks each mitigation claimed above, and a self-contained
-brief is prepared for the external human review that this environment cannot
-perform. Every mitigation claimed here is expected to be attacked at least once,
-and anything broken becomes a ticket rather than a footnote.
+Every mitigation claimed here is expected to be attacked at least once, and
+anything broken becomes a ticket rather than a footnote. A consistency pass
+checks this model against the ADRs and the code, an adversarial pass attacks each
+claimed mitigation, and a self-contained brief is prepared for the external human
+review that this environment cannot perform.

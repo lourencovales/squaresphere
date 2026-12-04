@@ -12,10 +12,6 @@ Prerequisites: Go 1.27 and a Postgres database. To read and send mail you also
 need an IMAP account and an SMTP submission account (usually the same
 credential).
 
-Prerequisites: Go 1.27 and a Postgres database. To read and send mail you also
-need an IMAP account and an SMTP submission account (usually the same
-credential).
-
 ```sh
 go build -o webmail ./cmd/webmail
 go build -o webmail-migrate ./cmd/migrate
@@ -58,13 +54,8 @@ is the same set as a copyable file.
 
 ## What it does
 
-How v1.0 compares with a Roundcube-class deployment. "Partial" means the
-feature works but with a documented limitation.
-
-v1.0 adds no feature — it is the release where the interfaces freeze. The rows
-that changed are the operability ones (health endpoints, the enforced quality
-gate, the documented support envelope); everything else is the v0.9 surface, now
-promised rather than merely present.
+How Webmail compares with a Roundcube-class deployment. "Partial" means the
+feature works with a documented limitation.
 
 | Capability | Webmail | Roundcube |
 | --- | --- | --- |
@@ -105,7 +96,7 @@ Footnotes for the Webmail column:
 3. Batched cold sync plus a progressive first paint, so a large folder shows rows before the sync finishes.
 4. SQLite uses an FTS5 trigram index for search; Postgres scans the envelope cache.
 5. Realtime updates use a per-user, per-mailbox IDLE watcher (cap 2) plus a long poll.
-6. Live `QUOTA` was deferred in v0.2 and is **unsupported since v1.0**; the footer degrades to "unavailable" rather than failing the folder load.
+6. Live `QUOTA` is unsupported; the footer degrades to "unavailable" rather than failing the folder load.
 7. Shortcuts: `j` `k` `o`/Enter `r` `f` `d` `s` `?`.
 8. Calendar is config-gated: day/week hour grid whose events open from the whole box, by pointer or keyboard.
 9. Invitations are unsigned (no S/MIME) and sending asks for confirmation.
@@ -113,24 +104,16 @@ Footnotes for the Webmail column:
 11. Offline reading is read-only and page-shaped: the pages you have visited.
 12. Recurrence is timezone-aware; an edit applies to a single occurrence or the series, never "this and future".
 13. Identities carry a display name, a From address and a Reply-To.
-14. Sieve editing is config-gated; live verification is **unsupported since v1.0** (the reference server refuses 4190).
+14. Sieve editing is config-gated; live verification is unsupported: the editor renders, the write path reports the refusal.
 15. Key rotation is the offline `webmail-rotate-key` CLI over a read-side keyring ([ADR-0010](docs/adr/0010-session-key-rotation-keyring.md)).
 16. v1 ships no plugin loading; the seams and a hook bus are in place ([ADR-0004](docs/adr/0004-plugin-seams-not-plugins.md)).
 
 ### Known limitations
 
-The v0.9 release closed the v0.8 residuals (the reply ledger, the editable retry
-form, the occurrence-delete retry, the retried clear-all `CANCEL` identity, and
-the hour-grid cosmetics); the remaining calendar limitations (no "this and
-future", sharing/ACLs) and the unsigned-invitation gap are recorded in
-[`docs/release-notes-v0.9.md`](docs/release-notes-v0.9.md) and
-[`docs/release-notes-v0.6.md`](docs/release-notes-v0.6.md), and the queued-actions
-/ client-side-sync item is deferred, blocked on superseding
-[ADR-0014](docs/adr/0014-offline-service-worker.md). The v0.6 offline
-limitations (read-only, page-shaped offline; best-effort background reminders)
-are in the same document; the v0.2 deferrals (live QUOTA and ManageSieve
-verification, the CardDAV/nginx edge fix, the multi-tab cap-2 IDLE behaviour)
-remain in [`docs/release-notes-v0.2.md`](docs/release-notes-v0.2.md).
+The remaining limitations are the calendar ones (no "this and
+future", no sharing or ACLs) and the unsigned-invitation gap, plus read-only,
+page-shaped offline reading, best-effort background reminders, and no
+client-side sync.
 
 ## How it is built
 
@@ -187,15 +170,9 @@ docs/                 blueprint, ADRs, research, configuration
 | TOML config | `github.com/pelletier/go-toml/v2` | Strict TOML decoding (`DisallowUnknownFields`) so a typo'd key fails fast at startup. |
 
 Exact versions are pinned in `go.mod`/`go.sum`. `go-imap/v2` is pinned at or
-above `v2.0.0-beta.8` per `docs/adr/0001-mail-library-stack.md`.
-
-### Why not `go-mail/mail`
-
-`github.com/go-mail/mail` is **not** a fork of `emersion/go-message`. It is a
-fork of **gomail**, a sending-only wrapper with no MIME parsing engine, and its
-repository was **archived (read-only) on 2024-11-28**. It is unmaintained and
-would not cover parsing, so new work uses `go-smtp` for sending and
-`go-message` for parsing. See `docs/research/00-go-mail-libraries.md`.
+above `v2.0.0-beta.8` per `docs/adr/0001-mail-library-stack.md`. `go-mail/mail`
+is rejected there: it is a sending-only fork of gomail with no MIME parser, and
+its repository is archived read-only.
 
 ## Docs
 
@@ -238,5 +215,5 @@ Measured numbers, the method, and the hardware caveat live in
 | mailbox format | sdbox vs maildir | sdbox batches multi-message FETCHes better than maildir. |
 
 The envelope cache has no TTL — rows are durable per UIDVALIDITY and removed
-by wipe/expunge — so there is no cache-expiry knob to tune yet.
+by wipe/expunge — so there is no cache-expiry knob to tune.
 

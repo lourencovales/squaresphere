@@ -5,4 +5,4 @@ We build on emersion's Go mail stack — go-imap/v2 (pinned at or above v2.0.0-b
 ## Considered Options
 
 - **go-imap v1** — stable, but no CONDSTORE, no streaming body reads, and no unilateral-data handling.
-- **go-mail/mail** — an archived fork of gomail; unmaintained.
+- **go-mail/mail** — rejected. It is not a fork of `go-message`: it is a fork of **gomail**, a sending-only wrapper with no MIME parsing engine, so it could not cover parsing. The repository is archived read-only (2024-11-28) and unmaintained, so new work uses `go-smtp` for sending and `go-message` for parsing. See `docs/research/00-go-mail-libraries.md`.

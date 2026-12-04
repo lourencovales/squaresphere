@@ -95,11 +95,10 @@ The schema created by `migrations/postgres/0001_init.sql` …
 `0013_render_cache_lifecycle.sql` (the SQLite set runs to
 `0014_render_cache_lifecycle.sql`, offset by one because of its `0008` FTS
 index) covers `users`, `sessions` (the encrypted password vault), `mailbox_index`
-(with the v0.2 `syncing` marker), the `envelope_cache`, login rate-limit
-counters, per-user settings, the persisted `message_render` cache, the v0.2
-`identities` table, the v0.3 `calendar_prefs` table (per-calendar colour
-and visibility; the calendar events themselves live on the CalDAV server), and
-the v1.5 `list_density` column on `user_settings`. The
+(with its `syncing` marker), the `envelope_cache`, login rate-limit counters,
+the `identities` table, per-user settings and `calendar_prefs` (per-calendar
+colour and visibility; the calendar events themselves live on the CalDAV
+server), and the persisted `message_render` cache. The
 server does **not** run migrations itself,
 so always run `webmail-migrate` before starting a new binary (the provided
 systemd unit does this in `ExecStartPre`).
@@ -342,8 +341,8 @@ mailbox_list_index = yes
 ```
 
 Without it, Dovecot does not offer `NOTIFY`, and the watcher falls back to
-IDLE-only behaviour (which is all v0.2 uses anyway, but enabling the list index
-also speeds up `STATUS`/`SELECT`).
+IDLE-only behaviour. Enabling the list index also speeds up
+`STATUS`/`SELECT`.
 
 ### Special-use folders
 
@@ -492,230 +491,74 @@ so a pure cache backup is not necessary.
 
 ## 7. Upgrade and downgrade
 
-Add a row here for every release that ships migrations, and take the backup
-column literally.
+Migrations are forward-only, and `migrations/schema_test.go`'s
+`TestMigrationSetIsTheV1GoldenSet` fails the moment a migration is added, so a
+release that ships one says so in its notes first.
+
+**Supported upgrade source: v0.9 or later.** Anything further back is not a
+tested source (see [`docs/compatibility.md`](compatibility.md)); an untested
+multi-version jump is where data loss happens.
+
+To upgrade:
+
+1. Read the release's notes for irreversible steps, and the pair you are about
+   to apply in the table below.
+2. Take a backup (`pg_dump`, or `VACUUM INTO` on SQLite) —
+   [Back up and restore](#6-back-up-and-restore). `webmail-migrate` does not
+   take one for you.
+3. Stop the service.
+4. Build the new binaries ([Install](#1-install)) or drop the release binaries in
+   place.
+5. Run migrations: `/usr/local/bin/webmail-migrate` (or let the unit's
+   `ExecStartPre` do it). On SQLite the schema is applied at startup instead.
+6. `sudo systemctl restart webmail`.
+7. Check `GET /readyz` returns `200` before putting the instance back in rotation.
+8. Keep the previous binaries and that backup until you are satisfied.
+
+Every pair that ships migrations, in the order an upgrade applies them. The
+Postgres set runs to `0013_render_cache_lifecycle.sql`; the SQLite set is offset
+by one from `0008` on, because it carries an FTS index the Postgres set does not:
 
 | Release | Migration pair (Postgres / SQLite) | Adds or drops | Reversible in place? |
 | --- | --- | --- | --- |
 | v1.0 | none (the v0.9 set) | nothing — the schema is unchanged | yes: binary swap |
 | v1.5 | `0008_user_density` / `0009_user_density` | adds `user_settings.list_density` | no: restore the dump |
-| v1.9 | `0009_snippet` / `0010_snippet` | adds `envelope_cache.snippet` | no: restore the dump |
+| v1.9 | `0009_snippet` / `0010_snippet` | adds nullable `envelope_cache.snippet` | no: restore the dump |
 | v1.11 | `0010_envelope_decode_state` / `0011_envelope_decode_state` | adds four `envelope_cache` decode columns | no: restore the dump |
-| v1.11 quality phase | `0012_date_index` / `0013_date_index` | replaces `envelope_cache_date_idx`, drops seven unread columns | **no**: the dropped data is gone |
 | v1.12 | `0011_user_dark_mail` / `0012_user_dark_mail` | adds `user_settings.dark_mail` | no: restore the dump |
-| v2.0 | `0013_render_cache_lifecycle` / `0014_render_cache_lifecycle` | adds two `message_render` indexes | yes: binary swap |
+| v1.11 quality phase | `0012_date_index` / `0013_date_index` | replaces `envelope_cache_date_idx`; drops seven columns nothing read (the four from `0010`, and `mailbox_index.uid_list`, `sort_field`, `valid`) | **no**: the dropped data is gone |
+| v2.0 | `0013_render_cache_lifecycle` / `0014_render_cache_lifecycle` | adds two `message_render` indexes, no column and no row | yes: binary swap |
 
-The SQLite set is offset by one throughout, because it carries a `0008` FTS
-index the Postgres set does not. The per-release sections below say what each
-pair does and why; the rationale for a particular column lives in that
-release's notes.
+Only two rows are reversible in place, so a downgrade past any other pair is a
+restore of the pre-upgrade dump, not a binary swap. A session vault key rotated
+under the newer release needs its retired key kept in
+`[[session.retired_keys]]` for the older binary to read the rows it wrote.
 
-**Supported sources: v0.9 only.** An installation older than v0.9 upgrades
-through v0.9 first, then to v1.0. Anything further back is not a tested source
-(see [`docs/compatibility.md`](compatibility.md)); an untested multi-version jump
-is where data loss happens.
+`0012_date_index` is the pair to be careful with: its seven `DROP COLUMN`
+statements cannot be replayed backwards, and `webmail-migrate` does not write a
+dump for you. On Postgres it rewrites no table — the downtime is the migration
+transaction — but on SQLite `ALTER TABLE … DROP COLUMN` rewrites the table, which
+is why the backup there is `VACUUM INTO`.
 
-To upgrade from v0.9:
+The schema an upgrade leaves behind, whatever route it takes:
 
-1. Take a backup (`pg_dump`, or `VACUUM INTO` on SQLite) — [Back up and restore](#6-back-up-and-restore).
-2. Stop the service.
-3. Build the new binaries ([Build the binaries](#build-the-binaries)) or drop the release binaries in place.
-4. Run migrations: `/usr/local/bin/webmail-migrate` (or let the unit's
-   `ExecStartPre` do it). On SQLite the schema is applied at startup instead.
-5. `sudo systemctl restart webmail`.
-6. Check `GET /readyz` returns `200` before putting the instance back in rotation.
-7. Keep the v0.9 binaries and that backup until you are satisfied.
-
-### The v1.0 upgrade changes no schema
-
-**v1.0 adds no migration.** The migration set is byte-for-byte the v0.9 set (seven
-shared migrations, plus the SQLite-only FTS index), so step 4 is a no-op that
-succeeds and writes nothing, and the schema is identical before and after. The
-upgrade is therefore a **binary replacement**: no data migration, no downtime
-beyond the restart, and no re-sync (sessions and caches live in the database, so
-users stay signed in — the vault ciphertext is untouched).
-
-### Downgrading to v0.9
-
-Because the schema did not change, **a v0.9 binary reads a v1.0 database as-is.**
-Downgrading is:
-
-1. Stop the service.
-2. Put the v0.9 binaries back.
-3. Start it. There is no schema rollback to perform, because none happened.
-
-Two things to know:
-
-- **Migrations are forward-only**, so this safety comes from v1.0 having added
-  none — not from being able to undo one. A future 1.x release that adds a
-  migration ends the plain binary-swap downgrade; that release's notes must say
-  so, and `migrations/schema_test.go`'s `TestMigrationSetIsTheV1GoldenSet` fails
-  the moment a migration is added, precisely so that cannot go unnoticed.
-- **A session vault key rotated under v1.0 needs its retired key available to a
-  v0.9 binary** if you want old rows readable. v0.9 supports
-  `[[session.retired_keys]]` the same way, so this means keeping the config,
-  not changing it.
-
-### Rolling back without downgrading
-
-If v1.0 misbehaves, the schema lets you stop rather than revert: stop the
-service, restore your pre-upgrade dump only if you need the data as it was, and
-otherwise simply keep running v0.9 against the current database.
-
-### v1.5 adds a migration, so the plain binary swap ends here
-
-**v1.5 adds two migrations** — `migrations/postgres/0008_user_density.sql` and,
-because that set already carries the SQLite-only 0008 FTS index,
-`migrations/sqlite/0009_user_density.sql`. Both add one column to
-`user_settings`: `list_density text NOT NULL DEFAULT 'auto'`. The column is
-additive and defaulted, so an existing row reads back as `auto` — the shape it
-already had — and the upgrade itself needs no data step.
-
-What changes is the downgrade story:
-
-- **The v1.5 binary-swap guarantee is retired.** Migrations are forward-only, so
-  once `webmail-migrate` has run, nothing obliges a future column to be one an
-  older binary tolerates. This particular column is additive and defaulted, and a
-  pre-v1.5 binary happens to read the migrated database fine — its explicit
-  column lists still name only columns that exist — but that is luck, not a
-  compatibility promise, and it does not extend to the next migration. Take a
-  `pg_dump` (or `VACUUM INTO` on SQLite) before upgrading and keep the pre-v1.5
-  binaries beside it; if a future migration does change a shape an older binary
-  reads, rolling back means restoring that dump, not just swapping the binaries.
-- The v1.0 binary-swap property above still describes the v0.9 → v1.0 step and
-  is left as written for that reason. It does not extend past v1.5.
-- `migrations/schema_test.go`'s `TestMigrationSetIsTheV1GoldenSet` pins the set;
-  it was extended deliberately here, and it fails again the moment another
-  migration lands without the same decision being taken on purpose.
-
-### v1.9 adds a migration too
-
-**v1.9 adds one more migration pair** — `migrations/postgres/0009_snippet.sql`
-and `migrations/sqlite/0010_snippet.sql` (the SQLite set is offset by one because
-of its 0008 FTS index). Both add one nullable column to `envelope_cache`:
-`snippet text`. It holds the list row's preview line, which the message-open path
-backfills opportunistically from a body it has already decoded, so it is
-additive and needs no data step: an existing row simply has no preview and
-renders its subject alone until the message is opened.
-
-The v1.5 downgrade rule stands unchanged: take a `pg_dump` (`VACUUM INTO` on
-SQLite) before `webmail-migrate`, and roll back by restoring it rather than by
-swapping binaries, because a pre-v1.9 binary's explicit column lists are the only
-reason it still reads the migrated database.
-
-### v1.11 adds a migration too
-
-**v1.11 adds one more migration pair** —
-`migrations/postgres/0010_envelope_decode_state.sql` and
-`migrations/sqlite/0011_envelope_decode_state.sql` (the SQLite set is offset by
-one because of its 0008 FTS index). Both add four columns to `envelope_cache`:
-`decode_state smallint NOT NULL DEFAULT 0`, `decode_error text NOT NULL DEFAULT
-''`, `decode_attempts integer NOT NULL DEFAULT 0` and a nullable
-`decode_last_attempt`. They record a message whose header block could not be
-parsed: it is no longer dropped from its sync batch, so its row says what was
-lost instead of looking like a message with no subject and no sender.
-
-Additive with defaults and no backfill: an existing row reads as a message that
-decoded cleanly, which is what every row written before this release did (an
-undecodable one used to fail its whole batch and never be cached). The columns
-are gone again in the v1.11 migration — no page, handler or query ever read
-them, and the mark they recorded was wrong twice over (an empty header section
-counted as a clean decode, and a failure mark outlived every later resync while
-the attempt count could only ever be 1). Salvage itself did not change: an
-unparseable message is still cached from the headers that did parse, and the
-sync log still names what was dropped. See "The v1.11 migration pair is the
-first one that drops anything" above for the upgrade consequence.
-
-The downgrade rule stands unchanged: take a `pg_dump` (`VACUUM INTO` on SQLite)
-before `webmail-migrate`, and roll back by restoring it rather than by swapping
-binaries.
-
-### v1.12 adds a migration too
-
-**v1.12 adds one more migration pair** —
-`migrations/postgres/0011_user_dark_mail.sql` and
-`migrations/sqlite/0012_user_dark_mail.sql` (the SQLite set is offset by one
-because of its 0008 FTS index). Both add one column to `user_settings`:
-`dark_mail`, a NOT NULL boolean (an INTEGER 0/1 on SQLite) defaulting to true.
-
-It is the reader's dark-mail setting: with it on — the default — a light HTML
-email that hard-codes its own white background is inverted inside the sandboxed
-message frame when the browser reports a dark colour scheme. Additive with a
-default and no backfill: an existing row reads back as true, the behaviour the
-release ships, and a reader who wants the old unchanged rendering switches it off
-on the settings page (or per message, from the message view).
-
-The downgrade rule stands unchanged: take a `pg_dump` (`VACUUM INTO` on SQLite)
-before `webmail-migrate`, and roll back by restoring it rather than by swapping
-binaries.
-
-### The v1.11 quality-phase pair (0012/0013) is the first one that drops anything
-
-**The v1.11 quality phase adds one migration pair** —
-`migrations/postgres/0012_date_index.sql` and
-`migrations/sqlite/0013_date_index.sql` (the SQLite set is offset by one because
-of its 0008 FTS index). Every migration before it only added tables, columns or
-indexes; this one also removes. It makes two changes:
-
-- **It replaces `envelope_cache_date_idx`.** The index was
-  `(user_id, mailbox, uidvalidity, internaldate DESC)`, but every message list
-  and every search page with
-  `ORDER BY internaldate DESC NULLS LAST, uid DESC`. Postgres puts a `DESC`
-  index key's NULLs *first* unless told otherwise and the old key carried no
-  `uid` tiebreak, so it could not serve that order and the planner sorted the
-  whole folder before applying `LIMIT`. Its replacement is
-  `(user_id, mailbox, uidvalidity, internaldate DESC NULLS LAST, uid DESC)`.
-  The old index is dropped rather than kept beside the new one: its key is a
-  prefix of the new one. SQLite sorts NULLs last under `DESC` already and
-  rejects the clause in an index, so its file spells the same key without it.
-- **It drops seven columns nothing read.** Four on `envelope_cache`
-  (`decode_state`, `decode_error`, `decode_attempts`, `decode_last_attempt`) and
-  three on `mailbox_index` (`uid_list`, `sort_field`, `valid`). The decode
-  columns recorded per-message salvage bookkeeping that no page, handler or
-  query ever read — and recorded it wrongly: an empty header section counted as
-  a clean decode, and a failure mark survived every later resync while the
-  attempt count could only ever be 1. The `mailbox_index` three were never
-  written at all. The salvage behaviour itself is unchanged: an unparseable
-  message is still cached from its salvageable headers, with a log line, rather
+- `envelope_cache` carries no decode bookkeeping: an unparseable message is
+  cached from its salvageable headers with a log line in the sync log, rather
   than failing its sync batch.
-
-**This one is not reversible in place.** The two index statements could be
-replayed backwards, but the seven `DROP COLUMN` statements cannot: their data is
-gone, and no down-migration can rebuild decode marks for rows that were never
-fully parsed. An operator who needs the previous schema restores the `pg_dump`
-(`VACUUM INTO` on SQLite) taken before the upgrade — the same remedy
-`webmail-migrate` names when it refuses a schema from a newer build. Take that
-dump before running this migration; `webmail-migrate` does not take one for you.
-
-The migration is a drop-and-recreate of one index plus metadata-only column
-drops. It rewrites no table, so the downtime is the migration transaction, not a
-`VACUUM FULL`; on SQLite, `ALTER TABLE … DROP COLUMN` rewrites the table, which
-is why the file says `VACUUM INTO` for the backup.
-
-### v2.0 adds the render-cache lifecycle indexes
-
-**v2.0 adds one migration pair** —
-`migrations/postgres/0013_render_cache_lifecycle.sql` and
-`migrations/sqlite/0014_render_cache_lifecycle.sql` (the SQLite set is offset by
-one because of its `0008` FTS index). It adds two indexes to `message_render`
-and changes no column and no row: `message_render_mailbox_uid_idx` on
-`(user_id, mailbox, uid)`, which is the lookup that deletes a render alongside
-its envelope (the composite primary key also carries the sanitize version, the
-images-allowed answer and the UIDVALIDITY, so it cannot answer that), and
-`message_render_updated_at_idx` on `(updated_at)`, which is the maintenance
-sweep's age bound. Before this pair the cache had no lifecycle: every message
-ever opened left a row that nothing removed.
-
-Additive with no backfill — an existing cache keeps every row it has and the
-previous binary still reads and writes the table, so the binary swap is
-reversible and the backup rule of taking a `pg_dump` (`VACUUM INTO` on SQLite)
-before `webmail-migrate` is the whole backup story.
+- `envelope_cache.snippet` holds the list row's preview line, backfilled by the
+  message-open path once it has decoded a body; until then the row renders its
+  subject alone.
+- `user_settings.dark_mail` defaults to on: a light HTML mail that hard-codes its
+  own white background is inverted in the message frame under a dark colour
+  scheme, and a reader can switch it off in settings or per message.
+- `message_render` is bounded: a row is deleted with its envelope, and the
+  maintenance sweep ages the rest out by `updated_at`.
 
 ## 8. SQLite deployments
 
-The v0.7 release adds an embedded SQLite backend for small single-instance
-installs. **Postgres remains the default**, so an existing deployment is
-untouched. Choose SQLite in config:
+An embedded SQLite backend suits small single-instance installs. **Postgres
+remains the default**, so an existing deployment is untouched. Choose SQLite in
+config:
 
 ```toml
 [storage]
@@ -932,7 +775,7 @@ are untouched by the migration.
 
 ## 10. Optional: coming from Roundcube
 
-There is no import tool in v0.1 — the data models differ (Roundcube's unified
+There is no Roundcube import tool — the data models differ (Roundcube's unified
 `users`/`cache_*` tables versus this app's per-user cache keyed on
 `(user_id, mailbox, uidvalidity, uid)`). In practice a migration only needs the
 mail itself, which already lives in Dovecot, so the simplest path is to point
