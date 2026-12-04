@@ -217,6 +217,21 @@ func TestStaleHashedAssetURLRedirects(t *testing.T) {
 	if got := rec.Header().Get("Location"); got != current {
 		t.Errorf("Location = %q, want %q", got, current)
 	}
+	// The target is built from the server's own content hash plus the cleaned
+	// request path suffix and always starts with the literal /static/, so it can
+	// never name a scheme, a host or a protocol-relative //host: the open-redirect
+	// shape semgrep flags here is not reachable from this construction.
+	loc := rec.Header().Get("Location")
+	if !strings.HasPrefix(loc, "/static/") || strings.HasPrefix(loc, "//") {
+		t.Errorf("Location = %q, want a same-origin /static/ path", loc)
+	}
+	for _, smuggled := range []string{"%2f%2f", "%5c", "@"} {
+		target := strings.Replace(stale, "/app.css", "/"+smuggled+"evil.example/app.css", 1)
+		attempt := request(t, static, http.MethodGet, target, nil)
+		if got := attempt.Header().Get("Location"); attempt.Code/100 == 3 && (!strings.HasPrefix(got, "/static/") || strings.HasPrefix(got, "//")) {
+			t.Errorf("GET %s redirected off-origin to %q", target, got)
+		}
+	}
 }
 
 // TestVersionedRouteIgnoresADirectoryName proves the version segment is only
