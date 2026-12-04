@@ -136,27 +136,30 @@ cmd/migrate/          Postgres migration runner
 cmd/webmail-migrate-store/  SQLite → Postgres data-migration CLI
 cmd/webmail-rotate-key/  offline session-key rotation CLI
 internal/
+  addressbook/        CardDAV address book client
+  auth/               login verification
+  cache/              envelope cache (Postgres + SQLite backends)
+  calendar/           CalDAV calendar client and event model
+  compose/            message composition
   config/             TOML + env configuration
-  deps/               dependency pins for not-yet-imported libraries
+  dav/                shared DAV discovery (address book + calendar)
+  imap/               IMAP client, pool, sync, IDLE
+  mailbox/            folder roles, quota and batch-mutation vocabulary
+  mailparse/          message model and MIME parsing
+  managesieve/        ManageSieve (RFC 5804) client and Sieve builder
+  plugins/            v1 plugin seams (no plugins yet)
+  sanitize/           HTML/CSS sanitization
   server/             HTTP server, routing, middleware
   session/            server-side sessions, password vault, key rotation
-  auth/               login verification
-  imap/               IMAP client, pool, sync, IDLE
-  cache/              envelope cache (Postgres + SQLite backends)
-  store/              user/settings/identity stores (Postgres + SQLite)
-  storage/            backend seam; Postgres (pgx) and embedded SQLite
-  storage/migratestore/  SQLite → Postgres table copy behind the seam
-  addressbook/        CardDAV address book client
-  calendar/           CalDAV calendar client and event model
-  dav/                shared DAV discovery (address book + calendar)
-  managesieve/        ManageSieve (RFC 5804) client and Sieve builder
-  mailparse/          message model and MIME parsing
-  sanitize/           HTML/CSS sanitization
-  compose/            message composition
   smtp/               mail sending
-  web/                render helpers and handlers
+  storage/            backend seam; Postgres (pgx) and embedded SQLite
+  storage/conformance/  one cross-driver behaviour contract, run on both backends
+  storage/migratestore/  SQLite → Postgres table copy behind the seam
+  store/              user/settings/identity stores (Postgres + SQLite)
+  uerr/               user-safe error text, kept apart from operator detail
+  undo/               bounded per-user stacks of reversible commands
   updates/            per-user mailbox-change bus
-  plugins/            v1 plugin seams (no plugins yet)
+  web/                render helpers and handlers
 migrations/           Postgres and SQLite schema migrations
 templates/            html/template layouts (partials/ for fragments)
 static/               vendored assets (htmx, css, js)
