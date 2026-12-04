@@ -58,6 +58,155 @@ version a change belongs to.
   destination but the footer's `?`, so the Help link is not one of them.
   Switching mode is a page load, so the mailbox toolbar keeps only its session
   controls (Compose, Search, who you are, Sign out).
+- **Surfaces — the design pass and the review that tested it.** Eleven operator
+  rulings on eleven surfaces and the UI review's own fixes landed after the
+  composition work: one band above the list instead of two with Compose and
+  Search in the filter row, two rows of calendar chrome instead of five, each
+  filter pill one control, the message action row tiered with Delete outside
+  the disclosure, contacts stacked as one column, compose on one measure, the
+  identities column given the panel beside it, the reader's way back restored,
+  and a 44px hit box for every app-bar destination on a phone. Geometry was
+  re-baselined once per batch rather than per commit, and
+  `.scratch/webmail-v2.0/issues/after-the-design-batch.md` records the order and
+  which review claim did not reproduce.
+- **Security — the DAV clients authorize the path, not the server.** CardDAV and
+  CalDAV resource paths taken from the request were handed to go-webdav, which
+  resolves a leading-slash path against the configured DAV host, so an
+  authenticated user could read, overwrite or delete any resource on the shared
+  server with their own credentials (`3325dba`). Both clients now run
+  `dav.ValidateResourcePath` — empty, relative, traversing (including repeatedly
+  percent-decoded `%2e%2e`/`%2f`) and collection-less paths are refused — and
+  validate against the collection the user actually owns, discovered for the
+  address book and from `ListCalendars` for the calendar, so the check and the
+  rendered agenda agree. Every caller inherits it, and `df28675` re-proves the
+  guard against go-webdav v0.8.0.
+- **Security — credentials stopped being held.** The undo stack stored the
+  plaintext IMAP password in every entry, up to 30 s × 50 of them (`6526735`);
+  an entry now carries no credential and its closure reads the session user
+  from the request context, answering with the standard expired-undo text when
+  there is none. Compose stopped reading uploads into RAM: each is spooled to a
+  temp file and the MIME writer streams it through a 64 KiB buffer, with
+  `Cleanup` running on the success and the failure path, so a request's peak
+  attachment memory is no longer the whole upload set (`4cde8c4`). A root
+  `config.toml` — which may hold the key that decrypts every stored password —
+  is gitignored, and `Load` warns with the path, the mode and the `chmod` that
+  fixes it when group or world access is granted (`97ada14`).
+- **Security — the login limiter has an address ceiling and pays back a
+  success.** A coarse counter beside the keyed one caps failures per client
+  address — 50 in the same 15-minute window, against the keyed counter's 5 — so
+  a spray that spends one guess on each username meets a ceiling (`6fa1887`).
+  It reserved its slot before the credentials were read and never returned it,
+  so the fifty-first correct sign-in from one address answered 429; a success
+  now releases the slot it reserved, one per success rather than the whole
+  budget, so the anti-spray property holds (`41de3b6`). The limiter degrades to
+  an in-process one when the shared store fails instead of refusing logins
+  (`715d765`). Every login outcome is one `info` line — success, invalid
+  credentials, locked out — carrying the resolved client address and the
+  request id and no password, password-derived value or session id
+  (`cd4c2d3`); a nonexistent account logs exactly what a wrong password logs, so
+  the log is not a user-enumeration oracle. A locked-out reader is told the wait
+  a retry needs rather than the window length (`dc9190a`, `4639ede`).
+- **Security — the browser-facing surface.** `cookieName()` always returns
+  `__Host-<configured name>`, so `session.cookie_name` names the cookie without
+  being able to strip the binding and a sibling subdomain can neither donate a
+  session nor shadow the real cookie (`7d4b38f`). The app CSP names
+  `form-action 'self'`, `base-uri 'self'` and `object-src 'none'`, none of which
+  inherits from `default-src` (`527715c`). The sandboxed message frame's
+  accessible title names the sender and the subject instead of a generic
+  "Message body", with its opaque origin, token list and frame CSP unchanged
+  (`c866ca7`). The service worker caches the public shell only: an authenticated
+  navigation is never stored, so a second user of the same browser profile
+  cannot be served the first user's mail after a server-side session end
+  (`7ce57ac`). ManageSieve's `GetScript` quoted the caller's name straight onto
+  the wire, so a name carrying CR/LF split the command in two; the name paths
+  validate first and `quote()` drops CR, LF and NUL as a backstop (`f173cc2`).
+- **Server — TLS is applied, the process drains, and every socket has a bound.**
+  `[server.tls]` was parsed, validated and documented while the listener was a
+  bare `ListenAndServe`, so an operator who enabled it served plaintext HTTP
+  with a `Secure` cookie the browser drops; the listener now serves through
+  `ServeTLS` with TLS 1.2 minimum and fails the start on unusable key material
+  rather than degrading (`7fbec63`). `main`'s body is `run(ctx)` under
+  `signal.NotifyContext`, ending in a `Shutdown` bounded by a 15 s grace window,
+  so in-flight sends finish and the storage, IMAP, IDLE and ManageSieve defers
+  run — previously every startup error path called `os.Exit` and skipped them
+  (`36bd8fb`). The listener gained a 5-minute `ReadTimeout`, a 2-minute
+  `IdleTimeout` and a 32 KiB `MaxHeaderBytes`, none of which net/http bounds by
+  default (`d3ef46b`), and each long-lived path states its own write deadline
+  through `http.ResponseController` — a re-armed wait for `/mail/updates`, a
+  fresh 10 s per 32 KiB chunk for attachment and part streaming, one absolute
+  30 s for `/static/` — over a 2-minute server backstop, where a client that read
+  one byte and stopped could pin a goroutine and its pooled IMAP connection
+  indefinitely (`9522388`).
+- **Server — the systemd unit can write its own database and keeps it private.**
+  `ProtectSystem=strict` with no writable path meant the documented SQLite
+  deployment could not create its database at all, and no `UMask=` meant the
+  `-wal`/`-shm` sidecars carrying the encrypted vault pages were created 0644;
+  the unit gains `StateDirectory=webmail`, `StateDirectoryMode=0700` and
+  `UMask=0077`, and three tests read the unit and the runbook and fail if either
+  regresses (`ebac0af`).
+- **IMAP — a request's end reaches the socket, and an abandoned connection is
+  not reused.** Thirteen command entry points ran under
+  `boundedWait(context.Background(), …)`, so a closed tab or a timed-out page
+  held a pooled connection for the full 30 s command timeout and the caller's
+  cancellation bought nothing; they now thread the request's context through
+  their interfaces (`2e512ed`). IMAP replies cannot be cancelled, so a command
+  abandoned mid-flight marks its client broken and `Pool.release` closes it
+  instead of returning a socket whose reader still holds the departed caller's
+  reply. The four long-lived goroutines — the pool's command goroutine, the
+  watcher's run loop and its IDLE wait, and the cold-sync fill — recover a panic
+  with a stated decision for each, where before only the HTTP middleware
+  recovered and one background panic took every session down (`ae31f6a`).
+- **IMAP — the fan-out is measured, then cut.** `imap.TrafficCounter` tallies the
+  commands and pool acquires one request costs, logged at `debug`, which is what
+  turned the review's fan-out claim into before-and-after numbers in
+  `tests/faketier` (`843c9c4`). Opening a message no longer builds a list page it
+  renders nothing from — 8 commands/3 acquires to 6/2 (`74e0a86`); MOVE is
+  probed once per open (`0e4eb03`) and, with the folder tree and the quota
+  answer, once per request through a per-invocation memo (`32e23d6`); the pool's
+  liveness NOOP stays, with the reason recorded (`3808900`). A filtered page and
+  its total come from one statement carrying `count(*) OVER ()` instead of two
+  scans, halving a filtered render's ~47 ms on a 10k-row corpus (`e656a18`).
+- **Cache — the persisted render cache has a lifecycle, the in-memory one has a
+  byte bound.** `message_render` had no deletion on expunge, wipe or UIDVALIDITY
+  change and no age bound, so every opened message could leave up to a mebibyte
+  behind for good; deletion hangs off the two seams every envelope delete already
+  funnels through, and a 30-day `PurgeOlderThan` runs in the maintenance sweep,
+  with one additive index pair per dialect (`0013_render_cache_lifecycle`, SQLite
+  `0014_…`) that a previous binary still reads and writes (`005159a`). The L1
+  render cache was bounded by 256 entries alone — roughly a quarter of a
+  gigabyte of RSS at the part cap — and now evicts least-recently-used entries
+  until a 64 MiB byte bound also holds (`e1c3cae`).
+- **Dependencies.** go-imap/v2 to `beta.9` (`007a7b3`), go-managesieve to v1.1.0
+  (`2548d85`), sqlite to v1.64.0 (`cf098b5`), go-webdav to v0.8.0 (`691a7b1`),
+  the root module's safe transitive set to its latest patch/minor (`0f15184`),
+  and the browser-smoke module's chromedp and cdproto (`798b3f9`). Each landed
+  with the evidence its risk asked for: the betas diffed against the module
+  cache for the behaviours this tree depends on, with the procedure written down
+  in [ADR-0023](docs/adr/0023-beta-dependency-upgrades.md) (`81e42a3`); the
+  SQLite bump checked over 19 search queries for byte-identical results, because
+  the FTS5 trigram index comes from that module (`cf098b5`); the DAV traversal
+  guard re-proven. ADR-0023 also records that the automation gap is open, with
+  what was checked and why no config was added (`eaf30a9`).
+- **CI, release and static assets.** govulncheck is a pinned (v1.10.0), two-tier
+  gate in both the workflow and `scripts/ci.sh`, and checkout is SHA-pinned
+  everywhere (`95f7199`); the release build carries `-trimpath` and
+  `-ldflags "-s -w"` and publishes a sha256 beside the artifact, with a
+  `test -s` so a missing checksum cannot report success (`54062ef`); the two
+  committed ELF probe binaries are untracked (`77181a7`). `/static/` gained a
+  content-hash ETag and gzip (`b3ba2f9`) and then content-addressed URLs — the
+  layout emits `/static/<hash>/<asset>` answering `max-age=31536000, immutable`,
+  while the versionless path keeps serving with `no-cache` because `static/sw.js`
+  precaches those names by hand, and a stale hash redirects rather than 404s
+  (`528d862`).
+- **Configuration and behaviour.** `[log] level` (`WEBMAIL_LOG_LEVEL`) selects
+  `debug`, `info`, `warn` or `error`, defaults to `info` and rejects any other
+  value at startup, so `slog.Debug` — the pool-health record included — is
+  reachable in production (`a81383e`). The undo stack is keyed per account
+  instead of one process-wide stack, so one account's destructive action can no
+  longer push another's entry out of the 50-entry window (`670a9f0`). A message
+  may carry at most 1000 MIME parts, a breach reported as the existing parse
+  warning (`5c16fb7`). The dead `internal/deps` pin package, three hooks nothing
+  dispatches and the slice `omitempty` tags are gone (`11f78f9`).
 
 ## [v1.11] - 2026-12-01
 

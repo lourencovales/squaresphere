@@ -4523,6 +4523,222 @@
         "command": "go test ./internal/server/ -run TestBlueprintMDMatchesJSON -count=1"
       }
     ]
-  }
+  },
+    {
+      "id": "v2.0-2",
+      "title": "v2.0 hardening: the audit's findings, and the server that was not doing what it said",
+      "status": "shipped",
+      "description": "The arc that landed under the v2.0 banner after v2.0-1 closed: the security audit's L1/L2/M1 findings, the availability and CI items of the same reviews, and the configuration keys the ops set had no way to reach. None of it was planned when the 2.0 line was drawn \u2014 it is recorded as a phase because it shipped into `main` under the same untagged banner, and a reader of the plan of record would otherwise take `v2.0-1` for the whole of it. The defects were shipped-not-fixed in 1.x, so several are deploy-for changes rather than schedule-for ones: `[server.tls]` was parsed, validated and documented while the listener served cleartext, and SIGTERM killed the process outright. Nothing here is tagged; the newest tag is still `v1.11`. The operator-facing words are the `[v2.0]` section of `CHANGELOG.md`, and the upgrade steps are `docs/release-notes-v2.0.md`.",
+      "tasks": [
+        {
+          "id": "v2.0-2.1",
+          "title": "Security: request paths, held credentials, and command framing",
+          "status": "shipped",
+          "description": "Four audit findings, each closed at the seam every caller shares rather than at the handler that was reported. **M1** (`3325dba`): CardDAV and CalDAV resource paths taken from the request went straight to go-webdav, which resolves a leading-slash path against the configured host, so an authenticated user could reach another principal's cards and events; `dav.ValidateResourcePath` refuses empty, relative, traversing (including repeatedly percent-decoded `%2e%2e`/`%2f`) and collection-less paths, the address book validates against its discovered collection and the calendar against the paths `ListCalendars` reports, and `df28675` re-proves the guard against go-webdav v0.8.0. **L1** (`6526735`): `pushUndoMove` stored `user.Password` in the entry for up to 30 s \u00d7 50 entries; the entry now holds no credential and the closure reads the session user from the request context, failing with `errUndoSessionGone` when there is none. **L2** (`4cde8c4`): compose read every upload into RAM, so a request's peak attachment bytes equalled the whole upload set; each upload is spooled to an `os.CreateTemp` file and the MIME writer streams it through a 64 KiB buffer, with `Message.Cleanup` on both the success and the failure path. **Finding 18** (`97ada14`): a root `config.toml` may hold the key that decrypts every stored password, so it is gitignored and `Load` warns with the path, the mode and the `chmod` when group or world access is granted. Finding 26's remainder (`f173cc2`) closes with them: `GetScript` quoted the caller's name straight onto the wire, so a name carrying CR/LF split the command and ran a second one against the pooled account.",
+          "acceptance_criteria": [
+            "A DAV request naming a path outside the user's own collection is refused at the client seam, so every caller inherits the check, and the check bounds what the rendered agenda shows",
+            "No undo entry holds a credential; an undo with no live session renders the standard expired text and moves nothing",
+            "Compose's peak attachment memory does not scale with the upload set, and spool files are removed on both the success and the failure path",
+            "A ManageSieve script name carrying CR, LF or NUL cannot split the command, and a name still reaches the wire unchanged"
+          ],
+          "file_targets": [
+            "internal/dav/resource.go",
+            "internal/addressbook/addressbook.go",
+            "internal/calendar/calendar.go",
+            "internal/server/undo.go",
+            "internal/compose/message.go",
+            "internal/managesieve/client.go",
+            "internal/config/config.go"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v2.0-2.2",
+          "title": "Login: an address ceiling, a refunded slot, and an audit line that cannot enumerate users",
+          "status": "shipped",
+          "description": "The limiter keyed only on (client IP, username), which is right \u2014 keying on the address alone would let an attacker lock a victim out \u2014 but a spray that spends one guess per username met no ceiling at all. `6fa1887` adds a coarse counter on the client address alone (50 failures per 15 minutes across all usernames, against the keyed counter's 5). `41de3b6` fixes what that introduced: the coarse slot was reserved before the credentials were read and never paid back, so the fifty-first correct sign-in from one address answered 429 before the password was read \u2014 a shared egress, a browser harness or a CI sweep reaches fifty logins in minutes, and this was hit in practice and misread as a broken harness; a success now releases the slot it reserved, one per success rather than the whole budget, so the anti-spray property holds. `715d765` degrades to an in-process limiter when the shared store fails instead of refusing logins. `cd4c2d3` makes every login outcome one `info` line \u2014 success, invalid credentials, locked out \u2014 carrying the resolved client address and the request id, and a nonexistent account logs exactly what a wrong password logs, so the log is not a user-enumeration oracle (`TestLoginAuditDoesNotEnumerateUsers`). `dc9190a` and `4639ede` make the lockout message quote the wait the retry needs, not the window length. The policy is ADR-0022.",
+          "acceptance_criteria": [
+            "A correct password from an address that has spent its coarse budget is not refused by the coarse counter",
+            "The coarse counter still bounds a spray, and the keyed limiter still caps attempts per (address, username)",
+            "Success, invalid credentials and lockout are distinguishable in the log, which carries no password, password-derived value or session id",
+            "A failed login for a nonexistent account logs exactly what a wrong password logs"
+          ],
+          "file_targets": [
+            "internal/server/auth.go",
+            "internal/server/login.go"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v2.0-2.3",
+          "title": "The browser-facing surface: cookie binding, CSP, the frame's title, the service worker",
+          "status": "shipped",
+          "description": "`cookieName()` now always returns `__Host-<configured name>` (`7d4b38f`), so `session.cookie_name` names the cookie without being able to strip the origin binding: a sibling subdomain can no longer donate its own session or shadow the real cookie, which `SameSite=Lax` does not prevent. The app CSP names `form-action 'self'`, `base-uri 'self'` and `object-src 'none'` (`527715c`) \u2014 none of the three inherits from `default-src`, so a sanitizer bypass could previously repoint a form off-origin or inject a `<base>` that retargets every relative URL \u2014 and the threat model records the additions and that htmx's script-evaluating forms are blocked by design. The sandboxed message frame's title names the sender and the subject instead of a generic \"Message body\", where a screen reader announces the frame out of context (`c866ca7`); its opaque origin, token list and frame CSP are unchanged. The service worker stops caching rendered pages altogether (`7ce57ac`): it caches the public shell only, so a second user of the same browser profile cannot be served the first user's mail after a server-side session end, which the old 12-hour network-first window bounded but did not remove.",
+          "acceptance_criteria": [
+            "The session cookie is always written with the `__Host-` prefix and cannot be configured without it",
+            "The app CSP names `form-action`, `base-uri` and `object-src`, and the sandboxed frame keeps its own stricter policy",
+            "The service worker stores no authenticated navigation and no page carrying a CSRF token",
+            "The frame's accessible title names the message, falling back only when the render carries neither sender nor subject"
+          ],
+          "file_targets": [
+            "internal/server/login.go",
+            "internal/server/middleware.go",
+            "static/sw.js",
+            "templates/partials/message-body.html"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v2.0-2.4",
+          "title": "The listener does what its configuration says, and stops without cutting a send",
+          "status": "shipped",
+          "description": "**TLS was never applied** (`7fbec63`): `[server.tls]` was parsed, validated and documented in `docs/deployment.md`, and the listener was a bare `ListenAndServe`, so an operator who enabled it served plaintext HTTP on that port with a `Secure` session cookie the browser drops. The listener is now `newHTTPServer`/`serveHTTP`/`serve`, so it is testable, sets TLS 1.2 minimum and fails the start on unusable key material rather than degrading. **SIGTERM killed the process** (`36bd8fb`): `main`'s body is `run(ctx)` under `signal.NotifyContext`, ending in `Shutdown` bounded by a 15 s grace window with keep-alives disabled, so in-flight sends finish and the storage, IMAP, IDLE and ManageSieve defers run \u2014 every startup error path used to call `os.Exit` and skip them. **The listener had one bound out of four** (`d3ef46b`): `ReadTimeout` (5 min), `IdleTimeout` (2 min) and `MaxHeaderBytes` (32 KiB) join `ReadHeaderTimeout`, all of which net/http leaves unbounded at their zero value. **Writes** (`9522388`): each long-lived path states its own deadline through `http.ResponseController` \u2014 `/mail/updates` re-arms its wait plus slack, attachment and part streaming arms a fresh 10 s per 32 KiB chunk, `/static/` one absolute 30 s \u2014 over a 2 min server backstop, because a client that read one byte and stopped could pin a goroutine and its pooled IMAP connection indefinitely. **The shipped unit could not write its own database** (`ebac0af`): `ProtectSystem=strict` with no writable path, so the documented SQLite deployment could not create the database at all, and no `UMask=` meant the `-wal`/`-shm` sidecars carrying encrypted vault pages were created 0644; the unit gains `StateDirectory=webmail`, `StateDirectoryMode=0700` and `UMask=0077`, mirrored in the runbook's self-contained snippet, and three tests read the unit and the doc and fail if either regresses.",
+          "acceptance_criteria": [
+            "A `[server.tls]` deployment serves TLS and refuses to start on unusable certificate or key material instead of falling back to cleartext",
+            "SIGTERM finishes in-flight requests within the grace window and closes storage, IMAP, IDLE and ManageSieve in dependency order",
+            "A client that stops reading is released with a deadline error on every long-lived path, and a poll that waits its full timeout is not cut",
+            "The shipped unit can create and write the SQLite database with 0077 modes, and the runbook's copy matches the shipped unit"
+          ],
+          "file_targets": [
+            "cmd/webmail/main.go",
+            "internal/server/server.go",
+            "internal/server/deadline_internal_test.go",
+            "systemd/webmail.service",
+            "docs/deployment.md"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v2.0-2.5",
+          "title": "IMAP: the request's end reaches the socket, and a background panic stops taking the process down",
+          "status": "shipped",
+          "description": "Every pooled command ran under `boundedWait(context.Background(), ...)`, so a request context that ended \u2014 a closed tab, a timed-out page \u2014 never reached IMAP and the command held a pooled connection for the full 30 s command timeout (`2e512ed`). Thirteen command entry points now thread the request's context through their interfaces. The harder half: an IMAP reply cannot be cancelled, so the reply a departed caller was waiting for is still in the socket's reader and the next command would read it as its own answer \u2014 a command abandoned mid-flight therefore marks its client broken, and `Pool.release` closes the connection and frees the slot instead of returning it to the idle list. `ae31f6a` covers the four long-lived goroutines (the pool's command goroutine, the watcher's run loop, its IDLE wait, and the cold-sync fill) with one recover and a stated decision for each, where before only the HTTP middleware recovered and a single background panic took every session in the process down.",
+          "acceptance_criteria": [
+            "A cancelled request stops its IMAP work at the caller's deadline instead of at the command timeout",
+            "A connection abandoned mid-flight is closed, not returned to the idle list, so no later command reads another command's reply",
+            "Each covered goroutine states what happens after its recover, and a panicking background goroutine does not end the process"
+          ],
+          "file_targets": [
+            "internal/imap/client.go",
+            "internal/imap/pool.go",
+            "internal/imap/watcher.go",
+            "internal/server/syncflight.go"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v2.0-2.6",
+          "title": "The fan-out is measured before it is cut",
+          "status": "shipped",
+          "description": "The review's fan-out claim could not be measured, because every existing benchmark fakes the socket. `843c9c4` adds the instrument \u2014 `imap.TrafficCounter` tallies commands and pool acquires for whoever attaches one to the request context, logged at `debug` \u2014 and the before numbers from the in-process go-imap server in `tests/faketier`. The cuts followed the numbers: opening a message stopped building a whole `MessagePage` for the neighbour rows and one capability answer, 8 commands/3 acquires to 6/2 (`74e0a86`); the open probes MOVE once instead of twice (`0e4eb03`) and the folder tree, quota and MOVE answer are memoised per invocation (`32e23d6`); the pool's liveness NOOP stays, with the reason written down (`3808900`). `e656a18` halves a filtered render by reading the page and its total in one statement (`count(*) OVER ()` read from the first row and discarded, with a fallback count for an empty page): 21.3 ms list plus 25.5 ms count became 20.8 ms, one scan, on a 10k-row corpus.",
+          "acceptance_criteria": [
+            "The commands and acquires one request costs are observable without a benchmark that fakes the socket",
+            "Each cut is justified by a before-and-after count, and the one rejection (the pool's liveness NOOP) records why it stays",
+            "A filtered page reports its true total from one statement, including past the end and with no matches"
+          ],
+          "file_targets": [
+            "internal/imap/pool.go",
+            "internal/server/message.go",
+            "internal/server/requestmemo.go",
+            "internal/cache/envelopes.go",
+            "tests/faketier/traffic_test.go"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v2.0-2.7",
+          "title": "Both caches get a bound, and the persisted one gets a lifecycle",
+          "status": "shipped",
+          "description": "The in-memory render cache was bounded by 256 entries alone while a body is capped only by the 1 MiB MIME part cap and the frame document is stored as a second entry, so 256 entries could hold roughly a quarter of a gigabyte of RSS; `RenderCache` now carries a 64 MiB byte bound beside the entry bound and evicts least-recently-used entries until both hold, always keeping the entry just inserted (`e1c3cae`). The persisted `message_render` had no lifecycle at all: no deletion on expunge, on a mailbox wipe or on a UIDVALIDITY change, and no age bound, so every opened message could leave up to a mebibyte behind for good. `005159a` hooks deletion into the two seams every envelope delete already funnels through (`EnvelopeRepository.Delete`, `DeleteMailbox`) and adds `PurgeOlderThan` to the maintenance sweep with a 30-day retention; the index pair is additive per dialect (`0013_render_cache_lifecycle` in Postgres, `0014_` in SQLite), so a rollback to the previous binary still reads and writes the table.",
+          "acceptance_criteria": [
+            "The L1 cache is bounded in bytes as well as entries, and an entry is never evicted before it is read",
+            "A message's cached render is deleted with its envelope, and a UIDVALIDITY wipe deletes the folder's rows UIDVALIDITY-blind",
+            "A render older than the retention window is purged in bounded batches by the sweep",
+            "The migration pair is additive: no column and no row changes, so the previous binary still works after it runs"
+          ],
+          "file_targets": [
+            "internal/sanitize/cache.go",
+            "internal/cache/rendercache.go",
+            "migrations/postgres/0013_render_cache_lifecycle.sql",
+            "migrations/sqlite/0014_render_cache_lifecycle.sql"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v2.0-2.8",
+          "title": "Dependencies move on evidence, and the automation gap stays recorded as open",
+          "status": "shipped",
+          "description": "go-imap/v2 to `beta.9` (`007a7b3`), go-managesieve v0.1.7 to v1.1.0 (`2548d85`), `modernc.org/sqlite` v1.60.1 to v1.64.0 (`cf098b5`), go-webdav v0.7.0 to v0.8.0 (`691a7b1`), the root module's safe transitive set to its latest patch/minor (`0f15184`) and the browser-smoke module's chromedp and cdproto (`798b3f9`). Each carried the evidence its risk asked for rather than a green build: the betas were diffed from the module cache for the behaviours this tree depends on, with the procedure written down in ADR-0023 (`81e42a3`); the SQLite bump was checked over 19 search queries for byte-identical results, because the FTS5 trigram index behind full-text search comes from that module; and the DAV traversal guard was re-proven against the new client (`df28675`). `eaf30a9` records that the dependency-update automation gap is open, with what was checked and why no Renovate or Dependabot config was added, so the next reader does not re-litigate it.",
+          "acceptance_criteria": [
+            "Each bump states the behaviours at risk and the evidence that they still hold",
+            "The beta upgrade procedure is written down once, in ADR-0023, and a beta bump follows it",
+            "The dependency-update gap is recorded as open rather than closed by an ADR that only describes it"
+          ],
+          "file_targets": [
+            "go.mod",
+            "go.sum",
+            "tools/browser-smoke/go.mod",
+            "docs/adr/0023-beta-dependency-upgrades.md"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v2.0-2.9",
+          "title": "CI and release: pinned, reproducible, checksummed, and no committed binaries",
+          "status": "shipped",
+          "description": "govulncheck was absent from the workflow and unpinned (`@latest`) in `scripts/ci.sh`, where an unpinned scanner can flip a verdict on a commit that did not change; `95f7199` pins it to v1.10.0 in both places as a two-tier gate and SHA-pins the checkout, which the release workflow's own action already was. `54062ef` puts `-trimpath` and `-ldflags \"-s -w\"` on the release build, so two machines building the same tag produce the same paths in a traceback and no symbol or DWARF table ships, generates a sha256 beside the artifact and `test -s`s it, because the publish action silently skips a file it cannot find. The two committed ELF probe binaries are untracked (`77181a7`). `/static/` first gained a content-hash ETag and gzip (`b3ba2f9`), then content-addressed URLs (`528d862`): the layout emits `/static/<hash>/<asset>` answering `max-age=31536000, immutable`, while the versionless path keeps serving with `no-cache` because `static/sw.js` precaches those names by hand and a 404 there would take offline mode with it; a stale hash redirects to the current one rather than 404ing.",
+          "acceptance_criteria": [
+            "The vulnerability scanner is pinned and gates both the workflow and `scripts/ci.sh`",
+            "A release publishes a checksum with the artifact, and a missing checksum fails the step instead of publishing the binary alone",
+            "A hashed asset URL is immutable, the versionless path still serves, and a stale hash redirects rather than 404s",
+            "No built binary is tracked in the repository"
+          ],
+          "file_targets": [
+            ".gitea/workflows/ci.yaml",
+            ".gitea/workflows/release.yaml",
+            "scripts/ci.sh",
+            "internal/server/routes.go"
+          ],
+          "dependencies": []
+        },
+        {
+          "id": "v2.0-2.10",
+          "title": "Configuration and behaviour the ops set had no way to reach",
+          "status": "shipped",
+          "description": "The logger was `slog.Default()` everywhere with no level, so every `slog.Debug` in the process was dead in production \u2014 including `store.LogPoolStats`, the record added to make an exhausted connection pool observable instead of inferred; `[log] level` (`WEBMAIL_LOG_LEVEL`) now selects `debug`, `info`, `warn` or `error`, defaults to `info` per the written policy and rejects anything else at startup (`a81383e`). The undo capacity was one stack for the whole process while the documentation said per account, so one account's destructive action could push another's entry out of the 50-entry window; the stack is keyed by account (`670a9f0`). A message may carry at most 1000 MIME parts, spent across the whole tree and reported as the existing parse warning, where thousands of tiny parts previously cost thousands of classifications (`5c16fb7`). The hygiene sweep deletes the dead `internal/deps` pin package, three hooks nothing dispatches and the slice `omitempty` tags (`11f78f9`), and the IMAP result types map onto a mailbox vocabulary so the server names one concept one way (`fe5d63d`).",
+          "acceptance_criteria": [
+            "`[log] level` is documented, defaults to `info`, rejects an unknown value at startup, and makes the pool-health record visible at `debug`",
+            "Undo capacity and eviction are per account, and an undo cannot resolve an entry another account created",
+            "A message past the part cap records one parse error and stops reading its remaining siblings",
+            "The unexported-but-unused pin package, the undispatchable hooks and the restated slice tags are gone with `go mod tidy -diff` clean"
+          ],
+          "file_targets": [
+            "internal/config/config.go",
+            "internal/undo/undo.go",
+            "internal/mailparse/walk.go",
+            "cmd/webmail/main.go"
+          ],
+          "dependencies": []
+        }
+      ],
+      "verification_gates": [
+        {
+          "description": "Formatting, build and vet",
+          "command": "gofmt -l . && CGO_ENABLED=0 go build ./... && go vet ./..."
+        },
+        {
+          "description": "The security and server suites the arc changed: DAV path authorization, the login limiter and its audit line, undo without a credential, attachment spooling, the listener's TLS and drain and per-path deadlines",
+          "command": "go test ./internal/dav/ ./internal/addressbook/ ./internal/calendar/ ./internal/server/ ./cmd/webmail/ -count=1"
+        },
+        {
+          "description": "The IMAP request lifecycle and the traffic instrument, against the in-process mail server",
+          "command": "go test ./internal/imap/ ./tests/faketier/ -run 'TestTraffic|TestPool|TestWatcher|Cancelled|Abandoned' -count=1"
+        },
+        {
+          "description": "Blueprint render guard: docs/BLUEPRINT.md must match a fresh render of docs/blueprint.json",
+          "command": "go test ./internal/server/ -run TestBlueprintMDMatchesJSON -count=1"
+        }
+      ]
+    }
   ]
 }

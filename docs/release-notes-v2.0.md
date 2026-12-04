@@ -4,11 +4,13 @@
 the tag exists; the authoritative list of user-visible changes is the `[v2.0]`
 section of [`CHANGELOG.md`](../CHANGELOG.md).
 
-**One composition release.** Every surface is a page. No route, parameter,
-storage or protocol meaning changes; what changes is that a surface answers one
-document on every entry path instead of depending on how the reader arrived, and
-that the markup the promise is stated in is now named in the contract and
-guarded by a test.
+**One composition release, plus the hardening the audit found.** Every surface
+is a page. No route, parameter, storage or protocol meaning changes; what
+changes is that a surface answers one document on every entry path instead of
+depending on how the reader arrived, and that the markup the promise is stated
+in is now named in the contract and guarded by a test. The same release carries
+the security, server and dependency work recorded under *Hardening* below, and
+the upgrade steps are no longer "replace the binary": see *Upgrade*.
 
 ## The short version
 
@@ -66,8 +68,80 @@ nothing reachable was lost.
 - `internal/server/compatibility_contract_internal_test.go` — the guard that
   parses the contract document and the router against each other.
 
+## Hardening
+
+The security audit and the availability review behind this line found defects
+in paths the 1.x line shipped, so the fixes are here rather than in a 1.x patch
+— several are the kind an operator should deploy for, not schedule.
+
+- **TLS now actually applies.** `[server.tls]` was parsed, validated and
+  documented in 1.x, but the listener never used it: enabling it served plain
+  HTTP on that port, with a `Secure` session cookie the browser then dropped.
+  A deployment that believed it was serving TLS should check what it was
+  serving. The listener now requires TLS 1.2 and refuses to start on unusable
+  certificate or key material instead of silently degrading.
+- **SIGTERM drains.** A stop signal used to kill the process outright, cutting
+  in-flight sends and leaving IMAP IDLE sockets for the server to time out. It
+  now stops accepting, waits up to 15 seconds for in-flight requests, and closes
+  storage, IMAP, IDLE and ManageSieve in order. A restart during a send is safe.
+- **The server has timeouts it did not have.** Read, idle and header timeouts
+  are bounded, and each long-lived path — the event long poll, attachment
+  streaming, `/static/` — carries its own write deadline, so a client that reads
+  one byte and stops can no longer pin a connection and the pooled IMAP
+  connection behind it.
+- **Sessions and origin.** The session cookie is always written as
+  `__Host-<name>`; `session.cookie_name` still names it, but cannot remove the
+  prefix. A sibling subdomain can no longer plant or shadow a session. The app's
+  CSP names `form-action`, `base-uri` and `object-src` explicitly.
+- **The service worker no longer stores mail.** Navigations are not cached at
+  all, only the public shell, so signing out and having another person use the
+  same browser profile no longer risks serving the previous user's pages from
+  cache.
+- **Login is rate-limited per address as well as per account**, and the counting
+  no longer punishes a correct password. Every login outcome is one `info` log
+  line that names the resolved client address and never distinguishes a
+  nonexistent account from a wrong password.
+- **CardDAV and CalDAV request paths are authorized by the app.** Resource paths
+  from a request were passed to the DAV library, which resolves them against the
+  configured host, so an authenticated user could reach another principal's
+  cards and events. Paths are now validated against the collection the user
+  owns.
+- **Smaller, still worth knowing:** the undo stack no longer holds the plaintext
+  IMAP password, compose spools attachments to temp files instead of RAM, a
+  ManageSieve script name cannot split a command, and a world-readable
+  `config.toml` is reported at startup with the `chmod` that fixes it.
+
+## Dependencies
+
+go-imap/v2 `beta.9`, go-managesieve v1.1.0, `modernc.org/sqlite` v1.64.0 and
+go-webdav v0.8.0, plus the root module's safe transitive set. Nothing in the
+config or the stored data changes with any of them; the search index behaviour
+was compared before and after the SQLite bump, and the DAV path guard was
+re-proven against the new client. The procedure for a beta bump is
+[ADR-0023](adr/0023-beta-dependency-upgrades.md).
+
 ## Upgrade
 
-No migration, no config key, no storage change. Replace the binary. A deployment
-that pinned a fragment-scraping integration should read *What this asks of a
-reader* above first.
+**One migration pair, one new key, and a unit file to re-install.**
+
+- Run `webmail-migrate` (Postgres) or `webmail-migrate-store` (SQLite) before
+  starting the new binary. `0013_render_cache_lifecycle` (Postgres) /
+  `0014_render_cache_lifecycle` (SQLite) adds two indexes to the persisted
+  render cache so a deleted message takes its cached render with it; it changes
+  no column and no row, so the previous binary still reads and writes the table
+  if you roll back.
+- `[log] level` (`WEBMAIL_LOG_LEVEL`) is new, defaults to `info`, and accepts
+  `debug`, `info`, `warn` or `error`. `debug` is where per-message and
+  per-IMAP-command detail lives, including the connection-pool health record;
+  `info` stays one line per decision or outcome.
+- Re-install `systemd/webmail.service` if you use the shipped unit: it gains
+  `StateDirectory=webmail`, `StateDirectoryMode=0700` and `UMask=0077`. Without
+  them the documented SQLite deployment cannot create its database at all, and
+  its `-wal`/`-shm` sidecars carrying encrypted vault pages are created 0644.
+  If you run the unit from `docs/deployment.md` rather than from the repository,
+  copy those three lines across.
+- Static asset URLs are content-addressed (`/static/<hash>/…`). The unhashed
+  path still serves, so a page rendered before the restart is slow, not broken.
+
+A deployment that pinned a fragment-scraping integration should read *What this
+asks of a reader* above first.
