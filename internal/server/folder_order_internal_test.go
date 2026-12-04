@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 )
 
 // folderOrder renders the mail page over a folder source that reports nodes in
@@ -41,13 +41,13 @@ func folderOrder(t *testing.T, nodes []*FolderNode) []string {
 func TestFolderTreeOrdersByRole(t *testing.T) {
 	nodes := []*FolderNode{
 		{Name: "zzz-notes"},
-		{Name: "TRASH", SpecialUse: imap.SpecialUseTrash},
+		{Name: "TRASH", SpecialUse: mailbox.SpecialUseTrash},
 		{Name: "Work"},
-		{Name: "bOgUs", SpecialUse: imap.SpecialUseJunk},
-		{Name: "Old mail", SpecialUse: imap.SpecialUseArchive},
-		{Name: "Sent", SpecialUse: imap.SpecialUseSent},
+		{Name: "bOgUs", SpecialUse: mailbox.SpecialUseJunk},
+		{Name: "Old mail", SpecialUse: mailbox.SpecialUseArchive},
+		{Name: "Sent", SpecialUse: mailbox.SpecialUseSent},
 		{Name: "apple"},
-		{Name: "Drafts", SpecialUse: imap.SpecialUseDrafts},
+		{Name: "Drafts", SpecialUse: mailbox.SpecialUseDrafts},
 		{Name: "INBOX"},
 	}
 	want := []string{
@@ -85,10 +85,10 @@ func TestFolderTreeKeepsInboxFirstAndTrashLast(t *testing.T) {
 		{
 			name: "roles only",
 			nodes: []*FolderNode{
-				{Name: "Trash", SpecialUse: imap.SpecialUseTrash},
-				{Name: "Junk", SpecialUse: imap.SpecialUseJunk},
-				{Name: "Sent", SpecialUse: imap.SpecialUseSent},
-				{Name: "Drafts", SpecialUse: imap.SpecialUseDrafts},
+				{Name: "Trash", SpecialUse: mailbox.SpecialUseTrash},
+				{Name: "Junk", SpecialUse: mailbox.SpecialUseJunk},
+				{Name: "Sent", SpecialUse: mailbox.SpecialUseSent},
+				{Name: "Drafts", SpecialUse: mailbox.SpecialUseDrafts},
 				{Name: "INBOX"},
 			},
 		},
@@ -105,7 +105,7 @@ func TestFolderTreeKeepsInboxFirstAndTrashLast(t *testing.T) {
 			name: "a folder alphabetically after trash",
 			nodes: []*FolderNode{
 				{Name: "zebra"},
-				{Name: "TRASH", SpecialUse: imap.SpecialUseTrash},
+				{Name: "TRASH", SpecialUse: mailbox.SpecialUseTrash},
 				{Name: "INBOX"},
 			},
 		},
@@ -119,7 +119,7 @@ func TestFolderTreeKeepsInboxFirstAndTrashLast(t *testing.T) {
 				t.Errorf("first folder = %q, want the inbox first: %v", got[0], got)
 			}
 			for _, n := range tc.nodes {
-				if n.SpecialUse == imap.SpecialUseTrash && got[len(got)-1] != n.Name {
+				if n.SpecialUse == mailbox.SpecialUseTrash && got[len(got)-1] != n.Name {
 					t.Errorf("last folder = %q, want trash %q last: %v", got[len(got)-1], n.Name, got)
 				}
 			}
@@ -152,14 +152,14 @@ func TestFolderTreePinsTheAttentionFoldersAfterTheInbox(t *testing.T) {
 		{
 			name: "the pair hides among the role-less folders",
 			nodes: []*FolderNode{
-				{Name: "Trash", SpecialUse: imap.SpecialUseTrash},
+				{Name: "Trash", SpecialUse: mailbox.SpecialUseTrash},
 				{Name: "zebra"},
 				{Name: AttentionReplyLater},
 				{Name: "apple"},
-				{Name: "Drafts", SpecialUse: imap.SpecialUseDrafts},
+				{Name: "Drafts", SpecialUse: mailbox.SpecialUseDrafts},
 				{Name: AttentionSetAside},
-				{Name: "Sent", SpecialUse: imap.SpecialUseSent},
-				{Name: "Archive", SpecialUse: imap.SpecialUseArchive},
+				{Name: "Sent", SpecialUse: mailbox.SpecialUseSent},
+				{Name: "Archive", SpecialUse: mailbox.SpecialUseArchive},
 				{Name: "INBOX"},
 			},
 			want: []string{
@@ -178,7 +178,7 @@ func TestFolderTreePinsTheAttentionFoldersAfterTheInbox(t *testing.T) {
 			name: "the server reports the pair in the other order",
 			nodes: []*FolderNode{
 				{Name: AttentionSetAside},
-				{Name: "Sent", SpecialUse: imap.SpecialUseSent},
+				{Name: "Sent", SpecialUse: mailbox.SpecialUseSent},
 				{Name: AttentionReplyLater},
 				{Name: "INBOX"},
 			},
@@ -192,9 +192,9 @@ func TestFolderTreePinsTheAttentionFoldersAfterTheInbox(t *testing.T) {
 		{
 			name: "names that only resemble the pair are not pinned",
 			nodes: []*FolderNode{
-				{Name: "Trash", SpecialUse: imap.SpecialUseTrash},
+				{Name: "Trash", SpecialUse: mailbox.SpecialUseTrash},
 				{Name: "Reply Later (old)"},
-				{Name: "Drafts", SpecialUse: imap.SpecialUseDrafts},
+				{Name: "Drafts", SpecialUse: mailbox.SpecialUseDrafts},
 				{Name: "reply later"},
 				{Name: "INBOX"},
 			},

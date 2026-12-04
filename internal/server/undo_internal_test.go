@@ -10,9 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	goimap "github.com/emersion/go-imap/v2"
-
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 	"git.assilvestrar.club/lourenco/webmail/internal/undo"
 )
 
@@ -378,7 +376,7 @@ func TestUndoDoesNotStoreThePassword(t *testing.T) {
 
 	push := func() string {
 		t.Helper()
-		toast := s.pushUndoMove(user, BulkQuery{Mailbox: "INBOX"}, "Archive", imap.MoveResult{DestUIDs: []goimap.UID{4}})
+		toast := s.pushUndoMove(user, BulkQuery{Mailbox: "INBOX"}, "Archive", mailbox.MoveResult{DestUIDs: []uint32{4}})
 		if toast == nil {
 			t.Fatal("pushUndoMove = nil, want a toast")
 		}

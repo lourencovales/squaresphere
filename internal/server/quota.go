@@ -3,7 +3,7 @@ package server
 import (
 	"context"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 )
 
 // QuotaSource reports the account's mailbox quota for the folder pane. It is an
@@ -12,7 +12,7 @@ import (
 // renders the unavailable state. Quota is account-wide, so the method takes no
 // mailbox.
 type QuotaSource interface {
-	Quota(ctx context.Context, username, password string) (imap.Quota, error)
+	Quota(ctx context.Context, username, password string) (mailbox.Quota, error)
 }
 
 // QuotaView is the folder pane's quota render model: the account's STORAGE

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 )
 
 // folderConn is the borrowed connection the folder operations run on: listing,
@@ -87,14 +88,18 @@ var _ AttentionFolderCreator = (*PoolFolderSource)(nil)
 // Quota returns the account's STORAGE quota through the pooled connection the
 // folder listing uses, so the folder pane can show it without a second source
 // to wire. It implements the optional QuotaSource extension of FolderSource.
-func (s *PoolFolderSource) Quota(ctx context.Context, username, password string) (imap.Quota, error) {
+func (s *PoolFolderSource) Quota(ctx context.Context, username, password string) (mailbox.Quota, error) {
 	lease, err := s.borrower.Borrow(ctx, username, password)
 	if err != nil {
-		return imap.Quota{}, err
+		return mailbox.Quota{}, err
 	}
 	defer lease.Release()
 
-	return lease.QuotaRoot(ctx, defaultFolder)
+	q, err := lease.QuotaRoot(ctx, defaultFolder)
+	if err != nil {
+		return mailbox.Quota{}, err
+	}
+	return mailbox.Quota{Used: q.Used, Limit: q.Limit, Available: q.Available}, nil
 }
 
 // Compile-time proof the adapter also satisfies the quota extension.
@@ -110,8 +115,10 @@ func folderNodes(folders []*imap.Folder) []*FolderNode {
 	nodes := make([]*FolderNode, len(folders))
 	for i, f := range folders {
 		nodes[i] = &FolderNode{
+			// The role is translated here so the render model never names a
+			// transport enum; the numbering is shared, see mailbox.SpecialUse.
 			Name:       f.Name,
-			SpecialUse: f.SpecialUse,
+			SpecialUse: mailbox.SpecialUse(f.SpecialUse),
 			Children:   folderNodes(f.Children),
 		}
 	}

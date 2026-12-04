@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/cache"
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 )
 
 // ErrFolderNotSynced reports that a folder has no mailbox-index row, so its
@@ -158,10 +158,10 @@ func (f listFilter) active() bool {
 func (f listFilter) storeFilter() cache.ListFilter {
 	out := cache.ListFilter{Text: f.Text}
 	if f.Unread {
-		out.NotFlags |= imap.FlagSeen
+		out.NotFlags |= mailbox.FlagSeen
 	}
 	if f.Flagged {
-		out.HasFlags |= imap.FlagFlagged
+		out.HasFlags |= mailbox.FlagFlagged
 	}
 	if f.Attachments {
 		out.Attachments = true
@@ -508,7 +508,7 @@ func (s *Server) moveAvailable(ctx context.Context, user *AuthUser) bool {
 // A filtered list always starts at page 1: matches appear and vanish as the term
 // changes, so a deep offset would skip the very rows the filter selects.
 func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string, page int, filter listFilter) MessagePage {
-	ctx, traffic := imap.StartTraffic(ctx)
+	ctx, traffic := mailbox.StartTraffic(ctx)
 	defer func() {
 		// Per-command work is debug by policy, and this one record is the whole
 		// fan-out a list costs: commands issued and pooled connections taken. It

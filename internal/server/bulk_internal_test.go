@@ -12,10 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	goimap "github.com/emersion/go-imap/v2"
-
 	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
@@ -62,39 +60,28 @@ func (f *fakeBulkActions) SetFlaggedMany(_ context.Context, q BulkQuery, flagged
 	return len(q.UIDs), f.flagErr
 }
 
-func (f *fakeBulkActions) DeleteMany(_ context.Context, q BulkQuery) (imap.DeleteResult, error) {
+func (f *fakeBulkActions) DeleteMany(_ context.Context, q BulkQuery) (mailbox.DeleteResult, error) {
 	f.deleteCalls = append(f.deleteCalls, q)
 	if f.deleteErr != nil {
-		return imap.DeleteResult{}, f.deleteErr
+		return mailbox.DeleteResult{}, f.deleteErr
 	}
 	expunged := f.deleted
 	if expunged == nil {
 		expunged = q.UIDs
 	}
-	out := imap.DeleteResult{Path: imap.ExpungeUIDPlus}
-	for _, uid := range expunged {
-		out.Expunged = append(out.Expunged, goimap.UID(uid))
-	}
-	return out, nil
+	return mailbox.DeleteResult{Expunged: expunged}, nil
 }
 
 // MoveMany records the move and reports the UIDs that reached the destination:
 // the whole selection unless moved names another set, and none when the fake is
 // told to fail without a partial result.
-func (f *fakeBulkActions) MoveMany(_ context.Context, q BulkQuery, dest string) (imap.MoveResult, error) {
+func (f *fakeBulkActions) MoveMany(_ context.Context, q BulkQuery, dest string) (mailbox.MoveResult, error) {
 	f.moveCalls = append(f.moveCalls, bulkMoveCall{query: q, dest: dest})
 	moved := f.moved
 	if moved == nil && f.moveErr == nil {
 		moved = q.UIDs
 	}
-	out := imap.MoveResult{MessageIDs: f.messageIDs}
-	for _, uid := range moved {
-		out.Moved = append(out.Moved, goimap.UID(uid))
-	}
-	for _, uid := range f.destUIDs {
-		out.DestUIDs = append(out.DestUIDs, goimap.UID(uid))
-	}
-	return out, f.moveErr
+	return mailbox.MoveResult{Moved: moved, DestUIDs: f.destUIDs, MessageIDs: f.messageIDs}, f.moveErr
 }
 
 // bulkTestServer builds the real templates over a fake message store and the

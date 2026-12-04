@@ -17,7 +17,7 @@ import (
 	"git.assilvestrar.club/lourenco/webmail"
 	"git.assilvestrar.club/lourenco/webmail/internal/addressbook"
 	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 	"git.assilvestrar.club/lourenco/webmail/internal/session"
 	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
@@ -244,12 +244,12 @@ func (f *csrfBulk) SetFlaggedMany(ctx context.Context, q BulkQuery, flagged bool
 	return f.bulk.SetFlaggedMany(ctx, q, flagged)
 }
 
-func (f *csrfBulk) DeleteMany(ctx context.Context, q BulkQuery) (imap.DeleteResult, error) {
+func (f *csrfBulk) DeleteMany(ctx context.Context, q BulkQuery) (mailbox.DeleteResult, error) {
 	f.record()
 	return f.bulk.DeleteMany(ctx, q)
 }
 
-func (f *csrfBulk) MoveMany(ctx context.Context, q BulkQuery, dest string) (imap.MoveResult, error) {
+func (f *csrfBulk) MoveMany(ctx context.Context, q BulkQuery, dest string) (mailbox.MoveResult, error) {
 	f.record()
 	return f.bulk.MoveMany(ctx, q, dest)
 }

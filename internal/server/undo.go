@@ -24,9 +24,7 @@ import (
 	"net/http"
 	"strings"
 
-	goimap "github.com/emersion/go-imap/v2"
-
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 )
 
 // undoURL is the endpoint the toast's button posts to. The entry's id is the
@@ -117,7 +115,7 @@ type listWithToast struct {
 // the move recorded neither destination UIDs nor Message-IDs — in both cases
 // nothing could be undone, so no toast is shown and the action stays one-way
 // rather than promising an undo that cannot run.
-func (s *Server) pushUndoMove(user *AuthUser, q BulkQuery, dest string, result imap.MoveResult) *ToastView {
+func (s *Server) pushUndoMove(user *AuthUser, q BulkQuery, dest string, result mailbox.MoveResult) *ToastView {
 	if s.undo == nil || s.undoMove == nil {
 		return nil
 	}
@@ -129,7 +127,7 @@ func (s *Server) pushUndoMove(user *AuthUser, q BulkQuery, dest string, result i
 		Username:   user.Username,
 		Mailbox:    dest,
 		Origin:     q.Mailbox,
-		UIDs:       moveBackUIDs(result.DestUIDs),
+		UIDs:       result.DestUIDs,
 		MessageIDs: result.MessageIDs,
 	}
 	entry := s.undo.Push(user.ID, movedStatus(len(result.Moved), dest), func(ctx context.Context) error {
@@ -162,23 +160,11 @@ func (s *Server) pushUndoMove(user *AuthUser, q BulkQuery, dest string, result i
 // recorded nothing to find the messages by — the status line it always had. The
 // two are exclusive so the sentence appears once, in the place that can act on
 // it.
-func (s *Server) movedOutcome(user *AuthUser, q BulkQuery, dest string, result imap.MoveResult) (*ToastView, string) {
+func (s *Server) movedOutcome(user *AuthUser, q BulkQuery, dest string, result mailbox.MoveResult) (*ToastView, string) {
 	if toast := s.pushUndoMove(user, q, dest, result); toast != nil {
 		return toast, ""
 	}
 	return nil, movedStatus(len(result.Moved), dest)
-}
-
-// moveBackUIDs is the destination UIDs in the plain numbers UndoMove carries.
-func moveBackUIDs(uids []goimap.UID) []uint32 {
-	if len(uids) == 0 {
-		return nil
-	}
-	out := make([]uint32, len(uids))
-	for i, uid := range uids {
-		out[i] = uint32(uid)
-	}
-	return out
 }
 
 // handleMailUndo takes back one reversible action and re-renders the list it came

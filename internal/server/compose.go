@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/compose"
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
 	"git.assilvestrar.club/lourenco/webmail/internal/uerr"
 )
@@ -289,7 +289,7 @@ func (s *Server) buildMessage(user *AuthUser, identities []store.Identity, r *ht
 		Cleanup: cleanup,
 		// The marker lets the draft store find and replace this draft on the
 		// next save instead of accumulating copies.
-		Headers: []compose.HeaderField{{Key: imap.DraftMarkerHeader, Value: user.Username}},
+		Headers: []compose.HeaderField{{Key: mailbox.DraftMarkerHeader, Value: user.Username}},
 	}
 	// An identity's Reply-To, when it has one, is written as a real Reply-To
 	// address list so the writer sanitizes it like any other address field.

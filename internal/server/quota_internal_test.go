@@ -6,18 +6,18 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 )
 
 // fakeQuotaSource is a FolderSource that also implements the QuotaSource
 // extension, so tests can drive the folder pane's quota states.
 type fakeQuotaSource struct {
 	fakeFolderSource
-	quota imap.Quota
+	quota mailbox.Quota
 	err   error
 }
 
-func (f *fakeQuotaSource) Quota(_ context.Context, username, password string) (imap.Quota, error) {
+func (f *fakeQuotaSource) Quota(_ context.Context, username, password string) (mailbox.Quota, error) {
 	f.user, f.pass = username, password
 	return f.quota, f.err
 }
@@ -27,7 +27,7 @@ func (f *fakeQuotaSource) Quota(_ context.Context, username, password string) (i
 func TestFolderQuotaRendersUsageAndLimit(t *testing.T) {
 	src := &fakeQuotaSource{
 		fakeFolderSource: fakeFolderSource{folders: []*FolderNode{{Name: "INBOX"}}},
-		quota:            imap.Quota{Used: 1024, Limit: 2048, Available: true},
+		quota:            mailbox.Quota{Used: 1024, Limit: 2048, Available: true},
 	}
 	s := folderTestServer(t, src)
 
@@ -56,7 +56,7 @@ func TestFolderQuotaRendersUsageAndLimit(t *testing.T) {
 func TestFolderQuotaUnavailableWithoutStorage(t *testing.T) {
 	src := &fakeQuotaSource{
 		fakeFolderSource: fakeFolderSource{folders: []*FolderNode{{Name: "INBOX"}}},
-		quota:            imap.Quota{},
+		quota:            mailbox.Quota{},
 	}
 	s := folderTestServer(t, src)
 

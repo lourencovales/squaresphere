@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
 )
 
@@ -26,7 +26,7 @@ type FolderSource interface {
 // hidden rather than showing a misleading zero.
 type FolderNode struct {
 	Name       string
-	SpecialUse imap.SpecialUse
+	SpecialUse mailbox.SpecialUse
 	Unread     int
 	Selected   bool
 	Children   []*FolderNode
@@ -240,17 +240,17 @@ func folderRoleRank(n *FolderNode) int {
 		return 1
 	}
 	switch n.SpecialUse {
-	case imap.SpecialUseDrafts:
+	case mailbox.SpecialUseDrafts:
 		return 2
-	case imap.SpecialUseSent:
+	case mailbox.SpecialUseSent:
 		return 3
-	case imap.SpecialUseArchive:
+	case mailbox.SpecialUseArchive:
 		return 4
-	case imap.SpecialUseJunk:
+	case mailbox.SpecialUseJunk:
 		return 5
-	case imap.SpecialUseNone:
+	case mailbox.SpecialUseNone:
 		return 6
-	case imap.SpecialUseTrash:
+	case mailbox.SpecialUseTrash:
 		return 7
 	default:
 		return 6

@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"strings"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 )
 
 // attentionURL is the endpoint both attention controls and the list's `l`/`a`
@@ -175,7 +175,7 @@ func (s *Server) handleMailAttention(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := s.bulk.MoveMany(r.Context(), q, name)
 	switch {
-	case errors.Is(err, imap.ErrMoveUnsupported):
+	case errors.Is(err, mailbox.ErrMoveUnsupported):
 		s.renderAttention(w, r, user, q, attentionOutcome{
 			Error:           moveUnsupportedError,
 			MoveUnavailable: true,

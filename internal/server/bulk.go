@@ -20,7 +20,7 @@ import (
 	"strconv"
 	"strings"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 )
 
 // The bulk endpoints. The bar's form posts the flag change; Delete links to the
@@ -71,13 +71,13 @@ type BulkActions interface {
 	SetFlaggedMany(ctx context.Context, q BulkQuery, flagged bool) (int, error)
 	// DeleteMany marks the selection \Deleted, expunges it, and removes the
 	// cached rows of the messages that left the mailbox.
-	DeleteMany(ctx context.Context, q BulkQuery) (imap.DeleteResult, error)
+	DeleteMany(ctx context.Context, q BulkQuery) (mailbox.DeleteResult, error)
 	// MoveMany moves the whole selection into dest with one UID MOVE, drops the
 	// moved rows from the source's cache and invalidates dest's index so it
 	// re-syncs on its next open. A move that happened but whose destination could
 	// not be invalidated returns the result together with the error, so the caller
 	// can still report how many messages moved.
-	MoveMany(ctx context.Context, q BulkQuery, dest string) (imap.MoveResult, error)
+	MoveMany(ctx context.Context, q BulkQuery, dest string) (mailbox.MoveResult, error)
 }
 
 // WithBulkActions supplies the batch mutations stored on Server.bulk. A server
@@ -250,7 +250,7 @@ func (s *Server) handleMailBulkMove(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := s.bulk.MoveMany(r.Context(), q, dest)
 	switch {
-	case errors.Is(err, imap.ErrMoveUnsupported):
+	case errors.Is(err, mailbox.ErrMoveUnsupported):
 		// D11: a server without MOVE offers no move at all, so the control goes
 		// with the refusal instead of staying on screen dead.
 		s.renderBulkOutcome(w, r, user, q, bulkOutcome{

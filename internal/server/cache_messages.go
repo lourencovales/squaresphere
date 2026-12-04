@@ -12,6 +12,7 @@ import (
 
 	"git.assilvestrar.club/lourenco/webmail/internal/cache"
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 )
 
 // backgroundSyncTimeout bounds the detached worker that fills a cold folder's
@@ -502,17 +503,21 @@ func (s *CachedMessageStore) SetFlaggedMany(ctx context.Context, q BulkQuery, fl
 // UID STORE, one UID EXPUNGE (or the search-diff fallback), and the cached rows
 // of every message that left the mailbox dropped. The list reads that same
 // cache, so the deleted rows are gone on the next render.
-func (s *CachedMessageStore) DeleteMany(ctx context.Context, q BulkQuery) (imap.DeleteResult, error) {
+func (s *CachedMessageStore) DeleteMany(ctx context.Context, q BulkQuery) (mailbox.DeleteResult, error) {
 	lease, err := s.leases.Acquire(ctx, q.Username, q.Password)
 	if err != nil {
-		return imap.DeleteResult{}, err
+		return mailbox.DeleteResult{}, err
 	}
 	defer lease.Release()
 	uids := make([]goimap.UID, len(q.UIDs))
 	for i, uid := range q.UIDs {
 		uids[i] = goimap.UID(uid)
 	}
-	return imap.NewDeleter(s.envelopes, s.index).DeleteMany(ctx, lease, q.UserID, q.Mailbox, uids)
+	deleted, err := imap.NewDeleter(s.envelopes, s.index).DeleteMany(ctx, lease, q.UserID, q.Mailbox, uids)
+	if err != nil {
+		return mailbox.DeleteResult{}, err
+	}
+	return mailbox.DeleteResult{Expunged: uidsOf(deleted.Expunged)}, nil
 }
 
 // MoveMany moves a whole selection through the internal/imap Mover: one UID MOVE
@@ -525,13 +530,41 @@ func (s *CachedMessageStore) DeleteMany(ctx context.Context, q BulkQuery) (imap.
 // The Mover's cache-cleanup warnings go to the default logger: this adapter has
 // none of its own, and the warnings are the only signal that a source row
 // outlived its message until the next sync reconciles it.
-func (s *CachedMessageStore) MoveMany(ctx context.Context, q BulkQuery, dest string) (imap.MoveResult, error) {
+func (s *CachedMessageStore) MoveMany(ctx context.Context, q BulkQuery, dest string) (mailbox.MoveResult, error) {
 	lease, err := s.leases.Acquire(ctx, q.Username, q.Password)
 	if err != nil {
-		return imap.MoveResult{}, err
+		return mailbox.MoveResult{}, err
 	}
 	defer lease.Release()
-	return imap.NewMover(s.envelopes, s.index, slog.Default()).Move(ctx, lease, q.UserID, q.Mailbox, q.UIDs, dest)
+	moved, err := imap.NewMover(s.envelopes, s.index, slog.Default()).Move(ctx, lease, q.UserID, q.Mailbox, q.UIDs, dest)
+	result := mailbox.MoveResult{
+		Moved:      uidsOf(moved.Moved),
+		DestUIDs:   uidsOf(moved.DestUIDs),
+		MessageIDs: moved.MessageIDs,
+	}
+	if err != nil {
+		if errors.Is(err, imap.ErrMoveUnsupported) {
+			// Hand the handler the app-level refusal; it wraps the transport one,
+			// so a caller may compare against either.
+			return result, fmt.Errorf("server: move %q to %q: %w", q.Mailbox, dest, mailbox.ErrMoveUnsupported)
+		}
+		return result, err
+	}
+	return result, nil
+}
+
+// uidsOf is the plain numbers a handler-facing result carries, or nil when
+// there are none: the IMAP layer reports UIDs as its own type, and a handler
+// has no business naming it.
+func uidsOf(uids []goimap.UID) []uint32 {
+	if len(uids) == 0 {
+		return nil
+	}
+	out := make([]uint32, len(uids))
+	for i, uid := range uids {
+		out[i] = uint32(uid)
+	}
+	return out
 }
 
 // MoveBack moves the messages a completed move put in u.Mailbox back into

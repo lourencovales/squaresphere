@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/compose"
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
 	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
@@ -274,7 +274,7 @@ func outgoingHeaders(headers []compose.HeaderField, from string) []compose.Heade
 	out := make([]compose.HeaderField, 0, len(headers)+1)
 	hasMessageID := false
 	for _, f := range headers {
-		if strings.EqualFold(f.Key, imap.DraftMarkerHeader) {
+		if strings.EqualFold(f.Key, mailbox.DraftMarkerHeader) {
 			continue
 		}
 		if strings.EqualFold(f.Key, "Message-ID") {

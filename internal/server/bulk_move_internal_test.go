@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
@@ -320,7 +320,7 @@ func TestBulkMoveReportsFailure(t *testing.T) {
 // reports the refusal and comes back without a destination control, because no
 // retry could work.
 func TestBulkMoveUnsupportedHidesTheControl(t *testing.T) {
-	bulk := &fakeBulkActions{moveErr: imap.ErrMoveUnsupported}
+	bulk := &fakeBulkActions{moveErr: mailbox.ErrMoveUnsupported}
 	s := moveServer(t, nil, bulk)
 
 	rec := bulkBody(t, s, s.handleMailBulkMove,

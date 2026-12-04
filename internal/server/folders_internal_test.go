@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
@@ -99,7 +99,7 @@ func TestFolderTreeRendersNestedTreeWithUnreadAndSelection(t *testing.T) {
 		{Name: "INBOX", Unread: 3, Children: []*FolderNode{
 			{Name: "INBOX.Work", Unread: 1},
 		}},
-		{Name: "Sent", SpecialUse: imap.SpecialUseSent},
+		{Name: "Sent", SpecialUse: mailbox.SpecialUseSent},
 	}}
 	s := folderTestServer(t, src)
 
@@ -336,11 +336,11 @@ func TestFolderSourceErrorRendersEmptyTree(t *testing.T) {
 // alphabetically, then trash. The roles come from the special-use attributes.
 func TestFolderTreeRanksRolesBeforeOrdinaryFolders(t *testing.T) {
 	src := &fakeFolderSource{folders: []*FolderNode{
-		{Name: "Trash", SpecialUse: imap.SpecialUseTrash},
+		{Name: "Trash", SpecialUse: mailbox.SpecialUseTrash},
 		{Name: AttentionReplyLater},
 		{Name: "INBOX"},
-		{Name: "Sent", SpecialUse: imap.SpecialUseSent},
-		{Name: "Archive", SpecialUse: imap.SpecialUseArchive},
+		{Name: "Sent", SpecialUse: mailbox.SpecialUseSent},
+		{Name: "Archive", SpecialUse: mailbox.SpecialUseArchive},
 		{Name: AttentionSetAside},
 	}}
 	s := folderTestServer(t, src)

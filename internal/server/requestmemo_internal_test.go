@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 )
 
 // memoFolderSource counts the folder listings it serves and answers with a tree
@@ -23,9 +23,9 @@ func (f *memoFolderSource) ListFolders(_ context.Context, username, _ string) ([
 	return []*FolderNode{{Name: f.byUser[username]}, {Name: "INBOX"}}, nil
 }
 
-func (f *memoFolderSource) Quota(_ context.Context, _, _ string) (imap.Quota, error) {
+func (f *memoFolderSource) Quota(_ context.Context, _, _ string) (mailbox.Quota, error) {
 	f.quotas++
-	return imap.Quota{Used: 1, Limit: 2, Available: true}, nil
+	return mailbox.Quota{Used: 1, Limit: 2, Available: true}, nil
 }
 
 // memoMoveProbe counts the MOVE capability probes it answers.

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 	"git.assilvestrar.club/lourenco/webmail/internal/session"
 )
 
@@ -94,10 +95,10 @@ func TestFolderNodesConvertsTree(t *testing.T) {
 	if nodes[0].Name != "INBOX" || len(nodes[0].Children) != 1 {
 		t.Fatalf("INBOX node = %+v, want one child", nodes[0])
 	}
-	if child := nodes[0].Children[0]; child.Name != "INBOX.Work" || child.SpecialUse != imap.SpecialUseSent {
+	if child := nodes[0].Children[0]; child.Name != "INBOX.Work" || child.SpecialUse != mailbox.SpecialUseSent {
 		t.Errorf("child = %+v, want INBOX.Work with SpecialUseSent", child)
 	}
-	if nodes[1].SpecialUse != imap.SpecialUseTrash {
+	if nodes[1].SpecialUse != mailbox.SpecialUseTrash {
 		t.Errorf("Trash SpecialUse = %v, want SpecialUseTrash", nodes[1].SpecialUse)
 	}
 	if got := folderNodes(nil); got != nil {

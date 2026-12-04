@@ -8,6 +8,7 @@ import (
 	goimap "github.com/emersion/go-imap/v2"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
 )
 
@@ -297,7 +298,7 @@ func TestPoolFolderSourceMapsTheNestedTree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListFolders: %v", err)
 	}
-	if len(nodes) != 1 || nodes[0].Name != "INBOX" || nodes[0].SpecialUse != imap.SpecialUseSent {
+	if len(nodes) != 1 || nodes[0].Name != "INBOX" || nodes[0].SpecialUse != mailbox.SpecialUseSent {
 		t.Fatalf("nodes = %+v, want INBOX with its role", nodes)
 	}
 	if len(nodes[0].Children) != 1 || nodes[0].Children[0].Name != "INBOX.Reply Later" {
@@ -351,8 +352,8 @@ func TestPoolFolderSourceEnsuresOnlyAMissingFolder(t *testing.T) {
 // TestPoolFolderSourceReadsTheQuota proves the quota extension borrows the same
 // pooled connection and returns the root's STORAGE figures.
 func TestPoolFolderSourceReadsTheQuota(t *testing.T) {
-	want := imap.Quota{Used: 1024, Limit: 4096, Available: true}
-	conn := &fakeFolderConn{quota: want}
+	want := mailbox.Quota{Used: 1024, Limit: 4096, Available: true}
+	conn := &fakeFolderConn{quota: imap.Quota{Used: want.Used, Limit: want.Limit, Available: want.Available}}
 	s := &PoolFolderSource{borrower: fakeFolderBorrower{conn: conn}}
 
 	got, err := s.Quota(t.Context(), "alice", "s3cret")
