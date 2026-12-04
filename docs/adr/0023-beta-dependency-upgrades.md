@@ -108,8 +108,22 @@ are silent and the tests can pass while the cache drifts.
 
 ## Follow-ups
 
-- Add Renovate (or Dependabot) config when CI/ops has a home for it, configured
-  to **open a PR and never auto-merge** for `go-imap/v2` and the other beta
-  dependencies, so this procedure runs on a prompt rather than on memory.
+- **Dependency updates are still manual: this bullet records the gap, it does
+  not close it.** What was checked, and why no config was added. The repo has
+  never carried a `renovate.json`, a `.github/dependabot.yml` or any equivalent
+  (`git log --all --diff-filter=A` over all three paths is empty), so there is
+  no existing convention to extend. The host (Gitea 28.4.0) also serves no
+  reusable action a scheduled workflow could call: only `lourenco/actions`
+  (`checkout`, `release`) resolves, and `actions/cache`, `actions/setup-go` and
+  `golangci/golangci-lint` all 404. Gitea is a Renovate *platform*, not a runner
+  — Renovate has to run from somewhere that holds its own API token, outside
+  this repo, like the other dev credentials in `/home/claude/webmail-dev/`. A
+  `.gitea/workflows/` job added here would therefore call nothing on a schedule
+  and fail silently, which is exactly the failure mode this ADR exists to
+  prevent; none was added. The actual follow-up: stand up Renovate outside the
+  repo against Gitea, pointed at this one, configured to **open a PR and never
+  auto-merge** for `go-imap/v2` and the other beta dependencies, so this
+  procedure runs on a prompt rather than on memory. Until then a bump is a human
+  reading `go list -m -versions`.
 - When upstream ships a `v2.0.0` stable, re-read ADR-0001 and this record
   together; the pre-release caveats here stop applying.
