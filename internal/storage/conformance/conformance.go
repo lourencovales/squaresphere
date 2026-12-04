@@ -97,6 +97,7 @@ func Cases() []Case {
 		{"envelope_upsert_batch_is_idempotent", caseEnvelopeUpsertBatchIsIdempotent},
 		{"envelope_list_order_and_null_internaldate", caseEnvelopeListOrderAndNullInternalDate},
 		{"envelope_list_filtered_text_flags_and_count", caseEnvelopeListFilteredTextFlagsAndCount},
+		{"envelope_list_filtered_page_one_pass", caseEnvelopeListFilteredPageOnePass},
 		{"envelope_set_flag_delete_and_mailbox_wipe", caseEnvelopeSetFlagDeleteAndMailboxWipe},
 		{"envelope_set_snippet_survives_upsert", caseEnvelopeSetSnippetSurvivesUpsert},
 		{"envelope_set_snippet_writes_only_on_change", caseEnvelopeSetSnippetWritesOnlyOnChange},
@@ -1204,6 +1205,83 @@ func caseEnvelopeListFilteredTextFlagsAndCount(ctx context.Context, s Store) err
 	}
 	if _, err := s.Envelopes.ListFiltered(ctx, userID, "INBOX", 1000, cache.ListFilter{}, 10, -1); err == nil {
 		return fmt.Errorf("ListFiltered(offset=-1) returned no error")
+	}
+	return nil
+}
+
+// caseEnvelopeListFilteredPageOnePass proves the paged filtered read returns a
+// page and its match total from one pass, and that the two numbers hold on both
+// backends where a windowed count's semantics are easiest to get wrong: a
+// partial last page, an offset past the end (no rows, so no window value) and a
+// filter that matches nothing.
+func caseEnvelopeListFilteredPageOnePass(ctx context.Context, s Store) error {
+	userID, err := ensureUser(ctx, s, "conformance-list-page@example.org")
+	if err != nil {
+		return err
+	}
+	base := time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC)
+	const total = 25
+	for i := range total {
+		e := cache.Envelope{
+			UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UID: uint32(100 + i),
+			Envelope:     envelopeJSON(fmt.Sprintf("Invoice %d", i), "Alice Example", "alice", "Bob Example", "bob"),
+			InternalDate: base.Add(time.Duration(i) * time.Minute), Size: int64(100 + i),
+		}
+		if err := s.Envelopes.Upsert(ctx, e); err != nil {
+			return fmt.Errorf("upsert page seed uid %d: %w", e.UID, err)
+		}
+	}
+	filter := cache.ListFilter{Text: "invoice"}
+
+	full, err := s.Envelopes.ListFiltered(ctx, userID, "INBOX", 1000, filter, total, 0)
+	if err != nil {
+		return fmt.Errorf("ListFiltered: %w", err)
+	}
+	if len(full) != total {
+		return fmt.Errorf("ListFiltered returned %d rows, want %d", len(full), total)
+	}
+
+	for _, tc := range []struct {
+		name         string
+		limit        int
+		offset       int
+		wantRows     int
+		wantMatching int
+	}{
+		{"first page", 10, 0, 10, total},
+		{"last partial page", 10, 20, 5, total},
+		{"past the end", 10, 25, 0, total},
+		{"well past the end", 10, 40, 0, total},
+	} {
+		page, err := s.Envelopes.ListFilteredPage(ctx, userID, "INBOX", 1000, filter, tc.limit, tc.offset)
+		if err != nil {
+			return fmt.Errorf("%s: ListFilteredPage: %w", tc.name, err)
+		}
+		if len(page.Envelopes) != tc.wantRows {
+			return fmt.Errorf("%s: rows = %d, want %d", tc.name, len(page.Envelopes), tc.wantRows)
+		}
+		if page.Matching != tc.wantMatching {
+			return fmt.Errorf("%s: matching = %d, want %d", tc.name, page.Matching, tc.wantMatching)
+		}
+		start := min(tc.offset, total)
+		if want := uidsOf(full[start : start+tc.wantRows]); !slices.Equal(uidsOf(page.Envelopes), want) {
+			return fmt.Errorf("%s: uids = %v, want %v (order must match ListFiltered)", tc.name, uidsOf(page.Envelopes), want)
+		}
+	}
+
+	empty, err := s.Envelopes.ListFilteredPage(ctx, userID, "INBOX", 1000, cache.ListFilter{Text: "absent"}, 10, 0)
+	if err != nil {
+		return fmt.Errorf("ListFilteredPage(no match): %w", err)
+	}
+	if len(empty.Envelopes) != 0 || empty.Matching != 0 {
+		return fmt.Errorf("no match: rows = %d, matching = %d, want 0 and 0", len(empty.Envelopes), empty.Matching)
+	}
+
+	if _, err := s.Envelopes.ListFilteredPage(ctx, userID, "INBOX", 1000, cache.ListFilter{}, 0, 0); err == nil {
+		return fmt.Errorf("ListFilteredPage(limit=0) returned no error")
+	}
+	if _, err := s.Envelopes.ListFilteredPage(ctx, userID, "INBOX", 1000, cache.ListFilter{}, 10, -1); err == nil {
+		return fmt.Errorf("ListFilteredPage(offset=-1) returned no error")
 	}
 	return nil
 }

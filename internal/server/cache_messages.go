@@ -103,7 +103,7 @@ func (s *CachedMessageStore) ListMessages(ctx context.Context, q MessageQuery, l
 	if err != nil {
 		return CachedPage{}, err
 	}
-	rows, err := s.list(ctx, q, state.UIDValidity, limit, offset)
+	rows, matches, err := s.list(ctx, q, state.UIDValidity, limit, offset)
 	if err != nil {
 		return CachedPage{}, err
 	}
@@ -123,24 +123,30 @@ func (s *CachedMessageStore) ListMessages(ctx context.Context, q MessageQuery, l
 		page.Cached = int(state.Exists)
 	}
 	if q.Filtering {
-		// The match count comes from the same predicates as the page, so the
-		// header cannot report a number the rows disagree with.
-		matches, err := s.envelopes.CountFiltered(ctx, q.UserID, q.Mailbox, state.UIDValidity, q.Filter)
-		if err != nil {
-			return CachedPage{}, err
-		}
+		// The match count arrives with the page: one statement answers both, so
+		// a filtered list costs one table scan instead of a page scan plus a
+		// count scan, and the header cannot report a number the rows disagree
+		// with.
 		page.Matches = matches
 	}
 	return page, nil
 }
 
 // list reads one page of cached rows for mailbox uidValidity, taking the
-// filtered query when q carries a quick filter and the plain one otherwise.
-func (s *CachedMessageStore) list(ctx context.Context, q MessageQuery, uidValidity uint32, limit, offset int) ([]cache.Envelope, error) {
+// filtered query when q carries a quick filter and the plain one otherwise,
+// and reporting the number of matching rows when the query was filtered. An
+// unfiltered page has no match count to report: the folder's own message count
+// is the header's denominator there, and it is already on the index row.
+func (s *CachedMessageStore) list(ctx context.Context, q MessageQuery, uidValidity uint32, limit, offset int) ([]cache.Envelope, int, error) {
 	if q.Filtering {
-		return s.envelopes.ListFiltered(ctx, q.UserID, q.Mailbox, uidValidity, q.Filter, limit, offset)
+		page, err := s.envelopes.ListFilteredPage(ctx, q.UserID, q.Mailbox, uidValidity, q.Filter, limit, offset)
+		if err != nil {
+			return nil, 0, err
+		}
+		return page.Envelopes, page.Matching, nil
 	}
-	return s.envelopes.List(ctx, q.UserID, q.Mailbox, uidValidity, limit, offset)
+	rows, err := s.envelopes.List(ctx, q.UserID, q.Mailbox, uidValidity, limit, offset)
+	return rows, 0, err
 }
 
 // SyncFolder brings q's folder up to date. A complete folder takes the

@@ -68,6 +68,12 @@ func (f *fakeEnvelopes) ListFiltered(_ context.Context, _ int64, _ string, _ uin
 	return f.rows, f.listErr
 }
 
+func (f *fakeEnvelopes) ListFilteredPage(_ context.Context, _ int64, _ string, _ uint32, filter cache.ListFilter, _, _ int) (cache.EnvelopePage, error) {
+	f.filteredLists++
+	f.lastFilter = filter
+	return cache.EnvelopePage{Envelopes: f.rows, Matching: f.matches}, f.listErr
+}
+
 func (f *fakeEnvelopes) CountFiltered(_ context.Context, _ int64, _ string, _ uint32, filter cache.ListFilter) (int, error) {
 	f.filteredCounts++
 	f.lastFilter = filter
@@ -186,8 +192,9 @@ func TestListMessagesReportsFolderNotSynced(t *testing.T) {
 }
 
 // TestListMessagesFilteredReadsFilteredRowsAndMatchCount proves the store takes
-// the filtered query and the matching count when the request carries a quick
-// filter, so the header cannot report a number the rows disagree with.
+// the filtered page — rows and match count from one statement — when the
+// request carries a quick filter, so the header cannot report a number the rows
+// disagree with and the folder is not scanned twice.
 func TestListMessagesFilteredReadsFilteredRowsAndMatchCount(t *testing.T) {
 	env := &fakeEnvelopes{rows: []cache.Envelope{oneEnvelope(t, 5, "invoice")}, matches: 2}
 	store := &CachedMessageStore{
@@ -205,8 +212,11 @@ func TestListMessagesFilteredReadsFilteredRowsAndMatchCount(t *testing.T) {
 	if env.filteredLists != 1 {
 		t.Errorf("filtered list queries = %d, want 1", env.filteredLists)
 	}
-	if env.filteredCounts != 1 {
-		t.Errorf("filtered count queries = %d, want 1", env.filteredCounts)
+	if env.filteredCounts != 0 {
+		// The page carries its own match total, so a filtered request must not
+		// pay for a second statement: a separate count would scan the table
+		// again for a number the page already has.
+		t.Errorf("filtered count queries = %d, want 0 (the page carries the total)", env.filteredCounts)
 	}
 	if env.lastFilter != q.Filter {
 		t.Errorf("store filter = %+v, want %+v", env.lastFilter, q.Filter)

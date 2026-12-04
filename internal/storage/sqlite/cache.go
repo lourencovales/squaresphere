@@ -215,6 +215,48 @@ LIMIT ? OFFSET ?`
 	return out, nil
 }
 
+// ListFilteredPage returns one page of cached envelopes matching f, newest
+// first, together with the number of rows f selects — both from one statement.
+// count(*) OVER () is evaluated over the predicate's whole result set, before
+// LIMIT and OFFSET narrow the rows, so the total is the match count rather than
+// the page size. A page past the end carries no window value at all, so the
+// true total is read with a count query instead; an empty page still reports 0.
+func (r *EnvelopeRepository) ListFilteredPage(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f cache.ListFilter, limit, offset int) (cache.EnvelopePage, error) {
+	if limit < 1 {
+		return cache.EnvelopePage{}, fmt.Errorf("list filtered page %d/%q: limit must be at least 1, got %d", userID, mailbox, limit)
+	}
+	if offset < 0 {
+		return cache.EnvelopePage{}, fmt.Errorf("list filtered page %d/%q: offset must not be negative, got %d", userID, mailbox, offset)
+	}
+
+	conds, args := listFilterConds(userID, mailbox, uidValidity, f)
+	query := `SELECT ` + envelopeColumns + `, count(*) OVER () AS matching
+FROM envelope_cache
+WHERE ` + strings.Join(conds, "\n  AND ") + `
+ORDER BY internaldate DESC NULLS LAST, uid DESC
+LIMIT ? OFFSET ?`
+	args = append(args, limit, offset)
+
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return cache.EnvelopePage{}, fmt.Errorf("list filtered page %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	defer rows.Close()
+
+	page, err := scanEnvelopePage(rows)
+	if err != nil {
+		return cache.EnvelopePage{}, fmt.Errorf("list filtered page %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	if len(page.Envelopes) == 0 {
+		n, err := r.CountFiltered(ctx, userID, mailbox, uidValidity, f)
+		if err != nil {
+			return cache.EnvelopePage{}, err
+		}
+		page.Matching = n
+	}
+	return page, nil
+}
+
 // CountFiltered counts the cached envelopes matching f, using the same
 // predicates as ListFiltered so a page and its match count cannot disagree.
 func (r *EnvelopeRepository) CountFiltered(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f cache.ListFilter) (int, error) {
@@ -602,6 +644,36 @@ func scanEnvelopes(rows *sql.Rows) ([]cache.Envelope, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// scanEnvelopePage reads a paged filtered projection: the envelope columns plus
+// the windowed match count appended after them.
+func scanEnvelopePage(rows *sql.Rows) (cache.EnvelopePage, error) {
+	var page cache.EnvelopePage
+	for rows.Next() {
+		var e cache.Envelope
+		var internalDate sql.NullInt64
+		var snippet sql.NullString
+		var matching int
+		if err := rows.Scan(
+			&e.UserID, &e.Mailbox, &e.UIDValidity, &e.UID, &e.Flags, &e.Envelope,
+			&e.ModSeq, &e.Size, &internalDate, &snippet, &matching,
+		); err != nil {
+			return cache.EnvelopePage{}, fmt.Errorf("scan envelope page: %w", err)
+		}
+		if internalDate.Valid {
+			e.InternalDate = timeFromUnix(internalDate.Int64)
+		}
+		if snippet.Valid {
+			e.Snippet = snippet.String
+		}
+		page.Envelopes = append(page.Envelopes, e)
+		page.Matching = matching
+	}
+	if err := rows.Err(); err != nil {
+		return cache.EnvelopePage{}, err
+	}
+	return page, nil
 }
 
 // Compile-time proof the SQLite cache repositories satisfy the seam interfaces.

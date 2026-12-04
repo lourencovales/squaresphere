@@ -49,6 +49,20 @@ type ListFilter struct {
 	Attachments bool
 }
 
+// EnvelopePage is one page of a filtered list together with the number of rows
+// the same predicates select. The two arrive from one statement, because a
+// filtered list otherwise scans the table twice — once for the page and once
+// for its count — and on a large mailbox that second scan is the whole cost of
+// rendering the header.
+//
+// Matching is the number of matches, not len(Envelopes): a page past the end
+// has no rows but still reports the true total, and a page with no matches at
+// all reports 0 rather than an absent value.
+type EnvelopePage struct {
+	Envelopes []Envelope
+	Matching  int
+}
+
 // EnvelopeStore is the envelope_cache surface the server's message list,
 // search, and sync path read and write through. *EnvelopeRepository is the
 // Postgres implementation; a second backend supplies its own.
@@ -57,6 +71,10 @@ type EnvelopeStore interface {
 	UpsertBatch(ctx context.Context, records []Envelope) error
 	List(ctx context.Context, userID int64, mailbox string, uidValidity uint32, limit, offset int) ([]Envelope, error)
 	ListFiltered(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f ListFilter, limit, offset int) ([]Envelope, error)
+	// ListFilteredPage returns one page of matching envelopes and the total
+	// number of matches in a single pass, so a filtered list costs one scan
+	// rather than a page scan plus a count scan.
+	ListFilteredPage(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f ListFilter, limit, offset int) (EnvelopePage, error)
 	Count(ctx context.Context, userID int64, mailbox string, uidValidity uint32) (int, error)
 	CountFiltered(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f ListFilter) (int, error)
 	Search(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f SearchFilter, limit, offset int) ([]Envelope, error)
@@ -169,16 +187,21 @@ type rowScanner interface{ Scan(dest ...any) error }
 // scanEnvelope reads one projected row. internaldate is nullable and pgx cannot
 // scan SQL NULL into a plain time.Time, so it is read through a pointer and left
 // zero when the row has no INTERNALDATE; snippet is nullable for the same reason.
-func scanEnvelope(row rowScanner) (Envelope, error) {
+//
+// extra holds projection columns appended after the envelope's own, such as the
+// windowed match count a paged filtered read carries alongside each row.
+func scanEnvelope(row rowScanner, extra ...any) (Envelope, error) {
 	var (
 		e            Envelope
 		internalDate *time.Time
 		snippet      *string
 	)
-	if err := row.Scan(
+	dest := []any{
 		&e.UserID, &e.Mailbox, &e.UIDValidity, &e.UID, &e.Flags, &e.Envelope,
 		&e.ModSeq, &e.Size, &internalDate, &snippet,
-	); err != nil {
+	}
+	dest = append(dest, extra...)
+	if err := row.Scan(dest...); err != nil {
 		return Envelope{}, err
 	}
 	if internalDate != nil {
@@ -278,19 +301,76 @@ WHERE ` + conds + `
 	return out, nil
 }
 
-// CountFiltered counts the cached envelopes matching f, using the same
-// predicates as ListFiltered so a page and its match count cannot disagree.
-func (r *EnvelopeRepository) CountFiltered(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f ListFilter) (int, error) {
+// ListFilteredPage returns one page of cached envelopes matching f, newest
+// first, together with the number of rows f selects. Both come from one
+// statement: count(*) OVER () is evaluated over the predicate's whole result
+// set, before LIMIT and OFFSET narrow the rows, so the total is the match count
+// and not the page size. A page past the end returns no rows, and the true
+// total is read with a count query instead — an empty page carries no window
+// value at all, and a header reporting NULL or 0 there would be a lie.
+func (r *EnvelopeRepository) ListFilteredPage(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f ListFilter, limit, offset int) (EnvelopePage, error) {
+	if limit < 1 {
+		return EnvelopePage{}, fmt.Errorf("list filtered page %d/%q: limit must be at least 1, got %d", userID, mailbox, limit)
+	}
+	if offset < 0 {
+		return EnvelopePage{}, fmt.Errorf("list filtered page %d/%q: offset must not be negative, got %d", userID, mailbox, offset)
+	}
+	conds, args := listFilterConds(userID, mailbox, uidValidity, f)
+	query := `SELECT ` + envelopeColumns + `, count(*) OVER () AS matching
+FROM envelope_cache
+WHERE ` + conds + `
+` + envelopeOrder + `
+` + limitOffset(len(args))
+	args = append(args, limit, offset)
+	rows, err := r.pool.Query(ctx, query, args...)
+	if err != nil {
+		return EnvelopePage{}, fmt.Errorf("list filtered page %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	defer rows.Close()
+
+	var (
+		out      []Envelope
+		matching int64
+	)
+	for rows.Next() {
+		e, err := scanEnvelope(rows, &matching)
+		if err != nil {
+			return EnvelopePage{}, fmt.Errorf("scan filtered page envelope %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return EnvelopePage{}, fmt.Errorf("list filtered page %d/%q/%d: %w", userID, mailbox, uidValidity, err)
+	}
+	if len(out) == 0 {
+		matching, err = r.countFiltered(ctx, userID, mailbox, uidValidity, f)
+		if err != nil {
+			return EnvelopePage{}, err
+		}
+	}
+	return EnvelopePage{Envelopes: out, Matching: int(matching)}, nil
+}
+
+// countFiltered is the shared body of CountFiltered and the empty-page
+// fallback in ListFilteredPage.
+func (r *EnvelopeRepository) countFiltered(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f ListFilter) (int64, error) {
 	conds, args := listFilterConds(userID, mailbox, uidValidity, f)
 	query := `
 SELECT count(*)
 FROM envelope_cache
 WHERE ` + conds
-	var n int
+	var n int64
 	if err := r.pool.QueryRow(ctx, query, args...).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count filtered envelopes %d/%q/%d: %w", userID, mailbox, uidValidity, err)
 	}
 	return n, nil
+}
+
+// CountFiltered counts the cached envelopes matching f, using the same
+// predicates as ListFiltered so a page and its match count cannot disagree.
+func (r *EnvelopeRepository) CountFiltered(ctx context.Context, userID int64, mailbox string, uidValidity uint32, f ListFilter) (int, error) {
+	n, err := r.countFiltered(ctx, userID, mailbox, uidValidity, f)
+	return int(n), err
 }
 
 // listFilterConds returns the WHERE body a filtered list and its match count

@@ -3,6 +3,7 @@ package cache
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -407,5 +408,86 @@ func TestEnvelopeListFilteredTextIsLiteral(t *testing.T) {
 		if n != len(tc.want) {
 			t.Errorf("%s: text %q counted %d, want %d", tc.name, tc.text, n, len(tc.want))
 		}
+	}
+}
+
+// TestEnvelopeListFilteredPageCountsOnePass pins the one-pass page and count: a
+// windowed count is the predicate's whole match count, not the page size, and
+// it survives an empty page and an offset past the end. The corpus is 25
+// matching rows at a page size of 10, so a total that tracked LIMIT would read
+// 10 and one that only counted rows returned would read 0 on the last page.
+func TestEnvelopeListFilteredPageCountsOnePass(t *testing.T) {
+	pool := testPool(t)
+	repo := NewEnvelopeRepository(pool)
+	ctx := t.Context()
+	userID := createUser(t, pool, "filtered-page")
+	base := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	for i := range 25 {
+		e := Envelope{
+			UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UID: uint32(100 + i),
+			Envelope:     searchEnvelope("Invoice "+fmt.Sprint(i), "Alice Example", "alice", "Bob", "bob"),
+			InternalDate: base.Add(time.Duration(i) * time.Minute),
+		}
+		if err := repo.Upsert(ctx, e); err != nil {
+			t.Fatalf("upsert uid %d: %v", e.UID, err)
+		}
+	}
+	f := ListFilter{Text: "invoice"}
+
+	full, err := repo.ListFiltered(ctx, userID, "INBOX", 1000, f, 50, 0)
+	if err != nil {
+		t.Fatalf("ListFiltered: %v", err)
+	}
+	if len(full) != 25 {
+		t.Fatalf("ListFiltered returned %d rows, want 25", len(full))
+	}
+
+	cases := []struct {
+		name         string
+		limit        int
+		offset       int
+		wantRows     int
+		wantMatching int
+	}{
+		{"first page", 10, 0, 10, 25},
+		{"last partial page", 10, 20, 5, 25},
+		{"past the end", 10, 25, 0, 25},
+		{"well past the end", 10, 40, 0, 25},
+	}
+	for _, tc := range cases {
+		page, err := repo.ListFilteredPage(ctx, userID, "INBOX", 1000, f, tc.limit, tc.offset)
+		if err != nil {
+			t.Fatalf("%s: ListFilteredPage: %v", tc.name, err)
+		}
+		if len(page.Envelopes) != tc.wantRows {
+			t.Errorf("%s: rows = %d, want %d", tc.name, len(page.Envelopes), tc.wantRows)
+		}
+		if page.Matching != tc.wantMatching {
+			t.Errorf("%s: matching = %d, want %d", tc.name, page.Matching, tc.wantMatching)
+		}
+		start := min(tc.offset, len(full))
+		if got, want := filteredUIDs(page.Envelopes), filteredUIDs(full[start:start+tc.wantRows]); !slices.Equal(got, want) {
+			t.Errorf("%s: uids = %v, want %v (order must match ListFiltered)", tc.name, got, want)
+		}
+	}
+
+	// A filter that matches nothing: no rows carry a window value, so the total
+	// must come from the fallback count and be 0 rather than absent.
+	empty, err := repo.ListFilteredPage(ctx, userID, "INBOX", 1000, ListFilter{Text: "absent"}, 10, 0)
+	if err != nil {
+		t.Fatalf("ListFilteredPage(no match): %v", err)
+	}
+	if len(empty.Envelopes) != 0 || empty.Matching != 0 {
+		t.Errorf("no match: rows = %d, matching = %d, want 0 and 0", len(empty.Envelopes), empty.Matching)
+	}
+
+	// A whole-corpus page agrees with CountFiltered, so the one-pass total and
+	// the standalone count cannot drift.
+	whole, err := repo.ListFilteredPage(ctx, userID, "INBOX", 1000, f, 100, 0)
+	if err != nil {
+		t.Fatalf("ListFilteredPage(whole): %v", err)
+	}
+	if n, err := repo.CountFiltered(ctx, userID, "INBOX", 1000, f); err != nil || whole.Matching != n {
+		t.Errorf("whole page matching = %d, CountFiltered = %d (err %v), want equal", whole.Matching, n, err)
 	}
 }

@@ -3,6 +3,8 @@ package sqlite
 import (
 	"bytes"
 	"errors"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -328,5 +330,74 @@ func TestListFilteredMatchesAttachmentVerdict(t *testing.T) {
 	}
 	if n != 1 {
 		t.Errorf("attachment count = %d, want 1", n)
+	}
+}
+
+// TestListFilteredPageCountsOnePass is the SQLite half of the one-pass page and
+// count: 25 matching rows at page size 10, so a total that tracked LIMIT (10)
+// or the rows a page happened to return (0 past the end) is visible.
+func TestListFilteredPageCountsOnePass(t *testing.T) {
+	db := newTestDB(t)
+	st := NewStore(db)
+	repo := NewEnvelopeRepository(db)
+	ctx := t.Context()
+	userID := newUser(t, st, "filtered-page@example.org")
+	base := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	for i := range 25 {
+		e := cache.Envelope{
+			UserID: userID, Mailbox: "INBOX", UIDValidity: 1000, UID: uint32(100 + i),
+			Envelope:     searchEnvelope("Invoice "+strconv.Itoa(i), "Alice Example", "alice", "Bob", "bob"),
+			InternalDate: base.Add(time.Duration(i) * time.Minute),
+		}
+		if err := repo.Upsert(ctx, e); err != nil {
+			t.Fatalf("upsert uid %d: %v", e.UID, err)
+		}
+	}
+	f := cache.ListFilter{Text: "invoice"}
+
+	full, err := repo.ListFiltered(ctx, userID, "INBOX", 1000, f, 50, 0)
+	if err != nil {
+		t.Fatalf("ListFiltered: %v", err)
+	}
+	if len(full) != 25 {
+		t.Fatalf("ListFiltered returned %d rows, want 25", len(full))
+	}
+
+	cases := []struct {
+		name         string
+		limit        int
+		offset       int
+		wantRows     int
+		wantMatching int
+	}{
+		{"first page", 10, 0, 10, 25},
+		{"last partial page", 10, 20, 5, 25},
+		{"past the end", 10, 25, 0, 25},
+		{"well past the end", 10, 40, 0, 25},
+	}
+	for _, tc := range cases {
+		page, err := repo.ListFilteredPage(ctx, userID, "INBOX", 1000, f, tc.limit, tc.offset)
+		if err != nil {
+			t.Fatalf("%s: ListFilteredPage: %v", tc.name, err)
+		}
+		if len(page.Envelopes) != tc.wantRows {
+			t.Errorf("%s: rows = %d, want %d", tc.name, len(page.Envelopes), tc.wantRows)
+		}
+		if page.Matching != tc.wantMatching {
+			t.Errorf("%s: matching = %d, want %d", tc.name, page.Matching, tc.wantMatching)
+		}
+		start := min(tc.offset, len(full))
+		want := sqliteFilteredUIDs(full[start : start+tc.wantRows])
+		if got := sqliteFilteredUIDs(page.Envelopes); !slices.Equal(got, want) {
+			t.Errorf("%s: uids = %v, want %v (order must match ListFiltered)", tc.name, got, want)
+		}
+	}
+
+	empty, err := repo.ListFilteredPage(ctx, userID, "INBOX", 1000, cache.ListFilter{Text: "absent"}, 10, 0)
+	if err != nil {
+		t.Fatalf("ListFilteredPage(no match): %v", err)
+	}
+	if len(empty.Envelopes) != 0 || empty.Matching != 0 {
+		t.Errorf("no match: rows = %d, matching = %d, want 0 and 0", len(empty.Envelopes), empty.Matching)
 	}
 }
