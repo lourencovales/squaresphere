@@ -154,8 +154,16 @@ type Option func(*Server)
 // WithAuth supplies the login/logout dependencies. A server built without it
 // still serves the unauthenticated pages; the guarded routes have nothing to
 // authenticate against.
+//
+// The failure counter is wrapped rather than used bare: the login limiter counts
+// in the durable store while it answers and in an in-process fallback while it
+// does not (see fallbackFailureCounter), so a store outage degrades the lockout
+// instead of suspending it.
 func WithAuth(cfg AuthConfig) Option {
-	return func(s *Server) { s.auth = cfg }
+	return func(s *Server) {
+		s.auth = cfg
+		s.auth.Failures = newFailureCounter(s.logger, cfg.Failures)
+	}
 }
 
 // WithRealtime supplies the per-user IDLE watcher lifecycle the long-poll

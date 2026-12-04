@@ -8,12 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"log/slog"
 	"math"
 	"net"
 	"net/http"
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/auth"
@@ -424,6 +426,227 @@ func (s *Server) loginError(w http.ResponseWriter, r *http.Request, status int, 
 			"request_id", RequestID(r.Context()), "error", err)
 		s.renderError(w, r, http.StatusInternalServerError, "")
 	}
+}
+
+// newFailureCounter returns the counter the login limiter runs on: the durable
+// store, with the in-process fallback of fallbackFailureCounter behind it. A
+// nil store stays nil, which reserveAttempt already reads as "no limiter".
+func newFailureCounter(logger *slog.Logger, store FailureCounter) FailureCounter {
+	if store == nil {
+		return nil
+	}
+	if _, ok := store.(*fallbackFailureCounter); ok {
+		return store
+	}
+	return &fallbackFailureCounter{store: store, logger: logger, counts: map[string]int{}, degraded: map[string]struct{}{}}
+}
+
+// fallbackMaxEntries bounds the in-process fallback's map. It is a memory guard,
+// not a limiter: reaching it clears the map, which loses the fallback's counts
+// and therefore lets a client start over — the same fail-open this path had
+// before the fallback existed. Only a login flood spread over distinct usernames
+// during a store outage can reach it; the coarse counter alone is bounded by the
+// number of client addresses.
+const fallbackMaxEntries = 10_000
+
+// fallbackFailureCounter is the login limiter's counter, and the one piece of
+// state a store outage does not take away.
+//
+// The durable store is the authority: every attempt tries it first, and while it
+// answers, the in-process map is empty and unused. When a write fails, the
+// attempt is counted here instead of being let through unguarded, so a store
+// outage degrades the lockout rather than suspending it — the client that keeps
+// failing is still refused after the same number of failures in the same window,
+// keyed by the same (folded address, username) and coarse keys.
+//
+// What the fallback is worth is bounded and stated here rather than implied:
+//
+//   - It is per process. This deployment is one process (a single systemd unit,
+//     `systemd/webmail.service`; no replica configuration exists), so during an
+//     outage the fallback enforces exactly the budget the durable counter does.
+//     Should the app ever run as N replicas, an outage would give N times the
+//     budget, because each process counts only the attempts it served.
+//   - It resets on restart: nothing about it survives the process.
+//   - It cannot refuse a correct password any more than the primary path can.
+//     Same keys, same thresholds, same fixed window, same carried previous
+//     window (reserveFailureSlot reads the previous window through FailureCount),
+//     same release for an unreachable mail server, same success clear. A store
+//     error on its own never refuses the first attempt, and a locked-out client
+//     is quoted the same wait.
+//   - Its counts are never promoted into the store. When the store answers again
+//     the map is dropped, not written back: adopting fallback failures would
+//     extend a lockout the client cannot see in the authority, and the store's
+//     own counters are what the lockout is documented to be. So a client that
+//     was locked out during an outage gets a clean slate on recovery — the
+//     fallback is a discount on an outage, not a durable sentence.
+//
+// The transitions are logged once each, not once per request: warn when the
+// counter moves to the fallback, info when it comes back. Only IncrementFailure
+// probes the store while degraded — one failed round trip per login attempt
+// instead of three — and a successful increment is also what marks the store
+// recovered. A store that flaps therefore logs one line per flap; that is the
+// honest count of transitions, not noise to suppress.
+type fallbackFailureCounter struct {
+	store  FailureCounter
+	logger *slog.Logger
+
+	mu sync.Mutex
+	// counts holds the in-process rows, named by fallbackWindowKey.
+	counts map[string]int
+	// degraded names the counter keys the store last failed for. Degradation is
+	// per key, not one flag for the type: a store can fail one row and answer
+	// for the next, and a single flag would let another key's successful write
+	// throw away the counts this one had already accrued.
+	degraded map[string]struct{}
+}
+
+// fallbackWindowKey names one in-process counter row: the same key the durable
+// store uses, plus the window it was counted in, so the previous-window read and
+// a release target exactly what they targeted in the store.
+func fallbackWindowKey(key string, windowStart time.Time) string {
+	return key + "|" + windowStart.UTC().Format(time.RFC3339Nano)
+}
+
+// IncrementFailure counts one attempt in the store, and falls back to the
+// in-process counter when the store cannot be written. It never returns an
+// error: a failure counter that cannot count is the case this type exists for.
+func (f *fallbackFailureCounter) IncrementFailure(ctx context.Context, key string, windowStart time.Time) (int, error) {
+	count, err := f.store.IncrementFailure(ctx, key, windowStart)
+	if err == nil {
+		f.recovered(ctx, key)
+		return count, nil
+	}
+	f.degradedKey(ctx, key, err)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	wk := fallbackWindowKey(key, windowStart)
+	f.counts[wk]++
+	count = f.counts[wk]
+	if len(f.counts)+len(f.degraded) > fallbackMaxEntries {
+		f.counts, f.degraded = map[string]int{}, map[string]struct{}{}
+	}
+	return count, nil
+}
+
+// ReleaseFailure gives back one reserved slot, in the store while it answers and
+// in the in-process counter while it does not, so an attempt that never reached
+// the mail server neither counts toward a lockout nor locks a client out during
+// an outage. A key already in the fallback is not probed: it would pay a failed
+// round trip to decrement a count the outage put here, and IncrementFailure —
+// one per login attempt — is the probe.
+func (f *fallbackFailureCounter) ReleaseFailure(ctx context.Context, key string, windowStart time.Time) error {
+	if !f.isDegraded(key) {
+		err := f.store.ReleaseFailure(ctx, key, windowStart)
+		if err == nil {
+			return nil
+		}
+		f.degradedKey(ctx, key, err)
+	}
+	f.releaseLocal(key, windowStart)
+	return nil
+}
+
+// FailureCount reads one counter row, from the store while it answers and from
+// the in-process counter while it does not, so the carried previous window is
+// not silently dropped during an outage. A store that does not implement
+// FailureReader keeps its old behaviour: no previous window.
+func (f *fallbackFailureCounter) FailureCount(ctx context.Context, key string, windowStart time.Time) (int, error) {
+	if !f.isDegraded(key) {
+		if reader, ok := f.store.(FailureReader); ok {
+			count, err := reader.FailureCount(ctx, key, windowStart)
+			if err == nil {
+				return count, nil
+			}
+			f.degradedKey(ctx, key, err)
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.counts[fallbackWindowKey(key, windowStart)], nil
+}
+
+// ClearFailures drops a client's history in both counters, so a successful login
+// clears whatever it accumulated in either, and takes the key out of the
+// fallback, discarding its in-process counts rather than writing them anywhere.
+func (f *fallbackFailureCounter) ClearFailures(ctx context.Context, key string) error {
+	f.recovered(ctx, key)
+	resetter, ok := f.store.(FailureResetter)
+	if !ok {
+		return nil
+	}
+	if err := resetter.ClearFailures(ctx, key); err != nil {
+		f.degradedKey(ctx, key, err)
+	}
+	return nil
+}
+
+// releaseLocal gives back one in-process reservation, never taking a count below
+// zero and leaving nothing behind at zero, the way the store's guarded decrement
+// does.
+func (f *fallbackFailureCounter) releaseLocal(key string, windowStart time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	wk := fallbackWindowKey(key, windowStart)
+	if f.counts[wk] <= 1 {
+		delete(f.counts, wk)
+		return
+	}
+	f.counts[wk]--
+}
+
+// isDegraded reports whether key is currently counted in the fallback.
+func (f *fallbackFailureCounter) isDegraded(key string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.degraded[key]
+	return ok
+}
+
+// degradedKey records that the store could not serve key and logs the move to
+// the fallback once, when the first key lands there.
+func (f *fallbackFailureCounter) degradedKey(ctx context.Context, key string, err error) {
+	f.mu.Lock()
+	first := len(f.degraded) == 0
+	f.degraded[key] = struct{}{}
+	f.mu.Unlock()
+	if first {
+		f.logger.WarnContext(ctx, "rate-limit store unavailable, using in-process fallback", "error", err)
+	}
+}
+
+// recovered records that the store answered for key: the key's in-process counts
+// are discarded rather than promoted into the durable store, which would extend
+// a lockout nobody can see in the authority. When the last degraded key comes
+// back the remaining rows go too, and the recovery is logged once.
+func (f *fallbackFailureCounter) recovered(ctx context.Context, key string) {
+	f.mu.Lock()
+	_, was := f.degraded[key]
+	delete(f.degraded, key)
+	discarded := f.dropLocked(key)
+	allClear := len(f.degraded) == 0
+	if allClear && len(f.counts) > 0 {
+		discarded += len(f.counts)
+		f.counts = map[string]int{}
+	}
+	f.mu.Unlock()
+	if was && allClear {
+		f.logger.InfoContext(ctx, "rate-limit store recovered, in-process fallback counts discarded",
+			"discarded_windows", discarded)
+	}
+}
+
+// dropLocked deletes every in-process row belonging to key and reports how many
+// there were. The caller holds f.mu.
+func (f *fallbackFailureCounter) dropLocked(key string) int {
+	prefix := key + "|"
+	dropped := 0
+	for wk := range f.counts {
+		if strings.HasPrefix(wk, prefix) {
+			delete(f.counts, wk)
+			dropped++
+		}
+	}
+	return dropped
 }
 
 // failureReservation is one authentication attempt's reserved slots in the

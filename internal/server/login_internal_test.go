@@ -939,25 +939,29 @@ func TestLoginCoarseLockoutScopedToAddress(t *testing.T) {
 	}
 }
 
-// TestLoginCoarseLockoutFailsOpen proves a coarse counter that cannot be written
-// neither refuses the login nor disables the keyed limiter: the same fail-open
-// the keyed counter has always had.
-func TestLoginCoarseLockoutFailsOpen(t *testing.T) {
-	f := newLoginFixture(t, func(c *AuthConfig) { c.CoarseLockoutThreshold = 1 })
+// TestLoginCoarseLockoutDegradesToInProcessFallback proves a coarse counter that
+// cannot be written still bounds a spray: instead of failing open, the coarse
+// failures are counted in the in-process fallback, so the address's budget is
+// spent and the spray is refused. The keyed limiter keeps working throughout, on
+// the store for its own keys.
+func TestLoginCoarseLockoutDegradesToInProcessFallback(t *testing.T) {
+	f := newLoginFixture(t, func(c *AuthConfig) { c.CoarseLockoutThreshold = 2 })
 	f.failures.errPrefix = "login:coarse:"
 	f.auth.err = auth.ErrInvalidCredentials
 
-	for i := range 4 {
+	for i := range 2 {
 		if code := f.postFrom(t, "192.0.2.1:1234", fmt.Sprintf("spray%d@example.org", i), "wrong"); code != http.StatusUnauthorized {
-			t.Fatalf("attempt %d status = %d, want 401: a coarse counter outage must not refuse the login", i+1, code)
+			t.Fatalf("spray attempt %d status = %d, want 401", i+1, code)
 		}
 	}
-	// The keyed limiter is unaffected by the coarse counter's outage.
-	for range f.srv.lockoutThreshold() {
-		f.postFrom(t, "192.0.2.1:1234", "alice@example.org", "wrong")
+	if code := f.postFrom(t, "192.0.2.1:1234", "spray-late@example.org", "wrong"); code != http.StatusTooManyRequests {
+		t.Errorf("sprayed address during the coarse counter's outage = %d, want 429 (the fallback must enforce the coarse cap)", code)
 	}
-	if code := f.postFrom(t, "192.0.2.1:1234", "alice@example.org", "wrong"); code != http.StatusTooManyRequests {
-		t.Errorf("keyed lockout status during a coarse counter outage = %d, want 429", code)
+	// The keyed counter is unaffected by the coarse counter's outage: it is still
+	// written in the store, on its own key.
+	window := time.Now().Truncate(f.srv.rateWindow())
+	if got := f.failures.countFor("login:ip:192.0.2.1|user:spray0@example.org", window); got != 1 {
+		t.Errorf("store keyed count for one spray username = %d, want 1: the keyed limiter must keep writing", got)
 	}
 }
 
