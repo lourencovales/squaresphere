@@ -3,8 +3,8 @@ module git.assilvestrar.club/lourenco/webmail/tools/browser-smoke
 go 1.27
 
 require (
-	github.com/chromedp/cdproto v0.160.12
-	github.com/chromedp/chromedp v0.24.0
+	github.com/chromedp/cdproto v0.161.1
+	github.com/chromedp/chromedp v0.24.3
 	golang.org/x/net v0.63.0
 )
 
