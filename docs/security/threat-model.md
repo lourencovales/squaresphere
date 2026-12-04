@@ -482,11 +482,20 @@ the part/attachment handler tests, and `TestSecurityHeadersStrictSet`.
 Search terms, folder names, UIDs and calendar identifiers reach SQL.
 
 **Mitigation.** All persistence goes through the `internal/storage` seam with
-parameterized statements, and **no SQL is ever built from user-controlled
-text**. The FTS5 match is a fixed statement against a bound parameter (SQLite) or
-a scan (Postgres); `internal/storage/migratestore` assembles statements from
-table- and column-name constants, while every value stays bound. Both backends
-are validated by one shared conformance suite. ADR-0015.
+parameterized statements. Some statements are indeed assembled as strings, but
+**only from compile-time literal fragments**: a WHERE predicate list is a slice
+of constant clauses joined with `AND`, and an `IN` list is a run of generated
+`?` placeholders — a placeholder count and a fixed clause list are the only
+dynamic parts. **Every value is bound as a parameter; no external data ever
+reaches the statement text.** The FTS5 match is a fixed statement against a
+bound parameter (SQLite) or a scan (Postgres);
+`internal/storage/migratestore` assembles statements from table- and
+column-name constants, while every value stays bound. Both backends are
+validated by one shared conformance suite. ADR-0015.
+
+Evidence: `internal/storage/sqlite/cache.go` (`listFilterConds` and its callers
+`ListFiltered`/`CountFiltered` at `:200,233,264,327,360`; the `IN`-list builder
+at `:470`), `internal/cache/search.go:161`.
 
 ### T11 — SSRF through DAV discovery
 
