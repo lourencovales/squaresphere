@@ -402,6 +402,9 @@ func (c *Client) ListScripts(ctx context.Context) ([]ScriptInfo, error) {
 
 // GetScript issues GETSCRIPT for name and returns its content.
 func (c *Client) GetScript(ctx context.Context, name string) (string, error) {
+	if err := checkScriptName(name); err != nil {
+		return "", err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -842,8 +845,13 @@ func unquote(s string) string {
 }
 
 // quote renders s as an RFC 5804 quoted string, escaping backslash and
-// double-quote so a script name cannot break response framing.
+// double-quote and dropping CR, LF and NUL. The escape keeps an embedded quote
+// inside the string; the drop is the backstop that keeps a caller which skips
+// checkScriptName from splitting the command line in two, since RFC 5804 quoted
+// strings can carry no line terminator and no NUL. Callers that build a script
+// name still validate it first, so the drop never changes a name that is sent.
 func quote(s string) string {
+	s = strings.NewReplacer("\r", "", "\n", "", "\x00", "").Replace(s)
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
 

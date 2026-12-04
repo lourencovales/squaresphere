@@ -734,3 +734,55 @@ func TestScriptNameWithAnEmbeddedLineBreakIsRejected(t *testing.T) {
 		t.Errorf("PutScript(late) = %v, want a name without an embedded break accepted", err)
 	}
 }
+
+// TestGetScriptRejectsAScriptNameWithAnEmbeddedLineBreak proves the read side
+// applies the same name rule as the mutations. At HEAD GetScript quoted the
+// name straight onto the wire: `GETSCRIPT "a<CRLF>DELETESCRIPT "work""` became
+// two protocol lines, so the second one ran against the caller's account and
+// the shared connection was left holding a reply nobody would read.
+func TestGetScriptRejectsAScriptNameWithAnEmbeddedLineBreak(t *testing.T) {
+	store := testStore()
+	if err := store.AddScript(testUser, "work", "keep;\n", false); err != nil {
+		t.Fatalf("seed script: %v", err)
+	}
+	h := startServer(t, store, nil)
+
+	c, err := Dial(t.Context(), plainConfig(h), testUser, testPass)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer c.Close()
+
+	for _, name := range []string{"a\r\nb", "a\rb", "a\nb", "a\x00b", "a\r\nDELETESCRIPT \"work\""} {
+		if _, err := c.GetScript(t.Context(), name); !errors.Is(err, ErrScriptName) {
+			t.Errorf("GetScript(%q) = %v, want ErrScriptName", name, err)
+		}
+	}
+
+	// The refusal cost the connection nothing: the seeded script is still there
+	// and the session is still in step.
+	if content, err := c.GetScript(t.Context(), "work"); err != nil || content != "keep;\n" {
+		t.Errorf("GetScript(work) = (%q, %v), want the seeded content intact", content, err)
+	}
+	scripts, err := c.ListScripts(t.Context())
+	if err != nil {
+		t.Fatalf("list scripts after the refusals: %v", err)
+	}
+	if len(scripts) != 1 || scripts[0].Name != "work" {
+		t.Errorf("scripts = %+v, want only the seeded work script", scripts)
+	}
+}
+
+// TestQuoteCannotFrameSplit proves the quoting helper is a framing backstop on
+// its own, so a future value path that forgets checkScriptName cannot put a
+// second protocol line on the stream.
+func TestQuoteCannotFrameSplit(t *testing.T) {
+	for _, in := range []string{"a\r\nb", "a\rb", "a\nb", "a\x00b", "x\"y\\z"} {
+		if got := quote(in); strings.ContainsAny(got, "\r\n\x00") {
+			t.Errorf("quote(%q) = %q, want no CR, LF or NUL in the result", in, got)
+		}
+	}
+	if got, want := quote(`a"b\c`), `"a\"b\\c"`; got != want {
+		t.Errorf("quote = %q, want %q", got, want)
+	}
+}
