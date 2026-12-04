@@ -2,12 +2,36 @@ package server
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
+)
+
+// Part streaming deadlines. A part is fetched whole and then written to the
+// client, so the write is the only part of the request a slow or stalled reader
+// controls.
+const (
+	// partWriteChunk is the slice of a part's body one write carries before its
+	// deadline is refreshed.
+	partWriteChunk = 32 << 10
+
+	// partWriteChunkBudget is how long one partWriteChunk has to reach the
+	// client, and it is refreshed after every successful write. That refresh is
+	// the point: an absolute deadline counted from the start of the response is
+	// what would kill a large download over a slow link, which is why the
+	// listener's absolute http.Server.WriteTimeout was rejected for this path.
+	// 32 KiB in 10 s is a 26 kbit/s floor — slower than any link that can finish a
+	// download — while a reader that has stopped taking bytes entirely is
+	// detected ten seconds later, and its connection closed, instead of pinning
+	// the goroutine and the borrowed IMAP connection until the client goes away.
+	partWriteChunkBudget = 10 * time.Second
 )
 
 // PartQuery identifies one MIME part to serve for one account. Password is held
@@ -162,7 +186,37 @@ func (s *Server) servePart(w http.ResponseWriter, r *http.Request, download bool
 	if !inline {
 		s.setDownloadHeaders(w, data)
 	}
-	_, _ = w.Write(data.Bytes)
+	if err := writePartBody(w, data.Bytes); err != nil {
+		// Nothing can be written now: the client is gone, or it stopped reading
+		// for longer than one chunk's budget and the connection was aborted.
+		// Either way the handler returns, so the goroutine and the download's
+		// resources are released rather than held for the client's lifetime.
+		level := slog.LevelDebug
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			level = slog.LevelWarn
+		}
+		s.logger.Log(r.Context(), level, "part view: stream part",
+			"request_id", RequestID(r.Context()), "user", user.Username,
+			"folder", folder, "uid", uid, "section", section, "error", err)
+	}
+}
+
+// writePartBody writes body one chunk at a time, arming a fresh write deadline
+// before each chunk, and returns the first error. A per-chunk budget bounds a
+// stalled reader in seconds without ever cutting a download that is still
+// making progress, however slowly.
+func writePartBody(w http.ResponseWriter, body []byte) error {
+	for len(body) > 0 {
+		chunk := body[:min(len(body), partWriteChunk)]
+		body = body[len(chunk):]
+		if err := setWriteDeadline(w, partWriteChunkBudget); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return err
+		}
+		if _, err := w.Write(chunk); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // safePartContentType maps a part's declared content type to the type we are

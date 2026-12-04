@@ -71,9 +71,20 @@ const (
 
 	// realtimePollTimeout mirrors internal/server's defaultRealtimeTimeout, the
 	// longest a /mail/updates long poll holds its response open. It is restated
-	// here because the listener's timeouts must stay outside it (see readTimeout,
-	// and the deliberate absence of a write timeout in newHTTPServer).
+	// here because the listener's timeouts must stay outside it (see readTimeout
+	// and writeTimeout).
 	realtimePollTimeout = 25 * time.Second
+
+	// writeTimeout is the backstop for every response that does not arm a
+	// deadline of its own. net/http counts it absolutely from the end of the
+	// request headers, not from the last successful write, so it has to clear the
+	// slowest legitimate response that keeps it. The two longest are a page render
+	// waiting on a cold folder sync — internal/server's coldSyncTimeout is 60 s —
+	// and a compose send, which is the 30 s SMTP timeout plus the \Sent append.
+	// Two minutes is the first round value above both, and it is what a stalled
+	// reader of an ordinary page is cut by. See newHTTPServer for the three paths
+	// that override it.
+	writeTimeout = 2 * time.Minute
 
 	// shutdownGrace bounds the drain on SIGTERM/SIGINT. It is shorter than one
 	// long poll: an in-flight send, an attachment stream or a page render gets up
@@ -83,16 +94,22 @@ const (
 	shutdownGrace = 15 * time.Second
 )
 
-// WriteTimeout is deliberately absent from newHTTPServer: net/http applies it as
-// an absolute deadline counted from the end of the request headers, not as an
-// idle deadline, so any fixed value truncates the two responses that legitimately
-// take a long time — a /mail/updates long poll (up to 25 s) and a message
-// attachment streaming to a slow client (25 MiB at 1 Mbit/s is already 200 s).
-// Both paths need a per-response deadline from their handlers via
-// http.ResponseController.SetWriteDeadline, which is server-package work; until
-// that exists, a stalled writer is bounded by the client's own timeout and by
-// shutdownGrace on a restart, and ReadTimeout/MaxHeaderBytes close the slow-body
-// class that a write deadline would not have closed.
+// The three responses that legitimately take longer than writeTimeout arm their
+// own deadline from their handler through http.ResponseController.
+// SetWriteDeadline, which replaces the server-level deadline on the connection:
+//
+//   - /mail/updates arms its own wait plus a slack (internal/server's
+//     realtimeWriteSlack) before it parks, and re-arms it before each render, so
+//     a poll that waits its full 25 s is never cut by this number.
+//   - attachment and message-part streaming refreshes a per-chunk deadline after
+//     every successful write (internal/server's partWriteChunkBudget), so a
+//     download over a slow link is bounded by progress, not by a clock that
+//     started with the response.
+//   - /static/ takes one absolute deadline for the whole file
+//     (staticWriteDeadline), which is right for an asset of a few hundred KiB.
+//
+// Everything else — pages, fragments, form posts, /healthz — inherits the
+// backstop, which is what closes the stalled-writer class for them.
 
 // maintenanceInterval is how often the background sweeper removes expired
 // sessions and long-stale failed-login windows. It is far longer than the
@@ -337,6 +354,7 @@ func newHTTPServer(cfg *config.Config, handler http.Handler) *http.Server {
 		Handler:           handler,
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    maxHeaderBytes,
 	}

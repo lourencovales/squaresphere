@@ -53,6 +53,18 @@ func (w *responseWriter) Write(b []byte) (int, error) {
 // hijack, and deadline control through the wrapper.
 func (w *responseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+// setWriteDeadline arms this response's write deadline at now + budget, through
+// http.ResponseController and the wrapper's Unwrap, so it lands on the net/http
+// connection and overrides the server-level WriteTimeout for this one response.
+// That override is what lets a path that legitimately takes long — a long poll
+// waiting its full timeout, a part streaming to a slow link — be bounded by its
+// own number instead of by the listener's. An error means the writer carries no
+// deadline (a ResponseRecorder in a test, or a wrapper without Unwrap), in which
+// case the caller is served anyway and the server-level backstop applies.
+func setWriteDeadline(w http.ResponseWriter, budget time.Duration) error {
+	return http.NewResponseController(w).SetWriteDeadline(time.Now().Add(budget))
+}
+
 // requestIDKey is the context key under which Logging stores the request id.
 type requestIDKey struct{}
 

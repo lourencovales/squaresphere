@@ -98,6 +98,12 @@ type Server struct {
 	// renders subject-only, which is the state every unopened row is in anyway.
 	snippets SnippetStore
 
+	// realtimeWait overrides the long-poll bound. It is unexported and set only by
+	// withRealtimeWait in tests, so a poll test can prove the handler's deadline
+	// behaviour without waiting the production 25 s. Zero means
+	// defaultRealtimeTimeout.
+	realtimeWait time.Duration
+
 	// realtime owns the per-user IDLE watchers the long-poll endpoint drives.
 	realtime *WatcherManager
 

@@ -29,11 +29,13 @@ func testConfig() *config.Config {
 	return &cfg
 }
 
-// TestNewHTTPServerAppliesTimeouts pins the slow-client bounds. ReadTimeout and
-// MaxHeaderBytes are the ones that close the slowloris class; WriteTimeout must
-// stay unset because net/http's write deadline is absolute from the end of the
-// request headers, so any fixed value truncates a long-poll (25 s) or a large
-// attachment streaming to a slow client.
+// TestNewHTTPServerAppliesTimeouts pins the slow-client bounds. ReadTimeout,
+// WriteTimeout and MaxHeaderBytes are the ones that close the slow-client class:
+// ReadTimeout bounds a dribbled body, MaxHeaderBytes a dribbled header set, and
+// WriteTimeout a reader that stops taking bytes. The three paths that legitimately
+// take longer than the backstop — a /mail/updates long poll, an attachment or
+// part stream, and /static/ — override it per response through
+// http.ResponseController, which is what makes a fixed WriteTimeout safe here.
 func TestNewHTTPServerAppliesTimeouts(t *testing.T) {
 	t.Parallel()
 
@@ -45,16 +47,20 @@ func TestNewHTTPServerAppliesTimeouts(t *testing.T) {
 	if srv.ReadTimeout != readTimeout {
 		t.Errorf("ReadTimeout = %v, want %v", srv.ReadTimeout, readTimeout)
 	}
+	if srv.WriteTimeout != writeTimeout {
+		t.Errorf("WriteTimeout = %v, want %v: without a backstop a client that reads one byte and "+
+			"stops pins its goroutine and connection indefinitely on any non-overriding response",
+			srv.WriteTimeout, writeTimeout)
+	}
 	if srv.IdleTimeout != idleTimeout {
 		t.Errorf("IdleTimeout = %v, want %v", srv.IdleTimeout, idleTimeout)
 	}
 	if srv.MaxHeaderBytes != maxHeaderBytes {
 		t.Errorf("MaxHeaderBytes = %d, want %d", srv.MaxHeaderBytes, maxHeaderBytes)
 	}
-	if srv.WriteTimeout != 0 {
-		t.Errorf("WriteTimeout = %v, want 0: an absolute write deadline truncates the /mail/updates "+
-			"long poll (25 s) and a slow attachment stream; those need per-response deadlines "+
-			"set by the handlers through http.ResponseController", srv.WriteTimeout)
+	if writeTimeout <= realtimePollTimeout {
+		t.Errorf("WriteTimeout %v is not above the %v long poll: the backstop would cut a poll "+
+			"before its handler's own deadline was reached", writeTimeout, realtimePollTimeout)
 	}
 	if readTimeout <= realtimePollTimeout {
 		t.Errorf("ReadTimeout %v must exceed the %v long poll, or a poll that re-arms on a "+

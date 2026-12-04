@@ -128,6 +128,13 @@ func (c *assetCache) serve(w http.ResponseWriter, r *http.Request, name string) 
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(body))
 }
 
+// staticWriteDeadline bounds one /static/ response absolutely. Every embedded
+// asset is a few hundred KiB, so the whole file can be given one deadline rather
+// than a per-chunk budget: it overrides the listener's backstop for the cheapest
+// path, and a truncated asset is refetched by the browser (the URLs are
+// content-addressed and revalidated by ETag), not silently used.
+const staticWriteDeadline = 30 * time.Second
+
 // serveStatic is the /static/ handler: the path under the prefix names the file.
 func (c *assetCache) serveStatic(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
@@ -159,7 +166,11 @@ func (s *Server) routes(static fs.FS) {
 func (s *Server) registerRoutes(reg routeRegistrar, static fs.FS) {
 	if static != nil {
 		assets := newAssetCache(static)
-		reg.Handle("GET /static/", http.StripPrefix("/static/", http.HandlerFunc(assets.serveStatic)))
+		reg.Handle("GET /static/", http.StripPrefix("/static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// A cheap absolute deadline, set once: see staticWriteDeadline.
+			_ = setWriteDeadline(w, staticWriteDeadline)
+			assets.serveStatic(w, r)
+		})))
 		// The service worker must live at the origin root so its scope is the whole
 		// app, and the browser fetches the manifest before the user is signed in, so
 		// neither route is behind requireAuth (ticket v0.6/01).

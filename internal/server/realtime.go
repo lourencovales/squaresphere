@@ -26,6 +26,14 @@ import (
 // 60s proxy idle timeout, and the page re-arms on every expiry.
 const defaultRealtimeTimeout = 25 * time.Second
 
+// realtimeWriteSlack is how much longer than its own wait a long poll's write
+// deadline is. A poll that legitimately waits defaultRealtimeTimeout is answered
+// at that point, so the response needs the wait plus the time to render and
+// write the re-armed fragment; ten seconds is slack for a slow render, and it is
+// what makes the poll independent of the listener's absolute WriteTimeout
+// instead of merely shorter than it.
+const realtimeWriteSlack = 10 * time.Second
+
 // composingHeader marks a request made while a compose form owns the message
 // pane. The compose script sets it, so the handler can skip swaps that would
 // otherwise replace the in-progress form.
@@ -118,6 +126,12 @@ func (s *Server) handleMailUpdates(w http.ResponseWriter, r *http.Request) {
 
 	timer := time.NewTimer(s.realtimeTimeout())
 	defer timer.Stop()
+	// The response is bounded from here by the poll's own wait plus realtimeWriteSlack,
+	// through http.ResponseController, so the server-level WriteTimeout never ends a
+	// poll that is still waiting legitimately. renderRealtime re-arms the same
+	// deadline before it writes, because a reconcile can run between the wait and
+	// the fragment.
+	_ = setWriteDeadline(w, s.realtimeTimeout()+realtimeWriteSlack)
 	for {
 		select {
 		case <-r.Context().Done():
@@ -191,12 +205,30 @@ func (s *Server) realtimeSwaps(ctx context.Context, user *AuthUser, target realt
 	return out
 }
 
-// realtimeTimeout returns the long-poll bound.
-func (s *Server) realtimeTimeout() time.Duration { return defaultRealtimeTimeout }
+// realtimeTimeout returns the long-poll bound: the production constant, or the
+// shortened one a test sets through withRealtimeWait.
+func (s *Server) realtimeTimeout() time.Duration {
+	if s.realtimeWait > 0 {
+		return s.realtimeWait
+	}
+	return defaultRealtimeTimeout
+}
+
+// withRealtimeWait shortens the long-poll bound. It exists only so a test can
+// prove the poll's deadline behaviour without waiting the production 25 s; no
+// configuration reaches it and production must never call it.
+func withRealtimeWait(wait time.Duration) Option {
+	return func(s *Server) { s.realtimeWait = wait }
+}
 
 // renderRealtime renders a long-poll fragment. An htmx request gets the
 // fragment alone; anything else gets the full page layout.
+//
+// The write deadline is re-armed here rather than left to the poll's arm-time
+// value: the swap paths run a folder reconcile (bounded by coldSyncTimeout)
+// before rendering, and that sync must not spend the response's write budget.
 func (s *Server) renderRealtime(w http.ResponseWriter, r *http.Request, name string, data any) {
+	_ = setWriteDeadline(w, s.realtimeTimeout()+realtimeWriteSlack)
 	if err := s.render.Render(w, r, name, data); err != nil {
 		s.logger.ErrorContext(r.Context(), "render realtime",
 			"request_id", RequestID(r.Context()), "error", err)
