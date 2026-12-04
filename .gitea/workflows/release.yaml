@@ -15,6 +15,8 @@
 # skip tag runs), that the release body matches the `## [v0.0.0-dryrun]`
 # CHANGELOG section, and that the built binary reports the tag:
 #   ./webmail-linux-amd64 -version
+# and that the published checksum matches the published asset:
+#   sha256sum -c webmail-linux-amd64.sha256
 # Then delete the throwaway tag and release:
 #   git push --delete origin v0.0.0-dryrun   # plus delete it in the Gitea UI
 # and revert the temporary CHANGELOG.md section.
@@ -47,7 +49,11 @@ jobs:
       # The shipped binary must stay CGO-free (self-contained, cross-buildable).
       CGO_ENABLED: "0"
     steps:
-      - uses: lourenco/actions/checkout@v1
+      # SHA-pinned to tag `v1` (32f940a6027eaaca49f1cec8d9fdc097ff55d6cf), to
+      # match the `release` action below and the checkouts in ci.yaml. The line
+      # is 81 columns: a 40-char SHA after `- uses: lourenco/actions/checkout@`
+      # cannot fit in 80.
+      - uses: lourenco/actions/checkout@32f940a6027eaaca49f1cec8d9fdc097ff55d6cf
         with:
           token: ${{ secrets.GITEA_TOKEN }}
       - name: validate tag name
@@ -66,12 +72,30 @@ jobs:
       # before publishing.
       - name: quality gate (every package has tests)
         run: ./scripts/check-gate.sh --shrinkage-only
+      # Reproducibility and size:
+      #   -trimpath records the module path instead of the builder's checkout
+      #   directory, so two machines building the same tag produce the same
+      #   file paths in a traceback rather than /home/<someone>/...
+      #   -s -w drops the symbol and DWARF tables: a shipping binary should not
+      #   carry its own debug info.
       - name: cross-build
         run: |
           mkdir -p dist
           GOOS=linux GOARCH=amd64 go build \
-            -ldflags "-X main.version=$RELEASE_TAG" \
+            -trimpath \
+            -ldflags "-s -w -X main.version=$RELEASE_TAG" \
             -o dist/webmail-linux-amd64 ./cmd/webmail
+      # Published next to the binary so a download can be verified:
+      #   sha256sum -c webmail-linux-amd64.sha256
+      # The explicit `test -s` is load-bearing: the release action skips a file
+      # it cannot find (`[ -f "$FILE" ] || continue`), so a silently missing
+      # checksum would publish the binary alone and still look like success.
+      - name: checksum
+        run: |
+          cd dist
+          sha256sum webmail-linux-amd64 > webmail-linux-amd64.sha256
+          test -s webmail-linux-amd64.sha256
+          cat webmail-linux-amd64.sha256
       - name: extract release notes from CHANGELOG
         run: |
           awk "/^## \[${RELEASE_TAG}\]/{found=1; next} \
@@ -84,5 +108,7 @@ jobs:
         with:
           token: ${{ secrets.GITEA_TOKEN }}
           tag: ${{ env.RELEASE_TAG }}
-          files: dist/webmail-linux-amd64
+          # Space-separated: the action word-splits this input
+          # (`for PATTERN in ${{ inputs.files }}`).
+          files: dist/webmail-linux-amd64 dist/webmail-linux-amd64.sha256
           body_path: release_notes.txt
