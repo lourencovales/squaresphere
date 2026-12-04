@@ -213,6 +213,13 @@ ExecStartPre=/usr/local/bin/webmail-migrate
 ExecStart=/usr/local/bin/webmail
 Restart=on-failure
 RestartSec=5s
+# /var/lib/webmail: ProtectSystem=strict leaves only this writable, yet the
+# documented SQLite deployment keeps sqlite.path there. 0700 and UMask=0077 keep
+# the -wal/-shm sidecars, which carry vault pages, out of every other user's
+# reach.
+StateDirectory=webmail
+StateDirectoryMode=0700
+UMask=0077
 NoNewPrivileges=true
 PrivateDevices=true
 PrivateTmp=true

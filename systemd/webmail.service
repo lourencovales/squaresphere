@@ -23,6 +23,16 @@ Restart=on-failure
 RestartSec=5s
 
 # Hardening. The process only needs the network and the environment file.
+#
+# StateDirectory is also what makes the documented SQLite deployment possible:
+# ProtectSystem=strict mounts everything read-only, so /var/lib/webmail has to be
+# named as writable state. It is created 0700 and owned by the service user, and
+# the sqlite.path and its -wal/-shm sidecars live there. The umask matters for the
+# same reason: those sidecars hold encrypted vault pages from the sessions table,
+# and the default 0022 would create them 0644.
+StateDirectory=webmail
+StateDirectoryMode=0700
+UMask=0077
 NoNewPrivileges=true
 PrivateDevices=true
 PrivateTmp=true
