@@ -152,6 +152,17 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("load configuration: %w", err)
 	}
 
+	// The default logger is what every package's slog.Debug calls reach, so the
+	// configured level is installed before anything else runs: at info a per-
+	// command or per-message record is dropped, at debug the same record (such as
+	// the pool health sample) is kept, and Load has already rejected anything
+	// that is not one of the four names.
+	level, err := cfg.Log.SlogLevel()
+	if err != nil {
+		return fmt.Errorf("configure logger: %w", err)
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
+
 	renderer, err := web.New(webmail.Templates())
 	if err != nil {
 		return fmt.Errorf("parse templates: %w", err)

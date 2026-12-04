@@ -56,6 +56,32 @@ type Config struct {
 	Limits      Limits      `toml:"limits"`
 	CardDAV     CardDAV     `toml:"carddav"`
 	CalDAV      CalDAV      `toml:"caldav"`
+	Log         Log         `toml:"log"`
+}
+
+// Log configures the process logger. Level is the minimum severity the default
+// slog handler records: info is the written policy's default (one line per
+// decision or outcome), and debug adds the per-command, per-message and
+// per-folder records that make a degraded path observable.
+type Log struct {
+	Level string `toml:"level"` // debug, info, warn, error
+}
+
+// SlogLevel parses Level into the slog level the handler filters on. A value
+// that is not one of the four names is an error, so a typo fails startup
+// instead of silently leaving the logger at the default.
+func (l Log) SlogLevel() (slog.Level, error) {
+	switch strings.ToLower(strings.TrimSpace(l.Level)) {
+	case "debug":
+		return slog.LevelDebug, nil
+	case "info":
+		return slog.LevelInfo, nil
+	case "warn":
+		return slog.LevelWarn, nil
+	case "error":
+		return slog.LevelError, nil
+	}
+	return 0, fmt.Errorf("log.level %q must be one of debug, info, warn, error", l.Level)
 }
 
 // Server configures the HTTP listener.
@@ -274,6 +300,7 @@ func Defaults() Config {
 			URL:          "https://dav.assilvestrar.club/radicale/",
 			CalendarName: "calendar",
 		},
+		Log: Log{Level: "info"},
 	}
 }
 
@@ -541,6 +568,8 @@ func applyEnv(cfg *Config) error {
 	envString("WEBMAIL_CARDDAV_ADDRESS_BOOK_NAME", &cfg.CardDAV.AddressBookName)
 	envString("WEBMAIL_CALDAV_URL", &cfg.CalDAV.URL)
 	envString("WEBMAIL_CALDAV_CALENDAR_NAME", &cfg.CalDAV.CalendarName)
+
+	envString("WEBMAIL_LOG_LEVEL", &cfg.Log.Level)
 	return nil
 }
 
@@ -700,6 +729,10 @@ func (c *Config) validate() error {
 	}
 	if name := c.CalDAV.CalendarName; name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
 		errs = append(errs, fmt.Errorf("caldav.calendar_name %q must be a non-empty path segment without slashes or dot segments", name))
+	}
+
+	if _, err := c.Log.SlogLevel(); err != nil {
+		errs = append(errs, err)
 	}
 
 	return errors.Join(errs...)

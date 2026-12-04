@@ -721,3 +721,72 @@ func TestLoadWarnsWhenTheConfigFileIsReadableByOthers(t *testing.T) {
 		t.Errorf("owner-only config logged a warning:\n%s", got)
 	}
 }
+
+// TestLogLevelDefaultsToInfo proves the logger's default is the written
+// policy's info level: a plain deployment records one line per decision, not the
+// per-command records debug adds.
+func TestLogLevelDefaultsToInfo(t *testing.T) {
+	clearWebmailEnv(t)
+	setRequiredKey(t)
+
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Log.Level != "info" {
+		t.Errorf("log.level = %q, want the info default", cfg.Log.Level)
+	}
+	level, err := cfg.Log.SlogLevel()
+	if err != nil {
+		t.Fatalf("SlogLevel: %v", err)
+	}
+	if level != slog.LevelInfo {
+		t.Errorf("SlogLevel = %v, want info", level)
+	}
+}
+
+// TestLogLevelSelectsDebug proves debug is selectable, from the file and from
+// the environment, and that it reaches slog at the debug level so every
+// slog.Debug call in the process becomes reachable.
+func TestLogLevelSelectsDebug(t *testing.T) {
+	clearWebmailEnv(t)
+	setRequiredKey(t)
+
+	path := writeConfig(t, "[log]\nlevel = \"debug\"\n")
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	level, err := cfg.Log.SlogLevel()
+	if err != nil {
+		t.Fatalf("SlogLevel: %v", err)
+	}
+	if level != slog.LevelDebug {
+		t.Errorf("log.level from file = %v, want debug", level)
+	}
+
+	t.Setenv("WEBMAIL_LOG_LEVEL", "warn")
+	cfg, err = config.Load("")
+	if err != nil {
+		t.Fatalf("Load with WEBMAIL_LOG_LEVEL: %v", err)
+	}
+	if level, _ := cfg.Log.SlogLevel(); level != slog.LevelWarn {
+		t.Errorf("WEBMAIL_LOG_LEVEL override = %v, want warn", level)
+	}
+}
+
+// TestLoadRejectsAnUnknownLogLevel proves a typo fails startup instead of
+// leaving the logger at the default without saying so.
+func TestLoadRejectsAnUnknownLogLevel(t *testing.T) {
+	clearWebmailEnv(t)
+	setRequiredKey(t)
+
+	path := writeConfig(t, "[log]\nlevel = \"verbose\"\n")
+	_, err := config.Load(path)
+	if err == nil {
+		t.Fatal("Load accepted log.level = \"verbose\"")
+	}
+	if !strings.Contains(err.Error(), `log.level "verbose" must be one of debug, info, warn, error`) {
+		t.Errorf("error does not name the accepted levels: %v", err)
+	}
+}
