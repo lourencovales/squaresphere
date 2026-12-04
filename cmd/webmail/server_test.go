@@ -29,6 +29,39 @@ func testConfig() *config.Config {
 	return &cfg
 }
 
+// TestNewHTTPServerAppliesTimeouts pins the slow-client bounds. ReadTimeout and
+// MaxHeaderBytes are the ones that close the slowloris class; WriteTimeout must
+// stay unset because net/http's write deadline is absolute from the end of the
+// request headers, so any fixed value truncates a long-poll (25 s) or a large
+// attachment streaming to a slow client.
+func TestNewHTTPServerAppliesTimeouts(t *testing.T) {
+	t.Parallel()
+
+	srv := newHTTPServer(testConfig(), http.NewServeMux())
+
+	if srv.ReadHeaderTimeout != readHeaderTimeout {
+		t.Errorf("ReadHeaderTimeout = %v, want %v", srv.ReadHeaderTimeout, readHeaderTimeout)
+	}
+	if srv.ReadTimeout != readTimeout {
+		t.Errorf("ReadTimeout = %v, want %v", srv.ReadTimeout, readTimeout)
+	}
+	if srv.IdleTimeout != idleTimeout {
+		t.Errorf("IdleTimeout = %v, want %v", srv.IdleTimeout, idleTimeout)
+	}
+	if srv.MaxHeaderBytes != maxHeaderBytes {
+		t.Errorf("MaxHeaderBytes = %d, want %d", srv.MaxHeaderBytes, maxHeaderBytes)
+	}
+	if srv.WriteTimeout != 0 {
+		t.Errorf("WriteTimeout = %v, want 0: an absolute write deadline truncates the /mail/updates "+
+			"long poll (25 s) and a slow attachment stream; those need per-response deadlines "+
+			"set by the handlers through http.ResponseController", srv.WriteTimeout)
+	}
+	if readTimeout <= realtimePollTimeout {
+		t.Errorf("ReadTimeout %v must exceed the %v long poll, or a poll that re-arms on a "+
+			"kept-alive connection outlives it", readTimeout, realtimePollTimeout)
+	}
+}
+
 // TestNewHTTPServerEnablesTLS proves server.tls.enabled reaches the listener.
 // Without it the documented [server.tls] section is inert: an operator who
 // enables TLS gets cleartext HTTP on that port, and the session cookie's

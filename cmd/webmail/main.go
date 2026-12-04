@@ -43,22 +43,56 @@ const configEnv = "WEBMAIL_CONFIG"
 // startupTimeout bounds the database connection check performed at startup.
 const startupTimeout = 10 * time.Second
 
-// Listener bounds. net/http's ReadHeaderTimeout defaults to zero, which means
-// "wait forever": a client that opens a connection and dribbles a header pins a
-// goroutine and a file descriptor until the peer goes away.
+// Listener bounds. net/http's ReadTimeout, WriteTimeout and IdleTimeout default
+// to zero, which means "wait forever": a client that opens a connection and
+// dribbles a body, or one that holds an idle socket, pins a goroutine and a file
+// descriptor until the peer goes away.
 const (
 	// readHeaderTimeout bounds the request line and headers, so a slowloris
 	// connection cannot hold a slot by sending one header byte per second.
 	readHeaderTimeout = 10 * time.Second
 
+	// readTimeout bounds the whole request including its body. It has to cover
+	// the largest legitimate upload: a compose POST carries the message and its
+	// attachments as multipart, capped by limits.max_message_size (25 MiB by
+	// default), so five minutes is a floor of roughly 0.7 Mbit/s of client
+	// uplink. It also exceeds realtimePollTimeout, so a long poll that re-arms on
+	// a kept-alive connection is never cut by the previous request's deadline.
+	readTimeout = 5 * time.Minute
+
+	// idleTimeout closes a kept-alive connection that has sent no new request.
+	// It is comfortably above the 25 s long-poll cadence, so a parked mail page
+	// reusing its connection is never treated as idle.
+	idleTimeout = 2 * time.Minute
+
+	// maxHeaderBytes bounds the request line plus headers. Cookies are the only
+	// large part of this app's headers, and they are far under 32 KiB.
+	maxHeaderBytes = 32 << 10
+
+	// realtimePollTimeout mirrors internal/server's defaultRealtimeTimeout, the
+	// longest a /mail/updates long poll holds its response open. It is restated
+	// here because the listener's timeouts must stay outside it (see readTimeout,
+	// and the deliberate absence of a write timeout in newHTTPServer).
+	realtimePollTimeout = 25 * time.Second
+
 	// shutdownGrace bounds the drain on SIGTERM/SIGINT. It is shorter than one
 	// long poll: an in-flight send, an attachment stream or a page render gets up
 	// to 15 s to finish, and a long poll still holding its response is closed
 	// when the grace window expires rather than delaying every restart by 25 s.
-	// internal/server's defaultRealtimeTimeout is 25 s, so waiting it out on
-	// every restart would cost a restart a whole poll cycle for no benefit.
+	// The browser re-arms the poll against the restarted process.
 	shutdownGrace = 15 * time.Second
 )
+
+// WriteTimeout is deliberately absent from newHTTPServer: net/http applies it as
+// an absolute deadline counted from the end of the request headers, not as an
+// idle deadline, so any fixed value truncates the two responses that legitimately
+// take a long time — a /mail/updates long poll (up to 25 s) and a message
+// attachment streaming to a slow client (25 MiB at 1 Mbit/s is already 200 s).
+// Both paths need a per-response deadline from their handlers via
+// http.ResponseController.SetWriteDeadline, which is server-package work; until
+// that exists, a stalled writer is bounded by the client's own timeout and by
+// shutdownGrace on a restart, and ReadTimeout/MaxHeaderBytes close the slow-body
+// class that a write deadline would not have closed.
 
 // maintenanceInterval is how often the background sweeper removes expired
 // sessions and long-stale failed-login windows. It is far longer than the
@@ -278,6 +312,9 @@ func newHTTPServer(cfg *config.Config, handler http.Handler) *http.Server {
 		Addr:              cfg.Server.ListenAddr,
 		Handler:           handler,
 		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
 	}
 	if cfg.Server.TLS.Enabled {
 		// TLS 1.2 is the floor: 1.0 and 1.1 are deprecated and every client that
