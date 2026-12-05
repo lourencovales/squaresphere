@@ -1,6 +1,6 @@
 # Measured numbers are dated, not "current"
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** none
 

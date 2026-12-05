@@ -1,16 +1,16 @@
 ## Agent skills
 
-### Issue tracker
+### Issue record
 
-Issues and specs live as markdown files under `.scratch/`. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-Five canonical roles, label strings equal to their names. See `docs/agents/triage-labels.md`.
+The open phase's tickets live under `.scratch/<version>/issues/`; every closed
+phase is one `record.md`. Conventions: [`docs/agents/README.md`](docs/agents/README.md).
 
 ### Domain docs
 
-Single-context: `GLOSSARY.md` + `DESIGN.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+Single-context: `GLOSSARY.md` + `DESIGN.md` + `docs/adr/` at the repo root. Read
+`GLOSSARY.md` before naming a concept and the ADRs that touch the area you are
+about to change. The documentation map, in tiers, is
+[`docs/README.md`](docs/README.md).
 
 ### What lives where
 

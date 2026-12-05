@@ -34,54 +34,25 @@ tests skip cleanly, so the suite still passes but `internal/cache`,
 expected; the integration suite is what proves those paths (see
 `tests/integration/README.md`).
 
-## Current picture
+## What the numbers look like
 
-Measured on the dev stack (Go 1.27, `-race`, `./scripts/ci.sh`) at v1.7.3, in
-ascending order so the thin packages are visible:
+The module total is printed by `./scripts/ci.sh` and by the `go tool cover -func`
+line above. It is a measurement, not a gate: nothing in the suite fails on a
+coverage number, and no floor is enforced.
 
-| Package | Statements |
-| --- | --- |
-| `cmd/webmail` | 1.7% |
-| `cmd/migrate` | 20.8% |
-| `cmd/webmail-rotate-key` | 23.7% |
-| `cmd/webmail-migrate-store` | 47.9% |
-| `internal/storage/conformance` | 67.0% |
-| `internal/store` | 77.6% |
-| `internal/storage/migratestore` | 79.1% |
-| `internal/managesieve` | 80.8% |
-| `internal/compose` | 81.2% |
-| `internal/smtp` | 81.3% |
-| `internal/config` | 81.9% |
-| `internal/storage/sqlite` | 81.9% |
-| `webmail` (module root, embedded assets) | 83.3% |
-| `migrations` | 83.3% |
-| `internal/server` | 83.4% |
-| `internal/imap` | 84.1% |
-| `internal/cache` | 84.5% |
-| `internal/addressbook` | 87.0% |
-| `internal/storage` | 87.3% |
-| `internal/session` | 88.2% |
-| `internal/calendar` | 88.9% |
-| `internal/web` | 91.3% |
-| `internal/sanitize` | 92.0% |
-| `internal/auth` | 92.3% |
-| `internal/plugins` | 94.9% |
-| `internal/mailparse` | 94.9% |
-| `internal/dav` | 95.9% |
-| `internal/updates` | 96.0% |
-| **module total** | **82.2%** |
+Two facts survive from the last measurement on the dev stack. The `cmd/*`
+packages sit low (wiring, exercised end to end by the integration suite and by
+manual runs, not by unit tests), and they matter less to the total than a package
+like `internal/dav` does — one package losing a few points there moves the module
+number more than `cmd/webmail` ever will. The per-package table that used to sit
+here was measured at v1.7.3 and was three releases stale when it was cut; if you
+need the breakdown, run the command rather than reading a number this file
+cannot keep current.
 
-The `cmd/*` packages are wiring — flag parsing, config loading, and handing the
-result to the libraries that do the work — and are exercised end to end by the
-integration suite and by manual runs rather than by unit tests. That is why they
-sit low, and why `internal/dav` at 95.9% matters more to this number than
-`cmd/webmail` at 1.7% does.
-
-**This table replaced one that was wrong.** Until the v1.0 work it showed a
-81.9% module total from the v0.1 test pyramid, and omitted every package added
-since — `calendar`, `dav`, `addressbook`, `storage`, `managesieve` and the SQLite
-backend. The real total was 78.34%. A coverage floor chosen from that number
-would have failed on arrival.
+**This file has been wrong before.** Until the v1.0 work its table showed an
+81.9% total from the v0.1 test pyramid and omitted every package added since —
+the real total was 78.34%, so a coverage floor chosen from that number would have
+failed on arrival. That is why the number is a command now, not a table.
 
 ## The v1.7.2 pass: the two SQL backends fell behind
 

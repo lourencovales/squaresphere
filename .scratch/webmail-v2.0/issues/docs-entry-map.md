@@ -1,6 +1,6 @@
 # One entry map, three tiers, and the corpus trimmed to them
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** changelog-absorbs-release-notes
 

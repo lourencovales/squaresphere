@@ -367,8 +367,8 @@ Saying what is frozen is only useful next to what is not:
 
 - **The plugin hook API is not part of the contract.** `internal/plugins` is an
   internal seam. `hooks.md`-style commitments do not exist, and
-  [`docs/plugins.md`](plugins.md) is a **design document for a system that is not
-  loadable** — not a contract.
+  [ADR-0004](adr/0004-plugin-seams-not-plugins.md) records the seams as the only
+  extension point — a decision, not a contract.
 - **Internal Go packages are not public API.** `internal/...` may be reorganised
   in any release. The supported interfaces are the binary, its config, its routes
   and its schema.

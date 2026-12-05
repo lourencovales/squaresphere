@@ -1,8 +1,14 @@
 # Benchmarks
 
 Measured numbers for the paths the blueprint names as performance-sensitive.
-Each entry records the exact command, the machine, and what the result means so
-a later change can be compared against it rather than against a memory.
+Each entry records the exact command, the machine and the date, and what the
+result means so a later change can be compared against it rather than against a
+memory.
+
+**These are dated measurements, not a current picture.** Nothing here is re-run
+by CI, and no number is a promise about your hardware: a figure taken on the dev
+VM is a comparison point for the next change, not a capacity guarantee. The date
+on an entry is the day it was taken; treat an undated figure as history.
 
 ## Sanitize throughput (blueprint 5.5)
 

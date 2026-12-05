@@ -62,12 +62,11 @@ The file ships with the binary (ADR-0006); no CDN is referenced at runtime.
 - Revisit if the realtime surface grows past what a long poll plus OOB swaps
   handles cleanly; the server-rendered fragments would carry over either way.
 
-## The v1.5 boundary: fragments, native controls, one script
+## Fragments, native controls, one script
 
-v1.5 turned the list into a triage surface (ADR-0017) without moving the client
-model. The rule it applied, and the rule a later ticket should apply, is: a
-server-rendered fragment first, a native control second, JavaScript only where
-neither can express the state.
+The list is a triage surface (ADR-0017) and the client model never moved off the
+server. The rule every change applies: a server-rendered fragment first, a native
+control second, JavaScript only where neither can express the state.
 
 ### What is a fragment
 
@@ -94,7 +93,7 @@ neither can express the state.
 
 ### What is native
 
-The controls are the platform's, which is why the release adds so little script:
+The controls are the platform's, which is why the app carries so little script:
 the help map is a `<dialog>` with `method="dialog"`; the move destination is a
 nested, indented `<select>`; row selection is `<input type="checkbox">` inside the
 list's form; the quick filter's chips are checkboxes behind pill labels; the
@@ -144,18 +143,17 @@ No new client state beyond that ephemeral selection: the filter, the page, the
 search criteria and the remembered scope are URL parameters or a server-set
 cookie, and every answer is HTML from the server.
 
-## The v1.6 boundary: focus, history, recovery, confirmations
+## Focus, history, recovery, confirmations
 
-v1.6 keeps the fragment/native/script split and adds no new client state.
-`static/selection.js` still owns the only `Set`; the changes below stay inside
-`static/ui.js` and `static/keyboard.js`, and every new answer is still HTML from
-the server.
+The fragment/native/script split holds and there is no new client state:
+`static/selection.js` owns the only `Set`, the behaviour below lives in
+`static/ui.js` and `static/keyboard.js`, and every answer is HTML from the server.
 
 ### Focus after a self-replacing swap
 
-`static/ui.js` already moved focus into a fragment marked `data-focus-after-swap`.
-v1.6 makes the target explicit: a marked root may carry `data-focus-target` (or
-contain a descendant with it), and that wins over the first heading. The message
+`static/ui.js` moves focus into a fragment marked `data-focus-after-swap`. The
+target is explicit: a marked root may carry `data-focus-target` (or contain a
+descendant with it), and that wins over the first heading. The message
 list marks itself `data-focus-after-swap data-focus-target` **only** when the
 request asks for it (`focus=list`), so a Back or pager swap lands focus on the
 re-rendered list while a quick-filter swap keeps focus in the filter input. The
@@ -165,7 +163,7 @@ heading rather than `<body>`.
 
 ### Deliberate history, without a client router
 
-Message open, Previous/Next and Back now call `hx-push-url`, and Back pushes the
+Message open, Previous/Next and Back call `hx-push-url`, and Back pushes the
 full page URL of the origin. The origin travels in the message URL as a `back`
 parameter: a list origin carries the filtered list URL, a search origin carries
 the full search URL, and `resolveBackTarget` accepts only a same-origin `/mail/`
@@ -223,13 +221,12 @@ desktop action row is unchanged. The disclosure works with JavaScript off, every
 action keeps its shortcut marker, and touch targets grow to `2.75rem` at phone
 width without a new token.
 
-## The v1.7 boundary: layout is CSS, the client model is unchanged
+## Layout is CSS, the client model is unchanged
 
-v1.7 is a layout release, so it adds nothing to the client model: no new
-partial, no new htmx target, no new script and no new client state. Everything
-below lives in `static/app.css` plus class-list and structure-only template
-edits, which is why the fragment/native/script split of the two sections above
-still describes the app exactly.
+Layout adds nothing to the client model: no new partial, no new htmx target, no
+new script and no new client state. Everything below lives in `static/app.css`
+plus class-list and structure-only template edits, so the fragment/native/script
+split above describes the app exactly.
 
 ### The grammar is declared once
 
@@ -255,7 +252,8 @@ flexible column in place of the list rather than claiming a third track.
 
 That is deliberate: the swap targets and attributes are untouched, so
 `#mail-pane`, `#message-list`, the `back` parameter, `hx-push-url` and the
-history-restore handling all behave exactly as the v1.6 section above describes,
+history-restore handling all behave exactly as the focus and history section above
+describes,
 and opening a message never reflows the shell. Nothing in the client decides
 which pane is on screen; the server still answers with the list, the message or
 the search results, and `static/ui.js` still moves focus into whatever fragment
@@ -280,12 +278,12 @@ carries `data-focus-after-swap`.
 
 The only width query in the stylesheet is `max-width: 48rem`. Below it the mail
 pane grid stacks, the folder pane becomes a chip strip, the message list becomes
-the v1.10 single-line phone row — 44px tall with one line of text, adjacent rows
+the single-line phone row — 44px tall with one line of text, adjacent rows
 divided by a `--border` hairline (`TestAppCSSPhoneRowsAreSeparated`) — the search
 page's two columns become one, the account pages drop to a single column, and the
-shared control scale takes its second step. No second breakpoint was added; below
-it the phone design is v1.6's rhythm plus v1.10's density work (the single-line
-row, the folded chrome), and nothing else.
+shared control scale takes its second step. No second breakpoint exists; below it the
+phone design is that rhythm plus the single-line row and the folded chrome, and
+nothing else.
 
 ### How the rendered result is checked
 
@@ -312,16 +310,11 @@ capture": `TestFixtureCorpusSeedAndReset` reset `test1`'s INBOX, so a screenshot
 taken after a full suite run showed an empty mailbox. The fixture test now owns a
 folder instead of INBOX, which removes the trap and the workaround with it.
 
-## The v1.7.1 boundary: the URL names the page
+## The URL names the page
 
-v1.6 made message open, prev/next and Back deliberate history entries, but only
-those: a folder selection, a pager step and a quick-filter refinement moved the
-pane without ever writing a URL, and a whole-page message render answered with
-the bare article instead of the mailbox. The two defects met in the reported
-flow — select Archive, open a message, press Back, and the browser restored the
-last URL it knew, `/mail`, which is INBOX.
-
-The contract now, applied by ticket 01 and 02 of v1.7.1:
+Every navigation writes the URL a reader would bookmark: select Archive, open a
+message, press Back, and you land on Archive rather than on the last URL the
+browser knew. The contract:
 
 - **Folder selection pushes its page URL.** The folder anchor's `href` was
   already `/mail?folder=…`; it now carries `hx-push-url="true"`, so Back from a
@@ -343,14 +336,13 @@ Still out of scope, and unchanged: Compose, Settings, Filters, Contacts and
 Calendar render into the pane with no history entry, so Back leaves the app
 rather than returning to the list; their whole-page renders have no shell.
 Giving those surfaces URLs needs a shell that can host an arbitrary pane and a
-decision about whether a pane is a location. The full audit, including the
-defects this boundary does not fix, is
-[`.scratch/webmail-v1.7.1/review-navigation-history.md`](../.scratch/webmail-v1.7.1/review-navigation-history.md).
+decision about whether a pane is a location. The audit that produced it, including the
+defects it does not fix, is recorded in
+[the v1.7.1 release notes](../CHANGELOG.md#release-v1.7.1).
 
 ## Service worker
 
-The client is otherwise deliberately thin (ADR-0006), but v0.6 adds one
-browser-side component: a service worker (`static/sw.js`, see
+The client is deliberately thin (ADR-0006), with one browser-side component: a service worker (`static/sw.js`, see
 [ADR-0014](adr/0014-offline-service-worker.md)). It precaches the shell and
 whole-page navigations so a visited page stays readable offline; it never
 intercepts htmx fragments or mutations, because a fragment is an interactive
@@ -362,5 +354,6 @@ fragment therefore surfaces as a network error, not a stale pane.
 Because the transport is HTML fragments, a plugin contributes UI by serving a
 server-rendered partial into a named container slot rather than by shipping a
 client-side component. That keeps plugin UI inside the trusted server layer and
-matches Roundcube's `template_container` model. See
-[docs/plugins.md](plugins.md#ui-extension-design).
+matches Roundcube's `template_container` model. v1 loads no plugins, and
+[ADR-0004](adr/0004-plugin-seams-not-plugins.md) records that decision and the
+hook bus designs that were declined.

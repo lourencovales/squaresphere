@@ -962,8 +962,8 @@ writes down what its security rests on and then attacks it. Full notes:
   routes and storage schema, states the deprecation policy, pins the support
   envelope (Dovecot 2.3/2.4, Postfix 3.x, Postgres 14+, evergreen browsers, the
   bundled SQLite driver), and names v0.9 as the only supported upgrade source.
-  The plugin hook API is explicitly **not** frozen, and `docs/plugins.md` is
-  relabelled a design document.
+  The plugin hook API is explicitly **not** frozen; the plugin design document
+  that once described a loader is now [ADR-0004](docs/adr/0004-plugin-seams-not-plugins.md).
 - **Health and readiness.** `GET /healthz` (liveness, consults no dependency) and
   `GET /readyz` (readiness, bounded to 2s, `503` when the store is unreachable).
   Unauthenticated and constant-body, so they leak nothing.

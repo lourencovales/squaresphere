@@ -176,19 +176,15 @@ its repository is archived read-only.
 
 ## Docs
 
+Every document, in its tier and with one line each, is listed in
+[`docs/README.md`](docs/README.md). The four an operator needs first:
+
 | Document | What it answers |
 | --- | --- |
 | [`docs/deployment.md`](docs/deployment.md) | Deploying it: prerequisites, database, systemd, TLS, Dovecot/Postfix, backup, upgrades. |
 | [`docs/configuration.md`](docs/configuration.md) | Every key, its `WEBMAIL_*` override, its default. |
-| [`docs/dev-environment.md`](docs/dev-environment.md) | Running it locally against the dev mail server, Postgres and the browser smoke tool. |
-| [`DESIGN.md`](DESIGN.md) | The committed design rules the UI is held to. |
-| [`GLOSSARY.md`](GLOSSARY.md) | The domain vocabulary — one spelling per concept. |
-| [`docs/adr/README.md`](docs/adr/README.md) | Architecture decisions, indexed with their status. |
-| [`docs/blueprint.json`](docs/blueprint.json) | The plan of record as machine-readable JSON, frozen after v2.0. No rendering is committed. |
 | [`docs/compatibility.md`](docs/compatibility.md) | What is frozen, what is deprecated, and the support envelope. |
-| [`CHANGELOG.md`](CHANGELOG.md) | Every release with its notes; the per-release detail behind the feature matrix. |
-| [`CHANGELOG.md`](CHANGELOG.md) | The current release and every earlier one, each with its entries and its narrative. |
-| [`docs/benchmarks.md`](docs/benchmarks.md) | Measured numbers, the method, the hardware caveat. |
+| [`CHANGELOG.md`](CHANGELOG.md) | Every release, with the narrative that used to sit in separate release notes. |
 
 ## Build and test
 
