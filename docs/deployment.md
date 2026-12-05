@@ -174,10 +174,6 @@ Install from the file:
 sudo install -m 0644 systemd/webmail.service /etc/systemd/system/webmail.service
 ```
 
-Then:
-
-
-
 Install and start:
 
 ```sh

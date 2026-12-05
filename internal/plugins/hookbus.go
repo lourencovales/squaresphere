@@ -6,7 +6,8 @@
 //
 // v1 ships no plugin loading. The bus exists so the seams dispatch through it
 // now and a later loader (compile-time blank import, subprocess gRPC, or WASM)
-// can register hooks behind the same API. See docs/plugins.md.
+// can register hooks behind the same API. See
+// docs/adr/0004-plugin-seams-not-plugins.md.
 //
 // The contract mirrors Roundcube's exec_hook, adapted to Go's type system
 // (docs/research/04-roundcube-plugin-architecture.md): a hook receives a

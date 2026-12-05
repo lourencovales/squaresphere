@@ -10,7 +10,6 @@ released version needs a heading in exactly that form and exactly one marker.
 
 <a id="release-v2.0"></a>
 
-
 The 2.0 line's contract is the v1.0 one restated: the 1.x promises carry over,
 with the changes below. Entries land here as they ship, so a 1.x release does not
 carry a 2.0-line break, and `docs/compatibility.md` names this heading as the
@@ -219,7 +218,6 @@ version a change belongs to.
 
 <a id="release-v1.11"></a>
 
-
 Ponytail audit: **twenty findings, one per ticket, and no new feature.** A
 whole-repo quality audit ranked twenty defects against `5598173`; this phase paid
 them in its order — the eight must-fix correctness and availability defects where
@@ -293,7 +291,6 @@ the defect it was written for.
 
 <a id="release-v1.10.0"></a>
 
-
 UI composition: **one page grammar, one field primitive, one idiom per state.** No
 route, handler, htmx behaviour, palette or elevation change — twelve tickets,
 thirteen commits (`50f6856..1e5ca91`), CSS and template structure plus the
@@ -362,7 +359,6 @@ and the design gates were tightened onto `DESIGN.md`.
 
 <a id="release-v1.9.0"></a>
 
-
 Information-design port: **parcel's lessons, not parcel's pixels.** Seven tickets,
 `4889427..50f6856`, on the existing server-rendered htmx and one-stylesheet
 architecture — no new dependency, no route or schema change beyond the snippet
@@ -398,7 +394,6 @@ reports no FAIL against the current tree.
 
 <a id="release-v1.8.0"></a>
 
-
 Post-v1.7 screenshot review: **three ranked findings, three fixes.** Template and
 CSS only — no route, handler or schema change — from an independent review of the
 v1.7-final captures.
@@ -422,7 +417,6 @@ changed surfaces.
 ## [v1.7.1] - 2026-11-04
 
 <a id="release-v1.7.1"></a>
-
 
 Navigation and history patch: **the URL names the page.** No schema, route,
 palette, geometry or client-script change — three markup attributes, two
@@ -471,7 +465,6 @@ folder's rows return and the message returns inside the shell.
 
 <a id="release-v1.7.3"></a>
 
-
 Error-branch coverage: **the half of `internal/server` a user only meets when
 something is wrong.** Tests, plus one narrow seam change in the connection-pool
 adapters so their behaviour is reachable from an in-package test — no route,
@@ -505,7 +498,6 @@ same registry.
 
 <a id="release-v1.7.2"></a>
 
-
 Coverage-floor patch: **the number the pre-release gate enforces is measured
 against code that is tested.** Maintenance only — tests, `docs/coverage.md` and
 the tracker; no behaviour, route, schema or template change, and the measurement
@@ -534,7 +526,6 @@ basis is unchanged (`scripts/ci.sh`, plain `go test ./... -coverprofile`, floor
 ## [v1.7] - 2026-10-30
 
 <a id="release-v1.7"></a>
-
 
 Visual density release: **the interface composes instead of stacking.** No
 protocol, storage, routing, interaction-model or colour change — v1.7 is CSS and
@@ -611,7 +602,6 @@ from one grammar instead of stretching blocks across whatever width it is given.
 
 <a id="release-v1.6"></a>
 
-
 UX continuity and recovery release: **focus, history and recovery stop being
 accidental.** No schema, protocol or delete-semantics change; the six new routes
 are additive, and the saved draft stays in `\Drafts` exactly as it always has.
@@ -666,7 +656,6 @@ are additive, and the saved draft stays in `\Drafts` exactly as it always has.
 ## [v1.5] - 2026-10-28
 
 <a id="release-v1.5"></a>
-
 
 Triage release: **the list becomes a place to act.** No protocol, storage or
 security behaviour changed, with the deliberate exceptions named below — mail can
@@ -745,7 +734,6 @@ visual language is untouched: no token, no second accent, no shadow.
 
 <a id="release-v1.4"></a>
 
-
 Branding release: **the browser chrome joins the palette.** No mail, calendar,
 storage or protocol behaviour changed. The tab strip, the PWA title bar, the
 splash screen and the home-screen icon were the last surfaces still painted the
@@ -785,7 +773,6 @@ not claimed by this release.
 ## [v1.3] - 2026-10-26
 
 <a id="release-v1.3"></a>
-
 
 Surface release: **the four remaining surfaces and the login page get their structure.** No
 mail, calendar, storage or security behaviour changed, with one deliberate exception — the
@@ -827,7 +814,6 @@ calendar now opens on the month view and reminder consent moved to Settings.
 ## [v1.2] - 2026-10-26
 
 <a id="release-v1.2"></a>
-
 
 Design-language release: **the UI review's direction lands.** No mail, calendar or storage
 behaviour changed; what changed is how the app looks, how it behaves at phone width, and
@@ -872,7 +858,6 @@ column headers leave the accessibility tree on phones (the cells describe themse
 
 <a id="release-v1.0.2"></a>
 
-
 Patch release: **the four deferred hardening items are closed.** Each is a
 mitigation the v1.0.x reviews recorded rather than forced; none was a release
 blocker, and each now ships with a test.
@@ -905,7 +890,6 @@ coverage floor, integration suite), and the seeded browser smoke passed end to e
 ## [v1.0.1] - 2026-10-13
 
 <a id="release-v1.0.1"></a>
-
 
 Patch release: **the security re-audit, executed this time.** v1.0's adversarial
 pass reasoned from source because the agent VM had no shell; this pass ran the
@@ -951,7 +935,6 @@ coverage floor, integration suite), and the browser smoke passed end to end.
 
 <a id="release-v1.0"></a>
 
-
 Tenth release: **the stability promise.** v1.0 is not a feature milestone — it
 freezes the interfaces with a written deprecation policy, makes the thing
 operable (health endpoints, a tested upgrade path with a downgrade story), and
@@ -995,7 +978,6 @@ writes down what its security rests on and then attacks it. Full notes:
 ## [v0.9] - 2026-10-12
 
 <a id="release-v0.9"></a>
-
 
 Ninth release: **invitation-ledger correctness, retry UX, and hour-grid DST
 cosmetics**, plus the plan-of-record truth. The reply ledger survives every
@@ -1048,7 +1030,6 @@ and the deferred offline work is recorded as blocked on a superseding ADR.
 
 <a id="release-v0.8"></a>
 
-
 Eighth release: **FTS5-backed SQLite search, a SQLite → Postgres store-migration
 tool, OFD locking enabled in code, a re-derivable removed-attendee `CANCEL`, and
 the calendar hour grid with drag/resize and keyboard moves.** Postgres stays the
@@ -1099,7 +1080,6 @@ configuration change**.
 
 <a id="release-v0.7"></a>
 
-
 Seventh release: an **embedded SQLite storage backend** alongside Postgres, so a
 single-user or family install can run one binary and one file, and the CGO-free
 build is now enforced. Postgres stays the default; for a Postgres deployment
@@ -1141,7 +1121,6 @@ there is **no schema change and no configuration change**.
 
 <a id="release-v0.6"></a>
 
-
 Sixth release: **installable PWA, read-only offline, and background calendar
 reminders**, plus the v0.5 invitation hardening (ticket 09). No schema or
 configuration change.
@@ -1177,7 +1156,6 @@ configuration change.
 ## [v0.5] - 2026-10-11
 
 <a id="release-v0.5"></a>
-
 
 Fifth release: **calendar depth, calendar alarms, and email-based invitations
 (iMIP)**, plus the two v0.4.1 bug fixes (first released here) and a versioned
@@ -1215,7 +1193,6 @@ browser smoke harness. No schema or configuration change.
 ## [v0.4] - 2026-10-11
 
 <a id="release-v0.4"></a>
-
 
 Fourth release: the **frontend runtime moves to htmx 4.0.0**. A
 behaviour-preserving port of the vendored htmx bundle, the explicit-inheritance
@@ -1258,7 +1235,6 @@ vendored here at a pinned version.
 
 <a id="release-v0.3"></a>
 
-
 Third release: the **CalDAV calendar**. An agenda view of upcoming events,
 full event create/edit/delete, and timezone-aware recurrence with a
 single-occurrence vs whole-series edit choice, all through CalDAV against the
@@ -1300,7 +1276,6 @@ month/week/day views); and **invitations/RSVP, shared calendars, alarms
 ## [v0.2] - 2026-10-10
 
 <a id="release-v0.2"></a>
-
 
 Second release. Closes the v0.1 debt ledger (fast cold sync, per-mailbox
 realtime, on-screen delete/star, key rotation) and adds three named features
@@ -1366,7 +1341,6 @@ folders.
 ## [v0.1] - 2026-10-08
 
 <a id="release-v0.1"></a>
-
 
 First tagged release. A self-hosted, single-binary IMAP/SMTP webmail in Go +
 htmx, built to sit on an existing postfix + dovecot + postgres stack.

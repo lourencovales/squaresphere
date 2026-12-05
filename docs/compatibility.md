@@ -232,7 +232,7 @@ forward-only, so an operator should take a dump (`pg_dump`, or `VACUUM INTO` on
 SQLite) and keep the pre-v1.5 binaries before upgrading. The new column happens
 to be readable by a pre-v1.5 binary, but that is luck rather than a promise and
 does not extend to the next migration. The procedure, and the explicit v1.5
-notes, are in [`docs/deployment.md`](deployment.md#v15-adds-a-migration-so-the-plain-binary-swap-ends-here).
+notes, are in [`docs/deployment.md`](deployment.md#7-upgrade-and-downgrade).
 
 ### Additions after v1.5: v1.6 remains additive
 

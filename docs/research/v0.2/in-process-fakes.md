@@ -92,7 +92,7 @@ The fake is two layers: `imapserver` (protocol/routing/capabilities) and
    QUOTA-capable server — so QUOTA tests must stay on the real-stack suite regardless.
    **Sources:** [imapserver/capability.go](https://raw.githubusercontent.com/emersion/go-imap/v2/imapserver/capability.go) (no QUOTA);
    [imapserver/session.go](https://raw.githubusercontent.com/emersion/go-imap/v2.0.0-beta.8/imapserver/session.go) (no quota interface);
-   [docs/BLUEPRINT.md §1.5](../../BLUEPRINT.md) (QUOTA absent on provided server).
+   `docs/blueprint.json` §1.5 (QUOTA absent on provided server).
    **Support:** direct evidence. **Confidence:** high.
 
 6. **SASL `PLAIN` — SUPPORTED. SASL `LOGIN` — not advertised by default (small shim needed).**
