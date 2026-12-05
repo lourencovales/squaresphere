@@ -160,50 +160,23 @@ Path and secret conventions for the file itself:
 
 ### Install the systemd unit
 
-`systemd/webmail.service` is a ready unit (also shown here so this doc is
-self-contained):
+`systemd/webmail.service` is the unit, and it is the only copy: this document
+does not restate it. Read it there before you install it — the hardening
+directives are the difference between a working install and one that cannot
+write its database (`ProtectSystem=strict` leaves only `StateDirectory` and any
+`ReadWritePaths` writable), and `UMask=0077` with `StateDirectoryMode=0700`
+keeps the vault pages in the SQLite `-wal`/`-shm` sidecars out of every other
+user's reach.
 
-```ini
-[Unit]
-Description=Webmail (self-hosted IMAP/SMTP webmail)
-After=network-online.target
-Wants=network-online.target
+Install from the file:
 
-[Service]
-Type=simple
-User=webmail
-Group=webmail
-EnvironmentFile=/etc/webmail/webmail.env
-ExecStartPre=/usr/local/bin/webmail-migrate
-ExecStart=/usr/local/bin/webmail
-Restart=on-failure
-RestartSec=5s
-# /var/lib/webmail: ProtectSystem=strict leaves only this writable, yet the
-# documented SQLite deployment keeps sqlite.path there. 0700 and UMask=0077 keep
-# the -wal/-shm sidecars, which carry vault pages, out of every other user's
-# reach.
-StateDirectory=webmail
-StateDirectoryMode=0700
-UMask=0077
-NoNewPrivileges=true
-PrivateDevices=true
-PrivateTmp=true
-ProtectSystem=strict
-ProtectHome=true
-ProtectKernelTunables=true
-ProtectKernelModules=true
-ProtectControlGroups=true
-ProtectClock=true
-ProtectHostname=true
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-RestrictNamespaces=true
-RestrictRealtime=true
-LockPersonality=true
-SystemCallArchitectures=native
-
-[Install]
-WantedBy=multi-user.target
+```sh
+sudo install -m 0644 systemd/webmail.service /etc/systemd/system/webmail.service
 ```
+
+Then:
+
+
 
 Install and start:
 

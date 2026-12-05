@@ -1,6 +1,6 @@
 # Derived documentation sections are generated, not asserted
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** doc-tests-deleted
 

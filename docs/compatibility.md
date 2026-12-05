@@ -61,43 +61,83 @@ are rejected at startup** rather than ignored.
 
 ### HTTP routes
 
-Registered in `internal/server/routes.go`. Every route below keeps its path and
-method for the life of 1.x.
+Registered in `internal/server/routes.go`. The inventory below is generated from
+that file by `cmd/docsgen` (`./scripts/docs.sh`) — edit the router, never this
+block. Every route in it keeps its path and method for the life of 1.x.
 
-Unauthenticated (needed before a session exists, and by the service worker):
-
-| Route | Purpose |
+<!-- begin:routes -->
+| Route | Access |
 | --- | --- |
-| `GET /` | landing page (redirects to the sign-in form) |
-| `GET /login`, `POST /login` | sign-in form and submission |
-| `GET /static/` | static assets |
-| `GET /sw.js` | service worker |
-| `GET /manifest.webmanifest` | PWA manifest |
-| `GET /healthz` | liveness probe: `200` whenever the process is serving, consulting no dependency |
-| `GET /readyz` | readiness probe: `200` when the storage backend answers within 2s, `503` otherwise |
+| `GET /calendar` | session |
+| `POST /calendar/delete` | session |
+| `GET /calendar/delete/confirm` | session |
+| `GET /calendar/event` | session |
+| `GET /calendar/new` | session |
+| `POST /calendar/save` | session |
+| `POST /calendar/visibility` | session |
+| `GET /compose` | session |
+| `GET /compose/draft` | session |
+| `POST /compose/draft` | session |
+| `POST /compose/draft/discard` | session |
+| `GET /compose/draft/discard/confirm` | session |
+| `GET /compose/draft/resume` | session |
+| `GET /compose/forward` | session |
+| `GET /compose/reply` | session |
+| `GET /compose/reply-all` | session |
+| `POST /compose/send` | session |
+| `GET /contacts` | session |
+| `POST /contacts/delete` | session |
+| `GET /contacts/delete/confirm` | session |
+| `GET /contacts/edit` | session |
+| `GET /contacts/list` | session |
+| `POST /contacts/save` | session |
+| `GET /filters` | session |
+| `POST /filters/activate` | session |
+| `POST /filters/build` | session |
+| `POST /filters/check` | session |
+| `POST /filters/delete` | session |
+| `GET /filters/delete/confirm` | session |
+| `POST /filters/save` | session |
+| `GET /filters/script` | session |
+| `GET /healthz` | public |
+| `GET /leave` | session |
+| `GET /login` | public |
+| `POST /login` | public |
+| `POST /logout` | session |
+| `GET /mail` | session |
+| `POST /mail/attention` | session |
+| `POST /mail/bulk/delete` | session |
+| `GET /mail/bulk/delete/confirm` | session |
+| `POST /mail/bulk/flag` | session |
+| `POST /mail/bulk/move` | session |
+| `POST /mail/invitation` | session |
+| `GET /mail/message` | session |
+| `GET /mail/message/attachment` | session |
+| `POST /mail/message/delete` | session |
+| `GET /mail/message/delete/confirm` | session |
+| `POST /mail/message/flag` | session |
+| `POST /mail/message/images` | session |
+| `GET /mail/message/part` | session |
+| `GET /mail/messages` | session |
+| `GET /mail/search` | session |
+| `GET /mail/updates` | session |
+| `GET /manifest.webmanifest` | public |
+| `GET /readyz` | public |
+| `GET /settings` | session |
+| `POST /settings` | session |
+| `POST /settings/identities` | session |
+| `POST /settings/identities/delete` | session |
+| `GET /settings/identities/delete/confirm` | session |
+| `GET /static/` | public |
+| `GET /sw.js` | public |
+| `POST /undo/{id}` | session |
+| `GET /{$}` | public |
+<!-- end:routes -->
 
-Authenticated:
-
-| Route family | Purpose |
-| --- | --- |
-| `GET /mail`, `GET /mail/messages` | mailbox and paginated message list |
-| `GET /mail/message`, `POST /mail/message/images` | message view and on-demand remote images |
-| `POST /mail/message/delete`, `POST /mail/message/flag` | expunge and flag |
-| `GET /mail/message/part`, `GET /mail/message/attachment` | body parts and attachments |
-| `POST /mail/invitation` | RSVP to an iMIP invitation |
-| `GET /mail/search` | search |
-| `GET /mail/updates` | realtime change notification (long poll) |
-| `GET /compose`, `GET /compose/reply`, `GET /compose/reply-all`, `GET /compose/forward` | compose forms |
-| `POST /compose/send`, `POST /compose/draft` | send and save-draft |
-| `GET /settings`, `POST /settings` | settings |
-| `POST /settings/identities`, `POST /settings/identities/delete` | send-as identities |
-| `GET /contacts`, `GET /contacts/list`, `GET /contacts/edit` | address book |
-| `POST /contacts/save`, `POST /contacts/delete` | address-book writes |
-| `GET /calendar`, `GET /calendar/new`, `GET /calendar/event` | calendar views and editor |
-| `POST /calendar/save`, `POST /calendar/delete`, `POST /calendar/visibility` | calendar writes |
-| `GET /filters`, `GET /filters/script` | rules and raw Sieve |
-| `POST /filters/save`, `/check`, `/activate`, `/delete`, `/build` | rules writes |
-| `POST /logout` | sign out |
+`public` routes answer before a session exists: the landing redirect, the
+sign-in form, the static assets, the service worker, the PWA manifest and the
+two probes. `session` routes sit behind the signed-in session, which is where
+every mail, calendar, contacts, settings and filter surface lives.
 
 **One row has left this table as part of the 2.0 line.** `GET /help` — the
 keyboard-shortcut page — was removed at operator direction, and the removal

@@ -49,6 +49,7 @@ change of status is recorded.
 | [0024](0024-server-package-split.md) | Stop the `internal/server` split at step 0: keep `internal/mailbox` as the handler vocabulary, extract neither `internal/mailstore` nor `internal/calendarview`, and export no production type for a test. | accepted |
 | [0025](0025-geometry-baseline-tolerances.md) | Pin the geometry baseline's tolerances at 2px, 2 percentage points and 0px, each for a stated failure it prevents. | accepted (v1.10) |
 | [0026](0026-envelope-cache-date-index.md) | Carry the envelope list order in one composite date index (`internaldate DESC` nulls-last plus a `uid` tiebreak) and drop the seven columns nothing read, rather than add a sort-date column or a functional index. | accepted (v1.11) |
+| [0027](0027-documentation-is-generated-or-pruned.md) | Generate documentation from code or leave it to review — never test prose; three tiers with declared precedence, one record per release and per closed phase. | accepted (v2.0) |
 
 ## Superseded decisions
 

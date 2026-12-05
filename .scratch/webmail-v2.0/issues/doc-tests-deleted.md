@@ -1,6 +1,6 @@
 # The six prose-reading tests are deleted; code facts are generated instead
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** none
 
