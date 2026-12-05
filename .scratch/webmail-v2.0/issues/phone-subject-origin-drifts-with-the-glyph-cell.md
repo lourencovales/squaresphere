@@ -1,6 +1,6 @@
 # 03: The phone row's subject origin moves with the glyph cell
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** none
 
@@ -75,11 +75,27 @@ zero, one and two glyphs; the control run — the same page with the old `auto`
 track re-imposed — reads 120/136/156, which is the ticket's 0/16/36px drift. The
 harness was thrown away; the control is what makes the pair evidence.
 
-**Outstanding:** `tools/browser-smoke/geometry-baseline.json` was not regenerated,
-because `-update` needs the dev stack (credentials live in
-`/home/claude/webmail-dev/dev.env`, absent in the agent VM). Until it runs, the
-lane will report `mail.subject-lane` 36px under its committed value at 390 and 768
-(the old content-sized numbers) and `mail.phone-subject-drift` has no baseline
-entry. One `-update` against the dev stack closes both, and the drift must read 0.
-The new metric needs a fixture row with a flag *and* an attachment, and says so
-rather than measuring around a fixture that lacks them.
+**2026-12-05 — closed in the app run the harness could not give.** With the dev
+stack rebuilt (Postgres, the dev env file and the three accounts), the lane ran
+against `http://127.0.0.1:8092`:
+
+- `./geometry -check` failed 12 numbers before the rebaseline: the four phone
+  lanes 36px under their committed value (`mail.subject-lane` 156/534 →
+  120/498, `search.subject-lane` 148/526 → 112/490) and the four new
+  `mail.phone-subject-drift` entries with no baseline. That is the CSS change,
+  exactly, and nothing else in the guard moved.
+- `./geometry -update` then wrote 356 numbers, with the drift at **0px** on every
+  phone viewport and scheme. `-check` is clean: 356 pass, 0 fail.
+
+The fixture had to supply the shape the metric reads. `seed-mail.sh` now flags the
+corpus's `rfc822-attachment` message, and that message gained a real
+`Content-Disposition: attachment` part — a `message/rfc822` part is not an
+attachment by the server's own verdict (`$HasNoAttachment`), so a flag on it
+alone rendered one glyph. That makes the three rows the metric compares: no
+glyph, one glyph, and both.
+
+One number in the rebaseline is not this ticket's: `contacts.list-form-top` moved
+523.3 → 525.1px at 1440 and 2560, twice per theme. That page samples the CardDAV
+address book, so its list height follows an external service; the guard absorbs
+it, and the lane inherits the exposure (a contacts change moves a geometry
+number). Filed below as a note rather than fixed here.

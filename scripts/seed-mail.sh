@@ -98,7 +98,20 @@ try:
     )
     existing = data[0].split() if typ == "OK" and data and data[0] else []
 
+    # One attachment-case message is flagged, so the list carries the three row
+    # shapes the phone geometry guard compares: no glyph, one glyph, and both a
+    # flag and an attachment. Without it a drift measured across "both" cannot be
+    # seen at all, and the guard would quietly measure a fixture that cannot fail.
+    def flag_one_attachment() -> None:
+        typ, data = conn.search(None, "HEADER", "X-Corpus-Case", "rfc822-attachment")
+        if typ != "OK" or not data or not data[0]:
+            raise SystemExit(f"{account} {mailbox}: the fixture has no rfc822-attachment message to flag")
+        typ, stored = conn.store(data[0].split()[0], "+FLAGS", "(\\Flagged)")
+        if typ != "OK":
+            raise SystemExit(f"{account} {mailbox}: STORE \\Flagged failed: {typ} {stored}")
+
     if len(existing) == len(files):
+        flag_one_attachment()
         print(f"{account} {mailbox}: already seeded ({len(existing)} messages); nothing to do")
         raise SystemExit(0)
     if existing:
@@ -114,6 +127,7 @@ try:
         ) + '"'
         with open(os.path.join(corpus, name), "rb") as fh:
             conn.append(mailbox, None, internaldate, fh.read())
+    flag_one_attachment()
     print(f"{account} {mailbox}: appended {len(files)} fixture messages")
 finally:
     try:

@@ -96,6 +96,12 @@ def build(index: int) -> tuple[str, str, bytes]:
             "\r\n"
             f"Body of the attached message {tag}.\r\n"
         )
+        # The message carries an attached message *and* a file attachment with an
+        # explicit disposition. The second is what makes this the corpus's
+        # both-glyphs row once seed-mail.sh flags it: a message/rfc822 part is not
+        # an attachment by the server's own verdict ($HasNoAttachment), so a flag
+        # on it alone renders one glyph, and the phone geometry guard needs a row
+        # with two.
         body = (
             f"--{boundary}\r\n"
             "Content-Type: text/plain; charset=utf-8\r\n"
@@ -107,6 +113,12 @@ def build(index: int) -> tuple[str, str, bytes]:
             "Content-Transfer-Encoding: 7bit\r\n"
             "\r\n"
             f"{inner}"
+            f"--{boundary}\r\n"
+            "Content-Type: text/plain; charset=utf-8\r\n"
+            "Content-Transfer-Encoding: 7bit\r\n"
+            'Content-Disposition: attachment; filename="notes.txt"\r\n'
+            "\r\n"
+            f"An attached note for {tag}.\r\n"
             f"--{boundary}--\r\n"
         ).encode("utf-8")
     elif case == "html-only":

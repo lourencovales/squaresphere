@@ -218,8 +218,9 @@ in this directory).
 
 ### What it measures
 
-352 numbers: 10 whole-page routes × 4 viewports × 2 colour schemes, less the
-metrics a viewport does not have. The calendar is five of those routes — the
+356 numbers: 10 whole-page routes × 4 viewports × 2 colour schemes, less the
+metrics a viewport does not have (and plus the phone-only ones, such as
+`mail.phone-subject-drift`). The calendar is five of those routes — the
 month grid, the week, day and agenda views, and the event form — because its
 views size themselves independently: the month and week grids follow the window's
 height, the day grid and the agenda cap themselves at a reading measure, and a
