@@ -1,6 +1,6 @@
 # .scratch collapses to one record per closed version
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** adr-documentation-doctrine
 

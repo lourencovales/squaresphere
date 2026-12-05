@@ -26,20 +26,25 @@ someone finding the work tractable:
 
 ## Context
 
-Multi-account support was on the future-work list (`.scratch/webmail-v1.11/backlog.md`)
+Multi-account support was on the project's future-work list — the v1.11 phase recorded it and
+left it out of scope ([`record.md`](../../.scratch/webmail-v1.11/record.md)) —
 on the strength of two beliefs, both of which turned out to be wrong: that the
 project should follow Roundcube here, and that aerion — a multi-account Go mail
 client whose design lessons this repo has borrowed before — was prior art for
-doing it. A feasibility pass established the cost of the change
-(runtime recon in [`.scratch/multi-account/runtime.md`](../../.scratch/multi-account/runtime.md),
-data-model recon in
-[`.scratch/multi-account/data-model.md`](../../.scratch/multi-account/data-model.md), the aerion
-comparison in [`.scratch/multi-account/aerion.md`](../../.scratch/multi-account/aerion.md)),
-and a verification pass against a Roundcube checkout established what the
-reference implementation actually does
-([`.scratch/multi-account/roundcube.md`](../../.scratch/multi-account/roundcube.md)).
+doing it. A feasibility pass read the runtime, the data model and aerion's schema
+at HEAD, and a verification pass read a Roundcube checkout. What they established
+is inlined here rather than linked: the three structural findings below are the
+cost record, each cited to the code itself; the Roundcube evidence is quoted
+under *The decisive evidence*; and the aerion comparison sits under *Rejected
+alternative, recorded with its cost*. The recon notes are not carried in the tree; they are in git history under the deleted
+`multi-account/` scratch directory.
+
 Three structural findings are kept here because they are the cost record, and
-because one of them is an invariant the code relies on without asserting it.
+because one of them is an invariant the code relies on without asserting it. The
+recons found every key in the runtime — the pool registry, the watcher map, the
+sync single-flight, the per-username draft/sent mutexes and the ManageSieve
+connection cache — built from the bare username, and no account column anywhere
+in the three cache tables.
 
 **1. The account is implied by the session, nowhere named.** Of the 65 routes
 registered at [`internal/server/routes.go:38-157`](../../internal/server/routes.go),
@@ -85,16 +90,15 @@ B's INBOX as a UIDVALIDITY change against account A's and wipe it.
 no running app, so everything above is read from code, not measured. The 65/57
 route count and the `auth.go`, `registry.go`, `config.go` and `envelopes.go` line
 numbers were re-checked while writing this. The per-request statement counts in
-[`.scratch/webmail-v1.11/issues/10-auth-round-trips.md`](../../.scratch/webmail-v1.11/issues/10-auth-round-trips.md)
+[`.scratch/webmail-v1.11/record.md#10-auth-round-trips`](../../.scratch/webmail-v1.11/record.md#10-auth-round-trips)
 come from the repo's own recorded measurement and were not re-traced.
 
 ## The decisive evidence: Roundcube does not do this
 
 The feature was conditional. The operator's position was: *if Roundcube does it,
-I'd like to implement it as well.* The verification
-([`.scratch/multi-account/roundcube.md`](../../.scratch/multi-account/roundcube.md),
-Roundcube `master` at `3b0246e0`, `RCMAIL_VERSION` = `1.8-git`, latest release
-1.7.7) found that **Roundcube core does not support multiple mail accounts per
+I'd like to implement it as well.* The verification (Roundcube `master` at
+`3b0246e0`, `RCMAIL_VERSION` = `1.8-git`, latest release 1.7.7) found that
+**Roundcube core does not support multiple mail accounts per
 user**, so the condition failed. This, not the implementation cost, is why the
 feature is rejected.
 
@@ -236,10 +240,9 @@ double-count one person as two while still under-counting real demand.
 
 Two further alternatives were considered and rejected. **Copying aerion's model**
 is the wrong template: aerion is a single-user desktop client — one process per
-user, local SQLite, the OS keychain, and no tenant column anywhere
-([`.scratch/multi-account/aerion.md`](../../.scratch/multi-account/aerion.md)).
-Its flat, account-keyed schema (an `accounts` row carrying host/port/security/
-auth type/order, `account_id` on every mail table with `ON DELETE CASCADE`) is
+user, local SQLite, the OS keychain, and no tenant column anywhere. Its flat,
+account-keyed schema (an `accounts` row carrying host/port/security/auth type/order,
+`account_id` on every mail table with `ON DELETE CASCADE`) is
 good design *for that product* and non-transferable to this one: a multi-tenant
 server needs a global connection and watcher budget aerion never had, which is
 exactly the axis on which its per-account limits do not compose. **Letting a

@@ -25,8 +25,9 @@ import (
 // Every surface renders as a full document; an htmx region swap is an
 // OPTIMISATION over that one composition, never a different document. The
 // invariant, and the one place it is defined, is oneComposition below — later
-// tickets must not restate it, so that they cannot drift from it. The scope doc
-// it comes from is `.scratch/recon/one-composition-scope.md` §1.2.
+// tickets must not restate it, so that they cannot drift from it. It came from the
+// v2.0 recon's finding that 29 GET routes across 8 document skeletons had drifted
+// into 17 conforming and 12 divergent surfaces (ADR-0020).
 
 // compositionEntryPath is one of the ways a reader reaches a surface: the three
 // the invariant says must agree.

@@ -225,8 +225,8 @@ the cache, the sync ladder and the request deadline meet, then twelve should-fix
 and nice-to-have findings, mostly duplication, dead weight and one
 migration-posture change. Four lane merges (`85fc007`, `1b96eab`, `fdfb1ed`,
 `242ce57`) carry them. The audit's report is not carried on `main`, so every
-finding is restated in its ticket under `.scratch/webmail-v1.11/issues/`, and
-the seven findings that rested on a timing, query-plan or wire-protocol
+finding is restated under its own heading in `.scratch/webmail-v1.11/record.md`,
+and the seven findings that rested on a timing, query-plan or wire-protocol
 hypothesis opened with a reproduction whose result decided the fix.
 
 - **User-visible fixes.** A named `text/plain` part is an attachment *and* a body
@@ -451,8 +451,8 @@ claimed.
   fragment.
 - Recorded but not changed: pane surfaces (Compose, Settings, Filters, Contacts,
   Calendar, Help) keep no history entry, and their whole-page renders remain
-  shell-less. The audit in `.scratch/webmail-v1.7.1/` lists these, the
-  service-worker banner loss after a body swap, and `nav.js` not re-running.
+  shell-less. The v1.7.1 record lists these, the service-worker banner loss after a
+  body swap, and `nav.js` not re-running.
 
 Verification: `gofmt`, `CGO_ENABLED=0 go build ./...`, `go vet ./...` and
 `go test ./...` clean; `./scripts/check-gate.sh` green; browser smoke adds a
@@ -901,7 +901,8 @@ probes and tests and had the results reviewed, then fixed what it found. No P0/P
   probes run rather than described: the full suite under the race detector, the 47
   hostile sanitizer probes, a direct CSS `image(`/`url(` probe, and a seeded
   browser smoke against the rebuilt binary. Findings and evidence live in
-  `.scratch/webmail-v1.0/security-audit-v2/` and ticket `03`.
+  `.scratch/webmail-v1.0/record.md#03-independent-security-review` (the evidence
+  bundle itself is in git history beside that record, as `security-audit-v2/`).
 - **The login CSRF cookie is host-bound.** The anonymous double-submit cookie is
   renamed `__Host-webmail_csrf`, so a sibling subdomain can no longer plant or
   overwrite it.

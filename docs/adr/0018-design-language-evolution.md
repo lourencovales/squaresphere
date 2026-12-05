@@ -2,8 +2,11 @@
 
 ## Context
 
-The v1.9 port of parcel's UI lessons (`.scratch/webmail-v1.9/spec.md`, evidence
-in [`.scratch/webmail-v1.9/parcel-analysis.md`](../../.scratch/webmail-v1.9/parcel-analysis.md))
+The v1.9 port of parcel's UI lessons
+([`.scratch/webmail-v1.9/record.md#01-adr-design-language`](../../.scratch/webmail-v1.9/record.md#01-adr-design-language);
+the evidence was a pixel-measured analysis of parcel's four marketing screenshots plus a
+source read of parcel and of this repo, and it is in git history under
+`.scratch/webmail-v1.9/`)
 found that the direction ADR-0016 set — everforest, flat, borders not shadows,
 one accent — forbids the exact mechanisms parcel uses for quiet hierarchy:
 state glyphs, a second chroma for starring, chips, and colour-encoded reply

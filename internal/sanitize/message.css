@@ -36,8 +36,8 @@
    * allows it and the message does not ship dark styling of its own (see
    * sanitize.SelfDarkStyling).
    *
-   * Three deliberate differences from aerion's version of this rule
-   * (.scratch/aerion-lessons/dark-reader-research.md:34-50):
+   * Three deliberate differences from aerion's version of this rule (the comparison
+   * was recorded in the scratch research notes, now in git history):
    * - invert(1), not a per-theme fraction. A partial invert leaves near-white near-
    *   white and needs the per-theme --dark-mail-bg-l/--dark-mail-saturate/
    *   --dark-mail-hue knobs aerion carries; at 1 the surface is exactly the

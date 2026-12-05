@@ -70,7 +70,7 @@ suspicious of the remaining prose:
    the DTSTAMP is stripped.
 4. The inline-style allowlist admitted `image(//host/…)`.
 
-**Open findings** are listed in `.scratch/webmail-v1.0/issues/10-security-followups.md`,
+**Open findings** are listed in `.scratch/webmail-v1.0/record.md#10-security-followups`,
 including the service-worker page cache, `image/svg+xml` served inline, the
 login-lockout race and fixed window, and the vault AAD not binding row identity.
 Read that list: those are the places the first pass thought were weakest.

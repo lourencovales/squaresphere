@@ -1,6 +1,6 @@
 # ADR-0027 records the documentation doctrine
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** docs-entry-map
 

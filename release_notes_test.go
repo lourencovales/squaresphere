@@ -60,8 +60,8 @@ The why, which is not part of the body.
 			want: "<a id=\"release-v1.2\"></a>\n\n- The shipped entry.",
 		},
 		{
-			name: "a tag absent from the file fails rather than publishing nothing",
-			tag:  "v9.9",
+			name:    "a tag absent from the file fails rather than publishing nothing",
+			tag:     "v9.9",
 			wantErr: true,
 		},
 		{

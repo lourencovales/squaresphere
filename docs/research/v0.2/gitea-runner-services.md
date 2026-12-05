@@ -22,18 +22,20 @@ rather than answers — **no pin strings or secret names have been invented.**
 ## What is confirmed in-repo (direct evidence)
 
 1. **Claim:** v0.2 is intended to run CI on `git.assilvestrar.club`, mirroring
-   hivedav. **Source:** `.scratch/webmail-v0.2/map.md`. **Support:** direct
+   hivedav. **Source:** the v0.2 map, in git history under `.scratch/webmail-v0.2/`
+   (the phase's outcome is in [`record.md`](record.md)). **Support:** direct
    evidence (map "Destination": "It runs its CI on `git.assilvestrar.club`,
    mirroring hivedav's workflow"). **Confidence:** high (in-repo).
 2. **Claim:** The reference CI is `hivedav` at
    `git.assilvestrar.club/lourenco/hivedav`, with `.gitea/workflows/ci.yaml` +
    a `Makefile`, shaped `test → build → release-on-tag`. **Source:**
-   `.scratch/webmail-v0.2/map.md` (Notes → "Reference CI"). **Support:** direct
+   the v0.2 map, in git history under `.scratch/webmail-v0.2/` (Notes → "Reference CI").
+   **Support:** direct
    evidence. **Confidence:** high (in-repo).
    - Note the filename given in the map is **`ci.yaml`**, not `ci.yml`.
 3. **Claim:** The repo has **no remote yet** ("the repo has no remote until
-   ticket 02"). **Source:** `.scratch/webmail-v0.2/map.md` (Notes → "Research
-   output"). **Support:** direct evidence; corroborated by `.git/config` having
+   ticket 02"). **Source:** the v0.2 map, in git history under
+   `.scratch/webmail-v0.2/` (Notes → "Research output"). **Support:** direct evidence; corroborated by `.git/config` having
    no `[remote]` section. **Confidence:** high (in-repo).
 4. **Claim:** The webmail repo currently has **no `.gitea/workflows/` directory
    and no `Makefile`**, and no local `hivedav` checkout exists at the paths
@@ -141,9 +143,10 @@ rather than answers — **no pin strings or secret names have been invented.**
 
 ## Sources
 
-- Kept (in-repo): `.scratch/webmail-v0.2/map.md` — authoritative in-repo
-  statement of the CI destination, the hivedav reference path/filename, and the
-  no-remote-until-ticket-02 fact.
+- Kept (in-repo): the v0.2 map, in git history under `.scratch/webmail-v0.2/` — the
+  authoritative in-repo statement of the CI destination, the hivedav reference
+  path/filename, and the no-remote-until-ticket-02 fact. The phase's outcome is in
+  [`record.md`](record.md).
 - Kept (in-repo): `docs/dev-environment.md` — the "no Docker in build/tests"
   posture and the local Postgres/test-account setup the CI must reconcile with.
 - Kept (in-repo): `.git/config` — confirms no remote configured.

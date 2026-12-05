@@ -531,7 +531,7 @@ func metricsJS(section string) string {
 // row reads 156px with no glyph, 140px with one and 120px with both. Measuring
 // row 0 would make the metric follow the fixture — a smoke run that appends an
 // iMIP invite to the top of INBOX moves it by 16px — so the drift is a property
-// of the stylesheet (still open, .scratch/webmail-v1.10/backlog.md item 5) and
+// of the stylesheet (still open, recorded in `.scratch/webmail-v1.10/record.md`) and
 // the lane that gets pinned is the glyph-free one.
 func mailMetrics(vp viewport, r raw) ([]found, error) {
 	if len(r.Rows) < 2 {

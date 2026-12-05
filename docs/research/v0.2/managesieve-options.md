@@ -131,7 +131,7 @@ observed.
 ## Missing evidence
 
 - Ticket 19's own acceptance criteria: I could not locate the ticket file under
-  `.scratch/webmail-v0.2/issues/` (no directory-listing tool), so scope is
+  `.scratch/webmail-v0.2/` (no directory-listing tool), so scope is
   inferred from the task description and `map.md` **[repo]**.
 - All external facts (RFC text, Dovecot/Pigeonhole docs, library viability,
   reference-server 4190/LMTP status) — see "Needs verification".
@@ -142,7 +142,8 @@ observed.
   no 4190), `docs/deployment.md` ("pure protocol client"; Dovecot notes),
   `docs/configuration.md` + `docs/adr/0003-session-password-vault.md` (`[imap]`
   shape; vault), `docs/blueprint.json` (pinned deps; `internal/imap` pattern),
-  `.scratch/webmail-v0.2/map.md` (feature is in v0.2).
+  the v0.2 map, in git history under `.scratch/webmail-v0.2/` (feature is in v0.2);
+  the phase's outcome is in [`record.md`](record.md).
 - **Referenced but NOT fetched (all `[UNVERIFIED — no web access]`):** RFC 5804;
   RFC 5228 and the extension RFCs listed above; Dovecot/Pigeonhole docs; the
   library leads in finding 6. Leads to verify, not evidence.

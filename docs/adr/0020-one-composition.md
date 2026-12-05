@@ -25,10 +25,8 @@ every consequence of that followed: a surface reached by Back could differ from
 the same surface reached by a click; a fragment's markup could drift from the
 page's because nothing compared them; `docs/compatibility.md` had to describe
 entry paths instead of routes, and nobody could tell which of the two was
-canonical. The v2.0 recon
-([`.scratch/recon/one-composition-scope.md`](../../.scratch/recon/one-composition-scope.md))
-measured 29 GET routes across 8 document skeletons, 17 conforming and 12
-divergent. Ticket 01 then made the divergence *asserted* rather than tolerated:
+canonical. The v2.0 recon measured 29 GET routes across 8 document skeletons, 17 conforming
+and 12 divergent. Ticket 01 then made the divergence *asserted* rather than tolerated:
 one invariant, one inventory, both in
 `internal/server/composition_internal_test.go`.
 
