@@ -87,3 +87,7 @@ aligned to the default idle TTL and deliberately independent of server
 configuration), dropping it and serving `static/offline.html` instead. The shell
 cache is public and unaffected. The decision above is not reopened; this tightens
 its point 3. Recorded in the threat model, boundary 6, and ticket 10.
+
+**Update (2026-12-05).** The threat model was deleted once its review closed;
+boundary 6's text is in git history with it, and `tests/integration` plus
+`internal/server/pwa_test.go` are what hold this decision now.

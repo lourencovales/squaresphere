@@ -5,6 +5,10 @@ the threat model's T6 describes the mitigation, not the trade it makes — and t
 one exists because the trade was re-litigated twice in a day from wrong premises
 about it.
 
+**Update (2026-12-05).** `docs/security/threat-model.md` was deleted once its
+review closed; T6's text is in git history, and the mitigation it described is
+this ADR plus `internal/server/login.go` and its tests.
+
 ## Context
 
 Sign-in is the one place an unauthenticated visitor spends a guess. The limiter
