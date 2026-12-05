@@ -187,7 +187,7 @@ its repository is archived read-only.
 | [`docs/blueprint.json`](docs/blueprint.json) | The plan of record as machine-readable JSON, frozen after v2.0. No rendering is committed. |
 | [`docs/compatibility.md`](docs/compatibility.md) | What is frozen, what is deprecated, and the support envelope. |
 | [`CHANGELOG.md`](CHANGELOG.md) | Every release with its notes; the per-release detail behind the feature matrix. |
-| [`docs/release-notes-v2.0.md`](docs/release-notes-v2.0.md) | The current release; earlier releases are `docs/release-notes-v*.md` beside it. |
+| [`CHANGELOG.md`](CHANGELOG.md) | The current release and every earlier one, each with its entries and its narrative. |
 | [`docs/benchmarks.md`](docs/benchmarks.md) | Measured numbers, the method, the hardware caveat. |
 
 ## Build and test

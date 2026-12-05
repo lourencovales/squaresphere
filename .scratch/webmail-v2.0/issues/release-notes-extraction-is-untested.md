@@ -1,6 +1,6 @@
 # 04: The release-notes extraction has a guard and has never been run
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** none
 

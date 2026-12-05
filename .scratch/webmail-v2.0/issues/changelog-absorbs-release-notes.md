@@ -1,6 +1,6 @@
 # CHANGELOG absorbs the nineteen release-notes files
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** none
 

@@ -6,7 +6,7 @@ new decision dependency, it does not reopen this one.
 ## Context
 
 v0.5 shipped the app as a server-rendered htmx application and left two accepted
-limitations ([`docs/release-notes-v0.5.md`](../release-notes-v0.5.md)): calendar
+limitations (the v0.5 release notes, now [in `CHANGELOG.md`](../../CHANGELOG.md#release-v0.5)): calendar
 alarms fire only while a tab is open, and there is no offline use. The reference
 CalDAV server exposes `sync-collection`/`sync-token`
 ([`docs/research/v0.5/radicale-calendar-capabilities.md`](../research/v0.5/radicale-calendar-capabilities.md)),
@@ -72,7 +72,7 @@ stands: point 1 rules out IndexedDB, a client renderer, and queued actions, and
 the consequences above say a client store "would be a new ADR". So `v0.6-2.1`
 stays deferred **until this decision is superseded** — an implementation cannot
 be a small code change against point 1, it needs its own decision record first.
-Recorded in [`docs/release-notes-v0.9.md`](../release-notes-v0.9.md).
+Recorded in [the v0.9 release notes](../../CHANGELOG.md#release-v0.9).
 
 ## Update (2026-10-13)
 

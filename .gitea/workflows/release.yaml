@@ -98,9 +98,11 @@ jobs:
           cat webmail-linux-amd64.sha256
       - name: extract release notes from CHANGELOG
         run: |
-          awk "/^## \[${RELEASE_TAG}\]/{found=1; next} \
-               /^## \[v[0-9]/{if(found) exit} found" \
-              CHANGELOG.md > release_notes.txt
+          # Tested in ./release_notes_test.go: the tag is compared as data, the
+          # body ends at the /release-body marker or the next `## [`, and an
+          # absent section exits 2 instead of publishing nothing.
+          ./scripts/release-notes.sh "$RELEASE_TAG" CHANGELOG.md \
+            > release_notes.txt
       - name: require release notes
         run: test -s release_notes.txt
       - name: create release

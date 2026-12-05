@@ -1,10 +1,15 @@
 # Changelog
 
-All notable changes to webmail are recorded here. The release workflow extracts
-the section matching the pushed tag (`## [vX.Y.Z]`) and uses it as the release
-body, so each released version needs a heading in exactly that form.
+All notable changes to webmail are recorded here: the shipped entries, then the
+release narrative that used to live in `docs/release-notes-v*.md`. The release
+workflow extracts the section matching the pushed tag (`## [vX.Y.Z]`) up to the
+`<!-- /release-body -->` marker and uses that as the release body, so each
+released version needs a heading in exactly that form and exactly one marker.
 
 ## [v2.0] - unreleased
+
+<a id="release-v2.0"></a>
+
 
 The 2.0 line's contract is the v1.0 one restated: the 1.x promises carry over,
 with the changes below. Entries land here as they ship, so a 1.x release does not
@@ -208,7 +213,12 @@ version a change belongs to.
   warning (`5c16fb7`). The dead `internal/deps` pin package, three hooks nothing
   dispatches and the slice `omitempty` tags are gone (`11f78f9`).
 
+<!-- /release-body -->
+
 ## [v1.11] - 2026-12-01
+
+<a id="release-v1.11"></a>
+
 
 Ponytail audit: **twenty findings, one per ticket, and no new feature.** A
 whole-repo quality audit ranked twenty defects against `5598173`; this phase paid
@@ -277,7 +287,12 @@ BUFFERS)` captured before and after, and the message-open benchmark is recorded
 in `docs/benchmarks.md`. No ticket closed `wontfix`: every reproduction showed
 the defect it was written for.
 
+<!-- /release-body -->
+
 ## [v1.10.0] - 2026-11-19
+
+<a id="release-v1.10.0"></a>
+
 
 UI composition: **one page grammar, one field primitive, one idiom per state.** No
 route, handler, htmx behaviour, palette or elevation change — twelve tickets,
@@ -341,7 +356,12 @@ fixtures moved to their own `FixtureCorpus` folder so the suite stops emptying
 `test1`'s INBOX, `cmd/geometry` added a committed 110-metric geometry baseline,
 and the design gates were tightened onto `DESIGN.md`.
 
+<!-- /release-body -->
+
 ## [v1.9.0] - 2026-11-17
+
+<a id="release-v1.9.0"></a>
+
 
 Information-design port: **parcel's lessons, not parcel's pixels.** Seven tickets,
 `4889427..50f6856`, on the existing server-rendered htmx and one-stylesheet
@@ -372,7 +392,12 @@ Verification: `go build ./...`, `go vet ./...` and `go test ./...` clean; browse
 smoke `cmd/smoke` exits 0 with every implemented check PASS/SKIP and `cmd/diag`
 reports no FAIL against the current tree.
 
+<!-- /release-body -->
+
 ## [v1.8.0] - 2026-11-07
+
+<a id="release-v1.8.0"></a>
+
 
 Post-v1.7 screenshot review: **three ranked findings, three fixes.** Template and
 CSS only — no route, handler or schema change — from an independent review of the
@@ -392,7 +417,12 @@ dev-environment's unreachable ManageSieve. Verification: `go build ./...`,
 `go vet ./...` and `go test ./...` clean; screenshots re-captured for the three
 changed surfaces.
 
+<!-- /release-body -->
+
 ## [v1.7.1] - 2026-11-04
+
+<a id="release-v1.7.1"></a>
+
 
 Navigation and history patch: **the URL names the page.** No schema, route,
 palette, geometry or client-script change — three markup attributes, two
@@ -435,7 +465,12 @@ Verification: `gofmt`, `CGO_ENABLED=0 go build ./...`, `go vet ./...` and
 `HISTORY` check that walks folder → message → Back → Forward and asserts the
 folder's rows return and the message returns inside the shell.
 
+<!-- /release-body -->
+
 ## [v1.7.3] - 2026-11-04
+
+<a id="release-v1.7.3"></a>
+
 
 Error-branch coverage: **the half of `internal/server` a user only meets when
 something is wrong.** Tests, plus one narrow seam change in the connection-pool
@@ -464,7 +499,12 @@ same registry.
 `./scripts/ci.sh` reports CI OK; `go build ./...`, `go vet ./...` and
 `go test ./...` clean.
 
+<!-- /release-body -->
+
 ## [v1.7.2] - 2026-11-04
+
+<a id="release-v1.7.2"></a>
+
 
 Coverage-floor patch: **the number the pre-release gate enforces is measured
 against code that is tested.** Maintenance only — tests, `docs/coverage.md` and
@@ -489,7 +529,12 @@ basis is unchanged (`scripts/ci.sh`, plain `go test ./... -coverprofile`, floor
 `internal/cache` 53.6% → 84.5%, `internal/storage/sqlite` 68.8% → 81.9%, module
 79.7% → 80.7%; `./scripts/ci.sh` passes.
 
+<!-- /release-body -->
+
 ## [v1.7] - 2026-10-30
+
+<a id="release-v1.7"></a>
+
 
 Visual density release: **the interface composes instead of stacking.** No
 protocol, storage, routing, interaction-model or colour change — v1.7 is CSS and
@@ -560,7 +605,12 @@ from one grammar instead of stretching blocks across whatever width it is given.
   target — and the calendar's delete confirmation keeps its v1.6 placement rather
   than centring.
 
+<!-- /release-body -->
+
 ## [v1.6] - 2026-10-30
+
+<a id="release-v1.6"></a>
+
 
 UX continuity and recovery release: **focus, history and recovery stop being
 accidental.** No schema, protocol or delete-semantics change; the six new routes
@@ -611,7 +661,12 @@ are additive, and the saved draft stays in `\Drafts` exactly as it always has.
   saving replaces the previous marker-tagged draft, so there is no draft list.
   Browser smoke remains in `tools/browser-smoke/` and outside CI.
 
+<!-- /release-body -->
+
 ## [v1.5] - 2026-10-28
+
+<a id="release-v1.5"></a>
+
 
 Triage release: **the list becomes a place to act.** No protocol, storage or
 security behaviour changed, with the deliberate exceptions named below — mail can
@@ -684,7 +739,12 @@ visual language is untouched: no token, no second accent, no shadow.
   token). Folder unread badges remain the pre-existing `0`. No threading, no
   Trash semantics, no focus page.
 
+<!-- /release-body -->
+
 ## [v1.4] - 2026-10-27
+
+<a id="release-v1.4"></a>
+
 
 Branding release: **the browser chrome joins the palette.** No mail, calendar,
 storage or protocol behaviour changed. The tab strip, the PWA title bar, the
@@ -720,7 +780,12 @@ is no drawing source in the repo and this version does not invent one. The
 external human security review (`v1.0-1.3`, part 3) remains outstanding and is
 not claimed by this release.
 
+<!-- /release-body -->
+
 ## [v1.3] - 2026-10-26
+
+<a id="release-v1.3"></a>
+
 
 Surface release: **the four remaining surfaces and the login page get their structure.** No
 mail, calendar, storage or security behaviour changed, with one deliberate exception — the
@@ -757,7 +822,12 @@ calendar now opens on the month view and reminder consent moved to Settings.
   styled native input, not a drag-and-drop zone. The duplicate To/Cc announcement when the
   recipient disclosure is open is deliberate.
 
+<!-- /release-body -->
+
 ## [v1.2] - 2026-10-26
+
+<a id="release-v1.2"></a>
+
 
 Design-language release: **the UI review's direction lands.** No mail, calendar or storage
 behaviour changed; what changed is how the app looks, how it behaves at phone width, and
@@ -796,7 +866,12 @@ Known, and deliberate: `theme-color`, the manifest and the app icons still hardc
 `#2b6cb0`; the message/compose/settings/calendar rewrites are not in this release; and the
 column headers leave the accessibility tree on phones (the cells describe themselves).
 
+<!-- /release-body -->
+
 ## [v1.0.2] - 2026-10-13
+
+<a id="release-v1.0.2"></a>
+
 
 Patch release: **the four deferred hardening items are closed.** Each is a
 mitigation the v1.0.x reviews recorded rather than forced; none was a release
@@ -825,7 +900,12 @@ blocker, and each now ships with a test.
 Verification: `./scripts/ci.sh` green (CGO-free build, `vet`, `-race` at the 80%
 coverage floor, integration suite), and the seeded browser smoke passed end to end.
 
+<!-- /release-body -->
+
 ## [v1.0.1] - 2026-10-13
+
+<a id="release-v1.0.1"></a>
+
 
 Patch release: **the security re-audit, executed this time.** v1.0's adversarial
 pass reasoned from source because the agent VM had no shell; this pass ran the
@@ -865,13 +945,18 @@ DTSTAMP-stripped replay acceptance.
 Verification: `./scripts/ci.sh` green (CGO-free build, `vet`, `-race` at the 80%
 coverage floor, integration suite), and the browser smoke passed end to end.
 
+<!-- /release-body -->
+
 ## [v1.0] - 2026-10-13
+
+<a id="release-v1.0"></a>
+
 
 Tenth release: **the stability promise.** v1.0 is not a feature milestone — it
 freezes the interfaces with a written deprecation policy, makes the thing
 operable (health endpoints, a tested upgrade path with a downgrade story), and
 writes down what its security rests on and then attacks it. Full notes:
-[`docs/release-notes-v1.0.md`](docs/release-notes-v1.0.md).
+[the v1.0 release notes](#release-v1.0).
 
 - **The v1.0 contract.** `docs/compatibility.md` freezes the config sections, HTTP
   routes and storage schema, states the deprecation policy, pins the support
@@ -905,7 +990,12 @@ writes down what its security rests on and then attacks it. Full notes:
   all corrected rather than left to flatter the code. The external human review is
   outstanding and the ticket is `ready-for-human`.
 
+<!-- /release-body -->
+
 ## [v0.9] - 2026-10-12
+
+<a id="release-v0.9"></a>
+
 
 Ninth release: **invitation-ledger correctness, retry UX, and hour-grid DST
 cosmetics**, plus the plan-of-record truth. The reply ledger survives every
@@ -939,20 +1029,25 @@ and the deferred offline work is recorded as blocked on a superseding ADR.
   verified against the tree (all shipped); `v0.6-2.3` (reply ledger) is struck
   from the deferred list; `v0.6-2.1` (queued actions/client-side calendar sync)
   stays deferred and is recorded as needing a superseding **ADR-0014**, which
-  gains a visible `Update (v0.9)` note; `v0.2-5` stays deferred. The historical
-  `docs/release-notes-v0.8.md` points at what v0.9 closed.
+  gains a visible `Update (v0.9)` note; `v0.2-5` stays deferred. The v0.8 notes,
+  now [above](#release-v0.8), point at what v0.9 closed.
 - **Verification.** `./scripts/ci.sh` `CI OK`; integration **32 PASS / 1 SKIP**;
   conformance **22/22 on Postgres and SQLite**; browser smoke **19 PASS / 1 SKIP,
   exit 0**; every ticket independently reviewed.
 - **Accepted limitations** (full list in
-  [`docs/release-notes-v0.9.md`](docs/release-notes-v0.9.md)): inherent —
+  [the v0.9 release notes](#release-v0.9)): inherent —
   unsigned invitations (no S/MIME), no sharing/ACLs, no horizontal scale-out,
   best-effort background reminders; open — queued actions/client-side calendar
   sync (`v0.6-2.1`), **deferred and blocked on superseding ADR-0014**;
   `RebuildSearchIndex` operator-run; SQLite short-term search folding; and the
   unchanged v0.7 SQLite single-writer/local-disk limits.
 
+<!-- /release-body -->
+
 ## [v0.8] - 2026-10-12
+
+<a id="release-v0.8"></a>
+
 
 Eighth release: **FTS5-backed SQLite search, a SQLite → Postgres store-migration
 tool, OFD locking enabled in code, a re-derivable removed-attendee `CANCEL`, and
@@ -988,7 +1083,7 @@ configuration change**.
   browser harness `CALENDAR-GRID` green (**18 PASS / 2 SKIP**); each ticket
   independently reviewed.
 - **Accepted limitations** (full list in
-  [`docs/release-notes-v0.8.md`](docs/release-notes-v0.8.md)): inherent —
+  [the v0.8 release notes](#release-v0.8)): inherent —
   invitations stay unsigned (no S/MIME), no calendar sharing/ACLs, no horizontal
   scale-out, background reminders best-effort; open — a whole-event edit still
   resets the per-attendee reply ledger, queued actions/client-side sync; and the
@@ -998,7 +1093,12 @@ configuration change**.
   DST zone that removes local midnight (e.g. `America/Havana`) are cosmetic. The
   v0.7 limitations (one SQLite writer, local disk) are unchanged.
 
+<!-- /release-body -->
+
 ## [v0.7] - 2026-10-12
+
+<a id="release-v0.7"></a>
+
 
 Seventh release: an **embedded SQLite storage backend** alongside Postgres, so a
 single-user or family install can run one binary and one file, and the CGO-free
@@ -1026,7 +1126,7 @@ there is **no schema change and no configuration change**.
   against both drivers, plus schema-drift checks for nullability and every
   `ON DELETE`.
 - **Accepted v0.7 limitations** (full list in
-  [`docs/release-notes-v0.7.md`](docs/release-notes-v0.7.md)): SQLite allows one
+  [the v0.7 release notes](#release-v0.7)): SQLite allows one
   writer at a time (a cold sync's batched write can make a concurrent `Touch`
   wait up to the 5 s busy timeout), it must live on local disk and per file is
   one instance (no horizontal scale-out), there is **no data-migration tool in
@@ -1035,7 +1135,12 @@ there is **no schema change and no configuration change**.
   on SQLite), and unix-second timestamps can flip an `expires_at` comparison
   inside the final second (irrelevant at multi-hour TTLs).
 
+<!-- /release-body -->
+
 ## [v0.6] - 2026-10-12
+
+<a id="release-v0.6"></a>
+
 
 Sixth release: **installable PWA, read-only offline, and background calendar
 reminders**, plus the v0.5 invitation hardening (ticket 09). No schema or
@@ -1060,14 +1165,19 @@ configuration change.
 - **Browser harness.** `tools/browser-smoke/cmd/smoke` gains `SW-REGISTERED` and
   `OFFLINE-PAGE`; the run is 18 PASS / 1 SKIP.
 - **Accepted v0.6 limitations** (full list in
-  [`docs/release-notes-v0.6.md`](docs/release-notes-v0.6.md)): offline is
+  [the v0.6 release notes](#release-v0.6)): offline is
   read-only and page-shaped (no queued actions, no client-side calendar sync);
   background reminders are best-effort (no push, no Notification Triggers); a
   whole-event edit resets the per-attendee reply ledger; and the v0.5
   limitations (unsigned invitations, remove-only `CANCEL`, no hour grid, no
   sharing/ACLs) are unchanged.
 
+<!-- /release-body -->
+
 ## [v0.5] - 2026-10-11
+
+<a id="release-v0.5"></a>
+
 
 Fifth release: **calendar depth, calendar alarms, and email-based invitations
 (iMIP)**, plus the two v0.4.1 bug fixes (first released here) and a versioned
@@ -1091,16 +1201,21 @@ browser smoke harness. No schema or configuration change.
   parsed master, preserving authored `EXDATE`/`RDATE`/`STATUS` and `ORGANIZER`.
 - **Browser harness.** `tools/browser-smoke/` nested module (`cmd/smoke`,
   `cmd/diag`); the main module keeps no browser dependency.
-- Docs: `docs/release-notes-v0.5.md`, ADR-0013, and
+- Docs: [the v0.5 release notes](#release-v0.5), ADR-0013, and
   `docs/research/v0.5/{imip-invitations,radicale-calendar-capabilities}.md`.
 - **Accepted v0.5 limitations** (full list in
-  [`docs/release-notes-v0.5.md`](docs/release-notes-v0.5.md)): invitations are
+  [the v0.5 release notes](#release-v0.5)): invitations are
   unsigned (no S/MIME, [ADR-0013](docs/adr/0013-imip-invitations.md)); the
   `DTSTAMP` tie-break and stale-`REQUEST` gate are deferred; calendar `CANCEL`
   is remove-only on the attendee side; alarms need an open tab; and there is no
   hour grid/drag-resize, sharing/ACLs, or offline/PWA.
 
+<!-- /release-body -->
+
 ## [v0.4] - 2026-10-11
+
+<a id="release-v0.4"></a>
+
 
 Fourth release: the **frontend runtime moves to htmx 4.0.0**. A
 behaviour-preserving port of the vendored htmx bundle, the explicit-inheritance
@@ -1131,13 +1246,18 @@ handling with server-rendered error fragments.
   including the integration suite green; each ticket independently reviewed.
 
 Accepted v0.4 limitations (see
-[`docs/release-notes-v0.4.md`](docs/release-notes-v0.4.md)): **granular upload
+[the v0.4 release notes](#release-v0.4)): **granular upload
 progress is dropped** (indeterminate indicator instead); the **browser smoke
 checklist is deferred** (not run in the agent VM; covered by automated
 fragment/status tests); htmx 4.x is upstream npm `next` until early 2027, but is
 vendored here at a pinned version.
 
+<!-- /release-body -->
+
 ## [v0.3] - 2026-10-10
+
+<a id="release-v0.3"></a>
+
 
 Third release: the **CalDAV calendar**. An agenda view of upcoming events,
 full event create/edit/delete, and timezone-aware recurrence with a
@@ -1168,14 +1288,19 @@ existing Radicale server and the session credential.
   (in-process CalDAV server driving the real client), and `CI OK`.
 
 Accepted v0.3 limitations (see
-[`docs/release-notes-v0.3.md`](docs/release-notes-v0.3.md)): a **series edit
+[the v0.3 release notes](#release-v0.3)): a **series edit
 rebuilds the master from the form model**, so authored `EXDATE`/`RDATE`/
 `STATUS` are not carried over and `ORGANIZER` is dropped; **"this and future"
 is out** (Radicale has no `THISANDFUTURE`); the calendar is **agenda-only** (no
 month/week/day views); and **invitations/RSVP, shared calendars, alarms
 (`VALARM`), and offline/PWA caching are out of scope**.
 
+<!-- /release-body -->
+
 ## [v0.2] - 2026-10-10
+
+<a id="release-v0.2"></a>
+
 
 Second release. Closes the v0.1 debt ledger (fast cold sync, per-mailbox
 realtime, on-screen delete/star, key rotation) and adds three named features
@@ -1228,7 +1353,7 @@ and a tag-triggered release job.
   injected, and publishes it.
 
 Accepted v0.2 limitations (see
-[`docs/release-notes-v0.2.md`](docs/release-notes-v0.2.md)): **live QUOTA
+[the v0.2 release notes](#release-v0.2)): **live QUOTA
 verification is deferred** (graceful-unavailable path only), **live ManageSieve
 verification is deferred** (config-gated + fake-verified only), **CardDAV
 discovery needs an edge fix** on the reference nginx/Radicale deployment, and the
@@ -1236,7 +1361,12 @@ discovery needs an edge fix** on the reference nginx/Radicale deployment, and th
 the **cap-2 IDLE policy** can churn watchers when two tabs view different
 folders.
 
+<!-- /release-body -->
+
 ## [v0.1] - 2026-10-08
+
+<a id="release-v0.1"></a>
+
 
 First tagged release. A self-hosted, single-binary IMAP/SMTP webmail in Go +
 htmx, built to sit on an existing postfix + dovecot + postgres stack.
@@ -1259,5 +1389,7 @@ htmx, built to sit on an existing postfix + dovecot + postgres stack.
 - Plugin seams and a typed hook bus (no plugin loading); unit + integration test
   pyramids with `-race` and coverage; measured benchmarks.
 
-See [`docs/release-notes-v0.1.md`](docs/release-notes-v0.1.md) for the full
+See [the v0.1 release notes](#release-v0.1) for the full
 notes and the accepted v0.1 limitations.
+
+<!-- /release-body -->
