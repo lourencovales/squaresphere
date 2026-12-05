@@ -29,8 +29,7 @@ func themeColourMetas(t *testing.T, body string) []themeColourMeta {
 // stylesheet: the tab strip, the PWA title bar, the splash and the icon must
 // carry the same --bg and surface/text tokens the app paints with. Reading them
 // from app.css is the point — a palette change that forgets the chrome then
-// fails here instead of drifting, the same rule TestDesignMDMatchesAppCSS
-// applies to the design document.
+// fails here instead of drifting.
 func chromeColours(t *testing.T) (lightBG, darkBG, darkSurface, darkText string) {
 	t.Helper()
 	rec := get(t, "/static/app.css")

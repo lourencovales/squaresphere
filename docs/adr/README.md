@@ -58,8 +58,8 @@ replacing ADR named, and a line here saying what it replaced and why.
 ## Keeping this index current
 
 **Adding an ADR means adding its row in the same commit.** The row is the number,
-one sentence stating the decision, and the status. `TestADRIndexListsEveryDecision`
-(`docs_adr_index_test.go`) fails when a `docs/adr/NNNN-*.md` file is on disk and no
-index row links to it, so a decision cannot land unindexed; a superseded or
-rejected decision changes its status in the same commit that changes its own
-status line.
+one sentence stating the decision, and the status. Nothing checks this index: the
+documentation doctrine ([ADR-0027](0027-documentation-is-generated-or-pruned.md))
+tests code, not prose, and the index was the last bookkeeping test standing. An
+unindexed ADR is now a review finding. A superseded or rejected decision changes
+its status in the same commit that changes its own status line.

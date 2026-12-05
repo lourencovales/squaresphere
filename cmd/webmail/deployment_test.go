@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -81,34 +80,6 @@ func TestSystemdUnitRestrictsFileModes(t *testing.T) {
 	// stricter only removes permissions the service does not use.
 	if umask != "0077" && umask != "077" && umask != "0077 " {
 		t.Errorf("UMask = %q, want 0077", umask)
-	}
-}
-
-// TestDeploymentDocMatchesShippedUnit keeps the runbook honest: an operator who
-// copies the unit out of docs/deployment.md must get the same hardening as one
-// who installs the shipped file, and UMask/StateDirectory are exactly the two
-// directives whose absence made the documented SQLite install fail.
-func TestDeploymentDocMatchesShippedUnit(t *testing.T) {
-	t.Parallel()
-
-	doc := readFile(t, filepath.Join("..", "..", "docs", "deployment.md"))
-	snippet := doc[strings.Index(doc, "[Unit]"):]
-	snippet = snippet[:strings.Index(snippet, "```")]
-
-	for _, key := range []string{"UMask", "StateDirectory", "ProtectSystem"} {
-		want, ok := unitDirective(t, readFile(t, unitPath), key)
-		if !ok {
-			t.Fatalf("%s is missing from %s", key, unitPath)
-		}
-		got, ok := unitDirective(t, snippet, key)
-		if !ok {
-			t.Errorf("the unit snippet in docs/deployment.md has no %s= directive, want the value "+
-				"the shipped unit uses (%s=%s)", key, key, want)
-			continue
-		}
-		if got != want {
-			t.Errorf("docs/deployment.md unit snippet has %s=%s, want %s=%s from %s", key, got, key, want, unitPath)
-		}
 	}
 }
 

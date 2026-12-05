@@ -439,12 +439,12 @@ decision, not an edit: it needs an ADR, and the release checklist checks this
 file against the tree before the release is tagged. Every interface named above
 is verified against the source rather than recalled.
 
-Since 2.0 the route tables and the one-document promise are also machine-checked:
-`internal/server/compatibility_contract_internal_test.go` parses this file out of
-the repository, expands the frozen route rows and asserts each is registered on
-the router, then reads the promise's four selectors off a rendered page per
-surface. The parser understands exactly the shape these tables have — a method and
-a path in backticks inside a table row's first cell, with a row's abbreviated
-sibling inheriting the method and directory of the route before it — so a new
-table gets checked by keeping that shape, and nothing here is parsed by guesswork.
-A row that promises a route the router does not serve fails the build.
+Since 2.0 the route tables and the one-document promise were machine-checked by
+`internal/server/compatibility_contract_internal_test.go`. That test is gone: the
+documentation doctrine ([ADR-0027](adr/0027-documentation-is-generated-or-pruned.md))
+tests code, not prose, and the route inventory it compared against is now
+generated from `internal/server/routes.go` by `cmd/docsgen` (`./scripts/docs.sh`)
+inside the marked block above. What remains hand-written here — the promises, the
+frozen families and the access rules — is reviewed, not asserted. A row that
+promises a route the router does not register is a review finding rather than a
+build failure.
