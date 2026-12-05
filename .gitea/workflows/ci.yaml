@@ -14,17 +14,11 @@
 # carries no path filters so a `v*` tag can never be skipped (gitea#34223).
 #
 # `.scratch/` is ignored: the suite reads none of it, so a commit that touches
-# only the issue workspace skips CI. `docs/` is NOT ignored, because the suite
-# reads two files under it. `TestBlueprintMDMatchesJSON`
-# (internal/server/blueprint_test.go) re-renders `docs/blueprint.json` and fails
-# when the committed `docs/BLUEPRINT.md` is stale, so a blueprint-only commit
-# has to run the suite — ignoring `docs/**` skipped the one test that guards the
-# plan of record, and a guard that cannot fire on its own drift is no guard.
-# Markdown is NOT ignored as a class either, because `TestDesignMDMatchesAppCSS`
-# (internal/server/assets_test.go) hand-parses DESIGN.md's `colors:` mapping and
-# fails when it drifts from the dark `:root` block in static/app.css; ignoring
-# `**.md` meant a DESIGN.md-only commit never ran the test that guards it. The
-# cost of both is a cache-warm test run on a docs commit.
+# only the issue workspace skips CI. `docs/` is not ignored for a subtler reason
+# than it once was: no test reads a document any more (ADR-0027 — documentation
+# is generated or reviewed, never tested), so a docs-only commit cannot break
+# the suite, but the filter is left as it is rather than widened to `**.md`,
+# because a documentation commit that also touches a `.go` file must still run.
 #
 # Auth: checkout uses the job's built-in GITEA_TOKEN, which is scoped to this
 # repository and expires with the job. There is deliberately no REPO_SECRET any

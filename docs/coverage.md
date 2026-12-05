@@ -263,9 +263,7 @@ module total for nine releases. What that pass left behind are the tests:
 - Writer error branches (`compose.Write` when the underlying writer fails) are
   unreachable without a failing writer; they are left to the happy-path
   round-trip tests rather than simulated IO errors.
-- **Nothing tests that `docs/blueprint.json` regenerates to the committed
-  `docs/BLUEPRINT.md`.** The render (`scripts/render-blueprint.py`) is a step a
-  human remembers, not a gate, and CI's `paths-ignore` still skips `docs/**`. If
-  a render-consistency test is ever added, `docs/**` must come out of
-  `.gitea/workflows/ci.yaml`'s `paths-ignore` at the same time, or the test never
-  runs on the commit that breaks it.
+- **Numbers in this file are not gated.** No test reads this document; coverage
+  is a measurement an agent records, not a gate that fires (ADR-0027). The
+  module total in the current picture was measured on the dev stack with
+  `./scripts/ci.sh`; a number nobody re-measured is history, not a claim.

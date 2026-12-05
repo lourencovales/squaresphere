@@ -1,6 +1,6 @@
 # docs/BLUEPRINT.md and its renderer are deleted
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** doc-tests-deleted
 

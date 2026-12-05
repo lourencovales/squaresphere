@@ -184,7 +184,7 @@ its repository is archived read-only.
 | [`DESIGN.md`](DESIGN.md) | The committed design rules the UI is held to. |
 | [`GLOSSARY.md`](GLOSSARY.md) | The domain vocabulary — one spelling per concept. |
 | [`docs/adr/README.md`](docs/adr/README.md) | Architecture decisions, indexed with their status. |
-| [`docs/BLUEPRINT.md`](docs/BLUEPRINT.md) | The plan of record, rendered from `docs/blueprint.json` by `scripts/render-blueprint.py`. |
+| [`docs/blueprint.json`](docs/blueprint.json) | The plan of record as machine-readable JSON, frozen after v2.0. No rendering is committed. |
 | [`docs/compatibility.md`](docs/compatibility.md) | What is frozen, what is deprecated, and the support envelope. |
 | [`CHANGELOG.md`](CHANGELOG.md) | Every release with its notes; the per-release detail behind the feature matrix. |
 | [`docs/release-notes-v2.0.md`](docs/release-notes-v2.0.md) | The current release; earlier releases are `docs/release-notes-v*.md` beside it. |
