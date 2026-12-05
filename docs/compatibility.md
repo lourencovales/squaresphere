@@ -16,8 +16,10 @@ v1.0 is **a stability promise, not a feature milestone**. It means:
    they may change.
 2. An operator can run it and upgrade it: health endpoints to probe, and a tested
    upgrade path with a stated downgrade story.
-3. The security properties are known: a threat model, an adversarial pass against
-   its mitigations, and a recorded external review.
+3. The security properties are known: they were established by a threat model, an
+   adversarial pass against its mitigations and a recorded external review. Those
+   documents are history now (git, at the v1.0 and v2.0 security work) — the
+   properties they found are held by the code and its tests, not by the prose.
 
 New features arrive as 1.x. v1.0 adds no new feature surface beyond the additive
 endpoints and tooling named below.

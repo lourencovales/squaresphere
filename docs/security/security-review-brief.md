@@ -40,7 +40,7 @@ storage backends.
 
 | # | Artefact | Why |
 | --- | --- | --- |
-| 1 | `docs/security/threat-model.md` | The claims you are testing. Fourteen threats, each naming where it is implemented and which test covers it, plus the accepted risks and the known gaps. |
+| 1 | the threat model (git history, `docs/security/threat-model.md` at v1.0) | The claims that were tested. Fourteen threats, each naming where it is implemented and which test covered it, plus the accepted risks and the known gaps. Retired from the tree once the review closed. |
 | 2 | `docs/compatibility.md` | The frozen interfaces — so you can tell a design decision from an oversight. |
 | 3 | `internal/sanitize/policy.go`, `css.go`, `remote.go` | The first XSS layer: the bluemonday policy, the inline-style allowlist, and the remote-image rewrite. |
 | 4 | `internal/server/message.go`, `internal/sanitize/render.go` | The second, authoritative layer: the `sandbox=""` srcdoc frame and its CSP. Per ADR-0005/0009 this is the boundary, not the sanitizer. |

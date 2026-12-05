@@ -1,6 +1,6 @@
 # 05: Three audit ledgers sit inside the threat model
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** none
 
@@ -58,3 +58,13 @@ review evidence.
 Filed from the documentation sweep. Deliberately **not** moved in the sweep's own
 commit: reorganising a security document is its own change with its own review,
 and a move made inside a docs-tidy commit is a move nobody re-reads.
+
+## Comments
+
+Resolved 2026-12-05 by deleting the document rather than moving its ledgers.
+`docs/security/threat-model.md` is gone at operator direction: security has been
+reviewed, and a model plus two audit ledgers describing passes that closed is
+history that no reader consults for today's code. The ledgers, the accepted
+risks and the known gaps are in git history with the rest of the v1.0 security
+work; `docs/compatibility.md` and `docs/security/security-review-brief.md` now
+say so instead of linking to a file that no longer exists.

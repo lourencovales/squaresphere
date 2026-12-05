@@ -24,7 +24,6 @@ restating it.
 | [`deployment.md`](deployment.md) | Prerequisites, database, systemd, TLS, Dovecot/Postfix, backup, upgrades. |
 | [`configuration.md`](configuration.md) | Every key, its `WEBMAIL_*` override and its default. |
 | [`compatibility.md`](compatibility.md) | What is frozen, how it may change, and the support envelope. Its route inventory is generated from the router. |
-| [`security/threat-model.md`](security/threat-model.md) | What the app defends, against whom, and what it accepts. |
 | [`CHANGELOG.md`](../CHANGELOG.md) | Every release: its shipped entries, then its release narrative. The release body is extracted up to the `<!-- /release-body -->` marker. |
 | [`../config.example.toml`](../config.example.toml) | The same keys as `configuration.md`, as a copyable file. |
 
@@ -49,7 +48,7 @@ restating it.
 | [`benchmarks.md`](benchmarks.md) | Measured numbers, the method, the hardware. Dated measurements, not a current picture. |
 | [`coverage.md`](coverage.md) | How coverage is measured, what is enforced and where it is deliberately thin. |
 | [`research/README.md`](research/README.md) | The primary-source briefs gathered before the blueprint, and the palette audit. Verbatim evidence; not maintained. |
-| [`security/security-review-brief.md`](security/security-review-brief.md) | The brief an external review worked from. |
+| [`security/security-review-brief.md`](security/security-review-brief.md) | The brief the external review worked from. The threat model it names, the v1.0 adversarial pass and the executing re-audit that closed against it are in git history: security was reviewed, and the documents that describe a review stop being current the day it closes. |
 | `.scratch/<version>/record.md` | What each closed phase decided, superseded and shipped, with one heading per ticket. |
 | `.scratch/<open-version>/issues/` | The open phase's tickets — the only live tickets in the repository. |
 
