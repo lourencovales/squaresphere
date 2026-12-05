@@ -1,6 +1,6 @@
 # The swap census regexes the whole package on every call
 
-**Status:** open
+**Status:** resolved
 **Type:** task
 **Blocked by:** none
 
@@ -38,3 +38,17 @@ names a handler, which has no definition to read" failure mode by construction.
 Done means: the census reads `internal/server` through `go/ast` (or a prebuilt
 index) once per process, both census tests keep passing on the same golden file,
 and the two census tests read under 1s under `-race` on the dev machine.
+
+## Comments
+
+**2026-12-05 — closed without the rewrite.** The go/ast replacement would take the
+two census tests from ~3.3s to ~1.5s under `-race`: about 3% of the package's
+~60s race wall clock, against 1,110 other tests that each build a server or render
+templates. The remaining argument for it was robustness (a regex cannot tell a
+handler's comment from its code), and that has not bitten in practice — the
+"route names a handler, which has no definition to read" failure mode fails the
+census loudly rather than silently, which is the behaviour a guard wants.
+
+The time went where it actually was instead: the per-site `pageAnswerRoutes` call
+(see "What landed") and the attachment tests' ten-second chunk budget, which is
+now overridable and armed at 200ms in tests.

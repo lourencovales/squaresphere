@@ -80,6 +80,11 @@ type Server struct {
 
 	// parts serves inline cid images; remotePolicy is the server-wide default
 	// when the user has no per-user preference.
+	//
+	// partBudget overrides partWriteChunkBudget's production ten seconds so a
+	// test can prove a stalled reader is released without waiting the full
+	// budget. Zero means the production value (see partWriteBudget).
+	partBudget   time.Duration
 	parts        PartSource
 	remotePolicy sanitize.RemotePolicy
 

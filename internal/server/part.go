@@ -186,7 +186,7 @@ func (s *Server) servePart(w http.ResponseWriter, r *http.Request, download bool
 	if !inline {
 		s.setDownloadHeaders(w, data)
 	}
-	if err := writePartBody(w, data.Bytes); err != nil {
+	if err := writePartBody(w, data.Bytes, s.partWriteBudget()); err != nil {
 		// Nothing can be written now: the client is gone, or it stopped reading
 		// for longer than one chunk's budget and the connection was aborted.
 		// Either way the handler returns, so the goroutine and the download's
@@ -201,15 +201,24 @@ func (s *Server) servePart(w http.ResponseWriter, r *http.Request, download bool
 	}
 }
 
+// partWriteBudget is how long one chunk has to reach the client on this server:
+// the production budget unless a test armed a shorter one.
+func (s *Server) partWriteBudget() time.Duration {
+	if s.partBudget > 0 {
+		return s.partBudget
+	}
+	return partWriteChunkBudget
+}
+
 // writePartBody writes body one chunk at a time, arming a fresh write deadline
 // before each chunk, and returns the first error. A per-chunk budget bounds a
 // stalled reader in seconds without ever cutting a download that is still
 // making progress, however slowly.
-func writePartBody(w http.ResponseWriter, body []byte) error {
+func writePartBody(w http.ResponseWriter, body []byte, budget time.Duration) error {
 	for len(body) > 0 {
 		chunk := body[:min(len(body), partWriteChunk)]
 		body = body[len(chunk):]
-		if err := setWriteDeadline(w, partWriteChunkBudget); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		if err := setWriteDeadline(w, budget); err != nil && !errors.Is(err, http.ErrNotSupported) {
 			return err
 		}
 		if _, err := w.Write(chunk); err != nil {

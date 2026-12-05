@@ -33,6 +33,12 @@ import (
 // being served out of the kernel's buffers.
 const stalledReaderBytes = 24 << 20
 
+// shortPartBudget is the chunk budget the attachment tests arm. It is short
+// enough that a stalled reader is released in a blink and long enough that a
+// loopback write never meets it, so what they assert is the release, not the
+// clock.
+const shortPartBudget = 200 * time.Millisecond
+
 // writeErrorWriter remembers the first write error a response produced, so a
 // test can assert why a response was aborted and not only that it ended.
 type writeErrorWriter struct {
@@ -82,6 +88,9 @@ func (d *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
 func attachmentServer(t *testing.T, parts PartSource) (url string, writeError func() error, handled <-chan struct{}) {
 	t.Helper()
 	s := remoteServer(t, &fakeMessageSource{}, parts)
+	// Arm a short chunk budget: the release path is what these tests prove, and
+	// the production ten seconds buys nothing they assert.
+	s.partBudget = shortPartBudget
 	errored := make(chan error, 1)
 	done := make(chan struct{})
 	rec := &writeErrorWriter{}
@@ -146,9 +155,9 @@ func TestPartStreamReleasesAClientThatStopsReading(t *testing.T) {
 		t.Errorf("write error = %v, want os.ErrDeadlineExceeded: the per-chunk deadline, not a "+
 			"closed connection, is what must release a stalled reader", err)
 	}
-	if released > partWriteChunkBudget+30*time.Second {
+	if released > shortPartBudget+30*time.Second {
 		t.Errorf("the stalled reader was released after %v, want about one chunk budget (%v)",
-			released, partWriteChunkBudget)
+			released, shortPartBudget)
 	}
 
 	// The response was aborted, not completed: the client cannot have the body.
@@ -156,6 +165,20 @@ func TestPartStreamReleasesAClientThatStopsReading(t *testing.T) {
 	drained, _ := io.Copy(io.Discard, conn)
 	if total := int64(512) + drained; total >= int64(len(body)) {
 		t.Errorf("the client received %d of %d bytes: the connection was not aborted", total, len(body))
+	}
+}
+
+// TestPartWriteBudgetDefaultsToTheProductionValue pins the fallback: a server
+// built without an override arms the ten-second budget, so the short one the
+// attachment tests use can never leak into a real deployment.
+func TestPartWriteBudgetDefaultsToTheProductionValue(t *testing.T) {
+	t.Parallel()
+
+	if got := (&Server{}).partWriteBudget(); got != partWriteChunkBudget {
+		t.Errorf("an unset partBudget arms %v, want the production %v", got, partWriteChunkBudget)
+	}
+	if got := (&Server{partBudget: shortPartBudget}).partWriteBudget(); got != shortPartBudget {
+		t.Errorf("partBudget = %v arms %v, want the override", shortPartBudget, got)
 	}
 }
 
@@ -167,7 +190,7 @@ func TestPartStreamRefreshesTheWriteDeadlinePerChunk(t *testing.T) {
 	body := bytes.Repeat([]byte("x"), 3*partWriteChunk)
 	rec := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
 
-	if err := writePartBody(rec, body); err != nil {
+	if err := writePartBody(rec, body, partWriteChunkBudget); err != nil {
 		t.Fatalf("writePartBody: %v", err)
 	}
 	if rec.Body.Len() != len(body) {
