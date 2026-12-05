@@ -47,9 +47,12 @@ test reads a document.**
 - **One record per release.** Release notes merge into `CHANGELOG.md`; an
   `<!-- /release-body -->` marker bounds what the release workflow extracts.
 - **One record per closed phase.** `.scratch/` collapses to a templated record
-  per closed version and per non-version effort, with one heading per ticket so
-  inbound links land. Full ticket bodies are not copied; git is the archive.
-  Non-version evidence cited by an ADR is inlined into the ADR.
+  per closed version, with one heading per ticket so inbound links land. Full
+  ticket bodies are not copied; git is the archive. A non-version effort
+  directory (`ui-audit/`, `recon/`, `multi-account/`, the `aerion-*` scans) gets
+  no record: it is deleted, and where a decision leans on it the evidence is
+  inlined into the ADR first. The operator chose to delete those outright, so
+  the ADR - not a record - is where their surviving content lives.
 - **Numbers are dated.** A measurement names its commit, date and machine, and no
   document claims to show a current picture it did not measure.
 

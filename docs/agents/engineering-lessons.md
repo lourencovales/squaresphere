@@ -2,8 +2,9 @@
 
 Twelve checks. Read this before you implement a ticket that cites a measurement,
 write a gate, or record a claim. The incidents behind them are in git history and
-in the per-ticket comments under `.scratch/webmail-v1.10/issues/` and
-`.scratch/ui-audit/`.
+in two records: [`.scratch/webmail-v1.10/record.md`](../../.scratch/webmail-v1.10/record.md)
+for the geometry and gate work, and the v1.9/v1.11 records for the review passes
+that produced them.
 
 ## Checks
 
