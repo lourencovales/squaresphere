@@ -564,18 +564,21 @@ element is never partially rounded.
   wide (a 1440px window's 1034px row), keeps that ceiling above it, and falls
   back to its `8rem` floor below, so a narrow pane pays the sender and not the
   subject.
-  Below `48rem` the row is five tracks — `1rem minmax(0, 5.5rem) auto
-  minmax(0, 1fr) 4.5rem` — and the arithmetic is deliberate: the sender's ceiling
-  was paid for out of the subject's lane when the lane kept a growth limit, so
-  the lane is `minmax(0, 5.5rem)` (zero floor, half of the identifying pair), the
-  two reserved glyph slots become one `auto` cell holding both glyphs, and the
-  subject is the widest thing in the row; search results keep their wider time
-  track and take it from the sender (`minmax(0, 4.5rem)`). The glyph cell is the
-  trade ADR-0018's fixed origins make at that width: a bare row pays only the two
-  gaps it sits between, a row with one glyph starts its subject 16px later and a
-  row with both 36px later
+  Below `48rem` the row is five tracks — `1rem minmax(0, 5.5rem)
+  var(--glyph-cell) minmax(0, 1fr) 4.5rem` — and the arithmetic is deliberate:
+  the sender's ceiling was paid for out of the subject's lane when the lane kept
+  a growth limit, so the lane is `minmax(0, 5.5rem)` (zero floor, half of the
+  identifying pair), the two reserved glyph slots become one cell holding both
+  glyphs, and the subject is the widest thing in the row; search results keep
+  their wider time track and take it from the sender (`minmax(0, 4.5rem)`). The
+  glyph cell is a fixed `2.25rem` — two glyphs plus their gap — in every row, so
+  the subject's origin is the same whether a row carries neither, one or both:
+  content-sizing it made the origin move 0/16/36px with the fixture and left the
+  list's left edge ragged (v2.0 ticket 03). A bare row pays the 36px it used to
+  keep, which is the price of one left edge
   (`TestAppCSSPhoneRowGivesTheSubjectTheWidestLane`,
-  `TestAppCSSMessageRowIsAFixedOriginGrid`). Above the breakpoint there are no row
+  `TestAppCSSMessageRowIsAFixedOriginGrid`), and the geometry lane pins the
+  drift at 0 (`mail.phone-subject-drift`). Above the breakpoint there are no row
   separators: the pitch (`2.75rem` default) and the fixed origins divide the rows,
   and only the semantic Earlier divider draws a rule. Below it every row is
   `44px` of one line, so adjacent rows are divided by a hairline `border` — the

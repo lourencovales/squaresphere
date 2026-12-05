@@ -143,70 +143,90 @@ func trackWidth(t *testing.T, track string) (px int, flexible bool) {
 	return 0, false
 }
 
-// TestAppCSSPhoneRowGivesTheSubjectTheWidestLane pins the phone row's lane split
-// (v1.10 ticket 05). The v1.9 row reserved two 1.25rem glyph tracks at every
-// width, so at 390px the two empty slots and their gaps cost 54px of the 348px
-// content box and the subject ellipsised after ~96px of ink — measured on
-// mail-390x844-light.png as "Fixture me…". The phone now spends one `auto` glyph
-// cell that holds both glyphs and costs nothing when the row carries neither but
-// the two gaps it sits between (8px):
-// ADR-0018's fixed reservation keeps its place on the wide grid, where it was
-// decided, and yields to legibility at 390px (recorded in the ticket).
+// phoneTrackWidth resolves a track's custom properties against the served
+// stylesheet, then reads it as the width it states.
+func phoneTrackWidth(t *testing.T, css, track string) (px int, flexible bool) {
+	t.Helper()
+
+	for {
+		open := strings.Index(track, "var(--")
+		if open < 0 {
+			break
+		}
+		close := strings.Index(track[open:], ")")
+		if close < 0 {
+			t.Fatalf("track %q has an unclosed var()", track)
+		}
+		name := track[open+len("var(") : open+close]
+		track = track[:open] + strconv.Itoa(tokenPx(t, css, name)) + "px" + track[open+close+1:]
+	}
+	return trackWidth(t, track)
+}
+
+// tokenPx reads one custom property the stylesheet declares and returns it in
+// pixels, so a test can compare a token with the box it describes.
+func tokenPx(t *testing.T, css, name string) int {
+	t.Helper()
+
+	for line := range strings.SplitSeq(css, "\n") {
+		value, ok := strings.CutPrefix(strings.TrimSpace(line), name+":")
+		if !ok {
+			continue
+		}
+		value = strings.TrimSuffix(strings.TrimSpace(value), ";")
+		px, flexible := trackWidth(t, value)
+		if flexible {
+			t.Fatalf("%s = %q, which is not a length", name, value)
+		}
+		return px
+	}
+	t.Fatalf("the stylesheet declares no %s", name)
+	return 0
+}
+
+// TestAppCSSPhoneRowGivesTheSubjectTheWidestLane pins the phone row's lane split.
+// The v1.9 row reserved two 1.25rem glyph tracks at every width, so at 390px the
+// two empty slots and their gaps cost 54px of the 348px content box and the
+// subject ellipsised after ~96px of ink — measured on mail-390x844-light.png as
+// "Fixture me…". One glyph cell replaced them (ADR-0018's fixed reservation
+// keeps its place on the wide grid, where it was decided).
 //
-// The sender lane widens from 4.5rem to 5.5rem because the sender is half of the
-// identifying pair; the time lane keeps its 4.5rem because the oldest label the
-// list prints ("Jan 2, 2006") already fills it.
-//
-// The floor is measured on the row the audit's 50 rows were: no state glyph, so
-// `auto` resolves to zero. 150px is the ticket's threshold and the rule meets it
-// at 156px. The worst case — flag and attachment, 2×1rem plus one gap — takes
-// 36px of that, leaving 120px, which is above the 96px the audit complained
-// about, so it is pinned at 116px (a floor that keeps it from getting worse).
-//
-// The bulk row is the rule the app actually lays out (`ViewList.Bulk = s.bulk !=
-// nil` is always true), and since v1.10 backlog item 5 it states the same five
-// tracks as the plain rule: the selection column's 1.75rem track and its gap are
-// gone below 48rem (`TestAppCSSPhoneRowSpendsNoTrackOnSelection`), which moved
-// this row's subject lane from 120px to 156px and its both-glyph case from 88px
-// to 120px.
+// Since v2.0 ticket 03 the cell is a fixed --glyph-cell, not `auto`. Content
+// sizing made the subject's origin move 0/16/36px with the fixture — a bare row
+// started its subject 36px right of a both-glyph row — so the list's left edge
+// was ragged. The cell holds two glyphs plus their gap in every row, and the
+// subject reads one width on all three shapes.
 func TestAppCSSPhoneRowGivesTheSubjectTheWidestLane(t *testing.T) {
 	css := servedStylesheet(t)
 
 	for _, tc := range []struct {
 		sel      string
 		template string
-		// minSubject is the floor the lane must hold on a row with no state glyph —
-		// the shape of every row whose message carries no attachment, and the case
-		// the audit's double ellipsis was about. A result row pays 1.5rem more for
-		// the folder label than the mail list's rows do; the bulk row no longer
-		// pays anything for the selection column below 48rem.
+		// minSubject is the floor the lane must hold. It is one number: with a
+		// fixed glyph cell the glyph count no longer changes the subject's share.
+		// A result row pays 1.5rem more for the folder label than the mail list's
+		// rows do.
 		minSubject int
-		// minSubjectBoth is the floor on a row carrying both a flag and an
-		// attachment, which spends the glyph cell's 36px (2×1rem plus one gap) out
-		// of the subject's share. It is a keep-it-from-regressing floor, not a
-		// target: 120px is the current truth on the rendered rows. Zero pins
-		// nothing.
-		minSubjectBoth int
 	}{
 		{
 			sel:        ".message-row",
-			template:   "1rem minmax(0, 5.5rem) auto minmax(0, 1fr) 4.5rem",
-			minSubject: 150,
+			template:   "1rem minmax(0, 5.5rem) var(--glyph-cell) minmax(0, 1fr) 4.5rem",
+			minSubject: 120,
 		},
 		{
-			sel:            ".message-rows[data-bulk] .message-row",
-			template:       "1rem minmax(0, 5.5rem) auto minmax(0, 1fr) 4.5rem",
-			minSubject:     150,
-			minSubjectBoth: 116,
+			sel:        ".message-rows[data-bulk] .message-row",
+			template:   "1rem minmax(0, 5.5rem) var(--glyph-cell) minmax(0, 1fr) 4.5rem",
+			minSubject: 120,
 		},
 		{
 			sel:        ".search-results .message-row",
-			template:   "1rem minmax(0, 4.5rem) auto minmax(0, 1fr) 6rem",
-			minSubject: 140,
+			template:   "1rem minmax(0, 4.5rem) var(--glyph-cell) minmax(0, 1fr) 6rem",
+			minSubject: 110,
 		},
 	} {
 		rule := cssRuleInMedia(t, css, "(max-width: 48rem)", tc.sel)
-		if got := strings.Join(gridTracks(t, rule), " "); got != tc.template {
+		tracks := gridTracks(t, rule)
+		if got := strings.Join(tracks, " "); got != tc.template {
 			t.Errorf("%s tracks at ≤48rem = %q, want %q", tc.sel, got, tc.template)
 		}
 		if strings.Contains(rule, "var(--glyph-slot)") {
@@ -216,53 +236,53 @@ func TestAppCSSPhoneRowGivesTheSubjectTheWidestLane(t *testing.T) {
 			t.Errorf(".message-row declares no phone column gap:\n%s", rule)
 		}
 
-		tracks := gridTracks(t, rule)
 		gaps := (len(tracks) - 1) * glyphGap
-		fixed, flexible, glyphTracks := 0, 0, 0
+		fixed, flexible := 0, 0
+		glyphTrack, glyphPx := "", 0
 		for _, track := range tracks {
 			if track == "auto" {
-				// The one glyph cell: sized by the glyphs it holds, and by nothing
-				// when the row holds none.
-				glyphTracks++
-				continue
+				t.Errorf("%s has a content-sized glyph track at ≤48rem; the subject's origin follows the fixture again:\n%s", tc.sel, rule)
 			}
-			px, flex := trackWidth(t, track)
+			px, flex := phoneTrackWidth(t, css, track)
 			if flex {
 				flexible++
 				continue
+			}
+			if strings.Contains(track, "--glyph-cell") {
+				glyphTrack, glyphPx = track, px
 			}
 			fixed += px
 		}
 		if flexible != 1 {
 			t.Fatalf("%s has %d flexible tracks; the row has one, the subject's", tc.sel, flexible)
 		}
-		if glyphTracks != 1 {
-			t.Fatalf("%s has %d auto glyph tracks at ≤48rem; the row has one cell holding both glyphs", tc.sel, glyphTracks)
+		if glyphTrack == "" {
+			t.Fatalf("%s has no --glyph-cell track at ≤48rem; the row has one cell holding both glyphs", tc.sel)
+		}
+		if want := 2*glyphBox + glyphGap; glyphPx != want {
+			t.Errorf("%s's glyph cell = %dpx, want %dpx (two %dpx glyphs plus one %dpx gap): a narrower cell clips the pair, a wider one is taken from the subject",
+				tc.sel, glyphPx, want, glyphBox, glyphGap)
 		}
 
 		subject := phoneRowContentWidth - fixed - gaps
 		// The sender is the lane just before the glyph cell — the track that
 		// starved the subject — and the time track is the other fixed lane that
 		// could: the subject's share must beat them both.
-		senderAt := slices.Index(tracks, "auto") - 1
-		sender, _ := trackWidth(t, tracks[senderAt])
-		timed, _ := trackWidth(t, tracks[len(tracks)-1])
+		senderAt := slices.Index(tracks, glyphTrack) - 1
+		sender, _ := phoneTrackWidth(t, css, tracks[senderAt])
+		timed, _ := phoneTrackWidth(t, css, tracks[len(tracks)-1])
 		if subject <= sender || subject <= timed {
 			t.Errorf("%s at %dpx leaves the subject %dpx against a %dpx sender and a %dpx time lane; the subject is the widest thing in the row",
 				tc.sel, phoneRowContentWidth, subject, sender, timed)
 		}
-
-		bothGlyphs := 2*glyphBox + glyphGap
-		subjectBoth := subject - bothGlyphs
-		t.Logf("%s at %dpx: subject %dpx with no glyph, %dpx with both", tc.sel, phoneRowContentWidth, subject, subjectBoth)
 		if subject < tc.minSubject {
-			t.Errorf("%s at %dpx leaves the subject %dpx on a row with no state glyph, under the %dpx the phone row owes it",
+			t.Errorf("%s at %dpx leaves the subject %dpx, under the %dpx the phone row owes it",
 				tc.sel, phoneRowContentWidth, subject, tc.minSubject)
 		}
-		if tc.minSubjectBoth > 0 && subjectBoth < tc.minSubjectBoth {
-			t.Errorf("%s at %dpx leaves the subject %dpx on a row carrying both a flag and an attachment, under the %dpx it holds today; the glyph cell may not grow at the subject's expense",
-				tc.sel, phoneRowContentWidth, subjectBoth, tc.minSubjectBoth)
-		}
+	}
+
+	if got, want := tokenPx(t, css, "--glyph-cell"), 2*glyphBox+glyphGap; got != want {
+		t.Errorf("--glyph-cell = %dpx, want %dpx: the token the three phone rows share must be the pair's own width", got, want)
 	}
 }
 
@@ -355,7 +375,7 @@ func TestAppCSSPhoneRowSpendsNoTrackOnSelection(t *testing.T) {
 	}
 	// The plain and the bulk row are the same row at phone width: with the
 	// selection column gone, the attribute has nothing left to add.
-	const phoneTracks = "1rem minmax(0, 5.5rem) auto minmax(0, 1fr) 4.5rem"
+	const phoneTracks = "1rem minmax(0, 5.5rem) var(--glyph-cell) minmax(0, 1fr) 4.5rem"
 	for _, sel := range []string{".message-row", ".message-rows[data-bulk] .message-row"} {
 		rule := cssRuleInMedia(t, css, "(max-width: 48rem)", sel)
 		if got, want := strings.Join(gridTracks(t, rule), " "), phoneTracks; got != want {

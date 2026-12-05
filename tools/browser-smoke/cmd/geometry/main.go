@@ -42,6 +42,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"slices"
@@ -437,18 +438,23 @@ type raw struct {
 	Footer          *box `json:"footer"`
 	Subject         *box `json:"subject"`
 	// SubjectNoGlyph is the subject cell of the first `.message-row` that holds
-	// no `.message-glyph` child. The glyph cell is content-sized, so a row's
-	// subject width follows the fixture's flags, attachments and invites; the
-	// metric that must not drift with fixture content reads a bare row.
-	SubjectNoGlyph *box  `json:"subjectNoGlyph"`
-	SearchResults  *box  `json:"searchResults"`
-	WeekRows       []box `json:"weekRows"`
-	Grid           *box  `json:"grid"`
-	HourGrid       *box  `json:"hourGrid"`
-	HourDay        *box  `json:"hourDay"`
-	HoursRow       *box  `json:"hoursRow"`
-	CalendarDay    *box  `json:"calendarDay"`
-	Fields         []box `json:"fields"`
+	// no `.message-glyph` child. The glyph cell is a fixed --glyph-cell since v2.0
+	// ticket 03, so the lane no longer follows the fixture; this field is kept
+	// because the lane's own width is still worth pinning, and because a bare row
+	// is the shape the audit measured.
+	SubjectNoGlyph *box `json:"subjectNoGlyph"`
+	// SubjectsByGlyph is the first row's subject box for each state-glyph count
+	// (0, 1, 2), keyed by the count. The phone row's subject origin must not move
+	// with the fixture, so the guard compares the origins across the shapes.
+	SubjectsByGlyph map[string]*box `json:"subjectsByGlyph"`
+	SearchResults   *box            `json:"searchResults"`
+	WeekRows        []box           `json:"weekRows"`
+	Grid            *box            `json:"grid"`
+	HourGrid        *box            `json:"hourGrid"`
+	HourDay         *box            `json:"hourDay"`
+	HoursRow        *box            `json:"hoursRow"`
+	CalendarDay     *box            `json:"calendarDay"`
+	Fields          []box           `json:"fields"`
 	// ContentRight is the section's content-box right edge, the sibling of
 	// ContentLeft: a form's two insets are what "centred" is made of, and
 	// neither edge on its own can say whether they are equal.
@@ -508,6 +514,16 @@ func metricsJS(section string) string {
 				.find((el) => !el.querySelector('.message-glyph'));
 			const subject = row ? row.querySelector('.message-subject') : null;
 			return subject ? rect(subject) : null;
+		})(),
+		subjectsByGlyph: (() => {
+			const out = {};
+			for (const row of document.querySelectorAll('.message-row')) {
+				const count = row.querySelectorAll('.message-glyph').length;
+				if (count > 2 || out[count]) continue;
+				const subject = row.querySelector('.message-subject');
+				if (subject) out[count] = rect(subject);
+			}
+			return out;
 		})(),
 		searchResults: one('.search-page .search-results'),
 		weekRows: all('.calendar-grid tbody tr'),
@@ -572,7 +588,44 @@ func mailMetrics(vp viewport, r raw) ([]found, error) {
 	if ok {
 		out = append(out, fill)
 	}
+	// The phone grid owns the only place where a row's subject origin could move
+	// with the fixture, so the drift is measured only where that grid applies.
+	if vp.w <= phoneBreakpointPx {
+		drift, err := subjectOriginDrift(r.SubjectsByGlyph)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, found{
+			name:  "mail.phone-subject-drift",
+			value: drift,
+			tol:   tolEdge,
+			note:  "how far the subject's left edge moves between a row with no state glyph, one glyph and both: 0 when the glyph cell is a fixed track, and 16 or 36px when it is content-sized and the list's left edge is ragged",
+		})
+	}
 	return out, nil
+}
+
+// phoneBreakpointPx is the stylesheet's one width query (max-width: 48rem).
+const phoneBreakpointPx = 768
+
+// subjectOriginDrift is the spread of subject left edges across the rows the
+// fixture supplies, by state-glyph count. It needs a bare row and a both-glyph
+// row: measuring one shape alone is what let the drift stay invisible, and a
+// fixture without them is reported rather than measured around.
+func subjectOriginDrift(byGlyph map[string]*box) (float64, error) {
+	bare, ok := byGlyph["0"]
+	if !ok || bare == nil {
+		return 0, errors.New("no message row without a state glyph, so mail.phone-subject-drift has no bare row to compare against; seed the fixture with a bare row, a one-glyph row and a flag-and-attachment row")
+	}
+	both, ok := byGlyph["2"]
+	if !ok || both == nil {
+		return 0, errors.New("no message row carrying both a flag and an attachment, so mail.phone-subject-drift cannot see the shape the drift was measured on; seed the fixture with a flag-and-attachment row")
+	}
+	drift := math.Abs(both.Left - bare.Left)
+	if one, ok := byGlyph["1"]; ok && one != nil {
+		drift = math.Max(drift, math.Abs(one.Left-bare.Left))
+	}
+	return drift, nil
 }
 
 // calendarMetrics reads the month grid's week-row height and the height the grid

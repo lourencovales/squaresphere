@@ -58,3 +58,28 @@ that would make the guard follow the fixture, which is the defect the note in
 Filed from the documentation sweep, with the numbers taken from the backlog
 rather than re-derived — the original trigger (a real attachment in the fixture)
 does not exist in this tree. Re-measure before fixing.
+
+## Comments
+
+**2026-12-05 — fixed and pinned, with one run outstanding.**
+
+The phone row's glyph cell is a fixed `--glyph-cell` (`2.25rem`, two 1rem glyphs
+plus their `--space-1` gap) in all three phone grids, so the subject's origin no
+longer follows the fixture. The three phone rows now read one lane instead of
+three: 120px at the app's 348px content box, search results 112px.
+
+The number was taken in a **static harness, not the app**: a page loading the real
+`static/app.css` with the real row markup, measured in `chrome-headless-shell` at
+390×844. With the fixed cell the subject's left edge reads 156/156/156/156 across
+zero, one and two glyphs; the control run — the same page with the old `auto`
+track re-imposed — reads 120/136/156, which is the ticket's 0/16/36px drift. The
+harness was thrown away; the control is what makes the pair evidence.
+
+**Outstanding:** `tools/browser-smoke/geometry-baseline.json` was not regenerated,
+because `-update` needs the dev stack (credentials live in
+`/home/claude/webmail-dev/dev.env`, absent in the agent VM). Until it runs, the
+lane will report `mail.subject-lane` 36px under its committed value at 390 and 768
+(the old content-sized numbers) and `mail.phone-subject-drift` has no baseline
+entry. One `-update` against the dev stack closes both, and the drift must read 0.
+The new metric needs a fixture row with a flag *and* an attachment, and says so
+rather than measuring around a fixture that lacks them.

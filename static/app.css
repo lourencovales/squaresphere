@@ -2710,6 +2710,13 @@ kbd {
    * of lane (96px of ink) to 156px with no glyph and 120px with flag and
    * attachment. This is where ADR-0018's fixed glyph reservation yields.
    *
+   * Superseded 2026-12-05 (v2.0 ticket 03): the single cell became a fixed
+   * --glyph-cell. Content sizing made a bare row 156px and a both-glyph row
+   * 120px, so the subject's origin moved 0/16/36px with the fixture and the
+   * list's left edge was ragged. The cell now holds 2.25rem in every row and the
+   * subject reads one width — 120px — on all three shapes; the bare row pays the
+   * 36px it used to keep, and the origin stops moving.
+   *
    * The selection column goes with it (v1.10 backlog item 5, lever (a)): then
    * the rendered row measured 124px of subject lane with no glyph and 88px with
    * flag and attachment, because the always-on selection column's leading
@@ -2722,7 +2729,7 @@ kbd {
    * at phone width, is stated in DESIGN.md's message-row grammar
    * (`TestAppCSSPhoneRowSpendsNoTrackOnSelection`). */
   .message-row {
-    grid-template-columns: 1rem minmax(0, 5.5rem) auto minmax(0, 1fr) 4.5rem;
+    grid-template-columns: 1rem minmax(0, 5.5rem) var(--glyph-cell) minmax(0, 1fr) 4.5rem;
     grid-template-areas: "dot from glyphs subject time";
     column-gap: var(--space-1);
   }
@@ -2732,7 +2739,7 @@ kbd {
    * the same five tracks, so the phone row is one anatomy whatever the store
    * supports. */
   .message-rows[data-bulk] .message-row {
-    grid-template-columns: 1rem minmax(0, 5.5rem) auto minmax(0, 1fr) 4.5rem;
+    grid-template-columns: 1rem minmax(0, 5.5rem) var(--glyph-cell) minmax(0, 1fr) 4.5rem;
     grid-template-areas: "dot from glyphs subject time";
   }
 
@@ -2746,14 +2753,16 @@ kbd {
    * track here too and takes the extra from the sender lane, which leaves the
    * subject the widest lane at this width as well. */
   .search-results .message-row {
-    grid-template-columns: 1rem minmax(0, 4.5rem) auto minmax(0, 1fr) 6rem;
+    grid-template-columns: 1rem minmax(0, 4.5rem) var(--glyph-cell) minmax(0, 1fr) 6rem;
   }
 
-  /* The one glyph cell is a row of glyphs, not a box: its width is what it holds,
-   * and a row whose message carries neither flag nor attachment renders no cell at
-   * all. The track itself persists at 0 width, so such a row still pays the two
-   * var(--space-1) gaps it sits between — the sender and the subject are 8px
-   * apart, not the 54px of empty slot and gap the reservation cost. */
+  /* The glyph cell takes a fixed width — two glyphs plus their gap — whether the
+   * row carries neither, one or both, so the subject's origin is the same in every
+   * row and the list's left edge is one line instead of a ragged edge that follows
+   * the fixture (ticket 03 of v2.0). The cell was content-sized and the trade was
+   * the other way: a bare row paid nothing and a both-glyph row started its subject
+   * 36px to the right. A fixed cell costs the bare row that 36px, which is the
+   * price of a stable origin; glyphs align to its leading edge. */
   .message-row .message-glyphs {
     display: flex;
     grid-area: glyphs;
@@ -2782,6 +2791,9 @@ kbd {
    * a reserve that only covered one row would let the bar cover the last row. */
   :root {
     --bulk-bar-height: 5rem;
+    /* Two 1rem glyphs and the gap between them: the phone row's one glyph cell,
+     * fixed so the subject's origin cannot follow the fixture (ticket 03). */
+    --glyph-cell: 2.25rem;
   }
 
   .message-list:has(.bulk-actions:not([hidden])) {

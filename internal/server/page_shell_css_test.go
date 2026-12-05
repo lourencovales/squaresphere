@@ -703,11 +703,11 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{".unread-badge", "border-radius", "999px"}:      reasonPill,
 
 	// reasonRowTrack: the fixed tracks a list row grids into.
-	{".message-row", "grid-template-columns", "1rem minmax(0, 5.5rem) auto minmax(0, 1fr) 4.5rem"}:                                                                           reasonRowTrack,
+	{".message-row", "grid-template-columns", "1rem minmax(0, 5.5rem) var(--glyph-cell) minmax(0, 1fr) 4.5rem"}:                                                              reasonRowTrack,
 	{".message-row", "grid-template-columns", "1rem minmax(8rem, min(14rem, 25%)) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 5rem"}:                                  reasonRowTrack,
-	{".message-rows[data-bulk] .message-row", "grid-template-columns", "1rem minmax(0, 5.5rem) auto minmax(0, 1fr) 4.5rem"}:                                                  reasonRowTrack,
+	{".message-rows[data-bulk] .message-row", "grid-template-columns", "1rem minmax(0, 5.5rem) var(--glyph-cell) minmax(0, 1fr) 4.5rem"}:                                     reasonRowTrack,
 	{".message-rows[data-bulk] .message-row", "grid-template-columns", "1.75rem 1rem minmax(8rem, min(14rem, 25%)) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 5rem"}: reasonRowTrack,
-	{".search-results .message-row", "grid-template-columns", "1rem minmax(0, 4.5rem) auto minmax(0, 1fr) 6rem"}:                                                             reasonRowTrack,
+	{".search-results .message-row", "grid-template-columns", "1rem minmax(0, 4.5rem) var(--glyph-cell) minmax(0, 1fr) 6rem"}:                                                reasonRowTrack,
 	{".search-results .message-row", "grid-template-columns", "1rem minmax(8rem, min(14rem, 25%)) var(--glyph-slot) var(--glyph-slot) minmax(0, 1fr) 8rem"}:                  reasonRowTrack,
 
 	// reasonGlyphSquare: the drawn square of one state glyph.
@@ -1306,6 +1306,8 @@ const (
 	reasonRootColorScheme = "the palette switch itself: color-scheme is what makes the browser paint the palette the sheet declares, and it is stated once so no surface can pick a theme"
 	// reasonRootPalette: a palette role, in both palettes.
 	reasonRootPalette = "a palette role: one colour every surface reads, redeclared under prefers-color-scheme for the dark theme; the pairs are measured (ADR-0002 for contrast, ADR-0018 for attention and the quote ramp), so the value is a measurement and not a preference"
+	// reasonRootGlyphCell: the phone row's one state-glyph cell.
+	reasonRootGlyphCell = "the phone row's glyph cell: two 1rem glyphs and the var(--space-1) gap between them, fixed so the subject's origin cannot follow the fixture (v2.0 ticket 03)"
 	// reasonRootGlyphSlot: the state glyph's reserved slot.
 	reasonRootGlyphSlot = "the reserved width of a state glyph's slot (ADR-0018): one fixed track, so text never shifts when a glyph appears or disappears"
 	// reasonRootRadius: the panel corner.
@@ -1367,6 +1369,7 @@ var rootDeclarationAllowlist = map[rawLengthKey]string{
 
 	// reasonRootGlyphSlot, reasonRootRadius: the two single-value decisions.
 	{":root", "--glyph-slot", "1.25rem"}: reasonRootGlyphSlot,
+	{":root", "--glyph-cell", "2.25rem"}: reasonRootGlyphCell,
 	{":root", "--radius", "6px"}:         reasonRootRadius,
 
 	// reasonRootPageMeasure: the account page's column.

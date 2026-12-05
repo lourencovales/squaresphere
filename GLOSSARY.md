@@ -159,7 +159,7 @@ The leading `1.75rem` track in the message-row grid that holds the bulk-selectio
 _Avoid_: checkbox column, bulk column.
 
 **Subject lane**:
-The flexible `minmax(0, 1fr)` track in the message-row grid that carries the subject (and snippet); the widest lane on a phone, where it is the line the list is read by. Its left edge is the subject origin, which the content-sized glyph cell shifts by 0/16/36px at phone width.
+The flexible `minmax(0, 1fr)` track in the message-row grid that carries the subject (and snippet); the widest lane on a phone, where it is the line the list is read by. Its left edge is the subject origin, which the glyph cell used to shift by 0/16/36px at phone width; since v2.0 that cell is a fixed `--glyph-cell`, so the origin is the same in every row.
 _Avoid_: subject column, subject area, title lane.
 
 **Geometry baseline**:
