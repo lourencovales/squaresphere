@@ -28,7 +28,7 @@ go tool cover -func=coverage.out | tail -1        # module total
 go tool cover -html=coverage.out -o coverage.html # per-line, in a browser
 ```
 
-Without `dev.env` (a clean checkout, no services) the DB- and server-backed
+Without the dev env file (a clean checkout, no services) the DB- and server-backed
 tests skip cleanly, so the suite still passes but `internal/cache`,
 `internal/store` and `internal/session` report only their pure helpers. That is
 expected; the integration suite is what proves those paths (see
@@ -226,7 +226,7 @@ module total for nine releases. What that pass left behind are the tests:
 ## Known thin spots
 
 - `cache`/`store`/`session` Postgres paths have no unit-level fake: their
-  coverage depends on `dev.env` being present. The integration suite exercises
+  coverage depends on the dev env file being present. The integration suite exercises
   them against the real cluster.
 - The on-the-wire `Conn.FetchChangedListMetadata` (CHANGEDSINCE) has a fake in
   the ladder tests; the real wire path is covered by the integration

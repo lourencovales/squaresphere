@@ -5,10 +5,10 @@ in-process IMAP server and an in-process SMTP submission server, both on
 loopback TLS, and drives the webmail's real client code paths against them. It
 is the CI replacement for the parts of `tests/integration` that hosted CI cannot
 run — the `linux-amd64` runner is Host mode with no Docker, so `services:` is
-unavailable and `tests/integration` skips when `dev.env` is absent.
+unavailable and `tests/integration` skips when the dev env file is absent.
 
 This package is deliberately separate from `tests/integration`: it never reads
-`/home/claude/webmail-dev/dev.env`, so it always runs, even on a machine with no
+`$WEBMAIL_DEV_ENV`, so it always runs, even on a machine with no
 dev stack.
 
 ## Harness

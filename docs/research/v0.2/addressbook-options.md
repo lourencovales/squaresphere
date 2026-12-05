@@ -8,7 +8,7 @@ For a Greenfield Go webmail on an existing postfix+dovecot+postgres stack, the *
 ## Findings
 
 1. **Recommendation: start with a local Postgres table (`addressbook` / `contacts` + `contact_emails`).**
-   **Sources:** `docs/blueprint.json` (phase 1 sets up Postgres schema; envelope cache pattern), `GLOSSARY.md` (Envelope cache / vault vocabulary), `docs/dev-environment.md` (local Postgres on 127.0.0.1:55432 is already the app DB).
+   **Sources:** `docs/blueprint.json` (phase 1 sets up Postgres schema; envelope cache pattern), `GLOSSARY.md` (Envelope cache / vault vocabulary), the dev environment notes (retired; git history) (local Postgres on a loopback port is already the app DB).
    **Support:** direct in-repo evidence that Postgres is already the app's durable store and that migrations are the established mechanism (`docs/blueprint.json` task 1.3, `migrations/0001_init.sql`).
    **Confidence:** high (in-repo fit); the *external* comparison below is low-confidence.
 
@@ -18,12 +18,12 @@ For a Greenfield Go webmail on an existing postfix+dovecot+postgres stack, the *
    **Confidence:** low until verified. **The specific question "which Go client offers read AND write?" is the single most important thing to verify.**
 
 3. **The dev stack is not documented as running any CardDAV endpoint.**
-   **Sources:** `docs/dev-environment.md` — the recorded IMAP post-login `CAPABILITY` set and SMTP features are listed, but nothing about CardDAV/CalDAV, and the services table lists only IMAP 993, SMTP 587, and Postgres. Postfix is an MTA; these are not CardDAV servers.
+   **Sources:** the dev environment notes (retired; git history) — the recorded IMAP post-login `CAPABILITY` set and SMTP features are listed, but nothing about CardDAV/CalDAV, and the services table lists only IMAP 993, SMTP 587, and Postgres. Postfix is an MTA; these are not CardDAV servers.
    **Support:** direct in-repo evidence (absence of any CardDAV mention anywhere in the dev-environment doc).
    **Confidence:** high for "not documented"; medium for "not present" (absence of evidence ≠ absence, but the doc is detailed enough that omission is meaningful). **[UNVERIFIED — no web access]** whether the user's dovecot has any CardDAV-adjacent service.
 
 4. **JMAP is the largest architectural lift and is likely out of scope for v0.2.**
-   **Sources:** external — **[UNVERIFIED — no web access]**. JMAP core is IETF-standardized (RFC 8620) with JMAP Mail (RFC 8621) **[UNVERIFIED — no web access]**; JMAP **Contacts** and the JSContact data model are believed to be newer/less settled (a draft and/or a recent RFC) **[UNVERIFIED — no web access]**. Using JMAP would require a JMAP server in the stack; nothing in `docs/dev-environment.md` indicates the dev dovecot offers JMAP.
+   **Sources:** external — **[UNVERIFIED — no web access]**. JMAP core is IETF-standardized (RFC 8620) with JMAP Mail (RFC 8621) **[UNVERIFIED — no web access]**; JMAP **Contacts** and the JSContact data model are believed to be newer/less settled (a draft and/or a recent RFC) **[UNVERIFIED — no web access]**. Using JMAP would require a JMAP server in the stack; nothing in the dev environment notes (retired; git history) indicates the dev dovecot offers JMAP.
    **Support:** interpretation.
    **Confidence:** low.
 
@@ -68,7 +68,7 @@ Each item below is phrased as a searchable question for the parent (which has we
 **In-repo (authoritative for this brief):**
 - Kept: `docs/blueprint.json` — locks the library family (emersion mail stack), phase 1 Postgres schema, phase 2 vault, phase 3 envelope-cache-as-mirror pattern. Directly informs the recommendation.
 - Kept: `GLOSSARY.md` — defines Password vault (ADR-0003), Envelope cache, Sync validation ladder; supplies the auth vocabulary.
-- Kept: `docs/dev-environment.md` — the only source of truth for what the dev stack actually runs (IMAP 993, SMTP 587, a loopback Postgres); establishes there is no documented CardDAV/JMAP service.
+- Kept: the dev environment notes (retired; git history) — the only source of truth for what the dev stack actually runs (IMAP 993, SMTP 587, a loopback Postgres); establishes there is no documented CardDAV/JMAP service.
 - Kept: `docs/agents/domain.md`, `docs/agents/issue-tracker.md` — output convention (`.scratch/<feature>/issues/NN-slug.md`); the brief itself is written to `docs/research/v0.2/addressbook-options.md` per the ticket.
 
 **External:**

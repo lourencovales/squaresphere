@@ -1,11 +1,13 @@
 package server_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -48,6 +50,28 @@ func dash(s string) string {
 	return s
 }
 
+// The two census tests read the same three inputs: every template's swap sites,
+// the URL each site requests, and the set of handlers that answer a page. Reading
+// them is the most expensive thing in this package — the source scan regexes 16k
+// lines of handlers, and under -race a regexp is instrumented per byte — so the
+// census is built once per test process and both tests read the same result.
+var (
+	censusOnce sync.Once
+	censusSeen censusInputs
+	censusErr  error
+
+	pagesOnce sync.Once
+	pagesSeen map[string]string
+	pagesErr  error
+)
+
+// censusInputs is one reading of the templates: the sites in file order and, per
+// site, the URL it requests. Callers must not modify the slices.
+type censusInputs struct {
+	sites []censusSite
+	urls  []string
+}
+
 // pageAnswerRoutes derives, from the handlers themselves, the routes that answer
 // an htmx request with a whole page rather than a fragment: the handler renders
 // through RenderPage (or a funnel that does), so what the swap site receives is
@@ -59,9 +83,17 @@ func dash(s string) string {
 // in the page it lands in.
 func pageAnswerRoutes(t *testing.T) map[string]string {
 	t.Helper()
+	pagesOnce.Do(func() { pagesSeen, pagesErr = buildPageAnswerRoutes() })
+	if pagesErr != nil {
+		t.Fatalf("%v", pagesErr)
+	}
+	return pagesSeen
+}
+
+func buildPageAnswerRoutes() (map[string]string, error) {
 	sources, err := filepath.Glob("*.go")
 	if err != nil {
-		t.Fatalf("glob handlers: %v", err)
+		return nil, fmt.Errorf("glob handlers: %w", err)
 	}
 	var src strings.Builder
 	for _, path := range sources {
@@ -70,7 +102,7 @@ func pageAnswerRoutes(t *testing.T) map[string]string {
 		}
 		body, err := os.ReadFile(path)
 		if err != nil {
-			t.Fatalf("read %s: %v", path, err)
+			return nil, fmt.Errorf("read %s: %w", path, err)
 		}
 		src.Write(body)
 		src.WriteString("\n")
@@ -96,13 +128,13 @@ func pageAnswerRoutes(t *testing.T) map[string]string {
 		path, handler := m[1], m[2]
 		body, ok := handlerBodies[handler]
 		if !ok {
-			t.Fatalf("route %s names handler %s, which has no definition to read", path, handler)
+			return nil, fmt.Errorf("route %s names handler %s, which has no definition to read", path, handler)
 		}
 		if slices.ContainsFunc(pageFunnels, func(funnel string) bool { return strings.Contains(body, funnel) }) {
 			pages[path] = handler
 		}
 	}
-	return pages
+	return pages, nil
 }
 
 var (
@@ -113,24 +145,34 @@ var (
 	censusAttr   = regexp.MustCompile(`hx-(target|swap|select)(?::inherited)?="([^"]*)"`)
 )
 
-// censusSites reads every template and returns its swap sites in file order.
-func censusSites(t *testing.T) []censusSite {
+// censusInputsFor builds the template census once and hands it to each caller.
+func censusInputsFor(t *testing.T) censusInputs {
 	t.Helper()
+	censusOnce.Do(func() { censusSeen, censusErr = buildCensus() })
+	if censusErr != nil {
+		t.Fatalf("%v", censusErr)
+	}
+	return censusSeen
+}
+
+func buildCensus() (censusInputs, error) {
 	matches, err := filepath.Glob("../../templates/partials/*.html")
 	if err != nil {
-		t.Fatalf("glob templates: %v", err)
+		return censusInputs{}, fmt.Errorf("glob templates: %w", err)
 	}
 	base, err := os.ReadFile("../../templates/base.html")
 	if err != nil {
-		t.Fatalf("read base template: %v", err)
+		return censusInputs{}, fmt.Errorf("read base template: %w", err)
 	}
-	var sites []censusSite
-	collect := func(name string, src string) {
+
+	var out censusInputs
+	collect := func(name, src string) {
 		for _, tag := range censusTag.FindAllString(src, -1) {
 			m := censusMethod.FindStringSubmatch(tag)
 			if m == nil {
 				continue
 			}
+			out.urls = append(out.urls, m[2])
 			site := censusSite{template: name, method: strings.ToUpper(m[1])}
 			for _, attr := range censusAttr.FindAllStringSubmatch(tag, -1) {
 				switch attr[1] {
@@ -142,18 +184,25 @@ func censusSites(t *testing.T) []censusSite {
 					site.selectOn = attr[2]
 				}
 			}
-			sites = append(sites, site)
+			out.sites = append(out.sites, site)
 		}
 	}
 	collect("base.html", string(base))
 	for _, path := range matches {
 		src, err := os.ReadFile(path)
 		if err != nil {
-			t.Fatalf("read %s: %v", path, err)
+			return censusInputs{}, fmt.Errorf("read %s: %w", path, err)
 		}
 		collect(filepath.Base(path), string(src))
 	}
-	return sites
+	return out, nil
+}
+
+// censusSites returns the swap sites in file order. The slice is shared between
+// tests and must not be modified.
+func censusSites(t *testing.T) []censusSite {
+	t.Helper()
+	return censusInputsFor(t).sites
 }
 
 // siteAnswer reports whether the route this site requests answers a page: the
@@ -172,35 +221,11 @@ func siteAnswer(pages map[string]string, url string) (string, bool) {
 	return "fragment", true
 }
 
-// censusURLs returns, per site in censusSites order, the URL it requests.
+// censusURLs returns, per site in censusSites order, the URL it requests. The
+// slice is shared between tests and must not be modified.
 func censusURLs(t *testing.T) []string {
 	t.Helper()
-	matches, err := filepath.Glob("../../templates/partials/*.html")
-	if err != nil {
-		t.Fatalf("glob templates: %v", err)
-	}
-	var urls []string
-	base, err := os.ReadFile("../../templates/base.html")
-	if err != nil {
-		t.Fatalf("read base template: %v", err)
-	}
-	gather := func(src string) {
-		for _, tag := range censusTag.FindAllString(src, -1) {
-			m := censusMethod.FindStringSubmatch(tag)
-			if m != nil {
-				urls = append(urls, m[2])
-			}
-		}
-	}
-	gather(string(base))
-	for _, path := range matches {
-		src, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("read %s: %v", path, err)
-		}
-		gather(string(src))
-	}
-	return urls
+	return censusInputsFor(t).urls
 }
 
 // TestTheSwapSitesAreCensused locks the census: a site added, retargeted or

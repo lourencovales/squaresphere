@@ -11,7 +11,7 @@ runners have no Chrome, so this is an agent-run, on-demand tool.
 Every command drives a real Chrome for Testing `chrome-headless-shell` through
 [`chromedp`](https://github.com/chromedp/chromedp) over CDP
 (`--remote-debugging-pipe`) — there is no Node dependency. They read dev
-credentials from `/home/claude/webmail-dev/dev.env` at runtime.
+credentials from `$WEBMAIL_DEV_ENV` at runtime.
 
 `smoke`, `diag` and `shots` default to the app at `http://127.0.0.1:8080`:
 `shots` takes `-base` (else `WEBMAIL_SMOKE_BASE`), `smoke` honours
@@ -78,7 +78,7 @@ Provision it without npm: read the Chrome for Testing
 `linux64` zip, and unzip it. Both commands expect the binary at:
 
 ```
-/home/claude/.cache/chrome-headless-shell/chrome-headless-shell-linux64/chrome-headless-shell
+$CHROME_PATH
 ```
 
 (`probe.ChromePath`; change it there if you provision elsewhere.)

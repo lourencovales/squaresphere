@@ -14,17 +14,17 @@ download and sanitization.
 
 ## What they need
 
-- The shared dev environment file `/home/claude/webmail-dev/dev.env`
+- The shared dev environment file `$WEBMAIL_DEV_ENV`
   (chmod 600, never committed). It holds `WEBMAIL_IMAP_*`, `WEBMAIL_SMTP_*`,
   `WEBMAIL_TEST{1,2,3}_*` and `WEBMAIL_POSTGRES_DSN`.
-- The provided mail server (`mail.assilvestrar.club`, IMAP 993 / SMTP 587).
+- The provided mail server (`mail.example.com`, IMAP 993 / SMTP 587).
 - The local Postgres cluster. Start it with:
 
   ```sh
-  pg_ctl -D /home/claude/webmail-pg/data -l /home/claude/webmail-pg/postgres.log -o "-p 55432 -k /tmp" start
+  pg_ctl -D $WEBMAIL_PGDATA -l $WEBMAIL_PGLOG -o "-p $WEBMAIL_PGPORT -k /tmp" start
   ```
 
-When `dev.env` (or the DSN) is absent, every test skips cleanly, so a plain
+When the dev env file (or the DSN) is absent, every test skips cleanly, so a plain
 `go test ./...` stays green on a machine without those services.
 
 ## How to run
@@ -32,7 +32,7 @@ When `dev.env` (or the DSN) is absent, every test skips cleanly, so a plain
 One command, with the environment sourced:
 
 ```sh
-set -a; . /home/claude/webmail-dev/dev.env; set +a
+set -a; . $WEBMAIL_DEV_ENV; set +a
 go test ./tests/integration/ -count=1
 ```
 

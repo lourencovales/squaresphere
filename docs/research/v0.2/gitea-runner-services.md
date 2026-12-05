@@ -45,7 +45,7 @@ rather than answers — **no pin strings or secret names have been invented.**
    **Support:** direct evidence (negative result). **Confidence:** medium (only
    probed paths could be checked; directory listing was not available).
 5. **Claim:** Dev-stack philosophy is **"No Docker anywhere in the build or the
-   tests."** **Source:** `docs/dev-environment.md`. **Support:** direct evidence.
+   tests."** **Source:** the dev environment notes (retired; git history). **Support:** direct evidence.
    **Confidence:** high (in-repo). Inference: this is a constraint the mirrored
    CI should respect — if CI cannot or should not use `services:`/Docker job
    containers, that aligns with the stated no-Docker posture.
@@ -88,7 +88,7 @@ rather than answers — **no pin strings or secret names have been invented.**
 ## Contradictions
 
 - None found within in-repo evidence. The one tension to watch: the repo's
-  explicit **"no Docker in build/tests"** posture (`docs/dev-environment.md`)
+  explicit **"no Docker in build/tests"** posture (the dev environment notes (retired; git history))
   versus a CI that would use Docker job containers / `services:`. This is not a
   contradiction in sources, but a design question ticket 01 must settle: does
   the mirrored CI avoid `services:` altogether (e.g. run the Go tests without a
@@ -147,7 +147,7 @@ rather than answers — **no pin strings or secret names have been invented.**
   authoritative in-repo statement of the CI destination, the hivedav reference
   path/filename, and the no-remote-until-ticket-02 fact. The phase's outcome is in
   [`record.md`](record.md).
-- Kept (in-repo): `docs/dev-environment.md` — the "no Docker in build/tests"
+- Kept (in-repo): the dev environment notes (retired; git history) — the "no Docker in build/tests"
   posture and the local Postgres/test-account setup the CI must reconcile with.
 - Kept (in-repo): `.git/config` — confirms no remote configured.
 - **Rejected / unavailable:** the `hivedav` repository

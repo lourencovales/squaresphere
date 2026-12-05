@@ -72,7 +72,7 @@ LMTP/LDA** or the user's scripts will never run.
    design is correct-by-construction even if this baseline is off.
 
 5. **Two prerequisites are undocumented and gate the feature.**
-   **[repo: docs/dev-environment.md "Mail server"]** records only IMAP 993 and
+   **[repo: the dev environment notes (retired; git history) "Mail server"]** records only IMAP 993 and
    SMTP 587/465/25 — **no 4190**. **`[UNVERIFIED — no web access]`** For the
    feature to work the server must run Pigeonhole with a 4190 listener
    (`protocols = imap lmtp sieve`; `service managesieve-login { inet_listener
@@ -104,7 +104,7 @@ LMTP/LDA** or the user's scripts will never run.
 
 1. **Verify the server first** — this blocks everything (Pigeonhole present?
    4190 reachable? TLS? SASL mechs? `SIEVE` list? LMTP delivery?). Record the
-   result in `docs/dev-environment.md`.
+   result in the dev environment notes (retired; git history).
 2. **Verify the candidate libraries** (existence, last commit, license,
    completeness of `LISTSCRIPTS`/`GETSCRIPT`/`PUTSCRIPT`/`SETACTIVE`, TLS, SASL).
    If one is current and complete, prefer it for consistency with the existing
@@ -138,7 +138,7 @@ observed.
 
 ## Sources
 
-- **Kept (direct repo evidence only):** `docs/dev-environment.md` (endpoints;
+- **Kept (direct repo evidence only):** the dev environment notes (retired; git history) (endpoints;
   no 4190), `docs/deployment.md` ("pure protocol client"; Dovecot notes),
   `docs/configuration.md` + `docs/adr/0003-session-password-vault.md` (`[imap]`
   shape; vault), `docs/blueprint.json` (pinned deps; `internal/imap` pattern),
