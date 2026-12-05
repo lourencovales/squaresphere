@@ -184,7 +184,7 @@ at all is the configured `url` path used directly, and that fallback is logged.
 
 | Key | Env | Default | Notes |
 | --- | --- | --- | --- |
-| `url` | `WEBMAIL_CARDDAV_URL` | `https://dav.assilvestrar.club/radicale/` | Absolute URL of the CardDAV endpoint, either a host/base URL or a collection URL. The user's address book is discovered from it via `/.well-known/carddav` and the DAV principal; if discovery is unsupported, the path is treated as the collection directly. |
+| `url` | `WEBMAIL_CARDDAV_URL` | `https://dav.example.com/radicale/` | Absolute URL of the CardDAV endpoint, either a host/base URL or a collection URL. The user's address book is discovered from it via `/.well-known/carddav` and the DAV principal; if discovery is unsupported, the path is treated as the collection directly. |
 | `address_book_name` | `WEBMAIL_CARDDAV_ADDRESS_BOOK_NAME` | `contacts` | Name of the address book collection created (Extended MKCOL) when the user has none. It has no effect once a collection is discovered, and must be a single path segment. |
 
 ## `[caldav]`
@@ -204,7 +204,7 @@ time-range REPORT per render: there is no local mirror and no reconciliation.
 
 | Key | Env | Default | Notes |
 | --- | --- | --- | --- |
-| `url` | `WEBMAIL_CALDAV_URL` | `https://dav.assilvestrar.club/radicale/` | Absolute URL of the CalDAV endpoint, either a host/base URL or a collection URL. The user's calendar is discovered from it via `/.well-known/caldav` and the DAV principal; if discovery is unsupported, the path is treated as the collection directly. |
+| `url` | `WEBMAIL_CALDAV_URL` | `https://dav.example.com/radicale/` | Absolute URL of the CalDAV endpoint, either a host/base URL or a collection URL. The user's calendar is discovered from it via `/.well-known/caldav` and the DAV principal; if discovery is unsupported, the path is treated as the collection directly. |
 | `calendar_name` | `WEBMAIL_CALDAV_CALENDAR_NAME` | `calendar` | Name of the calendar collection created (Extended MKCOL) when the user has none. It has no effect once a collection is discovered, and must be a single path segment without slashes or dot segments. |
 
 ## `[log]`

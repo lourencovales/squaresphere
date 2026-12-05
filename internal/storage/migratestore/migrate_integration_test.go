@@ -31,7 +31,7 @@ func requireDSN(t *testing.T) string {
 	t.Helper()
 	dsn := os.Getenv("WEBMAIL_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping migratestore Postgres tests (see docs/dev-environment.md)")
+		t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping migratestore Postgres tests")
 	}
 	return dsn
 }

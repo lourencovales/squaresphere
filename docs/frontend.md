@@ -293,8 +293,7 @@ captures the surfaces at 1440×900, 390×844 and 3072×1728 in both schemes and 
 reports the document's `scrollWidth` against the viewport, so horizontal
 overflow is measured rather than eyeballed. Browser smoke stays outside CI.
 
-Two rules for a UI change, learned the hard way (details in
-[`dev-environment.md`](dev-environment.md#gotchas-for-the-next-agent)): **use the
+Two rules for a UI change, learned the hard way: **use the
 harness, not a hand-written `chromedp` probe** — an ad-hoc probe that leaves
 stdout open deadlocks the shell it was launched from, and `timeout` does not
 reap the child; and **know what is in the mailbox before you capture** — the

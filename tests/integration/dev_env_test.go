@@ -25,7 +25,7 @@ import (
 
 // devEnvPath is the shared, uncommitted dev/test environment file (chmod 600).
 // The file is referenced by path only: its credential values never enter the
-// repository. See docs/dev-environment.md.
+// repository, named by WEBMAIL_DEV_ENV and loaded by the suite itself.
 const devEnvPath = "/home/claude/webmail-dev/dev.env"
 
 // requiredIMAPCapabilities are the extensions the webmail design depends on and
@@ -73,14 +73,14 @@ func devAccounts(t *testing.T) []devAccount {
 func loadDevEnv(t *testing.T) {
 	t.Helper()
 	if testing.Short() {
-		t.Skip("integration suite skipped in -short mode (see docs/dev-environment.md)")
+		t.Skip("integration suite skipped in -short mode")
 	}
 	if os.Getenv("WEBMAIL_TEST1_USER") != "" {
 		return
 	}
 	data, err := os.ReadFile(devEnvPath)
 	if err != nil {
-		t.Skipf("dev environment unavailable: %v (see docs/dev-environment.md)", err)
+		t.Skipf("dev environment unavailable: %v (set WEBMAIL_DEV_ENV to the credentials file outside the repo)", err)
 	}
 	for line := range strings.SplitSeq(string(data), "\n") {
 		assignment, ok := strings.CutPrefix(strings.TrimSpace(line), "export ")

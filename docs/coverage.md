@@ -13,7 +13,7 @@ profile, then the integration suite — is one command:
 ./scripts/ci.sh
 ```
 
-`ci.sh` sources `/home/claude/webmail-dev/dev.env` when present (the provided
+`ci.sh` sources `$WEBMAIL_DEV_ENV` when present (the provided
 IMAP/SMTP server and the local Postgres cluster), so the DB- and wire-backed
 tests run and the numbers below hold. The profile is written to
 `${COVERAGE_OUT:-${TMPDIR:-/tmp}/webmail-coverage.out}` and the module total is
@@ -22,7 +22,7 @@ printed at the end. Set `COVERAGE_OUT` to keep the report in a known place.
 Metrics directly, without the gate:
 
 ```sh
-set -a; . /home/claude/webmail-dev/dev.env; set +a
+set -a; . $WEBMAIL_DEV_ENV; set +a
 go test ./... -count=1 -coverprofile=coverage.out
 go tool cover -func=coverage.out | tail -1        # module total
 go tool cover -html=coverage.out -o coverage.html # per-line, in a browser

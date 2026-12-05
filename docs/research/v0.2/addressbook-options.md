@@ -59,7 +59,7 @@ Each item below is phrased as a searchable question for the parent (which has we
 2. **Other candidates:** are there maintained Go CardDAV client libraries besides emersion's (e.g. any `carddav` implementations)? Confirm write support and maintenance status.
 3. **JMAP Contacts / JSContact status:** what is the exact IETF status and RFC/draft number for JMAP Contacts and JSContact? Is it a published RFC or still a draft as of the current date? Give the spec URL.
 4. **JMAP servers in Go:** is there a maintained Go JMAP server (e.g. Stalwart or similar)? Confirm whether it offers JMAP Contacts and whether it is embeddable alongside postfix+dovecot or replaces them.
-5. **Dovecot/Postfix CardDAV/JMAP reality:** does Dovecot (or the user's specific deployment behind `mail.assilvestrar.club`) expose any CardDAV or JMAP endpoint? Does Dovecot have an official ability to act as a CardDAV server, or is that third-party (e.g. a separate carddav/WebDAV service)? Confirm against official Dovecot docs.
+5. **Dovecot/Postfix CardDAV/JMAP reality:** does Dovecot (or the user's specific deployment behind `mail.example.com`) expose any CardDAV or JMAP endpoint? Does Dovecot have an official ability to act as a CardDAV server, or is that third-party (e.g. a separate carddav/WebDAV service)? Confirm against official Dovecot docs.
 6. **Auth reuse:** can a CardDAV server be configured to authenticate against the *same* password store as dovecot IMAP (e.g. shared PAM/LDAP/SQL passdb), such that the session vault password is reusable? Cite the CardDAV server's auth docs.
 7. **RFC references to cite authoritatively:** confirm RFC 6352 (CardDAV), RFC 8620 (JMAP core), RFC 8621 (JMAP Mail), JSContact RFC/draft, and the current vCard version (3.0 vs 4.0) relevant to CardDAV. **[UNVERIFIED — no web access]** — these numbers are from memory and must be checked.
 8. **`emersion/go-webdav` version/license:** confirm module path, latest tag, and license before any dependency decision (do not invent a version).
@@ -68,7 +68,7 @@ Each item below is phrased as a searchable question for the parent (which has we
 **In-repo (authoritative for this brief):**
 - Kept: `docs/blueprint.json` — locks the library family (emersion mail stack), phase 1 Postgres schema, phase 2 vault, phase 3 envelope-cache-as-mirror pattern. Directly informs the recommendation.
 - Kept: `GLOSSARY.md` — defines Password vault (ADR-0003), Envelope cache, Sync validation ladder; supplies the auth vocabulary.
-- Kept: `docs/dev-environment.md` — the only source of truth for what the dev stack actually runs (IMAP 993, SMTP 587, Postgres 55432); establishes there is no documented CardDAV/JMAP service.
+- Kept: `docs/dev-environment.md` — the only source of truth for what the dev stack actually runs (IMAP 993, SMTP 587, a loopback Postgres); establishes there is no documented CardDAV/JMAP service.
 - Kept: `docs/agents/domain.md`, `docs/agents/issue-tracker.md` — output convention (`.scratch/<feature>/issues/NN-slug.md`); the brief itself is written to `docs/research/v0.2/addressbook-options.md` per the ticket.
 
 **External:**

@@ -5,7 +5,7 @@
 > Gitea, `act_runner`, GitHub/`act` semantics, or the `hivedav` workflow is marked
 > **[UNVERIFIED — no web access]** and must be confirmed against primary sources
 > before it is relied on. Claims marked *in-repo* were read from files in
-> `/home/claude/webmail`. Nothing here should be recorded as an answer until the
+> `<repo>`. Nothing here should be recorded as an answer until the
 > "Needs verification" section is resolved.
 
 ## Summary
@@ -39,9 +39,9 @@ rather than answers — **no pin strings or secret names have been invented.**
    no `[remote]` section. **Confidence:** high (in-repo).
 4. **Claim:** The webmail repo currently has **no `.gitea/workflows/` directory
    and no `Makefile`**, and no local `hivedav` checkout exists at the paths
-   probed (`/home/claude/hivedav`, `/home/claude/repos/hivedav`,
-   `/home/claude/src/hivedav`, `/tmp/hivedav`,
-   `/home/claude/hivedav-worktree`). **Source:** `read` returned ENOENT for each.
+   probed (`<hivedav-checkout>`, `<hivedav-checkout>`,
+   `<hivedav-checkout>`, `/tmp/hivedav`,
+   `<hivedav-worktree>`). **Source:** `read` returned ENOENT for each.
    **Support:** direct evidence (negative result). **Confidence:** medium (only
    probed paths could be checked; directory listing was not available).
 5. **Claim:** Dev-stack philosophy is **"No Docker anywhere in the build or the

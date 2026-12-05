@@ -117,7 +117,7 @@ are silent and the tests can pass while the cache drifts.
   (`checkout`, `release`) resolves, and `actions/cache`, `actions/setup-go` and
   `golangci/golangci-lint` all 404. Gitea is a Renovate *platform*, not a runner
   — Renovate has to run from somewhere that holds its own API token, outside
-  this repo, like the other dev credentials in `/home/claude/webmail-dev/`. A
+  this repo, like the other dev credentials in `$WEBMAIL_DEV/`. A
   `.gitea/workflows/` job added here would therefore call nothing on a schedule
   and fail silently, which is exactly the failure mode this ADR exists to
   prevent; none was added. The actual follow-up: stand up Renovate outside the

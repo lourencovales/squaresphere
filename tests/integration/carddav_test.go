@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/addressbook"
-	"git.assilvestrar.club/lourenco/webmail/internal/config"
 )
 
 // TestCardDAVListSmoke probes the real CardDAV deployment named by
@@ -21,7 +20,7 @@ func TestCardDAVListSmoke(t *testing.T) {
 	loadDevEnv(t)
 	endpoint := os.Getenv("WEBMAIL_CARDDAV_URL")
 	if endpoint == "" {
-		endpoint = config.Defaults().CardDAV.URL
+		t.Skipf("WEBMAIL_CARDDAV_URL is not set; the DAV lanes run against the endpoint a deployment configures, never the build's placeholder default")
 	}
 	user := requireEnv(t, "WEBMAIL_TEST1_USER")
 	pass := requireEnv(t, "WEBMAIL_TEST1_PASS")

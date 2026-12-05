@@ -34,9 +34,8 @@ that produced them.
    verdict is judgement and reviewers have no shell, so only a run is proof.
 
 7. **Check what the environment did to the evidence.** A measurement taken through
-   a broken environment is not evidence and reads exactly like a defect; the traps
-   are in `docs/dev-environment.md` — verify a mailbox over IMAP and never read a
-   zero-row `/mail` as an empty inbox.
+   a broken environment is not evidence and reads exactly like a defect: verify a
+   mailbox over IMAP and never read a zero-row `/mail` as an empty inbox.
 
 8. **Supersede records; never rewrite them.** Append a dated correction and leave
    the earlier belief standing, because editing it in place destroys the only

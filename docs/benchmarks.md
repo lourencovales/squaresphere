@@ -108,7 +108,7 @@ go test ./internal/cache/ -run '^$' -bench 'BenchmarkEnvelopeColdPage' -benchmem
 ```
 
 Machine: AMD Ryzen 5 3600 (6 cores / 12 threads, `GOMAXPROCS=12`), linux/amd64,
-Go 1.27.1, Postgres 17 in the same VM on `127.0.0.1:55432` with stock
+Go 1.27.1, Postgres 17 in the same VM on a loopback port with stock
 dev settings (autocommit, `synchronous_commit=on`). Warm and first-page numbers
 first recorded 2026-10-08; the batched-path numbers recorded 2026-10-10 for
 ticket 06.
@@ -192,7 +192,7 @@ go test ./internal/cache/ -run '^$' -bench 'BenchmarkEnvelopeSearchWarm' -benchm
 ```
 
 Machine: AMD Ryzen 5 3600 (6 cores / 12 threads, `GOMAXPROCS=12`), linux/amd64,
-Go 1.27.1; Postgres 17 in the same VM on `127.0.0.1:55432`. Recorded for v0.8
+Go 1.27.1; Postgres 17 in the same VM on a loopback port. Recorded for v0.8
 ticket 03 (the SQLite scan is the same work the pre-v0.8 search did).
 
 | Backend | Path | mean | p95 |

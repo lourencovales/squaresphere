@@ -1,6 +1,6 @@
 # Radicale calendar capabilities (v0.5 scoping)
 
-Probed the reference CalDAV/CardDAV server (`dav.assilvestrar.club`, fronted by
+Probed the reference CalDAV/CardDAV server (the reference DAV host, fronted by
 `nginx/1.30.5` → Radicale) to decide which deferred v0.3 calendar items are
 buildable. All probes were `OPTIONS` / `PROPFIND` with a `test1` credential; no
 state was written.

@@ -16,7 +16,7 @@ import (
 func TestMaintainSweepsExpiredRows(t *testing.T) {
 	dsn := os.Getenv("WEBMAIL_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping the Postgres maintenance sweep (see docs/dev-environment.md)")
+		t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping the Postgres maintenance sweep")
 	}
 
 	backend, err := storage.Open(t.Context(), storage.Config{
@@ -99,7 +99,7 @@ func TestMigrateThroughTheSeam(t *testing.T) {
 	t.Run("postgres", func(t *testing.T) {
 		dsn := os.Getenv("WEBMAIL_POSTGRES_DSN")
 		if dsn == "" {
-			t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping the Postgres migration seam (see docs/dev-environment.md)")
+			t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping the Postgres migration seam")
 		}
 		backend, err := storage.Open(t.Context(), storage.Config{
 			Driver:   storage.DriverPostgres,

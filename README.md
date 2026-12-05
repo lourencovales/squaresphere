@@ -32,11 +32,12 @@ Open <http://localhost:8080> and log in with your IMAP credentials.
 `config.example.toml` lists every knob; the reference for all of them is
 [`docs/configuration.md`](docs/configuration.md).
 
-That is enough to look at the app. For a development checkout against the real
-dev mail server and Postgres, with the test accounts, the seed scripts and the
-trap register, read [`docs/dev-environment.md`](docs/dev-environment.md). For a
-server — systemd, TLS, Dovecot/Postfix notes, backup, upgrades — read
-[`docs/deployment.md`](docs/deployment.md).
+That is enough to look at the app. To run the integration suite against a real
+mail server and Postgres, export the credentials the suite reads from
+`$WEBMAIL_DEV_ENV` (a file outside the repo, chmod 600); the suite skips cleanly
+when it is absent. `scripts/seed-mail.sh` and `scripts/reset-mail.sh` populate and
+clear the fixture corpus. For a server — systemd, TLS, Dovecot/Postfix notes, backup,
+upgrades — read [`docs/deployment.md`](docs/deployment.md).
 
 ## Configuration
 

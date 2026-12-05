@@ -293,11 +293,11 @@ func Defaults() Config {
 			PageSize:       50,
 		},
 		CardDAV: CardDAV{
-			URL:             "https://dav.assilvestrar.club/radicale/",
+			URL:             "https://dav.example.com/radicale/",
 			AddressBookName: "contacts",
 		},
 		CalDAV: CalDAV{
-			URL:          "https://dav.assilvestrar.club/radicale/",
+			URL:          "https://dav.example.com/radicale/",
 			CalendarName: "calendar",
 		},
 		Log: Log{Level: "info"},

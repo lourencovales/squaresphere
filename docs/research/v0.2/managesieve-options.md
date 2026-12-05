@@ -4,7 +4,7 @@
 > fetcher, no shell, no ability to probe the reference server. Every claim below
 > that is not marked `[repo]` is **recalled from model knowledge and unverified**;
 > each is tagged **`[UNVERIFIED — no web access]`**. The only direct evidence is
-> what I read from files under `/home/claude/webmail` (tagged `[repo]`). Library
+> what I read from files under `<repo>` (tagged `[repo]`). Library
 > names are recorded as **leads to check**, not as verified facts; no repo URLs,
 > commit dates, or license claims are asserted because I could not check them.
 
@@ -167,5 +167,5 @@ observed.
 8. "emersion/go-managesieve" — does it exist, and is it maintained/complete?
 9. "ManageSieve SetActive empty string deactivate semantics" — confirm toggling
    behavior.
-10. "mail.assilvestrar.club port 4190 open Pigeonhole" — live probe against the
+10. "mail.example.com port 4190 open Pigeonhole" — live probe against the
     reference server.

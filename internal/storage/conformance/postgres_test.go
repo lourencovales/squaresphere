@@ -23,7 +23,7 @@ import (
 func TestConformancePostgres(t *testing.T) {
 	dsn := os.Getenv("WEBMAIL_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping Postgres conformance suite (see docs/dev-environment.md)")
+		t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping Postgres conformance suite")
 	}
 	ctx := t.Context()
 	schema := fmt.Sprintf("conformance_test_%d", time.Now().UnixNano())

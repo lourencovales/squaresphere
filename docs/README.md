@@ -35,7 +35,6 @@ restating it.
 | [`DESIGN.md`](../DESIGN.md) | The design rules the UI is held to; its token frontmatter is generated from `static/app.css`. |
 | [`GLOSSARY.md`](../GLOSSARY.md) | The domain vocabulary — one spelling per concept, and the synonyms not to use. |
 | [`adr/README.md`](adr/README.md) | Every durable decision, indexed with its status. Start here before changing a frozen interface. |
-| [`dev-environment.md`](dev-environment.md) | Running it locally against the dev mail stack, plus the traps that make a broken environment read like a broken page. |
 | [`frontend.md`](frontend.md) | How the client works: fragments, native controls, the one script, focus, history, the service worker. |
 | [`agents/README.md`](agents/README.md) | How work is filed, tracked and closed in `.scratch/`. |
 | [`agents/engineering-lessons.md`](agents/engineering-lessons.md) | Twelve checks; read before implementing a ticket that cites a measurement, or writing a gate. |
@@ -48,7 +47,6 @@ restating it.
 | [`benchmarks.md`](benchmarks.md) | Measured numbers, the method, the hardware. Dated measurements, not a current picture. |
 | [`coverage.md`](coverage.md) | How coverage is measured, what is enforced and where it is deliberately thin. |
 | [`research/README.md`](research/README.md) | The primary-source briefs gathered before the blueprint, and the palette audit. Verbatim evidence; not maintained. |
-| [`security/security-review-brief.md`](security/security-review-brief.md) | The brief the external review worked from. The threat model it names, the v1.0 adversarial pass and the executing re-audit that closed against it are in git history: security was reviewed, and the documents that describe a review stop being current the day it closes. |
 | `.scratch/<version>/record.md` | What each closed phase decided, superseded and shipped, with one heading per ticket. |
 | `.scratch/<open-version>/issues/` | The open phase's tickets — the only live tickets in the repository. |
 

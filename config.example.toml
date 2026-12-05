@@ -93,7 +93,7 @@ page_size = 50
 # The URL may be a host/base URL or a collection URL: the address book is
 # discovered from it via /.well-known/carddav and the principal, and is created
 # if the user has none.
-url = "https://dav.assilvestrar.club/radicale/"
+url = "https://dav.example.com/radicale/"
 # Collection name created when the user has no address book. No effect once a
 # collection is discovered. Must be a single path segment.
 address_book_name = "contacts"
@@ -104,7 +104,7 @@ address_book_name = "contacts"
 # credential). The URL may be a host/base URL or a collection URL: the calendar
 # is discovered from it via /.well-known/caldav and the principal, and a default
 # calendar is created if the user has none.
-url = "https://dav.assilvestrar.club/radicale/"
+url = "https://dav.example.com/radicale/"
 # Collection name created when the user has no calendar. No effect once a
 # collection is discovered. Must be a single path segment.
 calendar_name = "calendar"

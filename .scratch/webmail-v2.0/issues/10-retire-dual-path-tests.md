@@ -155,7 +155,7 @@ surviving tests are still worth having.
   `compositionSurfaces` with three entry paths asserted.
 - `gofmt -l` clean in both modules, `go build ./...`, `go vet ./...`, and
   `go test -count=1 ./...` green with `WEBMAIL_POSTGRES_DSN` from
-  `/home/claude/webmail-dev/dev.env` (read by path; no value printed).
+  `$WEBMAIL_DEV_ENV` (read by path; no value printed).
 - No production code, template, CSS or geometry change; the browser smoke suite
   was not run (it is green, and this ticket moves no runtime behaviour).
 

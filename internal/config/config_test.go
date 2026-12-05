@@ -33,7 +33,7 @@ func setRequiredKey(t *testing.T) {
 
 // clearWebmailEnv removes every WEBMAIL_* variable from the process
 // environment for the duration of the test, then restores it. Without this, a
-// developer's sourced dev.env (see docs/dev-environment.md) leaks into Load
+// developer's sourced dev.env leaks into Load
 // and makes these tests order- and machine-dependent.
 func clearWebmailEnv(t *testing.T) {
 	t.Helper()
@@ -86,13 +86,13 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Limits.MaxRecipients != 100 {
 		t.Errorf("limits.max_recipients = %d, want 100", cfg.Limits.MaxRecipients)
 	}
-	if cfg.CardDAV.URL != "https://dav.assilvestrar.club/radicale/" {
+	if cfg.CardDAV.URL != "https://dav.example.com/radicale/" {
 		t.Errorf("carddav.url = %q, want the Radicale default", cfg.CardDAV.URL)
 	}
 	if cfg.CardDAV.AddressBookName != "contacts" {
 		t.Errorf("carddav.address_book_name = %q, want the contacts default", cfg.CardDAV.AddressBookName)
 	}
-	if cfg.CalDAV.URL != "https://dav.assilvestrar.club/radicale/" {
+	if cfg.CalDAV.URL != "https://dav.example.com/radicale/" {
 		t.Errorf("caldav.url = %q, want the Radicale default", cfg.CalDAV.URL)
 	}
 	if cfg.CalDAV.CalendarName != "calendar" {

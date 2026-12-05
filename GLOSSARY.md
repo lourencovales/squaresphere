@@ -169,7 +169,7 @@ _Avoid_: screenshot diff, visual snapshot, pixel baseline.
 ### Development
 
 **Dev mail stack**:
-The provided postfix + dovecot server (mail.assilvestrar.club) plus a local Postgres cluster on 127.0.0.1:55432 that integration tests and manual smoke tests run against. No Docker is involved.
+The provided postfix + dovecot server (mail.example.com) plus a local Postgres cluster on a loopback port that integration tests and manual smoke tests run against. No Docker is involved.
 _Avoid_: test environment, mock server, docker-compose stack.
 
 **Fake tier**:

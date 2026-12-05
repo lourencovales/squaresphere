@@ -14,7 +14,6 @@ import (
 	ical "github.com/emersion/go-ical"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
-	"git.assilvestrar.club/lourenco/webmail/internal/config"
 )
 
 // TestCalDAVClientRoundTrip is the one check that runs the internal/calendar
@@ -31,7 +30,7 @@ func TestCalDAVClientRoundTrip(t *testing.T) {
 	loadDevEnv(t)
 	endpoint := os.Getenv("WEBMAIL_CALDAV_URL")
 	if endpoint == "" {
-		endpoint = config.Defaults().CalDAV.URL
+		t.Skipf("WEBMAIL_CALDAV_URL is not set; the DAV lanes run against the endpoint a deployment configures, never the build's placeholder default")
 	}
 	user := requireEnv(t, "WEBMAIL_TEST1_USER")
 	pass := requireEnv(t, "WEBMAIL_TEST1_PASS")

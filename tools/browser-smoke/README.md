@@ -59,8 +59,7 @@ plumbing they share lives in the `probe` package.
   error. Covers iframe auto-fit height, a console crawl, a malicious email,
   no-JS browsing, htmx semantics, compose autosave, and full keyboard nav.
 
-- `cmd/shots` — the **screenshot capture** for visual review; see
-  [`docs/dev-environment.md`](../../docs/dev-environment.md) and the command's
+- `cmd/shots` — the **screenshot capture** for visual review; see the command's
   own doc comment for its page list and output layout.
 - `cmd/geometry` — the **geometry drift guard**: it measures rendered chrome
   heights, row pitches, lane widths, alignment edges and horizontal overflow,
@@ -99,10 +98,9 @@ headless binary and rejects the default `--headless` flag.
 
 ## Run
 
-Start the dev app first (Postgres on `127.0.0.1:55432`, the app on `:8080`) and
-seed a test account; see
-[`docs/dev-environment.md`](../../docs/dev-environment.md#browser-smoke-testing-agent-toolchain--not-integrated)
-for the full procedure.
+Start the app first (a local Postgres, the app on its listen address) and seed a
+test account with `scripts/seed-mail.sh`; every command below builds itself from
+this module's sources.
 
 **There is no committed binary.** `smoke`, `diag`, `shots` and `geometry` are all
 built from the sources in this module — `go run` as below builds and runs in one

@@ -412,7 +412,7 @@ Rules that follow from the measurement, and that ticket 03 must state:
   produced the tables above.
 - Root module unaffected: `go build ./...` and `go test -count=1
   ./internal/server/` (with `WEBMAIL_POSTGRES_DSN` read from
-  `/home/claude/webmail-dev/dev.env` by path; the value is never printed) both
+  `$WEBMAIL_DEV_ENV` by path; the value is never printed) both
   pass. **A full root `go test ./...` was not run for this ticket** — no root
   file changed, and the ticket's own acceptance does not ask for it.
 - No production code changed, and no app route was touched.

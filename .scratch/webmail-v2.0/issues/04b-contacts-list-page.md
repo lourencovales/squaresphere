@@ -86,7 +86,7 @@ to notice the fix landed.
   divergent-row count drops by one and no other row changes.
 - `gofmt -l` clean in both modules; `go build ./...`, `go vet ./...`,
   `go test -count=1 ./...` green with `WEBMAIL_POSTGRES_DSN` read from
-  `/home/claude/webmail-dev/dev.env` by path; the nested browser module builds,
+  `$WEBMAIL_DEV_ENV` by path; the nested browser module builds,
   vets and its smoke suite passes; `./geometry -check` unchanged.
 - No change to `templates/partials/contacts.html`'s layout, `static/`, or
   `/contacts/list`'s membership of the contacts surface. No `t.Skip` and no

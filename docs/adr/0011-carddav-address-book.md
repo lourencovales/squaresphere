@@ -1,6 +1,6 @@
 # The address book is a CardDAV client, not a local contacts table
 
-The v0.1 research for an address book weighed a local Postgres table against a CardDAV client, and leaned local because the reference stack documented no DAV service. The operator runs a CardDAV server (Radicale at `https://dav.assilvestrar.club/radicale/`), so a second store would duplicate the source of truth contacts already live in.
+The v0.1 research for an address book weighed a local Postgres table against a CardDAV client, and leaned local because the reference stack documented no DAV service. The operator runs a CardDAV server (Radicale), so a second store would duplicate the source of truth contacts already live in.
 
 The address book is therefore a **CardDAV client** (`github.com/emersion/go-webdav/carddav`) against the configured endpoint, authenticating with the session's mail username and password from the vault — no second credential. There is no local source-of-truth table; only a small in-memory read cache fronts compose autocomplete so a keystroke is not a WebDAV request.
 
