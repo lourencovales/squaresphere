@@ -414,8 +414,17 @@ func TestPoolReconnectsDroppedConnection(t *testing.T) {
 	if revived.Client() == staleClient {
 		t.Error("Acquire handed back the dropped connection")
 	}
-	if got := revived.Client().SelectedMailbox(); got != "INBOX" {
-		t.Errorf("reconnected connection selected mailbox = %q, want INBOX (re-SELECT)", got)
+	// The re-SELECT happens on the reconnected client inside revive, and the
+	// client reports its mailbox once the SELECT response has been processed.
+	// Sampling that once made this test flaky on a loaded CI runner (v2.0 run,
+	// 20:01:27: "selected mailbox = \"\", want INBOX", with the dial/login/SELECT
+	// counts below still 2/2/2); wait for the state rather than the instant, and
+	// report what was observed if it never arrives.
+	if got := waitForSelectedMailbox(revived.Client(), "INBOX", 2*time.Second); got != "INBOX" {
+		dials, logins, selects := srv.stats()
+		t.Errorf("reconnected connection selected mailbox = %q, want INBOX (re-SELECT); "+
+			"the server saw dials %d logins %d selects %d, and the connection is not the stale one",
+			got, dials, logins, selects)
 	}
 	if got := revived.UIDValidity(); got != 1000 {
 		t.Errorf("UIDValidity = %d, want 1000", got)
@@ -519,6 +528,19 @@ func newTestPool(t *testing.T, srv *fakeServer, opts imap.PoolOptions) *imap.Poo
 		}
 	})
 	return p
+}
+
+// waitForSelectedMailbox returns the mailbox the client reports, waiting up to
+// d for it to become want: the state is set when the SELECT response is
+// processed, and a loaded runner can be observed between the two.
+func waitForSelectedMailbox(c *imap.Client, want string, d time.Duration) string {
+	deadline := time.Now().Add(d)
+	got := c.SelectedMailbox()
+	for got != want && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+		got = c.SelectedMailbox()
+	}
+	return got
 }
 
 // acquire checks out a connection, failing the test on error.
