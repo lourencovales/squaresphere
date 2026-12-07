@@ -267,7 +267,7 @@ func sectionStatesLength(section, length string) bool {
 // TestAppCSSFieldIsOnePrimitive proves the field row is decided once: a label
 // above its control, the ladder's smallest rung between them, a ladder rung
 // below the row and the form measure as its width, with the one variant dropping
-// that width so a message body or a Sieve editor takes the panel. The seven
+// that width so a message body takes the panel. The seven
 // per-surface field classes each restated this row with its own margin, gap,
 // label size and width rule; none of them survives as a selector.
 func TestAppCSSFieldIsOnePrimitive(t *testing.T) {

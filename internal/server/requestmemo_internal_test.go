@@ -42,7 +42,7 @@ func memoTestServer(folders *memoFolderSource, probe *memoMoveProbe) *Server {
 }
 
 // TestRequestMemoReadsEachAccountValueOnce is the point of the memo: within one
-// invocation the tree, the quota line and the MOVE capability are each fetched
+// invocation the tree and the MOVE capability are each fetched
 // once however many render sites ask.
 func TestRequestMemoReadsEachAccountValueOnce(t *testing.T) {
 	folders := &memoFolderSource{byUser: map[string]string{"ana@example.test": "Archive"}}

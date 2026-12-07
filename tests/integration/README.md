@@ -50,7 +50,7 @@ one **lane** so its APPEND/DELETE/IDLE traffic cannot disturb a sibling:
 
 | Lane | Account | Owned by |
 | --- | --- | --- |
-| 1 | `test1` | fixture corpus seed/reset (in the suite's `FixtureCorpus` folder), folder discovery, quota |
+| 1 | `test1` | fixture corpus seed/reset (in the suite's `FixtureCorpus` folder), folder discovery |
 | 2 | `test2` | cold sync, incremental sync, expunge, IDLE |
 | 3 | `test3` | open/parse, attachments, search, send, compose, reply, sanitizer |
 

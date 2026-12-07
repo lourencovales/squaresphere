@@ -88,16 +88,6 @@ _Avoid_: recurring event instance, group, batch.
 Which instances a recurring edit or delete applies to: `occurrence` (one instance, written as a `RECURRENCE-ID` override) or `series` (the whole master). A recurring event must state a scope; "this and future" is deliberately out of scope (ticket 04).
 _Avoid_: range, target, selection.
 
-### Filtering
-
-**Sieve script**:
-A server-side mail-filtering program stored on the mail server and edited through ManageSieve; one script is active at a time.
-_Avoid_: filter, rule, rule set.
-
-**Rules builder**:
-The structured form that generates Sieve for the baseline case and hands the result to the raw editor for anything outside it.
-_Avoid_: rule editor, form, GUI.
-
 ### Realtime
 
 **IDLE watcher**:

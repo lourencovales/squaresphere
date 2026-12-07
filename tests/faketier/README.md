@@ -53,8 +53,9 @@ server) remains the gate for them:
   the incremental-sync patch ladder (`BranchValid` / `BranchPatch`) cannot be
   faked; a reopen against the fake always rebuilds. Covered by
   `tests/integration/incsync_test.go` and `sync_modseq_test.go`.
-- **QUOTA** — absent from `imapserver` entirely. Covered by
-  `tests/integration/quota_test.go`.
+- **QUOTA** — absent from `imapserver` entirely, and no longer read by the
+  product ([ADR-0029](../docs/adr/0029-quota-and-managesieve-are-not-in-the-2.0-surface.md)),
+  so there is nothing left to cover.
 - **true `LIST (SPECIAL-USE)` discovery** — `imapmemserver` discards
   `CreateOptions.SpecialUse`, so the fake has no tagged mailboxes and the client
   falls back to name heuristics. The fake deliberately omits the SPECIAL-USE

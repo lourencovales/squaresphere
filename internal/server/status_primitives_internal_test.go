@@ -19,13 +19,10 @@ var statusFamily = map[string]string{
 	"settings-error":       "status-error",
 	"settings-field-error": "status-error",
 	"contacts-error":       "status-error",
-	"filters-error":        "status-error",
 	"calendar-error":       "status-error",
 	"settings-saved":       "status-success",
 	"contacts-notice":      "status-success",
-	"filters-notice":       "status-success",
 	"calendar-notice":      "status-success",
-	"filters-warning":      "status-warning",
 	"calendar-warning":     "status-warning",
 }
 

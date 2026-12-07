@@ -175,7 +175,7 @@ Dense surfaces reduce size rather than typeface. The sheet's steps, and what
 takes each: `0.7rem` the hour grid's hour marks; `0.75rem` badges, the calendar's
 header rows and its event rows; `0.8rem` metadata (dates, the Earlier divider,
 the status footer, hints, the calendar's `+N more`); `0.85rem` legends and dense
-text (admin hints, the Sieve cap, compose's hint); `0.875rem` the offline
+text (admin hints, compose's hint); `0.875rem` the offline
 banner's one line, the width of a hint between the dense and label steps;
 `0.9rem` every field label (the `.field` primitive's own step); `1rem` the one
 panel heading that is not a surface title; `--text-title` (`1.1rem`) every
@@ -189,7 +189,7 @@ the column.
 
 Reading measures are `72ch` (`--measure-prose`): the message body (on the
 plain-text element and on the HTML frame element), the message's notices,
-attachments and pager, help prose, the filters hint, and the calendar's day grid
+attachments and pager, help prose, and the calendar's day grid
 and agenda. A quoted reply keeps its own layout inside the sandboxed frame; the
 measure stops at the frame boundary.
 
@@ -211,8 +211,8 @@ control scale; one spacing ladder; and a pane grid with fixed proportions.
 `100dvh`) whose content row stretches, and `#main` is that row: it stops growing
 at `--shell-measure` (`84rem`), centres what is left over, and takes the slack
 above the footer. The cap is a **page** measure, and the account pages are what
-it balances: a 1440- or 3072-pixel-wide window shows settings, contacts and
-filters as a page with even gutters instead of a column pinned to its left edge,
+it balances: a 1440- or 3072-pixel-wide window shows settings and contacts as a
+page with even gutters instead of a column pinned to its left edge,
 and a short page ends on the footer rather than in a void. A **workspace** takes
 the window instead, because its content *is* the work area — a mailbox's list and
 panes, a month grid's seven day columns — so `#main` releases the cap when it
@@ -294,7 +294,7 @@ The calendar page states its own placement and no cap: the shell already yields 
 a workspace, and a second page measure there made the month grid the narrowest
 surface in the app (`TestAppCSSCalendarIsInsetWithoutDoublePadding`).
 
-The account pages — settings, contacts and filters — are pages rather than panes:
+The account pages — settings and contacts — are pages rather than panes:
 one column of panels at most two form measures and a `--pane-gap` wide (`.page`),
 centred in the shell. That width is `--measure-page`, declared once on `:root` as
 `calc(var(--measure-form) * 2 + var(--pane-gap))`; `.page` consumes it, and so do
@@ -307,8 +307,7 @@ to the browser's default heading size. Within it settings sets its preferences b
 identities and closes with the reminders across the foot — one `.panel` band, so
 the closing section is a box like the two beside it rather than bare lines on
 the page's fill — contacts is the form beside the address book above a derived
-breakpoint and one stack below it, and filters stacks its panels in the order
-its own instructions describe. Contacts is the one of the three whose shape
+breakpoint and one stack below it. Contacts is the one of the two whose shape
 follows the column's width: the form takes `--measure-form`, the search strip and
 the address book share the remaining track (`minmax(0, 1fr)`), and the query is
 the smallest width at which form, gap and the list's
@@ -418,7 +417,7 @@ the region it replaces: its site names that region in `hx-select` and asks for
 `outerHTML`, so the page's own element goes back in the element it came out of.
 A request answered with a **fragment** is swapped as it comes and never names
 `hx-select`; a target that has an id is named by that id (`#mail-pane`,
-`#calendar`, `#filters`), and `closest .x` is reserved for the one case where
+`#calendar`), and `closest .x` is reserved for the one case where
 the fragment that opens the swap is itself the region's replacement and so no
 longer carries the page's id — the contacts confirmation. Navigation between
 pages is a plain link or a whole-page swap, never a fragment pretending to be a
@@ -475,7 +474,7 @@ element is never partially rounded.
   the middle rung of the padding ladder. Every surface that is a box names the
   class instead of restating the paint — the mailbox panes, the toolbar, a
   settings section, compose and its sent completion, the search page's criteria
-  form, the filters page's failed-load notice — so the chrome is
+  form — so the chrome is
   decided once and cannot drift surface by surface. It carries no stacking level
   and no position: a panel is chrome, not a layer. Login is the one painted
   surface that keeps its own rule, because `.login` is the anonymous centred card
@@ -511,9 +510,9 @@ element is never partially rounded.
 - **Field** — one rule, `.field`: a label above its control, the ladder's
   smallest rung between them, the middle rung below the row, capped at
   `--measure-form`. `.field--wide` releases the cap for a control that *is* the
-  panel's own content — the message body, the Sieve script. Every form names it
-  (login, settings, contacts, filters, search, compose, the calendar's event
-  form), so no surface can restate a row or drift into a second label placement;
+  panel's own content — the message body. Every form names it
+  (login, settings, contacts, search, compose, the calendar's event form), so no
+  surface can restate a row or drift into a second label placement;
   a label is muted ink at `0.9rem` on every surface (`TestAppCSSFieldIsOnePrimitive`,
   `TestTemplateFieldClassesAreThePrimitive`). A bare checkbox a field holds is
   placed at the row's leading edge and keeps the platform's own ~4px inset —
@@ -546,12 +545,7 @@ element is never partially rounded.
   single global `a[aria-current="page"]` rule marks it with two non-colour
   signals — a heavier stem and an underline — so the current folder does not
   depend on the `selected` fill alone
-  (`TestAppCSSStylesAriaCurrentOnce`). The sidebar's quota is the one meter under
-  the folders, and the phone folds it into the strip's row as a trailing muted
-  segment — except when there is no quota to report: the unavailable notice then
-  gives the row back to the chips, which is the difference between five chips
-  visible at 390px and the fourth clipped and the fifth off-screen
-  (`TestAppCSSPhoneFoldsTheQuotaIntoTheFolderStrip`).
+  (`TestAppCSSStylesAriaCurrentOnce`).
 - **Message row** — one grid row at every width, with fixed-origin tracks. Above
   `48rem`: the unread dot's `1rem` slot, a sender lane (`minmax(8rem, min(14rem,
   25%))`, ellipsised), two `1.25rem` glyph slots for flagged and attachment, the
@@ -828,21 +822,6 @@ element is never partially rounded.
   month is still a table of dated cells for assistive tech. The week and day hour
   grids keep their columns at every width: their block geometry is measured
   against those columns.
-- **Filters page** — one state at a time, and one truthful branch. The page
-  renders `filters-unavailable` (no filter store wired, one quiet notice), or a
-  `.filters-problem` panel holding `filters-error` and its one boxed Retry (the
-  store is wired but the load failed),
-  or the editor (picker, name field, textarea, Sieve cap, rule builder, actions).
-  The branch keys on `Loaded` — did the store return this page's script list? —
-  and not on the error text, so a failed *save* keeps the editor and the text the
-  user just typed, which is still fixable. A write re-renders through the same
-  view, so a rejected save lands in an editor whose picker shows the real scripts,
-  and if that reload fails too the page collapses to the error branch rather than
-  showing half a page (`TestFiltersRendersOneState`). The editor's panels are the
-  page's width: the Scripts row is one flex line whose picker takes the leftover
-  width, and `.filters-editor .field` releases the primitive's measure so the name
-  input and the textarea share both ink edges
-  (`TestAppCSSFiltersFieldsFillTheirPanels`, `TestAppCSSFiltersRowsShareOneControlColumn`).
 - **Confirmation view** — a panel-headed surface that replaces what it acts on:
   a heading naming the object, one identifying line (subject, name, address —
   never a body), and two actions, Confirm in `danger` ink and Cancel as a plain
@@ -871,9 +850,9 @@ element is never partially rounded.
   inventing a class of its own, and the retired per-surface classes
   (`.message-empty`, `.search-empty`, `.folder-empty`) are tested to be gone.
 - **Unavailable state** — a surface that cannot render says so in its own slot,
-  `.calendar-unavailable` and `.filters-unavailable`: one quiet notice naming the
-  reason and pointing at no action, because there is none to offer. It is not an
-  empty state and does not borrow `.empty-state`.
+  `.calendar-unavailable`: one quiet notice naming the reason and pointing at no
+  action, because there is none to offer. It is not an empty state and does not
+  borrow `.empty-state`.
 - **Error state** — `danger` text placed at the point of failure, with the
   control that caused it still visible and correctable.
 

@@ -463,7 +463,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
 }
 
 /* The one variant: a control whose value is the panel's own content — a message
- * body, a Sieve script — takes the panel's width instead of the measure. */
+ * body — takes the panel's width instead of the measure. */
 .field--wide {
   max-width: none;
 }

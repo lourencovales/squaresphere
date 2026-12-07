@@ -19,13 +19,10 @@ var statusSurfaces = []string{
 	".settings-error",
 	".settings-field-error",
 	".contacts-error",
-	".filters-error",
 	".calendar-error",
 	".settings-saved",
 	".contacts-notice",
-	".filters-notice",
 	".calendar-notice",
-	".filters-warning",
 	".calendar-warning",
 }
 

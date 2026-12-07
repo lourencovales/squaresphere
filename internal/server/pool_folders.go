@@ -16,7 +16,7 @@ type folderConn interface {
 }
 
 // folderBorrower checks out a user's pooled connection for one folder
-// operation. It is a seam so the listing, the create and the quota read can be
+// operation. It is a seam so the listing and the create can be
 // tested without a live server.
 type folderBorrower interface {
 	Borrow(ctx context.Context, username, password string) (folderConn, error)

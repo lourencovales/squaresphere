@@ -301,7 +301,7 @@ func (s *Server) handleMail(w http.ResponseWriter, r *http.Request) {
 	if current == "" {
 		current = defaultFolder
 	}
-	// The tree, the quota line and the MOVE capability are each asked for more
+	// The tree and the MOVE capability are each asked for more
 	// than once in this render — the shell asks, and the list asks again for the
 	// move destinations — so one memo covers the invocation. It is created here
 	// and dropped when the handler returns; it is never stored on Server.
