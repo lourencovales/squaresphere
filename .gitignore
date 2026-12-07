@@ -57,31 +57,15 @@ tools/browser-smoke/minprobe
 # Root-level screenshot dump from ad-hoc smoke runs; anchored to the repo root
 /shots/
 
-# --- webmail: .scratch screenshot evidence ---
-# Bulk PNG dumps under .scratch/ are re-derivable audit evidence, not source:
-# the markdown notes that cite them stay trackable, the images do not.
-.scratch/**/*shots/
-.scratch/**/*.png
-# Excepted from the rule above: MANIFEST.md and index.md are the documentation
-# for the phase-0 audit shots - they describe the evidence rather than being a
-# re-derivable PNG dump. They were committed with `-f` before the `*shots/` rule
-# existed, so they were tracked *and* matched by it, which made
-# `git ls-files -i -c --exclude-standard` print them forever. Un-ignore them
-# instead of deleting the evidence: git will not re-include a file under an
-# excluded directory, so the directory itself has to be negated first, and the
-# PNGs inside it stay ignored by the `.scratch/**/*.png` rule on the line above.
-!.scratch/ui-audit/phase0-shots/
-!.scratch/ui-audit/phase0-shots/MANIFEST.md
-!.scratch/ui-audit/phase0-shots/index.md
+# --- webmail: local scratch, never committed ---
+# Tickets, phase records, recon notes and screenshot dumps are kept on the
+# machine that produced them. A decision that outlives the work becomes an ADR;
+# what was done is the code and the git history (ADR-0028). Earlier this had a
+# rule per kind of evidence inside a tracked directory, which is why it took a
+# negation list to keep three files: the line is the directory now.
+.scratch/
 
-# --- webmail: external audit reports and recon notes ---
-# review/ holds the external audit lane's reports and summary; .scratch/recon/
-# holds recon notes and measurement dumps. Both are re-derivable evidence, not
-# source, so they are not tracked. The issue tracker under .scratch/<version>/issues/
-# stays trackable and is deliberately not covered by any rule here.
+# --- webmail: external audit reports ---
+# review/ holds the external audit lane's reports and summary: re-derivable
+# evidence, not source.
 review/
-.scratch/recon/*
-# Excepted from the rule above: the v1.8-v1.11 changelog report is committed
-# source evidence that the changelog cites, so it stays tracked. Do not widen
-# this negation to the whole directory - the rest of recon/ is ignored on purpose.
-!.scratch/recon/changelog-tag-report.md
