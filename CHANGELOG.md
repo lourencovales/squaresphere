@@ -48,9 +48,19 @@ version a change belongs to.
   out of contract. The document also records the htmx behaviour the promise
   rests on (`hx-select` + `outerHTML` on a narrow region, `HX-Replace-Url` for a
   `refine=1` quick-filter refinement, and `HX-Request-Type` existing but not
-  branchable). It is no longer prose only: two Go tests in `internal/server`
-  parse the file, assert every frozen route is registered on the router, and
-  read the four selectors off a rendered page per surface.
+  branchable). The document is reviewed, not tested: [ADR-0027](docs/adr/0027-documentation-is-generated-or-pruned.md)
+  deleted the Go tests that parsed it, and the route inventory it used to carry
+  is generated into [`docs/routes.md`](docs/routes.md) by `cmd/docsgen` instead.
+- **Breaking — quota and ManageSieve are gone.** The `QUOTA` client and the
+  sidebar meter, `internal/managesieve`, the seven `/filters` routes, the filter
+  templates and the `[managesieve]` configuration section are removed
+  ([ADR-0029](docs/adr/0029-quota-and-managesieve-are-not-in-the-2.0-surface.md)).
+  Neither live path had ever run against a server that provides it, and three
+  documents called them "config-gated" while nothing gated them. The app bar now
+  lists four destinations — Mail, Calendar, Contacts, Settings — and the render
+  baselines moved with it. **A deployment whose TOML still carries
+  `[managesieve]` will refuse to start**, because unknown keys abort startup with
+  an error naming the setting: delete the section.
 - **Timeline.** The 2.0-line changes listed here, this one included, landed in
   the v1.11/v1.12 working tree ahead of the 2.0 tag rather than at it, so a 1.x
   release carries none of them.

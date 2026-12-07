@@ -51,6 +51,7 @@ change of status is recorded.
 | [0026](0026-envelope-cache-date-index.md) | Carry the envelope list order in one composite date index (`internaldate DESC` nulls-last plus a `uid` tiebreak) and drop the seven columns nothing read, rather than add a sort-date column or a functional index. | accepted (v1.11) |
 | [0027](0027-documentation-is-generated-or-pruned.md) | Generate documentation from code or leave it to review — never test prose; three tiers with declared precedence, one record per release. | accepted, refined by [ADR-0028](0028-local-scratch-is-not-a-record.md) |
 | [0028](0028-local-scratch-is-not-a-record.md) | Keep `.scratch/` local only: decisions become ADRs and what was done is the code and the git history, so the repository publishes no second account of its work. | accepted (v2.0) |
+| [0029](0029-quota-and-managesieve-are-not-in-the-2.0-surface.md) | Remove quota and ManageSieve from the 2.0 surface rather than gate them: neither path had ever run against a server that provides it, and nothing gated them. | accepted (v2.0) |
 
 ## Superseded decisions
 
