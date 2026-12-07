@@ -35,6 +35,16 @@ go.work.sum
 # Anchored to the repo root so a nested config.toml elsewhere in tests is not hit.
 /config.toml
 
+# --- webmail: build output at the repo root ---
+# `go build ./cmd/<name>` with no -o drops the binary in the working directory.
+# docsgen was committed that way once and shipped a multi-megabyte ELF that
+# nothing uses: scripts/docs.sh runs `go run ./cmd/docsgen`, never the binary.
+/docsgen
+/webmail
+/webmail-migrate
+/webmail-migrate-store
+/webmail-rotate-key
+
 # --- webmail: browser-smoke build output and local shot dumps ---
 # Binary built from tools/browser-smoke/cmd/shots (not source)
 tools/browser-smoke/shots
