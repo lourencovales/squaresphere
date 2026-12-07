@@ -7,7 +7,7 @@ a ticket that cites a measurement or writing a gate.
 
 ## Work is local, decisions are not
 
-Tickets are **local working notes**. They live under `.scratch/<version>/issues/`
+Tickets are **local working notes**. They live under `.scratch/<VERSION>/issues/`
 on the machine doing the work, they are gitignored, and they are never committed
 ([ADR-0028](../adr/0028-local-scratch-is-not-a-record.md)).
 
@@ -22,7 +22,7 @@ never updated. What goes where, and every document's owner, is in
 
 ## Filing a ticket
 
-`.scratch/<version>/issues/<slug>.md`, one file per ticket. Nothing constrains
+`.scratch/<VERSION>/issues/<SLUG>.md`, one file per ticket. Nothing constrains
 the shape — no one else reads it — but three things earn their keep:
 
 - **Status.** `**Status:** open | claimed | resolved`, plus `ready-for-human`
@@ -57,7 +57,7 @@ story hides the finding that started it.
 
 ## When a skill says "publish to the issue tracker"
 
-File it locally under `.scratch/<open-phase>/issues/` and give it the header
+File it locally under `.scratch/<OPEN_PHASE>/issues/` and give it the header
 above. Nothing is published.
 
 ## When a skill says "fetch the relevant ticket"

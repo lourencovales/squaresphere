@@ -54,7 +54,7 @@ server) remains the gate for them:
   faked; a reopen against the fake always rebuilds. Covered by
   `tests/integration/incsync_test.go` and `sync_modseq_test.go`.
 - **QUOTA** — absent from `imapserver` entirely, and no longer read by the
-  product ([ADR-0029](../docs/adr/0029-quota-and-managesieve-are-not-in-the-2.0-surface.md)),
+  product ([ADR-0029](../../docs/adr/0029-quota-and-managesieve-are-not-in-the-2.0-surface.md)),
   so there is nothing left to cover.
 - **true `LIST (SPECIAL-USE)` discovery** — `imapmemserver` discards
   `CreateOptions.SpecialUse`, so the fake has no tagged mailboxes and the client

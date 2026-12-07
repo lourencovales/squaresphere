@@ -153,7 +153,7 @@ The flexible `minmax(0, 1fr)` track in the message-row grid that carries the sub
 _Avoid_: subject column, subject area, title lane.
 
 **Geometry baseline**:
-`tools/browser-smoke/geometry-baseline.json` — the committed set of 356 rendered measurements (chrome heights, row pitches, lane widths, subject origin drift, alignment edges, horizontal overflow) across 10 routes × 4 viewports × 2 colour schemes, each with a tolerance. `cmd/geometry -base <url> -check` fails when a number moves past it; `-update` regenerates it deliberately, reviewed in the diff.
+`tools/browser-smoke/geometry-baseline.json` — the committed set of 356 rendered measurements (chrome heights, row pitches, lane widths, subject origin drift, alignment edges, horizontal overflow) across 10 routes × 4 viewports × 2 colour schemes, each with a tolerance. `cmd/geometry -base <URL> -check` fails when a number moves past it; `-update` regenerates it deliberately, reviewed in the diff.
 _Avoid_: screenshot diff, visual snapshot, pixel baseline.
 
 ### Development

@@ -113,8 +113,8 @@ encryption_key = "<previous key>"
 
 The environment form is a comma-separated list of `key_id:base64key` pairs. Because the list is comma-separated, a `key_id` containing a comma cannot be expressed here — use the TOML file form for such ids:
 
-```
-WEBMAIL_SESSION_RETIRED_KEYS="2026-01:<base64 key>,2025-10:<base64 key>"
+```sh
+WEBMAIL_SESSION_RETIRED_KEYS="2026-01:<BASE64_KEY>,2025-10:<BASE64_KEY>"
 ```
 
 Each retired key id must be non-empty, distinct from the active `key_id` and
@@ -145,8 +145,8 @@ wrong key supplied), and a real rotation would have stopped part-way through.
 The vault never seals under a retired key, only opens with it, so a rotation
 interrupted partway leaves every row readable. The command skips a version-2
 row already under the active key and re-seals a version-1 row as version 2 (so
-it gains the binding-authenticated envelope), so a failed or interrupted run
-can simply be repeated.
+it gains the binding-authenticated envelope), so you can repeat a failed or
+interrupted run.
 
 ## `[limits]`
 
