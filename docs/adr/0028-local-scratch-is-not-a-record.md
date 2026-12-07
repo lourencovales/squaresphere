@@ -65,10 +65,13 @@ records, recon notes and screenshot dumps stay on the machine that produced them
 - **A contributor on another machine has no ticket history.** The ADRs and the
   CHANGELOG have to stand alone. This is a review question on every ADR, not
   something a gate can enforce.
-- **Four `CHANGELOG.md` entries cite `.scratch/...` paths** (`:74`, `:228`,
-  `:344`, `:904`) and resolve only in git history. They are history tier and are
-  left as written; the v0.2 research briefs already use that phrasing ("in git
-  history under `.scratch/webmail-v0.2/`"), so the arrangement is consistent.
+- **Four `CHANGELOG.md` entries cite `.scratch/...` paths** — in the v2.0,
+  v1.11, v1.10.0 and v1.0.1 sections — and resolve only in git history. They are
+  history tier and are left as written; the v0.2 research briefs already use that
+  phrasing ("in git history under `.scratch/webmail-v0.2/`"), so the arrangement
+  is consistent. The citations name their release rather than a line number,
+  because a line number in an append-only document is stale the next time an
+  entry is added above it.
 - **Lesson 8's motivation narrows.** "The only account of how the error survived"
   is no longer a published artefact. The append-only discipline still governs
   what ships, and how an error survived is now recorded in an ADR or a dated

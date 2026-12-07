@@ -39,18 +39,6 @@ const (
 	SpecialUseArchive
 )
 
-// Quota is an account's STORAGE quota. Available is false when the server does
-// not advertise QUOTA or reports no STORAGE resource; Used and Limit are then
-// zero, so a caller shows the unavailable state rather than an error.
-type Quota struct {
-	// Used is the STORAGE usage in bytes, or 0 when unavailable.
-	Used int64
-	// Limit is the STORAGE limit in bytes, or 0 when unavailable.
-	Limit int64
-	// Available reports whether the server supplied a STORAGE resource.
-	Available bool
-}
-
 // DeleteResult reports a completed batch delete: the UIDs that were expunged
 // and whose cache rows were removed. The expunge path the IMAP layer also
 // reports is not carried here: no handler reads it, so it stays where it is

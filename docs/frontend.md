@@ -57,7 +57,7 @@ What is a **fragment**:
   partial, so the partition, page, filter and counts are the server's answer. A
   whole-page answer is carved down with `hx-select="#message-list"`; a fragment
   answer is swapped as it comes and names no `hx-select`.
-- **The confirmations.** Message, batch, identity, contact, calendar and Sieve
+- **The confirmations.** Message, batch, identity, contact and calendar
   deletion each answer a **GET** naming the object and its permanent effect, and
   the **POST** that follows renders the result (`GET /mail/bulk/delete/confirm`
   → `POST /mail/bulk/delete`, and the same pair on the other five).
@@ -107,7 +107,7 @@ nothing here fires. The message list marks itself
 `data-focus-after-swap data-focus-target` only when the request asks for it
 (`focus=list`), so a Back or pager swap lands focus on the re-rendered list while
 a quick-filter refinement keeps focus in the filter field. The message view, the
-search results, the calendar, settings, contacts, filters, compose-sent and the
+search results, the calendar, settings, contacts, compose-sent and the
 delete confirmations are marked roots, so a swap never drops focus to `<body>`.
 `internal/server/swap_census_test.go` is the guard: it lists every htmx site with
 its target, swap and answer shape, and fails on an undeclared new one.
@@ -135,7 +135,7 @@ exists — each answer is HTML from the server.
   and the restore gets a whole page — the composition the user left.
 - **Compose is the one surface with no history entry**: it swaps `#mail-pane` and
   pushes nothing, so Back leaves the mailbox rather than reopening the draft.
-  Settings, Contacts, Filters, Calendar and Search are locations, reached by a
+  Settings, Contacts, Calendar and Search are locations, reached by a
   plain link or a pushed swap, each rendering one document.
 
 ## The service worker
