@@ -1,7 +1,7 @@
 # Webmail
 
 A self-hosted IMAP/SMTP webmail client in Go + htmx, built to sit on an
-existing postfix + dovecot + postgres mail stack: it reads mail over IMAP,
+existing Postfix + Dovecot + Postgres mail stack: it reads mail over IMAP,
 submits over SMTP, and keeps its own sessions, settings and caches in a database
 separate from the mail server's. It is a protocol client — your mail stays
 where it already is.
@@ -11,19 +11,18 @@ Dovecot, Postfix and Postgres stay exactly as they are.
 
 ## What it does
 
-The everyday webmail surface needs no comparison — folders, message lists,
-reading, compose/reply/forward, drafts, attachments, search, delete/star/move,
-keyboard shortcuts, per-user settings and light/dark theme are all there, and
-Roundcube has them too. Only where the two deployments differ is worth a table;
-there, Roundcube's calendar, address book, invitations and reminders each come
-as a separate plugin.
+Both have the everyday surface: folders, message lists, reading,
+compose/reply/forward, drafts, attachments, search, delete/star/move, keyboard
+shortcuts, settings and light/dark theme. The table below covers only where the
+two differ: Roundcube ships calendar, address book, invitations and reminders as
+separate plugins.
 
 | Capability | Webmail | Roundcube |
 | --- | --- | --- |
 | What you deploy | one Go binary, assets and templates embedded, TLS terminated in-process | nginx + php-fpm + a PHP application tree |
-| Read a visited page offline, installable as an app | built in (PWA) | no |
-| Address book | built in | plugin |
-| Calendar: day/week/month/agenda views, event CRUD, timezone-aware recurrence | built in | plugin |
+| Read a visited page offline, installable as an app | built in (PWA) | — |
+| Address book | built in (CardDAV client) | plugin |
+| Calendar: day/week/month/agenda views, event CRUD, timezone-aware recurrence | built in (CalDAV client) | plugin |
 | Calendar invitations: send request/cancel, RSVP, apply replies | built in (iMIP) | plugin |
 | Calendar reminders | built in (`VALARM`) | plugin |
 
@@ -49,8 +48,8 @@ as a separate plugin.
 
 ## Quickstart
 
-Prerequisites: Go 1.27 and a Postgres database. Reading and sending mail also
-needs an IMAP account and an SMTP submission account (usually the same
+Prerequisites: Go 1.27.1 or later and a Postgres database. Reading and sending
+mail also needs an IMAP account and an SMTP submission account (usually the same
 credential).
 
 ```sh
@@ -66,8 +65,17 @@ export WEBMAIL_SESSION_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 ./webmail
 ```
 
-Open <http://localhost:8080> and log in with your IMAP credentials. The defaults
-put Dovecot, submission and Postgres on localhost; `WEBMAIL_IMAP_HOST`,
+Check that it is up, then open <http://localhost:8080> and log in with your IMAP
+credentials.
+
+```sh
+curl -fsS http://localhost:8080/readyz   # prints: ok
+```
+
+If it exits at startup, the error names the setting. The two usual causes are a
+missing `WEBMAIL_SESSION_ENCRYPTION_KEY` and a schema that was never migrated.
+
+The defaults put Dovecot, submission and Postgres on localhost; `WEBMAIL_IMAP_HOST`,
 `WEBMAIL_SMTP_HOST` and `WEBMAIL_POSTGRES_DSN` move them. Every key, its
 `WEBMAIL_*` override and its default is in
 [`docs/configuration.md`](docs/configuration.md), and
@@ -93,7 +101,6 @@ the seams they expose and the reasons behind them are recorded in
 | [`docs/deployment.md`](docs/deployment.md) | Deploying it: prerequisites, database, systemd, TLS, Dovecot/Postfix, backup, upgrades. |
 | [`docs/configuration.md`](docs/configuration.md) | Every key, its `WEBMAIL_*` override, its default. |
 | [`docs/compatibility.md`](docs/compatibility.md) | What is frozen, what is deprecated, and the support envelope. |
-| [`docs/benchmarks.md`](docs/benchmarks.md) | Measured numbers for the performance-sensitive paths, with the method and the machine. |
 | [`docs/adr/0001-mail-library-stack.md`](docs/adr/0001-mail-library-stack.md) | The mail library stack — IMAP, SMTP, MIME, SASL, Postgres — and the fork it rejects. |
 | [`CHANGELOG.md`](CHANGELOG.md) | Every release, with the narrative that used to sit in separate release notes. |
 
