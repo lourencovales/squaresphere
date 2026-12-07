@@ -35,17 +35,6 @@ The default IMAP server users connect to.
 | `tls_mode` | `WEBMAIL_IMAP_TLS_MODE` | `implicit` | `implicit`, `starttls`, or `none`. |
 | `pool_size` | `WEBMAIL_IMAP_POOL_SIZE` | `3` | Connections per user (keep below Dovecot `mail_max_userip_connections`). |
 
-## `[managesieve]`
-
-The ManageSieve (RFC 5804) server the filter editor uses. Each connection
-authenticates with the session's vault password, never a second credential.
-
-| Key | Env | Default | Notes |
-| --- | --- | --- | --- |
-| `host` | `WEBMAIL_MANAGESIEVE_HOST` | `localhost` | ManageSieve host. |
-| `port` | `WEBMAIL_MANAGESIEVE_PORT` | `4190` | 1–65535. |
-| `tls_mode` | `WEBMAIL_MANAGESIEVE_TLS_MODE` | `implicit` | `implicit`, `starttls`, or `none`. |
-
 ## `[smtp]`
 
 The submission server used to send mail.

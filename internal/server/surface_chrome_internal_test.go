@@ -63,13 +63,6 @@ func surfaceChromes() []surfaceChrome {
 			current: "settings",
 		},
 		{
-			name:    "filters",
-			target:  "/filters",
-			server:  func(t *testing.T) *Server { return filtersTestServer(t, nil) },
-			handler: func(s *Server) http.HandlerFunc { return s.handleFilters },
-			current: "filters",
-		},
-		{
 			name:    "contacts",
 			target:  "/contacts",
 			server:  func(t *testing.T) *Server { return contactsTestServer(t, nil) },
@@ -104,7 +97,7 @@ func fullPage(t *testing.T, surface surfaceChrome) string {
 
 // appBarModeHrefs is the bar's one order, as the rendered page must carry it: the
 // mailbox first, then the surfaces beside it.
-var appBarModeHrefs = []string{"/mail", "/calendar", "/contacts", "/settings", "/filters"}
+var appBarModeHrefs = []string{"/mail", "/calendar", "/contacts", "/settings"}
 
 // appBarAnchors returns the opening tag of every link inside the layout's app bar,
 // and nothing outside it.

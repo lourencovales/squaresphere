@@ -96,9 +96,6 @@ type mailPage struct {
 	// Selected is the folder the list is showing, so the toolbar search form
 	// scopes its query to the folder the user is in.
 	Selected string
-	// Quota is the account's storage quota shown in the folder pane, or the
-	// unavailable state when the server does not report one.
-	Quota QuotaView
 	// Shortcuts documents the keyboard bindings the help dialog renders, from
 	// the one list in internal/web.
 	Shortcuts []shortcut
@@ -332,7 +329,6 @@ func (s *Server) mailShell(ctx context.Context, user *AuthUser, folder string) m
 		Folders:    folders,
 		FolderName: selected,
 		Selected:   selected,
-		Quota:      s.memoQuotaView(ctx, user),
 		Shortcuts:  keyboardShortcuts,
 	}
 }

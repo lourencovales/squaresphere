@@ -96,7 +96,6 @@ func TestAppCSSPanelIsOneRule(t *testing.T) {
 	}{
 		{selector: ".search-form"},
 		{selector: ".contact-form,\n.contacts-list"},
-		{selector: ".filters-scripts,\n.filters-editor,\n.filters-builder"},
 		{
 			selector: ".settings fieldset",
 			inset:    "a settings section is a fieldset whose legend sits on the panel's edge, so it keeps the inset the legend needs",
@@ -136,7 +135,6 @@ func pageShellPartials() map[string][]string {
 		"partials/search.html":   {`class="search-form panel"`},
 		"partials/settings.html": {`<fieldset class="panel">`, `class="settings-identity panel"`, `class="settings-reminders panel"`},
 		"partials/contacts.html": {`class="contact-form panel"`, `class="contacts-list panel"`},
-		"partials/filters.html":  {`class="filters-scripts panel"`, `class="filters-editor panel"`, `class="filters-builder panel"`, `class="filters-problem panel"`},
 		"partials/compose.html":  {`class="compose panel"`, `class="compose compose-sent panel"`},
 	}
 }
@@ -192,7 +190,6 @@ func TestNoSurfaceCarriesASectionBackLink(t *testing.T) {
 		"partials/calendar.html",
 		"partials/settings.html",
 		"partials/contacts.html",
-		"partials/filters.html",
 		"partials/compose.html",
 	} {
 		partial, err := fs.ReadFile(webmail.Templates(), name)
@@ -628,10 +625,6 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{".compose-hint", "font-size", "0.85rem"}:                                                               reasonTypeStep,
 	{".contact-emails, .contact-org", "font-size", "0.9rem"}:                                                reasonTypeStep,
 	{".field label", "font-size", "0.9rem"}:                                                                 reasonTypeStep,
-	{".filters-cap", "font-size", "0.85rem"}:                                                                reasonTypeStep,
-	{".filters-picker label", "font-size", "0.9rem"}:                                                        reasonTypeStep,
-	{".filters-when, .filters-then", "font-size", "0.9rem"}:                                                 reasonTypeStep,
-	{".folder-quota", "font-size", "0.8rem"}:                                                                reasonTypeStep,
 	{".grid-event", "font-size", "0.75rem"}:                                                                 reasonTypeStep,
 	{".hourgrid-day .cell-date", "font-size", "0.75rem"}:                                                    reasonTypeStep,
 	{".hourgrid-mark", "font-size", "0.7rem"}:                                                               reasonTypeStep,
@@ -668,7 +661,6 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{".calendar-hourgrid .hourgrid-allday-cell", "padding", "0.15rem var(--space-1)"}:              reasonRung,
 	{".calendar-hourgrid caption", "padding-bottom", "0.4rem"}:                                     reasonRung,
 	{".calendar-hourgrid th", "padding", "0.2rem 0.3rem"}:                                          reasonRung,
-	{".filters legend", "padding", "0 0.35rem"}:                                                    reasonRung,
 	{".folder-link", "padding", "0.15rem 0.6rem"}:                                                  reasonRung,
 	{".folder-list", "padding-bottom", "0.15rem"}:                                                  reasonRung,
 	{".grid-event", "padding", "0.1rem var(--space-1)"}:                                            reasonRung,
@@ -769,9 +761,8 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{".message-list[data-density=\"compact\"] .message-row", "min-height", "2rem"}:        reasonDensity,
 
 	// reasonFlexFloor: the basis a control takes before it wraps.
-	{".contacts-search input", "flex", "1 1 10rem"}:       reasonFlexFloor,
-	{".filters-row-controls > input", "flex", "1 1 8rem"}: reasonFlexFloor,
-	{".search-more-body .field", "flex", "1 1 10rem"}:     reasonFlexFloor,
+	{".contacts-search input", "flex", "1 1 10rem"}:   reasonFlexFloor,
+	{".search-more-body .field", "flex", "1 1 10rem"}: reasonFlexFloor,
 
 	// reasonBodySize: the body size.
 	{"body", "font", "15px/1.5 system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"}: reasonBodySize,
@@ -902,14 +893,6 @@ func shellRoutes() []shellRoute {
 			titleRule: ".page h1",
 		},
 		{
-			name:      "filters",
-			template:  "partials/filters.html",
-			panel:     `class="filters-editor panel"`,
-			fields:    true,
-			heading:   `<h1 id="filters-title">`,
-			titleRule: ".page h1",
-		},
-		{
 			name:     "error",
 			template: "partials/error.html",
 			exempt:   "the error page is one alert section with no form; it is rendered into #main as a page and into a pane as an htmx fragment, so a panel class would paint a box inside a box",
@@ -937,7 +920,7 @@ func TestEveryRouteRendersTheShellPrimitives(t *testing.T) {
 	// emptied table (a botched merge, a deleted block) would otherwise run zero
 	// subtests and pass, and a silently dropped row would remove its page from
 	// every assertion below.
-	const wantRoutes = 9
+	const wantRoutes = 8
 	routes := shellRoutes()
 	if len(routes) == 0 {
 		t.Fatal("the shell route table is empty; the positive gate would pass without asserting a single page")

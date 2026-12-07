@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -149,64 +148,6 @@ func TestSettingsSelectsShowOneStoredOption(t *testing.T) {
 	}
 }
 
-// TestFiltersSelectsShowOneChosenOption is the same guard for the rules
-// builder's three selects: a rule built with any field, operator and action
-// renders the same ordered list every time and marks the one it was built with.
-func TestFiltersSelectsShowOneChosenOption(t *testing.T) {
-	fields := []templateOption{
-		{Value: "all", Label: "all messages"},
-		{Value: "header", Label: "header"},
-		{Value: "from", Label: "from"},
-		{Value: "to", Label: "to"},
-		{Value: "subject", Label: "subject"},
-		{Value: "size", Label: "size"},
-	}
-	operators := []templateOption{
-		{Value: "contains", Label: "contains"},
-		{Value: "is", Label: "is"},
-		{Value: "matches", Label: "matches"},
-		{Value: "over", Label: "is over"},
-		{Value: "under", Label: "is under"},
-	}
-	actions := []templateOption{
-		{Value: "move", Label: "move to folder"},
-		{Value: "markread", Label: "mark as read"},
-		{Value: "redirect", Label: "redirect to"},
-		{Value: "discard", Label: "discard"},
-		{Value: "keep", Label: "keep in inbox"},
-		{Value: "vacation", Label: "vacation reply"},
-	}
-
-	for _, tc := range []struct {
-		name    string
-		form    string
-		options []templateOption
-	}{
-		{name: "field_0", form: "field_0", options: fields},
-		{name: "op_0", form: "op_0", options: operators},
-		{name: "action_0", form: "action_0", options: actions},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			for _, chosen := range tc.options {
-				s := filtersTestServer(t, testFilterStore())
-				form := url.Values{
-					"csrf_token":     {"csrf-1"},
-					"content":        {"keep;\n"},
-					"rule_count":     {"1"},
-					"builder_action": {"add"},
-					tc.form:          {chosen.Value},
-				}
-				rec := filtersRequest(t, s, http.MethodPost, "/filters/build", form, s.handleFilterBuild)
-				if rec.Code != http.StatusOK {
-					t.Fatalf("built with %q: status = %d, want 200", chosen.Value, rec.Code)
-				}
-
-				assertOneSelectedOption(t, optionsOf(t, rec.Body.String()), tc.name, chosen.Value, tc.options)
-			}
-		})
-	}
-}
-
 // TestTemplateSelectsDeclareEachOptionOnce is the source half of the same
 // guard: the point of the change is that each option is written down once, so a
 // label cannot drift between two branches that only one test ever renders. It
@@ -216,7 +157,6 @@ func TestFiltersSelectsShowOneChosenOption(t *testing.T) {
 func TestTemplateSelectsDeclareEachOptionOnce(t *testing.T) {
 	templates := map[string]string{
 		"settings.html": "partials/settings.html",
-		"filters.html":  "partials/filters.html",
 	}
 	sources := map[string]string{}
 
@@ -225,7 +165,6 @@ func TestTemplateSelectsDeclareEachOptionOnce(t *testing.T) {
 		selects []string
 	}{
 		{"settings.html", []string{`name="body_preference"`, `name="list_density"`, `name="dark_mail"`, `name="remote_policy"`}},
-		{"filters.html", []string{`name="field_{{$i}}"`, `name="op_{{$i}}"`, `name="action_{{$i}}"`, `name="script"`}},
 	} {
 		source, ok := sources[tc.file]
 		if !ok {

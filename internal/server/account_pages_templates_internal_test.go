@@ -1,7 +1,6 @@
 package server
 
 import (
-	"net/http"
 	"strings"
 	"testing"
 
@@ -20,12 +19,10 @@ func accountPageRoots(t *testing.T) map[string]string {
 	}}
 	settings := identityTestServer(t, identities)
 	contacts := contactsTestServer(t, &fakeContactsFactory{store: seededContacts()})
-	filters := filtersTestServer(t, testFilterStore())
 
 	return map[string]string{
 		`class="settings page"`: getContacts(t, settings, settingsUser(), "/settings", settings.handleSettings).Body.String(),
 		`class="contacts page"`: getContacts(t, contacts, contactsUser(), "/contacts", contacts.handleContacts).Body.String(),
-		`class="filters page"`:  filtersRequest(t, filters, http.MethodGet, "/filters", nil, filters.handleFilters).Body.String(),
 	}
 }
 
@@ -50,15 +47,12 @@ func TestAccountDeleteConfirmationsAreNotPages(t *testing.T) {
 	}}
 	settings := identityTestServer(t, identities)
 	contacts := contactsTestServer(t, &fakeContactsFactory{store: seededContacts()})
-	filters := filtersTestServer(t, testFilterStore())
 
 	cases := map[string]string{
 		`class="settings confirm-delete"`: getContacts(t, settings, settingsUser(),
 			"/settings/identities/delete/confirm?identity_id=1", settings.handleIdentityDeleteConfirm).Body.String(),
 		`class="contacts confirm-delete"`: getContacts(t, contacts, contactsUser(),
 			"/contacts/delete/confirm?path=/book/alice.vcf", contacts.handleContactDeleteConfirm).Body.String(),
-		`class="filters confirm-delete"`: filtersRequest(t, filters, http.MethodGet,
-			"/filters/delete/confirm?script=work", nil, filters.handleFilterDeleteConfirm).Body.String(),
 	}
 	for want, body := range cases {
 		if !strings.Contains(body, want) {

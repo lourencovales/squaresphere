@@ -25,7 +25,6 @@ var modeSurfaces = map[string]struct{ tmpl, mode string }{
 	"partials/calendar.html":     {"calendar", "calendar"},
 	"partials/contacts.html":     {"contacts", "contacts"},
 	"partials/settings.html":     {"settings", "settings"},
-	"partials/filters.html":      {"filters", "filters"},
 }
 
 // templateSource reads one template from the embedded set the server parses.

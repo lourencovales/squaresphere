@@ -4,16 +4,13 @@ import (
 	"context"
 	"fmt"
 	"testing"
-
-	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 )
 
 // memoFolderSource counts the folder listings it serves and answers with a tree
 // naming the account, so a test can tell one account's tree from another's and
 // see how many round trips a render actually cost.
 type memoFolderSource struct {
-	lists  int
-	quotas int
+	lists int
 	// byUser is the top-level folder each account sees.
 	byUser map[string]string
 }
@@ -21,11 +18,6 @@ type memoFolderSource struct {
 func (f *memoFolderSource) ListFolders(_ context.Context, username, _ string) ([]*FolderNode, error) {
 	f.lists++
 	return []*FolderNode{{Name: f.byUser[username]}, {Name: "INBOX"}}, nil
-}
-
-func (f *memoFolderSource) Quota(_ context.Context, _, _ string) (mailbox.Quota, error) {
-	f.quotas++
-	return mailbox.Quota{Used: 1, Limit: 2, Available: true}, nil
 }
 
 // memoMoveProbe counts the MOVE capability probes it answers.
@@ -61,13 +53,12 @@ func TestRequestMemoReadsEachAccountValueOnce(t *testing.T) {
 	ctx := withRequestMemo(t.Context(), newRequestMemo(user))
 	for range 3 {
 		srv.memoFolderTree(ctx, user, "INBOX")
-		srv.memoQuotaView(ctx, user)
 		srv.memoMoveAvailable(ctx, user)
 	}
 
-	if folders.lists != 1 || folders.quotas != 1 || probe.probes != 1 {
-		t.Fatalf("each account-wide value must be read once per invocation, got lists=%d quotas=%d probes=%d",
-			folders.lists, folders.quotas, probe.probes)
+	if folders.lists != 1 || probe.probes != 1 {
+		t.Fatalf("each account-wide value must be read once per invocation, got lists=%d probes=%d",
+			folders.lists, probe.probes)
 	}
 }
 
@@ -173,5 +164,5 @@ func selected(nodes []*FolderNode, folder string) bool {
 
 // String makes a folder source printable in a failure message.
 func (f *memoFolderSource) String() string {
-	return fmt.Sprintf("memoFolderSource{lists:%d quotas:%d}", f.lists, f.quotas)
+	return fmt.Sprintf("memoFolderSource{lists:%d}", f.lists)
 }

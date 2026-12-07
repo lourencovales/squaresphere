@@ -14,14 +14,6 @@
 <aside class="folder-pane panel" aria-label="Mail folders">
 <h1 id="mail-title" class="visually-hidden">{{.FolderName}}</h1>
 {{template "folder-list" .Folders}}
-{{/* The quota is the sidebar's one meter, and it is drawn only when the server
-     reports one (v2.0): a server with no quota to report leaves no segment and no
-     notice, because a line that says "unavailable" is developer phrasing on the
-     page. The folders are what the pane is for. */}}
-{{if .Quota.Available}}<div class="folder-quota" id="folder-quota">
-<span class="quota-usage">{{.Quota.UsedLabel}} of {{.Quota.LimitLabel}} used</span>
-<progress class="quota-bar" max="100" value="{{.Quota.Percent}}" aria-label="Mailbox storage used"></progress>
-</div>{{end}}
 </aside>
 {{/* The pane is the list for the mailbox page, and the opened message for a
      whole-page message render: one shell composes both, so a history restore

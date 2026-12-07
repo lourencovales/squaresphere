@@ -93,14 +93,6 @@ block. Every route in it keeps its path and method for the life of 1.x.
 | `GET /contacts/edit` | session |
 | `GET /contacts/list` | session |
 | `POST /contacts/save` | session |
-| `GET /filters` | session |
-| `POST /filters/activate` | session |
-| `POST /filters/build` | session |
-| `POST /filters/check` | session |
-| `POST /filters/delete` | session |
-| `GET /filters/delete/confirm` | session |
-| `POST /filters/save` | session |
-| `GET /filters/script` | session |
 | `GET /healthz` | public |
 | `GET /leave` | session |
 | `GET /login` | public |

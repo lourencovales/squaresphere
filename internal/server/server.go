@@ -141,10 +141,6 @@ type Server struct {
 	// offers only the session account's own address and refuses edits.
 	identities IdentityStore
 
-	// filters is the per-user ManageSieve script store the filter editor reads
-	// and writes through. Nil serves the filters page as unavailable.
-	filters FilterStore
-
 	// hooks is the typed hook bus the plugin seams dispatch through
 	// (ADR-0004). It is always non-nil: New builds one so a seam never has to
 	// nil-check.

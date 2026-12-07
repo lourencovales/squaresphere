@@ -244,8 +244,6 @@ type fakeFolderConn struct {
 	folders   []*imap.Folder
 	listErr   error
 	createErr error
-	quota     imap.Quota
-	quotaErr  error
 
 	created  []string
 	released int
@@ -264,13 +262,6 @@ func (c *fakeFolderConn) CreateMailbox(_ context.Context, name string) error {
 	}
 	c.created = append(c.created, name)
 	return nil
-}
-
-func (c *fakeFolderConn) QuotaRoot(_ context.Context, _ string) (imap.Quota, error) {
-	if c.quotaErr != nil {
-		return imap.Quota{}, c.quotaErr
-	}
-	return c.quota, nil
 }
 
 func (c *fakeFolderConn) Release() { c.released++ }
@@ -349,25 +340,6 @@ func TestPoolFolderSourceEnsuresOnlyAMissingFolder(t *testing.T) {
 	}
 }
 
-// TestPoolFolderSourceReadsTheQuota proves the quota extension borrows the same
-// pooled connection and returns the root's STORAGE figures.
-func TestPoolFolderSourceReadsTheQuota(t *testing.T) {
-	want := mailbox.Quota{Used: 1024, Limit: 4096, Available: true}
-	conn := &fakeFolderConn{quota: imap.Quota{Used: want.Used, Limit: want.Limit, Available: want.Available}}
-	s := &PoolFolderSource{borrower: fakeFolderBorrower{conn: conn}}
-
-	got, err := s.Quota(t.Context(), "alice", "s3cret")
-	if err != nil {
-		t.Fatalf("Quota: %v", err)
-	}
-	if got != want {
-		t.Errorf("quota = %+v, want %+v", got, want)
-	}
-	if conn.released != 1 {
-		t.Errorf("release count = %d, want 1", conn.released)
-	}
-}
-
 // TestPoolFolderSourceReportsBorrowFailures proves every folder operation
 // returns a checkout failure rather than dereferencing a nil connection.
 func TestPoolFolderSourceReportsBorrowFailures(t *testing.T) {
@@ -379,23 +351,5 @@ func TestPoolFolderSourceReportsBorrowFailures(t *testing.T) {
 	}
 	if err := s.EnsureFolder(t.Context(), "alice", "s3cret", "X"); !errors.Is(err, borrowErr) {
 		t.Errorf("EnsureFolder = %v, want %v", err, borrowErr)
-	}
-	if _, err := s.Quota(t.Context(), "alice", "s3cret"); !errors.Is(err, borrowErr) {
-		t.Errorf("Quota = %v, want %v", err, borrowErr)
-	}
-}
-
-// TestPoolFolderSourceReportsAQuotaFailure proves an unsupported or failed
-// QUOTA is returned rather than shown as a zero-byte quota.
-func TestPoolFolderSourceReportsAQuotaFailure(t *testing.T) {
-	quotaErr := errors.New("quota unsupported")
-	conn := &fakeFolderConn{quotaErr: quotaErr}
-	s := &PoolFolderSource{borrower: fakeFolderBorrower{conn: conn}}
-
-	if _, err := s.Quota(t.Context(), "alice", "s3cret"); !errors.Is(err, quotaErr) {
-		t.Errorf("Quota = %v, want %v", err, quotaErr)
-	}
-	if conn.released != 1 {
-		t.Errorf("release count = %d, want 1", conn.released)
 	}
 }

@@ -944,24 +944,6 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   font-weight: 600;
 }
 
-/* The quota is the sidebar's one meter: metadata ink, tabular figures and the
- * platform progress element tinted by the shared accent-color rule, so it reads
- * as part of the folder list instead of a raw box under it. */
-.folder-quota {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin-top: var(--space-2);
-  color: var(--text-muted);
-  font-size: 0.8rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.quota-bar {
-  width: 100%;
-  margin: 0;
-}
-
 /* The message rows. A row is a grid with fixed-origin tracks
  * rather than a table: the unread dot's slot, a pinned sender lane, the two glyph
  * slots, then subject and snippet flowing inline in the width that is left, and
@@ -1777,7 +1759,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
 
 /* A status line is feedback about what just happened — an error, a notice, a
  * warning — and each surface used to restate the same ink and weight for it
- * (message, search, settings, contacts, filters, calendar), so one pair was
+ * (message, search, settings, contacts, calendar), so one pair was
  * written down four times and could drift between them. The three polarities
  * are declared once here. A surface keeps its own class, which lays the line out
  * and is what `role="alert"` / `role="status"` lights up — that is the
@@ -1978,9 +1960,9 @@ kbd {
   bottom: var(--space-2);
 }
 
-/* == surfaces: account pages (settings, contacts, filters) ==
+/* == surfaces: account pages (settings, contacts) ==
  *
- * These three pages are pages, not panes of the mailbox: one measured column of
+ * These two pages are pages, not panes of the mailbox: one measured column of
  * panels inside the shell, its panels a --pane-gap apart, and each panel sized
  * by a measure the grammar names. Without that column they were blocks stretched
  * across the whole shell — a 1340px-wide fieldset around a 200px field.
@@ -2010,8 +1992,7 @@ kbd {
  * take their space from the column's gap, so the browser's paragraph margin does
  * not add a second rhythm beside the ladder. */
 .page > p,
-.settings-identities > p,
-.filters-form > p {
+.settings-identities > p {
   margin: 0;
 }
 
@@ -2241,207 +2222,8 @@ kbd {
   font-size: 0.9rem;
 }
 
-/* Filters composes as one column of panels: the script picker, the raw editor
- * and the rules builder under it in the order the builder's own instructions
- * describe (Generate Sieve fills the editor above). Each panel is the page's
- * width; the prose that explains the surface keeps the reading measure. */
-.filters.page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--pane-gap);
-}
-
-.filters-hint {
-  max-width: var(--measure-prose);
-  margin: 0;
-  color: var(--text-muted);
-}
-
-.filters-scripts,
-.filters-editor,
-.filters-builder {
-  min-width: 0;
-  margin: 0;
-}
-
-.filters legend {
-  padding: 0 0.35rem;
-  font-weight: 600;
-}
-
-.filters-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--pane-gap);
-}
-
-/* The Scripts panel is one row: the picker takes the panel's leftover width and
- * Activate and Delete keep their own boxes at its end. Before, the three were
- * independent fragments whose ~200px of content sat in a fieldset as wide as the
- * page — a panel of empty surface with a strip of controls at its left edge. */
-.filters-scripts-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.filters-picker {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.filters-picker select {
-  flex: 1;
-  min-width: 0;
-}
-
-.filters-picker label {
-  color: var(--text-muted);
-  font-size: 0.9rem;
-}
-
-/* The editor's Script name row is the shared .field primitive, and inside the
- * editor it takes the panel's width: a Sieve line is long, so the textarea below
- * it runs the panel's ink edges. A 475px name input above a 1152px textarea was
- * one panel with two widths — the drift `.field`'s measure exists to prevent. */
-.filters-editor .field {
-  max-width: none;
-}
-
-/* The Sieve textarea is the panel's own content and takes its width. The draft
- * form in the no-list branch is the same textarea without the picker, the SIEVE
- * cap or the builder, so it takes the same width. */
-.filters-editor textarea,
-.filters-draft textarea {
-  width: 100%;
-  min-width: 0;
-  resize: vertical;
-}
-
-.filters-cap {
-  margin: var(--space-2) 0 0;
-  color: var(--text-muted);
-  font-size: 0.85rem;
-}
-
-/* The builder's own explanation introduces the rule list, so it keeps a rung of
- * space above the first rule's legend rather than butting against it. */
-.filters-builder > p.filters-hint {
-  margin-bottom: var(--space-3);
-}
-
-/* One rule is one sub-panel of the builder: muted fill on the builder's surface,
- * so a rule reads as part of the group above it rather than as a second panel of
- * the same rank. Its controls wrap inside the row's second column instead of
- * overflowing the fieldset. */
-.filters-rule {
-  min-width: 0;
-  margin: 0 0 var(--pane-gap);
-  padding: var(--space-2) var(--space-3);
-  background: var(--surface-muted);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
-/* A builder row is two columns: the If/Then label in the first and every one of
- * the row's controls in the second. Before, each row was an independent flex
- * line, so the label's width pushed the controls right by whatever the label
- * happened to measure — at 390px the Then select started 47px right of the
- * target input it pairs with, and every row's right edge ended somewhere else.
- * With the label in its own column, every control on every row starts on one x at
- * any width, and the row's wrap happens inside the controls column. */
-.filters-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: var(--space-2) var(--space-3);
-  margin: 0 0 var(--space-2);
-}
-
-.filters-row:last-child {
-  margin-bottom: 0;
-}
-
-.filters-row-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
-  min-width: 0;
-}
-
-/* A control shares the row's width instead of holding the browser's `size`
- * width, so the action target's placeholder has room to be read whole rather
- * than cut mid-phrase on a phone. */
-.filters-row-controls > input {
-  flex: 1 1 8rem;
-  min-width: 0;
-}
-
-/* The label is centred on the row's first line of controls, not on the top edge
- * of the grid, so it reads as the caption of the line it names when the controls
- * wrap below it. It also takes one control's width: each row is its own grid, so
- * an `auto` first track would measure "If" and "Then" separately and put the two
- * rows' controls on two x values 25px apart (measured). One stated width makes
- * every control on every row start on one x at any viewport. */
-.filters-when,
-.filters-then {
-  display: flex;
-  align-items: center;
-  width: var(--control-height);
-  min-height: var(--control-height);
-  color: var(--text-muted);
-  font-size: 0.9rem;
-}
-
-.filters-stop {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.filters-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin: 0;
-}
-
-/* Revert, Retry and Delete are links sitting in rows of boxed controls, so they
- * take the secondary variant's box — 45.7×22.5 next to Activate's 90×36 was the
- * measurement that first said so — from the variant itself, not from a rule here. */
-.filters-unavailable {
-  color: var(--text-muted);
-}
-
-/* The one-state failure view — the store is wired but the load failed — is a
- * panel like every other block on the page, not a red line on `--bg` with a
- * button under it: the notice and its Retry are one card, a rung apart. The
- * `.filters-error` paragraph keeps its class and its role, so the alert a
- * reader hears is the same one. */
-.filters-problem {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-2);
-}
-
-.filters-problem > p {
-  margin: 0;
-}
-
-/* The delete confirmation replaces the page it belongs to, so its panel stands
- * alone: .confirm-delete caps it at the dialog measure and this centres it, with
- * the page's inset above it so it does not hug the window's top edge. A phone
- * has no room to spare, so there the panel keeps its full width. */
 .settings.confirm-delete,
-.contacts.confirm-delete,
-.filters.confirm-delete {
+.contacts.confirm-delete {
   margin: var(--space-3) auto;
 }
 
@@ -2462,19 +2244,6 @@ kbd {
 
   .settings.page {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  /* The If/Then caption follows the controls to the phone's 44px target step. */
-  .filters-when,
-  .filters-then {
-    min-height: var(--control-height-touch);
-  }
-
-  /* One text control per line: sharing the controls column at 390px leaves each
-   * input ~131px, which clips the action target's placeholder mid-phrase. On its
-   * own line the same placeholder reads whole. */
-  .filters-row-controls > input {
-    flex: 1 1 100%;
   }
 }
 
@@ -2595,9 +2364,8 @@ kbd {
    * wrapper levels are flattened so every folder, at any depth, is a chip in the
    * same row, and the pane keeps its panel but drops its padding.
    *
-   * The strip and the quota are one row: the quota is a
-   * trailing muted segment rather than a third line under the chips, so the
-   * card is the height of the chips alone. */
+   * The strip is one row of chips, so the card is the height of the chips
+   * alone. */
   .folder-pane {
     display: flex;
     align-items: center;
@@ -2635,35 +2403,6 @@ kbd {
     mask-image: linear-gradient(to right, var(--surface) 0 calc(100% - var(--space-4)), transparent 100%);
     padding-bottom: 0.15rem;
   }
-
-  .folder-quota {
-    flex: 0 0 auto;
-    /* A trailing segment keeps its own width but may not outgrow the pane,
-     * which is what bounds the meter below instead of a percentage of a box
-     * the meter itself sizes. */
-    max-width: 100%;
-    flex-direction: row;
-    gap: var(--space-2);
-    margin-top: 0;
-  }
-
-  /* The meter is a sidebar-filling percentage in the stack (`width: 100%` of
-   * the column under the folders). In this row the quota is sized by its own
-   * content, so that percentage would resolve against the very box the bar's
-   * width decides — a cyclic constraint whose outcome depends on the engine.
-   * It takes its intrinsic replaced-element width instead, shrinks rather than
-   * pushing the strip or the panel, and the pane's bound keeps it finite.
-   */
-  .folder-quota .quota-bar {
-    flex: 0 1 auto;
-    width: auto;
-    min-width: 0;
-  }
-
-  /* A phone has no room for a segment that reports nothing, and since v2.0 it
-   * is never drawn at any width: the template renders the quota only when the
-   * server reports one, so the strip's row belongs to the chips whenever there
-   * is no usage/limit to show. */
 
   .folder-item,
   .folder-children {

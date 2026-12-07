@@ -38,7 +38,6 @@ func formSurfaceRows(t *testing.T) []formSurfaceRow {
 	identities := &fakeIdentityStore{rows: nil}
 	settings := identityTestServer(t, identities)
 	contacts := contactsTestServer(t, &fakeContactsFactory{store: seededContacts()})
-	filters := filtersTestServer(t, testFilterStore())
 	calendar := calendarViewServer(t, "")
 
 	return []formSurfaceRow{
@@ -64,11 +63,6 @@ func formSurfaceRows(t *testing.T) []formSurfaceRow {
 			name: "contacts",
 			body: getContacts(t, contacts, contactsUser(), "/contacts", contacts.handleContacts).Body.String(),
 			rows: []string{`for="contact-name"`, `for="contact-emails"`, `for="contact-org"`},
-		},
-		{
-			name: "filters",
-			body: filtersRequest(t, filters, http.MethodGet, "/filters", nil, filters.handleFilters).Body.String(),
-			rows: []string{`for="filters-name"`},
 		},
 		{
 			name: "calendar",
@@ -117,7 +111,7 @@ func TestEveryFormSurfaceRendersTheSharedFieldRow(t *testing.T) {
 func TestNoFormSurfaceRendersARetiredFieldClass(t *testing.T) {
 	retired := map[string]bool{
 		"login-field": true, "settings-field": true, "contact-field": true,
-		"filters-field": true, "compose-field": true, "calendar-field": true,
+		"compose-field": true, "calendar-field": true,
 		"search-field": true,
 	}
 

@@ -133,34 +133,6 @@ func (f *csrfCalendarPrefs) SaveCalendarPref(context.Context, int64, store.Calen
 	return nil
 }
 
-// csrfFilters is a FilterStore that records every call.
-type csrfFilters struct{ csrfProbe }
-
-func (f *csrfFilters) Load(context.Context, string, string, string) (FilterSnapshot, error) {
-	f.record()
-	return FilterSnapshot{}, nil
-}
-
-func (f *csrfFilters) Save(context.Context, string, string, string, string) (string, error) {
-	f.record()
-	return "", nil
-}
-
-func (f *csrfFilters) Check(context.Context, string, string, string) (string, error) {
-	f.record()
-	return "", nil
-}
-
-func (f *csrfFilters) Activate(context.Context, string, string, string) error {
-	f.record()
-	return nil
-}
-
-func (f *csrfFilters) Delete(context.Context, string, string, string) error {
-	f.record()
-	return nil
-}
-
 // csrfDrafts is a DraftStore that records every call, so the discard route's
 // inline refusal (which renders a message instead of a 403) is still proven not
 // to delete the draft with a wrong token.
@@ -381,11 +353,6 @@ func csrfRoutes(f csrfFakes, undoPath func(t *testing.T) string) []csrfRoute {
 		{pattern: "POST /calendar/save", path: "/calendar/save", form: url.Values{"calendar": {"/cal/work"}, "title": {"Sync"}, "from": {"2026-05-01T09:00"}, "to": {"2026-05-01T10:00"}}, probes: []*csrfProbe{&f.calendar.csrfProbe}},
 		{pattern: "POST /calendar/delete", path: "/calendar/delete", form: url.Values{"path": {"/cal/work/e.ics"}}, probes: []*csrfProbe{&f.calendar.csrfProbe}},
 		{pattern: "POST /calendar/visibility", path: "/calendar/visibility", form: url.Values{"calendar_path": {"/cal/work"}, "visible": {"1"}}, probes: []*csrfProbe{&f.prefs.csrfProbe}},
-		{pattern: "POST /filters/save", path: "/filters/save", form: url.Values{"name": {"work"}, "content": {"keep;"}}, probes: []*csrfProbe{&f.filters.csrfProbe}},
-		{pattern: "POST /filters/check", path: "/filters/check", form: url.Values{"name": {"work"}, "content": {"keep;"}}, probes: []*csrfProbe{&f.filters.csrfProbe}},
-		{pattern: "POST /filters/activate", path: "/filters/activate", form: url.Values{"name": {"work"}}, probes: []*csrfProbe{&f.filters.csrfProbe}},
-		{pattern: "POST /filters/delete", path: "/filters/delete", form: url.Values{"name": {"work"}}, probes: []*csrfProbe{&f.filters.csrfProbe}},
-		{pattern: "POST /filters/build", path: "/filters/build", form: url.Values{"builder_action": {"add"}}, probes: []*csrfProbe{&f.filters.csrfProbe}},
 	}
 }
 
@@ -404,7 +371,6 @@ type csrfFakes struct {
 	contacts   *csrfContacts
 	identities *csrfIdentities
 	prefs      *csrfCalendarPrefs
-	filters    *csrfFilters
 	drafts     *csrfDrafts
 	calendar   *csrfCalendar
 	actions    *csrfActions
@@ -433,7 +399,6 @@ func newCSRFFakes(t *testing.T) csrfFakes {
 		contacts:   &csrfContacts{},
 		identities: &csrfIdentities{},
 		prefs:      &csrfCalendarPrefs{},
-		filters:    &csrfFilters{},
 		drafts:     &csrfDrafts{},
 		calendar:   &csrfCalendar{cal: cal},
 		actions:    &csrfActions{actions: &fakeMessageActions{}},
@@ -493,7 +458,6 @@ func csrfTestServer(t *testing.T, f csrfFakes) *Server {
 		WithIdentities(f.identities),
 		WithCalendar(&fakeCalendarFactory{store: f.calendar}),
 		WithCalendarPrefs(f.prefs),
-		WithFilters(f.filters),
 		WithDraftStore(f.drafts),
 		WithMessageActions(f.actions),
 		WithBulkActions(f.bulk),

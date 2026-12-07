@@ -41,17 +41,6 @@ contacts.html GET target=#contacts swap=outerHTML select=-
 contacts.html GET target=#contacts swap=outerHTML select=-
 contacts.html POST target=closest .contacts swap=outerHTML select=- answer=fragment
 contacts.html GET target=closest .contacts swap=outerHTML select=-
-filters.html GET target=#filters swap=outerHTML select=- answer=fragment
-filters.html GET target=#filters swap=outerHTML select=- answer=fragment
-filters.html POST target=#filters swap=outerHTML select=- answer=fragment
-filters.html GET target=#filters swap=outerHTML select=-
-filters.html POST target=#filters swap=outerHTML select=- answer=fragment
-filters.html POST target=- swap=- select=- answer=fragment
-filters.html POST target=- swap=- select=- answer=fragment
-filters.html POST target=- swap=- select=- answer=fragment
-filters.html GET target=#filters swap=outerHTML select=- answer=fragment
-filters.html POST target=#filters swap=outerHTML select=- answer=fragment
-filters.html GET target=#filters swap=outerHTML select=-
 folder-list.html GET target=#main swap=innerHTML select=-
 login.html POST target=#login swap=outerHTML select=- answer=fragment
 mail.html GET target=#mail-pane swap=outerHTML select=#mail-pane answer=page: handleCompose

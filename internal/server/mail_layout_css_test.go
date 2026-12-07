@@ -37,7 +37,6 @@ func TestAppCSSMailSurfacesSpaceOnTheLadder(t *testing.T) {
 		".list-controls",
 		".folder-pane,\n.mail-pane",
 		".folder-link",
-		".folder-quota",
 		".search-page",
 		".search-form",
 		".search-more-body",

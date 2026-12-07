@@ -219,27 +219,6 @@ func TestConnListFoldersBounded(t *testing.T) {
 	c.Release()
 }
 
-// TestConnQuotaRootBounded covers the exact scenario the v1.0 support document
-// promises: a server that answers CAPABILITY advertising QUOTA, then stalls on
-// GETQUOTAROOT. The quota footer renders with the folder pane, so an unbounded
-// wait here hangs the mailbox page.
-func TestConnQuotaRootBounded(t *testing.T) {
-	srv := newFakeServer(t)
-	p := newTestPool(t, srv, imap.PoolOptions{MaxConns: 1, CommandTimeout: 150 * time.Millisecond})
-	c := acquire(t, p)
-	srv.setQuota(true)
-	srv.setStallQuota(true)
-
-	start := time.Now()
-	if _, err := c.QuotaRoot(t.Context(), "INBOX"); err == nil {
-		t.Fatal("QuotaRoot against a stalled server error = nil, want a timeout error")
-	}
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
-		t.Errorf("QuotaRoot took %v; want it bounded by the command timeout", elapsed)
-	}
-	c.Release()
-}
-
 // TestReplaceDraftBoundedWhenListStalls covers the sibling path the review
 // found: the draft save discovers \Drafts through LIST, so an unbounded listing
 // here would hang the save (and the send that clears the draft) on a server that
@@ -569,15 +548,11 @@ type fakeServer struct {
 	stallLogin  bool
 	stallSelect bool
 	failSelect  bool
-	// advertiseQuota makes CAPABILITY include QUOTA, so a test can drive the
-	// GETQUOTAROOT path; stallList and stallQuota make the server accept a
-	// command and never answer it, which is how a stall (unlike a refusal) leaves
-	// the client with no error to time out on. stallCapabilityAt does the same for
-	// the CAPABILITY probes, the commands a server that answers LOGIN can still
-	// stall to hold a pooled connection.
-	advertiseQuota    bool
+	// stallList makes the server accept a command and never answer it, which is
+	// how a stall (unlike a refusal) leaves the client with no error to time out
+	// on. stallCapabilityAt does the same for the CAPABILITY probes, the commands
+	// a server that answers LOGIN can still stall to hold a pooled connection.
 	stallList         bool
-	stallQuota        bool
 	stallCapabilityAt int
 	capabilityProbes  int
 	conns             map[net.Conn]struct{}
@@ -666,20 +641,6 @@ func (f *fakeServer) setStallList(stall bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.stallList = stall
-}
-
-// setQuota makes CAPABILITY advertise QUOTA, so GETQUOTAROOT is actually issued.
-func (f *fakeServer) setQuota(advertise bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.advertiseQuota = advertise
-}
-
-// setStallQuota makes the server accept GETQUOTAROOT but never answer it.
-func (f *fakeServer) setStallQuota(stall bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.stallQuota = stall
 }
 
 // setStallCapabilityAt makes the server leave the nth and every later CAPABILITY
@@ -811,29 +772,16 @@ func (f *fakeServer) serve(conn net.Conn) {
 		switch strings.ToUpper(command) {
 		case "CAPABILITY":
 			f.mu.Lock()
-			advertiseQuota := f.advertiseQuota
 			f.capabilityProbes++
 			stall := f.stallCapabilityAt > 0 && f.capabilityProbes >= f.stallCapabilityAt
 			f.mu.Unlock()
 			if stall {
 				break
 			}
-			caps := "IMAP4rev1"
-			if advertiseQuota {
-				caps += " QUOTA"
-			}
-			fmt.Fprintf(conn, "* CAPABILITY %s\r\n%s OK CAPABILITY completed\r\n", caps, tag)
+			fmt.Fprintf(conn, "* CAPABILITY IMAP4rev1\r\n%s OK CAPABILITY completed\r\n", tag)
 		case "LIST":
 			f.mu.Lock()
 			stall := f.stallList
-			f.mu.Unlock()
-			if stall {
-				break
-			}
-			fmt.Fprintf(conn, "%s OK completed\r\n", tag)
-		case "GETQUOTAROOT":
-			f.mu.Lock()
-			stall := f.stallQuota
 			f.mu.Unlock()
 			if stall {
 				break

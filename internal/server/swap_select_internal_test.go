@@ -135,18 +135,6 @@ func swapSiteCensus() []swapSite {
 		{template: "templates/partials/contacts.html", element: "button", method: "GET", routes: []string{"/contacts/edit"}},
 		{template: "templates/partials/contacts.html", element: "form", method: "POST", routes: []string{"/contacts/delete"}},
 		{template: "templates/partials/contacts.html", element: "a.confirm-cancel", method: "GET", routes: []string{"/contacts"}},
-		// filters.html
-		{template: "templates/partials/filters.html", element: "a.btn-secondary", method: "GET", routes: []string{"/filters/script"}},
-		{template: "templates/partials/filters.html", element: "select#filters-script-select", method: "GET", routes: []string{"/filters/script"}},
-		{template: "templates/partials/filters.html", element: "form.filters-activate", method: "POST", routes: []string{"/filters/activate"}},
-		{template: "templates/partials/filters.html", element: "a.filters-delete", method: "GET", routes: []string{"/filters/delete/confirm"}},
-		{template: "templates/partials/filters.html", element: "form.filters-form", method: "POST", routes: []string{"/filters/save"}},
-		{template: "templates/partials/filters.html", element: "button", method: "POST", routes: []string{"/filters/build"}},
-		{template: "templates/partials/filters.html", element: "button (2)", method: "POST", routes: []string{"/filters/build"}},
-		{template: "templates/partials/filters.html", element: "button (3)", method: "POST", routes: []string{"/filters/check"}},
-		{template: "templates/partials/filters.html", element: "a.btn-secondary (2)", method: "GET", routes: []string{"/filters/script"}},
-		{template: "templates/partials/filters.html", element: "form", method: "POST", routes: []string{"/filters/delete"}},
-		{template: "templates/partials/filters.html", element: "a.confirm-cancel", method: "GET", routes: []string{"/filters"}},
 		// folder-list.html
 		{template: "templates/partials/folder-list.html", element: "a#folder-{{.Name}}", method: "GET", routes: []string{"/mail"}},
 		// login.html

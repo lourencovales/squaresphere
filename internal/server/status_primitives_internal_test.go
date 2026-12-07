@@ -2,8 +2,6 @@ package server
 
 import (
 	"io/fs"
-	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -106,36 +104,3 @@ func TestRenderedStatusLinesKeepTheirRole(t *testing.T) {
 		t.Errorf("a saved page does not render %q:\n%s", want, saved.Body.String())
 	}
 }
-
-// TestRenderedFilterStatusLinesJoinTheFamily proves the filters surface's three
-// outcomes — a load failure, a notice, a server warning — each carry their
-// primitive and keep the role they announce with.
-func TestRenderedFilterStatusLinesJoinTheFamily(t *testing.T) {
-	store := testFilterStore()
-	store.loadErr = errFilterLoad{}
-	s := filtersTestServer(t, store)
-	body := filtersRequest(t, s, http.MethodGet, "/filters", nil, s.handleFilters).Body.String()
-	if want := `class="filters-error status status-error" role="alert"`; !strings.Contains(body, want) {
-		t.Errorf("a load failure does not render %q:\n%s", want, body)
-	}
-
-	store = testFilterStore()
-	store.saveWarnings = "line 3: unknown extension"
-	s = filtersTestServer(t, store)
-	form := url.Values{
-		"csrf_token": {"csrf-1"},
-		"name":       {"work"},
-		"content":    {"keep;\n"},
-		"rule_count": {"1"},
-	}
-	body = filtersRequest(t, s, http.MethodPost, "/filters/save", form, s.handleFilterSave).Body.String()
-	if want := `class="filters-warning status status-warning" role="status"`; !strings.Contains(body, want) {
-		t.Errorf("a saved script with warnings does not render %q:\n%s", want, body)
-	}
-}
-
-// errFilterLoad is a load failure that is not the store being absent, so the page
-// renders the reachable-but-failing state.
-type errFilterLoad struct{}
-
-func (errFilterLoad) Error() string { return "dial tcp 127.0.0.1:4190: connection refused" }

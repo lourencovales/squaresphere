@@ -3,10 +3,10 @@ package server
 import "context"
 
 // requestMemo holds the account-scoped IMAP answers one handler invocation asks
-// for more than once: the folder tree, the quota line and the MOVE capability.
-// Each of them costs a pooled connection, a liveness NOOP and a command (LIST,
-// GETQUOTAROOT, CAPABILITY), so asking twice in one render doubles a round trip
-// for an answer that cannot have changed in between.
+// for more than once: the folder tree and the MOVE capability. Each of them
+// costs a pooled connection, a liveness NOOP and a command (LIST, CAPABILITY), so
+// asking twice in one render doubles a round trip for an answer that cannot have
+// changed in between.
 //
 // It is per-invocation state and never server state: it is created by the
 // handler that starts the render, travels down that request's context, and is
@@ -16,9 +16,8 @@ import "context"
 // not a slow page.
 //
 // The keys are named, not incidental:
-//   - the folder tree and the quota line are account-wide, and entries are keyed
-//     on the user id plus, for the tree, the selected folder (selection is
-//     per-render, not per-account);
+//   - the folder tree is account-wide, and an entry is keyed on the user id plus
+//     the selected folder (selection is per-render, not per-account);
 //   - a folder-keyed entry is keyed on the user id AND the folder name. A
 //     folder-name-only key would hand one account's tree to another, so
 //     requestMemoFor refuses a memo built for a different user before any
@@ -31,9 +30,6 @@ type requestMemo struct {
 	// marks nodes, so the same account and a different selection are different
 	// entries: keyed on the folder name, within a memo already bound to one user.
 	folders map[string]memoFolderTree
-
-	// quota is the account-wide quota line; nil until asked for.
-	quota *QuotaView
 
 	// move is the account-wide MOVE capability; nil until asked for.
 	move *bool
@@ -98,16 +94,6 @@ func (m *requestMemo) folderTree(ctx context.Context, s *Server, user *AuthUser,
 	return nodes, selected
 }
 
-// quotaView returns the account's quota line, reading it once per invocation.
-func (m *requestMemo) quotaView(ctx context.Context, s *Server, user *AuthUser) QuotaView {
-	if m.quota != nil {
-		return *m.quota
-	}
-	quota := s.quotaView(ctx, user)
-	m.quota = &quota
-	return quota
-}
-
 // moveAvailable returns the account's MOVE capability, probing it once per
 // invocation.
 func (m *requestMemo) moveAvailable(ctx context.Context, s *Server, user *AuthUser) bool {
@@ -128,14 +114,6 @@ func (s *Server) memoFolderTree(ctx context.Context, user *AuthUser, current str
 		return memo.folderTree(ctx, s, user, current)
 	}
 	return s.folderTree(ctx, user, current)
-}
-
-// memoQuotaView is quotaView reusing this invocation's answer when there is one.
-func (s *Server) memoQuotaView(ctx context.Context, user *AuthUser) QuotaView {
-	if memo := requestMemoFor(ctx, user); memo != nil {
-		return memo.quotaView(ctx, s, user)
-	}
-	return s.quotaView(ctx, user)
 }
 
 // memoMoveAvailable is moveAvailable reusing this invocation's answer.

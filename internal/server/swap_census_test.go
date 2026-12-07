@@ -311,7 +311,6 @@ func TestPageRootsMarkFocusAfterSwap(t *testing.T) {
 	for _, root := range []struct{ template, opening string }{
 		{"settings.html", `<section class="settings page"`},
 		{"calendar.html", `<section class="calendar" id="calendar"`},
-		{"filters.html", `<section class="filters page" id="filters"`},
 		{"contacts.html", `<section class="contacts page" id="contacts"`},
 		{"message.html", `<article class="message-view"`},
 	} {

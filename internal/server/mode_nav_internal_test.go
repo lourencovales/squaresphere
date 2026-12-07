@@ -29,7 +29,6 @@ type modeLink struct {
 // #main and a swap would leave it describing the surface the user had left.
 var modeLinks = []struct{ class, url string }{
 	{class: "mail-settings", url: "/settings"},
-	{class: "mail-filters", url: "/filters"},
 	{class: "mail-contacts", url: "/contacts"},
 	{class: "mail-calendar", url: "/calendar"},
 }
@@ -112,7 +111,6 @@ var appBarDestinations = []struct{ label, url string }{
 	{label: "Calendar", url: "/calendar"},
 	{label: "Contacts", url: "/contacts"},
 	{label: "Settings", url: "/settings"},
-	{label: "Filters", url: "/filters"},
 }
 
 // TestAppBarListsExactlyTheseDestinations proves the bar names those places and
@@ -200,7 +198,7 @@ func anchorsWithClass(body, class string) []string {
 // modeURLs are the addresses a mode is reached at. They are page loads; a
 // template that requests one with an htmx attribute is swapping a mode into a
 // region the layout's bar is not part of.
-var modeURLs = []string{"/mail", "/settings", "/filters", "/contacts", "/calendar"}
+var modeURLs = []string{"/mail", "/settings", "/contacts", "/calendar"}
 
 // TestNoTemplateSwapsAModeIntoAPane is the tree-wide half of the same rule: the
 // stale-bar combination — a mode navigation with an htmx target beside a bar
@@ -257,13 +255,11 @@ func modePages(t *testing.T) []modePage {
 	cal.calendars = []calendar.Calendar{workCalendar()}
 	calendarServer := calendarTestServer(t, &fakeCalendarFactory{store: cal}, nil)
 	contactsServer := contactsTestServer(t, &fakeContactsFactory{store: seededContacts()})
-	filtersServer := filtersTestServer(t, testFilterStore())
 	settingsServer := settingsTestServer(t, nil)
 	mailServer := messageTestServer(t, &fakeMessageStore{})
 
 	return []modePage{
 		{mode: "settings", url: "/settings", user: settingsUser(), handle: settingsServer.handleSettings},
-		{mode: "filters", url: "/filters", user: filtersUser(), handle: filtersServer.handleFilters},
 		{mode: "contacts", url: "/contacts", user: contactsUser(), handle: contactsServer.handleContacts},
 		{mode: "calendar", url: "/calendar", user: calendarUser(), handle: calendarServer.handleCalendar},
 		{mode: "mail", url: "/mail", user: settingsUser(), handle: mailServer.handleMail},

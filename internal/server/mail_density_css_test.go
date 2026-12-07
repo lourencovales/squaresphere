@@ -86,39 +86,6 @@ func TestAppCSSPhoneCollapsesTheFilterCriteria(t *testing.T) {
 	}
 }
 
-// TestAppCSSPhoneFoldsTheQuotaIntoTheFolderStrip proves the quota stops owning a
-// third line under the folder strip: the pane becomes one row whose strip takes
-// the width and whose quota is a trailing, muted segment (v1.10 ticket 04).
-func TestAppCSSPhoneFoldsTheQuotaIntoTheFolderStrip(t *testing.T) {
-	css := servedStylesheet(t)
-
-	pane := phoneRule(t, css, ".folder-pane")
-	for _, want := range []string{"display: flex", "align-items: center", "gap: var(--space-2)"} {
-		if !strings.Contains(pane, want) {
-			t.Errorf("the phone folder pane is not one row; missing %q:\n%s", want, pane)
-		}
-	}
-	strip := phoneRule(t, css, ".folder-list")
-	for _, want := range []string{"flex: 1 1 auto", "min-width: 0"} {
-		if !strings.Contains(strip, want) {
-			t.Errorf("the phone folder strip does not take the row's spare width; missing %q:\n%s", want, strip)
-		}
-	}
-	quota := phoneRule(t, css, ".folder-quota")
-	for _, want := range []string{"flex: 0 0 auto", "margin-top: 0", "flex-direction: row"} {
-		if !strings.Contains(quota, want) {
-			t.Errorf("the phone quota is still a line of its own; missing %q:\n%s", want, quota)
-		}
-	}
-
-	// A quota with nothing to report is not drawn at any width since v2.0: the
-	// template leaves the element out, so the phone has no rule to spend and no
-	// modifier class to look for.
-	if strings.Contains(css, ".folder-quota--unavailable") {
-		t.Error("the sheet still carries a rule for the unavailable quota the template no longer renders")
-	}
-}
-
 // TestAppCSSPhoneCompressesTheChrome proves the list's control row stops
 // spending the ladder on itself: at phone width it is one control-height row
 // carrying Compose, Search, the filter's field and the toggles' summary, on rungs
@@ -204,41 +171,6 @@ func TestNavScriptManagesOnlyTheQuickFilter(t *testing.T) {
 	}
 	if !strings.Contains(body, ".list-filters") {
 		t.Error("/static/nav.js no longer narrows the quick filter")
-	}
-}
-
-// TestAppCSSPhoneSizesTheQuotaBarFromTheRow proves the meter stops resolving a
-// percentage of a box its own width decides. The phone turns `.folder-quota`
-// into a content-sized row segment (flex: 0 0 auto), so the stacked rule's
-// `width: 100%` became a cyclic constraint whose outcome is engine-dependent.
-// The row keeps the stack's rule for the sidebar column, gives the meter its own
-// intrinsic width in the row, lets it shrink instead of overflowing, and bounds
-// the segment by the pane (v1.10 ticket 04 follow-up). A quota-present layout is
-// not measurable here — the reference server advertises no QUOTA, so the pane
-// renders no quota at all — hence the structural pin.
-func TestAppCSSPhoneSizesTheQuotaBarFromTheRow(t *testing.T) {
-	css := servedStylesheet(t)
-
-	stacked := cssValue(t, cssRule(t, css, ".quota-bar"), "width")
-	if got := strings.TrimSuffix(stacked, ";"); got != "100%" {
-		t.Errorf("the stacked quota meter = %q, want 100%%: it fills the sidebar column", got)
-	}
-
-	bar := phoneRule(t, css, ".folder-quota .quota-bar")
-	for _, want := range []string{"width: auto", "min-width: 0", "flex: 0 1 auto"} {
-		if !strings.Contains(bar, want) {
-			t.Errorf("the phone quota meter is not row-sized; missing %q:\n%s", want, bar)
-		}
-	}
-	if strings.Contains(bar, "100%") {
-		t.Errorf("the phone quota meter still states a percentage of the segment its own width decides:\n%s", bar)
-	}
-
-	quota := phoneRule(t, css, ".folder-quota")
-	for _, want := range []string{"flex: 0 0 auto", "max-width: 100%"} {
-		if !strings.Contains(quota, want) {
-			t.Errorf("the phone quota segment is not a bounded trailing row segment; missing %q:\n%s", want, quota)
-		}
 	}
 }
 

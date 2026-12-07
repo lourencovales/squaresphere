@@ -96,11 +96,6 @@ type errTextException struct {
 // allowing them silently.
 var errTextExceptions = []errTextException{
 	{
-		file: "filters.go",
-		line: `page.Error = "The rules builder could not generate Sieve: " + err.Error()`,
-		why:  "the Sieve compiler's own message is what tells the user which line of their script did not compile, so it is rendered verbatim instead of a safe sentence",
-	},
-	{
 		file: "invitation.go",
 		line: `return uerr.WithMessage(errStaleInvitation, errStaleInvitation.Error())`,
 		why:  "errStaleInvitation is a sentinel this package writes, so its text is fixed here and carries no wording from outside; the call exists to wrap a known message, not to surface an unvouched cause",

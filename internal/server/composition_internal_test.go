@@ -140,7 +140,6 @@ func compositionSurfaces(t *testing.T) []compositionSurface {
 	contactsServer := func(t *testing.T) *Server { return contactsTestServer(t, nil) }
 	settingsServer := func(t *testing.T) *Server { return settingsTestServer(t, nil) }
 	calendarServer := func(t *testing.T) *Server { return calendarTestServer(t, nil, nil) }
-	filtersServer := func(t *testing.T) *Server { return filtersTestServer(t, nil) }
 
 	// The mailbox's pane: the message lives in it today, and the compose form and
 	// the search results are destined to (scope doc §2.3). The list swaps its own
@@ -318,22 +317,6 @@ func compositionSurfaces(t *testing.T) []compositionSurface {
 			query:  "?uid=event-1",
 			server: calendarServer, handler: func(s *Server) http.HandlerFunc { return s.handleCalendarDeleteConfirm },
 			region: surfaceRegion{selector: "#calendar", mode: "outerHTML"}, chrome: chromeRequired,
-		},
-		{
-			surface: "filters", pattern: "/filters",
-			server: filtersServer, handler: func(s *Server) http.HandlerFunc { return s.handleFilters },
-			region: surfaceRegion{selector: "#filters", mode: "outerHTML"}, chrome: chromeRequired,
-		},
-		{
-			surface: "filters", pattern: "/filters/script",
-			server: filtersServer, handler: func(s *Server) http.HandlerFunc { return s.handleFilterScript },
-			region: surfaceRegion{selector: "#filters", mode: "outerHTML"}, chrome: chromeRequired,
-		},
-		{
-			surface: "filters", pattern: "/filters/delete/confirm",
-			query:  "?name=one",
-			server: filtersServer, handler: func(s *Server) http.HandlerFunc { return s.handleFilterDeleteConfirm },
-			region: surfaceRegion{selector: "#filters", mode: "outerHTML"}, chrome: chromeRequired,
 		},
 
 		// The two surfaces that legitimately draw no chrome: the sign-in card and

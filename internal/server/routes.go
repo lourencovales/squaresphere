@@ -353,16 +353,6 @@ func (s *Server) registerRoutes(reg routeRegistrar, static fs.FS) {
 	reg.Handle("POST /calendar/delete", s.requireAuth(http.HandlerFunc(s.handleCalendarDelete)))
 	reg.Handle("POST /calendar/visibility", s.requireAuth(http.HandlerFunc(s.handleCalendarVisibility)))
 
-	// Ticket 21: ManageSieve filter editing. Every write is requireAuth + CSRF,
-	// like the other mutation routes.
-	reg.Handle("GET /filters", s.requireAuth(http.HandlerFunc(s.handleFilters)))
-	reg.Handle("GET /filters/script", s.requireAuth(http.HandlerFunc(s.handleFilterScript)))
-	reg.Handle("POST /filters/save", s.requireAuth(http.HandlerFunc(s.handleFilterSave)))
-	reg.Handle("POST /filters/check", s.requireAuth(http.HandlerFunc(s.handleFilterCheck)))
-	reg.Handle("POST /filters/activate", s.requireAuth(http.HandlerFunc(s.handleFilterActivate)))
-	reg.Handle("GET /filters/delete/confirm", s.requireAuth(http.HandlerFunc(s.handleFilterDeleteConfirm)))
-	reg.Handle("POST /filters/delete", s.requireAuth(http.HandlerFunc(s.handleFilterDelete)))
-	reg.Handle("POST /filters/build", s.requireAuth(http.HandlerFunc(s.handleFilterBuild)))
 }
 
 // handleIndex redirects the site root to the entry page.

@@ -71,7 +71,6 @@ const (
 	ModeCalendar Mode = "calendar"
 	ModeContacts Mode = "contacts"
 	ModeSettings Mode = "settings"
-	ModeFilters  Mode = "filters"
 )
 
 // Chrome is what the layout draws around a page. A page states it, so a page
@@ -173,7 +172,6 @@ var barLinks = []barLink{
 	{Mode: ModeCalendar, Label: "Calendar", Href: "/calendar"},
 	{Mode: ModeContacts, Label: "Contacts", Href: "/contacts"},
 	{Mode: ModeSettings, Label: "Settings", Href: "/settings"},
-	{Mode: ModeFilters, Label: "Filters", Href: "/filters"},
 }
 
 // appBarLinks returns the bar's one order with current marked: the mode the
@@ -203,7 +201,6 @@ var surfaces = map[string]Shell{
 	"calendar":     {Mode: ModeCalendar, Chrome: ChromeFull},
 	"contacts":     {Mode: ModeContacts, Chrome: ChromeFull},
 	"settings":     {Mode: ModeSettings, Chrome: ChromeFull},
-	"filters":      {Mode: ModeFilters, Chrome: ChromeFull},
 
 	// The pages with no mailbox behind them: no bar to name a mode in, and no
 	// footer to report a mailbox's connectivity in.

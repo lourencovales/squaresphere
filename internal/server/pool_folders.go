@@ -7,13 +7,11 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 )
 
-// folderConn is the borrowed connection the folder operations run on: listing,
-// creating an attention folder, and reading the account's quota. *imap.Lease
-// satisfies it.
+// folderConn is the borrowed connection the folder operations run on: listing and
+// creating an attention folder. *imap.Lease satisfies it.
 type folderConn interface {
 	ListFolders(ctx context.Context) ([]*imap.Folder, error)
 	CreateMailbox(ctx context.Context, name string) error
-	QuotaRoot(ctx context.Context, mailbox string) (imap.Quota, error)
 	Release()
 }
 
@@ -84,26 +82,6 @@ func (s *PoolFolderSource) EnsureFolder(ctx context.Context, username, password,
 
 // Compile-time proof the adapter also ensures the attention folders.
 var _ AttentionFolderCreator = (*PoolFolderSource)(nil)
-
-// Quota returns the account's STORAGE quota through the pooled connection the
-// folder listing uses, so the folder pane can show it without a second source
-// to wire. It implements the optional QuotaSource extension of FolderSource.
-func (s *PoolFolderSource) Quota(ctx context.Context, username, password string) (mailbox.Quota, error) {
-	lease, err := s.borrower.Borrow(ctx, username, password)
-	if err != nil {
-		return mailbox.Quota{}, err
-	}
-	defer lease.Release()
-
-	q, err := lease.QuotaRoot(ctx, defaultFolder)
-	if err != nil {
-		return mailbox.Quota{}, err
-	}
-	return mailbox.Quota{Used: q.Used, Limit: q.Limit, Available: q.Available}, nil
-}
-
-// Compile-time proof the adapter also satisfies the quota extension.
-var _ QuotaSource = (*PoolFolderSource)(nil)
 
 // folderNodes converts the IMAP folder model into the render model, preserving
 // nesting and special-use roles. Unread stays 0 until a STATUS-backed source

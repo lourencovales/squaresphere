@@ -34,7 +34,7 @@ func TestAppCSSAccountPagesAreOneMeasuredColumn(t *testing.T) {
 	// Each surface that composes inside the column says how its own panels sit in
 	// it. Contacts states nothing and takes the column whole, one stack
 	// (TestAppCSSContactsStacksUnderThePageColumn).
-	for _, sel := range []string{".settings.page", ".filters.page"} {
+	for _, sel := range []string{".settings.page"} {
 		if !strings.Contains(css, "\n"+sel+" {\n") {
 			t.Errorf("app.css has no %q rule, so the surface never joins the page column", sel)
 		}
@@ -330,123 +330,6 @@ func widthQueryContaining(t *testing.T, css, open, marker string) string {
 	}
 }
 
-// TestAppCSSFiltersComposesPanelsWithinTheMeasure proves the filters page is one
-// column of panels on the page's ladder, that its prose keeps the reading
-// measure, and that a rule reads as a sub-panel of the builder whose controls
-// wrap instead of overflowing.
-func TestAppCSSFiltersComposesPanelsWithinTheMeasure(t *testing.T) {
-	css := servedStylesheet(t)
-	filters := cssRule(t, css, ".filters.page")
-	if !strings.Contains(filters, "gap: var(--pane-gap)") {
-		t.Errorf(".filters.page does not space its panels on the ladder:\n%s", filters)
-	}
-
-	panels := strings.Join([]string{
-		".filters-scripts,",
-		".filters-editor,",
-		".filters-builder",
-	}, "\n")
-	if !strings.Contains(css, "\n"+panels+" {\n") {
-		t.Fatalf("the filters panels have no shared rule:\n%s", panels)
-	}
-	if rule := cssRule(t, css, panels); !strings.Contains(rule, "min-width: 0") {
-		t.Errorf("the filters panels no longer shrink on the page column:\n%s", rule)
-	}
-	partial, err := fs.ReadFile(webmail.Templates(), "partials/filters.html")
-	if err != nil {
-		t.Fatalf("read partials/filters.html: %v", err)
-	}
-	for _, want := range []string{
-		`class="filters-scripts panel"`,
-		`class="filters-editor panel"`,
-		`class="filters-builder panel"`,
-	} {
-		if !strings.Contains(string(partial), want) {
-			t.Errorf("a filters panel does not name the shared panel class; missing %q", want)
-		}
-	}
-
-	if hint := cssRule(t, css, ".filters-hint"); !strings.Contains(hint, "max-width: var(--measure-prose)") {
-		t.Errorf("the filters explanation is uncapped, so it runs the page's width:\n%s", hint)
-	}
-
-	if rule := cssRule(t, css, ".filters-rule"); !strings.Contains(rule, "background: var(--surface-muted)") {
-		t.Errorf("a rule does not read as a sub-panel of the builder:\n%s", rule)
-	}
-
-	row := cssRule(t, css, ".filters-row")
-	if !strings.Contains(row, "gap: var(--space-2) var(--space-3)") {
-		t.Errorf("a rule row left the rhythm ladder:\n%s", row)
-	}
-	// The row wraps inside its controls column rather than the card (ticket
-	// 08 replaced the row's own `flex-wrap: wrap` with the grid below); the
-	// wrap itself is asserted where it now lives.
-	if controls := cssRule(t, css, ".filters-row-controls"); !strings.Contains(controls, "flex-wrap: wrap") {
-		t.Errorf("a rule row's controls cannot wrap, so four of them overflow the fieldset on a phone:\n%s", controls)
-	}
-}
-
-// TestAppCSSFiltersFieldsFillTheirPanels proves the editor's fields share one
-// width and the Scripts panel's controls span the panel: a 475px name input over
-// a 1152px textarea, and a picker row occupying ~200px of a 1152px fieldset, are
-// the drift the .field primitive and one row layout exist to end.
-func TestAppCSSFiltersFieldsFillTheirPanels(t *testing.T) {
-	css := servedStylesheet(t)
-
-	field := cssRule(t, css, ".filters-editor .field")
-	if !strings.Contains(field, "max-width: none") {
-		t.Errorf("the Script name row keeps the form measure instead of the editor's width:\n%s", field)
-	}
-
-	row := cssRule(t, css, ".filters-scripts-row")
-	for _, want := range []string{"display: flex", "gap: var(--space-2)"} {
-		if !strings.Contains(row, want) {
-			t.Errorf("the Scripts panel's controls are not one row; missing %q:\n%s", want, row)
-		}
-	}
-
-	picker := cssRule(t, css, ".filters-picker")
-	if !strings.Contains(picker, "flex: 1 1 auto") {
-		t.Errorf("the picker does not take the row's leftover width:\n%s", picker)
-	}
-	if selectRule := cssRule(t, css, ".filters-picker select"); !strings.Contains(selectRule, "flex: 1") || !strings.Contains(selectRule, "min-width: 0") {
-		t.Errorf("the script select does not fill the picker:\n%s", selectRule)
-	}
-
-	// Revert and Retry are links to a GET sitting beside boxed controls, so they
-	// take the secondary variant's box. This used to be a rule of the surface's
-	// own (`.filters a.btn-secondary`); what the surface is owed is that the
-	// class carries the box, not that the sheet restates one anchor at a time.
-	if got := cssRuleBody(t, css, ".btn-secondary"); !strings.Contains(got, "border: 1px solid var(--border-control)") {
-		t.Errorf("the secondary variant does not paint a filters link control; the class is what carries the box:\n%s", got)
-	}
-	if !strings.Contains(css, "a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link)") {
-		t.Errorf("the shared control scale has no anchor branch, so a filters link resolves to its text height")
-	}
-}
-
-// TestAppCSSFiltersRowsShareOneControlColumn proves every control on every
-// builder row starts on one x: the If/Then label is a column of its own and the
-// row's controls share the second, so the Then select can never sit 47px right
-// of the target input it pairs with (the 390px misalignment ticket 02 handed to
-// this one).
-func TestAppCSSFiltersRowsShareOneControlColumn(t *testing.T) {
-	css := servedStylesheet(t)
-	row := cssRule(t, css, ".filters-row")
-	for _, want := range []string{"display: grid", "grid-template-columns: auto minmax(0, 1fr)"} {
-		if !strings.Contains(row, want) {
-			t.Errorf("a rule row is not two columns; missing %q:\n%s", want, row)
-		}
-	}
-
-	controls := cssRule(t, css, ".filters-row-controls")
-	for _, want := range []string{"display: flex", "flex-wrap: wrap", "min-width: 0"} {
-		if !strings.Contains(controls, want) {
-			t.Errorf("the row's controls column is missing %q:\n%s", want, controls)
-		}
-	}
-}
-
 // TestAppCSSAccountConfirmationsAreDialogPanels proves the delete confirmations
 // these three pages render are capped by the dialog measure and centred, with
 // the page's inset above them, rather than pinned to the shell's left edge.
@@ -458,8 +341,7 @@ func TestAppCSSAccountConfirmationsAreDialogPanels(t *testing.T) {
 
 	sel := strings.Join([]string{
 		".settings.confirm-delete,",
-		".contacts.confirm-delete,",
-		".filters.confirm-delete",
+		".contacts.confirm-delete",
 	}, "\n")
 	if !strings.Contains(css, "\n"+sel+" {\n") {
 		t.Fatalf("the account confirmations have no placement rule:\n%s", sel)

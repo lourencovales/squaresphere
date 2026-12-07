@@ -18,7 +18,7 @@ func TestLayoutRendersTheModeBarInTheFooter(t *testing.T) {
 		t.Fatalf("the layout has no hidden, labelled mode bar:\n%s", body)
 	}
 
-	for _, mode := range []string{"mail", "read", "search", "compose", "calendar", "contacts", "settings", "filters"} {
+	for _, mode := range []string{"mail", "read", "search", "compose", "calendar", "contacts", "settings"} {
 		for _, want := range []string{
 			`data-mode-group="` + mode + `"`,
 			`<span class="mode-badge">` + strings.ToUpper(mode) + `</span>`,
