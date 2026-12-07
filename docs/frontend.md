@@ -1,8 +1,8 @@
 # How the client works
 
 The UI is server-rendered: Go's `html/template` plus one vendored runtime, htmx
-4.0.0 at `static/htmx.min.js` (sha256
-`e484d9171a9db30a39c8f16e3d709d4137f3211c659f8e6125816635033d593f`), shipped in
+4.0.2 at `static/htmx.min.js` (sha256
+`fd25ba3fe5e44768756f23862a6daa4f928192199a121e825e882e719bc8aabd`), shipped in
 the binary with no CDN and no frontend build step. What comes back is chosen from
 the request header, not from a second route: `HX-Request: true` gets the fragment
 the handler rendered, anything else that same fragment wrapped in the shell

@@ -1,5 +1,5 @@
 // Command composition-diag measures what the bundled htmx
-// (static/htmx.min.js, this.version="4.0.0") actually does in a real browser
+// (static/htmx.min.js, this.version="4.0.2") actually does in a real browser
 // when a swap response is a whole document.
 //
 // It serves one fixed page and answers each swap with either a whole document

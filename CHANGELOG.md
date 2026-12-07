@@ -61,6 +61,23 @@ version a change belongs to.
   baselines moved with it. **A deployment whose TOML still carries
   `[managesieve]` will refuse to start**, because unknown keys abort startup with
   an error naming the setting: delete the section.
+- **Runtime — the vendored htmx moves from 4.0.0 to 4.0.2, skipping 4.0.1.**
+  `static/htmx.min.js` is now the 4.0.2 build (sha256
+  `fd25ba3fe5e44768756f23862a6daa4f928192199a121e825e882e719bc8aabd`), pinned in
+  `docs/frontend.md`. **4.0.1 is deliberately skipped**: it worked around Chrome
+  150–156 dropping HTML comments, and that workaround broke swaps on Chrome
+  124–145 ([#4215](https://github.com/bigskysoftware/htmx/pull/4215), reverting
+  [#4150](https://github.com/bigskysoftware/htmx/pull/4150)) — a range inside the
+  browsers `docs/compatibility.md` promises to support. What this deployment
+  gains is the history path and the debounce semantics: 4.0.1 improved
+  Back/Forward reliability and the `hx-history-cache` POST stamp, restored 2.x's
+  "a new trigger cancels a pending `delay`" for the autosave and quick-filter
+  triggers, and fixed the `changed` modifier; 4.0.2 then stopped a pending
+  `delay` being cancelled by `hx-on` handlers and fixed a spurious history
+  restore on fragment navigation in Firefox 159+. No htmx attribute this app
+  uses was removed or renamed — `hx-sync`, `hx-boost`, `hx-partial`, `hx-head`,
+  `hx-sse`/`hx-ws` and `hx-live`, which the two releases also changed, are not
+  used in `templates/`.
 - **Timeline.** The 2.0-line changes listed here, this one included, landed in
   the v1.11/v1.12 working tree ahead of the 2.0 tag rather than at it, so a 1.x
   release carries none of them.
