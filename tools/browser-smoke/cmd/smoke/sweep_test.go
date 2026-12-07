@@ -21,8 +21,6 @@ func refusingDeleteServer(t *testing.T) *httptest.Server {
 <p class="contacts-error">The contact could not be deleted.</p>`))
 		case "/calendar/delete":
 			_, _ = w.Write([]byte(`<p class="calendar-error">The event could not be deleted.</p>`))
-		case "/filters/delete":
-			_, _ = w.Write([]byte(`<p class="filters-error">The script could not be deleted.</p>`))
 		case "/settings/identities/delete":
 			_, _ = w.Write([]byte(`<p class="settings-error">The identity could not be deleted.</p>`))
 		default:
@@ -40,18 +38,16 @@ func TestRemoveTreatsA200WithAnErrorAsAFailure(t *testing.T) {
 	found := sweepFound{
 		contacts:   []string{"/contacts/c1"},
 		events:     []sweepEvent{{title: "spike-event-a", path: "/calendar/events/e1"}},
-		filters:    []string{"spike-filter-a"},
 		identities: []sweepIdentity{{id: "i1", name: "spike-identity-a"}},
 	}
 
 	problems := c.remove(t.Context(), found)
-	if len(problems) != 4 {
+	if len(problems) != 3 {
 		t.Fatalf("remove() reported %d problems, want one per refused delete: %v", len(problems), problems)
 	}
 	for _, want := range []string{
 		`delete contact "/contacts/c1": The contact could not be deleted.`,
 		`delete event "spike-event-a": The event could not be deleted.`,
-		`delete filter script "spike-filter-a": The script could not be deleted.`,
 		`delete identity "spike-identity-a": The identity could not be deleted.`,
 	} {
 		if !slices.Contains(problems, want) {
@@ -79,7 +75,6 @@ func TestSweepVerdictFailsTheRunAndNamesTheLeftover(t *testing.T) {
 	left := sweepFound{
 		contacts:   []string{"/contacts/c1"},
 		events:     []sweepEvent{{title: "spike-grid-9", path: "/calendar/events/e9"}},
-		filters:    []string{"spike-filter-9"},
 		identities: []sweepIdentity{{id: "i9", name: "spike-identity-9"}},
 	}
 	result := sweepResult{
@@ -95,7 +90,7 @@ func TestSweepVerdictFailsTheRunAndNamesTheLeftover(t *testing.T) {
 		t.Fatalf("checkVerdict() status = %q, want FAIL for a sweep that left rows behind", status)
 	}
 	for _, want := range []string{`contact "/contacts/c1"`, `event "spike-grid-9"`,
-		`filter script "spike-filter-9"`, `identity "spike-identity-9"`} {
+		`identity "spike-identity-9"`} {
 		if !strings.Contains(evidence, want) {
 			t.Errorf("checkVerdict() evidence does not name %s: %s", want, evidence)
 		}
@@ -111,7 +106,7 @@ func TestSweepVerdictPassesWhenNothingIsLeft(t *testing.T) {
 	if status != "PASS" {
 		t.Fatalf("checkVerdict() status = %q, want PASS: %s", status, evidence)
 	}
-	want := "removed 3 contacts, 0 events, 0 filter scripts, 0 identities; verified 0 probe rows left"
+	want := "removed 3 contacts, 0 events, 0 identities; verified 0 probe rows left"
 	if evidence != want {
 		t.Errorf("checkVerdict() evidence = %q, want %q", evidence, want)
 	}

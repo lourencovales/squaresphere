@@ -13,7 +13,7 @@
 //
 //	go run ./cmd/shots [-out DIR] [-base URL] [-pages login,mail,compose,...]
 //
-// Pages: login mail message compose calendar settings contacts filters, plus
+// Pages: login mail message compose calendar settings contacts, plus
 // calendar-week, calendar-day and calendar-agenda (the calendar's other three
 // views), message-row1/message-row2 (the second and
 // third messages in the reader) and message-toggle (the reader after the
@@ -54,12 +54,11 @@ const (
 
 // The probe rows shots creates carry the prefixes cmd/smoke/sweep.go deletes
 // (see ../README.md, "Probe rows are prefix-namespaced"): a shots run leaves a
-// contact, a Sieve script and a settings identity behind, and a row without a
+// contact and a settings identity behind, and a row without a
 // prefix is invisible to the sweep that exists to clean up after an interrupted
 // run.
 const (
 	contactRowPrefix  = "spike-contact-shots-"
-	filterRowPrefix   = "spike-filter-shots-"
 	identityRowPrefix = "spike-identity-shots-"
 )
 
@@ -70,7 +69,6 @@ var shotsRun = fmt.Sprintf("%s-%d", time.Now().Format("20060102-150405"), os.Get
 var (
 	shotsContactName  = contactRowPrefix + shotsRun
 	shotsContactEmail = contactRowPrefix + shotsRun + "@example.test"
-	shotsFilterName   = filterRowPrefix + shotsRun
 	shotsIdentityName = identityRowPrefix + shotsRun
 )
 
@@ -84,9 +82,7 @@ type page struct {
 	reply       bool
 	addIdentity bool
 	addContact  bool
-	addFilter   bool
 	editSel     string
-	selectFirst string
 	confirmSel  string
 	confirmWait string
 	// openReader opens a message into #mail-pane and photographs the reader
@@ -127,41 +123,16 @@ var pages = []page{
 	{name: "calendar-agenda", path: "/calendar?view=agenda"},
 	{name: "settings", path: "/settings"},
 	{name: "contacts", path: "/contacts"},
-	{name: "filters", path: "/filters"},
 	{name: "compose-sent", path: "/compose", send: true},
 	{name: "compose-reply", path: "/mail", reply: true},
 	{name: "settings-confirm", path: "/settings", addIdentity: true, confirmSel: ".identity-delete", confirmWait: ".settings.confirm-delete"},
 	{name: "contacts-confirm", path: "/contacts", addContact: true, editSel: ".contact-row button", confirmSel: ".contact-delete", confirmWait: ".contacts.confirm-delete"},
-	{name: "filters-confirm", path: "/filters", addFilter: true, selectFirst: "#filters-script-select", confirmSel: ".filters-delete", confirmWait: ".filters.confirm-delete"},
 }
 
 type viewport struct {
 	w, h int
 	tag  string
 }
-
-// skipCapture marks a capture whose page rendered a one-state view the shot has
-// no subject for — nothing is broken, there is simply nothing to photograph. A
-// skipped page is reported and left out of the run's failures, so a page that
-// cannot render in this environment does not turn the batch red.
-type skipCapture struct{ why string }
-
-func (s skipCapture) Error() string { return s.why }
-
-// filtersState is what the /filters page shows before the script is
-// interacted with: the editor and its delete link when a Sieve store answered,
-// and the notice it rendered instead when none did.
-type filtersState struct {
-	Editor bool   `json:"editor"`
-	Delete bool   `json:"delete"`
-	Notice string `json:"notice"`
-}
-
-const filtersStateJS = `(() => ({
-	editor: !!document.querySelector('#filters-content'),
-	delete: !!document.querySelector('.filters-delete'),
-	notice: ((document.querySelector('.filters-unavailable, .filters-error') || {}).textContent || '').trim(),
-}))()`
 
 // The widths the v1.7 acceptance names: desktop, phone, and 4K at 1.25
 // scaling (3072×1728 CSS viewport). The 820×1180 "band" width is extra:
@@ -235,11 +206,6 @@ func main() {
 				name := fmt.Sprintf("%s-%dx%d-%s.png", p.name, vp.w, vp.h, scheme)
 				dst := filepath.Join(*outDir, name)
 				if err := capture(base, user, pass, p, vp, scheme, dst); err != nil {
-					var skip skipCapture
-					if errors.As(err, &skip) {
-						fmt.Printf("SKIP %s: %v\n", name, err)
-						continue
-					}
 					fmt.Fprintf(os.Stderr, "FAIL %s: %v\n", name, err)
 					failed = append(failed, name)
 					continue
@@ -324,51 +290,6 @@ func capture(base, user, pass string, p page, vp viewport, scheme, dst string) e
 		if p.darkToggle {
 			steps = append(steps, darkToggleStep(), chromedp.Sleep(500*time.Millisecond))
 		}
-	}
-
-	if p.addFilter {
-		// The test account has no Sieve script: create a throwaway one so the
-		// delete-confirmation flow can be captured. It is prefix-namespaced, so
-		// an interrupted run leaves a row the smoke sweep removes.
-		// The page renders its one-state notice instead of the editor when no
-		// Sieve store is configured or the load failed, and then there is no
-		// script to create and no delete link to click: the capture is skipped
-		// here rather than waiting out the browser budget for a control that
-		// will never render.
-		steps = append(steps,
-			chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
-				st, err := chromedp.Run(ctx, chromedp.Evaluate[filtersState](filtersStateJS))
-				if err != nil {
-					return err
-				}
-				if st.Editor || st.Delete {
-					return nil
-				}
-				return skipCapture{why: fmt.Sprintf("/filters rendered its one-state notice (editor=%v delete=%v): %q", st.Editor, st.Delete, st.Notice)}
-			}),
-			chromedp.WaitVisible(chromedp.CSS("#filters-content")),
-			chromedp.SendKeys(chromedp.CSS("#filters-name"), shotsFilterName),
-			chromedp.SendKeys(chromedp.CSS("#filters-content"), "require \"fileinto\";\nif header :contains \"subject\" \""+shotsFilterName+"\" { fileinto \"INBOX\"; }\n"),
-			chromedp.Click(chromedp.CSS(".filters-save")),
-			chromedp.Sleep(1500*time.Millisecond),
-			chromedp.WaitVisible(chromedp.CSS(".filters-delete")),
-		)
-	}
-	if p.selectFirst != "" {
-		// Pick the first real option of a <select> and fire its change event
-		// so the htmx-driven swap runs (filters script picker).
-		selectJS := `(() => {
-			const s = document.querySelector(` + "`" + p.selectFirst + "`" + `);
-			if (!s) throw new Error('select not found: ` + p.selectFirst + `');
-			for (const o of s.options) {
-				if (o.value) { s.value = o.value; s.dispatchEvent(new Event('change', {bubbles: true})); return o.value; }
-			}
-			throw new Error('no selectable option in ` + p.selectFirst + `');
-		})()`
-		steps = append(steps, chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
-			_, err := chromedp.Run(ctx, chromedp.Evaluate[any](selectJS))
-			return err
-		}))
 	}
 
 	if p.addContact {

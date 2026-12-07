@@ -5,7 +5,7 @@
 // Chrome for Testing (chrome-headless-shell) through chromedp over CDP and
 // reports observed evidence for the browser-side behaviours shipped in v0.4:
 // login, the app CSP engine, the sandboxed message iframe, search, keyboard nav,
-// login/CSRF failure fragments, filters, calendar, contacts, the compose upload
+// login/CSRF failure fragments, calendar, contacts, the compose upload
 // indicator, and the realtime long poll.
 //
 // Every check prints PASS/FAIL/SKIP with the evidence it actually observed. A
@@ -89,7 +89,7 @@ func addResult(name, status, evidence string) {
 }
 
 func main() {
-	// -selftest proves the sweep's four delete paths and exits; it runs no
+	// -selftest proves the sweep's three delete paths and exits; it runs no
 	// checks, and the default run never sets it.
 	selftest := flag.Bool("selftest", false, "create one probe row per sweep category, run the sweep, verify every row is gone, and exit")
 	flag.Parse()
@@ -270,7 +270,6 @@ func main() {
 
 	if loggedIn {
 		checkSettingsSave(ctx, base)
-		checkFilters(ctx, base)
 		checkCalendar(ctx, base)
 		checkCalendarViews(ctx, base)
 		checkCalendarGrid(ctx, base)
@@ -279,7 +278,6 @@ func main() {
 		checkContactsSearchCaret(ctx, base)
 	} else {
 		addResult("SETTINGS-SAVE", "SKIP", "login did not reach /mail")
-		addResult("FILTERS", "SKIP", "login did not reach /mail")
 		addResult("CALENDAR", "SKIP", "login did not reach /mail")
 		addResult("CALENDAR-VIEWS", "SKIP", "login did not reach /mail")
 		addResult("CALENDAR-GRID", "SKIP", "login did not reach /mail")
@@ -2983,7 +2981,6 @@ var compositionSurfaces = []compositionSurface{
 	{name: "/calendar", from: "/mail", via: barLink("/calendar"), url: "/calendar", mark: "#calendar", bands: 1},
 	{name: "/contacts", from: "/mail", via: barLink("/contacts"), url: "/contacts", mark: "#contacts", bands: 0},
 	{name: "/settings", from: "/mail", via: barLink("/settings"), url: "/settings", mark: ".settings", bands: 0},
-	{name: "/filters", from: "/mail", via: barLink("/filters"), url: "/filters", mark: "#filters", bands: 0},
 	{name: "/mail/search", from: "/mail", via: ".mail-search-link", url: "/mail/search?folder=INBOX", mark: ".search-page", bands: 1},
 	{name: "/compose", from: "/mail", via: ".list-controls .mail-compose", url: "/compose", kept: "/mail", mark: "#compose", bands: 0},
 }
@@ -3823,153 +3820,6 @@ func checkCSRF(ctx context.Context, base string, rec *netRecorder) {
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
-}
-
-// ---------- CHECK: filters editor ----------
-
-func checkFilters(ctx context.Context, base string) {
-	if err := doSteps(ctx, 20*time.Second,
-		chromedp.Navigate(base+"/filters"),
-		chromedp.WaitVisible(chromedp.CSS("#filters")),
-	); err != nil {
-		addResult("FILTERS", "FAIL", fmt.Sprintf("could not open /filters: %v", err))
-		return
-	}
-
-	type filtersState struct {
-		Editor      bool   `json:"editor"`
-		Unavailable bool   `json:"unavailable"`
-		Error       string `json:"error"`
-		EmptyState  bool   `json:"emptyState"`
-		PanelText   string `json:"panelText"`
-	}
-	st, err := evalJSON[filtersState](ctx, 5*time.Second, `(() => {
-		return {
-			editor: !!document.querySelector('#filters textarea[name=content]'),
-			unavailable: !!document.querySelector('.filters-unavailable'),
-			error: (document.querySelector('.filters-error') || {}).textContent || '',
-			emptyState: !!document.querySelector('#filters .empty-state'),
-			panelText: (document.querySelector('#filters .empty-state, #filters .filters-unavailable, #filters .filters-error') || {}).textContent || ''
-		};
-	})()`)
-	if err != nil {
-		addResult("FILTERS", "FAIL", fmt.Sprintf("could not read the filters page: %v", err))
-		return
-	}
-	if !st.Editor {
-		// v1.10 ticket 08 made the page render exactly one state: the editor when
-		// the store answered, or one coherent notice when it did not — the
-		// unavailable line (no ManageSieve configured), the error line plus its
-		// Retry (unreachable), or an .empty-state panel. That notice is the
-		// designed answer, so a run against a store-less or unreachable server is
-		// a SKIP with the reason quoted from the page, not a failure: this probe
-		// has nothing to drive and no editor to check.
-		if st.Unavailable || st.Error != "" || st.EmptyState {
-			addResult("FILTERS", "SKIP", fmt.Sprintf(
-				"no editor: /filters rendered its one-state notice (%q)", strings.TrimSpace(st.PanelText)))
-			return
-		}
-		addResult("FILTERS", "FAIL", "no filter editor (textarea[name=content]) and no unavailable notice: the page rendered neither of its one-state branches")
-		return
-	}
-
-	// The editor is up, so the write path is available: save a throwaway script
-	// through the form's own Save button, pressed for real, and require the
-	// server-reported confirmation. The shots capture drove this with a plain
-	// chromedp.Click, which is not part of the smoke gate; the hit test here is
-	// what keeps the press on the button rather than on whatever covers it.
-	name := fmt.Sprintf("spike-filter-%d", time.Now().UnixNano())
-	content := "require \"fileinto\";\nif header :contains \"subject\" \"spike-filter\" { fileinto \"INBOX\"; }\n"
-	filled, err := evalJSON[bool](ctx, 5*time.Second, fmt.Sprintf(`(() => {
-		const form = document.querySelector('#filters form.filters-form');
-		if (!form) return false;
-		const name = form.querySelector('#filters-name');
-		const body = form.querySelector('#filters-content');
-		if (!name || !body) return false;
-		name.value = %q;
-		body.value = %q;
-		return true;
-	})()`, name, content))
-	if err != nil || !filled {
-		addResult("FILTERS", "FAIL", fmt.Sprintf("the filter editor's name and content fields could not be filled (err=%v)", err))
-		return
-	}
-	defer deleteProbeFilter(ctx, name)
-	if err := clickElementLikeUser(ctx, "#filters .filters-save"); err != nil {
-		addResult("FILTERS", "FAIL", fmt.Sprintf("the filter save button could not be pressed: %v", err))
-		return
-	}
-	saved, ok := waitFilterNotice(ctx, 20*time.Second, func(n filterNoticeState) bool {
-		return strings.Contains(n.Notice, "saved.") && n.Name == name
-	})
-	if !ok {
-		addResult("FILTERS", "FAIL", fmt.Sprintf(
-			"pressing Save did not save the script: notice %q, editor %v, error %q", saved.Notice, saved.Editor, saved.Error))
-		return
-	}
-	addResult("FILTERS", "PASS", fmt.Sprintf(
-		"filter editor rendered (raw Sieve textarea present); a real press on Save stored %q and the page reported %q", name, saved.Notice))
-}
-
-// filterNoticeState is the filters page's post-save snapshot: the editor, the
-// script name it holds, and the notice or error the save reported.
-type filterNoticeState struct {
-	Editor bool   `json:"editor"`
-	Name   string `json:"name"`
-	Notice string `json:"notice"`
-	Error  string `json:"error"`
-}
-
-const filterNoticeProbeJS = `(() => {
-	const section = document.querySelector('#filters');
-	const name = section ? section.querySelector('#filters-name') : null;
-	const notice = section ? section.querySelector('.filters-notice') : null;
-	const err = section ? section.querySelector('.filters-error') : null;
-	return {
-		editor: !!section && !!section.querySelector('textarea[name=content]'),
-		name: name ? name.value : '',
-		notice: notice ? notice.textContent.trim() : '',
-		error: err ? err.textContent.trim() : ''
-	};
-})()`
-
-// waitFilterNotice polls the filters page until pred holds, returning the last
-// observed state.
-func waitFilterNotice(ctx context.Context, d time.Duration, pred func(filterNoticeState) bool) (filterNoticeState, bool) {
-	deadline := time.Now().Add(d)
-	var last filterNoticeState
-	for {
-		st, err := evalJSON[filterNoticeState](ctx, 5*time.Second, filterNoticeProbeJS)
-		if err == nil {
-			last = st
-			if pred(st) {
-				return st, true
-			}
-		}
-		if time.Now().After(deadline) {
-			return last, false
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-}
-
-// deleteProbeFilter removes the script the FILTERS check saved, pressing its
-// Delete link and the confirmation's button for real so reruns leave no
-// throwaway scripts behind. Cleanup is best-effort: the check's result is
-// already recorded.
-func deleteProbeFilter(ctx context.Context, name string) {
-	if err := clickElementLikeUser(ctx, "#filters .filters-delete"); err != nil {
-		return
-	}
-	if err := doSteps(ctx, 15*time.Second, chromedp.WaitVisible(chromedp.CSS("#filters.confirm-delete .btn-danger"))); err != nil {
-		return
-	}
-	if err := clickElementLikeUser(ctx, "#filters.confirm-delete .btn-danger"); err != nil {
-		return
-	}
-	waitFilterNotice(ctx, 15*time.Second, func(n filterNoticeState) bool {
-		return strings.Contains(n.Notice, "deleted.")
-	})
 }
 
 // ---------- CHECK: calendar agenda (best-effort CRUD) ----------
@@ -5290,7 +5140,7 @@ func deleteProbeContactLikeUser(ctx context.Context, name string) {
 	}
 	// The confirmation is matched by its classes, not by `#contacts`: the swap
 	// replaces the section with one that carries `contacts confirm-delete` and no
-	// id, unlike the calendar and filters confirmations, which keep theirs. An
+	// id, unlike the calendar's confirmation, which keeps its. An
 	// `#contacts.confirm-delete` wait can never match and timed out on every run,
 	// leaving the probe row for the next run's sweep to remove.
 	if err := doSteps(ctx, 15*time.Second, chromedp.WaitVisible(chromedp.CSS(".contacts.confirm-delete .btn-danger"))); err != nil {
@@ -6046,13 +5896,13 @@ const helpDialogProbeJS = `(() => {
 // barDestinations is the app bar's one list, in order, with the surface on
 // screen marked. Spelled out rather than counted: the bar lists places, and the
 // keyboard map is the footer's `?` and the dialog it opens, not a place.
-const barDestinations = "/mail|/calendar*|/contacts|/settings|/filters"
+const barDestinations = "/mail|/calendar*|/contacts|/settings"
 
 // checkHelpDialogOnABareSurface proves `/help`'s deletion took nothing with it.
 // The page the bar keeps is a place with no documentation of its own, so the map
 // has to arrive the way the Help link never could: the `?` key and the footer's
-// `?` button, both of which open #keyboard-help here. It also pins the bar's five
-// destinations, so the sixth that would silently return is a failure rather than
+// `?` button, both of which open #keyboard-help here. It also pins the bar's four
+// destinations, so the fifth that would silently return is a failure rather than
 // a screenshot nobody took.
 func checkHelpDialogOnABareSurface(ctx context.Context, base string) {
 	const calendarLink = `.app-bar-modes a[href="/calendar"]`

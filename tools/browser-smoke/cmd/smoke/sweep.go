@@ -8,8 +8,8 @@ package main
 // on the test account for good: one interrupted evening left 5 spike-contact-*
 // contacts and 156 spike-event-*/spike-grid-* events behind. So before any
 // check runs, the probe sweeps the previous run's debris: it signs in over HTTP,
-// enumerates the address book, the calendar, the Sieve scripts and the settings
-// identities, and deletes the rows carrying a probe prefix.
+// enumerates the address book, the calendar and the settings identities, and
+// deletes the rows carrying a probe prefix.
 //
 // Cleanup is not the thing under test, so it does not drive the UI: 156 events
 // pressed through a browser would take minutes and could itself be interrupted,
@@ -42,13 +42,12 @@ import (
 
 // The probe namespaces every row it writes with one of these prefixes, which is
 // what makes a sweep possible at all: the sweep matches only these, so it can
-// never delete a real contact, event, script or identity. A probe that writes a
+// never delete a real contact, event or identity. A probe that writes a
 // row without a prefix is invisible to it — see the README.
 const (
 	probeContactPrefix  = "spike-contact-"
 	probeEventPrefix    = "spike-event-"
-	probeGridPrefix     = "spike-grid-" // covers spike-grid- and spike-grid-click-
-	probeFilterPrefix   = "spike-filter-"
+	probeGridPrefix     = "spike-grid-"     // covers spike-grid- and spike-grid-click-
 	probeIdentityPrefix = "spike-identity-" // settings send-as identity rows
 )
 
@@ -98,13 +97,12 @@ type sweepIdentity struct {
 type sweepFound struct {
 	contacts   []string // address-book paths
 	events     []sweepEvent
-	filters    []string // script names
 	identities []sweepIdentity
 }
 
 // count is how many probe rows the pass found.
 func (f sweepFound) count() int {
-	return len(f.contacts) + len(f.events) + len(f.filters) + len(f.identities)
+	return len(f.contacts) + len(f.events) + len(f.identities)
 }
 
 // leftovers names every probe row the pass found, surface by surface, so a
@@ -117,9 +115,6 @@ func (f sweepFound) leftovers() []string {
 	}
 	for _, event := range f.events {
 		named = append(named, fmt.Sprintf("event %q", event.title))
-	}
-	for _, name := range f.filters {
-		named = append(named, fmt.Sprintf("filter script %q", name))
 	}
 	for _, identity := range f.identities {
 		named = append(named, fmt.Sprintf("identity %q", identity.name))
@@ -178,7 +173,6 @@ func (c sweepCookies) header() string {
 type sweepResult struct {
 	contacts   int // contacts removed
 	events     int // calendar events removed
-	filters    int // Sieve scripts removed
 	identities int // settings identities removed
 	left       int // probe rows still listed after the sweep
 	// leftovers names the rows counted by left, surface by surface.
@@ -207,8 +201,8 @@ func (r sweepResult) checkVerdict() (status, evidence string) {
 // debris an earlier run left, and what is left is debris it could not — a sweep
 // reports the second, it never deletes past it to make the line read zero.
 func (r sweepResult) countsLine() string {
-	return fmt.Sprintf("removed %d contacts, %d events, %d filter scripts, %d identities; verified %d probe rows left",
-		r.contacts, r.events, r.filters, r.identities, r.left)
+	return fmt.Sprintf("removed %d contacts, %d events, %d identities; verified %d probe rows left",
+		r.contacts, r.events, r.identities, r.left)
 }
 
 // sweepProbeRows removes the probe rows an interrupted run left behind and
@@ -237,7 +231,6 @@ func sweepProbeRows(base, user, pass string) sweepResult {
 	result := sweepResult{
 		contacts:   len(before.contacts) - len(after.contacts),
 		events:     len(before.events) - len(after.events),
-		filters:    len(before.filters) - len(after.filters),
 		identities: len(before.identities) - len(after.identities),
 		left:       after.count(),
 		leftovers:  after.leftovers(),
@@ -383,11 +376,6 @@ func (c *sweepClient) scan(ctx context.Context) (sweepFound, []string) {
 		problems = append(problems, "calendar: "+err.Error())
 	}
 	found.events = events
-	filters, err := c.scanFilters(ctx)
-	if err != nil {
-		problems = append(problems, "filters: "+err.Error())
-	}
-	found.filters = filters
 	identities, err := c.scanIdentities(ctx)
 	if err != nil {
 		problems = append(problems, "identities: "+err.Error())
@@ -474,33 +462,6 @@ func (c *sweepClient) scanEvents(ctx context.Context) ([]sweepEvent, error) {
 	return events, nil
 }
 
-// scanFilters returns every Sieve script name carrying the filter prefix. The
-// picker's option values are the names; the option text may add " (active)".
-func (c *sweepClient) scanFilters(ctx context.Context) ([]string, error) {
-	body, err := c.get(ctx, "/filters")
-	if err != nil {
-		return nil, err
-	}
-	doc, err := html.Parse(strings.NewReader(string(body)))
-	if err != nil {
-		return nil, err
-	}
-	selectNode := elementByID(doc, "filters-script-select")
-	if selectNode == nil {
-		// No picker means no script this account can see (no ManageSieve server, a
-		// failed load, or no scripts yet): there is nothing to sweep.
-		return nil, nil
-	}
-	var names []string
-	for _, option := range elements(selectNode, "option", "") {
-		name := attrOf(option, "value")
-		if strings.HasPrefix(name, probeFilterPrefix) {
-			names = append(names, name)
-		}
-	}
-	return names, nil
-}
-
 // scanIdentities returns every send-as identity on the settings page whose
 // display name carries the identity prefix. The page renders one form per
 // stored row id, plus the add form, whose identity_id is 0 and which is not a
@@ -584,21 +545,6 @@ func (c *sweepClient) remove(ctx context.Context, found sweepFound) []string {
 		}
 		if msg := pageError(body); msg != "" {
 			problems = append(problems, fmt.Sprintf("delete event %q: %s", event.title, msg))
-		}
-	}
-	for _, name := range found.filters {
-		if !c.take() {
-			problems = append(problems, fmt.Sprintf("deletion cap (%d) reached", sweepDeleteCap))
-			return problems
-		}
-		form := url.Values{csrfFormField: {c.token}, "name": {name}}
-		body, err := c.post(ctx, "/filters/delete", form)
-		if err != nil {
-			problems = append(problems, "delete filter script: "+err.Error())
-			continue
-		}
-		if msg := pageError(body); msg != "" {
-			problems = append(problems, fmt.Sprintf("delete filter script %q: %s", name, msg))
 		}
 	}
 	for _, identity := range found.identities {
@@ -761,13 +707,12 @@ func hrefQueryValue(href, key string) string {
 
 // sweepSelfTest proves every delete path the sweep owns, on demand (`-selftest`).
 //
-// The filter-script branch has never run in an ordinary sweep: no probe leaves a
-// `spike-filter-*` script behind for it to find. A deletion path that has never
-// executed is indistinguishable from one that throws immediately, and that is
-// the wrong thing to leave untested in the tool that exists to clean up after
-// failures. So this creates one prefix-namespaced row per category over the same
-// HTTP routes the sweep deletes through, runs the normal sweep, and asserts that
-// the sweep reported each category and that every row it created is gone.
+// A deletion path that has never executed is indistinguishable from one that
+// throws immediately, and that is the wrong thing to leave untested in the tool
+// that exists to clean up after failures. So this creates one prefix-namespaced
+// row per category over the same HTTP routes the sweep deletes through, runs the
+// normal sweep, and asserts that the sweep reported each category and that every
+// row it created is gone.
 //
 // The rows it creates are ordinary probe rows: an interrupted selftest leaves
 // debris the next run's sweep removes.
@@ -780,11 +725,10 @@ func sweepSelfTest(base, user, pass string) error {
 		return fmt.Errorf("sign-in: %w", err)
 	}
 
-	// One run tag for all four rows, so a rerun never collides with the last.
+	// One run tag for all three rows, so a rerun never collides with the last.
 	stamp := fmt.Sprintf("%s-%d", time.Now().Format("20060102-150405"), os.Getpid())
 	contactName := probeContactPrefix + "selftest-" + stamp
 	eventTitle := probeEventPrefix + "selftest-" + stamp
-	filterName := probeFilterPrefix + "selftest-" + stamp
 	identityName := probeIdentityPrefix + "selftest-" + stamp
 
 	contactPath, err := c.createSelfTestContact(ctx, contactName)
@@ -796,10 +740,6 @@ func sweepSelfTest(base, user, pass string) error {
 		return fmt.Errorf("create event %q: %w", eventTitle, err)
 	}
 	fmt.Printf("SELFTEST create event         %s\n", eventTitle)
-	if err := c.createSelfTestFilter(ctx, filterName); err != nil {
-		return fmt.Errorf("create filter script %q: %w", filterName, err)
-	}
-	fmt.Printf("SELFTEST create filter script %s\n", filterName)
 	if err := c.createSelfTestIdentity(ctx, identityName); err != nil {
 		return fmt.Errorf("create identity %q: %w", identityName, err)
 	}
@@ -810,13 +750,13 @@ func sweepSelfTest(base, user, pass string) error {
 	if swept.failed() {
 		return fmt.Errorf("the sweep reported a failure: %s", strings.Join(swept.problems, "; "))
 	}
-	if swept.contacts < 1 || swept.events < 1 || swept.filters < 1 || swept.identities < 1 {
-		return fmt.Errorf("the sweep reported removing %d contacts, %d events, %d filter scripts and %d identities, but the selftest created one of each",
-			swept.contacts, swept.events, swept.filters, swept.identities)
+	if swept.contacts < 1 || swept.events < 1 || swept.identities < 1 {
+		return fmt.Errorf("the sweep reported removing %d contacts, %d events and %d identities, but the selftest created one of each",
+			swept.contacts, swept.events, swept.identities)
 	}
 
 	// Assert the rows themselves are gone, rather than trusting the counts: the
-	// selftest's own client re-reads the four surfaces.
+	// selftest's own client re-reads the three surfaces.
 	after, problems := c.scan(ctx)
 	if len(problems) > 0 {
 		return errors.New("re-read after the sweep: " + strings.Join(problems, "; "))
@@ -827,17 +767,13 @@ func sweepSelfTest(base, user, pass string) error {
 	if slices.ContainsFunc(after.events, func(event sweepEvent) bool { return event.title == eventTitle }) {
 		return fmt.Errorf("event %q is still on the calendar after the sweep", eventTitle)
 	}
-	if slices.Contains(after.filters, filterName) {
-		return fmt.Errorf("filter script %q is still on the account after the sweep", filterName)
-	}
 	if slices.ContainsFunc(after.identities, func(identity sweepIdentity) bool { return identity.name == identityName }) {
 		return fmt.Errorf("identity %q is still on the settings page after the sweep", identityName)
 	}
 	fmt.Printf("SELFTEST verify contact       %s gone\n", contactName)
 	fmt.Printf("SELFTEST verify event         %s gone\n", eventTitle)
-	fmt.Printf("SELFTEST verify filter script %s gone\n", filterName)
 	fmt.Printf("SELFTEST verify identity      %s gone\n", identityName)
-	fmt.Println("SELFTEST PASS: all four delete paths created, swept and verified a probe row")
+	fmt.Println("SELFTEST PASS: all three delete paths created, swept and verified a probe row")
 	return nil
 }
 
@@ -926,24 +862,6 @@ func (c *sweepClient) createSelfTestIdentity(ctx context.Context, name string) e
 	return nil
 }
 
-// createSelfTestFilter posts the filters page's own save form with a script that
-// compiles, so the row exists in the Sieve store the sweep reads.
-func (c *sweepClient) createSelfTestFilter(ctx context.Context, name string) error {
-	form := url.Values{
-		csrfFormField: {c.token},
-		"name":        {name},
-		"content":     {"require \"fileinto\";\nif header :contains \"subject\" \"" + name + "\" { fileinto \"INBOX\"; }\n"},
-	}
-	body, err := c.post(ctx, "/filters/save", form)
-	if err != nil {
-		return err
-	}
-	if msg := pageError(body); msg != "" {
-		return errors.New("the filters page refused the create: " + msg)
-	}
-	return nil
-}
-
 // firstCalendarPath returns the path of the first calendar the calendar page's
 // legend offers, which is what the new-event form's select would submit. The
 // legend is always rendered; the new-event form only while it is open.
@@ -974,7 +892,7 @@ func pageError(body []byte) string {
 	if err != nil {
 		return ""
 	}
-	for _, class := range []string{"contacts-error", "calendar-error", "filters-error", "settings-error", "settings-field-error"} {
+	for _, class := range []string{"contacts-error", "calendar-error", "settings-error", "settings-field-error"} {
 		if node := firstElement(doc, "p", class); node != nil {
 			return strings.TrimSpace(textOf(node))
 		}

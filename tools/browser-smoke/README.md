@@ -34,9 +34,8 @@ plumbing they share lives in the `probe` package.
   the action layer (`Esc` closing an open message, `d` opening the checked set's
   delete confirmation, and a move to Trash announcing the undo toast that moves
   the message back), login failure (the 4xx fragment swaps in place), CSRF
-  failure (a rendered error fragment, not plain text), the settings save, filters
-  (including a real save when the editor renders), calendar (agenda +
-  month/week/day views, a real view switch and day-cell create, and a
+  failure (a rendered error fragment, not plain text), the settings save, calendar
+  (agenda + month/week/day views, a real view switch and day-cell create, and a
   `CALENDAR-GRID` that opens an event by a real press on the block's body and
   again by Tab plus Enter), open-tab alarm reminders, contacts (search plus a
   real save), the iMIP invitation (RSVP) banner, the compose upload indicator,
@@ -48,7 +47,7 @@ plumbing they share lives in the `probe` package.
   the disclosure reveals the toggles), the message round trip
   (`MESSAGE-ROUNDTRIP`: Esc leaves one `main#main`, one bar, one footer and one
   folder list, and a second Esc changes nothing), and the one-composition
-  invariant across entry paths (`COMPOSITION`: seven surfaces entered by a click,
+  invariant across entry paths (`COMPOSITION`: six surfaces entered by a click,
   by the browser's Back button and by a page load must compose the same document —
   same chrome counts, same bar destinations with the same current surface, same
   content-band count, no duplicate ids).
@@ -112,7 +111,7 @@ checkout has no binary until you build one.
 
 ```sh
 cd tools/browser-smoke
-go run ./cmd/smoke     # expect 33 PASS / 2 SKIP (FRAME-REBIND, FILTERS) against a healthy dev app
+go run ./cmd/smoke     # expect 33 PASS / 1 SKIP (FRAME-REBIND) against a healthy dev app
 go run ./cmd/diag      # expect all PASS
 go build -o /tmp/geometry ./cmd/geometry && /tmp/geometry -base http://127.0.0.1:8081 -check
 go run ./cmd/shots -out /tmp/shots
@@ -158,30 +157,27 @@ stale-fragment cache policy (see ADR-0014).
 
 Every row a probe writes on the test account must carry a probe prefix:
 `spike-contact-*` for a contact, `spike-event-*` or `spike-grid-*` for a
-calendar event, `spike-filter-*` for a Sieve script, `spike-identity-*` for a
-settings send-as identity. That is what makes the sweep possible. Each check
-removes its own row with a `defer`, but a run that is
-killed, times out (the watchdog exits) or crashes never reaches those defers,
-and its rows stay for good — one interrupted evening left 5 contacts and 156
-events behind. So `cmd/smoke` **sweeps before it checks**: it signs in over HTTP
-(session cookie and CSRF token scraped from a rendered page, not a browser),
-enumerates those four surfaces, deletes the rows whose names carry a prefix,
-and re-reads them to print one `SWEEP` line saying what it removed and what is
-left. It is bounded (a whole-sweep budget, a per-request timeout, a cap on
-deletions) and it reports failure loudly rather than cleaning up silently. It
+calendar event, `spike-identity-*` for a settings send-as identity. That is what
+makes the sweep possible. Each check removes its own row with a `defer`, but a
+run that is killed, times out (the watchdog exits) or crashes never reaches
+those defers, and its rows stay for good — one interrupted evening left 5
+contacts and 156 events behind. So `cmd/smoke` **sweeps before it checks**: it
+signs in over HTTP (session cookie and CSRF token scraped from a rendered page,
+not a browser), enumerates those three surfaces, deletes the rows whose names
+carry a prefix, and re-reads them to print one `SWEEP` line saying what it
+removed and what is left. It is bounded (a whole-sweep budget, a per-request
+timeout, a cap on deletions) and it reports failure loudly rather than cleaning
+up silently. It
 also touches nothing else: a row without a prefix is never deleted, only
 reported. **Do not introduce a probe that writes a row without a prefix** — the
 next run cannot find it, and the debris accumulates.
 
 The sweep's own delete paths are proved on demand with `go run ./cmd/smoke
--selftest`: it creates one `spike-contact-selftest-*`, `spike-event-selftest-*`,
-`spike-filter-selftest-*` and `spike-identity-selftest-*` row over the same HTTP
-routes the sweep deletes through, runs the normal sweep, asserts the `SWEEP`
-line reported each category and that every row it created is gone, and exits
-non-zero if any of the four
-fails. It is opt-in — the default run never sets it — and it is the only
-exercise the filter-script delete branch gets, since no ordinary probe leaves a
-`spike-filter-*` script for the sweep to find.
+-selftest`: it creates one `spike-contact-selftest-*`, `spike-event-selftest-*`
+and `spike-identity-selftest-*` row over the same HTTP routes the sweep deletes
+through, runs the normal sweep, asserts the `SWEEP` line reported each category
+and that every row it created is gone, and exits non-zero if any of the three
+fails. It is opt-in — the default run never sets it.
 
 ## The geometry baseline
 
@@ -416,11 +412,6 @@ Limits, not plans:
   browser default. `cmd/smoke`'s `LEAVE-LINK` check opens a message with an
   external link, clicks it inside the frame with a real mouse press, and asserts
   the leave warning, its Continue tab and its Go back.
-- ManageSieve (4190) is unreachable on the reference server: the filter editor
-  renders, but its write path `SKIP`s with the observed reason. Against a
-  ManageSieve server (a local double is enough) `FILTERS` saves a throwaway
-  script through a real press and deletes it again, so the write path is gated
-  too.
 - **Warm cache:** the message-list checks read the app's envelope cache. After a
   re-seed (`scripts/seed-mail.sh test1`), restart the app
   so its first long poll reconciles the cache before you run the probes (it does
