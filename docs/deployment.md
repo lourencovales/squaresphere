@@ -3,15 +3,16 @@
 This is the operator runbook for running the webmail against an existing
 postfix + dovecot + postgres stack. For a first install read it top to bottom:
 [what you need](#0-what-you-need), [install](#1-install), [put it behind
-TLS](#2-put-it-behind-tls), [verify it works](#3-verify-it-works). The Dovecot
-and Postfix sections come after those, because the app starts without them and
-then misbehaves in ways that look like app bugs.
+TLS](#2-put-it-behind-tls), [verify it works](#3-verify-it-works), then
+[stopping and restarting](#4-stopping-and-restarting-the-graceful-drain). The
+Dovecot section comes after those, because the app starts without it and then
+misbehaves in ways that look like app bugs.
 
 The webmail is a pure protocol client: it reads mail over IMAP and submits mail
 over SMTP, and it keeps its own sessions/cache schema in a Postgres database
 that is **separate from** the mail server's auth database. Nothing here requires
 changing your mail storage or Dovecot/Postfix auth setup beyond the connection
-budget in [Configure Dovecot](#4-configure-dovecot). A small single-instance
+budget in [Configure Dovecot](#5-configure-dovecot). A small single-instance
 install can instead use the optional embedded **SQLite** backend in place of the
 Postgres service; that runbook is [SQLite deployments](#8-sqlite-deployments).
 
@@ -27,8 +28,8 @@ Everything below is exercised by the same gate CI runs:
 | --- | --- | --- |
 | Go 1.27 and a checkout | to build the three binaries | [Install](#1-install) |
 | A Postgres database, or local disk for SQLite | sessions, settings and the envelope/render caches; the mail itself stays in Dovecot | [Install](#1-install) |
-| An IMAP account over TLS (993, or STARTTLS) | every page reads through it | [Configure Dovecot](#4-configure-dovecot) |
-| An SMTP submission account (587, STARTTLS) | sending, save-to-Sent, invitations | [Verify Postfix submission](#5-verify-postfix-submission) |
+| An IMAP account over TLS (993, or STARTTLS) | every page reads through it | [Configure Dovecot](#5-configure-dovecot) |
+| An SMTP submission account (587, STARTTLS) | sending, save-to-Sent, invitations | [Install](#1-install) |
 | TLS to the browser (a certificate, or a reverse proxy with one) | the session cookies are `__Host-`-prefixed and only an HTTPS origin can set them | [Put it behind TLS](#2-put-it-behind-tls) |
 
 Per-key configuration reference is [`docs/configuration.md`](configuration.md),
@@ -141,7 +142,7 @@ Secrets (`session.encryption_key`, and the Postgres password inside
 
 Every key, its environment override and its default is tabled in
 [`docs/configuration.md`](configuration.md) — `[server]`, `[imap]`,
-`[managesieve]`, `[smtp]`, `[storage]`, `[postgres]`, `[sqlite]`, `[session]`,
+`[smtp]`, `[storage]`, `[postgres]`, `[sqlite]`, `[session]`,
 `[limits]`, `[carddav]`, `[caldav]` and `[log]`. That document owns the
 reference: it is updated when a key is added, and this runbook links to it
 rather than restating it. The values above are the ones a production run has to
@@ -160,19 +161,13 @@ Path and secret conventions for the file itself:
 
 ### Install the systemd unit
 
-`systemd/webmail.service` is the unit, and it is the only copy: this document
-does not restate it. Read it there before you install it — the hardening
-directives are the difference between a working install and one that cannot
-write its database (`ProtectSystem=strict` leaves only `StateDirectory` and any
-`ReadWritePaths` writable), and `UMask=0077` with `StateDirectoryMode=0700`
-keeps the vault pages in the SQLite `-wal`/`-shm` sidecars out of every other
-user's reach.
-
-Install from the file:
-
-```sh
-sudo install -m 0644 systemd/webmail.service /etc/systemd/system/webmail.service
-```
+`systemd/webmail.service` is the only copy of the unit; this document does not
+restate its directives, it only installs the file. Read it there before you
+install it — the hardening directives are the difference between a working
+install and one that cannot write its database (`ProtectSystem=strict` leaves
+only `StateDirectory` and any `ReadWritePaths` writable), and `UMask=0077` with
+`StateDirectoryMode=0700` keeps the vault pages in the SQLite `-wal`/`-shm`
+sidecars out of every other user's reach.
 
 Install and start:
 
@@ -252,7 +247,7 @@ What to wire them to:
 fine and its database is not: check Postgres (or, on SQLite, disk space and file
 permissions) rather than the webmail.
 
-### Stopping and restarting: the graceful drain
+## 4. Stopping and restarting: the graceful drain
 
 `systemctl stop` (or any SIGTERM/SIGINT) is graceful: the server stops accepting,
 gives in-flight requests up to **15 s** to finish — a send, an attachment
@@ -267,7 +262,7 @@ expires and the browser re-arms against the restarted process. Waiting out a who
 poll cycle on every restart is not worth it. systemd's default `TimeoutStopSec`
 (90 s) comfortably covers the drain.
 
-## 4. Configure Dovecot
+## 5. Configure Dovecot
 
 The webmail connects as a normal IMAP user with the credentials the user typed
 at login; no master user or extra Dovecot auth configuration is required. The
@@ -347,84 +342,6 @@ Mailbox format (`maildir` vs `sdbox`) is invisible to the client over IMAP, but
 `sdbox` batches multi-message `FETCH`es better; there is no webmail setting for
 this, it is a Dovecot-side choice.
 
-### Quota and ManageSieve are unsupported
-
-Two features ship but are **unsupported from 1.0 onward**, because neither live
-path has ever been exercised against a server that provides it:
-
-| Feature | What ships | Why unsupported |
-| --- | --- | --- |
-| Quota footer (`QUOTA` / `GETQUOTAROOT`) | The client and the footer, with a tested graceful-unavailable path | The reference server runs without the Dovecot quota plugin, so live verification has never run |
-| Rules editing (ManageSieve, port 4190) | The client, the rules builder and the raw Sieve editor, config-gated | The reference server refuses 4190, so the client is verified against fakes only |
-
-Both are standard on a postfix + dovecot stack — the Dovecot quota plugin, and
-Pigeonhole on 4190 — so the code is kept, and a deployment that has them can use
-it. That use is **on you**: a bug in either path will not be caught here.
-
-What *is* tested is the degradation, which is what a deployment without them
-hits. A server that does not advertise `QUOTA` produces an unavailable footer
-rather than a failed folder load, and a refused ManageSieve port reports the
-rules page as unavailable rather than showing no scripts. Neither path hangs:
-both are bounded by a timeout.
-
-[`docs/compatibility.md`](compatibility.md) records this in the support envelope,
-and the plan of record marks both `unsupported` rather than `deferred`, because
-nothing is planned to close them.
-
-## 5. Verify Postfix submission
-
-The webmail submits through the same account it reads with, over STARTTLS on
-587, and authenticates with `AUTH PLAIN`/`LOGIN`. Verify the submission service
-independently before blaming the webmail.
-
-Advertised ESMTP features on 587 (note `250-STARTTLS` and that `AUTH` appears
-only after `STARTTLS`):
-
-```sh
-openssl s_client -starttls smtp -crlf -connect mail.example.com:587 -quiet
-# EHLO example.com
-# → 250-mail.example.com
-# → 250-STARTTLS
-# → 250-AUTH PLAIN LOGIN
-# → 250 8BITMIME
-```
-
-End-to-end authentication and a relay-allowed destination:
-
-```sh
-openssl s_client -starttls smtp -crlf -connect mail.example.com:587 -quiet
-# EHLO example.com
-# AUTH PLAIN <base64(\0user\0password)>
-# → 235 2.7.0 Authentication successful
-# MAIL FROM:<user@example.com>
-# RCPT TO:<someone@elsewhere.example>
-# → 250 2.1.5 Ok
-# DATA ... .
-```
-
-The relevant Postfix policy (chrooted Dovecot SASL over `private/auth`):
-
-```conf
-submission inet n - y - - smtpd
-  -o smtpd_tls_security_level=encrypt
-  -o smtpd_sasl_auth_enable=yes
-  -o smtpd_sasl_type=dovecot
-  -o smtpd_sasl_path=private/auth
-  -o smtpd_sasl_security_options=noanonymous
-  -o smtpd_sasl_local_domain=$myhostname
-  -o smtpd_relay_restrictions=permit_mynetworks,permit_sasl_authenticated,reject_unauth_destination
-  -o smtpd_sender_login_maps=pgsql:/etc/postfix/pgsql-virtual.cf
-  -o smtpd_sender_restrictions=reject_sender_login_mismatch
-```
-
-Two failure modes worth knowing:
-
-- `235 Authentication successful` followed by a relay/AUTH rejection is a
-  **policy** problem (`smtpd_relay_restrictions`, `smtpd_sender_login_maps`),
-  not an auth problem.
-- A webmail send that hangs at dial is usually the network path to 587 being
-  blocked or STARTTLS not offered; check `250-STARTTLS` above.
-
 ## 6. Back up and restore
 
 This section covers a Postgres-backed deployment. A SQLite deployment backs up
@@ -458,70 +375,24 @@ dump. The caches are rebuildable: if you only care about sessions/settings, a
 dump is complete, but a lost cache is re-populated from IMAP on the next visit,
 so a pure cache backup is not necessary.
 
-## 7. Upgrade and downgrade
+## 7. Upgrading in place
 
 Migrations are forward-only, and `migrations/schema_test.go`'s
 `TestMigrationSetIsTheV1GoldenSet` fails the moment a migration is added, so a
 release that ships one says so in its notes first.
 
-**Supported upgrade source: v0.9 or later.** Anything further back is not a
-tested source (see [`docs/compatibility.md`](compatibility.md)); an untested
-multi-version jump is where data loss happens.
+1. Take a backup ([Back up and restore](#6-back-up-and-restore)) and keep it —
+   `webmail-migrate` does not write a dump for you.
+2. Stop the service: `sudo systemctl stop webmail`.
+3. Replace the binaries ([Install](#1-install)) and run `/usr/local/bin/webmail-migrate`,
+   or let the unit's `ExecStartPre` do it. On SQLite the schema is applied at
+   startup instead, so there is no separate migration step.
+4. `sudo systemctl restart webmail`, then check that `GET /readyz` returns `200`
+   ([Verify it works](#3-verify-it-works)) before returning the instance to
+   rotation.
+5. Keep the previous binary and that backup until you are satisfied.
 
-To upgrade:
-
-1. Read the release's notes for irreversible steps, and the pair you are about
-   to apply in the table below.
-2. Take a backup (`pg_dump`, or `VACUUM INTO` on SQLite) —
-   [Back up and restore](#6-back-up-and-restore). `webmail-migrate` does not
-   take one for you.
-3. Stop the service.
-4. Build the new binaries ([Install](#1-install)) or drop the release binaries in
-   place.
-5. Run migrations: `/usr/local/bin/webmail-migrate` (or let the unit's
-   `ExecStartPre` do it). On SQLite the schema is applied at startup instead.
-6. `sudo systemctl restart webmail`.
-7. Check `GET /readyz` returns `200` before putting the instance back in rotation.
-8. Keep the previous binaries and that backup until you are satisfied.
-
-Every pair that ships migrations, in the order an upgrade applies them. The
-Postgres set runs to `0013_render_cache_lifecycle.sql`; the SQLite set is offset
-by one from `0008` on, because it carries an FTS index the Postgres set does not:
-
-| Release | Migration pair (Postgres / SQLite) | Adds or drops | Reversible in place? |
-| --- | --- | --- | --- |
-| v1.0 | none (the v0.9 set) | nothing — the schema is unchanged | yes: binary swap |
-| v1.5 | `0008_user_density` / `0009_user_density` | adds `user_settings.list_density` | no: restore the dump |
-| v1.9 | `0009_snippet` / `0010_snippet` | adds nullable `envelope_cache.snippet` | no: restore the dump |
-| v1.11 | `0010_envelope_decode_state` / `0011_envelope_decode_state` | adds four `envelope_cache` decode columns | no: restore the dump |
-| v1.12 | `0011_user_dark_mail` / `0012_user_dark_mail` | adds `user_settings.dark_mail` | no: restore the dump |
-| v1.11 quality phase | `0012_date_index` / `0013_date_index` | replaces `envelope_cache_date_idx`; drops seven columns nothing read (the four from `0010`, and `mailbox_index.uid_list`, `sort_field`, `valid`) | **no**: the dropped data is gone |
-| v2.0 | `0013_render_cache_lifecycle` / `0014_render_cache_lifecycle` | adds two `message_render` indexes, no column and no row | yes: binary swap |
-
-Only two rows are reversible in place, so a downgrade past any other pair is a
-restore of the pre-upgrade dump, not a binary swap. A session vault key rotated
-under the newer release needs its retired key kept in
-`[[session.retired_keys]]` for the older binary to read the rows it wrote.
-
-`0012_date_index` is the pair to be careful with: its seven `DROP COLUMN`
-statements cannot be replayed backwards, and `webmail-migrate` does not write a
-dump for you. On Postgres it rewrites no table — the downtime is the migration
-transaction — but on SQLite `ALTER TABLE … DROP COLUMN` rewrites the table, which
-is why the backup there is `VACUUM INTO`.
-
-The schema an upgrade leaves behind, whatever route it takes:
-
-- `envelope_cache` carries no decode bookkeeping: an unparseable message is
-  cached from its salvageable headers with a log line in the sync log, rather
-  than failing its sync batch.
-- `envelope_cache.snippet` holds the list row's preview line, backfilled by the
-  message-open path once it has decoded a body; until then the row renders its
-  subject alone.
-- `user_settings.dark_mail` defaults to on: a light HTML mail that hard-codes its
-  own white background is inverted in the message frame under a dark colour
-  scheme, and a reader can switch it off in settings or per message.
-- `message_render` is bounded: a row is deleted with its envelope, and the
-  maintenance sweep ages the rest out by `updated_at`.
+There is no supported downgrade: restore the pre-upgrade dump.
 
 ## 8. SQLite deployments
 
@@ -741,46 +612,3 @@ rows directly with raw SQL because the repositories cannot enumerate a table.
 To roll back before anyone logs in on Postgres, stop the server, set
 `storage.driver = "sqlite"` again, and start it — the original file and backup
 are untouched by the migration.
-
-## 10. Optional: coming from Roundcube
-
-There is no Roundcube import tool — the data models differ (Roundcube's unified
-`users`/`cache_*` tables versus this app's per-user cache keyed on
-`(user_id, mailbox, uidvalidity, uid)`). In practice a migration only needs the
-mail itself, which already lives in Dovecot, so the simplest path is to point
-the webmail at the same Dovecot and Postfix and let users log in; the envelope
-cache rebuilds itself on first visit (see the cold-sync caveat in
-`docs/benchmarks.md`). Roundcube contacts/identities do not carry over:
-contacts live on the CardDAV server and identities in this app's own tables, and
-nothing imports Roundcube's cache tables.
-
-## 11. Release dry run
-
-Releases publish from the separate `Release` workflow
-(`.gitea/workflows/release.yaml`), triggered only by `v*` tags and with no
-path filters, so a tag can never be skipped by `paths-ignore` (gitea#34223, a
-Gitea bug where path filters are evaluated on tag pushes too).
-
-A release is cut only after `./scripts/ci.sh` passes, and that gate includes
-`govulncheck ./...`, so a tag is never published while an advisory is reachable
-from this module's call graph. The `Release` workflow itself does not run
-`govulncheck`: a tag build has no advisory-database availability guarantee, and
-the workflow keeps to the job-scoped `GITEA_TOKEN` with no repository secret.
-
-To exercise the path before cutting a real release:
-
-1. Pick a code commit (a release tag sits on code, not a docs-only change) and
-   add a throwaway `## [v0.0.0-dryrun]` section to `CHANGELOG.md`. **Commit that
-   edit** before tagging — the tag points at the commit tree, so tagging HEAD
-   without committing leaves the section out and the run fails at the release
-   notes check. Then push the tag:
-   `git tag v0.0.0-dryrun && git push origin v0.0.0-dryrun`.
-2. In Gitea, confirm the `Release` workflow actually starts — this proves path
-   filters do not skip tag runs.
-3. Check the release body matches the `## [v0.0.0-dryrun]` CHANGELOG section,
-   and that the built binary reports the tag:
-   `./webmail-linux-amd64 -version`.
-4. Delete the throwaway tag and release:
-   `git push --delete origin v0.0.0-dryrun` and remove the release in the Gitea
-   UI, then revert the temporary `CHANGELOG.md` section.
-
