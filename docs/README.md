@@ -32,8 +32,8 @@ restating it.
 | Document | What it answers |
 | --- | --- |
 | [`AGENTS.md`](../AGENTS.md) | The working agreements: review, tests, log levels, generated documentation, secrets. |
-| [`DESIGN.md`](../DESIGN.md) | The design rules the UI is held to; its token frontmatter is generated from `static/app.css`. |
-| [`GLOSSARY.md`](../GLOSSARY.md) | The domain vocabulary — one spelling per concept, and the synonyms not to use. |
+| [`DESIGN.md`](DESIGN.md) | The design rules the UI is held to; its token frontmatter is generated from `static/app.css`. |
+| [`GLOSSARY.md`](GLOSSARY.md) | The domain vocabulary — one spelling per concept, and the synonyms not to use. |
 | [`adr/README.md`](adr/README.md) | Every durable decision, indexed with its status. Start here before changing a frozen interface. |
 | [`frontend.md`](frontend.md) | How the client works: fragments, native controls, the one script, focus, history, the service worker. |
 | [`agents/README.md`](agents/README.md) | How work is filed, tracked and closed in `.scratch/`. |
@@ -58,7 +58,7 @@ can read, and `-check` reports staleness without rewriting:
 | Section | Source |
 | --- | --- |
 | the route inventory in [`compatibility.md`](compatibility.md) | `internal/server/routes.go` |
-| the token frontmatter in [`DESIGN.md`](../DESIGN.md) | `static/app.css` |
+| the token frontmatter in [`DESIGN.md`](DESIGN.md) | `static/app.css` |
 
 Run it in the same commit as a change that moves a route or a design token.
 Nothing else is generated, and nothing reads a document to check it.

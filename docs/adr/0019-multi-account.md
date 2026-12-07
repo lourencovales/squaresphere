@@ -161,7 +161,7 @@ practice:
 - **One session remains exactly one account.** Nothing in the routing surface,
   the vault, or the cache gains an account dimension.
 - **No glossary change is required.** `Account` stays an `_Avoid_` alias for
-  Identity ([`GLOSSARY.md:47`](../../GLOSSARY.md)), `Identity` stays send-as only
+  Identity ([`GLOSSARY.md:47`](../GLOSSARY.md)), `Identity` stays send-as only
   and credential-free, and `countAccounts`
   ([`internal/store/store.go:179-188`](../../internal/store/store.go)) keeps
   meaning "one user row". Introducing `Account` as a real term would have

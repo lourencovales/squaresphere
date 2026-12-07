@@ -37,7 +37,7 @@ func run(root string, check bool) error {
 		render func(root, doc string) (string, error)
 	}{
 		{"docs/compatibility.md", renderCompatibility},
-		{"DESIGN.md", renderDesign},
+		{"docs/DESIGN.md", renderDesign},
 	}
 
 	var stale []string
