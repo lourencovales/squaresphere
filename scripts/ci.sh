@@ -77,7 +77,9 @@ go test ./... -race -count=1 -covermode=atomic -coverprofile="$coverage_out"
 
 echo "==> coverage report ($coverage_out)"
 # `go test` above printed the per-package statement totals; this is the
-# whole-module total, and docs/coverage.md records the expected picture.
+# whole-module total. The floor it is checked against, and how to override it,
+# are in scripts/check-gate.sh's header — that script is the one record of the
+# policy, so there is no document to keep in step.
 go tool cover -func="$coverage_out" | tail -n 1
 
 echo "==> quality gate (coverage floor + every package has tests)"

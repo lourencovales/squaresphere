@@ -2,8 +2,10 @@
 
 ### Issue record
 
-The open phase's tickets live under `.scratch/<version>/issues/`; every closed
-phase is one `record.md`. Conventions: [`docs/agents/README.md`](docs/agents/README.md).
+The open phase's tickets are local: they live under `.scratch/<version>/issues/`
+and are never committed. A decision that outlives the work becomes an ADR.
+Conventions: [`docs/agents/README.md`](docs/agents/README.md) and
+[ADR-0028](docs/adr/0028-local-scratch-is-not-a-record.md).
 
 ### Domain docs
 
@@ -25,7 +27,7 @@ change. The documentation map, in tiers, is
 - **Bound each review prompt; an unbounded one times out.** Name the exact artefact (commit, branch, worktree) and the acceptance criteria, list the handful of files to read, and tell the reviewer to answer and stop. A reviewer left to explore does not finish; the same reviews complete only once the diff is inlined and a read budget set. Partition by review angle (server vs client, say) rather than widening one prompt. On a reviewer timeout, retry the same protocol with a tighter brief — fail the lane if you must, but never switch agents or silently skip the review.
 - **A ticket's numbers are hypotheses until they reconcile with the render.** Read [`docs/agents/engineering-lessons.md`](docs/agents/engineering-lessons.md) before implementing a ticket that cites a measurement and before writing a gate — each lesson is a check and the failure it prevents.
 - **Check what the environment did to the evidence before you believe a defect.** A broken environment reads exactly like a broken page: verify a mailbox over IMAP before you read a zero-row list as an empty inbox, and take a measurement through a working stack before you trust it.
-- **The plan of record is authoritative, and frozen.** `docs/blueprint.json` is canonical and holds no rendering: phases up to v2.0, which is the last they change. Forward state lives in ADRs and in the open phase's issue directory under `.scratch/` (`.scratch/<version>/issues/`, e.g. `.scratch/webmail-v2.0/issues/`).
+- **The plan of record is authoritative, and frozen.** `docs/blueprint.json` is canonical and holds no rendering: phases up to v2.0, which is the last they change. Forward state lives in ADRs; work in progress lives in local tickets under `.scratch/<version>/issues/`, which are never committed ([ADR-0028](docs/adr/0028-local-scratch-is-not-a-record.md)).
 - **Secrets never enter the repo.** Dev credentials live in `$WEBMAIL_DEV_ENV` (outside the repo, chmod 600). Reference it; never copy values into committed files. Repo/host credentials also live outside the repo in `$WEBMAIL_DEV/`: `gitea.token` (Gitea HTTPS push token; username `lourenco`). The workflows need no repository secret — they use the job-scoped built-in `GITEA_TOKEN`, so do not recreate `REPO_SECRET`/`RELEASE_SECRET`. Never print or commit their values.
 - **Every change ships with tests.** Drive work with the `tdd` skill; `go build ./...`, `go vet ./...`, and `go test ./...` must pass before a ticket is called done. Tests test code: no test reads a document, and a documentation edit is a review question rather than a build failure ([ADR-0027](docs/adr/0027-documentation-is-generated-or-pruned.md)).
 - **Derived documentation is generated, not asserted.** `./scripts/docs.sh` writes the route inventory in `docs/compatibility.md` from `internal/server/routes.go` and `docs/DESIGN.md`'s token frontmatter from `static/app.css`. Run it in the same commit as a change that moves a route or a design token; `./scripts/docs.sh -check` reports staleness without rewriting.

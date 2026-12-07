@@ -36,7 +36,7 @@ restating it.
 | [`GLOSSARY.md`](GLOSSARY.md) | The domain vocabulary — one spelling per concept, and the synonyms not to use. |
 | [`adr/README.md`](adr/README.md) | Every durable decision, indexed with its status. Start here before changing a frozen interface. |
 | [`frontend.md`](frontend.md) | How the client works: fragments, native controls, the one script, focus, history, the service worker. |
-| [`agents/README.md`](agents/README.md) | How work is filed, tracked and closed in `.scratch/`. |
+| [`agents/README.md`](agents/README.md) | How work is filed and closed locally, and what a decision has to become. |
 | [`agents/engineering-lessons.md`](agents/engineering-lessons.md) | Twelve checks; read before implementing a ticket that cites a measurement, or writing a gate. |
 
 ## History
@@ -45,10 +45,12 @@ restating it.
 | --- | --- |
 | [`blueprint.json`](blueprint.json) | The plan of record for phases up to v2.0, as machine-readable JSON. Frozen after v2.0; no rendering is committed. |
 | [`benchmarks.md`](benchmarks.md) | Measured numbers, the method, the hardware. Dated measurements, not a current picture. |
-| [`coverage.md`](coverage.md) | How coverage is measured, what is enforced and where it is deliberately thin. |
 | [`research/README.md`](research/README.md) | The primary-source briefs gathered before the blueprint, and the palette audit. Verbatim evidence; not maintained. |
-| `.scratch/<version>/record.md` | What each closed phase decided, superseded and shipped, with one heading per ticket. |
-| `.scratch/<open-version>/issues/` | The open phase's tickets — the only live tickets in the repository. |
+
+`.scratch/` is not a tier and is not tracked. Tickets, phase records, recon notes
+and screenshot dumps stay on the machine that produced them; a decision that
+outlives its work becomes an ADR, and what was done is the code and the git
+history ([ADR-0028](adr/0028-local-scratch-is-not-a-record.md)).
 
 ## Generated sections
 

@@ -1,10 +1,9 @@
 # Engineering lessons
 
 Twelve checks. Read this before you implement a ticket that cites a measurement,
-write a gate, or record a claim. The incidents behind them are in git history and
-in two records: [`.scratch/webmail-v1.10/record.md`](../../.scratch/webmail-v1.10/record.md)
-for the geometry and gate work, and the v1.9/v1.11 records for the review passes
-that produced them.
+write a gate, or record a claim. The incidents behind them are in git history;
+the phase records that first captured them were local working notes and are not
+published ([ADR-0028](../adr/0028-local-scratch-is-not-a-record.md)).
 
 ## Checks
 

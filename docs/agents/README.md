@@ -1,61 +1,67 @@
-# Working with this repo's issue record
+# Working with tickets and decisions
 
-How work is filed, tracked and closed here. The engineering checks that go with
-it — re-derive a ticket's numbers, every green claim carries its command, never
-rewrite a record — are in [`engineering-lessons.md`](engineering-lessons.md);
-read that before implementing anything that cites a measurement or writes a gate.
+How work is filed and closed here, and what a decision has to become. The
+engineering checks that go with it are in
+[`engineering-lessons.md`](engineering-lessons.md); read that before implementing
+a ticket that cites a measurement or writing a gate.
 
-## The three tiers, in one line
+## Work is local, decisions are not
 
-Operator documentation is minimal and current, agent documentation is
-authoritative and reviewed, history is append-only and never updated. What goes
-where, and every document's owner, is in [`../README.md`](../README.md).
+Tickets are **local working notes**. They live under `.scratch/<version>/issues/`
+on the machine doing the work, they are gitignored, and they are never committed
+([ADR-0028](../adr/0028-local-scratch-is-not-a-record.md)).
 
-## Filing work
+A decision that outlives the work becomes an **ADR** under `docs/adr/`, indexed
+in the same commit. What was done is the code and the git history; the repository
+publishes no second account of it.
 
-- **The open phase** is the only directory with live tickets:
-  `.scratch/<version>/issues/<slug>.md`, one file per ticket. Every other phase
-  directory holds a `record.md` and nothing else.
-- **The ticket header** carries `**Status:** open | claimed | resolved` (plus
-  `ready-for-human` when a finished piece awaits maintainer sign-off),
-  `**Type:** research | prototype | grilling | task`, and `**Blocked by:**` with
-  ticket slugs or `none`.
-- **The body** states the symptom with its evidence, then `## Done means` with
-  the checks that close it. A number in a ticket is a hypothesis until it
-  reconciles with the render.
-- **Comments** append under `## Comments`; nothing above them is rewritten.
+The three tiers, in one line: operator documentation is minimal and current,
+agent documentation is authoritative and reviewed, history is append-only and
+never updated. What goes where, and every document's owner, is in
+[`../README.md`](../README.md).
 
-## Closing a phase
+## Filing a ticket
 
-- The phase's tickets collapse into one `.scratch/<version>/record.md` in the
-  commit that closes it, in the same shape as every earlier record: outcome,
-  dated decisions, what it superseded, and one `### <ticket-slug>` heading per
-  ticket so inbound links land. Full ticket bodies are not copied — git history
-  is the archive.
-- **Post-close notes** are dated corrections appended to that record, never
-  edits to it. A later note may supersede an earlier one; the earlier one stands.
-- **The backlog** is a section of the record: the debts the phase found and
-  deliberately did not pay, each with a lever and a done-criterion, and each
-  marked resolved with the commit that closed it and the check that verified it.
+`.scratch/<version>/issues/<slug>.md`, one file per ticket. Nothing constrains
+the shape — no one else reads it — but three things earn their keep:
 
-## Evidence policy
+- **Status.** `**Status:** open | claimed | resolved`, plus `ready-for-human`
+  when a finished piece awaits sign-off.
+- **The symptom with its evidence.** What is wrong, and the command or file:line
+  that shows it.
+- **`## Done means`.** The checks that close it. A number in a ticket is a
+  hypothesis until it reconciles with the render.
 
-Evidence is committed with the ticket, so a verdict can be re-read without the
-machine that produced it:
+Append comments rather than rewriting the symptom; a ticket that changes its
+story hides the finding that started it.
 
-- **Markdown notes are committed** — audits, pass reports, review findings.
+## Closing work
+
+- **Resolved tickets are deleted, not archived.** There is no phase collapse and
+  no `record.md`: the commit is the record.
+- **A decision that matters is written up first.** If the work settled something
+  — a frozen interface, a deployment shape, a rule a reader has to follow — it is
+  an ADR, and it lands in the commit that implements it.
+- **A correction to a decision** is a dated note in the ADR or a superseding ADR.
+  Never an edit that leaves no trace of what was believed before.
+
+## Evidence
+
+- **Evidence a decision leans on is committed with it**, or not at all. A brief
+  under `docs/research/` is verbatim primary-source evidence; a measurement
+  belongs in `docs/benchmarks.md` with its command, machine and date.
 - **`tools/browser-smoke/geometry-baseline.json` is committed** — the guard
   compares against it, so a change to rendered geometry shows up in the diff.
-- **Bulk PNG dumps are gitignored** — a phase produces dozens of captures and
-  they are re-derivable from the harness. Markdown that cites a shot names the
-  tool and viewport instead of committing the image.
+- **Bulk PNG dumps and recon notes stay local**, under `.scratch/`. Markdown that
+  cites a shot names the tool and viewport instead of committing the image.
 
 ## When a skill says "publish to the issue tracker"
 
-Create a file under `.scratch/<open-phase>/issues/` (creating the directory if
-needed) and give it the header above.
+File it locally under `.scratch/<open-phase>/issues/` and give it the header
+above. Nothing is published.
 
 ## When a skill says "fetch the relevant ticket"
 
-Read the file at the referenced path, or the heading of that name inside a
-`record.md`. The maintainer will normally pass the path directly.
+Read the file at the referenced path. If it is gone, that is expected — tickets
+are local and short-lived; look for the decision in `docs/adr/` and the change in
+`git log`.
