@@ -1,12 +1,17 @@
 # Deployment
 
 This is the operator runbook for running the webmail against an existing
-postfix + dovecot + postgres stack. For a first install read it top to bottom:
-[what you need](#0-what-you-need), [install](#1-install), [put it behind
-TLS](#2-put-it-behind-tls), [verify it works](#3-verify-it-works), then
-[stopping and restarting](#4-stopping-and-restarting-the-graceful-drain). The
-Dovecot section comes after those, because the app starts without it and then
-misbehaves in ways that look like app bugs.
+Postfix + Dovecot + Postgres stack.
+
+Sections 0 to 5 are the install sequence, in order: [what you need](#0-what-you-need),
+[install](#1-install), [put it behind TLS](#2-put-it-behind-tls),
+[verify it works](#3-verify-it-works),
+[stopping and restarting](#4-stopping-and-restarting-the-graceful-drain), and
+[configure Dovecot](#5-configure-dovecot). Dovecot comes last of those because
+the app starts without it and then misbehaves in ways that look like app bugs.
+
+The unnumbered sections are tasks you come back to: backing up, upgrading,
+running on SQLite, and migrating from SQLite to Postgres.
 
 The webmail is a pure protocol client: it reads mail over IMAP and submits mail
 over SMTP, and it keeps its own sessions/cache schema in a Postgres database
@@ -14,7 +19,7 @@ that is **separate from** the mail server's auth database. Nothing here requires
 changing your mail storage or Dovecot/Postfix auth setup beyond the connection
 budget in [Configure Dovecot](#5-configure-dovecot). A small single-instance
 install can instead use the optional embedded **SQLite** backend in place of the
-Postgres service; that runbook is [SQLite deployments](#8-sqlite-deployments).
+Postgres service; that runbook is [SQLite deployments](#sqlite-deployments).
 
 Everything below is exercised by the same gate CI runs:
 
@@ -26,7 +31,7 @@ Everything below is exercised by the same gate CI runs:
 
 | You need | Why | Runbook |
 | --- | --- | --- |
-| Go 1.27 and a checkout | to build the three binaries | [Install](#1-install) |
+| Go 1.27.1 or later and a checkout | to build the three binaries | [Install](#1-install) |
 | A Postgres database, or local disk for SQLite | sessions, settings and the envelope/render caches; the mail itself stays in Dovecot | [Install](#1-install) |
 | An IMAP account over TLS (993, or STARTTLS) | every page reads through it | [Configure Dovecot](#5-configure-dovecot) |
 | An SMTP submission account (587, STARTTLS) | sending, save-to-Sent, invitations | [Install](#1-install) |
@@ -38,7 +43,7 @@ run has to choose.
 
 ## 1. Install
 
-The module targets Go 1.27. From a clean checkout:
+The module targets Go 1.27.1 or later. From a clean checkout:
 
 ```sh
 go build -o /usr/local/bin/webmail ./cmd/webmail
@@ -48,7 +53,7 @@ go build -o /usr/local/bin/webmail-migrate-store ./cmd/webmail-migrate-store
 
 `cmd/webmail` is the server; `cmd/migrate` applies pending Postgres migrations
 and exits; `cmd/webmail-migrate-store` copies a SQLite deployment's data into
-Postgres ([Migrating SQLite to Postgres](#9-migrating-sqlite-to-postgres)) and is only needed for that one-time move. The frontend assets (htmx, CSS, JS, templates) are embedded in the
+Postgres ([Migrating SQLite to Postgres](#migrating-sqlite-to-postgres)) and is only needed for that one-time move. The frontend assets (htmx, CSS, JS, templates) are embedded in the
 server binary, so there is no asset-copy step and no npm build.
 
 To verify a checkout before installing, the one-command gate is:
@@ -342,10 +347,10 @@ Mailbox format (`maildir` vs `sdbox`) is invisible to the client over IMAP, but
 `sdbox` batches multi-message `FETCH`es better; there is no webmail setting for
 this, it is a Dovecot-side choice.
 
-## 6. Back up and restore
+## Back up and restore
 
 This section covers a Postgres-backed deployment. A SQLite deployment backs up
-with `VACUUM INTO`, not `pg_dump`; see [SQLite deployments](#8-sqlite-deployments).
+with `VACUUM INTO`, not `pg_dump`; see [SQLite deployments](#sqlite-deployments).
 
 The only stateful component on the webmail side is the Postgres database
 (sessions, settings, and the envelope/render caches — the mail itself lives in
@@ -375,13 +380,13 @@ dump. The caches are rebuildable: if you only care about sessions/settings, a
 dump is complete, but a lost cache is re-populated from IMAP on the next visit,
 so a pure cache backup is not necessary.
 
-## 7. Upgrading in place
+## Upgrading in place
 
 Migrations are forward-only, and `migrations/schema_test.go`'s
 `TestMigrationSetIsTheV1GoldenSet` fails the moment a migration is added, so a
 release that ships one says so in its notes first.
 
-1. Take a backup ([Back up and restore](#6-back-up-and-restore)) and keep it —
+1. Take a backup ([Back up and restore](#back-up-and-restore)) and keep it —
    `webmail-migrate` does not write a dump for you.
 2. Stop the service: `sudo systemctl stop webmail`.
 3. Replace the binaries ([Install](#1-install)) and run `/usr/local/bin/webmail-migrate`,
@@ -394,7 +399,7 @@ release that ships one says so in its notes first.
 
 There is no supported downgrade: restore the pre-upgrade dump.
 
-## 8. SQLite deployments
+## SQLite deployments
 
 An embedded SQLite backend suits small single-instance installs. **Postgres
 remains the default**, so an existing deployment is untouched. Choose SQLite in
@@ -520,7 +525,7 @@ sqlite3 /var/lib/webmail/webmail.sqlite3 "PRAGMA integrity_check;"
   documented backup path (`VACUUM INTO`) does not rewrite the source, so a
   normal backup never needs this.
 
-## 9. Migrating SQLite to Postgres
+## Migrating SQLite to Postgres
 
 An instance that started on the embedded SQLite backend can graduate to
 Postgres when it grows — more users, write concurrency, or a hosted database.
