@@ -3,7 +3,7 @@
 //
 // It is the only machine reader of documentation in this repository: the
 // prose-reading tests were deleted in favour of it (ADR-0027). Two sections are
-// derived today — the route inventory in docs/compatibility.md, from the
+// derived today — the route inventory in docs/routes.md, from the
 // registrations in internal/server/routes.go, and DESIGN.md's token
 // frontmatter, from the custom properties in static/app.css.
 //
@@ -36,7 +36,7 @@ func run(root string, check bool) error {
 		name   string
 		render func(root, doc string) (string, error)
 	}{
-		{"docs/compatibility.md", renderCompatibility},
+		{"docs/routes.md", renderCompatibility},
 		{"docs/DESIGN.md", renderDesign},
 	}
 

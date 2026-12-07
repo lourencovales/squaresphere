@@ -23,7 +23,8 @@ restating it.
 | [`README.md`](../README.md) | What it is, how to run it, how it compares, and the way into every other document. |
 | [`deployment.md`](deployment.md) | Prerequisites, database, systemd, TLS, Dovecot/Postfix, backup, upgrades. |
 | [`configuration.md`](configuration.md) | Every key, its `WEBMAIL_*` override and its default. |
-| [`compatibility.md`](compatibility.md) | What is frozen, how it may change, and the support envelope. Its route inventory is generated from the router. |
+| [`compatibility.md`](compatibility.md) | What is frozen, how it may change, and the support envelope. |
+| [`routes.md`](routes.md) | The registered routes and whether each needs a session. Its inventory is generated from the router. |
 | [`CHANGELOG.md`](../CHANGELOG.md) | Every release: its shipped entries, then its release narrative. The release body is extracted up to the `<!-- /release-body -->` marker. |
 | [`../config.example.toml`](../config.example.toml) | The same keys as `configuration.md`, as a copyable file. |
 
@@ -59,7 +60,7 @@ can read, and `-check` reports staleness without rewriting:
 
 | Section | Source |
 | --- | --- |
-| the route inventory in [`compatibility.md`](compatibility.md) | `internal/server/routes.go` |
+| the route inventory in [`routes.md`](routes.md) | `internal/server/routes.go` |
 | the token frontmatter in [`DESIGN.md`](DESIGN.md) | `static/app.css` |
 
 Run it in the same commit as a change that moves a route or a design token.
