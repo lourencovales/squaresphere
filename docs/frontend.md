@@ -3,7 +3,10 @@
 The UI is server-rendered: Go's `html/template` plus one vendored runtime, htmx
 4.0.2 at `static/htmx.min.js` (sha256
 `fd25ba3fe5e44768756f23862a6daa4f928192199a121e825e882e719bc8aabd`), shipped in
-the binary with no CDN and no frontend build step. What comes back is chosen from
+the binary with no CDN and no frontend build step. htmx is Zero-Clause BSD, which
+asks for no attribution; its licence text is vendored beside it at
+`static/htmx.LICENSE` so a reader can see the terms without leaving the tree.
+What comes back is chosen from
 the request header, not from a second route: `HX-Request: true` gets the fragment
 the handler rendered, anything else that same fragment wrapped in the shell
 (`internal/web.IsHTMX`, `Renderer.RenderPage`).
