@@ -39,10 +39,9 @@ func devEnvPath() string {
 }
 
 // requiredIMAPCapabilities are the extensions the webmail design depends on and
-// that the provided server must advertise after login. QUOTA is deliberately
-// not here: the server does not support it, so ticket 36 exercises the
-// graceful-unavailable path rather than a live quota. TestDevEnvironmentIMAP
-// asserts its absence explicitly.
+// that the provided server must advertise after login. QUOTA is deliberately not
+// here: the provided server does not support it, and the product no longer reads
+// it (ADR-0029), so its absence is asserted rather than exercised.
 var requiredIMAPCapabilities = []imap.Cap{
 	imap.CapIdle,
 	imap.CapCondStore,

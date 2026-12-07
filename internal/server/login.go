@@ -318,8 +318,8 @@ func (s *Server) handleMail(w http.ResponseWriter, r *http.Request) {
 }
 
 // mailShell builds what every mailbox page carries inside the layout: the CSRF
-// token the mailbox's forms post, the folder tree with folder selected, the quota
-// line and the shortcut list. The list, the search results and an opened message
+// token the mailbox's forms post, the folder tree with folder selected and the
+// shortcut list. The list, the search results and an opened message
 // differ only in what sits inside #mail-pane, so they share this shell rather
 // than each rendering a page of its own.
 func (s *Server) mailShell(ctx context.Context, user *AuthUser, folder string) mailPage {

@@ -12,8 +12,7 @@ import (
 // The guard is the phone query's declarations and not a measurement of the
 // rendered strip. `scrollWidth > clientWidth` at 390 is a fact about content the
 // sheet does not decide: the strip's chips are nowrap, fixed-size and more
-// numerous than a 390px pane holds, which
-// TestAppCSSPhoneFoldsTheQuotaIntoTheFolderStrip already pins. Measuring the
+// numerous than a 390px pane holds. Measuring the
 // rendered scroll width or a chip's offset after a scroll needs a browser, and
 // this module's browser tooling is a separate module (tools/browser-smoke) that
 // go test deliberately does not run. So the test asserts the three declarations

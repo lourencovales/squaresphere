@@ -1,5 +1,5 @@
 // Package mailbox is the vocabulary the handlers speak about an account's
-// mailboxes: a folder's well-known role, the account quota, and the outcome of
+// mailboxes: a folder's well-known role and the outcome of
 // a batch mutation. It exists so that internal/server's handler layer never
 // names an internal/imap type — only the pool_* and cache_* adapters do, and
 // they translate here at the boundary, in one direction.
