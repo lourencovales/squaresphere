@@ -25,8 +25,18 @@ import (
 
 // devEnvPath is the shared, uncommitted dev/test environment file (chmod 600).
 // The file is referenced by path only: its credential values never enter the
-// repository, named by WEBMAIL_DEV_ENV and loaded by the suite itself.
-const devEnvPath = "/home/claude/webmail-dev/dev.env"
+// repository. WEBMAIL_DEV_ENV names it; the fallback is the path the dev VM
+// uses, so an unset variable still finds the file here.
+const defaultDevEnvPath = "/home/claude/webmail-dev/dev.env"
+
+// devEnvPath resolves the credentials file: WEBMAIL_DEV_ENV when set, else the
+// dev VM's default.
+func devEnvPath() string {
+	if path := os.Getenv("WEBMAIL_DEV_ENV"); path != "" {
+		return path
+	}
+	return defaultDevEnvPath
+}
 
 // requiredIMAPCapabilities are the extensions the webmail design depends on and
 // that the provided server must advertise after login. QUOTA is deliberately
@@ -78,7 +88,7 @@ func loadDevEnv(t *testing.T) {
 	if os.Getenv("WEBMAIL_TEST1_USER") != "" {
 		return
 	}
-	data, err := os.ReadFile(devEnvPath)
+	data, err := os.ReadFile(devEnvPath())
 	if err != nil {
 		t.Skipf("dev environment unavailable: %v (set WEBMAIL_DEV_ENV to the credentials file outside the repo)", err)
 	}
@@ -104,7 +114,7 @@ func requireEnv(t *testing.T, name string) string {
 	t.Helper()
 	v := os.Getenv(name)
 	if v == "" {
-		t.Fatalf("dev environment is missing %s (check %s)", name, devEnvPath)
+		t.Fatalf("dev environment is missing %s (check %s)", name, devEnvPath())
 	}
 	return v
 }

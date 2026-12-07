@@ -20,7 +20,9 @@ cd "$(dirname "$0")/.."
 # global export.
 cgo_free() { CGO_ENABLED=0 "$@"; }
 
-dev_env=/home/claude/webmail-dev/dev.env
+# WEBMAIL_DEV_ENV names the credentials file; the default is the dev VM's path,
+# so an unset variable still finds it there.
+dev_env="${WEBMAIL_DEV_ENV:-/home/claude/webmail-dev/dev.env}"
 if [[ -f "$dev_env" ]]; then
   set -a
   # shellcheck disable=SC1090

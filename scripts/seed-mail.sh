@@ -33,9 +33,12 @@ case "$mailbox" in
     ;;
 esac
 
-readonly DEV_ENV="/home/claude/webmail-dev/dev.env"
+# The credentials file lives outside the repo. WEBMAIL_DEV_ENV names it; the
+# default is the path the dev VM uses, so an unset variable still works here.
+readonly DEV_ENV="${WEBMAIL_DEV_ENV:-/home/claude/webmail-dev/dev.env}"
 if [ ! -f "$DEV_ENV" ]; then
-  echo "dev environment not found: $DEV_ENV (see docs/dev-environment.md)" >&2
+  echo "dev environment not found: $DEV_ENV" >&2
+  echo "set WEBMAIL_DEV_ENV to the credentials file (chmod 600, outside the repo)" >&2
   exit 1
 fi
 
