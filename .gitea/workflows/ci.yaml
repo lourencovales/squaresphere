@@ -1,6 +1,6 @@
 # Webmail CI — mirrors hivedav's Gitea Actions workflow shape
 # (`test -> build` for branches and PRs), folding in webmail's own
-# gofmt / build / vet / race+coverage steps. Releases are a separate,
+# gofmt / build / vet / race steps. Releases are a separate,
 # tag-only workflow (see .gitea/workflows/release.yaml).
 #
 # Local one-command equivalent: ./scripts/ci.sh
@@ -106,17 +106,19 @@ jobs:
       - name: govulncheck (advisory, module level)
         continue-on-error: true
         run: "$(go env GOPATH)/bin/govulncheck -scan=module"
-      - name: unit tests (race + coverage)
-        run: |
-          go test ./... -race -count=1 -covermode=atomic \
-            -coverprofile=/tmp/webmail-coverage.out
-      - name: coverage total
-        run: go tool cover -func=/tmp/webmail-coverage.out | tail -n 1
-      # The coverage floor (80%) is enforced by ./scripts/ci.sh, which runs the
-      # DB-backed tests this hermetic runner has no services for — the same run
-      # produces the comparable number. The test-presence half needs no
-      # services, so it runs here and catches a package that ships without tests
-      # at the earliest point.
+      - name: unit tests (race)
+        run: go test ./... -race -count=1
+      # No -coverprofile here, deliberately. The coverage floor (80%) is
+      # enforced by ./scripts/ci.sh, which runs the DB-backed tests this
+      # hermetic runner has no services for, so the profile produced here was
+      # never the gated number — it was a lower one, because tests/integration
+      # skips without the dev stack. Printing a number that cannot be compared
+      # with the floor invited exactly the wrong comparison, and
+      # -covermode=atomic recompiled every package with counters, which was one
+      # of the three largest tenants of the runner's GOCACHE — a cache Go never
+      # evicts by itself on a Host-mode runner with no Docker layers to prune.
+      # The test-presence half needs no services, so it stays and still catches
+      # a package that ships without tests at the earliest point.
       - name: quality gate (every package has tests)
         run: ./scripts/check-gate.sh --shrinkage-only
 
