@@ -1,358 +1,170 @@
-# Frontend: htmx, not datastar
+# How the client works
 
-The UI is server-rendered with Go's `html/template` plus htmx 4.0.0, vendored
-under `static/htmx.min.js` (no CDN). The server detects fragments by the
-`HX-Request` header (`internal/web.IsHTMX`) and returns either a full page or
-just the fragment a handler swapped in. This note records why htmx was chosen
-over datastar; the decision itself is
-[ADR-0006](adr/0006-htmx-server-rendered.md).
+The UI is server-rendered: Go's `html/template` plus one vendored runtime, htmx
+4.0.0 at `static/htmx.min.js` (sha256
+`e484d9171a9db30a39c8f16e3d709d4137f3211c659f8e6125816635033d593f`), shipped in
+the binary with no CDN and no frontend build step. What comes back is chosen from
+the request header, not from a second route: `HX-Request: true` gets the fragment
+the handler rendered, anything else that same fragment wrapped in the shell
+(`internal/web.IsHTMX`, `Renderer.RenderPage`).
 
-## Requirements that decide it
+The decisions behind this shape are in the ADRs and are not argued here: htmx
+rather than datastar ([ADR-0006](adr/0006-htmx-server-rendered.md),
+[ADR-0012](adr/0012-htmx-4-runtime.md)), the interaction model
+([ADR-0017](adr/0017-v1.5-interaction-model.md)), the two CSP scopes that keep a
+message body sandboxed in its own iframe ([ADR-0005](adr/0005-two-csp-scopes.md),
+[ADR-0009](adr/0009-message-frame-csp-origin.md)) and the design language
+([ADR-0018](adr/0018-design-language-evolution.md)).
 
-1. **The whole application is Go.** No client-side template engine owns state.
-   The server remains the source of truth for every region of the page.
-2. **Untrusted message HTML stays sandboxed.** Message bodies render inside a
-   sandboxed iframe (`templates/partials/message-body.html`) with the
-   message-scope CSP ([ADR-0005](adr/0005-two-csp-scopes.md),
-   [ADR-0009](adr/0009-message-frame-csp-origin.md)). The less client-side
-   templating the app has, the smaller the surface that can ever interpolate
-   message content.
-3. **Roundcube-class interactions, no SPA.** Folder switching, message-list
-   pagination, search, compose status, settings, and realtime updates are all
-   partial swaps or out-of-band updates — not a client-side router.
-4. **Vendored, auditable, small.** The asset tree ships with the binary; there
-   is no build step for the frontend and no npm dependency.
+## The scripts
 
-## htmx
+`templates/base.html` is the only template that loads one, and it loads twelve,
+all `defer`, all at content-addressed `/static/<hash>/` URLs. Each owns one
+thing:
 
-- Fits all four: attributes on server-rendered HTML, fragment responses, OOB
-  swaps, and `HX-Trigger` for client events. `HX-Request` alone distinguishes
-  full page from fragment.
-- The app already leans on the exact features htmx documents: `hx-get` folder
-  and pagination links, `hx-post` compose/settings, `hx-swap-oob` for realtime
-  mailbox changes, and a long-poll endpoint (chosen over SSE because htmx does
-  not own an EventSource transport; see the note in `internal/server/realtime.go`).
-- Large corpus of mail/admin-shaped examples. This note reflects the
-  **2.x-era** choice; the runtime was upgraded to htmx **4.0.0** in v0.4
-  ([ADR-0012](adr/0012-htmx-4-runtime.md)) with upstream declaring 2.x support
-  indefinite, so the corpus rationale still holds.
-- Cost: hypermedia attributes are a smaller mental model than a reactive
-  runtime, but the app needs nothing more.
+| script | what it owns |
+| --- | --- |
+| `htmx.min.js` | the runtime: attribute requests, `hx-select`, out-of-band swaps, history |
+| `compose.js` | cancels a queued draft autosave once a send has succeeded |
+| `dialog-guard.js` | the page's open-modal counter; the next two files ask it |
+| `keyboard.js` | every shortcut, the Esc ladder, revealing the mode bar |
+| `realtime.js` | holds the long poll's answer while a modal is open |
+| `nav.js` | phone shaping: closes the quick filter, centres the current folder chip |
+| `session-menu.js` | the app bar's session disclosure: Escape, `aria-expanded` |
+| `ui.js` | live-region announcements, post-swap focus, `aria-busy`, error/field pairing |
+| `toast.js` | removes the undo toast after the server's 30s undo window |
+| `selection.js` | the selection — see [Selection](#selection) |
+| `calendar-alarms.js` | hands pending reminders to the service worker |
+| `pwa.js` | registers the worker, draws the offline banner, signals session end |
 
-## Vendored runtime
+`static/sw.js` has no `<script>` tag: `pwa.js` registers it at scope `/`. A file
+that must also act on a fragment the server swapped in re-registers after the
+swap (`dialog-guard.js` through `data-dialog-guard`, `nav.js` on the folder
+strip), rather than a page-level hook owning every fragment.
 
-- **Version:** htmx 4.0.0.
-- **Source URL:** <https://unpkg.com/htmx.org@4.0.0/dist/htmx.min.js>.
-- **sha256:** `e484d9171a9db30a39c8f16e3d709d4137f3211c659f8e6125816635033d593f`.
-- **SRI (sha384):**
-  `sha384-BvJpBiO8Kh31EqtJe5DRIeWrHWnCGkwytKs9NKFi86Hhw96dEqdEMzZDeK9iEGTc` —
-  verified against the published SRI for `htmx.min.js` when vendoring.
+## What is a fragment, what is native
 
-The file ships with the binary (ADR-0006); no CDN is referenced at runtime.
+The order is fixed (ADR-0017): a server-rendered fragment first, a native control
+second, script only where neither can express the state. So a control works with
+JavaScript off — every one carries a plain `href` or a form `method`/`action`,
+and the filter row adds a `<noscript>` Apply button.
 
-## datastar
+What is a **fragment**:
 
-- A viable alternative: server-sent events for updates, signals for client
-  state, `data-*` attributes for bindings. Its SSE model would map naturally
-  onto the realtime update bus.
-- Rejected for v0.1 because it is younger and has a thinner corpus of
-  mail-client-shaped examples, and its signal model invites client-side state
-  that this app deliberately keeps on the server. The realtime path here is a
-  long poll precisely because it needs no client runtime beyond htmx.
-- Revisit if the realtime surface grows past what a long poll plus OOB swaps
-  handles cleanly; the server-rendered fragments would carry over either way.
+- **The list.** `GET /mail/messages` answers the `message-list` partial: the
+  count line, the Clear link, the rows, the pager, the action bar's form. Every
+  list mutation (flag, unflag, delete, move, attention) answers that same
+  partial, so the partition, page, filter and counts are the server's answer. A
+  whole-page answer is carved down with `hx-select="#message-list"`; a fragment
+  answer is swapped as it comes and names no `hx-select`.
+- **The confirmations.** Message, batch, identity, contact, calendar and Sieve
+  deletion each answer a **GET** naming the object and its permanent effect, and
+  the **POST** that follows renders the result (`GET /mail/bulk/delete/confirm`
+  → `POST /mail/bulk/delete`, and the same pair on the other five).
+- **The realtime answer.** The long poll answers with its own re-arm plus
+  `hx-swap-oob` replacements of the folder tree and the message list, so a change
+  anywhere in the mailbox updates regions away from the poller.
+- **The search results.** `GET /mail/search` answers a whole page for a plain
+  request and the results fragment for an htmx one, from one partial.
 
-## Fragments, native controls, one script
+What is **native**: the help map is a `<dialog>` closed by a `method="dialog"`
+form; the move destination is a `<select>`; rows are `<input type="checkbox">`
+inside the list's form; the filter chips are checkboxes behind pill labels;
+disclosures (the filter criteria, the message's lower-frequency actions, the app
+bar's session menu) are `<details>`.
 
-The list is a triage surface (ADR-0017) and the client model never moved off the
-server. The rule every change applies: a server-rendered fragment first, a native
-control second, JavaScript only where neither can express the state.
+## Selection
 
-### What is a fragment
+`static/selection.js` owns the only client-side state in the app: a `Set` of the
+selected UIDs, as the values the checkboxes already carry. It syncs the boxes,
+writes the count, shows and hides the action bar, announces every change through
+`#announce-polite`, and posts nothing — the list's form does that. `keyboard.js`
+reaches it through two events (`webmail:selection-toggle`,
+`webmail:selection-clear`), so `x` and `Esc` take the checkbox's and Clear's path.
 
-- **The list.** `GET /mail/messages` returns the `message-list` partial: the
-  count line, the quick filter's Clear link, the rows, the Earlier divider, the
-  pager, and the action bar's form. The quick filter swaps it with
-  `hx-target="#message-list" hx-swap="outerHTML" hx-replace-url="true"`, which is
-  why the filter state lives in the URL and why the count and the way out of the
-  filter cannot go stale in the header above it.
-- **Batch results.** Flag, Unflag, delete, move and the attention endpoints all
-  answer with the re-rendered list, so the partition, the page, the active filter
-  and the counts are the server's answer and not a client bookkeeping problem.
-- **The confirmation.** Batch delete answers a **GET** with a confirmation view
-  that replaces the pane and names the count and folder; the POST that follows
-  renders the list. Nothing client-side decides what is about to be destroyed.
-- **The search page.** `GET /mail/search` returns a whole page for a plain
-  request and the results fragment for an htmx request, from the same result
-  partial the pager and the chip links swap into `#mail-pane`, so the two render
-  paths cannot drift.
-- **The sidebar after a move.** The attention response carries the folder tree as
-  an out-of-band swap beside the list (`hx-swap-oob`), the same mechanism the
-  realtime poll already used, so a folder created by the click appears without a
-  reload.
+The set is keyed by **folder + UID**: the list root carries `data-folder`, the
+folder is recorded when the set becomes non-empty, and a list rendered for
+another folder clears the set first, so a second mailbox reusing a UID starts
+unchecked instead of inheriting a selection whose Flag would act on the wrong
+message. The set lives outside the DOM, so the realtime swap — which replaces
+every row with a fresh, unchecked element — leaves it intact; after
+`htmx:after:settle` the boxes still on screen are re-checked and the UIDs that
+are gone are dropped. A refresh that only adds mail keeps a selection being
+built; a row deleted here or elsewhere leaves the set silently.
 
-### What is native
+## Focus after a self-replacing swap
 
-The controls are the platform's, which is why the app carries so little script:
-the help map is a `<dialog>` with `method="dialog"`; the move destination is a
-nested, indented `<select>`; row selection is `<input type="checkbox">` inside the
-list's form; the quick filter's chips are checkboxes behind pill labels; the
-search page's extra criteria sit behind `<details>`; and every one of them has a
-plain `href`/`method="get"` path for a browser with JavaScript off (Apply filter,
-Search, the delete confirmation, a chip's removal, the pager).
+Where a swap replaces the control that opened it, the fragment's root carries
+`data-focus-after-swap` and `static/ui.js` moves focus into it, because the
+element the user was on no longer exists. The target is explicit and the order is
+fixed: the marked root's own `data-focus-target`, or a descendant carrying it (a
+region with no heading of its own, such as the message list); otherwise the
+root's first heading; otherwise `#main`.
 
-### What `static/selection.js` owns
+The marker is opt-in per surface, never a default: a folder switch only
+re-renders the list under the link, so htmx restores focus to that link by id and
+nothing here fires. The message list marks itself
+`data-focus-after-swap data-focus-target` only when the request asks for it
+(`focus=list`), so a Back or pager swap lands focus on the re-rendered list while
+a quick-filter refinement keeps focus in the filter field. The message view, the
+search results, the calendar, settings, contacts, filters, compose-sent and the
+delete confirmations are marked roots, so a swap never drops focus to `<body>`.
+`internal/server/swap_census_test.go` is the guard: it lists every htmx site with
+its target, swap and answer shape, and fails on an undeclared new one.
 
-Exactly one piece of state: the selected UIDs, as a `Set` of the values the
-checkboxes already carry, plus the folder they belong to. The script syncs the
-boxes, writes the count, shows and hides the action bar, announces every change
-of count through `#announce-polite`, and re-checks boxes after an htmx settle. It
-posts nothing — the list's form does that — and it is not a store, a router or a
-framework (ADR-0006, ADR-0017). `static/keyboard.js` reaches it through two
-events (`webmail:selection-toggle` with a row, `webmail:selection-clear`) so `x`,
-`;` and `Esc` take the same code path as the checkbox and the Clear button.
+## History: the URL names the page
 
-Selection is keyed by **folder + UID**, not by UID: the list root carries
-`data-folder`, the folder is recorded when the set becomes non-empty, and a swap
-into another folder clears the set first. A second mailbox that reuses a UID
-therefore starts unchecked instead of inheriting a selection whose Flag would act
-on the wrong message.
+Every navigation writes the URL a reader would bookmark, and no client router
+exists — each answer is HTML from the server.
 
-### Why a realtime OOB swap preserves the selection
-
-The long poll re-renders the whole list out of band, so every checkbox in the DOM
-is a new element and arrives unchecked. The `Set` does not live in the DOM, so it
-survives; after `htmx:after:settle` the script re-checks the boxes for UIDs the
-new list still shows and drops the ones it does not. That gives the two
-behaviours the release promises: a refresh that only adds mail leaves a selection
-being built intact, and a row that was deleted (here or elsewhere) leaves the set
-silently instead of lingering to be acted on. A swap that leaves no list on
-screen — an opened message, the delete confirmation — keeps the set, because the
-rows are not gone, the list is only not rendered.
-
-### The rest of the client additions
-
-- `static/keyboard.js`: the new keys (`/`, `x`, `;`, `Esc`, `l`, `a`, `Ctrl+K`),
-  the native help dialog's open/close and focus return, and the gate that makes an
-  open dialog own the keyboard.
-- `static/ui.js`: the footer's online/offline line, read from `navigator.onLine`
-  and the browser's two events — no polling, no endpoint, no announcement of a
-  state that did not change.
-
-No new client state beyond that ephemeral selection: the filter, the page, the
-search criteria and the remembered scope are URL parameters or a server-set
-cookie, and every answer is HTML from the server.
-
-## Focus, history, recovery, confirmations
-
-The fragment/native/script split holds and there is no new client state:
-`static/selection.js` owns the only `Set`, the behaviour below lives in
-`static/ui.js` and `static/keyboard.js`, and every answer is HTML from the server.
-
-### Focus after a self-replacing swap
-
-`static/ui.js` moves focus into a fragment marked `data-focus-after-swap`. The
-target is explicit: a marked root may carry `data-focus-target` (or contain a
-descendant with it), and that wins over the first heading. The message
-list marks itself `data-focus-after-swap data-focus-target` **only** when the
-request asks for it (`focus=list`), so a Back or pager swap lands focus on the
-re-rendered list while a quick-filter swap keeps focus in the filter input. The
-message view, the calendar section, the search results and the two new delete
-confirmations are marked as focus-after-swap roots, so focus lands on their
-heading rather than `<body>`.
-
-### Deliberate history, without a client router
-
-Message open, Previous/Next and Back call `hx-push-url`, and Back pushes the
-full page URL of the origin. The origin travels in the message URL as a `back`
-parameter: a list origin carries the filtered list URL, a search origin carries
-the full search URL, and `resolveBackTarget` accepts only a same-origin `/mail/`
-path. A message opened from search therefore renders **Back to results** instead
-of **Back to list**, and prev/next walk the results while carrying every
-criterion and scope. When htmx restores a history entry it sends
-`HX-History-Restore-Request`; `web.IsHTMX` deliberately excludes that header, so
-a history restore gets the full page rather than a fragment.
-
-### Compose: completion and draft recovery
-
-A successful send no longer re-renders a status line inside the form; it renders
-a separate `compose-sent` view (the summary, any `\Sent` filing warning, and the
-next actions) and, for an htmx submit, retargets the enclosing `#compose`
-section with `outerHTML`, which works both on a whole-page compose and inside
-`#mail-pane`. The editable form
-— and its Send button — is gone, so nothing can transmit the same message twice;
-a failed send still swaps only the status region, keeping typed content and
-chosen attachments.
-
-The existing saved draft became discoverable and resumable. Compose shows a
-notice naming the draft, with **Resume draft** and **Discard draft** actions;
-resume refills recipients, subject, body and format, send identity, threading
-headers and attachments. A resumed draft's attachments travel as hidden
-`kept_attachment` fields (a file input cannot be pre-filled) and rejoin newly
-chosen files under the same count and size caps; the request budget accounts for
-the base64 expansion without raising the message cap. Discard is a
-server-rendered confirmation step that deletes only the saved draft, leaving what
-is typed in the form untouched.
-
-### Keyboard focus, not ARIA
-
-`j`/`k` now move DOM focus onto each row's `.message-link` while the row keeps
-the `.selected` visual class; ordinary table rows no longer carry the unsupported
-`aria-selected` attribute. Enter activates the focused link natively, `x`/`o`
-take the same code path, and the cursor clamps at both ends. Inputs, dialogs and
-the existing shortcuts are gated as before.
-
-### Delete confirmations are a pattern, now complete
-
-Sieve-script and calendar-event deletion each gained a server-rendered
-confirmation view (`filter-delete-confirm`, `calendar-delete-confirm`) that names
-the object, states the permanent effect, carries CSRF, and offers a Cancel that
-restores the origin — the same GET-confirm/POST-act pattern message, contact and
-identity deletion already used. The calendar confirmation re-asks the
-occurrence-or-series scope for a recurring event so the destructive scope is
-explicit where it is made.
-
-### Mobile disclosure, not a hidden row
-
-At phone width Reply stays primary and Reply all/Forward/Flag/Delete fold behind
-a native `<details class="message-actions-more">` disclosure; above `48rem` the
-same markup flattens with `display: contents` and the summary is hidden, so the
-desktop action row is unchanged. The disclosure works with JavaScript off, every
-action keeps its shortcut marker, and touch targets grow to `2.75rem` at phone
-width without a new token.
-
-## Layout is CSS, the client model is unchanged
-
-Layout adds nothing to the client model: no new partial, no new htmx target, no
-new script and no new client state. Everything below lives in `static/app.css`
-plus class-list and structure-only template edits, so the fragment/native/script
-split above describes the app exactly.
-
-### The grammar is declared once
-
-Geometry is a set of custom properties on `:root`, not a rule per component: the
-shell measure, the prose/form/dialog measures, the control scale (with the
-phone's second step), the quarter-rem spacing ladder, and the pane proportions.
-A template therefore never carries a width, a height or a gap — a surface opts
-into a measure or into the pane grid by its class, and `DESIGN.md` (`## Layout`)
-records the five rules those properties encode. The seam tests read
-`static/app.css` itself and assert that the surfaces the grammar enumerates
-consume the properties rather than numbers of their own, so a literal that
-drifts from its token — or a restated value the grammar does not sanction —
-fails the suite instead of drifting quietly.
-
-### The shell and the panes are geometry only
-
-`#main` takes `max-width: var(--shell-measure)` and `margin-inline: auto`, so a
-wide window shows a centred page; the offline banner and the status footer stay
-outside it and full-bleed. `.mail-body` is the pane grid — a navigation sidebar
-between `--pane-sidebar-min` and `--pane-sidebar-width` beside one flexible
-column floored at `--pane-list-min` — and an opened message occupies that
-flexible column in place of the list rather than claiming a third track.
-
-That is deliberate: the swap targets and attributes are untouched, so
-`#mail-pane`, `#message-list`, the `back` parameter, `hx-push-url` and the
-history-restore handling all behave exactly as the focus and history section above
-describes,
-and opening a message never reflows the shell. Nothing in the client decides
-which pane is on screen; the server still answers with the list, the message or
-the search results, and `static/ui.js` still moves focus into whatever fragment
-carries `data-focus-after-swap`.
-
-### What the templates gained
-
-- **The `.page` class on three roots.** Settings, contacts and filters gained one
-  class each, so the shared account-page column (two form measures and a
-  `--pane-gap`, centred in the shell) can carry them. Their ids, headings, swap
-  targets and handlers are unchanged.
-- **Explicit label pairs in the calendar form.** The event form now renders a
-  `<label for>` beside its control and an `id` on the control, instead of nesting
-  the control inside the label. The accessible name is the same either way; the
-  difference is that each row can be laid out as a two-column grid, and the
-  form's field names — everything the handler reads — are unchanged.
-- **A `data-single-day` marker on the hour grid.** The server emits it only when
-  it really rendered one day, which is what scopes the prose-measure rule; a week
-  grid keeps the pane's width.
-
-### One breakpoint, still
-
-The only width query in the stylesheet is `max-width: 48rem`. Below it the mail
-pane grid stacks, the folder pane becomes a chip strip, the message list becomes
-the single-line phone row — 44px tall with one line of text, adjacent rows
-divided by a `--border` hairline (`TestAppCSSPhoneRowsAreSeparated`) — the search
-page's two columns become one, the account pages drop to a single column, and the
-shared control scale takes its second step. No second breakpoint exists; below it the
-phone design is that rhythm plus the single-line row and the folded chrome, and
-nothing else.
-
-### How the rendered result is checked
-
-The `baseline-ui` skill checks the grammar on templates, the focused CSS seam
-tests check `static/app.css`, and the nested `tools/browser-smoke/cmd/shots` tool
-captures the surfaces at 1440×900, 390×844 and 3072×1728 in both schemes and now
-reports the document's `scrollWidth` against the viewport, so horizontal
-overflow is measured rather than eyeballed. Browser smoke stays outside CI.
-
-Two rules for a UI change, learned the hard way: **use the
-harness, not a hand-written `chromedp` probe** — an ad-hoc probe that leaves
-stdout open deadlocks the shell it was launched from, and `timeout` does not
-reap the child; and **know what is in the mailbox before you capture** — the
-integration suite seeds and resets its corpus in `test1`'s own `FixtureCorpus`
-folder, so a full `go test ./...` no longer empties the capture fixture, but
-`curl /mail` still cannot exonerate an empty-looking page because the row list
-comes from an envelope cache that reconciles on the page's first long poll.
-Check the mailbox over IMAP (`SELECT INBOX` → `MESSAGES = 50`) and the render
-through the app.
-
-**Corrected 2026-11-19.** This paragraph used to say "re-seed before you
-capture": `TestFixtureCorpusSeedAndReset` reset `test1`'s INBOX, so a screenshot
-taken after a full suite run showed an empty mailbox. The fixture test now owns a
-folder instead of INBOX, which removes the trap and the workaround with it.
-
-## The URL names the page
-
-Every navigation writes the URL a reader would bookmark: select Archive, open a
-message, press Back, and you land on Archive rather than on the last URL the
-browser knew. The contract:
-
-- **Folder selection pushes its page URL.** The folder anchor's `href` was
-  already `/mail?folder=…`; it now carries `hx-push-url="true"`, so Back from a
-  message returns to that folder. Attention folders ride the same anchor.
-- **The pager keeps two URLs.** `hx-get` is the list fragment route (the swap),
-  while `href` and `hx-push-url` are the mail page (`PrevPageURL`/`NextPageURL`).
-  A browser without htmx therefore follows a page URL, not a fragment.
+- **Folder selection, message open, Previous/Next and Back push.** The folder
+  anchor and the row's `.message-link` carry `hx-push-url` beside their `hx-get`,
+  so Back from a message returns to that folder. Back pushes the origin's page
+  URL, which travels in the message URL as a `back` parameter: a list origin
+  carries the filtered list URL, a search origin the full search URL, and
+  `resolveBackTarget` accepts only a same-origin `/mail/` path.
+- **The pager keeps two URLs.** `hx-get` is the fragment route (the swap), while
+  `href` and `hx-push-url` are the mail page (`PrevPageURL`/`NextPageURL`); a
+  browser without htmx follows the page, not the fragment.
 - **A quick-filter refinement replaces, it does not push.** The form sends a
-  `refine=1` marker; the list route answers with `HX-Replace-Url` naming the mail
-  page carrying the filter, so the address bar never holds `/mail/messages…`.
-  The marker is not part of the URL.
-- **A whole-page message is the mailbox.** `Renderer.Fragment` renders the
-  message for the shell, and `mailPage.Pane`/`PaneLabel` place it in
-  `#mail-pane`; the htmx path still receives only the message fragment. A history
-  restore (htmx swaps the whole body) therefore lands on the same composition the
-  user left.
+  `refine=1` marker; the list route answers `HX-Replace-Url` naming the mail page
+  carrying the filter, so the address bar never holds `/mail/messages…` and the
+  marker itself never reaches the URL.
+- **A history restore is not an htmx request.** htmx sends
+  `HX-History-Restore-Request` and no `HX-Request`, so `web.IsHTMX` declines it
+  and the restore gets a whole page — the composition the user left.
+- **Compose is the one surface with no history entry**: it swaps `#mail-pane` and
+  pushes nothing, so Back leaves the mailbox rather than reopening the draft.
+  Settings, Contacts, Filters, Calendar and Search are locations, reached by a
+  plain link or a pushed swap, each rendering one document.
 
-Still out of scope, and unchanged: Compose, Settings, Filters, Contacts and
-Calendar render into the pane with no history entry, so Back leaves the app
-rather than returning to the list; their whole-page renders have no shell.
-Giving those surfaces URLs needs a shell that can host an arbitrary pane and a
-decision about whether a pane is a location. The audit that produced it, including the
-defects it does not fix, is recorded in
-[the v1.7.1 release notes](../CHANGELOG.md#release-v1.7.1).
+## The service worker
 
-## Service worker
+`static/sw.js` ([ADR-0014](adr/0014-offline-service-worker.md)) caches public
+static assets only. The shell it precaches (the stylesheet, some of the scripts,
+the icons, `manifest.webmanifest`, `offline.html`) is served cache-first, and a
+same-origin `/static/` miss fills the cache on the way through. It deliberately
+refuses everything else: a navigation goes to the network every time and is never
+stored, because a rendered page is authenticated content carrying message text
+and a session CSRF token; when the network is gone the worker answers
+`offline.html`, which says mail is not available offline. htmx fragments are not
+intercepted — a cached fragment would show the previous result for every click —
+and non-GET and cross-origin requests are left alone. Caches older versions
+filled with rendered mail are deleted on activate and again on every session-end
+signal, which `static/pwa.js` posts from a sign-out, a sign-in and the appearance
+of the sign-in form.
 
-The client is deliberately thin (ADR-0006), with one browser-side component: a service worker (`static/sw.js`, see
-[ADR-0014](adr/0014-offline-service-worker.md)). It precaches the shell and
-whole-page navigations so a visited page stays readable offline; it never
-intercepts htmx fragments or mutations, because a fragment is an interactive
-answer and a cached one would show the previous result for every click. A failed
-fragment therefore surfaces as a network error, not a stale pane.
+## One breakpoint
 
-## Consequence for plugins
+The stylesheet has one layout breakpoint, `max-width: 48rem`, and `static/nav.js`
+watches the same number. Below it the mail pane grid stacks, the folder pane
+becomes a chip strip, the message row becomes the single line of the phone row,
+the calendar's month grid becomes one column of days, the account pages drop to
+one column, the message view folds its lower-frequency actions behind a
+`<details>`, and the control scale takes its second step
+(`--control-height-touch`).
 
-Because the transport is HTML fragments, a plugin contributes UI by serving a
-server-rendered partial into a named container slot rather than by shipping a
-client-side component. That keeps plugin UI inside the trusted server layer and
-matches Roundcube's `template_container` model. v1 loads no plugins, and
-[ADR-0004](adr/0004-plugin-seams-not-plugins.md) records that decision and the
-hook bus designs that were declined.
+Two component-scoped width queries sit beside it, both derived from their own
+measures rather than chosen: the app bar's session menu folds at `44rem`, where
+its row would otherwise wrap, and the contacts page splits at `50.25rem`, the
+width at which form, gap and list floor first fit its column.

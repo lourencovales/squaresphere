@@ -423,9 +423,10 @@ the fragment that opens the swap is itself the region's replacement and so no
 longer carries the page's id — the contacts confirmation. Navigation between
 pages is a plain link or a whole-page swap, never a fragment pretending to be a
 page. Where a swap replaces the control that opened it, the fragment's root
-carries `data-focus-after-swap` and `static/ui.js` moves focus to its heading,
-so a swap never drops focus to `body`; a swap that only re-renders the region
-under the control leaves focus on the control, which htmx restores by id.
+carries `data-focus-after-swap`, whose target order is specified in
+[`frontend.md`](frontend.md#focus-after-a-self-replacing-swap); a swap that only
+re-renders the region under the control leaves focus on the control, which htmx
+restores by id.
 
 `internal/server/swap_census_internal_test.go` is the guard: it lists every htmx
 site with its target, swap and answer shape (`testdata/swap-census.txt`), and
