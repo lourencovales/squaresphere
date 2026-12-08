@@ -13,7 +13,9 @@ Dovecot, Postfix and Postgres stay exactly as they are.
 | --- | --- |
 | ![The mailbox: folder list, message list and the reading pane, light theme](docs/img/mail-light.png) | ![The same mailbox in the dark theme](docs/img/mail-dark.png) |
 
-![Reading a message: the action row, quoted text and the keyboard footer](docs/img/message-light.png)
+| Reading a message, light | Reading a message, dark |
+| --- | --- |
+| ![Reading a message: the action row, quoted text and the keyboard footer](docs/img/message-light.png) | ![The same message in the dark theme](docs/img/message-dark.png) |
 
 ## What it does
 
