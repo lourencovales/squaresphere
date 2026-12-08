@@ -212,11 +212,39 @@ the sign-in page.
 
 - **Behind nginx/caddy (recommended).** Leave `server.tls` off, bind to
   `127.0.0.1:8080`, set `server.base_url` to the public HTTPS URL, and set
-  `server.trusted_proxies` to the proxy's address so login rate limiting sees
-  the real client IP. Caddy needs nothing beyond `reverse_proxy 127.0.0.1:8080`
-  for a public hostname; nginx needs the usual `proxy_set_header Host`,
-  `X-Forwarded-For`, and `X-Forwarded-Proto https` (the message iframe CSP
-  derives its origin from `X-Forwarded-Proto`, so this must be correct).
+  `server.trusted_proxies` to the proxy's address (same host: `127.0.0.1`) so
+  login rate limiting sees the real client IP. The parts that should be there:
+
+  ```caddyfile
+  # Caddyfile — TLS and ACME are automatic; nothing else is needed.
+  webmail.example.com {
+  	reverse_proxy 127.0.0.1:8080
+  }
+  ```
+
+  ```nginx
+  # nginx — the https server block for the public hostname; the certificate
+  # directives are the usual ones and are not repeated here.
+  server {
+      listen 443 ssl;
+      server_name webmail.example.com;
+
+      location / {
+          proxy_pass http://127.0.0.1:8080;
+          proxy_set_header Host $host;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          # The message iframe's CSP derives its origin from this header:
+          proxy_set_header X-Forwarded-Proto $scheme;
+          # /mail/updates holds a long poll open for ~25 s; nginx's default
+          # proxy_read_timeout (60 s) already covers it, so nothing to set.
+      }
+  }
+  ```
+
+  Caddy sets `Host`, `X-Forwarded-For` and `X-Forwarded-Proto` itself; nginx
+  needs the three headers above, and `X-Forwarded-Proto https` must actually
+  say https — the message iframe CSP derives its origin from it, so a wrong
+  value breaks HTML mail rather than the proxy handshake.
 - **Direct TLS.** Set `server.tls.enabled = true` with `tls.cert_file` and
   `tls.key_file`, and `listen_addr` on the public interface. The listener then
   speaks TLS 1.2+ and nothing else: a certificate or key that cannot be loaded
