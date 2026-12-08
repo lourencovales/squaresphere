@@ -8,12 +8,17 @@ released version needs a heading in exactly that form and exactly one marker.
 
 ## [v2.0] - unreleased
 
+Entries land here as they ship; the beta's content is the [v2.0-beta] section
+below, and this section carries what changes after that tag.
+
+## [v2.0-beta] - 2026-12-08
+
 <a id="release-v2.0"></a>
 
 The 2.0 line's contract is the v1.0 one restated: the 1.x promises carry over,
-with the changes below. Entries land here as they ship, so a 1.x release does not
-carry a 2.0-line break, and `docs/compatibility.md` names this heading as the
-version a change belongs to.
+with the changes below. Entries landed here as they shipped; a change that
+breaks a frozen interface still needs an ADR naming it
+([docs/compatibility.md](docs/compatibility.md)).
 
 - **Breaking — `GET /help` is gone.** The keyboard-shortcut page was removed at
   operator direction, and the removal landed in the v1.11 working tree ahead of
