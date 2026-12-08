@@ -123,7 +123,10 @@ from the other retired ids, and decode to 32 bytes.
 ### Rotating the session encryption key
 
 `webmail-rotate-key` re-encrypts every session vault row under the active key.
-Run it against a **stopped or quiesced server**:
+The binary is built from the same checkout as the server (`go build -o
+webmail-rotate-key ./cmd/webmail-rotate-key`, or the full install block in
+[`deployment.md`](deployment.md#1-install)); run it against a **stopped or
+quiesced server**:
 
 1. Generate the new key: `openssl rand -base64 32`.
 2. Stop the webmail server.

@@ -20,7 +20,7 @@ restating it.
 
 | Document | What it answers |
 | --- | --- |
-| [`README.md`](../README.md) | What it is, how to run it, how it compares, and the way into every other document. |
+| [`README.md`](../README.md) | What it is, what it does, how to run it, and the way into every other document. |
 | [`deployment.md`](deployment.md) | Prerequisites, database, systemd, TLS, Dovecot/Postfix, backup, upgrades. |
 | [`configuration.md`](configuration.md) | Every key, its `WEBMAIL_*` override and its default. |
 | [`compatibility.md`](compatibility.md) | What is frozen, how it may change, and the support envelope. |

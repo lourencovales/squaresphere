@@ -9,42 +9,31 @@ where it already is.
 One Go binary replaces the nginx + php-fpm + Roundcube tier of that stack;
 Dovecot, Postfix and Postgres stay exactly as they are.
 
+| Light | Dark |
+| --- | --- |
+| ![The mailbox: folder list, message list and the reading pane, light theme](docs/img/mail-light.png) | ![The same mailbox in the dark theme](docs/img/mail-dark.png) |
+
+![Reading a message: the action row, quoted text and the keyboard footer](docs/img/message-light.png)
+
 ## What it does
 
-Both have the everyday surface: folders, message lists, reading,
-compose/reply/forward, drafts, attachments, search, delete/star/move, keyboard
-shortcuts, settings and light/dark theme. The table below covers only where the
-two differ: Roundcube ships calendar, address book, invitations and reminders as
-separate plugins.
+The everyday surface: folders, message lists, reading — HTML mail renders in a
+sandboxed frame — compose, reply, forward, drafts, attachments, search, delete,
+star, move, keyboard shortcuts, settings, and light and dark themes. Sessions,
+settings and caches live in Postgres by default; an embedded SQLite backend is
+opt-in for single-instance installs.
 
-| Capability | Webmail | Roundcube |
-| --- | --- | --- |
-| What you deploy | one Go binary, assets and templates embedded, TLS terminated in-process | nginx + php-fpm + a PHP application tree |
-| Read a visited page offline, installable as an app | built in (PWA) | — |
-| Address book | built in (CardDAV client) | plugin |
-| Calendar: day/week/month/agenda views, event CRUD, timezone-aware recurrence | built in (CalDAV client) | plugin |
-| Calendar invitations: send request/cancel, RSVP, apply replies | built in (iMIP) | plugin |
-| Calendar reminders | built in (`VALARM`) | plugin |
+Where a webmail usually reaches for plugins, these are built in:
 
-### Known limitations
-
-- **Calendar** — an edit applies to a single occurrence or to the whole series,
-  never "this and future". There is no calendar sharing and there are no ACLs.
-- **Invitations** — iMIP messages are unsigned: sending one asks for
-  confirmation, and a recipient cannot verify it came from you.
-- **Reminders** — `VALARM` notifications fire in the background, best-effort,
-  through the service worker.
-- **Offline** — reading only, and page-shaped: the pages you have already
-  visited. There is no client-side sync, so no offline compose and no outgoing
-  queue.
-- **Contacts and calendar are clients, not stores** — both keep their data on a
-  CardDAV/CalDAV server named by `carddav.url` / `caldav.url`; there is no local
-  fallback.
-- **No plugin loading** — v1 ships the seams and a hook bus, and loads nothing
-  ([ADR-0004](docs/adr/0004-plugin-seams-not-plugins.md)).
-- **No OpenPGP and no S/MIME** — messages are rendered and sent as they arrive.
-- **English only** — the interface is not translated, and there is no spell
-  check.
+- **Calendar** — day, week, month and agenda views, event creation and editing,
+  timezone-aware recurrence.
+- **Address book** — a CardDAV client against your existing DAV server.
+- **Invitations** — iMIP: send a meeting request or cancellation, RSVP to one,
+  and have a reply update the event.
+- **Reminders** — `VALARM` notifications fire in the background through the
+  service worker.
+- **Offline reading** — the app installs as a PWA and serves the pages you have
+  already visited with no network.
 
 ## Quickstart
 
@@ -82,11 +71,27 @@ The defaults put Dovecot, submission and Postgres on localhost; `WEBMAIL_IMAP_HO
 [`config.example.toml`](config.example.toml) is the same set as a copyable file.
 
 For a real deployment — systemd, TLS, Dovecot/Postfix notes, the optional SQLite
-backend, backup, upgrades — read [`docs/deployment.md`](docs/deployment.md). The
-integration suite runs against a real mail server and Postgres: it reads its
-credentials from `$WEBMAIL_DEV_ENV` (a file outside the repo, chmod 600) and
-skips cleanly when that is absent, and `scripts/seed-mail.sh` /
-`scripts/reset-mail.sh` populate and clear the fixture corpus.
+backend, backup, upgrades — read [`docs/deployment.md`](docs/deployment.md).
+
+## Known limitations
+
+- **Calendar** — an edit applies to a single occurrence or to the whole series,
+  never "this and future". There is no calendar sharing and there are no ACLs.
+- **Invitations** — iMIP messages are unsigned: sending one asks for
+  confirmation, and a recipient cannot verify it came from you.
+- **Reminders** — `VALARM` notifications are best-effort: they fire through the
+  service worker, which the browser may not schedule.
+- **Offline** — reading only, and page-shaped: the pages you have already
+  visited. There is no client-side sync, so no offline compose and no outgoing
+  queue.
+- **Contacts and calendar are clients, not stores** — both keep their data on a
+  CardDAV/CalDAV server named by `carddav.url` / `caldav.url`; there is no local
+  fallback.
+- **No plugin loading** — the seams and the hook bus exist, and nothing loads
+  through them ([ADR-0004](docs/adr/0004-plugin-seams-not-plugins.md)).
+- **No OpenPGP and no S/MIME** — messages are rendered and sent as they arrive.
+- **English only** — the interface is not translated, and there is no spell
+  check.
 
 ## Docs
 
@@ -111,6 +116,9 @@ go build ./...
 go vet ./...
 go test ./...
 ```
+
+The integration suite runs against a real mail server and Postgres; it skips
+cleanly when their credentials are absent. The unit tests need nothing but Go.
 
 The numbers that matter, how they were measured and on what hardware are in
 [`docs/benchmarks.md`](docs/benchmarks.md); the settings that move them, with

@@ -31,7 +31,7 @@ Everything below is exercised by the same gate CI runs:
 
 | You need | Why | Runbook |
 | --- | --- | --- |
-| Go 1.27.1 or later and a checkout | to build the three binaries | [Install](#1-install) |
+| Go 1.27.1 or later and a checkout | to build the four binaries | [Install](#1-install) |
 | A Postgres database, or local disk for SQLite | sessions, settings and the envelope/render caches; the mail itself stays in Dovecot | [Install](#1-install) |
 | An IMAP account over TLS (993, or STARTTLS) | every page reads through it | [Configure Dovecot](#5-configure-dovecot) |
 | An SMTP submission account (587, STARTTLS) | sending, save-to-Sent, invitations | [Install](#1-install) |
@@ -49,11 +49,15 @@ The module targets Go 1.27.1 or later. From a clean checkout:
 go build -o /usr/local/bin/webmail ./cmd/webmail
 go build -o /usr/local/bin/webmail-migrate ./cmd/migrate
 go build -o /usr/local/bin/webmail-migrate-store ./cmd/webmail-migrate-store
+go build -o /usr/local/bin/webmail-rotate-key ./cmd/webmail-rotate-key
 ```
 
 `cmd/webmail` is the server; `cmd/migrate` applies pending Postgres migrations
 and exits; `cmd/webmail-migrate-store` copies a SQLite deployment's data into
-Postgres ([Migrating SQLite to Postgres](#migrating-sqlite-to-postgres)) and is only needed for that one-time move. The frontend assets (htmx, CSS, JS, templates) are embedded in the
+Postgres ([Migrating SQLite to Postgres](#migrating-sqlite-to-postgres)) and is only needed for that one-time move;
+`cmd/webmail-rotate-key` re-encrypts the session vault when you rotate the
+session encryption key ([Rotating the session encryption key](configuration.md#rotating-the-session-encryption-key)),
+run offline while the server is stopped — never on the request path. The frontend assets (htmx, CSS, JS, templates) are embedded in the
 server binary, so there is no asset-copy step and no npm build.
 
 To verify a checkout before installing, the one-command gate is:
