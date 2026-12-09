@@ -193,7 +193,7 @@ func TestReminderSweepDeliversDueAlarms(t *testing.T) {
 	if got := fix.sender.bodies[0].Body; got != "Standup" {
 		t.Errorf("payload body = %q, want the event summary", got)
 	}
-	if _, err := time.Parse(time.RFC3339, fix.sender.bodies[0].StartsAtISO); err != nil {
+	if _, err := time.Parse(time.RFC3339, fix.sender.bodies[0].FiresAtISO); err != nil {
 		t.Errorf("payload start is not RFC 3339: %v", err)
 	}
 	if len(fix.store.touchIDs) != 1 || fix.store.touchIDs[0] != 3 {

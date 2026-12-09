@@ -196,6 +196,17 @@ func WithPush(store push.Store, sender push.Sender, publicKey string) Option {
 	return func(s *Server) { s.pushStore, s.pushSender, s.pushPublicKey = store, sender, publicKey }
 }
 
+// WithPushIf is WithPush gated on enabled, so an unconfigured deployment
+// wires nothing: the settings page reports the feature off and the subscribe
+// endpoint refuses, instead of accepting a subscription no sweep would serve.
+// The no-op option is a valid Option — Option is a func(*Server).
+func WithPushIf(enabled bool, store push.Store, sender push.Sender, publicKey string) Option {
+	if !enabled {
+		return func(*Server) {}
+	}
+	return WithPush(store, sender, publicKey)
+}
+
 // WithRenderCache supplies the sanitized-body cache the message view renders
 // through. A server built without it uses a bounded default cache; a nil cache
 // is ignored.

@@ -187,12 +187,22 @@ self.addEventListener("periodicsync", function (event) {
   event.waitUntil(requestAlarms());
 });
 
-// Clicking a reminder focuses the app (or opens the calendar).
+// Clicking a reminder focuses the app (or opens the calendar). Push
+// reminders prefer the calendar surface; a notification carrying no path is
+// either kind, so the focus order is: any app window, else open /calendar.
 self.addEventListener("notificationclick", function (event) {
   event.notification.close();
   const path = (event.notification.data && event.notification.data.path) || "/calendar";
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (clients) {
+      // Prefer the notification's own surface, then any app window.
+      for (let i = 0; i < clients.length; i++) {
+        try {
+          if (new URL(clients[i].url).pathname.startsWith(path)) {
+            return clients[i].focus();
+          }
+        } catch (e) { /* a client URL that does not parse is skipped */ }
+      }
       for (let i = 0; i < clients.length; i++) {
         if (clients[i].url.startsWith(self.location.origin)) {
           return clients[i].focus();
@@ -321,46 +331,26 @@ self.addEventListener("push", (event) => {
   const title = payload.title || "Calendar reminder";
   const options = {
     body: payload.body || "",
-    data: { startsAt: payload.starts_at || "" },
+    data: { firesAt: payload.fires_at || "" },
     tag: "webmail-reminder", // one pending reminder replaces the previous
   };
   event.waitUntil(
     (async () => {
       const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-      // A client's URL can be anything the browser has open (extension
-      // pages included), so every parse is guarded: an unparseable URL is
-      // not the app, which is the only question being asked.
-      const isApp = (c) => {
+      // The local scheduler owns reminders where a calendar page posted its
+      // alarm schedule (its timers are live here in the worker) — a push
+      // there would double-notify. A /mail page owns nothing: dropping the
+      // push there would lose the reminder entirely.
+      const schedulerOwns = alarmTimers.size > 0 || clients.some(function (c) {
         try {
-          return new URL(c.url).pathname.startsWith("/mail");
+          return new URL(c.url).pathname.startsWith("/calendar");
         } catch {
           return false;
         }
-      };
-      const appOpen = clients.some(isApp);
-      if (appOpen) return; // the page's own scheduler owns reminders there
+      });
+      if (schedulerOwns) return;
       await self.registration.showNotification(title, options);
     })()
   );
 });
 
-self.addEventListener("notificationclick", (event) => {
-  event.notification.close();
-  event.waitUntil(
-    (async () => {
-      const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-      for (const client of clients) {
-        let isCalendar = false;
-        try {
-          isCalendar = new URL(client.url).pathname.startsWith("/calendar");
-        } catch {
-          isCalendar = false;
-        }
-        if (isCalendar) {
-          return client.focus();
-        }
-      }
-      return self.clients.openWindow("/calendar");
-    })()
-  );
-});

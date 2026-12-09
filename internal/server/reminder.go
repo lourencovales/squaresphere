@@ -30,20 +30,14 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/push"
 )
 
-// reminderWindow is how far ahead of now the sweep looks for alarms: wide
-// enough that a sweep interval can never skip past one, narrow enough that a
-// user's calendar query stays cheap. The sweep runs each interval, so the
-// window needs to cover only one interval plus jitter.
-const reminderWindow = 2 * time.Minute
-
 // reminderPayload is the JSON body pushed to the service worker: enough for a
 // notification without leaking the calendar's contents. The service worker
-// shows title and body; starts carries the event's local start so the
-// notification can say when.
+// shows title and body; fires_at is the alarm's own instant, so the
+// notification can say when it is due.
 type reminderPayload struct {
-	Title       string `json:"title"`
-	Body        string `json:"body"`
-	StartsAtISO string `json:"starts_at"`
+	Title      string `json:"title"`
+	Body       string `json:"body"`
+	FiresAtISO string `json:"fires_at"`
 }
 
 // ReminderCalendarSource is the calendar seam the sweep reads: the same
@@ -123,6 +117,10 @@ func (s *ReminderSweeper) Run(ctx context.Context) {
 func (s *ReminderSweeper) sweepOnce(ctx context.Context) {
 	now := time.Now()
 	windowFrom := s.lastSweep
+	// The window advances before the work: a sweep's failure is logged and the
+	// loop continues, and re-reading the same window next time would retry a
+	// window's alarms once per failure. The best-effort contract accepts the
+	// lost interval; what it never does is double-fire.
 	s.lastSweep = now
 
 	userIDs, err := s.cfg.Store.Users(ctx)
@@ -182,9 +180,9 @@ func (s *ReminderSweeper) deliver(ctx context.Context, userID int64, due []DueRe
 	for _, sub := range subs {
 		for _, r := range due {
 			body, err := json.Marshal(reminderPayload{
-				Title:       "Calendar reminder",
-				Body:        r.Summary,
-				StartsAtISO: r.FireTime.Format(time.RFC3339),
+				Title:      "Calendar reminder",
+				Body:       r.Summary,
+				FiresAtISO: r.FireTime.Format(time.RFC3339),
 			})
 			if err != nil {
 				// Marshal of a plain struct with fixed field types cannot fail;
@@ -197,9 +195,12 @@ func (s *ReminderSweeper) deliver(ctx context.Context, userID int64, due []DueRe
 			case err == nil:
 				_ = s.cfg.Store.Touch(ctx, sub.ID)
 			case errors.Is(err, push.ErrGone):
+				// One durable verdict per subscription: prune and stop — the
+				// remaining alarms would each fail gone and re-delete.
 				s.logger.InfoContext(ctx, "reminder: pruning expired push endpoint",
 					"user_id", userID, "endpoint", sub.Endpoint)
 				_ = s.cfg.Store.Delete(ctx, sub.ID)
+				break
 			default:
 				s.logger.WarnContext(ctx, "reminder: deliver",
 					"user_id", userID, "error", err)

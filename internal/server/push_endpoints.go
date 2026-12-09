@@ -34,6 +34,9 @@ func (s *Server) handlePushSubscribe(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
+	// The body cap lands before ParseForm, so it bounds what the handler
+	// reads; a chunked request has no ContentLength to check after the fact.
+	r.Body = http.MaxBytesReader(w, r.Body, maxSubscribeBody)
 	if err := r.ParseForm(); err != nil || !validCSRF(r, user.CSRFToken) {
 		s.renderError(w, r, http.StatusForbidden, sessionExpiredError)
 		return
@@ -48,10 +51,6 @@ func (s *Server) handlePushSubscribe(w http.ResponseWriter, r *http.Request) {
 	endpoint := strings.TrimSpace(r.PostFormValue("endpoint"))
 	p256dh := strings.TrimSpace(r.PostFormValue("keys_p256dh"))
 	auth := strings.TrimSpace(r.PostFormValue("keys_auth"))
-	if r.ContentLength > maxSubscribeBody {
-		s.renderError(w, r, http.StatusBadRequest, "The subscription could not be read.")
-		return
-	}
 	body := struct{ Endpoint, P256dh, Auth string }{endpoint, p256dh, auth}
 	if body.Endpoint == "" || !strings.HasPrefix(body.Endpoint, "https://") {
 		// RFC 8030: a push service is an HTTPS origin. Anything else is not a

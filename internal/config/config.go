@@ -613,6 +613,12 @@ func (c *Config) validate() error {
 		errs = append(errs, errors.New("push.vapid_public_key and push.vapid_private_key must be set together"))
 	}
 	if c.Push.PublicKey != "" {
+		// RFC 8292 §2.2: the VAPID sub claim must be a non-empty mailto: or
+		// https: URL, and webpush-go sends exactly that — an empty subject
+		// would make every delivery refused after a startup that "succeeded".
+		if u := c.Push.Subject; u == "" || !(strings.HasPrefix(u, "mailto:") || strings.HasPrefix(u, "https://")) {
+			errs = append(errs, errors.New("push.vapid_subject must be a mailto: or https: URL when push is configured"))
+		}
 		pub, err := base64.RawURLEncoding.DecodeString(c.Push.PublicKey)
 		if err != nil || len(pub) != 65 {
 			errs = append(errs, fmt.Errorf("push.vapid_public_key must be base64url of a 65-byte P-256 public point"))

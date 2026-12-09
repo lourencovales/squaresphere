@@ -315,11 +315,11 @@ func run(ctx context.Context) error {
 		// password, never a second credential.
 		server.WithCalendar(calendar.NewFactory(cfg.CalDAV.URL).
 			WithCalendarName(cfg.CalDAV.CalendarName)),
-		// Web Push reminders (ticket 6): subscriptions persist in the same
-		// storage backend; delivery authenticates with the configured VAPID
-		// keypair. Unconfigured, the subscribe endpoint says so and the
-		// in-page notifications remain.
-		server.WithPush(backend.Push, push.NewSender(push.SenderConfig{
+		// Web Push reminders (ticket 6): wired only when the VAPID keypair is
+		// configured — unconfigured, the settings page says the feature is off
+		// and the subscribe endpoint refuses, so nothing accepts a
+		// subscription no sweep would serve.
+		server.WithPushIf(cfg.Push.Enabled(), backend.Push, push.NewSender(push.SenderConfig{
 			PublicKey:  cfg.Push.PublicKey,
 			PrivateKey: cfg.Push.PrivateKey,
 			Subject:    cfg.Push.Subject,
