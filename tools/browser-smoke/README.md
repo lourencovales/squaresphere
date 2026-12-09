@@ -16,7 +16,7 @@ credentials from `$WEBMAIL_DEV_ENV` at runtime.
 `smoke`, `diag` and `shots` default to the app at `http://127.0.0.1:8080`:
 `shots` takes `-base` (else `SQUARESPHERE_SMOKE_BASE`), `smoke` honours
 `SQUARESPHERE_SMOKE_BASE`, and `diag` takes no override. `geometry` has **no
-default** — it requires an explicit `-base` (else `WEBMAIL_SMOKE_BASE`) and
+default** — it requires an explicit `-base` (else `SQUARESPHERE_SMOKE_BASE`) and
 exits 2 with the command to run when neither is set; see
 [The geometry baseline](#the-geometry-baseline). The browser and credential
 plumbing they share lives in the `probe` package.

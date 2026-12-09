@@ -159,7 +159,7 @@ func BenchmarkIdleWakeToEvent(b *testing.B) {
 		// appearing in the recorder's body: readable while the handler runs.
 		deadline := time.After(5 * time.Second)
 		for {
-			if strings.Contains(rec.Body.String(), "event: webmail:change") {
+			if strings.Contains(rec.Body.String(), "event: "+realtimeEvent) {
 				break
 			}
 			select {

@@ -167,7 +167,7 @@ func awaitFrame(t *testing.T, r *bufio.Reader, want func(frame string) bool, fai
 	}
 }
 
-// awaitChangeEvent returns the data payload of the next webmail:change frame.
+// awaitChangeEvent returns the data payload of the next squaresphere:change frame.
 func awaitChangeEvent(t *testing.T, r *bufio.Reader, failure string) string {
 	t.Helper()
 	frame := awaitFrame(t, r, func(block string) bool {

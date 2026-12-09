@@ -2,7 +2,7 @@
 // surfaces for visual review. It is an agent-run, on-demand diagnostic like
 // its siblings smoke and diag: deliberately not wired into go test or CI.
 //
-// It addresses the app at WEBMAIL_SMOKE_BASE (default http://127.0.0.1:8080),
+// It addresses the app at SQUARESPHERE_SMOKE_BASE (default http://127.0.0.1:8080),
 // logs in with the test credentials from /home/claude/webmail-dev/dev.env,
 // and renders each surface at the widths the v1.7 grammar acceptance names
 // (1440×900, 390×844, 3072×1728), the 820×1180 band and the 2560×1440 large
@@ -151,7 +151,7 @@ var viewports = []viewport{
 }
 
 func main() {
-	baseFlag := flag.String("base", "", "app base URL (default WEBMAIL_SMOKE_BASE or "+appBase+")")
+	baseFlag := flag.String("base", "", "app base URL (default SQUARESPHERE_SMOKE_BASE or "+appBase+")")
 	outDir := flag.String("out", "shots", "output directory for PNGs")
 	pagesFlag := flag.String("pages", "", "comma-separated subset of pages (default all)")
 	flag.Parse()

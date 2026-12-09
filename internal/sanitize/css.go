@@ -164,7 +164,7 @@ func safeStyleValue(value string) bool {
 }
 
 // safePositionValue allows only the positioning modes that cannot lift a
-// message element over the webmail chrome. fixed, sticky and absolute are the
+// message element over the Squaresphere chrome. fixed, sticky and absolute are the
 // phishing-overlay primitives from the research brief and are dropped.
 func safePositionValue(value string) bool {
 	return slices.Contains([]string{"static", "relative"}, strings.TrimSpace(value))

@@ -2,7 +2,7 @@ package sanitize
 
 import "testing"
 
-// hostileProbes is the sanitizer bypass corpus that production webmail
+// hostileProbes is the sanitizer bypass corpus that production Squaresphere
 // sanitizers have failed against (docs/research/01-html-sanitization.md §1.5,
 // §3.1, §4.1): SVG feImage, SMIL animate, unquoted url() injection,
 // script-scheme URLs, CSS var()/env()/image-set() indirection and fixed/sticky/

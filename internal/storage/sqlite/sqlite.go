@@ -106,7 +106,7 @@ func Open(ctx context.Context, path string) (*DB, error) {
 func (d *DB) Close() { d.db.Close() }
 
 // envOFDLocking is the driver's own switch for Linux OFD locks. The driver
-// reads it once, when the package initializes, so webmail honours it as an
+// reads it once, when the package initializes, so Squaresphere honours it as an
 // escape hatch instead of overriding it (see enableOFDLocking).
 const envOFDLocking = "MODERNC_SQLITE_OFD_LOCK"
 

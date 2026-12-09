@@ -23,7 +23,7 @@ var quotePolicy = buildEmailPolicy()
 // <img> is then removed. A quote can carry no working image: a cid: reference
 // points at a part the reply does not attach, and a remote src is a tracking
 // pixel or a phishing asset loaded by every recipient of the reply, the
-// laundering vector the webmail's own reader deliberately blocks. Removing
+// laundering vector Squaresphere's own reader deliberately blocks. Removing
 // images is right for a quote, and it is also the one thing the policy alone
 // cannot express.
 //

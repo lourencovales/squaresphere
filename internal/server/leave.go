@@ -13,7 +13,7 @@ const leaveBackFallback = "/mail"
 
 // leaveTarget validates the destination a message link carried, failing closed.
 // Only an absolute http or https URL with a non-empty host and no embedded
-// credentials is a page this webmail will offer to open: javascript:, data:,
+// credentials is a page this Squaresphere will offer to open: javascript:, data:,
 // file:, a scheme-relative //host (no scheme), a relative path, a control byte
 // and a userinfo that would make the host the reader sees differ from the host
 // the browser visits are all refused. A backslash is refused too — browsers read

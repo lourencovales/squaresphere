@@ -16,7 +16,7 @@ import (
 // TestPartHandlerRefusesInlineSVG proves the inline cid-image endpoint never
 // serves image/svg+xml inline: an SVG is a scriptable document, so it is
 // demoted to an octet-stream attachment (like text/html) instead of rendering
-// on the webmail's own origin. Every other image/* type stays inline, and the
+// on Squaresphere's own origin. Every other image/* type stays inline, and the
 // declared media type is matched case-insensitively, ignoring surrounding
 // whitespace and any parameters.
 func TestPartHandlerRefusesInlineSVG(t *testing.T) {

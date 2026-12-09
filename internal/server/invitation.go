@@ -253,7 +253,7 @@ func formatPerson(p *calendar.Organizer) string {
 // sender-controlled in the iMIP path, so a separator, a leading dot, an empty
 // value, or a control character is refused: url.PathEscape would leave a
 // separator as `%2F`/`%5C`, which a DAV server that decodes it could read as a
-// traversal, and a dot-prefixed name is not a resource the webmail wrote. The
+// traversal, and a dot-prefixed name is not a resource Squaresphere wrote. The
 // error is errCalendarWrite so the caller refuses the write as it would any
 // other failed store operation.
 func calendarUIDComponent(uid string) (string, error) {
