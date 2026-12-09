@@ -29,10 +29,18 @@ import (
 
 const (
 	// DefaultIdleReissue is how long the watcher lets one IDLE run before it
-	// ends the command and issues it again. It stays under RFC 2177's 30-minute
-	// window, and under the go-imap client's own 28-minute restart, so the
-	// watcher — not the library — owns the re-issue.
-	DefaultIdleReissue = 29 * time.Minute
+	// ends the command and issues it again. It MUST stay below go-imap's
+	// internal idleRestartInterval (28 * time.Minute in v2.0.0-beta.9): the
+	// library's IdleCommand manager does not watch its child's completion, so
+	// a server that ends the IDLE itself (Dovecot aborts one) leaves Wait()
+	// blind until the manager's own timer fires — with our cycle shorter, our
+	// re-issue always ends the IDLE first, and a server-initiated end costs at
+	// most one cycle of blindness instead of a silent multi-minute stall
+	// (the 2026-12-09 incident: 289 seconds of no commands after the last
+	// DONE, the watcher deaf until the tab closed). It also stays under RFC
+	// 2177's 30-minute window, so the watcher — not the library — owns the
+	// re-issue.
+	DefaultIdleReissue = 25 * time.Minute
 
 	// DefaultStopGrace bounds how long Stop waits for the IDLE command to
 	// acknowledge its DONE. A peer that never answers — a half-open socket left
@@ -81,6 +89,12 @@ type Watcher struct {
 	logger      *slog.Logger
 
 	pool *Pool
+
+	// lastUIDValidity is the UIDVALIDITY generation the watcher last saw on
+	// this mailbox: the reset signal's baseline, compared in ensureSelected so
+	// a fresh dial after a discarded broken connection still publishes a reset
+	// to the consumer when the generation changed.
+	lastUIDValidity uint32
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -188,11 +202,25 @@ func (w *Watcher) run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if err == nil {
-			return
-		}
 		if errors.Is(err, ErrPoolClosed) {
 			return
+		}
+		if err == nil {
+			if reissued {
+				// The timer path: DONE was answered, re-issue immediately as
+				// always.
+				backoff = w.backoffMin
+				continue
+			}
+			// A server-initiated IDLE end: the tagged completion arrived without
+			// this client's DONE. This used to return, which retired the watcher
+			// silently — the 2026-12-09 incident's 289-second command gap — so
+			// now it re-issues, paced by the minimum backoff in case a server
+			// aborts every IDLE the moment it opens.
+			if !sleepCtx(ctx, w.backoffMin) {
+				return
+			}
+			continue
 		}
 		if reissued {
 			backoff = w.backoffMin
@@ -254,11 +282,16 @@ func (w *Watcher) ensureSelected(ctx context.Context, conn *Conn) error {
 		if _, err := conn.Select(ctx, w.mailbox); err != nil {
 			return fmt.Errorf("imap: watcher select %q: %w", w.mailbox, err)
 		}
-		return nil
 	}
-	if conn.UIDValidityChanged() {
+	// The generation check is the watcher's own, against the last UIDVALIDITY
+	// it saw. The pool's revive path signals a reconnect through the conn's
+	// changed flag, but a fresh dial — the path a discarded broken connection
+	// takes — only carries the new generation on the conn, so the flag alone
+	// misses it and the consumer would keep its stale cache.
+	if w.lastUIDValidity != 0 && conn.uidValidity != w.lastUIDValidity {
 		w.bus.Publish(updates.Event{Mailbox: w.mailbox, Kind: updates.KindReset})
 	}
+	w.lastUIDValidity = conn.uidValidity
 	return nil
 }
 
@@ -268,6 +301,10 @@ func (w *Watcher) ensureSelected(ctx context.Context, conn *Conn) error {
 func (w *Watcher) idle(ctx context.Context, conn *Conn) (bool, error) {
 	cmd, err := conn.Client().idle()
 	if err != nil {
+		// The IDLE command never reached the wire in a shape the server could
+		// answer; the stream's state is unknown, so the connection must not be
+		// pooled for the next caller.
+		conn.markBroken()
 		return false, fmt.Errorf("imap: watcher idle %q: %w", w.mailbox, err)
 	}
 	done := make(chan error, 1)
@@ -300,15 +337,28 @@ func (w *Watcher) idle(ctx context.Context, conn *Conn) (bool, error) {
 		select {
 		case <-done:
 		case <-time.After(w.stopGrace):
+			// The IDLE reply is still outstanding: whether the server answers it
+			// later, or never, this connection's protocol state is not known to
+			// the pool. Marking it broken sends it to the discard path instead of
+			// the free list, so a later Close cannot surface a stale reader error
+			// and no caller inherits the reply.
+			conn.markBroken()
 			w.logger.Debug("imap: idle watcher stopped with its IDLE reply outstanding", "mailbox", w.mailbox)
 		}
 		return false, nil
 	case <-timer.C:
 		if err := cmd.Close(); err != nil {
+			conn.markBroken()
 			_ = <-done
 			return false, fmt.Errorf("imap: watcher end idle %q: %w", w.mailbox, err)
 		}
 		if err := <-done; err != nil {
+			// An IDLE that ended in error — a drop, or a response the parser could
+			// not place — leaves the reader's position unknown. Marking the
+			// connection broken sends it to the discard path at Release instead
+			// of the free list, so the reconnect dials fresh and no later Close
+			// reports the dead reader as if it were this stop's failure.
+			conn.markBroken()
 			return false, fmt.Errorf("imap: watcher idle %q: %w", w.mailbox, err)
 		}
 		return true, nil
@@ -316,6 +366,7 @@ func (w *Watcher) idle(ctx context.Context, conn *Conn) (bool, error) {
 		if ctx.Err() != nil || err == nil {
 			return false, nil
 		}
+		conn.markBroken()
 		return false, fmt.Errorf("imap: watcher idle %q: %w", w.mailbox, err)
 	}
 }
