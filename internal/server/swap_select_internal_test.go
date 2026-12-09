@@ -282,7 +282,7 @@ func jsClickTargets() []jsClickTarget {
 		{
 			file: "static/keyboard.js", snippet: "searchLink.click()",
 			selector: ".mail-search-link",
-			why: "the pane's Search control is a plain link: the click is a full-page navigation to /mail/search, no swap region involved",
+			why:      "the pane's Search control is a plain link: the click is a full-page navigation to /mail/search, no swap region involved",
 		},
 		{
 			file: "static/selection.js", snippet: "box.click()",
