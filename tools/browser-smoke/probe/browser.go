@@ -88,6 +88,17 @@ func LoadDevEnv(path string) (map[string]string, error) {
 		}
 		vals[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"'`)
 	}
+	// ADR-0034 fallback window: the dev environment file still carries the
+	// legacy WEBMAIL_ spellings, so alias them to their SQUARESPHERE_ names;
+	// an explicit new-name key wins. Removed at v2.1.
+	for k, v := range vals {
+		if rest, ok := strings.CutPrefix(k, "WEBMAIL_"); ok {
+			alias := "SQUARESPHERE_" + rest
+			if _, exists := vals[alias]; !exists {
+				vals[alias] = v
+			}
+		}
+	}
 	if len(vals) == 0 {
 		return nil, errors.New("no key/value lines found")
 	}
