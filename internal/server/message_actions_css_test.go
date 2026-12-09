@@ -39,4 +39,14 @@ func TestAppCSSMessageMorePanelAnchorsToItsDisclosure(t *testing.T) {
 	if !strings.Contains(panel, "inset-block-start: 100%") {
 		t.Errorf("the open More panel does not hang from the block-end of its containing block:\n%s", panel)
 	}
+	// The width cap must be an absolute measure. A percentage here resolves
+	// against the panel's containing block — the disclosure, barely wider than
+	// its own trigger — and clamps the menu inside its buttons (the
+	// 2026-12-09 defect).
+	if !strings.Contains(panel, "max-inline-size: var(--measure-form)") {
+		t.Errorf("the open More panel lost its measure cap; a percentage ceiling would resolve against the trigger:\n%s", panel)
+	}
+	if strings.Contains(panel, "max-inline-size: min(") {
+		t.Errorf("the open More panel's width cap mixes in a percentage, which resolves against the narrow disclosure:\n%s", panel)
+	}
 }

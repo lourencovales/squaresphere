@@ -1691,8 +1691,12 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
  * disclosure, which it therefore no longer sizes. The panel's inline end is
  * pinned to the trigger's own end, so it opens inward, toward the pane's spine,
  * and cannot run off the pane. The cap is
- * the form measure — the widest a stack of controls reads — with a 100% ceiling,
- * so a narrow pane cannot make it wider than the row it hangs from. It is painted as the sheet paints every raised surface,
+ * the form measure — the widest a stack of controls reads. A percentage
+ * ceiling is deliberately absent: it would resolve against this disclosure,
+ * which is the panel's containing block and barely wider than its own
+ * trigger, clamping the menu inside its buttons (the 2026-12-09 defect). The
+ * panel's content is a fixed set of short labels, so the measure cap alone
+ * leaves it within the pane at every width. It is painted as the sheet paints every raised surface,
  * a `surface` fill inside a one-pixel border on the `surface-muted` controls it
  * holds, and takes the third stacking rung: above the message body it covers,
  * below the skip link and the offline banner. */
@@ -1701,7 +1705,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   inset-block-start: 100%;
   inset-inline-end: 0;
   z-index: 3;
-  max-inline-size: min(var(--measure-form), 100%);
+  max-inline-size: var(--measure-form);
   margin-block-start: var(--space-1);
   flex-direction: column;
   align-items: stretch;
