@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/mail"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -686,5 +687,19 @@ func TestComposeSendSuppressesConcurrentDuplicate(t *testing.T) {
 	}
 	if got := sender.calls.Load(); got != 2 {
 		t.Errorf("Send calls after the first finished = %d, want 2", got)
+	}
+}
+
+// TestEnvelopeRecipientsDeduplicatesAcrossEAIWireForms proves internationalized
+// recipients dedupe across their U-label and A-label wire forms: one mailbox
+// typed two ways is one RCPT TO, not two.
+func TestEnvelopeRecipientsDeduplicatesAcrossEAIWireForms(t *testing.T) {
+	groups := [][]*mail.Address{
+		{&mail.Address{Address: "user@bücher.example"}},
+		{&mail.Address{Address: "user@xn--bcher-kva.example"}},
+	}
+	got := envelopeRecipients(groups...)
+	if len(got) != 1 {
+		t.Errorf("envelopeRecipients = %v, want one recipient: the two wire forms are one mailbox", got)
 	}
 }

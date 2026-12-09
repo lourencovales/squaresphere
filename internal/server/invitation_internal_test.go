@@ -1225,3 +1225,21 @@ func TestInvitationAcceptWithUnusableOrganizerKeepsTheBannerClean(t *testing.T) 
 		}
 	}
 }
+
+// TestFindAttendeeMatchesAcrossEAIWireForms proves the iMIP reply match works
+// across internationalized wire forms: an attendee stored with an A-label
+// domain is found by a reply carrying the same mailbox in U-label form, and
+// the reverse.
+func TestFindAttendeeMatchesAcrossEAIWireForms(t *testing.T) {
+	attendees := []calendar.Attendee{
+		{Address: "alice@xn--bcher-kva.example", PartStat: "NEEDS-ACTION"},
+	}
+
+	if findAttendee(attendees, map[string]bool{normalizeAddress("alice@bücher.example"): true}) == nil {
+		t.Error("a U-label reply did not match an A-label attendee: the two wire forms are one mailbox")
+	}
+	other := []calendar.Attendee{{Address: "alice@bücher.example"}}
+	if findAttendee(other, map[string]bool{normalizeAddress("ALICE@xn--bcher-kva.example"): true}) == nil {
+		t.Error("an A-label reply did not match a U-label attendee")
+	}
+}

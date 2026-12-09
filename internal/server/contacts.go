@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/addressbook"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
 	"git.assilvestrar.club/lourenco/webmail/internal/uerr"
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
@@ -475,10 +476,10 @@ func (s *Server) contactExists(ctx context.Context, user *AuthUser, email string
 			"request_id", RequestID(ctx), "user", user.Username, "error", err)
 		return false, false
 	}
-	want := strings.TrimSpace(email)
+	want := mailparse.CompareKey(email)
 	return slices.ContainsFunc(contacts, func(contact addressbook.Contact) bool {
 		return slices.ContainsFunc(contact.Emails, func(known string) bool {
-			return strings.EqualFold(strings.TrimSpace(known), want)
+			return mailparse.CompareKey(known) == want
 		})
 	}), true
 }

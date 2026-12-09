@@ -15,6 +15,7 @@ import (
 
 	"git.assilvestrar.club/lourenco/webmail/internal/compose"
 	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
+	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
 	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
 	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
@@ -220,11 +221,12 @@ type messageSendArgs struct {
 	Size       int
 }
 
-// normalizeRecipients trims blanks and deduplicates bare addresses
-// case-insensitively, the same rules envelopeRecipients applies to composed
-// mail. The message.send hook may rewrite the recipient list, so it is re-run
-// after the hook: a hook cannot slip a blank or duplicate RCPT TO past the
-// validation the built-in envelope already performed.
+// normalizeRecipients trims blanks and deduplicates by comparison key —
+// internationalized domains fold across their U-label and A-label forms — the
+// same rules envelopeRecipients applies to composed mail. The message.send
+// hook may rewrite the recipient list, so it is re-run after the hook: a hook
+// cannot slip a blank or duplicate RCPT TO past the validation the built-in
+// envelope already performed.
 func normalizeRecipients(addrs []string) []string {
 	seen := make(map[string]bool, len(addrs))
 	out := make([]string, 0, len(addrs))
@@ -233,7 +235,7 @@ func normalizeRecipients(addrs []string) []string {
 		if addr == "" {
 			continue
 		}
-		key := strings.ToLower(addr)
+		key := mailparse.CompareKey(addr)
 		if seen[key] {
 			continue
 		}
@@ -289,7 +291,8 @@ func outgoingHeaders(headers []compose.HeaderField, from string) []compose.Heade
 }
 
 // envelopeRecipients collects the RCPT TO addresses from To, Cc, and Bcc,
-// dropping blanks and duplicates by bare address, case-insensitively.
+// dropping blanks and duplicates by comparison key, so internationalized
+// addresses dedupe across their U-label and A-label wire forms (ADR-0031).
 func envelopeRecipients(groups ...[]*mail.Address) []string {
 	seen := make(map[string]bool)
 	var out []string
@@ -302,7 +305,7 @@ func envelopeRecipients(groups ...[]*mail.Address) []string {
 			if addr == "" {
 				continue
 			}
-			key := strings.ToLower(addr)
+			key := mailparse.CompareKey(addr)
 			if seen[key] {
 				continue
 			}

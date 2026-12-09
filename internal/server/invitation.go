@@ -121,10 +121,12 @@ func (s *Server) userAddressSet(ctx context.Context, user *AuthUser) map[string]
 	return set
 }
 
-// normalizeAddress lowercases and trims an address for case-insensitive
-// comparison.
+// normalizeAddress lowercases, trims and IDNA-normalizes an address for
+// comparison: two wire forms of one internationalized mailbox share a key
+// (ADR-0031). It delegates to the one comparison key in mailparse so the
+// recipient, contact and iMIP sites cannot drift.
 func normalizeAddress(address string) string {
-	return strings.ToLower(strings.TrimSpace(address))
+	return mailparse.CompareKey(address)
 }
 
 // resolveInvitation finds the message's first actionable iMIP part and resolves
