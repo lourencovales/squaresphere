@@ -7,6 +7,7 @@ package imap
 
 import (
 	"cmp"
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -140,6 +141,24 @@ func (c *Client) Close() error {
 		return fmt.Errorf("imap: close %s: %w", c.addr, err)
 	}
 	return nil
+}
+
+// Capabilities returns the server's capability set as one CAPABILITY command
+// reports it, bounded by ctx and the pool's default command timeout. It exists
+// for the auth layer's required-extension gate, which runs it on the
+// short-lived authentication connection after a successful LOGIN; the pooled
+// paths keep their own bounded capability probe (Conn.capability). A server
+// that answers LOGIN and then stalls on CAPABILITY cannot hold the login
+// request open: the wait gives up, closes the connection and returns, exactly
+// as every other bounded exchange does.
+func (c *Client) Capabilities(ctx context.Context) (imap.CapSet, error) {
+	caps, err := boundedValue(ctx, defaultCommandTimeout, c, func() (imap.CapSet, error) {
+		return c.c.Capability().Wait()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("imap: capability: %w", err)
+	}
+	return caps, nil
 }
 
 // SelectedMailbox returns the name of the mailbox the connection currently has

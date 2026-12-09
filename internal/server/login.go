@@ -52,6 +52,12 @@ const defaultSessionCookieName = "webmail_session"
 // form cannot be used to enumerate users.
 const genericLoginError = "Incorrect email address or password."
 
+// unsupportedServerError is shown when the mail server answered the LOGIN but
+// lacks an extension webmail requires (ADR-0030). It names both extensions so
+// an operator reading over a shoulder — or the server's administrator reached
+// by the user — knows exactly what to upgrade, and it never echoes server text.
+const unsupportedServerError = "This mail server is missing extensions webmail requires (CONDSTORE, UIDPLUS). Upgrade the mail server and try again."
+
 // lockoutError is shown once a client has failed too many times in the current
 // window. It names no account, so it cannot be used to enumerate users. The
 // wait it quotes is the same number the Retry-After header carries: without it
@@ -132,10 +138,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleLoginPost validates CSRF, enforces the failed-login lockout,
-// authenticates over IMAP, creates the session, and redirects to /mail. A
-// rejected LOGIN shows one generic error and advances the rate-limit counter; a
-// client past the threshold sees 429 with Retry-After instead; an unreachable
-// server shows a distinct message, since that says nothing about the account.
+// authenticates over IMAP, and redirects to /mail. A rejected LOGIN shows one
+// generic error and advances the rate-limit counter; a client past the
+// threshold sees 429 with Retry-After instead; an unreachable server shows a
+// distinct message, since that says nothing about the account; and a server
+// that answers but lacks a required IMAP extension (ADR-0030) shows a message
+// naming the extensions, with its own audited outcome.
 func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	// Cap the body before parsing: the login endpoint is unauthenticated, so an
 	// unbounded body is cheap to send and expensive to buffer.
@@ -186,6 +194,19 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 			// The attempt was reserved above, so this failure is already counted.
 			s.loginAudit(r, username, "invalid_credentials")
 			s.loginError(w, r, http.StatusUnauthorized, genericLoginError, username)
+			return
+		}
+		if errors.Is(err, auth.ErrUnsupportedServer) {
+			// The server answered but lacks an IMAP extension the sync ladder and
+			// the triage paths are built on (ADR-0030). That says nothing about the
+			// credentials, so the reservation is released exactly like the
+			// unreachable case — but the message names the requirement instead of
+			// pretending the server is down, because an upgrade is the fix.
+			s.releaseAttempt(r.Context(), reservation)
+			s.loginAudit(r, username, "unsupported_server")
+			s.logger.ErrorContext(r.Context(), "login: mail server lacks required IMAP extensions",
+				"request_id", RequestID(r.Context()), "error", err)
+			s.loginError(w, r, http.StatusBadGateway, unsupportedServerError, username)
 			return
 		}
 		// An unreachable mail server says nothing about the credentials, so the

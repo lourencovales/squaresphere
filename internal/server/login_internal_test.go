@@ -1008,6 +1008,43 @@ func TestLoginUnreachableServerDoesNotAccrueFailuresOrLockOut(t *testing.T) {
 	}
 }
 
+// TestLoginUnsupportedServerRefusesWithDistinctMessage proves a mail server that
+// answers LOGIN but lacks a required IMAP extension gets its own refusal rather
+// than the unreachable message: 502 with a message naming the extension, a
+// released lockout reservation (the server's capability set says nothing about
+// the credentials), and an audit outcome that names the case. The refusal is
+// the 2.0 requirement (ADR-0030): CONDSTORE is what the sync ladder patches
+// through and UIDPLUS what the triage paths' UID EXPUNGE relies on.
+func TestLoginUnsupportedServerRefusesWithDistinctMessage(t *testing.T) {
+	var logs bytes.Buffer
+	f := newLoginFixtureOpts(t, slog.New(slog.NewTextHandler(&logs, nil)), func(c *AuthConfig) { c.LockoutThreshold = 2 })
+	f.auth.err = fmt.Errorf("%w: missing CONDSTORE", auth.ErrUnsupportedServer)
+	key := "login:ip:192.0.2.1|user:alice@example.org"
+
+	token, cookie := f.csrfToken(t)
+	rec := f.post(t, "/login", url.Values{
+		"csrf_token": {token},
+		"username":   {"alice@example.org"},
+		"password":   {"s3cret"},
+	}, cookie)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("unsupported server status = %d, want 502", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "CONDSTORE") || !strings.Contains(body, "UIDPLUS") {
+		t.Errorf("refusal body does not name both required extensions: %q", body)
+	}
+	if strings.Contains(body, "Cannot reach the mail server") {
+		t.Errorf("refusal body reuses the unreachable message: %q", body)
+	}
+	if got := f.failures.countFor(key, time.Now().Truncate(f.srv.rateWindow())); got != 0 {
+		t.Errorf("failure count after a capability refusal = %d, want 0", got)
+	}
+	if !strings.Contains(logs.String(), "unsupported_server") {
+		t.Errorf("the audit line does not name the unsupported_server outcome:\n%s", logs.String())
+	}
+}
+
 // TestLoginCountsPreviousWindowAcrossBoundary proves the fixed-window lockout
 // counts the previous window as well as the current one, so a burst straddling
 // a window boundary cannot spend the threshold twice (the ~2x gap). Two failures
@@ -1706,8 +1743,11 @@ func auditFixture(t *testing.T, opts ...func(*AuthConfig)) (*loginFixture, *byte
 	return f, &buf
 }
 
-// TestLoginAuditsEveryOutcome proves the three login decisions are
+// TestLoginAuditsEveryOutcome proves the four login decisions are
 // distinguishable in the log — the brute-force signal the review found missing.
+// The unreachable case is error-logged rather than audited, and the
+// unsupported-server refusal below carries its own outcome so a capability
+// refusal cannot hide inside the unreachable one.
 func TestLoginAuditsEveryOutcome(t *testing.T) {
 	f, logs := auditFixture(t, func(c *AuthConfig) { c.LockoutThreshold = 1 })
 
@@ -1748,6 +1788,22 @@ func TestLoginAuditsEveryOutcome(t *testing.T) {
 	}
 	if out := logs.String(); !strings.Contains(out, "outcome=locked_out") || !strings.Contains(out, "retry_after_seconds=") {
 		t.Errorf("lockout was not audited:\n%s", out)
+	}
+
+	f.auth.err = fmt.Errorf("%w: missing CONDSTORE", auth.ErrUnsupportedServer)
+	logs.Reset()
+	token, csrfCookie = f.csrfToken(t)
+	// A fresh username, so the case is not refused by the lockout the previous
+	// one armed: the capability refusal must be reached and audited on its own.
+	if rec := f.post(t, "/login", url.Values{
+		"csrf_token": {token},
+		"username":   {"carol@example.org"},
+		"password":   {"wrong"},
+	}, csrfCookie); rec.Code != http.StatusBadGateway {
+		t.Fatalf("unsupported server status = %d, want 502", rec.Code)
+	}
+	if out := logs.String(); !strings.Contains(out, "outcome=unsupported_server") || !strings.Contains(out, "username=carol@example.org") {
+		t.Errorf("the capability refusal was not audited:\n%s", out)
 	}
 }
 
