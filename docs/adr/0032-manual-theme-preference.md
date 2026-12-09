@@ -44,9 +44,14 @@ behaves exactly as before.
 
 ## Consequences
 
-- A theme change takes effect on the next response; no client state exists to
-  invalidate. The settings POST re-renders the page with the user's stored
-  value reflected, so the choice is visible immediately.
+- A theme change takes effect on the next **full-document** response. The
+  settings form saves through an htmx swap, and a swap answers with the
+  fragment alone — the `<html data-theme>` root is only rendered when the
+  layout wraps a page — so the palette changes on the next reload or plain
+  navigation, not the moment the form's "saved" notice renders. Retinting the
+  root from a swap needs client script, which this decision declines; a test
+  pins that the htmx path renders no root, so the limit stays stated rather
+  than rediscovered. No client state exists to invalidate otherwise.
 - The palette is stated twice per side. The duplication is deliberate — the
   alternative (`light-dark()` everywhere, or a build step) rewrites every
   token for one feature — and `TestAppCSSThemeOverridesMatchThePalettes`

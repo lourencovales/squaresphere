@@ -574,6 +574,58 @@ func TestSettingsThemeRoundTrips(t *testing.T) {
 	}
 }
 
+// TestSettingsHtmxSaveRendersNoDocumentRoot pins the limit ADR-0032 records:
+// the settings form saves through an htmx swap, and a swap is answered with the
+// fragment alone — the <html data-theme> root exists only when the layout wraps
+// a page. The saved choice therefore applies on the next full-document response
+// (a reload or plain navigation), not the moment the swap's saved notice
+// renders; retinting the root from a swap needs client script, which the ADR
+// declines. This test keeps the limit stated rather than rediscovered.
+func TestSettingsHtmxSaveRendersNoDocumentRoot(t *testing.T) {
+	st := &fakeSettingsStore{}
+	s := settingsTestServer(t, st)
+
+	form := validSettingsForm()
+	form.Set("theme", "dark")
+	req := httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	req = req.WithContext(context.WithValue(t.Context(), authUserKey{}, settingsUser()))
+	rec := httptest.NewRecorder()
+	s.handleSettingsPost(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if body := rec.Body.String(); strings.Contains(body, "<html") {
+		t.Errorf("the htmx swap rendered a document root, which would retint mid-page:\n%.200s", body)
+	}
+}
+
+// TestSettingsRejectedSubmissionKeepsTheTheme pins the echo contract for the
+// theme select: a submission rejected for another field re-renders the form
+// with what the user chose still selected, or a dark-mode user fixing a typo in
+// their page size would silently save follow-the-OS on the next submit.
+func TestSettingsRejectedSubmissionKeepsTheTheme(t *testing.T) {
+	st := &fakeSettingsStore{}
+	s := settingsTestServer(t, st)
+	form := validSettingsForm()
+	form.Set("theme", "dark")
+	form.Set("page_size", "0")
+
+	rec := settingsPost(t, s, settingsUser(), form)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if st.savedCalls != 0 {
+		t.Fatalf("SaveUserSettings calls = %d, want 0 on invalid input", st.savedCalls)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, `value="dark" selected`) {
+		t.Errorf("the rejected submission reset the theme select:\n%.300s", body)
+	}
+}
+
 // TestSettingsViewShowsTheStoredTheme proves the form renders the stored theme
 // rather than a fixed default, the way the dark-mail select is pinned.
 func TestSettingsViewShowsTheStoredTheme(t *testing.T) {

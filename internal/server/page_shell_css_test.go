@@ -1395,7 +1395,7 @@ var rootDeclarationAllowlist = map[rawLengthKey]string{
 	// for, restated under :root[data-theme=…] so an explicit choice outranks the
 	// OS's — plus the color-scheme that makes form controls follow it. The sync
 	// test proves the copies never drift from the blocks they restate.
-	{":root[data-theme=\"dark\"]", "color-scheme", "dark"}: reasonRootThemeSwitch,
+	{":root[data-theme=\"dark\"]", "color-scheme", "dark"}:   reasonRootThemeSwitch,
 	{":root[data-theme=\"light\"]", "color-scheme", "light"}: reasonRootThemeSwitch,
 
 	{":root[data-theme=\"dark\"]", "--bg", "#232a2e"}:              reasonRootPalette,

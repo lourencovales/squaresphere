@@ -495,6 +495,11 @@ func (s *Server) handleIdentityDelete(w http.ResponseWriter, r *http.Request) {
 	view := s.settingsView(user)
 	view = s.completeSettingsView(r.Context(), user, view)
 	view.IdentitySaved = true
+	// The settings page this response re-renders is a page the bar does not
+	// name: the form was reached through the pushed confirm URL. Name the page
+	// the response renders — the response-header half of the history rule, the
+	// same way the calendar save's HX-Push-Url does.
+	w.Header().Set("HX-Push-Url", "/settings")
 	s.renderSettings(w, r, view, http.StatusOK)
 }
 
@@ -639,6 +644,7 @@ func submittedSettings(r *http.Request) settingsPage {
 		Timezones:      commonTimezones,
 		ListDensity:    strings.TrimSpace(r.FormValue("list_density")),
 		DarkMail:       formDarkMail(r),
+		Theme:          themeSetting(strings.ToLower(strings.TrimSpace(r.FormValue("theme")))),
 	}
 }
 

@@ -330,6 +330,7 @@ var pageSurfaceTargets = map[string]bool{
 	"#mail-pane":         true,
 	"closest .mail-pane": true,
 	"closest .settings":  true,
+	"closest .contacts":  true,
 }
 
 // pushExceptions declares the page-surface GET swaps that legitimately push

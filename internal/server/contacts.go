@@ -351,6 +351,11 @@ func (s *Server) handleContactSave(w http.ResponseWriter, r *http.Request) {
 	}
 	page.Form = contactForm{}
 	page.Notice = "Contact saved."
+	// The list this response re-renders is a page the bar does not name: the
+	// form was reached through a pushed edit URL. Name the address book page
+	// the response renders (ADR on back/forward: the response-header half of
+	// the history rule), the same way the calendar save does.
+	w.Header().Set("HX-Push-Url", contactsURL(page.Query))
 	s.renderContactsSection(w, r, user, page)
 }
 

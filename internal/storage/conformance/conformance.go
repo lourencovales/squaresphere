@@ -533,6 +533,7 @@ func caseSettingsDefaultAndReplace(ctx context.Context, s Store) error {
 		RemotePolicy:   "never",
 		Timezone:       "Europe/Lisbon",
 		ListDensity:    store.ListDensityComfortable,
+		Theme:          store.ThemeLight,
 	}
 	if err := s.Settings.SaveUserSettings(ctx, saved); err != nil {
 		return fmt.Errorf("SaveUserSettings: %w", err)

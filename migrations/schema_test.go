@@ -486,7 +486,10 @@ func TestMigrationSetsInLockstep(t *testing.T) {
 // 0010_envelope_decode_state.sql for per-message sync failure bookkeeping, and
 // v1.12 (aerion ticket 18) adds 0011_user_dark_mail.sql for the reader's
 // dark-mail setting, and v1.11 (tickets 09 and 18) adds 0012_date_index.sql:
-// the ordered list index plus the seven column drops.
+// the ordered list index plus the seven column drops. v2.0 adds
+// 0013_render_cache_lifecycle.sql (the render cache's lifecycle columns),
+// 0014_push_subscriptions.sql (Web Push reminder subscriptions, ticket 6), and
+// 0015_user_theme.sql (the interface theme preference, ADR-0032).
 func TestMigrationSetIsTheV1GoldenSet(t *testing.T) {
 	want := []string{
 		"0001_init.sql",
