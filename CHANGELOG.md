@@ -8,36 +8,49 @@ released version needs a heading in exactly that form and exactly one marker.
 
 ## [v2.0] - unreleased
 
-Entries land here as they ship; the betas' content is the [v2.0-beta] and
-[v2.0-beta-2] sections below, and this section carries what changes after
-that tag.
+Entries land here as they ship; the betas' content is the [v2.0-beta],
+[v2.0-beta-2] and [v2.0-beta-3] sections below, and this section carries what
+changes after that tag.
+
+## [v2.0-beta-3] - 2026-12-09
+
+<a id="release-v2.0-beta-3"></a>
+
+The interface work, the deploy-shape fix, and the realtime and history
+repairs the beta-2 deployments surfaced.
 
 - **The interface theme is a per-account preference** (ADR-0032). The settings
   page gains a Theme control — follow the operating system (the previous and
   still-default behaviour), light, or dark — stored with the account and
   rendered server-side, so the choice follows the reader across devices with
-  no flash before first paint.
+  no flash before first paint. Ships one migration
+  (`0015_user_theme.sql`; SQLite `0016`).
 - **The deployment is one binary** (ADR-0033): the server applies pending
   Postgres migrations itself at startup — the default — so a release is copy
   `webmail`, restart. `storage.auto_migrate = false` keeps the DDL step an
   explicit `webmail-migrate` run for operators who want it. The stale-
   migrate-binary failure mode (a migrate older than the server reporting "up
   to date") is off the required path.
-- **j and k walk adjacent messages while one is open**, the way they move the
-  cursor in the list, clicking the view's rendered Previous/Next controls;
-  the mode bar shows the hints only where neighbours exist.
 - **Delete moves to Trash** (ADR-0017's deferred revisit). Outside Trash and
   Junk a delete is one move to the account's \Trash mailbox — no
   confirmation, undone with the toast's Undo button — and the
   "permanently deleted" confirmation now appears only where it is true:
   deleting from Trash or from Junk, or on a server without a \Trash mailbox
   or the MOVE extension, which keep the expunge-with-confirm behaviour.
+- **j and k walk adjacent messages while one is open**, the way they move the
+  cursor in the list, clicking the view's rendered Previous/Next controls;
+  the mode bar shows the hints only where neighbours exist.
 - **Back and Forward are consistent across every page.** A swap that replaces
   a page now enters browser history, so Back returns to the page the user was
   looking at instead of popping past it (calendar event forms, the composer,
   contact and message confirmations, search pagination, the quick filter, and
   the rest of the swept surfaces), and saving an event or contact names the
   page the response re-rendered.
+- **The realtime watcher recovers instead of stalling.** A server that ends
+  its own IDLE, or a response the parser cannot place, used to leave the
+  watcher deaf or dead for minutes at a time; it now re-issues on a healthy
+  connection, and the SSE stream's flush through the middleware chain is
+  fixed (a deleted pane was the old failure shape on every event page).
 
 ## [v2.0-beta-2] - 2026-12-09
 
