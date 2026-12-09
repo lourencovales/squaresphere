@@ -199,6 +199,44 @@ func TestModeBarHintsPressTheKeysKeyboardBinds(t *testing.T) {
 	}
 }
 
+// TestModeBarNavHintsHideUntilTheViewDeclaresNeighbours pins the read group's
+// j/k hints: they name keys that move to the adjacent message through the
+// rendered Previous/Next links, so they carry data-nav (the direction) and ship
+// hidden — keyboard.js reveals one only when the swapped view's root declares
+// that neighbour in data-message-nav, keeping the never-name-a-dead-key rule
+// per hint rather than per mode.
+func TestModeBarNavHintsHideUntilTheViewDeclaresNeighbours(t *testing.T) {
+	bar := modeBar(t)
+	if !strings.Contains(bar, `data-mode-group="read"`) {
+		t.Fatal("the bar has no read group:\n", bar)
+	}
+	// The read group carries both directions, each hidden and direction-marked.
+	keyFor := map[string]string{"prev": "k", "next": "j"}
+	for _, nav := range []string{"prev", "next"} {
+		var found bool
+		for _, tag := range buttonTag.FindAllString(bar, -1) {
+			attrs := attributes(tag)
+			if attrs["data-nav"] != nav {
+				continue
+			}
+			found = true
+			if attrs["data-mode-key"] != keyFor[nav] {
+				t.Errorf("%s nav hint presses %q, want %q:\n%s", nav, attrs["data-mode-key"], keyFor[nav], tag)
+			}
+			if !strings.Contains(tag, " hidden") {
+				t.Errorf("%s nav hint ships visible; keyboard.js must reveal it only when the view declares the neighbour:\n%s", nav, tag)
+			}
+		}
+		if !found {
+			t.Errorf("the read group has no %s nav hint (data-nav=%q)", nav, nav)
+		}
+	}
+	// The reveal reads the view's declaration, not held state.
+	if script := keyboardScript(t); !strings.Contains(script, "data-message-nav") {
+		t.Error("keyboard.js does not read data-message-nav, so the nav hints cannot follow a swap")
+	}
+}
+
 // TestKeyboardScriptOwnsTheModeBar proves the bar's mode awareness and the
 // button-to-key wiring live in static/keyboard.js, read the mode back out of
 // the document instead of holding one, and press keys by raising the event the

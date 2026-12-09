@@ -5,7 +5,12 @@
 // truth for what a key does:
 //
 //   j / k      make the next / previous message row current: the row takes the
-//              visual selection and its .message-link takes DOM focus
+//              visual selection and its .message-link takes DOM focus. While a
+//              message is open and the list is gone (the list and the reader
+//              never share the pane), the keys walk the read view's rendered
+//              Previous/Next links instead, and fall through untouched when the
+//              view has no neighbours — the mode bar hides the hints there, so
+//              it never names a key that does nothing.
 //   o / Enter  open the current message (o clicks its .message-link; Enter on a
 //              focused link is the browser's own activation)
 //   r          reply   (clicks [data-shortcut-action="reply"])
@@ -112,6 +117,18 @@
     var row = list[index >= 0 ? index : 0];
     var link = row.querySelector(".message-link");
     if (link) link.click();
+  }
+
+  // openNeighbor walks to the adjacent message while one is open: the read view
+  // renders Previous/Next links when neighbours exist, and the keys click the
+  // real htmx control the server rendered — one implementation, no request of
+  // its own. It reports whether the view offered that neighbour, so j/k can
+  // fall through untouched (the browser keeps the key) when it did not.
+  function openNeighbor(direction) {
+    var link = document.querySelector("#message-view .message-" + direction);
+    if (!link) return false;
+    link.click();
+    return true;
   }
 
   // closeMessage dismisses the opened message by activating the Back control the
@@ -335,10 +352,21 @@
 
     switch (key) {
       case "j":
-        select(rows(), selectedIndex(rows()) + 1);
+        if (rows().length) {
+          select(rows(), selectedIndex(rows()) + 1);
+          break;
+        }
+        // No list on the surface: the read view's rendered neighbour, or
+        // nothing. Returning leaves the key unprevented so a neighbourless view
+        // keeps the browser's own meaning for it.
+        if (!openNeighbor("next")) return;
         break;
       case "k":
-        select(rows(), selectedIndex(rows()) - 1);
+        if (rows().length) {
+          select(rows(), selectedIndex(rows()) - 1);
+          break;
+        }
+        if (!openNeighbor("prev")) return;
         break;
       case "o":
       case "Enter":
@@ -410,23 +438,28 @@
   // page it describes. The nav element itself is looked up again on every sync
   // for the same reason: a history restore swaps the whole body.
 
-  // currentMode is the mode the rendered surface names, or "" when it names
-  // none (the login and error surfaces), which leaves the bar hidden: there is
-  // no keymap there to draw.
-  function currentMode() {
-    var el = document.querySelector("#main [data-mode]");
-    return el ? el.getAttribute("data-mode") || "" : "";
-  }
-
   function syncModeBar() {
     var bar = document.querySelector(".mode-bar");
     if (!bar) return;
-    var mode = currentMode();
+    var root = document.querySelector("#main [data-mode]");
+    var mode = root ? root.getAttribute("data-mode") || "" : "";
+    // The read view declares which neighbours it rendered (data-message-nav on
+    // its root), so the bar's neighbour hints show only where the key has a
+    // control to click — the never-name-a-dead-key rule, per hint rather than
+    // per mode.
+    var nav = root ? root.getAttribute("data-message-nav") || "" : "";
+    var navTokens = nav ? nav.split(" ") : [];
     var groups = bar.querySelectorAll("[data-mode-group]");
     var found = false;
     for (var i = 0; i < groups.length; i++) {
       var on = mode !== "" && groups[i].getAttribute("data-mode-group") === mode;
       groups[i].hidden = !on;
+      if (on) {
+        var hints = groups[i].querySelectorAll("[data-nav]");
+        for (var h = 0; h < hints.length; h++) {
+          hints[h].hidden = navTokens.indexOf(hints[h].getAttribute("data-nav")) < 0;
+        }
+      }
       found = found || on;
     }
     bar.hidden = !found;

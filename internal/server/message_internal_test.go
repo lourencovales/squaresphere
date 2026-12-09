@@ -731,6 +731,25 @@ func TestMessageViewPrevNextEdges(t *testing.T) {
 				t.Errorf("uid %d next link missing %q:\n%s", tc.uid, want, body)
 			}
 		}
+		// The view declares its neighbours for the mode bar (and keyboard.js's
+		// sync), so the bar's j/k hints show only where the key has a control to
+		// click. The declaration mirrors the links exactly.
+		wantNav := ""
+		switch {
+		case tc.hasPrev && tc.hasNext:
+			wantNav = `data-message-nav="prev next"`
+		case tc.hasPrev:
+			wantNav = `data-message-nav="prev"`
+		case tc.hasNext:
+			wantNav = `data-message-nav="next"`
+		}
+		if wantNav == "" {
+			if strings.Contains(body, "data-message-nav") {
+				t.Errorf("uid %d renders data-message-nav with no neighbour links:\n%s", tc.uid, body)
+			}
+		} else if !strings.Contains(body, wantNav) {
+			t.Errorf("uid %d view missing %q:\n%s", tc.uid, wantNav, body)
+		}
 	}
 }
 

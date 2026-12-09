@@ -61,8 +61,8 @@ const (
 // added to either side alone is therefore a test failure, not an undocumented
 // binding or a help row that promises a dead key.
 var KeyboardShortcuts = []Shortcut{
-	{Keys: "j", Action: "Select the next message in the list", Group: ShortcutGroupNavigation},
-	{Keys: "k", Action: "Select the previous message in the list", Group: ShortcutGroupNavigation},
+	{Keys: "j", Action: "Select the next message in the list, or open the next message while one is read", Group: ShortcutGroupNavigation},
+	{Keys: "k", Action: "Select the previous message in the list, or open the previous message while one is read", Group: ShortcutGroupNavigation},
 	{Keys: "o / Enter", Action: "Open the selected message", Group: ShortcutGroupNavigation},
 	{Keys: "/", Action: "Focus the quick filter for this folder", Group: ShortcutGroupNavigation},
 	{Keys: "Ctrl+K", Action: "Open the search page", Group: ShortcutGroupNavigation},

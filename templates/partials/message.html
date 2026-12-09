@@ -1,5 +1,5 @@
 {{define "message"}}
-<article class="message-view" id="message-view" aria-labelledby="message-subject" data-focus-after-swap data-mode="read">
+<article class="message-view" id="message-view" aria-labelledby="message-subject" data-focus-after-swap data-mode="read"{{if or .HasPrev .HasNext}} data-message-nav="{{if .HasPrev}}prev{{end}}{{if .HasNext}}{{if .HasPrev}} {{end}}next{{end}}"{{end}}>
 {{/* The return affordance at the top of the view (aerion ticket 12): below 48rem
      the closing link is a page-length scroll away, so the same back destination
      leads the view as well. It states exactly what the foot link states — no
