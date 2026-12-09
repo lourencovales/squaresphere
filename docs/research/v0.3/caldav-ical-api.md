@@ -1,7 +1,7 @@
 # Research: go-webdav `caldav` + `go-ical` API surface and recurrence expansion for an agenda window
 
 Ticket: `.scratch/webmail-v0.3/record.md#01-gowebdav-caldav-ical-research`
-Repo module: `git.assilvestrar.club/lourenco/squaresphere` (Go 1.27)
+Repo module: `git.assilvestrar.club/lourenco/webmail` (Go 1.27)
 Pinned: `github.com/emersion/go-webdav v0.7.0` (go.mod, `go.sum`)
 Transitive (module graph, `go.sum`): `github.com/emersion/go-ical v0.0.0-20240127095438-fc1c9d8fb2b6`, `github.com/teambition/rrule-go v1.8.2`
 

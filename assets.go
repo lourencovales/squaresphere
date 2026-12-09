@@ -1,4 +1,4 @@
-// Package webmail is the module root. It exists only to embed the HTML
+// Package squaresphere is the module root. It exists only to embed the HTML
 // templates and static assets that live next to it: //go:embed paths may not
 // escape the package directory, so the templates/ and static/ directories
 // cannot be embedded from internal/web or internal/server.

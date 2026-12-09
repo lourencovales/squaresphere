@@ -1,4 +1,4 @@
-// Package addressbook implements the webmail's address book as a CardDAV
+// Package addressbook implements Squaresphere's address book as a CardDAV
 // client. CardDAV is the source of truth: contacts live on the server (Radicale
 // behind nginx, per ticket 15) and nothing is stored locally. A short-lived
 // in-memory read cache fronts List so compose autocomplete can reuse a recent
@@ -32,7 +32,7 @@ import (
 )
 
 // defaultTimeout bounds a single CardDAV request so a slow or unreachable
-// server cannot hold a webmail request open indefinitely.
+// server cannot hold a Squaresphere request open indefinitely.
 const defaultTimeout = 15 * time.Second
 
 // defaultAddressBookName is the collection name created when the user has no
@@ -372,9 +372,9 @@ func newUID() string {
 	if _, err := rand.Read(b[:]); err != nil {
 		// crypto/rand.Read never fails on a healthy host; a UID from the clock
 		// keeps a contact creatable rather than failing the whole request.
-		return fmt.Sprintf("webmail-%d", time.Now().UnixNano())
+		return fmt.Sprintf("squaresphere-%d", time.Now().UnixNano())
 	}
-	return hex.EncodeToString(b[:]) + "@webmail"
+	return hex.EncodeToString(b[:]) + "@squaresphere"
 }
 
 // cardFromContact builds the card to write. It starts from base — the card the

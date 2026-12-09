@@ -49,7 +49,7 @@ const realtimeWriteBudget = 40 * time.Second
 // realtimeEvent is the SSE event name a mailbox change arrives as. It bubbles
 // from the hx-sse:connect element to body, where the realtime script picks it
 // up and decides whether the page's regions should refresh.
-const realtimeEvent = "webmail:change"
+const realtimeEvent = "squaresphere:change"
 
 // composingHeader is dead with the long poll — the compose script set it on
 // each poll request, and a stream is one request — but its purpose survives in

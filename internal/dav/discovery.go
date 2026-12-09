@@ -1,5 +1,5 @@
 // Package dav implements the RFC 6764 collection bootstrapping shared by the
-// webmail's CardDAV (address book) and CalDAV (calendar) clients. It probes
+// Squaresphere's CardDAV (address book) and CalDAV (calendar) clients. It probes
 // /.well-known/<service> with a method-preserving PROPFIND, then resolves
 // principal -> home set -> collection, creating a missing collection with an
 // Extended MKCOL (RFC 5689).

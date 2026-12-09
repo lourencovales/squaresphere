@@ -1,4 +1,4 @@
-// Package config loads the webmail configuration from a TOML file and applies
+// Package config loads the Squaresphere configuration from a TOML file and applies
 // SQUARESPHERE_* environment overrides on top, then validates the result. Loading is
 // fail-fast: an unreadable file, an unknown key, an unparseable value, or an
 // invalid combination returns an actionable error so the process exits at
@@ -62,7 +62,7 @@ func (d *Duration) UnmarshalText(b []byte) error {
 // conversion Duration needs: nothing writes a duration back out.
 func (d Duration) Std() time.Duration { return time.Duration(d) }
 
-// Config is the fully validated webmail configuration.
+// Config is the fully validated Squaresphere configuration.
 type Config struct {
 	Server   Server   `toml:"server"`
 	IMAP     IMAP     `toml:"imap"`
@@ -149,7 +149,7 @@ type TLS struct {
 	KeyFile  string `toml:"key_file"`
 }
 
-// IMAP configures the default IMAP server the webmail connects to.
+// IMAP configures the default IMAP server Squaresphere connects to.
 type IMAP struct {
 	Host     string `toml:"host"`
 	Port     int    `toml:"port"`
@@ -173,7 +173,7 @@ type Storage struct {
 	Driver string `toml:"driver"` // postgres or sqlite
 	// AutoMigrate has the server apply pending database migrations itself at
 	// startup (ADR-0033), so a deployment is one binary. Default true; set
-	// false to keep the DDL step an explicit `webmail-migrate` run. The knob
+	// false to keep the DDL step an explicit `squaresphere-migrate` run. The knob
 	// governs the Postgres auto-apply: SQLite's schema application is part of
 	// opening the database file and cannot be declined.
 	AutoMigrate bool `toml:"auto_migrate"`

@@ -1,6 +1,6 @@
 {
-  "name": "Webmail",
-  "short_name": "Webmail",
+  "name": "Squaresphere",
+  "short_name": "Squaresphere",
   "description": "Self-hosted IMAP/SMTP webmail",
   "start_url": "/mail",
   "scope": "/",

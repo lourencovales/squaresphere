@@ -84,7 +84,7 @@ func testPostgresSchema(t *testing.T) (dsn, schema string) {
 // an empty schema, so the running schema always matches the binary's embedded
 // set and a forgotten migrate step cannot meet a save with a missing column.
 // The opt-out leaves the schema unmigrated, because the operator who sets it
-// keeps the DDL step an explicit webmail-migrate run.
+// keeps the DDL step an explicit squaresphere-migrate run.
 func TestOpenPostgresAutoMigrates(t *testing.T) {
 	dsn, schema := testPostgresSchema(t)
 

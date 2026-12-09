@@ -26,7 +26,7 @@ go.work.sum
 .env
 
 
-# --- webmail: Pi harness state and local secrets ---
+# --- squaresphere: Pi harness state and local secrets ---
 .pi/
 .pi-subagents/
 .env
@@ -35,17 +35,17 @@ go.work.sum
 # Anchored to the repo root so a nested config.toml elsewhere in tests is not hit.
 /config.toml
 
-# --- webmail: build output at the repo root ---
+# --- squaresphere: build output at the repo root ---
 # `go build ./cmd/<name>` with no -o drops the binary in the working directory.
 # docsgen was committed that way once and shipped a multi-megabyte ELF that
 # nothing uses: scripts/docs.sh runs `go run ./cmd/docsgen`, never the binary.
 /docsgen
-/webmail
-/webmail-migrate
-/webmail-migrate-store
-/webmail-rotate-key
+/squaresphere
+/squaresphere-migrate
+/squaresphere-migrate-store
+/squaresphere-rotate-key
 
-# --- webmail: browser-smoke build output and local shot dumps ---
+# --- squaresphere: browser-smoke build output and local shot dumps ---
 # Binary built from tools/browser-smoke/cmd/shots (not source)
 tools/browser-smoke/shots
 # Compiled probe binaries: `smoke` is built from cmd/smoke and `minprobe` was a
@@ -57,7 +57,7 @@ tools/browser-smoke/minprobe
 # Root-level screenshot dump from ad-hoc smoke runs; anchored to the repo root
 /shots/
 
-# --- webmail: local scratch, never committed ---
+# --- squaresphere: local scratch, never committed ---
 # Tickets, phase records, recon notes and screenshot dumps are kept on the
 # machine that produced them. A decision that outlives the work becomes an ADR;
 # what was done is the code and the git history (ADR-0028). Earlier this had a
@@ -65,7 +65,7 @@ tools/browser-smoke/minprobe
 # negation list to keep three files: the line is the directory now.
 .scratch/
 
-# --- webmail: external audit reports ---
+# --- squaresphere: external audit reports ---
 # review/ holds the external audit lane's reports and summary: re-derivable
 # evidence, not source.
 review/

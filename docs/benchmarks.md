@@ -338,10 +338,10 @@ deployment docs that are not benchmarked here because they are Dovecot's:
 
 | Knob | Where | Effect |
 | --- | --- | --- |
-| `imap.pool_size` | webmail config | IMAP connections per pooled user; keep ≤ Dovecot's `mail_max_userip_connections`. |
-| `limits.page_size` | webmail config | Rows one list page / one OOB swap renders; default 50. |
-| `postgres.max_conns` / `min_conns` | webmail config | Cache-read concurrency; one `Get` + one `List` per page. |
-| `session.ttl` / `session.idle_ttl` | webmail config | Session and vault lifetime, not the cache. |
+| `imap.pool_size` | Squaresphere config | IMAP connections per pooled user; keep ≤ Dovecot's `mail_max_userip_connections`. |
+| `limits.page_size` | Squaresphere config | Rows one list page / one OOB swap renders; default 50. |
+| `postgres.max_conns` / `min_conns` | Squaresphere config | Cache-read concurrency; one `Get` + one `List` per page. |
+| `session.ttl` / `session.idle_ttl` | Squaresphere config | Session and vault lifetime, not the cache. |
 | `sanitize.NewRenderCache(maxEntries)` | code (`defaultRenderCacheEntries` = 256) | Bounds the L1 render cache; a miss re-sanitizes (~0.19ms). |
 | `sanitize.SanitizeVersion` | code | Bumps invalidate every cached render; not a size knob. |
 | `mail_max_userip_connections` | Dovecot | Cap on concurrent IMAP connections per user/IP; must cover `imap.pool_size` + the IDLE watcher. |

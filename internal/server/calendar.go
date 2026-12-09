@@ -2158,9 +2158,9 @@ func encodeCalendar(events []calendar.Event) (*ical.Calendar, error) {
 func newCalendarUID() string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		return fmt.Sprintf("webmail-%d", time.Now().UnixNano())
+		return fmt.Sprintf("squaresphere-%d", time.Now().UnixNano())
 	}
-	return hex.EncodeToString(b[:]) + "@webmail"
+	return hex.EncodeToString(b[:]) + "@squaresphere"
 }
 
 // calendarView names one of the calendar's window modes. An unknown or empty

@@ -219,7 +219,7 @@ func Open(ctx context.Context, cfg Config) (*Backend, error) {
 	// deployment is one binary and a forgotten migrate step cannot meet the
 	// running schema with a save the new columns do not exist for. The runner
 	// is idempotent and takes the advisory lock inside its own transaction, so
-	// an overlap between a starting server and an explicit webmail-migrate is
+	// an overlap between a starting server and an explicit squaresphere-migrate is
 	// serialized, not raced. SQLite migrated during open; the call is skipped
 	// there because there is nothing left to decline or repeat.
 	if cfg.AutoMigrate && cfg.Driver == DriverPostgres {

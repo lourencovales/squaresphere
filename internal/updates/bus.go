@@ -1,5 +1,5 @@
 // Package updates carries in-process mailbox-change events from the IDLE
-// watcher (internal/imap) to the HTTP layer. It is the webmail's update bus: a
+// watcher (internal/imap) to the HTTP layer. It is Squaresphere's update bus: a
 // small fan-out with no goroutines of its own, so a subscriber that stops
 // reading cannot leak one and a slow consumer cannot stall the IMAP reader.
 package updates

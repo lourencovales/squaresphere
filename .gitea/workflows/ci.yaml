@@ -1,5 +1,5 @@
-# Webmail CI — mirrors hivedav's Gitea Actions workflow shape
-# (`test -> build` for branches and PRs), folding in webmail's own
+# Squaresphere CI — mirrors hivedav's Gitea Actions workflow shape
+# (`test -> build` for branches and PRs), folding in squaresphere's own
 # gofmt / build / vet / race steps. Releases are a separate,
 # tag-only workflow (see .gitea/workflows/release.yaml).
 #

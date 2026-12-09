@@ -14,8 +14,8 @@ Every command drives a real Chrome for Testing `chrome-headless-shell` through
 credentials from `$WEBMAIL_DEV_ENV` at runtime.
 
 `smoke`, `diag` and `shots` default to the app at `http://127.0.0.1:8080`:
-`shots` takes `-base` (else `WEBMAIL_SMOKE_BASE`), `smoke` honours
-`WEBMAIL_SMOKE_BASE`, and `diag` takes no override. `geometry` has **no
+`shots` takes `-base` (else `SQUARESPHERE_SMOKE_BASE`), `smoke` honours
+`SQUARESPHERE_SMOKE_BASE`, and `diag` takes no override. `geometry` has **no
 default** — it requires an explicit `-base` (else `WEBMAIL_SMOKE_BASE`) and
 exits 2 with the command to run when neither is set; see
 [The geometry baseline](#the-geometry-baseline). The browser and credential
@@ -198,7 +198,7 @@ gate on the stylesheet — the CSS tests in `go test` read the sheet's declarati
 not a page — so a layout ticket is not done until this passes against a server
 built from the tree that changed.
 
-`-base` (or `WEBMAIL_SMOKE_BASE`) is **required**: there is no default target.
+`-base` (or `SQUARESPHERE_SMOKE_BASE`) is **required**: there is no default target.
 Run bare, the command exits 2 and prints the line to run. The base is not a
 convenience — `static/` is `go:embed`ed, so every process serves the sheet it was
 built with, and measuring a server built from another tree returns a green run

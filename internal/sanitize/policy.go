@@ -1,4 +1,4 @@
-// Package sanitize reduces untrusted email HTML to a markup subset the webmail
+// Package sanitize reduces untrusted email HTML to a markup subset Squaresphere
 // can render safely.
 //
 // The policy follows the HTML sanitization research brief
@@ -76,7 +76,7 @@ func buildEmailPolicy(extraSchemes ...string) *bluemonday.Policy {
 	p.AllowAttrs("name").Matching(bluemonday.SpaceSeparatedTokens).OnElements("a")
 
 	// URL policy: parseable absolute URLs only, schemes limited to the ones an
-	// email may legitimately carry. Relative URLs resolve against the webmail
+	// email may legitimately carry. Relative URLs resolve against Squaresphere
 	// origin and are a CSRF/tracking vector, so they are disabled.
 	p.RequireParseableURLs(true)
 	p.AllowRelativeURLs(false)

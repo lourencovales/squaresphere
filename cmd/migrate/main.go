@@ -79,7 +79,7 @@ func logSchemaTooNew(logger *slog.Logger, err error) bool {
 
 // migrationConfig resolves the backend the command opens. A non-empty -dsn
 // forces the Postgres driver with that DSN (the historical
-// `webmail-migrate -dsn ...` invocation); otherwise it loads the config file,
+// `squaresphere-migrate -dsn ...` invocation); otherwise it loads the config file,
 // which also honours SQUARESPHERE_POSTGRES_DSN and the other environment overrides.
 func migrationConfig(configPath, dsn string) (storage.Config, error) {
 	if dsn != "" {

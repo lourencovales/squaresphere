@@ -79,7 +79,7 @@ type leavePage struct {
 func (s *Server) handleLeave(w http.ResponseWriter, r *http.Request) {
 	target, ok := leaveTarget(r.URL.Query().Get("url"))
 	if !ok {
-		s.renderError(w, r, http.StatusBadRequest, "That link is not an address this webmail will open.")
+		s.renderError(w, r, http.StatusBadRequest, "That link is not an address this Squaresphere will open.")
 		return
 	}
 	if err := s.render.Render(w, r, "leave", leavePage{

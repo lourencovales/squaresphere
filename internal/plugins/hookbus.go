@@ -1,4 +1,4 @@
-// Package plugins is the typed hook bus the webmail's plugin seams dispatch
+// Package plugins is the typed hook bus Squaresphere's plugin seams dispatch
 // through. It is the runtime counterpart of the compile-time Go interfaces
 // (seams) ADR-0004 reserves: a seam names where behaviour can be substituted,
 // the bus lets registered hooks observe and adjust that behaviour without

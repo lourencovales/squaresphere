@@ -12,7 +12,7 @@ import (
 )
 
 // productID identifies the encoder in the VCALENDAR PRODID property.
-const productID = "-//git.assilvestrar.club//webmail//EN"
+const productID = "-//git.assilvestrar.club//squaresphere//EN"
 
 // Event is one VEVENT from a calendar resource. Times are kept in the location
 // they were authored in: Start/End carry the resolved TZID location (or UTC),

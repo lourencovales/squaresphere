@@ -178,7 +178,7 @@ func (s *Server) servePart(w http.ResponseWriter, r *http.Request, download bool
 	// The inline endpoint renders only an image part inline. Any other declared
 	// type — notably text/html or application/javascript — is served as an
 	// octet-stream attachment instead, so a message part can never execute on
-	// the webmail's own origin. A download is always an attachment.
+	// Squaresphere's own origin. A download is always an attachment.
 	inline := !download && strings.HasPrefix(contentType, "image/")
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -234,7 +234,7 @@ func writePartBody(w http.ResponseWriter, body []byte, budget time.Duration) err
 // application/octet-stream like text/html and application/javascript and the
 // caller serves it as an attachment instead of inline. Every other declared
 // type falls back to application/octet-stream, so a message part can never
-// render active content on the webmail's own origin. The caller pairs a
+// render active content on Squaresphere's own origin. The caller pairs a
 // non-image part with an attachment Content-Disposition.
 func safePartContentType(declared string) string {
 	ct := strings.TrimSpace(declared)

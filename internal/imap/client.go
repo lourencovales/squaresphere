@@ -1,4 +1,4 @@
-// Package imap is the webmail's IMAP access layer. It wraps the go-imap/v2
+// Package imap is Squaresphere's IMAP access layer. It wraps the go-imap/v2
 // client with the connection lifecycle the application needs: an implicit-TLS
 // dial to the configured server, LOGIN, and a graceful logout or close. It also
 // installs the MIME word decoder and the unilateral-data hook point that later

@@ -1,4 +1,4 @@
-// Package calendar implements the webmail's calendar as a CalDAV client.
+// Package calendar implements Squaresphere's calendar as a CalDAV client.
 // CalDAV is the source of truth: calendars and their events live on the server
 // (Radicale behind nginx, per ticket 15) and nothing is stored locally. The
 // agenda reads an agenda window with a live calendar-query time-range REPORT
@@ -30,7 +30,7 @@ import (
 )
 
 // defaultTimeout bounds a single CalDAV request so a slow or unreachable server
-// cannot hold a webmail request open indefinitely.
+// cannot hold a Squaresphere request open indefinitely.
 const defaultTimeout = 15 * time.Second
 
 // defaultCalendarName is the collection name created when the user has no

@@ -2,7 +2,7 @@
 
 ADR-0003's password vault seals each session's IMAP/SMTP password under a single configured key, labelled by a `key_id` stored beside the ciphertext. That leaves no way to retire a key: `Decrypt` rejects any ciphertext whose key id is not the configured one, so introducing a new key would strand every existing session row.
 
-We keep the vault and add two things. The vault holds a **keyring**: the active key seals new records, and retired keys are held decrypt-only, so rows written under an older key stay readable during and after a rotation. Rotation itself is an **offline** operation — a `squaresphere-rotate-key` command re-encrypts every row under the active key, skipping rows already under it so an interrupted run resumes idempotently, and rewriting one row at a time so a partial failure leaves every row readable under either the active or a retired key.
+We keep the vault and add two things. The vault holds a **keyring**: the active key seals new records, and retired keys are held decrypt-only, so rows written under an older key stay readable during and after a rotation. Rotation itself is an **offline** operation — a `webmail-rotate-key` command re-encrypts every row under the active key, skipping rows already under it so an interrupted run resumes idempotently, and rewriting one row at a time so a partial failure leaves every row readable under either the active or a retired key.
 
 ## Considered Options
 
@@ -16,7 +16,7 @@ Rotation is manual and offline (quiesce the server), and a retirement window wit
 
 ## Update (v1.0)
 
-Rotation gained a **dry run** (`squaresphere-rotate-key -dry-run`), and it is part of
+Rotation gained a **dry run** (`webmail-rotate-key -dry-run`), and it is part of
 the operator contract rather than a convenience. It performs the same read the
 rotation begins with and stops short of every write, reporting how many rows are
 sealed under each key id, how many a rotation would rewrite, and — the point of

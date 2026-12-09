@@ -56,7 +56,7 @@ const genericLoginError = "Incorrect email address or password."
 // lacks an extension webmail requires (ADR-0030). It names both extensions so
 // an operator reading over a shoulder — or the server's administrator reached
 // by the user — knows exactly what to upgrade, and it never echoes server text.
-const unsupportedServerError = "This mail server is missing extensions webmail requires (CONDSTORE, UIDPLUS). Upgrade the mail server and try again."
+const unsupportedServerError = "This mail server is missing extensions Squaresphere requires (CONDSTORE, UIDPLUS). Upgrade the mail server and try again."
 
 // lockoutError is shown once a client has failed too many times in the current
 // window. It names no account, so it cannot be used to enumerate users. The

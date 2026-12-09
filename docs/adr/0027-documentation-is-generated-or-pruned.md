@@ -37,7 +37,7 @@ test reads a document.**
   change that moves a route or a token runs it in the same commit. The
   repository has no Makefile and this decision does not add one.
 - **Copies are deleted, not checked.** `docs/deployment.md` names
-  `systemd/squaresphere.service` instead of inlining it.
+  `systemd/webmail.service` instead of inlining it.
 - **Three tiers, with precedence.** *Operator* documentation (README, deployment,
   configuration, security) is minimal and current. *Agent* documentation
   (`AGENTS.md`, `DESIGN.md`, `GLOSSARY.md`, ADRs, compatibility) is authoritative

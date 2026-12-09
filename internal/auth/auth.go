@@ -1,4 +1,4 @@
-// Package auth verifies webmail credentials against the user's IMAP server.
+// Package auth verifies Squaresphere credentials against the user's IMAP server.
 //
 // Authenticate opens a short-lived implicit-TLS IMAP connection, issues LOGIN,
 // verifies the server carries the IMAP extensions the 2.0 sync ladder and

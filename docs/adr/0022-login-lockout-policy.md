@@ -72,7 +72,7 @@ of the next one, because that is when the carried count finally clears. A retry
 at exactly the advertised instant is accepted, and that is asserted in both
 directions.
 
-**6. The trap, named.** `RateWindow` is never set from `cmd/squaresphere/main.go` and
+**6. The trap, named.** `RateWindow` is never set from `cmd/webmail/main.go` and
 has no configuration field, so no window other than the 15-minute default can
 reach the running server; a different one can only appear in tests, and does —
 the login fixture uses one hour, which is where the "80 minutes" figure in

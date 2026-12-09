@@ -53,7 +53,7 @@ path = "/var/lib/squaresphere/squaresphere.sqlite3"
 }
 
 // TestMigrationConfigDSNShortcutForcesPostgres proves the historical
-// `webmail-migrate -dsn ...` invocation still selects Postgres without a config
+// `squaresphere-migrate -dsn ...` invocation still selects Postgres without a config
 // file.
 func TestMigrationConfigDSNShortcutForcesPostgres(t *testing.T) {
 	cfg, err := migrationConfig("", "postgres://webmail@127.0.0.1/webmail")

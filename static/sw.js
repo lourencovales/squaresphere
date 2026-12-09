@@ -22,7 +22,7 @@
 // serving one from a cache would show the previous result for every click.
 // Mutations are never cached or replayed.
 //
-// Caches left by earlier versions (squaresphere-pages-*) held rendered mail. They are
+// Caches left by earlier versions (webmail-pages-*) held rendered mail. They are
 // deleted on activate, so an upgrading browser drops what the old contract
 // stored, and again on every session-end signal.
 "use strict";

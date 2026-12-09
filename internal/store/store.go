@@ -1,4 +1,4 @@
-// Package store is the Postgres persistence layer for webmail: the pgxpool
+// Package store is the Postgres persistence layer for squaresphere: the pgxpool
 // connection wrapper and the migration runner. The runner applies either
 // embedded migration set — Store.Migrate the Postgres one over pgx, and
 // MigrateSQLite the SQLite one over database/sql — from shared ordering and

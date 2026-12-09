@@ -1,4 +1,4 @@
-// Command diag is the DIAGNOSTIC browser probe for the running webmail app.
+// Command diag is the DIAGNOSTIC browser probe for the running Squaresphere app.
 //
 // Unlike the pass/fail smoke probe in the sibling cmd/smoke package, this probe
 // is built to find and characterise bugs: each check prints PASS/FAIL/SKIP plus
@@ -10,7 +10,7 @@
 // semantics, compose autosave, and full keyboard nav.
 //
 // It lives in the nested module git.assilvestrar.club/lourenco/squaresphere/tools/browser-smoke,
-// so the main webmail module never depends on browser tooling. It drives a real
+// so the main squaresphere module never depends on browser tooling. It drives a real
 // Chrome for Testing (chrome-headless-shell) through chromedp over CDP and reads
 // dev credentials from the dev.env path below at runtime.
 package main
@@ -1226,11 +1226,11 @@ func checkKeyboardFull(ctx context.Context, base string) {
 	}
 	var rows []keyResult
 
-	// Install a recorder for the webmail:shortcut CustomEvent on <body>.
+	// Install a recorder for the squaresphere:shortcut CustomEvent on <body>.
 	install := `(() => {
 		window.__diagShortcuts = [];
 		if (!window.__diagShortcutBound) {
-			document.body.addEventListener('webmail:shortcut', e => window.__diagShortcuts.push(e.detail && e.detail.action));
+			document.body.addEventListener('squaresphere:shortcut', e => window.__diagShortcuts.push(e.detail && e.detail.action));
 			window.__diagShortcutBound = true;
 		}
 		return true;
@@ -1268,7 +1268,7 @@ func checkKeyboardFull(ctx context.Context, base string) {
 		case viewOpen:
 			action = fmt.Sprintf("opened message (GET /mail/message x%d into #mail-pane, docNav=%d)", msgReqs, nav)
 		case len(after) > before:
-			action = fmt.Sprintf("webmail:shortcut CustomEvent action=%q", after[len(after)-1])
+			action = fmt.Sprintf("squaresphere:shortcut CustomEvent action=%q", after[len(after)-1])
 		case nav > 0:
 			action = fmt.Sprintf("top-level navigation (docNav=%d)", nav)
 		}
