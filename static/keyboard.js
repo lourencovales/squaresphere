@@ -212,9 +212,9 @@
     return false;
   }
 
-  // moveToAttention is the attention keys' entry point (D28). It resolves through
-  // activate, so `l` and `a` act on the checked set when there is one — the bar's
-  // submit posts the whole form as one UID MOVE — and fall back to the opened
+  // moveToAttention is the attention key's entry point (D28). It resolves through
+  // activate, so `a` acts on the checked set when there is one — the bar's
+  // submit posts the whole form as one UID MOVE — and falls back to the opened
   // message's own control only when nothing is checked.
   function moveToAttention(action) {
     return activate(action);
@@ -392,9 +392,6 @@
         break;
       case "s":
         activate("flag");
-        break;
-      case "l":
-        moveToAttention("reply-later");
         break;
       case "a":
         moveToAttention("set-aside");

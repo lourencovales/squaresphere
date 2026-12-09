@@ -390,7 +390,6 @@ func TestKeyboardScriptBindsShortcuts(t *testing.T) {
 		`data-shortcut-action`,
 		`"webmail:shortcut"`,
 		`data-attention-submit`,
-		`moveToAttention("reply-later")`,
 		`moveToAttention("set-aside")`,
 		`"webmail:selection-toggle"`,
 		`"webmail:selection-clear"`,

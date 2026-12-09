@@ -638,7 +638,7 @@ element is never partially rounded.
   own row on a phone. It is sticky under the list header above `48rem` and fixed
   full-bleed above the safe area below it: one edge, no radius, no shadow, no
   `z-index`. Delete is the bar's only `danger` control; the docked bar also
-  carries the hidden attention actions the `l` and `a` keys submit, and those are
+  carries the hidden attention action the `a` key submits, and those are
   rendered only where the server can move.
 - **Help dialog** — the native `<dialog>` opened by `?`: a `surface` panel with a
   `border` edge and `rounded.base` on a backdrop mixed from `text` rather than a

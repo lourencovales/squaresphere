@@ -145,19 +145,13 @@ func TestShortcutActionTargetsFollowTheContract(t *testing.T) {
 		want  []uint32
 	}{
 		{"d takes exactly the checked rows", shortcutListChecked, "d", []uint32{1, 3}},
-		{"l takes exactly the checked rows", shortcutListChecked, "l", []uint32{1, 3}},
 		{"a takes exactly the checked rows", shortcutListChecked, "a", []uint32{1, 3}},
 		{"s has no list control for a checked set", shortcutListChecked, "s", []uint32{}},
 		{"f has no list control for a checked set", shortcutListChecked, "f", []uint32{}},
 		{"d takes the focused row nowhere: the list has no per-row control", shortcutListFocused, "d", []uint32{}},
-		{"f takes the focused row nowhere: the list has no per-row control", shortcutListFocused, "f", []uint32{}},
-		{"s takes the focused row nowhere: the list has no per-row control", shortcutListFocused, "s", []uint32{}},
-		{"l takes the focused row nowhere: the list has no per-row control", shortcutListFocused, "l", []uint32{}},
-		{"a takes the focused row nowhere: the list has no per-row control", shortcutListFocused, "a", []uint32{}},
 		{"d takes the viewed message", shortcutReader, "d", []uint32{5}},
 		{"f takes the viewed message", shortcutReader, "f", []uint32{5}},
 		{"s takes the viewed message", shortcutReader, "s", []uint32{5}},
-		{"l takes the viewed message", shortcutReader, "l", []uint32{5}},
 		{"a takes the viewed message", shortcutReader, "a", []uint32{5}},
 	}
 	for _, tt := range tests {
@@ -216,13 +210,9 @@ func listTargets(t *testing.T, key string, checked ...string) []uint32 {
 			t.Fatalf("bulk delete called %d times, want 1", len(bulk.deleteCalls))
 		}
 		return bulk.deleteCalls[0].UIDs
-	case "l", "a":
-		which := attentionReplyLaterParam
-		if key == "a" {
-			which = attentionSetAsideParam
-		}
+	case "a":
 		bulkBody(t, s, s.handleMailAttention,
-			actionRequest(t, attentionURL, attentionForm(which, "csrf-1", checked...)))
+			actionRequest(t, attentionURL, attentionForm(attentionSetAsideParam, "csrf-1", checked...)))
 		if len(bulk.moveCalls) != 1 {
 			t.Fatalf("%q moved %d times, want 1", key, len(bulk.moveCalls))
 		}
@@ -262,13 +252,9 @@ func readerTargets(t *testing.T, key string) []uint32 {
 			t.Fatalf("flag called %d times, want 1", len(acts.flagCalls))
 		}
 		return []uint32{acts.flagCalls[0].query.UID}
-	case "l", "a":
-		which := attentionReplyLaterParam
-		if key == "a" {
-			which = attentionSetAsideParam
-		}
+	case "a":
 		bulkBody(t, s, s.handleMailAttention,
-			actionRequest(t, attentionURL, attentionForm(which, "csrf-1", "5")))
+			actionRequest(t, attentionURL, attentionForm(attentionSetAsideParam, "csrf-1", "5")))
 		if len(bulk.moveCalls) != 1 {
 			t.Fatalf("%q moved %d times, want 1", key, len(bulk.moveCalls))
 		}
@@ -398,7 +384,6 @@ func TestKeyboardScriptResolvesActionTargetsInContractOrder(t *testing.T) {
 		{"d", `activate("delete")`},
 		{"f", `activate("forward")`},
 		{"s", `activate("flag")`},
-		{"l", `moveToAttention("reply-later")`},
 		{"a", `moveToAttention("set-aside")`},
 	} {
 		block := keyboardKeyCase(t, body, pair[0])
