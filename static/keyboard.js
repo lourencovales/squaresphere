@@ -75,10 +75,21 @@
 
   var INTERACTIVE = "a, button, summary, input, textarea, select, [contenteditable]";
 
+  // NON_TEXT_INPUT_TYPES lists the input types that are controls rather than
+  // typing surfaces: checking rows leaves focus on a checkbox, and the keys
+  // that act on the checked set must still fire from there. Anything not in
+  // the list (and any unknown type) is treated as text, the conservative
+  // reading.
+  var NON_TEXT_INPUT_TYPES = " checkbox radio button submit reset image file range color hidden";
+
   function isTyping(el) {
     if (!el || !el.tagName) return false;
     if (el.isContentEditable) return true;
-    return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT";
+    if (el.tagName === "TEXTAREA" || el.tagName === "SELECT") return true;
+    if (el.tagName === "INPUT") {
+      return NON_TEXT_INPUT_TYPES.indexOf(" " + (el.type || "text").toLowerCase() + " ") < 0;
+    }
+    return false;
   }
 
   function rows() {
