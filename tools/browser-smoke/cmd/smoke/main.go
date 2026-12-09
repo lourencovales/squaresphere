@@ -189,9 +189,9 @@ func main() {
 		addResult("FRAME-REBIND", "SKIP", "login did not reach /mail")
 	}
 
-	// CHECK 5: realtime long poll. Run before any navigation that would drop
-	// the /mail page holding the poll.
-	checkLongPoll(ctx, rec)
+	// CHECK 5: realtime stream. Run before any navigation that would drop
+	// the /mail page holding the stream open.
+	checkRealtimeStream(ctx, rec)
 
 	// CHECK: realtime out-of-band swap, driven by an IMAP APPEND mid-poll. Must
 	// run while the browser is on /mail; it re-navigates there itself.
@@ -752,14 +752,14 @@ func checkFrameRebind(ctx context.Context, row int, iframeOK bool, iframeEvidenc
 
 // ---------- CHECK 5: realtime long poll ----------
 
-func checkLongPoll(ctx context.Context, rec *netRecorder) {
+func checkRealtimeStream(ctx context.Context, rec *netRecorder) {
 	deadline := time.Now().Add(8 * time.Second)
 	for {
-		if url, held, _ := rec.updatesPoll(); url != "" {
+		if url, held, _ := rec.eventsStream(); url != "" {
 			if held {
-				addResult("LONGPOLL", "PASS", fmt.Sprintf("request %s is held open (not finished)", url))
+				addResult("REALTIME-STREAM", "PASS", fmt.Sprintf("stream %s is held open (not finished)", url))
 			} else {
-				addResult("LONGPOLL", "PASS", fmt.Sprintf("request %s observed; it completed rather than being held", url))
+				addResult("REALTIME-STREAM", "FAIL", fmt.Sprintf("stream %s observed but already finished; the page is not holding it open", url))
 			}
 			return
 		}
@@ -770,9 +770,9 @@ func checkLongPoll(ctx context.Context, rec *netRecorder) {
 	}
 	// Fallback: completed resource entries.
 	res, _ := evalJSON[[]string](ctx, 5*time.Second,
-		`performance.getEntriesByType('resource').map(e=>e.name).filter(n=>n.includes('/mail/updates'))`)
-	addResult("LONGPOLL", "FAIL", fmt.Sprintf(
-		"no request to /mail/updates observed via CDP Network events (performance entries: %v)", res))
+		`performance.getEntriesByType('resource').map(e=>e.name).filter(n=>n.includes('/mail/events'))`)
+	addResult("REALTIME-STREAM", "FAIL", fmt.Sprintf(
+		"no request to /mail/events observed via CDP Network events (performance entries: %v)", res))
 }
 
 // ---------- CHECK 4: compose upload indicator ----------
@@ -1355,13 +1355,14 @@ func checkRealtimeOOB(ctx context.Context, base string, env map[string]string) {
 	// Always remove the appended message, success or failure.
 	defer func() { _, _ = runIMAP(env, imapCleanupScript, subject) }()
 
-	// A fresh /mail page (INBOX) re-arms the realtime poll for this mailbox.
+	// A fresh /mail page (INBOX) opens the realtime stream for this mailbox.
 	if err := ensureMailRows(ctx, base); err != nil {
 		addResult("REALTIME-OOB", "FAIL", fmt.Sprintf("could not open /mail: %v", err))
 		return
 	}
 	// The IDLE watcher must be subscribed before the APPEND can wake it; the
-	// long-poll GET re-arms on load, so allow it a moment to reach the server.
+	// hx-sse:connect element opens the stream on load, so allow it a moment to
+	// reach the server.
 	time.Sleep(1500 * time.Millisecond)
 
 	before, err := evalJSON[listState](ctx, 5*time.Second, listProbeJS)
@@ -5305,13 +5306,14 @@ func (r *netRecorder) cspHeader() string {
 	return ""
 }
 
-// updatesPoll reports whether a request to /mail/updates was seen, and whether
-// at least one such request is still open (held) rather than finished.
-func (r *netRecorder) updatesPoll() (url string, held, finished bool) {
+// eventsStream reports whether a request to /mail/events was seen, and
+// whether at least one such request is still open (held) rather than finished:
+// the stream is held open by definition while the page is up.
+func (r *netRecorder) eventsStream() (url string, held, finished bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for id, u := range r.started {
-		if !strings.Contains(u, "/mail/updates") {
+		if !strings.Contains(u, "/mail/events") {
 			continue
 		}
 		url = u

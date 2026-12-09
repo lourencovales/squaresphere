@@ -25,7 +25,7 @@ plumbing they share lives in the `probe` package.
 
 - `cmd/smoke` — the **pass/fail gate**. A `FAIL` in any implemented check yields
   a non-zero exit code. Covers login, the app CSP engine (an inline script is
-  actually blocked), the sandboxed message iframe, the `/mail/updates` long poll
+  actually blocked), the sandboxed message iframe, the `/mail/events` stream
   (asserted to be held open), realtime out-of-band delivery, search,
   keyboard nav (`j`/`k`/`?`), the history a navigation creates (a folder is an
   entry, Back restores the list, Forward restores the message inside the shell,
@@ -414,7 +414,7 @@ Limits, not plans:
   the leave warning, its Continue tab and its Go back.
 - **Warm cache:** the message-list checks read the app's envelope cache. After a
   re-seed (`scripts/seed-mail.sh test1`), restart the app
-  so its first long poll reconciles the cache before you run the probes (it does
+  so its stream connection reconciles the cache before you run the probes (it does
   so in well under a second). `go test ./...` leaves `test1`'s INBOX untouched —
   the integration fixture seeds and resets its own `FixtureCorpus` folder — so a
   re-seed is only needed after an experiment that changed INBOX.
