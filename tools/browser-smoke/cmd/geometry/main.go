@@ -16,7 +16,7 @@
 //	/tmp/geometry -base http://127.0.0.1:8081 -check   # the guard
 //	/tmp/geometry -base http://127.0.0.1:8081 -update  # regenerate
 //
-// Both modes require an explicit target (-base, else WEBMAIL_SMOKE_BASE): there
+// Both modes require an explicit target (-base, else SQUARESPHERE_SMOKE_BASE): there
 // is no default, because a pass/fail guard that guesses a server can return
 // green against a binary built from another tree. The summary always prints the
 // base it measured and warns when that is not the base the baseline was
