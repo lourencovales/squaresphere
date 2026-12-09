@@ -76,6 +76,10 @@ type SenderConfig struct {
 // subscription verdict the seam's contract is about.
 type webpushSender struct {
 	cfg SenderConfig
+	// client is the HTTP transport the library's POST rides on. nil means
+	// the library's own default; tests inject a stub to exercise the
+	// status-to-verdict mapping without reaching a push service.
+	client webpush.HTTPClient
 }
 
 // NewSender returns the production Sender for cfg.
@@ -86,6 +90,7 @@ func NewSender(cfg SenderConfig) Sender { return &webpushSender{cfg: cfg} }
 // ErrGone; anything else is ErrDelivery with the status for the log.
 func (w *webpushSender) Send(ctx context.Context, sub Subscription, payload []byte) error {
 	resp, err := webpush.SendNotificationWithContext(ctx, payload, sub.webpushSubscription(), &webpush.Options{
+		HTTPClient:      w.client,
 		Subscriber:      w.cfg.Subject,
 		VAPIDPublicKey:  w.cfg.PublicKey,
 		VAPIDPrivateKey: w.cfg.PrivateKey,
