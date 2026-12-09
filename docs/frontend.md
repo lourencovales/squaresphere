@@ -96,8 +96,8 @@ bar's session menu) are `<details>`.
 selected UIDs, as the values the checkboxes already carry. It syncs the boxes,
 writes the count, shows and hides the action bar, announces every change through
 `#announce-polite`, and posts nothing — the list's form does that. `keyboard.js`
-reaches it through two events (`webmail:selection-toggle`,
-`webmail:selection-clear`), so `x` and `Esc` take the checkbox's and Clear's path.
+reaches it through two events (`squaresphere:selection-toggle`,
+`squaresphere:selection-clear`), so `x` and `Esc` take the checkbox's and Clear's path.
 
 The set is keyed by **folder + UID**: the list root carries `data-folder`, the
 folder is recorded when the set becomes non-empty, and a list rendered for
