@@ -11,6 +11,34 @@ released version needs a heading in exactly that form and exactly one marker.
 Entries land here as they ship; the beta's content is the [v2.0-beta] section
 below, and this section carries what changes after that tag.
 
+- **Contract — the v2.0 contract replaces the v1.0 contract.**
+  [`docs/compatibility.md`](docs/compatibility.md) is rewritten around one
+  principle: capability probing with defined degradation is the contract —
+  never a vendor, version or capability vector. CONDSTORE and UIDPLUS stay the
+  only requirements ([ADR-0030](docs/adr/0030-require-condstore-and-uidplus.md));
+  everything else lands in a probe table stating what each extension buys and
+  what degrades without it. The contract also states the sync-cursor rule (a
+  modseq the server's history no longer covers yields a full refetch — a normal
+  outcome), the submission contract (RFC 8314's dual port, TLS-only auth,
+  `SIZE`/`8BITMIME`/`SMTPUTF8`), the browser contract (SSE realtime, Web Push
+  reminders), and a not-adopted list with revisit criteria — QRESYNC, IMAP4rev2,
+  UTF8=ACCEPT, OAuth2, JMAP, COMPRESS/NOTIFY. The rationale and the evidence are
+  [ADR-0031](docs/adr/0031-v2-contract-reset.md); the items below are its
+  tickets, each shipping its own entry.
+
+- **Breaking — the mail server must have CONDSTORE and UIDPLUS.** Sign-in now
+  verifies the server advertises both extensions (RFC 7162, RFC 4315) and
+  refuses with a 502 naming them when either is absent
+  ([ADR-0030](docs/adr/0030-require-condstore-and-uidplus.md)). Dovecot — the
+  only server in the support envelope — has shipped both since long before the
+  2.3 floor, so the requirement formalizes what was already true. What it
+  removes is invisible degradation: a server without CONDSTORE re-fetched a
+  whole folder's headers on every open, and a server without UIDPLUS broke
+  draft saving outright while delete silently took a longer fallback path.
+  A deployment whose server lacks either now fails at sign-in with a message
+  an operator can act on, rather than degrading after sign-in with nothing in
+  the interface to explain it.
+
 ## [v2.0-beta] - 2026-12-08
 
 <a id="release-v2.0"></a>
