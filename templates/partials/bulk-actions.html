@@ -17,7 +17,7 @@
 <p class="bulk-count" data-bulk-count>0 selected</p>
 <button type="submit" class="bulk-flag" name="action" value="flag">Flag</button>
 <button type="submit" class="bulk-unflag" name="action" value="unflag">Unflag</button>
-<button type="submit" class="bulk-delete btn-danger" formaction="{{.BulkDeleteConfirmURL}}" formmethod="get" hx-get="{{.BulkDeleteConfirmURL}}" hx-include="#bulk-form [name='uid']" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML" hx-push-url="true">Delete</button>
+{{if and .DeleteMovesToTrash .Bulk}}<button type="submit" class="bulk-delete btn-danger" formaction="{{.BulkDeleteURL}}" hx-post="{{.BulkDeleteURL}}" hx-include="#bulk-form [name='uid']" hx-select="#message-list" hx-target="#message-list" hx-swap="outerHTML">Delete</button>{{else}}<button type="submit" class="bulk-delete btn-danger" formaction="{{.BulkDeleteConfirmURL}}" formmethod="get" hx-get="{{.BulkDeleteConfirmURL}}" hx-include="#bulk-form [name='uid']" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML" hx-push-url="true">Delete</button>{{end}}
 <button type="button" class="bulk-clear" data-bulk-clear>Clear</button>
 {{/* The move control (ticket 07, D25): a labelled native select of the account's
      folder tree, indented to show nesting, and its button. Both live inside

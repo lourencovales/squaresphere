@@ -274,6 +274,13 @@ type MessagePage struct {
 	// MoveAvailable is false so an incapable server pays for no folder listing.
 	MoveDestinations []MoveDestination
 
+	// DeleteMovesToTrash is what the bar's Delete does (ADR-0017's Trash
+	// semantics): true submits the checked set to the Trash move directly, with
+	// the undo toast instead of a confirmation; false keeps the confirm-and-
+	// expunge flow, which is also the whole story when the server advertises no
+	// \Trash mailbox or cannot MOVE.
+	DeleteMovesToTrash bool
+
 	// Warning is what a batch action did but could not finish — a move whose
 	// messages arrived while the destination's cache index could not be
 	// invalidated. Unlike Error it does not replace the list, because the rows the
@@ -529,6 +536,11 @@ func (s *Server) messagePage(ctx context.Context, user *AuthUser, folder string,
 		Bulk:          s.bulk != nil,
 		CSRFToken:     user.CSRFToken,
 		MoveAvailable: s.memoMoveAvailable(ctx, user),
+		// What the bar's Delete does (ADR-0017's Trash semantics): a move to the
+		// account's \Trash when one is resolvable and the server can MOVE, an
+		// expunge behind the confirm otherwise. The resolution is memoised, so
+		// this reads the same answer the handlers act on.
+		DeleteMovesToTrash: s.deleteDestination(ctx, user, folder) != "",
 	}
 	if out.MoveAvailable {
 		// One LIST joins the render, and only when the server can move at all:

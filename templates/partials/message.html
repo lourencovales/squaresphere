@@ -90,7 +90,7 @@
      response's whole document never lands inside the page (v2.0 ticket 05). The
      target must stay #mail-pane — widening it to #main throws away the shell the
      reader is in for no gain. */}}
-{{if .DeleteURL}}<a class="message-delete btn-danger" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML" hx-push-url="true" data-shortcut-action="delete">Delete</a>{{end}}
+{{if .DeleteURL}}{{if .DeleteMoves}}<form class="message-delete-form" method="post" action="{{.DeleteURL}}" hx-post="{{.DeleteURL}}" hx-target="#mail-pane" hx-swap="innerHTML"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button type="submit" class="message-delete btn-danger" data-shortcut-action="delete">Delete</button></form>{{else}}<a class="message-delete btn-danger" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML" hx-push-url="true" data-shortcut-action="delete">Delete</a>{{end}}{{end}}
 </nav>
 {{if .Gone}}<p class="message-notice message-gone" role="status">This message is no longer in the mailbox.</p>
 {{else if .Error}}<p class="message-error status status-error" role="alert">{{.Error}}</p>

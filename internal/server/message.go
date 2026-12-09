@@ -124,10 +124,14 @@ type MessageView struct {
 
 	// DeleteURL and FlagURL are the POST endpoints the delete and star controls
 	// submit to. DeleteConfirmURL is the GET confirmation the delete control
-	// opens first. They are empty when the server has no MessageActions, so the
+	// opens first — the expunge path only: when DeleteMoves is true the delete
+	// is a move to the account's Trash, applied directly, so the control posts
+	// DeleteURL instead of opening a confirmation that would lie about what
+	// happens. They are empty when the server has no MessageActions, so the
 	// view never advertises an action it cannot perform.
 	DeleteURL        string
 	DeleteConfirmURL string
+	DeleteMoves      bool
 	FlagURL          string
 
 	// MoveAvailable reports that the account's server advertises MOVE (RFC 6851),
@@ -463,6 +467,10 @@ func (s *Server) messageViewPolicy(ctx context.Context, user *AuthUser, folder s
 			view.DeleteURL = messageActionURL("delete", folder, page, uid, back)
 			view.DeleteConfirmURL = messageDeleteConfirmURL(folder, page, uid, back)
 			view.FlagURL = messageActionURL("flag", folder, page, uid, back)
+			// The delete is a move to Trash when the account's \Trash is
+			// resolvable and the server can MOVE (ADR-0017's Trash semantics);
+			// otherwise the confirm-and-expunge flow is the whole story.
+			view.DeleteMoves = s.deleteDestination(ctx, user, folder) != ""
 		}
 	}
 	if uid == 0 {

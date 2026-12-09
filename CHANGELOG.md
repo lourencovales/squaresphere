@@ -26,6 +26,12 @@ that tag.
 - **j and k walk adjacent messages while one is open**, the way they move the
   cursor in the list, clicking the view's rendered Previous/Next controls;
   the mode bar shows the hints only where neighbours exist.
+- **Delete moves to Trash** (ADR-0017's deferred revisit). Outside Trash and
+  Junk a delete is one move to the account's \Trash mailbox — no
+  confirmation, undone with the toast's Undo button — and the
+  "permanently deleted" confirmation now appears only where it is true:
+  deleting from Trash or from Junk, or on a server without a \Trash mailbox
+  or the MOVE extension, which keep the expunge-with-confirm behaviour.
 - **Back and Forward are consistent across every page.** A swap that replaces
   a page now enters browser history, so Back returns to the page the user was
   looking at instead of popping past it (calendar event forms, the composer,

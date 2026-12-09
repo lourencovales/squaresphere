@@ -2,11 +2,13 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 
+	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
 )
 
@@ -139,12 +141,18 @@ func (s *Server) handleMailDeleteConfirm(w http.ResponseWriter, r *http.Request)
 	}
 }
 
-// handleMailDelete expunges the message named by folder/uid and re-renders the
+// handleMailDelete deletes the message named by folder/uid and re-renders the
 // folder's list so the row disappears. Auth is enforced by the route; the CSRF
-// token is checked before any IMAP work, matching the other message POSTs. The
-// confirmation is a separate server-rendered view (GET .../delete/confirm), so
-// a request normally reaches here only after the user has confirmed; the POST
-// stays idempotent-safe for a replayed form.
+// token is checked before any IMAP work, matching the other message POSTs.
+// What delete means is resolved here (ADR-0017's Trash semantics): outside
+// Trash and Junk the message moves to the account's \Trash mailbox — applied
+// directly, announced by the undo toast the attention moves use, with the
+// response naming the list page it re-renders so the address bar follows —
+// while a delete from Trash or Junk, or on a server without a \Trash mailbox
+// or MOVE, expunges as it always has. The confirmation is a separate
+// server-rendered view (GET .../delete/confirm) linked by the expunge path's
+// control, so a request normally reaches here only after the user has
+// confirmed; the POST stays idempotent-safe for a replayed form.
 func (s *Server) handleMailDelete(w http.ResponseWriter, r *http.Request) {
 	user, ok := UserFromContext(r.Context())
 	if !ok {
@@ -159,6 +167,46 @@ func (s *Server) handleMailDelete(w http.ResponseWriter, r *http.Request) {
 	page := pageNumber(r)
 	if s.actions == nil || uid == 0 {
 		s.renderListError(w, r, user, folder, page, "This message could not be deleted.")
+		return
+	}
+	// The delete asks the same two questions the re-render asks — the folder
+	// tree for the \Trash resolution and the MOVE probe — so one request memo
+	// covers the invocation, as the mail page render does.
+	ctx := withRequestMemo(r.Context(), newRequestMemo(user))
+	if dest := s.deleteDestination(ctx, user, folder); dest != "" {
+		q := BulkQuery{UserID: user.ID, Username: user.Username, Password: user.Password, Mailbox: folder, Page: page, UIDs: []uint32{uid}}
+		result, err := s.bulk.MoveMany(ctx, q, dest)
+		switch {
+		case errors.Is(err, mailbox.ErrMoveUnsupported):
+			// The render-time probe said MOVE was available and the server
+			// disagreed. Refuse rather than expunge what the control described
+			// as a move: the confirm-and-expunge path is still available.
+			s.logger.ErrorContext(r.Context(), "delete message: move to Trash unsupported",
+				"request_id", RequestID(r.Context()), "user", user.Username, "folder", folder, "uid", uid, "error", err)
+			s.renderListError(w, r, user, folder, page, "This message could not be moved to Trash.")
+		case err != nil && len(result.Moved) == 0:
+			s.logger.ErrorContext(r.Context(), "delete message: move to Trash",
+				"request_id", RequestID(r.Context()), "user", user.Username, "folder", folder, "uid", uid, "error", err)
+			s.renderListError(w, r, user, folder, page, "This message could not be deleted.")
+		default:
+			if err != nil {
+				s.logger.ErrorContext(r.Context(), "delete message: move to Trash, destination not invalidated",
+					"request_id", RequestID(r.Context()), "user", user.Username, "folder", folder, "uid", uid, "error", err)
+			}
+			// The response re-renders the folder's list, a page the address bar
+			// does not name: the message view the delete was posted from is what
+			// the bar shows. Name the list page, the response-header half of the
+			// history rule.
+			w.Header().Set("HX-Push-Url", "/mail?folder="+url.QueryEscape(folder)+"&page="+strconv.Itoa(page))
+			toast, status := s.movedOutcome(user, q, dest, result)
+			list := s.messagePage(ctx, user, folder, page, listFilter{})
+			list.Status = status
+			if err := s.render.Render(w, r, "message-list-toast", listWithToast{MessagePage: list, Toast: toast}); err != nil {
+				s.logger.ErrorContext(r.Context(), "render message list",
+					"request_id", RequestID(r.Context()), "error", err)
+				s.renderError(w, r, http.StatusInternalServerError, "")
+			}
+		}
 		return
 	}
 	if err := s.actions.DeleteMessage(r.Context(), actionQuery(user, folder, uid)); err != nil {

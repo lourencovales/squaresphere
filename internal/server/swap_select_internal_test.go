@@ -97,6 +97,7 @@ func swapSiteCensus() []swapSite {
 	return []swapSite{
 		// bulk-actions.html
 		{template: "templates/partials/bulk-actions.html", element: "button.bulk-delete", method: "GET", routes: []string{"/mail/bulk/delete/confirm"}},
+		{template: "templates/partials/bulk-actions.html", element: "button.bulk-delete", method: "POST", routes: []string{"/mail/bulk/delete"}},
 		{template: "templates/partials/bulk-actions.html", element: "button.bulk-move-submit", method: "POST", routes: []string{"/mail/bulk/move"}},
 		{template: "templates/partials/bulk-actions.html", element: "button.bulk-attention", method: "POST", routes: []string{"/mail/attention"}},
 		{template: "templates/partials/bulk-actions.html", element: "button.bulk-attention (2)", method: "POST", routes: []string{"/mail/attention"}},
@@ -169,6 +170,7 @@ func swapSiteCensus() []swapSite {
 		{template: "templates/partials/message.html", element: "form.message-action-form (3)", method: "POST", routes: []string{"/mail/attention"}},
 		{template: "templates/partials/message.html", element: "a.message-dark-toggle", method: "GET", routes: []string{"/mail/message"}},
 		{template: "templates/partials/message.html", element: "a.message-delete", method: "GET", routes: []string{"/mail/message/delete/confirm"}},
+		{template: "templates/partials/message.html", element: "form.message-delete-form", method: "POST", routes: []string{"/mail/message/delete"}},
 		{template: "templates/partials/message.html", element: "a.message-prev", method: "GET", routes: []string{"/mail/message"}},
 		{template: "templates/partials/message.html", element: "a.message-next", method: "GET", routes: []string{"/mail/message"}},
 		{template: "templates/partials/message.html", element: "a.message-back", method: "GET", routes: []string{"/mail/messages", "/mail/search"}},

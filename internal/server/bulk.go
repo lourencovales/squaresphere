@@ -346,6 +346,40 @@ func (s *Server) moveDestinations(ctx context.Context, user *AuthUser, mailbox s
 	return moveDestinations(folders, mailbox)
 }
 
+// deleteDestination resolves what Delete means for a selection in folder
+// (ADR-0017's deferred Trash semantics, landed in v2): the account's \Trash
+// special-use mailbox when the selection can move there, or "" when the delete
+// stays an expunge — the selection is already in Trash or Junk, the server
+// advertises no \Trash, or it cannot MOVE. Both the folder tree and the MOVE
+// probe are request-memoised, so resolving this costs the render nothing it
+// does not already pay.
+func (s *Server) deleteDestination(ctx context.Context, user *AuthUser, folder string) string {
+	if s.bulk == nil || !s.memoMoveAvailable(ctx, user) {
+		return ""
+	}
+	folders, _ := s.memoFolderTree(ctx, user, folder)
+	var trash, junk string
+	var walk func(nodes []*FolderNode)
+	walk = func(nodes []*FolderNode) {
+		for _, n := range nodes {
+			switch n.SpecialUse {
+			case mailbox.SpecialUseTrash:
+				trash = n.Name
+			case mailbox.SpecialUseJunk:
+				junk = n.Name
+			}
+			walk(n.Children)
+		}
+	}
+	walk(folders)
+	if trash == "" || trash == folder || folder == junk {
+		// Nowhere to move to, the selection is already in Trash, or the
+		// selection is in Junk: the delete stays an expunge.
+		return ""
+	}
+	return trash
+}
+
 // hideMoveControl removes the move control from a re-render. It is used after
 // the server refused the move for want of the MOVE extension (D11), so the list
 // stops offering a control that cannot work.
@@ -446,6 +480,39 @@ func (s *Server) handleMailBulkDelete(w http.ResponseWriter, r *http.Request) {
 		s.renderBulkList(w, r, user, q, "", "These messages could not be deleted.")
 		return
 	}
+	// Trash semantics (ADR-0017's deferred revisit): outside Trash and Junk the
+	// delete is one UID MOVE to the account's \Trash mailbox, applied
+	// immediately and undone through the same toast the attention moves use —
+	// the confirmation dialog exists for the expunge, and a move that the undo
+	// can take back is not an expunge. From Trash and Junk the delete expunges,
+	// and only there does the rendered confirmation speak the truth. The
+	// resolution and the re-render ask the same folder tree and MOVE probe, so
+	// one request memo covers the invocation.
+	ctx := withRequestMemo(r.Context(), newRequestMemo(user))
+	if dest := s.deleteDestination(ctx, user, q.Mailbox); dest != "" {
+		result, err := s.bulk.MoveMany(ctx, q, dest)
+		switch {
+		case errors.Is(err, mailbox.ErrMoveUnsupported):
+			// The render-time probe said MOVE was available and the server
+			// disagreed. Refuse rather than expunge what the user was told would
+			// be moved: the confirm-and-expunge control is still one click away.
+			s.renderBulkList(w, r, user, q, "", "These messages could not be moved to Trash.")
+		case err != nil && len(result.Moved) == 0:
+			s.logger.ErrorContext(r.Context(), "bulk delete: move to Trash",
+				"request_id", RequestID(r.Context()), "user", user.Username,
+				"folder", q.Mailbox, "uids", len(q.UIDs), "error", err)
+			s.renderBulkList(w, r, user, q, "", "These messages could not be deleted.")
+		default:
+			if err != nil {
+				s.logger.ErrorContext(r.Context(), "bulk delete: move to Trash, destination not invalidated",
+					"request_id", RequestID(r.Context()), "user", user.Username,
+					"folder", q.Mailbox, "uids", len(result.Moved), "error", err)
+			}
+			toast, status := s.movedOutcome(user, q, dest, result)
+			s.renderBulkOutcome(w, r, user, q, bulkOutcome{Toast: toast, Status: status})
+		}
+		return
+	}
 	result, err := s.bulk.DeleteMany(r.Context(), q)
 	if err != nil {
 		s.logger.ErrorContext(r.Context(), "bulk delete",
@@ -521,6 +588,11 @@ func (p MessagePage) BulkMoveURL() string { return bulkMoveURL }
 func (p MessagePage) BulkDeleteConfirmURL() string {
 	return bulkDeleteConfirmURL + "?" + bulkListValues(p.Folder, p.Page, p.filter()).Encode()
 }
+
+// BulkDeleteURL is the batch delete's POST endpoint, the control the bar's
+// Delete submits to when the delete is a move to Trash (the expunge path keeps
+// the confirmation, so its control names BulkDeleteConfirmURL).
+func (p MessagePage) BulkDeleteURL() string { return bulkDeleteURL }
 
 // bulkListValues is the query a bulk link carries: the folder, one page and the
 // active quick filter, spelled by listFilter.setValues so it matches the list's

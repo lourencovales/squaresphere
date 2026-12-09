@@ -1,3 +1,4 @@
+bulk-actions.html POST target=#message-list swap=outerHTML select=#message-list push=-
 bulk-actions.html GET target=#mail-pane swap=outerHTML select=#mail-pane push=true
 bulk-actions.html POST target=#message-list swap=outerHTML select=#message-list push=-
 bulk-actions.html POST target=#message-list swap=outerHTML select=#message-list push=-
@@ -61,6 +62,7 @@ message.html POST target=#mail-pane swap=innerHTML select=- push=-
 message.html POST target=#mail-pane swap=innerHTML select=- push=-
 message.html POST target=#mail-pane swap=innerHTML select=- push=-
 message.html GET target=#mail-pane swap=innerHTML select=- push=true
+message.html POST target=#mail-pane swap=innerHTML select=- push=-
 message.html GET target=#mail-pane swap=outerHTML select=#mail-pane push=true
 message.html GET target=#mail-pane swap=innerHTML select=- push=true
 message.html GET target=#mail-pane swap=innerHTML select=- push=true
