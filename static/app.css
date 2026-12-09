@@ -2213,24 +2213,28 @@ kbd {
     grid-column: 1 / -1;
   }
 
-  /* The form is the left column, and it spans the two rows the right column
-   * needs: without that the row holding the strip is as tall as the form and
-   * the list starts below a gap the height of a form. The template draws it
-   * before the strip for exactly this reason — source order, visual order and
-   * tab order must agree (WCAG 1.3.2) — and
-   * TestAppCSSTemplateOrderMatchesTheWideContactsLayout holds the two halves
-   * together, because a grid placement change would otherwise silently
-   * re-introduce the mismatch. */
+  /* The form is the left column, one row: a column item's height is its own,
+   * and the right column starts at the page's top however tall the form is.
+   * (When the form spanned two rows of the same grid, its height was
+   * distributed across the strip's and the list's rows, and a short list
+   * started halfway down the page.) The template draws the form first for
+   * exactly this reason — source order, visual order and tab order must
+   * agree (WCAG 1.3.2) — and TestAppCSSTemplateOrderMatchesTheWideContacts-
+   * Layout holds the two halves together, because a grid placement change
+   * would otherwise silently re-introduce the mismatch. */
   .contacts.page > #contact-form {
     grid-column: 1;
-    grid-row: span 2;
   }
 
-  /* The strip and the list are the right column: the strip filters the list, so
-   * it sits directly above it and the two read as one region. */
-  .contacts.page > .contacts-search,
-  .contacts.page > .contacts-list {
+  /* The strip and the list are the right column, one wrapper so the form's
+   * height cannot reach them: the strip filters the list, so it sits directly
+   * above it and the two read as one region. */
+  .contacts.page > .contacts-side {
     grid-column: 2;
+    display: flex;
+    flex-direction: column;
+    gap: var(--pane-gap);
+    min-width: 0;
   }
 }
 

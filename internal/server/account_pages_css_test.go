@@ -154,10 +154,10 @@ func TestAppCSSContactsSplitsAtTheDerivedBreakpoint(t *testing.T) {
 	for _, want := range []string{
 		".contacts.page > #contact-form {",
 		"grid-column: 1;",
-		"grid-row: span 2;",
-		".contacts.page > .contacts-search,",
-		".contacts.page > .contacts-list {",
+		".contacts.page > .contacts-side {",
 		"grid-column: 2;",
+		"display: flex;",
+		"flex-direction: column;",
 	} {
 		if !strings.Contains(block, want) {
 			t.Errorf("the wide contacts columns are not placed as the focus order puts them; missing %q:\n%s", want, block)
@@ -217,7 +217,7 @@ func TestAppCSSTemplateOrderMatchesTheWideContactsLayout(t *testing.T) {
 	if !strings.Contains(block, ".contacts.page > #contact-form {\n    grid-column: 1;") {
 		t.Errorf("the form is not the wide layout's first column, so the template's order no longer matches the visual one:\n%s", block)
 	}
-	if !strings.Contains(block, ".contacts.page > .contacts-search,\n  .contacts.page > .contacts-list {\n    grid-column: 2;") {
+	if !strings.Contains(block, ".contacts.page > .contacts-side {\n    grid-column: 2;") {
 		t.Errorf("the strip and the list are not the wide layout's second column, so the template's order no longer matches the visual one:\n%s", block)
 	}
 }

@@ -17,6 +17,14 @@ Dovecot, Postfix and Postgres stay exactly as they are.
 | --- | --- |
 | ![Reading a message: the action row, quoted text and the keyboard footer](docs/img/message-light.png) | ![The same message in the dark theme](docs/img/message-dark.png) |
 
+| Calendar, light | Calendar, dark |
+| --- | --- |
+| ![The calendar month view with events from the account's CalDAV collection](docs/img/calendar-light.png) | ![The same calendar in the dark theme](docs/img/calendar-dark.png) |
+
+| Contacts, light | Contacts, dark |
+| --- | --- |
+| ![The contacts page: the CardDAV address book, its search and the new-contact form](docs/img/contacts-light.png) | ![The same contacts page in the dark theme](docs/img/contacts-dark.png) |
+
 ## What it does
 
 The everyday surface: folders, message lists, reading — HTML mail renders in a
