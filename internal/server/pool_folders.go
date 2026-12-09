@@ -84,8 +84,10 @@ func (s *PoolFolderSource) EnsureFolder(ctx context.Context, username, password,
 var _ AttentionFolderCreator = (*PoolFolderSource)(nil)
 
 // folderNodes converts the IMAP folder model into the render model, preserving
-// nesting and special-use roles. Unread stays 0 until a STATUS-backed source
-// supplies counts.
+// nesting and special-use roles and carrying the LIST-STATUS unread counts
+// through. A folder whose count the server never reported (no LIST-STATUS)
+// carries 0, which renders no badge — the same render as a genuinely empty
+// folder, so the badge's absence is honest in both cases.
 func folderNodes(folders []*imap.Folder) []*FolderNode {
 	if len(folders) == 0 {
 		return nil
@@ -97,6 +99,7 @@ func folderNodes(folders []*imap.Folder) []*FolderNode {
 			// transport enum; the numbering is shared, see mailbox.SpecialUse.
 			Name:       f.Name,
 			SpecialUse: mailbox.SpecialUse(f.SpecialUse),
+			Unread:     int(f.Unseen),
 			Children:   folderNodes(f.Children),
 		}
 	}

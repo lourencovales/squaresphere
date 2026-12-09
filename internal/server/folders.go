@@ -22,7 +22,9 @@ type FolderSource interface {
 
 // FolderNode is the render model for one folder in the tree: its name, nested
 // children, unread count, and whether it is the folder the user is viewing.
-// Unread is 0 until a STATUS-backed source supplies counts, so the badge stays
+// Unread is the folder's unread count as the server's LIST-STATUS STATUS
+// response reported it, or 0 when the server does not advertise LIST-STATUS
+// (the count is unknown) or the folder has none. Both render no badge.
 // hidden rather than showing a misleading zero.
 type FolderNode struct {
 	Name       string

@@ -44,6 +44,11 @@ type Folder struct {
 	// SpecialUse is the folder's RFC 6154 role, or SpecialUseNone when the
 	// server reports none and the name matches no known role.
 	SpecialUse SpecialUse
+	// Unseen is the mailbox's UNSEEN count as its LIST-STATUS STATUS response
+	// reported, or 0 when the server does not advertise LIST-STATUS (no STATUS
+	// was requested) or reported none. A folder with zero unread and a folder
+	// whose count is unknown both render no badge, so one field serves both.
+	Unseen uint32
 	// Children are the folders nested directly beneath this one, in the order
 	// the server reported them.
 	Children []*Folder
@@ -55,8 +60,19 @@ type Folder struct {
 // name-based inference instead. The returned tree preserves the server's order.
 func (c *Client) ListFolders() ([]*Folder, error) {
 	opts := &imap.ListOptions{}
-	if caps, err := c.c.Capability().Wait(); err == nil && caps.Has(imap.CapSpecialUse) {
-		opts.ReturnSpecialUse = true
+	caps, err := c.c.Capability().Wait()
+	if err == nil {
+		if caps.Has(imap.CapSpecialUse) {
+			opts.ReturnSpecialUse = true
+		}
+		// One LIST answers the whole tree's unread counts when the server
+		// advertises LIST-STATUS (RFC 5819); the counts ride each LIST response
+		// as its own STATUS line, so the sidebar's badges cost no per-folder
+		// STATUS. A server without the extension gets the plain LIST, and the
+		// folders carry no counts (ADR-0031's probe table).
+		if caps.Has(imap.CapListStatus) {
+			opts.ReturnStatus = &imap.StatusOptions{NumUnseen: true}
+		}
 	}
 	data, err := c.c.List("", "*", opts).Collect()
 	if err != nil {
@@ -139,6 +155,9 @@ func buildFolderTree(data []*imap.ListData) []*Folder {
 			Name:       d.Mailbox,
 			Delimiter:  d.Delim,
 			SpecialUse: folderSpecialUse(d),
+		}
+		if d.Status != nil && d.Status.NumUnseen != nil {
+			f.Unseen = *d.Status.NumUnseen
 		}
 		folders = append(folders, f)
 		byName[d.Mailbox] = f

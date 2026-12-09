@@ -174,6 +174,12 @@ func TestListFoldersReturnsErrorWhenListIsRejected(t *testing.T) {
 type listingConfig struct {
 	delim               string
 	advertiseSpecialUse bool
+	// advertiseListStatus makes CAPABILITY advertise LIST-STATUS (RFC 5819), so
+	// a test can drive the RETURN STATUS request and its unseen counts.
+	advertiseListStatus bool
+	// unseen maps a mailbox name to the UNSEEN count the fake server reports in
+	// its per-mailbox STATUS response when the client asked for one.
+	unseen map[string]uint32
 	// listErr, when set, is the status ("NO" or "BAD") the fake server returns
 	// to LIST instead of a mailbox listing.
 	listErr string
@@ -273,11 +279,14 @@ func (s *listingServer) serve(conn net.Conn, cfg listingConfig) {
 
 		switch strings.ToUpper(command) {
 		case "CAPABILITY":
+			caps := "IMAP4rev1"
 			if cfg.advertiseSpecialUse {
-				fmt.Fprintf(conn, "* CAPABILITY IMAP4rev1 LIST-EXTENDED SPECIAL-USE\r\n%s OK CAPABILITY completed\r\n", tag)
-			} else {
-				fmt.Fprintf(conn, "* CAPABILITY IMAP4rev1\r\n%s OK CAPABILITY completed\r\n", tag)
+				caps += " LIST-EXTENDED SPECIAL-USE"
 			}
+			if cfg.advertiseListStatus {
+				caps += " LIST-STATUS"
+			}
+			fmt.Fprintf(conn, "* CAPABILITY %s\r\n%s OK CAPABILITY completed\r\n", caps, tag)
 		case "LOGIN":
 			fmt.Fprintf(conn, "%s OK LOGIN completed\r\n", tag)
 		case "LIST":
@@ -290,6 +299,9 @@ func (s *listingServer) serve(conn net.Conn, cfg listingConfig) {
 			}
 			for _, mbox := range cfg.mailboxes {
 				fmt.Fprintf(conn, "* LIST (%s) %q %q\r\n", strings.Join(mbox.attrs, " "), cfg.delim, mbox.name)
+				if strings.Contains(strings.ToUpper(s.listCmd), "RETURN (STATUS") {
+					fmt.Fprintf(conn, "* STATUS %q (UNSEEN %d)\r\n", mbox.name, cfg.unseen[mbox.name])
+				}
 			}
 			fmt.Fprintf(conn, "%s OK LIST completed\r\n", tag)
 		case "CREATE":
@@ -503,4 +515,58 @@ func createConn(t *testing.T, srv *listingServer) *imap.Conn {
 	}
 	t.Cleanup(conn.Release)
 	return conn
+}
+
+// TestListFoldersCarriesUnseenCountsWhenAdvertised proves the LIST-STATUS
+// integration: a server advertising LIST-STATUS is asked for RETURN STATUS
+// (UNSEEN), and each folder carries the count its STATUS response reported.
+func TestListFoldersCarriesUnseenCountsWhenAdvertised(t *testing.T) {
+	srv := newListingServer(t, listingConfig{
+		delim:               "/",
+		advertiseListStatus: true,
+		mailboxes:           []fakeMailbox{{name: "INBOX"}, {name: "Sent"}},
+		unseen:              map[string]uint32{"INBOX": 3, "Sent": 0},
+	})
+
+	folders, err := dialLogin(t, srv).ListFolders()
+	if err != nil {
+		t.Fatalf("ListFolders: %v", err)
+	}
+	if cmd := srv.listCommand(); !strings.Contains(strings.ToUpper(cmd), "RETURN (STATUS") {
+		t.Errorf("LIST command %q does not ask for RETURN STATUS on a LIST-STATUS server", cmd)
+	}
+	byName := map[string]*imap.Folder{}
+	for _, f := range folders {
+		byName[f.Name] = f
+	}
+	if got := byName["INBOX"].Unseen; got != 3 {
+		t.Errorf("INBOX Unseen = %d, want 3", got)
+	}
+	if got := byName["Sent"].Unseen; got != 0 {
+		t.Errorf("Sent Unseen = %d, want 0", got)
+	}
+}
+
+// TestListFoldersSkipsUnseenWhenNotAdvertised proves the probe gates the
+// request: a server without LIST-STATUS is never sent RETURN STATUS, and the
+// folders carry no counts (the degradation the contract promises).
+func TestListFoldersSkipsUnseenWhenNotAdvertised(t *testing.T) {
+	srv := newListingServer(t, listingConfig{
+		delim:     "/",
+		mailboxes: []fakeMailbox{{name: "INBOX"}},
+		unseen:    map[string]uint32{"INBOX": 7},
+	})
+
+	folders, err := dialLogin(t, srv).ListFolders()
+	if err != nil {
+		t.Fatalf("ListFolders: %v", err)
+	}
+	if cmd := srv.listCommand(); strings.Contains(strings.ToUpper(cmd), "RETURN (STATUS") {
+		t.Errorf("LIST command %q asks for RETURN STATUS on a server without LIST-STATUS", cmd)
+	}
+	for _, f := range folders {
+		if f.Unseen != 0 {
+			t.Errorf("%s Unseen = %d, want 0: no STATUS was requested", f.Name, f.Unseen)
+		}
+	}
 }

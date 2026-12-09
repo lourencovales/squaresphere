@@ -105,3 +105,30 @@ func TestFolderNodesConvertsTree(t *testing.T) {
 		t.Errorf("folderNodes(nil) = %v, want nil", got)
 	}
 }
+
+// TestFolderNodesCarriesUnseenCounts proves the LIST-STATUS counts survive the
+// imap→render conversion: a folder whose STATUS response reported UNSEEN 3
+// renders with Unread 3, and a folder the server never reported (no
+// LIST-STATUS) renders with 0 — no badge, the degradation the contract
+// promises.
+func TestFolderNodesCarriesUnseenCounts(t *testing.T) {
+	nodes := folderNodes([]*imap.Folder{
+		{Name: "INBOX", Unseen: 3},
+		{Name: "Sent", Unseen: 0},
+		{Name: "Unknown", SpecialUse: imap.SpecialUseNone},
+	})
+
+	if got := nodes[0].Unread; got != 3 {
+		t.Errorf("INBOX Unread = %d, want 3", got)
+	}
+	if got := nodes[1].Unread; got != 0 {
+		t.Errorf("Sent Unread = %d, want 0", got)
+	}
+	if got := nodes[2].Unread; got != 0 {
+		t.Errorf("unknown-count folder Unread = %d, want 0", got)
+	}
+	// A zero-input conversion stays nil, as before.
+	if got := folderNodes(nil); got != nil {
+		t.Errorf("folderNodes(nil) = %v, want nil", got)
+	}
+}
