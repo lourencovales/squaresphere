@@ -6,11 +6,56 @@ workflow extracts the section matching the pushed tag (`## [vX.Y.Z]`) up to the
 `<!-- /release-body -->` marker and uses that as the release body, so each
 released version needs a heading in exactly that form and exactly one marker.
 
-## [v2.0] - unreleased
+## [v2.0] - 2026-12-09
 
-Entries land here as they ship; the betas' content is the [v2.0-beta],
-[v2.0-beta-2] and [v2.0-beta-3] sections below, and this section carries what
-changes after that tag.
+<a id="release-v2.0"></a>
+
+What changes after the betas: the product's name, three corrections to the
+keyboard contract, and the packaging that makes an Arch install one command.
+The betas' content — the interaction model, the SQLite backend, the theme
+preference, the one-binary deployment, delete-to-Trash — is the [v2.0-beta],
+[v2.0-beta-2] and [v2.0-beta-3] sections below.
+
+- **The product is squaresphere** (ADR-0034) — a play on Roundcube. The
+  module path, the binaries, the systemd unit and its paths, and the
+  configuration surface rename with it: the environment prefix is
+  `SQUARESPHERE_`, and the legacy `WEBMAIL_` spelling keeps working for one
+  release so an upgrade reconfigures at the operator's pace (the fallback is
+  scheduled to go at v2.1). The session and CSRF cookie names rename too, so
+  every signed-in browser is logged out exactly once at upgrade. The
+  repository is public as of this release; the credential audit behind that
+  scanned all 964 commits and found fixture data and nothing else.
+- **An Arch package ships with the source** (`packaging/arch/PKGBUILD`):
+  `makepkg` builds the hardened binary and installs it with the systemd unit,
+  the service user, and the config example — build, install and update are
+  one workflow on an Arch box.
+- **/ opens the search page**, scoped to the folder you are in, where the
+  pane renders the Search control — the convention Gmail and GitHub set. The
+  quick filter keeps no key: the field is visible at the top of the list
+  header, with its Unread, Flagged and Attachments chips. The slash is
+  claimed on every surface, because Firefox opens its own quick-find bar on
+  an unprevented /.
+- **l is retired.** Reply Later stays a folder with its controls where they
+  render; a one-key move to it asked for muscle memory nothing else shares.
+- **Enter opens the Move dropdown.** Browsers disagreed — Firefox did
+  nothing, Chrome opened the menu — and open-on-Enter is what the key that
+  activates everything else on the bar should do. The chosen folder still
+  moves only through the Move button, so a stray Enter never relocates mail.
+- **The action keys fire while a checkbox has focus.** Checking rows with
+  the mouse left focus on the checkbox, which the keyboard map treated as a
+  typing surface, so the action keys died exactly when a checked set existed
+  to act on.
+- **The More menu is clamped to its buttons.** A percentage width resolved
+  against the wrong containing block and let the menu overflow the controls
+  that open it.
+- **The IMAP wire is logged at debug level.** With
+  `SQUARESPHERE_LOG_LEVEL=debug`, the client's protocol trace lands in the
+  log — commands, responses, and the literal bytes of a desync — with
+  credentials redacted positionally, so the `( `-shaped desyncs that need a
+  wire dump to diagnose are capturable in production.
+- **The docs' screenshots are re-captured** on the renamed build.
+
+<!-- /release-body -->
 
 ## [v2.0-beta-3] - 2026-12-09
 
@@ -151,7 +196,7 @@ The 2.0 contract reset and its ratified tickets, landed after the
 
 ## [v2.0-beta] - 2026-12-08
 
-<a id="release-v2.0"></a>
+<a id="release-v2.0-beta"></a>
 
 The 2.0 line's contract is the v1.0 one restated: the 1.x promises carry over,
 with the changes below. Entries landed here as they shipped; a change that
