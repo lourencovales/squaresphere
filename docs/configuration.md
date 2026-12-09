@@ -207,10 +207,31 @@ due `VALARM` as an encrypted push (RFC 8030/8291/8292). With the keys empty —
 the default — reminders fire only while a webmail tab is open, and the
 subscribe endpoint says so instead of accepting a subscription.
 
-The keypair is an ECDSA P-256 pair; generate one with `openssl ecparam -name
-prime256v1 -genkey -noout -out key.pem` and export the public point (65 bytes)
-and the private scalar (32 bytes) as base64url. `vapid_subject` is the contact
-push services reach on abuse or endpoint expiry, a `mailto:` address.
+The keypair is an ECDSA P-256 pair. The config does not read the `.pem` file
+itself — it wants the two key components exported as base64url strings. Generate
+and extract them:
+
+```sh
+openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out vapid-key.pem
+
+# public key: base64url of the 65-byte uncompressed P-256 point (86 chars, starts with "B")
+openssl pkey -in vapid-key.pem -pubout -outform DER | tail -c 65 \
+  | base64 -w 0 | tr '+/' '-_' | tr -d '='
+
+# private key: base64url of the 32-byte P-256 private scalar (43 chars)
+openssl pkey -in vapid-key.pem -noout -text \
+  | sed -n '/priv:/,/pub:/p' | grep -oE '[0-9a-f]{2}' \
+  | tr -d '\n' | xxd -r -p | base64 | tr '+/' '-_' | tr -d '='
+```
+
+Paste the two outputs into `vapid_public_key` and `vapid_private_key`. If the
+lengths differ from those above, the generated key was not P-256 — regenerate
+with the `openssl ecparam -name prime256v1` line shown.
+
+`vapid_subject` is the contact push services reach on abuse or endpoint
+expiry, a `mailto:` address (RFC 8292 §2.2). It becomes the `sub` claim of the
+VAPID JWT on every push and is never shown to users; any mailbox you administer
+will do.
 
 | Key | Env | Default | Notes |
 | --- | --- | --- | --- |
