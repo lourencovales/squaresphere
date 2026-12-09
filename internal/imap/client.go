@@ -40,6 +40,10 @@ var ErrDial = errors.New("imap: cannot reach server")
 // wrapped error carries the server's status response.
 var ErrAuth = errors.New("imap: authentication failed")
 
+// IDData is one RFC 2971 client identity. It is the go-imap type, aliased so
+// callers configure an identity without importing the wire package.
+type IDData = imap.IDData
+
 // Config describes the server a Client connects to. It deliberately carries no
 // credentials: Login takes them per connection, so a pool can hold several
 // connections for one account without duplicating secrets in configuration.
@@ -59,12 +63,18 @@ type Config struct {
 	// blocks that goroutine while it runs, so slow work must be buffered, e.g.
 	// handed to a channel. A nil handler ignores unsolicited data.
 	UnilateralDataHandler *imapclient.UnilateralDataHandler
+	// ID is the client identity announced after LOGIN when the server advertises
+	// RFC 2971's ID extension (Identify). A zero Name announces nothing.
+	ID IDData
 }
 
 // Client is a single IMAP connection created by Dial.
 type Client struct {
 	c    *imapclient.Client
 	addr string
+	// id is the identity Identify announces when the server advertises RFC
+	// 2971's ID extension. Set once by Dial; read-only afterwards.
+	id IDData
 	// broken records that a bounded wait gave up on a command while its reply
 	// was still owed. IMAP replies cannot be cancelled: the abandoned reply (or
 	// the rest of a half-read literal) is still in the reader, so the next
@@ -104,7 +114,7 @@ func Dial(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrDial, addr, err)
 	}
-	return &Client{c: c, addr: addr}, nil
+	return &Client{c: c, addr: addr, id: cfg.ID}, nil
 }
 
 // Login authenticates the connection with the IMAP LOGIN command. On failure it
@@ -159,6 +169,26 @@ func (c *Client) Capabilities(ctx context.Context) (imap.CapSet, error) {
 		return nil, fmt.Errorf("imap: capability: %w", err)
 	}
 	return caps, nil
+}
+
+// Identify announces the configured identity (Config.ID) to the server, and is
+// a no-op when no identity is configured or caps does not advertise RFC
+// 2971's ID. It is how an operator tells this client's sessions from another
+// client's in the server's imap_id_log; Dovecot logs the fields it is
+// configured to log. The exchange is bounded by ctx and the pool's default
+// command timeout, and the reply — the server's own identity, which the app
+// does not use — is discarded.
+func (c *Client) Identify(ctx context.Context, caps imap.CapSet) error {
+	if c.id.Name == "" || !caps.Has(imap.CapID) {
+		return nil
+	}
+	_, err := boundedValue(ctx, defaultCommandTimeout, c, func() (*imap.IDData, error) {
+		return c.c.ID(&c.id).Wait()
+	})
+	if err != nil {
+		return fmt.Errorf("imap: id: %w", err)
+	}
+	return nil
 }
 
 // SelectedMailbox returns the name of the mailbox the connection currently has

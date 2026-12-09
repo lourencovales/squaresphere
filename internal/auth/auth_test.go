@@ -23,6 +23,10 @@ type fakeClient struct {
 	user      string
 	pass      string
 	loggedOut bool
+
+	identifiedCaps goimap.CapSet
+	identifyCalled int
+	identifyErr    error
 }
 
 func (f *fakeClient) Login(username, password string) error {
@@ -30,11 +34,13 @@ func (f *fakeClient) Login(username, password string) error {
 	return f.loginErr
 }
 
-// allCaps is a capability set carrying every extension Authenticate requires.
+// allCaps is a capability set carrying every extension Authenticate requires,
+// plus ID (RFC 2971), which is announced when advertised.
 var allCaps = goimap.CapSet{
 	goimap.CapIMAP4rev1: struct{}{},
 	goimap.CapCondStore: struct{}{},
 	goimap.CapUIDPlus:   struct{}{},
+	goimap.CapID:        struct{}{},
 }
 
 // Capabilities reports the configured capability set, or the configured read
@@ -50,6 +56,14 @@ func (f *fakeClient) Capabilities(context.Context) (goimap.CapSet, error) {
 }
 
 func (f *fakeClient) Close() error { return nil }
+
+// Identify records the capability set it was handed, so a test can assert the
+// announcement's gating and payload.
+func (f *fakeClient) Identify(_ context.Context, caps goimap.CapSet) error {
+	f.identifyCalled++
+	f.identifiedCaps = caps
+	return f.identifyErr
+}
 
 func (f *fakeClient) Logout() error {
 	f.loggedOut = true
@@ -179,5 +193,53 @@ func TestAuthenticateCapabilityReadFailureIsUnreachable(t *testing.T) {
 	}
 	if errors.Is(err, ErrUnsupportedServer) {
 		t.Errorf("a transport failure masquerades as a capability refusal: %v", err)
+	}
+}
+
+// TestAuthenticateAnnouncesIDWhenAdvertised proves the RFC 2971 announcement:
+// after the capability read, an advertised ID extension gets exactly one
+// Identify carrying the capability set it was decided from.
+func TestAuthenticateAnnouncesIDWhenAdvertised(t *testing.T) {
+	c := &fakeClient{}
+	a := newTestAuthenticator(c, nil)
+
+	if err := a.Authenticate(t.Context(), "alice", "s3cret"); err != nil {
+		t.Fatalf("Authenticate: %v", err)
+	}
+	if c.identifyCalled != 1 {
+		t.Fatalf("Identify called %d times, want 1", c.identifyCalled)
+	}
+	if !c.identifiedCaps.Has(goimap.CapID) {
+		t.Error("Identify received a capability set without the ID extension")
+	}
+}
+
+// TestAuthenticateSkipsIDWhenNotAdvertised proves the gate is the capability:
+// a server without ID is never asked.
+func TestAuthenticateSkipsIDWhenNotAdvertised(t *testing.T) {
+	c := &fakeClient{caps: goimap.CapSet{
+		goimap.CapIMAP4rev1: struct{}{},
+		goimap.CapCondStore: struct{}{},
+		goimap.CapUIDPlus:   struct{}{},
+	}}
+	a := newTestAuthenticator(c, nil)
+
+	if err := a.Authenticate(t.Context(), "alice", "s3cret"); err != nil {
+		t.Fatalf("Authenticate: %v", err)
+	}
+	if c.identifyCalled != 0 {
+		t.Errorf("Identify called %d times on a server without ID, want 0", c.identifyCalled)
+	}
+}
+
+// TestAuthenticateToleratesIDFailure proves the announcement is diagnostics:
+// an ID exchange that fails says nothing about proven credentials, so the
+// login succeeds anyway.
+func TestAuthenticateToleratesIDFailure(t *testing.T) {
+	c := &fakeClient{identifyErr: errors.New("connection reset during ID")}
+	a := newTestAuthenticator(c, nil)
+
+	if err := a.Authenticate(t.Context(), "alice", "s3cret"); err != nil {
+		t.Fatalf("Authenticate error = %v, want nil: an ID failure must not fail the login", err)
 	}
 }

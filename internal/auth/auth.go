@@ -48,6 +48,9 @@ type client interface {
 	// gate can run after LOGIN. The real client issues one bounded CAPABILITY;
 	// a fake answers from its configured set.
 	Capabilities(ctx context.Context) (goimap.CapSet, error)
+	// Identify announces the configured identity when caps advertises RFC
+	// 2971's ID. Diagnostics only: the caller tolerates an error.
+	Identify(ctx context.Context, caps goimap.CapSet) error
 }
 
 // dialer opens an unauthenticated client to the configured server.
@@ -120,6 +123,13 @@ func (a *Authenticator) Authenticate(ctx context.Context, username, password str
 		// logout, exactly as a LOGIN that fails mid-command does.
 		_ = c.Close()
 		return fmt.Errorf("%w: %w", ErrUnreachable, err)
+	}
+	// Announce the client identity when the server advertises RFC 2971's ID.
+	// The capability set is in hand, so the announcement costs no extra probe.
+	// Purely informational: an ID failure says nothing about proven
+	// credentials, and this package has no logger to tell.
+	if caps.Has(goimap.CapID) {
+		_ = c.Identify(ctx, caps)
 	}
 	if missing := missingExtensions(caps); len(missing) > 0 {
 		// The credentials are proven; the server is not supported. The connection

@@ -132,6 +132,18 @@ const renderCachePurgeBatch = 500
 // -ldflags "-X main.version=<tag>". It stays "dev" for local builds.
 var version = "dev"
 
+// imapClientConfig builds the IMAP dial configuration: the server coordinates
+// plus the client identity the connections announce when the server advertises
+// RFC 2971's ID (ADR-0031). One helper, so the auth probe, the connection
+// registry and the IDLE watchers announce the same identity.
+func imapClientConfig(cfg *config.Config) imap.Config {
+	return imap.Config{
+		Host: cfg.IMAP.Host,
+		Port: cfg.IMAP.Port,
+		ID:   imap.IDData{Name: "webmail", Version: version},
+	}
+}
+
 // wantsVersion reports whether args ask the process to print its version and
 // exit. It is separated from main so it can be unit-tested.
 func wantsVersion(args []string) bool {
@@ -206,7 +218,7 @@ func run(ctx context.Context) error {
 	defer backend.Close()
 
 	registry, err := imap.NewRegistry(
-		imap.Config{Host: cfg.IMAP.Host, Port: cfg.IMAP.Port},
+		imapClientConfig(cfg),
 		imap.RegistryOptions{Pool: imap.PoolOptions{MaxConns: cfg.IMAP.PoolSize}},
 	)
 	if err != nil {
@@ -220,7 +232,7 @@ func run(ctx context.Context) error {
 	// the connection budget.
 	realtimeWatchers := server.NewWatcherManager(
 		server.NewIMAPWatcherFactory(
-			imap.Config{Host: cfg.IMAP.Host, Port: cfg.IMAP.Port},
+			imapClientConfig(cfg),
 			imap.WatcherOptions{},
 		),
 		server.WatcherManagerOptions{
@@ -272,7 +284,7 @@ func run(ctx context.Context) error {
 		server.WithAuth(server.AuthConfig{
 			Sessions:   backend.Sessions,
 			Vault:      vault,
-			Auth:       auth.New(imap.Config{Host: cfg.IMAP.Host, Port: cfg.IMAP.Port}),
+			Auth:       auth.New(imapClientConfig(cfg)),
 			Users:      backend.Users,
 			Failures:   backend.Failures,
 			Pools:      registry,

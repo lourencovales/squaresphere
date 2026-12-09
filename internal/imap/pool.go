@@ -581,7 +581,29 @@ func (p *Pool) dial(ctx context.Context) (*Client, error) {
 	}); err != nil {
 		return nil, err
 	}
+	p.identify(ctx, client)
 	return client, nil
+}
+
+// identify announces the client identity on a freshly dialled connection when
+// the server advertises RFC 2971's ID (see Client.Identify). Both the
+// capability read and the command are best-effort diagnostics: an identity is
+// for the server's logs, so a failure here is a debug line and never fails the
+// dial — the connection is authenticated either way.
+func (p *Pool) identify(ctx context.Context, client *Client) {
+	if client.id.Name == "" {
+		return
+	}
+	caps, err := boundedValue(ctx, p.commandTimeout, client, func() (imap.CapSet, error) {
+		return client.c.Capability().Wait()
+	})
+	if err != nil {
+		p.logger.Debug("imap: capability read before ID failed", "error", err)
+		return
+	}
+	if err := client.Identify(ctx, caps); err != nil {
+		p.logger.Debug("imap: id announcement failed", "error", err)
+	}
 }
 
 // release returns a connection to the idle list, or closes it when the pool is
