@@ -115,6 +115,13 @@ func quoteRamp(t *testing.T, sheet, theme string) map[string]string {
 			t.Fatalf("the sheet has no dark palette block")
 		}
 		rest = sheet[dark:]
+		// The manual theme's override blocks (ADR-0032) follow the media query and
+		// restate both palettes; the light override's values would win the
+		// last-match-wins scan below. Cutting before them loses nothing: the sync
+		// test proves each override equals the block it copies.
+		if at := strings.Index(rest, ":root[data-theme="); at >= 0 {
+			rest = rest[:at]
+		}
 	} else if dark := strings.Index(sheet, "@media (prefers-color-scheme: dark)"); dark >= 0 {
 		rest = sheet[:dark]
 	}

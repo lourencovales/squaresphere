@@ -47,6 +47,7 @@ func TestUserSettingsRoundTrip(t *testing.T) {
 		RemotePolicy:   "allow",
 		Timezone:       "Europe/Lisbon",
 		ListDensity:    ListDensityCompact,
+		Theme:          ThemeDark,
 	}
 	if err := st.SaveUserSettings(ctx, first); err != nil {
 		t.Fatalf("SaveUserSettings: %v", err)

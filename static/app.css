@@ -2,9 +2,14 @@
  *
  * Theme: every colour flows from custom properties on :root, redefined under
  * prefers-color-scheme: dark. `color-scheme` (set in the meta tag) makes form
- * controls and scrollbars follow the same choice. No JavaScript is needed to
- * pick a theme, and the app CSP (style-src 'self' 'unsafe-inline') allows this
- * file to load from /static/.
+ * controls and scrollbars follow the same choice. The palette is also stated
+ * under two explicit overrides — `:root[data-theme="dark"]` and
+ * `:root[data-theme="light"]`, which the layout renders from the account's
+ * stored theme preference (ADR-0032) — so a reader whose OS disagrees with
+ * their choice still gets it; each override copies one palette verbatim and
+ * the sheet's sync test keeps the copies identical. The app CSP
+ * (style-src 'self' 'unsafe-inline') allows this file to load from /static/, and
+ * no JavaScript is needed to pick a theme: the choice is rendered server-side.
  *
  * Layout (v1.7 grammar): #main is a capped, centred shell, so content grows to
  * --shell-measure and then splits the leftover width into even gutters instead
@@ -136,6 +141,59 @@
      * (5.5 to 1 on the surface), and everforest's blue, green and red
      * literals. */
   }
+}
+
+/* The manual theme overrides (ADR-0032): the account's stored preference
+ * rendered as data-theme on the document root. Each block copies one palette
+ * verbatim from the blocks above — the dark one from the media query, the light
+ * one from :root — and pins color-scheme to match, so form controls and
+ * scrollbars paint the chosen palette whatever the OS reports. The attribute
+ * selector outranks the media query's :root, so an explicit choice always wins;
+ * the values are the measured pairs reasonRootPalette argues for, not new ones.
+ * TestAppCSSThemeOverridesMatchThePalettes keeps each copy identical to its
+ * source, so a palette change lands once and is copied once. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #232a2e;
+  --surface: #2d353b;
+  --surface-muted: #343f44;
+  --text: #d3c6aa;
+  --text-muted: #9da9a0;
+  --border: #475258;
+  --border-control: #859289;
+  --control-bg: #232a2e;
+  --accent: #7fbbb3;
+  --accent-contrast: #232a2e;
+  --selected: #3a515d;
+  --danger: #f48a8c;
+  --warning: #d9a400;
+  --focus: #dbbc7f;
+  --attention: #d9a400;
+  --quote-1-bar: #7fbbb3;
+  --quote-2-bar: #a7c080;
+  --quote-3-bar: #e67e80;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f0d9;
+  --surface: #fdf6e3;
+  --surface-muted: #efebd4;
+  --text: #5c6a72;
+  --text-muted: #5f6e5f;
+  --border: #e0dcc7;
+  --border-control: #7d8c7c;
+  --control-bg: #efebd4;
+  --accent: #1177a6;
+  --accent-contrast: #fdf6e3;
+  --selected: #e9f0e9;
+  --danger: #d22e33;
+  --warning: #a35b00;
+  --focus: #c07800;
+  --attention: #a35b00;
+  --quote-1-bar: #1177a6;
+  --quote-2-bar: #668c3a;
+  --quote-3-bar: #d22e33;
 }
 
 * {

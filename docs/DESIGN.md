@@ -45,8 +45,9 @@ Webmail is a mail client for one person's accounts, served by a Go process and
 navigated with htmx swaps. Its visual direction follows from that: a dense,
 information-first workspace rather than a marketing surface, one accent, and
 depth expressed by borders and surface tone instead of shadow. Every colour,
-radius and font resolves from `static/app.css`; the UI has no theme switcher,
-following the operating system's light/dark preference instead.
+radius and font resolves from `static/app.css`; the theme is the account's
+stored preference (ADR-0032), rendered server-side as `data-theme` on the
+document root, defaulting to the operating system's light/dark choice.
 
 ## Colors
 
@@ -92,10 +93,14 @@ detail.
 
 ## Themes
 
-The theme follows `prefers-color-scheme`; there is no in-app switch and no
-JavaScript involved. Both palettes are everforest, pinned at the `medium` step,
+The theme is the account's stored preference (ADR-0032): `data-theme` on the
+document root, rendered server-side, with the empty default following
+`prefers-color-scheme`. No JavaScript is involved in picking a theme. Both
+palettes are everforest, pinned at the `medium` step,
 as decided in ADR-0016: **dark is the design language**, and light is its
-daylight counterpart, not a second identity.
+daylight counterpart, not a second identity. Each palette is stated twice —
+once for the OS default, once under its `data-theme` override — and the sync
+test keeps the copies identical.
 
 | Token | Light (everforest) | Dark (everforest) |
 | --- | --- | --- |

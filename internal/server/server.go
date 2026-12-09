@@ -283,7 +283,10 @@ func New(logger *slog.Logger, renderer *web.Renderer, static fs.FS, opts ...Opti
 			if !ok {
 				return web.Session{}, false
 			}
-			return web.Session{User: user.Username, CSRFToken: user.CSRFToken}, true
+			// Theme rides the session because the layout renders it on the
+			// document root: the palette choice belongs to the response, not to
+			// any one surface (ADR-0032).
+			return web.Session{User: user.Username, CSRFToken: user.CSRFToken, Theme: user.Theme}, true
 		})
 	}
 	s.routes(static)

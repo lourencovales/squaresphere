@@ -18,6 +18,16 @@ const (
 	ListDensityComfortable = "comfortable"
 )
 
+// Theme choices. The empty value follows the operating system's colour scheme,
+// the behaviour the sheet has always had; light and dark fix the palette
+// regardless of the OS setting. These are the only accepted values, and the
+// migration's column default is the empty one.
+const (
+	ThemeFollowOS = ""
+	ThemeLight    = "light"
+	ThemeDark     = "dark"
+)
+
 // UserSettings is one user's UI preferences (ticket 37). The zero-ish defaults
 // mirror the application defaults so a user with no settings row behaves like
 // one who has never changed anything.
@@ -29,6 +39,7 @@ type UserSettings struct {
 	Timezone       string // IANA location name ("Europe/Lisbon"); "" means UTC
 	ListDensity    string // "auto", "compact", or "comfortable"
 	DarkMail       bool   // invert a light HTML body's frame in a dark colour scheme
+	Theme          string // "", "light", or "dark"; "" follows the OS colour scheme
 }
 
 // DefaultUserSettings returns the preferences a user starts with: a 50-message
@@ -43,6 +54,7 @@ func DefaultUserSettings(userID int64) UserSettings {
 		BodyPreference: "plain",
 		ListDensity:    ListDensityAuto,
 		DarkMail:       true,
+		Theme:          ThemeFollowOS,
 	}
 }
 
@@ -51,11 +63,11 @@ func DefaultUserSettings(userID int64) UserSettings {
 // first visit.
 func (s *Store) GetUserSettings(ctx context.Context, userID int64) (UserSettings, error) {
 	const query = `
-SELECT user_id, page_size, body_preference, remote_policy, timezone, list_density, dark_mail
+SELECT user_id, page_size, body_preference, remote_policy, timezone, list_density, dark_mail, theme
 FROM user_settings WHERE user_id = $1`
 	var st UserSettings
 	err := s.pool.QueryRow(ctx, query, userID).Scan(
-		&st.UserID, &st.PageSize, &st.BodyPreference, &st.RemotePolicy, &st.Timezone, &st.ListDensity, &st.DarkMail,
+		&st.UserID, &st.PageSize, &st.BodyPreference, &st.RemotePolicy, &st.Timezone, &st.ListDensity, &st.DarkMail, &st.Theme,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return DefaultUserSettings(userID), nil
@@ -122,8 +134,8 @@ ON CONFLICT (user_id, calendar_path) DO UPDATE SET
 // replaces the row instead of accumulating history.
 func (s *Store) SaveUserSettings(ctx context.Context, st UserSettings) error {
 	const query = `
-INSERT INTO user_settings (user_id, page_size, body_preference, remote_policy, timezone, list_density, dark_mail, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+INSERT INTO user_settings (user_id, page_size, body_preference, remote_policy, timezone, list_density, dark_mail, theme, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
 ON CONFLICT (user_id) DO UPDATE SET
     page_size       = EXCLUDED.page_size,
     body_preference = EXCLUDED.body_preference,
@@ -131,9 +143,10 @@ ON CONFLICT (user_id) DO UPDATE SET
     timezone        = EXCLUDED.timezone,
     list_density    = EXCLUDED.list_density,
     dark_mail       = EXCLUDED.dark_mail,
+    theme           = EXCLUDED.theme,
     updated_at      = now()`
 	if _, err := s.pool.Exec(ctx, query,
-		st.UserID, st.PageSize, st.BodyPreference, st.RemotePolicy, st.Timezone, st.ListDensity, st.DarkMail,
+		st.UserID, st.PageSize, st.BodyPreference, st.RemotePolicy, st.Timezone, st.ListDensity, st.DarkMail, st.Theme,
 	); err != nil {
 		return fmt.Errorf("save user settings %d: %w", st.UserID, err)
 	}

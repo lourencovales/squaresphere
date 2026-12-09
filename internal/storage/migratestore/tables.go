@@ -130,6 +130,7 @@ var allTables = []table{
 			{"timezone", kindText},
 			{"list_density", kindText},
 			{"dark_mail", kindBool},
+			{"theme", kindText},
 			{"updated_at", kindUnixTime},
 		},
 		conflict: []string{"user_id"},

@@ -132,6 +132,11 @@ type Shell struct {
 type Session struct {
 	User      string
 	CSRFToken string
+
+	// Theme is the signed-in user's chosen interface theme, rendered on the
+	// document root so the palette choice travels with every page response
+	// (ADR-0032). Empty follows the operating system's colour scheme.
+	Theme string
 }
 
 // SessionSource returns the session the layout's header states for a request,

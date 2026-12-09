@@ -1314,6 +1314,8 @@ const (
 	reasonRootTitleStep = "the title step (ticket 01): the one size a heading may take, so every title rule consumes it instead of inheriting the browser's h1"
 	// reasonRootBulkBar: the bulk bar's declared height.
 	reasonRootBulkBar = "the bulk bar's height, declared on :root because two rules in one query consume it — the list's reserve under its last row and the footer's clearance — and both need the same number"
+	// reasonRootThemeSwitch: the manual theme's color-scheme pins (ADR-0032).
+	reasonRootThemeSwitch = "the manual theme's color-scheme pin: form controls and scrollbars must paint the palette the user chose, whatever the OS reports, so each override block states the scheme its palette is drawn for"
 )
 
 // rootDeclarationAllowlist is the frozen inventory of the declarations on :root,
@@ -1329,7 +1331,6 @@ const (
 // value; the list only means a *new* one has to be argued for.
 var rootDeclarationAllowlist = map[rawLengthKey]string{
 	{":root", "color-scheme", "light dark"}: reasonRootColorScheme,
-
 	// reasonRootPalette: the light palette.
 	{":root", "--bg", "#f4f0d9"}:              reasonRootPalette,
 	{":root", "--surface", "#fdf6e3"}:         reasonRootPalette,
@@ -1389,6 +1390,52 @@ var rootDeclarationAllowlist = map[rawLengthKey]string{
 	// reasonRootTitleStep: the title step.
 	{":root", "--text-title", "1.1rem"}: reasonRootTitleStep,
 
+	// reasonRootThemeSwitch: the manual theme's override blocks (ADR-0032). Each
+	// copies one palette verbatim — the measured pairs reasonRootPalette argues
+	// for, restated under :root[data-theme=…] so an explicit choice outranks the
+	// OS's — plus the color-scheme that makes form controls follow it. The sync
+	// test proves the copies never drift from the blocks they restate.
+	{":root[data-theme=\"dark\"]", "color-scheme", "dark"}: reasonRootThemeSwitch,
+	{":root[data-theme=\"light\"]", "color-scheme", "light"}: reasonRootThemeSwitch,
+
+	{":root[data-theme=\"dark\"]", "--bg", "#232a2e"}:              reasonRootPalette,
+	{":root[data-theme=\"dark\"]", "--surface", "#2d353b"}:         reasonRootPalette,
+	{":root[data-theme=\"dark\"]", "--surface-muted", "#343f44"}:   reasonRootPalette,
+	{":root[data-theme=\"dark\"]", "--text", "#d3c6aa"}:            reasonRootPalette,
+	{":root[data-theme=\"dark\"]", "--text-muted", "#9da9a0"}:      reasonRootPalette,
+	{":root[data-theme=\"dark\"]", "--border", "#475258"}:          reasonRootPalette,
+	{":root[data-theme=\"dark\"]", "--border-control", "#859289"}:  reasonRootPalette,
+	{":root[data-theme=\"dark\"]", "--control-bg", "#232a2e"}:      reasonRootPalette,
+	{":root[data-theme=\"dark\"]", "--accent", "#7fbbb3"}:          reasonRootPalette,
+	{":root[data-theme=\"dark\"]", "--accent-contrast", "#232a2e"}: reasonRootPalette,
+	{":root[data-theme=\"dark\"]", "--selected", "#3a515d"}:        reasonRootPalette,
+	{":root[data-theme=\"dark\"]", "--danger", "#f48a8c"}:          reasonRootPalette,
+	{":root[data-theme=\"dark\"]", "--warning", "#d9a400"}:         reasonRootPalette,
+	{":root[data-theme=\"dark\"]", "--focus", "#dbbc7f"}:           reasonRootPalette,
+	{":root[data-theme=\"dark\"]", "--attention", "#d9a400"}:       reasonRootPalette,
+	{":root[data-theme=\"dark\"]", "--quote-1-bar", "#7fbbb3"}:     reasonRootPalette,
+	{":root[data-theme=\"dark\"]", "--quote-2-bar", "#a7c080"}:     reasonRootPalette,
+	{":root[data-theme=\"dark\"]", "--quote-3-bar", "#e67e80"}:     reasonRootPalette,
+
+	{":root[data-theme=\"light\"]", "--bg", "#f4f0d9"}:              reasonRootPalette,
+	{":root[data-theme=\"light\"]", "--surface", "#fdf6e3"}:         reasonRootPalette,
+	{":root[data-theme=\"light\"]", "--surface-muted", "#efebd4"}:   reasonRootPalette,
+	{":root[data-theme=\"light\"]", "--text", "#5c6a72"}:            reasonRootPalette,
+	{":root[data-theme=\"light\"]", "--text-muted", "#5f6e5f"}:      reasonRootPalette,
+	{":root[data-theme=\"light\"]", "--border", "#e0dcc7"}:          reasonRootPalette,
+	{":root[data-theme=\"light\"]", "--border-control", "#7d8c7c"}:  reasonRootPalette,
+	{":root[data-theme=\"light\"]", "--control-bg", "#efebd4"}:      reasonRootPalette,
+	{":root[data-theme=\"light\"]", "--accent", "#1177a6"}:          reasonRootPalette,
+	{":root[data-theme=\"light\"]", "--accent-contrast", "#fdf6e3"}: reasonRootPalette,
+	{":root[data-theme=\"light\"]", "--selected", "#e9f0e9"}:        reasonRootPalette,
+	{":root[data-theme=\"light\"]", "--danger", "#d22e33"}:          reasonRootPalette,
+	{":root[data-theme=\"light\"]", "--warning", "#a35b00"}:         reasonRootPalette,
+	{":root[data-theme=\"light\"]", "--focus", "#c07800"}:           reasonRootPalette,
+	{":root[data-theme=\"light\"]", "--attention", "#a35b00"}:       reasonRootPalette,
+	{":root[data-theme=\"light\"]", "--quote-1-bar", "#1177a6"}:     reasonRootPalette,
+	{":root[data-theme=\"light\"]", "--quote-2-bar", "#668c3a"}:     reasonRootPalette,
+	{":root[data-theme=\"light\"]", "--quote-3-bar", "#d22e33"}:     reasonRootPalette,
+
 	// reasonRootPalette: the dark palette.
 	{":root", "--bg", "#232a2e"}:              reasonRootPalette,
 	{":root", "--surface", "#2d353b"}:         reasonRootPalette,
@@ -1426,6 +1473,110 @@ func rootDeclarationViolations(declarations []cssDeclaration) []cssDeclaration {
 	return violations
 }
 
+// TestAppCSSThemeOverridesMatchThePalettes keeps the manual theme's override
+// blocks (ADR-0032) identical to the palettes they restate: the dark override
+// must carry exactly the media query's dark tokens, and the light override
+// exactly :root's, so a palette change lands once and is copied once. A drift
+// here would ship a data-theme choice that disagrees with the OS-following
+// palette — two dark themes, neither the one the sheet argues for.
+//
+// The comparison reads whole blocks rather than parseDeclarations' per-selector
+// view, because the media query's :root and the grammar's :root share a selector
+// text and would merge into one map neither palette could be checked against.
+func TestAppCSSThemeOverridesMatchThePalettes(t *testing.T) {
+	// blockTokens reads one flat rule body: comments stripped, declarations cut
+	// on “;”, each split on its first “:”. Every block this test reads is a
+	// custom-property palette with no nested rule, so the flat cut is exact.
+	blockTokens := func(opener string) map[string]string {
+		css := stripCSSComments(servedStylesheet(t))
+		idx := strings.Index(css, opener)
+		if idx < 0 {
+			t.Fatalf("the sheet has no block opening %q", opener)
+		}
+		open := strings.Index(css[idx:], "{")
+		close := strings.Index(css[idx:], "}")
+		if open < 0 || close < 0 || close < open {
+			t.Fatalf("the block at %q has no readable body", opener)
+		}
+		body := css[idx+open+1 : idx+close]
+		out := map[string]string{}
+		for _, decl := range strings.Split(body, ";") {
+			decl = strings.TrimSpace(decl)
+			if decl == "" {
+				continue
+			}
+			prop, value, ok := strings.Cut(decl, ":")
+			if !ok {
+				t.Fatalf("unreadable declaration in the block at %q: %q", opener, decl)
+			}
+			out[strings.TrimSpace(prop)] = strings.TrimSpace(value)
+		}
+		return out
+	}
+	// innerTokens locates opener, then the named inner selector's block inside
+	// it — how the media query's :root is reached without cutting the query's
+	// own brace first.
+	innerTokens := func(opener, inner string) map[string]string {
+		css := stripCSSComments(servedStylesheet(t))
+		idx := strings.Index(css, opener)
+		if idx < 0 {
+			t.Fatalf("the sheet has no block opening %q", opener)
+		}
+		at := strings.Index(css[idx:], inner)
+		if at < 0 {
+			t.Fatalf("the block at %q states no %q rule", opener, inner)
+		}
+		return blockTokens(css[idx+at:])
+	}
+	vars := func(tokens map[string]string) map[string]string {
+		out := map[string]string{}
+		for prop, value := range tokens {
+			if strings.HasPrefix(prop, "--") {
+				out[prop] = value
+			}
+		}
+		return out
+	}
+
+	// The palette is the token set both palette blocks state: the grammar's
+	// :root also carries the theme-independent structural tokens, which the
+	// overrides deliberately omit, so the light source is the intersection.
+	darkSource := vars(innerTokens("@media (prefers-color-scheme: dark)", ":root"))
+	lightRoot := vars(blockTokens(":root {"))
+	lightSource := map[string]string{}
+	for prop, value := range lightRoot {
+		if _, isPalette := darkSource[prop]; isPalette {
+			lightSource[prop] = value
+		}
+	}
+	darkOverride := blockTokens(`:root[data-theme="dark"] {`)
+	lightOverride := blockTokens(`:root[data-theme="light"] {`)
+
+	if got, want := darkOverride["color-scheme"], "dark"; got != want {
+		t.Errorf("dark override color-scheme = %q, want %q: form controls must paint the chosen palette", got, want)
+	}
+	if got, want := lightOverride["color-scheme"], "light"; got != want {
+		t.Errorf("light override color-scheme = %q, want %q: form controls must paint the chosen palette", got, want)
+	}
+	for _, tc := range []struct {
+		name, selector string
+		source         map[string]string
+	}{
+		{"dark override", `:root[data-theme="dark"] {`, darkSource},
+		{"light override", `:root[data-theme="light"] {`, lightSource},
+	} {
+		override := vars(blockTokens(tc.selector))
+		if len(override) != len(tc.source) {
+			t.Errorf("%s carries %d tokens, want its source's %d", tc.name, len(override), len(tc.source))
+		}
+		for prop, value := range override {
+			if tc.source[prop] != value {
+				t.Errorf("%s %s = %q, want its source's %q", tc.name, prop, value, tc.source[prop])
+			}
+		}
+	}
+}
+
 // TestAppCSSRootDeclarationsAreInventoried closes the ratchet's bypass: a token
 // invented on :root and consumed with var() was invisible to the declaration scan,
 // so the grammar could grow a step with no argument. Every :root declaration is
@@ -1433,7 +1584,10 @@ func rootDeclarationViolations(declarations []cssDeclaration) []cssDeclaration {
 // than a block that existed once.
 func TestAppCSSRootDeclarationsAreInventoried(t *testing.T) {
 	for key, reason := range rootDeclarationAllowlist {
-		if key.selector != ":root" {
+		// The theme overrides (ADR-0032) are part of this inventory: a root-level
+		// palette restated under :root[data-theme=…] is the same kind of decision
+		// the grammar's own block makes, so it is argued for here too.
+		if key.selector != ":root" && !strings.HasPrefix(key.selector, `:root[data-theme=`) {
 			t.Errorf("the :root inventory lists %q, which is not the grammar's block; a token elsewhere has its own argument to make", key.selector)
 		}
 		if strings.TrimSpace(reason) == "" {
@@ -1441,7 +1595,14 @@ func TestAppCSSRootDeclarationsAreInventoried(t *testing.T) {
 		}
 	}
 
+	// The stated side reads the grammar's block and the theme overrides alike:
+	// the inventory covers both, so the served sheet must state both.
 	declarations := rootDeclarations(servedStylesheet(t))
+	for _, decl := range parseDeclarations(servedStylesheet(t)) {
+		if strings.HasPrefix(decl.selector, `:root[data-theme=`) {
+			declarations = append(declarations, decl)
+		}
+	}
 	if len(declarations) == 0 {
 		t.Fatal("the scan read no :root declarations; the grammar's block would be exempt without being read at all")
 	}

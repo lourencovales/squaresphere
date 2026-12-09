@@ -27,6 +27,14 @@
 </select>
 </p>
 <p class="field">
+<label for="settings-theme">Theme</label>
+<select id="settings-theme" name="theme">
+<option value=""{{if not .Theme}} selected{{end}}>Follow the operating system</option>
+<option value="light"{{if eq .Theme "light"}} selected{{end}}>Light</option>
+<option value="dark"{{if eq .Theme "dark"}} selected{{end}}>Dark</option>
+</select>
+</p>
+<p class="field">
 <label for="settings-dark-mail">Dark message content</label>
 <select id="settings-dark-mail" name="dark_mail">
 <option value="on"{{if .DarkMail}} selected{{end}}>Invert light emails in dark mode</option>

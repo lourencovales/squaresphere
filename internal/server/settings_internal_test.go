@@ -136,6 +136,7 @@ func TestSettingsRejectsInvalidInput(t *testing.T) {
 		{"timezone", "timezone", "Mars/Olympus", "not a known IANA location"},
 		{"list density", "list_density", "cosy", "List density must be"},
 		{"empty list density", "list_density", "", "List density must be"},
+		{"theme", "theme", "sepia", "Theme is not recognized"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -525,5 +526,90 @@ func TestApplyUserSettingsLoadsDarkMail(t *testing.T) {
 
 	if user.DarkMail {
 		t.Errorf("AuthUser.DarkMail = true, want the stored false")
+	}
+}
+
+// TestSettingsThemeRoundTrips pins the theme preference end to end: the form's
+// choice is stored, the re-rendered page carries it on the document root (the
+// mechanism ADR-0032 names), and the unset choice renders no attribute at all,
+// so a follow-the-OS account is byte-identical to one that never had a theme.
+func TestSettingsThemeRoundTrips(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		form    string // the theme value; "" leaves the field out entirely
+		want    string // the stored value
+		rootTag string // what the response's <html> must carry
+	}{
+		{name: "dark", form: "dark", want: store.ThemeDark, rootTag: `<html lang="en" data-theme="dark">`},
+		{name: "light", form: "light", want: store.ThemeLight, rootTag: `<html lang="en" data-theme="light">`},
+		{name: "follow the OS", form: "", want: store.ThemeFollowOS, rootTag: `<html lang="en">`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &fakeSettingsStore{}
+			s := settingsTestServer(t, st)
+			form := validSettingsForm()
+			if tc.form == "" {
+				form.Del("theme")
+			} else {
+				form.Set("theme", tc.form)
+			}
+
+			rec := settingsPost(t, s, settingsUser(), form)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			if st.savedCalls != 1 {
+				t.Fatalf("SaveUserSettings calls = %d, want 1", st.savedCalls)
+			}
+			if st.saved.Theme != tc.want {
+				t.Errorf("saved Theme = %q, want %q", st.saved.Theme, tc.want)
+			}
+			// The re-rendered page is the whole document, so the root the layout
+			// drew is the response's own <html>.
+			if body := rec.Body.String(); !strings.Contains(body, tc.rootTag) {
+				t.Errorf("response root missing %q:\n%.200s", tc.rootTag, body)
+			}
+		})
+	}
+}
+
+// TestSettingsViewShowsTheStoredTheme proves the form renders the stored theme
+// rather than a fixed default, the way the dark-mail select is pinned.
+func TestSettingsViewShowsTheStoredTheme(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		stored    string
+		wantLabel string
+	}{
+		{name: "dark", stored: store.ThemeDark, wantLabel: `value="dark" selected`},
+		{name: "light", stored: store.ThemeLight, wantLabel: `value="light" selected`},
+		{name: "follow the OS", stored: store.ThemeFollowOS, wantLabel: `value="" selected`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &fakeSettingsStore{get: store.UserSettings{UserID: 4, PageSize: 20, BodyPreference: "plain", Theme: tc.stored}}
+			s := settingsTestServer(t, st)
+
+			user := settingsUser()
+			s.applyUserSettings(t.Context(), user)
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/settings", nil)
+			req = req.WithContext(context.WithValue(t.Context(), authUserKey{}, user))
+			s.handleSettings(rec, req)
+
+			body := rec.Body.String()
+			if !strings.Contains(body, tc.wantLabel) {
+				t.Errorf("the theme select does not show %q:\n%s", tc.wantLabel, body)
+			}
+			// A page GET renders the whole document, so the root carries the
+			// stored choice too — and nothing when the choice is follow-the-OS.
+			if tc.stored == "" {
+				if strings.Contains(body, "data-theme") {
+					t.Errorf("a follow-the-OS account renders a data-theme attribute:\n%.200s", body)
+				}
+			} else if want := `data-theme="` + tc.stored + `"`; !strings.Contains(body, want) {
+				t.Errorf("the document root missing %q:\n%.200s", want, body)
+			}
+		})
 	}
 }

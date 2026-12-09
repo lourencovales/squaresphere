@@ -73,6 +73,28 @@ func listDensity(density string) string {
 	return store.ListDensityAuto
 }
 
+// validTheme reports whether theme is one of the three accepted interface
+// themes. The empty value is accepted: it is the follow-the-OS default the
+// sheet has always had, and the migration's column default.
+func validTheme(theme string) bool {
+	switch theme {
+	case store.ThemeFollowOS, store.ThemeLight, store.ThemeDark:
+		return true
+	}
+	return false
+}
+
+// themeSetting maps a stored or loaded value onto an accepted theme: a row
+// written before the column existed, or edited by hand, reads as follow-the-OS
+// rather than rendering a theme nobody chose. It is the one place the fallback
+// lives, so the settings form and the layout agree.
+func themeSetting(theme string) string {
+	if validTheme(theme) {
+		return theme
+	}
+	return store.ThemeFollowOS
+}
+
 // commonTimezones populates the settings form's datalist. It is a suggestion
 // list, not a whitelist: any IANA name the host recognises is accepted.
 var commonTimezones = []string{
@@ -100,6 +122,9 @@ type settingsPage struct {
 	Timezone       string
 	// ListDensity is the list shape the density select shows as chosen.
 	ListDensity string
+	// Theme is the interface theme the select shows as chosen: light, dark, or
+	// the empty follow-the-OS default (ADR-0032).
+	Theme string
 	// DarkMail is the dark-mail setting: whether a light HTML body is inverted
 	// in the message frame when the browser reports a dark colour scheme.
 	DarkMail bool
@@ -229,6 +254,7 @@ func (s *Server) applyUserSettings(ctx context.Context, u *AuthUser) {
 	u.BodyPreference = st.BodyPreference
 	u.ListDensity = listDensity(st.ListDensity)
 	u.DarkMail = st.DarkMail
+	u.Theme = themeSetting(st.Theme)
 	if st.RemotePolicy != "" {
 		// An explicit user choice overrides the server-wide default; the empty
 		// value keeps deferring to it.
@@ -260,6 +286,7 @@ func (s *Server) settingsView(user *AuthUser) settingsPage {
 		Timezones:      commonTimezones,
 		ListDensity:    listDensity(user.ListDensity),
 		DarkMail:       user.DarkMail,
+		Theme:          themeSetting(user.Theme),
 	}
 }
 
@@ -380,6 +407,7 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	user.BodyPreference = settings.BodyPreference
 	user.ListDensity = settings.ListDensity
 	user.DarkMail = settings.DarkMail
+	user.Theme = settings.Theme
 	user.RemotePolicy = ""
 	if settings.RemotePolicy != "" {
 		user.RemotePolicy = sanitize.ParseRemotePolicy(settings.RemotePolicy)
@@ -645,6 +673,10 @@ func parseSettingsForm(r *http.Request, userID int64) (store.UserSettings, error
 		return store.UserSettings{}, &uerr.Message{Text: fmt.Sprintf("List density must be %s, %s, or %s.",
 			store.ListDensityAuto, store.ListDensityCompact, store.ListDensityComfortable)}
 	}
+	theme := strings.ToLower(strings.TrimSpace(r.FormValue("theme")))
+	if !validTheme(theme) {
+		return store.UserSettings{}, &uerr.Message{Text: "Theme is not recognized."}
+	}
 	return store.UserSettings{
 		UserID:         userID,
 		PageSize:       pageSize,
@@ -653,6 +685,7 @@ func parseSettingsForm(r *http.Request, userID int64) (store.UserSettings, error
 		Timezone:       tz,
 		ListDensity:    density,
 		DarkMail:       formDarkMail(r),
+		Theme:          theme,
 	}, nil
 }
 

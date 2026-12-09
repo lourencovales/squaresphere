@@ -179,6 +179,10 @@ type AuthUser struct {
 	// It is a preference, not a promise — a message that ships its own dark
 	// styling is skipped, and the message view's toggle overrides it per view.
 	DarkMail bool
+	// Theme is the user's chosen interface theme: "light", "dark", or empty to
+	// follow the operating system's colour scheme. The layout renders it on the
+	// document root so every response carries the choice (ADR-0032).
+	Theme string
 	// Location is the user's timezone for rendering dates; nil means UTC.
 	Location *time.Location
 }

@@ -408,6 +408,7 @@ var sqliteMigrationRenames = map[string]string{
 	"0012_date_index.sql":             "0013_date_index.sql",
 	"0013_render_cache_lifecycle.sql": "0014_render_cache_lifecycle.sql",
 	"0014_push_subscriptions.sql":     "0015_push_subscriptions.sql",
+	"0015_user_theme.sql":             "0016_user_theme.sql",
 }
 
 // sqliteName returns the SQLite file that carries the Postgres migration name,
@@ -502,6 +503,7 @@ func TestMigrationSetIsTheV1GoldenSet(t *testing.T) {
 		"0012_date_index.sql",
 		"0013_render_cache_lifecycle.sql",
 		"0014_push_subscriptions.sql",
+		"0015_user_theme.sql",
 	}
 
 	got := migrationNames(t, migrations.Postgres())
@@ -579,7 +581,7 @@ func TestSchemaParserReadsKnownSchema(t *testing.T) {
 		for _, want := range []string{
 			"table users: created_at, id, username",
 			"table sessions: created_at, csrf_token, encrypted_password, expires_at, id, ip, key_id, last_seen, user_agent, user_id",
-			"table user_settings: body_preference, dark_mail, list_density, page_size, remote_policy, timezone, updated_at, user_id",
+			"table user_settings: body_preference, dark_mail, list_density, page_size, remote_policy, theme, timezone, updated_at, user_id",
 			"pk envelope_cache: mailbox, uid, uidvalidity, user_id",
 			"index envelope_cache_date_idx: envelope_cache(user_id, mailbox, uidvalidity, internaldate desc, uid desc)",
 			"nullable sessions: ip",
