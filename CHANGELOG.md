@@ -26,6 +26,17 @@ below, and this section carries what changes after that tag.
   [ADR-0031](docs/adr/0031-v2-contract-reset.md); the items below are its
   tickets, each shipping its own entry.
 
+- **Breaking — `[smtp] starttls` is now `[smtp] tls_mode`.** The boolean key
+  and its `WEBMAIL_SMTP_STARTTLS` override are replaced by
+  `tls_mode = "implicit" | "starttls" | "none"` (default `starttls`, the same
+  behaviour the bool expressed), sharing the vocabulary `imap.tls_mode` already
+  uses. A deployment whose TOML still carries `starttls` will refuse to start
+  with an error naming the key — delete it, and set `tls_mode` if 587/STARTTLS
+  is not what you want. **Implicit TLS on 465 is now supported** (RFC 8314
+  §3.3), and the client declares `SMTPUTF8` when the envelope carries an
+  internationalized mailbox; `BODY=8BITMIME` is declared on every submission
+  to a server that advertises it ([ADR-0031](docs/adr/0031-v2-contract-reset.md)).
+
 - **Breaking — the mail server must have CONDSTORE and UIDPLUS.** Sign-in now
   verifies the server advertises both extensions (RFC 7162, RFC 4315) and
   refuses with a 502 naming them when either is absent

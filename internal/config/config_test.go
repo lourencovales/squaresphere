@@ -71,7 +71,7 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.IMAP.Port != 993 || cfg.IMAP.TLSMode != "implicit" || cfg.IMAP.PoolSize != 3 {
 		t.Errorf("imap defaults = %+v", cfg.IMAP)
 	}
-	if cfg.SMTP.Port != 587 || !cfg.SMTP.StartTLS {
+	if cfg.SMTP.Port != 587 || cfg.SMTP.TLSMode != "starttls" {
 		t.Errorf("smtp defaults = %+v", cfg.SMTP)
 	}
 	if cfg.Storage.Driver != "postgres" {
@@ -122,7 +122,7 @@ pool_size = 5
 [smtp]
 host = "smtp.example.test"
 port = 25
-starttls = false
+tls_mode = "none"
 timeout = "45s"
 dial_timeout = "15s"
 
@@ -166,7 +166,7 @@ calendar_name = "agenda"
 	if cfg.IMAP.Host != "imap.example.test" || cfg.IMAP.Port != 143 || cfg.IMAP.TLSMode != "starttls" || cfg.IMAP.PoolSize != 5 {
 		t.Errorf("imap = %+v", cfg.IMAP)
 	}
-	if cfg.SMTP.Port != 25 || cfg.SMTP.StartTLS || cfg.SMTP.Timeout.Std() != 45*time.Second || cfg.SMTP.DialTimeout.Std() != 15*time.Second {
+	if cfg.SMTP.Port != 25 || cfg.SMTP.TLSMode != "none" || cfg.SMTP.Timeout.Std() != 45*time.Second || cfg.SMTP.DialTimeout.Std() != 15*time.Second {
 		t.Errorf("smtp = %+v", cfg.SMTP)
 	}
 	if cfg.Postgres.MaxConns != 20 || cfg.Postgres.MinConns != 4 {
@@ -197,7 +197,7 @@ func TestLoadEnvOverridesFile(t *testing.T) {
 	t.Setenv("WEBMAIL_SERVER_LISTEN_ADDR", ":7777")
 	t.Setenv("WEBMAIL_IMAP_HOST", "env-imap.test")
 	t.Setenv("WEBMAIL_IMAP_POOL_SIZE", "7")
-	t.Setenv("WEBMAIL_SMTP_STARTTLS", "false")
+	t.Setenv("WEBMAIL_SMTP_TLS_MODE", "implicit")
 	t.Setenv("WEBMAIL_SESSION_TTL", "90m")
 	t.Setenv("WEBMAIL_SESSION_ENCRYPTION_KEY", devKey)
 	t.Setenv("WEBMAIL_LIMITS_PAGE_SIZE", "100")
@@ -215,7 +215,7 @@ host = "file-imap.test"
 pool_size = 5
 
 [smtp]
-starttls = true
+tls_mode = "starttls"
 
 [session]
 ttl = "1h"
@@ -235,8 +235,8 @@ page_size = 25
 	if cfg.IMAP.Host != "env-imap.test" || cfg.IMAP.PoolSize != 7 {
 		t.Errorf("imap = %+v, want env overrides", cfg.IMAP)
 	}
-	if cfg.SMTP.StartTLS {
-		t.Errorf("smtp.starttls = true, want env override false")
+	if cfg.SMTP.TLSMode != "implicit" {
+		t.Errorf("smtp.tls_mode = %q, want env override implicit", cfg.SMTP.TLSMode)
 	}
 	if cfg.Session.TTL.Std() != 90*time.Minute {
 		t.Errorf("session.ttl = %v, want 90m", cfg.Session.TTL.Std())
@@ -428,8 +428,13 @@ func TestLoadInvalidConfig(t *testing.T) {
 		{
 			name:    "invalid env bool",
 			body:    "",
-			env:     map[string]string{"WEBMAIL_SMTP_STARTTLS": "maybe"},
-			wantSub: "WEBMAIL_SMTP_STARTTLS",
+			env:     map[string]string{"WEBMAIL_SERVER_TLS_ENABLED": "maybe"},
+			wantSub: "WEBMAIL_SERVER_TLS_ENABLED",
+		},
+		{
+			name:    "invalid smtp tls_mode",
+			body:    "[smtp]\ntls_mode = \"bogus\"\n",
+			wantSub: "smtp.tls_mode",
 		},
 		{
 			name:    "invalid env int",

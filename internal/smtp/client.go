@@ -8,12 +8,14 @@
 package smtp
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"time"
 
@@ -91,7 +93,7 @@ func (e *RecipientError) Error() string {
 type Config struct {
 	Host        string
 	Port        int
-	StartTLS    bool
+	TLSMode     string // implicit (TLS on connect), starttls, or none
 	DialTimeout time.Duration
 	Timeout     time.Duration
 
@@ -182,7 +184,20 @@ func (c *Client) Send(ctx context.Context, username, password string, msg *Messa
 		return fmt.Errorf("%w: server limit %d bytes", ErrTooLarge, size)
 	}
 
-	if err := client.Mail(msg.From, &gosmtp.MailOptions{Size: int64(len(msg.Data))}); err != nil {
+	// Declare what the envelope needs: SMTPUTF8 when a mailbox in it is
+	// internationalized (ADR-0031's submission contract) — the one declaration
+	// the client must decide, because the library cannot see the envelope's
+	// language. BODY=8BITMIME the library declares itself whenever the server
+	// advertises the extension (RFC 6152 allows it on any message), and SIZE is
+	// always sent.
+	opts := &gosmtp.MailOptions{Size: int64(len(msg.Data))}
+	if hasNonASCII([]byte(msg.From)) || slices.ContainsFunc(msg.Recipients, func(r string) bool {
+		return hasNonASCII([]byte(r))
+	}) {
+		opts.UTF8 = true
+	}
+
+	if err := client.Mail(msg.From, opts); err != nil {
 		if smtpErr, ok := errors.AsType[*gosmtp.SMTPError](err); ok && smtpErr.Code == 552 {
 			return fmt.Errorf("%w: %s", ErrTooLarge, smtpErr.Message)
 		}
@@ -211,6 +226,13 @@ func (c *Client) Send(ctx context.Context, username, password string, msg *Messa
 	return nil
 }
 
+// hasNonASCII reports whether b carries any byte above the 7-bit range —
+// UTF-8 continuations and encoded non-ASCII alike. It decides the SMTPUTF8
+// declaration from the envelope.
+func hasNonASCII(b []byte) bool {
+	return bytes.IndexFunc(b, func(r rune) bool { return r > 0x7F }) >= 0
+}
+
 // dial opens the TCP connection to the submission server.
 func (c *Client) dial(ctx context.Context) (net.Conn, error) {
 	addr := net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port))
@@ -222,18 +244,31 @@ func (c *Client) dial(ctx context.Context) (net.Conn, error) {
 	return conn, nil
 }
 
-// connect wraps conn in a go-smtp client, upgrading with STARTTLS when
-// configured. The go-smtp STARTTLS wrapper sends EHLO, issues STARTTLS, and
-// re-EHLOs after the handshake.
+// connect wraps conn in a go-smtp client, per the configured TLS mode. With
+// implicit TLS (RFC 8314 §3.3's second port, 465) the connection is wrapped in
+// TLS before any SMTP byte flows; with STARTTLS the wrapper sends EHLO, issues
+// STARTTLS, and re-EHLOs after the handshake; with none the session is
+// plaintext — and authenticate refuses it, so the mode exists for parity with
+// the configuration vocabulary, not for sending credentials in the clear.
 func (c *Client) connect(conn net.Conn) (*gosmtp.Client, error) {
-	if !c.cfg.StartTLS {
+	switch c.cfg.TLSMode {
+	case "implicit":
+		tlsConn := tls.Client(conn, c.tlsConfig())
+		if err := tlsConn.Handshake(); err != nil {
+			return nil, fmt.Errorf("smtp: tls handshake: %w", err)
+		}
+		return gosmtp.NewClient(tlsConn), nil
+	case "starttls":
+		client, err := gosmtp.NewClientStartTLS(conn, c.tlsConfig())
+		if err != nil {
+			return nil, fmt.Errorf("smtp: starttls: %w", err)
+		}
+		return client, nil
+	case "", "none":
 		return gosmtp.NewClient(conn), nil
+	default:
+		return nil, fmt.Errorf("smtp: unknown tls_mode %q", c.cfg.TLSMode)
 	}
-	client, err := gosmtp.NewClientStartTLS(conn, c.tlsConfig())
-	if err != nil {
-		return nil, fmt.Errorf("smtp: starttls: %w", err)
-	}
-	return client, nil
 }
 
 // tlsConfig returns the STARTTLS configuration, defaulting ServerName to the

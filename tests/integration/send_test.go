@@ -77,7 +77,7 @@ func TestSendRoundTrip(t *testing.T) {
 	client := smtp.NewClient(smtp.Config{
 		Host:        smtpHost,
 		Port:        port,
-		StartTLS:    true,
+		TLSMode:     "starttls",
 		DialTimeout: 10 * time.Second,
 		Timeout:     30 * time.Second,
 	})

@@ -65,9 +65,11 @@ refetch. That is a normal sync outcome, not an error.
 Implicit TLS on 465 and STARTTLS on 587 are both supported (RFC 8314 §3.3);
 `[smtp] tls_mode` chooses. Credentials are never sent over a connection that is
 not TLS: the client refuses rather than falling back. The client declares
-`SIZE` always, `BODY=8BITMIME` when the message needs it, and `SMTPUTF8` when
-the envelope does. Addresses travel exactly as the user typed them;
-*comparisons* are normalized to a common form, the wire is not.
+`SIZE` always and `SMTPUTF8` when the envelope carries an internationalized
+mailbox; `BODY=8BITMIME` is declared on every submission to a server that
+advertises it (RFC 6152 permits it on any message). Addresses travel exactly
+as the user typed them; *comparisons* are normalized to a common form, the
+wire is not.
 
 ## The browser contract
 

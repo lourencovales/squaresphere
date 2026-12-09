@@ -126,7 +126,7 @@ func newSentCopyServer(t *testing.T, host string, port int, smtpHost string, smt
 		server.WithSender(smtp.NewClient(smtp.Config{
 			Host:        smtpHost,
 			Port:        smtpPort,
-			StartTLS:    true,
+			TLSMode:     "starttls",
 			DialTimeout: 10 * time.Second,
 			Timeout:     30 * time.Second,
 		})),

@@ -247,7 +247,7 @@ func run(ctx context.Context) error {
 	smtpTransport := smtp.NewClient(smtp.Config{
 		Host:           cfg.SMTP.Host,
 		Port:           cfg.SMTP.Port,
-		StartTLS:       cfg.SMTP.StartTLS,
+		TLSMode:        cfg.SMTP.TLSMode,
 		DialTimeout:    cfg.SMTP.DialTimeout.Std(),
 		Timeout:        cfg.SMTP.Timeout.Std(),
 		MaxMessageSize: cfg.Limits.MaxMessageSize,

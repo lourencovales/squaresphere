@@ -20,7 +20,7 @@ func TestSendSubmissionRoundTrip(t *testing.T) {
 	client := internalsmtp.NewClient(internalsmtp.Config{
 		Host:        fake.host,
 		Port:        fake.port,
-		StartTLS:    true,
+		TLSMode:     "starttls",
 		TLSConfig:   fake.tls,
 		Timeout:     10 * time.Second,
 		DialTimeout: 5 * time.Second,
@@ -62,7 +62,7 @@ func TestSendWrongPasswordIsErrAuth(t *testing.T) {
 	client := internalsmtp.NewClient(internalsmtp.Config{
 		Host:        fake.host,
 		Port:        fake.port,
-		StartTLS:    true,
+		TLSMode:     "starttls",
 		TLSConfig:   fake.tls,
 		Timeout:     10 * time.Second,
 		DialTimeout: 5 * time.Second,

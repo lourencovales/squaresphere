@@ -141,7 +141,7 @@ type IMAP struct {
 type SMTP struct {
 	Host        string   `toml:"host"`
 	Port        int      `toml:"port"`
-	StartTLS    bool     `toml:"starttls"`
+	TLSMode     string   `toml:"tls_mode"` // implicit (465), starttls (587), or none
 	Timeout     Duration `toml:"timeout"`
 	DialTimeout Duration `toml:"dial_timeout"`
 }
@@ -252,7 +252,7 @@ func Defaults() Config {
 		SMTP: SMTP{
 			Host:        "localhost",
 			Port:        587,
-			StartTLS:    true,
+			TLSMode:     "starttls",
 			Timeout:     Duration(30 * time.Second),
 			DialTimeout: Duration(10 * time.Second),
 		},
@@ -492,9 +492,7 @@ func applyEnv(cfg *Config) error {
 	if err := envInt("WEBMAIL_SMTP_PORT", &cfg.SMTP.Port); err != nil {
 		return err
 	}
-	if err := envBool("WEBMAIL_SMTP_STARTTLS", &cfg.SMTP.StartTLS); err != nil {
-		return err
-	}
+	envString("WEBMAIL_SMTP_TLS_MODE", &cfg.SMTP.TLSMode)
 	if err := envDuration("WEBMAIL_SMTP_TIMEOUT", &cfg.SMTP.Timeout); err != nil {
 		return err
 	}
@@ -592,6 +590,13 @@ func (c *Config) validate() error {
 	}
 	if c.SMTP.Port < 1 || c.SMTP.Port > 65535 {
 		errs = append(errs, fmt.Errorf("smtp.port %d must be between 1 and 65535", c.SMTP.Port))
+	}
+	// The same vocabulary as imap.tls_mode, so one concept is spelled one way
+	// across the configuration surface (ADR-0031).
+	switch c.SMTP.TLSMode {
+	case "implicit", "starttls", "none":
+	default:
+		errs = append(errs, fmt.Errorf("smtp.tls_mode %q must be one of implicit, starttls, none", c.SMTP.TLSMode))
 	}
 	if c.SMTP.Timeout.Std() <= 0 {
 		errs = append(errs, errors.New("smtp.timeout must be positive"))

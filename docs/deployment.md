@@ -34,7 +34,7 @@ Everything below is exercised by the same gate CI runs:
 | Go 1.27.1 or later and a checkout | to build the four binaries | [Install](#1-install) |
 | A Postgres database, or local disk for SQLite | sessions, settings and the envelope/render caches; the mail itself stays in Dovecot | [Install](#1-install) |
 | An IMAP account over TLS (993, or STARTTLS) | every page reads through it | [Configure Dovecot](#5-configure-dovecot) |
-| An SMTP submission account (587, STARTTLS) | sending, save-to-Sent, invitations | [Install](#1-install) |
+| An SMTP submission account (587 with STARTTLS, or 465 with implicit TLS) | sending, save-to-Sent, invitations | [Install](#1-install) |
 | TLS to the browser (a certificate, or a reverse proxy with one) | the session cookies are `__Host-`-prefixed and only an HTTPS origin can set them | [Put it behind TLS](#2-put-it-behind-tls) |
 
 Per-key configuration reference is [`docs/configuration.md`](configuration.md),

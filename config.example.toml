@@ -28,7 +28,8 @@ pool_size = 3
 [smtp]
 host = "localhost"
 port = 587
-starttls = true
+# implicit, starttls, or none — implicit is TLS from the first byte (port 465)
+tls_mode = "starttls"
 timeout = "30s"
 dial_timeout = "10s"
 

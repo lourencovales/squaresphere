@@ -31,6 +31,10 @@ type recordedEnvelope struct {
 	From string
 	Rcpt []string
 	Data []byte
+	// Body and UTF8 are what the client declared on MAIL FROM: the BODY=
+	// value (empty when none was declared) and the SMTPUTF8 flag.
+	Body gosmtp.BodyType
+	UTF8 bool
 }
 
 // fakeBackend is a minimal go-smtp server backend: it authenticates one
@@ -65,6 +69,7 @@ type fakeSession struct {
 	authed bool
 	from   string
 	rcpt   []string
+	opts   *gosmtp.MailOptions
 }
 
 func (s *fakeSession) AuthMechanisms() []string { return s.be.mechanisms }
@@ -94,12 +99,13 @@ func (b *fakeBackend) check(user, pass string, s *fakeSession) error {
 	return errors.New("invalid credentials")
 }
 
-func (s *fakeSession) Mail(from string, _ *gosmtp.MailOptions) error {
+func (s *fakeSession) Mail(from string, opts *gosmtp.MailOptions) error {
 	if !s.authed {
 		return gosmtp.ErrAuthRequired
 	}
 	s.from = from
 	s.rcpt = nil
+	s.opts = opts
 	return nil
 }
 
@@ -126,6 +132,8 @@ func (s *fakeSession) Data(r io.Reader) error {
 		From: s.from,
 		Rcpt: append([]string(nil), s.rcpt...),
 		Data: data,
+		Body: s.opts.Body,
+		UTF8: s.opts.UTF8,
 	})
 	return nil
 }
@@ -219,7 +227,7 @@ func newTestClient(addr string, clientTLS *tls.Config, tweak func(*smtp.Config))
 	cfg := smtp.Config{
 		Host:        host,
 		Port:        atoi(portStr),
-		StartTLS:    true,
+		TLSMode:     "starttls",
 		TLSConfig:   clientTLS,
 		DialTimeout: 3 * time.Second,
 		Timeout:     5 * time.Second,
@@ -367,15 +375,15 @@ func TestSendEnforcesRecipientLimit(t *testing.T) {
 }
 
 // TestSendRefusesPlaintextAuth proves the client never sends the password over
-// an unencrypted connection: with StartTLS disabled, Send fails with
+// an unencrypted connection: with tls_mode "none", Send fails with
 // ErrInsecureAuth before any AUTH exchange.
 func TestSendRefusesPlaintextAuth(t *testing.T) {
 	be := &fakeBackend{user: "alice@example.com", pass: "s3cret", mechanisms: []string{"PLAIN", "LOGIN"}}
 	addr, clientTLS := startFakeServer(t, be)
 
-	// StartTLS off leaves the connection plaintext even though the fake server
+	// tls_mode "none" leaves the connection plaintext even though the fake server
 	// offers STARTTLS.
-	client := newTestClient(addr, clientTLS, func(c *smtp.Config) { c.StartTLS = false })
+	client := newTestClient(addr, clientTLS, func(c *smtp.Config) { c.TLSMode = "none" })
 
 	err := client.Send(t.Context(), be.user, be.pass, sampleMessage())
 	if !errors.Is(err, smtp.ErrInsecureAuth) {
@@ -456,7 +464,7 @@ func TestSendRespectsTimeout(t *testing.T) {
 
 	host, portStr, _ := net.SplitHostPort(ln.Addr().String())
 	client := smtp.NewClient(smtp.Config{
-		Host: host, Port: atoi(portStr), StartTLS: true,
+		Host: host, Port: atoi(portStr), TLSMode: "starttls",
 		DialTimeout: 2 * time.Second, Timeout: 200 * time.Millisecond,
 	})
 
@@ -473,7 +481,7 @@ func TestSendRespectsTimeout(t *testing.T) {
 
 // TestSendRejectsEmptyEnvelope covers the programmer-error guards.
 func TestSendRejectsEmptyEnvelope(t *testing.T) {
-	client := smtp.NewClient(smtp.Config{Host: "127.0.0.1", Port: 1, StartTLS: true, Timeout: time.Second})
+	client := smtp.NewClient(smtp.Config{Host: "127.0.0.1", Port: 1, TLSMode: "starttls", Timeout: time.Second})
 	if err := client.Send(t.Context(), "u", "p", &smtp.Message{Recipients: []string{"a@b"}}); err == nil {
 		t.Error("Send without a sender returned nil")
 	}
@@ -492,4 +500,121 @@ func equalStrings(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// startSMTPUTF8FakeServer is startFakeServer with the server advertising
+// SMTPUTF8 (RFC 6531), so a test can drive the envelope-conditional UTF8
+// declaration against a server that supports it.
+func startSMTPUTF8FakeServer(t *testing.T, be *fakeBackend) (addr string, clientTLS *tls.Config) {
+	t.Helper()
+	serverTLS, clientTLS := testTLS(t)
+
+	srv := gosmtp.NewServer(be)
+	srv.TLSConfig = serverTLS
+	srv.Domain = "fake.test"
+	srv.EnableSMTPUTF8 = true
+	srv.ErrorLog = log.New(io.Discard, "", 0)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go srv.Serve(ln)
+
+	host, portStr, _ := net.SplitHostPort(ln.Addr().String())
+	return net.JoinHostPort(host, portStr), clientTLS
+}
+
+// startImplicitTLSFakeServer is startFakeServer with the listener wrapped in
+// TLS before the first byte flows: RFC 8314 §3.3's implicit-TLS submission
+// port, which a client configured with tls_mode "implicit" dials.
+func startImplicitTLSFakeServer(t *testing.T, be *fakeBackend) (addr string, clientTLS *tls.Config) {
+	t.Helper()
+	serverTLS, clientTLS := testTLS(t)
+
+	srv := gosmtp.NewServer(be)
+	srv.TLSConfig = serverTLS
+	srv.Domain = "fake.test"
+	srv.ErrorLog = log.New(io.Discard, "", 0)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	tlsLn := tls.NewListener(ln, serverTLS)
+	t.Cleanup(func() { tlsLn.Close() })
+	go srv.Serve(tlsLn)
+
+	host, portStr, _ := net.SplitHostPort(tlsLn.Addr().String())
+	return net.JoinHostPort(host, portStr), clientTLS
+}
+
+// TestSendDeclaresBody8BitMIMEWhenSupported pins the BODY declaration: on a
+// server advertising 8BITMIME the library declares BODY=8BITMIME for every
+// message (RFC 6152 allows it on any message), so the declaration is a
+// capability statement, not a per-message decision.
+func TestSendDeclaresBody8BitMIMEWhenSupported(t *testing.T) {
+	be := &fakeBackend{user: "alice@example.com", pass: "s3cret", mechanisms: []string{"PLAIN"}}
+	addr, clientTLS := startFakeServer(t, be)
+	client := newTestClient(addr, clientTLS, nil)
+
+	if err := client.Send(t.Context(), be.user, be.pass, sampleMessage()); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	env := be.accepted()[len(be.accepted())-1]
+	if env.Body != gosmtp.Body8BitMIME {
+		t.Errorf("declared BODY = %q, want 8BITMIME (the server advertises the extension)", env.Body)
+	}
+	if env.UTF8 {
+		t.Error("declared SMTPUTF8 for an ASCII envelope, want false")
+	}
+}
+
+// TestSendDeclaresSMTPUTF8ForEAIEnvelope proves the client's own declaration
+// decision: an internationalized envelope (here: the recipient) is announced
+// with SMTPUTF8, and an ASCII envelope on the same server is not — the
+// declaration follows the envelope, not the content.
+func TestSendDeclaresSMTPUTF8ForEAIEnvelope(t *testing.T) {
+	be := &fakeBackend{user: "alice@example.com", pass: "s3cret", mechanisms: []string{"PLAIN"}}
+	addr, clientTLS := startSMTPUTF8FakeServer(t, be)
+	client := newTestClient(addr, clientTLS, nil)
+
+	msg := sampleMessage()
+	msg.Recipients = []string{"bob@bücher.example"}
+	if err := client.Send(t.Context(), be.user, be.pass, msg); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	env := be.accepted()[len(be.accepted())-1]
+	if !env.UTF8 {
+		t.Error("SMTPUTF8 was not declared for an internationalized envelope")
+	}
+
+	be2 := &fakeBackend{user: "alice@example.com", pass: "s3cret", mechanisms: []string{"PLAIN"}}
+	addr2, clientTLS2 := startSMTPUTF8FakeServer(t, be2)
+	client2 := newTestClient(addr2, clientTLS2, nil)
+	if err := client2.Send(t.Context(), be2.user, be2.pass, sampleMessage()); err != nil {
+		t.Fatalf("Send (ASCII envelope): %v", err)
+	}
+	env2 := be2.accepted()[len(be2.accepted())-1]
+	if env2.UTF8 {
+		t.Error("SMTPUTF8 declared for an ASCII envelope, want none")
+	}
+}
+
+// TestSendImplicitTLS proves tls_mode "implicit" completes a submission over a
+// TLS-first listener: the handshake happens before any SMTP byte, and the
+// transaction succeeds end to end.
+func TestSendImplicitTLS(t *testing.T) {
+	be := &fakeBackend{user: "alice@example.com", pass: "s3cret", mechanisms: []string{"PLAIN"}}
+	addr, clientTLS := startImplicitTLSFakeServer(t, be)
+
+	client := newTestClient(addr, clientTLS, func(c *smtp.Config) { c.TLSMode = "implicit" })
+	if err := client.Send(t.Context(), be.user, be.pass, sampleMessage()); err != nil {
+		t.Fatalf("Send over implicit TLS: %v", err)
+	}
+	if got := len(be.accepted()); got != 1 {
+		t.Errorf("accepted envelopes = %d, want 1", got)
+	}
 }

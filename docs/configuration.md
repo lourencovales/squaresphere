@@ -43,7 +43,7 @@ The submission server used to send mail.
 | --- | --- | --- | --- |
 | `host` | `WEBMAIL_SMTP_HOST` | `localhost` | SMTP host. |
 | `port` | `WEBMAIL_SMTP_PORT` | `587` | 1–65535. |
-| `starttls` | `WEBMAIL_SMTP_STARTTLS` | `true` | Require STARTTLS. |
+| `tls_mode` | `WEBMAIL_SMTP_TLS_MODE` | `starttls` | `implicit` (TLS from the first byte, port 465), `starttls` (587), or `none`. Replaces the v2.0-beta `starttls` key.
 | `timeout` | `WEBMAIL_SMTP_TIMEOUT` | `30s` | Overall command timeout. |
 | `dial_timeout` | `WEBMAIL_SMTP_DIAL_TIMEOUT` | `10s` | Connection timeout. |
 

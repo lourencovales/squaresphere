@@ -65,8 +65,9 @@ row or contract section as it ships:
    client must not assume server-side normalization.
 4. **Submission (RFC 8314 §3.3)**: `[smtp] tls_mode` (`implicit|starttls|none`)
    replaces the `starttls` bool — implicit TLS on 465 joins STARTTLS on 587 —
-   and the client declares `SIZE` always, `BODY=8BITMIME` when the message
-   needs it, `SMTPUTF8` when the envelope does. AUTH stays TLS-only.
+   and the client declares `SIZE` always and `SMTPUTF8` when the envelope
+   carries an internationalized mailbox; `BODY=8BITMIME` is declared on every
+   submission to a server that advertises it (RFC 6152). AUTH stays TLS-only.
 5. **Realtime over SSE**: the first-party htmx `hx-sse` extension is vendored
    beside the core bundle; one `text/event-stream` per session carries
    modseq-delta events from the existing watcher bus (Fastmail's payload
