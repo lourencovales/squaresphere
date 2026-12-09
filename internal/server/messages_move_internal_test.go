@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // fakeMoveProbe is the MoveProbe seam stand-in: it reports the configured answer
@@ -37,7 +37,7 @@ func (p *fakeMoveProbe) MoveAvailable(_ context.Context, username, password stri
 // given MOVE probe.
 func moveProbeServer(t *testing.T, store MessageStore, probe MoveProbe) *Server {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestMailPageMirrorsTheListMoveAvailability(t *testing.T) {
 // rather than silently degrading the page: an operator needs to know a server
 // stopped answering CAPABILITY.
 func TestMoveProbeFailureIsLogged(t *testing.T) {
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}

@@ -1,4 +1,4 @@
-package webmail
+package squaresphere
 
 import (
 	"io/fs"

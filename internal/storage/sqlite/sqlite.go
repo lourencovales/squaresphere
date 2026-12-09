@@ -27,7 +27,7 @@ import (
 
 	"modernc.org/sqlite"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
 )
 
 // busyTimeoutMS bounds how long a contended writer waits for the single write

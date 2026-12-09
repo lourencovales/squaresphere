@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
-	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
-	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailparse"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/plugins"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/sanitize"
 )
 
 // These tests prove each retrofitted seam actually consults its hook: the hook

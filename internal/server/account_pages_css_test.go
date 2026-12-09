@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/squaresphere"
 )
 
 // TestAppCSSAccountPagesAreOneMeasuredColumn proves settings, contacts and
@@ -189,7 +189,7 @@ func TestAppCSSContactsSplitsAtTheDerivedBreakpoint(t *testing.T) {
 // search, then list — with the form in column 1 and the strip and list in
 // column 2.
 func TestAppCSSTemplateOrderMatchesTheWideContactsLayout(t *testing.T) {
-	partial, err := fs.ReadFile(webmail.Templates(), "partials/contacts.html")
+	partial, err := fs.ReadFile(squaresphere.Templates(), "partials/contacts.html")
 	if err != nil {
 		t.Fatalf("read partials/contacts.html: %v", err)
 	}
@@ -264,7 +264,7 @@ func TestAppCSSContactsStacksBelowTheBreakpoint(t *testing.T) {
 // reason is invisible. The muted fields are therefore inside the template's query
 // guard, not beside it.
 func TestAppCSSContactsRowsShowTheMatchedFieldsOnlyWhileFiltered(t *testing.T) {
-	partial, err := fs.ReadFile(webmail.Templates(), "partials/contacts.html")
+	partial, err := fs.ReadFile(squaresphere.Templates(), "partials/contacts.html")
 	if err != nil {
 		t.Fatalf("read partials/contacts.html: %v", err)
 	}

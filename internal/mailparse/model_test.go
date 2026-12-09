@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailparse"
 )
 
 // TestPartErrorRendersSection proves a part failure names the IMAP section

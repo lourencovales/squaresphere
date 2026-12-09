@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/cache"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/cache"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailbox"
 )
 
 // ErrFolderNotSynced reports that a folder has no mailbox-index row, so its

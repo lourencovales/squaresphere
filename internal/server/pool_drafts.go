@@ -4,7 +4,7 @@ import (
 	"context"
 	"sync"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // draftConn is the borrowed connection a draft operation runs on: replacing,

@@ -10,9 +10,9 @@ import (
 	"time"
 	"unicode"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
-	"git.assilvestrar.club/lourenco/webmail/internal/uerr"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/calendar"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailparse"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/uerr"
 )
 
 // The intents the message view's RSVP banner posts. They name the user's choice

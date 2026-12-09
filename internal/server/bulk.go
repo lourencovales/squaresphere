@@ -20,7 +20,7 @@ import (
 	"strconv"
 	"strings"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailbox"
 )
 
 // The bulk endpoints. The bar's form posts the flag change; Delete links to the

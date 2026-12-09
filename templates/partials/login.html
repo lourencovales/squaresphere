@@ -1,6 +1,6 @@
 {{define "login"}}
 <section id="login" class="login" aria-labelledby="login-title">
-<h1 id="login-title">Sign in to Webmail</h1>
+<h1 id="login-title">Sign in to Squaresphere</h1>
 {{if .Error}}<p id="login-error" class="error" role="alert">{{.Error}}</p>{{end}}
 <form method="post" action="/login" hx-post="/login" hx-target="#login" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">

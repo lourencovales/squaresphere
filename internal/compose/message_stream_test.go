@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/compose"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/compose"
 )
 
 // errReader fails after n bytes, standing in for a spool file that disappears

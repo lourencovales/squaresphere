@@ -3,12 +3,11 @@ package integration
 import (
 	"fmt"
 	"net"
-	"os"
 	"strconv"
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // loadWrapperEnv loads the shared dev environment through the suite's single
@@ -25,19 +24,19 @@ func loadWrapperEnv(t *testing.T) {
 func TestIMAPWrapperLogsInAllTestAccounts(t *testing.T) {
 	loadWrapperEnv(t)
 
-	host := os.Getenv("WEBMAIL_IMAP_HOST")
+	host := devEnv("SQUARESPHERE_IMAP_HOST")
 	if host == "" {
-		t.Skip("WEBMAIL_IMAP_HOST not set")
+		t.Skip("SQUARESPHERE_IMAP_HOST not set")
 	}
-	port, err := strconv.Atoi(os.Getenv("WEBMAIL_IMAP_PORT"))
+	port, err := strconv.Atoi(devEnv("SQUARESPHERE_IMAP_PORT"))
 	if err != nil {
-		t.Fatalf("WEBMAIL_IMAP_PORT: %v", err)
+		t.Fatalf("SQUARESPHERE_IMAP_PORT: %v", err)
 	}
 
 	for i := range 3 {
 		n := i + 1
-		user := os.Getenv(fmt.Sprintf("WEBMAIL_TEST%d_USER", n))
-		pass := os.Getenv(fmt.Sprintf("WEBMAIL_TEST%d_PASS", n))
+		user := devEnv(fmt.Sprintf("SQUARESPHERE_TEST%d_USER", n))
+		pass := devEnv(fmt.Sprintf("SQUARESPHERE_TEST%d_PASS", n))
 		if user == "" || pass == "" {
 			t.Fatalf("dev environment is missing credentials for test%d", n)
 		}

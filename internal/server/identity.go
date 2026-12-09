@@ -5,7 +5,7 @@ import (
 	"net/mail"
 	"strings"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
 )
 
 // IdentityStore persists the per-user send-as identities the compose and

@@ -288,7 +288,7 @@ func TestServiceWorkerCachesNoAuthenticatedPages(t *testing.T) {
 
 // TestServiceWorkerPurgesLegacyPageCaches proves a browser that stored pages
 // under the previous contract drops them: the worker deletes any
-// webmail-pages-* cache on activate (so an upgrade cleans up without a
+// squaresphere-pages-* cache (the renamed install also purges the webmail-* caches a pre-rename browser still holds) on activate (so an upgrade cleans up without a
 // navigation) and on every session-end signal.
 func TestServiceWorkerPurgesLegacyPageCaches(t *testing.T) {
 	rec := get(t, "/sw.js")
@@ -297,7 +297,11 @@ func TestServiceWorkerPurgesLegacyPageCaches(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		`const PAGE_CACHE_PREFIX = "webmail-pages-`,
+		`const PAGE_CACHE_PREFIX = "squaresphere-pages-`,
+		// The pre-rename webmail-* caches a renamed install still holds are
+		// claimed by both purge paths (ADR-0034).
+		`const LEGACY_PREFIXES = ["webmail-"]`,
+		`LEGACY_PREFIXES.some(function (legacy) { return name.startsWith(legacy); })`,
 		`"session-ended"`,
 		"purgeSessionCaches()",
 		`if (name.startsWith(PAGE_CACHE_PREFIX))`,
@@ -358,7 +362,7 @@ func TestServiceWorkerSchedulesBackgroundAlarms(t *testing.T) {
 		`"notificationclick"`,
 		`"periodicsync"`,
 		"clearAlarms()",
-		`tag: "webmail-alarm-" + key`, // per-alarm tag, so due alarms do not collapse
+		`tag: "squaresphere-alarm-" + key`, // per-alarm tag, so due alarms do not collapse
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("sw.js missing %q:\n%s", want, body)

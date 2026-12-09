@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
-	"git.assilvestrar.club/lourenco/webmail/internal/session"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/sanitize"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/session"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
 )
 
 // SessionStore is the subset of *session.Repository the server drives. It is a

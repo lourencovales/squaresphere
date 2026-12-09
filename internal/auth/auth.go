@@ -21,7 +21,7 @@ import (
 
 	goimap "github.com/emersion/go-imap/v2"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // ErrInvalidCredentials reports that the IMAP server rejected the supplied

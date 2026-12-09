@@ -6,7 +6,7 @@ import (
 	"encoding/xml"
 	"net/url"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/dav"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/dav"
 )
 
 // This file configures the shared RFC 6764 CardDAV bootstrapping (internal/dav):

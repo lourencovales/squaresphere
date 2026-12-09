@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/calendar"
 )
 
 // assetRef is the markup the layout emits for one static asset, whatever content

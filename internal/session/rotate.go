@@ -181,7 +181,7 @@ func (r *Repository) RewritePassword(ctx context.Context, id string, ciphertext 
 }
 
 // RotateKey re-encrypts every session row under keyring's active key. It is the
-// Repository entry point for the offline webmail-rotate-key command.
+// Repository entry point for the offline squaresphere-rotate-key command.
 func (r *Repository) RotateKey(ctx context.Context, keyring *Vault) (int, error) {
 	return RotateKey(ctx, r, keyring)
 }

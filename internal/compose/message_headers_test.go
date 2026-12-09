@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/compose"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/compose"
 	"github.com/emersion/go-message"
 )
 

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/session"
-	"git.assilvestrar.club/lourenco/webmail/internal/storage"
-	"git.assilvestrar.club/lourenco/webmail/internal/storage/sqlite"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/session"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/storage"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/storage/sqlite"
 )
 
 // newSQLiteStore opens a fresh, migrated temp-file database and wires the
@@ -21,7 +21,7 @@ import (
 // CI runs this half hermetically.
 func newSQLiteStore(t *testing.T) Store {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "webmail.sqlite3")
+	path := filepath.Join(t.TempDir(), "squaresphere.sqlite3")
 	db, err := sqlite.Open(t.Context(), path)
 	if err != nil {
 		t.Fatalf("open sqlite database: %v", err)

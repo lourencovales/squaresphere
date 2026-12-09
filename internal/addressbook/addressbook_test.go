@@ -16,7 +16,7 @@ import (
 	gowebdav "github.com/emersion/go-webdav"
 	gocarddav "github.com/emersion/go-webdav/carddav"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/dav"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/dav"
 )
 
 // fakeBackend is an in-memory CardDAV backend served through the library's own

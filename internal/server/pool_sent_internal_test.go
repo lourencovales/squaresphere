@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // fakeSentConn is the borrowed connection stand-in: it records the write it was

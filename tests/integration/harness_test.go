@@ -69,16 +69,16 @@ func accountFor(t *testing.T, l lane) account {
 	loadDevEnv(t)
 	acct := account{
 		lane: l,
-		host: os.Getenv("WEBMAIL_IMAP_HOST"),
-		user: os.Getenv(fmt.Sprintf("WEBMAIL_TEST%d_USER", l)),
-		pass: os.Getenv(fmt.Sprintf("WEBMAIL_TEST%d_PASS", l)),
+		host: devEnv("SQUARESPHERE_IMAP_HOST"),
+		user: devEnv(fmt.Sprintf("SQUARESPHERE_TEST%d_USER", l)),
+		pass: devEnv(fmt.Sprintf("SQUARESPHERE_TEST%d_PASS", l)),
 	}
 	if acct.host == "" {
-		t.Fatal("WEBMAIL_IMAP_HOST is not set")
+		t.Fatal("SQUARESPHERE_IMAP_HOST is not set")
 	}
-	port, err := strconv.Atoi(os.Getenv("WEBMAIL_IMAP_PORT"))
+	port, err := strconv.Atoi(devEnv("SQUARESPHERE_IMAP_PORT"))
 	if err != nil {
-		t.Fatalf("WEBMAIL_IMAP_PORT: %v", err)
+		t.Fatalf("SQUARESPHERE_IMAP_PORT: %v", err)
 	}
 	acct.port = port
 	if acct.user == "" || acct.pass == "" {
@@ -164,4 +164,19 @@ func removeMailbox(t *testing.T, host string, port int, user, pass, mailbox stri
 	if err := c.Delete(mailbox).Wait(); err != nil {
 		t.Logf("cleanup delete %q: %v", mailbox, err)
 	}
+}
+
+// devEnv reads a dev-environment variable under its SQUARESPHERE_ name and
+// falls back to the WEBMAIL_ spelling the outside-the-repo dev environment
+// still carries (ADR-0034). The fallback ends at v2.1, when the dev
+// environment itself is renamed; until then tests pass on either prefix.
+func devEnv(name string) string {
+	if v, ok := os.LookupEnv(name); ok {
+		return v
+	}
+	const cur = "SQUARESPHERE_"
+	if len(name) > len(cur) && name[:len(cur)] == cur {
+		return os.Getenv("WEBMAIL_" + name[len(cur):])
+	}
+	return ""
 }

@@ -24,7 +24,7 @@ import (
 
 	"github.com/emersion/go-imap/v2/imapclient"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/updates"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/updates"
 )
 
 const (

@@ -14,10 +14,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/compose"
-	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/compose"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/smtp"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 	"github.com/emersion/go-message"
 )
 
@@ -43,7 +43,7 @@ func (f *fakeSender) Send(_ context.Context, username, password string, msg *smt
 // filer.
 func sendTestServer(t *testing.T, sender Sender, opts ...Option) *Server {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}

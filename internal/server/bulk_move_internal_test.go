@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailbox"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // bulkMoveTestServer builds the real templates over a fake message store, the
@@ -22,7 +22,7 @@ import (
 // and its validation read. A nil bulk seam leaves the action bar unrendered.
 func bulkMoveTestServer(t *testing.T, store MessageStore, bulk BulkActions, folders FolderSource, probe MoveProbe) *Server {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}

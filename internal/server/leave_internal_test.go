@@ -129,7 +129,7 @@ func TestLeaveWarningPage(t *testing.T) {
 	body := rec.Body.String()
 
 	for _, want := range []string{
-		`<h1 id="leave-title">You are about to leave webmail</h1>`,
+		`<h1 id="leave-title">You are about to leave Squaresphere</h1>`,
 		`aria-labelledby="leave-title"`,
 		`evil.example`,
 		// The full URL is visible text, html/template-escaped.

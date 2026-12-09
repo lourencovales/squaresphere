@@ -11,7 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
 )
 
 // testPool returns a pool whose connections resolve unqualified names to a
@@ -19,9 +19,9 @@ import (
 // dev DSN is absent so the suite stays green without Postgres.
 func testPool(t testing.TB) *pgxpool.Pool {
 	t.Helper()
-	dsn := os.Getenv("WEBMAIL_POSTGRES_DSN")
+	dsn := devEnv("SQUARESPHERE_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping Postgres-backed cache tests")
+		t.Skip("SQUARESPHERE_POSTGRES_DSN is not set; skipping Postgres-backed cache tests")
 	}
 	ctx := t.Context()
 	schema := fmt.Sprintf("cache_test_%d", time.Now().UnixNano())
@@ -85,4 +85,19 @@ func assertSameJSON(t *testing.T, got, want []byte) {
 	if !reflect.DeepEqual(g, w) {
 		t.Errorf("envelope = %s, want %s", got, want)
 	}
+}
+
+// devEnv reads a dev-environment variable under its SQUARESPHERE_ name and
+// falls back to the WEBMAIL_ spelling the outside-the-repo dev environment
+// still carries (ADR-0034). The fallback ends at v2.1, when the dev
+// environment itself is renamed; until then tests pass on either prefix.
+func devEnv(name string) string {
+	if v, ok := os.LookupEnv(name); ok {
+		return v
+	}
+	const cur = "SQUARESPHERE_"
+	if len(name) > len(cur) && name[:len(cur)] == cur {
+		return os.Getenv("WEBMAIL_" + name[len(cur):])
+	}
+	return ""
 }

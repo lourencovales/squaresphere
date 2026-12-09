@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
 )
 
 // Store is the SQLite implementation of the user, rate-limit, settings, and

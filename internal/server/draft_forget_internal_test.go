@@ -6,7 +6,7 @@ import (
 
 	goimap "github.com/emersion/go-imap/v2"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // The draft path expunges the previous marked draft on the server, so the rows

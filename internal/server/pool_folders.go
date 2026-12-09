@@ -3,8 +3,8 @@ package server
 import (
 	"context"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailbox"
 )
 
 // folderConn is the borrowed connection the folder operations run on: listing and

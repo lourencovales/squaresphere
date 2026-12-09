@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/squaresphere"
 )
 
 // formSurfaceRow is one rendered form field row: the markup the page renders,
@@ -125,7 +125,7 @@ func TestNoFormSurfaceRendersARetiredFieldClass(t *testing.T) {
 
 	// The error-message node that shares a prefix with one retired name is kept,
 	// not renamed: the gate's exception is only sound if the node still exists.
-	partial, err := fs.ReadFile(webmail.Templates(), "partials/settings.html")
+	partial, err := fs.ReadFile(squaresphere.Templates(), "partials/settings.html")
 	if err != nil {
 		t.Fatalf("read partials/settings.html: %v", err)
 	}

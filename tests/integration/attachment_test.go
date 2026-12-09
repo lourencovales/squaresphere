@@ -15,8 +15,8 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailparse"
 )
 
 // attachmentMailbox is a scratch mailbox this test owns.

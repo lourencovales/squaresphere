@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/uerr"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/uerr"
 )
 
 // TestPageMessageRendersTheWrappedText proves a wrapped error renders its safe

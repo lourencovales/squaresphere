@@ -6,20 +6,20 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/server"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/server"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // newHandler builds the real server over the embedded templates and assets, so
 // these tests exercise the shipped markup and the vendored htmx file.
 func newHandler(t *testing.T) http.Handler {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("parse embedded templates: %v", err)
 	}
-	return server.New(discardLogger(), ren, webmail.Static()).Handler()
+	return server.New(discardLogger(), ren, squaresphere.Static()).Handler()
 }
 
 func TestLoginRendersFullLayout(t *testing.T) {
@@ -30,7 +30,7 @@ func TestLoginRendersFullLayout(t *testing.T) {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"<!doctype html>", "Sign in to Webmail"} {
+	for _, want := range []string{"<!doctype html>", "Sign in to Squaresphere"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("login page missing %q:\n%s", want, body)
 		}

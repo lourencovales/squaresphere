@@ -2,7 +2,7 @@
 // templates and static assets that live next to it: //go:embed paths may not
 // escape the package directory, so the templates/ and static/ directories
 // cannot be embedded from internal/web or internal/server.
-package webmail
+package squaresphere
 
 import (
 	"embed"

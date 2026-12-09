@@ -9,7 +9,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // TestHandlerRecoverLogsRequestID pins the middleware order of the real

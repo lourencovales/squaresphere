@@ -1,4 +1,4 @@
-module git.assilvestrar.club/lourenco/webmail
+module git.assilvestrar.club/lourenco/squaresphere
 
 go 1.27.1
 

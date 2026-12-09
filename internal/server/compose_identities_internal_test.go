@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailparse"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // aliasIdentityStore is a fake identity store with one alias for the account
@@ -31,7 +31,7 @@ func aliasIdentityStore() *fakeIdentityStore {
 func identityComposeServer(t *testing.T, ids IdentityStore, src MessageSource) (*Server, *fakeDraftSaver) {
 	t.Helper()
 	saver := &fakeDraftSaver{}
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}

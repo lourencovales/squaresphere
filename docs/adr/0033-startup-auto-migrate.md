@@ -6,7 +6,7 @@
 
 Deployment was nominally single-binary but practically not: applying the
 database schema was a separate step run by a separate binary (`cmd/migrate`,
-`webmail-migrate`), with `webmail-migrate-store` and `webmail-rotate-key`
+`webmail-migrate`), with `squaresphere-migrate-store` and `squaresphere-rotate-key`
 beside it. The migration sets are embedded in each binary, so a release meant
 moving several files that had to be built together — and a stale
 `webmail-migrate` on the host reports "up to date" while the new `webmail`

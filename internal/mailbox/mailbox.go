@@ -14,7 +14,7 @@ import (
 	"context"
 	"fmt"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // SpecialUse is a mailbox's well-known role from RFC 6154, as the folder tree

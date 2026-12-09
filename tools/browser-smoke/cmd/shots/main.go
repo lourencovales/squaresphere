@@ -42,13 +42,13 @@ import (
 	"strings"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/tools/browser-smoke/probe"
+	"git.assilvestrar.club/lourenco/squaresphere/tools/browser-smoke/probe"
 	"github.com/chromedp/chromedp"
 )
 
 const (
 	appBase     = "http://127.0.0.1:8080"
-	appBaseEnv  = "WEBMAIL_SMOKE_BASE"
+	appBaseEnv  = "SQUARESPHERE_SMOKE_BASE"
 	overallTime = 300 * time.Second
 )
 
@@ -158,7 +158,7 @@ func main() {
 
 	base := *baseFlag
 	if base == "" {
-		base = os.Getenv(appBaseEnv)
+		base = baseEnvFallback()
 	}
 	if base == "" {
 		base = appBase
@@ -724,4 +724,14 @@ func waitForReader(ctx context.Context, budget time.Duration) (bool, error) {
 			return false, err
 		}
 	}
+}
+
+// baseEnvFallback reads the app base URL override under its SQUARESPHERE_
+// name, else the legacy WEBMAIL_ spelling the dev environment still carries
+// (ADR-0034; the fallback goes at v2.1).
+func baseEnvFallback() string {
+	if v, ok := os.LookupEnv(appBaseEnv); ok {
+		return v
+	}
+	return os.Getenv("WEBMAIL_SMOKE_BASE")
 }

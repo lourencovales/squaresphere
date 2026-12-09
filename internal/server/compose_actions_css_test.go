@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/squaresphere"
 )
 
 // TestComposeActionsPrecedeTheFields proves the compose page's one action row —
@@ -23,7 +23,7 @@ import (
 // first submit button in document order, so implicit submission from a field
 // still saves a draft rather than sending.
 func TestComposeActionsPrecedeTheFields(t *testing.T) {
-	partial, err := fs.ReadFile(webmail.Templates(), "partials/compose.html")
+	partial, err := fs.ReadFile(squaresphere.Templates(), "partials/compose.html")
 	if err != nil {
 		t.Fatalf("read partials/compose.html: %v", err)
 	}

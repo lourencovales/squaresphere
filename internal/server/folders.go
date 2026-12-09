@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
-	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailbox"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/plugins"
 )
 
 // FolderSource lists the mailboxes for one authenticated account, as the tree

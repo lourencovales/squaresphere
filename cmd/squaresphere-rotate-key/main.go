@@ -1,4 +1,4 @@
-// Command webmail-rotate-key re-encrypts every session vault row under the
+// Command squaresphere-rotate-key re-encrypts every session vault row under the
 // configured active key, as described in docs/configuration.md and ADR-0003.
 //
 // Run it offline against a stopped or quiesced server. The configuration names
@@ -18,21 +18,21 @@ import (
 	"syscall"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/config"
-	"git.assilvestrar.club/lourenco/webmail/internal/session"
-	"git.assilvestrar.club/lourenco/webmail/internal/storage"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/config"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/session"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/storage"
 )
 
 // configEnv names the environment variable that points at the TOML config
 // file, matching the webmail server. An empty value means "defaults plus
 // environment overrides only".
-const configEnv = "WEBMAIL_CONFIG"
+const configEnv = "SQUARESPHERE_CONFIG"
 
 // connectTimeout bounds the database connection check at startup.
 const connectTimeout = 10 * time.Second
 
 func main() {
-	configPath := flag.String("config", os.Getenv(configEnv), "path to the TOML config file (defaults to $WEBMAIL_CONFIG)")
+	configPath := flag.String("config", configPathDefault(), "path to the TOML config file (defaults to $SQUARESPHERE_CONFIG)")
 	dryRun := flag.Bool("dry-run", false, "report what a rotation would change and write nothing")
 	flag.Parse()
 
@@ -115,4 +115,14 @@ func reportPlan(ctx context.Context, store session.RotationStore, keyring *sessi
 		return 1
 	}
 	return 0
+}
+
+// configPathDefault resolves the config path: the SQUARESPHERE_CONFIG value,
+// else the legacy WEBMAIL_CONFIG spelling a pre-rename deployment still
+// exports (ADR-0034; the fallback goes at v2.1).
+func configPathDefault() string {
+	if v, ok := os.LookupEnv(configEnv); ok {
+		return v
+	}
+	return os.Getenv("WEBMAIL_CONFIG")
 }

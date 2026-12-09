@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/compose"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/compose"
 )
 
 // origDate is the fixed original-message date the quoting tests pin.

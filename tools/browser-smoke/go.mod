@@ -1,4 +1,4 @@
-module git.assilvestrar.club/lourenco/webmail/tools/browser-smoke
+module git.assilvestrar.club/lourenco/squaresphere/tools/browser-smoke
 
 go 1.27
 

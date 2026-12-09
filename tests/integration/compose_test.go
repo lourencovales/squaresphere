@@ -22,7 +22,6 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -32,14 +31,14 @@ import (
 	"github.com/emersion/go-imap/v2/imapclient"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/auth"
-	"git.assilvestrar.club/lourenco/webmail/internal/config"
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
-	"git.assilvestrar.club/lourenco/webmail/internal/server"
-	"git.assilvestrar.club/lourenco/webmail/internal/session"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/auth"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/config"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/server"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/session"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // composeTestServer is the webmail wired to the real mail server and a private,
@@ -55,9 +54,9 @@ type composeTestServer struct {
 // skips when the dev Postgres DSN is absent.
 func newComposeTestServer(t *testing.T, host string, port int) *composeTestServer {
 	t.Helper()
-	dsn := os.Getenv("WEBMAIL_POSTGRES_DSN")
+	dsn := devEnv("SQUARESPHERE_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping compose integration test")
+		t.Skip("SQUARESPHERE_POSTGRES_DSN is not set; skipping compose integration test")
 	}
 	ctx := t.Context()
 
@@ -106,7 +105,7 @@ func newComposeTestServer(t *testing.T, host string, port int) *composeTestServe
 	if err != nil {
 		t.Fatalf("NewVault: %v", err)
 	}
-	renderer, err := web.New(webmail.Templates())
+	renderer, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("parse templates: %v", err)
 	}
@@ -120,7 +119,7 @@ func newComposeTestServer(t *testing.T, host string, port int) *composeTestServe
 	}
 	t.Cleanup(func() { _ = registry.Close() })
 
-	srv := server.New(slog.New(slog.NewTextHandler(io.Discard, nil)), renderer, webmail.Static(),
+	srv := server.New(slog.New(slog.NewTextHandler(io.Discard, nil)), renderer, squaresphere.Static(),
 		server.WithFolders(server.NewPoolFolderSource(registry)),
 		server.WithDraftStore(server.NewPoolDraftSaver(registry, nil)),
 		server.WithMessageSource(server.NewPoolMessageSource(registry)),
@@ -131,7 +130,7 @@ func newComposeTestServer(t *testing.T, host string, port int) *composeTestServe
 			Users:      st,
 			Failures:   st,
 			Pools:      registry,
-			CookieName: "webmail_session",
+			CookieName: "squaresphere_session",
 			TTL:        time.Hour,
 			RateWindow: time.Hour,
 		}))
@@ -220,7 +219,7 @@ func (s *composeTestServer) loginCSRFToken(t *testing.T) string {
 		t.Fatalf("parse server URL: %v", err)
 	}
 	for _, c := range s.client.Jar.Cookies(u) {
-		if c.Name == "__Host-webmail_csrf" {
+		if c.Name == "__Host-squaresphere_csrf" {
 			return c.Value
 		}
 	}
@@ -233,13 +232,13 @@ func (s *composeTestServer) loginCSRFToken(t *testing.T) string {
 // first rather than accumulating a copy.
 func TestComposeDraftRoundTrip(t *testing.T) {
 	loadDevEnv(t)
-	host := requireEnv(t, "WEBMAIL_IMAP_HOST")
-	port, err := strconv.Atoi(requireEnv(t, "WEBMAIL_IMAP_PORT"))
+	host := requireEnv(t, "SQUARESPHERE_IMAP_HOST")
+	port, err := strconv.Atoi(requireEnv(t, "SQUARESPHERE_IMAP_PORT"))
 	if err != nil {
-		t.Fatalf("WEBMAIL_IMAP_PORT: %v", err)
+		t.Fatalf("SQUARESPHERE_IMAP_PORT: %v", err)
 	}
-	user := requireEnv(t, "WEBMAIL_TEST3_USER")
-	pass := requireEnv(t, "WEBMAIL_TEST3_PASS")
+	user := requireEnv(t, "SQUARESPHERE_TEST3_USER")
+	pass := requireEnv(t, "SQUARESPHERE_TEST3_PASS")
 
 	srv := newComposeTestServer(t, host, port)
 

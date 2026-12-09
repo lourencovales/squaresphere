@@ -18,8 +18,8 @@ import (
 
 	goimap "github.com/emersion/go-imap/v2"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
-	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/sanitize"
 )
 
 // sanitizeMailbox is a scratch mailbox this test creates and removes.

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
-	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailparse"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/sanitize"
 )
 
 // fakePartSource is the PartSource seam stand-in: it records the query the

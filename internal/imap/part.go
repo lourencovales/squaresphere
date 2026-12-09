@@ -18,7 +18,7 @@ import (
 	goimap "github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailparse"
 )
 
 // DefaultPartBytes is the per-file cap a part download applies when the caller

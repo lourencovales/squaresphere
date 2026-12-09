@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/calendar"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // modeLink is one surface the mailbox toolbar's mode navigation names: the anchor
@@ -154,11 +154,11 @@ func TestAppBarListsExactlyTheseDestinations(t *testing.T) {
 // names the help mode or draws a keymap group for it, and the router mounts no
 // route for it.
 func TestTheHelpSurfaceIsGone(t *testing.T) {
-	err := fs.WalkDir(webmail.Templates(), ".", func(path string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(squaresphere.Templates(), ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		body, readErr := fs.ReadFile(webmail.Templates(), path)
+		body, readErr := fs.ReadFile(squaresphere.Templates(), path)
 		if readErr != nil {
 			return readErr
 		}
@@ -207,11 +207,11 @@ var modeURLs = []string{"/mail", "/settings", "/contacts", "/calendar"}
 // that reintroduces one fails here rather than in a screenshot of a bar nobody
 // noticed was stale.
 func TestNoTemplateSwapsAModeIntoAPane(t *testing.T) {
-	err := fs.WalkDir(webmail.Templates(), ".", func(path string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(squaresphere.Templates(), ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		body, readErr := fs.ReadFile(webmail.Templates(), path)
+		body, readErr := fs.ReadFile(squaresphere.Templates(), path)
 		if readErr != nil {
 			return readErr
 		}

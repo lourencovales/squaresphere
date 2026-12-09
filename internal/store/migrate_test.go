@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -15,7 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"git.assilvestrar.club/lourenco/webmail/migrations"
+	"git.assilvestrar.club/lourenco/squaresphere/migrations"
 )
 
 // testSchema creates a private schema on the dev database and returns its DSN
@@ -23,9 +22,9 @@ import (
 // public tables and can run alongside other worktrees.
 func testSchema(t *testing.T) (dsn, schema string) {
 	t.Helper()
-	dsn = os.Getenv("WEBMAIL_POSTGRES_DSN")
+	dsn = devEnv("SQUARESPHERE_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping Postgres-backed store tests")
+		t.Skip("SQUARESPHERE_POSTGRES_DSN is not set; skipping Postgres-backed store tests")
 	}
 	ctx := t.Context()
 	schema = fmt.Sprintf("store_test_%d", time.Now().UnixNano())

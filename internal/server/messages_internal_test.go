@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // fakeMessageStore is the MessageStore seam stand-in. It records how often the
@@ -176,7 +176,7 @@ func (f *fakeMessageStore) sawSyncDeadline() bool {
 // messageTestServer builds the real templates over a fake message store.
 func messageTestServer(t *testing.T, store MessageStore) *Server {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}

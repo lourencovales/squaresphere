@@ -23,8 +23,8 @@
 // static/keyboard.js drives this file through the two events it listens for, so
 // `x` and Esc activate the same code paths as the checkbox and the Clear button:
 //
-//   webmail:selection-toggle  { row } toggles the row element's checkbox
-//   webmail:selection-clear         empties the selection
+//   squaresphere:selection-toggle  { row } toggles the row element's checkbox
+//   squaresphere:selection-clear         empties the selection
 (function () {
   "use strict";
 
@@ -156,14 +156,14 @@
     if (control) clear();
   });
 
-  document.addEventListener("webmail:selection-toggle", function (event) {
+  document.addEventListener("squaresphere:selection-toggle", function (event) {
     var row = (event.detail || {}).row;
     if (!row) return;
     var box = row.querySelector("input[name='uid']");
     if (box) box.click();
   });
 
-  document.addEventListener("webmail:selection-clear", clear);
+  document.addEventListener("squaresphere:selection-clear", clear);
 
   document.addEventListener("htmx:after:settle", function () {
     guard();

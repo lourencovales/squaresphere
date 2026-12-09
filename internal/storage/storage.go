@@ -10,10 +10,10 @@ import (
 	"fmt"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/cache"
-	"git.assilvestrar.club/lourenco/webmail/internal/push"
-	"git.assilvestrar.club/lourenco/webmail/internal/session"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/cache"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/push"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/session"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
 )
 
 // Driver names accepted by Open.
@@ -70,7 +70,7 @@ type FailureStore interface {
 
 // SessionStore is the server-side session table, including the activity,
 // per-user cap, and expiry sweep the server drives, plus the vault-rotation
-// operations the offline webmail-rotate-key command drives through the seam.
+// operations the offline squaresphere-rotate-key command drives through the seam.
 type SessionStore interface {
 	Create(ctx context.Context, s session.Session) (session.Session, error)
 	Get(ctx context.Context, id string) (session.Session, error)

@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailparse"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // fakeMessageSource is the MessageSource seam stand-in: it records the query
@@ -40,7 +40,7 @@ func (f *fakeMessageSource) OpenMessage(_ context.Context, q MessageOpenQuery) (
 // optional seams (the snippet write-back, the render store).
 func messageViewServer(t *testing.T, store MessageStore, src MessageSource, opts ...Option) *Server {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}

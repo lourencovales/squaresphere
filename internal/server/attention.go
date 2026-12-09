@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"strings"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailbox"
 )
 
 // attentionURL is the endpoint both attention controls and the list's `l`/`a`

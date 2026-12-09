@@ -8,7 +8,7 @@ import (
 
 	goimap "github.com/emersion/go-imap/v2"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // captureHandler keeps every record a call site logs, so a test can assert the

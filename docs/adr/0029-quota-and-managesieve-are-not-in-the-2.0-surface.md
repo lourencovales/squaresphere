@@ -21,7 +21,7 @@ Three documents described both as **"config-gated"**: `README.md`'s feature
 table and its footnotes 8 and 14, and `docs/deployment.md`'s "Quota and
 ManageSieve are unsupported" table. Nothing gated them. `[managesieve]` had
 `host`, `port` and `tls_mode` and no enabled flag; the routes registered
-unconditionally; `cmd/webmail/main.go` supplied the filter store
+unconditionally; `cmd/squaresphere/main.go` supplied the filter store
 unconditionally; and the app bar could not express a missing destination —
 `barLinks` was a fixed five-entry var and `appBarLinks` took only the current
 mode. So an operator read "unsupported" about a surface the app bar offered.

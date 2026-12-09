@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/calendar"
 )
 
 // calendarEventFixture builds a fake store holding one booked event in the work

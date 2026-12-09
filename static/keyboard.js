@@ -22,7 +22,7 @@
 //              own control)
 //   a          move to Set Aside, by the same rule
 //   x          toggle the focused row's selection (dispatches
-//              webmail:selection-toggle for static/selection.js)
+//              squaresphere:selection-toggle for static/selection.js)
 //   ;          focus the list's action bar ([data-bulk-actions])
 //   /          open the search page (the pane's Search control, which scopes
 //              it to the current folder); claimed on every surface, because
@@ -65,7 +65,7 @@
 //
 // When the current view has no control for an action (for example delete on the
 // list view with nothing checked, which offers only the set's own Delete), the key
-// still fires a `webmail:shortcut` CustomEvent on <body> with {action}, so the
+// still fires a `squaresphere:shortcut` CustomEvent on <body> with {action}, so the
 // binding is observable and a later control can respond without touching this
 // file. It never falls back to a message the user did not target. The
 // bindings are documented in the keyboard-shortcuts template, rendered in the
@@ -207,7 +207,7 @@
       return true;
     }
     document.body.dispatchEvent(
-      new CustomEvent("webmail:shortcut", { detail: { action: action }, bubbles: true })
+      new CustomEvent("squaresphere:shortcut", { detail: { action: action }, bubbles: true })
     );
     return false;
   }
@@ -229,7 +229,7 @@
     var index = selectedIndex(list);
     var row = list[index >= 0 ? index : 0];
     document.body.dispatchEvent(
-      new CustomEvent("webmail:selection-toggle", { detail: { row: row }, bubbles: true })
+      new CustomEvent("squaresphere:selection-toggle", { detail: { row: row }, bubbles: true })
     );
   }
 
@@ -254,7 +254,7 @@
   function clearSelection() {
     var bar = actionBar();
     if (!bar || bar.hidden) return false;
-    document.body.dispatchEvent(new CustomEvent("webmail:selection-clear", { bubbles: true }));
+    document.body.dispatchEvent(new CustomEvent("squaresphere:selection-clear", { bubbles: true }));
     return true;
   }
 
@@ -263,7 +263,7 @@
   // guard reads as "no dialog open", which is the same behaviour this file had
   // before the counter existed.
   function dialogsActive() {
-    return window.webmail && window.webmail.dialogs ? window.webmail.dialogs.active() : false;
+    return window.squaresphere && window.squaresphere.dialogs ? window.squaresphere.dialogs.active() : false;
   }
 
   // destructiveRefused reports whether the surface belongs to something else —

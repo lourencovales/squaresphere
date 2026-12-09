@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/squaresphere"
 )
 
 // TestAppCSSComposeTakesTheSurfaceColumn proves the compose surface is a
@@ -189,7 +189,7 @@ func loginCSSSection(t *testing.T, css string) string {
 // around its summary and actions. A row moved out of the section would render at
 // the pane's full width again.
 func TestComposeTemplateKeepsTheMeasuredSection(t *testing.T) {
-	src, err := fs.ReadFile(webmail.Templates(), "partials/compose.html")
+	src, err := fs.ReadFile(squaresphere.Templates(), "partials/compose.html")
 	if err != nil {
 		t.Fatalf("read partials/compose.html: %v", err)
 	}

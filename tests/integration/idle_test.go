@@ -19,9 +19,9 @@ import (
 	goimap "github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
-	"git.assilvestrar.club/lourenco/webmail/internal/server"
-	"git.assilvestrar.club/lourenco/webmail/internal/updates"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/server"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/updates"
 )
 
 // idleMailbox is a scratch mailbox this test creates and removes.

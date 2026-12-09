@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
 )
 
 // accountPageRoots pairs each account page's handler with the class list its

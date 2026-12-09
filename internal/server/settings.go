@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
-	"git.assilvestrar.club/lourenco/webmail/internal/storage"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
-	"git.assilvestrar.club/lourenco/webmail/internal/uerr"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/sanitize"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/storage"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/uerr"
 )
 
 // SettingsStore is the narrow persistence seam the settings handlers read and

@@ -11,9 +11,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/server"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/server"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // immutable is the Cache-Control a content-addressed URL answers with.
@@ -22,7 +22,7 @@ const immutable = "public, max-age=31536000, immutable"
 // request runs one request through the real handler over static.
 func request(t *testing.T, static fs.FS, method, target string, header map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("parse embedded templates: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestStaticAssetsCarryContentValidators(t *testing.T) {
 		t.Fatal("the first response carried no body")
 	}
 
-	again := request(t, webmail.Static(), http.MethodGet, "/static/app.css", map[string]string{"If-None-Match": etag})
+	again := request(t, squaresphere.Static(), http.MethodGet, "/static/app.css", map[string]string{"If-None-Match": etag})
 	if again.Code != http.StatusNotModified {
 		t.Fatalf("conditional status = %d, want 304", again.Code)
 	}
@@ -165,7 +165,7 @@ func assetURLIn(t *testing.T, page, name string) string {
 // gzip negotiation and Vary the versionless path has. The URL is the one the
 // layout emitted, so a template that built its own version could not pass.
 func TestHashedAssetURLIsImmutable(t *testing.T) {
-	static := webmail.Static()
+	static := squaresphere.Static()
 	url := assetURLIn(t, request(t, static, http.MethodGet, "/login", nil).Body.String(), "app.css")
 
 	rec := request(t, static, http.MethodGet, url, map[string]string{"Accept-Encoding": "gzip"})

@@ -20,8 +20,8 @@ import (
 	imapv2 "github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/compose"
-	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/compose"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/smtp"
 )
 
 // sendPollInterval and sendPollTimeout bound how long the test waits for the
@@ -39,12 +39,12 @@ const (
 func TestSendRoundTrip(t *testing.T) {
 	loadDevEnv(t)
 
-	user := requireEnv(t, "WEBMAIL_TEST3_USER")
-	pass := requireEnv(t, "WEBMAIL_TEST3_PASS")
-	smtpHost := requireEnv(t, "WEBMAIL_SMTP_HOST")
-	smtpPort := requireEnv(t, "WEBMAIL_SMTP_PORT")
-	imapHost := requireEnv(t, "WEBMAIL_IMAP_HOST")
-	imapPort := requireEnv(t, "WEBMAIL_IMAP_PORT")
+	user := requireEnv(t, "SQUARESPHERE_TEST3_USER")
+	pass := requireEnv(t, "SQUARESPHERE_TEST3_PASS")
+	smtpHost := requireEnv(t, "SQUARESPHERE_SMTP_HOST")
+	smtpPort := requireEnv(t, "SQUARESPHERE_SMTP_PORT")
+	imapHost := requireEnv(t, "SQUARESPHERE_IMAP_HOST")
+	imapPort := requireEnv(t, "SQUARESPHERE_IMAP_PORT")
 
 	// A unique subject lets the verification search find exactly this message
 	// even if the mailbox already holds mail from another test.
@@ -72,7 +72,7 @@ func TestSendRoundTrip(t *testing.T) {
 
 	port, err := strconv.Atoi(smtpPort)
 	if err != nil {
-		t.Fatalf("WEBMAIL_SMTP_PORT: %v", err)
+		t.Fatalf("SQUARESPHERE_SMTP_PORT: %v", err)
 	}
 	client := smtp.NewClient(smtp.Config{
 		Host:        smtpHost,
@@ -91,7 +91,7 @@ func TestSendRoundTrip(t *testing.T) {
 
 	imapPortNum, err := strconv.Atoi(imapPort)
 	if err != nil {
-		t.Fatalf("WEBMAIL_IMAP_PORT: %v", err)
+		t.Fatalf("SQUARESPHERE_IMAP_PORT: %v", err)
 	}
 	c := dialSendIMAP(t, imapHost, imapPortNum, user, pass)
 	if _, err := c.Select("INBOX", nil).Wait(); err != nil {

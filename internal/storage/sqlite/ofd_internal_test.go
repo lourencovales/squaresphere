@@ -90,7 +90,7 @@ func TestOpenEnablesOFDLockingBeforeConnecting(t *testing.T) {
 		return false, nil
 	})
 
-	db, err := Open(t.Context(), filepath.Join(t.TempDir(), "webmail.sqlite3"))
+	db, err := Open(t.Context(), filepath.Join(t.TempDir(), "squaresphere.sqlite3"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -108,7 +108,7 @@ func TestOpenToleratesUnavailableOFDLocking(t *testing.T) {
 		return false, sqlite.ErrOFDLockingUnavailable
 	})
 
-	db, err := Open(t.Context(), filepath.Join(t.TempDir(), "webmail.sqlite3"))
+	db, err := Open(t.Context(), filepath.Join(t.TempDir(), "squaresphere.sqlite3"))
 	if err != nil {
 		t.Fatalf("Open with OFD locking unavailable: %v", err)
 	}
@@ -123,7 +123,7 @@ func TestOpenToleratesLateOFDLocking(t *testing.T) {
 		return false, sqlite.ErrOFDLockingTooLate
 	})
 
-	db, err := Open(t.Context(), filepath.Join(t.TempDir(), "webmail.sqlite3"))
+	db, err := Open(t.Context(), filepath.Join(t.TempDir(), "squaresphere.sqlite3"))
 	if err != nil {
 		t.Fatalf("Open after OFD locking became too late: %v", err)
 	}
@@ -141,7 +141,7 @@ func TestOpenHonoursExplicitOFDLockingEnv(t *testing.T) {
 		return false, nil
 	})
 
-	db, err := Open(t.Context(), filepath.Join(t.TempDir(), "webmail.sqlite3"))
+	db, err := Open(t.Context(), filepath.Join(t.TempDir(), "squaresphere.sqlite3"))
 	if err != nil {
 		t.Fatalf("Open with an explicit OFD setting: %v", err)
 	}
@@ -151,7 +151,7 @@ func TestOpenHonoursExplicitOFDLockingEnv(t *testing.T) {
 	}
 }
 
-const ofdChildEnv = "WEBMAIL_TEST_OFD_CHILD"
+const ofdChildEnv = "SQUARESPHERE_TEST_OFD_CHILD"
 
 // TestOpenEnablesOFDLockingInFreshProcess proves, against the real driver, that
 // Open beats the process's first lock attempt to the switch: it re-execs the
@@ -177,7 +177,7 @@ func TestOFDLockingChildProcess(t *testing.T) {
 		t.Skip("only runs as the re-exec'd child of TestOpenEnablesOFDLockingInFreshProcess")
 	}
 	unsetEnv(t, envOFDLocking)
-	path := filepath.Join(t.TempDir(), "webmail.sqlite3")
+	path := filepath.Join(t.TempDir(), "squaresphere.sqlite3")
 	db, err := Open(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)

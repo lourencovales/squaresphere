@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	webimap "git.assilvestrar.club/lourenco/webmail/internal/imap"
+	webimap "git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // syncMessageCount seeds more than two pages at syncPageSize so the paging

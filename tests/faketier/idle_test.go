@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	webimap "git.assilvestrar.club/lourenco/webmail/internal/imap"
-	"git.assilvestrar.club/lourenco/webmail/internal/updates"
+	webimap "git.assilvestrar.club/lourenco/squaresphere/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/updates"
 )
 
 // TestIdleWatcherPublishesNewMail proves an external append reaches a subscriber

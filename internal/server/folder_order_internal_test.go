@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailbox"
 )
 
 // folderOrder renders the mail page over a folder source that reports nodes in

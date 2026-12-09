@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/storage/migratestore"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/storage/migratestore"
 )
 
 // writeConfig writes a minimal valid config file and returns its path.
@@ -23,11 +23,11 @@ func writeConfig(t *testing.T, body string) string {
 // TestMigrationConfigPrefersFlags proves an explicit source path and DSN need
 // no config file at all.
 func TestMigrationConfigPrefersFlags(t *testing.T) {
-	cfg, err := migrationConfig("", "/tmp/webmail.sqlite3", "postgres://webmail@127.0.0.1/webmail", "webmail", true, false)
+	cfg, err := migrationConfig("", "/tmp/squaresphere.sqlite3", "postgres://webmail@127.0.0.1/webmail", "webmail", true, false)
 	if err != nil {
 		t.Fatalf("migrationConfig: %v", err)
 	}
-	if cfg.SQLitePath != "/tmp/webmail.sqlite3" {
+	if cfg.SQLitePath != "/tmp/squaresphere.sqlite3" {
 		t.Errorf("sqlite path = %q, want the flag value", cfg.SQLitePath)
 	}
 	if cfg.PostgresDSN != "postgres://webmail@127.0.0.1/webmail" {
@@ -43,17 +43,17 @@ func TestMigrationConfigPrefersFlags(t *testing.T) {
 
 // TestMigrationConfigFallsBackToTheConfig proves a SQLite deployment's config
 // supplies the source path and pool limits, so the tool needs the destination
-// DSN only. WEBMAIL_POSTGRES_DSN is pinned so an ambient value cannot vary the
+// DSN only. SQUARESPHERE_POSTGRES_DSN is pinned so an ambient value cannot vary the
 // result.
 func TestMigrationConfigFallsBackToTheConfig(t *testing.T) {
-	t.Setenv("WEBMAIL_SESSION_ENCRYPTION_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
-	t.Setenv("WEBMAIL_POSTGRES_DSN", "postgres://pinned@127.0.0.1/webmail")
+	t.Setenv("SQUARESPHERE_SESSION_ENCRYPTION_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	t.Setenv("SQUARESPHERE_POSTGRES_DSN", "postgres://pinned@127.0.0.1/webmail")
 	path := writeConfig(t, `
 [storage]
 driver = "sqlite"
 
 [sqlite]
-path = "/var/lib/webmail/webmail.sqlite3"
+path = "/var/lib/squaresphere/squaresphere.sqlite3"
 
 [postgres]
 max_conns = 4
@@ -63,7 +63,7 @@ max_conns = 4
 	if err != nil {
 		t.Fatalf("migrationConfig: %v", err)
 	}
-	if cfg.SQLitePath != "/var/lib/webmail/webmail.sqlite3" {
+	if cfg.SQLitePath != "/var/lib/squaresphere/squaresphere.sqlite3" {
 		t.Errorf("sqlite path = %q, want the configured path", cfg.SQLitePath)
 	}
 	if cfg.PostgresDSN != "postgres://pinned@127.0.0.1/webmail" {
@@ -77,11 +77,11 @@ max_conns = 4
 // TestMigrationConfigRejectsMissingDestination proves the tool fails with a
 // pointer to the setting instead of attempting a migration with an empty DSN.
 func TestMigrationConfigRejectsMissingDestination(t *testing.T) {
-	t.Setenv("WEBMAIL_SESSION_ENCRYPTION_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
-	t.Setenv("WEBMAIL_POSTGRES_DSN", "")
+	t.Setenv("SQUARESPHERE_SESSION_ENCRYPTION_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	t.Setenv("SQUARESPHERE_POSTGRES_DSN", "")
 	path := writeConfig(t, `
 [sqlite]
-path = "/var/lib/webmail/webmail.sqlite3"
+path = "/var/lib/squaresphere/squaresphere.sqlite3"
 `)
 
 	_, err := migrationConfig(path, "", "", "", false, false)
@@ -95,14 +95,14 @@ path = "/var/lib/webmail/webmail.sqlite3"
 
 // TestMigrationConfigFlagsTheWayOutOfAConfigFailure proves that when the config
 // fallback cannot load — the common case being a missing
-// WEBMAIL_SESSION_ENCRYPTION_KEY, which the copy never needs — the error points
+// SQUARESPHERE_SESSION_ENCRYPTION_KEY, which the copy never needs — the error points
 // the operator at -sqlite and -postgres-dsn, which skip loading the server
 // config entirely.
 func TestMigrationConfigFlagsTheWayOutOfAConfigFailure(t *testing.T) {
-	t.Setenv("WEBMAIL_SESSION_ENCRYPTION_KEY", "")
+	t.Setenv("SQUARESPHERE_SESSION_ENCRYPTION_KEY", "")
 	path := writeConfig(t, `
 [sqlite]
-path = "/var/lib/webmail/webmail.sqlite3"
+path = "/var/lib/squaresphere/squaresphere.sqlite3"
 
 [postgres]
 dsn = "postgres://webmail@127.0.0.1/webmail"

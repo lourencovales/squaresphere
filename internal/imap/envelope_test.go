@@ -8,7 +8,7 @@ import (
 
 	goimap "github.com/emersion/go-imap/v2"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailparse"
 )
 
 // TestDecodeEnvelopeDecodesHeaders proves the raw HEADER.FIELDS bytes become the

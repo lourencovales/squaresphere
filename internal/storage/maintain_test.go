@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/storage"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/storage"
 )
 
 // TestMaintainSweepsExpiredRows exercises the Postgres maintenance sweep through
@@ -14,9 +14,9 @@ import (
 // live cluster, so it skips without a DSN exactly as the conformance suite does
 // (./scripts/ci.sh sources dev.env, which supplies WEBMAIL_POSTGRES_DSN).
 func TestMaintainSweepsExpiredRows(t *testing.T) {
-	dsn := os.Getenv("WEBMAIL_POSTGRES_DSN")
+	dsn := devEnv("SQUARESPHERE_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping the Postgres maintenance sweep")
+		t.Skip("SQUARESPHERE_POSTGRES_DSN is not set; skipping the Postgres maintenance sweep")
 	}
 
 	backend, err := storage.Open(t.Context(), storage.Config{
@@ -51,7 +51,7 @@ func TestMaintainSweepsExpiredRows(t *testing.T) {
 func TestOpenSQLiteFailsOnAnUnusablePath(t *testing.T) {
 	_, err := storage.Open(t.Context(), storage.Config{
 		Driver: storage.DriverSQLite,
-		SQLite: storage.SQLite{Path: filepath.Join(t.TempDir(), "no-such-dir", "webmail.sqlite3")},
+		SQLite: storage.SQLite{Path: filepath.Join(t.TempDir(), "no-such-dir", "squaresphere.sqlite3")},
 	})
 	if err == nil {
 		t.Fatal("Open must fail when the SQLite file cannot be created")
@@ -81,7 +81,7 @@ func TestMigrateThroughTheSeam(t *testing.T) {
 	t.Run("sqlite", func(t *testing.T) {
 		backend, err := storage.Open(t.Context(), storage.Config{
 			Driver: storage.DriverSQLite,
-			SQLite: storage.SQLite{Path: filepath.Join(t.TempDir(), "webmail.sqlite3")},
+			SQLite: storage.SQLite{Path: filepath.Join(t.TempDir(), "squaresphere.sqlite3")},
 		})
 		if err != nil {
 			t.Fatalf("Open: %v", err)
@@ -97,9 +97,9 @@ func TestMigrateThroughTheSeam(t *testing.T) {
 	})
 
 	t.Run("postgres", func(t *testing.T) {
-		dsn := os.Getenv("WEBMAIL_POSTGRES_DSN")
+		dsn := devEnv("SQUARESPHERE_POSTGRES_DSN")
 		if dsn == "" {
-			t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping the Postgres migration seam")
+			t.Skip("SQUARESPHERE_POSTGRES_DSN is not set; skipping the Postgres migration seam")
 		}
 		backend, err := storage.Open(t.Context(), storage.Config{
 			Driver:   storage.DriverPostgres,
@@ -141,7 +141,7 @@ func TestMaintainFailsClosedWithoutASweep(t *testing.T) {
 func TestPingReportsReachability(t *testing.T) {
 	backend, err := storage.Open(t.Context(), storage.Config{
 		Driver: storage.DriverSQLite,
-		SQLite: storage.SQLite{Path: filepath.Join(t.TempDir(), "webmail.sqlite3")},
+		SQLite: storage.SQLite{Path: filepath.Join(t.TempDir(), "squaresphere.sqlite3")},
 	})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -158,4 +158,19 @@ func TestPingReportsReachability(t *testing.T) {
 	if err := backend.Ping(ctx); err == nil {
 		t.Error("Ping with a cancelled context = nil, want an error")
 	}
+}
+
+// devEnv reads a dev-environment variable under its SQUARESPHERE_ name and
+// falls back to the WEBMAIL_ spelling the outside-the-repo dev environment
+// still carries (ADR-0034). The fallback ends at v2.1, when the dev
+// environment itself is renamed; until then tests pass on either prefix.
+func devEnv(name string) string {
+	if v, ok := os.LookupEnv(name); ok {
+		return v
+	}
+	const cur = "SQUARESPHERE_"
+	if len(name) > len(cur) && name[:len(cur)] == cur {
+		return os.Getenv("WEBMAIL_" + name[len(cur):])
+	}
+	return ""
 }

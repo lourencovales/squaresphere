@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/cache"
-	"git.assilvestrar.club/lourenco/webmail/internal/session"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/cache"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/session"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
 )
 
 // staleFailureRetention is how long an expired rate-limit window is kept before

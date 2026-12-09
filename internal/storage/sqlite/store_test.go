@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
 )
 
 // testWindowStart is a fixed instant so the rate-limit tests exercise one

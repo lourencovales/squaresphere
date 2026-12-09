@@ -18,8 +18,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // These tests cover the per-path write deadlines that make a fixed
@@ -266,7 +266,7 @@ func TestStreamSurvivesTheServerWriteTimeout(t *testing.T) {
 		serverBackstop = 200 * time.Millisecond
 	)
 
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}
@@ -328,7 +328,7 @@ func TestStreamSurvivesTheServerWriteTimeout(t *testing.T) {
 // deadline for the whole response, since every embedded asset is small enough
 // that no per-chunk budget is needed.
 func TestStaticResponseTakesOneAbsoluteWriteDeadline(t *testing.T) {
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}

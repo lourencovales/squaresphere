@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	webimap "git.assilvestrar.club/lourenco/webmail/internal/imap"
+	webimap "git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // selfSignedTLS builds a self-signed certificate for 127.0.0.1 and returns the

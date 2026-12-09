@@ -24,7 +24,7 @@ import (
 	"net/http"
 	"strings"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailbox"
 )
 
 // undoURL is the endpoint the toast's button posts to. The entry's id is the

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/undo"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/undo"
 )
 
 // TestAppCSSDrawsTheToastAsAPlainBand proves the toast's sheet rules say what the

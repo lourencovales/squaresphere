@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/config"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/config"
 )
 
 // testUserBinding is the string form of a user id the vault binds, matching the

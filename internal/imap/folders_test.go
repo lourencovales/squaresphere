@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 func TestListFoldersBuildsNestedTree(t *testing.T) {

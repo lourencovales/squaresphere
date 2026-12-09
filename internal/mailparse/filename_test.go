@@ -3,7 +3,7 @@ package mailparse_test
 import (
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailparse"
 )
 
 // TestDecodeFilename walks the BODYSTRUCTURE filename decode chain: RFC 2231

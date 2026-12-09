@@ -32,7 +32,7 @@ const defaultDevEnvPath = "/home/claude/webmail-dev/dev.env"
 // devEnvPath resolves the credentials file: WEBMAIL_DEV_ENV when set, else the
 // dev VM's default.
 func devEnvPath() string {
-	if path := os.Getenv("WEBMAIL_DEV_ENV"); path != "" {
+	if path := devEnv("SQUARESPHERE_DEV_ENV"); path != "" {
 		return path
 	}
 	return defaultDevEnvPath
@@ -70,8 +70,8 @@ func devAccounts(t *testing.T) []devAccount {
 	for i := 1; i <= 3; i++ {
 		accounts = append(accounts, devAccount{
 			name: fmt.Sprintf("test%d", i),
-			user: requireEnv(t, fmt.Sprintf("WEBMAIL_TEST%d_USER", i)),
-			pass: requireEnv(t, fmt.Sprintf("WEBMAIL_TEST%d_PASS", i)),
+			user: requireEnv(t, fmt.Sprintf("SQUARESPHERE_TEST%d_USER", i)),
+			pass: requireEnv(t, fmt.Sprintf("SQUARESPHERE_TEST%d_PASS", i)),
 		})
 	}
 	return accounts
@@ -84,7 +84,7 @@ func loadDevEnv(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration suite skipped in -short mode")
 	}
-	if os.Getenv("WEBMAIL_TEST1_USER") != "" {
+	if devEnv("SQUARESPHERE_TEST1_USER") != "" {
 		return
 	}
 	data, err := os.ReadFile(devEnvPath())
@@ -109,9 +109,11 @@ func loadDevEnv(t *testing.T) {
 }
 
 // requireEnv returns the named variable, failing the test when it is empty.
+// The read goes through devEnv, so the dev environment's legacy WEBMAIL_
+// spelling still satisfies the contract during the rename window (ADR-0034).
 func requireEnv(t *testing.T, name string) string {
 	t.Helper()
-	v := os.Getenv(name)
+	v := devEnv(name)
 	if v == "" {
 		t.Fatalf("dev environment is missing %s (check %s)", name, devEnvPath())
 	}
@@ -123,8 +125,8 @@ func requireEnv(t *testing.T, name string) string {
 // and QUOTA absent.
 func TestDevEnvironmentIMAP(t *testing.T) {
 	loadDevEnv(t)
-	host := requireEnv(t, "WEBMAIL_IMAP_HOST")
-	port := requireEnv(t, "WEBMAIL_IMAP_PORT")
+	host := requireEnv(t, "SQUARESPHERE_IMAP_HOST")
+	port := requireEnv(t, "SQUARESPHERE_IMAP_PORT")
 	addr := net.JoinHostPort(host, port)
 
 	for _, acct := range devAccounts(t) {
@@ -175,8 +177,8 @@ func TestDevEnvironmentIMAP(t *testing.T) {
 // prints the ESMTP features, and authenticates each test account.
 func TestDevEnvironmentSMTP(t *testing.T) {
 	loadDevEnv(t)
-	host := requireEnv(t, "WEBMAIL_SMTP_HOST")
-	port := requireEnv(t, "WEBMAIL_SMTP_PORT")
+	host := requireEnv(t, "SQUARESPHERE_SMTP_HOST")
+	port := requireEnv(t, "SQUARESPHERE_SMTP_PORT")
 	addr := net.JoinHostPort(host, port)
 
 	for _, acct := range devAccounts(t) {
@@ -258,7 +260,7 @@ func probeSMTP(t *testing.T, addr, host string, acct devAccount) {
 // and confirms the webmail database is reachable.
 func TestDevEnvironmentPostgres(t *testing.T) {
 	loadDevEnv(t)
-	dsn := requireEnv(t, "WEBMAIL_POSTGRES_DSN")
+	dsn := requireEnv(t, "SQUARESPHERE_POSTGRES_DSN")
 
 	ctx := t.Context()
 	conn, err := pgx.Connect(ctx, dsn)

@@ -1,5 +1,5 @@
 // Package config loads the webmail configuration from a TOML file and applies
-// WEBMAIL_* environment overrides on top, then validates the result. Loading is
+// SQUARESPHERE_* environment overrides on top, then validates the result. Loading is
 // fail-fast: an unreadable file, an unknown key, an unparseable value, or an
 // invalid combination returns an actionable error so the process exits at
 // startup instead of failing on first use.
@@ -22,8 +22,27 @@ import (
 )
 
 // envPrefix is prepended to every environment override name, e.g.
-// WEBMAIL_SERVER_LISTEN_ADDR overrides server.listen_addr.
-const envPrefix = "WEBMAIL_"
+// SQUARESPHERE_SERVER_LISTEN_ADDR overrides server.listen_addr.
+const envPrefix = "SQUARESPHERE_"
+
+// legacyEnvPrefix is the pre-rename spelling, read as a fallback by envLookup
+// for one release (ADR-0034). It goes away at v2.1: an alias carried forever is
+// two names to document forever.
+const legacyEnvPrefix = "WEBMAIL_"
+
+// envLookup finds an override under its SQUARESPHERE_ name, falling back to the
+// WEBMAIL_ spelling a deployment renamed from the working name may still carry.
+func envLookup(name string) (string, bool) {
+	if v, ok := os.LookupEnv(name); ok {
+		return v, true
+	}
+	if rest, ok := strings.CutPrefix(name, envPrefix); ok {
+		if v, ok := os.LookupEnv(legacyEnvPrefix + rest); ok {
+			return v, true
+		}
+	}
+	return "", false
+}
 
 // Duration is a time.Duration that decodes from a TOML string such as "24h" or
 // "90m". Use Std to obtain the standard library value.
@@ -290,7 +309,7 @@ func Defaults() Config {
 			MinConns: 1,
 		},
 		Session: Session{
-			CookieName: "webmail_session",
+			CookieName: "squaresphere_session",
 			TTL:        Duration(24 * time.Hour),
 			IdleTTL:    Duration(12 * time.Hour),
 			MaxPerUser: 5,
@@ -315,7 +334,7 @@ func Defaults() Config {
 }
 
 // Load builds a configuration from defaults, then the TOML file at path (if
-// non-empty), then WEBMAIL_* environment overrides, and validates the result.
+// non-empty), then SQUARESPHERE_* environment overrides (legacy WEBMAIL_* still read, ADR-0034), and validates the result.
 // An empty path skips the file. Unknown keys in the file are rejected.
 func Load(path string) (*Config, error) {
 	cfg := Defaults()
@@ -355,7 +374,7 @@ func Load(path string) (*Config, error) {
 // hands the vault to any local account that can read it. It warns and does not
 // refuse to start: an operator whose umask creates the file world-readable
 // would otherwise be locked out of a service that is otherwise healthy, and the
-// file is not the only way the key can arrive (WEBMAIL_SESSION_ENCRYPTION_KEY
+// file is not the only way the key can arrive (SQUARESPHERE_SESSION_ENCRYPTION_KEY
 // keeps it out of a file entirely).
 func warnInsecureConfigPermissions(path string) {
 	info, err := os.Stat(path)
@@ -369,13 +388,13 @@ func warnInsecureConfigPermissions(path string) {
 		"path", path,
 		"mode", fmt.Sprintf("%04o", info.Mode().Perm()),
 		"fix", fmt.Sprintf("chmod 600 %s", path),
-		"detail", "this file may hold session.encryption_key; keep it owner-only or move the key to WEBMAIL_SESSION_ENCRYPTION_KEY",
+		"detail", "this file may hold session.encryption_key; keep it owner-only or move the key to SQUARESPHERE_SESSION_ENCRYPTION_KEY",
 	)
 }
 
 // envBool parses a boolean environment override.
 func envBool(name string, target *bool) error {
-	raw, ok := os.LookupEnv(name)
+	raw, ok := envLookup(name)
 	if !ok {
 		return nil
 	}
@@ -389,7 +408,7 @@ func envBool(name string, target *bool) error {
 
 // envInt parses an integer environment override.
 func envInt(name string, target *int) error {
-	raw, ok := os.LookupEnv(name)
+	raw, ok := envLookup(name)
 	if !ok {
 		return nil
 	}
@@ -403,7 +422,7 @@ func envInt(name string, target *int) error {
 
 // envInt64 parses an int64 environment override.
 func envInt64(name string, target *int64) error {
-	raw, ok := os.LookupEnv(name)
+	raw, ok := envLookup(name)
 	if !ok {
 		return nil
 	}
@@ -417,7 +436,7 @@ func envInt64(name string, target *int64) error {
 
 // envInt32 parses an int32 environment override.
 func envInt32(name string, target *int32) error {
-	raw, ok := os.LookupEnv(name)
+	raw, ok := envLookup(name)
 	if !ok {
 		return nil
 	}
@@ -431,7 +450,7 @@ func envInt32(name string, target *int32) error {
 
 // envString sets a string environment override when present.
 func envString(name string, target *string) {
-	if v, ok := os.LookupEnv(name); ok {
+	if v, ok := envLookup(name); ok {
 		*target = v
 	}
 }
@@ -440,7 +459,7 @@ func envString(name string, target *string) {
 // element is trimmed and empty elements are dropped, so an unset variable and
 // an empty value both leave the list empty.
 func envCSV(name string, target *[]string) {
-	raw, ok := os.LookupEnv(name)
+	raw, ok := envLookup(name)
 	if !ok {
 		return
 	}
@@ -455,7 +474,7 @@ func envCSV(name string, target *[]string) {
 
 // envDuration parses a duration environment override.
 func envDuration(name string, target *Duration) error {
-	raw, ok := os.LookupEnv(name)
+	raw, ok := envLookup(name)
 	if !ok {
 		return nil
 	}
@@ -471,7 +490,7 @@ func envDuration(name string, target *Duration) error {
 // retired vault keys. Standard base64 never contains a colon, so the first
 // colon separates the id from the key material.
 func envRetiredKeys(name string, target *[]RetiredKey) error {
-	raw, ok := os.LookupEnv(name)
+	raw, ok := envLookup(name)
 	if !ok {
 		return nil
 	}
@@ -493,91 +512,91 @@ func envRetiredKeys(name string, target *[]RetiredKey) error {
 	return nil
 }
 
-// applyEnv overlays WEBMAIL_* environment variables onto cfg.
+// applyEnv overlays SQUARESPHERE_* environment variables onto cfg.
 func applyEnv(cfg *Config) error {
-	envString("WEBMAIL_SERVER_LISTEN_ADDR", &cfg.Server.ListenAddr)
-	envString("WEBMAIL_SERVER_BASE_URL", &cfg.Server.BaseURL)
-	envCSV("WEBMAIL_SERVER_TRUSTED_PROXIES", &cfg.Server.TrustedProxies)
-	if err := envBool("WEBMAIL_SERVER_TLS_ENABLED", &cfg.Server.TLS.Enabled); err != nil {
+	envString("SQUARESPHERE_SERVER_LISTEN_ADDR", &cfg.Server.ListenAddr)
+	envString("SQUARESPHERE_SERVER_BASE_URL", &cfg.Server.BaseURL)
+	envCSV("SQUARESPHERE_SERVER_TRUSTED_PROXIES", &cfg.Server.TrustedProxies)
+	if err := envBool("SQUARESPHERE_SERVER_TLS_ENABLED", &cfg.Server.TLS.Enabled); err != nil {
 		return err
 	}
-	envString("WEBMAIL_SERVER_TLS_CERT_FILE", &cfg.Server.TLS.CertFile)
-	envString("WEBMAIL_SERVER_TLS_KEY_FILE", &cfg.Server.TLS.KeyFile)
+	envString("SQUARESPHERE_SERVER_TLS_CERT_FILE", &cfg.Server.TLS.CertFile)
+	envString("SQUARESPHERE_SERVER_TLS_KEY_FILE", &cfg.Server.TLS.KeyFile)
 
-	envString("WEBMAIL_IMAP_HOST", &cfg.IMAP.Host)
-	if err := envInt("WEBMAIL_IMAP_PORT", &cfg.IMAP.Port); err != nil {
+	envString("SQUARESPHERE_IMAP_HOST", &cfg.IMAP.Host)
+	if err := envInt("SQUARESPHERE_IMAP_PORT", &cfg.IMAP.Port); err != nil {
 		return err
 	}
-	envString("WEBMAIL_IMAP_TLS_MODE", &cfg.IMAP.TLSMode)
-	if err := envInt("WEBMAIL_IMAP_POOL_SIZE", &cfg.IMAP.PoolSize); err != nil {
-		return err
-	}
-
-	envString("WEBMAIL_SMTP_HOST", &cfg.SMTP.Host)
-	if err := envInt("WEBMAIL_SMTP_PORT", &cfg.SMTP.Port); err != nil {
-		return err
-	}
-	envString("WEBMAIL_SMTP_TLS_MODE", &cfg.SMTP.TLSMode)
-	if err := envDuration("WEBMAIL_SMTP_TIMEOUT", &cfg.SMTP.Timeout); err != nil {
-		return err
-	}
-	if err := envDuration("WEBMAIL_SMTP_DIAL_TIMEOUT", &cfg.SMTP.DialTimeout); err != nil {
+	envString("SQUARESPHERE_IMAP_TLS_MODE", &cfg.IMAP.TLSMode)
+	if err := envInt("SQUARESPHERE_IMAP_POOL_SIZE", &cfg.IMAP.PoolSize); err != nil {
 		return err
 	}
 
-	envString("WEBMAIL_STORAGE_DRIVER", &cfg.Storage.Driver)
-	if err := envBool("WEBMAIL_AUTO_MIGRATE", &cfg.Storage.AutoMigrate); err != nil {
+	envString("SQUARESPHERE_SMTP_HOST", &cfg.SMTP.Host)
+	if err := envInt("SQUARESPHERE_SMTP_PORT", &cfg.SMTP.Port); err != nil {
+		return err
+	}
+	envString("SQUARESPHERE_SMTP_TLS_MODE", &cfg.SMTP.TLSMode)
+	if err := envDuration("SQUARESPHERE_SMTP_TIMEOUT", &cfg.SMTP.Timeout); err != nil {
+		return err
+	}
+	if err := envDuration("SQUARESPHERE_SMTP_DIAL_TIMEOUT", &cfg.SMTP.DialTimeout); err != nil {
 		return err
 	}
 
-	envString("WEBMAIL_POSTGRES_DSN", &cfg.Postgres.DSN)
-	if err := envInt32("WEBMAIL_POSTGRES_MAX_CONNS", &cfg.Postgres.MaxConns); err != nil {
-		return err
-	}
-	if err := envInt32("WEBMAIL_POSTGRES_MIN_CONNS", &cfg.Postgres.MinConns); err != nil {
+	envString("SQUARESPHERE_STORAGE_DRIVER", &cfg.Storage.Driver)
+	if err := envBool("SQUARESPHERE_AUTO_MIGRATE", &cfg.Storage.AutoMigrate); err != nil {
 		return err
 	}
 
-	envString("WEBMAIL_SQLITE_PATH", &cfg.SQLite.Path)
-
-	envString("WEBMAIL_SESSION_COOKIE_NAME", &cfg.Session.CookieName)
-	if err := envDuration("WEBMAIL_SESSION_TTL", &cfg.Session.TTL); err != nil {
+	envString("SQUARESPHERE_POSTGRES_DSN", &cfg.Postgres.DSN)
+	if err := envInt32("SQUARESPHERE_POSTGRES_MAX_CONNS", &cfg.Postgres.MaxConns); err != nil {
 		return err
 	}
-	if err := envDuration("WEBMAIL_SESSION_IDLE_TTL", &cfg.Session.IdleTTL); err != nil {
-		return err
-	}
-	if err := envInt("WEBMAIL_SESSION_MAX_PER_USER", &cfg.Session.MaxPerUser); err != nil {
-		return err
-	}
-	envString("WEBMAIL_SESSION_KEY_ID", &cfg.Session.KeyID)
-	envString("WEBMAIL_SESSION_ENCRYPTION_KEY", &cfg.Session.EncryptionKey)
-	if err := envRetiredKeys("WEBMAIL_SESSION_RETIRED_KEYS", &cfg.Session.RetiredKeys); err != nil {
+	if err := envInt32("SQUARESPHERE_POSTGRES_MIN_CONNS", &cfg.Postgres.MinConns); err != nil {
 		return err
 	}
 
-	if err := envInt64("WEBMAIL_LIMITS_MAX_MESSAGE_SIZE", &cfg.Limits.MaxMessageSize); err != nil {
+	envString("SQUARESPHERE_SQLITE_PATH", &cfg.SQLite.Path)
+
+	envString("SQUARESPHERE_SESSION_COOKIE_NAME", &cfg.Session.CookieName)
+	if err := envDuration("SQUARESPHERE_SESSION_TTL", &cfg.Session.TTL); err != nil {
 		return err
 	}
-	if err := envInt("WEBMAIL_LIMITS_MAX_ATTACHMENTS", &cfg.Limits.MaxAttachments); err != nil {
+	if err := envDuration("SQUARESPHERE_SESSION_IDLE_TTL", &cfg.Session.IdleTTL); err != nil {
 		return err
 	}
-	if err := envInt("WEBMAIL_LIMITS_MAX_RECIPIENTS", &cfg.Limits.MaxRecipients); err != nil {
+	if err := envInt("SQUARESPHERE_SESSION_MAX_PER_USER", &cfg.Session.MaxPerUser); err != nil {
 		return err
 	}
-	if err := envInt("WEBMAIL_LIMITS_PAGE_SIZE", &cfg.Limits.PageSize); err != nil {
+	envString("SQUARESPHERE_SESSION_KEY_ID", &cfg.Session.KeyID)
+	envString("SQUARESPHERE_SESSION_ENCRYPTION_KEY", &cfg.Session.EncryptionKey)
+	if err := envRetiredKeys("SQUARESPHERE_SESSION_RETIRED_KEYS", &cfg.Session.RetiredKeys); err != nil {
 		return err
 	}
 
-	envString("WEBMAIL_CARDDAV_URL", &cfg.CardDAV.URL)
-	envString("WEBMAIL_CARDDAV_ADDRESS_BOOK_NAME", &cfg.CardDAV.AddressBookName)
-	envString("WEBMAIL_CALDAV_URL", &cfg.CalDAV.URL)
-	envString("WEBMAIL_CALDAV_CALENDAR_NAME", &cfg.CalDAV.CalendarName)
-	envString("WEBMAIL_PUSH_VAPID_PUBLIC_KEY", &cfg.Push.PublicKey)
-	envString("WEBMAIL_PUSH_VAPID_PRIVATE_KEY", &cfg.Push.PrivateKey)
-	envString("WEBMAIL_PUSH_VAPID_SUBJECT", &cfg.Push.Subject)
+	if err := envInt64("SQUARESPHERE_LIMITS_MAX_MESSAGE_SIZE", &cfg.Limits.MaxMessageSize); err != nil {
+		return err
+	}
+	if err := envInt("SQUARESPHERE_LIMITS_MAX_ATTACHMENTS", &cfg.Limits.MaxAttachments); err != nil {
+		return err
+	}
+	if err := envInt("SQUARESPHERE_LIMITS_MAX_RECIPIENTS", &cfg.Limits.MaxRecipients); err != nil {
+		return err
+	}
+	if err := envInt("SQUARESPHERE_LIMITS_PAGE_SIZE", &cfg.Limits.PageSize); err != nil {
+		return err
+	}
 
-	envString("WEBMAIL_LOG_LEVEL", &cfg.Log.Level)
+	envString("SQUARESPHERE_CARDDAV_URL", &cfg.CardDAV.URL)
+	envString("SQUARESPHERE_CARDDAV_ADDRESS_BOOK_NAME", &cfg.CardDAV.AddressBookName)
+	envString("SQUARESPHERE_CALDAV_URL", &cfg.CalDAV.URL)
+	envString("SQUARESPHERE_CALDAV_CALENDAR_NAME", &cfg.CalDAV.CalendarName)
+	envString("SQUARESPHERE_PUSH_VAPID_PUBLIC_KEY", &cfg.Push.PublicKey)
+	envString("SQUARESPHERE_PUSH_VAPID_PRIVATE_KEY", &cfg.Push.PrivateKey)
+	envString("SQUARESPHERE_PUSH_VAPID_SUBJECT", &cfg.Push.Subject)
+
+	envString("SQUARESPHERE_LOG_LEVEL", &cfg.Log.Level)
 	return nil
 }
 
@@ -702,7 +721,7 @@ func (c *Config) validate() error {
 		errs = append(errs, errors.New("session.key_id must not be empty"))
 	}
 	if c.Session.EncryptionKey == "" {
-		errs = append(errs, errors.New("session.encryption_key is required; set WEBMAIL_SESSION_ENCRYPTION_KEY (generate one with `openssl rand -base64 32`)"))
+		errs = append(errs, errors.New("session.encryption_key is required; set SQUARESPHERE_SESSION_ENCRYPTION_KEY (generate one with `openssl rand -base64 32`)"))
 	} else if key, err := c.Session.Key(); err != nil {
 		errs = append(errs, err)
 	} else if len(key) != 32 {

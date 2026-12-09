@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/config"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/config"
 )
 
 // newTestDB opens a temp-file SQLite database and applies the schema. A file
@@ -15,7 +15,7 @@ import (
 // the same database.
 func newTestDB(t *testing.T) *DB {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "webmail.sqlite3")
+	path := filepath.Join(t.TempDir(), "squaresphere.sqlite3")
 	db, err := Open(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)

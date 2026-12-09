@@ -2,7 +2,7 @@
 
 Browser-side smoke and diagnostic probes for the running webmail app.
 
-This is a **nested Go module** (`git.assilvestrar.club/lourenco/webmail/tools/browser-smoke`)
+This is a **nested Go module** (`git.assilvestrar.club/lourenco/squaresphere/tools/browser-smoke`)
 so the main webmail module never depends on browser tooling. A nested module is
 excluded from the parent's `go build ./...` / `go test ./...`, and `chromedp`
 never enters the root `go.mod`. The probes are **not wired into CI**: the CI

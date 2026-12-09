@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/cache"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/cache"
 )
 
 // cache flag bits, mirroring internal/imap's FlagSeen/FlagFlagged.

@@ -10,7 +10,7 @@ import (
 
 	ical "github.com/emersion/go-ical"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/calendar"
 )
 
 // TestCalendarClientRoundTrip drives the calendar client end to end against the

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/config"
-	"git.assilvestrar.club/lourenco/webmail/internal/session"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/config"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/session"
 )
 
 // rowsStore is a RotationStore that fails the test if anything is written: the

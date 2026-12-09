@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/addressbook"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/addressbook"
 )
 
 // contactsErrorServer builds a server over a fake address book that can be told

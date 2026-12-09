@@ -10,7 +10,7 @@ would rather have one binary and one file. [`docs/research/sqlite-backend-study.
 scoped the change and found the cost is the **storage seam**, not SQLite: the
 data layer is small (~40 statements, 11 tables, four packages), the realtime bus
 is in-process (no `LISTEN`/`NOTIFY`), and no query uses `CopyFrom`/batch. Before
-this ticket `cmd/webmail` opened one `*pgxpool.Pool` and threaded it into
+this ticket `cmd/squaresphere` opened one `*pgxpool.Pool` and threaded it into
 `store`, `session`, `cache`, and `imap`, so no second backend could exist.
 
 ## Decision
@@ -22,7 +22,7 @@ interfaces**, and Postgres remains the default.
    owns a `Backend` holding interface-typed seams (users, failures, sessions,
    settings, calendar prefs, identities, index, envelopes, render) plus
    `Maintain(ctx)` and `Close()`. `storage.Open(ctx, cfg)` selects the driver;
-   `cmd/webmail` is the only place that names it. Consumers keep their narrow
+   `cmd/squaresphere` is the only place that names it. Consumers keep their narrow
    interfaces — no query became an interface, and Postgres keeps pgx.
 2. **Postgres is the default.** The config's `storage.driver` defaults to
    `postgres`, so an existing deployment is untouched. `sqlite` is a recognised

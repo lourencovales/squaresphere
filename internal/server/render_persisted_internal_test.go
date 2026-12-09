@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/cache"
-	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/cache"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/sanitize"
 )
 
 // fakeRenderStore is the persisted render-cache seam stand-in: it records the

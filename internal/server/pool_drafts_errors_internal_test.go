@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // recordingDraftConn is a minimal draft connection that records which operation

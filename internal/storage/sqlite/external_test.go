@@ -4,9 +4,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/storage"
-	"git.assilvestrar.club/lourenco/webmail/internal/storage/sqlite"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/storage"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/storage/sqlite"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
 )
 
 // TestIdentityDuplicateAddressIsUniqueViolation pins that a duplicate identity
@@ -14,7 +14,7 @@ import (
 // SQLite, not only for Postgres SQLSTATE 23505. It lives in the external test
 // package so it can reach storage.IsUniqueViolation without an import cycle.
 func TestIdentityDuplicateAddressIsUniqueViolation(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "webmail.sqlite3")
+	path := filepath.Join(t.TempDir(), "squaresphere.sqlite3")
 	db, err := sqlite.Open(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)

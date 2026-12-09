@@ -8,7 +8,7 @@ import (
 )
 
 // unitPath is the unit file the release ships, relative to this package.
-const unitPath = "../../systemd/webmail.service"
+const unitPath = "../../systemd/squaresphere.service"
 
 // unitDirective returns the value of the last assignment of key in the unit's
 // [Service] section, and whether the key is present at all.
@@ -34,7 +34,7 @@ func unitDirective(t *testing.T, body, key string) (string, bool) {
 }
 
 // TestSystemdUnitAllowsTheSQLiteDeployment covers the documented single-instance
-// install: storage.driver = "sqlite" with sqlite.path under /var/lib/webmail.
+// install: storage.driver = "sqlite" with sqlite.path under /var/lib/squaresphere.
 // ProtectSystem=strict mounts the whole filesystem read-only, so without a
 // writable path for that directory the server cannot create the database or its
 // WAL sidecars and the documented deployment cannot start at all.
@@ -46,12 +46,12 @@ func TestSystemdUnitAllowsTheSQLiteDeployment(t *testing.T) {
 	if got, _ := unitDirective(t, body, "ProtectSystem"); got != "strict" {
 		t.Fatalf("ProtectSystem = %q, want strict; update this test if the hardening model changes", got)
 	}
-	if got, _ := unitDirective(t, body, "StateDirectory"); got != "" && got != "webmail" {
-		t.Errorf("StateDirectory = %q, want webmail (the documented sqlite.path is /var/lib/webmail)", got)
+	if got, _ := unitDirective(t, body, "StateDirectory"); got != "" && got != "squaresphere" {
+		t.Errorf("StateDirectory = %q, want squaresphere (the documented sqlite.path is /var/lib/squaresphere)", got)
 	} else if got == "" {
 		writable, ok := unitDirective(t, body, "ReadWritePaths")
-		if !ok || !slices.Contains(strings.Fields(writable), "/var/lib/webmail") {
-			t.Errorf("neither StateDirectory=webmail nor ReadWritePaths=/var/lib/webmail is set, so "+
+		if !ok || !slices.Contains(strings.Fields(writable), "/var/lib/squaresphere") {
+			t.Errorf("neither StateDirectory=squaresphere nor ReadWritePaths=/var/lib/squaresphere is set, so "+
 				"ProtectSystem=strict makes the documented sqlite.path read-only (StateDirectory=%q, "+
 				"ReadWritePaths=%q)", got, writable)
 		}

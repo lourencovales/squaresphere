@@ -18,11 +18,11 @@ import (
 	ical "github.com/emersion/go-ical"
 	gomessage "github.com/emersion/go-message"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
-	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/calendar"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/smtp"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // recordingSender is the Sender seam stand-in for the invitation tests: it
@@ -52,7 +52,7 @@ func (r *recordingSender) Send(_ context.Context, _, _ string, msg *smtp.Message
 // identity seams.
 func invitationServer(t *testing.T, fc *fakeCalendar, sender Sender, ids IdentityStore) *Server {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}

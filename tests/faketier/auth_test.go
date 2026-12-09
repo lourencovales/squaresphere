@@ -8,7 +8,7 @@ import (
 	"errors"
 	"testing"
 
-	webimap "git.assilvestrar.club/lourenco/webmail/internal/imap"
+	webimap "git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // TestAuthLoginLogout drives the wrapper's implicit-TLS dial, LOGIN and LOGOUT

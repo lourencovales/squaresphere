@@ -1124,7 +1124,7 @@ writes down what its security rests on and then attacks it. Full notes:
 - **A tested upgrade path and a downgrade story.** v1.0 adds no migration, so the
   upgrade is a binary replacement and the downgrade is a binary swap; a tripwire
   test fails the moment a migration is added, because that ends the guarantee.
-- **Rotation gains a dry run.** `webmail-rotate-key -dry-run` reports rows per key
+- **Rotation gains a dry run.** `squaresphere-rotate-key -dry-run` reports rows per key
   and exits non-zero when the configured keyring cannot open a row — which a real
   rotation would stop on.
 - **The unverified paths are declared unsupported.** Live `QUOTA` and ManageSieve
@@ -1211,7 +1211,7 @@ configuration change**.
   first connection opens, so no `MODERNC_SQLITE_OFD_LOCK` variable is needed;
   unavailable/too-late is logged, never fatal, and the effective mode is logged.
   The variable stays an optional escape hatch.
-- **SQLite → Postgres migration tool.** `cmd/webmail-migrate-store` copies every
+- **SQLite → Postgres migration tool.** `cmd/squaresphere-migrate-store` copies every
   durable table (upserts keyed on real primary keys, FK order, one transaction
   per table), preserves `users.id`/`identities.id` and advances their sequences,
   converts representations, is idempotent/resumable, and exits non-zero on a
@@ -1262,14 +1262,14 @@ there is **no schema change and no configuration change**.
   cgo, so the guarantee is a **build** guarantee.
 - **Storage seam.** `internal/storage` (`Backend` of interface-typed seams +
   `Open`) selects the driver at startup; Postgres remains the default and only
-  previously-available driver, and `cmd/webmail` no longer names a Postgres
+  previously-available driver, and `cmd/squaresphere` no longer names a Postgres
   type. Config gains `storage.driver` and a `[sqlite]` block.
 - **SQLite backend.** Repositories for users, sessions (and vault rotation),
   rate limiting, settings, calendar prefs, identities, the mailbox index, the
   envelope cache, the render cache, and search; the driver opens with WAL,
   `busy_timeout`, `foreign_keys(1)`, `_txlock=immediate`, unix-second
   timestamps, `StrictPragmas`, and a bounded pool. `cmd/migrate` and
-  `cmd/webmail-rotate-key` work against either backend.
+  `cmd/squaresphere-rotate-key` work against either backend.
 - **Dual migrations.** `migrations/postgres/` is byte-identical to before and
   `migrations/sqlite/` mirrors it in lockstep through a dialect-aware runner;
   `modernc.org/sqlite v1.60.1` is the first dependency in the cgo-free build.
@@ -1467,7 +1467,7 @@ and a tag-triggered release job.
   shortcuts now trigger real controls and are marked implemented in the `?`
   help surface.
 - **Session key rotation.** A read-side keyring (active seals, retired
-  decrypt-only) and an offline `webmail-rotate-key` CLI with idempotent resume;
+  decrypt-only) and an offline `squaresphere-rotate-key` CLI with idempotent resume;
   `[[session.retired_keys]]` config keeps old ciphertext readable.
 - **CardDAV address book.** `emersion/go-webdav/carddav` against a Radicale
   server as the source of truth (no local contacts table); contacts list/search/

@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/cache"
-	"git.assilvestrar.club/lourenco/webmail/internal/session"
-	sqliteStore "git.assilvestrar.club/lourenco/webmail/internal/storage/sqlite"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/cache"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/session"
+	sqliteStore "git.assilvestrar.club/lourenco/squaresphere/internal/storage/sqlite"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
 )
 
 // Compile-time proof the backends' repositories satisfy the seam interfaces.

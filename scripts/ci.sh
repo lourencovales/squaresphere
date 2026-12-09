@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# One-command CI for webmail: format check, vet, the vulnerability scan, the
+# One-command CI for squaresphere: format check, vet, the vulnerability scan, the
 # full test suite under the race detector, then the integration suite against
 # the provided dev stack.
 #
@@ -72,7 +72,7 @@ go run "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION" -scan=module \
 
 # The coverage profile is written outside the repo by default so a CI run does
 # not dirty the working tree; set COVERAGE_OUT to keep the report.
-coverage_out="${COVERAGE_OUT:-${TMPDIR:-/tmp}/webmail-coverage.out}"
+coverage_out="${COVERAGE_OUT:-${TMPDIR:-/tmp}/squaresphere-coverage.out}"
 
 echo "==> go test ./... -race (with coverage)"
 go test ./... -race -count=1 -covermode=atomic -coverprofile="$coverage_out"

@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // fakeSettingsStore is the SettingsStore seam stand-in: it records saves and
@@ -46,7 +46,7 @@ func (f *fakeSettingsStore) SaveUserSettings(_ context.Context, st store.UserSet
 // settingsTestServer builds the real templates over the settings seam.
 func settingsTestServer(t *testing.T, st SettingsStore) *Server {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}

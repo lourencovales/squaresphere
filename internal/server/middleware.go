@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // Middleware wraps an HTTP handler with a single cross-cutting behaviour.

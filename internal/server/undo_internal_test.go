@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
-	"git.assilvestrar.club/lourenco/webmail/internal/undo"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailbox"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/undo"
 )
 
 // fakeUndoMover is the UndoMover seam stand-in: it records the inverse moves the

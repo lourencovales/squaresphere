@@ -3,7 +3,6 @@ package cache
 import (
 	"context"
 	"errors"
-	"os"
 	"reflect"
 	"strings"
 	"sync"
@@ -691,9 +690,9 @@ func (c *sqlCapture) take() []capturedStatement {
 // fails.
 func captureRepository(t *testing.T, capture *sqlCapture) *EnvelopeRepository {
 	t.Helper()
-	dsn := os.Getenv("WEBMAIL_POSTGRES_DSN")
+	dsn := devEnv("SQUARESPHERE_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping Postgres-backed cache tests")
+		t.Skip("SQUARESPHERE_POSTGRES_DSN is not set; skipping Postgres-backed cache tests")
 	}
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {

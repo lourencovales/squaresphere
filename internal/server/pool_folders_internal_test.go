@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
-	"git.assilvestrar.club/lourenco/webmail/internal/session"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailbox"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/session"
 )
 
 // recordingPoolCloser records the users whose pools were closed, standing in
@@ -47,7 +47,7 @@ func TestLogoutClosesUserPool(t *testing.T) {
 		Auth:       &fakeAuthenticator{},
 		Users:      &fakeUserStore{username: "alice@example.org"},
 		Pools:      pools,
-		CookieName: "webmail_session",
+		CookieName: "squaresphere_session",
 		TTL:        time.Hour,
 	}))
 	if _, err := sessions.Create(t.Context(), session.Session{
@@ -64,7 +64,7 @@ func TestLogoutClosesUserPool(t *testing.T) {
 	body := strings.NewReader(url.Values{"csrf_token": {"csrf-1"}}.Encode())
 	req := httptest.NewRequest(http.MethodPost, "/logout", body)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.AddCookie(&http.Cookie{Name: "__Host-webmail_session", Value: "sid-1"})
+	req.AddCookie(&http.Cookie{Name: "__Host-squaresphere_session", Value: "sid-1"})
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 

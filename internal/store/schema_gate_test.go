@@ -13,7 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"git.assilvestrar.club/lourenco/webmail/migrations"
+	"git.assilvestrar.club/lourenco/squaresphere/migrations"
 )
 
 // schemaGateVersion is the synthetic migration version these tests treat as
@@ -122,7 +122,7 @@ func TestErrSchemaTooNewNamesBothVersionsAndTheRemedy(t *testing.T) {
 	// The refusal must survive the caller's wrapping: storage.openSQLite wraps a
 	// failed migration with the database path, and the server still has to
 	// recognise it.
-	wrapped := fmt.Errorf("migrate sqlite database %q: %w", "/var/lib/webmail/webmail.sqlite3", err)
+	wrapped := fmt.Errorf("migrate sqlite database %q: %w", "/var/lib/squaresphere/squaresphere.sqlite3", err)
 	if got, ok := errors.AsType[ErrSchemaTooNew](wrapped); !ok || got != err {
 		t.Errorf("errors.AsType through a wrap = (%v, %v), want (%v, true)", got, ok, err)
 	}

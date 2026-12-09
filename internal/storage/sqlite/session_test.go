@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/config"
-	"git.assilvestrar.club/lourenco/webmail/internal/session"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/config"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/session"
 )
 
 // newSession builds an unexpired session for userID.

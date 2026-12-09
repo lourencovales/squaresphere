@@ -1,4 +1,4 @@
-// Command webmail is the entrypoint for the self-hosted webmail server.
+// Command squaresphere is the entrypoint for the self-hosted webmail server.
 //
 // It loads and validates the configuration at startup so that a bad
 // configuration fails fast, before any listener or connection is opened, then
@@ -21,24 +21,24 @@ import (
 	"syscall"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/addressbook"
-	"git.assilvestrar.club/lourenco/webmail/internal/auth"
-	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
-	"git.assilvestrar.club/lourenco/webmail/internal/config"
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
-	"git.assilvestrar.club/lourenco/webmail/internal/push"
-	"git.assilvestrar.club/lourenco/webmail/internal/server"
-	"git.assilvestrar.club/lourenco/webmail/internal/session"
-	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
-	"git.assilvestrar.club/lourenco/webmail/internal/storage"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/addressbook"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/auth"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/calendar"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/config"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/push"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/server"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/session"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/smtp"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/storage"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // configEnv names the environment variable that points at the TOML config
 // file. An empty value means "defaults plus environment overrides only".
-const configEnv = "WEBMAIL_CONFIG"
+const configEnv = "SQUARESPHERE_CONFIG"
 
 // startupTimeout bounds the database connection check performed at startup.
 const startupTimeout = 10 * time.Second
@@ -143,7 +143,7 @@ func imapClientConfig(cfg *config.Config, level slog.Level) imap.Config {
 	wire := imap.Config{
 		Host: cfg.IMAP.Host,
 		Port: cfg.IMAP.Port,
-		ID:   imap.IDData{Name: "webmail", Version: version},
+		ID:   imap.IDData{Name: "squaresphere", Version: version},
 	}
 	if level == slog.LevelDebug {
 		// At debug the IMAP wire itself is part of the diagnostic surface: the
@@ -174,7 +174,7 @@ func main() {
 
 	if err := run(ctx); err != nil {
 		if !logSchemaTooNew(slog.Default(), err) {
-			slog.Error("webmail failed", "error", err)
+			slog.Error("squaresphere failed", "error", err)
 		}
 		os.Exit(1)
 	}
@@ -201,7 +201,7 @@ func run(ctx context.Context) error {
 	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
 
-	renderer, err := web.New(webmail.Templates())
+	renderer, err := web.New(squaresphere.Templates())
 	if err != nil {
 		return fmt.Errorf("parse templates: %w", err)
 	}
@@ -274,7 +274,7 @@ func run(ctx context.Context) error {
 	// CREATE (v1.5 ticket 08), so both borrow the same pooled connections.
 	folders := server.NewPoolFolderSource(registry)
 
-	srv := server.New(slog.Default(), renderer, webmail.Static(),
+	srv := server.New(slog.Default(), renderer, squaresphere.Static(),
 		server.WithHealthProbe(backend),
 		server.WithFolders(folders),
 		server.WithAttentionFolders(folders),
@@ -374,7 +374,7 @@ func run(ctx context.Context) error {
 	}, slog.Default())
 	defer stopReminders()
 
-	slog.Info("webmail listening",
+	slog.Info("squaresphere listening",
 		"version", version,
 		"listen_addr", cfg.Server.ListenAddr,
 		"base_url", cfg.Server.BaseURL,
@@ -444,7 +444,7 @@ func serve(ctx context.Context, srv *http.Server, tlsCfg config.TLS, ln net.List
 	case <-ctx.Done():
 	}
 
-	slog.Info("webmail stopping: draining in-flight requests", "grace", shutdownGrace)
+	slog.Info("squaresphere stopping: draining in-flight requests", "grace", shutdownGrace)
 	// Keep-alive goes first so a drained connection is not handed a new request
 	// that would arrive after the drain completes and be cut by Close.
 	srv.SetKeepAlivesEnabled(false)
@@ -454,13 +454,13 @@ func serve(ctx context.Context, srv *http.Server, tlsCfg config.TLS, ln net.List
 		// A long poll or a stalled stream outlived the grace window. Close ends the
 		// connections rather than holding the process open; the browser re-arms
 		// its poll against the restarted listener.
-		slog.Warn("webmail stopping: drain incomplete, closing connections", "error", err)
+		slog.Warn("squaresphere stopping: drain incomplete, closing connections", "error", err)
 		_ = srv.Close()
 	}
 	if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
-	slog.Info("webmail stopped")
+	slog.Info("squaresphere stopped")
 	return nil
 }
 

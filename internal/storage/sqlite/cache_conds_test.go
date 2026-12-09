@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/cache"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/cache"
 )
 
 // The WHERE bodies listFilterConds and searchConds produced at the time ticket

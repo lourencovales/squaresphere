@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // TestRegistryLazilyCreatesAndReusesPool proves a pool is dialled only on first

@@ -12,12 +12,12 @@ import (
 	"sync"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/cache"
-	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
-	"git.assilvestrar.club/lourenco/webmail/internal/push"
-	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
-	"git.assilvestrar.club/lourenco/webmail/internal/undo"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/cache"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/plugins"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/push"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/sanitize"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/undo"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // DraftStore is the account's saved compose draft: one marker-tagged message in

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailparse"
 )
 
 // The tests in this file cover ticket 21's robustness rules end to end through

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"sync"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // sentConn is the borrowed connection a sent copy runs on: filing the message

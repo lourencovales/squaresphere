@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	webimap "git.assilvestrar.club/lourenco/webmail/internal/imap"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
+	webimap "git.assilvestrar.club/lourenco/squaresphere/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailparse"
 )
 
 // attachmentPDF and attachmentPNG are the raw payloads the test expects to get

@@ -21,17 +21,17 @@ import (
 	"os/signal"
 	"syscall"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/config"
-	"git.assilvestrar.club/lourenco/webmail/internal/storage"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/config"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/storage"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
 )
 
 // configEnv names the environment variable that points at the TOML config file,
 // matching the webmail server.
-const configEnv = "WEBMAIL_CONFIG"
+const configEnv = "SQUARESPHERE_CONFIG"
 
 func main() {
-	configPath := flag.String("config", os.Getenv(configEnv), "path to the TOML config file (defaults to $WEBMAIL_CONFIG)")
+	configPath := flag.String("config", configPathDefault(), "path to the TOML config file (defaults to $SQUARESPHERE_CONFIG)")
 	dsn := flag.String("dsn", "", "Postgres DSN shortcut (overrides the configured backend with postgres)")
 	flag.Parse()
 
@@ -80,7 +80,7 @@ func logSchemaTooNew(logger *slog.Logger, err error) bool {
 // migrationConfig resolves the backend the command opens. A non-empty -dsn
 // forces the Postgres driver with that DSN (the historical
 // `webmail-migrate -dsn ...` invocation); otherwise it loads the config file,
-// which also honours WEBMAIL_POSTGRES_DSN and the other environment overrides.
+// which also honours SQUARESPHERE_POSTGRES_DSN and the other environment overrides.
 func migrationConfig(configPath, dsn string) (storage.Config, error) {
 	if dsn != "" {
 		return storage.Config{
@@ -101,4 +101,14 @@ func migrationConfig(configPath, dsn string) (storage.Config, error) {
 		},
 		SQLite: storage.SQLite{Path: cfg.SQLite.Path},
 	}, nil
+}
+
+// configPathDefault resolves the config path: the SQUARESPHERE_CONFIG value,
+// else the legacy WEBMAIL_CONFIG spelling a pre-rename deployment still
+// exports (ADR-0034; the fallback goes at v2.1).
+func configPathDefault() string {
+	if v, ok := os.LookupEnv(configEnv); ok {
+		return v
+	}
+	return os.Getenv("WEBMAIL_CONFIG")
 }

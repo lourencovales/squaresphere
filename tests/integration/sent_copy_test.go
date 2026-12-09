@@ -21,7 +21,6 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,15 +30,15 @@ import (
 	"github.com/emersion/go-imap/v2/imapclient"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/auth"
-	"git.assilvestrar.club/lourenco/webmail/internal/config"
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
-	"git.assilvestrar.club/lourenco/webmail/internal/server"
-	"git.assilvestrar.club/lourenco/webmail/internal/session"
-	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/auth"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/config"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/server"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/session"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/smtp"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // sentCopyServer is the webmail wired to the real mail server and a private,
@@ -55,9 +54,9 @@ type sentCopyServer struct {
 // Postgres DSN is absent.
 func newSentCopyServer(t *testing.T, host string, port int, smtpHost string, smtpPort int) *sentCopyServer {
 	t.Helper()
-	dsn := os.Getenv("WEBMAIL_POSTGRES_DSN")
+	dsn := devEnv("SQUARESPHERE_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping sent-copy integration test")
+		t.Skip("SQUARESPHERE_POSTGRES_DSN is not set; skipping sent-copy integration test")
 	}
 	ctx := t.Context()
 
@@ -106,7 +105,7 @@ func newSentCopyServer(t *testing.T, host string, port int, smtpHost string, smt
 	if err != nil {
 		t.Fatalf("NewVault: %v", err)
 	}
-	renderer, err := web.New(webmail.Templates())
+	renderer, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("parse templates: %v", err)
 	}
@@ -120,7 +119,7 @@ func newSentCopyServer(t *testing.T, host string, port int, smtpHost string, smt
 	}
 	t.Cleanup(func() { _ = registry.Close() })
 
-	srv := server.New(slog.New(slog.NewTextHandler(io.Discard, nil)), renderer, webmail.Static(),
+	srv := server.New(slog.New(slog.NewTextHandler(io.Discard, nil)), renderer, squaresphere.Static(),
 		server.WithDraftStore(server.NewPoolDraftSaver(registry, nil)),
 		server.WithSentFiler(server.NewPoolSentFiler(registry, nil)),
 		server.WithSender(smtp.NewClient(smtp.Config{
@@ -137,7 +136,7 @@ func newSentCopyServer(t *testing.T, host string, port int, smtpHost string, smt
 			Users:      st,
 			Failures:   st,
 			Pools:      registry,
-			CookieName: "webmail_session",
+			CookieName: "squaresphere_session",
 			TTL:        time.Hour,
 			RateWindow: time.Hour,
 		}))
@@ -219,7 +218,7 @@ func (s *sentCopyServer) loginCSRFToken(t *testing.T) string {
 		t.Fatalf("parse server URL: %v", err)
 	}
 	for _, c := range s.client.Jar.Cookies(u) {
-		if c.Name == "__Host-webmail_csrf" {
+		if c.Name == "__Host-squaresphere_csrf" {
 			return c.Value
 		}
 	}
@@ -231,19 +230,19 @@ func (s *sentCopyServer) loginCSRFToken(t *testing.T) string {
 // asserts the message is filed in \Sent with \Seen while the draft is cleared.
 func TestComposeSendCopiesToSentFolder(t *testing.T) {
 	loadDevEnv(t)
-	host := requireEnv(t, "WEBMAIL_IMAP_HOST")
-	port, err := strconv.Atoi(requireEnv(t, "WEBMAIL_IMAP_PORT"))
+	host := requireEnv(t, "SQUARESPHERE_IMAP_HOST")
+	port, err := strconv.Atoi(requireEnv(t, "SQUARESPHERE_IMAP_PORT"))
 	if err != nil {
-		t.Fatalf("WEBMAIL_IMAP_PORT: %v", err)
+		t.Fatalf("SQUARESPHERE_IMAP_PORT: %v", err)
 	}
-	smtpPort, err := strconv.Atoi(requireEnv(t, "WEBMAIL_SMTP_PORT"))
+	smtpPort, err := strconv.Atoi(requireEnv(t, "SQUARESPHERE_SMTP_PORT"))
 	if err != nil {
-		t.Fatalf("WEBMAIL_SMTP_PORT: %v", err)
+		t.Fatalf("SQUARESPHERE_SMTP_PORT: %v", err)
 	}
-	user := requireEnv(t, "WEBMAIL_TEST3_USER")
-	pass := requireEnv(t, "WEBMAIL_TEST3_PASS")
+	user := requireEnv(t, "SQUARESPHERE_TEST3_USER")
+	pass := requireEnv(t, "SQUARESPHERE_TEST3_PASS")
 
-	srv := newSentCopyServer(t, host, port, requireEnv(t, "WEBMAIL_SMTP_HOST"), smtpPort)
+	srv := newSentCopyServer(t, host, port, requireEnv(t, "SQUARESPHERE_SMTP_HOST"), smtpPort)
 
 	token := srv.loginCSRFToken(t)
 	login := srv.postForm(t, "/login", url.Values{

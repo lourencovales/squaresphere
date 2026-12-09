@@ -12,7 +12,7 @@ import (
 
 	goimap "github.com/emersion/go-imap/v2"
 
-	webimap "git.assilvestrar.club/lourenco/webmail/internal/imap"
+	webimap "git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // TestSearchMessages runs subject, sender and flag searches over a seeded

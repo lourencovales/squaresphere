@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/compose"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/compose"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailparse"
 )
 
 // composeAction is the prefill a compose-open route applies to an opened

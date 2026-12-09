@@ -10,7 +10,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"git.assilvestrar.club/lourenco/webmail/migrations"
+	"git.assilvestrar.club/lourenco/squaresphere/migrations"
 )
 
 // This file keeps the two migration sets honest. It parses the DDL of both

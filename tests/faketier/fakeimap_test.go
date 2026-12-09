@@ -28,7 +28,7 @@ import (
 	"github.com/emersion/go-imap/v2/imapserver"
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
 
-	webimap "git.assilvestrar.club/lourenco/webmail/internal/imap"
+	webimap "git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // fakeUser and fakePass are the single provisioned account every fake-tier test

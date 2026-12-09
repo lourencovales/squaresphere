@@ -26,20 +26,20 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/squaresphere"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/config"
-	webimap "git.assilvestrar.club/lourenco/webmail/internal/imap"
-	"git.assilvestrar.club/lourenco/webmail/internal/server"
-	"git.assilvestrar.club/lourenco/webmail/internal/session"
-	"git.assilvestrar.club/lourenco/webmail/internal/storage/sqlite"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/config"
+	webimap "git.assilvestrar.club/lourenco/squaresphere/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/server"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/session"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/storage/sqlite"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // trafficCookieName is the session cookie the traffic stack's client presents,
 // including the __Host- prefix the server always applies (the configured name
 // is the suffix).
-const trafficCookieName = "__Host-webmail_session"
+const trafficCookieName = "__Host-squaresphere_session"
 
 // trafficCSRF is the CSRF token the stack's session carries, posted by the
 // writes it drives.
@@ -65,7 +65,7 @@ func (c trafficCounts) String() string {
 	return fmt.Sprintf("status=%d commands=%d acquires=%d", c.status, c.commands, c.acquires)
 }
 
-// startTrafficStack wires the server as cmd/webmail does — registry, cached
+// startTrafficStack wires the server as cmd/squaresphere does — registry, cached
 // message store, search store, folder source, message opener, actions — over
 // SQLite and the fake IMAP server, creates a signed-in session, and seeds INBOX
 // with enough messages for a second page.
@@ -73,7 +73,7 @@ func startTrafficStack(t *testing.T, fake *fakeIMAP) *trafficStack {
 	t.Helper()
 	ctx := t.Context()
 
-	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "webmail.sqlite3"))
+	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "squaresphere.sqlite3"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -128,11 +128,11 @@ func startTrafficStack(t *testing.T, fake *fakeIMAP) *trafficStack {
 	index := sqlite.NewIndexRepository(db)
 	store := server.NewCachedMessageStore(registry, index, envelopes)
 
-	renderer, err := web.New(webmail.Templates())
+	renderer, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("parse templates: %v", err)
 	}
-	srv := server.New(slog.New(slog.NewTextHandler(io.Discard, nil)), renderer, webmail.Static(),
+	srv := server.New(slog.New(slog.NewTextHandler(io.Discard, nil)), renderer, squaresphere.Static(),
 		server.WithMessages(store),
 		server.WithBulkActions(store),
 		server.WithMessageActions(store),

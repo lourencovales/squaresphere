@@ -28,7 +28,7 @@ import (
 	gowebdav "github.com/emersion/go-webdav"
 	gocarddav "github.com/emersion/go-webdav/carddav"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/dav"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/dav"
 )
 
 // defaultTimeout bounds a single CardDAV request so a slow or unreachable

@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailbox"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // fakeFolderSource is the FolderSource seam stand-in: it records the account it
@@ -40,7 +40,7 @@ func (f *fakeFolderSource) ListFolders(_ context.Context, username, password str
 // ticket wires it.
 func folderTestServer(t *testing.T, src FolderSource) *Server {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/server"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/server"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // probeFunc adapts a function to server.HealthProbe.
@@ -21,11 +21,11 @@ func (f probeFunc) Ping(ctx context.Context) error { return f(ctx) }
 
 func newHealthHandler(t *testing.T, probe server.HealthProbe) http.Handler {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("parse embedded templates: %v", err)
 	}
-	return server.New(discardLogger(), ren, webmail.Static(), server.WithHealthProbe(probe)).Handler()
+	return server.New(discardLogger(), ren, squaresphere.Static(), server.WithHealthProbe(probe)).Handler()
 }
 
 func getHealth(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {

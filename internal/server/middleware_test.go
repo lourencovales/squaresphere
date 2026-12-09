@@ -11,8 +11,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/server"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/server"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 func discardLogger() *slog.Logger {

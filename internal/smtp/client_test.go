@@ -22,7 +22,7 @@ import (
 	"github.com/emersion/go-sasl"
 	gosmtp "github.com/emersion/go-smtp"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/smtp"
 )
 
 // recordedEnvelope is one transaction the fake server accepted: the envelope

@@ -3,7 +3,7 @@ package server
 import (
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // TestPoolPartSourceAppliesTotalCap proves the production part adapter plumbs a

@@ -14,10 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/compose"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
-	"git.assilvestrar.club/lourenco/webmail/internal/uerr"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/compose"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailbox"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/uerr"
 )
 
 // defaultMaxMessageSize bounds a composed message when no limit is configured.

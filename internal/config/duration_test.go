@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/config"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/config"
 )
 
 // TestDurationUnmarshalText pins the TOML text form of Duration: a config file

@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/cache"
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/cache"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // fakeLease stands in for an *imap.Lease in the store-level tests. The embedded

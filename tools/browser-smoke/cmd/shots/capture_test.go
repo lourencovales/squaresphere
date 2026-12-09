@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/tools/browser-smoke/probe"
+	"git.assilvestrar.club/lourenco/squaresphere/tools/browser-smoke/probe"
 )
 
 // TestCaptureComposeReply covers the reader interaction end to end: the mail

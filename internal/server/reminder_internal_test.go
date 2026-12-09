@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
-	"git.assilvestrar.club/lourenco/webmail/internal/push"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/calendar"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/push"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // fakeReminderSource returns the alarms a test schedules.
@@ -155,7 +155,7 @@ func (f fakeSessionSource) LatestSessionPerUser(_ context.Context, userIDs []int
 // mustRenderer builds the real templates, the way every page test does.
 func mustRenderer(t *testing.T) *web.Renderer {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}

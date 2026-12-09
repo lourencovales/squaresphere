@@ -12,7 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"git.assilvestrar.club/lourenco/webmail/migrations"
+	"git.assilvestrar.club/lourenco/squaresphere/migrations"
 )
 
 // migrationLockKey is an arbitrary advisory-lock key that serializes

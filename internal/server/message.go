@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/cache"
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
-	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
-	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
-	"git.assilvestrar.club/lourenco/webmail/internal/updates"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/cache"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailparse"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/plugins"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/sanitize"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/updates"
 )
 
 // MessageOpenQuery identifies one message to open for one account. Password is

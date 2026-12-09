@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // TestNewWiresTheIMAPDialer proves the constructor returns a usable

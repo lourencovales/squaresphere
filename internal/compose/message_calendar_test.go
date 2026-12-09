@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/compose"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/compose"
 )
 
 // calendarICS is a minimal iCalendar body for the write-path tests.

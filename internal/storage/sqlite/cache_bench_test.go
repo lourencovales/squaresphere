@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/cache"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/cache"
 )
 
 // benchSearchMailboxSize is the mailbox the search benchmarks run over: the
@@ -83,7 +83,7 @@ func benchSearchEnvelopes(userID int64, uidValidity uint32, n int) []cache.Envel
 // :memory: would not exercise the same path.
 func openBenchDB(b *testing.B) *DB {
 	b.Helper()
-	db, err := Open(b.Context(), filepath.Join(b.TempDir(), "webmail.sqlite3"))
+	db, err := Open(b.Context(), filepath.Join(b.TempDir(), "squaresphere.sqlite3"))
 	if err != nil {
 		b.Fatalf("open sqlite database: %v", err)
 	}

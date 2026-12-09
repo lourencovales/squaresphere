@@ -10,9 +10,9 @@ import (
 
 	xhtml "golang.org/x/net/html"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailparse"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // This file pins the list column's one control row (v2.0 ticket 08d). Ticket 08c
@@ -46,7 +46,7 @@ func mailRowDocument(t *testing.T, rec *httptest.ResponseRecorder) (string, *xht
 // so the sidebar draws the rows that mark the loaded folder.
 func mailRowListPage(t *testing.T) (string, *xhtml.Node) {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}

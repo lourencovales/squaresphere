@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/storage"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/storage"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
 )
 
 // writeConfig writes a minimal valid config file and returns its path.
@@ -31,13 +31,13 @@ func writeConfig(t *testing.T, body string) string {
 // the same command.
 func TestMigrationConfigSelectsConfiguredDriver(t *testing.T) {
 	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
-	t.Setenv("WEBMAIL_SESSION_ENCRYPTION_KEY", key)
+	t.Setenv("SQUARESPHERE_SESSION_ENCRYPTION_KEY", key)
 	path := writeConfig(t, `
 [storage]
 driver = "sqlite"
 
 [sqlite]
-path = "/var/lib/webmail/webmail.sqlite3"
+path = "/var/lib/squaresphere/squaresphere.sqlite3"
 `)
 
 	cfg, err := migrationConfig(path, "")
@@ -47,7 +47,7 @@ path = "/var/lib/webmail/webmail.sqlite3"
 	if cfg.Driver != storage.DriverSQLite {
 		t.Errorf("driver = %q, want %q", cfg.Driver, storage.DriverSQLite)
 	}
-	if cfg.SQLite.Path != "/var/lib/webmail/webmail.sqlite3" {
+	if cfg.SQLite.Path != "/var/lib/squaresphere/squaresphere.sqlite3" {
 		t.Errorf("sqlite path = %q, want the configured path", cfg.SQLite.Path)
 	}
 }

@@ -26,7 +26,7 @@ import (
 	gowebdav "github.com/emersion/go-webdav"
 	gocaldav "github.com/emersion/go-webdav/caldav"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/dav"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/dav"
 )
 
 // defaultTimeout bounds a single CalDAV request so a slow or unreachable server

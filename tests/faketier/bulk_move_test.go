@@ -24,19 +24,19 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/cache"
-	"git.assilvestrar.club/lourenco/webmail/internal/config"
-	webimap "git.assilvestrar.club/lourenco/webmail/internal/imap"
-	"git.assilvestrar.club/lourenco/webmail/internal/server"
-	"git.assilvestrar.club/lourenco/webmail/internal/session"
-	"git.assilvestrar.club/lourenco/webmail/internal/storage/sqlite"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/cache"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/config"
+	webimap "git.assilvestrar.club/lourenco/squaresphere/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/server"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/session"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/storage/sqlite"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // The session cookie the move test's client presents; the name is set on the
 // server's AuthConfig rather than left to its default.
-const bulkMoveCookieName = "__Host-webmail_session"
+const bulkMoveCookieName = "__Host-squaresphere_session"
 
 // bulkMoveStack is the running webmail the endpoint test drives: the HTTP server,
 // the production store over the SQLite cache, and the user the session belongs to.
@@ -50,14 +50,14 @@ type bulkMoveStack struct {
 	userID    int64
 }
 
-// startBulkMoveStack wires the server exactly as cmd/webmail does, over SQLite
+// startBulkMoveStack wires the server exactly as cmd/squaresphere does, over SQLite
 // and the fake IMAP server, and creates a signed-in session for the fake account
 // so a request can reach the guarded route.
 func startBulkMoveStack(t *testing.T, fake *fakeIMAP) *bulkMoveStack {
 	t.Helper()
 	ctx := t.Context()
 
-	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "webmail.sqlite3"))
+	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "squaresphere.sqlite3"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -112,14 +112,14 @@ func startBulkMoveStack(t *testing.T, fake *fakeIMAP) *bulkMoveStack {
 	index := sqlite.NewIndexRepository(db)
 	store := server.NewCachedMessageStore(registry, index, envelopes)
 
-	renderer, err := web.New(webmail.Templates())
+	renderer, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("parse templates: %v", err)
 	}
 	// One folder source serves the sidebar and the attention folders' first-use
 	// CREATE (ticket 08), so both borrow the same pooled connections.
 	folderSource := server.NewPoolFolderSource(registry)
-	srv := server.New(slog.New(slog.NewTextHandler(io.Discard, nil)), renderer, webmail.Static(),
+	srv := server.New(slog.New(slog.NewTextHandler(io.Discard, nil)), renderer, squaresphere.Static(),
 		server.WithMessages(store),
 		server.WithBulkActions(store),
 		server.WithMoveProbe(registry),

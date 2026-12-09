@@ -15,8 +15,8 @@ import (
 	"testing"
 	"text/template/parse"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // TestDialogGuardScriptServesTheCounter proves static/dialog-guard.js is served,
@@ -35,13 +35,13 @@ func TestDialogGuardScriptServesTheCounter(t *testing.T) {
 
 	body := servedScript(t, "/static/dialog-guard.js")
 	for _, want := range []string{
-		"window.webmail.dialogs",
+		"window.squaresphere.dialogs",
 		"new Set()",
 		"function active(",
 		"function count(",
 		"function open(",
 		"function close(",
-		`"webmail:dialog-count"`,
+		`"squaresphere:dialog-count"`,
 		"document.body.dispatchEvent",
 		"[data-dialog-guard]",
 		`addEventListener("toggle"`,
@@ -76,8 +76,8 @@ func TestKeyboardScriptUsesTheDialogGuard(t *testing.T) {
 
 	// keyboard.js asks the shared counter, and one helper wraps it so the call
 	// site reads as the question it is.
-	if !strings.Contains(body, "webmail.dialogs") || !strings.Contains(body, "if (dialogsActive()) return true;") {
-		t.Fatal("keyboard.js does not consult webmail.dialogs.active()")
+	if !strings.Contains(body, "squaresphere.dialogs") || !strings.Contains(body, "if (dialogsActive()) return true;") {
+		t.Fatal("keyboard.js does not consult squaresphere.dialogs.active()")
 	}
 
 	// The bespoke early return is gone: the guard is asked once, for the event,
@@ -123,7 +123,7 @@ var dialogStartTag = regexp.MustCompile(`(?is)<dialog\b[^>]*>`)
 // rendered page: markup inside an action that never renders is not a dialog, and
 // a dialog the parser sees is one the browser can see too.
 func TestEveryDialogInTemplatesIsGuarded(t *testing.T) {
-	tmpl, err := web.ParseTemplates(webmail.Templates())
+	tmpl, err := web.ParseTemplates(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("parse templates: %v", err)
 	}
@@ -211,8 +211,8 @@ func TestRealtimeStreamYieldsToAnOpenDialog(t *testing.T) {
 
 	body := servedScript(t, "/static/realtime.js")
 	for _, want := range []string{
-		`"webmail:dialog-count"`,
-		`"webmail:change"`,
+		`"squaresphere:dialog-count"`,
+		`"squaresphere:change"`,
 		`"realtime"`,
 		"dialogsActive()",
 		"composing()",

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // modSeqServer is a minimal implicit-TLS IMAP server that reports a non-zero

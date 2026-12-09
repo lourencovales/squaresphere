@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailparse"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // fakeMessageActions is the MessageActions seam stand-in: it records the delete
@@ -44,7 +44,7 @@ func (f *fakeMessageActions) SetFlagged(_ context.Context, q MessageOpenQuery, f
 // seams. A nil actions leaves the delete/star controls unrendered.
 func actionTestServer(t *testing.T, store MessageStore, src MessageSource, acts MessageActions) *Server {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}

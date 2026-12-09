@@ -26,8 +26,8 @@ import (
 	"strconv"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
-	"git.assilvestrar.club/lourenco/webmail/internal/push"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/calendar"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/push"
 )
 
 // reminderPayload is the JSON body pushed to the service worker: enough for a

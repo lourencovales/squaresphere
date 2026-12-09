@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/dav"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/dav"
 )
 
 // davRecorder records every request a test DAV server handled, so a test can

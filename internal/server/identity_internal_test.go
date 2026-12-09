@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -89,7 +89,7 @@ func (f *fakeIdentityStore) DeleteIdentity(_ context.Context, userID, id int64) 
 // identityTestServer builds the real templates over the identity seam.
 func identityTestServer(t *testing.T, ids IdentityStore) *Server {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}
@@ -552,7 +552,7 @@ func TestIdentitySectionsAreFieldsets(t *testing.T) {
 // a generic name while the identity has no address, instead of rendering an
 // empty one.
 func TestIdentityFieldsetNamesAnAddresslessIdentity(t *testing.T) {
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}

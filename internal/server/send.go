@@ -13,12 +13,12 @@ import (
 	"sync"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/compose"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
-	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
-	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/compose"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailbox"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailparse"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/plugins"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/smtp"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // Sender transmits one composed message using the authenticated user's

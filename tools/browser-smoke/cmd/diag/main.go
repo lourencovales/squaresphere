@@ -9,7 +9,7 @@
 // auto-fit height, a console crawl, a malicious email, no-JS browsing, htmx
 // semantics, compose autosave, and full keyboard nav.
 //
-// It lives in the nested module git.assilvestrar.club/lourenco/webmail/tools/browser-smoke,
+// It lives in the nested module git.assilvestrar.club/lourenco/squaresphere/tools/browser-smoke,
 // so the main webmail module never depends on browser tooling. It drives a real
 // Chrome for Testing (chrome-headless-shell) through chromedp over CDP and reads
 // dev credentials from the dev.env path below at runtime.
@@ -87,9 +87,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, "cannot load dev credentials:", err)
 		os.Exit(2)
 	}
-	user, pass := env["WEBMAIL_TEST1_USER"], env["WEBMAIL_TEST1_PASS"]
+	user, pass := env["SQUARESPHERE_TEST1_USER"], env["SQUARESPHERE_TEST1_PASS"]
 	if user == "" || pass == "" {
-		fmt.Fprintln(os.Stderr, "WEBMAIL_TEST1_USER/PASS missing from", devEnvPath)
+		fmt.Fprintln(os.Stderr, "SQUARESPHERE_TEST1_USER/PASS missing from", devEnvPath)
 		os.Exit(2)
 	}
 	base := appBase
@@ -135,7 +135,7 @@ func main() {
 	}
 
 	// Purge leftovers from a previous crashed run before appending anything.
-	if env["WEBMAIL_IMAP_HOST"] != "" {
+	if env["SQUARESPHERE_IMAP_HOST"] != "" {
 		if out, err := runIMAP(env, imapCleanupScript, map[string]string{"DIAG_MARKER": ""}); err == nil {
 			fmt.Printf("(pre-run cleanup removed %s leftover spike-diag message(s) from INBOX)\n", strings.TrimSpace(out))
 		}
@@ -206,6 +206,17 @@ func loadDevEnv(path string) (map[string]string, error) {
 			continue
 		}
 		vals[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"'`)
+	}
+	// ADR-0034 fallback window: the dev environment file still carries the
+	// legacy WEBMAIL_ spellings, so alias them to their SQUARESPHERE_ names;
+	// an explicit new-name key wins. Removed at v2.1.
+	for k, v := range vals {
+		if rest, ok := strings.CutPrefix(k, "WEBMAIL_"); ok {
+			alias := "SQUARESPHERE_" + rest
+			if _, exists := vals[alias]; !exists {
+				vals[alias] = v
+			}
+		}
 	}
 	return vals, sc.Err()
 }
@@ -1613,8 +1624,8 @@ finally:
 // runIMAP runs one of the scripts above against the test1 account. The password
 // travels in the environment and is redacted from any output.
 func runIMAP(env map[string]string, script string, extra map[string]string) (string, error) {
-	host, port := env["WEBMAIL_IMAP_HOST"], env["WEBMAIL_IMAP_PORT"]
-	user, pass := env["WEBMAIL_TEST1_USER"], env["WEBMAIL_TEST1_PASS"]
+	host, port := env["SQUARESPHERE_IMAP_HOST"], env["SQUARESPHERE_IMAP_PORT"]
+	user, pass := env["SQUARESPHERE_TEST1_USER"], env["SQUARESPHERE_TEST1_PASS"]
 	if host == "" || port == "" || user == "" || pass == "" {
 		return "", fmt.Errorf("IMAP settings missing from dev.env")
 	}

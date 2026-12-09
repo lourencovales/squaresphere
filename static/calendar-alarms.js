@@ -170,7 +170,7 @@
     navigator.serviceWorker.ready.then(function (registration) {
       if (!("periodicSync" in registration)) return;
       registration.periodicSync
-        .register("webmail-alarms", { minInterval: 60 * 60 * 1000 })
+        .register("squaresphere-alarms", { minInterval: 60 * 60 * 1000 })
         .catch(function () {
           // A refused registration is fine; the schedule still refreshes on load.
         });

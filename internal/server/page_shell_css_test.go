@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/squaresphere"
 )
 
 // TestAppCSSTitlesShareOneStep proves every surface title is the same size step:
@@ -145,7 +145,7 @@ func pageShellPartials() map[string][]string {
 // heading stays out of a toolbar panel for the same reason.
 func TestPageShellTemplatesNameThePanel(t *testing.T) {
 	for name, wants := range pageShellPartials() {
-		partial, err := fs.ReadFile(webmail.Templates(), name)
+		partial, err := fs.ReadFile(squaresphere.Templates(), name)
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
 		}
@@ -160,7 +160,7 @@ func TestPageShellTemplatesNameThePanel(t *testing.T) {
 	// panel: the bar carries .search-toolbar alone. The list column's control row
 	// there would put the mailbox's own controls on a surface that is not the
 	// mailbox, and its panel would inset the heading twice.
-	search, err := fs.ReadFile(webmail.Templates(), "partials/search.html")
+	search, err := fs.ReadFile(squaresphere.Templates(), "partials/search.html")
 	if err != nil {
 		t.Fatalf("read partials/search.html: %v", err)
 	}
@@ -168,7 +168,7 @@ func TestPageShellTemplatesNameThePanel(t *testing.T) {
 		t.Errorf("the search page's bar carries the mailbox's control row:\n%s", search)
 	}
 
-	login, err := fs.ReadFile(webmail.Templates(), "partials/login.html")
+	login, err := fs.ReadFile(squaresphere.Templates(), "partials/login.html")
 	if err != nil {
 		t.Fatalf("read partials/login.html: %v", err)
 	}
@@ -192,7 +192,7 @@ func TestNoSurfaceCarriesASectionBackLink(t *testing.T) {
 		"partials/contacts.html",
 		"partials/compose.html",
 	} {
-		partial, err := fs.ReadFile(webmail.Templates(), name)
+		partial, err := fs.ReadFile(squaresphere.Templates(), name)
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
 		}
@@ -1022,7 +1022,7 @@ func routeTemplates(t *testing.T, name string) []string {
 			if seen[path] {
 				continue
 			}
-			if _, err := fs.Stat(webmail.Templates(), path); err != nil {
+			if _, err := fs.Stat(squaresphere.Templates(), path); err != nil {
 				continue
 			}
 			seen[path] = true
@@ -1092,7 +1092,7 @@ func TestHeadingTagReadsEveryDeclaredHeading(t *testing.T) {
 // readTemplate returns one embedded template, so a scan names the file it read.
 func readTemplate(t *testing.T, name string) []byte {
 	t.Helper()
-	markup, err := fs.ReadFile(webmail.Templates(), name)
+	markup, err := fs.ReadFile(squaresphere.Templates(), name)
 	if err != nil {
 		t.Fatalf("read %s: %v", name, err)
 	}
@@ -1132,7 +1132,7 @@ func templateClassTokens(t *testing.T) map[string][]string {
 
 	var names []string
 	for _, pattern := range []string{"*.html", "partials/*.html"} {
-		matches, err := fs.Glob(webmail.Templates(), pattern)
+		matches, err := fs.Glob(squaresphere.Templates(), pattern)
 		if err != nil {
 			t.Fatalf("glob %s: %v", pattern, err)
 		}

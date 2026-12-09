@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/push"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/push"
 )
 
 // Subscribe stores one Web Push subscription for userID, keyed by the

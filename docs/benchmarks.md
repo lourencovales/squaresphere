@@ -97,7 +97,7 @@ The benchmarks live in `internal/cache/bench_test.go`:
   `Upsert`s, the cost the batched path replaced.
 
 The IMAP fetch that produces the rows is *not* included in any of these; see the
-caveat below. They need the dev Postgres (`WEBMAIL_POSTGRES_DSN`); without it
+caveat below. They need the dev Postgres (`SQUARESPHERE_POSTGRES_DSN`); without it
 they skip, like the cache tests.
 
 ```sh
@@ -183,7 +183,7 @@ index's gain is a number, not an assumption. The benchmarks:
   the same rows, so they compare the index and the scan on equal results.
 - `BenchmarkEnvelopeSearchWarm` in `internal/cache/bench_test.go` — the same
   selective search on Postgres, which has no full-text index over the envelope
-  fields and scans. It needs the dev Postgres (`WEBMAIL_POSTGRES_DSN`); without
+  fields and scans. It needs the dev Postgres (`SQUARESPHERE_POSTGRES_DSN`); without
   it the benchmark skips like the cache tests.
 
 ```sh

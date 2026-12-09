@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/calendar"
 )
 
 // approx reports whether two percentages are equal to within floating-point
@@ -606,7 +606,7 @@ func TestCalendarGridShipsNoScript(t *testing.T) {
 	// The block is a plain anchor, so the grid carries no script at all: nothing
 	// to load, nothing to hydrate, and no second interaction model to disagree
 	// with the anchor's own.
-	if _, err := fs.ReadFile(webmail.Static(), "calendar-grid.js"); err == nil {
+	if _, err := fs.ReadFile(squaresphere.Static(), "calendar-grid.js"); err == nil {
 		t.Error("static/calendar-grid.js is still shipped; the grid's interaction is the block anchor")
 	}
 	s := calendarViewServer(t, "")

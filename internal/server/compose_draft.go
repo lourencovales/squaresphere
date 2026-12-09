@@ -11,10 +11,10 @@ import (
 	"mime/multipart"
 	"net/http"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/compose"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
-	"git.assilvestrar.club/lourenco/webmail/internal/uerr"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/compose"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/uerr"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // savedDraftView is the compose page's saved-draft region: the notice offering a

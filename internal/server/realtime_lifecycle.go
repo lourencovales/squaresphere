@@ -30,8 +30,8 @@ import (
 	"sync"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
-	"git.assilvestrar.club/lourenco/webmail/internal/updates"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/updates"
 )
 
 // DefaultRealtimeIdleTimeout is how long a user's watchers are kept after their

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/config"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/config"
 )
 
 // testBinding is a stable user-id string for tests that exercise the vault

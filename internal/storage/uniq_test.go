@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	_ "modernc.org/sqlite"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/storage"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/storage"
 )
 
 // TestIsUniqueViolationRecognisesPostgresSQLState proves the seam maps the

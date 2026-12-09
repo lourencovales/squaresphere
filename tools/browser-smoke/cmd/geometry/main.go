@@ -50,12 +50,12 @@ import (
 	"strings"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/tools/browser-smoke/probe"
+	"git.assilvestrar.club/lourenco/squaresphere/tools/browser-smoke/probe"
 	"github.com/chromedp/chromedp"
 )
 
 const (
-	appBaseEnv = "WEBMAIL_SMOKE_BASE"
+	appBaseEnv = "SQUARESPHERE_SMOKE_BASE"
 	// smokeBase is the port the README tells an agent to start the app on. It
 	// appears in the no-target guidance only, never as a default.
 	smokeBase       = "http://127.0.0.1:8081"
@@ -300,7 +300,7 @@ func target(flagValue string) (string, error) {
 	if base := strings.TrimRight(flagValue, "/"); base != "" {
 		return base, nil
 	}
-	if base := strings.TrimRight(os.Getenv(appBaseEnv), "/"); base != "" {
+	if base := strings.TrimRight(baseEnvFallback(), "/"); base != "" {
 		return base, nil
 	}
 	return "", fmt.Errorf("no target: pass -base or set %s, naming the server you started from this tree\n"+
@@ -1197,4 +1197,14 @@ func gitCommit() string {
 func fail(code int, msg string) {
 	fmt.Fprintln(os.Stderr, "geometry: "+msg)
 	os.Exit(code)
+}
+
+// baseEnvFallback reads the app base URL override under its SQUARESPHERE_
+// name, else the legacy WEBMAIL_ spelling the dev environment still carries
+// (ADR-0034; the fallback goes at v2.1).
+func baseEnvFallback() string {
+	if v, ok := os.LookupEnv(appBaseEnv); ok {
+		return v
+	}
+	return os.Getenv("WEBMAIL_SMOKE_BASE")
 }

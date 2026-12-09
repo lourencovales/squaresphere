@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // TestPoolLogsReconnectAtInfo proves a dropped connection the pool replaced is

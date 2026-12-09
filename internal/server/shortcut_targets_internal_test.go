@@ -24,9 +24,9 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailparse"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // shortcutState is one renderable arrangement of the three candidates.
@@ -49,12 +49,12 @@ const (
 // full set of controls.
 func shortcutServer(t *testing.T, store MessageStore, src MessageSource, acts MessageActions, bulk BulkActions) *Server {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	s := New(logger, ren, webmail.Static(),
+	s := New(logger, ren, squaresphere.Static(),
 		WithMessages(store),
 		WithMessageSource(src),
 		WithMessageActions(acts),

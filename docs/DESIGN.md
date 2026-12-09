@@ -1,6 +1,6 @@
 ---
 version: alpha
-name: Webmail
+name: Squaresphere
 description: A server-rendered htmx mail client with a token-driven light/dark theme and a flat, single-stylesheet visual system.
 colors:
   bg: "#232a2e"
@@ -41,7 +41,7 @@ spacing:
 
 ## Overview
 
-Webmail is a mail client for one person's accounts, served by a Go process and
+Squaresphere is a mail client for one person's accounts, served by a Go process and
 navigated with htmx swaps. Its visual direction follows from that: a dense,
 information-first workspace rather than a marketing surface, one accent, and
 depth expressed by borders and surface tone instead of shadow. Every colour,

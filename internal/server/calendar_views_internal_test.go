@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/calendar"
 )
 
 // dateAt builds a midnight in the given location, so window assertions are free

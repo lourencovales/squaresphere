@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"strings"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/push"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/push"
 )
 
 // maxSubscribeBody caps a subscribe POST. A PushSubscription object is a few

@@ -19,7 +19,7 @@ import (
 
 	"github.com/emersion/go-imap/v2/imapclient"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 func TestDialRejectsEmptyHost(t *testing.T) {

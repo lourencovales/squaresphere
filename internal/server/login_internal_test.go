@@ -19,11 +19,11 @@ import (
 	"testing/fstest"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/auth"
-	"git.assilvestrar.club/lourenco/webmail/internal/session"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/auth"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/session"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // fakeSessionStore is an in-memory SessionStore. It also implements
@@ -279,7 +279,7 @@ func newLoginFixtureOpts(t *testing.T, logger *slog.Logger, opts ...func(*AuthCo
 		"base.html": {Data: []byte(`{{define "base"}}<!doctype html><main id="main">{{.Pane}}</main>` +
 			`<p class="who">{{.Session.User}}</p>{{end}}`)},
 		"partials/login.html": {Data: []byte(
-			`{{define "login"}}<h1>Sign in to Webmail</h1>{{if .Error}}<p id="login-error">{{.Error}}</p>{{end}}` +
+			`{{define "login"}}<h1>Sign in to Squaresphere</h1>{{if .Error}}<p id="login-error">{{.Error}}</p>{{end}}` +
 				`<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">` +
 				`<span class="u">{{.Username}}</span>{{end}}`)},
 		"partials/mail.html": {Data: []byte(
@@ -300,7 +300,7 @@ func newLoginFixtureOpts(t *testing.T, logger *slog.Logger, opts ...func(*AuthCo
 		Auth:       f.auth,
 		Users:      f.users,
 		Failures:   f.failures,
-		CookieName: "webmail_session",
+		CookieName: "squaresphere_session",
 		TTL:        time.Hour,
 		RateWindow: time.Hour,
 	}
@@ -384,11 +384,11 @@ func TestLoginCSRFCookieIsHostBound(t *testing.T) {
 
 // TestLoginIgnoresLegacyCSRFCookie proves a request presenting only the old,
 // unprefixed cookie name is treated as having no token, so a sibling subdomain
-// that can set `webmail_csrf` cannot fixate the anonymous login form's CSRF.
+// that can set `squaresphere_csrf` cannot fixate the anonymous login form's CSRF.
 func TestLoginIgnoresLegacyCSRFCookie(t *testing.T) {
 	f := newLoginFixture(t)
 	req := httptest.NewRequest(http.MethodGet, "/login", nil)
-	req.AddCookie(&http.Cookie{Name: "webmail_csrf", Value: "legacy-fixated"})
+	req.AddCookie(&http.Cookie{Name: "squaresphere_csrf", Value: "legacy-fixated"})
 	rec := httptest.NewRecorder()
 	f.srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -463,7 +463,7 @@ func TestLoginPostSuccessCreatesSessionAndRedirects(t *testing.T) {
 		t.Errorf("Location = %q, want /mail", loc)
 	}
 
-	sess := cookieNamed(t, rec, "__Host-webmail_session")
+	sess := cookieNamed(t, rec, "__Host-squaresphere_session")
 	if !sess.HttpOnly || !sess.Secure || sess.SameSite != http.SameSiteLaxMode {
 		t.Errorf("session cookie flags = httponly:%v secure:%v samesite:%v, want true/true/Lax",
 			sess.HttpOnly, sess.Secure, sess.SameSite)
@@ -503,7 +503,7 @@ func TestLoginSessionCSRFTokenDiffersFromCookie(t *testing.T) {
 		t.Fatalf("status = %d, want 303", rec.Code)
 	}
 
-	sess := cookieNamed(t, rec, "__Host-webmail_session")
+	sess := cookieNamed(t, rec, "__Host-squaresphere_session")
 	stored, err := f.sessions.Get(t.Context(), sess.Value)
 	if err != nil {
 		t.Fatalf("stored session: %v", err)
@@ -542,7 +542,7 @@ func TestMailRendersForAuthenticatedSession(t *testing.T) {
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/mail", nil)
-	req.AddCookie(&http.Cookie{Name: "__Host-webmail_session", Value: "sid-1"})
+	req.AddCookie(&http.Cookie{Name: "__Host-squaresphere_session", Value: "sid-1"})
 	rec := httptest.NewRecorder()
 	f.srv.Handler().ServeHTTP(rec, req)
 
@@ -569,7 +569,7 @@ func TestLogoutDestroysSessionAndClearsCookie(t *testing.T) {
 
 	rec := f.post(t, "/logout",
 		url.Values{"csrf_token": {"csrf-2"}},
-		&http.Cookie{Name: "__Host-webmail_session", Value: "sid-2"},
+		&http.Cookie{Name: "__Host-squaresphere_session", Value: "sid-2"},
 	)
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want 303", rec.Code)
@@ -580,7 +580,7 @@ func TestLogoutDestroysSessionAndClearsCookie(t *testing.T) {
 	if f.sessions.count() != 0 {
 		t.Errorf("session row survived logout")
 	}
-	if c := cookieNamed(t, rec, "__Host-webmail_session"); c.Value != "" || c.MaxAge >= 0 {
+	if c := cookieNamed(t, rec, "__Host-squaresphere_session"); c.Value != "" || c.MaxAge >= 0 {
 		t.Errorf("cleared cookie = value %q max-age %d, want empty and expired", c.Value, c.MaxAge)
 	}
 }
@@ -599,7 +599,7 @@ func TestLogoutRejectsMissingCSRF(t *testing.T) {
 	}
 
 	rec := f.post(t, "/logout", url.Values{},
-		&http.Cookie{Name: "__Host-webmail_session", Value: "sid-3"},
+		&http.Cookie{Name: "__Host-squaresphere_session", Value: "sid-3"},
 	)
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want 303", rec.Code)
@@ -653,7 +653,7 @@ func (f *loginFixture) getMail(t *testing.T, id string) *httptest.ResponseRecord
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/mail", nil)
 	if id != "" {
-		req.AddCookie(&http.Cookie{Name: "__Host-webmail_session", Value: id})
+		req.AddCookie(&http.Cookie{Name: "__Host-squaresphere_session", Value: id})
 	}
 	rec := httptest.NewRecorder()
 	f.srv.Handler().ServeHTTP(rec, req)
@@ -1402,14 +1402,14 @@ func TestLoginRotatesPresentedSession(t *testing.T) {
 		"csrf_token": {token},
 		"username":   {"alice@example.org"},
 		"password":   {"s3cret"},
-	}, csrfCookie, &http.Cookie{Name: "__Host-webmail_session", Value: "sid-old"})
+	}, csrfCookie, &http.Cookie{Name: "__Host-squaresphere_session", Value: "sid-old"})
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want 303", rec.Code)
 	}
 	if _, err := f.sessions.Get(t.Context(), "sid-old"); !errors.Is(err, session.ErrNotFound) {
 		t.Error("the pre-login session survived login")
 	}
-	if got := cookieNamed(t, rec, "__Host-webmail_session").Value; got == "sid-old" || got == "" {
+	if got := cookieNamed(t, rec, "__Host-squaresphere_session").Value; got == "sid-old" || got == "" {
 		t.Errorf("session id after rotation = %q, want a fresh id", got)
 	}
 }
@@ -1435,7 +1435,7 @@ func TestLoginEnforcesConcurrentSessionCap(t *testing.T) {
 	if got := f.sessions.count(); got != 3 {
 		t.Errorf("session count = %d, want the cap of 3", got)
 	}
-	newID := cookieNamed(t, rec, "__Host-webmail_session").Value
+	newID := cookieNamed(t, rec, "__Host-squaresphere_session").Value
 	if _, err := f.sessions.Get(t.Context(), newID); err != nil {
 		t.Errorf("the new session was evicted by the cap: %v", err)
 	}
@@ -1461,7 +1461,7 @@ func TestLoginCapKeepsTheSessionItJustCreated(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want 303", rec.Code)
 	}
-	newID := cookieNamed(t, rec, "__Host-webmail_session").Value
+	newID := cookieNamed(t, rec, "__Host-squaresphere_session").Value
 	if _, err := f.sessions.Get(t.Context(), newID); err != nil {
 		t.Errorf("the cap evicted the session the login just created: %v", err)
 	}
@@ -1540,7 +1540,7 @@ func TestLoginFailureDoesNotLogPassword(t *testing.T) {
 // markup these tests pin is checked against the real one.
 func renderShippedLogin(t *testing.T, page loginPage, fragment bool) string {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}
@@ -1654,7 +1654,7 @@ func TestSessionCookieIsHostBound(t *testing.T) {
 		t.Fatalf("status = %d, want 303", rec.Code)
 	}
 
-	sess := cookieNamed(t, rec, "__Host-webmail_session")
+	sess := cookieNamed(t, rec, "__Host-squaresphere_session")
 	if !strings.HasPrefix(sess.Name, hostCookiePrefix) || sess.Name == hostCookiePrefix {
 		t.Errorf("session cookie name = %q, want a __Host- prefixed name", sess.Name)
 	}
@@ -1675,7 +1675,7 @@ func TestSessionCookieIsHostBound(t *testing.T) {
 	// attribute list carries Secure and Path=/ and no Domain=.
 	var header string
 	for _, h := range rec.Result().Header.Values("Set-Cookie") {
-		if strings.HasPrefix(h, "__Host-webmail_session=") {
+		if strings.HasPrefix(h, "__Host-squaresphere_session=") {
 			header = h
 		}
 	}
@@ -1723,7 +1723,7 @@ func TestLoginIgnoresUnprefixedSessionCookie(t *testing.T) {
 	f.seedSession(t, "sid-planted", time.Now().Add(time.Hour), time.Now())
 
 	req := httptest.NewRequest(http.MethodGet, "/mail", nil)
-	req.AddCookie(&http.Cookie{Name: "webmail_session", Value: "sid-planted"})
+	req.AddCookie(&http.Cookie{Name: "squaresphere_session", Value: "sid-planted"})
 	rec := httptest.NewRecorder()
 	f.srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusSeeOther {
@@ -1821,7 +1821,7 @@ func TestLoginAuditNeverCarriesACredential(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want 303", rec.Code)
 	}
-	sessionID := cookieNamed(t, rec, "__Host-webmail_session").Value
+	sessionID := cookieNamed(t, rec, "__Host-squaresphere_session").Value
 
 	out := logs.String()
 	for _, secret := range []string{"s3cret-password", sessionID, "enc:s3cret", token} {

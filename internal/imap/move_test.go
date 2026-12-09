@@ -22,7 +22,7 @@ import (
 
 	goimap "github.com/emersion/go-imap/v2"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // fakeMoveConn is the MoveConn seam stand-in: it records the mailbox the Mover

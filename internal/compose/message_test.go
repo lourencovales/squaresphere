@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/compose"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/compose"
 	"github.com/emersion/go-message"
 	gomail "github.com/emersion/go-message/mail"
 )

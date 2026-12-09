@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/squaresphere"
 )
 
 // statusFamily maps the surface class a status line carries to the primitive
@@ -34,7 +34,7 @@ var classAttr = regexp.MustCompile(`class="([^"]*)"`)
 // surface class but loses the primitive falls back to plain body ink, and one
 // that carries two polarities is a status that does not know what it says.
 func TestStatusMarkupCarriesOnePrimitive(t *testing.T) {
-	templates := webmail.Templates()
+	templates := squaresphere.Templates()
 	err := fs.WalkDir(templates, "partials", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err

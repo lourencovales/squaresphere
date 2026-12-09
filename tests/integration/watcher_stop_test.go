@@ -3,7 +3,6 @@ package integration
 import (
 	"context"
 	"log/slog"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -12,8 +11,8 @@ import (
 	goimap "github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
-	"git.assilvestrar.club/lourenco/webmail/internal/updates"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/updates"
 )
 
 // TestWatcherStopIsProtocolClean hammers the watcher's stop path against the
@@ -31,7 +30,7 @@ import (
 // Temporary diagnostic (2026-12-09, watcher-stop desync); remove with the
 // diagnosis or keep as the regression test, per the outcome.
 func TestWatcherStopIsProtocolClean(t *testing.T) {
-	if os.Getenv("WEBMAIL_IMAP_HOST") == "" {
+	if devEnv("SQUARESPHERE_IMAP_HOST") == "" {
 		t.Skip("dev IMAP server not configured")
 	}
 	host, port, user, pass := syncAccountEnv(t)

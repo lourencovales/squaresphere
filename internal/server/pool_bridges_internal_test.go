@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // closedRegistry builds a registry and closes it, so every Acquire returns

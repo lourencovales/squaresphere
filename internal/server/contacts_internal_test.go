@@ -13,9 +13,9 @@ import (
 	"sync"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/addressbook"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/addressbook"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // fakeContacts is the ContactStore seam stand-in: an in-memory address book
@@ -121,7 +121,7 @@ func (f *fakeContactsFactory) ForUser(username, password string) ContactStore {
 // factory leaves the address book unwired.
 func contactsTestServer(t *testing.T, f ContactStoreFactory) *Server {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}

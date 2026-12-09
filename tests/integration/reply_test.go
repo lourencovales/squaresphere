@@ -60,13 +60,13 @@ func replyExpunge(t *testing.T, host string, port int, user, pass, folder string
 // headers built from the original Message-ID.
 func TestReplyThreadsHeadersRoundTrip(t *testing.T) {
 	loadDevEnv(t)
-	host := requireEnv(t, "WEBMAIL_IMAP_HOST")
-	port, err := strconv.Atoi(requireEnv(t, "WEBMAIL_IMAP_PORT"))
+	host := requireEnv(t, "SQUARESPHERE_IMAP_HOST")
+	port, err := strconv.Atoi(requireEnv(t, "SQUARESPHERE_IMAP_PORT"))
 	if err != nil {
-		t.Fatalf("WEBMAIL_IMAP_PORT: %v", err)
+		t.Fatalf("SQUARESPHERE_IMAP_PORT: %v", err)
 	}
-	user := requireEnv(t, "WEBMAIL_TEST3_USER")
-	pass := requireEnv(t, "WEBMAIL_TEST3_PASS")
+	user := requireEnv(t, "SQUARESPHERE_TEST3_USER")
+	pass := requireEnv(t, "SQUARESPHERE_TEST3_PASS")
 
 	srv := newComposeTestServer(t, host, port)
 

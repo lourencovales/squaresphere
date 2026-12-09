@@ -17,10 +17,10 @@ import (
 
 	ical "github.com/emersion/go-ical"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/calendar"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // fakeCalendar is the CalendarStore/CalendarActions seam stand-in: an in-memory
@@ -191,7 +191,7 @@ func (f *fakeCalendarPrefs) SaveCalendarPref(_ context.Context, _ int64, pref st
 // factories leave the corresponding seam unwired.
 func calendarTestServer(t *testing.T, f CalendarStoreFactory, prefs CalendarPrefStore) *Server {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}
@@ -1844,7 +1844,7 @@ func TestSettingsRendersReminderConsent(t *testing.T) {
 	for _, want := range []string{
 		`aria-labelledby="reminders-title"`,
 		`<h2 id="reminders-title">`,
-		"Reminders fire while a webmail tab or the installed app is open.",
+		"Reminders fire while a Squaresphere tab or the installed app is open.",
 		`<button type="button" data-reminders-enable hidden>Enable reminders</button>`,
 		`<p data-reminders-state hidden></p>`,
 	} {

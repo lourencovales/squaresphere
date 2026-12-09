@@ -24,11 +24,11 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
-	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
-	"git.assilvestrar.club/lourenco/webmail/internal/updates"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailparse"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/sanitize"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/updates"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // benchHTMLBody is the HTML part of a representative marketing message: a table
@@ -191,7 +191,7 @@ func benchMailRows(n int) []MailMessage {
 // source the open benchmark drives.
 func benchViewServer(b *testing.B, store MessageStore, src MessageSource) *Server {
 	b.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		b.Fatalf("web.New: %v", err)
 	}
@@ -202,7 +202,7 @@ func benchViewServer(b *testing.B, store MessageStore, src MessageSource) *Serve
 // watcher manager, as the wake benchmark's long poll sees them.
 func benchRealtimeServer(b *testing.B, store MessageStore, src FolderSource, mgr *WatcherManager) *Server {
 	b.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		b.Fatalf("web.New: %v", err)
 	}

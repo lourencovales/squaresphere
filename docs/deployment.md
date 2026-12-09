@@ -1,6 +1,6 @@
 # Deployment
 
-This is the operator runbook for running the webmail against an existing
+This is the operator runbook for running Squaresphere against an existing
 Postfix + Dovecot + Postgres stack.
 
 Sections 0 to 5 are the install sequence, in order: [what you need](#0-what-you-need),
@@ -13,7 +13,7 @@ the app starts without it and then misbehaves in ways that look like app bugs.
 The unnumbered sections are tasks you come back to: backing up, upgrading,
 running on SQLite, and migrating from SQLite to Postgres.
 
-The webmail is a pure protocol client: it reads mail over IMAP and submits mail
+Squaresphere is a pure protocol client: it reads mail over IMAP and submits mail
 over SMTP, and it keeps its own sessions/cache schema in a Postgres database
 that is **separate from** the mail server's auth database. Nothing here requires
 changing your mail storage or Dovecot/Postfix auth setup beyond the connection
@@ -46,19 +46,19 @@ run has to choose.
 The module targets Go 1.27.1 or later. From a clean checkout:
 
 ```sh
-go build -o /usr/local/bin/webmail ./cmd/webmail
-go build -o /usr/local/bin/webmail-migrate ./cmd/migrate
-go build -o /usr/local/bin/webmail-migrate-store ./cmd/webmail-migrate-store
-go build -o /usr/local/bin/webmail-rotate-key ./cmd/webmail-rotate-key
+go build -o /usr/local/bin/squaresphere ./cmd/squaresphere
+go build -o /usr/local/bin/squaresphere-migrate ./cmd/migrate
+go build -o /usr/local/bin/squaresphere-migrate-store ./cmd/squaresphere-migrate-store
+go build -o /usr/local/bin/squaresphere-rotate-key ./cmd/squaresphere-rotate-key
 ```
 
-`cmd/webmail` is the server — and the only binary a routine deployment needs:
+`cmd/squaresphere` is the server — and the only binary a routine deployment needs:
 it applies pending Postgres migrations itself at startup (ADR-0033), so the
 schema a server talks to is migrated by that very server. `cmd/migrate` is the
 manual runner, off the required path (see the schema section below);
-`cmd/webmail-migrate-store` copies a SQLite deployment's data into
+`cmd/squaresphere-migrate-store` copies a SQLite deployment's data into
 Postgres ([Migrating SQLite to Postgres](#migrating-sqlite-to-postgres)) and is only needed for that one-time move;
-`cmd/webmail-rotate-key` re-encrypts the session vault when you rotate the
+`cmd/squaresphere-rotate-key` re-encrypts the session vault when you rotate the
 session encryption key ([Rotating the session encryption key](configuration.md#rotating-the-session-encryption-key)),
 run offline while the server is stopped — never on the request path. The frontend assets (htmx, CSS, JS, templates) are embedded in the
 server binary, so there is no asset-copy step and no npm build.
@@ -77,13 +77,13 @@ resolves the advisory database through the module proxy.
 
 ### Create the database and schema
 
-Create a dedicated role and database; the webmail owns its own schema and needs
+Create a dedicated role and database; Squaresphere owns its own schema and needs
 no access to the mail server's auth tables.
 
 ```sh
 sudo -u postgres psql -v ON_ERROR_STOP=1 <<'SQL'
-CREATE ROLE webmail LOGIN PASSWORD 'change-me';
-CREATE DATABASE webmail OWNER webmail;
+CREATE ROLE squaresphere LOGIN PASSWORD 'change-me';
+CREATE DATABASE squaresphere OWNER squaresphere;
 SQL
 ```
 
@@ -104,20 +104,20 @@ so it also enforces the one required value, `session.encryption_key`
 and reuse it when you get there:
 
 ```sh
-openssl rand -base64 32   # → WEBMAIL_SESSION_ENCRYPTION_KEY
+openssl rand -base64 32   # → SQUARESPHERE_SESSION_ENCRYPTION_KEY
 ```
 
 ```sh
-WEBMAIL_SESSION_ENCRYPTION_KEY='<paste the base64 value>' \
-WEBMAIL_POSTGRES_DSN='postgres://webmail:change-me@127.0.0.1:5432/webmail?sslmode=disable' \
-  /usr/local/bin/webmail-migrate
+SQUARESPHERE_SESSION_ENCRYPTION_KEY='<paste the base64 value>' \
+SQUARESPHERE_POSTGRES_DSN='postgres://squaresphere:change-me@127.0.0.1:5432/squaresphere?sslmode=disable' \
+  /usr/local/bin/squaresphere-migrate
 ```
 
 The `-dsn` flag instead opens the database directly, without loading the
 configuration, so that form needs no session key — only the DSN:
 
 ```sh
-/usr/local/bin/webmail-migrate -dsn 'postgres://...'
+/usr/local/bin/squaresphere-migrate -dsn 'postgres://...'
 ```
 
 The schema created by `migrations/postgres/0001_init.sql` …
@@ -129,14 +129,14 @@ the `identities` table, per-user settings — including the interface theme
 (`theme`) — and `calendar_prefs` (per-calendar
 colour and visibility; the calendar events themselves live on the CalDAV
 server), and the persisted `message_render` cache. Because the server
-migrates itself at startup, keep `webmail-migrate` in lockstep with the server
+migrates itself at startup, keep `squaresphere-migrate` in lockstep with the server
 binary when you do run it by hand: both embed the migration set, and a migrate
 binary older than the server reports "up to date" while the server knows
 columns the database does not have.
 
 ### Configure the process
 
-Configuration is one TOML file (path in `WEBMAIL_CONFIG`) plus `WEBMAIL_*`
+Configuration is one TOML file (path in `SQUARESPHERE_CONFIG`) plus `SQUARESPHERE_*`
 environment overrides, which always win. Loading is strict: an unknown key, an
 unreadable file, an unparseable value, or an invalid combination aborts startup
 with an error naming the setting. Start from `config.example.toml`.
@@ -146,12 +146,12 @@ exactly 32 bytes (AES-256) and is best supplied via the environment rather than
 the file — if you followed the migration step above you already generated one:
 
 ```sh
-openssl rand -base64 32   # → WEBMAIL_SESSION_ENCRYPTION_KEY
+openssl rand -base64 32   # → SQUARESPHERE_SESSION_ENCRYPTION_KEY
 ```
 
 Secrets (`session.encryption_key`, and the Postgres password inside
 `postgres.dsn`) must never be committed. In production put them in
-`/etc/webmail/webmail.env` (chmod 600, owned by root) and point the unit's
+`/etc/squaresphere/squaresphere.env` (chmod 600, owned by root) and point the unit's
 `EnvironmentFile` at it; only non-secret defaults belong in the TOML file.
 
 ### Production values
@@ -165,8 +165,8 @@ Secrets (`session.encryption_key`, and the Postgres password inside
 | `imap.*` / `smtp.*` | Your Dovecot IMAP (993) and Postfix submission (587) endpoints. |
 | `postgres.dsn` | The DSN for the database created in [Create the database and schema](#create-the-database-and-schema). |
 | `session.encryption_key` | Required; see above. |
-| `session.key_id` | A label recorded with each vault ciphertext (e.g. `prod-2026-01`). Rotation is supported: see the keyring + `webmail-rotate-key` procedure in [`docs/configuration.md`](configuration.md#rotating-the-session-encryption-key). |
-| `log.level` | `info` (the default) — one line per decision or outcome. `debug` adds the per-message, per-IMAP-command and per-folder records; set it while diagnosing, not permanently. `WEBMAIL_LOG_LEVEL`. |
+| `session.key_id` | A label recorded with each vault ciphertext (e.g. `prod-2026-01`). Rotation is supported: see the keyring + `squaresphere-rotate-key` procedure in [`docs/configuration.md`](configuration.md#rotating-the-session-encryption-key). |
+| `log.level` | `info` (the default) — one line per decision or outcome. `debug` adds the per-message, per-IMAP-command and per-folder records; set it while diagnosing, not permanently. `SQUARESPHERE_LOG_LEVEL`. |
 
 ### The full key reference
 
@@ -180,7 +180,7 @@ make a decision about; everything else can stay at its default.
 
 Path and secret conventions for the file itself:
 
-- `WEBMAIL_CONFIG` names the TOML file; without it the server runs on the
+- `SQUARESPHERE_CONFIG` names the TOML file; without it the server runs on the
   built-in development defaults plus environment overrides.
 - Secrets (`session.encryption_key`, and the password inside `postgres.dsn`)
   belong in the environment file, never in the TOML file and never in git.
@@ -191,7 +191,7 @@ Path and secret conventions for the file itself:
 
 ### Install the systemd unit
 
-`systemd/webmail.service` is the only copy of the unit; this document does not
+`systemd/squaresphere.service` is the only copy of the unit; this document does not
 restate its directives, it only installs the file. Read it there before you
 install it — the hardening directives are the difference between a working
 install and one that cannot write its database (`ProtectSystem=strict` leaves
@@ -202,25 +202,25 @@ sidecars out of every other user's reach.
 Install and start:
 
 ```sh
-sudo useradd --system --no-create-home --shell /usr/sbin/nologin webmail
-sudo install -d -m 0750 -o root -g webmail /etc/webmail
-sudo install -m 0600 -o root -g webmail /dev/null /etc/webmail/webmail.env   # then edit it
-sudo install -m 0644 systemd/webmail.service /etc/systemd/system/webmail.service
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin squaresphere
+sudo install -d -m 0750 -o root -g squaresphere /etc/squaresphere
+sudo install -m 0600 -o root -g squaresphere /dev/null /etc/squaresphere/squaresphere.env   # then edit it
+sudo install -m 0644 systemd/squaresphere.service /etc/systemd/system/squaresphere.service
 sudo systemctl daemon-reload
-sudo systemctl enable --now webmail
-systemctl status webmail
-journalctl -u webmail -f
+sudo systemctl enable --now squaresphere
+systemctl status squaresphere
+journalctl -u squaresphere -f
 ```
 
-`/etc/webmail/webmail.env` holds only the overrides you need, for example:
+`/etc/squaresphere/squaresphere.env` holds only the overrides you need, for example:
 
 ```sh
-WEBMAIL_CONFIG=/etc/webmail/config.toml
-WEBMAIL_SERVER_LISTEN_ADDR=127.0.0.1:8080
-WEBMAIL_SERVER_BASE_URL=https://mail.example.com
-WEBMAIL_SERVER_TRUSTED_PROXIES=127.0.0.1/32
-WEBMAIL_SESSION_ENCRYPTION_KEY=<openssl rand -base64 32>
-WEBMAIL_POSTGRES_DSN=postgres://webmail:***@127.0.0.1:5432/webmail?sslmode=disable
+SQUARESPHERE_CONFIG=/etc/squaresphere/config.toml
+SQUARESPHERE_SERVER_LISTEN_ADDR=127.0.0.1:8080
+SQUARESPHERE_SERVER_BASE_URL=https://mail.example.com
+SQUARESPHERE_SERVER_TRUSTED_PROXIES=127.0.0.1/32
+SQUARESPHERE_SESSION_ENCRYPTION_KEY=<openssl rand -base64 32>
+SQUARESPHERE_POSTGRES_DSN=postgres://squaresphere:***@127.0.0.1:5432/squaresphere?sslmode=disable
 ```
 
 ## 2. Put it behind TLS
@@ -238,7 +238,7 @@ the sign-in page.
 
   ```caddyfile
   # Caddyfile — TLS and ACME are automatic; nothing else is needed.
-  webmail.example.com {
+  squaresphere.example.com {
   	reverse_proxy 127.0.0.1:8080
   }
   ```
@@ -253,7 +253,7 @@ the sign-in page.
   # directives are the usual ones and are not repeated here.
   server {
       listen 443 ssl;
-      server_name webmail.example.com;
+      server_name squaresphere.example.com;
 
       location / {
           proxy_pass http://127.0.0.1:8080;
@@ -308,7 +308,7 @@ What to wire them to:
 
 `200` from `/healthz` together with `503` from `/readyz` means the process is
 fine and its database is not: check Postgres (or, on SQLite, disk space and file
-permissions) rather than the webmail.
+permissions) rather than Squaresphere.
 
 ## 4. Stopping and restarting: the graceful drain
 
@@ -328,13 +328,13 @@ systemd's default `TimeoutStopSec`
 
 ## 5. Configure Dovecot
 
-The webmail connects as a normal IMAP user with the credentials the user typed
+Squaresphere connects as a normal IMAP user with the credentials the user typed
 at login; no master user or extra Dovecot auth configuration is required. The
 following settings matter for a webmail workload.
 
 ### Connection budget
 
-The webmail opens up to `imap.pool_size` connections per user (default 3) plus
+Squaresphere opens up to `imap.pool_size` connections per user (default 3) plus
 **up to two IDLE watchers** per user (INBOX plus the folder the browser is
 viewing), plus transient workers. Dovecot's per-user, per-IP cap is
 `mail_max_userip_connections` (default 10), so the default budget fits, but
@@ -374,7 +374,7 @@ IDLE-only behaviour. Enabling the list index also speeds up
 
 ### Special-use folders
 
-The webmail discovers special-use folders via
+Squaresphere discovers special-use folders via
 `LIST (SPECIAL-USE) RETURN (SPECIAL-USE)` and falls back to name heuristics, but
 for a correct Sent/Drafts/Trash/Junk mapping the mailboxes should be declared:
 
@@ -393,7 +393,7 @@ the folder badges rely on the special-use mapping.
 
 ### List/bodystructure caching
 
-Because the webmail renders message lists from a Postgres envelope cache and
+Because Squaresphere renders message lists from a Postgres envelope cache and
 only re-derives fields when the cache is invalid, the batched `FETCH`es go out
 less often. Telling Dovecot to persist the fields it can re-serve cheaply still
 helps:
@@ -403,7 +403,7 @@ mail_always_cache_fields = imap.envelope imap.bodystructure
 ```
 
 Mailbox format (`maildir` vs `sdbox`) is invisible to the client over IMAP, but
-`sdbox` batches multi-message `FETCH`es better; there is no webmail setting for
+`sdbox` batches multi-message `FETCH`es better; there is no Squaresphere setting for
 this, it is a Dovecot-side choice.
 
 ## Back up and restore
@@ -411,30 +411,30 @@ this, it is a Dovecot-side choice.
 This section covers a Postgres-backed deployment. A SQLite deployment backs up
 with `VACUUM INTO`, not `pg_dump`; see [SQLite deployments](#sqlite-deployments).
 
-The only stateful component on the webmail side is the Postgres database
+The only stateful component on the Squaresphere side is the Postgres database
 (sessions, settings, and the envelope/render caches — the mail itself lives in
 Dovecot). Back it up with `pg_dump`:
 
 ```sh
 # custom format, compressed, restorable with pg_restore
 pg_dump --format=custom --no-owner \
-  'postgres://webmail:***@127.0.0.1:5432/webmail?sslmode=disable' \
-  > webmail-$(date +%F).dump
+  'postgres://squaresphere:***@127.0.0.1:5432/squaresphere?sslmode=disable' \
+  > squaresphere-$(date +%F).dump
 
 # plain SQL, restorable with psql
-pg_dump 'postgres://...' > webmail-$(date +%F).sql
+pg_dump 'postgres://...' > squaresphere-$(date +%F).sql
 ```
 
 Restore into a fresh database (create it and the role first, as in
 [Create the database and schema](#create-the-database-and-schema)):
 
 ```sh
-pg_restore --clean --if-exists --no-owner -d 'postgres://webmail:***@.../webmail' webmail-2026-01-01.dump
-# or: psql 'postgres://...' < webmail-2026-01-01.sql
+pg_restore --clean --if-exists --no-owner -d 'postgres://squaresphere:***@.../squaresphere' squaresphere-2026-01-01.dump
+# or: psql 'postgres://...' < squaresphere-2026-01-01.sql
 ```
 
 Restoring an **older** dump stamps its `schema_migrations` rows, so run
-`webmail-migrate` after the restore to re-apply any migrations newer than the
+`squaresphere-migrate` after the restore to re-apply any migrations newer than the
 dump. The caches are rebuildable: if you only care about sessions/settings, a
 dump is complete, but a lost cache is re-populated from IMAP on the next visit,
 so a pure cache backup is not necessary.
@@ -447,14 +447,14 @@ release that ships one says so in its notes first.
 
 1. Take a backup ([Back up and restore](#back-up-and-restore)) and keep it —
    the backup is your only rollback; no supported downgrade exists.
-2. Stop the service: `sudo systemctl stop webmail`.
+2. Stop the service: `sudo systemctl stop squaresphere`.
 3. Replace the binaries ([Install](#1-install)). The server applies pending
    Postgres migrations itself at startup (ADR-0033) — no separate step. On
    SQLite the schema is applied at startup the same way; if you set
-   `storage.auto_migrate = false`, run `/usr/local/bin/webmail-migrate` (or the
+   `storage.auto_migrate = false`, run `/usr/local/bin/squaresphere-migrate` (or the
    unit's `ExecStartPre`) before starting, and keep it in lockstep with the
    server binary.
-4. `sudo systemctl restart webmail`, then check that `GET /readyz` returns `200`
+4. `sudo systemctl restart squaresphere`, then check that `GET /readyz` returns `200`
    ([Verify it works](#3-verify-it-works)) before returning the instance to
    rotation.
 5. Keep the previous binary and that backup until you are satisfied.
@@ -472,15 +472,15 @@ config:
 driver = "sqlite"
 
 [sqlite]
-path = "/var/lib/webmail/webmail.sqlite3"
+path = "/var/lib/squaresphere/squaresphere.sqlite3"
 ```
 
-The equivalent environment overrides are `WEBMAIL_STORAGE_DRIVER=sqlite` and
-`WEBMAIL_SQLITE_PATH=…`. A `config.toml` with no `[storage]` section still
+The equivalent environment overrides are `SQUARESPHERE_STORAGE_DRIVER=sqlite` and
+`SQUARESPHERE_SQLITE_PATH=…`. A `config.toml` with no `[storage]` section still
 starts on Postgres, because `storage.driver` defaults to `postgres`.
 
 There is **no migration *into* SQLite**: SQLite is the fresh-install path.
-Adopting it means pointing the webmail at the same Dovecot/Postfix accounts and
+Adopting it means pointing Squaresphere at the same Dovecot/Postfix accounts and
 letting the envelope cache rebuild itself on first visit (the mail itself already
 lives in Dovecot). An existing Postgres deployment is not moved to SQLite by the
 app — Postgres is the scale answer, and the supported direction is the reverse
@@ -508,8 +508,8 @@ user, in a directory only that user can write. The `-wal` and `-shm` sidecars
 must be owned by the same user.
 
 ```sh
-sudo install -d -m 0750 -o webmail -g webmail /var/lib/webmail
-sudo install -m 0600 -o webmail -g webmail /dev/null /var/lib/webmail/webmail.sqlite3
+sudo install -d -m 0750 -o squaresphere -g squaresphere /var/lib/squaresphere
+sudo install -m 0600 -o squaresphere -g squaresphere /dev/null /var/lib/squaresphere/squaresphere.sqlite3
 ```
 
 The app creates the schema and the sidecar files on first start.
@@ -544,12 +544,12 @@ committed transactions. Use SQLite's online backup, which takes a consistent
 snapshot and also compacts it:
 
 ```sh
-sqlite3 /var/lib/webmail/webmail.sqlite3 \
-  "VACUUM INTO '/var/backups/webmail-$(date +%F).sqlite3'"
+sqlite3 /var/lib/squaresphere/squaresphere.sqlite3 \
+  "VACUUM INTO '/var/backups/squaresphere-$(date +%F).sqlite3'"
 ```
 
 `VACUUM INTO` is safe while the server runs. The result is an ordinary database
-file: to restore, stop the server, replace `webmail.sqlite3`, delete any stale
+file: to restore, stop the server, replace `squaresphere.sqlite3`, delete any stale
 `-wal`/`-shm` sidecars, and start the service.
 
 `sqlite3` here is the standard SQLite command-line tool, which is a separate
@@ -567,9 +567,9 @@ CLI.
   `ok` needs investigation before the next backup.
 
 ```sh
-sqlite3 /var/lib/webmail/webmail.sqlite3 "PRAGMA optimize;"
-sqlite3 /var/lib/webmail/webmail.sqlite3 "ANALYZE;"
-sqlite3 /var/lib/webmail/webmail.sqlite3 "PRAGMA integrity_check;"
+sqlite3 /var/lib/squaresphere/squaresphere.sqlite3 "PRAGMA optimize;"
+sqlite3 /var/lib/squaresphere/squaresphere.sqlite3 "ANALYZE;"
+sqlite3 /var/lib/squaresphere/squaresphere.sqlite3 "PRAGMA integrity_check;"
 ```
 
 - **Search index repair.** The FTS5 search index (`envelope_fts`) is maintained
@@ -579,7 +579,7 @@ sqlite3 /var/lib/webmail/webmail.sqlite3 "PRAGMA integrity_check;"
   same trigger the migration's backfill uses:
 
   ```sh
-  sqlite3 /var/lib/webmail/webmail.sqlite3 "UPDATE envelope_cache SET envelope = envelope;"
+  sqlite3 /var/lib/squaresphere/squaresphere.sqlite3 "UPDATE envelope_cache SET envelope = envelope;"
   ```
 
   The app has no call that does this — the statement above *is* the repair — and
@@ -593,20 +593,20 @@ sqlite3 /var/lib/webmail/webmail.sqlite3 "PRAGMA integrity_check;"
 An instance that started on the embedded SQLite backend can graduate to
 Postgres when it grows — more users, write concurrency, or a hosted database.
 The direction is one-way: Postgres is the scale answer, and there is no
-Postgres-to-SQLite tool. The `webmail-migrate-store` command does the copy; it
+Postgres-to-SQLite tool. The `squaresphere-migrate-store` command does the copy; it
 reuses the server's connection wiring and migration runner, but reads and writes
 rows directly with raw SQL because the repositories cannot enumerate a table.
 
 ### Procedure
 
 1. **Stop the server.** The copy is a consistent snapshot only while nothing is
-   writing: `sudo systemctl stop webmail`.
+   writing: `sudo systemctl stop squaresphere`.
 2. **Keep the SQLite file.** Take a `VACUUM INTO` backup and migrate *from the
    backup*, so the live file is never touched and you keep a rollback point:
 
    ```sh
-   sqlite3 /var/lib/webmail/webmail.sqlite3 \
-     "VACUUM INTO '/var/backups/webmail-$(date +%F).sqlite3'"
+   sqlite3 /var/lib/squaresphere/squaresphere.sqlite3 \
+     "VACUUM INTO '/var/backups/squaresphere-$(date +%F).sqlite3'"
    ```
 
    The tool brings the **source copy** up to the current SQLite schema before it
@@ -619,15 +619,15 @@ rows directly with raw SQL because the repositories cannot enumerate a table.
    config; the flags below point it at the backup and the destination explicitly:
 
    ```sh
-   webmail-migrate-store \
-     -config /etc/webmail/config.toml \
-     -sqlite /var/backups/webmail-2026-01-01.sqlite3 \
-     -postgres-dsn 'postgres://webmail@db-host/webmail'
+   squaresphere-migrate-store \
+     -config /etc/squaresphere/config.toml \
+     -sqlite /var/backups/squaresphere-2026-01-01.sqlite3 \
+     -postgres-dsn 'postgres://squaresphere@db-host/squaresphere'
    ```
 
    Omitting `-sqlite` or `-postgres-dsn` makes the tool fall back to the config
    file, and loading that full server config requires
-   `WEBMAIL_SESSION_ENCRYPTION_KEY` in the environment — even though the copy
+   `SQUARESPHERE_SESSION_ENCRYPTION_KEY` in the environment — even though the copy
    itself never needs the key. Passing both flags explicitly, as above, avoids
    loading the server config and so needs no key. A `-postgres-schema` flag
    directs the migration into a named Postgres schema (its `search_path`); the
@@ -666,13 +666,13 @@ rows directly with raw SQL because the repositories cannot enumerate a table.
    driver = "postgres"
 
    [postgres]
-   dsn = "postgres://webmail@db-host/webmail"
+   dsn = "postgres://squaresphere@db-host/squaresphere"
    ```
 
    The `[sqlite]` settings can stay; they are ignored unless the driver is
    `sqlite`.
 
-6. **Start the server.** `sudo systemctl start webmail`. The server applies
+6. **Start the server.** `sudo systemctl start squaresphere`. The server applies
    the pending Postgres migrations itself at startup (ADR-0033) — the store
    tool already brought the destination schema up, so this is an idempotent
    re-run — and logins resume against the same accounts, sessions, and

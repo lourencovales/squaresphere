@@ -3,7 +3,6 @@ package storage_test
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,14 +10,14 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/storage"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/storage"
 )
 
 // TestOpenSQLiteCreatesSchemaAndRepositories proves the sqlite driver is
 // selected, its schema is migrated at Open, and a repository works end to end
 // against a file database.
 func TestOpenSQLiteCreatesSchemaAndRepositories(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "webmail.sqlite3")
+	path := filepath.Join(t.TempDir(), "squaresphere.sqlite3")
 	backend, err := storage.Open(t.Context(), storage.Config{
 		Driver: storage.DriverSQLite,
 		SQLite: storage.SQLite{Path: path},
@@ -51,9 +50,9 @@ func TestOpenSQLiteCreatesSchemaAndRepositories(t *testing.T) {
 // shared public tables.
 func testPostgresSchema(t *testing.T) (dsn, schema string) {
 	t.Helper()
-	dsn = os.Getenv("WEBMAIL_POSTGRES_DSN")
+	dsn = devEnv("SQUARESPHERE_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping Postgres-backed storage tests")
+		t.Skip("SQUARESPHERE_POSTGRES_DSN is not set; skipping Postgres-backed storage tests")
 	}
 	ctx := t.Context()
 	schema = fmt.Sprintf("storage_test_%d", time.Now().UnixNano())

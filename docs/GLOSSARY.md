@@ -1,4 +1,4 @@
-# Webmail
+# Squaresphere
 
 A self-hosted IMAP/SMTP webmail client in Go + htmx, built to sit on an existing postfix + dovecot + postgres stack.
 
@@ -47,7 +47,7 @@ A per-user send-as record (display name, From address, optional Reply-To) that s
 _Avoid_: alias, persona, account, profile.
 
 **Address book**:
-The user's contacts, held on an external CardDAV server that is the source of truth; the webmail keeps no local contacts table.
+The user's contacts, held on an external CardDAV server that is the source of truth; Squaresphere keeps no local contacts table.
 _Avoid_: contact list, address store, address list.
 
 **Contact**:
@@ -57,7 +57,7 @@ _Avoid_: lead, person, recipient.
 ### Calendar
 
 **Calendar**:
-A CalDAV collection of events, held on an external CalDAV server that is the source of truth; the webmail keeps no local event table.
+A CalDAV collection of events, held on an external CalDAV server that is the source of truth; Squaresphere keeps no local event table.
 _Avoid_: schedule, agenda store, calendar list.
 
 **Event**:

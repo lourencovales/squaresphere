@@ -16,7 +16,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -26,10 +25,10 @@ import (
 	"github.com/emersion/go-imap/v2/imapclient"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/cache"
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
-	"git.assilvestrar.club/lourenco/webmail/internal/server"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/cache"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/server"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
 )
 
 // searchMailbox is a scratch mailbox the test creates and removes, so it never
@@ -279,9 +278,9 @@ func searchAccountEnv(t *testing.T) (host string, port int, user, pass string) {
 // migrated private schema, skipping when the dev DSN is absent.
 func searchTestPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	dsn := os.Getenv("WEBMAIL_POSTGRES_DSN")
+	dsn := devEnv("SQUARESPHERE_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping Postgres-backed search test")
+		t.Skip("SQUARESPHERE_POSTGRES_DSN is not set; skipping Postgres-backed search test")
 	}
 	ctx := t.Context()
 	schema := fmt.Sprintf("search_test_%d", time.Now().UnixNano())

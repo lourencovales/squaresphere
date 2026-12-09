@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // TestPartHandlerRefusesInlineSVG proves the inline cid-image endpoint never
@@ -79,7 +79,7 @@ func TestPartHandlerReportsDecodeError(t *testing.T) {
 		Bytes:       []byte("recovered"),
 		DecodeError: errors.New("invalid base64"),
 	}}
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}

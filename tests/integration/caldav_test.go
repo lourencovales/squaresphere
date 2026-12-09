@@ -6,14 +6,13 @@ import (
 	"errors"
 	"net"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	ical "github.com/emersion/go-ical"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/calendar"
 )
 
 // TestCalDAVClientRoundTrip is the one check that runs the internal/calendar
@@ -28,12 +27,12 @@ import (
 // because the endpoint is expected to be reachable when the suite runs.
 func TestCalDAVClientRoundTrip(t *testing.T) {
 	loadDevEnv(t)
-	endpoint := os.Getenv("WEBMAIL_CALDAV_URL")
+	endpoint := devEnv("SQUARESPHERE_CALDAV_URL")
 	if endpoint == "" {
-		t.Skipf("WEBMAIL_CALDAV_URL is not set; the DAV lanes run against the endpoint a deployment configures, never the build's placeholder default")
+		t.Skipf("SQUARESPHERE_CALDAV_URL is not set; the DAV lanes run against the endpoint a deployment configures, never the build's placeholder default")
 	}
-	user := requireEnv(t, "WEBMAIL_TEST1_USER")
-	pass := requireEnv(t, "WEBMAIL_TEST1_PASS")
+	user := requireEnv(t, "SQUARESPHERE_TEST1_USER")
+	pass := requireEnv(t, "SQUARESPHERE_TEST1_PASS")
 
 	store := calendar.NewFactory(endpoint).ForUser(user, pass)
 	ctx := t.Context()

@@ -23,7 +23,7 @@ import (
 	"errors"
 	"fmt"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/config"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/config"
 )
 
 // Envelope layout of an encrypted_password value:

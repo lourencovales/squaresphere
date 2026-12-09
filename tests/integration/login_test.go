@@ -19,7 +19,6 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -27,14 +26,14 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/auth"
-	"git.assilvestrar.club/lourenco/webmail/internal/config"
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
-	"git.assilvestrar.club/lourenco/webmail/internal/server"
-	"git.assilvestrar.club/lourenco/webmail/internal/session"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/auth"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/config"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/server"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/session"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // loadLoginEnv loads the dev environment through the suite's single loader,
@@ -57,9 +56,9 @@ type loginServer struct {
 // host:port. It skips when the dev Postgres DSN is absent.
 func newLoginServer(t *testing.T, host string, port int) *loginServer {
 	t.Helper()
-	dsn := os.Getenv("WEBMAIL_POSTGRES_DSN")
+	dsn := devEnv("SQUARESPHERE_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping login integration test")
+		t.Skip("SQUARESPHERE_POSTGRES_DSN is not set; skipping login integration test")
 	}
 	ctx := t.Context()
 
@@ -108,19 +107,19 @@ func newLoginServer(t *testing.T, host string, port int) *loginServer {
 	if err != nil {
 		t.Fatalf("NewVault: %v", err)
 	}
-	renderer, err := web.New(webmail.Templates())
+	renderer, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("parse templates: %v", err)
 	}
 
-	srv := server.New(slog.New(slog.NewTextHandler(io.Discard, nil)), renderer, webmail.Static(),
+	srv := server.New(slog.New(slog.NewTextHandler(io.Discard, nil)), renderer, squaresphere.Static(),
 		server.WithAuth(server.AuthConfig{
 			Sessions:   session.New(pool),
 			Vault:      vault,
 			Auth:       auth.New(imap.Config{Host: host, Port: port, Dialer: &net.Dialer{Timeout: 10 * time.Second}}),
 			Users:      st,
 			Failures:   st,
-			CookieName: "webmail_session",
+			CookieName: "squaresphere_session",
 			TTL:        time.Hour,
 			RateWindow: time.Hour,
 		}))
@@ -181,7 +180,7 @@ func (s *loginServer) csrfCookie(t *testing.T) string {
 		t.Fatalf("parse server URL: %v", err)
 	}
 	for _, c := range s.client.Jar.Cookies(u) {
-		if c.Name == "__Host-webmail_csrf" {
+		if c.Name == "__Host-squaresphere_csrf" {
 			return c.Value
 		}
 	}
@@ -213,10 +212,10 @@ func (s *loginServer) sessionExists(t *testing.T, id string) bool {
 func devLoginCredentials(t *testing.T) (host string, port int, user, pass string) {
 	t.Helper()
 	loadLoginEnv(t)
-	host = os.Getenv("WEBMAIL_IMAP_HOST")
-	user = os.Getenv("WEBMAIL_TEST1_USER")
-	pass = os.Getenv("WEBMAIL_TEST1_PASS")
-	port, err := strconv.Atoi(os.Getenv("WEBMAIL_IMAP_PORT"))
+	host = devEnv("SQUARESPHERE_IMAP_HOST")
+	user = devEnv("SQUARESPHERE_TEST1_USER")
+	pass = devEnv("SQUARESPHERE_TEST1_PASS")
+	port, err := strconv.Atoi(devEnv("SQUARESPHERE_IMAP_PORT"))
 	if err != nil || host == "" || user == "" || pass == "" {
 		t.Skip("dev mail environment is incomplete; skipping login integration test")
 	}
@@ -327,7 +326,7 @@ func TestLoginWrongPasswordIsGenericAndCountsFailure(t *testing.T) {
 func sessionCookie(t *testing.T, resp *http.Response) *http.Cookie {
 	t.Helper()
 	for _, c := range resp.Cookies() {
-		if c.Name == "__Host-webmail_session" {
+		if c.Name == "__Host-squaresphere_session" {
 			return c
 		}
 	}

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/squaresphere"
 )
 
 // TestAppCSSActionRowsShareOneCentre proves the two rows that hold a bare link
@@ -280,7 +280,7 @@ func bareAnchorRowFindings(templates fs.FS, rows, boxed map[string]bool) ([]stri
 // quietly stopped matching cannot pass.
 func TestAppCSSFlexRowsWithBareAnchorsStateAlignment(t *testing.T) {
 	css := servedStylesheet(t)
-	findings, err := bareAnchorRowFindings(webmail.Templates(), unalignedFlexRowClasses(topLevelRules(css)), boxedAnchorClasses(topLevelRules(css)))
+	findings, err := bareAnchorRowFindings(squaresphere.Templates(), unalignedFlexRowClasses(topLevelRules(css)), boxedAnchorClasses(topLevelRules(css)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +297,7 @@ func TestAppCSSFlexRowsWithBareAnchorsStateAlignment(t *testing.T) {
 	}
 	stretched := strings.Replace(css, toolbar, strings.Replace(toolbar, "align-items: center;\n", "", 1), 1)
 	rules := topLevelRules(stretched)
-	selfCheck, err := bareAnchorRowFindings(webmail.Templates(), unalignedFlexRowClasses(rules), boxedAnchorClasses(rules))
+	selfCheck, err := bareAnchorRowFindings(squaresphere.Templates(), unalignedFlexRowClasses(rules), boxedAnchorClasses(rules))
 	if err != nil {
 		t.Fatal(err)
 	}

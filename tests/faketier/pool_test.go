@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	webimap "git.assilvestrar.club/lourenco/webmail/internal/imap"
+	webimap "git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // TestPoolReusesConnection proves a released connection is handed back out

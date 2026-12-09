@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // TestFoldersListSpecialUse runs folder discovery against the provided mail
@@ -16,13 +16,13 @@ import (
 func TestFoldersListSpecialUse(t *testing.T) {
 	loadDevEnv(t)
 
-	host := requireEnv(t, "WEBMAIL_IMAP_HOST")
-	port, err := strconv.Atoi(requireEnv(t, "WEBMAIL_IMAP_PORT"))
+	host := requireEnv(t, "SQUARESPHERE_IMAP_HOST")
+	port, err := strconv.Atoi(requireEnv(t, "SQUARESPHERE_IMAP_PORT"))
 	if err != nil {
-		t.Fatalf("WEBMAIL_IMAP_PORT: %v", err)
+		t.Fatalf("SQUARESPHERE_IMAP_PORT: %v", err)
 	}
-	user := requireEnv(t, "WEBMAIL_TEST1_USER")
-	pass := requireEnv(t, "WEBMAIL_TEST1_PASS")
+	user := requireEnv(t, "SQUARESPHERE_TEST1_USER")
+	pass := requireEnv(t, "SQUARESPHERE_TEST1_PASS")
 
 	c, err := imap.Dial(imap.Config{
 		Host:   host,

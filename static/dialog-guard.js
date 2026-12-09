@@ -22,7 +22,7 @@
   "use strict";
 
   var MARKER = "[data-dialog-guard]";
-  var COUNT_EVENT = "webmail:dialog-count";
+  var COUNT_EVENT = "squaresphere:dialog-count";
 
   // openDialogs holds the guarded elements that are currently open, and doubles
   // as the counter: removing an element twice can only succeed once, so a dialog
@@ -97,8 +97,8 @@
   document.addEventListener("DOMContentLoaded", sync);
   document.addEventListener("htmx:after:swap", sync);
 
-  window.webmail = window.webmail || {};
-  window.webmail.dialogs = {
+  window.squaresphere = window.squaresphere || {};
+  window.squaresphere.dialogs = {
     open: open,
     close: close,
     active: active,

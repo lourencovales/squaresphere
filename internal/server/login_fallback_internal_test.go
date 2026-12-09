@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/auth"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/auth"
 )
 
 // TestLoginStoreOutageDoesNotRefuseAFirstAttempt proves a store error alone does

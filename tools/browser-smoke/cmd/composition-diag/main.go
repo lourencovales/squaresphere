@@ -33,7 +33,7 @@ import (
 
 	"github.com/chromedp/chromedp"
 
-	"git.assilvestrar.club/lourenco/webmail/tools/browser-smoke/probe"
+	"git.assilvestrar.club/lourenco/squaresphere/tools/browser-smoke/probe"
 )
 
 const (

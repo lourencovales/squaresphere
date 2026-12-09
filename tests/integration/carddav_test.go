@@ -1,10 +1,9 @@
 package integration
 
 import (
-	"os"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/addressbook"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/addressbook"
 )
 
 // TestCardDAVListSmoke probes the real CardDAV deployment named by
@@ -18,12 +17,12 @@ import (
 // It skips with the rest of the suite when dev.env is absent (loadDevEnv).
 func TestCardDAVListSmoke(t *testing.T) {
 	loadDevEnv(t)
-	endpoint := os.Getenv("WEBMAIL_CARDDAV_URL")
+	endpoint := devEnv("SQUARESPHERE_CARDDAV_URL")
 	if endpoint == "" {
-		t.Skipf("WEBMAIL_CARDDAV_URL is not set; the DAV lanes run against the endpoint a deployment configures, never the build's placeholder default")
+		t.Skipf("SQUARESPHERE_CARDDAV_URL is not set; the DAV lanes run against the endpoint a deployment configures, never the build's placeholder default")
 	}
-	user := requireEnv(t, "WEBMAIL_TEST1_USER")
-	pass := requireEnv(t, "WEBMAIL_TEST1_PASS")
+	user := requireEnv(t, "SQUARESPHERE_TEST1_USER")
+	pass := requireEnv(t, "SQUARESPHERE_TEST1_PASS")
 
 	store := addressbook.NewFactory(endpoint).ForUser(user, pass)
 	contacts, err := store.List(t.Context())

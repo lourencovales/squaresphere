@@ -1,4 +1,4 @@
-// Command webmail-migrate-store copies a SQLite deployment's data into
+// Command squaresphere-migrate-store copies a SQLite deployment's data into
 // Postgres, the one supported migration direction. Run it offline against a
 // stopped server, as docs/deployment.md (§12) describes: take a VACUUM INTO
 // backup of the SQLite file, run the tool, point the config at Postgres, start.
@@ -19,18 +19,18 @@ import (
 	"syscall"
 	"text/tabwriter"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/config"
-	"git.assilvestrar.club/lourenco/webmail/internal/storage/migratestore"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/config"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/storage/migratestore"
 )
 
 // configEnv names the environment variable that points at the TOML config file,
 // matching the webmail server.
-const configEnv = "WEBMAIL_CONFIG"
+const configEnv = "SQUARESPHERE_CONFIG"
 
 func main() {
-	configPath := flag.String("config", os.Getenv(configEnv), "path to the TOML config file (defaults to $WEBMAIL_CONFIG)")
+	configPath := flag.String("config", configPathDefault(), "path to the TOML config file (defaults to $SQUARESPHERE_CONFIG)")
 	sqlitePath := flag.String("sqlite", "", "source SQLite database file (defaults to sqlite.path in the config)")
-	dsn := flag.String("postgres-dsn", "", "destination Postgres DSN (defaults to postgres.dsn / WEBMAIL_POSTGRES_DSN)")
+	dsn := flag.String("postgres-dsn", "", "destination Postgres DSN (defaults to postgres.dsn / SQUARESPHERE_POSTGRES_DSN)")
 	schema := flag.String("postgres-schema", "", "destination Postgres schema (search_path); the migration creates its tables there")
 	includeRenderCache := flag.Bool("include-render-cache", false, "also copy message_render, the persisted render cache (skipped by default: the app rebuilds it on first open)")
 	includeRateLimit := flag.Bool("include-rate-limit", false, "also copy rate_limit, the transient login counters (skipped by default: they expire on their own)")
@@ -59,7 +59,7 @@ func main() {
 
 // usage documents the direction and the default table selection.
 func usage() {
-	fmt.Fprintf(flag.CommandLine.Output(), `webmail-migrate-store copies a SQLite database into Postgres.
+	fmt.Fprintf(flag.CommandLine.Output(), `squaresphere-migrate-store copies a SQLite database into Postgres.
 
 The migration direction is one-way (SQLite -> Postgres). It copies users,
 sessions, mailbox_index, envelope_cache, user_settings, identities, and
@@ -125,4 +125,14 @@ func writeReport(w io.Writer, report migratestore.Report) error {
 		fmt.Fprintf(tw, "%s\t%d\t%d\tcopied\n", tr.Name, tr.SourceRows, tr.DestRows)
 	}
 	return tw.Flush()
+}
+
+// configPathDefault resolves the config path: the SQUARESPHERE_CONFIG value,
+// else the legacy WEBMAIL_CONFIG spelling a pre-rename deployment still
+// exports (ADR-0034; the fallback goes at v2.1).
+func configPathDefault() string {
+	if v, ok := os.LookupEnv(configEnv); ok {
+		return v
+	}
+	return os.Getenv("WEBMAIL_CONFIG")
 }

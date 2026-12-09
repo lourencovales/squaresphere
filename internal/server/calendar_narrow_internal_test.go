@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/squaresphere"
 )
 
 // TestCalendarMonthGridDeclaresTheRolesItsStackedLayoutNeeds pins the markup the
@@ -77,7 +77,7 @@ func TestCalendarMonthCellCarriesNoPerDayAddGlyph(t *testing.T) {
 // reader that announced it would read the colour twice and describe nothing a
 // reader can act on. The count is pinned so a new dot cannot slip in unmarked.
 func TestCalendarEventDotsAreDecorative(t *testing.T) {
-	body, err := fs.ReadFile(webmail.Templates(), "partials/calendar.html")
+	body, err := fs.ReadFile(squaresphere.Templates(), "partials/calendar.html")
 	if err != nil {
 		t.Fatalf("read partials/calendar.html: %v", err)
 	}

@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"net/netip"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/session"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/session"
 )
 
 // SessionRepository is the SQLite implementation of the sessions table,
-// including the rotation operations the webmail-rotate-key command drives. It
+// including the rotation operations the squaresphere-rotate-key command drives. It
 // satisfies storage.SessionStore and session.RotationStore.
 //
 // Unlike the Postgres repository it inserts last_seen explicitly: SQLite's

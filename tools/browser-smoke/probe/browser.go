@@ -100,9 +100,9 @@ func Credentials() (user, pass string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	user, pass = env["WEBMAIL_TEST1_USER"], env["WEBMAIL_TEST1_PASS"]
+	user, pass = env["SQUARESPHERE_TEST1_USER"], env["SQUARESPHERE_TEST1_PASS"]
 	if user == "" || pass == "" {
-		return "", "", errors.New("WEBMAIL_TEST1_USER/PASS missing from " + DevEnvPath)
+		return "", "", errors.New("SQUARESPHERE_TEST1_USER/PASS missing from " + DevEnvPath)
 	}
 	return user, pass, nil
 }

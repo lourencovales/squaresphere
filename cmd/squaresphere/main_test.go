@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
 )
 
 func TestWantsVersion(t *testing.T) {
@@ -50,7 +50,7 @@ func TestVersionDefault(t *testing.T) {
 func TestLogSchemaTooNewNamesBothVersions(t *testing.T) {
 	var out bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&out, nil))
-	err := fmt.Errorf("migrate sqlite database %q: %w", "/var/lib/webmail/webmail.sqlite3",
+	err := fmt.Errorf("migrate sqlite database %q: %w", "/var/lib/squaresphere/squaresphere.sqlite3",
 		store.ErrSchemaTooNew{DBVersion: 12, BuildVersion: 9})
 
 	if !logSchemaTooNew(logger, err) {

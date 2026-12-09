@@ -9,7 +9,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"git.assilvestrar.club/lourenco/webmail/migrations"
+	"git.assilvestrar.club/lourenco/squaresphere/migrations"
 )
 
 // openSQLite opens db for the SQLite runner tests. The DSN follows the shape
@@ -35,7 +35,7 @@ func openSQLite(t *testing.T, dsn string) *sql.DB {
 // sqliteFileDSN returns a file-backed DSN for a fresh database in a temp dir.
 func sqliteFileDSN(t *testing.T) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "webmail.sqlite3")
+	path := filepath.Join(t.TempDir(), "squaresphere.sqlite3")
 	return "file:" + path + "?_pragma=foreign_keys(1)&_txlock=immediate"
 }
 

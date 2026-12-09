@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailbox"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailparse"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // Trash semantics (ADR-0017's deferred revisit, landed in v2): delete outside
@@ -143,7 +143,7 @@ func TestBulkDeleteWithoutTrashSpecialUseExpunges(t *testing.T) {
 // folder tree and the MOVE probe the delete path resolves through.
 func trashDeleteServer(t *testing.T, store MessageStore, src MessageSource, acts MessageActions, bulk BulkActions, folders FolderSource) *Server {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}

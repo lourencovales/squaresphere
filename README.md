@@ -1,4 +1,4 @@
-# Webmail
+# Squaresphere
 
 A self-hosted IMAP/SMTP webmail client in Go + htmx, built to sit on an
 existing Postfix + Dovecot + Postgres mail stack: it reads mail over IMAP,
@@ -44,16 +44,16 @@ mail also needs an IMAP account and an SMTP submission account (usually the same
 credential).
 
 ```sh
-go build -o webmail ./cmd/webmail
-go build -o webmail-migrate ./cmd/migrate
+go build -o squaresphere ./cmd/squaresphere
+go build -o squaresphere-migrate ./cmd/migrate
 
-# Create the schema (the DSN can also come from WEBMAIL_POSTGRES_DSN).
-./webmail-migrate -dsn 'postgres://webmail:webmail@127.0.0.1:5432/webmail?sslmode=disable'
+# Create the schema (the DSN can also come from SQUARESPHERE_POSTGRES_DSN).
+./squaresphere-migrate -dsn 'postgres://squaresphere:squaresphere@127.0.0.1:5432/squaresphere?sslmode=disable'
 
 # The one required setting: 32 bytes, base64-encoded.
-export WEBMAIL_SESSION_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+export SQUARESPHERE_SESSION_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 
-./webmail
+./squaresphere
 ```
 
 Check that it is up, then open <http://localhost:8080> and log in with your IMAP
@@ -64,11 +64,11 @@ curl -fsS http://localhost:8080/readyz   # prints: ok
 ```
 
 If it exits at startup, the error names the setting. The two usual causes are a
-missing `WEBMAIL_SESSION_ENCRYPTION_KEY` and a schema that was never migrated.
+missing `SQUARESPHERE_SESSION_ENCRYPTION_KEY` and a schema that was never migrated.
 
-The defaults put Dovecot, submission and Postgres on localhost; `WEBMAIL_IMAP_HOST`,
-`WEBMAIL_SMTP_HOST` and `WEBMAIL_POSTGRES_DSN` move them. Every key, its
-`WEBMAIL_*` override and its default is in
+The defaults put Dovecot, submission and Postgres on localhost; `SQUARESPHERE_IMAP_HOST`,
+`SQUARESPHERE_SMTP_HOST` and `SQUARESPHERE_POSTGRES_DSN` move them. Every key, its
+`SQUARESPHERE_*` override and its default is in
 [`docs/configuration.md`](docs/configuration.md), and
 [`config.example.toml`](config.example.toml) is the same set as a copyable file.
 
@@ -84,7 +84,7 @@ backend, backup, upgrades — read [`docs/deployment.md`](docs/deployment.md).
 - **Reminders** — with the server's VAPID keys configured, due reminders are
   pushed to subscribed devices (desktop browsers deliver push only while the
   browser process runs); unconfigured, they fire through the service worker
-  while a webmail tab is open. Either way they are best-effort.
+  while a Squaresphere tab is open. Either way they are best-effort.
 - **Offline** — reading only, and page-shaped: the pages you have already
   visited. There is no client-side sync, so no offline compose and no outgoing
   queue.
@@ -108,7 +108,7 @@ the seams they expose and the reasons behind them are recorded in
 | Document | What it answers |
 | --- | --- |
 | [`docs/deployment.md`](docs/deployment.md) | Deploying it: prerequisites, database, systemd, TLS, Dovecot/Postfix, backup, upgrades. |
-| [`docs/configuration.md`](docs/configuration.md) | Every key, its `WEBMAIL_*` override, its default. |
+| [`docs/configuration.md`](docs/configuration.md) | Every key, its `SQUARESPHERE_*` override, its default. |
 | [`docs/compatibility.md`](docs/compatibility.md) | What is frozen, what is deprecated, and the support envelope. |
 | [`docs/adr/0001-mail-library-stack.md`](docs/adr/0001-mail-library-stack.md) | The mail library stack — IMAP, SMTP, MIME, SASL, Postgres — and the fork it rejects. |
 | [`CHANGELOG.md`](CHANGELOG.md) | Every release, with the narrative that used to sit in separate release notes. |

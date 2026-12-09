@@ -73,7 +73,7 @@ type leavePageState struct {
 // checkLeaveLink appends a message with one external link, opens it, clicks the
 // link inside the sandboxed frame and follows the warning page both ways.
 func checkLeaveLink(ctx context.Context, base string, env map[string]string) {
-	if env["WEBMAIL_IMAP_HOST"] == "" || env["WEBMAIL_TEST1_PASS"] == "" {
+	if env["SQUARESPHERE_IMAP_HOST"] == "" || env["SQUARESPHERE_TEST1_PASS"] == "" {
 		addResult("LEAVE-LINK", "SKIP", "IMAP settings missing from dev.env")
 		return
 	}

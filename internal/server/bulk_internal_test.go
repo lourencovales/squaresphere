@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailbox"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // fakeBulkActions is the BulkActions seam stand-in: it records the flag,
@@ -89,7 +89,7 @@ func (f *fakeBulkActions) MoveMany(_ context.Context, q BulkQuery, dest string) 
 // unrendered.
 func bulkTestServer(t *testing.T, store MessageStore, bulk BulkActions) *Server {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}

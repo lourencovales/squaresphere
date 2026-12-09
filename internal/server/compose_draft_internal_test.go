@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/compose"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/compose"
 )
 
 // storedDraft builds the raw message a save would have left in \Drafts, so a

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
 )
 
 // toggledCalendarPrefs is a CalendarPrefStore that writes one row per call, the

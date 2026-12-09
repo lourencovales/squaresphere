@@ -1,7 +1,7 @@
-# Webmail configuration example.
+# Squaresphere configuration example.
 #
-# Copy to config.toml and point WEBMAIL_CONFIG at it. Every value here is a
-# development default; override anything with a WEBMAIL_* environment variable
+# Copy to config.toml and point SQUARESPHERE_CONFIG at it. Every value here is a
+# development default; override anything with a SQUARESPHERE_* environment variable
 # (see docs/configuration.md). Unknown keys are rejected at startup.
 
 [server]
@@ -36,7 +36,7 @@ dial_timeout = "10s"
 # Web Push reminders (ticket 6): generate a P-256 keypair and export both
 # components as base64url (the config does not read a .pem file) — exact
 # commands in docs/configuration.md under [push]. Or leave both empty to
-# disable push (the default): reminders then fire only while a webmail tab is
+# disable push (the default): reminders then fire only while a Squaresphere tab is
 # open.
 #[push]
 #vapid_public_key = ""
@@ -50,7 +50,7 @@ dial_timeout = "10s"
 driver = "postgres"
 
 [postgres]
-dsn = "postgres://webmail:webmail@localhost:5432/webmail?sslmode=disable"
+dsn = "postgres://squaresphere:squaresphere@localhost:5432/squaresphere?sslmode=disable"
 max_conns = 10
 min_conns = 1
 
@@ -61,27 +61,27 @@ path = ""
 
 [session]
 # Session cookie name. The app always serves it as __Host-<name> (here
-# __Host-webmail_session): the prefix binds the cookie to this exact origin, so
+# __Host-squaresphere_session): the prefix binds the cookie to this exact origin, so
 # a sibling subdomain cannot plant or shadow it. It is legal only for a Secure,
 # Path=/, Domain-less cookie, which is what webmail writes, and a browser only
 # accepts it over HTTPS - reach webmail through TLS directly or via a
 # terminating proxy. (The login form's CSRF cookie carries the same prefix, so
 # plain HTTP could not complete a login either way.)
-cookie_name = "webmail_session"
+cookie_name = "squaresphere_session"
 ttl = "24h"
 # A session unused for this long is dropped.
 idle_ttl = "12h"
 # Concurrent sessions allowed per user; must be at least 1.
 max_per_user = 5
 key_id = "dev"
-# Required, and best supplied via WEBMAIL_SESSION_ENCRYPTION_KEY rather than
+# Required, and best supplied via SQUARESPHERE_SESSION_ENCRYPTION_KEY rather than
 # this file. Generate one with: openssl rand -base64 32
 # If the key does live in this file, keep the file owner-only: webmail warns at
 # startup when it is group- or world-readable. A root-level config.toml is
 # gitignored for exactly this reason, so it cannot be committed by accident.
 encryption_key = ""
 # Decryption-only keys kept after a rotation, so rows sealed under a previous
-# key stay readable until webmail-rotate-key has re-encrypted every row.
+# key stay readable until squaresphere-rotate-key has re-encrypted every row.
 # [[session.retired_keys]]
 # key_id = "2026-01"
 # encryption_key = ""

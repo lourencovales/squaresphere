@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailbox"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // MessageActions performs the irreversible and flag mutations on one message

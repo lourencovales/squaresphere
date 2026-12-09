@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	internalsmtp "git.assilvestrar.club/lourenco/webmail/internal/smtp"
+	internalsmtp "git.assilvestrar.club/lourenco/squaresphere/internal/smtp"
 )
 
 // TestSendSubmissionRoundTrip submits a message and checks the fake server

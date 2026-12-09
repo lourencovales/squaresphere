@@ -3,7 +3,7 @@ package store_test
 import (
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
 )
 
 // TestPoolLimitsFollowsAccountCount pins the derivation: the pool grows with

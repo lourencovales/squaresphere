@@ -21,7 +21,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/squaresphere"
 )
 
 // resolveCanonical runs one GET and follows at most one same-origin redirect.
@@ -60,7 +60,7 @@ func TestStaticAssetsRefuseTraversal(t *testing.T) {
 		"/static//etc/passwd",
 	}
 	for _, target := range targets {
-		rec := resolveCanonical(t, webmail.Static(), target)
+		rec := resolveCanonical(t, squaresphere.Static(), target)
 		if rec.Code != http.StatusNotFound {
 			t.Errorf("GET %s status = %d, want 404", target, rec.Code)
 		}

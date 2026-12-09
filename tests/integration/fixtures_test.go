@@ -85,7 +85,7 @@ func TestFixtureCorpusSeedAndReset(t *testing.T) {
 		}
 	}
 
-	account := cmp.Or(os.Getenv("WEBMAIL_FIXTURE_ACCOUNT"), "test1")
+	account := cmp.Or(devEnv("SQUARESPHERE_FIXTURE_ACCOUNT"), "test1")
 	other := "test2"
 	if account == "test2" {
 		other = "test3"
@@ -151,7 +151,7 @@ func TestFixtureCorpusResetLeavesInboxCorpus(t *testing.T) {
 		t.Fatalf("glob corpus: %v", err)
 	}
 
-	account := cmp.Or(os.Getenv("WEBMAIL_FIXTURE_ACCOUNT"), "test1")
+	account := cmp.Or(devEnv("SQUARESPHERE_FIXTURE_ACCOUNT"), "test1")
 
 	// This is the capture workflow: the corpus lives in INBOX.
 	runFixtureScript(t, root, "seed-mail.sh", account)
@@ -275,9 +275,11 @@ func loadFixturesEnv(t *testing.T) {
 }
 
 // fixturesRequireEnv returns the named variable, failing when it is empty.
+// The read goes through devEnv, so the dev environment's legacy WEBMAIL_
+// spelling still satisfies the contract during the rename window (ADR-0034).
 func fixturesRequireEnv(t *testing.T, name string) string {
 	t.Helper()
-	if v := os.Getenv(name); v != "" {
+	if v := devEnv(name); v != "" {
 		return v
 	}
 	t.Fatalf("dev environment is missing %s (check %s)", name, fixturesEnvPath)
@@ -331,11 +333,11 @@ func runFixtureScriptOutput(t *testing.T, root, name string, args ...string) str
 // named test account.
 func dialFixturesAccount(t *testing.T, account string) *imapclient.Client {
 	t.Helper()
-	host := fixturesRequireEnv(t, "WEBMAIL_IMAP_HOST")
-	port := fixturesRequireEnv(t, "WEBMAIL_IMAP_PORT")
+	host := fixturesRequireEnv(t, "SQUARESPHERE_IMAP_HOST")
+	port := fixturesRequireEnv(t, "SQUARESPHERE_IMAP_PORT")
 	suffix := strings.TrimPrefix(account, "test")
-	user := fixturesRequireEnv(t, "WEBMAIL_TEST"+suffix+"_USER")
-	pass := fixturesRequireEnv(t, "WEBMAIL_TEST"+suffix+"_PASS")
+	user := fixturesRequireEnv(t, "SQUARESPHERE_TEST"+suffix+"_USER")
+	pass := fixturesRequireEnv(t, "SQUARESPHERE_TEST"+suffix+"_PASS")
 
 	addr := net.JoinHostPort(host, port)
 	c, err := imapclient.DialTLS(addr, &imapclient.Options{
@@ -363,14 +365,14 @@ func dialFixturesAccount(t *testing.T, account string) *imapclient.Client {
 // cosmetic leak, not a fixture defect.
 func deleteFixtureFolder(t *testing.T, account string) {
 	t.Helper()
-	host := fixturesRequireEnv(t, "WEBMAIL_IMAP_HOST")
-	port, err := strconv.Atoi(fixturesRequireEnv(t, "WEBMAIL_IMAP_PORT"))
+	host := fixturesRequireEnv(t, "SQUARESPHERE_IMAP_HOST")
+	port, err := strconv.Atoi(fixturesRequireEnv(t, "SQUARESPHERE_IMAP_PORT"))
 	if err != nil {
-		t.Fatalf("WEBMAIL_IMAP_PORT: %v", err)
+		t.Fatalf("SQUARESPHERE_IMAP_PORT: %v", err)
 	}
 	suffix := strings.TrimPrefix(account, "test")
-	user := fixturesRequireEnv(t, "WEBMAIL_TEST"+suffix+"_USER")
-	pass := fixturesRequireEnv(t, "WEBMAIL_TEST"+suffix+"_PASS")
+	user := fixturesRequireEnv(t, "SQUARESPHERE_TEST"+suffix+"_USER")
+	pass := fixturesRequireEnv(t, "SQUARESPHERE_TEST"+suffix+"_PASS")
 	t.Cleanup(func() { removeMailbox(t, host, port, user, pass, fixturesFolder) })
 }
 

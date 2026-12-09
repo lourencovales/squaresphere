@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // get fetches a path from the real handler and returns the recorder.
@@ -388,11 +388,11 @@ func TestKeyboardScriptBindsShortcuts(t *testing.T) {
 	for _, want := range []string{
 		`[data-message-row]`,
 		`data-shortcut-action`,
-		`"webmail:shortcut"`,
+		`"squaresphere:shortcut"`,
 		`data-attention-submit`,
 		`moveToAttention("set-aside")`,
-		`"webmail:selection-toggle"`,
-		`"webmail:selection-clear"`,
+		`"squaresphere:selection-toggle"`,
+		`"squaresphere:selection-clear"`,
 		`[data-bulk-actions]`,
 	} {
 		if !strings.Contains(body, want) {
@@ -913,8 +913,8 @@ func TestSelectionScriptCarriesTheSelectionState(t *testing.T) {
 		`[data-bulk-count]`,
 		`[data-bulk-clear]`,
 		`"announce-polite"`,
-		`"webmail:selection-toggle"`,
-		`"webmail:selection-clear"`,
+		`"squaresphere:selection-toggle"`,
+		`"squaresphere:selection-clear"`,
 		`"htmx:after:settle"`,
 		`new Set()`,
 		`getAttribute("data-folder")`,
@@ -965,7 +965,7 @@ func TestSelectionScriptKeysTheSetToTheFolder(t *testing.T) {
 // they are served.
 func layoutPage(t *testing.T, surface string) string {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}

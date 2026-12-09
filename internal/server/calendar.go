@@ -17,9 +17,9 @@ import (
 
 	ical "github.com/emersion/go-ical"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
-	"git.assilvestrar.club/lourenco/webmail/internal/uerr"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/calendar"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/uerr"
 )
 
 // CalendarStore is the per-user calendar the agenda reads and the event CRUD

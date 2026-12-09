@@ -9,9 +9,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/cache"
-	"git.assilvestrar.club/lourenco/webmail/internal/session"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/cache"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/session"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
 )
 
 // TestConformancePostgres runs the same contract against the Postgres driver in
@@ -21,9 +21,9 @@ import (
 // CI has no Postgres server, so this half is the pre-release gate on the dev
 // stack (./scripts/ci.sh sources dev.env, which supplies WEBMAIL_POSTGRES_DSN).
 func TestConformancePostgres(t *testing.T) {
-	dsn := os.Getenv("WEBMAIL_POSTGRES_DSN")
+	dsn := devEnv("SQUARESPHERE_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping Postgres conformance suite")
+		t.Skip("SQUARESPHERE_POSTGRES_DSN is not set; skipping Postgres conformance suite")
 	}
 	ctx := t.Context()
 	schema := fmt.Sprintf("conformance_test_%d", time.Now().UnixNano())
@@ -76,4 +76,19 @@ func TestConformancePostgres(t *testing.T) {
 		Envelopes:     cache.NewEnvelopeRepository(pool),
 		Render:        cache.NewRenderRepository(pool),
 	})
+}
+
+// devEnv reads a dev-environment variable under its SQUARESPHERE_ name and
+// falls back to the WEBMAIL_ spelling the outside-the-repo dev environment
+// still carries (ADR-0034). The fallback ends at v2.1, when the dev
+// environment itself is renamed; until then tests pass on either prefix.
+func devEnv(name string) string {
+	if v, ok := os.LookupEnv(name); ok {
+		return v
+	}
+	const cur = "SQUARESPHERE_"
+	if len(name) > len(cur) && name[:len(cur)] == cur {
+		return os.Getenv("WEBMAIL_" + name[len(cur):])
+	}
+	return ""
 }

@@ -12,9 +12,9 @@ import (
 	"strings"
 	"sync"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/addressbook"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
-	"git.assilvestrar.club/lourenco/webmail/internal/uerr"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/addressbook"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailparse"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/uerr"
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
 )

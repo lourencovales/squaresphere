@@ -14,15 +14,15 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/addressbook"
-	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
-	"git.assilvestrar.club/lourenco/webmail/internal/push"
-	"git.assilvestrar.club/lourenco/webmail/internal/session"
-	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/addressbook"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/calendar"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailbox"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/push"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/session"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/smtp"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 	"github.com/emersion/go-ical"
 )
 
@@ -466,7 +466,7 @@ func (f csrfFakes) pushUndo(s *Server) func(t *testing.T) string {
 // stores, with one valid session whose CSRF token is csrfTestToken.
 func csrfTestServer(t *testing.T, f csrfFakes) *Server {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}
@@ -488,7 +488,7 @@ func csrfTestServer(t *testing.T, f csrfFakes) *Server {
 			Vault:      fakeVault{},
 			Users:      &fakeUserStore{username: "alice@example.org"},
 			Failures:   &fakeFailureCounter{},
-			CookieName: "webmail_session",
+			CookieName: "squaresphere_session",
 			TTL:        time.Hour,
 			RateWindow: time.Hour,
 		}),
@@ -658,7 +658,7 @@ func csrfPost(t *testing.T, s *Server, row csrfRoute, path, token string) int {
 	}
 	req := httptest.NewRequest(http.MethodPost, path, body)
 	req.Header.Set("Content-Type", contentType)
-	req.AddCookie(&http.Cookie{Name: "__Host-webmail_session", Value: csrfTestSessionID})
+	req.AddCookie(&http.Cookie{Name: "__Host-squaresphere_session", Value: csrfTestSessionID})
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
 	return rec.Code

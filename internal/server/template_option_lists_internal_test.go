@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/sanitize"
 )
 
 // A select is a list of (value, label) pairs with one of them marked selected.

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // fixtureTemplates is a minimal layout plus a few page fragments, so the render
@@ -46,7 +46,7 @@ func newRenderer(t *testing.T) *web.Renderer {
 // realTemplates is the layout and the fragments the binary serves.
 func realTemplates(t *testing.T) fs.FS {
 	t.Helper()
-	return webmail.Templates()
+	return squaresphere.Templates()
 }
 
 // render drives the renderer for one request and returns the body.

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/updates"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/updates"
 )
 
 // fakeWatcher is the Watcher seam stand-in: Start launches a goroutine that

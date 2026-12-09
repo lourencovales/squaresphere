@@ -18,7 +18,7 @@ repository, everything about SQLite from sqlite.org and the driver's own docs.
   (`internal/store`, `internal/session`, `internal/cache`, `internal/imap`) each
   hold a `*pgxpool.Pool` directly. Consumer-side interfaces already exist
   (`SessionStore`, `RenderStore`, `MessageStore`, `IdentityStore`, …) but the
-  concrete pool is threaded through `cmd/webmail`, so a SQLite implementation
+  concrete pool is threaded through `cmd/squaresphere`, so a SQLite implementation
   needs a small storage layer, not just a driver swap.
 - **Recommendation:** add SQLite behind the existing consumer interfaces, keep
   pgx for Postgres, and run one **conformance test suite** against both. Do not
@@ -136,7 +136,7 @@ Consequences the driver docs call out and we should honour:
 ## Runtime configuration (proposed defaults)
 
 ```text
-file:/var/lib/webmail/webmail.sqlite3
+file:/var/lib/squaresphere/webmail.sqlite3
   ?_pragma=journal_mode(WAL)
   &_pragma=busy_timeout(5000)
   &_pragma=synchronous(NORMAL)
@@ -167,7 +167,7 @@ file:/var/lib/webmail/webmail.sqlite3
 
 The repo already has the right *shape* at the consumer end — the server depends
 on narrow interfaces, not on `*store.Store` — but the concrete pgx pool is
-constructed in `cmd/webmail/main.go` and handed to `store`, `session`,
+constructed in `cmd/squaresphere/main.go` and handed to `store`, `session`,
 `cache`, and `imap`. Three ways to add SQLite:
 
 **Option A — two implementations behind the existing interfaces.**

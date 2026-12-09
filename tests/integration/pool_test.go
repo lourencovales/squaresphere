@@ -13,14 +13,13 @@ package integration
 
 import (
 	"context"
-	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // poolAccount is the test account the pool tests use. It is a dedicated lane so
@@ -158,16 +157,16 @@ func newServerPool(t *testing.T, overrides ...func(*imap.PoolOptions)) *imap.Poo
 	t.Helper()
 	loadPoolEnv(t)
 
-	host := os.Getenv("WEBMAIL_IMAP_HOST")
+	host := devEnv("SQUARESPHERE_IMAP_HOST")
 	if host == "" {
-		t.Skip("WEBMAIL_IMAP_HOST not set")
+		t.Skip("SQUARESPHERE_IMAP_HOST not set")
 	}
-	port, err := strconv.Atoi(os.Getenv("WEBMAIL_IMAP_PORT"))
+	port, err := strconv.Atoi(devEnv("SQUARESPHERE_IMAP_PORT"))
 	if err != nil {
-		t.Fatalf("WEBMAIL_IMAP_PORT: %v", err)
+		t.Fatalf("SQUARESPHERE_IMAP_PORT: %v", err)
 	}
-	user := os.Getenv("WEBMAIL_TEST" + poolAccount + "_USER")
-	pass := os.Getenv("WEBMAIL_TEST" + poolAccount + "_PASS")
+	user := devEnv("SQUARESPHERE_TEST" + poolAccount + "_USER")
+	pass := devEnv("SQUARESPHERE_TEST" + poolAccount + "_PASS")
 	if user == "" || pass == "" {
 		t.Fatalf("dev environment is missing credentials for test%s", poolAccount)
 	}

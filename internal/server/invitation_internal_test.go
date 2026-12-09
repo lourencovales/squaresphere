@@ -16,12 +16,12 @@ import (
 
 	ical "github.com/emersion/go-ical"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
-	"git.assilvestrar.club/lourenco/webmail/internal/mailparse"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
-	"git.assilvestrar.club/lourenco/webmail/internal/uerr"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/calendar"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/mailparse"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/uerr"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // invitationUser is the attendee-side session: the account address is the
@@ -46,7 +46,7 @@ func invitationServerFor(t *testing.T, fc *fakeCalendar, sender Sender, ids Iden
 // logger, so a test can assert a diagnostic was logged.
 func invitationServerForLogger(t *testing.T, fc *fakeCalendar, sender Sender, ids IdentityStore, src MessageSource, logger *slog.Logger) *Server {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}

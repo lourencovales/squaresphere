@@ -14,9 +14,9 @@
 # Confirm the Release workflow actually starts (proving path filters do not
 # skip tag runs), that the release body matches the `## [v0.0.0-dryrun]`
 # CHANGELOG section, and that the built binary reports the tag:
-#   ./webmail-linux-amd64 -version
+#   ./squaresphere-linux-amd64 -version
 # and that the published checksum matches the published asset:
-#   sha256sum -c webmail-linux-amd64.sha256
+#   sha256sum -c squaresphere-linux-amd64.sha256
 # Then delete the throwaway tag and release:
 #   git push --delete origin v0.0.0-dryrun   # plus delete it in the Gitea UI
 # and revert the temporary CHANGELOG.md section.
@@ -84,18 +84,18 @@ jobs:
           GOOS=linux GOARCH=amd64 go build \
             -trimpath \
             -ldflags "-s -w -X main.version=$RELEASE_TAG" \
-            -o dist/webmail-linux-amd64 ./cmd/webmail
+            -o dist/squaresphere-linux-amd64 ./cmd/squaresphere
       # Published next to the binary so a download can be verified:
-      #   sha256sum -c webmail-linux-amd64.sha256
+      #   sha256sum -c squaresphere-linux-amd64.sha256
       # The explicit `test -s` is load-bearing: the release action skips a file
       # it cannot find (`[ -f "$FILE" ] || continue`), so a silently missing
       # checksum would publish the binary alone and still look like success.
       - name: checksum
         run: |
           cd dist
-          sha256sum webmail-linux-amd64 > webmail-linux-amd64.sha256
-          test -s webmail-linux-amd64.sha256
-          cat webmail-linux-amd64.sha256
+          sha256sum squaresphere-linux-amd64 > squaresphere-linux-amd64.sha256
+          test -s squaresphere-linux-amd64.sha256
+          cat squaresphere-linux-amd64.sha256
       - name: extract release notes from CHANGELOG
         run: |
           # Tested in ./release_notes_test.go: the tag is compared as data, the
@@ -111,6 +111,9 @@ jobs:
           token: ${{ secrets.GITEA_TOKEN }}
           tag: ${{ env.RELEASE_TAG }}
           # Space-separated: the action word-splits this input
-          # (`for PATTERN in ${{ inputs.files }}`).
-          files: dist/webmail-linux-amd64 dist/webmail-linux-amd64.sha256
+          # (`for PATTERN in ${{ inputs.files }}`); the folded scalar keeps
+          # it one value across two short lines.
+          files: >-
+            dist/squaresphere-linux-amd64
+            dist/squaresphere-linux-amd64.sha256
           body_path: release_notes.txt

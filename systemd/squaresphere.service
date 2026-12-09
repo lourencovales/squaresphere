@@ -1,38 +1,38 @@
-# systemd unit for the webmail server.
+# systemd unit for the squaresphere server.
 #
-# Install to /etc/systemd/system/webmail.service. The server binary is expected
-# at /usr/local/bin/webmail and applies its pending database migrations at
+# Install to /etc/systemd/system/squaresphere.service. The server binary is expected
+# at /usr/local/bin/squaresphere and applies its pending database migrations at
 # startup (ADR-0033), so it is the only binary a routine deployment needs; the
-# configuration file and secrets live in /etc/webmail/webmail.env (chmod 600,
+# configuration file and secrets live in /etc/squaresphere/squaresphere.env (chmod 600,
 # owned by root). See docs/deployment.md for the full runbook.
 [Unit]
-Description=Webmail (self-hosted IMAP/SMTP webmail)
+Description=Squaresphere (self-hosted IMAP/SMTP webmail)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=webmail
-Group=webmail
-# WEBMAIL_CONFIG, WEBMAIL_SESSION_ENCRYPTION_KEY, WEBMAIL_POSTGRES_DSN, ...
-EnvironmentFile=/etc/webmail/webmail.env
+User=squaresphere
+Group=squaresphere
+# SQUARESPHERE_CONFIG, SQUARESPHERE_SESSION_ENCRYPTION_KEY, SQUARESPHERE_POSTGRES_DSN, ...
+EnvironmentFile=/etc/squaresphere/squaresphere.env
 # The server applies pending Postgres migrations itself at startup (ADR-0033),
 # so no separate migrate step is needed. An operator who sets
-# storage.auto_migrate = false adds ExecStartPre=/usr/local/bin/webmail-migrate
+# storage.auto_migrate = false adds ExecStartPre=/usr/local/bin/squaresphere-migrate
 # here to keep the DDL step explicit; a failed migration aborts the start.
-ExecStart=/usr/local/bin/webmail
+ExecStart=/usr/local/bin/squaresphere
 Restart=on-failure
 RestartSec=5s
 
 # Hardening. The process only needs the network and the environment file.
 #
 # StateDirectory is also what makes the documented SQLite deployment possible:
-# ProtectSystem=strict mounts everything read-only, so /var/lib/webmail has to be
+# ProtectSystem=strict mounts everything read-only, so /var/lib/squaresphere has to be
 # named as writable state. It is created 0700 and owned by the service user, and
 # the sqlite.path and its -wal/-shm sidecars live there. The umask matters for the
 # same reason: those sidecars hold encrypted vault pages from the sessions table,
 # and the default 0022 would create them 0644.
-StateDirectory=webmail
+StateDirectory=squaresphere
 StateDirectoryMode=0700
 UMask=0077
 NoNewPrivileges=true

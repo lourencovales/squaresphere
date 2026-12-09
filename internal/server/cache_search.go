@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/cache"
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/cache"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // CachedSearchStore is the production SearchStore: it answers from the ticket-13

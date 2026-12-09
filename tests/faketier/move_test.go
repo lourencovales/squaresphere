@@ -18,7 +18,7 @@ import (
 
 	goimap "github.com/emersion/go-imap/v2"
 
-	webimap "git.assilvestrar.club/lourenco/webmail/internal/imap"
+	webimap "git.assilvestrar.club/lourenco/squaresphere/internal/imap"
 )
 
 // moveFixture is a fake server, a registry and the in-memory cache the move

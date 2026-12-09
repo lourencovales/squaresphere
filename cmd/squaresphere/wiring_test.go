@@ -25,7 +25,7 @@ func TestServerConstructionWiresUndoMover(t *testing.T) {
 
 	opts := serverNewOptions(t, "main.go")
 	if !slices.Contains(opts, "WithUndoMover") {
-		t.Errorf("cmd/webmail/main.go's server.New call passes %v, want WithUndoMover among them: "+
+		t.Errorf("cmd/squaresphere/main.go's server.New call passes %v, want WithUndoMover among them: "+
 			"without it the undo toast never renders and POST /undo/{id} cannot claim an entry", opts)
 	}
 }

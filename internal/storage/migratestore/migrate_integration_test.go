@@ -15,13 +15,13 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/cache"
-	"git.assilvestrar.club/lourenco/webmail/internal/session"
-	"git.assilvestrar.club/lourenco/webmail/internal/storage"
-	"git.assilvestrar.club/lourenco/webmail/internal/storage/conformance"
-	"git.assilvestrar.club/lourenco/webmail/internal/storage/migratestore"
-	sqliteStore "git.assilvestrar.club/lourenco/webmail/internal/storage/sqlite"
-	"git.assilvestrar.club/lourenco/webmail/internal/store"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/cache"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/session"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/storage"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/storage/conformance"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/storage/migratestore"
+	sqliteStore "git.assilvestrar.club/lourenco/squaresphere/internal/storage/sqlite"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
 )
 
 // requireDSN returns WEBMAIL_POSTGRES_DSN or skips, matching the rest of the
@@ -29,9 +29,9 @@ import (
 // stack.
 func requireDSN(t *testing.T) string {
 	t.Helper()
-	dsn := os.Getenv("WEBMAIL_POSTGRES_DSN")
+	dsn := devEnv("SQUARESPHERE_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping migratestore Postgres tests")
+		t.Skip("SQUARESPHERE_POSTGRES_DSN is not set; skipping migratestore Postgres tests")
 	}
 	return dsn
 }
@@ -204,7 +204,7 @@ func TestMigrateCopiesEveryTable(t *testing.T) {
 	ctx := t.Context()
 	schema := privateSchema(t, dsn)
 
-	srcPath := filepath.Join(t.TempDir(), "webmail.sqlite3")
+	srcPath := filepath.Join(t.TempDir(), "squaresphere.sqlite3")
 	srcBackend := openSQLiteSource(t, srcPath)
 	fx := populateSource(t, ctx, srcBackend)
 	srcBackend.Close()
@@ -281,7 +281,7 @@ func TestMigrateUpgradesAPreV15Source(t *testing.T) {
 	ctx := t.Context()
 	schema := privateSchema(t, dsn)
 
-	srcPath := filepath.Join(t.TempDir(), "webmail.sqlite3")
+	srcPath := filepath.Join(t.TempDir(), "squaresphere.sqlite3")
 	srcBackend := openSQLiteSource(t, srcPath)
 	fx := populateSource(t, ctx, srcBackend)
 	srcBackend.Close()
@@ -353,7 +353,7 @@ func TestMigrateRejectsRowCountMismatch(t *testing.T) {
 		t.Fatalf("insert extra destination user: %v", err)
 	}
 
-	srcPath := filepath.Join(t.TempDir(), "webmail.sqlite3")
+	srcPath := filepath.Join(t.TempDir(), "squaresphere.sqlite3")
 	srcBackend := openSQLiteSource(t, srcPath)
 	if _, err := srcBackend.Users.EnsureUser(ctx, "alice@example.org"); err != nil {
 		t.Fatalf("EnsureUser: %v", err)
@@ -385,7 +385,7 @@ func TestMigrateResumesAPartialCopy(t *testing.T) {
 		t.Fatalf("migrate destination schema: %v", err)
 	}
 
-	srcPath := filepath.Join(t.TempDir(), "webmail.sqlite3")
+	srcPath := filepath.Join(t.TempDir(), "squaresphere.sqlite3")
 	srcBackend := openSQLiteSource(t, srcPath)
 	id, err := srcBackend.Users.EnsureUser(ctx, "alice@example.org")
 	if err != nil {
@@ -605,4 +605,19 @@ func assertSameCounts(t *testing.T, want, got migratestore.Report) {
 			t.Errorf("table %s: first run %d/%d, re-run %d/%d", w.Name, w.SourceRows, w.DestRows, g.SourceRows, g.DestRows)
 		}
 	}
+}
+
+// devEnv reads a dev-environment variable under its SQUARESPHERE_ name and
+// falls back to the WEBMAIL_ spelling the outside-the-repo dev environment
+// still carries (ADR-0034). The fallback ends at v2.1, when the dev
+// environment itself is renamed; until then tests pass on either prefix.
+func devEnv(name string) string {
+	if v, ok := os.LookupEnv(name); ok {
+		return v
+	}
+	const cur = "SQUARESPHERE_"
+	if len(name) > len(cur) && name[:len(cur)] == cur {
+		return os.Getenv("WEBMAIL_" + name[len(cur):])
+	}
+	return ""
 }

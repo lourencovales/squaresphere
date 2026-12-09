@@ -1,7 +1,7 @@
-// Command smoke is the browser smoke probe for the running webmail app.
+// Command smoke is the browser smoke probe for the running Squaresphere app.
 //
-// It lives in the nested module git.assilvestrar.club/lourenco/webmail/tools/browser-smoke,
-// so the main webmail module never depends on browser tooling. It drives a real
+// It lives in the nested module git.assilvestrar.club/lourenco/squaresphere/tools/browser-smoke,
+// so the main squaresphere module never depends on browser tooling. It drives a real
 // Chrome for Testing (chrome-headless-shell) through chromedp over CDP and
 // reports observed evidence for the browser-side behaviours shipped in v0.4:
 // login, the app CSP engine, the sandboxed message iframe, search, keyboard nav,
@@ -54,16 +54,16 @@ const (
 	appBase = "http://127.0.0.1:8080"
 	// appBaseEnv overrides appBase, so a probe can address an app started from
 	// another checkout (a worktree's own build) without editing this file.
-	appBaseEnv  = "WEBMAIL_SMOKE_BASE"
+	appBaseEnv  = "SQUARESPHERE_SMOKE_BASE"
 	chromePath  = "/home/claude/.cache/chrome-headless-shell/chrome-headless-shell-linux64/chrome-headless-shell"
 	devEnvPath  = "/home/claude/webmail-dev/dev.env"
 	overallTime = 300 * time.Second
 )
 
-// probeBase is the app the probe drives: appBase unless WEBMAIL_SMOKE_BASE says
+// probeBase is the app the probe drives: appBase unless SQUARESPHERE_SMOKE_BASE says
 // otherwise.
 func probeBase() string {
-	if v := strings.TrimRight(os.Getenv(appBaseEnv), "/"); v != "" {
+	if v := strings.TrimRight(baseEnvFallback(), "/"); v != "" {
 		return v
 	}
 	return appBase
@@ -99,9 +99,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, "cannot load dev credentials:", err)
 		os.Exit(2)
 	}
-	user, pass := env["WEBMAIL_TEST1_USER"], env["WEBMAIL_TEST1_PASS"]
+	user, pass := env["SQUARESPHERE_TEST1_USER"], env["SQUARESPHERE_TEST1_PASS"]
 	if user == "" || pass == "" {
-		fmt.Fprintln(os.Stderr, "WEBMAIL_TEST1_USER/PASS missing from", devEnvPath)
+		fmt.Fprintln(os.Stderr, "SQUARESPHERE_TEST1_USER/PASS missing from", devEnvPath)
 		os.Exit(2)
 	}
 
@@ -935,8 +935,8 @@ const composeSendProbeJS = `(() => {
 // counts the POSTs to /compose/send, so a fix that "restores" the completion by
 // resending fails.
 func checkComposeSend(ctx context.Context, base string, env map[string]string, rec *netRecorder) {
-	user, pass := env["WEBMAIL_TEST1_USER"], env["WEBMAIL_TEST1_PASS"]
-	if env["WEBMAIL_SMTP_HOST"] == "" || user == "" || pass == "" {
+	user, pass := env["SQUARESPHERE_TEST1_USER"], env["SQUARESPHERE_TEST1_PASS"]
+	if env["SQUARESPHERE_SMTP_HOST"] == "" || user == "" || pass == "" {
 		addResult("COMPOSE-SEND", "SKIP", "SMTP settings missing from dev.env")
 		return
 	}
@@ -1267,7 +1267,7 @@ host=os.environ["SPIKE_IMAP_HOST"]; port=int(os.environ["SPIKE_IMAP_PORT"])
 user=os.environ["SPIKE_IMAP_USER"]; pw=os.environ["SPIKE_IMAP_PASS"]
 subj=os.environ["SPIKE_SUBJECT"]
 b="spike-invite-boundary"
-ics=("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//webmail-smoke//EN\r\n"
+ics=("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//squaresphere-smoke//EN\r\n"
      "METHOD:REQUEST\r\n"
      "BEGIN:VEVENT\r\nUID:"+subj+"@spike.example\r\nSEQUENCE:0\r\n"
      "DTSTAMP:20260101T000000Z\r\n"
@@ -1305,8 +1305,8 @@ finally:
 // runIMAP runs one of the scripts above against the test1 account. The
 // password is passed in the environment and redacted from any output.
 func runIMAP(env map[string]string, script, subject string, extraEnv ...string) (string, error) {
-	host, port := env["WEBMAIL_IMAP_HOST"], env["WEBMAIL_IMAP_PORT"]
-	user, pass := env["WEBMAIL_TEST1_USER"], env["WEBMAIL_TEST1_PASS"]
+	host, port := env["SQUARESPHERE_IMAP_HOST"], env["SQUARESPHERE_IMAP_PORT"]
+	user, pass := env["SQUARESPHERE_TEST1_USER"], env["SQUARESPHERE_TEST1_PASS"]
 	if host == "" || port == "" || user == "" || pass == "" {
 		return "", fmt.Errorf("IMAP settings missing from dev.env")
 	}
@@ -1347,7 +1347,7 @@ const listProbeJS = `(() => {
 // out-of-band swap to reflect it. It always expunges the message it appended so
 // reruns are idempotent.
 func checkRealtimeOOB(ctx context.Context, base string, env map[string]string) {
-	if env["WEBMAIL_IMAP_HOST"] == "" || env["WEBMAIL_TEST1_PASS"] == "" {
+	if env["SQUARESPHERE_IMAP_HOST"] == "" || env["SQUARESPHERE_TEST1_PASS"] == "" {
 		addResult("REALTIME-OOB", "SKIP", "IMAP settings missing from dev.env")
 		return
 	}
@@ -1403,7 +1403,7 @@ func checkRealtimeOOB(ctx context.Context, base string, env map[string]string) {
 // message view renders the RSVP banner with its controls. The Go tests cover the
 // wire format and the mutations; this is the end-to-end render check.
 func checkInvitation(ctx context.Context, base string, env map[string]string) {
-	if env["WEBMAIL_IMAP_HOST"] == "" || env["WEBMAIL_TEST1_PASS"] == "" {
+	if env["SQUARESPHERE_IMAP_HOST"] == "" || env["SQUARESPHERE_TEST1_PASS"] == "" {
 		addResult("IMIP", "SKIP", "IMAP settings missing from dev.env")
 		return
 	}
@@ -1848,16 +1848,16 @@ func checkKeyboard(ctx context.Context, base string) {
 	// and still fail when it never registers, which is the defect this step
 	// exists to catch.
 	guardCount, _ := evalJSON[int](ctx, 5*time.Second,
-		`(window.webmail && window.webmail.dialogs) ? window.webmail.dialogs.count() : -1`)
+		`(window.squaresphere && window.squaresphere.dialogs) ? window.squaresphere.dialogs.count() : -1`)
 	guardDeadline := time.Now().Add(3 * time.Second)
 	for guardCount <= 0 && time.Now().Before(guardDeadline) {
 		time.Sleep(50 * time.Millisecond)
 		guardCount, _ = evalJSON[int](ctx, 5*time.Second,
-			`(window.webmail && window.webmail.dialogs) ? window.webmail.dialogs.count() : -1`)
+			`(window.squaresphere && window.squaresphere.dialogs) ? window.squaresphere.dialogs.count() : -1`)
 	}
 	if guardCount <= 0 {
 		addResult("KEYBOARD", "FAIL", fmt.Sprintf(
-			"the dialog guard never counted the open help dialog (count %d; -1 means webmail.dialogs never loaded)", guardCount))
+			"the dialog guard never counted the open help dialog (count %d; -1 means squaresphere.dialogs never loaded)", guardCount))
 		return
 	}
 	gateBefore := readKeyboardCursor(ctx)
@@ -1904,7 +1904,7 @@ func checkKeyboard(ctx context.Context, base string) {
 	// readGuardCount reads the page's open-dialog count.
 	readGuardCount := func() int {
 		n, _ := evalJSON[int](ctx, 5*time.Second,
-			`(window.webmail && window.webmail.dialogs) ? window.webmail.dialogs.count() : -1`)
+			`(window.squaresphere && window.squaresphere.dialogs) ? window.squaresphere.dialogs.count() : -1`)
 		return n
 	}
 	// A native <dialog>'s `toggle` event is a queued task and static/dialog-guard.js
@@ -6115,4 +6115,14 @@ func checkModeNav(ctx context.Context, base string) {
 	addResult("MODE-NAV", "PASS", fmt.Sprintf(
 		"clicking Calendar in the bar rendered %s; changing the view kept it identical; Back from %q, Forward back to %q and a reload of it each rendered the same bar with Calendar current; and the bar's Mail link returned to /mail with the bar it arrived with (%s)",
 		describeBar(clicked), viewed.URL, forward.URL, describeBar(mail)))
+}
+
+// baseEnvFallback reads the app base URL override under its SQUARESPHERE_
+// name, else the legacy WEBMAIL_ spelling the dev environment still carries
+// (ADR-0034; the fallback goes at v2.1).
+func baseEnvFallback() string {
+	if v, ok := os.LookupEnv(appBaseEnv); ok {
+		return v
+	}
+	return os.Getenv("WEBMAIL_SMOKE_BASE")
 }

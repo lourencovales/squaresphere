@@ -19,7 +19,7 @@ import (
 	gowebdav "github.com/emersion/go-webdav"
 	gocaldav "github.com/emersion/go-webdav/caldav"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/dav"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/dav"
 )
 
 // Fake server paths, shaped so the library's segment-counting handler classifies

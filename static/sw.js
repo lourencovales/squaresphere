@@ -1,4 +1,4 @@
-// Service worker for the webmail PWA.
+// Service worker for the squaresphere PWA.
 //
 // Strategy:
 //   * precached shell/static assets -> cache-first
@@ -22,17 +22,22 @@
 // serving one from a cache would show the previous result for every click.
 // Mutations are never cached or replayed.
 //
-// Caches left by earlier versions (webmail-pages-*) held rendered mail. They are
+// Caches left by earlier versions (squaresphere-pages-*) held rendered mail. They are
 // deleted on activate, so an upgrading browser drops what the old contract
 // stored, and again on every session-end signal.
 "use strict";
 
 // Bump a version to drop the matching previous cache on activate.
-const SHELL_CACHE = "webmail-shell-v2";
-const CACHE_PREFIX = "webmail-";
+const SHELL_CACHE = "squaresphere-shell-v2";
+const CACHE_PREFIX = "squaresphere-";
 // PAGE_CACHE_PREFIX names the caches previous versions filled with rendered
 // pages. Nothing fills one now; every worker deletes any it finds.
-const PAGE_CACHE_PREFIX = "webmail-pages-";
+const PAGE_CACHE_PREFIX = "squaresphere-pages-";
+// LEGACY_PREFIXES names the cache prefixes the app used before the rename to
+// squaresphere (ADR-0034). A browser that last saw the old name still holds
+// webmail-* caches the new prefixes can never match, so both purge paths claim
+// them too. The list goes at v2.1, together with the env fallback.
+const LEGACY_PREFIXES = ["webmail-"];
 const OFFLINE_URL = "/static/offline.html";
 const LOGIN_PATH = "/login";
 
@@ -96,6 +101,9 @@ self.addEventListener("activate", function (event) {
             if (name.startsWith(CACHE_PREFIX) && name !== SHELL_CACHE) {
               return caches.delete(name);
             }
+            if (LEGACY_PREFIXES.some(function (legacy) { return name.startsWith(legacy); })) {
+              return caches.delete(name);
+            }
             return undefined;
           })
         );
@@ -156,7 +164,7 @@ function scheduleAlarms(alarms) {
           body: alarm.description || "",
           // One tag per alarm: a constant tag would make a second due alarm
           // silently replace the first.
-          tag: "webmail-alarm-" + key,
+          tag: "squaresphere-alarm-" + key,
           data: { path: "/calendar" },
         })
         .catch(function () {
@@ -220,6 +228,9 @@ function purgeSessionCaches() {
     return Promise.all(
       names.map(function (name) {
         if (name.startsWith(PAGE_CACHE_PREFIX)) {
+          return caches.delete(name);
+        }
+        if (LEGACY_PREFIXES.some(function (legacy) { return name.startsWith(legacy); })) {
           return caches.delete(name);
         }
         return undefined;
@@ -332,7 +343,7 @@ self.addEventListener("push", (event) => {
   const options = {
     body: payload.body || "",
     data: { firesAt: payload.fires_at || "" },
-    tag: "webmail-reminder", // one pending reminder replaces the previous
+    tag: "squaresphere-reminder", // one pending reminder replaces the previous
   };
   event.waitUntil(
     (async () => {

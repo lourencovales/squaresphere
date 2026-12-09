@@ -3,7 +3,7 @@
 //
 // templates/partials/realtime.html holds one hx-sse:connect element per mail
 // page; the /mail/events stream announces every watched mailbox's change as a
-// webmail:change DOM event naming the mailbox that changed. This file decides
+// squaresphere:change DOM event naming the mailbox that changed. This file decides
 // what each event does:
 //
 //   - Normally both regions refresh: the message list re-fetches the view its
@@ -31,15 +31,15 @@
   // templates/partials/realtime.html. CHANGE_EVENT is the event name the
   // /mail/events stream sends for every watched mailbox's change.
   var STREAM_ID = "realtime";
-  var CHANGE_EVENT = "webmail:change";
-  var COUNT_EVENT = "webmail:dialog-count";
+  var CHANGE_EVENT = "squaresphere:change";
+  var COUNT_EVENT = "squaresphere:dialog-count";
 
   // pending counts the change events dropped while a modal owned the surface,
   // so closing the modal issues one refresh that covers all of them.
   var pending = 0;
 
   function dialogsActive() {
-    var guard = window.webmail && window.webmail.dialogs;
+    var guard = window.squaresphere && window.squaresphere.dialogs;
     return guard ? guard.active() : false;
   }
 

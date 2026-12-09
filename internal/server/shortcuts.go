@@ -1,6 +1,6 @@
 package server
 
-import "git.assilvestrar.club/lourenco/webmail/internal/web"
+import "git.assilvestrar.club/lourenco/squaresphere/internal/web"
 
 // shortcut is one row of the keyboard map — the web package's Shortcut, aliased
 // so the page models keep their local name.

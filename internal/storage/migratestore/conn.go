@@ -7,7 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	sqliteStore "git.assilvestrar.club/lourenco/webmail/internal/storage/sqlite"
+	sqliteStore "git.assilvestrar.club/lourenco/squaresphere/internal/storage/sqlite"
 )
 
 // openSQLite opens the source database for the copy. It uses the SQLite

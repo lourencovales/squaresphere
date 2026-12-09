@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail"
+	"git.assilvestrar.club/lourenco/squaresphere"
 )
 
 // modeSurfaces pairs every template that renders a whole surface with the mode
@@ -30,7 +30,7 @@ var modeSurfaces = map[string]struct{ tmpl, mode string }{
 // templateSource reads one template from the embedded set the server parses.
 func templateSource(t *testing.T, name string) string {
 	t.Helper()
-	source, err := fs.ReadFile(webmail.Templates(), name)
+	source, err := fs.ReadFile(squaresphere.Templates(), name)
 	if err != nil {
 		t.Fatalf("read %s: %v", name, err)
 	}
@@ -71,7 +71,7 @@ func rootElement(t *testing.T, source, name string) string {
 // the layout's template set is enough to execute it.
 func modeBar(t *testing.T) string {
 	t.Helper()
-	tmpl, err := template.ParseFS(webmail.Templates(), "partials/mode-bar.html")
+	tmpl, err := template.ParseFS(squaresphere.Templates(), "partials/mode-bar.html")
 	if err != nil {
 		t.Fatalf("parse mode-bar: %v", err)
 	}
@@ -99,7 +99,7 @@ func attributes(tag string) map[string]string {
 // keyboardScript reads the served keyboard map.
 func keyboardScript(t *testing.T) string {
 	t.Helper()
-	source, err := fs.ReadFile(webmail.Static(), "keyboard.js")
+	source, err := fs.ReadFile(squaresphere.Static(), "keyboard.js")
 	if err != nil {
 		t.Fatalf("read static/keyboard.js: %v", err)
 	}

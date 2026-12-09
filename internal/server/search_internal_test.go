@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail"
-	"git.assilvestrar.club/lourenco/webmail/internal/imap"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/imap"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // fakeSearchStore is the SearchStore seam stand-in. It records the query and the
@@ -39,7 +39,7 @@ func (f *fakeSearchStore) Search(_ context.Context, q SearchQuery, limit, offset
 // searchTestServer builds the real templates over a fake search store.
 func searchTestServer(t *testing.T, store SearchStore) *Server {
 	t.Helper()
-	ren, err := web.New(webmail.Templates())
+	ren, err := web.New(squaresphere.Templates())
 	if err != nil {
 		t.Fatalf("web.New: %v", err)
 	}

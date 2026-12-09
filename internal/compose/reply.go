@@ -8,7 +8,7 @@ import (
 
 	"github.com/jaytaylor/html2text"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/sanitize"
 )
 
 // ReplyTarget is the original-message material a reply or forward is built

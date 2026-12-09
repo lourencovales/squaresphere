@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/cache"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/cache"
 )
 
 // IndexRepository is the SQLite implementation of cache.IndexStore: the

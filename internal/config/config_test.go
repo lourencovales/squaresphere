@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/config"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/config"
 )
 
 // devKey is a valid base64-encoded 32-byte AES-256 key used across tests.
@@ -28,18 +28,20 @@ func writeConfig(t *testing.T, body string) string {
 
 func setRequiredKey(t *testing.T) {
 	t.Helper()
-	t.Setenv("WEBMAIL_SESSION_ENCRYPTION_KEY", devKey)
+	t.Setenv("SQUARESPHERE_SESSION_ENCRYPTION_KEY", devKey)
 }
 
-// clearWebmailEnv removes every WEBMAIL_* variable from the process
-// environment for the duration of the test, then restores it. Without this, a
-// developer's sourced dev.env leaks into Load
-// and makes these tests order- and machine-dependent.
+// clearWebmailEnv removes every SQUARESPHERE_* and legacy WEBMAIL_* variable
+// from the process environment for the duration of the test, then restores it.
+// Without this, a developer's sourced dev.env leaks into Load and makes these
+// tests order- and machine-dependent — and because the legacy WEBMAIL_ prefix
+// is still honoured through the fallback (ADR-0034), clearing only the new
+// name would leak right past it.
 func clearWebmailEnv(t *testing.T) {
 	t.Helper()
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
-		if !strings.HasPrefix(name, "WEBMAIL_") {
+		if !strings.HasPrefix(name, "SQUARESPHERE_") && !strings.HasPrefix(name, "WEBMAIL_") {
 			continue
 		}
 		old, had := os.LookupEnv(name)
@@ -80,7 +82,7 @@ func TestLoadDefaults(t *testing.T) {
 	if !cfg.Storage.AutoMigrate {
 		t.Errorf("storage.auto_migrate = false, want the true default (ADR-0033: the default path must be the one that just works)")
 	}
-	if cfg.Session.CookieName != "webmail_session" || cfg.Session.TTL.Std() != 24*time.Hour {
+	if cfg.Session.CookieName != "squaresphere_session" || cfg.Session.TTL.Std() != 24*time.Hour {
 		t.Errorf("session defaults = %+v", cfg.Session)
 	}
 	if cfg.Limits.PageSize != 50 {
@@ -113,8 +115,8 @@ listen_addr = "127.0.0.1:9000"
 base_url = "https://mail.example.test"
 [server.tls]
 enabled = true
-cert_file = "/etc/webmail/cert.pem"
-key_file = "/etc/webmail/key.pem"
+cert_file = "/etc/squaresphere/cert.pem"
+key_file = "/etc/squaresphere/key.pem"
 
 [imap]
 host = "imap.example.test"
@@ -163,7 +165,7 @@ calendar_name = "agenda"
 	if cfg.Server.ListenAddr != "127.0.0.1:9000" {
 		t.Errorf("server.listen_addr = %q", cfg.Server.ListenAddr)
 	}
-	if !cfg.Server.TLS.Enabled || cfg.Server.TLS.CertFile != "/etc/webmail/cert.pem" {
+	if !cfg.Server.TLS.Enabled || cfg.Server.TLS.CertFile != "/etc/squaresphere/cert.pem" {
 		t.Errorf("server.tls = %+v", cfg.Server.TLS)
 	}
 	if cfg.IMAP.Host != "imap.example.test" || cfg.IMAP.Port != 143 || cfg.IMAP.TLSMode != "starttls" || cfg.IMAP.PoolSize != 5 {
@@ -197,18 +199,18 @@ calendar_name = "agenda"
 
 func TestLoadEnvOverridesFile(t *testing.T) {
 	clearWebmailEnv(t)
-	t.Setenv("WEBMAIL_SERVER_LISTEN_ADDR", ":7777")
-	t.Setenv("WEBMAIL_IMAP_HOST", "env-imap.test")
-	t.Setenv("WEBMAIL_IMAP_POOL_SIZE", "7")
-	t.Setenv("WEBMAIL_SMTP_TLS_MODE", "implicit")
-	t.Setenv("WEBMAIL_SESSION_TTL", "90m")
-	t.Setenv("WEBMAIL_SESSION_ENCRYPTION_KEY", devKey)
-	t.Setenv("WEBMAIL_AUTO_MIGRATE", "false")
-	t.Setenv("WEBMAIL_LIMITS_PAGE_SIZE", "100")
-	t.Setenv("WEBMAIL_CARDDAV_URL", "https://env-dav.test/radicale/")
-	t.Setenv("WEBMAIL_CARDDAV_ADDRESS_BOOK_NAME", "env-contacts")
-	t.Setenv("WEBMAIL_CALDAV_URL", "https://env-cal.test/radicale/")
-	t.Setenv("WEBMAIL_CALDAV_CALENDAR_NAME", "env-agenda")
+	t.Setenv("SQUARESPHERE_SERVER_LISTEN_ADDR", ":7777")
+	t.Setenv("SQUARESPHERE_IMAP_HOST", "env-imap.test")
+	t.Setenv("SQUARESPHERE_IMAP_POOL_SIZE", "7")
+	t.Setenv("SQUARESPHERE_SMTP_TLS_MODE", "implicit")
+	t.Setenv("SQUARESPHERE_SESSION_TTL", "90m")
+	t.Setenv("SQUARESPHERE_SESSION_ENCRYPTION_KEY", devKey)
+	t.Setenv("SQUARESPHERE_AUTO_MIGRATE", "false")
+	t.Setenv("SQUARESPHERE_LIMITS_PAGE_SIZE", "100")
+	t.Setenv("SQUARESPHERE_CARDDAV_URL", "https://env-dav.test/radicale/")
+	t.Setenv("SQUARESPHERE_CARDDAV_ADDRESS_BOOK_NAME", "env-contacts")
+	t.Setenv("SQUARESPHERE_CALDAV_URL", "https://env-cal.test/radicale/")
+	t.Setenv("SQUARESPHERE_CALDAV_CALENDAR_NAME", "env-agenda")
 
 	path := writeConfig(t, `
 [server]
@@ -351,7 +353,7 @@ func TestLoadInvalidConfig(t *testing.T) {
 		{
 			name:    "missing encryption key",
 			body:    "[session]\ncookie_name = \"wm\"\n",
-			env:     map[string]string{"WEBMAIL_SESSION_ENCRYPTION_KEY": ""},
+			env:     map[string]string{"SQUARESPHERE_SESSION_ENCRYPTION_KEY": ""},
 			wantSub: "encryption_key",
 		},
 		{
@@ -452,8 +454,8 @@ func TestLoadInvalidConfig(t *testing.T) {
 		{
 			name:    "invalid env bool",
 			body:    "",
-			env:     map[string]string{"WEBMAIL_SERVER_TLS_ENABLED": "maybe"},
-			wantSub: "WEBMAIL_SERVER_TLS_ENABLED",
+			env:     map[string]string{"SQUARESPHERE_SERVER_TLS_ENABLED": "maybe"},
+			wantSub: "SQUARESPHERE_SERVER_TLS_ENABLED",
 		},
 		{
 			name:    "invalid smtp tls_mode",
@@ -463,14 +465,14 @@ func TestLoadInvalidConfig(t *testing.T) {
 		{
 			name:    "invalid env int",
 			body:    "",
-			env:     map[string]string{"WEBMAIL_IMAP_PORT": "not-a-number"},
-			wantSub: "WEBMAIL_IMAP_PORT",
+			env:     map[string]string{"SQUARESPHERE_IMAP_PORT": "not-a-number"},
+			wantSub: "SQUARESPHERE_IMAP_PORT",
 		},
 		{
 			name:    "retired keys env malformed",
 			body:    "",
-			env:     map[string]string{"WEBMAIL_SESSION_RETIRED_KEYS": "not-a-pair"},
-			wantSub: "WEBMAIL_SESSION_RETIRED_KEYS",
+			env:     map[string]string{"SQUARESPHERE_SESSION_RETIRED_KEYS": "not-a-pair"},
+			wantSub: "SQUARESPHERE_SESSION_RETIRED_KEYS",
 		},
 		{
 			name:    "retired key duplicates active",
@@ -507,9 +509,9 @@ func TestLoadInvalidConfig(t *testing.T) {
 			if tc.env == nil {
 				tc.env = map[string]string{}
 			}
-			_, hasKeyEnv := tc.env["WEBMAIL_SESSION_ENCRYPTION_KEY"]
+			_, hasKeyEnv := tc.env["SQUARESPHERE_SESSION_ENCRYPTION_KEY"]
 			if !hasKeyEnv && !strings.Contains(tc.body, "encryption_key") {
-				tc.env["WEBMAIL_SESSION_ENCRYPTION_KEY"] = devKey
+				tc.env["SQUARESPHERE_SESSION_ENCRYPTION_KEY"] = devKey
 			}
 			for k, v := range tc.env {
 				t.Setenv(k, v)
@@ -531,12 +533,40 @@ func TestLoadInvalidConfig(t *testing.T) {
 	}
 }
 
+// TestLoadHonoursTheLegacyEnvPrefix pins the one-release fallback: a variable
+// under the old WEBMAIL_ name still overrides the file, and the new name wins
+// when both are set — so a deployment renamed at its own pace keeps working
+// (ADR-0034).
+func TestLoadHonoursTheLegacyEnvPrefix(t *testing.T) {
+	clearWebmailEnv(t)
+	setRequiredKey(t)
+
+	t.Setenv("WEBMAIL_IMAP_HOST", "legacy.example.test")
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatalf("Load with the legacy prefix: %v", err)
+	}
+	if cfg.IMAP.Host != "legacy.example.test" {
+		t.Errorf("imap.host = %q, want the legacy WEBMAIL_IMAP_HOST value", cfg.IMAP.Host)
+	}
+
+	t.Setenv("SQUARESPHERE_IMAP_HOST", "current.example.test")
+	cfg, err = config.Load("")
+	if err != nil {
+		t.Fatalf("Load with both prefixes: %v", err)
+	}
+	if cfg.IMAP.Host != "current.example.test" {
+		t.Errorf("imap.host = %q, want the SQUARESPHERE_IMAP_HOST value to win", cfg.IMAP.Host)
+	}
+}
+
 // TestLoadIgnoresAmbientEnv is the regression guard for tests reading a live
-// WEBMAIL_* environment: a value set before a test runs must not leak into it.
+// SQUARESPHERE_* environment (the legacy prefix included, through the
+// fallback): a value set before a test runs must not leak into it.
 func TestLoadIgnoresAmbientEnv(t *testing.T) {
 	// Simulate a variable present in the process environment, as when a
 	// developer sources dev.env, then let the test isolate itself.
-	os.Setenv("WEBMAIL_IMAP_HOST", "ambient.example.test") //nolint:errcheck // test setup
+	os.Setenv("SQUARESPHERE_IMAP_HOST", "ambient.example.test") //nolint:errcheck // test setup
 	clearWebmailEnv(t)
 
 	setRequiredKey(t)
@@ -546,7 +576,7 @@ func TestLoadIgnoresAmbientEnv(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 	if cfg.IMAP.Host != "localhost" {
-		t.Errorf("imap.host = %q, want the default: ambient WEBMAIL_IMAP_HOST leaked in", cfg.IMAP.Host)
+		t.Errorf("imap.host = %q, want the default: an ambient SQUARESPHERE_IMAP_HOST leaked in", cfg.IMAP.Host)
 	}
 	if cfg.IMAP.Port != 993 {
 		t.Errorf("imap.port = %d, want the default 993", cfg.IMAP.Port)
@@ -558,9 +588,9 @@ func TestLoadIgnoresAmbientEnv(t *testing.T) {
 func TestLoadSessionHardeningAndTrustedProxies(t *testing.T) {
 	clearWebmailEnv(t)
 	setRequiredKey(t)
-	t.Setenv("WEBMAIL_SESSION_IDLE_TTL", "45m")
-	t.Setenv("WEBMAIL_SESSION_MAX_PER_USER", "2")
-	t.Setenv("WEBMAIL_SERVER_TRUSTED_PROXIES", "10.0.0.0/8, 192.0.2.9")
+	t.Setenv("SQUARESPHERE_SESSION_IDLE_TTL", "45m")
+	t.Setenv("SQUARESPHERE_SESSION_MAX_PER_USER", "2")
+	t.Setenv("SQUARESPHERE_SERVER_TRUSTED_PROXIES", "10.0.0.0/8, 192.0.2.9")
 
 	cfg, err := config.Load("")
 	if err != nil {
@@ -586,14 +616,14 @@ func TestLoadSessionHardeningAndTrustedProxies(t *testing.T) {
 func TestLoadSQLiteBackend(t *testing.T) {
 	clearWebmailEnv(t)
 	setRequiredKey(t)
-	t.Setenv("WEBMAIL_POSTGRES_DSN", "")
+	t.Setenv("SQUARESPHERE_POSTGRES_DSN", "")
 
 	path := writeConfig(t, `
 [storage]
 driver = "sqlite"
 
 [sqlite]
-path = "/var/lib/webmail/webmail.sqlite3"
+path = "/var/lib/squaresphere/squaresphere.sqlite3"
 `)
 
 	cfg, err := config.Load(path)
@@ -603,18 +633,18 @@ path = "/var/lib/webmail/webmail.sqlite3"
 	if cfg.Storage.Driver != "sqlite" {
 		t.Errorf("storage.driver = %q, want sqlite", cfg.Storage.Driver)
 	}
-	if cfg.SQLite.Path != "/var/lib/webmail/webmail.sqlite3" {
+	if cfg.SQLite.Path != "/var/lib/squaresphere/squaresphere.sqlite3" {
 		t.Errorf("sqlite.path = %q, want the configured path", cfg.SQLite.Path)
 	}
 }
 
 // TestLoadStorageEnvOverrides proves the backend selector and SQLite path honour
-// the WEBMAIL_* naming convention.
+// the SQUARESPHERE_* naming convention.
 func TestLoadStorageEnvOverrides(t *testing.T) {
 	clearWebmailEnv(t)
 	setRequiredKey(t)
-	t.Setenv("WEBMAIL_STORAGE_DRIVER", "sqlite")
-	t.Setenv("WEBMAIL_SQLITE_PATH", "/srv/webmail/webmail.sqlite3")
+	t.Setenv("SQUARESPHERE_STORAGE_DRIVER", "sqlite")
+	t.Setenv("SQUARESPHERE_SQLITE_PATH", "/srv/squaresphere/squaresphere.sqlite3")
 
 	cfg, err := config.Load("")
 	if err != nil {
@@ -623,7 +653,7 @@ func TestLoadStorageEnvOverrides(t *testing.T) {
 	if cfg.Storage.Driver != "sqlite" {
 		t.Errorf("storage.driver = %q, want the env value sqlite", cfg.Storage.Driver)
 	}
-	if cfg.SQLite.Path != "/srv/webmail/webmail.sqlite3" {
+	if cfg.SQLite.Path != "/srv/squaresphere/squaresphere.sqlite3" {
 		t.Errorf("sqlite.path = %q, want the env value", cfg.SQLite.Path)
 	}
 }
@@ -633,7 +663,7 @@ func TestLoadStorageEnvOverrides(t *testing.T) {
 func TestLoadRejectsBadTrustedProxy(t *testing.T) {
 	clearWebmailEnv(t)
 	setRequiredKey(t)
-	t.Setenv("WEBMAIL_SERVER_TRUSTED_PROXIES", "not-an-ip")
+	t.Setenv("SQUARESPHERE_SERVER_TRUSTED_PROXIES", "not-an-ip")
 
 	_, err := config.Load("")
 	if err == nil || !strings.Contains(err.Error(), "trusted") {
@@ -681,8 +711,8 @@ encryption_key = "`+devKey+`"
 func TestLoadRetiredKeysFromEnv(t *testing.T) {
 	clearWebmailEnv(t)
 	setRequiredKey(t)
-	t.Setenv("WEBMAIL_SESSION_KEY_ID", "2026-07")
-	t.Setenv("WEBMAIL_SESSION_RETIRED_KEYS", "2026-01:"+retiredKey+", 2025-10:"+devKey)
+	t.Setenv("SQUARESPHERE_SESSION_KEY_ID", "2026-07")
+	t.Setenv("SQUARESPHERE_SESSION_RETIRED_KEYS", "2026-01:"+retiredKey+", 2025-10:"+devKey)
 
 	cfg, err := config.Load("")
 	if err != nil {
@@ -794,13 +824,13 @@ func TestLogLevelSelectsDebug(t *testing.T) {
 		t.Errorf("log.level from file = %v, want debug", level)
 	}
 
-	t.Setenv("WEBMAIL_LOG_LEVEL", "warn")
+	t.Setenv("SQUARESPHERE_LOG_LEVEL", "warn")
 	cfg, err = config.Load("")
 	if err != nil {
-		t.Fatalf("Load with WEBMAIL_LOG_LEVEL: %v", err)
+		t.Fatalf("Load with SQUARESPHERE_LOG_LEVEL: %v", err)
 	}
 	if level, _ := cfg.Log.SlogLevel(); level != slog.LevelWarn {
-		t.Errorf("WEBMAIL_LOG_LEVEL override = %v, want warn", level)
+		t.Errorf("SQUARESPHERE_LOG_LEVEL override = %v, want warn", level)
 	}
 }
 

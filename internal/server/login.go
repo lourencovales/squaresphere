@@ -18,9 +18,9 @@ import (
 	"sync"
 	"time"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/auth"
-	"git.assilvestrar.club/lourenco/webmail/internal/session"
-	"git.assilvestrar.club/lourenco/webmail/internal/web"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/auth"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/session"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/web"
 )
 
 // CSRF uses two tokens with one shape. On the unauthenticated login form a
@@ -33,7 +33,7 @@ const (
 	// csrfCookieName uses the __Host- prefix so the browser binds the cookie to
 	// the exact origin: the prefix is only honoured for a Secure, Path=/,
 	// Domain-less cookie, so a sibling subdomain cannot plant or overwrite it.
-	csrfCookieName = "__Host-webmail_csrf"
+	csrfCookieName = "__Host-squaresphere_csrf"
 	csrfCookieTTL  = time.Hour
 )
 
@@ -45,7 +45,7 @@ const hostCookiePrefix = "__Host-"
 
 // defaultSessionCookieName is the session cookie's name, before the __Host-
 // prefix is added.
-const defaultSessionCookieName = "webmail_session"
+const defaultSessionCookieName = "squaresphere_session"
 
 // genericLoginError is the only message shown for a rejected LOGIN. It is
 // deliberately identical for an unknown account and a wrong password so the
@@ -479,7 +479,7 @@ const fallbackMaxEntries = 10_000
 // What the fallback is worth is bounded and stated here rather than implied:
 //
 //   - It is per process. This deployment is one process (a single systemd unit,
-//     `systemd/webmail.service`; no replica configuration exists), so during an
+//     `systemd/squaresphere.service`; no replica configuration exists), so during an
 //     outage the fallback enforces exactly the budget the durable counter does.
 //     Should the app ever run as N replicas, an outage would give N times the
 //     budget, because each process counts only the attempts it served.

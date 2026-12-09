@@ -24,7 +24,7 @@ if [[ "${1:-}" == "--shrinkage-only" ]]; then
   shift
 fi
 
-profile="${1:-${COVERAGE_OUT:-${TMPDIR:-/tmp}/webmail-coverage.out}}"
+profile="${1:-${COVERAGE_OUT:-${TMPDIR:-/tmp}/squaresphere-coverage.out}}"
 min="${COVERAGE_MIN:-80}"
 
 if (( floor )); then

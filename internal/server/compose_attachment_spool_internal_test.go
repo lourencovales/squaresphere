@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"git.assilvestrar.club/lourenco/webmail/internal/compose"
+	"git.assilvestrar.club/lourenco/squaresphere/internal/compose"
 )
 
 // TestReadAttachmentsSpoolsAndBoundsPeakBytes pins how an upload's payload is
