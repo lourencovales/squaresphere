@@ -535,6 +535,9 @@ const (
 	reasonRung = "an inset or a small cap that does not land on the ladder's first rung (0.25rem); a declaration that already carries a rung token for part of its value keeps the entry for the literal beside it. The ladder is the gap scale, and these numbers are not rungs of it"
 	// reasonPill: the fully rounded shape.
 	reasonPill = "the pill radius: larger than any panel's corner, so a chip or badge can never round into a card"
+	// reasonTruncate: a flexible label gives its space back with an ellipsis,
+	// so a long value degrades the label instead of the row it lives in.
+	reasonTruncate = "a flexible label truncates with an ellipsis: the row's other children keep their size and the label degrades instead"
 	// reasonRowTrack: the fixed tracks a list row grids its cells into.
 	reasonRowTrack = "a list row's track list: the columns the row's cells grid into, which the pane tokens do not describe"
 	// reasonGlyphSquare: the drawn size of one state glyph.
@@ -693,6 +696,12 @@ var rawLengthAllowlist = map[rawLengthKey]string{
 	{".quick-filter-chip", "border-radius", "999px"}: reasonPill,
 	{".search-chip", "border-radius", "999px"}:       reasonPill,
 	{".unread-badge", "border-radius", "999px"}:      reasonPill,
+
+	// reasonTruncate: the folder row degrades its name, never its badge.
+	{".folder-name", "min-width", "0"}:            reasonTruncate,
+	{".folder-name", "text-overflow", "ellipsis"}: reasonTruncate,
+	{".folder-name", "white-space", "nowrap"}:     reasonTruncate,
+	{".unread-badge", "flex-shrink", "0"}:         reasonTruncate,
 
 	// reasonRowTrack: the fixed tracks a list row grids into.
 	{".message-row", "grid-template-columns", "1rem minmax(0, 5.5rem) var(--glyph-cell) minmax(0, 1fr) 4.5rem"}:                                                              reasonRowTrack,

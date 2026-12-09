@@ -154,6 +154,7 @@ func main() {
 	baseFlag := flag.String("base", "", "app base URL (default SQUARESPHERE_SMOKE_BASE or "+appBase+")")
 	outDir := flag.String("out", "shots", "output directory for PNGs")
 	pagesFlag := flag.String("pages", "", "comma-separated subset of pages (default all)")
+	windowFlag := flag.Bool("window", false, "capture the nominal viewport instead of the full document (what the docs images want)")
 	flag.Parse()
 
 	base := *baseFlag
@@ -197,6 +198,7 @@ func main() {
 	// not cost every later image in the same batch. The exit code still reports
 	// the failure once all images have been attempted.
 	var files, failed []string
+	window := *windowFlag
 	for _, vp := range viewports {
 		for _, scheme := range []string{"light", "dark"} {
 			for _, p := range pages {
@@ -205,7 +207,7 @@ func main() {
 				}
 				name := fmt.Sprintf("%s-%dx%d-%s.png", p.name, vp.w, vp.h, scheme)
 				dst := filepath.Join(*outDir, name)
-				if err := capture(base, user, pass, p, vp, scheme, dst); err != nil {
+				if err := capture(base, user, pass, p, vp, scheme, window, dst); err != nil {
 					fmt.Fprintf(os.Stderr, "FAIL %s: %v\n", name, err)
 					failed = append(failed, name)
 					continue
@@ -237,7 +239,7 @@ func main() {
 // capture renders one page at one viewport/scheme into dst. A fresh browser
 // is started per capture so media emulation and viewport cannot leak between
 // shots; the cost is acceptable for a couple of dozen images.
-func capture(base, user, pass string, p page, vp viewport, scheme, dst string) error {
+func capture(base, user, pass string, p page, vp viewport, scheme string, window bool, dst string) error {
 	// A fresh browser per capture, so media emulation and viewport cannot leak
 	// between shots; the cost is acceptable for a couple of dozen images.
 	ctx, cancel := probe.Launch(vp.w, vp.h, 60*time.Second)
@@ -422,18 +424,26 @@ func capture(base, user, pass string, p page, vp viewport, scheme, dst string) e
 		}
 	}
 
-	// A full-page capture needs the layout viewport to be as tall as the
-	// document. `.app-footer` is `position: sticky; bottom: 0`, so with the
-	// viewport left at vp.H Chrome paints it stuck at y = vp.H — across the
-	// middle of every page taller than the window — and a reader of the PNG
-	// cannot tell a footer from a section. Expanding the emulated viewport to
-	// the document height puts the footer at the page's foot, where the page
-	// draws it.
-	if err := expandToDocument(ctx, vp); err != nil {
-		return err
+	var buf []byte
+	if window {
+		// A window capture photographs the nominal viewport: what a reader of
+		// the docs sees at the declared size, the sticky footer stuck at its
+		// foot. Growing the viewport to the document would make every docs
+		// image a tall scroll.
+		buf, err = chromedp.Run(ctx, chromedp.CaptureScreenshot())
+	} else {
+		// A full-page capture needs the layout viewport to be as tall as the
+		// document. `.app-footer` is `position: sticky; bottom: 0`, so with the
+		// viewport left at vp.H Chrome paints it stuck at y = vp.H — across the
+		// middle of every page taller than the window — and a reader of the PNG
+		// cannot tell a footer from a section. Expanding the emulated viewport
+		// to the document height puts the footer at the page's foot, where the
+		// page draws it.
+		if err := expandToDocument(ctx, vp); err != nil {
+			return err
+		}
+		buf, err = chromedp.Run(ctx, chromedp.FullScreenshot(100))
 	}
-
-	buf, err := chromedp.Run(ctx, chromedp.FullScreenshot(100))
 	if err != nil {
 		return err
 	}

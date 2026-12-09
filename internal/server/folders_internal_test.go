@@ -100,6 +100,10 @@ func TestFolderTreeRendersNestedTreeWithUnreadAndSelection(t *testing.T) {
 			{Name: "INBOX.Work", Unread: 1},
 		}},
 		{Name: "Sent", SpecialUse: mailbox.SpecialUseSent},
+		// A folder whose count exceeds the badge's two-digit display: the
+		// badge shows 99+ and keeps the exact count in its title, so a huge
+		// backlog cannot stretch the pill or wrap the folder row.
+		{Name: "Lists", Unread: 131},
 	}}
 	s := folderTestServer(t, src)
 
@@ -110,8 +114,9 @@ func TestFolderTreeRendersNestedTreeWithUnreadAndSelection(t *testing.T) {
 		`>INBOX<`,
 		`>INBOX.Work<`,
 		`>Sent<`,
-		`class="unread-badge">3<`,
-		`class="unread-badge">1<`,
+		`class="unread-badge" title="3 unread">3<`,
+		`class="unread-badge" title="1 unread">1<`,
+		`class="unread-badge" title="131 unread">99+<`,
 		`class="folder-children"`,
 		`data-special-use="1"`,
 	} {
@@ -378,7 +383,7 @@ func TestAttentionFoldersStayOrdinaryFoldersWithoutMove(t *testing.T) {
 		`class="folder-link" id="folder-Reply Later"`,
 		`class="folder-link" id="folder-Set Aside"`,
 		`hx-get="/mail?folder=Reply&#43;Later"`,
-		`class="unread-badge">2<`,
+		`class="unread-badge" title="2 unread">2<`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("mail page missing %q without MOVE:\n%s", want, body)

@@ -16,7 +16,7 @@
      folder, so Back landed on INBOX. */}}
 <a class="{{.Class}}" id="folder-{{.Name}}" href="{{.Href}}" hx-get="{{.Href}}" hx-target="#main" hx-swap="innerHTML" hx-push-url="true" data-special-use="{{.SpecialUse}}"{{if .Selected}} aria-current="page"{{end}}>
 <span class="folder-name">{{.Name}}</span>
-{{if gt .Unread 0}}<span class="unread-badge">{{.Unread}}</span>{{end}}
+{{if gt .Unread 0}}<span class="unread-badge" title="{{.Unread}} unread">{{if gt .Unread 99}}99+{{else}}{{.Unread}}{{end}}</span>{{end}}
 </a>
 {{if .Children}}<ul class="folder-children">
 {{range .Children}}{{template "folder-node" .}}{{end}}

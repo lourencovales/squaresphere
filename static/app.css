@@ -987,6 +987,18 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   color: var(--text);
 }
 
+/* The folder name shrinks before anything else in the row does: a deep,
+ * long mailbox name truncates with an ellipsis while the unread badge keeps
+ * its shape, so no count and no name can wrap the row or push the other
+ * out of it. min-width: 0 is what lets the flex item give its space back —
+ * the default auto floor would hold the name's full content width. */
+.folder-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 /* The current folder takes the selected fill; the weight and the underline are the
  * sheet's one aria-current rule, so the sidebar and the calendar cannot drift. */
 .folder-link[aria-current="page"] {
@@ -1000,6 +1012,7 @@ a:where(.btn-primary, .btn-secondary, .btn-danger, .mail-search-link) {
   padding: 0 var(--space-2);
   font-size: 0.75rem;
   font-weight: 600;
+  flex-shrink: 0;
 }
 
 /* The message rows. A row is a grid with fixed-origin tracks

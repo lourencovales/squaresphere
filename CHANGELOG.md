@@ -53,7 +53,7 @@ preference, the one-binary deployment, delete-to-Trash — is the [v2.0-beta],
   log — commands, responses, and the literal bytes of a desync — with
   credentials redacted positionally, so the `( `-shaped desyncs that need a
   wire dump to diagnose are capturable in production.
-- **The docs' screenshots are re-captured** on the renamed build.
+- **The docs' screenshots are re-captured** on the renamed build — mail, the reader, calendar and contacts, at the window the grammar declares them for.
 
 <!-- /release-body -->
 
