@@ -139,12 +139,19 @@ var version = "dev"
 // plus the client identity the connections announce when the server advertises
 // RFC 2971's ID (ADR-0031). One helper, so the auth probe, the connection
 // registry and the IDLE watchers announce the same identity.
-func imapClientConfig(cfg *config.Config) imap.Config {
-	return imap.Config{
+func imapClientConfig(cfg *config.Config, level slog.Level) imap.Config {
+	wire := imap.Config{
 		Host: cfg.IMAP.Host,
 		Port: cfg.IMAP.Port,
 		ID:   imap.IDData{Name: "webmail", Version: version},
 	}
+	if level == slog.LevelDebug {
+		// At debug the IMAP wire itself is part of the diagnostic surface: the
+		// 2026-12-09 desync incident ended at "which exact bytes", which needs
+		// the raw exchange. The writer redacts LOGIN/AUTHENTICATE arguments.
+		wire.WireDebug = imap.NewWireDebugWriter()
+	}
+	return wire
 }
 
 // wantsVersion reports whether args ask the process to print its version and
@@ -222,7 +229,7 @@ func run(ctx context.Context) error {
 	defer backend.Close()
 
 	registry, err := imap.NewRegistry(
-		imapClientConfig(cfg),
+		imapClientConfig(cfg, level),
 		imap.RegistryOptions{Pool: imap.PoolOptions{MaxConns: cfg.IMAP.PoolSize}},
 	)
 	if err != nil {
@@ -236,7 +243,7 @@ func run(ctx context.Context) error {
 	// the connection budget.
 	realtimeWatchers := server.NewWatcherManager(
 		server.NewIMAPWatcherFactory(
-			imapClientConfig(cfg),
+			imapClientConfig(cfg, level),
 			imap.WatcherOptions{},
 		),
 		server.WatcherManagerOptions{
@@ -288,7 +295,7 @@ func run(ctx context.Context) error {
 		server.WithAuth(server.AuthConfig{
 			Sessions:   backend.Sessions,
 			Vault:      vault,
-			Auth:       auth.New(imapClientConfig(cfg)),
+			Auth:       auth.New(imapClientConfig(cfg, level)),
 			Users:      backend.Users,
 			Failures:   backend.Failures,
 			Pools:      registry,

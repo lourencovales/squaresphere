@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"mime"
 	"net"
@@ -66,6 +67,11 @@ type Config struct {
 	// ID is the client identity announced after LOGIN when the server advertises
 	// RFC 2971's ID extension (Identify). A zero Name announces nothing.
 	ID IDData
+	// WireDebug, when non-nil, receives the raw IMAP wire — both directions —
+	// for every connection dialed with this config, through the library's
+	// DebugWriter hook. Production passes a redacting, debug-level writer (see
+	// NewWireDebugWriter); nil is the default and logs nothing.
+	WireDebug io.Writer
 }
 
 // Client is a single IMAP connection created by Dial.
@@ -110,6 +116,7 @@ func Dial(cfg Config) (*Client, error) {
 		Dialer:                cfg.dialer(),
 		WordDecoder:           WordDecoder(),
 		UnilateralDataHandler: cfg.UnilateralDataHandler,
+		DebugWriter:           cfg.WireDebug,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrDial, addr, err)
