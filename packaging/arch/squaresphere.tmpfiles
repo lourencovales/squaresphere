@@ -1,0 +1,5 @@
+# /etc/squaresphere holds the deployment config and the secrets env file
+# (squaresphere.env, chmod 600, owned by root — see docs/deployment.md).
+# The group is the service user's, so the unit can read nothing here: the env
+# file is read once by systemd at start, not by the process.
+d /etc/squaresphere 0750 root squaresphere - -

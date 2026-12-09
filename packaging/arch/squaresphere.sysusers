@@ -1,0 +1,4 @@
+# The service user the packaged unit runs as. No home: state lives in
+# /var/lib/squaresphere (StateDirectory), secrets in /etc/squaresphere.
+u squaresphere - "Squaresphere webmail server" /var/lib/squaresphere
+g squaresphere -

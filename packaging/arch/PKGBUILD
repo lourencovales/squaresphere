@@ -1,0 +1,74 @@
+# Maintainer: Lourenço <github@assilvestrar.club>
+#
+# Builds from main with a git-describe version, so an update on an Arch box
+# (makepkg -Cfo or an AUR helper) picks up the newest history and the version
+# string names the exact commit. For a pinned release build, change the source
+# to #tag=v$pkgver and set pkgver to the tag without its leading v.
+#
+# CGO_ENABLED=0: the server is pure Go — the embedded SQLite backend is
+# modernc's CGO-free driver — so the guideline's CGO_CFLAGS/-linkmode=external
+# block does not apply and the internal linker produces the PIE.
+
+pkgname=squaresphere
+pkgver=2.0.0
+pkgrel=1
+pkgdesc="Self-hosted IMAP/SMTP webmail: Go + htmx, one binary"
+arch=(x86_64 aarch64)
+url="https://git.assilvestrar.club/lourenco/squaresphere"
+license=(MIT)
+makedepends=(go git)
+source=("$pkgname::git+https://git.assilvestrar.club/lourenco/squaresphere.git#branch=main")
+sha256sums=(SKIP)
+options=()
+
+pkgver() {
+  cd "$pkgname"
+  git describe --long --tags | sed 's/^v//; s/-/./g'
+}
+
+prepare() {
+  cd "$pkgname"
+  mkdir -p build
+  export GOPATH="${srcdir}"
+  go mod download -modcacherw
+}
+
+build() {
+  cd "$pkgname"
+  export CGO_ENABLED=0
+  export GOPATH="${srcdir}"
+  export GOFLAGS="-buildmode=pie -trimpath -mod=readonly -modcacherw"
+  go build -o build ./cmd/squaresphere ./cmd/squaresphere-migrate-store ./cmd/squaresphere-rotate-key
+}
+
+# check() runs the unit suite; the Postgres-backed integration tests skip
+# themselves without a live DSN, so a build box needs no database. CI owns the
+# full gate.
+check() {
+  cd "$pkgname"
+  export GOPATH="${srcdir}"
+  go test ./...
+}
+
+package() {
+  cd "$pkgname"
+  install -Dm755 build/squaresphere "$pkgdir"/usr/bin/squaresphere
+  install -Dm755 build/squaresphere-migrate-store "$pkgdir"/usr/bin/squaresphere-migrate-store
+  install -Dm755 build/squaresphere-rotate-key "$pkgdir"/usr/bin/squaresphere-rotate-key
+
+  # The repo unit names /usr/local/bin, the manual runbook's path; a packaged
+  # binary lives in /usr/bin, so the packaged unit is adapted here.
+  install -Dm644 systemd/squaresphere.service \
+    "$pkgdir"/usr/lib/systemd/system/squaresphere.service
+  sed -i 's|/usr/local/bin/squaresphere|/usr/bin/squaresphere|g' \
+    "$pkgdir"/usr/lib/systemd/system/squaresphere.service
+
+  install -Dm644 config.example.toml \
+    "$pkgdir"/usr/share/doc/squaresphere/config.example.toml
+  install -Dm644 README.md "$pkgdir"/usr/share/doc/squaresphere/README.md
+  install -Dm644 LICENSE "$pkgdir"/usr/share/licenses/squaresphere/LICENSE
+  install -Dm644 packaging/arch/squaresphere.sysusers \
+    "$pkgdir"/usr/lib/sysusers.d/squaresphere.conf
+  install -Dm644 packaging/arch/squaresphere.tmpfiles \
+    "$pkgdir"/usr/lib/tmpfiles.d/squaresphere.conf
+}
