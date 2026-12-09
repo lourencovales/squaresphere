@@ -8,8 +8,16 @@ released version needs a heading in exactly that form and exactly one marker.
 
 ## [v2.0] - unreleased
 
-Entries land here as they ship; the beta's content is the [v2.0-beta] section
-below, and this section carries what changes after that tag.
+Entries land here as they ship; the betas' content is the [v2.0-beta] and
+[v2.0-beta-2] sections below, and this section carries what changes after
+that tag.
+
+## [v2.0-beta-2] - 2026-12-09
+
+<a id="release-v2.0-beta-2"></a>
+
+The 2.0 contract reset and its ratified tickets, landed after the
+[v2.0-beta] tag.
 
 - **Contract — the v2.0 contract replaces the v1.0 contract.**
   [`docs/compatibility.md`](docs/compatibility.md) is rewritten around one
@@ -98,6 +106,8 @@ below, and this section carries what changes after that tag.
   A deployment whose server lacks either now fails at sign-in with a message
   an operator can act on, rather than degrading after sign-in with nothing in
   the interface to explain it.
+
+<!-- /release-body -->
 
 ## [v2.0-beta] - 2026-12-08
 
