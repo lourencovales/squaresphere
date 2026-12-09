@@ -52,8 +52,11 @@ go build -o /usr/local/bin/webmail-migrate-store ./cmd/webmail-migrate-store
 go build -o /usr/local/bin/webmail-rotate-key ./cmd/webmail-rotate-key
 ```
 
-`cmd/webmail` is the server; `cmd/migrate` applies pending Postgres migrations
-and exits; `cmd/webmail-migrate-store` copies a SQLite deployment's data into
+`cmd/webmail` is the server — and the only binary a routine deployment needs:
+it applies pending Postgres migrations itself at startup (ADR-0033), so the
+schema a server talks to is migrated by that very server. `cmd/migrate` is the
+manual runner, off the required path (see the schema section below);
+`cmd/webmail-migrate-store` copies a SQLite deployment's data into
 Postgres ([Migrating SQLite to Postgres](#migrating-sqlite-to-postgres)) and is only needed for that one-time move;
 `cmd/webmail-rotate-key` re-encrypts the session vault when you rotate the
 session encryption key ([Rotating the session encryption key](configuration.md#rotating-the-session-encryption-key)),
@@ -84,34 +87,52 @@ CREATE DATABASE webmail OWNER webmail;
 SQL
 ```
 
-Then apply the migrations. They live in `migrations/postgres/` (embedded in the
-`webmail-migrate` binary), are applied in ascending version order, and are
-idempotent — the runner records applied versions in a `schema_migrations` table
-and skips them on later runs.
+Then apply the migrations — or rather, know that you usually don't have to:
+since ADR-0033 the **server applies pending Postgres migrations itself at
+startup** (the default; `storage.auto_migrate = false` declines it). The first
+start against an empty database creates the full schema; a later start against
+an older schema migrates it before the listener opens. The runner is
+idempotent — it records applied versions in a `schema_migrations` table and
+skips them on later runs — and takes the migration advisory lock inside its own
+transaction, so a starting server and an explicit run serialize rather than
+race. The manual run is still available, for an explicit, journaled DDL step or
+when `auto_migrate` is off:
+
+The environment form loads the full configuration exactly as the server does,
+so it also enforces the one required value, `session.encryption_key`
+([Configure the process](#configure-the-process) below). Generate the key now
+and reuse it when you get there:
 
 ```sh
+openssl rand -base64 32   # → WEBMAIL_SESSION_ENCRYPTION_KEY
+```
+
+```sh
+WEBMAIL_SESSION_ENCRYPTION_KEY='<paste the base64 value>' \
 WEBMAIL_POSTGRES_DSN='postgres://webmail:change-me@127.0.0.1:5432/webmail?sslmode=disable' \
   /usr/local/bin/webmail-migrate
 ```
 
-The migration flag is `-dsn`, and it defaults to `$WEBMAIL_POSTGRES_DSN`, so the
-two forms are equivalent:
+The `-dsn` flag instead opens the database directly, without loading the
+configuration, so that form needs no session key — only the DSN:
 
 ```sh
 /usr/local/bin/webmail-migrate -dsn 'postgres://...'
 ```
 
 The schema created by `migrations/postgres/0001_init.sql` …
-`0013_render_cache_lifecycle.sql` (the SQLite set runs to
-`0014_render_cache_lifecycle.sql`, offset by one because of its `0008` FTS
+`0015_user_theme.sql` (the SQLite set runs to
+`0016_user_theme.sql`, offset by one because of its `0008` FTS
 index) covers `users`, `sessions` (the encrypted password vault), `mailbox_index`
 (with its `syncing` marker), the `envelope_cache`, login rate-limit counters,
-the `identities` table, per-user settings and `calendar_prefs` (per-calendar
+the `identities` table, per-user settings — including the interface theme
+(`theme`) — and `calendar_prefs` (per-calendar
 colour and visibility; the calendar events themselves live on the CalDAV
-server), and the persisted `message_render` cache. The
-server does **not** run migrations itself,
-so always run `webmail-migrate` before starting a new binary (the provided
-systemd unit does this in `ExecStartPre`).
+server), and the persisted `message_render` cache. Because the server
+migrates itself at startup, keep `webmail-migrate` in lockstep with the server
+binary when you do run it by hand: both embed the migration set, and a migrate
+binary older than the server reports "up to date" while the server knows
+columns the database does not have.
 
 ### Configure the process
 
@@ -122,7 +143,7 @@ with an error naming the setting. Start from `config.example.toml`.
 
 The **only required value** is `session.encryption_key`. It must be base64 of
 exactly 32 bytes (AES-256) and is best supplied via the environment rather than
-the file:
+the file — if you followed the migration step above you already generated one:
 
 ```sh
 openssl rand -base64 32   # → WEBMAIL_SESSION_ENCRYPTION_KEY
@@ -425,11 +446,14 @@ Migrations are forward-only, and `migrations/schema_test.go`'s
 release that ships one says so in its notes first.
 
 1. Take a backup ([Back up and restore](#back-up-and-restore)) and keep it —
-   `webmail-migrate` does not write a dump for you.
+   the backup is your only rollback; no supported downgrade exists.
 2. Stop the service: `sudo systemctl stop webmail`.
-3. Replace the binaries ([Install](#1-install)) and run `/usr/local/bin/webmail-migrate`,
-   or let the unit's `ExecStartPre` do it. On SQLite the schema is applied at
-   startup instead, so there is no separate migration step.
+3. Replace the binaries ([Install](#1-install)). The server applies pending
+   Postgres migrations itself at startup (ADR-0033) — no separate step. On
+   SQLite the schema is applied at startup the same way; if you set
+   `storage.auto_migrate = false`, run `/usr/local/bin/webmail-migrate` (or the
+   unit's `ExecStartPre`) before starting, and keep it in lockstep with the
+   server binary.
 4. `sudo systemctl restart webmail`, then check that `GET /readyz` returns `200`
    ([Verify it works](#3-verify-it-works)) before returning the instance to
    rotation.
@@ -462,8 +486,9 @@ lives in Dovecot). An existing Postgres deployment is not moved to SQLite by the
 app — Postgres is the scale answer, and the supported direction is the reverse
 (SQLite → Postgres).
 
-The app creates the schema on first start, so `ExecStartPre=/usr/local/bin/webmail-migrate`
-in the systemd unit is a harmless idempotent re-run for SQLite; keep it.
+The app creates the schema on first start. The unit ships without an
+`ExecStartPre` migrate step: the server migrates itself at startup (ADR-0033),
+and on SQLite the schema application is part of opening the database file.
 
 ### Hard constraints
 
@@ -647,10 +672,11 @@ rows directly with raw SQL because the repositories cannot enumerate a table.
    The `[sqlite]` settings can stay; they are ignored unless the driver is
    `sqlite`.
 
-6. **Start the server.** `sudo systemctl start webmail`. The unit's
-   `ExecStartPre=/usr/local/bin/webmail-migrate` re-applies the Postgres
-   migrations (the store tool already did, but this is idempotent), and logins
-   resume against the same accounts, sessions, and preferences.
+6. **Start the server.** `sudo systemctl start webmail`. The server applies
+   the pending Postgres migrations itself at startup (ADR-0033) — the store
+   tool already brought the destination schema up, so this is an idempotent
+   re-run — and logins resume against the same accounts, sessions, and
+   preferences.
 
 To roll back before anyone logs in on Postgres, stop the server, set
 `storage.driver = "sqlite"` again, and start it — the original file and backup
