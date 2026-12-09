@@ -77,6 +77,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Storage.Driver != "postgres" {
 		t.Errorf("storage.driver = %q, want the postgres default", cfg.Storage.Driver)
 	}
+	if !cfg.Storage.AutoMigrate {
+		t.Errorf("storage.auto_migrate = false, want the true default (ADR-0033: the default path must be the one that just works)")
+	}
 	if cfg.Session.CookieName != "webmail_session" || cfg.Session.TTL.Std() != 24*time.Hour {
 		t.Errorf("session defaults = %+v", cfg.Session)
 	}
@@ -200,6 +203,7 @@ func TestLoadEnvOverridesFile(t *testing.T) {
 	t.Setenv("WEBMAIL_SMTP_TLS_MODE", "implicit")
 	t.Setenv("WEBMAIL_SESSION_TTL", "90m")
 	t.Setenv("WEBMAIL_SESSION_ENCRYPTION_KEY", devKey)
+	t.Setenv("WEBMAIL_AUTO_MIGRATE", "false")
 	t.Setenv("WEBMAIL_LIMITS_PAGE_SIZE", "100")
 	t.Setenv("WEBMAIL_CARDDAV_URL", "https://env-dav.test/radicale/")
 	t.Setenv("WEBMAIL_CARDDAV_ADDRESS_BOOK_NAME", "env-contacts")
@@ -240,6 +244,9 @@ page_size = 25
 	}
 	if cfg.Session.TTL.Std() != 90*time.Minute {
 		t.Errorf("session.ttl = %v, want 90m", cfg.Session.TTL.Std())
+	}
+	if cfg.Storage.AutoMigrate {
+		t.Errorf("storage.auto_migrate = true, want the env override false")
 	}
 	if cfg.Limits.PageSize != 100 {
 		t.Errorf("limits.page_size = %d, want 100", cfg.Limits.PageSize)

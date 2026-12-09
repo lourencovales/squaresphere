@@ -207,7 +207,8 @@ func run(ctx context.Context) error {
 	startupCtx, cancelStartup := context.WithTimeout(ctx, startupTimeout)
 	defer cancelStartup()
 	backend, err := storage.Open(startupCtx, storage.Config{
-		Driver: cfg.Storage.Driver,
+		Driver:      cfg.Storage.Driver,
+		AutoMigrate: cfg.Storage.AutoMigrate,
 		Postgres: storage.PostgresConfig{
 			DSN:      cfg.Postgres.DSN,
 			MaxConns: cfg.Postgres.MaxConns,

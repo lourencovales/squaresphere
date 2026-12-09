@@ -57,6 +57,7 @@ installs, using the CGO-free driver. See
 | Key | Env | Default | Notes |
 | --- | --- | --- | --- |
 | `driver` | `WEBMAIL_STORAGE_DRIVER` | `postgres` | `postgres` or `sqlite`. Any other value fails validation. |
+| `auto_migrate` | `WEBMAIL_AUTO_MIGRATE` | `true` | The server applies pending Postgres migrations itself at startup (ADR-0033), so a deployment is one binary. Set `false` to keep the DDL step an explicit `webmail-migrate` run. Governs the Postgres auto-apply; SQLite's schema application is part of opening the database file and cannot be declined. |
 
 ## `[postgres]`
 

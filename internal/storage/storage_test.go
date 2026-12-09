@@ -1,9 +1,15 @@
 package storage_test
 
 import (
+	"context"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/storage"
 )
@@ -35,6 +41,97 @@ func TestOpenSQLiteCreatesSchemaAndRepositories(t *testing.T) {
 	if err := backend.Migrate(t.Context()); err != nil {
 		t.Errorf("Migrate (idempotent re-run): %v", err)
 	}
+}
+
+// testPostgresSchema creates a private schema on the dev database and returns
+// the DSN (the env DSN, which the caller suffixes with the schema's
+// search_path) and the schema name, dropped on cleanup — the same isolation the
+// store tests use, so tests never touch the shared public tables.
+func testPostgresSchema(t *testing.T) (dsn, schema string) {
+	t.Helper()
+	dsn = os.Getenv("WEBMAIL_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("WEBMAIL_POSTGRES_DSN is not set; skipping Postgres-backed storage tests")
+	}
+	ctx := t.Context()
+	schema = fmt.Sprintf("storage_test_%d", time.Now().UnixNano())
+
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect admin pool: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		pool.Close()
+		t.Fatalf("create schema %s: %v", schema, err)
+	}
+	t.Cleanup(func() {
+		dropCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := pool.Exec(dropCtx, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
+			t.Errorf("drop schema %s: %v", schema, err)
+		}
+		pool.Close()
+	})
+	return dsn, schema
+}
+
+// TestOpenPostgresAutoMigrates pins the server's startup migration (ADR-0033):
+// opening a Postgres backend with AutoMigrate applies the pending migrations to
+// an empty schema, so the running schema always matches the binary's embedded
+// set and a forgotten migrate step cannot meet a save with a missing column.
+// The opt-out leaves the schema unmigrated, because the operator who sets it
+// keeps the DDL step an explicit webmail-migrate run.
+func TestOpenPostgresAutoMigrates(t *testing.T) {
+	dsn, schema := testPostgresSchema(t)
+
+	t.Run("default applies the pending migrations", func(t *testing.T) {
+		backend, err := storage.Open(t.Context(), storage.Config{
+			Driver:      storage.DriverPostgres,
+			AutoMigrate: true,
+			Postgres:    storage.PostgresConfig{DSN: dsn + "&search_path=" + schema},
+		})
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		defer backend.Close()
+		// The settings table is a migration product, not part of any pre-open
+		// DDL: its presence is the proof the schema was applied, and a working
+		// round trip through it is the proof the schema matches the binary.
+		uid, err := backend.Users.EnsureUser(t.Context(), "auto-migrate@example.org")
+		if err != nil {
+			t.Fatalf("EnsureUser: %v", err)
+		}
+		if _, err := backend.Settings.GetUserSettings(t.Context(), uid); err != nil {
+			t.Fatalf("GetUserSettings against the auto-migrated schema: %v", err)
+		}
+	})
+
+	t.Run("opt-out leaves the schema unmigrated", func(t *testing.T) {
+		backend, err := storage.Open(t.Context(), storage.Config{
+			Driver:      storage.DriverPostgres,
+			AutoMigrate: false,
+			Postgres:    storage.PostgresConfig{DSN: dsn + "&search_path=" + schema},
+		})
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		defer backend.Close()
+		if _, err := backend.Settings.GetUserSettings(t.Context(), 1); err == nil {
+			t.Error("GetUserSettings on an unmigrated schema succeeded; the opt-out did not leave the DDL to the explicit step")
+		}
+	})
+
+	t.Run("the applied schema is idempotent on re-open", func(t *testing.T) {
+		backend, err := storage.Open(t.Context(), storage.Config{
+			Driver:      storage.DriverPostgres,
+			AutoMigrate: true,
+			Postgres:    storage.PostgresConfig{DSN: dsn + "&search_path=" + schema},
+		})
+		if err != nil {
+			t.Fatalf("re-open over a migrated schema: %v", err)
+		}
+		defer backend.Close()
+	})
 }
 
 // TestOpenRejectsUnknownDriver proves an unrecognised driver fails at the seam

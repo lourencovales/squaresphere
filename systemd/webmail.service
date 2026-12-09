@@ -1,9 +1,10 @@
 # systemd unit for the webmail server.
 #
-# Install to /etc/systemd/system/webmail.service. The binaries are expected at
-# /usr/local/bin/webmail and /usr/local/bin/webmail-migrate; the configuration
-# file and secrets live in /etc/webmail/webmail.env (chmod 600, owned by root).
-# See docs/deployment.md for the full runbook.
+# Install to /etc/systemd/system/webmail.service. The server binary is expected
+# at /usr/local/bin/webmail and applies its pending database migrations at
+# startup (ADR-0033), so it is the only binary a routine deployment needs; the
+# configuration file and secrets live in /etc/webmail/webmail.env (chmod 600,
+# owned by root). See docs/deployment.md for the full runbook.
 [Unit]
 Description=Webmail (self-hosted IMAP/SMTP webmail)
 After=network-online.target
@@ -15,9 +16,10 @@ User=webmail
 Group=webmail
 # WEBMAIL_CONFIG, WEBMAIL_SESSION_ENCRYPTION_KEY, WEBMAIL_POSTGRES_DSN, ...
 EnvironmentFile=/etc/webmail/webmail.env
-# Migrations are idempotent, so applying them on every start is safe and keeps
-# the schema current after a binary upgrade; a failed migration aborts the start.
-ExecStartPre=/usr/local/bin/webmail-migrate
+# The server applies pending Postgres migrations itself at startup (ADR-0033),
+# so no separate migrate step is needed. An operator who sets
+# storage.auto_migrate = false adds ExecStartPre=/usr/local/bin/webmail-migrate
+# here to keep the DDL step explicit; a failed migration aborts the start.
 ExecStart=/usr/local/bin/webmail
 Restart=on-failure
 RestartSec=5s

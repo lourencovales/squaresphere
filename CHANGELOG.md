@@ -16,9 +16,13 @@ that tag.
   page gains a Theme control — follow the operating system (the previous and
   still-default behaviour), light, or dark — stored with the account and
   rendered server-side, so the choice follows the reader across devices with
-  no flash before first paint. Ships one migration
-  (`0015_user_theme.sql`; SQLite `0016`), applied by the usual
-  `webmail-migrate` step.
+  no flash before first paint.
+- **The deployment is one binary** (ADR-0033): the server applies pending
+  Postgres migrations itself at startup — the default — so a release is copy
+  `webmail`, restart. `storage.auto_migrate = false` keeps the DDL step an
+  explicit `webmail-migrate` run for operators who want it. The stale-
+  migrate-binary failure mode (a migrate older than the server reporting "up
+  to date") is off the required path.
 - **j and k walk adjacent messages while one is open**, the way they move the
   cursor in the list, clicking the view's rendered Previous/Next controls;
   the mode bar shows the hints only where neighbours exist.

@@ -152,6 +152,12 @@ type SMTP struct {
 // names in internal/storage.
 type Storage struct {
 	Driver string `toml:"driver"` // postgres or sqlite
+	// AutoMigrate has the server apply pending database migrations itself at
+	// startup (ADR-0033), so a deployment is one binary. Default true; set
+	// false to keep the DDL step an explicit `webmail-migrate` run. The knob
+	// governs the Postgres auto-apply: SQLite's schema application is part of
+	// opening the database file and cannot be declined.
+	AutoMigrate bool `toml:"auto_migrate"`
 }
 
 // SQLite configures the embedded SQLite backend selected by
@@ -275,7 +281,8 @@ func Defaults() Config {
 			DialTimeout: Duration(10 * time.Second),
 		},
 		Storage: Storage{
-			Driver: "postgres",
+			Driver:      "postgres",
+			AutoMigrate: true,
 		},
 		Postgres: Postgres{
 			DSN:      "postgres://webmail:webmail@localhost:5432/webmail?sslmode=disable",
@@ -519,6 +526,9 @@ func applyEnv(cfg *Config) error {
 	}
 
 	envString("WEBMAIL_STORAGE_DRIVER", &cfg.Storage.Driver)
+	if err := envBool("WEBMAIL_AUTO_MIGRATE", &cfg.Storage.AutoMigrate); err != nil {
+		return err
+	}
 
 	envString("WEBMAIL_POSTGRES_DSN", &cfg.Postgres.DSN)
 	if err := envInt32("WEBMAIL_POSTGRES_MAX_CONNS", &cfg.Postgres.MaxConns); err != nil {

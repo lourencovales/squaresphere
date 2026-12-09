@@ -28,6 +28,11 @@ const (
 type Config struct {
 	// Driver is the backend to open: DriverPostgres or DriverSQLite.
 	Driver string
+	// AutoMigrate has the Postgres backend apply its pending migrations as part
+	// of Open (ADR-0033), so a deployment is one binary. SQLite always applies
+	// its schema while opening — the knob cannot decline that, because an
+	// embedded database without its schema is not a database.
+	AutoMigrate bool
 	// Postgres holds the connection settings for the Postgres driver.
 	Postgres PostgresConfig
 	// SQLite holds the settings for the SQLite driver.
@@ -195,12 +200,33 @@ func (b *Backend) Ping(ctx context.Context) error {
 // verifies connectivity before returning; a backend that fails to open releases
 // its own resources before returning the error.
 func Open(ctx context.Context, cfg Config) (*Backend, error) {
+	var (
+		backend *Backend
+		err     error
+	)
 	switch cfg.Driver {
 	case DriverPostgres:
-		return openPostgres(ctx, cfg.Postgres)
+		backend, err = openPostgres(ctx, cfg.Postgres)
 	case DriverSQLite:
-		return openSQLite(ctx, cfg.SQLite)
+		backend, err = openSQLite(ctx, cfg.SQLite)
 	default:
 		return nil, fmt.Errorf("storage driver %q is not recognised: must be %q or %q", cfg.Driver, DriverPostgres, DriverSQLite)
 	}
+	if err != nil {
+		return nil, err
+	}
+	// ADR-0033: the server applies its own pending Postgres migrations, so a
+	// deployment is one binary and a forgotten migrate step cannot meet the
+	// running schema with a save the new columns do not exist for. The runner
+	// is idempotent and takes the advisory lock inside its own transaction, so
+	// an overlap between a starting server and an explicit webmail-migrate is
+	// serialized, not raced. SQLite migrated during open; the call is skipped
+	// there because there is nothing left to decline or repeat.
+	if cfg.AutoMigrate && cfg.Driver == DriverPostgres {
+		if err := backend.Migrate(ctx); err != nil {
+			backend.Close()
+			return nil, fmt.Errorf("apply pending migrations: %w", err)
+		}
+	}
+	return backend, nil
 }

@@ -1,6 +1,10 @@
 // Command migrate applies pending database migrations and exits. It is the
-// deployment counterpart to the storage seam's migration runner: startup wiring
-// stays in cmd/webmail, while schema changes run as their own step.
+// manual counterpart to the storage seam's migration runner: since ADR-0033 the
+// server applies pending migrations itself at startup (the default), so this
+// command is off the required deployment path — an operator opts out with
+// storage.auto_migrate = false and runs it by hand, or uses it for an explicit,
+// journaled DDL step. Its staleness relative to the server binary can no
+// longer break a deploy, because the server no longer depends on it.
 //
 // The backend is selected by the configuration (storage.driver), exactly as the
 // server selects it, so a Postgres or SQLite deployment uses the same command.

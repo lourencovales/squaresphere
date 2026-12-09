@@ -69,3 +69,4 @@ tests code, not prose, and the index was the last bookkeeping test standing. An
 unindexed ADR is now a review finding. A superseded or rejected decision changes
 its status in the same commit that changes its own status line.
 | [0032](0032-manual-theme-preference.md) | Make the interface theme a per-account preference rendered server-side as `data-theme` on the document root, with the empty default still following `prefers-color-scheme`; each palette is restated once under its override and a sync test keeps the copies identical. | accepted (v2.0) |
+| [0033](0033-startup-auto-migrate.md) | Have the server apply its pending Postgres migrations at startup through the shared runner (advisory-locked, idempotent), with `storage.auto_migrate = false` to keep the DDL step an explicit `webmail-migrate` run; a deployment is one binary again. | accepted (v2.0) |
