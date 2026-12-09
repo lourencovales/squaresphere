@@ -24,7 +24,9 @@
 //   x          toggle the focused row's selection (dispatches
 //              webmail:selection-toggle for static/selection.js)
 //   ;          focus the list's action bar ([data-bulk-actions])
-//   /          focus the folder's quick filter (#quick-filter-q)
+//   /          focus the folder's quick filter (#quick-filter-q); claimed on
+//              every surface, because Firefox opens its own quick-find bar on
+//              / when the key is left unprevented
 //   Ctrl+K     open the dedicated search page (Meta+K on macOS; Ctrl+Shift+K is
 //              not bound)
 //   Esc        the ladder: close the help dialog when it is open, otherwise
@@ -402,7 +404,15 @@
         focusActions();
         break;
       case "/":
-        if (!focusQuickFilter()) return;
+        // Firefox binds / to its own quick-find bar, and on surfaces without
+        // the quick filter this key used to fall through unprevented — so the
+        // browser's find bar opened over the app, and keyboard filtering was
+        // unreachable in Firefox. The key is the app's filtering convention
+        // (Gmail, GitHub), so it is claimed on every surface: focus the quick
+        // filter where one exists, and swallow the browser's elsewhere.
+        // Typing a slash inside a field is unaffected: isTyping returned
+        // before the switch.
+        focusQuickFilter();
         break;
       case "Escape":
         // Whatever is on top goes first: an open help dialog closes and leaves
