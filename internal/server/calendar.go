@@ -685,6 +685,7 @@ func (s *Server) handleCalendarSave(w http.ResponseWriter, r *http.Request) {
 		}
 		sent := buildPage(eventForm{Timezone: defaultTimezone(user)}, false)
 		sent.Notice = "Invitation sent."
+		setCalendarPushHeader(w, sent, viewerLocation(user))
 		s.renderCalendar(w, r, sent)
 		return
 	}
@@ -722,6 +723,7 @@ func (s *Server) handleCalendarSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	saved.Notice = "Event saved."
+	setCalendarPushHeader(w, saved, viewerLocation(user))
 	s.renderCalendar(w, r, saved)
 }
 
@@ -1021,6 +1023,7 @@ func (s *Server) handleCalendarDelete(w http.ResponseWriter, r *http.Request) {
 	// rendered list.
 	deleted := s.calendarView(r.Context(), user, eventForm{Timezone: defaultTimezone(user)}, false)
 	deleted.Notice = "Event deleted."
+	setCalendarPushHeader(w, deleted, viewerLocation(user))
 	s.renderCalendar(w, r, deleted)
 }
 
@@ -2285,6 +2288,18 @@ func shiftAnchor(view calendarView, anchor time.Time, steps int) time.Time {
 // calendarHref builds a bookmarkable link to a view anchored at date.
 func calendarHref(view calendarView, date time.Time) string {
 	return "/calendar?view=" + string(view) + "&date=" + date.Format(anchorLayout)
+}
+
+// setCalendarPushHeader names, in htmx's HX-Push-Url header, the page a POST
+// response re-rendered. A swap-in push is an attribute on the requesting
+// control, which a form post does not have; without the header the address bar
+// keeps naming the edit or confirmation page the form was submitted from while
+// the pane shows the rebuilt grid, so Back reopens the form the user just left
+// and a reload resurrects it. The page's own View and AnchorDate are the
+// canonical location it rendered, so the header is derived from them.
+func setCalendarPushHeader(w http.ResponseWriter, page agendaPage, viewer *time.Location) {
+	anchor, _ := parseAnchorDate(page.AnchorDate, viewer)
+	w.Header().Set("HX-Push-Url", calendarHref(parseCalendarView(page.View), anchor))
 }
 
 // newEventHref builds the create-form link a day cell opens, carrying the

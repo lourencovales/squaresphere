@@ -20,7 +20,7 @@
 {{if .Error}}<p class="message-error status status-error" role="alert">{{.Error}}</p>
 {{else}}{{if .Status}}<p class="message-status" role="status">{{.Status}}</p>{{end}}{{if .Warning}}<p class="message-warning" role="status">{{.Warning}}</p>{{end}}<div class="mail-count-row">
 <p class="mail-count" id="mail-count" role="status"><span class="mail-count-total">{{.Total}} messages</span>{{if .Filtering}} <span class="mail-count-matches">{{.Matches}} matches</span>{{end}}</p>
-{{if .Filtering}}<a class="quick-filter-clear" href="{{.ClearFilterURL}}" hx-get="{{.ClearFilterURL}}" hx-target="#main" hx-swap="innerHTML">Clear filter</a>{{end}}
+{{if .Filtering}}<a class="quick-filter-clear" href="{{.ClearFilterURL}}" hx-get="{{.ClearFilterURL}}" hx-target="#main" hx-swap="innerHTML" hx-push-url="true">Clear filter</a>{{end}}
 </div>
 {{if .Syncing}}<p class="message-syncing" role="status">{{.SyncingLabel}}</p>{{end}}
 {{if .Messages}}{{if .Bulk}}<form id="bulk-form" class="bulk-form" method="post" action="{{.BulkFlagURL}}" hx-post="{{.BulkFlagURL}}" hx-select="#message-list" hx-target="#message-list" hx-swap="outerHTML" hx-indicator="#message-list-loading">

@@ -134,7 +134,7 @@
 {{if .Draft.Available}}
 <p class="compose-draft-summary">You have a saved draft{{if .Draft.Subject}}: &ldquo;{{.Draft.Subject}}&rdquo;{{end}}{{if .Draft.SavedLabel}}, {{.Draft.SavedLabel}}{{end}}.</p>
 <div class="compose-draft-actions">
-<a class="btn-secondary" href="/compose/draft/resume" hx-get="/compose/draft/resume" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML" data-focus-after-swap>Resume draft</a>
+<a class="btn-secondary" href="/compose/draft/resume" hx-get="/compose/draft/resume" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML" hx-push-url="true" data-focus-after-swap>Resume draft</a>
 <a class="confirm-cancel" href="/compose/draft/discard/confirm" hx-get="/compose/draft/discard/confirm" hx-select="#compose-draft" hx-target="#compose-draft" hx-swap="outerHTML">Discard draft</a>
 </div>
 {{end}}
@@ -150,7 +150,7 @@
 <!-- Compose another fetches /compose, which is the compose page on every entry
      path (v2.0 ticket 07): the swap names the pane that page and this one share,
      so the fetched form replaces the completion instead of nesting inside it. -->
-<a class="btn-primary" href="/compose" hx-get="/compose" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML">Compose another message</a>
+<a class="btn-primary" href="/compose" hx-get="/compose" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML" hx-push-url="true">Compose another message</a>
 <a class="btn-secondary" href="/mail">Back to Inbox</a>
 </nav>
 </section>

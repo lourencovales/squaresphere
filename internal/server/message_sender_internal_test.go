@@ -127,7 +127,7 @@ func TestMessageViewRendersSenderActions(t *testing.T) {
 
 	for _, want := range []string{
 		`<a class="message-sender-search" href="/mail/search?from=alice%40example.test&amp;scope=all">From this sender<span class="visually-hidden">, searching all folders</span></a>`,
-		`<a class="message-sender-contact" href="/contacts?email=alice%40example.test" hx-get="/contacts?email=alice%40example.test" hx-target="#mail-pane" hx-swap="innerHTML">Add to contacts</a>`,
+		`<a class="message-sender-contact" href="/contacts?email=alice%40example.test" hx-get="/contacts?email=alice%40example.test" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="true">Add to contacts</a>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("message view missing %q:\n%s", want, body)

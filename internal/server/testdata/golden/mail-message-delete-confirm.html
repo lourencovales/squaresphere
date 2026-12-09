@@ -78,7 +78,7 @@
 <form method="post" action="/mail/message/delete?folder=INBOX&amp;page=1&amp;uid=42" hx-post="/mail/message/delete?folder=INBOX&amp;page=1&amp;uid=42" hx-target="#mail-pane" hx-swap="innerHTML">
 <input type="hidden" name="csrf_token" value="">
 <button type="submit" class="btn-danger">Delete message</button>
-<a class="confirm-cancel" href="/mail/message?folder=INBOX&amp;page=1&amp;uid=42" hx-get="/mail/message?folder=INBOX&amp;page=1&amp;uid=42" hx-target="#mail-pane" hx-swap="innerHTML">Cancel</a>
+<a class="confirm-cancel" href="/mail/message?folder=INBOX&amp;page=1&amp;uid=42" hx-get="/mail/message?folder=INBOX&amp;page=1&amp;uid=42" hx-target="#mail-pane" hx-swap="innerHTML" hx-push-url="true">Cancel</a>
 </form>
 </section>
 

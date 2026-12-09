@@ -2,7 +2,7 @@
 <section class="calendar" id="calendar" aria-labelledby="calendar-title" data-focus-after-swap data-mode="calendar">
 <div class="calendar-head">
 <h1 id="calendar-title">Calendar</h1>
-{{if not .Unavailable}}<button type="button" class="new" hx-get="/calendar/new" hx-target="#calendar" hx-swap="outerHTML">+ New event</button>{{end}}
+{{if not .Unavailable}}<button type="button" class="new" hx-get="/calendar/new" hx-target="#calendar" hx-swap="outerHTML" hx-push-url="true">+ New event</button>{{end}}
 </div>
 {{if .Error}}<p class="calendar-error status status-error" role="alert">{{.Error}}</p>{{end}}
 {{if .Warning}}<p class="calendar-warning status status-warning" role="status">{{.Warning}}</p>{{end}}
@@ -49,19 +49,20 @@
 <tr class="hourgrid-allday">
 <th scope="row" class="hourgrid-allday-label">All day</th>
 {{range .Grid}}<td class="hourgrid-allday-cell" data-allday-date="{{.Date}}">
-{{range .AllDay}}<a class="title" href="{{.EditURL}}" hx-get="{{.EditURL}}" hx-target="#calendar" hx-swap="outerHTML"><span class="dot" aria-hidden="true" style="--dot: {{.Color}}"></span>{{.Title}}</a>
+{{range .AllDay}}<a class="title" href="{{.EditURL}}" hx-get="{{.EditURL}}" hx-target="#calendar" hx-swap="outerHTML" hx-push-url="true"><span class="dot" aria-hidden="true" style="--dot: {{.Color}}"></span>{{.Title}}</a>
 {{end}}</td>{{end}}
 </tr>
 <tr class="hourgrid-hours">
 <td class="hourgrid-axis"></td>
 {{range .Grid}}<td class="hourgrid-day{{if .Today}} today{{end}}" data-date="{{.Date}}" data-day-start="{{.DayStartISO}}" data-day-end="{{.DayEndISO}}">
-<a class="cell-date" href="{{.CreateURL}}" hx-get="{{.CreateURL}}" hx-target="#calendar" hx-swap="outerHTML" aria-label="New event on {{.Label}}"><span class="cell-number">+</span></a>
+<a class="cell-date" href="{{.CreateURL}}" hx-get="{{.CreateURL}}" hx-target="#calendar" hx-swap="outerHTML" hx-push-url="true" aria-label="New event on {{.Label}}"><span class="cell-number">+</span></a>
 {{range .Marks}}<span class="hourgrid-line" style="--top: {{.Top}}"></span>
 {{end}}
 {{range .Marks}}<span class="hourgrid-mark" style="--top: {{.Top}}">{{.Label}}</span>
 {{end}}
 {{range .GridBlocks}}<a class="grid-event{{if .Recurring}} recur{{end}}{{if .Short}} short{{end}}" href="{{.EditURL}}"
      hx-get="{{.EditURL}}" hx-target="#calendar" hx-swap="outerHTML"
+     hx-push-url="true"
      style="--top: {{.Top}}; --height: {{.Height}}; --left: {{.Left}}; --width: {{.Width}}; --dot: {{.Color}}"
      data-path="{{.Path}}" data-calendar="{{.CalendarPath}}" data-uid="{{.UID}}" data-title="{{.Title}}"
      data-timezone="{{.Timezone}}" data-start="{{.StartISO}}" data-end="{{.EndISO}}"
@@ -95,14 +96,14 @@
      form; the stacked list's plus sign is gone (v2.0 design triage, Phone
      month) — a per-day control in every equal row read as an inconsistency, and
      the header's "+ New event" is the phone's way into the form. */}}
-<a class="cell-date" href="{{.CreateURL}}" hx-get="{{.CreateURL}}" hx-target="#calendar" hx-swap="outerHTML" aria-label="New event on {{.Label}}"><span class="cell-number">{{.Number}}</span></a>
+<a class="cell-date" href="{{.CreateURL}}" hx-get="{{.CreateURL}}" hx-target="#calendar" hx-swap="outerHTML" hx-push-url="true" aria-label="New event on {{.Label}}"><span class="cell-number">{{.Number}}</span></a>
 {{if .Events}}
 <ul class="calendar-events">
 {{range .Events}}
 <li class="calendar-event{{if .Recurring}} recur{{end}}">
 <span class="time">{{.TimeLabel}}</span>
 <span class="dot" aria-hidden="true" style="--dot: {{.Color}}"></span>
-<a class="title" href="{{.EditURL}}" hx-get="{{.EditURL}}" hx-target="#calendar" hx-swap="outerHTML">{{.Title}}</a>
+<a class="title" href="{{.EditURL}}" hx-get="{{.EditURL}}" hx-target="#calendar" hx-swap="outerHTML" hx-push-url="true">{{.Title}}</a>
 {{if .Recurring}}<span class="recur-marker" title="Repeats">&#8635;</span>{{end}}
 </li>
 {{end}}
@@ -125,7 +126,7 @@
 <li class="calendar-event{{if .Recurring}} recur{{end}}">
 <span class="time">{{.TimeLabel}}</span>
 <span class="dot" aria-hidden="true" style="--dot: {{.Color}}"></span>
-<a class="title" href="{{.EditURL}}" hx-get="{{.EditURL}}" hx-target="#calendar" hx-swap="outerHTML">{{.Title}}</a>
+<a class="title" href="{{.EditURL}}" hx-get="{{.EditURL}}" hx-target="#calendar" hx-swap="outerHTML" hx-push-url="true">{{.Title}}</a>
 {{if .Location}}<span class="where">{{.Location}}</span>{{end}}
 {{if .Recurring}}<span class="recur-marker" title="Repeats">&#8635;</span>{{end}}
 </li>
@@ -216,8 +217,8 @@
 <div class="actions">
 {{if not .Form.DeleteRetry}}<button type="submit" class="btn-primary">{{if .Form.Path}}Save changes{{else}}Create event{{end}}</button>{{end}}
 {{if .Form.Path}}{{if .Form.DeleteRetry}}<button type="submit" class="btn-danger" formaction="/calendar/delete"
-        hx-post="/calendar/delete" hx-target="#calendar" hx-swap="outerHTML">Delete</button>{{else}}<a class="btn-danger" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-target="#calendar" hx-swap="outerHTML">Delete</a>{{end}}{{end}}
-<button type="button" hx-get="/calendar" hx-target="#calendar" hx-swap="outerHTML">Cancel</button>
+        hx-post="/calendar/delete" hx-target="#calendar" hx-swap="outerHTML">Delete</button>{{else}}<a class="btn-danger" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-target="#calendar" hx-swap="outerHTML" hx-push-url="true">Delete</a>{{end}}{{end}}
+<button type="button" hx-get="/calendar" hx-target="#calendar" hx-swap="outerHTML" hx-push-url="true">Cancel</button>
 </div>
 </form>
 {{end}}
@@ -238,7 +239,7 @@
 </section>
 <div class="actions">
 <button type="submit" class="btn-primary">Retry sending</button>
-<button type="button" hx-get="/calendar" hx-target="#calendar" hx-swap="outerHTML">Cancel</button>
+<button type="button" hx-get="/calendar" hx-target="#calendar" hx-swap="outerHTML" hx-push-url="true">Cancel</button>
 </div>
 </form>
 {{end}}
@@ -257,7 +258,7 @@
 </section>
 <div class="actions">
 <button type="submit" class="btn-primary">Retry cancellation</button>
-<button type="button" hx-get="/calendar" hx-target="#calendar" hx-swap="outerHTML">Cancel</button>
+<button type="button" hx-get="/calendar" hx-target="#calendar" hx-swap="outerHTML" hx-push-url="true">Cancel</button>
 </div>
 </form>
 {{end}}
@@ -284,7 +285,7 @@
 </div>
 {{end}}
 <button type="submit" class="btn-danger">Delete event</button>
-<a class="confirm-cancel" href="{{.CancelURL}}" hx-get="{{.CancelURL}}" hx-target="#calendar" hx-swap="outerHTML">Cancel</a>
+<a class="confirm-cancel" href="{{.CancelURL}}" hx-get="{{.CancelURL}}" hx-target="#calendar" hx-swap="outerHTML" hx-push-url="true">Cancel</a>
 </form>
 </section>
 {{end}}

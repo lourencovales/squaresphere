@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,10 +21,23 @@ import (
 //	Navigation between pages is a plain link or a whole-page swap — never a
 //	fragment pretending to be a page.
 //
-// The census is the guard that keeps it: every htmx site in the templates is
-// listed with the target it names, the swap it asks for, and whether the route
-// behind it answers a fragment or a page. A new site, a retargeted site or a
-// route that changes its answer shape fails here until it is declared.
+// The history rule the push column guards (found three times in the wild before
+// it was written down: the calendar toolbar, the mail pane's message-open swap,
+// and the calendar event links):
+//
+//	A GET swap that replaces a page-level surface — the content a URL names —
+//	must push a history entry, so the address bar names the page the user is
+//	looking at and Back lands on it instead of popping past it. A swap that
+//	replaces a sub-region inside the current page must not push: the bar already
+//	names the page. POSTs are outside the static rule — their responses name the
+//	resulting page with the HX-Push-Url header, which only a handler test can
+//	pin (see the calendar save/delete tests).
+//
+// The census is the guard that keeps both: every htmx site in the templates is
+// listed with the target it names, the swap it asks for, whether the route
+// behind it answers a fragment or a page, and what it pushes. A new site, a
+// retargeted site, a route that changes its answer shape, or a page swap that
+// loses its push fails here until it is declared.
 
 // censusSite is one htmx swap site as the templates spell it.
 type censusSite struct {
@@ -32,11 +46,12 @@ type censusSite struct {
 	target   string
 	swap     string
 	selectOn string
+	push     string
 }
 
 // line is the site as the census file spells it, one site per line.
 func (s censusSite) line(answer string) string {
-	fields := []string{s.template, s.method, "target=" + dash(s.target), "swap=" + dash(s.swap), "select=" + dash(s.selectOn)}
+	fields := []string{s.template, s.method, "target=" + dash(s.target), "swap=" + dash(s.swap), "select=" + dash(s.selectOn), "push=" + dash(s.push)}
 	if answer != "" {
 		fields = append(fields, "answer="+answer)
 	}
@@ -142,7 +157,7 @@ var (
 	// the :inherited spelling the filters builder relies on.
 	censusTag    = regexp.MustCompile(`(?s)<[a-zA-Z][^>]*hx-(?:get|post)[^>]*>`)
 	censusMethod = regexp.MustCompile(`hx-(get|post)="([^"]*)"`)
-	censusAttr   = regexp.MustCompile(`hx-(target|swap|select)(?::inherited)?="([^"]*)"`)
+	censusAttr   = regexp.MustCompile(`hx-(target|swap|select|push-url)(?::inherited)?="([^"]*)"`)
 )
 
 // censusInputsFor builds the template census once and hands it to each caller.
@@ -182,6 +197,8 @@ func buildCensus() (censusInputs, error) {
 					site.swap = attr[2]
 				case "select":
 					site.selectOn = attr[2]
+				case "push-url":
+					site.push = attr[2]
 				}
 			}
 			out.sites = append(out.sites, site)
@@ -299,6 +316,49 @@ func TestEverySwapObeysTheSwapRule(t *testing.T) {
 				t.Errorf("%s %s %s is answered with a fragment but names hx-select=%q: a fragment has no region to carve", site.template, site.method, urls[i], site.selectOn)
 			}
 		}
+	}
+}
+
+// pageSurfaceTargets names the swap targets that replace a page-level surface:
+// the content a URL names. Anything else (#message-list, #compose-draft,
+// #compose-status, a dialog, a row) is a region inside the page the bar already
+// names, and must not push.
+var pageSurfaceTargets = map[string]bool{
+	"#main":              true,
+	"#calendar":          true,
+	"#contacts":          true,
+	"#mail-pane":         true,
+	"closest .mail-pane": true,
+	"closest .settings":  true,
+}
+
+// pushExceptions declares the page-surface GET swaps that legitimately push
+// nothing, each with the reason a reviewer needs. Empty today: every page
+// surface in the templates pushes, and the list exists so the next same-page
+// re-render has a place to be declared instead of a reason to weaken the rule.
+var pushExceptions = map[string]string{}
+
+// TestEveryPageSurfaceSwapPushesItsPage applies the history rule: a GET swap
+// whose target replaces a page-level surface carries hx-push-url, so the
+// address bar names the page the swap rendered. Without the push, Back pops
+// past the page the user is looking at — the bug class found three times in
+// the wild before this rule was written down.
+func TestEveryPageSurfaceSwapPushesItsPage(t *testing.T) {
+	sites := censusSites(t)
+	urls := censusURLs(t)
+	for i, site := range sites {
+		if site.method != http.MethodGet || !pageSurfaceTargets[site.target] {
+			continue
+		}
+		if site.push != "" {
+			continue
+		}
+		key := site.template + " " + urls[i]
+		if reason, ok := pushExceptions[key]; ok {
+			t.Logf("declared: %s pushes nothing: %s", key, reason)
+			continue
+		}
+		t.Errorf("%s GET %s swaps a page surface (%s) with no hx-push-url: the address bar keeps naming the page the user came from, so Back pops past this page; push it or declare the exception", site.template, urls[i], site.target)
 	}
 }
 

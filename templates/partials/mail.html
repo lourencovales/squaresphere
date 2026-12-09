@@ -34,7 +34,7 @@
      surface from the mailbox's own reading flow, and it is neither a destination
      in the layout's app bar nor a session control. It swaps #mail-pane alone, so
      the row it sits in is what the swap replaces. */}}
-<button type="button" class="btn-primary mail-compose" aria-label="Compose" hx-get="/compose" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML"><span class="mail-action-glyph" aria-hidden="true"></span><span class="mail-action-label">Compose</span></button>
+<button type="button" class="btn-primary mail-compose" aria-label="Compose" hx-get="/compose" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML" hx-push-url="true"><span class="mail-action-glyph" aria-hidden="true"></span><span class="mail-action-label">Compose</span></button>
 {{/* Search is a refinement of this mailbox, with no mode of its own in the bar.
      It navigates, so it is an anchor and not a button; app.css paints it as the
      row's secondary control, the same block size as Compose (v2.0). */}}

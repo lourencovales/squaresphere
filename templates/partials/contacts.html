@@ -64,7 +64,7 @@
 <textarea id="contact-note" name="note" rows="3">{{.Form.Note}}</textarea>
 </p>
 <button type="submit">{{if .Form.Path}}Save contact{{else}}Add contact{{end}}</button>
-{{if .Form.Path}}<a class="contact-delete" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-target="#contacts" hx-swap="outerHTML">Delete contact</a>{{end}}
+{{if .Form.Path}}<a class="contact-delete" href="{{.DeleteConfirmURL}}" hx-get="{{.DeleteConfirmURL}}" hx-target="#contacts" hx-swap="outerHTML" hx-push-url="true">Delete contact</a>{{end}}
 </form>
 {{/* The search field's swap: the route answers with the whole contacts page, so
      hx-select picks #contacts-list out of it and outerHTML puts that region back
@@ -95,7 +95,7 @@
      the row is the name and its action: that is all the list is for. */}}
 {{if $.Query}}<span class="contact-emails">{{.EmailsLabel}}</span>
 {{if .Organization}}<span class="contact-org">{{.Organization}}</span>{{end}}{{end}}
-<button type="button" hx-get="{{.EditURL}}" hx-target="#contacts" hx-swap="outerHTML" aria-label="Edit {{.DisplayName}}">Edit</button>
+<button type="button" hx-get="{{.EditURL}}" hx-target="#contacts" hx-swap="outerHTML" hx-push-url="true" aria-label="Edit {{.DisplayName}}">Edit</button>
 </li>
 {{end}}</ul>
 {{else}}<p class="panel empty-state">No contacts.</p>{{end}}
@@ -111,7 +111,7 @@
 <input type="hidden" name="path" value="{{.Path}}">
 <input type="hidden" name="q" value="{{.Query}}">
 <button type="submit" class="btn-danger">Delete contact</button>
-<a class="confirm-cancel" href="{{.CancelURL}}" hx-get="{{.CancelURL}}" hx-target="closest .contacts" hx-swap="outerHTML">Cancel</a>
+<a class="confirm-cancel" href="{{.CancelURL}}" hx-get="{{.CancelURL}}" hx-target="closest .contacts" hx-swap="outerHTML" hx-push-url="true">Cancel</a>
 </form>
 </section>
 {{end}}

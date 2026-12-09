@@ -17,7 +17,7 @@
 <p class="bulk-count" data-bulk-count>0 selected</p>
 <button type="submit" class="bulk-flag" name="action" value="flag">Flag</button>
 <button type="submit" class="bulk-unflag" name="action" value="unflag">Unflag</button>
-<button type="submit" class="bulk-delete btn-danger" formaction="{{.BulkDeleteConfirmURL}}" formmethod="get" hx-get="{{.BulkDeleteConfirmURL}}" hx-include="#bulk-form [name='uid']" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML">Delete</button>
+<button type="submit" class="bulk-delete btn-danger" formaction="{{.BulkDeleteConfirmURL}}" formmethod="get" hx-get="{{.BulkDeleteConfirmURL}}" hx-include="#bulk-form [name='uid']" hx-select="#mail-pane" hx-target="#mail-pane" hx-swap="outerHTML" hx-push-url="true">Delete</button>
 <button type="button" class="bulk-clear" data-bulk-clear>Clear</button>
 {{/* The move control (ticket 07, D25): a labelled native select of the account's
      folder tree, indented to show nesting, and its button. Both live inside
@@ -70,7 +70,7 @@
 {{template "bulk-filter-fields" .}}
 {{range .UIDs}}<input type="hidden" name="uid" value="{{.}}">
 {{end}}<button type="submit" class="btn-danger">Delete {{.Count}}</button>
-<a class="confirm-cancel" href="{{.CancelURL}}" hx-get="{{.CancelURL}}" hx-target="#main" hx-swap="innerHTML">Cancel</a>
+<a class="confirm-cancel" href="{{.CancelURL}}" hx-get="{{.CancelURL}}" hx-target="#main" hx-swap="innerHTML" hx-push-url="true">Cancel</a>
 </form>
 </section>
 {{end}}

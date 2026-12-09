@@ -95,7 +95,7 @@
 </p>
 {{if .Error}}<p class="settings-field-error status status-error" id="identity-{{.ID}}-error" role="alert">{{.Error}}</p>{{end}}
 <button type="submit">Save identity</button>
-<a class="identity-delete" href="/settings/identities/delete/confirm?identity_id={{.ID}}" hx-get="/settings/identities/delete/confirm?identity_id={{.ID}}" hx-target="closest .settings" hx-swap="outerHTML">Delete identity</a>
+<a class="identity-delete" href="/settings/identities/delete/confirm?identity_id={{.ID}}" hx-get="/settings/identities/delete/confirm?identity_id={{.ID}}" hx-target="closest .settings" hx-swap="outerHTML" hx-push-url="true">Delete identity</a>
 </form>
 </fieldset>
 {{end}}
@@ -146,7 +146,7 @@
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <input type="hidden" name="identity_id" value="{{.ID}}">
 <button type="submit" class="btn-danger">Delete identity</button>
-<a class="confirm-cancel" href="{{.CancelURL}}" hx-get="{{.CancelURL}}" hx-target="closest .settings" hx-swap="outerHTML">Cancel</a>
+<a class="confirm-cancel" href="{{.CancelURL}}" hx-get="{{.CancelURL}}" hx-target="closest .settings" hx-swap="outerHTML" hx-push-url="true">Cancel</a>
 </form>
 </section>
 {{end}}

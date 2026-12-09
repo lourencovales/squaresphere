@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -568,6 +569,117 @@ func TestCalendarSeriesEditPreservesAuthoredFields(t *testing.T) {
 	if summary, err := master.Props.Text(ical.PropSummary); err != nil || summary != "Renamed series" {
 		t.Errorf("SUMMARY = %q (err %v), want the form's edit", summary, err)
 	}
+}
+
+// TestCalendarPostSuccessPushesThePageItRerendered pins the response-header
+// half of the history rule: a POST that answers with a rebuilt calendar page
+// names that page in HX-Push-Url, because a form has no hx-push-url attribute
+// to push with. Without it the address bar keeps naming the edit or
+// confirmation page the form was posted from, so Back reopens the form the
+// user just left and a reload resurrects it. The expected URL is read out of
+// the same response's Today control, so the two agree by construction and the
+// test cannot race the handler's own midnight.
+func TestCalendarPostSuccessPushesThePageItRerendered(t *testing.T) {
+	t.Run("save", func(t *testing.T) {
+		fc := newFakeCalendar()
+		fc.calendars = []calendar.Calendar{workCalendar()}
+		s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+		rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+			"csrf_token": {"csrf-1"},
+			"calendar":   {"/cal/work"},
+			"title":      {"One-off"},
+			"from":       {"2026-06-01T15:00"},
+			"to":         {"2026-06-01T15:30"},
+			"timezone":   {"UTC"},
+		}, calendarUser(), s.handleCalendarSave)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+		}
+		today := html.UnescapeString(attributes(anchorWithID(rec.Body.String(), "calendar-today"))["href"])
+		if got := rec.Header().Get("HX-Push-Url"); got != today {
+			t.Errorf("HX-Push-Url = %q, want the page the response renders (%q)", got, today)
+		}
+	})
+
+	t.Run("save keeps the bar on the grid a drag acted in", func(t *testing.T) {
+		fc := newFakeCalendar()
+		fc.calendars = []calendar.Calendar{workCalendar()}
+		s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+		rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+			"csrf_token": {"csrf-1"},
+			"calendar":   {"/cal/work"},
+			"title":      {"Dragged"},
+			"from":       {"2026-06-01T15:00"},
+			"to":         {"2026-06-01T15:30"},
+			"timezone":   {"UTC"},
+			"view":       {"week"},
+			"date":       {"2026-06-01"},
+		}, calendarUser(), s.handleCalendarSave)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+		}
+		if got, want := rec.Header().Get("HX-Push-Url"), "/calendar?view=week&date=2026-06-01"; got != want {
+			t.Errorf("HX-Push-Url = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("delete", func(t *testing.T) {
+		fc := newFakeCalendar()
+		fc.calendars = []calendar.Calendar{workCalendar()}
+		start := withinWindow(1, 9)
+		fc.objects["/cal/work"] = []calendar.Object{mustObject(t, "/cal/work/e.ics",
+			icsEvent("e", "One-off", start, start.Add(time.Hour), ""))}
+		s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+		rec := calendarRequest(t, http.MethodPost, "/calendar/delete", url.Values{
+			"csrf_token": {"csrf-1"},
+			"path":       {"/cal/work/e.ics"},
+		}, calendarUser(), s.handleCalendarDelete)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+		}
+		today := html.UnescapeString(attributes(anchorWithID(rec.Body.String(), "calendar-today"))["href"])
+		if got := rec.Header().Get("HX-Push-Url"); got != today {
+			t.Errorf("HX-Push-Url = %q, want the page the response renders (%q)", got, today)
+		}
+	})
+
+	t.Run("a save that reopens the form pushes nothing", func(t *testing.T) {
+		// The owed-cancellation path re-renders the saved event as an edit: the
+		// bar's URL still names that edit page, so pushing the grid would lie.
+		fc := newFakeCalendar()
+		fc.calendars = []calendar.Calendar{workCalendar()}
+		start := withinWindow(1, 9)
+		obj := mustObject(t, "/cal/work/e.ics",
+			icsEvent("e", "One-off", start, start.Add(time.Hour), ""))
+		// An earlier save left a removal-CANCEL undelivered, so this save's
+		// success re-renders the event as an edit that owes it.
+		calendar.SetPendingCancels(obj.Data, "e", pendingCancels("carol@example.org"))
+		fc.objects["/cal/work"] = []calendar.Object{obj}
+		s := calendarTestServer(t, &fakeCalendarFactory{store: fc}, nil)
+
+		rec := calendarRequest(t, http.MethodPost, "/calendar/save", url.Values{
+			"csrf_token": {"csrf-1"},
+			"path":       {"/cal/work/e.ics"},
+			"uid":        {"e"},
+			"calendar":   {"/cal/work"},
+			"title":      {"One-off"},
+			"from":       {"2026-06-01T15:00"},
+			"to":         {"2026-06-01T15:30"},
+			"timezone":   {"UTC"},
+		}, calendarUser(), s.handleCalendarSave)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200\n%s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), "cancellation email is still owed") {
+			t.Fatalf("the save did not take the owed-cancellation path:\n%s", rec.Body.String())
+		}
+		if got := rec.Header().Get("HX-Push-Url"); got != "" {
+			t.Errorf("HX-Push-Url = %q, want none while the form is re-opened", got)
+		}
+	})
 }
 
 func TestCalendarDeleteRemovesTheEvent(t *testing.T) {
