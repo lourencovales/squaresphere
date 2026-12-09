@@ -329,8 +329,24 @@
     closeHelp();
   });
 
+  // pickerShown remembers the Move select whose dropdown this script opened with
+  // showPicker, until a change, a blur or a keydown elsewhere ends it. While a
+  // select's dropdown is open, Enter belongs to it — it chooses the highlighted
+  // option — and this script must not open it again on top, whichever browser
+  // delivers that keydown to the page (Chrome dispatches none while the popup
+  // is up; Firefox may).
+  var pickerShown = null;
+
+  document.addEventListener("change", function (event) {
+    if (event.target === pickerShown) pickerShown = null;
+  });
+  document.addEventListener("focusout", function (event) {
+    if (event.target === pickerShown) pickerShown = null;
+  });
+
   document.addEventListener("keydown", function (event) {
     if (event.defaultPrevented) return;
+    if (pickerShown && event.target !== pickerShown) pickerShown = null;
     // Ctrl+K (Meta+K on macOS) opens the dedicated search page (D30). It is
     // handled before the modifier guard below, which drops every other modified
     // key, and it stays quiet while the user is typing so a text field keeps the
@@ -345,8 +361,29 @@
     if (isTyping(event.target)) return;
 
     var key = event.key;
-    // Let a focused control handle Enter itself.
-    if (key === "Enter" && event.target.closest && event.target.closest(INTERACTIVE)) return;
+    // Enter on a focused control is the control's own activation. The Move
+    // select is the exception: browsers disagree on Enter for a closed dropdown
+    // (Firefox does nothing at all, Chrome opens the menu), and open-on-Enter
+    // is what a keyboard user expects from the key that activates everything
+    // else on the bar. showPicker shows the native picker where the platform
+    // has it (Firefox 122+, Chromium, Safari); a browser without it, or a call
+    // the platform refuses, leaves Enter whatever the browser makes of it.
+    if (key === "Enter") {
+      var move = event.target.closest && event.target.closest(".bulk-move-dest");
+      if (move && typeof move.showPicker === "function" && move !== pickerShown) {
+        event.preventDefault();
+        try {
+          move.showPicker();
+          pickerShown = move;
+        } catch (ignored) {
+          // NotAllowedError without transient activation, InvalidStateError on
+          // a control the user cannot modify: without the open, a prevented
+          // Enter on a select is exactly what Firefox gave before.
+        }
+        return;
+      }
+      if (event.target.closest && event.target.closest(INTERACTIVE)) return;
+    }
 
     // An open dialog owns the keyboard: the page underneath must not react to a
     // key the user pressed inside it, whichever modal it is. Only `?` (toggle)
