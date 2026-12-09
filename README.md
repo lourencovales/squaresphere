@@ -81,8 +81,10 @@ backend, backup, upgrades — read [`docs/deployment.md`](docs/deployment.md).
   never "this and future". There is no calendar sharing and there are no ACLs.
 - **Invitations** — iMIP messages are unsigned: sending one asks for
   confirmation, and a recipient cannot verify it came from you.
-- **Reminders** — `VALARM` notifications are best-effort: they fire through the
-  service worker, which the browser may not schedule.
+- **Reminders** — with the server's VAPID keys configured, due reminders are
+  pushed to subscribed devices (desktop browsers deliver push only while the
+  browser process runs); unconfigured, they fire through the service worker
+  while a webmail tab is open. Either way they are best-effort.
 - **Offline** — reading only, and page-shaped: the pages you have already
   visited. There is no client-side sync, so no offline compose and no outgoing
   queue.

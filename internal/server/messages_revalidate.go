@@ -19,8 +19,8 @@ import (
 // times a minute one round trip a minute instead of ten, and bounds the staleness
 // at this interval — long enough that the round trip is noise, short enough that
 // a folder a reader keeps open is never visibly wrong for long. Two minutes was
-// chosen against the 25s long poll: several polls' worth of live updates still
-// land first, so this is a safety net, not the update path.
+// chosen against the realtime stream: live updates land through the stream
+// first, so this is a safety net, not the update path.
 const warmRevalidateInterval = 2 * time.Minute
 
 // revalidateKey identifies the cache one revalidate stamp belongs to. It is per

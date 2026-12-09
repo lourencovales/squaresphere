@@ -31,15 +31,17 @@ func openPostgres(ctx context.Context, cfg PostgresConfig) (*Backend, error) {
 	}
 	sessions := session.New(st.Pool())
 	return &Backend{
-		Users:         st,
-		Failures:      st,
-		Sessions:      sessions,
-		Settings:      st,
-		CalendarPrefs: st,
-		Identities:    st,
-		Index:         cache.NewIndexRepository(st.Pool()),
-		Envelopes:     cache.NewEnvelopeRepository(st.Pool()),
-		Render:        cache.NewRenderRepository(st.Pool()),
+		Users:          st,
+		Failures:       st,
+		Sessions:       sessions,
+		Settings:       st,
+		CalendarPrefs:  st,
+		Identities:     st,
+		Push:           st,
+		LatestSessions: st,
+		Index:          cache.NewIndexRepository(st.Pool()),
+		Envelopes:      cache.NewEnvelopeRepository(st.Pool()),
+		Render:         cache.NewRenderRepository(st.Pool()),
 		maintain: func(ctx context.Context) error {
 			return maintainPostgres(ctx, st, sessions)
 		},

@@ -18,6 +18,7 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/addressbook"
 	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
 	"git.assilvestrar.club/lourenco/webmail/internal/mailbox"
+	"git.assilvestrar.club/lourenco/webmail/internal/push"
 	"git.assilvestrar.club/lourenco/webmail/internal/session"
 	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
@@ -273,6 +274,39 @@ func (f *csrfSettings) GetUserSettings(ctx context.Context, userID int64) (store
 	return f.settings.GetUserSettings(ctx, userID)
 }
 
+// csrfPushStore is the counting push subscription store the push rows probe.
+type csrfPushStore struct{ csrfProbe }
+
+func (f *csrfPushStore) Subscriptions(context.Context, int64) ([]push.Subscription, error) {
+	f.record()
+	return nil, nil
+}
+
+func (f *csrfPushStore) Users(context.Context) ([]int64, error) {
+	f.record()
+	return nil, nil
+}
+
+func (f *csrfPushStore) Subscribe(context.Context, int64, push.Subscription) error {
+	f.record()
+	return nil
+}
+
+func (f *csrfPushStore) Unsubscribe(context.Context, int64, string) error {
+	f.record()
+	return nil
+}
+
+func (f *csrfPushStore) Touch(context.Context, int64) error {
+	f.record()
+	return nil
+}
+
+func (f *csrfPushStore) Delete(context.Context, int64) error {
+	f.record()
+	return nil
+}
+
 func (f *csrfSettings) SaveUserSettings(ctx context.Context, st store.UserSettings) error {
 	f.record()
 	return f.settings.SaveUserSettings(ctx, st)
@@ -350,6 +384,8 @@ func csrfRoutes(f csrfFakes, undoPath func(t *testing.T) string) []csrfRoute {
 		{pattern: "POST /settings/identities/delete", path: "/settings/identities/delete", form: url.Values{"identity_id": {"1"}}, probes: []*csrfProbe{&f.identities.csrfProbe}},
 		{pattern: "POST /contacts/save", path: "/contacts/save", form: url.Values{"display_name": {"Alice"}}, probes: []*csrfProbe{&f.contacts.csrfProbe}},
 		{pattern: "POST /contacts/delete", path: "/contacts/delete", form: url.Values{"path": {"/book/alice.vcf"}}, probes: []*csrfProbe{&f.contacts.csrfProbe}},
+		{pattern: "POST /push/subscribe", path: "/push/subscribe", form: url.Values{"endpoint": {"https://push.example.org/s/1"}, "keys_p256dh": {"k"}, "keys_auth": {"a"}}, probes: []*csrfProbe{&f.push.csrfProbe}},
+		{pattern: "POST /push/unsubscribe", path: "/push/unsubscribe", form: url.Values{"endpoint": {"https://push.example.org/s/1"}}, probes: []*csrfProbe{&f.push.csrfProbe}},
 		{pattern: "POST /calendar/save", path: "/calendar/save", form: url.Values{"calendar": {"/cal/work"}, "title": {"Sync"}, "from": {"2026-05-01T09:00"}, "to": {"2026-05-01T10:00"}}, probes: []*csrfProbe{&f.calendar.csrfProbe}},
 		{pattern: "POST /calendar/delete", path: "/calendar/delete", form: url.Values{"path": {"/cal/work/e.ics"}}, probes: []*csrfProbe{&f.calendar.csrfProbe}},
 		{pattern: "POST /calendar/visibility", path: "/calendar/visibility", form: url.Values{"calendar_path": {"/cal/work"}, "visible": {"1"}}, probes: []*csrfProbe{&f.prefs.csrfProbe}},
@@ -379,6 +415,7 @@ type csrfFakes struct {
 	opener     *csrfOpener
 	sender     *csrfSender
 	settings   *csrfSettings
+	push       *csrfPushStore
 	// undo counts the undo commands that ran. The server's stack is the only
 	// place an undo id lives, so the command itself is the observable.
 	undo *csrfProbe
@@ -407,6 +444,7 @@ func newCSRFFakes(t *testing.T) csrfFakes {
 		opener:     &csrfOpener{source: &fakeMessageSource{}},
 		sender:     &csrfSender{sender: &fakeSender{}},
 		settings:   &csrfSettings{settings: &fakeSettingsStore{}},
+		push:       &csrfPushStore{},
 		undo:       &csrfProbe{},
 	}
 }
@@ -466,6 +504,7 @@ func csrfTestServer(t *testing.T, f csrfFakes) *Server {
 		WithMessageSource(f.opener),
 		WithSender(f.sender),
 		WithSettings(f.settings),
+		WithPush(f.push, nil, "test-vapid-public-key"),
 		WithFolders(moveFolders()),
 	)
 	return s

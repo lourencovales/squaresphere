@@ -126,7 +126,7 @@ func TestMigrateSQLiteAppliesSchemaToFile(t *testing.T) {
 
 	want := []string{
 		"calendar_prefs", "envelope_cache", "identities", "mailbox_index",
-		"message_render", "rate_limit", "schema_migrations", "sessions",
+		"message_render", "push_subscriptions", "rate_limit", "schema_migrations", "sessions",
 		"user_settings", "users",
 	}
 	if got := sqliteTables(t, db); !slices.Equal(got, want) {

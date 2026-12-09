@@ -18,7 +18,8 @@
 // than changing them: a WatcherFactory builds a watcher against one mailbox,
 // and each user gets a private bus so one user's mailbox events can never reach
 // another's subscribers. Every watcher for a user publishes to that one bus;
-// the long-poll handler filters by the mailbox it is showing.
+// the stream handler announces every watched mailbox change; the client
+// decides what to refresh from the event.
 package server
 
 import (
@@ -351,7 +352,7 @@ func (m *WatcherManager) expire(username string) {
 }
 
 // Publish hands a change the server itself made — not one an IDLE watcher saw —
-// to the user's subscribers, so an open mail page's long poll answers it the way
+// to the user's subscribers, so an open mail page's stream announces it the way
 // it answers an IMAP event. A row this server dropped from the cache has no IMAP
 // event behind it (the mailbox changed on the server earlier, unnoticed), so
 // without this the poll would wait out its timeout and the page would keep its

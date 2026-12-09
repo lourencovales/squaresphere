@@ -55,6 +55,7 @@ type Config struct {
 	Limits   Limits   `toml:"limits"`
 	CardDAV  CardDAV  `toml:"carddav"`
 	CalDAV   CalDAV   `toml:"caldav"`
+	Push     Push     `toml:"push"`
 	Log      Log      `toml:"log"`
 }
 
@@ -226,6 +227,23 @@ type CalDAV struct {
 	// calendar. It has no effect once a collection is discovered.
 	CalendarName string `toml:"calendar_name"`
 }
+
+// Push configures Web Push delivery for calendar reminders (ADR-0031, ticket
+// 6). An empty PublicKey and PrivateKey means the feature is off: the settings
+// page says so, and the in-page notifications remain the fallback. The keys
+// are a VAPID ECDSA P-256 keypair (RFC 8292) in base64url — the same keypair
+// browsers verify against the applicationServerKey they subscribed with.
+// Subject is the contact the push services reach on abuse or expiry, a mailto:
+// address.
+type Push struct {
+	PublicKey  string `toml:"vapid_public_key"`
+	PrivateKey string `toml:"vapid_private_key"`
+	Subject    string `toml:"vapid_subject"`
+}
+
+// Enabled reports whether push delivery is configured: both VAPID keys are
+// present, which is the only state validate accepts when anything is.
+func (p Push) Enabled() bool { return p.PublicKey != "" && p.PrivateKey != "" }
 
 // Limits bounds resource use per request.
 type Limits struct {
@@ -545,6 +563,9 @@ func applyEnv(cfg *Config) error {
 	envString("WEBMAIL_CARDDAV_ADDRESS_BOOK_NAME", &cfg.CardDAV.AddressBookName)
 	envString("WEBMAIL_CALDAV_URL", &cfg.CalDAV.URL)
 	envString("WEBMAIL_CALDAV_CALENDAR_NAME", &cfg.CalDAV.CalendarName)
+	envString("WEBMAIL_PUSH_VAPID_PUBLIC_KEY", &cfg.Push.PublicKey)
+	envString("WEBMAIL_PUSH_VAPID_PRIVATE_KEY", &cfg.Push.PrivateKey)
+	envString("WEBMAIL_PUSH_VAPID_SUBJECT", &cfg.Push.Subject)
 
 	envString("WEBMAIL_LOG_LEVEL", &cfg.Log.Level)
 	return nil
@@ -583,6 +604,23 @@ func (c *Config) validate() error {
 	}
 	if c.IMAP.PoolSize < 1 {
 		errs = append(errs, fmt.Errorf("imap.pool_size %d must be at least 1", c.IMAP.PoolSize))
+	}
+
+	// [push]: the VAPID keys travel together and must decode to the shapes
+	// RFC 8292 requires (65-byte uncompressed P-256 public point, 32-byte
+	// private scalar, base64url). An empty pair is the feature-off state.
+	if (c.Push.PublicKey == "") != (c.Push.PrivateKey == "") {
+		errs = append(errs, errors.New("push.vapid_public_key and push.vapid_private_key must be set together"))
+	}
+	if c.Push.PublicKey != "" {
+		pub, err := base64.RawURLEncoding.DecodeString(c.Push.PublicKey)
+		if err != nil || len(pub) != 65 {
+			errs = append(errs, fmt.Errorf("push.vapid_public_key must be base64url of a 65-byte P-256 public point"))
+		}
+		priv, err := base64.RawURLEncoding.DecodeString(c.Push.PrivateKey)
+		if err != nil || len(priv) != 32 {
+			errs = append(errs, fmt.Errorf("push.vapid_private_key must be base64url of a 32-byte P-256 private scalar"))
+		}
 	}
 
 	if c.SMTP.Host == "" {

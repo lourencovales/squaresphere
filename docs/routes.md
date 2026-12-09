@@ -50,6 +50,7 @@ promises about this table are in
 | `GET /mail/bulk/delete/confirm` | session |
 | `POST /mail/bulk/flag` | session |
 | `POST /mail/bulk/move` | session |
+| `GET /mail/events` | session |
 | `POST /mail/invitation` | session |
 | `GET /mail/message` | session |
 | `GET /mail/message/attachment` | session |
@@ -60,7 +61,6 @@ promises about this table are in
 | `GET /mail/message/part` | session |
 | `GET /mail/messages` | session |
 | `GET /mail/search` | session |
-| `GET /mail/updates` | session |
 | `GET /manifest.webmanifest` | public |
 | `GET /readyz` | public |
 | `GET /settings` | session |

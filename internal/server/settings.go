@@ -110,6 +110,11 @@ type settingsPage struct {
 	// rendered as the Show toggles the display preferences own since v2.0.
 	Calendars []calendarLegend
 
+	// Push is the Web Push reminder state (ticket 6): whether the feature is
+	// configured on this server, and the public key a subscription must carry.
+	PushEnabled    bool
+	VAPIDPublicKey string
+
 	// Identities are the user's stored send-as identities, each rendered as an
 	// editable row.
 	Identities []identityRow
@@ -246,6 +251,8 @@ func (s *Server) settingsView(user *AuthUser) settingsPage {
 	}
 	return settingsPage{
 		CSRFToken:      user.CSRFToken,
+		PushEnabled:    s.pushSender != nil,
+		VAPIDPublicKey: s.pushPublicKey,
 		PageSize:       pageSize,
 		BodyPreference: body,
 		RemotePolicy:   string(user.RemotePolicy),

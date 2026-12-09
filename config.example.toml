@@ -33,6 +33,15 @@ tls_mode = "starttls"
 timeout = "30s"
 dial_timeout = "10s"
 
+# Web Push reminders (ticket 6): generate with
+#   openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out key.pem
+# and export the keys, or leave both empty to disable push (the default):
+# reminders then fire only while a webmail tab is open.
+#[push]
+#vapid_public_key = ""
+#vapid_private_key = ""
+#vapid_subject = "mailto:admin@example.org"
+
 [storage]
 # Persistence backend: "postgres" (the default) or "sqlite".
 # SQLite is the embedded, CGO-free backend for small single-instance installs;

@@ -301,3 +301,66 @@ function plainResponse(status, body) {
     headers: { "Content-Type": "text/plain; charset=utf-8" },
   });
 }
+
+// Calendar reminders over Web Push (ticket 6): the server's reminder sweep
+// delivers an aes128gcm-encrypted payload that the browser decrypts to the
+// JSON below before this handler runs. The notification is shown only when
+// the app's own alarms could not have fired in a visible page — the page's
+// calendar-alarms.js scheduler remains the first line; a push that arrives
+// while the page is open races it, and showing both would be a double
+// notification. The simplest honest rule: skip display when a mail/calendar
+// page is open (clients.matchAll with includeUncontrolled), because the
+// in-page scheduler owns reminders there.
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch {
+    payload = { title: "Calendar reminder", body: "A reminder is due." };
+  }
+  const title = payload.title || "Calendar reminder";
+  const options = {
+    body: payload.body || "",
+    data: { startsAt: payload.starts_at || "" },
+    tag: "webmail-reminder", // one pending reminder replaces the previous
+  };
+  event.waitUntil(
+    (async () => {
+      const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      // A client's URL can be anything the browser has open (extension
+      // pages included), so every parse is guarded: an unparseable URL is
+      // not the app, which is the only question being asked.
+      const isApp = (c) => {
+        try {
+          return new URL(c.url).pathname.startsWith("/mail");
+        } catch {
+          return false;
+        }
+      };
+      const appOpen = clients.some(isApp);
+      if (appOpen) return; // the page's own scheduler owns reminders there
+      await self.registration.showNotification(title, options);
+    })()
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(
+    (async () => {
+      const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      for (const client of clients) {
+        let isCalendar = false;
+        try {
+          isCalendar = new URL(client.url).pathname.startsWith("/calendar");
+        } catch {
+          isCalendar = false;
+        }
+        if (isCalendar) {
+          return client.focus();
+        }
+      }
+      return self.clients.openWindow("/calendar");
+    })()
+  );
+});

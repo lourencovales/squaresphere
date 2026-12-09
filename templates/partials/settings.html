@@ -121,11 +121,19 @@
 </form>
 </fieldset>
 </section>
-<section class="settings-reminders panel" aria-labelledby="reminders-title">
+<section class="settings-reminders panel" aria-labelledby="reminders-title" data-push-enabled="{{.PushEnabled}}" data-vapid-public-key="{{.VAPIDPublicKey}}" data-csrf="{{.CSRFToken}}">
 <h2 id="reminders-title">Calendar reminders</h2>
+{{if .PushEnabled}}
+<p>Reminders fire while a webmail tab is open, and can wake this device even when it is closed.</p>
+<button type="button" data-reminders-enable hidden>Enable in-page reminders</button>
+<button type="button" data-push-subscribe hidden>Enable reminders on this device</button>
+<p data-reminders-state hidden></p>
+<p data-push-state hidden></p>
+{{else}}
 <p>Reminders fire while a webmail tab or the installed app is open.</p>
 <button type="button" data-reminders-enable hidden>Enable reminders</button>
 <p data-reminders-state hidden></p>
+{{end}}
 </section>
 </section>
 {{end}}

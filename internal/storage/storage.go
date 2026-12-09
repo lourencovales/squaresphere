@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/cache"
+	"git.assilvestrar.club/lourenco/webmail/internal/push"
 	"git.assilvestrar.club/lourenco/webmail/internal/session"
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
 )
@@ -91,6 +92,14 @@ type CalendarPrefStore interface {
 	SaveCalendarPref(ctx context.Context, userID int64, pref store.CalendarPref) error
 }
 
+// LatestSessionSource is the per-user most-recent-session read the background
+// reminder sweep needs: reminders fire without a request, so there is no
+// session in a request context to take credentials from. The rows come back
+// vault-sealed; the sweep decrypts with the request path's own vault.
+type LatestSessionSource interface {
+	LatestSessionPerUser(ctx context.Context, userIDs []int64) (map[int64]push.SealedSession, error)
+}
+
 // IdentityStore is the per-user send-as identities table.
 type IdentityStore interface {
 	ListIdentities(ctx context.Context, userID int64) ([]store.Identity, error)
@@ -113,15 +122,17 @@ type RenderStore interface {
 // consumer holds a *Backend and reads the seams it needs; it never names a
 // driver.
 type Backend struct {
-	Users         UserStore
-	Failures      FailureStore
-	Sessions      SessionStore
-	Settings      SettingsStore
-	CalendarPrefs CalendarPrefStore
-	Identities    IdentityStore
-	Index         cache.IndexStore
-	Envelopes     cache.EnvelopeStore
-	Render        RenderStore
+	Users          UserStore
+	Failures       FailureStore
+	Sessions       SessionStore
+	Settings       SettingsStore
+	CalendarPrefs  CalendarPrefStore
+	Identities     IdentityStore
+	Push           push.Store
+	LatestSessions LatestSessionSource
+	Index          cache.IndexStore
+	Envelopes      cache.EnvelopeStore
+	Render         RenderStore
 
 	maintain func(context.Context) error
 	migrate  func(context.Context) error

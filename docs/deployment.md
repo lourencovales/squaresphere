@@ -240,8 +240,8 @@ the sign-in page.
           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
           # The message iframe's CSP derives its origin from this header:
           proxy_set_header X-Forwarded-Proto $scheme;
-          # /mail/updates holds a long poll open for ~25 s; nginx's default
-          # proxy_read_timeout (60 s) already covers it, so nothing to set.
+          # /mail/events is an SSE stream; the app sends X-Accel-Buffering: no
+          # on it, which nginx honours, so nothing else to set.
       }
   }
   ```
@@ -298,10 +298,11 @@ the IDLE watchers down in dependency order and exits 0. Only then do Postgres
 connections and IMAP connections close, so a restart does not leave the IMAP
 server holding IDLE sockets until it times them out.
 
-A `/mail/updates` long poll in flight is the one exception: it holds its response
-for up to 25 s, longer than the 15 s drain, so it is closed when the grace window
-expires and the browser re-arms against the restarted process. Waiting out a whole
-poll cycle on every restart is not worth it. systemd's default `TimeoutStopSec`
+An `/mail/events` stream in flight is the one exception: it holds its response
+open indefinitely, so it is closed when the grace window expires and the
+browser's extension reconnects against the restarted process, re-syncing its
+folder on the way in. Holding streams open across a restart is not worth it.
+systemd's default `TimeoutStopSec`
 (90 s) comfortably covers the drain.
 
 ## 5. Configure Dovecot

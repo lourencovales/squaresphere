@@ -540,9 +540,10 @@ func (s *Server) forgetGoneMessage(ctx context.Context, user *AuthUser, folder s
 }
 
 // notifyMailboxChanged publishes a change this server made to a folder on the
-// user's update bus, so every long poll watching that folder — this tab's list,
-// another tab's — answers it with the same OOB swaps an IDLE event produces. The
-// bus is the existing path for a list change; no IMAP event exists for a row the
+// user's update bus, so every stream watching that folder — this tab's list,
+// another tab's — announces it like an IDLE event, and each page's elements
+// re-fetch the region they show. The bus is the existing path for a list change;
+// no IMAP event exists for a row the
 // server dropped itself. Published at debug because it is per-change machinery,
 // while the decision that produced it is already logged at info by its caller.
 func (s *Server) notifyMailboxChanged(ctx context.Context, user *AuthUser, folder, cause string) {

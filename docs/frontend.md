@@ -76,9 +76,11 @@ What is a **fragment**:
   deletion each answer a **GET** naming the object and its permanent effect, and
   the **POST** that follows renders the result (`GET /mail/bulk/delete/confirm`
   → `POST /mail/bulk/delete`, and the same pair on the other five).
-- **The realtime answer.** The long poll answers with its own re-arm plus
-  `hx-swap-oob` replacements of the folder tree and the message list, so a change
-  anywhere in the mailbox updates regions away from the poller.
+- **The realtime answer.** The stream (`GET /mail/events`) carries named
+  `webmail:change` events naming the mailbox that changed; the page's own
+  elements re-fetch their regions from the view state they carry, so a change
+  anywhere in the mailbox updates regions away from the connection element
+  without a server-rendered swap ever going stale.
 - **The search results.** `GET /mail/search` answers a whole page for a plain
   request and the results fragment for an htmx one, from one partial.
 

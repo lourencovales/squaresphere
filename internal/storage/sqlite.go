@@ -50,15 +50,17 @@ func openSQLite(ctx context.Context, cfg SQLite) (*Backend, error) {
 	st := sqliteStore.NewStore(db)
 	sessions := sqliteStore.NewSessionRepository(db)
 	return &Backend{
-		Users:         st,
-		Failures:      st,
-		Sessions:      sessions,
-		Settings:      st,
-		CalendarPrefs: st,
-		Identities:    st,
-		Index:         sqliteStore.NewIndexRepository(db),
-		Envelopes:     sqliteStore.NewEnvelopeRepository(db),
-		Render:        sqliteStore.NewRenderRepository(db),
+		Users:          st,
+		Failures:       st,
+		Sessions:       sessions,
+		Settings:       st,
+		CalendarPrefs:  st,
+		Identities:     st,
+		Push:           st,
+		LatestSessions: st,
+		Index:          sqliteStore.NewIndexRepository(db),
+		Envelopes:      sqliteStore.NewEnvelopeRepository(db),
+		Render:         sqliteStore.NewRenderRepository(db),
 		maintain: func(ctx context.Context) error {
 			return maintainSQLite(ctx, st, sessions)
 		},

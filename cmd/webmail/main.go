@@ -27,6 +27,7 @@ import (
 	"git.assilvestrar.club/lourenco/webmail/internal/calendar"
 	"git.assilvestrar.club/lourenco/webmail/internal/config"
 	"git.assilvestrar.club/lourenco/webmail/internal/imap"
+	"git.assilvestrar.club/lourenco/webmail/internal/push"
 	"git.assilvestrar.club/lourenco/webmail/internal/server"
 	"git.assilvestrar.club/lourenco/webmail/internal/session"
 	"git.assilvestrar.club/lourenco/webmail/internal/smtp"
@@ -55,24 +56,26 @@ const (
 	// the largest legitimate upload: a compose POST carries the message and its
 	// attachments as multipart, capped by limits.max_message_size (25 MiB by
 	// default), so five minutes is a floor of roughly 0.7 Mbit/s of client
-	// uplink. It also exceeds realtimePollTimeout, so a long poll that re-arms on
-	// a kept-alive connection is never cut by the previous request's deadline.
+	// uplink. It also exceeds the realtime stream's write budget, so a stream
+	// holding a connection open is never cut by the previous request's deadline.
 	readTimeout = 5 * time.Minute
 
 	// idleTimeout closes a kept-alive connection that has sent no new request.
-	// It is comfortably above the 25 s long-poll cadence, so a parked mail page
-	// reusing its connection is never treated as idle.
+	// It is comfortably above the realtime stream's heartbeat cadence, so a
+	// parked mail page reusing its connection is never treated as idle. (A live
+	// stream holds its own connection in the write phase, where IdleTimeout
+	// does not apply.)
 	idleTimeout = 2 * time.Minute
 
 	// maxHeaderBytes bounds the request line plus headers. Cookies are the only
 	// large part of this app's headers, and they are far under 32 KiB.
 	maxHeaderBytes = 32 << 10
 
-	// realtimePollTimeout mirrors internal/server's defaultRealtimeTimeout, the
-	// longest a /mail/updates long poll holds its response open. It is restated
-	// here because the listener's timeouts must stay outside it (see readTimeout
-	// and writeTimeout).
-	realtimePollTimeout = 25 * time.Second
+	// realtimeWriteBudget restates internal/server's realtimeWriteBudget, the
+	// longest any single write to the /mail/events stream may take. It is
+	// restated here because the listener's timeouts must stay outside it (see
+	// readTimeout and writeTimeout).
+	realtimeWriteBudget = 40 * time.Second
 
 	// writeTimeout is the backstop for every response that does not arm a
 	// deadline of its own. net/http counts it absolutely from the end of the
@@ -85,11 +88,11 @@ const (
 	// that override it.
 	writeTimeout = 2 * time.Minute
 
-	// shutdownGrace bounds the drain on SIGTERM/SIGINT. It is shorter than one
-	// long poll: an in-flight send, an attachment stream or a page render gets up
-	// to 15 s to finish, and a long poll still holding its response is closed
-	// when the grace window expires rather than delaying every restart by 25 s.
-	// The browser re-arms the poll against the restarted process.
+	// shutdownGrace bounds the drain on SIGTERM/SIGINT: an in-flight send, an
+	// attachment stream or a page render gets up to 15 s to finish, and an SSE
+	// stream still holding its response is closed when the grace window expires
+	// rather than delaying every restart indefinitely. The browser's extension
+	// reconnects against the restarted process.
 	shutdownGrace = 15 * time.Second
 )
 
@@ -97,9 +100,9 @@ const (
 // own deadline from their handler through http.ResponseController.
 // SetWriteDeadline, which replaces the server-level deadline on the connection:
 //
-//   - /mail/updates arms its own wait plus a slack (internal/server's
-//     realtimeWriteSlack) before it parks, and re-arms it before each render, so
-//     a poll that waits its full 25 s is never cut by this number.
+//   - /mail/events re-arms a per-write budget before every write (internal/
+//     server's realtimeWriteBudget), so a stream running indefinitely is never
+//     cut by this number.
 //   - attachment and message-part streaming refreshes a per-chunk deadline after
 //     every successful write (internal/server's partWriteChunkBudget), so a
 //     download over a slow link is bounded by progress, not by a clock that
@@ -226,8 +229,8 @@ func run(ctx context.Context) error {
 	}
 	defer registry.Close()
 
-	// The realtime UI's per-user IDLE watchers, driven by the /mail/updates
-	// long poll. Each user holds a live watcher on INBOX plus the folder the
+	// The realtime UI's per-user IDLE watchers, feeding the /mail/events
+	// stream. Each user holds a live watcher on INBOX plus the folder the
 	// browser currently views, capped so the user's IDLE connections stay inside
 	// the connection budget.
 	realtimeWatchers := server.NewWatcherManager(
@@ -312,6 +315,16 @@ func run(ctx context.Context) error {
 		// password, never a second credential.
 		server.WithCalendar(calendar.NewFactory(cfg.CalDAV.URL).
 			WithCalendarName(cfg.CalDAV.CalendarName)),
+		// Web Push reminders (ticket 6): subscriptions persist in the same
+		// storage backend; delivery authenticates with the configured VAPID
+		// keypair. Unconfigured, the subscribe endpoint says so and the
+		// in-page notifications remain.
+		server.WithPush(backend.Push, push.NewSender(push.SenderConfig{
+			PublicKey:  cfg.Push.PublicKey,
+			PrivateKey: cfg.Push.PrivateKey,
+			Subject:    cfg.Push.Subject,
+			TTL:        reminderTTL,
+		}), cfg.Push.PublicKey),
 		// Per-user calendar visibility and colour (ticket 09), persisted in
 		// the same storage backend as the other preferences.
 		server.WithCalendarPrefs(backend.CalendarPrefs),
@@ -330,6 +343,28 @@ func run(ctx context.Context) error {
 	// windows are swept periodically so neither table grows without bound.
 	stopMaintenance := startMaintenance(backend, slog.Default())
 	defer stopMaintenance()
+
+	// Background reminders (ticket 6): alarms whose fire instant has arrived
+	// are delivered as Web Push to every subscription the user holds. The
+	// sweep is the reminder path; without it, nothing fires reminders at all.
+	stopReminders := startReminders(reminderSweeperConfig{
+		sender: push.NewSender(push.SenderConfig{
+			PublicKey:  cfg.Push.PublicKey,
+			PrivateKey: cfg.Push.PrivateKey,
+			Subject:    cfg.Push.Subject,
+			TTL:        reminderTTL,
+		}),
+		store:    backend.Push,
+		vault:    vault,
+		users:    backend.Users,
+		sessions: backend.LatestSessions,
+		calendars: server.NewReminderCalendarSource(
+			calendar.NewFactory(cfg.CalDAV.URL).
+				WithCalendarName(cfg.CalDAV.CalendarName),
+		),
+		enabled: cfg.Push.Enabled(),
+	}, slog.Default())
+	defer stopReminders()
 
 	slog.Info("webmail listening",
 		"version", version,
@@ -461,6 +496,55 @@ func startMaintenance(backend *storage.Backend, logger *slog.Logger) (stop func(
 			}
 		}
 	})
+	return func() {
+		cancel()
+		wg.Wait()
+	}
+}
+
+// reminderTTL is how long a push service may hold an undelivered reminder:
+// a reminder delivered minutes late is worse than one not delivered at all,
+// because it names a time the user has already passed.
+const reminderTTL = 5 * 60
+
+// reminderInterval is how often the reminder sweep looks for alarms whose
+// fire instant has arrived. The window it reads is wide enough to cover the
+// interval, so no alarm is skipped.
+const reminderInterval = time.Minute
+
+// reminderSweeperConfig is what the reminder sweep needs: the delivery seam,
+// the subscription store, the calendar source and the credential path. It is
+// the wiring shape of server.PushConfig plus the feature flag.
+type reminderSweeperConfig struct {
+	sender    push.Sender
+	store     push.Store
+	vault     server.PasswordVault
+	users     server.UserStore
+	sessions  server.ReminderSessionSource
+	calendars server.ReminderCalendarSource
+	enabled   bool
+}
+
+// startReminders runs the reminder sweep in the background, returning a stop
+// function the caller defers. When push is not configured the sweeper does not
+// start at all: the in-page notifications remain the only reminder surface,
+// and nothing polls the calendar without a consumer for its alarms.
+func startReminders(cfg reminderSweeperConfig, logger *slog.Logger) (stop func()) {
+	if !cfg.enabled {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	sweeper := server.NewReminderSweeper(server.PushConfig{
+		Sender:     cfg.sender,
+		Store:      cfg.store,
+		Vault:      cfg.vault,
+		Users:      cfg.users,
+		Calendars:  cfg.calendars,
+		SessionSrc: cfg.sessions,
+		Enabled:    cfg.enabled,
+	}, logger, reminderInterval)
+	wg.Go(func() { sweeper.Run(ctx) })
 	return func() {
 		cancel()
 		wg.Wait()

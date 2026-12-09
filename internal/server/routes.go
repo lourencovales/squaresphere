@@ -345,6 +345,7 @@ func (s *Server) registerRoutes(reg routeRegistrar, static fs.FS) {
 
 	// Ticket 09: the CalDAV-backed agenda and its event CRUD. Every write is
 	// requireAuth + CSRF, like the other mutation routes.
+	s.registerPushEndpoints(reg)
 	reg.Handle("GET /calendar", s.requireAuth(http.HandlerFunc(s.handleCalendar)))
 	reg.Handle("GET /calendar/new", s.requireAuth(http.HandlerFunc(s.handleCalendarNew)))
 	reg.Handle("GET /calendar/event", s.requireAuth(http.HandlerFunc(s.handleCalendarEvent)))

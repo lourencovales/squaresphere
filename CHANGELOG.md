@@ -44,6 +44,18 @@ below, and this section carries what changes after that tag.
   and `user@xn--bcher-kva.example` are one person. The wire keeps what the
   user typed.
 
+- **Reminders — calendar reminders deliver over Web Push.** A background
+  sweep expands each user's upcoming `VALARM`s through recurrence and delivers
+  every due reminder as an encrypted push (RFC 8030/8291/8292, VAPID
+  authenticated) to each device the user subscribed from the settings page;
+  endpoints the push service reports gone are pruned. Configured with
+  `[push] vapid_public_key`/`vapid_private_key`/`vapid_subject`
+  ([`docs/configuration.md`](docs/configuration.md)); unconfigured — the
+  default — nothing changes: in-page notifications remain, and the subscribe
+  endpoint says so instead of accepting a subscription. Desktop push arrives
+  only while the browser process runs, a stated limitation of the mechanism.
+  ([ADR-0031](docs/adr/0031-v2-contract-reset.md))
+
 - **Realtime — the long poll is now a server-sent-event stream.** One
   `text/event-stream` per session at `GET /mail/events` replaces the 25-second
   long-poll at `GET /mail/updates`, which is removed: the route was frozen, and

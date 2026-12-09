@@ -14,6 +14,7 @@ import (
 
 	"git.assilvestrar.club/lourenco/webmail/internal/cache"
 	"git.assilvestrar.club/lourenco/webmail/internal/plugins"
+	"git.assilvestrar.club/lourenco/webmail/internal/push"
 	"git.assilvestrar.club/lourenco/webmail/internal/sanitize"
 	"git.assilvestrar.club/lourenco/webmail/internal/undo"
 	"git.assilvestrar.club/lourenco/webmail/internal/web"
@@ -103,14 +104,21 @@ type Server struct {
 	// renders subject-only, which is the state every unopened row is in anyway.
 	snippets SnippetStore
 
-	// realtimeWait overrides the long-poll bound. It is unexported and set only by
-	// withRealtimeWait in tests, so a poll test can prove the handler's deadline
-	// behaviour without waiting the production 25 s. Zero means
-	// defaultRealtimeTimeout.
+	// realtimeWait overrides the stream's heartbeat interval. It is unexported and
+	// set only by withRealtimeHeartbeat in tests, so a stream test can prove the
+	// handler's deadline behaviour without waiting the production 15 s. Zero
+	// means defaultRealtimeHeartbeat.
 	realtimeWait time.Duration
 
-	// realtime owns the per-user IDLE watchers the long-poll endpoint drives.
+	// realtime owns the per-user IDLE watchers the SSE stream endpoint drives.
 	realtime *WatcherManager
+
+	// pushStore and pushSender are the Web Push subscription surface and the
+	// delivery seam (ADR-0031, ticket 6). A nil store answers the subscribe
+	// route with the feature-off notice, and no reminder sweep is wired.
+	pushStore     push.Store
+	pushSender    push.Sender
+	pushPublicKey string
 
 	// sender submits composed messages over SMTP. A nil sender answers the send
 	// route with "sending is unavailable".
@@ -173,11 +181,19 @@ func WithAuth(cfg AuthConfig) Option {
 	}
 }
 
-// WithRealtime supplies the per-user IDLE watcher lifecycle the long-poll
+// WithRealtime supplies the per-user IDLE watcher lifecycle the SSE stream
 // endpoint subscribes through. A server built without it serves no realtime
-// updates; the poll endpoint then answers 204.
+// updates; the stream endpoint then holds an open, silent stream.
 func WithRealtime(m *WatcherManager) Option {
 	return func(s *Server) { s.realtime = m }
+}
+
+// WithPush supplies the Web Push subscription store, the delivery seam and the
+// public key a subscription must be created with. A server built without it
+// answers the subscribe route with the feature-off notice and runs no reminder
+// sweep.
+func WithPush(store push.Store, sender push.Sender, publicKey string) Option {
+	return func(s *Server) { s.pushStore, s.pushSender, s.pushPublicKey = store, sender, publicKey }
 }
 
 // WithRenderCache supplies the sanitized-body cache the message view renders

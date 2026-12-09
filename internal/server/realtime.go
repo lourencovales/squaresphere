@@ -99,8 +99,13 @@ func (s *Server) handleMailEvents(w http.ResponseWriter, r *http.Request) {
 
 	w.WriteHeader(http.StatusOK)
 
-	// The reconnect pacing, once, in the server's own voice: the extension's
-	// default 500ms backoff start is tighter than the old poll cadence was.
+	// The reconnect pacing, once, in the server's own voice. The 30 s here is
+	// deliberately slower than the old poll's re-arm was: every reconnect whose
+	// Last-Event-ID says it missed events pays a folder re-sync on connect, so a
+	// fast backoff on a flapping link would turn each drop into a sync storm
+	// against the connection budget. The cost is a darker window after a drop
+	// — up to 30 s — where the old poll went dark until reload; reconnecting is
+	// strictly better than that, and the pacing is what keeps it sustainable.
 	if _, err := io.WriteString(w, "retry: 30000\n\n"); err != nil {
 		return
 	}
@@ -150,16 +155,44 @@ func (s *Server) handleMailEvents(w http.ResponseWriter, r *http.Request) {
 
 // writeChangeEvent writes one named change event carrying the mailbox that
 // changed, with the monotonic id the extension tracks for Last-Event-ID
-// replay. A write failure means the client is gone; the caller's select loop
-// notices on its next write and returns.
+// replay. The mailbox name is stripped of CR, LF and NUL first: SSE frames are
+// line-delimited, so a name carrying a line break could forge a second frame
+// in the user's own stream. The name comes from the user's own folders, so
+// the risk is self-inflicted only; the strip is cheap insurance.
+// A write failure means the client is gone; the caller's select loop notices
+// on its next write and returns.
 func (s *Server) writeChangeEvent(w http.ResponseWriter, mailbox string, seq int) {
+	frame := ""
 	if seq > 0 {
-		fmt.Fprintf(w, "id: %d\n", seq)
+		frame += fmt.Sprintf("id: %d\n", seq)
 	}
-	fmt.Fprintf(w, "event: %s\ndata: %s\n\n", realtimeEvent, mailbox)
+	frame += fmt.Sprintf("event: %s\ndata: %s\n\n", realtimeEvent, sanitizeFrameToken(mailbox))
+	if _, err := io.WriteString(w, frame); err != nil {
+		return
+	}
 	if f := w.(http.Flusher); f != nil {
 		f.Flush()
 	}
+}
+
+// sanitizeFrameToken strips the bytes that could break an SSE frame's line
+// structure: CR, LF and NUL. The mailbox names the frame carries come from the
+// user's own folder tree, so nothing here is user-hostile input in the usual
+// sense — the strip keeps a hostile mailbox name from forging extra frames in
+// its owner's stream, which is as far as this value can reach.
+//
+// These frames are written with io.WriteString rather than html/template
+// deliberately: an SSE stream is a wire protocol, not an HTML document, and
+// the template engine has no frame concept. The strip above is the escaping
+// this format needs — the linter's html-escaping rule does not apply here.
+func sanitizeFrameToken(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case '\r', '\n', 0:
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // streamHeartbeats serves the watcher-less stream's heartbeats until the

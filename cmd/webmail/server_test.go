@@ -58,13 +58,13 @@ func TestNewHTTPServerAppliesTimeouts(t *testing.T) {
 	if srv.MaxHeaderBytes != maxHeaderBytes {
 		t.Errorf("MaxHeaderBytes = %d, want %d", srv.MaxHeaderBytes, maxHeaderBytes)
 	}
-	if writeTimeout <= realtimePollTimeout {
-		t.Errorf("WriteTimeout %v is not above the %v long poll: the backstop would cut a poll "+
-			"before its handler's own deadline was reached", writeTimeout, realtimePollTimeout)
+	if writeTimeout <= realtimeWriteBudget {
+		t.Errorf("WriteTimeout %v is not above the %v stream write budget: the backstop would cut a stream "+
+			"write before its handler's own deadline was reached", writeTimeout, realtimeWriteBudget)
 	}
-	if readTimeout <= realtimePollTimeout {
-		t.Errorf("ReadTimeout %v must exceed the %v long poll, or a poll that re-arms on a "+
-			"kept-alive connection outlives it", readTimeout, realtimePollTimeout)
+	if readTimeout <= realtimeWriteBudget {
+		t.Errorf("ReadTimeout %v must exceed the %v stream write budget, or a stream holding its "+
+			"connection open outlives it", readTimeout, realtimeWriteBudget)
 	}
 }
 

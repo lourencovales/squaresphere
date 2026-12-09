@@ -269,6 +269,26 @@ func TestRealtimeEventsNameTheirMailbox(t *testing.T) {
 	}
 }
 
+// TestRealtimeStreamWithoutAuthRedirects proves the stream endpoint fails
+// closed on an unauthenticated request: no subscription, no watcher, no
+// frames — the redirect a signed-out page would follow to /login. The route
+// guard (requireAuth) is the authority in production; this pins the handler's
+// own defence, which is what runs if a route is ever registered unguarded.
+func TestRealtimeStreamWithoutAuthRedirects(t *testing.T) {
+	s := realtimeTestServer(t, &fakeMessageStore{}, nil, nil)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/mail/events?folder=INBOX", nil)
+	s.handleMailEvents(rec, req)
+
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303 to /login", rec.Code)
+	}
+	if loc := rec.Header().Get("Location"); loc != "/login" {
+		t.Errorf("redirect = %q, want /login", loc)
+	}
+}
+
 // TestRealtimeWithoutManagerHoldsSilentStream proves a server with no
 // realtime lifecycle wired serves an open, silent stream instead of an error:
 // an error status would put the extension into a reconnect backoff for a

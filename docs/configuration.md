@@ -199,6 +199,25 @@ time-range REPORT per render: there is no local mirror and no reconciliation.
 | `url` | `WEBMAIL_CALDAV_URL` | `https://dav.example.com/radicale/` | Absolute URL of the CalDAV endpoint, either a host/base URL or a collection URL. The user's calendar is discovered from it via `/.well-known/caldav` and the DAV principal; if discovery is unsupported, the path is treated as the collection directly. |
 | `calendar_name` | `WEBMAIL_CALDAV_CALENDAR_NAME` | `calendar` | Name of the calendar collection created (Extended MKCOL) when the user has none. It has no effect once a collection is discovered, and must be a single path segment without slashes or dot segments. |
 
+## `[push]`
+
+Web Push reminders (ticket 6). With both VAPID keys set, the settings page
+offers a per-device reminder subscription and a background sweep delivers each
+due `VALARM` as an encrypted push (RFC 8030/8291/8292). With the keys empty —
+the default — reminders fire only while a webmail tab is open, and the
+subscribe endpoint says so instead of accepting a subscription.
+
+The keypair is an ECDSA P-256 pair; generate one with `openssl ecparam -name
+prime256v1 -genkey -noout -out key.pem` and export the public point (65 bytes)
+and the private scalar (32 bytes) as base64url. `vapid_subject` is the contact
+push services reach on abuse or endpoint expiry, a `mailto:` address.
+
+| Key | Env | Default | Notes |
+| --- | --- | --- | --- |
+| `vapid_public_key` | `WEBMAIL_PUSH_VAPID_PUBLIC_KEY` | `""` | base64url of the 65-byte P-256 public point. Set together with the private key to enable Web Push reminders. |
+| `vapid_private_key` | `WEBMAIL_PUSH_VAPID_PRIVATE_KEY` | `""` | base64url of the 32-byte P-256 private scalar. |
+| `vapid_subject` | `WEBMAIL_PUSH_VAPID_SUBJECT` | `""` | `mailto:` contact the push services reach on abuse or expiry. |
+
 ## `[log]`
 
 The process logger. The level is a written policy, not a preference (`info` is

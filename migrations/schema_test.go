@@ -407,6 +407,7 @@ var sqliteMigrationRenames = map[string]string{
 	"0011_user_dark_mail.sql":         "0012_user_dark_mail.sql",
 	"0012_date_index.sql":             "0013_date_index.sql",
 	"0013_render_cache_lifecycle.sql": "0014_render_cache_lifecycle.sql",
+	"0014_push_subscriptions.sql":     "0015_push_subscriptions.sql",
 }
 
 // sqliteName returns the SQLite file that carries the Postgres migration name,
@@ -500,6 +501,7 @@ func TestMigrationSetIsTheV1GoldenSet(t *testing.T) {
 		"0011_user_dark_mail.sql",
 		"0012_date_index.sql",
 		"0013_render_cache_lifecycle.sql",
+		"0014_push_subscriptions.sql",
 	}
 
 	got := migrationNames(t, migrations.Postgres())
@@ -539,7 +541,7 @@ func TestMigrationSetsMatchSchema(t *testing.T) {
 func TestEveryUserForeignKeyCascades(t *testing.T) {
 	// The schema has seven tables with a user_id foreign key. Assert the floor
 	// so a parser regression cannot make the check vacuously pass.
-	const wantUserForeignKeys = 7
+	const wantUserForeignKeys = 8
 	for name, fsys := range map[string]fs.FS{
 		"postgres": migrations.Postgres(),
 		"sqlite":   migrations.SQLite(),
