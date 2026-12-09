@@ -287,6 +287,23 @@ lstien_addr = ":8080"
 	if !strings.Contains(err.Error(), "lstien_addr") {
 		t.Errorf("error = %v, want it to name the unknown key", err)
 	}
+
+	// The exact migration path ADR-0031 authorizes: a config still carrying the
+	// removed [smtp] starttls key must abort naming it, not silently ignore it.
+	path = writeConfig(t, `
+[smtp]
+host = "localhost"
+port = 587
+starttls = true
+`)
+
+	_, err = config.Load(path)
+	if err == nil {
+		t.Fatal("Load: want error for the removed starttls key, got nil")
+	}
+	if !strings.Contains(err.Error(), "starttls") {
+		t.Errorf("error = %v, want it to name starttls", err)
+	}
 }
 
 // TestLoadMalformedTOML pins the shape of a parse error after go-toml/v2

@@ -26,6 +26,24 @@ below, and this section carries what changes after that tag.
   [ADR-0031](docs/adr/0031-v2-contract-reset.md); the items below are its
   tickets, each shipping its own entry.
 
+- **IMAP — the client announces itself with ID (RFC 2971).** After login, when
+  the server advertises `ID`, every connection — the auth probe, each pooled
+  connection, the IDLE watcher — sends `ID ("name" "webmail" "version" …)`,
+  so the server's `imap_id_log` distinguishes webmail's sessions from other
+  clients'. An ID failure is diagnostics: it never fails a login.
+- **IMAP — unread badges via LIST-STATUS (RFC 5819).** The sidebar's unread
+  count was rendered from a field no source ever filled: always 0. A server
+  advertising LIST-STATUS now gets one `LIST "" "*" RETURN (STATUS (UNSEEN))`
+  per folder tree — the whole tree's counts in the command the tree already
+  cost. A server without the extension shows no badge rather than paying a
+  STATUS per folder.
+- **Addresses — internationalized mailboxes compare as one mailbox.** RFC 6531
+  lets the same address travel as a U-label or an A-label domain; the recipient
+  dedupe, the address-book match and the iMIP attendee match now normalize the
+  comparison key (NFC local part, IDNA A-label domain), so `user@bücher.example`
+  and `user@xn--bcher-kva.example` are one person. The wire keeps what the
+  user typed.
+
 - **Breaking — `[smtp] starttls` is now `[smtp] tls_mode`.** The boolean key
   and its `WEBMAIL_SMTP_STARTTLS` override are replaced by
   `tls_mode = "implicit" | "starttls" | "none"` (default `starttls`, the same

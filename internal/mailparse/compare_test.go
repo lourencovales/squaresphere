@@ -24,8 +24,8 @@ func TestCompareKeyMatchesULabelAndALabel(t *testing.T) {
 // test needing no punycode literal: NFC and NFD encodings of ä must compare
 // equal, since the server may carry either.
 func TestCompareKeyMatchesUnicodeNormalisationForms(t *testing.T) {
-	nfc := "user@b\u00fccher.example"  // precomposed ä
-	nfd := "user@bu\u0308cher.example" // decomposed a + combining diaeresis
+	nfc := "user@b\u00fccher.example"  // precomposed ü
+	nfd := "user@bu\u0308cher.example" // decomposed u + combining diaeresis
 	if CompareKey(nfc) != CompareKey(nfd) {
 		t.Errorf("CompareKey(%q) = %q != CompareKey(%q) = %q: the two normalisation forms of one domain must share a key",
 			nfc, CompareKey(nfc), nfd, CompareKey(nfd))

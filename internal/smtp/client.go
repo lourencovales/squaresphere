@@ -258,13 +258,16 @@ func (c *Client) connect(conn net.Conn) (*gosmtp.Client, error) {
 			return nil, fmt.Errorf("smtp: tls handshake: %w", err)
 		}
 		return gosmtp.NewClient(tlsConn), nil
-	case "starttls":
+	case "", "starttls":
+		// The empty mode honours the documented default (starttls) even on a
+		// hand-built smtp.Config that omitted the field, rather than silently
+		// meaning plaintext.
 		client, err := gosmtp.NewClientStartTLS(conn, c.tlsConfig())
 		if err != nil {
 			return nil, fmt.Errorf("smtp: starttls: %w", err)
 		}
 		return client, nil
-	case "", "none":
+	case "none":
 		return gosmtp.NewClient(conn), nil
 	default:
 		return nil, fmt.Errorf("smtp: unknown tls_mode %q", c.cfg.TLSMode)
