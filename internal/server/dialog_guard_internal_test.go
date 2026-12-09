@@ -199,10 +199,12 @@ func unterminatedDialog(text string) bool {
 	return !strings.Contains(text[at:], ">")
 }
 
-// TestRealtimePollerHoldsSwapsWhileADialogIsOpen proves the long poll yields to
-// an open modal: it listens for the count, cancels the poller's own swap rather
-// than applying it, and re-requests the answer once the count is back to zero.
-func TestRealtimePollerHoldsSwapsWhileADialogIsOpen(t *testing.T) {
+// TestRealtimeStreamYieldsToAnOpenDialog proves the realtime stream yields to
+// an open modal: the script listens for the count and for the stream's change
+// events, drops a change while a modal is open (counting it for a catch-up),
+// and issues one covering refresh once the count is back to zero. It equally
+// refuses to refresh while a compose form owns the message pane.
+func TestRealtimeStreamYieldsToAnOpenDialog(t *testing.T) {
 	if layout := servedScript(t, "/login"); assetRefIndex(layout, "src", "realtime.js") < 0 {
 		t.Fatal("the layout does not load /static/realtime.js")
 	}
@@ -210,30 +212,34 @@ func TestRealtimePollerHoldsSwapsWhileADialogIsOpen(t *testing.T) {
 	body := servedScript(t, "/static/realtime.js")
 	for _, want := range []string{
 		`"webmail:dialog-count"`,
-		"dialog-count",
-		`"htmx:before:swap"`,
+		`"webmail:change"`,
 		`"realtime"`,
-		"source.id !== POLLER_ID",
-		"event.preventDefault()",
+		"dialogsActive()",
+		"composing()",
+		"pending++",
+		"pending = 0",
 		"htmx.ajax(",
-		"detail.count === 0",
+		"data-refresh-url",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("realtime.js missing %q", want)
 		}
 	}
 
-	// The pause is a cancellation with a re-request, never a swap applied under a
-	// modal: the cancel has to come before anything re-arms.
-	cancelAt := strings.Index(body, "event.preventDefault()")
-	rearmAt := strings.Index(body, "function rearm(")
-	if cancelAt < 0 || rearmAt < 0 {
-		t.Fatal("realtime.js must both cancel the swap and re-request the answer")
+	// The drop is a counted refusal, never a refresh applied under a modal: the
+	// drop must come before any refresh call, and the catch-up must reset the
+	// count before it refreshes, so a modal that closed mid-refresh cannot arm
+	// two covering refreshes.
+	dropAt := strings.Index(body, "pending++")
+	refreshAt := strings.Index(body, "refreshList();")
+	if dropAt < 0 || refreshAt < 0 {
+		t.Fatal("realtime.js must both count the dropped change and refresh the regions")
 	}
-	if !strings.Contains(body, "paused = true;") {
-		t.Error("realtime.js does not record that the cancelled answer still owes a request")
+	if dropAt > refreshAt {
+		t.Error("realtime.js refreshes before checking whether a modal owns the surface")
 	}
-	if !strings.Contains(body[rearmAt:], "if (!paused") {
-		t.Error("rearm() does not wait for a cancelled answer, so a modal with no poll in flight would arm a second")
+	resetAt := strings.Index(body, "pending = 0;")
+	if resetAt < 0 || resetAt > strings.LastIndex(body, "refreshList();") {
+		t.Error("the catch-up does not reset the dropped-event count before it refreshes")
 	}
 }

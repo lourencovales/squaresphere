@@ -1,69 +1,103 @@
-// The realtime long poll must not swap while a modal is open.
+// The realtime stream must not refresh page regions while a modal is open or a
+// compose form owns the message pane.
 //
-// templates/partials/realtime.html arms a long poll that answers one mailbox
-// change with the poller's own re-arm plus an out-of-band swap of the folder tree
-// and the message list, which is nowhere near the poller itself. A modal such as
-// the help dialog stays open across that answer, so applying it would replace the
-// rows underneath the dialog and leave the dialog acting on a target that is no
-// longer there.
+// templates/partials/realtime.html holds one hx-sse:connect element per mail
+// page; the /mail/events stream announces every watched mailbox's change as a
+// webmail:change DOM event naming the mailbox that changed. This file decides
+// what each event does:
 //
-// static/dialog-guard.js reports the open-dialog count, and this file holds the
-// answer until the count returns to zero. htmx applies an answer by swapping the
-// poller element and there is no way to defer a response once it has arrived, so
-// the swap is cancelled and the same request is issued again on the way back
-// down: the poll pauses, and no swap is ever applied under a modal.
+//   - Normally both regions refresh: the message list re-fetches the view its
+//     own data-refresh-url names (folder, page and quick filter as the user
+//     left them), and the folder tree re-fetches for the unread badges.
+//   - Under an open modal the refresh is dropped, not deferred into a queued
+//     request: a swap applied under the help dialog would replace the rows
+//     underneath it and leave the dialog acting on targets that are no longer
+//     there. static/dialog-guard.js reports the open-dialog count; when it
+//     returns to zero one refresh is issued, so nothing the stream announced
+//     while the modal was open is lost.
+//   - While a compose form owns the message pane the list refresh is dropped
+//     without a catch-up: the draft must not be clobbered mid-edit, and the
+//     next change event refreshes normally once the form is gone. This is the
+//     same semantics the old long poll's compose suppression had.
+//
+// Reconnects are the extension's job: hx-sse reconnects with backoff and
+// announces the last event it received through Last-Event-ID, which the
+// endpoint answers with a folder re-sync — so a drop or a laptop resume does
+// not wait out the next IDLE event.
 (function () {
   "use strict";
 
-  // POLLER_ID is the realtime poller element's id, rendered by
-  // templates/partials/realtime.html.
-  var POLLER_ID = "realtime";
+  // STREAM_ID is the realtime connection element's id, rendered by
+  // templates/partials/realtime.html. CHANGE_EVENT is the event name the
+  // /mail/events stream sends for every watched mailbox's change.
+  var STREAM_ID = "realtime";
+  var CHANGE_EVENT = "webmail:change";
   var COUNT_EVENT = "webmail:dialog-count";
-  var BEFORE_SWAP = "htmx:before:swap";
 
-  // paused records that an answer was cancelled and the poll still owes a
-  // request, so closing a modal that happened to arrive with nothing in flight
-  // does not arm a second long poll beside the live one.
-  var paused = false;
-
-  function poller() {
-    return document.getElementById(POLLER_ID);
-  }
+  // pending counts the change events dropped while a modal owned the surface,
+  // so closing the modal issues one refresh that covers all of them.
+  var pending = 0;
 
   function dialogsActive() {
     var guard = window.webmail && window.webmail.dialogs;
     return guard ? guard.active() : false;
   }
 
-  // A swap is this file's concern only when it is the poller's own answer, and
-  // only while a modal owns the surface. Cancelling it cancels the whole answer,
-  // out-of-band tasks included, because htmx skips every task when this event is
-  // default-prevented.
-  document.addEventListener(BEFORE_SWAP, function (event) {
-    var context = event.detail && event.detail.ctx;
-    var source = context && context.sourceElement;
-    if (!source || source.id !== POLLER_ID) return;
-    if (!dialogsActive()) return;
-    event.preventDefault();
-    paused = true;
-  });
-
-  // rearm asks for the answer the cancelled swap stood for. The poller element
-  // survived that answer and its `load` trigger has already fired once, so the
-  // request goes out through htmx's own entry point, against the poller's own
-  // markup and into its own element.
-  function rearm() {
-    var el = poller();
-    if (!paused || !el || dialogsActive()) return;
-    if (!window.htmx) return;
-    var url = el.getAttribute("hx-get");
-    if (!url) return;
-    paused = false;
-    window.htmx.ajax("GET", url, { source: el, target: el, swap: "outerHTML" });
+  function composing() {
+    return !!document.getElementById("compose");
   }
 
+  function streamAlive() {
+    return !!document.getElementById(STREAM_ID);
+  }
+
+  // refreshList re-renders the message list from the view state its element
+  // carries. The list is where the user's attention is, so it goes first.
+  function refreshList() {
+    var list = document.getElementById("message-list");
+    if (!list || !list.dataset.refreshUrl || !window.htmx) return;
+    window.htmx.ajax("GET", list.dataset.refreshUrl, {
+      target: "#message-list",
+      swap: "outerHTML",
+      select: "#message-list"
+    });
+  }
+
+  // refreshFolders re-renders the folder tree so its unread badges catch up.
+  // The tree shows every folder's count, so any change event refreshes it.
+  function refreshFolders() {
+    var list = document.getElementById("message-list");
+    if (!list || !list.dataset.folder || !window.htmx) return;
+    window.htmx.ajax("GET", "/mail?folder=" + encodeURIComponent(list.dataset.folder), {
+      target: "#folder-list",
+      swap: "outerHTML",
+      select: "#folder-list"
+    });
+  }
+
+  // A change does its two refreshes only when nothing owns the surface. Under
+  // a modal the event is dropped and counted for the catch-up; during a
+  // compose it is dropped plain, matching the old poll's suppression.
+  document.addEventListener(CHANGE_EVENT, function () {
+    if (!streamAlive()) return; // a stale event from a removed page
+    if (dialogsActive()) {
+      pending++;
+      return;
+    }
+    if (composing()) return;
+    refreshList();
+    refreshFolders();
+  });
+
+  // Closing the last modal issues the refresh the dropped events stood for:
+  // one covers all of them, since both regions re-render whole.
   document.addEventListener(COUNT_EVENT, function (event) {
-    var detail = event.detail || {};
-    if (detail.count === 0) rearm();
+    if (!streamAlive()) return;
+    var count = event.detail && typeof event.detail.count === "number" ? event.detail.count : 0;
+    if (count > 0 || pending === 0) return;
+    pending = 0;
+    if (composing()) return;
+    refreshList();
+    refreshFolders();
   });
 })();

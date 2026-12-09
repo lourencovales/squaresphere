@@ -19,13 +19,9 @@ document.body.addEventListener("htmx:after:request", function (event) {
   if (form) form.dataset.sent = "1";
 });
 
-// While a compose form is open it owns the message pane, so tell the realtime
-// long poll to hold its swaps (X-Webmail-Composing) and leave the draft alone.
-document.body.addEventListener("htmx:config:request", function (event) {
-  if (document.getElementById("compose")) {
-    event.detail.ctx.request.headers["X-Webmail-Composing"] = "1";
-  }
-});
+// While a compose form is open it owns the message pane, and realtime.js
+// checks for the form directly before letting a change event refresh that
+// pane — no request header is involved since the stream replaced the poll.
 
 // The native file input only shows a count, so the form lists the chosen
 // attachments by name beside it. The form is swapped into #mail-pane after this

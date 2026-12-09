@@ -320,7 +320,7 @@ func (s *Server) registerRoutes(reg routeRegistrar, static fs.FS) {
 	reg.Handle("POST /logout", s.requireAuth(http.HandlerFunc(s.handleLogout)))
 	reg.Handle("GET /mail/search", s.requireAuth(http.HandlerFunc(s.handleMailSearch)))
 	reg.Handle("GET /mail/message/attachment", s.requireAuth(http.HandlerFunc(s.handleMailAttachment)))
-	reg.Handle("GET /mail/updates", s.requireAuth(http.HandlerFunc(s.handleMailUpdates)))
+	reg.Handle("GET /mail/events", s.requireAuth(http.HandlerFunc(s.handleMailEvents)))
 	reg.Handle("POST /compose/send", s.requireAuth(http.HandlerFunc(s.handleComposeSend)))
 
 	// Ticket 37: per-user preferences.

@@ -12,6 +12,7 @@
 <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/htmx.min.js" defer></script>
+<script src="/static/ext/hx-sse.min.js" defer></script>
 <script src="/static/compose.js" defer></script>
 <script src="/static/dialog-guard.js" defer></script>
 <script src="/static/keyboard.js" defer></script>
@@ -69,7 +70,7 @@
 
 <section class="mail-pane panel" id="mail-pane" aria-label="Message list">
 
-<div class="message-list" id="message-list" data-folder="INBOX" data-density="auto" hx-indicator="#message-list-loading" data-mode="mail">
+<div class="message-list" id="message-list" data-folder="INBOX" data-density="auto" data-refresh-url="/mail?folder=INBOX&amp;page=1" hx-indicator="#message-list-loading" data-mode="mail">
 
 <p class="message-loading htmx-indicator" id="message-list-loading" role="status">Loading messages…</p>
 <div class="mail-count-row">

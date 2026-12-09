@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -38,13 +39,19 @@ import (
 // reported path, stays covered.
 
 // htmxVerbs are the attributes that make an element issue a request of its own.
-var htmxVerbs = []string{"hx-get", "hx-post", "hx-put", "hx-patch", "hx-delete"}
+// htmxVerbs are the attributes that issue a request. hx-sse:connect is the
+// extension's persistent-connection attribute: it issues a GET when the stream
+// opens and never swaps on its own, which requestOf reports as a plain GET.
+var htmxVerbs = []string{"hx-get", "hx-post", "hx-put", "hx-patch", "hx-delete", "hx-sse:connect"}
 
 // requestOf is the request an element issues: its method, the URL template it
 // goes to, and whether it issues one at all.
 func requestOf(n *xhtml.Node) (method, target string, ok bool) {
 	for _, verb := range htmxVerbs {
 		if value := attr(n, verb); value != "" {
+			if verb == "hx-sse:connect" {
+				return http.MethodGet, value, true
+			}
 			return strings.ToUpper(strings.TrimPrefix(verb, "hx-")), value, true
 		}
 	}
@@ -168,7 +175,7 @@ func swapSiteCensus() []swapSite {
 		{template: "templates/partials/message.html", element: "form", method: "POST", routes: []string{"/mail/message/delete"}},
 		{template: "templates/partials/message.html", element: "a.confirm-cancel", method: "GET", routes: []string{"/mail/message"}},
 		// realtime.html
-		{template: "templates/partials/realtime.html", element: "div#realtime.realtime", method: "GET", routes: []string{"/mail/updates"}},
+		{template: "templates/partials/realtime.html", element: "div#realtime.realtime", method: "GET", routes: []string{"/mail/events"}},
 		// remote-content-banner.html
 		{template: "templates/partials/remote-content-banner.html", element: "form.remote-content-form", method: "POST", routes: []string{"/mail/message/images"}},
 		// search.html
@@ -282,9 +289,11 @@ func jsClickTargets() []jsClickTarget {
 // it goes to, so a new caller has to be named as deliberately as a new element.
 func jsHTMXAJAXCalls() map[string]string {
 	return map[string]string{
-		// The long poll's re-arm: hx-swap-oob replacements for regions that already
-		// exist, so there is no document to select from (a declared non-surface).
-		"static/realtime.js": "GET /mail/updates",
+		// The realtime script's two refreshes on a stream change event: both go to
+		// the one-composition document route and carve their region out of it with
+		// the ajax call's select option — #message-list from the view state the
+		// list element carries, #folder-list for the unread badges.
+		"static/realtime.js": "GET /mail",
 	}
 }
 

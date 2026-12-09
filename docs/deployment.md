@@ -222,6 +222,11 @@ the sign-in page.
   }
   ```
 
+  Caddy does not buffer `text/event-stream` responses by default, so the
+  realtime stream at `/mail/events` arrives as it is sent. Under nginx the
+  stream must not be buffered — the app sends `X-Accel-Buffering: no` on it,
+  which nginx honours for proxied responses; nothing else is needed.
+
   ```nginx
   # nginx — the https server block for the public hostname; the certificate
   # directives are the usual ones and are not repeated here.

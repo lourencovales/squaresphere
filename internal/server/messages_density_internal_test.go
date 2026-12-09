@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"git.assilvestrar.club/lourenco/webmail/internal/store"
-	"git.assilvestrar.club/lourenco/webmail/internal/updates"
 )
 
 // densityRequest builds an authenticated mail request whose user carries the
@@ -93,32 +92,5 @@ func TestMailPageListCarriesTheDensity(t *testing.T) {
 	body := rec.Body.String()
 	if got := strings.Count(body, `data-density="`+store.ListDensityComfortable+`"`); got != 1 {
 		t.Errorf("mail page density attributes = %d, want 1 (the list root):\n%s", got, body)
-	}
-}
-
-// TestRealtimeSwapKeepsTheDensity proves a realtime OOB swap re-renders the list
-// with the user's preference rather than falling back to auto: the swap replaces
-// the whole list element, so a missing attribute would silently reset the shape.
-func TestRealtimeSwapKeepsTheDensity(t *testing.T) {
-	fake := &fakeMessageStore{rows: []MailMessage{{UID: 1, Subject: "live update"}}}
-	src := &fakeFolderSource{folders: []*FolderNode{{Name: "INBOX", Unread: 2}}}
-	factory := liveBusFactory()
-	mgr := NewWatcherManager(factory.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
-	t.Cleanup(mgr.Close)
-	s := realtimeTestServer(t, fake, src, mgr)
-
-	req := densityRequest(t, "/mail/updates?folder=INBOX&page=1", store.ListDensityCompact)
-	req.Header.Set("HX-Request", "true")
-	rec := awaitEvent(t, s, req, factory, updates.Event{Mailbox: "INBOX", Kind: updates.KindNew, NumMessages: 3})
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-	body := rec.Body.String()
-	if !strings.Contains(body, `hx-swap-oob="true"`) || !strings.Contains(body, `id="message-list"`) {
-		t.Fatalf("realtime swap did not re-render the list:\n%s", body)
-	}
-	if !strings.Contains(body, `data-density="`+store.ListDensityCompact+`"`) {
-		t.Errorf("realtime swap dropped the list density:\n%s", body)
 	}
 }

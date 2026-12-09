@@ -1,15 +1,3 @@
 {{define "realtime"}}
-<div id="realtime" class="realtime" hx-get="{{.UpdatesURL}}" hx-trigger="load" hx-swap="outerHTML" aria-hidden="true"></div>
-{{end}}
-
-{{define "realtime-swaps"}}
-{{template "realtime" .}}
-<div class="message-list" id="message-list" data-folder="{{.Messages.Folder}}" data-density="{{.Messages.Density}}" hx-swap-oob="true">
-{{template "message-list-body" .Messages}}
-</div>
-{{template "folder-list-oob" .Folders}}
-{{end}}
-
-{{define "folder-list-oob"}}
-{{if .}}<ul class="folder-list" id="folder-list" hx-swap-oob="true">{{range .}}{{template "folder-node" .}}{{end}}</ul>{{else}}<p class="panel empty-state" hx-swap-oob="outerHTML:#folder-list">No folders</p>{{end}}
+<div id="realtime" class="realtime" hx-sse:connect="{{.EventsURL}}" aria-hidden="true"></div>
 {{end}}

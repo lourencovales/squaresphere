@@ -198,12 +198,25 @@ func (p MessagePage) MessageURL(m MailMessage) string {
 	return messageURL(p.Folder, p.Page, m.UID, p.fullURL(p.Page))
 }
 
-// UpdatesURL is the realtime long-poll endpoint for the folder page this
+// EventsURL is the realtime SSE stream endpoint for the folder page this
 // message list is showing, so the mail page subscribes to the mailbox it is
-// displaying — and to the quick filter it is showing, so an incoming message
-// does not quietly replace a filtered list with the whole folder.
-func (p MessagePage) UpdatesURL() string {
-	return "/mail/updates?" + p.listValues(p.Page).Encode()
+// displaying. The stream carries named change events only; the list's own
+// refresh URL (RefreshURL) carries the folder, page and quick filter, so an
+// incoming message re-fetches the view the user is actually looking at instead
+// of quietly replacing a filtered list with the whole folder.
+func (p MessagePage) EventsURL() string {
+	v := url.Values{}
+	v.Set("folder", p.Folder)
+	return "/mail/events?" + v.Encode()
+}
+
+// RefreshURL is the mail-page URL that re-renders this exact list — same
+// folder, page and quick filter — for the realtime script to re-fetch a region
+// from when a change event arrives. It is a page URL, not a fragment URL: the
+// one-composition rule renders every entry path as the whole document, and the
+// re-fetch selects its region out of it (ADR-0020).
+func (p MessagePage) RefreshURL() string {
+	return "/mail?" + p.listValues(p.Page).Encode()
 }
 
 // messageURL builds the message-view URL for one folder, page and UID. back is

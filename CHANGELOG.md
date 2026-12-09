@@ -44,6 +44,25 @@ below, and this section carries what changes after that tag.
   and `user@xn--bcher-kva.example` are one person. The wire keeps what the
   user typed.
 
+- **Realtime — the long poll is now a server-sent-event stream.** One
+  `text/event-stream` per session at `GET /mail/events` replaces the 25-second
+  long-poll at `GET /mail/updates`, which is removed: the route was frozen, and
+  v2.0 is the only release where it can go without an alias
+  ([ADR-0031](docs/adr/0031-v2-contract-reset.md)). The stream is served
+  through the first-party htmx `hx-sse` extension, now vendored beside the core
+  bundle (`static/ext/hx-sse.min.js`, pinned by sha256 in
+  [`docs/frontend.md`](docs/frontend.md)) — the long poll's rationale, "the
+  vendored bundle ships no SSE", was true only of the core file. What the
+  browser gains: instant events instead of a poll cycle, automatic reconnect
+  with backoff, and `Last-Event-ID` replay — a reconnecting page is re-synced
+  on connect instead of waiting for the next change. The stream carries named
+  `webmail:change` events naming the mailbox that changed; the page's own
+  elements re-fetch their regions with the view state the user is actually
+  looking at, so a persistent connection cannot go stale the way a re-armed
+  poll could. A reverse proxy must not buffer the stream
+  ([`docs/deployment.md`](docs/deployment.md) notes it; the app sends
+  `X-Accel-Buffering: no`).
+
 - **Breaking — `[smtp] starttls` is now `[smtp] tls_mode`.** The boolean key
   and its `WEBMAIL_SMTP_STARTTLS` override are replaced by
   `tls_mode = "implicit" | "starttls" | "none"` (default `starttls`, the same

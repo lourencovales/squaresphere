@@ -67,7 +67,6 @@ message.html GET target=#mail-pane swap=innerHTML select=-
 message.html GET target=#mail-pane swap=outerHTML select=#mail-pane
 message.html POST target=#mail-pane swap=innerHTML select=-
 message.html GET target=#mail-pane swap=innerHTML select=-
-realtime.html GET target=- swap=outerHTML select=-
 remote-content-banner.html POST target=#mail-pane swap=innerHTML select=-
 search.html GET target=closest .mail-pane swap=outerHTML show:top select=#mail-pane
 search.html GET target=closest .mail-pane swap=outerHTML select=#mail-pane

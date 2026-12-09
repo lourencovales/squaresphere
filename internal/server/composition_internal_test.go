@@ -347,7 +347,7 @@ func nonSurfaceGETRoutes() map[string]string {
 		"/{$}":                     "a redirect to /login: it renders no document at all",
 		"/healthz":                 "a probe: a status code and a constant body, unauthenticated by necessity",
 		"/readyz":                  "a probe: a status code and a constant body, unauthenticated by necessity",
-		"/mail/updates":            "the long poll: a fragment of hx-swap-oob replacements, which patches two regions in place and cannot be a document (realtime.html)",
+		"/mail/events":             "the realtime stream: text/event-stream named change events, which is not a document and renders no markup (realtime.go)",
 		"/mail/message/part":       "one MIME part of a message body, not a page (an iframe's source)",
 		"/mail/message/attachment": "attachment bytes with a content type, not a page",
 	}

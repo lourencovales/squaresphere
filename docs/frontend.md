@@ -1,11 +1,22 @@
 # How the client works
 
-The UI is server-rendered: Go's `html/template` plus one vendored runtime, htmx
-4.0.2 at `static/htmx.min.js` (sha256
-`fd25ba3fe5e44768756f23862a6daa4f928192199a121e825e882e719bc8aabd`), shipped in
+The UI is server-rendered: Go's `html/template` plus two vendored runtime files,
+htmx 4.0.2 at `static/htmx.min.js` (sha256
+`fd25ba3fe5e44768756f23862a6daa4f928192199a121e825e882e719bc8aabd`) and its
+first-party SSE extension at `static/ext/hx-sse.min.js` (sha256
+`650d88a96a017a50ca0e16ffcf8663ca9ebd12a7e2e73ab22086540e5924ce5f`), shipped in
 the binary with no CDN and no frontend build step. htmx is Zero-Clause BSD, which
 asks for no attribution; its licence text is vendored beside it at
-`static/htmx.LICENSE` so a reader can see the terms without leaving the tree.
+`static/htmx.LICENSE` and covers the extension file, which is from the same
+project and release.
+
+The `templates/` directory is excluded from HTML linting (`.pi-lens.json`
+`ignore`): the HTML linter parses Go template actions as text, so every
+templated attribute reads as an unescaped character and every script tag's
+close as orphaned — dozens of false positives per file, with no templated line
+that passes. The exemption is re-read whenever the surface moves: a plain-HTML
+file added under `templates/` would want linting back, and the `ignore` entry
+is the first thing to revisit if the linter gains template awareness.
 What comes back is chosen from
 the request header, not from a second route: `HX-Request: true` gets the fragment
 the handler rendered, anything else that same fragment wrapped in the shell
@@ -28,10 +39,11 @@ thing:
 | script | what it owns |
 | --- | --- |
 | `htmx.min.js` | the runtime: attribute requests, `hx-select`, out-of-band swaps, history |
+| `ext/hx-sse.min.js` | the SSE extension: holds the realtime stream open, reconnects with backoff, replays via `Last-Event-ID` |
 | `compose.js` | cancels a queued draft autosave once a send has succeeded |
 | `dialog-guard.js` | the page's open-modal counter; the next two files ask it |
 | `keyboard.js` | every shortcut, the Esc ladder, revealing the mode bar |
-| `realtime.js` | holds the long poll's answer while a modal is open |
+| `realtime.js` | gates the stream's change events: drops them under a modal (with one catch-up refresh on close) and while a compose form owns the pane |
 | `nav.js` | phone shaping: closes the quick filter, centres the current folder chip |
 | `session-menu.js` | the app bar's session disclosure: Escape, `aria-expanded` |
 | `ui.js` | live-region announcements, post-swap focus, `aria-busy`, error/field pairing |

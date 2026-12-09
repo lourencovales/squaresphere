@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -252,14 +254,15 @@ func TestAttachmentStreamsALargePartToASlowReader(t *testing.T) {
 	}
 }
 
-// TestLongPollSurvivesTheServerWriteTimeout is the second half of the fix and
-// the reason the ticket exists: the long poll must still run to its own timeout
-// now that the listener has an absolute WriteTimeout. The backstop here is
-// deliberately shorter than the poll, as a mistuned or later-lowered one would
-// be, so only the handler's own deadline can keep the poll whole.
-func TestLongPollSurvivesTheServerWriteTimeout(t *testing.T) {
+// TestStreamSurvivesTheServerWriteTimeout is the second half of the fix and
+// the reason the ticket exists: the SSE stream must run indefinitely now that
+// the listener has an absolute WriteTimeout, because every write — heartbeat or
+// event — re-arms its own deadline. The backstop here is deliberately shorter
+// than the heartbeat, as a mistuned or later-lowered one would be, so only the
+// handler's own per-write budget can keep the stream whole.
+func TestStreamSurvivesTheServerWriteTimeout(t *testing.T) {
 	const (
-		pollWait       = 1 * time.Second
+		heartbeat      = 1 * time.Second
 		serverBackstop = 200 * time.Millisecond
 	)
 
@@ -274,14 +277,15 @@ func TestLongPollSurvivesTheServerWriteTimeout(t *testing.T) {
 		WithMessages(&fakeMessageStore{}),
 		WithRealtime(mgr),
 		// The existing test seam, so this measures the deadline relationship
-		// without sleeping the production 25 s.
-		withRealtimeWait(pollWait),
+		// without sleeping the production 15 s.
+		withRealtimeHeartbeat(heartbeat),
 	)
 
 	hs := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := context.WithValue(r.Context(), authUserKey{}, remoteUser(""))
-			s.handleMailUpdates(w, r.WithContext(ctx))
+			r.URL.RawQuery = url.Values{"folder": []string{"INBOX"}}.Encode()
+			s.handleMailEvents(w, r.WithContext(ctx))
 		}),
 		WriteTimeout: serverBackstop,
 	}
@@ -296,27 +300,27 @@ func TestLongPollSurvivesTheServerWriteTimeout(t *testing.T) {
 		<-serveErr
 	})
 
-	start := time.Now()
-	resp, err := http.Get("http://" + ln.Addr().String() + "/mail/updates?folder=INBOX&page=1")
-	waited := time.Since(start)
+	resp, err := http.Get("http://" + ln.Addr().String() + "/mail/events?folder=INBOX")
 	if err != nil {
-		t.Fatalf("the poll failed after %v, before its own %v timeout: the server-level "+
-			"WriteTimeout cut it, which is the regression this test exists for: %v",
-			waited, pollWait, err)
+		t.Fatalf("the stream failed to open: %v", err)
 	}
 	defer resp.Body.Close()
-	body, readErr := io.ReadAll(resp.Body)
-	if readErr != nil {
-		t.Fatalf("reading the poll response after %v: %v (the response was cut short)", waited, readErr)
-	}
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
-	if waited < pollWait {
-		t.Errorf("the poll answered after %v, want at least its own %v timeout", waited, pollWait)
-	}
-	if !strings.Contains(string(body), `hx-trigger="load"`) {
-		t.Errorf("the poll response did not re-arm the poller:\n%s", body)
+
+	// The first heartbeat lands a full heartbeat after the backstop would have
+	// cut the response; the second lands two such periods in. Both must arrive
+	// intact: a write that survived the backstop twice is the per-write re-arm
+	// working, not luck.
+	r := bufio.NewReader(resp.Body)
+	for n := 1; n <= 2; n++ {
+		frame := awaitFrame(t, r, func(block string) bool {
+			return strings.Contains(block, ": keepalive")
+		}, fmt.Sprintf("heartbeat #%d never arrived: the server-level WriteTimeout cut the stream, which is the regression this test exists for", n))
+		if strings.Contains(frame, "event: ") {
+			t.Fatalf("heartbeat #%d frame carried an unexpected event:\n%s", n, frame)
+		}
 	}
 }
 

@@ -123,26 +123,28 @@ func BenchmarkMessageOpen(b *testing.B) {
 	reportLatency(b, durations)
 }
 
-// BenchmarkIdleWakeToSwap measures the server side of an IDLE wake: from the
-// update bus publishing a mailbox-change event to the long-poll handler writing
-// the OOB swap response (folder tree plus message list). The browser round trip
-// and the IMAP IDLE notification that precedes the publish are excluded — both
-// need a live server — so this is a floor for the wake-to-UI latency, not the
-// end-to-end number.
-func BenchmarkIdleWakeToSwap(b *testing.B) {
+// BenchmarkIdleWakeToEvent measures the server side of an IDLE wake: from the
+// update bus publishing a mailbox-change event to the stream handler writing
+// the named change event frame. The browser round trip and the IMAP IDLE
+// notification that precedes the publish are excluded — both need a live
+// server — so this is a floor for the wake-to-UI latency, not the end-to-end
+// number. The refresh the event triggers is a normal page GET measured by the
+// render benchmarks above.
+func BenchmarkIdleWakeToEvent(b *testing.B) {
 	store := &fakeMessageStore{rows: benchMailRows(50)}
 	src := &fakeFolderSource{folders: []*FolderNode{{Name: "INBOX", Unread: 2}}}
 	factory := liveBusFactory()
 	mgr := NewWatcherManager(factory.new, WatcherManagerOptions{IdleTimeout: -1, Logger: discardLogger()})
 	b.Cleanup(mgr.Close)
 	s := benchRealtimeServer(b, store, src, mgr)
+	withRealtimeHeartbeat(time.Hour)(s) // no heartbeat noise between frames
 
 	durations := make([]time.Duration, 0, b.N)
 	for b.Loop() {
 		rec := httptest.NewRecorder()
 		done := make(chan struct{})
 		go func() {
-			s.handleMailUpdates(rec, benchUpdatesRequest())
+			s.handleMailEvents(rec, benchEventsRequest())
 			close(done)
 		}()
 		var bus *updates.Bus
@@ -153,10 +155,20 @@ func BenchmarkIdleWakeToSwap(b *testing.B) {
 		}
 		start := time.Now()
 		bus.Publish(updates.Event{Mailbox: "INBOX", Kind: updates.KindNew, NumMessages: 3})
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			b.Fatal("handler did not answer the event")
+		// The stream never completes, so "answered" is the change event frame
+		// appearing in the recorder's body: readable while the handler runs.
+		deadline := time.After(5 * time.Second)
+		for {
+			if strings.Contains(rec.Body.String(), "event: webmail:change") {
+				break
+			}
+			select {
+			case <-done:
+				b.Fatal("stream ended before writing the change event")
+			case <-deadline:
+				b.Fatal("handler did not write the change event")
+			case <-time.After(time.Millisecond):
+			}
 		}
 		durations = append(durations, time.Since(start))
 		if rec.Code != http.StatusOK {
@@ -226,9 +238,9 @@ func benchHTMLViewRequest(target string) *http.Request {
 	return req.WithContext(ctx)
 }
 
-// benchUpdatesRequest builds the authenticated long-poll request for INBOX.
-func benchUpdatesRequest() *http.Request {
-	return benchViewRequest("/mail/updates?folder=INBOX&page=1")
+// benchEventsRequest builds the authenticated stream request for INBOX.
+func benchEventsRequest() *http.Request {
+	return benchViewRequest("/mail/events?folder=INBOX")
 }
 
 // reportLatency records the p50 and p95 of the measured per-iteration durations
