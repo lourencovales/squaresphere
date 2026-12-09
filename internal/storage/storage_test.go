@@ -44,9 +44,11 @@ func TestOpenSQLiteCreatesSchemaAndRepositories(t *testing.T) {
 }
 
 // testPostgresSchema creates a private schema on the dev database and returns
-// the DSN (the env DSN, which the caller suffixes with the schema's
-// search_path) and the schema name, dropped on cleanup — the same isolation the
-// store tests use, so tests never touch the shared public tables.
+// the DSN to open it with — the env DSN with the schema's search_path
+// appended, in whichever form the DSN spells (a URL query when the DSN carries
+// one, the keyword/value form when it does not) — and the schema name, dropped
+// on cleanup. The same isolation the store tests use, so tests never touch the
+// shared public tables.
 func testPostgresSchema(t *testing.T) (dsn, schema string) {
 	t.Helper()
 	dsn = os.Getenv("WEBMAIL_POSTGRES_DSN")
@@ -72,7 +74,10 @@ func testPostgresSchema(t *testing.T) (dsn, schema string) {
 		}
 		pool.Close()
 	})
-	return dsn, schema
+	if strings.Contains(dsn, "?") {
+		return dsn + "&search_path=" + schema, schema
+	}
+	return dsn + " search_path=" + schema, schema
 }
 
 // TestOpenPostgresAutoMigrates pins the server's startup migration (ADR-0033):
@@ -107,10 +112,13 @@ func TestOpenPostgresAutoMigrates(t *testing.T) {
 	})
 
 	t.Run("opt-out leaves the schema unmigrated", func(t *testing.T) {
+		// Its own empty schema: the default subtest above migrated the first one,
+		// and the opt-out's promise is about a schema nothing has migrated yet.
+		optOutDSN, optOutSchema := testPostgresSchema(t)
 		backend, err := storage.Open(t.Context(), storage.Config{
 			Driver:      storage.DriverPostgres,
 			AutoMigrate: false,
-			Postgres:    storage.PostgresConfig{DSN: dsn + "&search_path=" + schema},
+			Postgres:    storage.PostgresConfig{DSN: optOutDSN + "&search_path=" + optOutSchema},
 		})
 		if err != nil {
 			t.Fatalf("Open: %v", err)
