@@ -24,9 +24,10 @@
 //   x          toggle the focused row's selection (dispatches
 //              webmail:selection-toggle for static/selection.js)
 //   ;          focus the list's action bar ([data-bulk-actions])
-//   /          focus the folder's quick filter (#quick-filter-q); claimed on
-//              every surface, because Firefox opens its own quick-find bar on
-//              / when the key is left unprevented
+//   /          open the search page (the pane's Search control, which scopes
+//              it to the current folder); claimed on every surface, because
+//              Firefox opens its own quick-find bar on / when the key is left
+//              unprevented
 //   Ctrl+K     open the dedicated search page (Meta+K on macOS; Ctrl+Shift+K is
 //              not bound)
 //   Esc        the ladder: close the help dialog when it is open, otherwise
@@ -246,16 +247,6 @@
     return true;
   }
 
-  // focusQuickFilter moves the caret into the folder's quick filter, the
-  // server-rendered field the list filters on. Views without one (an opened
-  // message, the help page) leave the slash alone.
-  function focusQuickFilter() {
-    var field = document.getElementById("quick-filter-q");
-    if (!field) return false;
-    field.focus();
-    return true;
-  }
-
   // dialogsActive reports whether a modal dialog is open, through the page's one
   // dialog counter (static/dialog-guard.js). A page that failed to load the
   // guard reads as "no dialog open", which is the same behaviour this file had
@@ -404,15 +395,20 @@
         focusActions();
         break;
       case "/":
-        // Firefox binds / to its own quick-find bar, and on surfaces without
-        // the quick filter this key used to fall through unprevented — so the
-        // browser's find bar opened over the app, and keyboard filtering was
-        // unreachable in Firefox. The key is the app's filtering convention
-        // (Gmail, GitHub), so it is claimed on every surface: focus the quick
-        // filter where one exists, and swallow the browser's elsewhere.
-        // Typing a slash inside a field is unaffected: isTyping returned
-        // before the switch.
-        focusQuickFilter();
+        // The search convention (Gmail, GitHub): / opens the search page.
+        // It activates the pane's own Search control where one is rendered,
+        // so the folder the user is in scopes the search, and falls back to
+        // the search route on surfaces without the action row — the same
+        // destination Ctrl+K names. Firefox binds / to its own quick-find
+        // bar, so the key is claimed on every surface either way; typing a
+        // slash inside a field is unaffected (isTyping returned before the
+        // switch).
+        var searchLink = document.querySelector(".mail-search-link");
+        if (searchLink) {
+          searchLink.click();
+        } else {
+          window.location.assign("/mail/search");
+        }
         break;
       case "Escape":
         // Whatever is on top goes first: an open help dialog closes and leaves

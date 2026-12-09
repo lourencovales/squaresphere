@@ -64,7 +64,7 @@ var KeyboardShortcuts = []Shortcut{
 	{Keys: "j", Action: "Select the next message in the list, or open the next message while one is read", Group: ShortcutGroupNavigation},
 	{Keys: "k", Action: "Select the previous message in the list, or open the previous message while one is read", Group: ShortcutGroupNavigation},
 	{Keys: "o / Enter", Action: "Open the selected message", Group: ShortcutGroupNavigation},
-	{Keys: "/", Action: "Focus the quick filter for this folder", Group: ShortcutGroupNavigation},
+	{Keys: "/", Action: "Open the search page, scoped to the folder you are in", Group: ShortcutGroupNavigation},
 	{Keys: "Ctrl+K", Action: "Open the search page", Group: ShortcutGroupNavigation},
 	{Keys: "r", Action: "Reply to the opened message", Group: ShortcutGroupReading},
 	{Keys: "f", Action: "Forward the opened message", Group: ShortcutGroupReading},
