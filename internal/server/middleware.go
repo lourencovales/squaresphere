@@ -53,6 +53,15 @@ func (w *responseWriter) Write(b []byte) (int, error) {
 // hijack, and deadline control through the wrapper.
 func (w *responseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+// Flush forwards to the wrapped writer when it supports flushing. Streaming
+// handlers (SSE) behind Logging and Recover need the flush to land on the
+// connection, not vanish into this wrapper.
+func (w *responseWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
 // setWriteDeadline arms this response's write deadline at now + budget, through
 // http.ResponseController and the wrapper's Unwrap, so it lands on the net/http
 // connection and overrides the server-level WriteTimeout for this one response.

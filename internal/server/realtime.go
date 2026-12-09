@@ -109,7 +109,7 @@ func (s *Server) handleMailEvents(w http.ResponseWriter, r *http.Request) {
 	if _, err := io.WriteString(w, "retry: 30000\n\n"); err != nil {
 		return
 	}
-	if f := w.(http.Flusher); f != nil {
+	if f, ok := w.(http.Flusher); ok {
 		f.Flush()
 	}
 
@@ -137,7 +137,7 @@ func (s *Server) handleMailEvents(w http.ResponseWriter, r *http.Request) {
 			if _, err := io.WriteString(w, ": keepalive\n\n"); err != nil {
 				return
 			}
-			if f := w.(http.Flusher); f != nil {
+			if f, ok := w.(http.Flusher); ok {
 				f.Flush()
 			}
 		case ev, ok := <-sub.Events():
@@ -170,7 +170,7 @@ func (s *Server) writeChangeEvent(w http.ResponseWriter, mailbox string, seq int
 	if _, err := io.WriteString(w, frame); err != nil {
 		return
 	}
-	if f := w.(http.Flusher); f != nil {
+	if f, ok := w.(http.Flusher); ok {
 		f.Flush()
 	}
 }
@@ -208,7 +208,7 @@ func (s *Server) streamHeartbeats(w http.ResponseWriter, r *http.Request) {
 			if _, err := io.WriteString(w, ": keepalive\n\n"); err != nil {
 				return
 			}
-			if f := w.(http.Flusher); f != nil {
+			if f, ok := w.(http.Flusher); ok {
 				f.Flush()
 			}
 		}
