@@ -280,6 +280,11 @@ func jsClickTargets() []jsClickTarget {
 			// offers, so every such control has to obey the rule, not one named one.
 		},
 		{
+			file: "static/keyboard.js", snippet: "searchLink.click()",
+			selector: ".mail-search-link",
+			why: "the pane's Search control is a plain link: the click is a full-page navigation to /mail/search, no swap region involved",
+		},
+		{
 			file: "static/selection.js", snippet: "box.click()",
 			selector: "input[name='uid']",
 			why:      "a row's checkbox toggles a sibling of the list and issues no request",

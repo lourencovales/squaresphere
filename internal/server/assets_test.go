@@ -437,22 +437,25 @@ func TestKeyboardScriptMovesFocusToTheRowLink(t *testing.T) {
 	}
 }
 
-// TestKeyboardScriptDrivesHelpDialogAndQuickFilter proves `?` drives the native
-// <dialog id="keyboard-help"> rather than the <details> block v1.2 removed, that
-// `/` reaches the quick filter ticket 01 added, and that the dialog is closed
-// from its own close button, the backdrop and Esc without a hand-rolled trap.
-func TestKeyboardScriptDrivesHelpDialogAndQuickFilter(t *testing.T) {
+// TestKeyboardScriptDrivesHelpDialogAndSearch proves `?` drives the native
+// <dialog id="keyboard-help"> rather than the <details> block v1.2 removed,
+// that `/` opens the search page through the pane's own Search control —
+// falling back to the search route where no action row is rendered — and that
+// the dialog is closed from its own close button, the backdrop and Esc without
+// a hand-rolled trap.
+func TestKeyboardScriptDrivesHelpDialogAndSearch(t *testing.T) {
 	rec := get(t, "/static/keyboard.js")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		`getElementById("quick-filter-q")`,
+		`querySelector(".mail-search-link")`,
+		`searchLink.click()`,
+		`window.location.assign("/mail/search")`,
 		`getElementById("keyboard-help")`,
 		`dialog.showModal()`,
 		`dialog.close()`,
-		`if (!focusQuickFilter()) return;`,
 		`if (dialog && dialog.open) {`,
 		`if (!clearSelection()) return;`,
 		`if (!toggleHelp()) return;`,
