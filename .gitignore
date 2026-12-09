@@ -28,6 +28,7 @@ go.work.sum
 
 # --- squaresphere: Pi harness state and local secrets ---
 .pi/
+.pi-lens.json
 .pi-subagents/
 .env
 *.local.toml
