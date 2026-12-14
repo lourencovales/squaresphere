@@ -12,6 +12,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"syscall"
+	"time"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
 )
@@ -49,6 +55,144 @@ var ErrGone = errors.New("push: subscription is gone")
 // on, and the next due reminder tries again.
 var ErrDelivery = errors.New("push: delivery failed")
 
+// ErrEndpoint reports that a subscription endpoint is not a permissible push
+// service URL: RFC 8030 push services are HTTPS origins on the default port,
+// and a URL carrying credentials or naming a non-public address is refused.
+var ErrEndpoint = errors.New("push: endpoint is not a permitted push service URL")
+
+// ErrEndpointBlocked reports that an endpoint resolved to an address the server
+// will not connect to (private, loopback, link-local, multicast, or another
+// non-public range). It is enforced at dial time, so a hostname that later
+// resolves to an internal address is refused too.
+var ErrEndpointBlocked = errors.New("push: endpoint address is not public")
+
+// ErrEndpointTaken reports that the endpoint is already registered under
+// another user. The endpoint is globally unique, but one account must not be
+// able to repoint another account's subscription to itself.
+var ErrEndpointTaken = errors.New("push: endpoint belongs to another account")
+
+// Delivery bounds. The reminder sweep delivers sequentially, so one endpoint
+// that accepts a connection and never answers must not hold the sweep open: the
+// client has an overall timeout and the dialer a shorter one.
+const (
+	defaultSendTimeout = 10 * time.Second
+	dialTimeout        = 5 * time.Second
+)
+
+// blockedEndpointPrefixes are ranges that netip's classification does not
+// already flag, listed explicitly because a push service is a public internet
+// host: carrier-grade NAT (RFC 6598), "this network", documentation,
+// benchmarking, reserved, broadcast, and the IPv6 documentation prefix.
+var blockedEndpointPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("255.255.255.255/32"),
+	netip.MustParsePrefix("2001:db8::/32"),
+}
+
+// ValidateEndpoint reports whether endpoint is a URL the server may deliver to:
+// an absolute https URL with a non-empty host, no userinfo, on the default HTTPS
+// port, and not an IP literal in a non-public range. A hostname is checked
+// again at dial time, after resolution, by guardEndpointAddr.
+func ValidateEndpoint(endpoint string) error {
+	u, err := url.Parse(endpoint)
+	if err != nil || !equalFoldASCII(u.Scheme, "https") || u.Hostname() == "" || u.User != nil {
+		return fmt.Errorf("%w: %q must be an https URL with no credentials", ErrEndpoint, endpoint)
+	}
+	if port := u.Port(); port != "" && port != "443" {
+		return fmt.Errorf("%w: %q must use the default https port", ErrEndpoint, endpoint)
+	}
+	if addr, err := netip.ParseAddr(u.Hostname()); err == nil && !publicEndpointAddr(addr) {
+		return fmt.Errorf("%w: %q names a non-public address", ErrEndpoint, endpoint)
+	}
+	return nil
+}
+
+// equalFoldASCII compares two strings of ASCII bytes case-insensitively.
+func equalFoldASCII(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		ca, cb := a[i], b[i]
+		if 'A' <= ca && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if 'A' <= cb && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
+}
+
+// publicEndpointAddr reports whether addr is a public unicast address suitable
+// for a push service endpoint. IPv4-mapped IPv6 addresses are unmapped first so
+// a mapped loopback or private address cannot slip past the checks.
+func publicEndpointAddr(addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return false
+	}
+	addr = addr.Unmap()
+	if !addr.IsGlobalUnicast() || addr.IsPrivate() || addr.IsLoopback() ||
+		addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() ||
+		addr.IsMulticast() || addr.IsUnspecified() {
+		return false
+	}
+	for _, prefix := range blockedEndpointPrefixes {
+		if prefix.Contains(addr) {
+			return false
+		}
+	}
+	return true
+}
+
+// guardEndpointAddr is the http.Transport Control hook: it sees each connection
+// attempt's resolved address, so a hostname that rebinds to an internal address
+// after validation is still refused. Returning ErrEndpointBlocked aborts the
+// dial.
+func guardEndpointAddr(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return fmt.Errorf("%w: %s", ErrEndpointBlocked, address)
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil || !publicEndpointAddr(addr) {
+		return fmt.Errorf("%w: %s", ErrEndpointBlocked, address)
+	}
+	return nil
+}
+
+// newEndpointClient returns the HTTP client push deliveries ride on: no proxy
+// (a user-supplied URL must not be routed through an environment proxy), a
+// dial-time public-address guard, no redirect following (a push service does
+// not redirect, and a 3xx must not become a second request), and an overall
+// timeout so a stalled endpoint cannot hold the reminder sweep.
+func newEndpointClient() *http.Client {
+	dialer := &net.Dialer{Timeout: dialTimeout, Control: guardEndpointAddr}
+	return &http.Client{
+		Timeout: defaultSendTimeout,
+		Transport: &http.Transport{
+			Proxy:                 nil,
+			DialContext:           dialer.DialContext,
+			TLSHandshakeTimeout:   dialTimeout,
+			ResponseHeaderTimeout: defaultSendTimeout,
+			MaxIdleConns:          8,
+			IdleConnTimeout:       30 * time.Second,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
 // Sender delivers one encrypted payload to one subscription. It reports
 // ErrGone for an expired endpoint and ErrDelivery for anything else, so the
 // sweep's prune decision is one errors.Is away. webpushSender implements it
@@ -83,14 +227,25 @@ type webpushSender struct {
 }
 
 // NewSender returns the production Sender for cfg.
-func NewSender(cfg SenderConfig) Sender { return &webpushSender{cfg: cfg} }
+func NewSender(cfg SenderConfig) Sender {
+	return &webpushSender{cfg: cfg, client: newEndpointClient()}
+}
 
 // Send delivers payload to sub's endpoint. A 404 or 410 from the push service
 // is the one durable verdict — the endpoint is gone — and comes back as
-// ErrGone; anything else is ErrDelivery with the status for the log.
+// ErrGone; anything else is ErrDelivery with the status for the log. The
+// endpoint is validated again before the request, so a stored URL that predates
+// the validation or was written by another path cannot be delivered to either.
 func (w *webpushSender) Send(ctx context.Context, sub Subscription, payload []byte) error {
+	if err := ValidateEndpoint(sub.Endpoint); err != nil {
+		return fmt.Errorf("%w: %w", ErrDelivery, err)
+	}
+	client := w.client
+	if client == nil {
+		client = newEndpointClient()
+	}
 	resp, err := webpush.SendNotificationWithContext(ctx, payload, sub.webpushSubscription(), &webpush.Options{
-		HTTPClient:      w.client,
+		HTTPClient:      client,
 		Subscriber:      w.cfg.Subject,
 		VAPIDPublicKey:  w.cfg.PublicKey,
 		VAPIDPrivateKey: w.cfg.PrivateKey,
@@ -133,7 +288,9 @@ type Store interface {
 	// which is the sweep's work list.
 	Users(ctx context.Context) ([]int64, error)
 	// Subscribe stores one subscription for userID, replacing any earlier row
-	// for the same endpoint (a browser re-subscribing renews keys in place).
+	// for the same user and endpoint (a browser re-subscribing renews keys in
+	// place). An endpoint registered to another user is refused with
+	// ErrEndpointTaken rather than reassigned.
 	Subscribe(ctx context.Context, userID int64, sub Subscription) error
 	// Unsubscribe removes one endpoint for userID. A missing row is not an
 	// error: unsubscribing twice is idempotent.

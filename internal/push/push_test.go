@@ -155,6 +155,122 @@ func (failingClient) Do(*http.Request) (*http.Response, error) {
 	return nil, errors.New("connection reset")
 }
 
+// TestValidateEndpoint pins the endpoint shape a push service must have: an
+// https URL on the default port with no userinfo, and no direct IP literal in
+// a non-public range.
+func TestValidateEndpoint(t *testing.T) {
+	t.Parallel()
+	valid := []string{
+		"https://push.example.test/send/abc",
+		"https://fcm.googleapis.com/fcm/send/abc",
+		"https://updates.push.services.mozilla.com/wpush/v2/xyz",
+		"https://web.push.apple.com/abc",
+	}
+	for _, endpoint := range valid {
+		if err := ValidateEndpoint(endpoint); err != nil {
+			t.Errorf("ValidateEndpoint(%q) = %v, want nil", endpoint, err)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"not a url",
+		"http://push.example.test/send/abc",
+		"//push.example.test/send/abc",
+		"https:///send/abc",
+		"https://push.example.test:8443/send/abc",
+		"https://user:pass@push.example.test/send/abc",
+		"https://127.0.0.1/send/abc",
+		"https://169.254.169.254/latest/meta-data",
+		"https://10.0.0.1/send/abc",
+		"https://[::1]/send/abc",
+		"https://[::ffff:127.0.0.1]/send/abc",
+		"https://100.64.1.1/send/abc",
+	}
+	for _, endpoint := range invalid {
+		if err := ValidateEndpoint(endpoint); !errors.Is(err, ErrEndpoint) {
+			t.Errorf("ValidateEndpoint(%q) error = %v, want ErrEndpoint", endpoint, err)
+		}
+	}
+}
+
+// TestGuardEndpointAddrRefusesNonPublicAddresses proves the dial-time guard,
+// which sees the resolved address a hostname points at: loopback, private,
+// link-local, mapped and reserved ranges are refused while a public address is
+// allowed through.
+func TestGuardEndpointAddrRefusesNonPublicAddresses(t *testing.T) {
+	t.Parallel()
+	blocked := []string{
+		"127.0.0.1:443",
+		"10.0.0.5:443",
+		"172.16.0.1:443",
+		"192.168.1.1:443",
+		"169.254.169.254:443",
+		"100.64.0.1:443",
+		"0.0.0.0:443",
+		"[::1]:443",
+		"[::ffff:127.0.0.1]:443",
+		"[fe80::1]:443",
+	}
+	for _, address := range blocked {
+		if err := guardEndpointAddr("tcp", address, nil); !errors.Is(err, ErrEndpointBlocked) {
+			t.Errorf("guardEndpointAddr(%q) = %v, want ErrEndpointBlocked", address, err)
+		}
+	}
+	for _, address := range []string{"93.184.216.34:443", "[2606:2800:220:1:248:1893:25c8:1946]:443"} {
+		if err := guardEndpointAddr("tcp", address, nil); err != nil {
+			t.Errorf("guardEndpointAddr(%q) = %v, want nil", address, err)
+		}
+	}
+}
+
+// TestEndpointClientBlocksLoopbackDial proves the transport actually installs
+// the guard: a dial to a loopback endpoint fails with ErrEndpointBlocked.
+func TestEndpointClientBlocksLoopbackDial(t *testing.T) {
+	client := newEndpointClient()
+	_, err := client.Get("https://127.0.0.1:1/")
+	if !errors.Is(err, ErrEndpointBlocked) {
+		t.Fatalf("Get(loopback) error = %v, want ErrEndpointBlocked", err)
+	}
+}
+
+// TestSendRefusesNonPermittedEndpointBeforeTransport proves a stored endpoint
+// that fails validation never reaches the HTTP transport.
+func TestSendRefusesNonPermittedEndpointBeforeTransport(t *testing.T) {
+	t.Parallel()
+	tr := &stubTransport{status: http.StatusCreated}
+	sub := testSub(t)
+	sub.Endpoint = "http://push.example.test/send/abc"
+	err := senderFor(t, tr).Send(t.Context(), sub, []byte(`{}`))
+	if !errors.Is(err, ErrDelivery) || !errors.Is(err, ErrEndpoint) {
+		t.Fatalf("Send(plain http) error = %v, want ErrDelivery wrapping ErrEndpoint", err)
+	}
+	if len(tr.reqs) != 0 {
+		t.Errorf("transport received %d requests, want 0", len(tr.reqs))
+	}
+}
+
+// TestNewSenderUsesBoundedClient proves the production sender carries a client
+// with an overall timeout and redirect refusal, so one stalled or redirecting
+// endpoint cannot hold the reminder sweep open.
+func TestNewSenderUsesBoundedClient(t *testing.T) {
+	t.Parallel()
+	s, ok := NewSender(SenderConfig{}).(*webpushSender)
+	if !ok {
+		t.Fatalf("NewSender returned %T, want *webpushSender", NewSender(SenderConfig{}))
+	}
+	client, ok := s.client.(*http.Client)
+	if !ok {
+		t.Fatalf("client = %T, want *http.Client", s.client)
+	}
+	if client.Timeout <= 0 {
+		t.Errorf("client timeout = %v, want a positive overall timeout", client.Timeout)
+	}
+	if client.CheckRedirect == nil {
+		t.Error("client CheckRedirect is nil: redirects would be followed")
+	}
+}
+
 // TestSendRequestShape checks what the adapter asks the push service for,
 // at the headers the RFCs pin: the subscription's endpoint, the aes128gcm
 // content encoding, the TTL and urgency the config chose, and an

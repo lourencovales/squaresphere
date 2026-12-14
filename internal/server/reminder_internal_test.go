@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"git.assilvestrar.club/lourenco/squaresphere"
 	"git.assilvestrar.club/lourenco/squaresphere/internal/calendar"
@@ -37,11 +38,13 @@ type fakePushSender struct {
 	sent         []push.Subscription
 	bodies       []reminderPayload
 	goneEndpoint string
+	goneCalls    int
 	failures     int // transient failures to return before delivering
 }
 
 func (f *fakePushSender) Send(_ context.Context, sub push.Subscription, body []byte) error {
 	if sub.Endpoint == f.goneEndpoint {
+		f.goneCalls++
 		return fmt.Errorf("%w: 410", push.ErrGone)
 	}
 	if f.failures > 0 {
@@ -57,13 +60,14 @@ func (f *fakePushSender) Send(_ context.Context, sub push.Subscription, body []b
 
 // fakePushStore records the store operations the sweep and endpoints drive.
 type fakePushStore struct {
-	subs       []push.Subscription
-	users      []int64
-	subCalls   int
-	delCalls   []int64
-	touchIDs   []int64
-	unsubbed   []string
-	subscribed push.Subscription
+	subs         []push.Subscription
+	users        []int64
+	subCalls     int
+	delCalls     []int64
+	touchIDs     []int64
+	unsubbed     []string
+	subscribed   push.Subscription
+	subscribeErr error
 }
 
 func (f *fakePushStore) Subscriptions(context.Context, int64) ([]push.Subscription, error) {
@@ -74,6 +78,9 @@ func (f *fakePushStore) Subscriptions(context.Context, int64) ([]push.Subscripti
 func (f *fakePushStore) Users(context.Context) ([]int64, error) { return f.users, nil }
 
 func (f *fakePushStore) Subscribe(_ context.Context, userID int64, sub push.Subscription) error {
+	if f.subscribeErr != nil {
+		return f.subscribeErr
+	}
 	f.subscribed = sub
 	f.subscribed.UserID = userID
 	return nil
@@ -227,6 +234,33 @@ func TestReminderSweepPrunesGoneEndpoints(t *testing.T) {
 	}
 }
 
+// TestReminderSweepPrunesGoneEndpointOncePerSubscription proves the gone
+// verdict stops that subscription's remaining alarms: a gone endpoint is sent
+// to once, deleted once, and the other subscription still gets every alarm.
+func TestReminderSweepPrunesGoneEndpointOncePerSubscription(t *testing.T) {
+	due := []DueReminder{
+		{Summary: "One", FireTime: time.Now()},
+		{Summary: "Two", FireTime: time.Now()},
+		{Summary: "Three", FireTime: time.Now()},
+	}
+	fix := newReminderFixture(t, due)
+	fix.store.subs = append(fix.store.subs, push.Subscription{
+		ID: 4, UserID: 7, Endpoint: "https://push.example.org/s/2", P256dh: "k2", Auth: "a2",
+	})
+	fix.sender.goneEndpoint = fix.store.subs[0].Endpoint
+	fix.sweeper.sweepOnce(t.Context())
+
+	if fix.sender.goneCalls != 1 {
+		t.Errorf("sends to the gone endpoint = %d, want 1 (pruned on the first gone verdict)", fix.sender.goneCalls)
+	}
+	if len(fix.store.delCalls) != 1 || fix.store.delCalls[0] != 3 {
+		t.Errorf("prunes = %v, want one delete of the gone row (id 3)", fix.store.delCalls)
+	}
+	if len(fix.sender.sent) != len(due) {
+		t.Errorf("deliveries to the surviving subscription = %d, want %d", len(fix.sender.sent), len(due))
+	}
+}
+
 // TestReminderSweepSkipsUsersWithoutSessions proves the credential path: a
 // user with subscriptions but no session row cannot be reached, so the sweep
 // skips them rather than failing it.
@@ -341,6 +375,136 @@ func TestPushSubscribeWithoutPushSaysSo(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "not available") {
 		t.Errorf("body does not say push is unavailable:\n%s", rec.Body.String())
+	}
+}
+
+// TestPushSubscribeRefusesNonPublicEndpoint proves the endpoint validation
+// refuses a non-public IP literal before it is stored: the server would
+// otherwise POST to internal services from the reminder sweep.
+func TestPushSubscribeRefusesNonPublicEndpoint(t *testing.T) {
+	store := &fakePushStore{}
+	s := New(discardLogger(), mustRenderer(t), nil, WithPush(store, nil, "test-public-key"))
+
+	rec := httptest.NewRecorder()
+	s.handlePushSubscribe(rec, pushRequest(t, s, "/push/subscribe", url.Values{
+		"csrf_token":  {"csrf-1"},
+		"endpoint":    {"https://127.0.0.1/send/1"},
+		"keys_p256dh": {"k"},
+		"keys_auth":   {"a"},
+	}))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+	if store.subscribed.Endpoint != "" {
+		t.Errorf("a non-public endpoint was stored: %+v", store.subscribed)
+	}
+}
+
+// TestPushSubscribeRefusesEndpointWithCredentials proves a URL carrying
+// userinfo is refused: the host a browser would visit could differ from the
+// host the server connects to.
+func TestPushSubscribeRefusesEndpointWithCredentials(t *testing.T) {
+	store := &fakePushStore{}
+	s := New(discardLogger(), mustRenderer(t), nil, WithPush(store, nil, "test-public-key"))
+
+	rec := httptest.NewRecorder()
+	s.handlePushSubscribe(rec, pushRequest(t, s, "/push/subscribe", url.Values{
+		"csrf_token":  {"csrf-1"},
+		"endpoint":    {"https://user:pass@push.example.org/s/1"},
+		"keys_p256dh": {"k"},
+		"keys_auth":   {"a"},
+	}))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+	if store.subscribed.Endpoint != "" {
+		t.Errorf("an endpoint with credentials was stored: %+v", store.subscribed)
+	}
+}
+
+// TestPushSubscribeCapsSubscriptionsPerUser proves the per-user cap: a new
+// endpoint past the cap is refused while renewing one already held still
+// succeeds.
+func TestPushSubscribeCapsSubscriptionsPerUser(t *testing.T) {
+	store := &fakePushStore{}
+	for i := range maxPushSubscriptionsPerUser {
+		store.subs = append(store.subs, push.Subscription{
+			Endpoint: fmt.Sprintf("https://push.example.org/s/%d", i),
+		})
+	}
+	s := New(discardLogger(), mustRenderer(t), nil, WithPush(store, nil, "test-public-key"))
+
+	rec := httptest.NewRecorder()
+	s.handlePushSubscribe(rec, pushRequest(t, s, "/push/subscribe", url.Values{
+		"csrf_token":  {"csrf-1"},
+		"endpoint":    {"https://push.example.org/s/new"},
+		"keys_p256dh": {"k"},
+		"keys_auth":   {"a"},
+	}))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("new endpoint past the cap: status = %d, want 400", rec.Code)
+	}
+	if store.subscribed.Endpoint != "" {
+		t.Errorf("a new endpoint past the cap was stored: %+v", store.subscribed)
+	}
+
+	rec = httptest.NewRecorder()
+	s.handlePushSubscribe(rec, pushRequest(t, s, "/push/subscribe", url.Values{
+		"csrf_token":  {"csrf-1"},
+		"endpoint":    {"https://push.example.org/s/0"},
+		"keys_p256dh": {"k2"},
+		"keys_auth":   {"a2"},
+	}))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("renewing an existing endpoint at the cap: status = %d, want 204", rec.Code)
+	}
+	if store.subscribed.Endpoint != "https://push.example.org/s/0" {
+		t.Errorf("renewal stored endpoint = %q, want the renewed one", store.subscribed.Endpoint)
+	}
+}
+
+// TestPushSubscribeEndpointTakenIsConflict proves a store refusal to hand
+// another account's endpoint over becomes a 409 rather than a 500.
+func TestPushSubscribeEndpointTakenIsConflict(t *testing.T) {
+	store := &fakePushStore{subscribeErr: push.ErrEndpointTaken}
+	s := New(discardLogger(), mustRenderer(t), nil, WithPush(store, nil, "test-public-key"))
+
+	rec := httptest.NewRecorder()
+	s.handlePushSubscribe(rec, pushRequest(t, s, "/push/subscribe", url.Values{
+		"csrf_token":  {"csrf-1"},
+		"endpoint":    {"https://push.example.org/s/1"},
+		"keys_p256dh": {"k"},
+		"keys_auth":   {"a"},
+	}))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409", rec.Code)
+	}
+}
+
+// TestPushSubscribeTruncatesUserAgentOnRuneBoundary proves the stored user
+// agent is capped without splitting a multi-byte character into invalid
+// UTF-8.
+func TestPushSubscribeTruncatesUserAgentOnRuneBoundary(t *testing.T) {
+	store := &fakePushStore{}
+	s := New(discardLogger(), mustRenderer(t), nil, WithPush(store, nil, "test-public-key"))
+	req := pushRequest(t, s, "/push/subscribe", url.Values{
+		"csrf_token":  {"csrf-1"},
+		"endpoint":    {"https://push.example.org/s/1"},
+		"keys_p256dh": {"k"},
+		"keys_auth":   {"a"},
+	})
+	req.Header.Set("User-Agent", strings.Repeat("€", 200)) // 600 bytes, 3-byte runes
+
+	rec := httptest.NewRecorder()
+	s.handlePushSubscribe(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", rec.Code)
+	}
+	if !utf8.ValidString(store.subscribed.UserAgent) {
+		t.Errorf("stored user agent is not valid UTF-8: %q", store.subscribed.UserAgent)
+	}
+	if len(store.subscribed.UserAgent) > 512 {
+		t.Errorf("stored user agent is %d bytes, want at most 512", len(store.subscribed.UserAgent))
 	}
 }
 

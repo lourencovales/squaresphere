@@ -178,6 +178,7 @@ func (s *ReminderSweeper) deliver(ctx context.Context, userID int64, due []DueRe
 		return
 	}
 	for _, sub := range subs {
+	alarms:
 		for _, r := range due {
 			body, err := json.Marshal(reminderPayload{
 				Title:      "Calendar reminder",
@@ -200,7 +201,7 @@ func (s *ReminderSweeper) deliver(ctx context.Context, userID int64, due []DueRe
 				s.logger.InfoContext(ctx, "reminder: pruning expired push endpoint",
 					"user_id", userID, "endpoint", sub.Endpoint)
 				_ = s.cfg.Store.Delete(ctx, sub.ID)
-				break
+				break alarms
 			default:
 				s.logger.WarnContext(ctx, "reminder: deliver",
 					"user_id", userID, "error", err)

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"git.assilvestrar.club/lourenco/squaresphere/internal/push"
 	"git.assilvestrar.club/lourenco/squaresphere/internal/store"
 )
 
@@ -310,6 +311,54 @@ func TestIdentitiesRoundTrip(t *testing.T) {
 	}
 	if len(list) != 0 {
 		t.Fatalf("identities after delete = %+v, want none", list)
+	}
+}
+
+// TestPushSubscribeConflictIsScopedToUser pins the endpoint conflict rule: an
+// owner renewing its own endpoint updates the row in place (even with unchanged
+// values), while another account naming the same endpoint is refused with
+// push.ErrEndpointTaken and leaves the owner's row intact.
+func TestPushSubscribeConflictIsScopedToUser(t *testing.T) {
+	db := newTestDB(t)
+	st := NewStore(db)
+	ctx := t.Context()
+	alice := newUser(t, st, "alice@example.org")
+	bob := newUser(t, st, "bob@example.org")
+
+	sub := push.Subscription{
+		Endpoint: "https://push.example.org/s/1", P256dh: "k1", Auth: "a1", UserAgent: "ua",
+	}
+	if err := st.Subscribe(ctx, alice, sub); err != nil {
+		t.Fatalf("Subscribe alice: %v", err)
+	}
+	renewed := sub
+	renewed.P256dh, renewed.Auth = "k2", "a2"
+	if err := st.Subscribe(ctx, alice, renewed); err != nil {
+		t.Fatalf("Subscribe alice renewal: %v", err)
+	}
+	if err := st.Subscribe(ctx, alice, renewed); err != nil {
+		t.Fatalf("Subscribe alice identical renewal: %v", err)
+	}
+
+	bobSub := sub
+	bobSub.P256dh, bobSub.Auth = "k3", "a3"
+	if err := st.Subscribe(ctx, bob, bobSub); !errors.Is(err, push.ErrEndpointTaken) {
+		t.Fatalf("Subscribe bob on alice's endpoint error = %v, want ErrEndpointTaken", err)
+	}
+
+	aliceSubs, err := st.Subscriptions(ctx, alice)
+	if err != nil {
+		t.Fatalf("Subscriptions alice: %v", err)
+	}
+	if len(aliceSubs) != 1 || aliceSubs[0].UserID != alice || aliceSubs[0].P256dh != "k2" {
+		t.Errorf("alice subscriptions = %+v, want the renewed row under alice", aliceSubs)
+	}
+	bobSubs, err := st.Subscriptions(ctx, bob)
+	if err != nil {
+		t.Fatalf("Subscriptions bob: %v", err)
+	}
+	if len(bobSubs) != 0 {
+		t.Errorf("bob subscriptions = %+v, want none", bobSubs)
 	}
 }
 

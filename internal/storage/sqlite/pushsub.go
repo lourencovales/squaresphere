@@ -11,21 +11,29 @@ import (
 // Subscribe stores one Web Push subscription for userID, keyed by the
 // endpoint: a browser re-subscribing to the same endpoint renews its keys in
 // place, so a stale row cannot hold old encryption keys the push service
-// would reject.
+// would reject. The conflict update is scoped to rows the same user already
+// owns: another account naming the same endpoint is refused with
+// push.ErrEndpointTaken rather than taking the row over.
 func (s *Store) Subscribe(ctx context.Context, userID int64, sub push.Subscription) error {
 	const query = `
 INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent)
 VALUES (?, ?, ?, ?, ?)
 ON CONFLICT (endpoint) DO UPDATE SET
-	user_id     = excluded.user_id,
 	p256dh      = excluded.p256dh,
 	auth        = excluded.auth,
 	user_agent  = excluded.user_agent,
-	last_used   = unixepoch()`
-	if _, err := s.db.ExecContext(ctx, query,
+	last_used   = unixepoch()
+WHERE push_subscriptions.user_id = excluded.user_id`
+	res, err := s.db.ExecContext(ctx, query,
 		userID, sub.Endpoint, sub.P256dh, sub.Auth, sub.UserAgent,
-	); err != nil {
+	)
+	if err != nil {
 		return fmt.Errorf("subscribe push endpoint: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("subscribe push endpoint: %w", err)
+	} else if n == 0 {
+		return fmt.Errorf("subscribe push endpoint: %w", push.ErrEndpointTaken)
 	}
 	return nil
 }
