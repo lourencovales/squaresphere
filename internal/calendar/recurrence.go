@@ -1,12 +1,34 @@
 package calendar
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"time"
 
 	rrule "github.com/teambition/rrule-go"
 )
+
+// Expansion bounds. A recurrence rule is authored by whoever sent the
+// invitation or wrote the calendar, so a dense rule (FREQ=SECONDLY, or one
+// that starts decades before the window) must not be allowed to allocate or
+// spin without limit when a view is rendered.
+const (
+	// maxExpandedOccurrences is the most instances one event series may
+	// contribute to a single window. A daily event spans a month view at most
+	// ~42 times, so this leaves ample headroom for legitimate series while
+	// stopping a per-second rule after its first thousand instances.
+	maxExpandedOccurrences = 1000
+	// maxRecurrenceScan is the most instances the expander steps through while
+	// looking for the window, counted from DTSTART. It bounds a rule that starts
+	// long before the window and would otherwise be walked instance by instance
+	// just to reach it; 100,000 covers a daily series for over two centuries.
+	maxRecurrenceScan = 100_000
+)
+
+// ErrExpansionLimit reports that a recurrence rule produced more instances than
+// the expansion bounds allow, so the series was refused instead of rendered.
+var ErrExpansionLimit = errors.New("calendar: recurrence expansion exceeds the limit")
 
 // Expand returns every occurrence of events that overlaps the window
 // [from, to), with display times converted to the viewer's location. Events are
@@ -96,7 +118,10 @@ func expandGroup(uid string, master Event, overrides []Event, from, to time.Time
 		if err != nil {
 			return nil, fmt.Errorf("calendar: event %q: %w", uid, err)
 		}
-		starts = set.Between(from.Add(-duration), to, true)
+		starts, err = boundedBetween(set.Iterator(), from.Add(-duration), to)
+		if err != nil {
+			return nil, fmt.Errorf("calendar: event %q: %w", uid, err)
+		}
 	}
 
 	consumed := make(map[int64]bool, len(overrides))
@@ -130,6 +155,34 @@ func expandGroup(uid string, master Event, overrides []Event, from, to time.Time
 	}
 
 	return occs, nil
+}
+
+// boundedBetween collects the instances of a recurrence iterator in [after,
+// before] — inclusively, like rrule's Between with inc=true — while refusing to
+// expand past the bounds: more than maxExpandedOccurrences instances in the
+// window, or more than maxRecurrenceScan instances stepped through from the
+// start of the series. The iterator is consumed lazily, so a dense rule fails
+// after the bound is reached rather than materializing every instance first.
+func boundedBetween(next func() (time.Time, bool), after, before time.Time) ([]time.Time, error) {
+	var out []time.Time
+	scanned := 0
+	for {
+		v, ok := next()
+		if !ok || v.After(before) {
+			return out, nil
+		}
+		scanned++
+		if scanned > maxRecurrenceScan {
+			return nil, fmt.Errorf("%w: stepped through more than %d instances before the window", ErrExpansionLimit, maxRecurrenceScan)
+		}
+		if v.Before(after) {
+			continue
+		}
+		out = append(out, v)
+		if len(out) > maxExpandedOccurrences {
+			return nil, fmt.Errorf("%w: more than %d instances in the window", ErrExpansionLimit, maxExpandedOccurrences)
+		}
+	}
 }
 
 // instanceAlarms returns the alarms a RECURRENCE-ID override carries for its

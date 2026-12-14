@@ -1,6 +1,7 @@
 package calendar
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -573,6 +574,78 @@ END:VCALENDAR
 	}
 	if moved.Summary != "Standup (moved)" {
 		t.Errorf("occurrence 1 Summary = %q, want the override's", moved.Summary)
+	}
+}
+
+func TestExpandRefusesSeriesPastOccurrenceLimit(t *testing.T) {
+	ics := `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//test//EN
+BEGIN:VEVENT
+UID:dense@example.com
+DTSTAMP:20240301T120000Z
+DTSTART:20240325T000000Z
+DTEND:20240325T000100Z
+SUMMARY:Dense
+RRULE:FREQ=SECONDLY
+END:VEVENT
+END:VCALENDAR
+`
+	ev := mustParseOne(t, ics, "work")
+	from := time.Date(2024, 3, 25, 0, 0, 0, 0, time.UTC)
+	to := from.Add(time.Hour)
+	_, err := Expand([]Event{ev}, from, to, time.UTC)
+	if !errors.Is(err, ErrExpansionLimit) {
+		t.Fatalf("Expand error = %v, want ErrExpansionLimit", err)
+	}
+}
+
+func TestExpandRefusesSeriesSteppingPastScanLimitBeforeWindow(t *testing.T) {
+	ics := `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//test//EN
+BEGIN:VEVENT
+UID:distant@example.com
+DTSTAMP:20240301T120000Z
+DTSTART:19700101T000000Z
+DTEND:19700101T000100Z
+SUMMARY:Distant
+RRULE:FREQ=SECONDLY
+END:VEVENT
+END:VCALENDAR
+`
+	ev := mustParseOne(t, ics, "work")
+	from := time.Date(2024, 3, 25, 0, 0, 0, 0, time.UTC)
+	to := from.Add(24 * time.Hour)
+	_, err := Expand([]Event{ev}, from, to, time.UTC)
+	if !errors.Is(err, ErrExpansionLimit) {
+		t.Fatalf("Expand error = %v, want ErrExpansionLimit", err)
+	}
+}
+
+func TestExpandAllowsSeriesAtOccurrenceLimit(t *testing.T) {
+	ics := `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//test//EN
+BEGIN:VEVENT
+UID:atlimit@example.com
+DTSTAMP:20240301T120000Z
+DTSTART:20240101T090000Z
+DTEND:20240101T093000Z
+SUMMARY:Daily
+RRULE:FREQ=DAILY;COUNT=1000
+END:VEVENT
+END:VCALENDAR
+`
+	ev := mustParseOne(t, ics, "work")
+	occs, err := Expand([]Event{ev},
+		time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), time.UTC)
+	if err != nil {
+		t.Fatalf("Expand: %v", err)
+	}
+	if len(occs) != maxExpandedOccurrences {
+		t.Fatalf("got %d occurrences, want %d", len(occs), maxExpandedOccurrences)
 	}
 }
 
