@@ -1,16 +1,10 @@
 # Registered routes
 
-The router's inventory: every route `internal/server/routes.go` registers, and
-whether it answers before a session exists (`public`) or behind the signed-in
-session (`session`). The `public` ones are the landing redirect, the sign-in
-form, the static assets, the service worker, the PWA manifest and the two
-probes; everything a reader reaches in a mailbox, calendar, contacts or settings
-surface is `session`.
-
-It is generated, not kept: `cmd/docsgen` parses the registrations out of that
-file and rewrites the block below, because a hand-kept list drifted from the
-router ([ADR-0027](adr/0027-documentation-is-generated-or-pruned.md)). The
-promises about this table are in
+Every route the server registers, and whether it needs a signed-in session
+(`session`) or answers before a session exists (`public`). Public routes are the
+landing redirect, the sign-in form, static assets, the service worker, the PWA
+manifest and the two probes; everything in a mailbox, calendar, contacts or
+settings surface is `session`. The promises about this table are in
 [`compatibility.md`](compatibility.md#what-is-frozen).
 
 <!-- begin:routes -->
@@ -74,4 +68,4 @@ promises about this table are in
 | `GET /{$}` | public |
 <!-- end:routes -->
 
-Never edit the block by hand: edit the router, then run `./scripts/docs.sh`.
+Generated from the router by `./scripts/docs.sh`; do not edit the block by hand.

@@ -33,11 +33,10 @@ tls_mode = "starttls"
 timeout = "30s"
 dial_timeout = "10s"
 
-# Web Push reminders (ticket 6): generate a P-256 keypair and export both
-# components as base64url (the config does not read a .pem file) — exact
-# commands in docs/configuration.md under [push]. Or leave both empty to
-# disable push (the default): reminders then fire only while a Squaresphere tab is
-# open.
+# Web Push reminders: generate a P-256 keypair and export both components as
+# base64url (the config does not read a .pem file) — exact commands in
+# docs/configuration.md under [push]. Or leave both empty to disable push (the
+# default): reminders then fire only while a Squaresphere tab is open.
 #[push]
 #vapid_public_key = ""
 #vapid_private_key = ""
@@ -63,10 +62,8 @@ path = ""
 # Session cookie name. The app always serves it as __Host-<name> (here
 # __Host-squaresphere_session): the prefix binds the cookie to this exact origin, so
 # a sibling subdomain cannot plant or shadow it. It is legal only for a Secure,
-# Path=/, Domain-less cookie, which is what webmail writes, and a browser only
-# accepts it over HTTPS - reach webmail through TLS directly or via a
-# terminating proxy. (The login form's CSRF cookie carries the same prefix, so
-# plain HTTP could not complete a login either way.)
+# Path=/, Domain-less cookie, and a browser only accepts it over HTTPS — reach
+# Squaresphere through TLS directly or via a terminating proxy.
 cookie_name = "squaresphere_session"
 ttl = "24h"
 # A session unused for this long is dropped.
@@ -76,9 +73,8 @@ max_per_user = 5
 key_id = "dev"
 # Required, and best supplied via SQUARESPHERE_SESSION_ENCRYPTION_KEY rather than
 # this file. Generate one with: openssl rand -base64 32
-# If the key does live in this file, keep the file owner-only: webmail warns at
-# startup when it is group- or world-readable. A root-level config.toml is
-# gitignored for exactly this reason, so it cannot be committed by accident.
+# If the key does live in this file, keep the file owner-only: Squaresphere
+# warns at startup when it is group- or world-readable.
 encryption_key = ""
 # Decryption-only keys kept after a rotation, so rows sealed under a previous
 # key stay readable until squaresphere-rotate-key has re-encrypted every row.
@@ -93,7 +89,7 @@ max_recipients = 100
 page_size = 50
 
 [carddav]
-# CardDAV address book endpoint. Contacts live on this server; the webmail
+# CardDAV address book endpoint. Contacts live on this server; Squaresphere
 # authenticates with each user's mail username/password (no second credential).
 # The URL may be a host/base URL or a collection URL: the address book is
 # discovered from it via /.well-known/carddav and the principal, and is created
@@ -104,8 +100,8 @@ url = "https://dav.example.com/radicale/"
 address_book_name = "contacts"
 
 [caldav]
-# CalDAV calendar endpoint. Calendars and events live on this server; the
-# webmail authenticates with each user's mail username/password (no second
+# CalDAV calendar endpoint. Calendars and events live on this server;
+# Squaresphere authenticates with each user's mail username/password (no second
 # credential). The URL may be a host/base URL or a collection URL: the calendar
 # is discovered from it via /.well-known/caldav and the principal, and a default
 # calendar is created if the user has none.
@@ -116,10 +112,7 @@ calendar_name = "calendar"
 
 [log]
 # Minimum severity the logger records: "debug", "info", "warn" or "error"; any
-# other value fails startup. The default is "info", and the levels are a policy
-# rather than a preference: info is one line per decision or outcome (a sync
-# branch that rebuilt, a connection replaced, a pool sized), debug adds the
-# per-message, per-IMAP-command and per-folder records that cost nothing to
-# skip, and warn/error mean a degraded path was carried on or a request broke.
-# See docs/configuration.md.
+# other value fails startup. info is one line per decision or outcome; debug
+# adds per-message, per-IMAP-command and per-folder records; warn and error mean
+# a degraded path was carried on or a request broke. See docs/configuration.md.
 level = "info"
