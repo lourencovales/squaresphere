@@ -1,17 +1,18 @@
 # Changelog
 
-All notable changes to webmail are recorded here: the shipped entries, then the
-release narrative that used to live in `docs/release-notes-v*.md`. The release
+All notable changes to Squaresphere are recorded here: the shipped entries, then
+the release narrative that used to live in `docs/release-notes-v*.md`. The release
 workflow extracts the section matching the pushed tag (`## [vX.Y.Z]`) up to the
 `<!-- /release-body -->` marker and uses that as the release body, so each
 released version needs a heading in exactly that form and exactly one marker.
 
-## [v2.0] - 2026-12-09
+## [v2.0] - 2026-12-14
 
 <a id="release-v2.0"></a>
 
 What changes after the betas: the product's name, three corrections to the
-keyboard contract, and the packaging that makes an Arch install one command.
+keyboard contract, the packaging that makes an Arch install one command, and
+the fixes and hardening below.
 The betas' content — the interaction model, the SQLite backend, the theme
 preference, the one-binary deployment, delete-to-Trash — is the [v2.0-beta],
 [v2.0-beta-2] and [v2.0-beta-3] sections below.
@@ -53,6 +54,34 @@ preference, the one-binary deployment, delete-to-Trash — is the [v2.0-beta],
   log — commands, responses, and the literal bytes of a desync — with
   credentials redacted positionally, so the `( `-shaped desyncs that need a
   wire dump to diagnose are capturable in production.
+- **The single-contact layout stays at the top of the page.** The contacts
+  form used to span both grid rows, stretching the search strip and starting a
+  short list halfway down the page; the strip and the list are one wrapper now,
+  so the form's height stays in its own column.
+- **The unread badge no longer breaks its folder row.** A long folder name with
+  a large count wrapped the row and stretched the pill; the badge now displays
+  `99+` with the exact count in its title, and the name ellipsizes while the
+  badge cannot shrink.
+- **Recurring events cannot expand without bound.** Calendar expansion now
+  stops at 1,000 occurrences in a rendered window (100,000 scanned from
+  `DTSTART`) and skips a denser rule with the existing warning, so a crafted
+  `FREQ=SECONDLY` invitation cannot exhaust the process when a view is opened.
+- **Web Push subscriptions are hardened.** An endpoint must be an `https://` URL
+  on the default port with no credentials and no non-public IP literal;
+  delivery resolves through a guard that refuses private, loopback, link-local
+  and reserved addresses, ignores proxies and redirects, and is bounded by a
+  10 s timeout. Each user may hold at most 10 subscriptions, an endpoint owned
+  by another account cannot be repointed, and a gone endpoint is pruned once
+  instead of retried for every alarm. The stored User-Agent is truncated on a
+  rune boundary.
+- **Dependency advisories cleared** — `golang.org/x/net` v0.64.0 fixes the
+  reachable IDNA CPU advisory (and the ReverseProxy trailer issue), and the
+  indirect `golang-jwt/jwt/v5` moves to v5.2.2; `govulncheck ./...` reports no
+  vulnerabilities.
+- **The docs are written for operators.** The README carries a candid origin
+  story and points to the operator documents; the deployment, configuration and
+  compatibility references drop ADR and internal implementation links, and
+  `config.example.toml` no longer uses the pre-rename product name.
 - **The docs' screenshots are re-captured** on the renamed build — mail, the reader, calendar and contacts, at the window the grammar declares them for.
 
 <!-- /release-body -->
